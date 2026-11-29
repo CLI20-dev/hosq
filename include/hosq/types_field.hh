@@ -2,7 +2,11 @@
 
 #include <type_traits>
 
+#include "hosq/element.hh"
 #include "hosq/entry.hh"
+#include "hosq/pipeline/encode.hh"
+#include "hosq/pipeline/scan.hh"
+#include "hosq/pipeline/store.hh"
 #include "hosq/try.hh"
 
 namespace hosq::types {
@@ -68,6 +72,21 @@ template <StringLiteral K, hosq::detail::ElemT E,
 using Field =
     std::conditional_t<Options == FieldOptions::none, Entry<Key<K>, E>,
                        hosq::detail::PolicyField<Entry<Key<K>, E>, Options>>;
+
+namespace detail {
+
+template <StringLiteral K, auto Decode, auto Encode = encode::value,
+          FieldOptions Options = FieldOptions::none>
+using OnceField =
+    Field<K, Elem<Decode | store::once, Encode>, Options | omit_absent>;
+
+template <auto Decode>
+using ScalarValue = Elem<scan::scalar | Decode | store::assign, encode::value>;
+
+template <StringLiteral K, auto Decode>
+using ScalarField = OnceField<K, scan::scalar | Decode>;
+
+}  // namespace detail
 
 /// Legacy candidate-dispatch marker; field options do not depend on it.
 using hosq::Try;

@@ -200,6 +200,7 @@ void check_named_try() {
   } wrong;
   *wrong.id = "wrong";
   const auto invalid = write_try<W>(wrong);
+  decoded.id->reset();
   EXPECT_EQ(decode_into<R>(decoded, invalid).code, EC::type_mismatch);
 }
 

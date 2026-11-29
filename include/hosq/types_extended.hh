@@ -8,43 +8,34 @@
 #include "hosq/types_field.hh"
 
 namespace hosq::types::value {
-using Instant =
-    Elem<scan::scalar | decode::instant | store::assign, encode::value>;
-using OffsetDateTime =
-    Elem<scan::scalar | decode::offset_date_time | store::assign, encode::value>;
-using LocalDateTime =
-    Elem<scan::scalar | decode::local_date_time | store::assign, encode::value>;
-using LocalDate =
-    Elem<scan::scalar | decode::local_date | store::assign, encode::value>;
-using LocalTime =
-    Elem<scan::scalar | decode::local_time | store::assign, encode::value>;
-using Decimal128 =
-    Elem<scan::scalar | decode::decimal128 | store::assign, encode::value>;
-using ObjectId =
-    Elem<scan::scalar | decode::object_id | store::assign, encode::value>;
-using BsonTimestamp =
-    Elem<scan::scalar | decode::bson_timestamp | store::assign, encode::value>;
-using Extension = Elem<scan::scalar | decode::msgpack_extension | store::assign,
-                       encode::value>;
+using Instant = detail::ScalarValue<decode::instant>;
+using OffsetDateTime = detail::ScalarValue<decode::offset_date_time>;
+using LocalDateTime = detail::ScalarValue<decode::local_date_time>;
+using LocalDate = detail::ScalarValue<decode::local_date>;
+using LocalTime = detail::ScalarValue<decode::local_time>;
+using Decimal128 = detail::ScalarValue<decode::decimal128>;
+using ObjectId = detail::ScalarValue<decode::object_id>;
+using BsonTimestamp = detail::ScalarValue<decode::bson_timestamp>;
+using Extension = detail::ScalarValue<decode::msgpack_extension>;
 }  // namespace hosq::types::value
 
 namespace hosq::types {
 template <StringLiteral K>
-using Instant = Field<K, value::Instant>;
+using Instant = detail::ScalarField<K, decode::instant>;
 template <StringLiteral K>
-using OffsetDateTime = Field<K, value::OffsetDateTime>;
+using OffsetDateTime = detail::ScalarField<K, decode::offset_date_time>;
 template <StringLiteral K>
-using LocalDateTime = Field<K, value::LocalDateTime>;
+using LocalDateTime = detail::ScalarField<K, decode::local_date_time>;
 template <StringLiteral K>
-using LocalDate = Field<K, value::LocalDate>;
+using LocalDate = detail::ScalarField<K, decode::local_date>;
 template <StringLiteral K>
-using LocalTime = Field<K, value::LocalTime>;
+using LocalTime = detail::ScalarField<K, decode::local_time>;
 template <StringLiteral K>
-using Decimal128 = Field<K, value::Decimal128>;
+using Decimal128 = detail::ScalarField<K, decode::decimal128>;
 template <StringLiteral K>
-using ObjectId = Field<K, value::ObjectId>;
+using ObjectId = detail::ScalarField<K, decode::object_id>;
 template <StringLiteral K>
-using BsonTimestamp = Field<K, value::BsonTimestamp>;
+using BsonTimestamp = detail::ScalarField<K, decode::bson_timestamp>;
 template <StringLiteral K>
-using Extension = Field<K, value::Extension>;
+using Extension = detail::ScalarField<K, decode::msgpack_extension>;
 }  // namespace hosq::types
