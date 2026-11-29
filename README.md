@@ -722,11 +722,9 @@ int main() {
 `Try<E>` participates in dispatch when every field in an aggregate or tuple
 is a `Try` wrapper. All-`Try` entry tuples dispatch object members by key;
 missing members preserve their existing storage. Unknown members fail unless
-a pipeline explicitly handles them. For constant-key members, `store::assign`
-reports `duplicate_member` on the second assignment in an object. A later
-decode can assign that slot again. `store::once` rejects a write to an
-already-engaged optional, and `store::first_wins` consumes later values without
-replacing it.
+a pipeline explicitly handles them. Duplicate handling depends on the
+pipelines: for example, `store::assign` overwrites while `store::once` can reject
+a repeat.
 
 All-`Try` element tuples dispatch array elements. Matching candidates
 are tried left to right; an unmatched `MatchResult` without a reader error

@@ -21,33 +21,12 @@ namespace hosq::store {
 
 namespace detail {
 
-template <class Context>
-auto report_duplicate_store(Context& ctx, std::string_view detail) -> void {
-  ::hosq::detail::report_reader_error(
-      ctx.reader(), ctx.reader_state(),
-      ::hosq::detail::ErrorInfo{
-          .code = ErrorCode::duplicate_member,
-          .offset = ctx.reader().current_token(ctx.reader_state()).offset,
-          .detail = detail,
-      });
-}
-
 struct AssignImpl {
   template <class Input>
   using storage_type = std::remove_cvref_t<Input>;
 
   template <class Input, class Context>
   auto operator()(Input&& value, Context& ctx) const -> void {
-    if constexpr (requires { ctx.claim_member_assignment(); }) {
-      if (!ctx.claim_member_assignment()) [[unlikely]] {
-        if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state())
-                .is_ok()) {
-          report_duplicate_store(ctx,
-                                 "store::assign already stored this member");
-        }
-        return;
-      }
-    }
     ctx.value() = std::forward<Input>(value);
   }
 };
@@ -101,7 +80,13 @@ struct OnceImpl {
   template <class Input, class Context>
   auto operator()(Input&& value, Context& ctx) const -> void {
     if (ctx.value().has_value()) [[unlikely]] {
-      report_duplicate_store(ctx, "store::once already has a value");
+      ::hosq::detail::report_reader_error(
+          ctx.reader(), ctx.reader_state(),
+          ::hosq::detail::ErrorInfo{
+              .code = ErrorCode::duplicate_member,
+              .offset = ctx.reader().current_token(ctx.reader_state()).offset,
+              .detail = "store::once already has a value",
+          });
       return;
     }
     ctx.value() = std::forward<Input>(value);
@@ -123,8 +108,7 @@ struct FirstWinsImpl {
 
 }  // namespace detail
 
-/// Assigns the decoded value; storage_type<T> = T. For a constant-key member
-/// in key-based dispatch, a second assignment reports duplicate_member.
+/// Assigns the decoded value into ctx.elem(); storage_type<T> = T.
 inline constexpr auto assign = step<detail::AssignImpl>;
 
 /// Appends the decoded value via push_back; storage_type<T> = std::vector<T>.

@@ -139,21 +139,6 @@ TYPED_TEST(DecodeJsonTest, FloatField) {
   EXPECT_DOUBLE_EQ(*json.ratio, 3.14);
 }
 
-TYPED_TEST(DecodeJsonTest, AssignRejectsSecondStoreInSameObject) {
-  struct Schema {
-    Try<Entry<hosq::Key<"id">, NumberValue<int>>> id;
-  } json;
-  Decoder<TypeParam> decoder;
-  *json.id = 9;
-
-  const auto result = decoder.decode_document(json, R"({"id":0,"id":2})"sv);
-  EXPECT_EQ(result.code, ErrorCode::duplicate_member);
-  EXPECT_EQ(*json.id, 0);
-
-  ASSERT_TRUE(decoder.decode_document(json, R"({"id":3})"sv).is_ok());
-  EXPECT_EQ(*json.id, 3);
-}
-
 TYPED_TEST(DecodeJsonTest, OnceRejectsDuplicateMembers) {
   auto json = OnceId{};
 

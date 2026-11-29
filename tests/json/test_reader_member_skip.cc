@@ -56,7 +56,7 @@ template <json::InputPadding P, json::WhitespaceMode M>
 void examples() {
   using R = json::FastReader<128, P, M>;
   for (std::string input :
-       {R"({"a":0,"b":true,"c":"escaped\"text","id":7,"z":null})",
+       {R"({"id":1,"a":0,"b":true,"c":"escaped\"text","id":7,"z":null})",
         R"({"a":1,"b":null,"id":7})",
         R"({"a":[1,{"b":2}],"x":false,"id":7,"tail":{}})",
         R"({"a":trueX,"b":1.2.3e+-,"id":7})",
@@ -67,14 +67,6 @@ void examples() {
     EXPECT_TRUE(decode_into<R>(f, {input.data(), size}).is_ok());
     EXPECT_EQ(*f.id, 7);
   }
-
-  std::string duplicate = R"({"id":1,"a":0,"b":true,"id":7,"z":null})";
-  const auto size = duplicate.size();
-  duplicate.append(8, '\0');
-  Fields f;
-  EXPECT_EQ(decode_into<R>(f, {duplicate.data(), size}).code,
-            ErrorCode::duplicate_member);
-  EXPECT_EQ(*f.id, 1);
 }
 }  // namespace
 

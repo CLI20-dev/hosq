@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 
 #include <string>
-#include <string_view>
 
 #include "hosq/bson/reader.hh"
 #include "hosq/bson/writer.hh"
@@ -14,7 +13,6 @@
 
 namespace {
 using namespace hosq;
-using namespace std::string_view_literals;
 namespace t = hosq::types;
 namespace v = hosq::types::value;
 
@@ -96,47 +94,6 @@ TEST(TryPresence, LegacyMissingStorageAndExplicitNullRemainDifferent) {
   check_legacy_presence<json::FastReader<>, json::CompactWriter<>>();
   check_legacy_presence<msgpack::Reader<>, msgpack::Writer<>>();
   check_legacy_presence<bson::Reader<>, bson::Writer<>>();
-}
-
-template <class R>
-auto check_duplicate_assignments(std::string_view id_duplicate,
-                                 std::string_view nickname_duplicate) -> void {
-  LegacyPresence value;
-  Decoder<R> decoder;
-  EXPECT_EQ(decoder.decode_document(value, id_duplicate).code,
-            ErrorCode::duplicate_member);
-  EXPECT_EQ(*value.id, 1U);
-  EXPECT_EQ(decoder.decode_document(value, nickname_duplicate).code,
-            ErrorCode::duplicate_member);
-  ASSERT_TRUE(value.nickname->has_value());
-  EXPECT_EQ(**value.nickname, "a");
-}
-
-TEST(TryPresence, AssignRejectsDuplicateConstantKeysAcrossReaders) {
-  constexpr auto id = R"({"id":1,"nil":null,"id":2})"sv;
-  constexpr auto nickname = R"({"nickname":"a","nickname":"b"})"sv;
-  check_duplicate_assignments<json::SimpleReader>(id, nickname);
-  check_duplicate_assignments<json::FastReader<>>(id, nickname);
-  check_duplicate_assignments<bson::Reader<>>(
-      "\x15\0\0\0\x10id\0\x01\0\0\0\x10id\0\x02\0\0\0\0"sv,
-      "\x25\0\0\0\x02nickname\0\x02\0\0\0a\0\x02nickname\0\x02\0\0\0b\0\0"sv);
-  check_duplicate_assignments<msgpack::Reader<>>("\x82\xa2id\x01\xa2id\x02"sv,
-                                                 "\x82\xa8nickname\xa1"
-                                                 "a\xa8nickname\xa1"
-                                                 "b"sv);
-}
-
-TEST(TryPresence, SecondStorePreservesExistingDecodeError) {
-  struct Schema {
-    t::Try<t::Int8<"n">> n;
-  } value;
-  constexpr auto input = R"({"n":1,"n":128})"sv;
-  EXPECT_EQ(decode_document_into<json::SimpleReader>(value, input).code,
-            ErrorCode::out_of_range);
-  EXPECT_EQ(*value.n, 1);
-  EXPECT_EQ(decode_document_into<json::FastReader<>>(value, input).code,
-            ErrorCode::out_of_range);
-  EXPECT_EQ(*value.n, 1);
 }
 
 struct Row {
