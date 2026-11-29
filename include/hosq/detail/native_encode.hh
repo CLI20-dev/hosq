@@ -17,8 +17,10 @@
 #include "hosq/detail/utf8.hh"
 #include "hosq/extended_value_types.hh"
 #include "hosq/fwd.hh"
+#include "hosq/json/string_codec.hh"
 #include "hosq/map.hh"
 #include "hosq/mapping_value.hh"
+#include "hosq/string_literal.hh"
 #include "hosq/value_types.hh"
 #include "hosq/writer_base.hh"
 
@@ -59,40 +61,8 @@ auto encode_json_scalar(W& writer, std::string_view value, bool string) -> bool 
   return writer.commit(value.size());
 }
 inline auto escaped_string_body(std::string_view value) -> std::string {
-  constexpr char hex[] = "0123456789abcdef";
   std::string out;
-  for (unsigned char c : value) {
-    switch (c) {
-      case '"':
-        out += "\\\"";
-        break;
-      case '\\':
-        out += "\\\\";
-        break;
-      case '\b':
-        out += "\\b";
-        break;
-      case '\t':
-        out += "\\t";
-        break;
-      case '\n':
-        out += "\\n";
-        break;
-      case '\f':
-        out += "\\f";
-        break;
-      case '\r':
-        out += "\\r";
-        break;
-      default:
-        if (c < 0x20 || c == 0x7f) {
-          out += "\\u00";
-          out += hex[c >> 4];
-          out += hex[c & 15];
-        } else
-          out += static_cast<char>(c);
-    }
-  }
+  json::string_codec::append_escaped_body(out, value);
   return out;
 }
 
@@ -159,24 +129,32 @@ auto encode_native_value(const T& value, W& writer) -> bool {
                 writer, ErrorCode::out_of_range,
                 "floating value is not representable as binary64");
       }
-      std::array<char, 128> buffer{};
+      // Leave room for the real-number suffix when to_chars emits an integer.
+      std::array<char, 130> buffer;
       const auto result = [&] {
         // Common floating schemas decode JSON's numeric value as binary64.
         // Promote float before formatting to retain its exact value there.
         if constexpr (std::floating_point<V>)
-          return std::to_chars(buffer.data(), buffer.data() + buffer.size(),
+          return std::to_chars(buffer.data(), buffer.data() + buffer.size() - 2,
                                static_cast<double>(value));
         else
-          return std::to_chars(buffer.data(), buffer.data() + buffer.size(),
+          return std::to_chars(buffer.data(), buffer.data() + buffer.size() - 2,
                                value);
       }();
       if (result.ec != std::errc{})
         return encode_error(writer, ErrorCode::conversion_error,
                             "cannot format number");
-      std::string number(buffer.data(), result.ptr);
-      if constexpr (std::floating_point<V>)
-        if (number.find_first_of(".eE") == std::string::npos) number += ".0";
-      return encode_json_scalar(writer, number, false);
+      auto end = result.ptr;
+      if constexpr (std::floating_point<V>) {
+        const std::string_view text(buffer.data(), end - buffer.data());
+        if (text.find_first_of(".eE") == text.npos) {
+          *end++ = '.';
+          *end++ = '0';
+        }
+      }
+      return encode_json_scalar(
+          writer, {buffer.data(), static_cast<std::size_t>(end - buffer.data())},
+          false);
     }
   } else if constexpr (std::convertible_to<const T&, std::string_view>) {
     if constexpr (std::is_pointer_v<V>)
@@ -186,6 +164,10 @@ auto encode_native_value(const T& value, W& writer) -> bool {
     const std::string_view text = value;
     if constexpr (requires { writer.write_string(text); })
       return writer.write_string(text);
+    else if constexpr (requires {
+                         writer_traits_t<W>::write_string(writer, text);
+                       })
+      return writer_traits_t<W>::write_string(writer, text);
     else if constexpr (writer_traits_t<W>::format == Format::json) {
       if (invalid_utf8_offset(text) != text.size())
         return encode_error(writer, ErrorCode::invalid_utf8,
@@ -239,6 +221,12 @@ namespace hosq::ext {
 // reader's scalar conversion extensions without changing WriterConcept.
 template <WriterConcept W>
 struct EncodeValue {
+  template <StringLiteral Name>
+    requires requires(W& w) { writer_traits_t<W>::template write_key<Name>(w); }
+  auto key(W& writer) const -> bool {
+    return writer_traits_t<W>::template write_key<Name>(writer);
+  }
+
   template <class T>
   auto operator()(const T& value, W& writer) const -> bool {
     return detail::encode_native_value(value, writer);

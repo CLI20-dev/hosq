@@ -1,11 +1,12 @@
 # JSON comparison benchmarks
 
 Each benchmark case builds a separate executable. The projection cases contain the HOSQ and Glaze schemas, yyjson implementation,
-output verification, and Google Benchmark registration. The DOM case compares
+output verification, and Google Benchmark registration. The DOM and writer cases compare
 HOSQ and yyjson directly.
 
 | Source | Executable | Operation |
 |---|---|---|
+| `writer.cc` | `hosq_bench_writer` | Encode prebuilt records or an immutable yyjson DOM to a fresh JSON buffer |
 | `dom.cc` | `hosq_bench_dom` | Read and aggregate typed values, construct a DOM, and resolve JSON Pointers |
 | `id_only.cc` | `hosq_bench_id_only` | Decode only the top-level `id` field |
 | `partial_fields.cc` | `hosq_bench_partial_fields` | Decode five fields while ignoring two payload members |
@@ -81,6 +82,22 @@ construction. DeferredDom follows subtree links and sparse array checkpoints
 on a preorder tape and compares object names in the source on demand. yyjson
 uses its default allocator and read flags 0, builds an immutable DOM, and
 accepts duplicate object keys.
+
+## Measure writing
+
+```sh
+build/comparison/hosq_bench_writer --benchmark_repetitions=5 --benchmark_min_time=0.10s
+```
+
+The writer measures time from an in-memory representation to a complete compact
+JSON buffer. HOSQ uses `encode_into` on typed records and yyjson uses
+`yyjson_write` with flags 0 on a prebuilt immutable DOM. Both results must
+match the independent JSON fixture byte for byte before timing. Parsing and
+input construction are outside the timer. Each iteration allocates a fresh
+output. Buffers are released with timing paused in batches of 16.
+The three cases cover a single record, 2,048 ASCII records, and 2,048 records
+with escapes and multibyte UTF-8. Each record has an unsigned integer, a string,
+a binary64 number, and a boolean.
 
 ## Run projections
 

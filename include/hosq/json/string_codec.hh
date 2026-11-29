@@ -7,6 +7,43 @@
 #include "hosq/detail/utf8.hh"
 
 namespace hosq::json::string_codec {
+inline auto append_escaped_body(std::string& out, std::string_view value)
+    -> void {
+  constexpr char hex[] = "0123456789abcdef";
+  for (unsigned char c : value) {
+    switch (c) {
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\b':
+        out += "\\b";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\f':
+        out += "\\f";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      default:
+        if (c < 0x20 || c == 0x7f) {
+          out += "\\u00";
+          out += hex[c >> 4];
+          out += hex[c & 15];
+        } else
+          out += static_cast<char>(c);
+    }
+  }
+}
+
 inline void append_text_utf8(std::string& out, std::uint32_t code) {
   if (code < 0x80)
     out += static_cast<char>(code);

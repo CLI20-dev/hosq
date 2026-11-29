@@ -1,4 +1,20 @@
-# FastReader projection and DOM benchmarks
+# FastReader, DOM and CompactWriter benchmarks
+
+## Writing compact JSON from prebuilt values
+
+Each row measures delivery of one freshly allocated JSON output buffer. HOSQ starts from typed records with an unsigned integer, string, double and boolean. yyjson 0.12.0 starts from its immutable DOM with write flags 0. Both are prepared outside the timer from the same deterministic fixture. Both writers must produce the fixture byte for byte. Output allocation and writing are timed, with output release paused in batches of 16. These public entry points start from different in-memory representations.
+
+| Fixture | CompactWriter before (µs) | CompactWriter after (µs) | yyjson (µs) | HOSQ CPU time reduction |
+|---|---:|---:|---:|---:|
+| Single record | 1.075 | 0.306 | 0.067 | 71.5% |
+| 2,048 records with ASCII names | 906.7 | 412.0 | 57.8 | 54.6% |
+| 2,048 records with escaped and UTF-8 names | 1,016.1 | 507.1 | 86.8 | 50.1% |
+
+The baseline is PR revision `57dbdbc`. Measurements used Apple Clang 21, native arm64, `-O3 -DNDEBUG` and Google Benchmark 1.9.5 on an Apple M3 Max. Each cell is the median of ten CPU samples in separate processes, five repetitions per implementation at a minimum of 0.10 s followed by the reverse order. [Build instructions and workload definitions](../../bench/comparison/README.md#measure-writing)
+
+An arm64 placement-construction probe for the default writer showed a 24,576-byte `bzero` and a loop initializing frame members in the baseline. The updated constructor initializes its active state with fixed stores. Frames are initialized on container entry, and object size decreased from 24,656 to 3,152 bytes. A constant-key probe emitted the complete bytes `,"id":` as a single static literal. Semantic strings append the plain prefix directly and validate the remaining UTF-8 before writing. Numeric text and the optional floating-point `.0` suffix stay in the formatting buffer. In the comparison build, yyjson can use the string subtype recorded during parsing to copy eligible DOM strings directly. [yyjson immutable writer at the measured revision](https://github.com/ibireme/yyjson/blob/8b4a38dc994a110abaec8a400615567bd996105f/src/yyjson.c#L9124-L9145)
+
+A seeded differential check compared output bytes and error code, offset and detail on 32,000 writer sequences against `57dbdbc`, with ASan and UBSan enabled on the updated build. Cases mixed valid and invalid UTF-8, controls, signed and unsigned integers, arbitrary binary64 bit patterns, incomplete scalar writes, and finished or nested writers. Regression tests cover escaped constant keys, a string view into a growing output buffer, UTF-8 failures before punctuation is emitted, and derived writers that intercept scalar writes.
 
 ## Processing 32 typed counts
 

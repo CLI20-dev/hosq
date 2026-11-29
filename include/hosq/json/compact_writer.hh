@@ -1,14 +1,19 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
 
 #include "hosq/error.hh"
+#include "hosq/json/string_codec.hh"
 #include "hosq/reader_base.hh"
+#include "hosq/string_literal.hh"
 #include "hosq/writer_base.hh"
 
 namespace hosq {
@@ -67,15 +72,7 @@ class CompactWriter {
                        "writer commit exceeds reserved capacity");
     }
     output_.resize(pending_.begin + written);
-    if (pending_.quoted) {
-      output_.push_back('"');
-    }
-    if (pending_.role == PendingRole::key) {
-      output_.push_back(':');
-      frame().expecting_key = false;
-    } else {
-      after_value();
-    }
+    finish_scalar(pending_.quoted, pending_.role == PendingRole::key);
     pending_ = {};
     return true;
   }
@@ -91,6 +88,8 @@ class CompactWriter {
   }
 
  private:
+  friend struct ::hosq::WriterTraits<CompactWriter>;
+
   template <class>
   friend struct ::hosq::detail::WriterErrorAccess;
 
@@ -101,8 +100,8 @@ class CompactWriter {
 
   struct Frame {
     FrameKind kind;
-    std::size_t count = 0;
-    bool expecting_key = false;
+    bool has_value;
+    bool expecting_key;
   };
 
   enum class PendingRole : std::uint8_t {
@@ -157,7 +156,7 @@ class CompactWriter {
     }
     auto& current = frame();
     if (current.kind == FrameKind::array) {
-      if (current.count != 0) {
+      if (current.has_value) {
         output_.push_back(',');
       }
       return true;
@@ -175,7 +174,7 @@ class CompactWriter {
         !frame().expecting_key) [[unlikely]] {
       return fail_bool(ErrorCode::invalid_state, "writer expected object key");
     }
-    if (frame().count != 0) {
+    if (frame().has_value) {
       output_.push_back(',');
     }
     return true;
@@ -187,12 +186,8 @@ class CompactWriter {
       return;
     }
     auto& current = frame();
-    if (current.kind == FrameKind::array) {
-      ++current.count;
-      return;
-    }
-    current.expecting_key = true;
-    ++current.count;
+    current.has_value = true;
+    current.expecting_key = current.kind == FrameKind::object;
   }
 
   [[nodiscard]]
@@ -212,7 +207,7 @@ class CompactWriter {
     output_.push_back(open);
     stack_[depth_++] = Frame{
         .kind = kind,
-        .count = 0,
+        .has_value = false,
         .expecting_key = kind == FrameKind::object,
     };
     return {};
@@ -239,6 +234,101 @@ class CompactWriter {
     return {};
   }
 
+  static constexpr auto plain_prefix(std::string_view text) -> std::size_t {
+    for (std::size_t i = 0; i < text.size(); ++i) {
+      const auto c = static_cast<unsigned char>(text[i]);
+      if (c < 0x20 || c >= 0x7f || c == '"' || c == '\\') return i;
+    }
+    return text.size();
+  }
+
+  template <StringLiteral Name>
+  auto write_named_key() -> bool {
+    if constexpr (plain_prefix(Name.view()) == Name.size()) {
+      // Include the optional comma in the same append as the quoted name.
+      static constexpr auto bytes = [] {
+        std::array<char, Name.size() + 4> key{};
+        key[0] = ',';
+        key[1] = '"';
+        std::copy_n(Name.data(), Name.size(), key.data() + 2);
+        key[key.size() - 2] = '"';
+        key.back() = ':';
+        return key;
+      }();
+      if (!error_.has_error() && !finished_ && !pending_.active && depth_ &&
+          frame().kind == FrameKind::object && frame().expecting_key) {
+        const auto start = frame().has_value ? 0 : 1;
+        output_.append(bytes.data() + start, bytes.size() - start);
+        frame().expecting_key = false;
+        return true;
+      }
+    }
+    return write_semantic_string(Name.view());
+  }
+
+  // Semantic strings bypass the writable-buffer protocol. Validate before
+  // emitting punctuation so a failed write preserves the diagnostic offset.
+  [[nodiscard]] auto write_semantic_string(std::string_view text) -> bool {
+    if (error_.has_error()) return false;
+    const auto plain = plain_prefix(text);
+    const auto tail = text.substr(plain);
+    if (!tail.empty() &&
+        ::hosq::detail::invalid_utf8_offset(tail) != tail.size())
+      return fail_bool(ErrorCode::invalid_utf8, "string must be valid UTF-8");
+    if (finished_ || pending_.active)
+      return fail_bool(ErrorCode::invalid_state,
+                       "writer cannot accept token in current state");
+
+    // A caller may encode a view into this writer's own output. Preserve it
+    // before the opening quote or comma can reallocate the buffer.
+    if (!text.empty() &&
+        !std::less<const char*>{}(text.data(), output_.data()) &&
+        !std::less<const char*>{}(output_.data() + output_.size(), text.data()))
+      return append_string(std::string(text), plain);
+    return append_string(text, plain);
+  }
+
+  auto append_string(std::string_view text, std::size_t plain) -> bool {
+    const bool key =
+        depth_ && frame().kind == FrameKind::object && frame().expecting_key;
+    if (!start_scalar(true, key)) return false;
+    output_.append(text.substr(0, plain));
+    if (plain != text.size())
+      string_codec::append_escaped_body(output_, text.substr(plain));
+    finish_scalar(true, key);
+    return true;
+  }
+
+  auto start_scalar(bool is_string, bool is_key) -> bool {
+    if (is_key) {
+      if (!is_string) [[unlikely]] {
+        return fail_bool(ErrorCode::invalid_token,
+                         "object key scalar must be a string");
+      }
+      if (!before_key()) [[unlikely]] {
+        return false;
+      }
+    } else {
+      if (!before_value()) [[unlikely]] {
+        return false;
+      }
+    }
+    if (is_string) {
+      output_.push_back('"');
+    }
+    return true;
+  }
+
+  auto finish_scalar(bool quoted, bool key) -> void {
+    if (quoted) output_.push_back('"');
+    if (key) {
+      output_.push_back(':');
+      frame().expecting_key = false;
+    } else {
+      after_value();
+    }
+  }
+
   [[nodiscard]]
   auto begin_scalar(const WriteRequest& request) -> buffer_type {
     if (request.length == unresolved_length) [[unlikely]] {
@@ -254,22 +344,7 @@ class CompactWriter {
     const bool is_string = context == JsonTokenContext::string;
     const bool is_key = depth_ != 0 && frame().kind == FrameKind::object &&
                         frame().expecting_key;
-    if (is_key) {
-      if (!is_string) [[unlikely]] {
-        return fail(ErrorCode::invalid_token,
-                    "object key scalar must be a string");
-      }
-      if (!before_key()) [[unlikely]] {
-        return {};
-      }
-    } else {
-      if (!before_value()) [[unlikely]] {
-        return {};
-      }
-    }
-    if (is_string) {
-      output_.push_back('"');
-    }
+    if (!start_scalar(is_string, is_key)) return {};
     const std::size_t begin = output_.size();
     output_.resize(begin + request.length);
     pending_ = Pending{
@@ -299,7 +374,8 @@ class CompactWriter {
  private:
   std::string& output_;
 
-  std::array<Frame, MaxDepth> stack_{};
+  // Each active frame is initialized by begin_container.
+  std::array<Frame, MaxDepth> stack_;
   std::size_t depth_{0};
 
   bool root_written_{false};
@@ -329,6 +405,15 @@ struct WriterErrorAccess<json::CompactWriter<MaxDepth>> {
 
 template <std::size_t MaxDepth>
 struct WriterTraits<json::CompactWriter<MaxDepth>> {
+  template <StringLiteral Name, std::same_as<json::CompactWriter<MaxDepth>> W>
+  static auto write_key(W& writer) -> bool {
+    return writer.template write_named_key<Name>();
+  }
+
+  template <std::same_as<json::CompactWriter<MaxDepth>> W>
+  static auto write_string(W& writer, std::string_view text) -> bool {
+    return writer.write_semantic_string(text);
+  }
   static constexpr Format format = Format::json;
   static constexpr bool is_binary_format = false;
 };

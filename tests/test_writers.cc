@@ -21,6 +21,21 @@
 #include "hosq/toml/reader.hh"
 #include "hosq/toml/writer.hh"
 
+namespace {
+struct CountingJsonWriter : hosq::json::CompactWriter<> {
+  using CompactWriter::CompactWriter;
+  std::size_t scalar_writes = 0;
+  auto write(const hosq::WriteRequest& request) -> buffer_type {
+    if (request.type == hosq::TokenType::Scalar) ++scalar_writes;
+    return CompactWriter::write(request);
+  }
+};
+}  // namespace
+
+template <>
+struct hosq::WriterTraits<CountingJsonWriter>
+    : hosq::WriterTraits<hosq::json::CompactWriter<>> {};
+
 namespace hosq::ext {
 template <>
 struct EncodeValue<msgpack::Writer<7, 4096>> {
@@ -155,6 +170,56 @@ auto expect_wire(const T& value, const std::string& expected) -> void {
   W writer(output);
   ASSERT_TRUE(encode_into(value, writer)) << writer.error().detail;
   EXPECT_EQ(output, expected);
+}
+
+TEST(EncodeFormats, DerivedJsonWriterReceivesConstantKeyAndStringValue) {
+  struct Fields {
+    types::String<"name"> name;
+  } fields;
+  *fields.name = "value";
+  std::string output;
+  CountingJsonWriter writer(output);
+  ASSERT_TRUE(encode_into(fields, writer));
+  EXPECT_EQ(writer.scalar_writes, 2u);
+  EXPECT_EQ(output, R"({"name":"value"})");
+}
+
+TEST(EncodeFormats, CompactWriterPreservesEscapesInConstantKeysAndValues) {
+  struct Fields {
+    types::String<""> empty;
+    types::String<"a\0b"> nul;
+    types::String<"\x7f日本語\n\"\\"> escaped;
+  } fields;
+  *fields.empty = "";
+  *fields.nul = std::string("\x01\b\t\n\f\r\0", 7);
+  *fields.escaped = "日本語/\x7f";
+  expect_wire<json::CompactWriter<>>(
+      fields,
+      R"({"":"","a\u0000b":"\u0001\b\t\n\f\r\u0000","\u007f日本語\n\"\\":"日本語/\u007f"})");
+}
+
+TEST(EncodeFormats, CompactWriterCanReadStringFromItsGrowingOutput) {
+  std::string out(256, 'a');
+  out.resize(out.capacity(), 'a');
+  out.back() = '\n';
+  const auto original = out;
+  json::CompactWriter writer(out);
+  Leaf<std::string_view> value;
+  value.value() = out;
+  ASSERT_TRUE(encode_into(value, writer));
+  EXPECT_EQ(out,
+            original + '"' + original.substr(0, original.size() - 1) + R"(\n")");
+}
+
+TEST(EncodeFormats, InvalidUtf8AfterEscapeWritesNoKeyOrValuePrefix) {
+  std::string out;
+  json::CompactWriter writer(out);
+  ASSERT_TRUE(token(writer, TT::ObjectBegin));
+  const std::string bad("ascii\n\xc0\xaf");
+  EXPECT_FALSE(ext::EncodeValue<decltype(writer)>{}(bad, writer));
+  EXPECT_EQ(out, "{");
+  EXPECT_EQ(writer.error().code, EC::invalid_utf8);
+  EXPECT_EQ(writer.error().offset, 1u);
 }
 
 TEST(EncodeFormats, OmitAbsentDistinguishesMissingNullAndFalse) {

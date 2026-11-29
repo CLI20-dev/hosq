@@ -31,6 +31,8 @@ if(HOSQ_BENCH_DOM_ONLY)
   return()
 endif()
 
+add_comparison_case(writer writer)
+
 set(GLAZE_SOURCE_DIR "" CACHE PATH "Path to Glaze 8.3.0")
 if(NOT EXISTS "${GLAZE_SOURCE_DIR}/include/glaze/glaze.hpp")
   message(FATAL_ERROR "Set GLAZE_SOURCE_DIR to Glaze 8.3.0")

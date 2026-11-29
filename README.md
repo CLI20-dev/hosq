@@ -830,6 +830,12 @@ encodes a string value. Existing text adapters (`encode::number`,
 custom element can use `noop_encoder`, but it must gain an encoder pipeline
 before it can be encoded.
 
+For a constant field name, `Encoder` uses `ext::EncodeValue<W>::key<Name>(writer)`
+when the adapter provides it, otherwise it encodes the name as a string through
+the same adapter. JSON's `CompactWriter` writes plain ASCII names and their
+punctuation in a single append. Dynamic names still use the key element's
+encoder pipeline.
+
 ## Tests
 
 ```sh
