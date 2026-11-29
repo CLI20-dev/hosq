@@ -3,6 +3,8 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <type_traits>
 
 #include "hosq/error.hh"
@@ -56,6 +58,58 @@ void report_writer_error(W& writer, ErrorInfo error) {
     writer.report_error(static_cast<hosq::Error>(error));
   else
     (void)writer.write({0, TokenType::Error, 0});
+}
+// Children report before their parents as encoding unwinds. Keep that order
+// internally so adding a parent never shifts the rest of a deep path.
+struct WriterErrorPath {
+  ErrorPath reversed;
+
+  auto diagnostic(ErrorInfo info) const -> Error {
+    return {info.code, info.offset, info.detail,
+            ErrorPath(reversed.rbegin(), reversed.rend())};
+  }
+};
+
+template <class K>
+auto mapping_key_segment(const K& key, std::size_t ordinal) -> PathSegment {
+  // Inspect only known text storage. Invoking a user conversion again could
+  // have side effects or expose a representation the key encoder withheld.
+  if constexpr (std::same_as<K, std::string> ||
+                std::same_as<K, std::string_view>)
+    return PathSegment::key(key, ordinal);
+  else
+    return PathSegment::key_at(ordinal);
+}
+}  // namespace detail
+
+/// Encode one child. A failed operation contributes its location as it
+/// unwinds. Custom writers may opt in with append_error_parent(PathSegment).
+template <class W, class Location, class Operation>
+auto encode_at(W& writer, Location location, Operation encode) -> bool {
+  if (detail::writer_error(writer)) return false;
+  const bool ok = encode();
+  if (!detail::writer_error(writer)) {
+    if (ok) return true;
+    std::size_t offset = 0;
+    if constexpr (requires { writer.output().size(); })
+      offset = writer.output().size();
+    detail::report_writer_error(
+        writer, {ErrorCode::write_failed, offset,
+                 "encoder returned false without reporting an error"});
+  }
+  if constexpr (requires { writer.append_error_parent(location()); })
+    writer.append_error_parent(location());
+  return false;
+}
+
+namespace detail {
+template <class W, class Location, class Key, class Value>
+auto encode_mapping_member(W& writer, std::size_t ordinal,
+                           Location value_location, Key encode_key,
+                           Value encode_value) -> bool {
+  return encode_at(
+             writer, [&] { return PathSegment::key_at(ordinal); }, encode_key) &&
+         encode_at(writer, value_location, encode_value);
 }
 }  // namespace detail
 

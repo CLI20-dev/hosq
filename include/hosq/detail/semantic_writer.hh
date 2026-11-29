@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include "hosq/detail/native_encode.hh"
 #include "hosq/detail/utf8.hh"
@@ -40,7 +41,11 @@ class SemanticWriter {
   SemanticWriter(SemanticWriter&&) = delete;
   auto operator=(SemanticWriter&&) -> SemanticWriter& = delete;
   auto output() const noexcept -> output_type { return output_; }
-  auto error() const noexcept -> Error { return error_; }
+  auto error() const -> Error { return path_.diagnostic(error_); }
+
+  auto append_error_parent(PathSegment segment) -> void {
+    path_.reversed.push_back(std::move(segment));
+  }
   void report_error(Error error) noexcept {
     if (!error_) error_ = error;
   }
@@ -183,6 +188,7 @@ class SemanticWriter {
 
   std::string scratch_;
   bool pending_ = false;
+  ::hosq::detail::WriterErrorPath path_;
   ErrorInfo error_ = ErrorInfo::ok();
 };
 
