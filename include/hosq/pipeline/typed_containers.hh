@@ -145,11 +145,11 @@ auto container_equal(const T& a, const T& b) -> bool {
 }
 
 template <class Keys>
-auto duplicate_container_keys(const Keys& keys) -> bool {
+auto duplicate_key_index(const Keys& keys) -> std::optional<std::size_t> {
   for (std::size_t i = 0; i < keys.size(); ++i)
     for (std::size_t j = 0; j < i; ++j)
-      if (container_equal(keys[i], keys[j])) return true;
-  return false;
+      if (container_equal(keys[i], keys[j])) return i;
+  return std::nullopt;
 }
 
 }  // namespace hosq::detail
@@ -301,8 +301,14 @@ struct TypedArrayImpl {
                   Context& ctx) const -> void {
     auto& writer = ctx.writer();
     if (!hosq::detail::encode_token(writer, TokenType::ArrayBegin)) return;
-    for (const auto& item : value)
-      if (!hosq::detail::encode_container_element<E>(item, writer)) return;
+    for (std::size_t i = 0; i < value.size(); ++i)
+      if (!hosq::encode_at(
+              writer, [&] { return PathSegment::element(i); },
+              [&] {
+                return hosq::detail::encode_container_element<E>(value[i],
+                                                                 writer);
+              }))
+        return;
     (void)hosq::detail::encode_token(writer, TokenType::ArrayEnd);
   }
 };
@@ -315,17 +321,34 @@ struct TypedMappingImpl {
     requires(!std::is_const_v<Context>)
   auto operator()(const value_type& value, Context& ctx) const -> void {
     auto& writer = ctx.writer();
-    if (hosq::detail::duplicate_container_keys(value.entries() |
-                                               std::views::keys)) {
-      (void)hosq::detail::encode_error(writer, ErrorCode::duplicate_member,
-                                       "typed mapping has duplicate key");
+    if (const auto index = hosq::detail::duplicate_key_index(value.entries() |
+                                                             std::views::keys)) {
+      (void)hosq::encode_at(
+          writer, [&] { return PathSegment::key_at(*index); },
+          [&] {
+            return hosq::detail::encode_error(writer,
+                                              ErrorCode::duplicate_member,
+                                              "typed mapping has duplicate key");
+          });
       return;
     }
     if (!hosq::detail::encode_token(writer, TokenType::ObjectBegin)) return;
-    for (const auto& [key, item] : value)
-      if (!hosq::detail::encode_container_element<K>(key, writer) ||
-          !hosq::detail::encode_container_element<V>(item, writer))
+    for (std::size_t i = 0; i < value.size(); ++i) {
+      const auto& [key, item] = value.entries()[i];
+      if (!hosq::detail::encode_mapping_member(
+              writer, i,
+              [&] {
+                return hosq::detail::encoded_key_segment<
+                    K, std::remove_cvref_t<decltype(writer)>>(key, i);
+              },
+              [&] {
+                return hosq::detail::encode_container_element<K>(key, writer);
+              },
+              [&] {
+                return hosq::detail::encode_container_element<V>(item, writer);
+              }))
         return;
+    }
     (void)hosq::detail::encode_token(writer, TokenType::ObjectEnd);
   }
 };

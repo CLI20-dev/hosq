@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "hosq/error.hh"
 #include "hosq/json/detail/compact_encode.hh"
@@ -89,8 +90,12 @@ class CompactWriter {
   }
 
   [[nodiscard]]
-  auto error() const noexcept -> Error {
-    return error_;
+  auto error() const -> Error {
+    return path_.diagnostic(error_);
+  }
+
+  auto append_error_parent(PathSegment segment) -> void {
+    path_.reversed.push_back(std::move(segment));
   }
 
   [[nodiscard]]
@@ -642,6 +647,7 @@ class CompactWriter {
   bool finished_{false};
 
   Pending pending_{};
+  ::hosq::detail::WriterErrorPath path_;
   ::hosq::detail::ErrorInfo error_{::hosq::detail::ErrorInfo::ok()};
 };
 

@@ -5,6 +5,7 @@
 #include "hosq/decode_outcome.hh"
 #include "hosq/decoder.hh"
 #include "hosq/element.hh"
+#include "hosq/encode_error.hh"
 #include "hosq/encoder.hh"
 #include "hosq/entry.hh"
 #include "hosq/error.hh"
