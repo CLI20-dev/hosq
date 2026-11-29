@@ -148,6 +148,42 @@ TEST(EncodeFormats, JsonSchemaRoundTrip) {
   *original.text = "日本語";
   roundtrip<json::CompactWriter<>, json::SimpleReader>(original);
 }
+
+template <class W, class T>
+auto expect_wire(const T& value, const std::string& expected) -> void {
+  std::string output;
+  W writer(output);
+  ASSERT_TRUE(encode_into(value, writer)) << writer.error().detail;
+  EXPECT_EQ(output, expected);
+}
+
+TEST(EncodeFormats, OmitAbsentDistinguishesMissingNullAndFalse) {
+  using Nullable = Leaf<std::variant<std::nullptr_t, bool>>;
+  struct Patch {
+    types::Optional<"x", Nullable, encode::OmitAbsent> x;
+  } patch;
+
+  expect_wire<json::CompactWriter<>>(patch, "{}");
+  expect_wire<bson::Writer<>>(patch, document(""));
+  expect_wire<msgpack::Writer<>>(patch, octets({0x80}));
+  expect_wire<toml::Writer<>>(patch, "");
+
+  patch.x->emplace(nullptr);
+  expect_wire<json::CompactWriter<>>(patch, R"({"x":null})");
+  expect_wire<bson::Writer<>>(patch, document(member(0x0a, "x", "")));
+  expect_wire<msgpack::Writer<>>(patch, octets({0x81, 0xa1, 'x', 0xc0}));
+  std::string output;
+  toml::Writer writer(output);
+  EXPECT_FALSE(encode_into(patch, writer));
+  EXPECT_EQ(writer.error().code, EC::unsupported_type);
+
+  patch.x->emplace(false);
+  expect_wire<json::CompactWriter<>>(patch, R"({"x":false})");
+  expect_wire<bson::Writer<>>(patch, document(member(0x08, "x", octets({0}))));
+  expect_wire<msgpack::Writer<>>(patch, octets({0x81, 0xa1, 'x', 0xc2}));
+  expect_wire<toml::Writer<>>(patch, "\"x\" = false\n");
+}
+
 TEST(EncodeFormats, SemanticPipelineWorksWithExistingJsonWriter) {
   Child c;
   *c.n = 42;

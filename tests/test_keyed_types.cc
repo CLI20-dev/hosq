@@ -157,6 +157,27 @@ TEST(FieldPresence, OptionalPolicyLeavesNullAcceptanceToValueCodec) {
   EXPECT_EQ(encode<hosq::json::CompactWriter<>>(value), R"({"nil":null})");
 }
 
+TEST(FieldPresence, OmissionComposesWithTryAndCustomValueEncoder) {
+  using hosq::encode::OmitAbsent;
+  using NumberText = hosq::Elem<hosq::scan::scalar | hosq::decode::integer<int> |
+                                    hosq::store::once,
+                                hosq::encode::number<int> | hosq::encode::value>;
+  struct Patch {
+    t::Try<t::Uint64<"id">> id;
+    t::Try<t::Field<"n", NumberText, t::presence::Required, OmitAbsent>> n;
+    t::Optional<"note", v::String, OmitAbsent> note;
+  } patch;
+  using W = hosq::json::CompactWriter<>;
+  ASSERT_TRUE(hosq::decode_document_into<hosq::json::FastReader<>>(
+                  patch, R"({"note":"","id":7})")
+                  .is_ok());
+  EXPECT_EQ(encode<W>(patch), R"({"id":7,"note":""})");
+  ASSERT_TRUE(
+      hosq::decode_document_into<hosq::json::FastReader<>>(patch, R"({"n":0})")
+          .is_ok());
+  EXPECT_EQ(encode<W>(patch), R"({"id":7,"n":"0","note":""})");
+}
+
 namespace {
 struct NonOptionalStorage {
   auto has_value() const -> bool { return false; }
