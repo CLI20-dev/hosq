@@ -45,25 +45,25 @@ int main() {
   const auto error = hosq::decode_document_into<hosq::json::FastReader<>>(
       user, R"({"id":42,"name":"a\nb"})");
   if (error) return 1;  // Inspect error.code, offset, detail, and path.
-  assert(*user.id == 42);
-  assert(*user.name == "a\nb");
+  assert(user.id->value() == 42);
+  assert(user.name->value() == "a\nb");
 }
 ```
 
 `String` owns the decoded string and resolves escapes through its composed
 pipeline. `Uint64` checks the integer category and range; it does not accept
-`42.0` or `"42"` as an integer. Read an entry's stored C++ value with `*entry` (or reach its members with
-`entry->`); `entry.key()` returns its key, and `hosq::field<"id">(user)` looks a
-field up by key.
+`42.0` or `"42"` as an integer. Built-in named fields store a `std::optional`
+that tracks whether a value has been set.
 
 ### Reading fields
 
-A field's stored value is `*field`, its members are `field->member`, and its
-key is `field.key()`:
+A field's storage is `*field` and its key is `field.key()`. For a built-in
+named field, `field->` accesses the optional and `field->value()` reads its
+payload after a successful decode or assignment.
 
 ```cpp
-assert(*user.id == 42);
-assert(user.name->size() == 3);
+assert(user.id->value() == 42);
+assert(user.name->value().size() == 3);
 assert(user.id.key() == "id");
 ```
 
@@ -75,7 +75,7 @@ that is missing or appears twice is a compile-time error.
 
 ```cpp
 *hosq::field<"id">(user) = 7;
-assert(*hosq::field<"name">(user) == "a\nb");
+assert(hosq::field<"name">(user)->value() == "a\nb");
 ```
 
 ## Basic schemas
@@ -108,9 +108,9 @@ int main() {
       profile, R"({"address":{"city":"Kyoto"},
                    "tags":["cpp"],"scores":{"tests":3}})");
   if (error) return 1;
-  assert(*profile.address->city == "Kyoto");
-  assert(profile.tags->at(0) == "cpp");
-  const auto& scores = *profile.scores;
+  assert(profile.address->city->value() == "Kyoto");
+  assert(profile.tags->value().at(0) == "cpp");
+  const auto& scores = profile.scores->value();
   assert(scores.entries().at(0).first == "tests" &&
          scores.entries().at(0).second == 3);
 }
@@ -174,15 +174,14 @@ Use a structure directly, or an Elem such as `v::Array<v::Uint64>`, at the root.
 are in `t = hosq::types`; every scalar and extended alias above has a
 key-first counterpart, such as `t::Uint64<"id">`, `t::String<"name">`, and
 `t::Instant<"created_at">`. Generic numeric fields are `t::Int<"n", T>`,
-`t::Uint<"n", T>`, and `t::Float<"n", T>`, with the same default storage types
-as their unkeyed counterparts.
+`t::Uint<"n", T>`, and `t::Float<"n", T>`. Each stores the decoded value in
+`std::optional<T>`, using the same numeric type as its unkeyed counterpart.
 
 | Named alias | Meaning |
 | --- | --- |
 | `t::Array<"ids", v::Uint64>` | A named array |
 | `t::Mapping<"scores", v::String, v::Int64>` | A named dynamic map |
-| `t::Optional<"nickname", v::String>` | `t::Field<"nickname", v::Optional<v::String>, t::allow_missing>` |
-| `t::Optional<"nickname", v::String, t::omit_absent>` | The same optional field, omitted on output when disengaged |
+| `t::Optional<"nickname", v::String>` | A named field of `v::String` that may be absent on input |
 | `t::Field<"n", E>` | Exactly `hosq::Entry<hosq::Key<"n">, E>` |
 
 `t::Try` is a using declaration for the existing `hosq::Try` dispatch marker;
@@ -241,33 +240,35 @@ reorder pairs and `emplace_back(key, value)` to append. These operations preserv
 key/value correspondence. The legacy parallel-vector `Map` remains available
 for low-level pipeline scratch storage.
 
-The third argument of `t::Field` takes field options joined with `|`.
-Declaration-order decoding requires every key. In key-based aggregate
-traversal, every field must be a Try candidate or have `t::allow_missing`.
-A missing key preserves its existing storage. `t::Optional<K, E>` also
-supplies `std::optional` storage. A present member must decode as `E`.
-If `E` accepts `null`, a decoded null engages the optional.
+Built-in named fields use `store::once` and `t::omit_absent`. The first
+decoded value engages the field's `std::optional`. A second store into that
+optional reports `duplicate_member`. Create a fresh schema or call
+`field->reset()` before decoding another value into the same field. Writing
+`*field = value` directly assigns the optional from C++.
 
-By default, encoding visits every field and an empty optional produces an
-error. Use `t::omit_absent` to skip a member when its outer
-`std::optional` is empty. The field's value encoder handles every engaged
-value, including an empty string, `false`, or an explicit null.
+Declaration-order decoding requires every key. Key-based aggregate traversal
+accepts Try candidates and fields with `t::allow_missing`, which is included
+in `t::Optional<K, E>`. A missing key preserves its existing storage.
+Encoding skips a field whose `t::omit_absent` optional is disengaged. An
+engaged value passes through its encoder, including zero, an empty string,
+`false`, or an explicit null.
 
 ```cpp
 struct Patch {
   t::Field<"name", v::Optional<v::String>, t::allow_missing | t::omit_absent>
       name;
-  t::Optional<"error", v::Null, t::omit_absent> error;
+  t::Optional<"error", v::Null> error;
 };
 Patch patch;                     // JSON: {}
 patch.error->emplace(nullptr);   // JSON: {"error":null}
 *patch.name = "";                // JSON: {"name":"","error":null}
 ```
 
-`t::Optional<K, E, Options>` expands to
-`t::Field<K, v::Optional<E>, t::allow_missing | Options>`.
-Use `t::omit_absent` directly with any field whose Elem stores a
-`std::optional`, including one that uses `store::once`.
+`t::Optional<K, E, Options>` decodes and encodes the contained value through
+`E` and combines `Options` with `t::allow_missing | t::omit_absent`.
+`t::Field<K, E, Options>` uses the supplied `E` as its complete value
+pipeline. Its third argument takes field options joined with `|`, including
+`t::omit_absent` for any `E` with `std::optional` storage.
 
 Mapping key comparisons use decoded values, compare nested object members
 independent of input order, and otherwise use value equality. Floating keys
@@ -531,8 +532,8 @@ int main() {
   const auto error = hosq::decode_document_into<hosq::msgpack::Reader<>>(
       decoded, output);
   if (error) return 1;
-  assert(*decoded.name == "Ada");
-  assert(*decoded.id == 42);
+  assert(decoded.name->value() == "Ada");
+  assert(decoded.id->value() == 42);
 }
 ```
 
@@ -750,10 +751,9 @@ state; invalid new input may produce a new error. `Decoder::decode` and
 `Decoder::decode_document` reset their internal Reader for each new input, as
 do the `decode_into` and `decode_document_into` convenience functions.
 
-Encoding an all-`Try` aggregate follows each wrapped field's options. By
-default, the encoder visits every field and reports an error for empty optional
-values. A field with `t::omit_absent` skips an empty optional before writing its
-key.
+Encoding an all-`Try` aggregate follows each wrapped field's options. A field
+with `t::omit_absent` skips an empty optional before writing its key. Encoding
+an empty optional as a value reports an error.
 
 Matching is a distinct pipeline effect. `match::literal<V>` and
 `match::predicate<F>` produce library-controlled `MatchResult<T>` values;

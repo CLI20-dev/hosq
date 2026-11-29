@@ -26,6 +26,7 @@ TEST(TypedDocument, TopLevelRejectsTrailingValuesAcrossFormats) {
   } object;
   const std::string bson("\x0c\0\0\0\x10v\0\x01\0\0\0\0", 12);
   ASSERT_TRUE(decode_document_into<bson::Reader<>>(object, bson).is_ok());
+  object.v->reset();
   EXPECT_FALSE(
       decode_document_into<bson::Reader<>>(object, bson + bson).is_ok());
   EXPECT_FALSE(decode_document_into<toml::Reader<>>(object, "[]").is_ok());
@@ -87,9 +88,11 @@ auto CheckSharedFieldHandlers() -> void {
           .is_ok());
   EXPECT_EQ(first.value->value(), 11);
   EXPECT_EQ(second.value->value(), 22);
+  second.value->reset();
   EXPECT_EQ(decode_document_into<Reader>(second, R"({"value":"bad"})").code,
             ErrorCode::type_mismatch);
   // A failed decode of another schema must not retain its field or state.
+  first.value->reset();
   ASSERT_TRUE(decode_document_into<Reader>(first, R"({"value":33})").is_ok());
   EXPECT_EQ(first.value->value(), 33);
   EXPECT_EQ(decode_document_into<Reader>(first, R"({"unknown":0})").code,

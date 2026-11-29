@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -11,6 +12,7 @@
 #include "hosq/hosq.hh"
 #include "hosq/json/compact_writer.hh"
 #include "hosq/json/fast_reader.hh"
+#include "hosq/json/simple_reader.hh"
 #include "hosq/msgpack/reader.hh"
 #include "hosq/msgpack/writer.hh"
 
@@ -18,8 +20,6 @@ namespace {
 namespace t = hosq::types;
 namespace v = hosq::types::value;
 
-// Exact Entry identity is required by the existing schema traits; inheriting
-// from Entry would silently break the low-level API's type recognition.
 using Named =
     std::tuple<t::Int8<"k">, t::Int16<"k">, t::Int32<"k">, t::Int64<"k">,
                t::Uint8<"k">, t::Uint16<"k">, t::Uint32<"k">, t::Uint64<"k">,
@@ -35,10 +35,13 @@ using Values =
                v::LocalDateTime, v::LocalDate, v::LocalTime, v::Decimal128,
                v::ObjectId, v::BsonTimestamp, v::Extension>;
 static_assert([]<std::size_t... I>(std::index_sequence<I...>) {
-  return (std::same_as<
-              std::tuple_element_t<I, Named>,
-              hosq::Entry<hosq::Key<"k">, std::tuple_element_t<I, Values>>> &&
-          ...);
+  return (
+      (std::same_as<
+           typename std::tuple_element_t<I, Named>::value_type::storage_type,
+           std::optional<
+               typename std::tuple_element_t<I, Values>::storage_type>> &&
+       hosq::detail::IsOmitAbsentField<std::tuple_element_t<I, Named>>::value) &&
+      ...);
 }(std::make_index_sequence<std::tuple_size_v<Named>>{}));
 static_assert(std::same_as<t::Int<"k">, t::Int64<"k">>);
 static_assert(std::same_as<t::Uint<"k">, t::Uint64<"k">>);
@@ -46,8 +49,7 @@ static_assert(std::same_as<t::Float<"k">, t::Float64<"k">>);
 static_assert(std::same_as<t::Int<"k", std::int16_t>, t::Int16<"k">>);
 static_assert(std::same_as<t::Uint<"k", std::uint16_t>, t::Uint16<"k">>);
 static_assert(std::same_as<t::Float<"k", float>, t::Float32<"k">>);
-static_assert(std::same_as<t::Try<t::Uint64<"id">>,
-                           hosq::Try<hosq::Entry<hosq::Key<"id">, v::Uint64>>>);
+static_assert(std::same_as<t::Try<t::Uint64<"id">>, hosq::Try<t::Uint64<"id">>>);
 static_assert(!hosq::detail::ElemT<t::Try<v::Uint64>>);
 
 template <class S>
@@ -64,17 +66,15 @@ struct User {
   t::Field<"address", ObjectValue<Address>> address;
   t::Mapping<"scores", v::String, v::Int64> scores;
 };
-static_assert(std::same_as<
-              t::Optional<"nickname", v::String>,
-              t::Field<"nickname", v::Optional<v::String>, t::allow_missing>>);
-static_assert(std::same_as<t::Optional<"nickname", v::String, t::omit_absent>,
-                           t::Field<"nickname", v::Optional<v::String>,
-                                    t::omit_absent | t::allow_missing>>);
-
-static_assert(!hosq::detail::TryT<t::Optional<"nickname", v::String>>);
-static_assert(hosq::detail::EntryT<t::Optional<"nickname", v::String>>);
+using Nickname = t::Optional<"nickname", v::String>;
+static_assert(std::same_as<Nickname::value_type::storage_type,
+                           std::optional<std::string>>);
 static_assert(
-    hosq::detail::IsOptionalField<t::Optional<"nickname", v::String>>::value);
+    std::same_as<Nickname, t::Optional<"nickname", v::String, t::omit_absent>>);
+
+static_assert(!hosq::detail::TryT<Nickname>);
+static_assert(hosq::detail::EntryT<Nickname>);
+static_assert(hosq::detail::IsOptionalField<Nickname>::value);
 static_assert(!hosq::detail::IsOptionalField<
               t::Field<"nickname", v::Optional<v::String>>>::value);
 
@@ -121,6 +121,73 @@ TEST(KeyedTypes, EmptyKeyIsNamedAndRootArrayUsesValueTypes) {
   ASSERT_TRUE(hosq::decode_document_into<hosq::json::FastReader<>>(scalar, "42")
                   .is_ok());
   EXPECT_EQ(scalar.value(), 42U);
+}
+
+template <class Reader>
+auto check_named_field_defaults() -> void {
+  struct Patch {
+    t::Try<t::Uint64<"id">> id;
+    t::Try<t::Bool<"ok">> ok;
+    t::Try<t::Null<"clear">> clear;
+    Nickname nickname;
+  } patch;
+  using W = hosq::json::CompactWriter<>;
+  hosq::Decoder<Reader> decoder;
+  EXPECT_EQ(encode<W>(patch), "{}");
+  ASSERT_TRUE(decoder
+                  .decode_document(
+                      patch, R"({"ok":false,"clear":null,"id":0,"nickname":""})")
+                  .is_ok());
+  ASSERT_TRUE(patch.id->has_value());
+  EXPECT_EQ(**patch.id, 0U);
+  EXPECT_EQ(encode<W>(patch),
+            R"({"id":0,"ok":false,"clear":null,"nickname":""})");
+
+  ASSERT_TRUE(decoder.decode_document(patch, "{}").is_ok());
+  EXPECT_EQ(decoder.decode_document(patch, R"({"id":7})").code,
+            hosq::ErrorCode::duplicate_member);
+  patch.id->reset();
+  EXPECT_EQ(decoder.decode_document(patch, R"({"id":1,"id":2})").code,
+            hosq::ErrorCode::duplicate_member);
+  EXPECT_EQ(*patch.id, 1U);
+
+  patch.nickname->reset();
+  EXPECT_EQ(
+      decoder.decode_document(patch, R"({"nickname":"a","nickname":"b"})").code,
+      hosq::ErrorCode::duplicate_member);
+  EXPECT_EQ(*patch.nickname, "a");
+}
+
+TEST(KeyedTypes, NamedDefaultsStoreOnceAndOmitAbsent) {
+  check_named_field_defaults<hosq::json::SimpleReader>();
+  check_named_field_defaults<hosq::json::FastReader<>>();
+}
+
+TEST(KeyedTypes, NamedContainersAndOptionalKeepValueEncoders) {
+  using NumberText = hosq::Elem<hosq::scan::scalar | hosq::decode::integer<int> |
+                                    hosq::store::assign,
+                                hosq::encode::number<int> | hosq::encode::value>;
+  struct Patch {
+    t::Try<t::Array<"ids", NumberText>> ids;
+    t::Try<t::Mapping<"scores", v::String, NumberText>> scores;
+    t::Optional<"n", NumberText> number;
+  } patch;
+  using W = hosq::json::CompactWriter<>;
+  EXPECT_EQ(encode<W>(patch), "{}");
+  ASSERT_TRUE(hosq::decode_document_into<hosq::json::FastReader<>>(
+                  patch, R"({"ids":[1],"scores":{"a":2},"n":3})")
+                  .is_ok());
+  EXPECT_EQ(encode<W>(patch), R"({"ids":["1"],"scores":{"a":"2"},"n":"3"})");
+}
+
+TEST(KeyedTypes, ExplicitFieldKeepsAssignmentPipeline) {
+  struct Schema {
+    t::Try<t::Field<"id", v::Uint64>> id;
+  } value;
+  ASSERT_TRUE(hosq::decode_document_into<hosq::json::FastReader<>>(
+                  value, R"({"id":1,"id":2})")
+                  .is_ok());
+  EXPECT_EQ(*value.id, 2U);
 }
 
 TEST(KeyedTypes, FieldKeepsCustomPipelineAndTryIdentity) {

@@ -36,7 +36,8 @@ TEST(Ergonomics, DereferenceAndArrowReachStorage) {
       hosq::decode_document_into<hosq::json::FastReader<>>(user, kJson).is_ok());
 
   EXPECT_EQ(*user->id, 42U);
-  EXPECT_EQ(user->ids->size(), 2U);
+  ASSERT_TRUE(user->ids->has_value());
+  EXPECT_EQ((*user->ids)->size(), 2U);
   EXPECT_EQ(*user->address->city, "Tokyo");
 }
 
@@ -55,13 +56,14 @@ TEST(Ergonomics, OptionalFieldDereferencesToOptional) {
 TEST(Ergonomics, MutationAndConstAccess) {
   ObjectValue<User> user;
   *user->id = 7;
-  user->ids->push_back(3);
+  user->ids->emplace().push_back(3);
   *user->address->city = "Osaka";
   const auto& cuser = user;
   EXPECT_EQ(*cuser->id, 7U);
-  EXPECT_EQ(cuser->ids->front(), 3U);
+  EXPECT_EQ((*cuser->ids)->front(), 3U);
   EXPECT_EQ(*cuser->address->city, "Osaka");
-  static_assert(std::is_const_v<std::remove_reference_t<decltype(*cuser->id)>>);
+  static_assert(
+      std::same_as<decltype(*cuser->id), const std::optional<std::uint64_t>&>);
 }
 
 TEST(Ergonomics, ScalarElemArrow) {
