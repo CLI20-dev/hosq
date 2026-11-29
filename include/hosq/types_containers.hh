@@ -39,7 +39,7 @@ using Mapping = Field<K, value::Mapping<KeyElem, ValueElem>>;
 /// A field that may be absent while decoding. A present value must match E,
 /// with no implicit null conversion.
 template <StringLiteral K, hosq::detail::ElemT E,
-          class Emit = encode::AlwaysEmit>
-using Optional = Field<K, value::Optional<E>, presence::Optional, Emit>;
+          FieldOptions Options = FieldOptions::none>
+using Optional = Field<K, value::Optional<E>, allow_missing | Options>;
 
 }  // namespace hosq::types

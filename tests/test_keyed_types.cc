@@ -64,9 +64,12 @@ struct User {
   t::Field<"address", ObjectValue<Address>> address;
   t::Mapping<"scores", v::String, v::Int64> scores;
 };
-static_assert(std::same_as<t::Optional<"nickname", v::String>,
+static_assert(std::same_as<
+              t::Optional<"nickname", v::String>,
+              t::Field<"nickname", v::Optional<v::String>, t::allow_missing>>);
+static_assert(std::same_as<t::Optional<"nickname", v::String, t::omit_absent>,
                            t::Field<"nickname", v::Optional<v::String>,
-                                    t::presence::Optional>>);
+                                    t::omit_absent | t::allow_missing>>);
 
 static_assert(!hosq::detail::TryT<t::Optional<"nickname", v::String>>);
 static_assert(hosq::detail::EntryT<t::Optional<"nickname", v::String>>);
@@ -145,7 +148,7 @@ TEST(KeyedTypes, FieldKeepsCustomPipelineAndTryIdentity) {
 
 TEST(FieldPresence, OptionalPolicyLeavesNullAcceptanceToValueCodec) {
   struct Schema {
-    t::Field<"nil", v::Optional<v::Null>, t::presence::Optional> nil;
+    t::Field<"nil", v::Optional<v::Null>, t::allow_missing> nil;
   };
   Schema value;
   ASSERT_TRUE(
@@ -158,14 +161,13 @@ TEST(FieldPresence, OptionalPolicyLeavesNullAcceptanceToValueCodec) {
 }
 
 TEST(FieldPresence, OmissionComposesWithTryAndCustomValueEncoder) {
-  using hosq::encode::OmitAbsent;
   using NumberText = hosq::Elem<hosq::scan::scalar | hosq::decode::integer<int> |
                                     hosq::store::once,
                                 hosq::encode::number<int> | hosq::encode::value>;
   struct Patch {
     t::Try<t::Uint64<"id">> id;
-    t::Try<t::Field<"n", NumberText, t::presence::Required, OmitAbsent>> n;
-    t::Optional<"note", v::String, OmitAbsent> note;
+    t::Try<t::Field<"n", NumberText, t::omit_absent>> n;
+    t::Optional<"note", v::String, t::omit_absent> note;
   } patch;
   using W = hosq::json::CompactWriter<>;
   ASSERT_TRUE(hosq::decode_document_into<hosq::json::FastReader<>>(
