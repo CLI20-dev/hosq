@@ -181,8 +181,8 @@ as their unkeyed counterparts.
 | --- | --- |
 | `t::Array<"ids", v::Uint64>` | A named array |
 | `t::Mapping<"scores", v::String, v::Int64>` | A named dynamic map |
-| `t::Optional<"nickname", v::String>` | `t::Field<"nickname", v::Optional<v::String>, t::presence::Optional>` |
-| `t::Optional<"nickname", v::String, encode::OmitAbsent>` | The same optional field, omitted on output when disengaged |
+| `t::Optional<"nickname", v::String>` | `t::Field<"nickname", v::Optional<v::String>, t::allow_missing>` |
+| `t::Optional<"nickname", v::String, t::omit_absent>` | The same optional field, omitted on output when disengaged |
 | `t::Field<"n", E>` | Exactly `hosq::Entry<hosq::Key<"n">, E>` |
 
 `t::Try` is a using declaration for the existing `hosq::Try` dispatch marker;
@@ -241,30 +241,32 @@ reorder pairs and `emplace_back(key, value)` to append. These operations preserv
 key/value correspondence. The legacy parallel-vector `Map` remains available
 for low-level pipeline scratch storage.
 
-Fields use `presence::Required` by default. `t::Optional<K, E>` combines
-optional presence with `std::optional` storage. In the key-based aggregate
-traversal, every field must be a Try candidate or an optional-presence field;
-a missing member preserves its existing storage. A present member must decode
-as `E`. If `E` accepts `null`, a decoded null engages the optional.
+The third argument of `t::Field` takes field options joined with `|`.
+Declaration-order decoding requires every key. In key-based aggregate
+traversal, every field must be a Try candidate or have `t::allow_missing`.
+A missing key preserves its existing storage. `t::Optional<K, E>` also
+supplies `std::optional` storage. A present member must decode as `E`.
+If `E` accepts `null`, a decoded null engages the optional.
 
 By default, encoding visits every field and an empty optional produces an
-error. Use `hosq::encode::OmitAbsent` to skip a member when its outer
+error. Use `t::omit_absent` to skip a member when its outer
 `std::optional` is empty. The field's value encoder handles every engaged
 value, including an empty string, `false`, or an explicit null.
 
 ```cpp
 struct Patch {
-  t::Optional<"name", v::String, hosq::encode::OmitAbsent> name;
-  t::Optional<"error", v::Null, hosq::encode::OmitAbsent> error;
+  t::Field<"name", v::Optional<v::String>, t::allow_missing | t::omit_absent>
+      name;
+  t::Optional<"error", v::Null, t::omit_absent> error;
 };
 Patch patch;                     // JSON: {}
 patch.error->emplace(nullptr);   // JSON: {"error":null}
 *patch.name = "";                // JSON: {"name":"","error":null}
 ```
 
-`t::Optional<K, E, Emit>` expands to
-`t::Field<K, v::Optional<E>, t::presence::Optional, Emit>`.
-Use the fourth argument of `Field` directly with a custom Elem backed by
+`t::Optional<K, E, Options>` expands to
+`t::Field<K, v::Optional<E>, t::allow_missing | Options>`.
+Use `t::omit_absent` directly with any field whose Elem stores a
 `std::optional`, including one that uses `store::once`.
 
 Mapping key comparisons use decoded values, compare nested object members
@@ -552,7 +554,7 @@ and nested schemas, subject to each format's restrictions. The extended
 values follow the [format support table](#extended-values-and-format-support).
 Encoding an empty optional as a value, a valueless variant, an unsupported
 value, or `noop_encoder` produces an error. For an object field with
-`encode::OmitAbsent`, the encoder checks presence before writing the key.
+`t::omit_absent`, the encoder checks presence before writing the key.
 An engaged null therefore reaches the writer: JSON, BSON, and MessagePack emit
 null, and TOML reports `unsupported_type`.
 
@@ -748,10 +750,10 @@ state; invalid new input may produce a new error. `Decoder::decode` and
 `Decoder::decode_document` reset their internal Reader for each new input, as
 do the `decode_into` and `decode_document_into` convenience functions.
 
-Encoding an all-`Try` aggregate follows each wrapped field's emission policy.
-The default, `encode::AlwaysEmit`, writes even fields missing during decoding
-and reports an error for empty optional values. `Try` itself does not track
-presence or choose an alternative to emit.
+Encoding an all-`Try` aggregate follows each wrapped field's options. By
+default, the encoder visits every field and reports an error for empty optional
+values. A field with `t::omit_absent` skips an empty optional before writing its
+key.
 
 Matching is a distinct pipeline effect. `match::literal<V>` and
 `match::predicate<F>` produce library-controlled `MatchResult<T>` values;

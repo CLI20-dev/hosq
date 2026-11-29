@@ -160,7 +160,9 @@ auto expect_wire(const T& value, const std::string& expected) -> void {
 TEST(EncodeFormats, OmitAbsentDistinguishesMissingNullAndFalse) {
   using Nullable = Leaf<std::variant<std::nullptr_t, bool>>;
   struct Patch {
-    types::Optional<"x", Nullable, encode::OmitAbsent> x;
+    types::Field<"x", types::value::Optional<Nullable>,
+                 types::allow_missing | types::omit_absent>
+        x;
   } patch;
 
   expect_wire<json::CompactWriter<>>(patch, "{}");

@@ -273,13 +273,13 @@ int main() {
 #elif HOSQ_MATCH_CASE == 39
   using OptionalCandidate = Elem<integer_match | store::once, encode::value>;
   struct Schema {
-    types::Field<"n", OptionalCandidate, types::presence::Optional> value;
+    types::Field<"n", OptionalCandidate, types::allow_missing> value;
   } value;
   (void)decode_into<Reader>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 40
   using OptionalCandidate = Elem<integer_match | store::once, encode::value>;
   struct Schema {
-    types::Field<"n", OptionalCandidate, types::presence::Optional> value;
+    types::Field<"n", OptionalCandidate, types::allow_missing> value;
     Try<Entry<Key<"m">, v::Int64>> other;
   } value;
   (void)decode_into<Reader>(value, R"({"n":1,"m":2})");
@@ -295,7 +295,7 @@ int main() {
                store::once,
            encode::value>;
   struct Schema {
-    types::Field<"n", OptionalReaderSpecific, types::presence::Optional> value;
+    types::Field<"n", OptionalReaderSpecific, types::allow_missing> value;
   } value;
   (void)decode_into<json::FastReader<>>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 43

@@ -73,6 +73,9 @@ concept ConstKeyEntryT = IsConstKeyEntry<std::remove_cvref_t<T>>::value;
 template <class T>
 struct IsOptionalField : std::false_type {};
 
+template <class T>
+struct IsOmitAbsentField : std::false_type {};
+
 template <class... Ts>
 struct EntryTuple<std::tuple<Ts...>>
     : std::bool_constant<(sizeof...(Ts) > 0) && (EntryT<Ts> && ...) &&
