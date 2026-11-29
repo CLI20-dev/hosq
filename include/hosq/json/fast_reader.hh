@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <charconv>
@@ -10,6 +11,7 @@
 
 #include "hosq/context.hh"
 #include "hosq/detail/compiler.hh"
+#include "hosq/entry.hh"
 #include "hosq/error.hh"
 #include "hosq/json/scalar_codec.hh"
 #include "hosq/meta_match.hh"
@@ -18,6 +20,12 @@
 #include "hosq/reader_base.hh"
 
 namespace hosq::json::detail {
+constexpr auto plain_member_key(std::string_view key) -> bool {
+  for (unsigned char c : key)
+    if (c < 0x20 || c >= 0x80 || c == '"' || c == '\\') return false;
+  return true;
+}
+
 // EntryInput only constructs this tag after proving the scalar member prefix.
 // The key and scan phase are compile-time facts; there is no runtime payload.
 template <class Reader, StringLiteral Key, bool Scanned = false>
@@ -272,15 +280,10 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
   }
 
   template <StringLiteral Key>
-  HOSQ_ALWAYS_INLINE const char* const_member_start(const state_type& st) const {
-    constexpr bool plain = [] {
-      for (std::size_t i = 0; i < Key.size(); ++i) {
-        const unsigned char c = Key.value[i];
-        if (c < 0x20 || c >= 0x80 || c == '"' || c == '\\') return false;
-      }
-      return true;
-    }();
-    if constexpr (!plain) return nullptr;
+  HOSQ_ALWAYS_INLINE auto const_member_start(
+      const state_type& st, const char** key_end = nullptr) const -> const
+      char* {
+    if constexpr (!detail::plain_member_key(Key.view())) return nullptr;
     if (st.error_flag || !in_object(st)) return nullptr;
     const char* p = st.pos;
     const bool comma = st.expect == JsonFastExpect::comma_delimiter;
@@ -303,6 +306,7 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
                : std::memcmp(p, punctuated.data() + 1, punctuated.size() - 1) ==
                      0)) {
       p += prefix_size;
+      if (key_end) *key_end = p - 1;
     } else {
       if (comma) {
         if (!skip_whitespace(p, st.end) || *p != ',') return nullptr;
@@ -314,11 +318,55 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
           std::memcmp(p, punctuated.data() + 1, quoted_size) != 0)
         return nullptr;
       p += quoted_size;
+      if (key_end) *key_end = p;
       if (!skip_whitespace(p, st.end) || *p != ':') return nullptr;
       ++p;
     }
     if (!skip_whitespace(p, st.end)) return nullptr;
     return p;
+  }
+
+  friend struct ext::EntryInput<FastReader>;
+
+  static consteval auto builtin_member_skip() -> bool {
+    if constexpr (requires {
+                    typename ext::ScanScalar<FastReader>::member_skip_reader;
+                    typename ext::DecodeSkipValue<
+                        FastReader>::member_skip_reader;
+                  }) {
+      return std::same_as<
+                 typename ext::ScanScalar<FastReader>::member_skip_reader,
+                 FastReader> &&
+             std::same_as<
+                 typename ext::DecodeSkipValue<FastReader>::member_skip_reader,
+                 FastReader>;
+    }
+    return false;
+  }
+
+  HOSQ_ALWAYS_INLINE auto projection_key(const state_type& st) const -> const
+      char* {
+    if (st.error_flag || !in_object(st)) return nullptr;
+    const char* p = st.pos;
+    if (st.expect == JsonFastExpect::comma_delimiter) {
+      if (st.current.length == unresolved_length ||
+          !skip_whitespace(p, st.end) || *p != ',')
+        return nullptr;
+      ++p;
+    } else if (st.expect != JsonFastExpect::key_or_end)
+      return nullptr;
+    if (!skip_whitespace(p, st.end) || *p != '"') return nullptr;
+    return p + 1;
+  }
+
+  HOSQ_ALWAYS_INLINE auto select_projection_key(state_type& st,
+                                                const char* first,
+                                                std::size_t length) const
+      -> void {
+    st.current = make_tok(off(st, first), length, TokenType::Scalar, kStrCtx);
+    st.pos = first + length + 1;
+    st.expect = JsonFastExpect::colon_delimiter;
+    clear_success_error(st);
   }
 
  public:
@@ -351,13 +399,18 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
   }
 
   // A hit establishes the pending-member phase encoded by MemberInput.
-  // No key or scalar token is materialized until its consumer needs one.
-  template <StringLiteral Key>
+  // Projected entries expose the same resolved key as regular Try dispatch.
+  template <StringLiteral Key, bool Projected = false>
   HOSQ_ALWAYS_INLINE bool begin_const_scalar_member(state_type& st) const {
-    const char* p = const_member_start<Key>(st);
+    const char* key_end;
+    const char* p = const_member_start<Key>(st, Projected ? &key_end : nullptr);
     if (!p ||
         (*p != '"' && !is_num_start(*p) && *p != 't' && *p != 'f' && *p != 'n'))
       return false;
+    if constexpr (Projected) {
+      // Match the key state exposed to the ordinary matched-member pipeline.
+      select_projection_key(st, key_end - 1 - Key.size(), Key.size());
+    }
     st.pos = p;
     return true;
   }
@@ -536,31 +589,8 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
   HOSQ_ALWAYS_INLINE bool match_const_key(
       state_type& st, std::tuple<Handlers...>& handlers, ScanKey scan_key,
       std::bool_constant<DeferredKey>) const {
-    constexpr bool builtin_skip = [] {
-      if constexpr (requires {
-                      typename ext::ScanScalar<FastReader>::member_skip_reader;
-                      typename ext::DecodeSkipValue<
-                          FastReader>::member_skip_reader;
-                    }) {
-        return std::same_as<
-                   typename ext::ScanScalar<FastReader>::member_skip_reader,
-                   FastReader> &&
-               std::same_as<
-                   typename ext::DecodeSkipValue<FastReader>::member_skip_reader,
-                   FastReader>;
-      }
-      return false;
-    }();
-    constexpr bool plain_keys = [] {
-      return (([] {
-                for (unsigned char c : Handlers::view()) {
-                  if (c < 0x20 || c >= 0x80 || c == '"' || c == '\\')
-                    return false;
-                }
-                return true;
-              }()) &&
-              ...);
-    }();
+    constexpr bool plain_keys =
+        (detail::plain_member_key(Handlers::view()) && ...);
     if constexpr (plain_keys) {
       auto& tok = st.current;
       if (!st.error_flag && tok.type == TokenType::Scalar &&
@@ -578,7 +608,7 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
             // Only the standard skip pair permits bypassing its callbacks.
             // Continue at the next key; a final member or uncertain prefix
             // stays on the ordinary path, including its exact error handling.
-            if constexpr (builtin_skip) {
+            if constexpr (builtin_member_skip()) {
               if (try_skip_scalar_member(st)) continue;
             }
           } else {
@@ -611,7 +641,10 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
       uint64_t number = 0;
       if constexpr (sizeof(T) >= 4 &&
                     std::endian::native == std::endian::little) {
-        while (padding_bytes >= 8 || end - p >= 8) {
+        // Every group within digits10 fits without an overflow check.
+        for (int group_index = 0;
+             group_index < std::numeric_limits<T>::digits10 / 8; ++group_index) {
+          if (padding_bytes < 8 && end - p < 8) break;
           uint64_t bytes;
           std::memcpy(&bytes, p, 8);
           if (((bytes + 0x4646464646464646ULL) |
@@ -622,21 +655,30 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
           group = (group * 10 + (group >> 8)) & 0x00ff00ff00ff00ffULL;
           group = (group * 100 + (group >> 16)) & 0x0000ffff0000ffffULL;
           group = (group * 10000 + (group >> 32)) & 0xffffffffULL;
-          if (number > (limit - group) / 100000000ULL)
-            return hosq::detail::number_from_chars<T, true>(first, end, out);
           number = number * 100000000ULL + group;
           p += 8;
         }
       }
-      while (Padding != InputPadding::none || p != end) {
+      constexpr int safe_digits = std::numeric_limits<T>::digits10;
+      // One more digit can still fit. Leave longer runs (including leading
+      // zeroes) to the backend without scanning them twice.
+      const char* stop =
+          digits + std::min<std::ptrdiff_t>(end - digits, safe_digits + 1);
+      uint64_t prefix = number;
+      while (p != stop) {
         const auto digit = unsigned(static_cast<unsigned char>(*p)) - '0';
         if (digit > 9) break;
-        if (number > limit / 10 || (number == limit / 10 && digit > limit % 10))
-          return hosq::detail::number_from_chars<T, true>(first, end, out);
+        prefix = number;
         number = number * 10 + digit;
         ++p;
       }
-      if (p == digits)
+      const auto count = p - digits;
+      // At the first possibly overflowing length the prefix still fits.
+      if (count == 0 ||
+          (count > safe_digits &&
+           ((p != end && unsigned(static_cast<unsigned char>(*p)) - '0' <= 9) ||
+            prefix > limit / 10 ||
+            (prefix == limit / 10 && unsigned(p[-1] - '0') > limit % 10))))
         return hosq::detail::number_from_chars<T, true>(first, end, out);
       if constexpr (std::is_signed_v<T>) {
         if (negative && number != 0)
@@ -1469,6 +1511,71 @@ struct DecodeSkipValue<hosq::json::FastReader<MaxDepth, Padding, Mode>> {
         .code = code, .offset = offset, .detail = detail};
   }
 
+  // Return the first bracket outside a quoted string, or end. Each byte of
+  // the classification word holds three independent flags. Multiplication by
+  // 0x0101... sums the quote flags up to each lane; the low bits give parity.
+  static HOSQ_ALWAYS_INLINE auto next_bracket(const char* p, const char* end)
+      -> const char* {
+    const auto bracket = [](unsigned char c) {
+      const auto folded = c | 0x20;
+      return folded == '{' || folded == '}';
+    };
+    while (p != end) {
+      if (bracket(*p)) return p;
+      if constexpr (std::endian::native == std::endian::little) {
+        constexpr uint64_t lanes = 0x0101010101010101ULL;
+        bool quoted = false;
+        while (end - p >= 8) {
+          // Bytes from ',' through '9' include digits and numeric separators.
+          // None affect quoting or nesting, including inside a string.
+          if (end - p >= 16) {
+            std::array<unsigned char, 16> bytes;
+            std::memcpy(bytes.data(), p, bytes.size());
+            unsigned char maximum = 0;
+            for (const auto c : bytes)
+              maximum = std::max(maximum, static_cast<unsigned char>(c - ','));
+            if (maximum <= '9' - ',') {
+              p += bytes.size();
+              continue;
+            }
+          }
+          std::array<unsigned char, 8> flags;
+          std::memcpy(flags.data(), p, flags.size());
+#if defined(__clang__)
+#pragma clang loop unroll(disable)
+#endif
+          for (auto& c : flags)
+            c = (c == '"') | (bracket(c) << 1) | ((c == '\\') << 2);
+          const auto word = std::bit_cast<uint64_t>(flags);
+          if (word & (lanes << 2)) break;
+          const auto parity = ((word & lanes) * lanes) ^ -uint64_t(quoted);
+          const auto outside = (word >> 1) & lanes & ~parity;
+          if (outside) return p + std::countr_zero(outside) / 8;
+          quoted = (parity >> 56) & 1;
+          p += 8;
+        }
+        if (quoted) {
+          p = Reader::string_end(p, end);
+          if (p == end) break;
+          ++p;
+          continue;
+        }
+      }
+      // Handle an escape-containing block or a short tail. string_end
+      // consumes escape pairs, even if one straddles the block boundary.
+      const char* stop = p + std::min<std::ptrdiff_t>(end - p, 8);
+      while (p < stop) {
+        if (bracket(*p)) return p;
+        if (*p++ == '"') {
+          p = Reader::string_end(p, end);
+          if (p == end) return end;
+          ++p;
+        }
+      }
+    }
+    return end;
+  }
+
   template <class T, TryPhase Phase>
   static HOSQ_ALWAYS_INLINE auto skip_container(
       DecodeContext<T, Reader, Phase>& ctx, TokenType expected_type,
@@ -1490,167 +1597,36 @@ struct DecodeSkipValue<hosq::json::FastReader<MaxDepth, Padding, Mode>> {
     std::array<char, MaxDepth> close_stack;
     std::size_t depth = 1;
     const char* p = st.pos;
-    // The reader owns the whitespace hint and keeps all mode fallbacks valid.
-    const auto spaces = [&]() { (void)Reader::skip_whitespace(p, st.end); };
-    if (expected_close == '}') goto key_begin;
-    goto value_begin;
-
-  key_begin:
-    spaces();
-    if (p >= st.end) [[unlikely]]
-      goto eof;
-    if (*p != '"') goto scan_value;
-    p = Reader::string_end(p + 1, st.end);
-    if (p == st.end) [[unlikely]]
-      goto eof;
-    ++p;
-    // Consume the common key separator before entering generic whitespace
-    // handling. value_begin still accepts any additional whitespace.
-    if (Padding != hosq::json::InputPadding::none || st.end - p >= 2) {
-      if (std::memcmp(p, ": ", 2) == 0) {
-        p += 2;
-        goto value_begin;
+    while ((p = next_bracket(p, st.end)) != st.end) {
+      const char c = *p++;
+      if (c == '{' || c == '[') {
+        if (depth >= MaxDepth) [[unlikely]] {
+          skip_error(st, ErrorCode::depth_limit_exceeded,
+                     static_cast<std::size_t>(p - 1 - st.begin),
+                     c == '{' ? "fast skip object depth limit"
+                              : "fast skip array depth limit");
+          return;
+        }
+        close_stack[depth - 1] = expected_close;
+        ++depth;
+        expected_close = c == '{' ? '}' : ']';
+      } else {
+        if (c != expected_close) [[unlikely]] {
+          skip_error(st, ErrorCode::unexpected_token,
+                     static_cast<std::size_t>(p - 1 - st.begin),
+                     "fast skip found mismatched container close");
+          return;
+        }
+        if (--depth == 0) {
+          st.pos = p;
+          st.expect = hosq::json::JsonFastExpect::comma_delimiter;
+          if (st.ctx_size > 0) --st.ctx_size;
+          return;
+        }
+        expected_close = close_stack[depth - 1];
       }
     }
-    spaces();
-    if (p >= st.end) [[unlikely]]
-      goto eof;
-    if (*p != ':') goto scan_value;
-    ++p;
 
-  value_begin:
-    spaces();
-    if (p >= st.end) [[unlikely]]
-      goto eof;
-    if (*p == '"') {
-      p = Reader::string_end(p + 1, st.end);
-      if (p == st.end) [[unlikely]]
-        goto eof;
-      ++p;
-      goto value_end;
-    }
-    if (*p == '{') {
-      ++p;
-      goto push_object;
-    }
-    if (*p == '[') {
-      ++p;
-      goto push_array;
-    }
-    if (Padding != hosq::json::InputPadding::none || st.end - p >= 4) {
-      if (std::memcmp(p, "true", 4) == 0 || std::memcmp(p, "null", 4) == 0) {
-        p += 4;
-        goto value_end;
-      }
-      if (*p == 'f' &&
-          (Padding != hosq::json::InputPadding::none || st.end - p >= 5) &&
-          std::memcmp(p + 1, "alse", 4) == 0) {
-        p += 5;
-        goto value_end;
-      }
-    }
-    // A numeric run can contain no nesting delimiters or string escapes.
-    if ((*p >= '0' && *p <= '9') || *p == '-') {
-      do {
-        ++p;
-      } while (p < st.end && ((*p >= '0' && *p <= '9') || *p == '.' ||
-                              *p == 'e' || *p == 'E' || *p == '+' || *p == '-'));
-      goto value_end;
-    }
-    goto scan_value;
-
-  value_end:
-    // A comma followed by a newline already completes the value separator.
-    // The destination still handles indentation and any other whitespace.
-    if (Padding != hosq::json::InputPadding::none || st.end - p >= 2) {
-      if (std::memcmp(p, ",\n", 2) == 0) {
-        p += 2;
-        goto comma_consumed;
-      }
-    }
-    spaces();
-    if (p >= st.end) [[unlikely]]
-      goto eof;
-    if (*p == ',') {
-      ++p;
-    comma_consumed:
-      if (expected_close == '}') goto key_begin;
-      goto value_begin;
-    }
-    if (*p == '}' || *p == ']') {
-      ++p;
-      goto pop_container;
-    }
-    goto scan_value;
-
-  scan_value:
-    if (p >= st.end) goto eof;
-
-    switch (*p++) {
-      case '"':
-        goto scan_string_value;
-      case '{':
-        goto push_object;
-      case '[':
-        goto push_array;
-      case '}':
-      case ']':
-        goto pop_container;
-      default:
-        goto scan_value;
-    }
-
-  scan_string_value:
-    p = Reader::string_end(p, st.end);
-    if (p == st.end) goto eof;
-    ++p;
-    goto scan_value;
-
-  push_object:
-    if (depth >= MaxDepth) [[unlikely]] {
-      skip_error(st, ErrorCode::depth_limit_exceeded,
-                 static_cast<std::size_t>((p - 1) - st.begin),
-                 "fast skip object depth limit");
-      return;
-    }
-    close_stack[depth - 1] = expected_close;
-    ++depth;
-    expected_close = '}';
-    goto key_begin;
-
-  push_array:
-    if (depth >= MaxDepth) [[unlikely]] {
-      skip_error(st, ErrorCode::depth_limit_exceeded,
-                 static_cast<std::size_t>((p - 1) - st.begin),
-                 "fast skip array depth limit");
-      return;
-    }
-    close_stack[depth - 1] = expected_close;
-    ++depth;
-    expected_close = ']';
-    goto value_begin;
-
-  pop_container:
-    if (*(p - 1) != expected_close) [[unlikely]] {
-      skip_error(st, ErrorCode::unexpected_token,
-                 static_cast<std::size_t>((p - 1) - st.begin),
-                 "fast skip found mismatched container close");
-      return;
-    }
-    --depth;
-    if (depth != 0) {
-      expected_close = close_stack[depth - 1];
-      goto value_end;
-    }
-
-    st.pos = p;
-    st.expect = hosq::json::JsonFastExpect::comma_delimiter;
-    if (st.ctx_size > 0) {
-      --st.ctx_size;
-    }
-    return;
-
-  eof:
     skip_error(st, ErrorCode::unexpected_eof,
                static_cast<std::size_t>(st.end - st.begin),
                "fast skip reached EOF inside container");
@@ -1902,12 +1878,12 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
     return std::same_as<std::remove_cvref_t<decltype(First)>,
                         scan::detail::ScanScalar>;
   }
-  template <StringLiteral Key, bool Matched = false, class Value>
-  HOSQ_ALWAYS_INLINE bool decode(Value& value, Reader& reader,
-                                 typename Reader::state_type& state) const {
+  template <StringLiteral Key, TryPhase Phase, class Value, class Prepare>
+  static HOSQ_ALWAYS_INLINE auto decode_scalar(
+      Value& value, Reader& reader, typename Reader::state_type& state,
+      Prepare prepare) -> bool {
     using Pipe = typename Value::decoder_type;
-    using Ctx = DecodeContext<typename Value::storage_type, Reader,
-                              Matched ? TryPhase::first : TryPhase::normal>;
+    using Ctx = DecodeContext<typename Value::storage_type, Reader, Phase>;
     using Tag = json::detail::MemberInput<Reader, Key>;
     if constexpr (accepts(static_cast<Pipe*>(nullptr))) {
       constexpr bool use_const = Value::template decoder_const_invokable<Ctx>;
@@ -1920,12 +1896,7 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
             typename Pipe::template final_output_type<Tag, ActiveContext>;
         // A matching effect may not disappear through this void fast path.
         if constexpr (!std::same_as<Result, void>) return false;
-        if constexpr (Matched) {
-          if (!reader.begin_matched_scalar_member(state)) return false;
-        } else {
-          if (!reader.template begin_const_scalar_member<Key>(state))
-            return false;
-        }
+        if (!prepare()) return false;
         Ctx ctx{value.storage(), reader, state};
         if constexpr (use_const)
           (void)Pipe::invoke(Tag{}, static_cast<const Ctx&>(ctx));
@@ -1936,6 +1907,100 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
     }
     return false;
   }
+  template <StringLiteral Key, bool Matched = false, class Value>
+  HOSQ_ALWAYS_INLINE bool decode(Value& value, Reader& reader,
+                                 typename Reader::state_type& state) const {
+    return decode_scalar<Key, Matched ? TryPhase::first : TryPhase::normal>(
+        value, reader, state, [&] {
+          if constexpr (Matched)
+            return reader.begin_matched_scalar_member(state);
+          else
+            return reader.template begin_const_scalar_member<Key>(state);
+        });
+  }
+
+  template <bool Matched, class Item>
+  static HOSQ_ALWAYS_INLINE auto decode_projected_member(
+      Item& item, Reader& reader, typename Reader::state_type& state,
+      const char* first = nullptr) -> bool {
+    using Entry = ::hosq::detail::try_base_t<Item>;
+    constexpr auto key = Entry::key_literal;
+    using Value = typename Entry::value_type;
+    using Ctx =
+        DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
+    auto& value = ::hosq::detail::EntryAccess::value_elem(item);
+    if constexpr (std::is_void_v<decltype(value.decode(std::declval<Ctx&>()))>) {
+      if constexpr (Matched)
+        reader.select_projection_key(state, first, key.size());
+      if (!decode_scalar<key, TryPhase::first>(value, reader, state, [&] {
+            if constexpr (Matched)
+              return reader.begin_matched_scalar_member(state);
+            else
+              return reader.template begin_const_scalar_member<key, true>(state);
+          })) {
+        if constexpr (Matched) {
+          if (!hosq::next_token<ReadPosition::member_value>(reader, state))
+            return false;
+        } else if (!reader.template try_read_const_member<key>(state))
+          return false;
+        Ctx ctx{value.storage(), reader, state};
+        value.decode(ctx);
+      }
+      return ::hosq::detail::reader_error(reader, state).is_ok();
+    } else {
+      // Leave rejecting pipelines to normal Try dispatch and checkpointing.
+      return false;
+    }
+  }
+
+  template <class... Entries>
+  auto decode_projection_members(std::tuple<Entries&...>& entries,
+                                 Reader& reader,
+                                 typename Reader::state_type& state) const
+      -> void {
+    if constexpr ((json::detail::plain_member_key(
+                       ::hosq::detail::try_base_t<Entries>::key_literal
+                           .view()) &&
+                   ...)) {
+      std::apply(
+          [&](auto&... item) {
+            (void)(decode_projected_member<false>(item, reader, state) && ...);
+          },
+          entries);
+
+      // After the ordered prefix, dispatch directly from the source key.
+      // A rejected candidate or custom skip stays at the original cursor.
+      const char* key;
+      bool consumed;
+      auto make_handler = [&](auto& item) {
+        using Entry = ::hosq::detail::try_base_t<decltype(item)>;
+        return meta::make_handler<Entry::key_literal>(
+            [&]() HOSQ_ALWAYS_INLINE_ATTR {
+              consumed = decode_projected_member<true>(item, reader, state, key);
+            });
+      };
+      auto handlers = std::apply(
+          [&](auto&... item) { return std::tuple{make_handler(item)...}; },
+          entries);
+      while (::hosq::detail::reader_error(reader, state).is_ok() &&
+             (key = reader.projection_key(state))) {
+        if (meta::match_terminated<'"'>(std::string_view(key, state.end - key),
+                                        handlers, [](std::size_t) {})) {
+          if (!consumed) break;
+        } else if constexpr (Reader::builtin_member_skip()) {
+          const char* end = Reader::string_end(key, state.end);
+          if (end == state.end) break;
+          reader.select_projection_key(state, key, end - key);
+          if (!hosq::next_token<ReadPosition::member_value>(reader, state))
+            break;
+          DecodeContext<void, Reader, TryPhase::first> ctx{reader, state};
+          ext::DecodeSkipValue<Reader>{}(ctx);
+        } else
+          break;
+      }
+    }
+  }
+
   template <StringLiteral Key, class Value>
   HOSQ_ALWAYS_INLINE bool decode_matched(
       Value& value, Reader& reader, typename Reader::state_type& state) const {
@@ -1970,7 +2035,47 @@ namespace hosq::ext {
 template <std::size_t Depth, json::InputPadding Padding,
           json::WhitespaceMode Mode>
 struct DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode>>
-    : json::detail::SemanticScalarCodec {};
+    : json::detail::SemanticScalarCodec {
+  using json::detail::SemanticScalarCodec::operator();
+
+  template <class View, class Context>
+  auto operator()(const View& view, const Context& ctx,
+                  SemanticNumber& output) const -> bool {
+    const auto& state = ctx.reader_state();
+    const auto& token = ctx.reader().current_token(state);
+    if (output.requested == SemanticNumber::Category::integer &&
+        !::hosq::detail::reader_error(ctx.reader(), state) &&
+        token.type == TokenType::Scalar &&
+        token.context == static_cast<std::uint8_t>(JsonTokenContext::literal) &&
+        token.length != unresolved_length && token.length != 0) {
+      const char* first = state.begin + token.offset;
+      const char* end = first + token.length;
+      const bool negative = *first == '-';
+      const char* digits = first + negative;
+      if (digits != end && ((*digits >= '1' && *digits <= '9') ||
+                            (*digits == '0' && end - digits == 1))) {
+        // Consuming the complete token proves the remaining integer grammar.
+        // Use bounded reads: this slice may end inside a padded document.
+        auto parse = [&](auto value) {
+          const auto result =
+              json::FastReader<>::parse_number(first, end, value);
+          if (result.ec != std::errc{} || result.ptr != end) return false;
+          output.value = value;
+          return true;
+        };
+        if (negative) {
+          if (parse(std::int64_t{})) {
+            output.negative_integer = true;
+            return true;
+          }
+        } else if (parse(std::uint64_t{})) {
+          return true;
+        }
+      }
+    }
+    return json::detail::SemanticScalarCodec::operator()(view, ctx, output);
+  }
+};
 }  // namespace hosq::ext
 
 namespace hosq::ext {

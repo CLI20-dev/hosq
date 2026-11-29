@@ -8,11 +8,11 @@
 #include <cstdlib>
 #include <glaze/glaze.hpp>
 #include <iostream>
-#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "compact_input.hh"
 #include "hosq/hosq.hh"
 #include "hosq/json/fast_reader.hh"
 
@@ -23,30 +23,7 @@ static_assert(glz::version.major == 8 && glz::version.minor == 3 &&
 
 namespace all_fields {
 
-auto make_input(std::size_t rows) -> std::string {
-  std::string json{"["};
-  json.reserve(rows * 112);
-  std::mt19937_64 generator{0x8f3c5a1d7b9246e0ULL};
-  for (std::size_t i = 0; i < rows; ++i) {
-    if (i != 0) json.push_back(',');
-    json += R"({"id":)" + std::to_string(generator());
-    json += R"(,"payload":{"name":"record-)" + std::to_string(generator());
-    json += R"(","count":)" + std::to_string(generator());
-    json += R"(,"ratio":)" + std::to_string(generator() % 100'000'000 / 100.0);
-    json += R"(,"ok":)";
-    json += (generator() & 1) != 0 ? "true" : "false";
-    json += R"(,"none":null,"values":[)";
-    for (std::size_t value = 0; value < 4; ++value) {
-      if (value != 0) json.push_back(',');
-      json += std::to_string(generator());
-    }
-    json += "]}}";
-  }
-  json.push_back(']');
-  return json;
-}
-
-std::string input = make_input(2048);
+std::string input = comparison::make_compact_input(2048);
 
 struct GlazePayload {
   std::string_view name;

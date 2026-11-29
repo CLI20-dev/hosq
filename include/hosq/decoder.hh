@@ -767,6 +767,18 @@ class Decoder<R> {
     }();
     bool matched = true;
 
+    // The reader can consume projected members while the standard skip pair
+    // is active. Resume normal dispatch at the first unhandled member.
+    if constexpr (const_key_tuple_size > 0 && deferred_key && requires {
+                    ext::EntryInput<R>{}.decode_projection_members(
+                        const_key_entries, reader, reader_state);
+                  }) {
+      ext::EntryInput<R>{}.decode_projection_members(const_key_entries, reader,
+                                                     reader_state);
+      if (detail::reader_error(reader, reader_state))
+        return detail::reader_error(reader, reader_state);
+    }
+
     while (matched) [[likely]] {
       if (!hosq::next_token<Expect::next_member_or_end>(reader, reader_state))
           [[unlikely]] {

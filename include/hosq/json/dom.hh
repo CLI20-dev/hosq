@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -23,67 +24,205 @@ template <bool Indexed, std::size_t MaxDepth>
 class BasicDom;
 
 namespace detail {
-struct DomEntry {
-  std::string pointer;
-  ValueRange range;
+struct SourceRange {
+  std::size_t offset;
+  std::size_t length;
 };
+
+struct DomNode {
+  SourceRange range{};
+  std::size_t first = 0;
+  std::size_t count = 0;
+};
+
+struct DomMember {
+  DomNode node;
+  SourceRange name;
+};
+
+inline constexpr std::size_t dom_linear_limit = 8;
 
 struct DomData {
   std::string input;
-  ValueRange root{};
-  std::vector<DomEntry> index;
+  DomNode root{};
 };
 
-inline auto append_pointer_token(std::string& pointer, std::string_view token)
-    -> void {
-  pointer += '/';
-  for (char c : token) {
-    if (c == '~')
-      pointer += "~0";
-    else if (c == '/')
-      pointer += "~1";
-    else
-      pointer += c;
-  }
-}
+struct IndexedDomData : DomData {
+  std::vector<DomNode> elements;
+  std::vector<DomMember> members;
+  std::string names;
 
-inline auto dom_pointer(const ErrorPath& path) -> std::string {
-  std::string pointer;
-  for (const auto& part : path) {
-    if (part.has_name)
-      append_pointer_token(pointer, part.name);
-    else
-      append_pointer_token(pointer, std::to_string(part.index));
+  auto member_name(const DomMember& member) const -> std::string_view {
+    return std::string_view(names).substr(member.name.offset,
+                                          member.name.length);
   }
-  return pointer;
-}
+
+  template <class R>
+  auto read(R& reader, typename R::state_type& state, std::size_t max_depth)
+      -> bool {
+    // Each completed container publishes one contiguous span of children.
+    // Siblings at the same depth reuse their staging vector.
+    std::vector<std::vector<DomMember>> pending;
+    return visit_validated_value(
+        reader, state,
+        [&](auto parents, ValueRange range) {
+          DomNode node{{range.offset, range.length}};
+          const auto depth = parents.size();
+          if (depth < pending.size() && !pending[depth].empty()) {
+            auto& group = pending[depth];
+            node.count = group.size();
+            if (range.type == TokenType::ArrayBegin) {
+              node.first = elements.size();
+              for (const auto& entry : group) elements.push_back(entry.node);
+            } else {
+              if (group.size() > dom_linear_limit)
+                std::sort(group.begin(), group.end(),
+                          [&](const auto& a, const auto& b) {
+                            return member_name(a) < member_name(b);
+                          });
+              node.first = members.size();
+              for (const auto& member : group) members.push_back(member);
+            }
+            group.clear();
+          }
+          if (depth) {
+            if (depth > pending.size()) pending.resize(depth);
+            const auto name = parents.back().name;
+            pending[depth - 1].push_back({node, {names.size(), name.size()}});
+            names.append(name);
+            return;
+          }
+          root = node;
+        },
+        max_depth);
+  }
+};
+
+// A preorder entry covers one source value. next is the tape position
+// immediately after its subtree, including for empty containers and scalars.
+struct TapeEntry {
+  SourceRange range;
+  std::size_t next;
+};
+
+struct DeferredDomData : DomData {
+  static constexpr std::size_t stride = 32;
+  std::vector<TapeEntry> tape;
+  std::unordered_map<std::size_t, std::vector<std::size_t>> array_samples;
+
+  template <class R>
+  auto read(R& reader, typename R::state_type& state, std::size_t max_depth)
+      -> bool {
+    std::vector<std::size_t> open;
+    return visit_validated_value(
+        reader, state,
+        [&](auto parents, ValueRange range) {
+          // The validator reports completed values in postorder. Reserve each
+          // ancestor at its first descendant and patch its link at its close.
+          while (open.size() < parents.size()) {
+            open.push_back(tape.size());
+            tape.emplace_back();
+          }
+          SourceRange source{range.offset, range.length};
+          std::size_t slot;
+          if (open.size() == parents.size()) {
+            slot = tape.size();
+            tape.push_back({source, slot + 1});
+          } else {
+            slot = open.back();
+            open.pop_back();
+            tape[slot] = {source, tape.size()};
+          }
+          if (parents.empty()) {
+            root.range = source;
+          } else {
+            const auto& parent = parents.back();
+            if (parent.begin.type == TokenType::ArrayBegin && parent.index &&
+                parent.index % stride == 0)
+              array_samples[open.back()].push_back(slot);
+          }
+        },
+        max_depth);
+  }
+};
+
+template <bool Indexed>
+using DomStorage = std::conditional_t<Indexed, IndexedDomData, DeferredDomData>;
 
 // RFC 6901 string form, not a URI fragment. Values are selected by decoded
 // object names and canonical zero-based array indices; no Unicode normalization.
-inline auto parse_dom_pointer(std::string_view pointer,
-                              std::vector<std::string>& tokens) -> bool {
-  if (::hosq::detail::invalid_utf8_offset(pointer) != pointer.size())
-    return false;
+inline auto valid_dom_pointer(std::string_view pointer) -> bool {
   if (pointer.empty()) return true;
-  if (pointer.front() != '/') return false;
-  for (std::size_t begin = 1;;) {
-    auto end = pointer.find('/', begin);
-    if (end == std::string_view::npos) end = pointer.size();
-    std::string token;
-    for (std::size_t pos = begin; pos < end; ++pos) {
-      const char c = pointer[pos];
-      if (c != '~') {
-        token += c;
-      } else {
-        if (++pos == end || (pointer[pos] != '0' && pointer[pos] != '1'))
-          return false;
-        token += pointer[pos] == '0' ? '~' : '/';
-      }
-    }
-    tokens.push_back(std::move(token));
-    if (end == pointer.size()) return true;
-    begin = end + 1;
+  if (pointer.front() != '/' ||
+      ::hosq::detail::invalid_utf8_offset(pointer) != pointer.size())
+    return false;
+  for (auto pos = pointer.find('~'); pos != pointer.npos;
+       pos = pointer.find('~', pos + 2)) {
+    if (pos + 1 == pointer.size() ||
+        (pointer[pos + 1] != '0' && pointer[pos + 1] != '1'))
+      return false;
   }
+  return true;
+}
+
+// Consume one component of a validated pointer. Plain names borrow the
+// pointer; only escaped components need scratch storage.
+inline auto take_dom_pointer_token(std::string_view& pointer,
+                                   std::string& scratch) -> std::string_view {
+  pointer.remove_prefix(1);
+  const auto token = pointer.substr(0, pointer.find('/'));
+  pointer.remove_prefix(token.size());
+  if (token.find('~') == token.npos) return token;
+  scratch.clear();
+  for (std::size_t i = 0; i < token.size(); ++i) {
+    if (token[i] == '~')
+      scratch += token[++i] == '0' ? '~' : '/';
+    else
+      scratch += token[i];
+  }
+  return scratch;
+}
+
+inline auto dom_array_index(std::string_view part, std::size_t& index) -> bool {
+  if (part.empty() || (part.size() > 1 && part.front() == '0')) return false;
+  const auto parsed =
+      std::from_chars(part.data(), part.data() + part.size(), index);
+  return parsed.ec == std::errc{} && parsed.ptr == part.data() + part.size();
+}
+
+inline auto indexed_dom_lookup(const IndexedDomData& data,
+                               std::string_view pointer, SourceRange& range)
+    -> bool {
+  auto* node = &data.root;
+  std::string scratch;
+  while (!pointer.empty()) {
+    const auto part = take_dom_pointer_token(pointer, scratch);
+    if (!node->count) return false;
+    if (data.input[node->range.offset] == '[') {
+      std::size_t index;
+      if (!dom_array_index(part, index) || index >= node->count) return false;
+      node = &data.elements[node->first + index];
+    } else {
+      auto first = data.members.begin() + node->first;
+      auto last = first + node->count;
+      if (node->count <= dom_linear_limit) {
+        auto it = std::find_if(first, last, [&](const auto& entry) {
+          return data.member_name(entry) == part;
+        });
+        if (it == last) return false;
+        node = &it->node;
+        continue;
+      }
+      auto it =
+          std::lower_bound(first, last, part, [&](const auto& entry, auto name) {
+            return data.member_name(entry) < name;
+          });
+      if (it == last || data.member_name(*it) != part) return false;
+      node = &it->node;
+    }
+  }
+  range = node->range;
+  return true;
 }
 
 template <class R>
@@ -95,100 +234,56 @@ auto resolve_dom_scalar(R& reader, typename R::state_type& state) -> void {
     (void)ext::ScanScalar<R>{}(ctx);
 }
 
-// Only used on privately owned, already validated input. It deliberately
-// performs no conversion and builds no paths, key sets, or retained index.
-template <class R>
-auto skip_dom_value(R& reader, typename R::state_type& state) -> bool {
-  auto token = reader.current_token(state);
-  if (token.type == TokenType::Scalar) {
-    resolve_dom_scalar(reader, state);
-    return ::hosq::detail::reader_error(reader, state).is_ok();
-  }
-  if (token.type != TokenType::ObjectBegin &&
-      token.type != TokenType::ArrayBegin)
-    return false;
-  std::size_t depth = 1;
-  while (depth != 0) {
-    if (!reader.next_token(state)) return false;
-    token = reader.current_token(state);
-    if (token.type == TokenType::Scalar) {
-      resolve_dom_scalar(reader, state);
-      if (::hosq::detail::reader_error(reader, state)) return false;
-    } else if (token.type == TokenType::ObjectBegin ||
-               token.type == TokenType::ArrayBegin) {
-      ++depth;
-    } else if (token.type == TokenType::ObjectEnd ||
-               token.type == TokenType::ArrayEnd) {
-      --depth;
-    } else {
-      return false;
-    }
-  }
-  return true;
-}
-
-template <std::size_t MaxDepth>
-auto search_dom(const DomData& data, const std::vector<std::string>& tokens,
-                ValueRange& range) -> bool {
-  FastReader<MaxDepth> reader;
-  typename FastReader<MaxDepth>::state_type state;
-  reader.reset(state, data.input);
-  if (!reader.next_token(state)) return false;
-  for (const auto& part : tokens) {
-    const auto type = reader.current_token(state).type;
-    if (type == TokenType::ObjectBegin) {
-      bool found = false;
-      while (reader.next_token(state)) {
-        if (reader.current_token(state).type == TokenType::ObjectEnd) break;
-        resolve_dom_scalar(reader, state);
-        if (::hosq::detail::reader_error(reader, state)) return false;
-        const auto key = reader.current_token(state);
-        std::string decoded;
-        if (!string_codec::unescape_json_string(
-                std::string_view(data.input).substr(key.offset, key.length),
-                decoded))
+inline auto tape_dom_lookup(const DeferredDomData& data,
+                            std::string_view pointer, SourceRange& range)
+    -> bool {
+  std::size_t node = 0;
+  std::string scratch;
+  std::string decoded;
+  while (!pointer.empty()) {
+    const auto part = take_dom_pointer_token(pointer, scratch);
+    const auto& parent = data.tape[node];
+    auto child = node + 1;
+    if (child == parent.next) return false;
+    if (data.input[parent.range.offset] == '[') {
+      std::size_t index;
+      if (!dom_array_index(part, index)) return false;
+      if (index >= DeferredDomData::stride) {
+        const auto it = data.array_samples.find(node);
+        const auto block = index / DeferredDomData::stride;
+        if (it == data.array_samples.end() || block > it->second.size())
           return false;
-        if (!reader.next_token(state)) return false;
-        if (decoded == part) {
-          found = true;
-          break;
+        child = it->second[block - 1];
+        index %= DeferredDomData::stride;
+      }
+      while (index && child < parent.next) {
+        child = data.tape[child].next;
+        --index;
+      }
+    } else {
+      // Between siblings the validated source contains only punctuation,
+      // whitespace and the key. Values are skipped by their tape links.
+      const char* first = data.input.data() + parent.range.offset + 1;
+      while (child < parent.next) {
+        const auto& entry = data.tape[child];
+        const char* last = data.input.data() + entry.range.offset;
+        while (first < last && *first != '"') ++first;
+        while (first < last && last[-1] != '"') --last;
+        if (last - first < 2) return false;
+        auto name = std::string_view(first + 1, last - first - 2);
+        if (name.find('\\') != name.npos) {
+          if (!string_codec::unescape_json_string(name, decoded)) return false;
+          name = decoded;
         }
-        if (!skip_dom_value(reader, state)) return false;
+        if (name == part) break;
+        first = data.input.data() + entry.range.offset + entry.range.length;
+        child = entry.next;
       }
-      if (!found) return false;
-    } else if (type == TokenType::ArrayBegin) {
-      if (part.empty() || (part.size() > 1 && part.front() == '0')) return false;
-      std::size_t target{};
-      const auto parsed =
-          std::from_chars(part.data(), part.data() + part.size(), target);
-      if (parsed.ec != std::errc{} || parsed.ptr != part.data() + part.size())
-        return false;
-      std::size_t ordinal = 0;
-      for (;;) {
-        if (!reader.next_token(state) ||
-            reader.current_token(state).type == TokenType::ArrayEnd)
-          return false;
-        if (ordinal == target) break;
-        if (!skip_dom_value(reader, state)) return false;
-        ++ordinal;
-      }
-    } else {
-      return false;
     }
+    if (child == parent.next) return false;
+    node = child;
   }
-  auto first = reader.current_token(state);
-  if (!skip_dom_value(reader, state)) return false;
-  const auto last = reader.current_token(state);
-  if (first.type == TokenType::Scalar) {
-    first = last;
-    const bool quoted =
-        first.context == static_cast<std::uint8_t>(JsonTokenContext::string);
-    range = {first.offset - (quoted ? 1 : 0), first.length + (quoted ? 2 : 0),
-             first.type, first.context};
-  } else {
-    range = {first.offset, last.offset + last.length - first.offset, first.type,
-             first.context};
-  }
+  range = data.tape[node].range;
   return true;
 }
 
@@ -215,7 +310,8 @@ class DomSelection {
   }
 
   /// Apply the supplied Elem/schema's decoder pipeline. Lookup performs no
-  /// numeric conversion or string unescape. Diagnostics refer to the owned DOM.
+  /// conversion or unescaping of the selected value. Diagnostics refer to the
+  /// owned DOM.
   template <class T>
     requires ::hosq::detail::RequiredDecoderAcceptableT<T>
   [[nodiscard]] auto decode_into(T& output, DecodeOptions options = {}) const
@@ -236,17 +332,17 @@ class DomSelection {
   template <bool, std::size_t>
   friend class BasicDom;
   DomSelection(std::shared_ptr<const detail::DomData> data,
-               detail::ValueRange range, Error error)
+               detail::SourceRange range, Error error)
       : data_(std::move(data)), range_(range), error_(std::move(error)) {}
 
   std::shared_ptr<const detail::DomData> data_;
-  detail::ValueRange range_{};
+  detail::SourceRange range_{};
   Error error_;
 };
 
-/// Owned, validated arbitrary JSON. Indexed stores a sorted flat path index;
-/// otherwise only the immutable source is retained and each lookup searches it.
-/// Copies share immutable ownership. No DOM-style type conversions or mutation.
+/// Owned, validated arbitrary JSON. Indexed stores direct children and source
+/// ranges. Deferred stores a preorder tape and decodes object names on lookup.
+/// Copies share immutable ownership.
 template <bool Indexed, std::size_t MaxDepth = 128>
 class BasicDom {
  public:
@@ -257,7 +353,7 @@ class BasicDom {
   [[nodiscard]] auto assign(std::string_view input, DecodeOptions options = {})
       -> Error {
     // Copy first: input may be a selection borrowed from this DOM itself.
-    auto owned = std::make_shared<detail::DomData>();
+    auto owned = std::make_shared<detail::DomStorage<Indexed>>();
     owned->input.assign(input);
     FastReader<MaxDepth> reader;
     typename FastReader<MaxDepth>::state_type state;
@@ -270,24 +366,12 @@ class BasicDom {
       return error;
     };
     if (!reader.next_token(state)) return finish_error();
-    if (!detail::validate_value<Indexed>(
-            reader, state,
-            [&](const ErrorPath& path, detail::ValueRange range) {
-              owned->root = range;  // Root is the final, postorder visit.
-              if constexpr (Indexed)
-                owned->index.push_back({detail::dom_pointer(path), range});
-            },
-            MaxDepth))
-      return finish_error();
+    if (!owned->read(reader, state, MaxDepth)) return finish_error();
     if (!hosq::next_token<Expect::document_end>(reader, state))
       return finish_error();
     if (reader.current_token(state).type != TokenType::End)
       return {ErrorCode::trailing_data, reader.current_token(state).offset,
               "expected end of DOM document"};
-    if constexpr (Indexed)
-      std::sort(
-          owned->index.begin(), owned->index.end(),
-          [](const auto& a, const auto& b) { return a.pointer < b.pointer; });
     data_ = std::move(owned);
     return Error::ok();
   }
@@ -295,43 +379,32 @@ class BasicDom {
   [[nodiscard]] auto source() const noexcept -> std::string_view {
     if (!data_) return {};
     return std::string_view(data_->input)
-        .substr(data_->root.offset, data_->root.length);
+        .substr(data_->root.range.offset, data_->root.range.length);
   }
 
   [[nodiscard]] auto operator[](std::string_view pointer) const
       -> DomSelection<MaxDepth> {
     if (!data_)
       return {data_, {}, {ErrorCode::invalid_state, 0, "DOM has no document"}};
-    std::vector<std::string> tokens;
-    if (!detail::parse_dom_pointer(pointer, tokens))
+    if (pointer.empty()) return {data_, data_->root.range, Error::ok()};
+    if (!detail::valid_dom_pointer(pointer))
       return {data_, {}, {ErrorCode::invalid_token, 0, "invalid JSON Pointer"}};
-    detail::ValueRange range{};
+    detail::SourceRange range{};
     bool found = false;
     if constexpr (Indexed) {
-      // Pointer escapes have one canonical encoding. Re-encoding also handles
-      // decoded '~01' correctly and preserves embedded NUL bytes.
-      std::string canonical;
-      for (const auto& part : tokens)
-        detail::append_pointer_token(canonical, part);
-      const auto it =
-          std::lower_bound(data_->index.begin(), data_->index.end(), canonical,
-                           [](const auto& entry, const auto& key) {
-                             return entry.pointer < key;
-                           });
-      found = it != data_->index.end() && it->pointer == canonical;
-      if (found) range = it->range;
+      found = detail::indexed_dom_lookup(*data_, pointer, range);
     } else {
-      found = detail::search_dom<MaxDepth>(*data_, tokens, range);
+      found = detail::tape_dom_lookup(*data_, pointer, range);
     }
     return {data_, range,
             found ? Error::ok()
-                  : Error{ErrorCode::missing_required, data_->root.offset,
+                  : Error{ErrorCode::missing_required, data_->root.range.offset,
                           "JSON Pointer does not select a value"}};
   }
 
  private:
   friend struct detail::DomAccess;
-  std::shared_ptr<const detail::DomData> data_;
+  std::shared_ptr<const detail::DomStorage<Indexed>> data_;
 };
 
 template <std::size_t MaxDepth = 128>
@@ -351,25 +424,17 @@ auto DomAccess::capture(R& reader, typename R::state_type& state)
         {ErrorCode::unsupported_type, reader.current_token(state).offset,
          "JSON DOM capture requires a JSON Reader"});
   } else {
-    auto owned = std::make_shared<DomData>();
-    if (!validate_value<Indexed>(
-            reader, state,
-            [&](const ErrorPath& path, ValueRange range) {
-              owned->root = range;
-              if constexpr (Indexed)
-                owned->index.push_back({dom_pointer(path), range});
-            },
-            MaxDepth))
-      return output;
-    const auto begin = owned->root.offset;
-    owned->input =
-        reader.input(state).as_string_view().substr(begin, owned->root.length);
-    owned->root.offset = 0;
+    auto owned = std::make_shared<DomStorage<Indexed>>();
+    if (!owned->read(reader, state, MaxDepth)) return output;
+    const auto begin = owned->root.range.offset;
+    owned->input = reader.input(state).as_string_view().substr(
+        begin, owned->root.range.length);
+    owned->root.range.offset = 0;
     if constexpr (Indexed) {
-      for (auto& entry : owned->index) entry.range.offset -= begin;
-      std::sort(
-          owned->index.begin(), owned->index.end(),
-          [](const auto& a, const auto& b) { return a.pointer < b.pointer; });
+      for (auto& node : owned->elements) node.range.offset -= begin;
+      for (auto& entry : owned->members) entry.node.range.offset -= begin;
+    } else {
+      for (auto& entry : owned->tape) entry.range.offset -= begin;
     }
     output.data_ = std::move(owned);
   }

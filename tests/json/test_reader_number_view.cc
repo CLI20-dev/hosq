@@ -211,6 +211,14 @@ TEST(ReaderNumberView, GroupedIntegerParserMatchesFromChars) {
     compare_integer_parser<int16_t>(number);
     compare_integer_parser<uint8_t>(number);
   }
+  for (std::size_t zeroes : {0, 1, 7, 8, 16, 24, 64}) {
+    const std::string prefix(zeroes, '0');
+    for (const char* tail : {"1", "18446744073709551615", "18446744073709551616",
+                             "9223372036854775808"}) {
+      compare_integer_parser<uint64_t>(prefix + tail);
+      compare_integer_parser<int64_t>("-" + prefix + tail);
+    }
+  }
   for (int position = 0; position < 8; ++position) {
     for (int byte = 0; byte < 256; ++byte) {
       std::string number = "12345678";

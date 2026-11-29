@@ -353,10 +353,13 @@ partial decoding does not establish that the entire document is valid. See
 
 Include `hosq/json/dom.hh` for two immutable, owned JSON representations:
 
-- `json::GenericDom<MaxDepth>` builds a sorted flat index from document-wide
-  JSON Pointer paths to source ranges, including containers and the root.
-- `json::DeferredDom<MaxDepth>` retains the source without a path index. Each
-  access searches the validated input for the selected value.
+- `json::GenericDom<MaxDepth>` indexes each container's direct children and
+  their source ranges. Array indices address elements directly. Small objects
+  are searched linearly, and larger objects by binary search on decoded names.
+- `json::DeferredDom<MaxDepth>` stores values in source order on a tape. Each
+  entry records its source range and the position of the next sibling. Object
+  names are compared on demand, and an array lookup follows at most 31 sibling
+  links using a checkpoint every 32 elements.
 
 Both validate every value before accepting the input: JSON structure, literal
 and number grammar, string escapes, UTF-8, surrogate pairs, and decoded object
@@ -429,10 +432,11 @@ JSON numbers or inventing representations for format-specific values.
 The default maximum container depth is 128, matching `json::FastReader<>`.
 Specify `GenericDom<N>`, `DeferredDom<N>`, or the capture step's `<N>` to change
 it; an enclosing Reader may impose a stricter depth limit. Validation and lookup
-use iterative traversal, with temporary memory proportional to nesting,
-the keys in open objects, and the largest decoded string. The indexed form
-additionally stores one path and range per value. Input and index sizes are limited by available memory; there
-is no additional fixed numeric magnitude limit until a pipeline converts it.
+use iterative traversal. Both DOMs retain the input bytes. GenericDom also
+retains child ranges and decoded object names. DeferredDom retains one tape
+entry per value plus sparse array checkpoints. Input and index sizes are
+limited by available memory. The choice of decoding pipeline determines the
+numeric range when a selected value is converted.
 
 ## Error locations
 

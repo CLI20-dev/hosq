@@ -1,0 +1,190 @@
+# FastReader projection and DOM benchmarks
+
+## DeferredDom preorder tape
+
+On the 2,048-record compact fixture (493,912 bytes), a warm lookup of `/2047/payload/count` took 121 µs in the preceding source-only DeferredDom, 6.93 µs in a subtree-link prototype, and 0.126 µs with checkpoints for every 32nd array child. The HOSQ variants implement the same public lookup and strict duplicate-key checks. yyjson 0.12.0 used `yyjson_read` with flags 0 and `yyjson_ptr_getn`. All implementations checked the selected values across every row before timing.
+
+| DOM operation | Source-only DeferredDom | Subtree links only | DeferredDom with checkpoints | GenericDom | yyjson |
+|---|---:|---:|---:|---:|---:|
+| Build + destroy (µs) | 1,008.9 | 1,060.3 | 1,174.8 | 1,208.1 | 273.9 |
+| First row (ns) | 132.3 | 52.4 | 57.0 | 37.3 | 23.1 |
+| Last row (ns) | 121,012 | 6,927 | 126.3 | 44.6 | 8,275 |
+| 32 dispersed lookups on a prebuilt DOM (µs per batch) | 1,588.5 | 85.7 | 3.37 | 1.49 | 92.4 |
+| Build + 32 dispersed lookups + destroy (µs) | 2,703.8 | 1,235.6 | 1,097.2 | 1,252.2 | 377.9 |
+
+Each cell is the median of ten CPU times on a shared Apple M3 Max with Apple Clang 21, arm64, `-O3 -DNDEBUG`, Google Benchmark 1.9.5. Each variant ran in its own process, five repetitions at a minimum of 0.10 s, then all variants ran again in reverse order. The build-only and combined rows are independent measurements and their variation exceeds the cost of 32 warm lookups in the checkpointed build. Absolute times also vary between experiment runs. [Build instructions and case definitions](../../bench/comparison/README.md)
+
+The tape stores a source offset, source length and the position after the entire subtree for each value. It is built during validation. Scalar spelling is retained and object keys are decoded on demand. An isolated sibling-step probe compiled to `madd` for the 24-byte entry address and `ldr` at offset 16 for the link. yyjson's non-flat array probe advanced the pointer using the node tag and subtree byte size. A table entry for every 32nd direct child lets HOSQ start at the nearest checkpoint and follow at most 31 links. Wide object lookups still scan sibling names.
+
+On this fixture the tape increased build time by 16.4% over the preceding DeferredDom. It cut the time for a build and 32 dispersed lookups by 59.4%. yyjson built the DOM more quickly and retained the lead for the combined operation. With the input fixture excluded, live heap bytes after construction were 508,064 for source-only DeferredDom, 1,295,072 for checkpointed DeferredDom, 1,917,088 for GenericDom and 1,835,008 for yyjson. These are live allocation sizes reported by macOS `malloc_size`, including allocator rounding. HOSQ was measured through C++ allocation hooks and yyjson through its allocator interface.
+
+In a separate construction-only control, eleven randomly ordered before/after pairs in one process gave a median 62% increase for a two-field object (0.167 and 0.273 µs per build), a 4% increase for a 4,096-key object, and less than 1% change for a 128 KiB ASCII scalar. Percentages use the median of the paired ratios.
+
+Across C++20 and C++26, 1,338 tests passed and two platform-dependent long-double cases skipped. The new test covers nested captured arrays at both sides of checkpoint boundaries, escaped names, empty containers and out-of-range indices. The final DOM agreed byte-for-byte with the previous version on diagnostics, source slices and lookup results for 18,000 generated inputs under ASan and UBSan.
+
+## Earlier direct child indexing and shuffled projections
+
+Both builds in this comparison are based on main `575abf076e3c1040e4c9ff98cee914b85b427902`. “Before” includes the ordered-prefix and numeric-block optimizations in the preceding experiment. The same executables, byte sequences, compiler, and benchmark dependencies were used for both builds. Apple M3 Max, arm64, Apple Clang 21, `-O3 -DNDEBUG`, no LTO, Google Benchmark 1.9.5, yyjson 0.12.0 with read flags 0. Each cell is the median of ten CPU times, five repetitions per process with a minimum of 0.10 s per repetition, running separate processes in forward and reverse implementation order. [Workload definitions and build instructions](../../bench/comparison/README.md)
+
+| Projection, 2,048 records | Before (µs) | After (µs) | yyjson (µs) |
+|---|---:|---:|---:|
+| Five fields, compact, shuffled | 382.7 | 290.0 | 240.4 |
+| Five fields, compact, fixed | 231.7 | 217.1 | 228.6 |
+| Five fields, pretty, fixed | 340.2 | 331.0 | 296.3 |
+| ID only, compact, fixed | 141.6 | 121.7 | 220.8 |
+
+The intermediate build from before ordered-prefix probing measured 357.2 µs on the same shuffled input. The updated five-field projection is 18.8% faster than that build by elapsed CPU time. Within one process, 28 randomized-order pairs of 32-document batches gave median CPU time reductions of 21.4% for shuffled compact, 6.6% for fixed compact, and 1.1% for fixed pretty against the previous working tree. All four checksum components were compared.
+
+FastReader retains the declaration-order probes. After a miss, the existing compile-time key matcher dispatches from the source bytes to the value decoder. Ordinary unknown fields use the built-in structural skip and matching resumes at the next key. Value predicates that may reject a candidate and nonstandard skip adapters keep their ordinary fallback. A prototype that used trie dispatch for the entire object improved randomized order, but regressed fixed compact by 5.4% in a paired run.
+
+| DOM operation | GenericDom before → after | DeferredDom before → after | yyjson |
+|---|---:|---:|---:|
+| Build + destroy (µs) | 5,005.8 → 979.2 | 1,756.3 → 804.5 | 217.2 |
+| Lookup first row (ns) | 42.3 → 31.7 | 107.2 → 108.9 | 18.9 |
+| Lookup last row (µs) | 0.0575 → 0.0357 | 101.8 → 102.8 | 7.09 |
+| Build + 32 dispersed lookups + destroy (µs) | 4,966.9 → 979.2 | 3,112.0 → 2,167.3 | 285.4 |
+
+GenericDom stores the direct children of each container in contiguous spans. Arrays use direct indexing. Objects with at most eight members use a linear search, and larger objects use binary search on decoded names. Nested capture rebases source ranges while leaving child indices and name offsets relative to their own pools. An arm64 lookup probe compiled the array index into a base address plus the ordinal shifted by five for a 32-byte element. yyjson directly indexes flat scalar arrays; on this array of objects it follows the offsets of preceding nodes.
+
+Both DOMs reuse validation storage at each nesting depth. A small object checks decoded keys against a short list before promoting to hashing. Plain ASCII string bodies are validated without materializing an unescaped copy. Escape sequences, control bytes and Unicode retain strict validation. DeferredDom still searches the source on each query.
+
+A separate allocation probe counted calls to C++ `operator new` during assignment and measured live bytes with macOS `malloc_size`. The input and benchmark setup were outside the counters. For this document GenericDom went from 26,647 to 76 allocations, from 2,080,864 to 1,917,088 retained bytes, and from 2,868,160 to 2,279,056 peak bytes. DeferredDom went from 26,628 to 11 allocations and retained about 508 KB in both builds. These figures include malloc size-class rounding and exclude allocator metadata.
+
+Shape controls used eleven randomly ordered before/after pairs in one process, timing construction, root source length and destruction. Median CPU µs per document:
+
+| Input | GenericDom before → after | DeferredDom before → after |
+|---|---:|---:|
+| Two-field object | 0.324 → 0.314 | 0.231 → 0.210 |
+| Object with 4,096 distinct keys in descending numeric order | 589.7 → 511.5 | 292.5 → 284.1 |
+| 128 KiB plain ASCII string | 311.8 → 83.4 | 311.0 → 83.3 |
+
+The C++20 and C++26 suites passed 1,336 tests, with two platform-dependent long-double cases skipped. They cover mixed-order candidate rejection, custom skip handlers, once storage, indexed subtree capture, wide objects, empty siblings and escaped duplicate keys. A separate differential test compared projected values, diagnostics and reader state on 100,000 inputs. The DOM differential test compared the old and new public results on 18,000 generated valid, mutated, truncated and duplicate-key inputs under AddressSanitizer and UndefinedBehaviorSanitizer, including error paths, source slices and pointer lookup results.
+
+## Earlier ordered-prefix comparison on main
+
+This run uses `575abf076e3c1040e4c9ff98cee914b85b427902` as the unmodified main baseline. All three HOSQ builds use that revision's named-field storage semantics. The intermediate build includes the integer, structural-skip and DOM lookup changes described below. The final build also probes known keys in declaration order for FastReader projections with the standard skip fallback. A miss returns to ordinary dispatch. Values with a matching terminal retain the original checkpoint and rollback path.
+
+Measurements were taken on an Apple M3 Max (14 cores), macOS 27.2.1, using Google Benchmark 1.9.5. The compact input is a 493,912-byte array of 2,048 records. The five selected fields are `id`, `payload.name`, `payload.count`, `payload.ratio` and `payload.ok`. Each projection executable checks four checksum components (one for ID only) against Glaze and yyjson before timing. The shuffled benchmark uses the same values and projection schema, with independent permutations of record and payload keys. Values below are median CPU µs per document. Each cell has ten samples, from two separate processes in forward and reverse implementation order, five repetitions per process, minimum 0.10 s per repetition. All binaries use Apple Clang 21, arm64, Release, bundled fast_float for HOSQ and yyjson 0.12.0 with flags 0.
+
+| Projection | main | Intermediate | Final | yyjson | Time reduction from main |
+|---|---:|---:|---:|---:|---:|
+| Five fields, compact | 367.5 | 299.4 | 237.9 | 236.7 | 35.3% |
+| Five fields, pretty | 439.0 | 362.1 | 344.8 | 304.0 | 21.5% |
+| Five fields, compact, shuffled | 429.5 | 371.0 | 391.6 | 250.7 | 8.8% |
+| ID only, compact | 309.2 | 167.4 | 145.4 | 230.0 | 53.0% |
+
+A second harness alternated the intermediate and final five-field decoders inside one process, randomly choosing the first decoder in each pair. Each of 28 pairs per workload timed 32 documents per decoder. Median paired reductions in CPU time were 20.4% (compact fixed), 4.2% (pretty fixed), -7.1% (compact shuffled).
+
+The DOM-only executable checks `/<row>/payload/count` across every row and checks a missing pointer before timing. Build includes assignment and destruction. Lookup resolves a pointer string on an already constructed DOM and consumes the existence result. The combined case constructs the DOM, resolves 32 dispersed pointers, and destroys the DOM on each iteration. Units are explicit because the times span five orders of magnitude.
+
+| Operation | GenericDom | DeferredDom | yyjson |
+|---|---:|---:|---:|
+| Build + destroy (µs) | 5,201.3 | 1,700.4 | 216.5 |
+| Lookup first row (ns) | 44.3 | 107.3 | 18.8 |
+| Lookup last row (ns) | 59.8 | 102,124.3 | 7,184.4 |
+| Build + 32 lookups + destroy (µs) | 5,089.2 | 3,053.3 | 288.7 |
+
+Both HOSQ DOMs copy and validate the source, including checking duplicate keys. GenericDom builds a sorted index of full JSON Pointers. DeferredDom retains the source and skips preceding elements on each query. yyjson materializes compact nodes and accepts duplicate object keys. On this array of objects, its JSON Pointer implementation follows the offset to each successive element to reach row 2047. The build and combined rows show the cost of obtaining the indexed lookup times. Each is measured independently, so small differences between their medians include run-to-run variation. [Build and run these benchmarks](../../bench/comparison/README.md)
+
+### Assembly and correctness
+
+A non-inlined C++ probe around `FastReader<>::begin_const_scalar_member<"id", true>` and a C probe returning `yyjson_obj_getn(obj, "id", 2)` were compiled with `-O3 -DNDEBUG -S` on arm64. HOSQ checks the five compact bytes `"id":` at object start with a 32-bit load, a byte load, `cmp` and `ccmp`. yyjson reads the node's tag/length, compares the two key bytes with `ldrh` and `cmp`, and advances to the next member on a miss. The probes inspect different stages of the end-to-end pipelines. The tables time the public operations including parsing when applicable.
+
+For skipped containers, a second prototype detects 16-byte runs of digits and numeric separators before computing quote parity. No byte in the tested ASCII interval (comma through digit nine) can start or end a string or container. Apple Clang emitted a 16-lane unsigned maximum reduction (`umaxv.16b`) for this check. Short tails keep bounded reads.
+
+A seeded differential test compared 100,000 projected objects with the intermediate build, including mutations, truncation, repeated keys, missing fields and a value predicate that rejects a candidate. It checked stored values, diagnostic code, offset and detail, current token, expectation and cursor. Structural skip also matched on 220,007 guard-page cases with ASan/UBSan on arm64. The x86-64 Rosetta build passed both corpora using the standard number backend. The tests exercise both an explicitly assigning field on repeated input and the updated built-in named field's once-only storage. On current main with these changes, the combined C++20 and C++26 suite passed 1,330 tests, with two platform-dependent long-double cases skipped.
+
+
+## Earlier baseline on c4cc07b
+
+Measured on 2026-11-29 and 2026-11-30 (JST) on an Apple M3 Max (14 cores), macOS 27.2.1, arm64, Apple Clang 21.0.0. Baseline HOSQ commit `c4cc07b097e1692536072dcd9c5d91894266f658`. C and C++ used `-O3 -DNDEBUG`, the default CPU target and no LTO. C++ used C++23 and `HOSQ_USE_FAST_FLOAT=1`.
+
+## Application benchmarks
+
+Each row uses the unchanged comparison executable and its fixed-seed 2,048-record input. The executable verifies the HOSQ, Glaze 8.3.0 and yyjson 0.12.0 checksums before timing. The partial projection reads `id`, `payload.name`, `payload.count`, `payload.ratio` and `payload.ok`, skipping `payload.none` and `payload.values`. The timed operation includes parsing, projection, checksum and destruction. HOSQ constructs typed records with borrowed names and structurally skips unknown containers. yyjson copies its input, builds its DOM with flags 0 and looks up the requested fields. [Workload definitions and build instructions](../../bench/comparison/README.md)
+
+Values are median CPU µs per document from Google Benchmark 1.9.5. For each workload, the three implementations ran in separate processes in forward then reverse order, rotating the first implementation between workloads. Each process ran five repetitions with a minimum of 0.10 s each, for ten samples per cell. The final column gives sample standard deviation divided by mean for the two HOSQ builds. CPU affinity was unrestricted on this shared machine.
+
+| Projection | Format | Key order | Baseline | Updated | yyjson | Time reduction | CV before / after |
+|---|---|---|---:|---:|---:|---:|---:|
+| ID | Compact | Fixed | 346.0 | 184.9 | 243.1 | 46.6% | 2.9% / 4.4% |
+| ID | Pretty | Fixed | 429.2 | 281.8 | 356.4 | 34.3% | 4.2% / 8.6% |
+| Partial | Compact | Fixed | 416.6 | 341.5 | 273.5 | 18.0% | 4.4% / 2.3% |
+| Partial | Pretty | Fixed | 492.8 | 399.3 | 337.3 | 19.0% | 5.2% / 4.5% |
+| All | Compact | Fixed | 429.3 | 393.1 | 312.8 | 8.4% | 6.2% / 7.8% |
+| All | Pretty | Fixed | 496.2 | 501.6 | 357.6 | -1.1% | 3.1% / 4.8% |
+| All | Compact | Shuffled | 512.4 | 494.4 | 311.8 | 3.5% | 5.9% / 5.4% |
+| All | Pretty | Shuffled | 609.0 | 604.4 | 437.4 | 0.8% | 2.7% / 2.5% |
+
+The full projections have smaller changes than the ID and partial projections. To resolve them, a supplementary executable linked separately compiled baseline and updated HOSQ workloads in distinct namespaces. It checked their four-part checksums and timed 40 pairs of 32-document batches per case, choosing which build ran first in each pair with a seeded generator. The comparison uses each pair’s CPU time reduction before taking the median.
+
+| Full projection | Median paired time reduction | Interquartile range | Pairs faster out of 40 |
+|---|---:|---:|---:|
+| Compact, fixed | 2.1% | 1.5–3.3% | 39 |
+| Pretty, fixed | 2.6% | 1.3–4.2% | 36 |
+| Compact, shuffled | 2.7% | 0.9–4.2% | 34 |
+| Pretty, shuffled | 2.2% | 1.1–3.0% | 37 |
+
+## Where the time changed
+
+**Structural skip.** A word-at-a-time prototype that searched for the next quote or bracket still restarted its scan at every string. The selected implementation classifies eight bytes at once and uses the parity of preceding quotes to discard brackets inside strings. A block containing a backslash resumes escape-aware scanning from that block. Short tails use bounded scalar reads. On arm64 the compiler emitted `cmeq.8b` for classification, `mul` to accumulate quote counts, and `rbit` and `clz` to locate the first unquoted bracket. The former numeric skip loop branched per byte. yyjson processes these payload values through its number and DOM construction paths.
+
+The ID workload was also run with modified payloads. Each sample parsed 750 documents. Values below are medians of four process CPU times per build, ordered baseline–updated–updated–baseline twice. Each executable checked the ID checksum.
+
+| Payload | Baseline µs | Updated µs |
+|---|---:|---:|
+| Empty object | 104.6 | 109.2 |
+| Single small field | 116.5 | 117.8 |
+| Full payload plus a plain string | 376.7 | 222.2 |
+| Escaped string at the beginning | 403.1 | 232.9 |
+| Escaped string at the end | 384.9 | 226.7 |
+
+The empty and single-field controls had slightly higher medians and overlapping sample ranges. The large payloads benefited even with a late escape.
+
+**Integer conversion.** The former `uint64_t` parser emitted `umulh` and a conditional branch for overflow for each eight-digit group. The updated parser accepts the first two complete groups without range checks. It tests the magnitude at the first length that can overflow. In a separate trial that scanned to the delimiter before checking length, a 64 KiB run of overflowing digits was scanned twice. The final implementation hands long runs to the backend after at most 20 digits for `uint64_t`. yyjson’s generated parser unrolls the common integer path into repeated `ldrb`, `sub`, `cmp`, conditional branch and multiply-add instructions. The same sequence is visible inside the DOM reader. [yyjson parser source at the measured revision](https://github.com/ibireme/yyjson/blob/8b4a38dc994a110abaec8a400615567bd996105f/src/yyjson.c#L3944-L3962)
+
+For isolation, a non-inlined translation-unit boundary called each parser on the same 4,096 seeded positive decimal values per digit length. Each value was followed by a comma and zero padding in its storage. HOSQ received a bounded view through the comma and used no padding contract. The yyjson wrapper called `yyjson_read_number`, verified the unsigned tag and extracted the value. Values and returned pointers were checked before timing. Each of twelve samples comprised 128 passes and the implementation order rotated and reversed. Results are median CPU ns per token.
+
+| Digits | Baseline | Updated | yyjson |
+|---:|---:|---:|---:|
+| 1 | 2.05 | 2.34 | 3.14 |
+| 4 | 3.82 | 3.62 | 3.87 |
+| 8 | 2.74 | 2.08 | 5.03 |
+| 12 | 4.55 | 3.81 | 5.88 |
+| 16 | 3.62 | 2.88 | 7.27 |
+| 19 | 5.90 | 4.18 | 8.62 |
+| 20 | 7.84 | 5.99 | 10.46 |
+
+The one-digit probe took 0.29 ns longer. The 8–20 digit probes benefited from avoiding repeated overflow checks. For 65,536 digits consisting of nines followed by a final one, the baseline, uncapped prototype and final parser took 0.185, 1.502 and 0.180 CPU ns/byte, respectively. For the equivalent leading-zero run those figures were 0.140, 1.309 and 0.178 ns/byte.
+
+The minimal HOSQ probe used for assembly inspection was compiled with the flags above and `-S`. The yyjson C translation unit was compiled separately with the same optimization and CPU target.
+
+```cpp
+extern "C" const char* parse_u64(const char* first, const char* end,
+                                 std::uint64_t* out) {
+  auto r = hosq::json::FastReader<>::parse_number(first, end, *out);
+  return r.ec == std::errc{} ? r.ptr : nullptr;
+}
+```
+
+**Owned typed output.** A separate comparison materialized owned names and vectors of values into the same HOSQ record type on both sides. All fields of all records, including the floating-point bits, were compared before timing. HOSQ used `decode_document_into<FastReader<>>`. yyjson parsed with flags 0 and reserved typed arrays using DOM counts. The FastReader semantic integer path can now establish grammar and value with one bounded integer conversion after scalar resolution. Noncanonical and out-of-range tokens use the existing diagnostic path. Each process measured nine samples of eight parses after a warmup. The table uses the median of the per-process medians, four processes per HOSQ build and eight for yyjson. Units are CPU µs per compact document.
+
+| Order | Baseline | Updated | yyjson to same type |
+|---|---:|---:|---:|
+| Fixed | 1689.7 | 1197.2 | 372.1 |
+| Shuffle | 1691.8 | 1393.2 | 486.4 |
+
+## Correctness checks
+
+The C++20 and C++26 CTest configurations passed on Clang 21.1.8 (1,308 passed, two platform-dependent long-double skips). The skip probe placed 220,007 containers, including malformed and truncated inputs, directly before a guard page. Codes, offsets, cursor, nesting and expectation matched the baseline. A separate signed and unsigned typed-document probe compared stored values, error codes, offsets and diagnostic details across 150,021 inputs. The arm64 skip check used AddressSanitizer and UndefinedBehaviorSanitizer. Both differential corpora also passed in an x86-64 build under Rosetta with the standard number backend. Performance figures above are native arm64 only.
+
+## DOM lookup on the same records
+
+A separate experiment built each DOM once from the 493,912-byte compact input and repeatedly looked up one JSON Pointer. Both HOSQ selections were checked against the decimal spelling of the value returned by yyjson before timing. The baseline includes the integer and structural-skip changes above. The updated indexed lookup compares the validated pointer directly with the sorted index. Deferred lookup consumes pointer components on demand and uses FastReader’s structural skip on the already validated source.
+
+| JSON Pointer | GenericDom before | GenericDom after | DeferredDom before | DeferredDom after | yyjson |
+|---|---:|---:|---:|---:|---:|
+| `/0/payload/count` | 0.177 | 0.045 | 0.236 | 0.109 | 0.021 |
+| `/2047/payload/count` | 0.210 | 0.063 | 516.6 | 120.5 | 7.55 |
+
+Values are CPU µs per lookup on the same arm64 host and compiler. Each process timed seven batches per cell. The table summarizes process medians in baseline–updated–updated–baseline order. Each batch ran 100,000 queries except for the last row’s deferred lookup (150) and yyjson lookup (2,000). HOSQ returns the selected source slice and the harness consumes its length. yyjson returns an existing node and the harness consumes its unsigned value. Repeated lookups use warm data. The indexed HOSQ result includes the benefit of an index built during assignment; construction is outside these timings.
