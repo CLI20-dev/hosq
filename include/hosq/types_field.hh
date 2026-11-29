@@ -1,68 +1,75 @@
 #pragma once
 
+#include <type_traits>
+
 #include "hosq/entry.hh"
 #include "hosq/try.hh"
 
-namespace hosq::types::presence {
+namespace hosq::types {
 
-/// Member presence is independent of accepted values. The Elem determines
-/// which values a present field can decode.
-struct Required {
-  static constexpr bool allows_missing = false;
+enum class FieldOptions : unsigned {
+  none = 0,
+  allow_missing = 1,
+  omit_absent = 2,
 };
 
-struct Optional {
-  static constexpr bool allows_missing = true;
-};
+/// Accept a missing input key in key-based aggregate decoding.
+inline constexpr auto allow_missing = FieldOptions::allow_missing;
 
-}  // namespace hosq::types::presence
+/// Skip the output member when its outer std::optional is disengaged.
+inline constexpr auto omit_absent = FieldOptions::omit_absent;
+
+constexpr auto operator|(FieldOptions lhs, FieldOptions rhs) -> FieldOptions {
+  return static_cast<FieldOptions>(static_cast<unsigned>(lhs) |
+                                   static_cast<unsigned>(rhs));
+}
+
+}  // namespace hosq::types
 
 namespace hosq::detail {
 
-/// Keep field policy independent of the candidate-dispatch Try marker.
-template <class Entry, class Presence>
-struct PolicyField : Entry {
-  using presence_policy = Presence;
-};
+constexpr auto has_field_option(types::FieldOptions options,
+                                types::FieldOptions option) -> bool {
+  return (static_cast<unsigned>(options) & static_cast<unsigned>(option)) != 0;
+}
 
-template <class E, class P>
-struct IsEntry<PolicyField<E, P>> : IsEntry<E> {};
-template <class E, class P>
-struct IsConstKeyEntry<PolicyField<E, P>> : IsConstKeyEntry<E> {};
+template <class Entry, types::FieldOptions Options>
+struct PolicyField : Entry {};
 
-template <class E, class P>
-struct IsOptionalField<PolicyField<E, P>>
-    : std::bool_constant<P::allows_missing> {};
+template <class E, types::FieldOptions Options>
+struct IsEntry<PolicyField<E, Options>> : IsEntry<E> {};
+template <class E, types::FieldOptions Options>
+struct IsConstKeyEntry<PolicyField<E, Options>> : IsConstKeyEntry<E> {};
+
+template <class E, types::FieldOptions Options>
+struct IsOptionalField<PolicyField<E, Options>>
+    : std::bool_constant<has_field_option(Options, types::allow_missing)> {};
+template <class E, types::FieldOptions Options>
+struct IsOmitAbsentField<PolicyField<E, Options>>
+    : std::bool_constant<has_field_option(Options, types::omit_absent)> {};
+
 // Adapt optional fields to the legacy unordered aggregate traversal without
-// making presence fields candidate-dispatch Try types.
-template <class E, class P>
-struct TryBase<PolicyField<E, P>> {
-  using type = PolicyField<E, P>;
-};
-
-// Required fields retain the exact Entry identity of the low-level API.
-template <class Entry, class Presence>
-struct ApplyFieldPresence {
-  using type = PolicyField<Entry, Presence>;
-};
-template <class Entry>
-struct ApplyFieldPresence<Entry, types::presence::Required> {
-  using type = Entry;
+// making them candidate-dispatch Try types.
+template <class E, types::FieldOptions Options>
+struct TryBase<PolicyField<E, Options>> {
+  using type = PolicyField<E, Options>;
 };
 
 }  // namespace hosq::detail
 
 namespace hosq::types {
 
-/// Attach a constant key and member-presence policy to an existing value Elem.
-/// Optional presence requires observable optional storage; Optional<K,E> below
-/// supplies that storage while keeping null acceptance in E's value contract.
+/// Attach a constant key and member options to the value Elem. A field with
+/// default options is exactly the low-level Entry type.
 template <StringLiteral K, hosq::detail::ElemT E,
-          class Presence = presence::Required>
+          FieldOptions Options = FieldOptions::none>
+  requires(!hosq::detail::has_field_option(Options, omit_absent) ||
+           encode::detail::OptionalT<typename E::storage_type>)
 using Field =
-    typename hosq::detail::ApplyFieldPresence<Entry<Key<K>, E>, Presence>::type;
+    std::conditional_t<Options == FieldOptions::none, Entry<Key<K>, E>,
+                       hosq::detail::PolicyField<Entry<Key<K>, E>, Options>>;
 
-/// Legacy candidate-dispatch marker; Field presence does not depend on it.
+/// Legacy candidate-dispatch marker; field options do not depend on it.
 using hosq::Try;
 
 }  // namespace hosq::types
