@@ -8,9 +8,10 @@
 #include <utility>
 
 #include "hosq/captured_value.hh"
-#include "hosq/decoder.hh"
-#include "hosq/encoder.hh"
+#include "hosq/decode_outcome.hh"
+#include "hosq/entry.hh"
 #include "hosq/mapping_value.hh"
+#include "hosq/meta_match.hh"
 #include "hosq/scalar_codec.hh"
 
 namespace hosq::unknown {
