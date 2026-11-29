@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "hosq/decoder.hh"
+#include "hosq/json/detail/replay_value.hh"
 #include "hosq/json/detail/validated_value.hh"
 #include "hosq/json/fast_reader.hh"
 #include "hosq/pipeline.hh"
@@ -86,22 +87,13 @@ inline auto parse_dom_pointer(std::string_view pointer,
   }
 }
 
-template <class R>
-auto resolve_dom_scalar(R& reader, typename R::state_type& state) -> void {
-  DecodeContext<void, R> ctx{reader, state};
-  if constexpr (requires { ext::ScanScalar<R>::resolved(ctx); })
-    (void)ext::ScanScalar<R>::resolved(ctx);
-  else
-    (void)ext::ScanScalar<R>{}(ctx);
-}
-
 // Only used on privately owned, already validated input. It deliberately
 // performs no conversion and builds no paths, key sets, or retained index.
 template <class R>
 auto skip_dom_value(R& reader, typename R::state_type& state) -> bool {
   auto token = reader.current_token(state);
   if (token.type == TokenType::Scalar) {
-    resolve_dom_scalar(reader, state);
+    resolve_scalar(reader, state);
     return ::hosq::detail::reader_error(reader, state).is_ok();
   }
   if (token.type != TokenType::ObjectBegin &&
@@ -112,7 +104,7 @@ auto skip_dom_value(R& reader, typename R::state_type& state) -> bool {
     if (!reader.next_token(state)) return false;
     token = reader.current_token(state);
     if (token.type == TokenType::Scalar) {
-      resolve_dom_scalar(reader, state);
+      resolve_scalar(reader, state);
       if (::hosq::detail::reader_error(reader, state)) return false;
     } else if (token.type == TokenType::ObjectBegin ||
                token.type == TokenType::ArrayBegin) {
@@ -140,7 +132,7 @@ auto search_dom(const DomData& data, const std::vector<std::string>& tokens,
       bool found = false;
       while (reader.next_token(state)) {
         if (reader.current_token(state).type == TokenType::ObjectEnd) break;
-        resolve_dom_scalar(reader, state);
+        resolve_scalar(reader, state);
         if (::hosq::detail::reader_error(reader, state)) return false;
         const auto key = reader.current_token(state);
         std::string decoded;
@@ -404,42 +396,7 @@ struct EncodeDom {
                      "DOM has no document to encode"});
         return;
       }
-      FastReader<MaxDepth> reader;
-      typename FastReader<MaxDepth>::state_type state;
-      reader.reset(state, dom.source());
-      while (reader.next_token(state)) {
-        auto token = reader.current_token(state);
-        if (token.type == TokenType::End) return;
-        if (token.type == TokenType::Scalar) {
-          resolve_dom_scalar(reader, state);
-          token = reader.current_token(state);
-          if (::hosq::detail::reader_error(reader, state)) break;
-          const auto bytes = dom.source().substr(token.offset, token.length);
-          const auto buffer =
-              writer.write({token.length, token.type, token.context});
-          if (::hosq::detail::writer_error(writer)) return;
-          if (buffer.size() < bytes.size()) {
-            ::hosq::detail::report_writer_error(
-                writer, {ErrorCode::write_failed, writer.output().size(),
-                         "JSON Writer returned a short scalar buffer"});
-            return;
-          }
-          std::copy(bytes.begin(), bytes.end(), buffer.begin());
-          if (!writer.commit(bytes.size())) {
-            if (::hosq::detail::writer_error(writer).is_ok())
-              ::hosq::detail::report_writer_error(
-                  writer, {ErrorCode::write_failed, writer.output().size(),
-                           "JSON Writer refused scalar commit"});
-            return;
-          }
-        } else {
-          (void)writer.write({0, token.type, 0});
-          if (::hosq::detail::writer_error(writer)) return;
-        }
-      }
-      ::hosq::detail::report_writer_error(
-          writer, {ErrorCode::invalid_state, writer.output().size(),
-                   "validated DOM source could not be replayed"});
+      (void)replay_value<FastReader<MaxDepth>>(dom.source(), writer);
     }
   }
 };

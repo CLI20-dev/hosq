@@ -4,6 +4,7 @@
 
 #include "hosq/element.hh"
 #include "hosq/pipeline/encode.hh"
+#include "hosq/pipeline/members.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
 #include "hosq/pipeline/typed_decode.hh"
@@ -40,6 +41,12 @@ using String = Elem<scan::scalar | decode::string_source |
                         decode::toml_unescape | validate::utf8 | store::assign,
                     encode::value>;
 using Bytes = Elem<scan::scalar | decode::bytes | store::assign, encode::value>;
+
+/// A record of named entries with a per-record unknown member policy.
+template <class Fields, class Policy = unknown::Reject>
+using Record =
+    Elem<scan::object | decode::members<Fields, Policy> | store::assign,
+         encode::members>;
 }  // namespace hosq::types::value
 
 namespace hosq::types {

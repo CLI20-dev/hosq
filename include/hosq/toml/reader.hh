@@ -4,7 +4,9 @@
 #include <string>
 #include <vector>
 
+#include "hosq/captured_value.hh"
 #include "hosq/detail/native_reader.hh"
+#include "hosq/detail/quoted_string.hh"
 #include "hosq/detail/temporal.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/string.hh"
@@ -776,6 +778,65 @@ struct UnescapeString<toml::Reader<Depth>, Format::toml> {
       return {};
     }
     return output;
+  }
+};
+}  // namespace hosq::ext
+
+namespace hosq::ext {
+template <std::size_t D>
+struct ReadMemberValue<toml::Reader<D>> {
+  using R = toml::Reader<D>;
+  // Reader::reset has already validated the complete table. Table declarations
+  // can be interleaved in the source, so capture the indexed events inline.
+  static auto read(R& reader, typename R::state_type& state,
+                   CapturedValue* output) -> bool {
+    if (!reader.next_token(state)) return false;
+    if (!output) {
+      DecodeContext<void, R, TryPhase::first> ctx{reader, state};
+      decode::skip.invoke(ctx);
+      return detail::reader_error(reader, state).is_ok();
+    }
+    std::string text;
+    std::size_t peak = 0;
+    auto visit = [&](auto& self, std::size_t depth) -> bool {
+      const auto token = reader.current_token(state);
+      if (token.type == TokenType::Scalar) {
+        if (token.context ==
+            static_cast<std::uint8_t>(detail::NativeContext::string)) {
+          std::string value;
+          if (!reader.read_string(state, value)) return false;
+          text += detail::quoted_string(value);
+        } else {
+          text += state.input.substr(token.offset, token.length);
+        }
+        return true;
+      }
+      const bool object = token.type == TokenType::ObjectBegin;
+      const auto end = object ? TokenType::ObjectEnd : TokenType::ArrayEnd;
+      peak = std::max(peak, depth);
+      text += object ? '{' : '[';
+      bool first = true;
+      while (reader.next_token(state)) {
+        if (reader.current_token(state).type == end) {
+          text += object ? '}' : ']';
+          return true;
+        }
+        if (!first) text += ", ";
+        first = false;
+        if (object) {
+          std::string name;
+          if (!reader.read_string(state, name)) return false;
+          text += detail::quoted_string(name);
+          text += " = ";
+          if (!reader.next_token(state)) return false;
+        }
+        if (!self(self, depth + 1)) return false;
+      }
+      return false;
+    };
+    if (!visit(visit, 1)) return false;
+    *output = CapturedValue(Format::toml, std::move(text), peak);
+    return true;
   }
 };
 }  // namespace hosq::ext

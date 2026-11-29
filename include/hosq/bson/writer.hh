@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "hosq/bytes_view.hh"
+#include "hosq/captured_value.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/detail/temporal.hh"
 
@@ -21,6 +22,16 @@ class Writer
 
  public:
   explicit Writer(std::string& output) : Base(output) {}
+  /// Writes one validated value, honoring the enclosing output and depth limits.
+  auto write_captured(const CapturedValue& value) -> bool {
+    if (!this->ready()) return false;
+    if (value.format() != Format::bson)
+      return this->fail(ErrorCode::unsupported_type, "expected captured BSON");
+    if (value.depth() > MaxDepth - frames_.size())
+      return this->fail(ErrorCode::depth_limit_exceeded, "BSON writer depth");
+    return this->prefix(value.marker()) && this->append(value.bytes()) &&
+           this->after_value();
+  }
   auto check_string_size(std::size_t n) -> bool {
     if (n >= 0x7fffffffULL || n > MaxOutput)
       return this->fail(ErrorCode::output_too_large,

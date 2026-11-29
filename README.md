@@ -265,6 +265,61 @@ exclude NUL). TOML has no null or binary value, and JSON has no binary value.
 `Bytes` retains BSON subtypes, including the old subtype 2 wire length;
 MessagePack can represent only generic binary (subtype 0).
 
+### Unknown record members
+
+Choose an unknown-member policy for each record with
+`v::Record<Fields, Policy>`. The default `hosq::unknown::Reject` reports
+`unknown_member`. Use `hosq::unknown::Skip` for a projection and
+`hosq::unknown::Capture` to replay additional members after editing known fields.
+
+```cpp
+namespace t = hosq::types;
+namespace v = t::value;
+
+struct BlockFields {
+  t::String<"id"> id;
+};
+using Block = hosq::Elem<
+    hosq::scan::object | hosq::decode::members<BlockFields, hosq::unknown::Capture>
+    | hosq::store::assign,
+    hosq::encode::members>;  // v::Record<BlockFields, hosq::unknown::Capture>
+
+Block block;
+auto error = hosq::decode_document_into<hosq::json::FastReader<>>(
+    block, R"({"provider":{"version":1e0},"id":"old"})");
+if (error) { /* handle invalid document */ }
+else {
+  *block->fields.id = "new";
+  std::string output;
+  hosq::json::CompactWriter writer{output};
+  if (hosq::encode_into(block, writer)) {
+    assert(output == R"({"id":"new","provider":{"version":1e0}})");
+  }
+}
+```
+
+`Fields` is an aggregate of constant-key entries. Ordinary required entries
+keep their declaration order. All-`Try` or optional-presence aggregates keep
+key-based dispatch. Unknown members can appear anywhere. Each decode builds a
+fresh record and compares decoded member names, so `"id"` and `"\u0069d"`
+denote the same field. A duplicate is an error. A declared value always goes
+through its own decoder. Use `v::Record` inside a field or array to choose a
+different policy for a nested record.
+
+Skip and capture validate the entire unknown value, including string escapes
+and UTF-8, duplicate keys in nested maps, and container depth. Known fields go
+directly into typed storage. JSON numbers retain their spelling and range.
+MessagePack maps inside an unknown value can have non-string and container
+keys. BSON retains wire types, including code-with-scope. TOML tables assembled
+from dotted keys or separate declarations replay as inline values.
+
+`block->unknown.remainder` is a `MappingValue<std::string, hosq::CapturedValue>`.
+Its values own their contents after the input is destroyed. Encoding emits the
+declared fields first and then the remainder in encounter order. Edited
+remainder names must be unique and distinct from the declared names. Replay
+uses the source format and respects the destination writer's limits. A writer
+for a different format reports `unsupported_type` for a captured value.
+
 ### Extended values and format support
 
 Extended aliases use the owned value structs from

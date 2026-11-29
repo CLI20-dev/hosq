@@ -18,6 +18,11 @@
 #include "hosq/pipeline/scan.hh"
 #include "hosq/reader_base.hh"
 
+namespace hosq::decode::detail {
+template <class Fields, class Policy>
+struct MembersImpl;
+}
+
 namespace hosq {
 
 struct DecodeOptions {
@@ -103,6 +108,8 @@ class Decoder<R> {
   }
 
  private:
+  template <class, class>
+  friend struct decode::detail::MembersImpl;
   template <class>
   friend class Decoder;
   template <class T>

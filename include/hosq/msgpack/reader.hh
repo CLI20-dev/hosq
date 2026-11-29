@@ -1,5 +1,9 @@
 #pragma once
 
+#include <algorithm>
+#include <unordered_set>
+
+#include "hosq/captured_value.hh"
 #include "hosq/detail/native_reader.hh"
 #include "hosq/extended_value_types.hh"
 
@@ -229,3 +233,133 @@ struct DecodeStringView<msgpack::Reader<N>> : detail::NativeDecodeStringView {};
 }  // namespace ext
 static_assert(ReaderConcept<msgpack::Reader<>>);
 }  // namespace hosq
+
+namespace hosq::ext {
+template <std::size_t D>
+struct ReadMemberValue<msgpack::Reader<D>> {
+  using R = msgpack::Reader<D>;
+  static auto read(R& reader, typename R::state_type& state,
+                   CapturedValue* output) -> bool {
+    const auto start = state.pos;
+    if (!reader.next_token(state)) return false;
+    std::size_t depth = 0;
+    if (!validate(reader, state, 0, depth, nullptr)) return false;
+    if (output)
+      *output = CapturedValue(
+          Format::msgpack,
+          std::string(state.input.substr(start, state.pos - start)), depth);
+    return true;
+  }
+
+ private:
+  // Only keys need an equality representation. Scalar widths normalize to their
+  // semantic values; arrays preserve order and maps sort their framed pairs.
+  static auto append_part(std::string& out, std::string_view part) -> void {
+    out += std::to_string(part.size());
+    out += ':';
+    out += part;
+  }
+
+  static auto scalar(R& reader, typename R::state_type& state, std::string* key)
+      -> bool {
+    using C = detail::NativeContext;
+    const auto kind = static_cast<C>(state.token.context);
+    const auto bytes =
+        state.input.substr(state.token.offset, state.token.length);
+    if (kind == C::string) {
+      const auto invalid = detail::invalid_utf8_offset(bytes);
+      if (invalid != bytes.size()) {
+        detail::report_reader_error(
+            reader, state,
+            {ErrorCode::invalid_utf8, state.token.offset + invalid,
+             "invalid MessagePack string"});
+        return false;
+      }
+    }
+    InstantValue timestamp;
+    const bool is_timestamp = kind == C::extension &&
+                              static_cast<unsigned char>(bytes.front()) == 0xff;
+    if (is_timestamp && !reader.read_semantic(state, timestamp)) return false;
+    if (!key) return true;
+    *key += static_cast<char>(kind);
+    if (kind == C::number) {
+      std::visit(
+          [&](auto value) {
+            using V = decltype(value);
+            if constexpr (std::same_as<V, double>) {
+              if (std::isnan(value)) {
+                // Each NaN compares unequal, including NaNs inside composite
+                // keys.
+                *key += 'n';
+                *key += std::to_string(state.token.offset);
+              } else {
+                *key += 'f';
+                *key += std::to_string(
+                    std::bit_cast<std::uint64_t>(value == 0 ? 0.0 : value));
+              }
+            } else if constexpr (std::same_as<V, std::int64_t> ||
+                                 std::same_as<V, std::uint64_t>) {
+              *key += std::to_string(value);
+            }
+          },
+          state.scalar);
+    } else if (is_timestamp) {
+      *key += bytes.front();
+      *key += std::to_string(timestamp.seconds);
+      *key += ':';
+      *key += std::to_string(timestamp.nanoseconds);
+    } else {
+      // String/binary payloads, boolean/nil markers, and extensions (tag +
+      // bytes).
+      key->append(bytes);
+    }
+    return true;
+  }
+
+  static auto validate(R& reader, typename R::state_type& state,
+                       std::size_t enclosing, std::size_t& peak,
+                       std::string* key) -> bool {
+    if (state.token.type == TokenType::Scalar) return scalar(reader, state, key);
+    peak = std::max(peak, enclosing + 1);
+    const bool map = state.token.type == TokenType::ObjectBegin;
+    const auto end = map ? TokenType::ObjectEnd : TokenType::ArrayEnd;
+    std::unordered_set<std::string> names;
+    std::vector<std::string> pairs;
+    if (key) *key += static_cast<char>(map ? 0x80 : 0x90);
+    while (reader.next_token(state)) {
+      if (state.token.type == end) {
+        if (map && key) {
+          std::sort(pairs.begin(), pairs.end());
+          for (const auto& pair : pairs) append_part(*key, pair);
+        }
+        return true;
+      }
+      std::string pair;
+      if (map) {
+        std::string name;
+        const auto offset = state.token.offset;
+        if (!validate(reader, state, enclosing + 1, peak, &name)) return false;
+        if (key) append_part(pair, name);
+        if (!names.insert(std::move(name)).second) {
+          detail::report_reader_error(reader, state,
+                                      {ErrorCode::duplicate_member, offset,
+                                       "duplicate MessagePack map key"});
+          return false;
+        }
+        if (!reader.next_token(state)) return false;
+      }
+      std::string item;
+      if (!validate(reader, state, enclosing + 1, peak, key ? &item : nullptr))
+        return false;
+      if (key) {
+        if (map) {
+          append_part(pair, item);
+          pairs.push_back(std::move(pair));
+        } else
+          append_part(*key, item);
+      }
+    }
+    return false;
+  }
+};
+}  // namespace hosq::ext

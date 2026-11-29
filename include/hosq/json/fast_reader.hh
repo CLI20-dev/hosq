@@ -11,6 +11,7 @@
 #include "hosq/context.hh"
 #include "hosq/detail/compiler.hh"
 #include "hosq/error.hh"
+#include "hosq/json/detail/read_member_value.hh"
 #include "hosq/json/scalar_codec.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
@@ -141,6 +142,7 @@ template <std::size_t MaxDepth = 128, InputPadding Padding = InputPadding::none,
           WhitespaceMode Mode = WhitespaceMode::Auto>
 class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
  public:
+  static constexpr std::size_t max_depth = MaxDepth;
   static constexpr auto input_padding = Padding;
   static constexpr auto whitespace_mode = Mode;
   static constexpr std::size_t padding_bytes = static_cast<std::size_t>(Padding);

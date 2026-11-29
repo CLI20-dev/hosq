@@ -7,7 +7,10 @@
 #include <string>
 #include <string_view>
 
+#include "hosq/captured_value.hh"
 #include "hosq/error.hh"
+#include "hosq/json/detail/replay_value.hh"
+#include "hosq/json/simple_reader.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/writer_base.hh"
 
@@ -30,6 +33,12 @@ class CompactWriter {
   auto operator=(CompactWriter&&) -> CompactWriter& = delete;
 
   ~CompactWriter() = default;
+
+  auto write_captured(const CapturedValue& value) -> bool {
+    if (value.format() != Format::json)
+      return fail_bool(ErrorCode::unsupported_type, "expected captured JSON");
+    return detail::replay_value<SimpleReader>(value.bytes(), *this);
+  }
 
   [[nodiscard]]
   auto write(const WriteRequest& request) -> buffer_type {

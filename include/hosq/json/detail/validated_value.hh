@@ -16,11 +16,21 @@ struct ValueRange {
   std::uint8_t context;
 };
 
+template <TryPhase Phase = TryPhase::normal, class R>
+auto resolve_scalar(R& reader, typename R::state_type& state) -> void {
+  DecodeContext<void, R, Phase> ctx{reader, state};
+  if constexpr (requires { ext::ScanScalar<R>::resolved(ctx); })
+    (void)ext::ScanScalar<R>::resolved(ctx);
+  else
+    (void)ext::ScanScalar<R>{}(ctx);
+}
+
 // Consumes the current value, leaving its final token current. The caller owns
 // document-end validation and the lifetime of the source bytes.
 template <bool TrackPath, ReaderConcept R, class Visitor>
 auto validate_value(R& reader, typename R::state_type& state, Visitor&& visitor,
-                    std::size_t max_depth = 128) -> bool {
+                    std::size_t max_depth = 128,
+                    std::size_t* peak_depth = nullptr) -> bool {
   if (::hosq::detail::reader_error(reader, state)) return false;
   struct Frame {
     Token begin;
@@ -35,11 +45,7 @@ auto validate_value(R& reader, typename R::state_type& state, Visitor&& visitor,
     return false;
   };
   auto resolve = [&]() {
-    DecodeContext<void, R, TryPhase::first> ctx(reader, state);
-    if constexpr (requires { ext::ScanScalar<R>::resolved(ctx); })
-      (void)ext::ScanScalar<R>::resolved(ctx);
-    else
-      (void)ext::ScanScalar<R>{}(ctx);
+    resolve_scalar<TryPhase::first>(reader, state);
     return !::hosq::detail::reader_error(reader, state);
   };
   auto completed = [&]() {
@@ -101,6 +107,7 @@ auto validate_value(R& reader, typename R::state_type& state, Visitor&& visitor,
           return fail(ErrorCode::depth_limit_exceeded, token.offset,
                       "JSON subtree container depth limit");
         stack.push_back(Frame{token, {}});
+        if (peak_depth && stack.size() > *peak_depth) *peak_depth = stack.size();
       } else if (token.type == TokenType::Scalar) {
         if (!resolve()) return false;
         token = reader.current_token(state);

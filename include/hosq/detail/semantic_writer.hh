@@ -180,9 +180,4 @@ struct WriterErrorAccess<W> {
   }
 };
 
-// JSON and TOML basic strings share these escapes. Escaping DEL also keeps
-// the result valid in TOML 1.0, which forbids a literal U+007F.
-inline auto quoted_string(std::string_view input) -> std::string {
-  return "\"" + escaped_string_body(input) + "\"";
-}
 }  // namespace hosq::detail

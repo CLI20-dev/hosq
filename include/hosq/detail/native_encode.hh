@@ -13,6 +13,7 @@
 #include <variant>
 
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/quoted_string.hh"
 #include "hosq/detail/type_traits.hh"
 #include "hosq/detail/utf8.hh"
 #include "hosq/extended_value_types.hh"
@@ -58,44 +59,6 @@ auto encode_json_scalar(W& writer, std::string_view value, bool string) -> bool 
   std::copy(value.begin(), value.end(), buffer.data());
   return writer.commit(value.size());
 }
-inline auto escaped_string_body(std::string_view value) -> std::string {
-  constexpr char hex[] = "0123456789abcdef";
-  std::string out;
-  for (unsigned char c : value) {
-    switch (c) {
-      case '"':
-        out += "\\\"";
-        break;
-      case '\\':
-        out += "\\\\";
-        break;
-      case '\b':
-        out += "\\b";
-        break;
-      case '\t':
-        out += "\\t";
-        break;
-      case '\n':
-        out += "\\n";
-        break;
-      case '\f':
-        out += "\\f";
-        break;
-      case '\r':
-        out += "\\r";
-        break;
-      default:
-        if (c < 0x20 || c == 0x7f) {
-          out += "\\u00";
-          out += hex[c >> 4];
-          out += hex[c & 15];
-        } else
-          out += static_cast<char>(c);
-    }
-  }
-  return out;
-}
-
 template <class T, class W>
 auto encode_native_value(const T& value, W& writer) -> bool {
   using V = std::remove_cvref_t<T>;

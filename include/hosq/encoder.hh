@@ -12,6 +12,10 @@
 #include "hosq/pipeline_util.hh"
 #include "hosq/writer_base.hh"
 
+namespace hosq::encode::detail {
+struct MembersImpl;
+}
+
 namespace hosq {
 
 template <class W>
@@ -52,6 +56,7 @@ class Encoder<W> {
   }
 
  private:
+  friend struct encode::detail::MembersImpl;
   [[nodiscard]]
   HOSQ_ALWAYS_INLINE constexpr auto writer() -> W& {
     return writer_ref_.get();

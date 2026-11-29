@@ -1,7 +1,9 @@
 #pragma once
 
 #include <charconv>
+#include <unordered_set>
 
+#include "hosq/captured_value.hh"
 #include "hosq/detail/native_reader.hh"
 #include "hosq/detail/temporal.hh"
 
@@ -357,3 +359,71 @@ struct DecodeStringView<bson::Reader<N>> : detail::NativeDecodeStringView {};
 }  // namespace ext
 static_assert(ReaderConcept<bson::Reader<>>);
 }  // namespace hosq
+
+namespace hosq::ext {
+template <std::size_t D>
+struct ReadMemberValue<bson::Reader<D>> {
+  using R = bson::Reader<D>;
+  static auto read(R& reader, typename R::state_type& state,
+                   CapturedValue* output) -> bool {
+    const auto start = state.pos;
+    const auto marker = state.frames.back().marker;
+    if (!reader.next_token(state)) return false;
+    std::size_t depth = 0;
+    if (!validate(reader, state, 0, depth)) return false;
+    if (output)
+      *output = CapturedValue(
+          Format::bson,
+          std::string(state.input.substr(start, state.pos - start)), depth,
+          marker);
+    return true;
+  }
+
+ private:
+  static auto validate(R& reader, typename R::state_type& state,
+                       std::size_t enclosing, std::size_t& peak) -> bool {
+    if (state.token.type == TokenType::Scalar) {
+      if (state.scalar_marker != 0x0f) return true;
+      // Code-with-scope is one opaque token. The reader checked its lengths,
+      // strings and enclosing depth. Inspect the embedded document's keys too.
+      const auto start = state.token.offset;
+      const auto payload = state.input.substr(start, state.token.length);
+      std::uint32_t code_size = 0;
+      for (unsigned i = 0; i < 4; ++i)
+        code_size |= std::uint32_t(static_cast<unsigned char>(payload[4 + i]))
+                     << (8 * i);
+      const std::size_t offset = 8 + code_size;
+      typename R::state_type scope;
+      reader.reset(scope, payload.substr(offset));
+      if (reader.next_token(scope) && validate(reader, scope, enclosing, peak))
+        return true;
+      auto error = scope.failure;
+      error.offset += start + offset;
+      detail::report_reader_error(reader, state, error);
+      return false;
+    }
+    peak = std::max(peak, enclosing + 1);
+    const bool object = state.token.type == TokenType::ObjectBegin;
+    const auto end = object ? TokenType::ObjectEnd : TokenType::ArrayEnd;
+    std::unordered_set<std::string_view> names;
+    while (reader.next_token(state)) {
+      if (state.token.type == end) return true;
+      if (object) {
+        if (!names
+                 .insert(
+                     state.input.substr(state.token.offset, state.token.length))
+                 .second) {
+          detail::report_reader_error(
+              reader, state,
+              {ErrorCode::duplicate_member, state.token.offset,
+               "duplicate BSON member"});
+          return false;
+        }
+        if (!reader.next_token(state)) return false;
+      }
+      if (!validate(reader, state, enclosing + 1, peak)) return false;
+    }
+    return false;
+  }
+};
+}  // namespace hosq::ext

@@ -7,6 +7,7 @@
 
 #include "hosq/bytes_view.hh"
 #include "hosq/error.hh"
+#include "hosq/json/detail/read_member_value.hh"
 #include "hosq/json/scalar_codec.hh"
 #include "hosq/reader_base.hh"
 
