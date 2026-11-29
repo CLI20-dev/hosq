@@ -182,6 +182,7 @@ as their unkeyed counterparts.
 | `t::Array<"ids", v::Uint64>` | A named array |
 | `t::Mapping<"scores", v::String, v::Int64>` | A named dynamic map |
 | `t::Optional<"nickname", v::String>` | `t::Field<"nickname", v::Optional<v::String>, t::presence::Optional>` |
+| `t::Optional<"nickname", v::String, encode::OmitAbsent>` | The same optional field, omitted on output when disengaged |
 | `t::Field<"n", E>` | Exactly `hosq::Entry<hosq::Key<"n">, E>` |
 
 `t::Try` is a using declaration for the existing `hosq::Try` dispatch marker;
@@ -244,12 +245,27 @@ Fields use `presence::Required` by default. `t::Optional<K, E>` combines
 optional presence with `std::optional` storage. In the key-based aggregate
 traversal, every field must be a Try candidate or an optional-presence field;
 a missing member preserves its existing storage. A present member must decode
-as `E`: `null` does not become absence unless `E` explicitly accepts it.
+as `E`. If `E` accepts `null`, a decoded null engages the optional.
 
-Encoding writes the aggregate's fields. An empty optional has no encoded value
-and is an error; it is not automatically omitted or replaced with null.
-Explicit `Null`, a missing member, and an empty optional remain separate
-states. To control omission, supply an explicit encoder pipeline.
+By default, encoding visits every field and an empty optional produces an
+error. Use `hosq::encode::OmitAbsent` to skip a member when its outer
+`std::optional` is empty. The field's value encoder handles every engaged
+value, including an empty string, `false`, or an explicit null.
+
+```cpp
+struct Patch {
+  t::Optional<"name", v::String, hosq::encode::OmitAbsent> name;
+  t::Optional<"error", v::Null, hosq::encode::OmitAbsent> error;
+};
+Patch patch;                     // JSON: {}
+patch.error->emplace(nullptr);   // JSON: {"error":null}
+*patch.name = "";                // JSON: {"name":"","error":null}
+```
+
+`t::Optional<K, E, Emit>` expands to
+`t::Field<K, v::Optional<E>, t::presence::Optional, Emit>`.
+Use the fourth argument of `Field` directly with a custom Elem backed by
+`std::optional`, including one that uses `store::once`.
 
 Mapping key comparisons use decoded values, compare nested object members
 independent of input order, and otherwise use value equality. Floating keys
@@ -534,10 +550,11 @@ strings, explicit `nullptr`, `BytesValue`/`BytesView`, populated `optional`,
 active `variant`, ranges (arrays), `Map` with equally sized key/value ranges,
 and nested schemas, subject to each format's restrictions. The extended
 values follow the [format support table](#extended-values-and-format-support).
-An empty optional, a valueless variant, an unsupported value, or `noop_encoder`
-produces an error. `Try` controls decoding dispatch and does not provide an
-encoding omission policy. Reader-only schemas must provide encoder pipelines
-before they can be encoded.
+Encoding an empty optional as a value, a valueless variant, an unsupported
+value, or `noop_encoder` produces an error. For an object field with
+`encode::OmitAbsent`, the encoder checks presence before writing the key.
+An engaged null therefore reaches the writer: JSON, BSON, and MessagePack emit
+null, and TOML reports `unsupported_type`.
 
 MessagePack chooses the smallest integer and length/count representation;
 float storage emits float32, double emits float64. Arrays/maps can be emitted
@@ -731,9 +748,10 @@ state; invalid new input may produce a new error. `Decoder::decode` and
 `Decoder::decode_document` reset their internal Reader for each new input, as
 do the `decode_into` and `decode_document_into` convenience functions.
 
-Encoding an all-`Try` aggregate writes every field, including fields missing
-during decoding; `Try` does not track presence or choose an alternative to
-emit. Empty optionals in this aggregate are errors.
+Encoding an all-`Try` aggregate follows each wrapped field's emission policy.
+The default, `encode::AlwaysEmit`, writes even fields missing during decoding
+and reports an error for empty optional values. `Try` itself does not track
+presence or choose an alternative to emit.
 
 Matching is a distinct pipeline effect. `match::literal<V>` and
 `match::predicate<F>` produce library-controlled `MatchResult<T>` values;
