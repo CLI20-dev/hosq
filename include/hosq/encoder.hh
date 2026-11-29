@@ -136,6 +136,9 @@ class Encoder<W> {
       return encode_one_member(
           static_cast<const detail::try_base_t<Entry>&>(entry));
     } else {
+      if constexpr (requires { typename Entry::emit_policy; }) {
+        if (!Entry::emit_policy::should_emit(*entry)) return true;
+      }
       if (!encode_entry_key(entry)) return false;
       return encode_entry_value(entry);
     }
