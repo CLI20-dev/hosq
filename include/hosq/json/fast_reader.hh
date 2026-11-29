@@ -1904,7 +1904,8 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
   }
   template <StringLiteral Key, bool Matched = false, class Value>
   HOSQ_ALWAYS_INLINE bool decode(Value& value, Reader& reader,
-                                 typename Reader::state_type& state) const {
+                                 typename Reader::state_type& state,
+                                 bool* member_assigned = nullptr) const {
     using Pipe = typename Value::decoder_type;
     using Ctx = DecodeContext<typename Value::storage_type, Reader,
                               Matched ? TryPhase::first : TryPhase::normal>;
@@ -1926,7 +1927,7 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
           if (!reader.template begin_const_scalar_member<Key>(state))
             return false;
         }
-        Ctx ctx{value.storage(), reader, state};
+        Ctx ctx{value.storage(), reader, state, member_assigned};
         if constexpr (use_const)
           (void)Pipe::invoke(Tag{}, static_cast<const Ctx&>(ctx));
         else
@@ -1937,9 +1938,10 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
     return false;
   }
   template <StringLiteral Key, class Value>
-  HOSQ_ALWAYS_INLINE bool decode_matched(
-      Value& value, Reader& reader, typename Reader::state_type& state) const {
-    return decode<Key, true>(value, reader, state);
+  HOSQ_ALWAYS_INLINE bool decode_matched(Value& value, Reader& reader,
+                                         typename Reader::state_type& state,
+                                         bool* member_assigned = nullptr) const {
+    return decode<Key, true>(value, reader, state, member_assigned);
   }
 };
 }  // namespace hosq::ext

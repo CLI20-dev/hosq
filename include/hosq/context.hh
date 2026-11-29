@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <utility>
 
 #include "hosq/reader_base.hh"
 #include "hosq/writer_base.hh"
@@ -76,8 +77,11 @@ struct DecodeContext<T, R, Phase> : private detail::DecodeContextBase<R> {
   using base_type::reader;
   using base_type::reader_state;
 
-  explicit DecodeContext(T& value, R& reader, reader_state_type& state) noexcept
-      : base_type(reader, state), elem_(value) {}
+  explicit DecodeContext(T& value, R& reader, reader_state_type& state,
+                         bool* member_assigned = nullptr) noexcept
+      : base_type(reader, state),
+        elem_(value),
+        member_assigned_(member_assigned) {}
 
   template <TryPhase OtherPhase>
     requires(Phase == OtherPhase)
@@ -88,7 +92,9 @@ struct DecodeContext<T, R, Phase> : private detail::DecodeContextBase<R> {
   template <TryPhase OtherPhase>
     requires(Phase == TryPhase::normal && OtherPhase == TryPhase::first)
   /* implicit */ DecodeContext(DecodeContext<T, R, OtherPhase>& other) noexcept
-      : base_type(other.reader(), other.reader_state()), elem_(other.elem()) {}
+      : base_type(other.reader(), other.reader_state()),
+        elem_(other.value()),
+        member_assigned_(other.member_assigned_) {}
 
   [[nodiscard]]
   auto value() noexcept -> T& {
@@ -100,8 +106,14 @@ struct DecodeContext<T, R, Phase> : private detail::DecodeContextBase<R> {
     return elem_.get();
   }
 
+  [[nodiscard]] auto claim_member_assignment() const noexcept -> bool {
+    return member_assigned_ == nullptr ||
+           !std::exchange(*member_assigned_, true);
+  }
+
  private:
   std::reference_wrapper<T> elem_;
+  bool* member_assigned_ = nullptr;
 };
 
 template <ReaderConcept R, TryPhase Phase>
