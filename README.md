@@ -161,6 +161,7 @@ representation and rejects values that its format cannot represent.
 | `Bytes` | Owned `BytesValue` payload and BSON binary subtype |
 | `Array<E>` | `std::vector<E::storage_type>` |
 | `Mapping<K, V>` | `hosq::MappingValue<K::storage_type, V::storage_type>` with paired entries |
+| `Record<T>` | An aggregate `T` decoded by member name in any order |
 | `Optional<E>` | `std::optional<E::storage_type>`, for observable absence |
 | `Instant` | `InstantValue`: Unix seconds and a nonnegative nanosecond remainder |
 | `OffsetDateTime` | `OffsetDateTimeValue`: local date/time and offset in minutes |
@@ -241,7 +242,7 @@ key/value correspondence. The legacy parallel-vector `Map` remains available
 for low-level pipeline scratch storage.
 
 Fields use `presence::Required` by default. `t::Optional<K, E>` combines
-optional presence with `std::optional` storage. In the key-based aggregate
+optional presence with `std::optional` storage. In the all-candidate aggregate
 traversal, every field must be a Try candidate or an optional-presence field;
 a missing member preserves its existing storage. A present member must decode
 as `E`: `null` does not become absence unless `E` explicitly accepts it.
@@ -264,6 +265,36 @@ must be tables; JSON/BSON/TOML object keys must be strings (BSON keys also
 exclude NUL). TOML has no null or binary value, and JSON has no binary value.
 `Bytes` retains BSON subtypes, including the old subtype 2 wire length;
 MessagePack can represent only generic binary (subtype 0).
+
+### Unordered records
+
+Use `v::Record<T>` when a producer can send named members in any order.
+Ordinary named fields are required. Declare a field with `t::Optional` to
+observe its absence, including when decoding into the same record again.
+
+```cpp
+struct UserFields {
+  t::Uint64<"id"> id;
+  t::String<"name"> name;
+  t::Optional<"nickname", v::String> nickname;
+};
+
+v::Record<UserFields> user;
+const auto error = hosq::decode_document_into<hosq::json::FastReader<>>(
+    user, R"({"name":"Ada","id":42})");
+assert(error.is_ok());
+assert(*user->id == 42);
+assert(!user->nickname->has_value());
+```
+
+`v::Record<T>` composes `scan::object | decode::record<T> | store::assign`
+with `encode::value`. Use the same Elem inside a field or array, or follow
+`decode::record<T>` with a validation step before storing the result.
+Each present member runs its declared value pipeline. A repeated decoded
+key reports `duplicate_member` and an undeclared key reports `unknown_member`.
+At object end, `missing_required` identifies the first absent required
+field in declaration order in `error.detail`. Encoding visits fields in
+declaration order and requires each to have an encodable value.
 
 ### Extended values and format support
 

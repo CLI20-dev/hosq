@@ -361,6 +361,12 @@ int main() {
   using E = Elem<step<ConstMatchingTerminal>, noop_encoder>;
   E value;
   (void)decode_document_into<Reader>(value, "1");
+#elif HOSQ_MATCH_CASE == 52
+  struct Fields {
+    Entry<Key<"n">, ReaderSpecificValue> n;
+  };
+  v::Record<Fields> value;
+  (void)decode_document_into<json::FastReader<>>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 100
   struct Choices {
     Try<Candidate> one;
