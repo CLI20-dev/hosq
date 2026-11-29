@@ -1,5 +1,21 @@
 # FastReader projection and DOM benchmarks
 
+## Processing 32 typed counts
+
+The application takes 32 dispersed JSON Pointer strings and returns the sum of their `payload.count` values modulo 2^64. HOSQ resolves each pointer and calls `decode_into(types::value::Uint64)` on its selection. yyjson resolves the same pointer, checks its unsigned tag and reads the already materialized integer. All 2,048 typed values and the final batch sum are checked before timing. The source-only DeferredDom is the preceding prototype with the same strict validation.
+
+| Implementation | Prebuilt DOM to sum (µs) | Input JSON to sum (µs) |
+|---|---:|---:|
+| DeferredDom, source only | 1,348.95 | 2,174.2 |
+| DeferredDom, checkpointed tape | 3.77 | 943.1 |
+| GenericDom | 2.45 | 983.7 |
+| yyjson 0.12.0, standard JSON Pointer | 71.84 | 298.6 |
+| yyjson 0.12.0, application-built row index | 0.756 | 230.3 |
+
+These are median CPU times per batch on the Apple M3 Max with the compact 2,048-record fixture, Apple Clang 21 and `-O3 -DNDEBUG`. Each implementation ran in its own process with five repetitions of at least 0.10 s, then again in reverse implementation order. The first column reuses a prebuilt DOM. The second includes parsing, DOM and index construction, and the same computation, with the timer paused during destruction. Query generation is outside both timers.
+
+The row-index control spends one pointer per top-level record (16 KiB for this fixture) and fills the vector with one `yyjson_arr_foreach` pass. Each request still parses its row ordinal and resolves the member suffix with `yyjson_ptr_getn`. It caches neither count nodes nor values. This isolates the benefit of efficient random access for this array-shaped workload. The checkpointed tape took about 19 times less processing time than yyjson's standard pointer and about five times as long as yyjson with the row index. Sequential whole-array projection is measured separately in the five-field benchmark. [Build and run the processing cases](../../bench/comparison/README.md)
+
 ## DeferredDom preorder tape
 
 On the 2,048-record compact fixture (493,912 bytes), a warm lookup of `/2047/payload/count` took 121 µs in the preceding source-only DeferredDom, 6.93 µs in a subtree-link prototype, and 0.126 µs with checkpoints for every 32nd array child. The HOSQ variants implement the same public lookup and strict duplicate-key checks. yyjson 0.12.0 used `yyjson_read` with flags 0 and `yyjson_ptr_getn`. All implementations checked the selected values across every row before timing.
