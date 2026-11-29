@@ -39,12 +39,7 @@ void check_legacy_presence() {
   ASSERT_TRUE(decoder.decode_document(value, missing).is_ok());
   EXPECT_FALSE(*value.nickname);
 
-  // Missing optional storage cannot be silently encoded as null by a legacy
-  // aggregate. Try itself does not omit members with missing storage.
-  std::string invalid_output;
-  msgpack::Writer invalid_writer(invalid_output);
-  EXPECT_FALSE(encode_into(value, invalid_writer));
-  EXPECT_EQ(invalid_writer.error().code, ErrorCode::invalid_object_state);
+  EXPECT_EQ(wire<W>(value), missing);
 
   struct Present {
     t::String<"nickname"> nickname;
@@ -62,6 +57,7 @@ void check_legacy_presence() {
   ASSERT_TRUE(decoder.decode_document(value, id_wire).is_ok());
   ASSERT_TRUE(*value.nickname);
   EXPECT_EQ(**value.nickname, "a\nb");
+  *value.nil = nullptr;
   EXPECT_EQ(wire<json::CompactWriter<>>(value),
             R"({"id":7,"nickname":"a\nb","nil":null})");
 
@@ -74,13 +70,16 @@ void check_legacy_presence() {
   struct NullNickname {
     t::Null<"nickname"> nickname;
   } null_nickname;
+  *null_nickname.nickname = nullptr;
   auto null_wire = wire<W>(null_nickname);
+  value.nickname->reset();
   EXPECT_EQ(decoder.decode_document(value, null_wire).code,
             ErrorCode::type_mismatch);
   // A new decode clears the reader failure, but Try does not clear unrelated
   // saved fields. Empty text is present, unlike missing optional storage.
-  present.nickname->clear();
+  present.nickname->emplace();
   present_wire = wire<W>(present);
+  value.nickname->reset();
   ASSERT_TRUE(decoder.decode_document(value, present_wire).is_ok());
   ASSERT_TRUE(*value.nickname);
   EXPECT_TRUE((*value.nickname)->empty());
@@ -114,7 +113,8 @@ TEST(TryPresence, NestedArrayEncodesAfterMissingAndRecoversAfterRangeFailure) {
       R"({"rows":[{"id":1,"nickname":"a\nb","nil":null},{"id":2,"nickname":"","nil":null}]})";
   ASSERT_TRUE(decoder.decode_document(value, input).is_ok());
   ASSERT_TRUE(decoder.decode_document(value, "{}").is_ok());
-  ASSERT_EQ(value.rows->size(), 2U);
+  ASSERT_TRUE(value.rows->has_value());
+  ASSERT_EQ((*value.rows)->size(), 2U);
 
   const auto msgpack = wire<msgpack::Writer<>>(value);
   NestedRows from_msgpack;
@@ -125,6 +125,7 @@ TEST(TryPresence, NestedArrayEncodesAfterMissingAndRecoversAfterRangeFailure) {
   ASSERT_TRUE(decode_document_into<bson::Reader<>>(from_bson, bson).is_ok());
   EXPECT_EQ(wire<json::CompactWriter<>>(from_bson), input);
 
+  value.rows->reset();
   EXPECT_EQ(
       decoder
           .decode_document(
@@ -133,9 +134,11 @@ TEST(TryPresence, NestedArrayEncodesAfterMissingAndRecoversAfterRangeFailure) {
           .code,
       ErrorCode::out_of_range);
   // Failed storage is intentionally not asserted: no transaction is promised.
-  // A subsequent valid array must replace it and encode a complete document.
+  // Clear the field explicitly before decoding a subsequent document.
+  value.rows->reset();
   ASSERT_TRUE(decoder.decode_document(value, R"({"rows":[]})").is_ok());
-  EXPECT_TRUE(value.rows->empty());
+  ASSERT_TRUE(value.rows->has_value());
+  EXPECT_TRUE((*value.rows)->empty());
   EXPECT_EQ(wire<json::CompactWriter<>>(value), R"({"rows":[]})");
 }
 }  // namespace

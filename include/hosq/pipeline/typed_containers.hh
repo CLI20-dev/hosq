@@ -218,15 +218,28 @@ struct TypedMappingImpl {
 };
 
 template <hosq::detail::ElemT E>
-struct TypedOptionalImpl {
+struct TypedValueImpl {
   static_assert(hosq::detail::RequiredElemT<E>,
                 "optional values cannot be matching pipelines");
+
+  using result_type = typename E::storage_type;
+
   template <class Context>
     requires(!std::is_const_v<Context>)
-  auto operator()(Context& ctx) const
-      -> std::optional<typename E::storage_type> {
-    auto result = hosq::detail::decode_container_element<E>(ctx.reader(),
-                                                            ctx.reader_state());
+  auto operator()(Context& ctx) const -> result_type {
+    return hosq::detail::decode_container_element<E>(ctx.reader(),
+                                                     ctx.reader_state());
+  }
+};
+
+template <hosq::detail::ElemT E>
+struct TypedOptionalImpl {
+  using result_type = std::optional<typename TypedValueImpl<E>::result_type>;
+
+  template <class Context>
+    requires(!std::is_const_v<Context>)
+  auto operator()(Context& ctx) const -> result_type {
+    auto result = TypedValueImpl<E>{}(ctx);
     if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
       return std::nullopt;
     return result;

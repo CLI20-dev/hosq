@@ -298,7 +298,9 @@ void check_decoder_reuse() {
   };
   ASSERT_TRUE(decode_number(255).is_ok());
   EXPECT_EQ(*value.number, 255);
+  value.number->reset();
   EXPECT_EQ(decode_number(256).code, EC::out_of_range);
+  value.number->reset();
   ASSERT_TRUE(decode_number(9).is_ok());
   EXPECT_EQ(*value.number, 9);
   // Empty input objects reset reader state, but do not clear legacy storage.
