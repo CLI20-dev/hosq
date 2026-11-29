@@ -43,7 +43,6 @@ REJECTED = {
     49: "direct Elem mutable call selecting const bool terminal",
     50: "direct Elem const call returning bool terminal",
     51: "required root selecting const matching terminal",
-    52: "unordered record field with reader-specific matching result",
 }
 ACCEPTED = {
     100: "Try candidate dispatch", 101: "root validation",

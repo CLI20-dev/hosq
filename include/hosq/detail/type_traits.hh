@@ -148,28 +148,6 @@ concept AsTryEntryTupleT = requires(T t) {
 };
 
 // ----------------------------------------------------------------------
-// Named fields may mix required and optional presence in an explicit record.
-template <class Tuple>
-struct NamedFieldTuple : std::false_type {};
-
-template <class... Fields>
-struct NamedFieldTuple<std::tuple<Fields...>>
-    : std::bool_constant<(sizeof...(Fields) > 0) &&
-                         (ConstKeyEntryT<Fields> && ...)> {};
-
-template <class T>
-concept NamedRecordT = requires(T& t) {
-  requires NamedFieldTuple<decltype(hosq::detail::as_tuple(t))>::value;
-};
-
-template <class T>
-concept EncodableObjectT =
-    AsEntryTupleT<T> || AsTryEntryTupleT<T> || NamedRecordT<T>;
-
-template <class T>
-concept EncoderAcceptableT =
-    ElemT<T> || EncodableObjectT<T> || AsElemTupleT<T> || AsTryElemTupleT<T>;
-
 // DecoderAcceptableType
 // ----------------------------------------------------------------------
 template <class T>

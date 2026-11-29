@@ -1,15 +1,9 @@
 #pragma once
 
-#include "hosq/pipeline/record.hh"
 #include "hosq/pipeline/typed_containers.hh"
 #include "hosq/types_field.hh"
 
 namespace hosq::types::value {
-
-/// A record of named fields decoded in any order.
-template <hosq::detail::NamedRecordT T>
-using Record =
-    Elem<scan::object | decode::record<T> | store::assign, encode::value>;
 
 /// A strict array of Elem values, stored as vector<E::storage_type>.
 template <hosq::detail::ElemT E>

@@ -28,7 +28,7 @@ class Encoder<W> {
   ~Encoder() = default;
 
   template <class T>
-    requires(detail::EncoderAcceptableT<T>)
+    requires(detail::DecoderAcceptableT<T>)
   [[nodiscard]]
   auto encode(const T& t) -> bool {
     if (!encode_value(t)) {
@@ -44,7 +44,7 @@ class Encoder<W> {
   }
 
   template <class T>
-    requires(detail::EncoderAcceptableT<T>)
+    requires(detail::DecoderAcceptableT<T>)
   [[nodiscard]]
   static auto encode_to_writer(const T& t, W& writer) -> bool {
     Encoder encoder{writer};
@@ -58,7 +58,7 @@ class Encoder<W> {
   }
 
   template <class T>
-    requires(detail::EncoderAcceptableT<T> || detail::TryT<T>)
+    requires(detail::DecoderAcceptableT<T> || detail::TryT<T>)
   [[nodiscard]]
   HOSQ_ALWAYS_INLINE auto encode_value(const T& t) -> bool {
     if constexpr (detail::TryT<T>) {
@@ -89,11 +89,12 @@ class Encoder<W> {
   }
 
   template <class T>
-    requires(detail::EncodableObjectT<T> || detail::AsElemTupleT<T> ||
-             detail::AsTryElemTupleT<T>)
+    requires(detail::AsEntryTupleT<T> || detail::AsTryEntryTupleT<T> ||
+             detail::AsElemTupleT<T> || detail::AsTryElemTupleT<T>)
   [[nodiscard]]
   HOSQ_ALWAYS_INLINE auto encode_as_tuple(const T& t) -> bool {
-    constexpr bool object = detail::EncodableObjectT<T>;
+    constexpr bool object =
+        detail::AsEntryTupleT<T> || detail::AsTryEntryTupleT<T>;
     (void)writer().write(WriteRequest{
         .length = 0,
         .type = object ? TokenType::ObjectBegin : TokenType::ArrayBegin,
@@ -163,7 +164,7 @@ class Encoder<W> {
 };
 
 template <WriterConcept W, class T>
-  requires(detail::EncoderAcceptableT<T>)
+  requires(detail::DecoderAcceptableT<T>)
 [[nodiscard]]
 auto encode_into(const T& t, W& writer) -> bool {
   Encoder<W> encoder{writer};
