@@ -1,5 +1,44 @@
 # FastReader, DOM and CompactWriter benchmarks
 
+## Fractional binary64 and fixed-key record arrays
+
+CompactWriter writes the keys and scalar values of plain, fixed-key records
+directly into the output string. The schema supplies field order and types.
+If a row needs escaping, contains an absent field or raises an error, the
+writer commits the preceding rows and passes the remainder to the ordinary
+encoder. This preserves the partial output and diagnostic offset.
+
+The fractional formatter ports the regular-spacing candidate selection and
+grouped digit emission from yyjson 0.12.0. For non-integral binary64 values
+with magnitudes from 0.001 up to 2^52, twenty exact normalized powers fit in
+160 bytes. Targets with a native 128-bit integer multiply use that table.
+Powers of two, ambiguous rounding boundaries and values outside the range use
+the existing shortest formatter. The source carries the upstream MIT notice.
+[yyjson conversion](https://github.com/ibireme/yyjson/blob/8b4a38dc994a110abaec8a400615567bd996105f/src/yyjson.c#L7576-L7640)
+
+Median CPU time on an Apple M3 Max, comparing the previous PR revision
+`25cee94` with the same seven writer fixtures. Each cell has ten samples in
+two processes, with the implementation order reversed on the second pass.
+The public HOSQ encoder starts from typed values and yyjson starts from its
+immutable DOM. Timing includes allocation and writing to a fresh output
+buffer. Both outputs must match the complete fixture before timing.
+
+| Fixture | Previous PR (µs) | This revision (µs) | yyjson 0.12.0 (µs) |
+|---|---:|---:|---:|
+| Single record | 0.212 | 0.116 | 0.074 |
+| 2,048 ASCII records | 261.678 | 80.585 | 61.753 |
+| 2,048 escaped UTF-8 records | 330.661 | 300.035 | 91.997 |
+| 2,048 unsigned integers | 6.374 | 6.698 | 6.325 |
+| 2,048 integer-valued doubles | 9.711 | 9.820 | 8.884 |
+| 2,048 doubles with six fractional digits | 61.880 | 31.299 | 24.469 |
+| 16 KiB text | 6.048 | 6.010 | 3.894 |
+
+The ASCII records have fractional scores and require no string escaping.
+The escaped workload falls back on its first row. The unsigned integer array
+took 5.1% longer in this run. The earlier 69.7 µs ASCII result came from a
+four-field prototype that also called yyjson for the score. The table measures
+the generic encoder in this revision.
+
 ## Bulk numeric arrays and borrowed record arrays
 
 On an Apple M3 Max, each cell is the median CPU time for one output document

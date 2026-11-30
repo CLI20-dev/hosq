@@ -19,6 +19,7 @@
 #include "hosq/detail/utf8.hh"
 #include "hosq/extended_value_types.hh"
 #include "hosq/fwd.hh"
+#include "hosq/json/detail/decimal_fraction.hh"
 #include "hosq/json/string_codec.hh"
 #include "hosq/map.hh"
 #include "hosq/mapping_value.hh"
@@ -93,6 +94,10 @@ inline auto format_json_real(char* first, char* last, double value)
       }
       return result;
     }
+  }
+  if (!whole) {
+    if (char* end = json::compact_detail::try_write_fraction(first, last, value))
+      return {end, {}};
   }
   auto result = std::to_chars(first, last, value);
   if (result.ec == std::errc{} && whole) {

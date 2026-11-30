@@ -235,6 +235,104 @@ class CompactWriter {
     return {};
   }
 
+  template <class Fill>
+  void resize_output(std::size_t bound, Fill fill) {
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+    output_.resize_and_overwrite(bound, fill);
+#else
+    output_.resize(bound);
+    output_.resize(fill(output_.data(), bound));
+#endif
+  }
+
+  template <class T>
+  static bool append_record_value(char*& cur, char* end, const T& value) {
+    const auto room = static_cast<std::size_t>(end - cur);
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+      return value && append_record_value(cur, end, *value);
+    } else if constexpr (std::same_as<T, std::string>) {
+      if (room < 3 || value.size() > room - 3 ||
+          string_codec::copyable_prefix<false>(value) != value.size())
+        return false;
+      *cur++ = '"';
+      cur = std::copy_n(value.data(), value.size(), cur);
+      *cur++ = '"';
+    } else if constexpr (std::same_as<T, bool>) {
+      if (room < 6) return false;
+      cur = value ? std::copy_n("true", 4, cur) : std::copy_n("false", 5, cur);
+    } else if constexpr (compact_detail::CompactNumber<T>) {
+      if (room < 32) return false;
+      if constexpr (std::floating_point<T>) {
+        if (!std::isfinite(value)) return false;
+        cur = ::hosq::detail::format_json_real(cur, cur + 29, value).ptr;
+      } else {
+        cur = std::to_chars(cur, cur + 31, value).ptr;
+      }
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  template <class Field>
+  static bool append_record_field(char*& cur, char* end, const Field& field) {
+    static constexpr auto name = Field::key_literal;
+    if constexpr (string_codec::copyable_prefix<false>(name.view()) !=
+                  name.size())
+      return false;
+    if (static_cast<std::size_t>(end - cur) < name.size() + 3) return false;
+    *cur++ = '"';
+    cur = std::copy_n(name.data(), name.size(), cur);
+    *cur++ = '"';
+    *cur++ = ':';
+    if (!append_record_value(cur, end, *field)) return false;
+    *cur++ = ',';
+    return true;
+  }
+
+  template <class Row>
+  void write_records(std::span<const Row> rows) {
+    (void)write({0, TokenType::ArrayBegin, 0});
+    if (error_) return;
+    while (!rows.empty() && depth_ < MaxDepth) {
+      const auto start = output_.size();
+      const auto room = std::min(std::min(rows.size(), std::size_t{256}) * 128,
+                                 output_.max_size() - start);
+      std::size_t count = 0;
+      const bool comma = frame().has_value;
+      resize_output(start + room, [&](char* data, std::size_t) noexcept {
+        char* committed = data + start;
+        char* end = committed + room;
+        for (const Row& row : rows) {
+          if (end - committed < 3) break;
+          char* cur = committed;
+          if (comma || count) *cur++ = ',';
+          *cur++ = '{';
+          const auto members = ::hosq::detail::as_tuple(row);
+          if (!std::apply(
+                  [&](const auto&... field) {
+                    return (append_record_field(cur, end, field) && ...);
+                  },
+                  members))
+            break;
+          cur[-1] = '}';
+          committed = cur;
+          ++count;
+        }
+        return static_cast<std::size_t>(committed - data);
+      });
+      if (!count) break;
+      frame().has_value = true;
+      rows = rows.subspan(count);
+    }
+    // Replay from the first uncommitted row to preserve escaping, optional
+    // policies, container depth checks and precise error offsets.
+    for (const Row& row : rows)
+      if (!::hosq::detail::encode_native_value(row, *this)) return;
+    (void)write({0, TokenType::ArrayEnd, 0});
+  }
+
   template <compact_detail::CompactNumber T>
   auto write_numbers(std::span<const T> values) -> void {
     (void)write({0, TokenType::ArrayBegin, 0});
@@ -274,13 +372,7 @@ class CompactWriter {
         return static_cast<std::size_t>(cur - data);
       };
       const auto bound = start + width * count;
-#if defined(__cpp_lib_string_resize_and_overwrite) && \
-    __cpp_lib_string_resize_and_overwrite >= 202110L
-      output_.resize_and_overwrite(bound, fill);
-#else
-      output_.resize(bound);
-      output_.resize(fill(output_.data(), bound));
-#endif
+      resize_output(bound, fill);
       if (!valid) {
         fail_bool(ErrorCode::unsupported_type, "JSON has no non-finite numbers");
         return;
@@ -475,6 +567,11 @@ struct WriterTraits<json::CompactWriter<MaxDepth>> {
     const auto less = std::less<const void*>{};
     return !less(&writer.output_, rows.data()) &&
            less(&writer.output_, rows.data() + rows.size());
+  }
+
+  template <class Row>
+  static void write_records(compact_writer& writer, std::span<const Row> rows) {
+    writer.write_records(rows);
   }
 
   template <json::compact_detail::CompactNumber T>

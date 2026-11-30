@@ -269,6 +269,36 @@ TEST(EncodeFormats, NumericArraysWriteDecimalNumbersAndArraySeparators) {
   EXPECT_EQ(limited.error().offset, output.size());
 }
 
+TEST(EncodeFormats, FractionArraysPreserveShortestBytesAtRoundingBoundaries) {
+  types::value::Array<types::value::Float64> numbers;
+  std::string expected = "[";
+  auto append_neighborhood = [&](double center) {
+    for (double value : {std::nextafter(center, 0.0), center,
+                         std::nextafter(center, INFINITY)}) {
+      for (double number : {value, -value}) {
+        std::array<char, 64> buffer;
+        const auto result =
+            std::to_chars(buffer.data(), buffer.data() + buffer.size(), number);
+        ASSERT_EQ(result.ec, std::errc{});
+        const std::string_view text(buffer.data(), result.ptr);
+        if (!numbers.value().empty()) expected += ',';
+        expected += text;
+        if (text.find_first_of(".eE") == text.npos) expected += ".0";
+        numbers.value().push_back(number);
+      }
+    }
+  };
+  for (int exponent = -10; exponent <= 52; ++exponent)
+    append_neighborhood(std::ldexp(1.0, exponent));
+  for (int exponent = -4; exponent <= 16; ++exponent)
+    append_neighborhood(std::pow(10.0, exponent));
+  // Halfway between decimal candidates, with even and odd lower digits.
+  append_neighborhood(0x1.974p-10);
+  append_neighborhood(0x1.bdcp-10);
+  expected += ']';
+  expect_wire<json::CompactWriter<>>(numbers, expected);
+}
+
 TEST(EncodeFormats, NonfiniteArrayElementsPreserveTheWrittenPrefix) {
   // RFC 8259 section 6 excludes these values. The error offset and preserved
   // bytes are part of the CompactWriter contract.
@@ -328,6 +358,59 @@ TEST(EncodeFormats, RecordArrayCanAppendToAStringInALaterRow) {
   ASSERT_TRUE(encode_into(rows, writer));
   EXPECT_EQ(output, R"(tail[{"name":")" + std::string(150, 'x') +
                         R"("},{"name":"tail"}])");
+}
+
+TEST(EncodeFormats, PlainRecordArraysMatchTokenWritesAcrossFallbacks) {
+  struct Row {
+    types::Uint64<"id"> id;
+    types::String<"name"> name;
+    types::Float64<"score"> score;
+    types::Bool<"ok"> ok;
+  };
+  Leaf<std::vector<Row>> rows;
+  rows.value().resize(130);
+  for (std::size_t i = 0; i < rows.value().size(); ++i) {
+    auto& row = rows.value()[i];
+    *row.id = i;
+    *row.name = "alice";
+    *row.score = 0.125;
+    *row.ok = false;
+  }
+  auto compare = [&](EC expected) {
+    std::string tokens = "prefix", output = "prefix";
+    json::CompactWriter reference(tokens), writer(output);
+    ASSERT_TRUE(token(reference, TT::ArrayBegin));
+    for (const Row& row : rows.value())
+      if (!ext::EncodeValue<decltype(reference)>{}(row, reference)) break;
+    if (reference.error().is_ok()) {
+      ASSERT_TRUE(token(reference, TT::ArrayEnd));
+      ASSERT_TRUE(token(reference, TT::End));
+    }
+    ASSERT_EQ(encode_into(rows, writer), expected == EC::ok);
+    EXPECT_EQ(writer.error().code, expected);
+    EXPECT_EQ(writer.error().code, reference.error().code);
+    EXPECT_EQ(writer.error().offset, reference.error().offset);
+    EXPECT_EQ(output, tokens);
+  };
+  auto& middle = rows.value()[65];
+  *middle.name = std::string(32769, 'a');
+  compare(EC::ok);
+  *middle.name = "line\n日";
+  compare(EC::ok);
+  middle.name->reset();
+  compare(EC::ok);
+  *middle.name = std::string(97, 'a') + octets({0xc0, 0xaf});
+  compare(EC::invalid_utf8);
+  *middle.name = "alice";
+  *middle.score = std::numeric_limits<double>::infinity();
+  compare(EC::unsupported_type);
+
+  std::string output = "prefix";
+  json::CompactWriter<1> limited(output);
+  EXPECT_FALSE(encode_into(rows, limited));
+  EXPECT_EQ(output, "prefix[");
+  EXPECT_EQ(limited.error().code, EC::depth_limit_exceeded);
+  EXPECT_EQ(limited.error().offset, output.size());
 }
 
 struct IncrementStoredField {

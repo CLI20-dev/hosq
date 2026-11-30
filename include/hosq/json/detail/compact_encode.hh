@@ -89,7 +89,7 @@ struct CompactEncodeStep<encode::detail::ValueImpl> {
     if (WriterTraits<W>::contains_output(writer, std::span<const Row>(rows)))
       (void)hosq::detail::encode_native_value(std::vector<Row>(rows), writer);
     else
-      (void)hosq::detail::encode_native_value(rows, writer);
+      WriterTraits<W>::write_records(writer, std::span<const Row>(rows));
   }
 };
 
