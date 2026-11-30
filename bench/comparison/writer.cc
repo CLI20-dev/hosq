@@ -54,6 +54,21 @@ auto make_uint_array() -> std::string {
   return input + ']';
 }
 
+auto make_real_array(bool whole) -> std::string {
+  std::mt19937_64 rng{741};
+  std::string input = "[";
+  for (unsigned i = 0; i < 2048; ++i) {
+    if (i) input += ',';
+    if (i % 2) input += '-';
+    input += std::to_string(whole ? (rng() % 1000000) * 10 + 1 : rng() % 10000);
+    input += '.';
+    // Keep six fractional digits and a nonzero last digit for a canonical
+    // fixture.
+    input += whole ? "0" : std::to_string(100001 + 10 * (rng() % 90000));
+  }
+  return input + ']';
+}
+
 template <class Document>
 auto encode_document(const Document& records) -> std::string {
   std::string output;
@@ -114,10 +129,13 @@ auto register_case(std::string_view label, const std::string& input) -> bool {
 
 auto main(int argc, char** argv) -> int {
   using UIntArray = hosq::types::value::Array<hosq::types::value::Uint64>;
+  using RealArray = hosq::types::value::Array<hosq::types::value::Float64>;
   if (!register_case<Records>("single", make_input(1, false)) ||
       !register_case<Records>("records", make_input(2048, false)) ||
       !register_case<Records>("escaped_records", make_input(2048, true)) ||
       !register_case<UIntArray>("uint_array", make_uint_array()) ||
+      !register_case<RealArray>("whole_reals", make_real_array(true)) ||
+      !register_case<RealArray>("decimal_reals", make_real_array(false)) ||
       !register_case<hosq::types::value::String>(
           "long_text", R"("head\n)" + std::string(16384, 'x') + R"(日本語")")) {
     std::cerr << "JSON writer outputs differ from fixture\n";

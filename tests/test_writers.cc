@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -205,6 +206,23 @@ TEST(EncodeFormats, DerivedJsonWriterReceivesFormattedLiterals) {
   ASSERT_TRUE(encode_into(row, writer));
   EXPECT_EQ(writer.scalar_writes, 4u);
   EXPECT_EQ(output, R"({"n":-42,"b":true})");
+}
+
+TEST(EncodeFormats, JsonRealPreservesShortestNotationAndTheRealTag) {
+  for (const double value : {0.0, -0.0, -9999.0, 10000.0, 100000.0, -100001.0,
+                             1000000.5, 0x1p53 - 1.0, 0x1p53, 0x1p53 + 2.0, 1e23,
+                             1e-6, std::numeric_limits<double>::denorm_min(),
+                             std::numeric_limits<double>::max()}) {
+    std::array<char, 128> digits;
+    const auto result =
+        std::to_chars(digits.data(), digits.data() + digits.size(), value);
+    ASSERT_EQ(result.ec, std::errc{});
+    std::string expected(digits.data(), result.ptr);
+    if (expected.find_first_of(".eE") == expected.npos) expected += ".0";
+    types::value::Float64 field;
+    field.value() = value;
+    expect_wire<json::CompactWriter<>>(field, expected);
+  }
 }
 
 TEST(EncodeFormats, CompactWriterEscapesAtBlockBoundaries) {

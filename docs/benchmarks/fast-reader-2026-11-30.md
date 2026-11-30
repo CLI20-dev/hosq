@@ -1,5 +1,38 @@
 # FastReader, DOM and CompactWriter benchmarks
 
+## Integer-valued binary64 output
+
+yyjson 0.12.0 recognizes integer-valued doubles, emits their decimal digits
+through the integer formatter and appends `.0`. Other normal values go through
+its binary-to-decimal conversion, which uses Schubfach. HOSQ can use the same
+integer shortcut for values below 2^53 in magnitude when fixed notation is
+guaranteed to be shortest. Other values keep the platform's shortest
+`std::to_chars` representation, including its exponent spelling. Fractional
+values already carry a decimal point or exponent, so the writer can skip the
+suffix scan. [yyjson binary64 writer](https://github.com/ibireme/yyjson/blob/8b4a38dc994a110abaec8a400615567bd996105f/src/yyjson.c#L7875-L7920)
+
+| Prebuilt input | CompactWriter at `2d5c31a` (µs) | Updated (µs) | yyjson (µs) |
+|---|---:|---:|---:|
+| 2,048 signed integer-valued doubles | 43.32 | 20.70 | 9.39 |
+| 2,048 doubles with six fractional digits | 81.29 | 78.07 | 25.21 |
+| 2,048 records with ASCII names and fractional scores | 322.42 | 331.57 | 69.85 |
+| 2,048 records with escaped and UTF-8 names and fractional scores | 397.03 | 385.47 | 103.77 |
+
+The Apple M3 Max measurements used ten CPU samples per cell, five per process,
+with the second pass in reverse implementation order. Both implementations
+verified every output byte before timing. The 52.2% reduction is specific to
+the whole-number fixture. The smaller changes for fractions and mixed records
+were comparable to the 3.9–7.3% coefficients of variation in those runs.
+A differential test under ASan and UBSan matched the original formatting on
+803,646 finite binary64 inputs, including signed zero, values adjacent to
+powers of ten, random bit patterns and exact integers.
+
+The comparison build enables bundled fast_float v8.2.10. A separate compiled
+`FastReader::parse_number<double>` probe selected fast_float's JSON
+`from_chars` backend with `HOSQ_USE_FAST_FLOAT=1`, and libc++'s floating
+`from_chars` with the option set to zero. Input setup occurs outside all writer
+timings. [HOSQ number parsing](../../include/hosq/detail/number_parse.hh)
+
 ## CompactWriter scalar and string output
 
 The baseline is the immediately preceding writer optimization, PR revision `28456bf`, rebuilt with the same five fixtures. Each cell is the median CPU time to produce one complete JSON buffer. The benchmark uses Apple Clang 21 with `-O3 -DNDEBUG` on an Apple M3 Max. Each implementation ran for five repetitions with a minimum of 0.10 s per repetition, then the three implementations ran in reverse order for five more. HOSQ starts from prebuilt typed values and yyjson from its prebuilt immutable DOM. Timing includes output allocation and ends before output release. Both results must equal the input fixture byte for byte.

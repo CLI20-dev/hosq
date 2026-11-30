@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -75,6 +76,35 @@ inline auto escaped_string_body(std::string_view value) -> std::string {
   return out;
 }
 
+// The caller reserves two extra characters after last for the real suffix.
+inline auto format_json_real(char* first, char* last, double value)
+    -> std::to_chars_result {
+  const bool whole = std::trunc(value) == value;
+  if (whole && std::abs(value) < 0x1p53) {
+    const auto magnitude = static_cast<std::uint64_t>(std::abs(value));
+    // Up to four digits, or with no trailing zero, fixed decimal is always
+    // shorter than scientific notation. Preserve to_chars' choice elsewhere.
+    if (magnitude < 10000 || magnitude % 10 != 0) {
+      if (std::signbit(value)) *first++ = '-';
+      auto result = std::to_chars(first, last, magnitude);
+      if (result.ec == std::errc{}) {
+        *result.ptr++ = '.';
+        *result.ptr++ = '0';
+      }
+      return result;
+    }
+  }
+  auto result = std::to_chars(first, last, value);
+  if (result.ec == std::errc{} && whole) {
+    const std::string_view text(first, result.ptr - first);
+    if (text.find_first_of(".eE") == text.npos) {
+      *result.ptr++ = '.';
+      *result.ptr++ = '0';
+    }
+  }
+  return result;
+}
+
 template <class T, class W>
 auto encode_native_value(const T& value, W& writer) -> bool {
   using V = std::remove_cvref_t<T>;
@@ -144,8 +174,9 @@ auto encode_native_value(const T& value, W& writer) -> bool {
         // Common floating schemas decode JSON's numeric value as binary64.
         // Promote float before formatting to retain its exact value there.
         if constexpr (std::floating_point<V>)
-          return std::to_chars(buffer.data(), buffer.data() + buffer.size() - 2,
-                               static_cast<double>(value));
+          return format_json_real(buffer.data(),
+                                  buffer.data() + buffer.size() - 2,
+                                  static_cast<double>(value));
         else
           return std::to_chars(buffer.data(), buffer.data() + buffer.size() - 2,
                                value);
@@ -153,17 +184,9 @@ auto encode_native_value(const T& value, W& writer) -> bool {
       if (result.ec != std::errc{})
         return encode_error(writer, ErrorCode::conversion_error,
                             "cannot format number");
-      auto end = result.ptr;
-      if constexpr (std::floating_point<V>) {
-        const std::string_view text(buffer.data(), end - buffer.data());
-        if (text.find_first_of(".eE") == text.npos) {
-          *end++ = '.';
-          *end++ = '0';
-        }
-      }
       return encode_json_literal(
           writer,
-          {buffer.data(), static_cast<std::size_t>(end - buffer.data())});
+          {buffer.data(), static_cast<std::size_t>(result.ptr - buffer.data())});
     }
   } else if constexpr (std::convertible_to<const T&, std::string_view>) {
     if constexpr (std::is_pointer_v<V>)

@@ -28,6 +28,13 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
           persist-credentials: false
+      - name: Check out yyjson 0.12.0 for the writer reference
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ibireme/yyjson
+          ref: 8b4a38dc994a110abaec8a400615567bd996105f
+          path: yyjson
+          persist-credentials: false
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
       - name: Test report calculations and publisher validation
         working-directory: head
@@ -42,6 +49,7 @@ jobs:
         run: |
           nix develop .#performance --command python3 bench/performance/run.py \
             --base ../base --head . --output ../performance-results \
+            --yyjson-source ../yyjson/src/yyjson.c \
             --repository "$GITHUB_REPOSITORY" --base-sha "$BASE_SHA" \
             --head-sha "$HEAD_SHA" --run-id "$GITHUB_RUN_ID"
           cat ../performance-results/report.md >> "$GITHUB_STEP_SUMMARY"

@@ -66,6 +66,20 @@ class FakeAPI:
 class PublisherTests(unittest.TestCase):
     event = dict(repository=dict(id=1), workflow_run=dict(id=42))
 
+    def test_writer_reference_is_validated_before_publishing(self):
+        value = report()
+        stats = value["cases"][0]["base"]
+        value["writer_cases"] = [dict(name=name, base=stats, head=stats, yyjson=stats.copy())
+                                 for name in p.WRITER_CASES]
+        validated = p.validate_report(value, REPO, FakeAPI().run)
+        self.assertIn("| whole_reals | 100.000 | 100.000 | +0.00% | 100.000 |", p.render(validated, REPO))
+        for change in (lambda rows: rows.pop(), lambda rows: rows[0].update(name=rows[1]["name"]),
+                       lambda rows: rows[0]["yyjson"].update(cpu_ns=-1)):
+            broken = copy.deepcopy(value)
+            change(broken["writer_cases"])
+            with self.assertRaises(ValueError):
+                p.validate_report(broken, REPO, FakeAPI().run)
+
     def test_valid_report_and_numeric_rendering(self):
         api = FakeAPI()
         value = p.validate_report(p.read_report(archive(report())), REPO, api.run)
