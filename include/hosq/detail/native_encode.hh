@@ -253,16 +253,7 @@ namespace hosq::ext {
 // reader's scalar conversion extensions without changing WriterConcept.
 template <WriterConcept W>
 struct EncodeValue {
-  template <class Adapter, class T>
-    requires std::same_as<Adapter, EncodeValue> &&
-             std::same_as<typename writer_traits_t<W>::borrowed_string_writer,
-                          W> &&
-             (std::same_as<T, std::string> ||
-              std::same_as<T, std::optional<std::string>>) &&
-             std::same_as<typename InputView<T>::identity_view, InputView<T>>
-  static auto stored_string(const T& value, W& writer) -> bool {
-    return detail::encode_native_value(value, writer);
-  }
+  using native_adapter = EncodeValue;
 
   template <StringLiteral Name>
     requires requires(W& w) { writer_traits_t<W>::template write_key<Name>(w); }

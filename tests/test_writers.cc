@@ -39,6 +39,20 @@ struct hosq::WriterTraits<CountingJsonWriter>
 
 namespace hosq::ext {
 template <>
+struct EncodePipeline<json::CompactWriter<73>,
+                      std::remove_cv_t<decltype(encode::value)>>
+    : EncodePipeline<json::CompactWriter<72>,
+                     std::remove_cv_t<decltype(encode::value)>> {
+  using EncodePipeline<json::CompactWriter<72>,
+                       std::remove_cv_t<decltype(encode::value)>>::encode;
+
+  static auto encode(const double& value, json::CompactWriter<73>& writer)
+      -> void {
+    (void)EncodeValue<json::CompactWriter<73>>{}(value + 1.0, writer);
+  }
+};
+
+template <>
 struct EncodeValue<msgpack::Writer<7, 4096>> {
   template <class T>
   auto operator()(const T&, msgpack::Writer<7, 4096>&) const -> bool {
@@ -223,6 +237,118 @@ TEST(EncodeFormats, JsonRealPreservesShortestNotationAndTheRealTag) {
     field.value() = value;
     expect_wire<json::CompactWriter<>>(field, expected);
   }
+}
+
+TEST(EncodeFormats, NumericArraysWriteDecimalNumbersAndArraySeparators) {
+  using namespace types::value;
+  Array<Int64> signed_values;
+  signed_values.value() = {INT64_MIN, 0, INT64_MAX};
+  expect_wire<json::CompactWriter<>>(
+      signed_values, "[-9223372036854775808,0,9223372036854775807]");
+  Array<Array<Uint64>> nested;
+  nested.value() = {{}, {UINT64_MAX}, {}};
+  expect_wire<json::CompactWriter<>>(nested, "[[],[18446744073709551615],[]]");
+  Array<Null> nulls;
+  nulls.value() = {nullptr, nullptr};
+  expect_wire<json::CompactWriter<>>(nulls, "[null,null]");
+
+  Array<Float32> floats;
+  floats.value() = {-0.0F, 0.1F};
+  expect_wire<json::CompactWriter<>>(floats, "[-0.0,0.10000000149011612]");
+  Array<Float64> doubles;
+  doubles.value() = {0.0, -0.0, 0.125, std::numeric_limits<double>::denorm_min(),
+                     std::numeric_limits<double>::max()};
+  expect_wire<json::CompactWriter<>>(
+      doubles, "[0.0,-0.0,0.125,5e-324,1.7976931348623157e+308]");
+
+  std::string output;
+  json::CompactWriter<1> limited(output);
+  EXPECT_FALSE(encode_into(nested, limited));
+  EXPECT_EQ(output, "[");
+  EXPECT_EQ(limited.error().code, EC::depth_limit_exceeded);
+  EXPECT_EQ(limited.error().offset, output.size());
+}
+
+TEST(EncodeFormats, NonfiniteArrayElementsPreserveTheWrittenPrefix) {
+  // RFC 8259 section 6 excludes these values. The error offset and preserved
+  // bytes are part of the CompactWriter contract.
+  for (double bad : {std::numeric_limits<double>::infinity(),
+                     -std::numeric_limits<double>::infinity(),
+                     std::numeric_limits<double>::quiet_NaN()}) {
+    for (std::size_t valid_count : {0u, 1u, 2048u}) {
+      types::value::Array<types::value::Float64> values;
+      values.value().assign(valid_count, 0.5);
+      values.value().push_back(bad);
+      values.value().push_back(1.0);
+      std::string expected = "prefix[";
+      for (std::size_t i = 0; i < valid_count; ++i) {
+        if (i) expected += ',';
+        expected += "0.5";
+      }
+      std::string output = "prefix";
+      json::CompactWriter writer(output);
+      EXPECT_FALSE(encode_into(values, writer));
+      EXPECT_EQ(writer.error().code, EC::unsupported_type);
+      EXPECT_EQ(writer.error().offset, expected.size());
+      EXPECT_EQ(output, expected);
+    }
+  }
+}
+
+TEST(EncodeFormats, NumericArraysHonorElementPipelinesAndDerivedWriters) {
+  using Adjusted =
+      Elem<step<Slot<int>>,
+           Pipeline<[](int n) { return n + 10; }>{} | encode::value>;
+  types::value::Array<Adjusted> adjusted;
+  adjusted.value() = {-4, 2};
+  expect_wire<json::CompactWriter<>>(adjusted, "[6,12]");
+  types::value::Array<types::value::Uint32> plain;
+  plain.value() = {4, 2};
+  std::string output;
+  CountingJsonWriter writer(output);
+  ASSERT_TRUE(encode_into(plain, writer));
+  EXPECT_EQ(output, "[4,2]");
+  EXPECT_EQ(writer.scalar_writes, 2u);
+
+  types::value::Array<types::value::Float64> reals;
+  reals.value() = {-1.0, 2.5};
+  expect_wire<json::CompactWriter<73>>(reals, "[0.0,3.5]");
+}
+
+TEST(EncodeFormats, RecordArrayCanAppendToAStringInALaterRow) {
+  struct Row {
+    types::String<"name"> name;
+  };
+  Leaf<std::vector<Row>> rows;
+  rows.value().resize(2);
+  *rows.value()[0].name = std::string(150, 'x');
+  *rows.value()[1].name = "tail";
+  auto& output = **rows.value()[1].name;
+  json::CompactWriter writer(output);
+  ASSERT_TRUE(encode_into(rows, writer));
+  EXPECT_EQ(output, R"(tail[{"name":")" + std::string(150, 'x') +
+                        R"("},{"name":"tail"}])");
+}
+
+struct IncrementStoredField {
+  template <class Context>
+  auto operator()(int value, Context& ctx) const -> int {
+    ++ctx.arg();
+    return value + 1;
+  }
+};
+
+TEST(EncodeFormats, RecordArraySnapshotsRowsWithMutableCustomFieldPipelines) {
+  using Field =
+      Elem<step<Slot<int>>, step<IncrementStoredField> | encode::value>;
+  struct Row {
+    Entry<Key<"n">, Field> n;
+  };
+  Leaf<std::vector<Row>> rows;
+  rows.value().resize(1);
+  *rows.value()[0].n = 41;
+  expect_wire<json::CompactWriter<>>(rows, R"([{"n":42}])");
+  EXPECT_EQ(*rows.value()[0].n, 41);
 }
 
 TEST(EncodeFormats, CompactWriterEscapesAtBlockBoundaries) {

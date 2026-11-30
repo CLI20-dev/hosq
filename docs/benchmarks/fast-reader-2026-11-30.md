@@ -1,5 +1,37 @@
 # FastReader, DOM and CompactWriter benchmarks
 
+## Bulk numeric arrays and borrowed record arrays
+
+On an Apple M3 Max, each cell is the median CPU time for one output document
+across ten samples in two processes. The baseline is the previous PR revision
+`e8e7997`. All three writers used the same fixtures in forward and reverse
+implementation order. Timing includes output allocation and writing. Input
+preparation and output release are outside the timer. Each writer must reproduce
+the fixture byte for byte.
+
+| Fixture | Previous PR (µs) | Updated (µs) | yyjson 0.12.0 (µs) |
+|---|---:|---:|---:|
+| Single record | 0.250 | 0.208 | 0.071 |
+| 2,048 ASCII records | 301.814 | 256.056 | 59.569 |
+| 2,048 escaped UTF-8 records | 364.109 | 316.243 | 90.049 |
+| 2,048 unsigned integers | 18.769 | 6.262 | 6.092 |
+| 2,048 integer-valued doubles | 19.104 | 9.282 | 8.060 |
+| 2,048 doubles with six fractional digits | 71.743 | 60.812 | 22.345 |
+| 16 KiB text | 5.762 | 5.780 | 3.562 |
+
+For standard numeric arrays, the element type selects the formatter at compile
+time. CompactWriter enters the container once and emits digits and separators
+through a cursor, in blocks of at most 1,024 elements. Integer-valued doubles
+use the same scalar formatting rules as before. Fractional conversion remains
+a substantial part of the six-decimal workload.
+
+For the two record workloads, the standard value encoder can borrow the
+contiguous row storage. Global C++ allocation calls per document decreased
+from 2,062 to 13 for ASCII records and from 2,063 to 14 for escaped records.
+Custom input views and element encoders retain their original evaluation
+semantics. The alias regression test covers writing into a later row's own
+string. [JSON corpus verification](../../tests/json_corpus/README.md)
+
 ## Integer-valued binary64 output
 
 yyjson 0.12.0 recognizes integer-valued doubles, emits their decimal digits

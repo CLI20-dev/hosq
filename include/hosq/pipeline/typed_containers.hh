@@ -79,7 +79,7 @@ auto encode_container_element(const Value& value, W& writer) -> bool {
     // guessing.
     auto& storage = const_cast<typename E::storage_type&>(value);  // NOLINT
     EncodeContext<typename E::storage_type, W> ctx{storage, writer};
-    E::encoder_type::invoke(value, ctx);
+    invoke_stored_encoder<typename E::encoder_type>(value, ctx);
     return ::hosq::detail::writer_error(writer).is_ok();
   }
 }

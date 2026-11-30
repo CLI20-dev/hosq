@@ -81,17 +81,6 @@ class Encoder<W> {
           "noop_encoder is reader-only; provide an encoder pipeline");
     } else {
       using Storage = typename Elem::storage_type;
-      // Bypass the pipeline's by-value input only for an identity view and a
-      // terminal whose writer adapter can consume this storage directly.
-      using Adapter = ext::EncodeValue<W>;
-      if constexpr (std::same_as<typename Elem::encoder_type,
-                                 std::remove_cvref_t<decltype(encode::value)>> &&
-                    requires {
-                      Adapter::template stored_string<Adapter>(t.value(),
-                                                               writer());
-                    }) {
-        return Adapter::template stored_string<Adapter>(t.value(), writer());
-      }
       auto& value = const_cast<Storage&>(t.value());  // NOLINT
       EncodeContext<Storage, W> ctx{value, writer()};
       t.encode(ctx);

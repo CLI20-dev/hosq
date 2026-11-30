@@ -836,6 +836,18 @@ the same adapter. JSON's `CompactWriter` writes plain ASCII names and their
 punctuation in a single append. Dynamic names still use the key element's
 encoder pipeline.
 
+A writer can specialize `ext::EncodePipeline<W, P>` for a complete stored
+encoder pipeline. Its static `encode(const Storage&, W&)` receives the original
+storage when the input view is the identity. Element and container-element
+encoding use the same dispatch. An unsupported pipeline or storage type runs
+the ordinary pipeline with its usual input snapshot.
+
+`CompactWriter` uses this hook to write standard integer, float and double
+arrays in blocks. The element type selects the number formatter at compile
+time. Standard vectors of flat records with constant keys and built-in scalar
+fields can also be read by reference. If a record field owns the writer's
+destination string, the writer takes a snapshot before emitting the array.
+
 ## Tests
 
 ```sh
@@ -843,6 +855,8 @@ cmake -S . -B build -DCXX_HOSQ_ENABLE_TEST=ON
 cmake --build build --target hosq_tests_cxx20
 ctest --test-dir build
 ```
+
+The [strict JSON corpus check](tests/json_corpus/README.md) runs pinned JSONTestSuite fixtures against both DOMs and independently parses numeric array output.
 
 ### TOML corpus verification
 

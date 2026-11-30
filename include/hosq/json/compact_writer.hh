@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "hosq/error.hh"
+#include "hosq/json/detail/compact_encode.hh"
 #include "hosq/json/string_codec.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/string_literal.hh"
@@ -234,6 +235,62 @@ class CompactWriter {
     return {};
   }
 
+  template <compact_detail::CompactNumber T>
+  auto write_numbers(std::span<const T> values) -> void {
+    (void)write({0, TokenType::ArrayBegin, 0});
+    if (error_) return;
+    // A binary64 spelling fits in 24 bytes including sign and exponent.
+    constexpr std::size_t width =
+        std::floating_point<T> ? 32 : std::numeric_limits<T>::digits10 + 3;
+    while (!values.empty()) {
+      const auto start = output_.size();
+      const auto count = std::min({values.size(), std::size_t{1024},
+                                   (output_.max_size() - start) / width});
+      if (count == 0) {
+        // The exact spelling may still fit when the worst-case bound does not.
+        for (T value : values)
+          if (!::hosq::detail::encode_native_value(value, *this)) return;
+        break;
+      }
+      bool valid = true;
+      const bool comma = frame().has_value;
+      const auto fill = [&](char* data, std::size_t) noexcept {
+        char* cur = data + start;
+        for (std::size_t i = 0; i < count; ++i) {
+          const T value = values[i];
+          if constexpr (std::floating_point<T>) {
+            if (!std::isfinite(value)) {
+              valid = false;
+              break;
+            }
+          }
+          if (comma || i != 0) *cur++ = ',';
+          if constexpr (std::floating_point<T>)
+            cur = ::hosq::detail::format_json_real(cur, cur + width - 3, value)
+                      .ptr;
+          else
+            cur = std::to_chars(cur, cur + width - 1, value).ptr;
+        }
+        return static_cast<std::size_t>(cur - data);
+      };
+      const auto bound = start + width * count;
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+      output_.resize_and_overwrite(bound, fill);
+#else
+      output_.resize(bound);
+      output_.resize(fill(output_.data(), bound));
+#endif
+      if (!valid) {
+        fail_bool(ErrorCode::unsupported_type, "JSON has no non-finite numbers");
+        return;
+      }
+      frame().has_value = true;
+      values = values.subspan(count);
+    }
+    (void)write({0, TokenType::ArrayEnd, 0});
+  }
+
   auto append_literal(std::string_view text) -> bool {
     if (error_.has_error() || finished_ || pending_.active) [[unlikely]]
       return fail_bool(ErrorCode::invalid_state,
@@ -410,8 +467,21 @@ struct WriterErrorAccess<json::CompactWriter<MaxDepth>> {
 
 template <std::size_t MaxDepth>
 struct WriterTraits<json::CompactWriter<MaxDepth>> {
-  // Semantic string writes preserve sources that alias the output buffer.
-  using borrowed_string_writer = json::CompactWriter<MaxDepth>;
+  using compact_writer = json::CompactWriter<MaxDepth>;
+  template <class Row>
+  static auto contains_output(const json::CompactWriter<MaxDepth>& writer,
+                              std::span<const Row> rows) -> bool {
+    if (rows.empty()) return false;
+    const auto less = std::less<const void*>{};
+    return !less(&writer.output_, rows.data()) &&
+           less(&writer.output_, rows.data() + rows.size());
+  }
+
+  template <json::compact_detail::CompactNumber T>
+  static auto write_numbers(json::CompactWriter<MaxDepth>& writer,
+                            std::span<const T> values) -> void {
+    writer.write_numbers(values);
+  }
 
   template <StringLiteral Name, std::same_as<json::CompactWriter<MaxDepth>> W>
   static auto write_key(W& writer) -> bool {
