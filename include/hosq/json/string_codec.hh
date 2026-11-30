@@ -1,8 +1,12 @@
 #pragma once
 
-#include <algorithm>
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+#include <arm_neon.h>
+#endif
+
 #include <array>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -60,6 +64,46 @@ inline bool valid_string_tail(std::string_view tail) {
   return ::hosq::detail::invalid_utf8_offset(tail) == tail.size();
 }
 
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+inline auto copy_record_block(char* output, const char* input) {
+  const auto bytes = vld1q_u8(reinterpret_cast<const std::uint8_t*>(input));
+  // Unsigned subtraction maps printable ASCII to [0, 94].
+  const auto outside =
+      vcgtq_u8(vsubq_u8(bytes, vdupq_n_u8(0x20)), vdupq_n_u8(0x7e - 0x20));
+  const auto quoted = vorrq_u8(vceqq_u8(bytes, vdupq_n_u8('"')),
+                               vceqq_u8(bytes, vdupq_n_u8('\\')));
+  vst1q_u8(reinterpret_cast<std::uint8_t*>(output), bytes);
+  return vorrq_u8(outside, quoted);
+}
+
+inline bool has_special_byte(uint8x16_t flags) { return vmaxvq_u8(flags) != 0; }
+
+inline auto first_special_byte(uint8x16_t flags) -> std::size_t {
+  // Each flagged byte is 0xff. Keep one nibble per byte in input order.
+  const auto nibbles = vshrn_n_u16(vreinterpretq_u16_u8(flags), 4);
+  return std::countr_zero(vget_lane_u64(vreinterpret_u64_u8(nibbles), 0)) / 4;
+}
+#else
+inline auto copy_record_block(char* output, const char* input) {
+  const auto flags = block_flags<false>(input);
+  std::memcpy(output, input, 16);
+  return flags;
+}
+
+inline bool has_special_byte(std::array<std::uint64_t, 2> flags) {
+  return (flags[0] | flags[1]) != 0;
+}
+
+inline auto first_special_byte(std::array<std::uint64_t, 2> flags)
+    -> std::size_t {
+  const auto word = flags[0] ? flags[0] : flags[1];
+  const auto zeros = std::endian::native == std::endian::little
+                         ? std::countr_zero(word)
+                         : std::countl_zero(word);
+  return (flags[0] ? 0 : 8) + zeros / 8;
+}
+#endif
+
 // The destination is an uncommitted record window with room for text.size()
 // bytes. Store whole blocks, including the one containing the first escape.
 // The caller overwrites the suffix after the returned prefix, or discards
@@ -71,18 +115,16 @@ inline auto copy_record_prefix(char* output, std::string_view text)
   if (text.size() >= width && (std::endian::native == std::endian::little ||
                                std::endian::native == std::endian::big)) {
     for (;;) {
-      const auto flags = block_flags<false>(text.data() + i);
-      std::memcpy(output + i, text.data() + i, width);
-      if (flags[0] | flags[1]) {
-        const auto word = flags[0] ? flags[0] : flags[1];
-        const auto zeros = std::endian::native == std::endian::little
-                               ? std::countr_zero(word)
-                               : std::countl_zero(word);
-        const std::size_t count = (flags[0] ? 0 : 8) + zeros / 8;
-        return i + count;
+      const auto flags = copy_record_block(output + i, text.data() + i);
+      if (has_special_byte(flags)) return i + first_special_byte(flags);
+      i += width;
+      if (text.size() - i < width) {
+        if (i == text.size()) return i;
+        const auto last = text.size() - width;
+        const auto tail = copy_record_block(output + last, text.data() + last);
+        if (has_special_byte(tail)) return last + first_special_byte(tail);
+        return text.size();
       }
-      if (text.size() - i == width) return text.size();
-      i += std::min(width, text.size() - i - width);
     }
   }
   while (i < text.size() && !needs_escape_or_validation<false>(text[i])) {

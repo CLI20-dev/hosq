@@ -1,5 +1,33 @@
 # FastReader, DOM and CompactWriter benchmarks
 
+## CompactWriter ASCII record strings
+
+On little-endian AArch64 with NEON, the record string encoder classifies and
+copies 16 bytes with one vector load and store. Apple Clang emits `umaxv` to
+test whether any byte needs escaping or UTF-8 validation. Only a positive
+test reaches `shrn`, `rbit` and `clz` to locate the first such byte. When
+fewer than 16 bytes remain, the final full-width load and store end exactly
+at the string boundary. The loop no longer selects a variable step per block.
+Other targets retain the portable byte comparisons.
+
+CPU time in µs per 2,048 records on an Apple M3 Max, using the public writer
+benchmark with freshly allocated output and prebuilt typed values or yyjson
+0.12.0 DOM. Each implementation verifies the output bytes against the same
+fixture. Eight rounds balanced implementation order across four process
+positions. Each cell is the median of eight process medians (three repetitions
+per process, 0.12 s minimum). The last column is the median of the eight
+within-round percentage changes against the preceding PR revision.
+
+| Fixture | Before UTF-8 change (`d980451`) | Previous (`a4f0d9e`) | This change | yyjson | Paired vs previous |
+|---|---:|---:|---:|---:|---:|
+| ASCII | 58.639 | 60.153 | 57.842 | 59.134 | −2.98% |
+| Escaped UTF-8 | 119.391 | 75.653 | 73.822 | 89.077 | −2.60% |
+| Mixed | 91.057 | 73.325 | 69.074 | 76.914 | −5.84% |
+
+ASCII was faster than the preceding revision in all eight rounds. Against
+`d980451` it was faster in five rounds with a median paired change of −0.99%.
+The ASCII result is back in the range measured before the UTF-8 change.
+
 ## Fixed-width UTF-8 copies and sampled branch misses
 
 Apple Clang's arm64 code called `_memcpy` once per non-ASCII code point

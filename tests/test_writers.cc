@@ -9,6 +9,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -463,9 +464,11 @@ TEST(EncodeFormats, RecordStringsKeepEveryByteAcrossBlockBoundaries) {
     *row.a = std::move(a);
     *row.b = std::move(b);
   };
-  for (std::size_t length : {15u, 16u, 17u, 31u, 32u, 33u}) {
+  for (std::size_t length : {15u, 16u, 17u, 31u, 32u, 33u, 63u, 64u, 65u}) {
     std::string plain;
-    for (std::size_t i = 0; i < length; ++i) plain += 'A' + i % 26;
+    constexpr std::string_view printable = " !#AZ[]az}~";
+    for (std::size_t i = 0; i < length; ++i)
+      plain += printable[i % printable.size()];
     add(plain, plain, plain, plain);
     for (std::size_t i = 0; i < length; ++i) {
       std::string text = plain, escaped = plain;
