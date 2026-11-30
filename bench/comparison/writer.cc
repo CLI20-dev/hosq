@@ -30,14 +30,18 @@ using Records = hosq::Elem<
         hosq::store::assign,
     hosq::encode::value>;
 
-auto make_input(std::size_t rows, bool escaped) -> std::string {
+enum class Names { plain, escaped, mixed };
+
+auto make_input(std::size_t rows, Names names) -> std::string {
   std::mt19937_64 rng{740};
+  std::mt19937_64 mix{742};
   std::string input = "[";
   for (std::size_t i = 0; i < rows; ++i) {
     if (i) input += ',';
     input += R"({"id":)" + std::to_string(rng());
     input += R"(,"name":"record-)" + std::to_string(rng());
-    if (escaped) input += R"(\n日本語\t\"\\)";
+    if (names == Names::escaped || (names == Names::mixed && (mix() & 1)))
+      input += R"(\n日本語\t\"\\)";
     input += R"(","score":)" + std::to_string(i) + ".5";
     input += (i % 2) ? R"(,"ok":false})" : R"(,"ok":true})";
   }
@@ -130,9 +134,11 @@ auto register_case(std::string_view label, const std::string& input) -> bool {
 auto main(int argc, char** argv) -> int {
   using UIntArray = hosq::types::value::Array<hosq::types::value::Uint64>;
   using RealArray = hosq::types::value::Array<hosq::types::value::Float64>;
-  if (!register_case<Records>("single", make_input(1, false)) ||
-      !register_case<Records>("records", make_input(2048, false)) ||
-      !register_case<Records>("escaped_records", make_input(2048, true)) ||
+  if (!register_case<Records>("single", make_input(1, Names::plain)) ||
+      !register_case<Records>("records", make_input(2048, Names::plain)) ||
+      !register_case<Records>("escaped_records",
+                              make_input(2048, Names::escaped)) ||
+      !register_case<Records>("mixed_records", make_input(2048, Names::mixed)) ||
       !register_case<UIntArray>("uint_array", make_uint_array()) ||
       !register_case<RealArray>("whole_reals", make_real_array(true)) ||
       !register_case<RealArray>("decimal_reals", make_real_array(false)) ||

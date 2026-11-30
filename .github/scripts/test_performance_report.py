@@ -73,6 +73,10 @@ class PublisherTests(unittest.TestCase):
                                  for name in p.WRITER_CASES]
         validated = p.validate_report(value, REPO, FakeAPI().run)
         self.assertIn("| whole_reals | 100.000 | 100.000 | +0.00% | 100.000 |", p.render(validated, REPO))
+        self.assertIn("| mixed_records |", p.render(validated, REPO))
+        legacy = copy.deepcopy(value)
+        legacy["writer_cases"] = [row for row in legacy["writer_cases"] if row["name"] != "mixed_records"]
+        self.assertNotIn("| mixed_records |", p.render(p.validate_report(legacy, REPO, FakeAPI().run), REPO))
         for change in (lambda rows: rows.pop(), lambda rows: rows[0].update(name=rows[1]["name"]),
                        lambda rows: rows[0]["yyjson"].update(cpu_ns=-1)):
             broken = copy.deepcopy(value)

@@ -96,7 +96,8 @@ match the independent JSON fixture byte for byte before timing. Parsing and
 input construction are outside the timer. Each iteration allocates a fresh
 output. Buffers are released with timing paused in batches of 16.
 The record fixtures contain one record, 2,048 records with ASCII names, or
-2,048 records with escapes and multibyte UTF-8 in their names. Each record has
+2,048 records with escapes and multibyte UTF-8 in their names. An additional
+2,048-record fixture uses a seeded generator to mix both name types. Each record has
 an unsigned integer, a string, a binary64 number, and a boolean. Four further
 fixtures isolate scalar output. `uint_array` contains 2,048 unsigned integers
 of varying decimal widths. `whole_reals` and `decimal_reals` each contain

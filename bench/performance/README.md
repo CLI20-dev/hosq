@@ -25,7 +25,7 @@ report-only evidence without regression thresholds or a pass/fail judgment.
 Build, parse, verification, and measurement errors fail the runner.
 
 The same [writer benchmark](../comparison/README.md#measure-writing) is also
-compiled against each checkout. Its seven fixtures verify the compact output
+compiled against each checkout. Its eight fixtures include a seeded mix of plain and escaped records and verify the compact output
 byte for byte before timing. The builds run serially in the order base,
 head, yyjson, yyjson, head, base on one runner. The yyjson reference uses the
 head binary. Time includes output allocation and excludes input preparation

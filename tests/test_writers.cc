@@ -9,6 +9,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -392,6 +393,7 @@ TEST(EncodeFormats, PlainRecordArraysMatchTokenWritesAcrossFallbacks) {
     EXPECT_EQ(writer.error().offset, reference.error().offset);
     EXPECT_EQ(output, tokens);
   };
+  rows.value()[64] = Row{};  // All fields omitted, with more rows following.
   auto& middle = rows.value()[65];
   *middle.name = std::string(32769, 'a');
   compare(EC::ok);
@@ -442,6 +444,85 @@ TEST(EncodeFormats, CompactWriterEscapesAtBlockBoundaries) {
     expect_wire<json::CompactWriter<>>(field, '"' + prefix + R"(日\n)" + prefix +
                                                   R"(\u007f)" + prefix +
                                                   R"(\")" + prefix + '"');
+  }
+}
+
+struct StringRow {
+  types::String<"a"> a;
+  types::String<"b"> b;
+};
+
+TEST(EncodeFormats, RecordStringsKeepEveryByteAcrossBlockBoundaries) {
+  Leaf<std::vector<StringRow>> rows;
+  std::string expected = "[";
+  auto add = [&](std::string a, std::string b, const std::string& escaped_a,
+                 const std::string& escaped_b) {
+    if (!rows.value().empty()) expected += ',';
+    expected += R"({"a":")" + escaped_a + R"(","b":")" + escaped_b + R"("})";
+    auto& row = rows.value().emplace_back();
+    *row.a = std::move(a);
+    *row.b = std::move(b);
+  };
+  for (std::size_t length : {15u, 16u, 17u, 31u, 32u, 33u}) {
+    std::string plain;
+    for (std::size_t i = 0; i < length; ++i) plain += 'A' + i % 26;
+    add(plain, plain, plain, plain);
+    for (std::size_t i = 0; i < length; ++i) {
+      std::string text = plain, escaped = plain;
+      text[i] = '\n';
+      escaped.replace(i, 1, R"(\n)");
+      add(plain, text, plain, escaped);
+    }
+  }
+  std::string controls;
+  for (int c = 0; c < 32; ++c) controls += static_cast<char>(c);
+  const std::string escaped_controls =
+      R"(\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f)"
+      R"(\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f)";
+  add(controls, "\"\\/\x7f¢日😀", escaped_controls, R"(\"\\/\u007f¢日😀)");
+  const std::string long_string(5000, '\0');
+  std::string expanded;
+  for (std::size_t i = 0; i < long_string.size(); ++i) expanded += R"(\u0000)";
+  add(long_string, "", expanded, "");
+  add("after", "last", "after", "last");
+  expected += ']';
+  expect_wire<json::CompactWriter<>>(rows, expected);
+}
+
+TEST(EncodeFormats, InvalidUtf8InEitherRecordStringPreservesTheTokenPrefix) {
+  Leaf<std::vector<StringRow>> rows;
+  rows.value().resize(3);
+  for (auto& row : rows.value()) {
+    *row.a = "日\n";
+    *row.b = "ok";
+  }
+  for (const std::string& invalid :
+       {octets({0x80}) + std::string(32, 'x'),
+        std::string(15, 'x') + octets({0xed, 0xa0, 0x80}) + "tail",
+        std::string(32, 'x') + octets({0xf0, 0x9f})}) {
+    for (bool first_field : {true, false}) {
+      auto& field = first_field ? *rows.value()[1].a : *rows.value()[1].b;
+      auto saved = field;
+      field = invalid;
+      std::string tokens = "prefix", output = tokens;
+      json::CompactWriter reference(tokens), writer(output);
+      ASSERT_TRUE(token(reference, TT::ArrayBegin));
+      ASSERT_TRUE(
+          ext::EncodeValue<decltype(reference)>{}(rows.value()[0], reference));
+      ASSERT_FALSE(
+          ext::EncodeValue<decltype(reference)>{}(rows.value()[1], reference));
+      EXPECT_FALSE(encode_into(rows, writer));
+      const std::string expected =
+          R"(prefix[{"a":"日\n","b":"ok"},{)" +
+          std::string(first_field ? R"("a":)" : R"("a":"日\n","b":)");
+      EXPECT_EQ(output, expected);
+      EXPECT_EQ(output, tokens);
+      EXPECT_EQ(writer.error().code, EC::invalid_utf8);
+      EXPECT_EQ(writer.error().code, reference.error().code);
+      EXPECT_EQ(writer.error().offset, expected.size());
+      EXPECT_EQ(writer.error().offset, reference.error().offset);
+      field = std::move(saved);
+    }
   }
 }
 

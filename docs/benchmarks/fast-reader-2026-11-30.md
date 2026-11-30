@@ -1,5 +1,40 @@
 # FastReader, DOM and CompactWriter benchmarks
 
+## Validation, copies and record branches
+
+Each plain 16-byte block in a record string is checked and copied while the
+writer holds a cursor into the tentative row. Non-ASCII sequences and JSON
+escapes are handled in the same row. A row that exceeds the window is replayed
+on its own. The encoder uses the schema to reserve room for keys, delimiters
+and numeric fields once per row. Strings then consume the variable space.
+For ordinary string values, validation can skip an ASCII run even after a
+character that needs escaping. Invalid input retains the token writer's
+diagnostic and its exact output prefix.
+
+Median CPU µs per output document on an Apple M3 Max, ten samples across two
+processes per cell in forward and reverse implementation order. The baseline is
+the preceding PR commit `61f6eff`. Both writers start with prebuilt input,
+allocate a fresh buffer and must match the same expected bytes. The mixed case
+uses a separately seeded generator to choose plain or escaped names per row.
+
+| Fixture | Previous PR (µs) | This revision (µs) | yyjson 0.12.0 (µs) |
+|---|---:|---:|---:|
+| single | 0.123 | 0.113 | 0.075 |
+| records | 86.849 | 70.362 | 63.543 |
+| escaped_records | 295.710 | 132.426 | 93.195 |
+| mixed_records | 274.685 | 101.075 | 82.489 |
+| uint_array | 7.237 | 7.049 | 6.146 |
+| whole_reals | 10.117 | 10.410 | 8.521 |
+| decimal_reals | 30.782 | 30.228 | 24.517 |
+| long_text | 5.982 | 1.725 | 3.908 |
+
+In a separate controlled ASCII run, two-pass validation and copying took
+75.7 µs, field-by-field capacity checks took 64.1 µs, and the combined
+implementation took 59.9 µs. Each variant reverted only the named change.
+An explicit compiler-vector version reduced the two block loads in the arm64
+assembly to one but took 62.2 µs. The portable loop was retained. These
+measurements report CPU time. Hardware branch-miss counts were not collected.
+
 ## Fractional binary64 and fixed-key record arrays
 
 CompactWriter writes the keys and scalar values of plain, fixed-key records

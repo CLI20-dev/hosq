@@ -12,7 +12,7 @@ import subprocess
 CASES = ('id_only', 'partial_fields', 'all_fields', 'all_fields_randomize',
          'id_only_pretty', 'partial_fields_pretty', 'all_fields_pretty',
          'all_fields_randomize_pretty')
-WRITER_CASES = ('single', 'records', 'escaped_records', 'uint_array',
+WRITER_CASES = ('single', 'records', 'escaped_records', 'mixed_records', 'uint_array',
                 'whole_reals', 'decimal_reals', 'long_text')
 
 

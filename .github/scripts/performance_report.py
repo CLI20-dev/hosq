@@ -19,7 +19,7 @@ CASES = (
     "id_only_pretty", "partial_fields_pretty", "all_fields_pretty",
     "all_fields_randomize_pretty",
 )
-WRITER_CASES = ("single", "records", "escaped_records", "uint_array", "whole_reals", "decimal_reals", "long_text")
+WRITER_CASES = ("single", "records", "escaped_records", "mixed_records", "uint_array", "whole_reals", "decimal_reals", "long_text")
 MARKER = "<!-- hosq-performance-v1 -->"
 WORKFLOW = ".github/workflows/performance.yml"
 MAX_ARCHIVE = 8 * 1024 * 1024
@@ -98,13 +98,18 @@ def validate_report(report, repository, run):
     require(seen == set(CASES), "Missing workloads")
     if "writer_cases" in report:
         writers = report["writer_cases"]
-        require(type(writers) is list and len(writers) == len(WRITER_CASES), "Missing writer workloads")
+        require(type(writers) is list, "Invalid writer workloads")
+        # The original writer report predates the mixed-record fixture.
+        expected = set(WRITER_CASES)
+        if len(writers) == len(expected) - 1:
+            expected.remove("mixed_records")
+        require(len(writers) == len(expected), "Missing writer workloads")
         names = set()
         for row in writers:
             require(type(row) is dict and row.get("name") in WRITER_CASES, "Unknown writer workload")
             names.add(row["name"])
             validate_stats(row, ("base", "head", "yyjson"))
-        require(names == set(WRITER_CASES), "Missing or duplicate writer workload")
+        require(names == expected, "Missing or duplicate writer workload")
     return report
 
 
@@ -160,6 +165,8 @@ def render(report, repository, server="https://github.com"):
                   "|---|---:|---:|---:|---:|"]
         writers = {row["name"]: row for row in report["writer_cases"]}
         for name in WRITER_CASES:
+            if name not in writers:
+                continue
             b, h, y = [writers[name][side]["cpu_ns"] for side in ("base", "head", "yyjson")]
             lines.append(f"| {name} | {b/1000:.3f} | {h/1000:.3f} | {(h/b-1)*100:+.2f}% | {y/1000:.3f} |")
     counts = sorted({row["base"]["samples"] for row in rows.values()})
