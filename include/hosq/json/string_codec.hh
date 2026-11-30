@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -19,15 +20,20 @@ constexpr bool needs_escape_or_validation(unsigned char c) {
 }
 
 template <bool CopyNonAscii>
-constexpr bool plain_block(const char* data) {
+constexpr auto block_flags(const char* data) {
   std::array<std::uint8_t, 16> flags;
 #if defined(__clang__)
 #pragma clang loop unroll(disable)
 #endif
   for (std::size_t j = 0; j < flags.size(); ++j)
     flags[j] = needs_escape_or_validation<CopyNonAscii>(data[j]);
-  const auto words = std::bit_cast<std::array<std::uint64_t, 2>>(flags);
-  return !(words[0] | words[1]);
+  return std::bit_cast<std::array<std::uint64_t, 2>>(flags);
+}
+
+template <bool CopyNonAscii>
+constexpr bool plain_block(const char* data) {
+  const auto flags = block_flags<CopyNonAscii>(data);
+  return !(flags[0] | flags[1]);
 }
 
 template <bool CopyNonAscii>
@@ -54,26 +60,29 @@ inline bool valid_string_tail(std::string_view tail) {
   return ::hosq::detail::invalid_utf8_offset(tail) == tail.size();
 }
 
-// The caller provides room for the unescaped input. Each successful block
-// is both validated and copied. Overlap the last block for short ASCII tails.
-inline auto copy_plain_prefix(char* output, std::string_view text)
+// The destination is an uncommitted record window with room for text.size()
+// bytes. Store whole blocks, including the one containing the first escape.
+// The caller overwrites the suffix after the returned prefix, or discards
+// the tentative row on error.
+inline auto copy_record_prefix(char* output, std::string_view text)
     -> std::size_t {
   constexpr std::size_t width = 16;
   std::size_t i = 0;
-  if (text.size() >= width) {
+  if (text.size() >= width && (std::endian::native == std::endian::little ||
+                               std::endian::native == std::endian::big)) {
     for (;;) {
-      if (!plain_block<false>(text.data() + i)) break;
+      const auto flags = block_flags<false>(text.data() + i);
       std::memcpy(output + i, text.data() + i, width);
-      i += width;
-      if (i == text.size()) return i;
-      if (text.size() - i < width) {
-        const auto tail = text.size() - width;
-        if (plain_block<false>(text.data() + tail)) {
-          std::memcpy(output + tail, text.data() + tail, width);
-          return text.size();
-        }
-        break;
+      if (flags[0] | flags[1]) {
+        const auto word = flags[0] ? flags[0] : flags[1];
+        const auto zeros = std::endian::native == std::endian::little
+                               ? std::countr_zero(word)
+                               : std::countl_zero(word);
+        const std::size_t count = (flags[0] ? 0 : 8) + zeros / 8;
+        return i + count;
       }
+      if (text.size() - i == width) return text.size();
+      i += std::min(width, text.size() - i - width);
     }
   }
   while (i < text.size() && !needs_escape_or_validation<false>(text[i])) {
@@ -125,6 +134,32 @@ inline auto append_escaped_body(std::string& out, std::string_view value)
   }
 }
 
+// The leading byte selected N below. Reject non-canonical encodings,
+// surrogate code points and values beyond U+10FFFF before copying.
+template <std::size_t N>
+inline auto copy_utf8_sequence(char* out, const char* src, std::size_t remaining)
+    -> bool {
+  if (remaining < N) return false;
+  const auto lead = static_cast<unsigned char>(src[0]);
+  const auto second = static_cast<unsigned char>(src[1]);
+  if ((second & 0xc0) != 0x80) return false;
+  if constexpr (N == 2) {
+    if (lead < 0xc2) return false;
+  } else {
+    if ((static_cast<unsigned char>(src[2]) & 0xc0) != 0x80) return false;
+    if constexpr (N == 3) {
+      if ((lead == 0xe0 && second < 0xa0) || (lead == 0xed && second >= 0xa0))
+        return false;
+    } else {
+      if ((static_cast<unsigned char>(src[3]) & 0xc0) != 0x80 || lead > 0xf4 ||
+          (lead == 0xf0 && second < 0x90) || (lead == 0xf4 && second >= 0x90))
+        return false;
+    }
+  }
+  std::memcpy(out, src, N);
+  return true;
+}
+
 inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room)
     -> char* {
   // A JSON escape occupies at most six bytes. A tight window is retried by
@@ -133,13 +168,21 @@ inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room
   for (std::size_t i = 0; i < tail.size();) {
     const auto c = static_cast<unsigned char>(tail[i]);
     if (c >= 0x80) {
-      const auto width = static_cast<std::size_t>(std::countl_one(c));
-      if (width < 2 || width > 4 || width > tail.size() - i) return nullptr;
-      const auto sequence = tail.substr(i, width);
-      if (::hosq::detail::invalid_utf8_offset(sequence) != width) return nullptr;
-      std::memcpy(out, sequence.data(), width);
-      out += width;
-      i += width;
+      const auto* src = tail.data() + i;
+      const auto remaining = tail.size() - i;
+      if (c < 0xe0) {
+        if (!copy_utf8_sequence<2>(out, src, remaining)) return nullptr;
+        i += 2;
+        out += 2;
+      } else if (c < 0xf0) {
+        if (!copy_utf8_sequence<3>(out, src, remaining)) return nullptr;
+        i += 3;
+        out += 3;
+      } else {
+        if (!copy_utf8_sequence<4>(out, src, remaining)) return nullptr;
+        i += 4;
+        out += 4;
+      }
     } else {
       if (needs_escape_or_validation<true>(c))
         out += write_escape(out, c);

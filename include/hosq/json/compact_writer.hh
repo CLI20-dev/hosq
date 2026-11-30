@@ -283,7 +283,7 @@ class CompactWriter {
     } else if constexpr (std::same_as<T, std::string>) {
       if (value.size() > extra) return false;
       *cur++ = '"';
-      const auto plain = string_codec::copy_plain_prefix(cur, value);
+      const auto plain = string_codec::copy_record_prefix(cur, value);
       cur += plain;
       extra -= plain;
       if (plain != value.size()) {

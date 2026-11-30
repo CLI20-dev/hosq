@@ -480,6 +480,10 @@ TEST(EncodeFormats, RecordStringsKeepEveryByteAcrossBlockBoundaries) {
       R"(\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f)"
       R"(\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f)";
   add(controls, "\"\\/\x7f¢日😀", escaped_controls, R"(\"\\/\u007f¢日😀)");
+  const auto boundaries = octets(
+      {0xc2, 0x80, 0xdf, 0xbf, 0xe0, 0xa0, 0x80, 0xed, 0x9f, 0xbf, 0xee, 0x80,
+       0x80, 0xef, 0xbf, 0xbf, 0xf0, 0x90, 0x80, 0x80, 0xf4, 0x8f, 0xbf, 0xbf});
+  add(boundaries, "", boundaries, "");
   const std::string long_string(5000, '\0');
   std::string expanded;
   for (std::size_t i = 0; i < long_string.size(); ++i) expanded += R"(\u0000)";
@@ -497,7 +501,11 @@ TEST(EncodeFormats, InvalidUtf8InEitherRecordStringPreservesTheTokenPrefix) {
     *row.b = "ok";
   }
   for (const std::string& invalid :
-       {octets({0x80}) + std::string(32, 'x'),
+       {octets({0xc1, 0xbf}), octets({0xe0, 0x9f, 0xbf}),
+        octets({0xf0, 0x8f, 0xbf, 0xbf}), octets({0xf4, 0x90, 0x80, 0x80}),
+        octets({0xf5, 0x80, 0x80, 0x80}), octets({0xc2, 0x41}),
+        octets({0xe1, 0x80, 0x41}), octets({0xf1, 0x80, 0x80, 0x41}),
+        octets({0x80}) + std::string(32, 'x'),
         std::string(15, 'x') + octets({0xed, 0xa0, 0x80}) + "tail",
         std::string(32, 'x') + octets({0xf0, 0x9f})}) {
     for (bool first_field : {true, false}) {

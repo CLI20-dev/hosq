@@ -1,5 +1,71 @@
 # FastReader, DOM and CompactWriter benchmarks
 
+## Fixed-width UTF-8 copies and sampled branch misses
+
+Apple Clang's arm64 code called `_memcpy` once per non-ASCII code point
+because the copy width came from a runtime variable. yyjson 0.12.0's
+`write_str` uses fixed-width loads and stores. CompactWriter now checks
+continuation bytes and Unicode scalar bounds for each width. The generated
+three-byte path uses `strh` and `strb` and needs no input padding.
+[yyjson string writer](https://github.com/ibireme/yyjson/blob/8b4a38dc994a110abaec8a400615567bd996105f/src/yyjson.c#L8688-L8750)
+
+On the same M3 Max, Instruments profiled a child process encoding the same
+2,048 escaped records 40,000 times per binary. The table counts user-process
+`discarded_cond_branch` samples from CPU Counters' Discarded Sampling mode.
+One trace was recorded per binary. Sample totals depend on sampling and do
+not give a branch miss rate.
+
+| Conditional branch miss samples | Previous PR | Width-specific UTF-8 | Both changes |
+|---|---:|---:|---:|
+| Whole process | 8,926 | 7,994 | 4,306 |
+| Attributed to libc++ integer digit emission | 4,123 | 4,062 | 4,235 |
+
+In the width-specific prototype, 3,762 samples landed on one `b.lo`.
+This was the scalar loop searching for the first special byte after the
+16-byte test had already found a match. The record writer now reuses the
+comparison bits to locate that byte with `rbit` and `clz`. It stores the
+block inside the tentative row, where the suffix can be overwritten or the
+row discarded. Only the validated prefix counts as output. Short inputs keep
+the bounded scalar loop.
+
+To reproduce the profile, build the escaped-record fixture from
+`bench/comparison/writer.cc` with Apple Clang `-O3 -gline-tables-only`.
+Decode once, verify one encode against the fixture, then loop 40,000 times
+over `encode_document(rows)`, passing each output pointer to
+`benchmark::DoNotOptimize` and calling `benchmark::ClobberMemory`.
+In Instruments CPU Counters select user space and **Discarded Sampling**.
+For the CLI recording options these are `countingLevel=EL0` and
+`selectedCountingMode={analysisMode: bottleneck, countingMode: discarded_sampling}`.
+Export `SamplingModeSamples` and select the child process and event
+`discarded_cond_branch`. Resolve the recorded PC relative to the driver image
+load address before comparing it with the disassembly.
+
+The table below measures public API CPU time (µs per output document) without
+Instruments. Each cell is the median of ten samples across two processes on
+the same M3 Max. The previous PR revision is `d980451`. Both implementations
+start with prebuilt input and verify each complete output against the fixture.
+
+| Fixture | Previous PR (µs) | This revision (µs) | yyjson 0.12.0 (µs) |
+|---|---:|---:|---:|
+| single | 0.105 | 0.105 | 0.070 |
+| records | 59.147 | 67.962 | 59.860 |
+| escaped_records | 122.286 | 78.919 | 89.501 |
+| mixed_records | 92.991 | 77.532 | 77.615 |
+| uint_array | 6.396 | 6.328 | 5.947 |
+| whole_reals | 9.877 | 9.775 | 8.157 |
+| decimal_reals | 29.642 | 29.522 | 22.344 |
+| long_text | 1.685 | 1.716 | 3.509 |
+
+ASCII-only records were 14.9% slower in this comparison. A separate
+ten-sample run of the three record fixtures measured 60.4 to 61.5 µs for
+ASCII and 120.8 to 76.0 µs for escaped names. The next sampled hotspot is
+integer digit emission. A prototype using four-digit groups for large
+unsigned fields slowed the ASCII workload to 69.0 µs, so this revision keeps
+the existing integer formatter.
+
+ASan/UBSan checks covered 8,413,360 UTF-8 byte sequences, 90,000 bounded
+escaped tails and 40,000 unaligned prefix copies ending at allocator redzones.
+
 ## Validation, copies and record branches
 
 Each plain 16-byte block in a record string is checked and copied while the
