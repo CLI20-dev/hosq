@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <bit>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -7,10 +9,44 @@
 #include "hosq/detail/utf8.hh"
 
 namespace hosq::json::string_codec {
+// Before validation, stop at non-ASCII as well. After validation, UTF-8
+// bytes can be copied verbatim along with ordinary ASCII.
+template <bool CopyNonAscii>
+constexpr auto copyable_prefix(std::string_view text) -> std::size_t {
+  auto special = [](unsigned char c) {
+    return (c < 0x20) | (CopyNonAscii ? c == 0x7f : c >= 0x7f) | (c == '"') |
+           (c == '\\');
+  };
+  if (!text.empty() && special(text.front())) return 0;
+  std::size_t i = 0;
+  constexpr std::size_t width = 16;
+  for (; text.size() - i >= width; i += width) {
+    std::array<std::uint8_t, width> flags;
+#if defined(__clang__)
+// Keep the byte comparisons together so Clang can vectorize the block.
+#pragma clang loop unroll(disable)
+#endif
+    for (std::size_t j = 0; j < width; ++j)
+      flags[j] = static_cast<std::uint8_t>(special(text[i + j]));
+    const auto words = std::bit_cast<std::array<std::uint64_t, 2>>(flags);
+    if (words[0] | words[1]) break;
+  }
+  while (i < text.size() && !special(text[i])) ++i;
+  return i;
+}
+
 inline auto append_escaped_body(std::string& out, std::string_view value)
     -> void {
   constexpr char hex[] = "0123456789abcdef";
-  for (unsigned char c : value) {
+  while (!value.empty()) {
+    const auto count = copyable_prefix<true>(value);
+    if (count) {
+      out.append(value.substr(0, count));
+      value.remove_prefix(count);
+      if (value.empty()) break;
+    }
+    const auto c = static_cast<unsigned char>(value.front());
+    value.remove_prefix(1);
     switch (c) {
       case '"':
         out += "\\\"";
@@ -34,12 +70,9 @@ inline auto append_escaped_body(std::string& out, std::string_view value)
         out += "\\r";
         break;
       default:
-        if (c < 0x20 || c == 0x7f) {
-          out += "\\u00";
-          out += hex[c >> 4];
-          out += hex[c & 15];
-        } else
-          out += static_cast<char>(c);
+        out += "\\u00";
+        out += hex[c >> 4];
+        out += hex[c & 15];
     }
   }
 }

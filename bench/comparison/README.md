@@ -90,14 +90,17 @@ build/comparison/hosq_bench_writer --benchmark_repetitions=5 --benchmark_min_tim
 ```
 
 The writer measures time from an in-memory representation to a complete compact
-JSON buffer. HOSQ uses `encode_into` on typed records and yyjson uses
+JSON buffer. HOSQ uses `encode_into` on typed values and yyjson uses
 `yyjson_write` with flags 0 on a prebuilt immutable DOM. Both results must
 match the independent JSON fixture byte for byte before timing. Parsing and
 input construction are outside the timer. Each iteration allocates a fresh
 output. Buffers are released with timing paused in batches of 16.
-The three cases cover a single record, 2,048 ASCII records, and 2,048 records
-with escapes and multibyte UTF-8. Each record has an unsigned integer, a string,
-a binary64 number, and a boolean.
+The record fixtures contain one record, 2,048 records with ASCII names, or
+2,048 records with escapes and multibyte UTF-8 in their names. Each record has
+an unsigned integer, a string, a binary64 number, and a boolean. Two further
+fixtures isolate scalar output. `uint_array` contains 2,048 unsigned integers
+of varying decimal widths. `long_text` has an escaped newline followed by
+16 KiB of ASCII and a multibyte UTF-8 suffix.
 
 ## Run projections
 

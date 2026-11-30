@@ -1,6 +1,24 @@
 # FastReader, DOM and CompactWriter benchmarks
 
-## Writing compact JSON from prebuilt values
+## CompactWriter scalar and string output
+
+The baseline is the immediately preceding writer optimization, PR revision `28456bf`, rebuilt with the same five fixtures. Each cell is the median CPU time to produce one complete JSON buffer. The benchmark uses Apple Clang 21 with `-O3 -DNDEBUG` on an Apple M3 Max. Each implementation ran for five repetitions with a minimum of 0.10 s per repetition, then the three implementations ran in reverse order for five more. HOSQ starts from prebuilt typed values and yyjson from its prebuilt immutable DOM. Timing includes output allocation and ends before output release. Both results must equal the input fixture byte for byte.
+
+| Fixture | CompactWriter at `28456bf` (µs) | CompactWriter updated (µs) | yyjson 0.12.0 (µs) | HOSQ CPU time reduction |
+|---|---:|---:|---:|---:|
+| Single record | 0.328 | 0.250 | 0.074 | 23.6% |
+| 2,048 records with ASCII names | 433.70 | 316.34 | 64.08 | 27.1% |
+| 2,048 records with escaped and UTF-8 names | 539.83 | 381.10 | 95.96 | 29.4% |
+| 2,048 unsigned integers | 46.63 | 20.02 | 6.47 | 57.1% |
+| 16 KiB text with an escaped newline and UTF-8 suffix | 53.86 | 6.04 | 3.81 | 88.8% |
+
+The unsigned-integer assembly probe used to call both `CompactWriter::write` and `CompactWriter::commit` after formatting. The built-in writer now appends the formatted literal directly. For strings, a bounded 16-byte scan finds spans that can be copied in one append. Apple Clang emitted a 128-bit load and byte-wise NEON comparisons in the scan. A string whose first special byte is an escape benefits even when most of the text following it is plain.
+
+The default string terminal can read stored strings by reference when the writer and input view opt in. Custom pipelines and custom input views retain their own dispatch. Counting calls to global `operator new` while writing the ASCII records showed a decrease from 4,110 to 2,062 calls per document. Escaped records decreased from 4,111 to 2,063. The enclosing array pipeline still takes its input by value, copying the records and their owned names once.
+
+A seeded differential run compared 32,000 mixed writer sequences. A separate guard-page run placed 1–65 bytes of input immediately before an inaccessible page and tried every byte value at every position (549,120 cases). The updated build ran under ASan and UBSan. Both runs matched their baseline output and diagnostics. [Build and run the writer benchmarks](../../bench/comparison/README.md#measure-writing)
+
+## Earlier CompactWriter optimization
 
 Each row measures delivery of one freshly allocated JSON output buffer. HOSQ starts from typed records with an unsigned integer, string, double and boolean. yyjson 0.12.0 starts from its immutable DOM with write flags 0. Both are prepared outside the timer from the same deterministic fixture. Both writers must produce the fixture byte for byte. Output allocation and writing are timed, with output release paused in batches of 16. These public entry points start from different in-memory representations.
 

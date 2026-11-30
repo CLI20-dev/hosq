@@ -13,6 +13,7 @@
 #include <variant>
 
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/input_view.hh"
 #include "hosq/detail/type_traits.hh"
 #include "hosq/detail/utf8.hh"
 #include "hosq/extended_value_types.hh"
@@ -60,6 +61,14 @@ auto encode_json_scalar(W& writer, std::string_view value, bool string) -> bool 
   std::copy(value.begin(), value.end(), buffer.data());
   return writer.commit(value.size());
 }
+// A formatted literal is backed by the conversion buffer or a string literal.
+template <class W>
+auto encode_json_literal(W& writer, std::string_view text) -> bool {
+  if constexpr (requires { writer_traits_t<W>::write_literal(writer, text); })
+    return writer_traits_t<W>::write_literal(writer, text);
+  else
+    return encode_json_scalar(writer, text, false);
+}
 inline auto escaped_string_body(std::string_view value) -> std::string {
   std::string out;
   json::string_codec::append_escaped_body(out, value);
@@ -87,12 +96,12 @@ auto encode_native_value(const T& value, W& writer) -> bool {
     if constexpr (requires { writer.write_null(); })
       return writer.write_null();
     else if constexpr (writer_traits_t<W>::format == Format::json)
-      return encode_json_scalar(writer, "null", false);
+      return encode_json_literal(writer, "null");
   } else if constexpr (std::same_as<V, bool>) {
     if constexpr (requires { writer.write_boolean(value); })
       return writer.write_boolean(value);
     else if constexpr (writer_traits_t<W>::format == Format::json)
-      return encode_json_scalar(writer, value ? "true" : "false", false);
+      return encode_json_literal(writer, value ? "true" : "false");
   } else if constexpr (is_extended_value<V>) {
     if constexpr (requires { writer.write_semantic(value); })
       return writer.write_semantic(value);
@@ -152,9 +161,9 @@ auto encode_native_value(const T& value, W& writer) -> bool {
           *end++ = '0';
         }
       }
-      return encode_json_scalar(
-          writer, {buffer.data(), static_cast<std::size_t>(end - buffer.data())},
-          false);
+      return encode_json_literal(
+          writer,
+          {buffer.data(), static_cast<std::size_t>(end - buffer.data())});
     }
   } else if constexpr (std::convertible_to<const T&, std::string_view>) {
     if constexpr (std::is_pointer_v<V>)
@@ -221,6 +230,17 @@ namespace hosq::ext {
 // reader's scalar conversion extensions without changing WriterConcept.
 template <WriterConcept W>
 struct EncodeValue {
+  template <class Adapter, class T>
+    requires std::same_as<Adapter, EncodeValue> &&
+             std::same_as<typename writer_traits_t<W>::borrowed_string_writer,
+                          W> &&
+             (std::same_as<T, std::string> ||
+              std::same_as<T, std::optional<std::string>>) &&
+             std::same_as<typename InputView<T>::identity_view, InputView<T>>
+  static auto stored_string(const T& value, W& writer) -> bool {
+    return detail::encode_native_value(value, writer);
+  }
+
   template <StringLiteral Name>
     requires requires(W& w) { writer_traits_t<W>::template write_key<Name>(w); }
   auto key(W& writer) const -> bool {

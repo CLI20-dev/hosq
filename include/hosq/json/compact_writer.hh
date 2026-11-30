@@ -234,17 +234,22 @@ class CompactWriter {
     return {};
   }
 
-  static constexpr auto plain_prefix(std::string_view text) -> std::size_t {
-    for (std::size_t i = 0; i < text.size(); ++i) {
-      const auto c = static_cast<unsigned char>(text[i]);
-      if (c < 0x20 || c >= 0x7f || c == '"' || c == '\\') return i;
-    }
-    return text.size();
+  auto append_literal(std::string_view text) -> bool {
+    if (error_.has_error() || finished_ || pending_.active) [[unlikely]]
+      return fail_bool(ErrorCode::invalid_state,
+                       "writer cannot accept token in current state");
+    const bool key =
+        depth_ && frame().kind == FrameKind::object && frame().expecting_key;
+    if (!start_scalar(false, key)) return false;
+    output_.append(text);
+    after_value();
+    return true;
   }
 
   template <StringLiteral Name>
   auto write_named_key() -> bool {
-    if constexpr (plain_prefix(Name.view()) == Name.size()) {
+    if constexpr (string_codec::copyable_prefix<false>(Name.view()) ==
+                  Name.size()) {
       // Include the optional comma in the same append as the quoted name.
       static constexpr auto bytes = [] {
         std::array<char, Name.size() + 4> key{};
@@ -270,7 +275,7 @@ class CompactWriter {
   // emitting punctuation so a failed write preserves the diagnostic offset.
   [[nodiscard]] auto write_semantic_string(std::string_view text) -> bool {
     if (error_.has_error()) return false;
-    const auto plain = plain_prefix(text);
+    const auto plain = string_codec::copyable_prefix<false>(text);
     const auto tail = text.substr(plain);
     if (!tail.empty() &&
         ::hosq::detail::invalid_utf8_offset(tail) != tail.size())
@@ -405,6 +410,9 @@ struct WriterErrorAccess<json::CompactWriter<MaxDepth>> {
 
 template <std::size_t MaxDepth>
 struct WriterTraits<json::CompactWriter<MaxDepth>> {
+  // Semantic string writes preserve sources that alias the output buffer.
+  using borrowed_string_writer = json::CompactWriter<MaxDepth>;
+
   template <StringLiteral Name, std::same_as<json::CompactWriter<MaxDepth>> W>
   static auto write_key(W& writer) -> bool {
     return writer.template write_named_key<Name>();
@@ -413,6 +421,10 @@ struct WriterTraits<json::CompactWriter<MaxDepth>> {
   template <std::same_as<json::CompactWriter<MaxDepth>> W>
   static auto write_string(W& writer, std::string_view text) -> bool {
     return writer.write_semantic_string(text);
+  }
+  template <std::same_as<json::CompactWriter<MaxDepth>> W>
+  static auto write_literal(W& writer, std::string_view formatted) -> bool {
+    return writer.append_literal(formatted);
   }
   static constexpr Format format = Format::json;
   static constexpr bool is_binary_format = false;

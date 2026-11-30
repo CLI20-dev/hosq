@@ -44,7 +44,18 @@ auto make_input(std::size_t rows, bool escaped) -> std::string {
   return input + ']';
 }
 
-auto encode_records(const Records& records) -> std::string {
+auto make_uint_array() -> std::string {
+  std::mt19937_64 rng{740};
+  std::string input = "[";
+  for (unsigned i = 0; i < 2048; ++i) {
+    if (i) input += ',';
+    input += std::to_string(rng() >> (i % 64));
+  }
+  return input + ']';
+}
+
+template <class Document>
+auto encode_document(const Document& records) -> std::string {
   std::string output;
   hosq::json::CompactWriter writer{output};
   if (!hosq::encode_into(records, writer)) std::abort();
@@ -69,10 +80,9 @@ auto measure_output(benchmark::State& state, std::size_t size, Encode encode)
   state.SetBytesProcessed(state.iterations() * size);
 }
 
-auto register_case(std::string_view label, std::size_t rows, bool escaped)
-    -> bool {
-  const auto input = make_input(rows, escaped);
-  auto records = std::make_shared<Records>();
+template <class Document>
+auto register_case(std::string_view label, const std::string& input) -> bool {
+  auto records = std::make_shared<Document>();
   if (hosq::decode_document_into<hosq::json::FastReader<>>(*records, input))
     return false;
   std::shared_ptr<yyjson_doc> doc(yyjson_read(input.data(), input.size(), 0),
@@ -82,13 +92,13 @@ auto register_case(std::string_view label, std::size_t rows, bool escaped)
   std::unique_ptr<char, decltype(&std::free)> expected(
       yyjson_write(doc.get(), 0, &size), std::free);
   if (!expected || std::string_view(expected.get(), size) != input ||
-      encode_records(*records) != input)
+      encode_document(*records) != input)
     return false;
   const std::string prefix = "encode/" + std::string(label);
   benchmark::RegisterBenchmark(
       (prefix + "/CompactWriter").c_str(),
       [records, size](benchmark::State& state) {
-        measure_output(state, size, [&] { return encode_records(*records); });
+        measure_output(state, size, [&] { return encode_document(*records); });
       });
   benchmark::RegisterBenchmark(
       (prefix + "/yyjson").c_str(), [doc, size](benchmark::State& state) {
@@ -103,9 +113,13 @@ auto register_case(std::string_view label, std::size_t rows, bool escaped)
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
-  if (!register_case("single", 1, false) ||
-      !register_case("records", 2048, false) ||
-      !register_case("escaped_records", 2048, true)) {
+  using UIntArray = hosq::types::value::Array<hosq::types::value::Uint64>;
+  if (!register_case<Records>("single", make_input(1, false)) ||
+      !register_case<Records>("records", make_input(2048, false)) ||
+      !register_case<Records>("escaped_records", make_input(2048, true)) ||
+      !register_case<UIntArray>("uint_array", make_uint_array()) ||
+      !register_case<hosq::types::value::String>(
+          "long_text", R"("head\n)" + std::string(16384, 'x') + R"(日本語")")) {
     std::cerr << "JSON writer outputs differ from fixture\n";
     return 1;
   }

@@ -184,6 +184,40 @@ TEST(EncodeFormats, DerivedJsonWriterReceivesConstantKeyAndStringValue) {
   EXPECT_EQ(output, R"({"name":"value"})");
 }
 
+TEST(EncodeFormats, CompactWriterBorrowsOwnedStringEvenWhenItIsTheOutput) {
+  types::value::String field;
+  field.value() = std::string(120, 'a') + "\n";
+  const auto original = field.value();
+  json::CompactWriter writer(field.value());
+  ASSERT_TRUE(encode_into(field, writer));
+  EXPECT_EQ(field.value(), original + '"' + std::string(120, 'a') + R"(\n")");
+}
+
+TEST(EncodeFormats, DerivedJsonWriterReceivesFormattedLiterals) {
+  struct Row {
+    types::Int64<"n"> n;
+    types::Bool<"b"> b;
+  } row;
+  *row.n = -42;
+  *row.b = true;
+  std::string output;
+  CountingJsonWriter writer(output);
+  ASSERT_TRUE(encode_into(row, writer));
+  EXPECT_EQ(writer.scalar_writes, 4u);
+  EXPECT_EQ(output, R"({"n":-42,"b":true})");
+}
+
+TEST(EncodeFormats, CompactWriterEscapesAtBlockBoundaries) {
+  for (std::size_t i = 0; i < 40; ++i) {
+    const std::string prefix(i, 'a');
+    types::value::String field;
+    field.value() = prefix + "日\n" + prefix + "\x7f" + prefix + "\"" + prefix;
+    expect_wire<json::CompactWriter<>>(field, '"' + prefix + R"(日\n)" + prefix +
+                                                  R"(\u007f)" + prefix +
+                                                  R"(\")" + prefix + '"');
+  }
+}
+
 TEST(EncodeFormats, CompactWriterPreservesEscapesInConstantKeysAndValues) {
   struct Fields {
     types::String<""> empty;
