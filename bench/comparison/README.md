@@ -7,6 +7,7 @@ HOSQ and yyjson directly.
 | Source | Executable | Operation |
 |---|---|---|
 | `writer.cc` | `hosq_bench_writer` | Encode prebuilt records or an immutable yyjson DOM to a fresh JSON buffer |
+| `typed_owned.cc` | `hosq_bench_typed_owned` | Decode owned `hosq::types::*` records vs yyjson materializing the same owned struct |
 | `dom.cc` | `hosq_bench_dom` | Read and aggregate typed values, construct a DOM, and resolve JSON Pointers |
 | `id_only.cc` | `hosq_bench_id_only` | Decode only the top-level `id` field |
 | `partial_fields.cc` | `hosq_bench_partial_fields` | Decode five fields while ignoring two payload members |
@@ -26,7 +27,16 @@ checksum before Google Benchmark starts.
 
 ## Build
 
-Use yyjson 0.12.0 and Glaze 8.3.0:
+With Nix, you can build and run all comparison benchmarks directly:
+
+```sh
+nix run .#bench-json
+nix run .#bench-json -- typed_owned dom writer
+nix run .#bench-json -- all_fields -- --benchmark_repetitions=5 --benchmark_min_time=0.1s
+nix run .#bench-json -- --list
+```
+
+Or build manually with yyjson 0.12.0 and Glaze 8.3.0:
 
 ```sh
 cmake -S bench/comparison -B build/comparison -DCMAKE_BUILD_TYPE=Release \
