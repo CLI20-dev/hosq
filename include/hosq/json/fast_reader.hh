@@ -3067,6 +3067,33 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
             cur.sync_state(reader, state);
             return false;
           }
+          // Fast local-cursor skip for unknown scalar values (string/literal).
+          const char* vp = key_end + 1;
+          if (Reader::skip_whitespace(vp, cur.end) && *vp == ':') {
+            ++vp;
+            if (Reader::skip_whitespace(vp, cur.end)) {
+              const char c = *vp;
+              if (c == '"') {
+                const char* q = Reader::string_end(vp + 1, cur.end);
+                if (q < cur.end) [[likely]] {
+                  cur.record_local_value(vp, q + 1);
+                  continue;
+                }
+              } else if (Reader::is_num_start(c) || c == 't' || c == 'f' ||
+                         c == 'n') {
+                const char* q = vp;
+                while (Padding != json::InputPadding::none || q < cur.end) {
+                  if (json::detail::fast_byte_classes[static_cast<std::uint8_t>(
+                          *q)] &
+                      2)
+                    break;
+                  ++q;
+                }
+                cur.record_local_value(vp, q);
+                continue;
+              }
+            }
+          }
           cur.sync_state(reader, state);
           reader.select_projection_key(
               state, cur.key, static_cast<std::size_t>(key_end - cur.key));
