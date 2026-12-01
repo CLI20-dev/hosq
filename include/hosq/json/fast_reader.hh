@@ -283,7 +283,7 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
   // Clear a previous failure when a subsequent reader operation succeeds.
   static HOSQ_ALWAYS_INLINE void clear_success_error(state_type& st) noexcept {
     const auto canonical = hosq::detail::ErrorInfo::ok();
-    if (st.last_error.code == canonical.code) {
+    if (st.last_error.code == canonical.code) [[likely]] {
       return;
     }
     st.last_error = canonical;
@@ -815,7 +815,8 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
 
  private:
   template <class T, bool Into>
-  auto read_number_fallback(const state_type& st, T& value) const -> bool {
+  HOSQ_COLD_NOINLINE auto read_number_fallback(const state_type& st,
+                                               T& value) const -> bool {
     auto& reader = const_cast<FastReader&>(*this);
     auto& state = const_cast<state_type&>(st);
     const DecodeContext<T, FastReader> ctx{value, reader, state};
@@ -834,7 +835,8 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
   // Sets the error flag and records err (first call wins; subsequent calls are
   // no-ops). After this, current_token() always returns a TokenType::Error
   // token.
-  void report_error(const state_type& st, Error err) const noexcept {
+  HOSQ_COLD_NOINLINE void report_error(const state_type& st,
+                                       Error err) const noexcept {
     if (!st.error_flag) {
       st.last_error = err;
       st.error_flag = true;
@@ -1823,16 +1825,23 @@ struct DecodeNumber<json::FastReader<Depth, Padding, Mode>>
   using input_type = json::detail::ScalarInput<Reader>;
   using DecodeNumberDefault<Reader>::operator();
   template <class T, StringLiteral Key, class Context>
-  HOSQ_ALWAYS_INLINE auto operator()(
+  HOSQ_COLD_NOINLINE auto decode_member_fallback(
       json::detail::MemberInput<Reader, Key, true> input, Context& ctx) const
       -> std::remove_cvref_t<T> {
     using ScalarInputTag = json::detail::ScalarInput<Reader>;
-    std::remove_cvref_t<T> value{};
-    if (ctx.reader().try_read_member_number(input.state(ctx), value)) {
-      return value;
-    }
     ctx.reader().materialize_scalar_member(input.state(ctx));
     return (*this).template operator()<T>(ScalarInputTag{}, ctx);
+  }
+  template <class T, StringLiteral Key, class Context>
+  HOSQ_ALWAYS_INLINE auto operator()(
+      json::detail::MemberInput<Reader, Key, true> input, Context& ctx) const
+      -> std::remove_cvref_t<T> {
+    std::remove_cvref_t<T> value{};
+    if (ctx.reader().try_read_member_number(input.state(ctx), value))
+        [[likely]] {
+      return value;
+    }
+    return decode_member_fallback<T>(input, ctx);
   }
   template <class T, class Context>
   HOSQ_ALWAYS_INLINE auto operator()(const input_type&, const Context& ctx) const
@@ -1850,17 +1859,24 @@ struct DecodeNumberInto<json::FastReader<Depth, Padding, Mode>>
   using input_type = json::detail::ScalarInput<Reader>;
   using DecodeNumberIntoDefault<Reader>::operator();
   template <class T, StringLiteral Key, class Context>
-  HOSQ_ALWAYS_INLINE auto operator()(
+  HOSQ_COLD_NOINLINE auto decode_member_fallback(
       json::detail::MemberInput<Reader, Key, true> input, Context& ctx) const
       -> void {
     using ScalarInputTag = json::detail::ScalarInput<Reader>;
+    ctx.reader().materialize_scalar_member(input.state(ctx));
+    (*this).template operator()<T>(ScalarInputTag{}, ctx);
+  }
+  template <class T, StringLiteral Key, class Context>
+  HOSQ_ALWAYS_INLINE auto operator()(
+      json::detail::MemberInput<Reader, Key, true> input, Context& ctx) const
+      -> void {
     std::remove_cvref_t<T> value{};
-    if (ctx.reader().try_read_member_number(input.state(ctx), value)) {
+    if (ctx.reader().try_read_member_number(input.state(ctx), value))
+        [[likely]] {
       ctx.value() = value;
       return;
     }
-    ctx.reader().materialize_scalar_member(input.state(ctx));
-    (*this).template operator()<T>(ScalarInputTag{}, ctx);
+    decode_member_fallback<T>(input, ctx);
   }
   template <class T, class Context>
   HOSQ_ALWAYS_INLINE auto operator()(const input_type&, const Context& ctx) const
@@ -1876,16 +1892,23 @@ struct DecodeStringView<json::FastReader<Depth, Padding, Mode>>
   using input_type = json::detail::ScalarInput<Reader>;
   using DecodeStringViewDefault<Reader>::operator();
   template <StringLiteral Key, class Context>
-  HOSQ_ALWAYS_INLINE auto operator()(
+  HOSQ_COLD_NOINLINE auto decode_member_fallback(
       json::detail::MemberInput<Reader, Key, true> input, Context& ctx) const
       -> std::string_view {
     using ScalarInputTag = json::detail::ScalarInput<Reader>;
-    std::string_view value{};
-    if (ctx.reader().try_read_member_string_view(input.state(ctx), value)) {
-      return value;
-    }
     ctx.reader().materialize_scalar_member(input.state(ctx));
     return (*this)(ScalarInputTag{}, ctx);
+  }
+  template <StringLiteral Key, class Context>
+  HOSQ_ALWAYS_INLINE auto operator()(
+      json::detail::MemberInput<Reader, Key, true> input, Context& ctx) const
+      -> std::string_view {
+    std::string_view value{};
+    if (ctx.reader().try_read_member_string_view(input.state(ctx), value))
+        [[likely]] {
+      return value;
+    }
+    return decode_member_fallback(input, ctx);
   }
   template <class Storage, TryPhase Phase>
   HOSQ_ALWAYS_INLINE auto operator()(
@@ -1903,16 +1926,23 @@ struct DecodeBoolean<json::FastReader<Depth, Padding, Mode>>
   using input_type = json::detail::ScalarInput<Reader>;
   using DecodeBooleanDefault<Reader>::operator();
   template <StringLiteral Key, class Context>
-  HOSQ_ALWAYS_INLINE auto operator()(
+  HOSQ_COLD_NOINLINE auto decode_member_fallback(
       json::detail::MemberInput<Reader, Key, true> input, Context& ctx) const
       -> bool {
     using ScalarInputTag = json::detail::ScalarInput<Reader>;
-    bool value{};
-    if (ctx.reader().try_read_member_boolean(input.state(ctx), value)) {
-      return value;
-    }
     ctx.reader().materialize_scalar_member(input.state(ctx));
     return (*this)(ScalarInputTag{}, ctx);
+  }
+  template <StringLiteral Key, class Context>
+  HOSQ_ALWAYS_INLINE auto operator()(
+      json::detail::MemberInput<Reader, Key, true> input, Context& ctx) const
+      -> bool {
+    bool value{};
+    if (ctx.reader().try_read_member_boolean(input.state(ctx), value))
+        [[likely]] {
+      return value;
+    }
+    return decode_member_fallback(input, ctx);
   }
   template <class Storage, TryPhase Phase>
   HOSQ_ALWAYS_INLINE auto operator()(
@@ -1989,14 +2019,21 @@ struct DecodeCollect<json::FastReader<Depth, Padding, Mode>,
   using Base = DecodeCollectDefault<Reader, Pipeline<Scan, Number>, N>;
   using Base::operator();
   template <class Storage, TryPhase Phase>
+  HOSQ_COLD_NOINLINE auto decode_array_fallback(
+      DecodeContext<Storage, Reader, Phase>& ctx) const
+      -> std::array<typename Base::terminal_type, N> {
+    auto view = input_type::materialize(ctx);
+    return Base{}(view, ctx);
+  }
+  template <class Storage, TryPhase Phase>
   HOSQ_ALWAYS_INLINE auto operator()(
       const input_type&, DecodeContext<Storage, Reader, Phase>& ctx) const
       -> std::array<typename Base::terminal_type, N> {
     std::array<typename Base::terminal_type, N> values{};
     if (ctx.reader().try_read_number_array(ctx.reader_state(), values))
+        [[likely]]
       return values;
-    auto view = input_type::materialize(ctx);
-    return Base{}(view, ctx);
+    return decode_array_fallback(ctx);
   }
 };
 template <std::size_t Depth, json::InputPadding Padding,
@@ -2036,6 +2073,38 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
                      store::detail::OnceImpl>;
   };
 
+  template <StringLiteral Key, TryPhase Phase, class Value>
+  static consteval auto supports_scalar_fast_path() -> bool {
+    using Pipe = typename Value::decoder_type;
+    if constexpr (IsOwnedJsonStringPipeline<Pipe>::value) {
+      return true;
+    } else if constexpr (accepts(static_cast<Pipe*>(nullptr))) {
+      using Ctx = DecodeContext<typename Value::storage_type, Reader, Phase>;
+      using Tag = json::detail::MemberInput<Reader, Key>;
+      constexpr bool use_const = Value::template decoder_const_invokable<Ctx>;
+      constexpr bool accepts_tag =
+          use_const ? Pipe::template callable_with_const_context<Ctx, Tag>()
+                    : Pipe::template callable_with_mutable_context<Ctx, Tag>();
+      if constexpr (accepts_tag) {
+        using ActiveContext = std::conditional_t<use_const, const Ctx, Ctx>;
+        using Result =
+            typename Pipe::template final_output_type<Tag, ActiveContext>;
+        return std::same_as<Result, void>;
+      }
+    }
+    return false;
+  }
+
+  template <StringLiteral Key, TryPhase Phase, class Value>
+  static HOSQ_COLD_NOINLINE auto decode_owned_string_fallback(
+      Value& value, Reader& reader, typename Reader::state_type& state) -> void {
+    using Pipe = typename Value::decoder_type;
+    using Ctx = DecodeContext<typename Value::storage_type, Reader, Phase>;
+    using Tag = json::detail::MemberInput<Reader, Key>;
+    Ctx ctx{value.storage(), reader, state};
+    (void)Pipe::invoke(Tag{}, ctx);
+  }
+
   template <StringLiteral Key, TryPhase Phase, class Value, class Prepare>
   static HOSQ_ALWAYS_INLINE auto decode_scalar(
       Value& value, Reader& reader, typename Reader::state_type& state,
@@ -2046,16 +2115,16 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
     if constexpr (IsOwnedJsonStringPipeline<Pipe>::value) {
       if (!prepare()) return false;
       const char* p = state.pos;
-      if (*p == '"') {
+      if (*p == '"') [[likely]] {
         bool can_store = true;
         if constexpr (IsOwnedJsonStringPipeline<Pipe>::is_once) {
           can_store = !value.storage().has_value();
         }
-        if (can_store) {
+        if (can_store) [[likely]] {
           const char* const first = p + 1;
           const auto plain = json::string_codec::find_plain_prefix_simd(
               first, static_cast<std::size_t>(state.end - first));
-          if (first + plain < state.end && first[plain] == '"') {
+          if (first + plain < state.end && first[plain] == '"') [[likely]] {
             if constexpr (IsOwnedJsonStringPipeline<Pipe>::is_once) {
               value.storage().emplace(first, plain);
             } else {
@@ -2072,29 +2141,18 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
           }
         }
       }
-      Ctx ctx{value.storage(), reader, state};
-      (void)Pipe::invoke(Tag{}, ctx);
+      decode_owned_string_fallback<Key, Phase>(value, reader, state);
       return true;
     }
-    if constexpr (accepts(static_cast<Pipe*>(nullptr))) {
+    if constexpr (supports_scalar_fast_path<Key, Phase, Value>()) {
       constexpr bool use_const = Value::template decoder_const_invokable<Ctx>;
-      constexpr bool accepts_tag =
-          use_const ? Pipe::template callable_with_const_context<Ctx, Tag>()
-                    : Pipe::template callable_with_mutable_context<Ctx, Tag>();
-      if constexpr (accepts_tag) {
-        using ActiveContext = std::conditional_t<use_const, const Ctx, Ctx>;
-        using Result =
-            typename Pipe::template final_output_type<Tag, ActiveContext>;
-        // A matching effect may not disappear through this void fast path.
-        if constexpr (!std::same_as<Result, void>) return false;
-        if (!prepare()) return false;
-        Ctx ctx{value.storage(), reader, state};
-        if constexpr (use_const)
-          (void)Pipe::invoke(Tag{}, static_cast<const Ctx&>(ctx));
-        else
-          (void)Pipe::invoke(Tag{}, ctx);
-        return true;
-      }
+      if (!prepare()) return false;
+      Ctx ctx{value.storage(), reader, state};
+      if constexpr (use_const)
+        (void)Pipe::invoke(Tag{}, static_cast<const Ctx&>(ctx));
+      else
+        (void)Pipe::invoke(Tag{}, ctx);
+      return true;
     }
     return false;
   }
@@ -2102,12 +2160,35 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
   HOSQ_ALWAYS_INLINE bool decode(Value& value, Reader& reader,
                                  typename Reader::state_type& state) const {
     return decode_scalar<Key, Matched ? TryPhase::first : TryPhase::normal>(
-        value, reader, state, [&] {
+        value, reader, state, [&]() HOSQ_ALWAYS_INLINE_ATTR {
           if constexpr (Matched)
             return reader.begin_matched_scalar_member(state);
           else
             return reader.template begin_const_scalar_member<Key>(state);
         });
+  }
+
+  static HOSQ_COLD_NOINLINE auto prepare_matched_member_slow(
+      Reader& reader, typename Reader::state_type& state, const char* first,
+      std::size_t key_len) -> bool {
+    reader.select_projection_key(state, first, key_len);
+    return hosq::next_token<ReadPosition::member_value>(reader, state);
+  }
+
+  template <StringLiteral Key, class Value>
+  static HOSQ_COLD_NOINLINE auto decode_matched_member_fallback(
+      Value& value, Reader& reader, typename Reader::state_type& state,
+      const char* first) -> bool {
+    using Ctx =
+        DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
+    if (!reader.begin_projection_container_member(state,
+                                                  first + Key.size() + 1)) {
+      if (!prepare_matched_member_slow(reader, state, first, Key.size()))
+        return false;
+    }
+    Ctx ctx{value.storage(), reader, state};
+    value.decode(ctx);
+    return ::hosq::detail::reader_error(reader, state).is_ok();
   }
 
   template <bool Matched, int CommaHint = -1, class Item>
@@ -2121,28 +2202,40 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
         DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
     auto& value = ::hosq::detail::EntryAccess::value_elem(item);
     if constexpr (std::is_void_v<decltype(value.decode(std::declval<Ctx&>()))>) {
-      if (!decode_scalar<key, TryPhase::first>(value, reader, state, [&] {
-            if constexpr (Matched)
-              return reader.begin_projection_scalar_member(
-                  state, first + key.size() + 1);
-            else
-              return reader
-                  .template begin_const_scalar_member<key, false, CommaHint>(
-                      state);
-          })) {
+      if constexpr (supports_scalar_fast_path<key, TryPhase::first, Value>()) {
+        if (decode_scalar<key, TryPhase::first>(
+                value, reader, state, [&]() HOSQ_ALWAYS_INLINE_ATTR {
+                  if constexpr (Matched)
+                    return reader.begin_projection_scalar_member(
+                        state, first + key.size() + 1);
+                  else
+                    return reader.template begin_const_scalar_member<key, false,
+                                                                     CommaHint>(
+                        state);
+                })) {
+          return ::hosq::detail::reader_error(reader, state).is_ok();
+        }
+        if constexpr (Matched) {
+          return decode_matched_member_fallback<key>(value, reader, state,
+                                                     first);
+        } else {
+          // Leave non-matching keys (or rare non-scalar values) for the
+          // matched-key loop right below without duplicating value.decode.
+          return false;
+        }
+      } else {
         if constexpr (Matched) {
           if (!reader.begin_projection_container_member(
                   state, first + key.size() + 1)) {
-            reader.select_projection_key(state, first, key.size());
-            if (!hosq::next_token<ReadPosition::member_value>(reader, state))
+            if (!prepare_matched_member_slow(reader, state, first, key.size()))
               return false;
           }
         } else if (!reader.template try_read_const_member<key, CommaHint>(state))
           return false;
         Ctx ctx{value.storage(), reader, state};
         value.decode(ctx);
+        return ::hosq::detail::reader_error(reader, state).is_ok();
       }
-      return ::hosq::detail::reader_error(reader, state).is_ok();
     } else {
       // Leave rejecting pipelines to normal Try dispatch and checkpointing.
       return false;
@@ -2458,19 +2551,28 @@ struct DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode>>
   }
 
   template <StringLiteral Key, class Context, class T>
+  HOSQ_COLD_NOINLINE auto decode_member_fallback(
+      json::detail::MemberInput<Reader, Key, true> input, const Context& ctx,
+      T& output) const -> bool {
+    auto view = input.materialize(const_cast<Context&>(ctx));
+    return (*this)(view, ctx, output);
+  }
+
+  template <StringLiteral Key, class Context, class T>
   HOSQ_ALWAYS_INLINE auto operator()(
       json::detail::MemberInput<Reader, Key, true> input, const Context& ctx,
       T& output) const -> bool {
     auto& st = input.state(const_cast<Context&>(ctx));
     if constexpr (std::same_as<T, bool>) {
       if (*st.pos != '"' && ctx.reader().try_read_member_boolean(st, output))
+          [[likely]]
         return true;
     } else if constexpr (std::same_as<T, std::nullptr_t>) {
       const char* p = st.pos;
       if (st.end - p >= 4 && std::memcmp(p, "null", 4) == 0 &&
           (p + 4 == st.end ||
            (json::detail::fast_byte_classes[static_cast<unsigned char>(p[4])] &
-            2))) {
+            2))) [[likely]] {
         st.current = {
             .offset = static_cast<std::size_t>(p - st.begin),
             .length = 4,
@@ -2481,8 +2583,7 @@ struct DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode>>
         return true;
       }
     }
-    auto view = input.materialize(const_cast<Context&>(ctx));
-    return (*this)(view, ctx, output);
+    return decode_member_fallback(input, ctx, output);
   }
 
   template <class Context, class T>
@@ -2569,14 +2670,22 @@ struct DecodeStringSource<json::FastReader<Depth, Padding, Mode>>
   using json::detail::StringSourceCodec::operator();
 
   template <StringLiteral Key, class Context>
+  HOSQ_COLD_NOINLINE auto decode_member_fallback(
+      json::detail::MemberInput<Reader, Key, true> input, const Context& ctx,
+      std::string_view& output) const -> bool {
+    auto view = input.materialize(const_cast<Context&>(ctx));
+    return json::detail::StringSourceCodec::operator()(view, ctx, output);
+  }
+
+  template <StringLiteral Key, class Context>
   HOSQ_ALWAYS_INLINE auto operator()(
       json::detail::MemberInput<Reader, Key, true> input, const Context& ctx,
       std::string_view& output) const -> bool {
     auto& st = input.state(const_cast<Context&>(ctx));
     if (*st.pos == '"' && ctx.reader().try_read_member_string_view(st, output))
+        [[likely]]
       return true;
-    auto view = input.materialize(const_cast<Context&>(ctx));
-    return json::detail::StringSourceCodec::operator()(view, ctx, output);
+    return decode_member_fallback(input, ctx, output);
   }
 
   template <class Context>

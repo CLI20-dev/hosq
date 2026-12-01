@@ -184,14 +184,22 @@ struct TypedArrayImpl {
       if (reader.current_token(state).type == TokenType::ArrayEnd) break;
       if constexpr (!std::same_as<typename E::storage_type, bool>) {
         auto& slot = result.emplace_back();
-        DecodeContext<typename E::storage_type,
-                      std::remove_cvref_t<decltype(reader)>, TryPhase::first>
-            elem_ctx{slot, reader, state};
+        using ElemCtx = DecodeContext<typename E::storage_type,
+                                      std::remove_cvref_t<decltype(reader)>,
+                                      TryPhase::first>;
+        ElemCtx elem_ctx{slot, reader, state};
         using Dec = typename E::decoder_type;
-        if constexpr (E::template decoder_const_invokable<decltype(elem_ctx)>)
-          (void)Dec::invoke(static_cast<const decltype(elem_ctx)&>(elem_ctx));
-        else
+        if constexpr (E::template decoder_const_invokable<ElemCtx>) {
+          using Raw = decltype(Dec::invoke(std::declval<const ElemCtx&>()));
+          static_assert(!hosq::detail::MatchResultT<Raw>,
+                        "matching pipeline is only allowed inside Try");
+          (void)Dec::invoke(static_cast<const ElemCtx&>(elem_ctx));
+        } else {
+          using Raw = decltype(Dec::invoke(std::declval<ElemCtx&>()));
+          static_assert(!hosq::detail::MatchResultT<Raw>,
+                        "matching pipeline is only allowed inside Try");
           (void)Dec::invoke(elem_ctx);
+        }
         if (::hosq::detail::reader_error(reader, state)) {
           result.pop_back();
           break;
