@@ -123,7 +123,23 @@ inline auto try_write_fraction(char* first, char* last, Float value) -> char* {
       return write_significand(first - point, decimal);
     }
     auto* end = write_significand(first + 1, decimal);
-    std::memmove(first, first + 1, static_cast<std::size_t>(point));
+    // Keep short integer prefixes in registers when inserting the point.
+    switch (point) {
+      case 1:
+        *first = first[1];
+        break;
+      case 2:
+        std::memmove(first, first + 1, 2);
+        break;
+      case 3:
+        std::memmove(first, first + 1, 3);
+        break;
+      case 4:
+        std::memmove(first, first + 1, 4);
+        break;
+      default:
+        std::memmove(first, first + 1, static_cast<std::size_t>(point));
+    }
     first[point] = '.';
     return end;
   }

@@ -258,10 +258,20 @@ TEST(EncodeFormats, NumericArraysWriteDecimalNumbersAndArraySeparators) {
   floats.value() = {-0.0F, 0.1F};
   expect_wire<json::CompactWriter<>>(floats, "[-0.0,0.10000000149011612]");
   Array<Float64> doubles;
-  doubles.value() = {0.0, -0.0, 0.125, std::numeric_limits<double>::denorm_min(),
+  doubles.value() = {0.0,
+                     -0.0,
+                     0.125,
+                     -1.23456,
+                     12.34567,
+                     -123.45678,
+                     1234.56789,
+                     -12345.67891,
+                     std::numeric_limits<double>::denorm_min(),
                      std::numeric_limits<double>::max()};
   expect_wire<json::CompactWriter<>>(
-      doubles, "[0.0,-0.0,0.125,5e-324,1.7976931348623157e+308]");
+      doubles,
+      "[0.0,-0.0,0.125,-1.23456,12.34567,-123.45678,1234.56789,"
+      "-12345.67891,5e-324,1.7976931348623157e+308]");
 
   std::string output;
   json::CompactWriter<1> limited(output);

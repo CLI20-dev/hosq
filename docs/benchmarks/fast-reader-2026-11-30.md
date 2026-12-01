@@ -1,5 +1,33 @@
 # FastReader, DOM and CompactWriter benchmarks
 
+## Fixed-width decimal point insertion
+
+CompactWriter shifts the integer digits one byte left when inserting a decimal
+point in a fractional binary64 value. For one to four integer digits, Apple
+Clang now emits inline loads and stores on arm64 and x86-64. Longer prefixes
+use the existing variable-length move. All 2,048 values in the six-decimal
+fixture use these short moves.
+
+Median CPU time in µs from the public writer benchmark on an Apple M3 Max
+(Apple Clang 21, `-O3`). Six rounds covered every ordering of the previous
+revision (`9157121`), this change and yyjson 0.12.0. Each cell is the median
+of six process medians, with three repetitions per process and a 0.10 s
+minimum. Each implementation writes a fresh buffer and verifies the complete
+fixture before timing. Input preparation and output destruction are excluded.
+
+| Fixture | Previous PR (µs) | This change (µs) | yyjson (µs) | Median paired change |
+|---|---:|---:|---:|---:|
+| Six-decimal doubles | 42.333 | 34.213 | 32.730 | -19.19% |
+| ASCII records | 95.750 | 86.940 | 88.482 | -14.09% |
+| Escaped UTF-8 records | 111.333 | 106.793 | 131.981 | -6.32% |
+| Mixed records | 113.391 | 99.315 | 116.894 | -6.51% |
+| Integer-valued doubles | 13.926 | 13.850 | 11.976 | -1.99% |
+| Single record | 0.147 | 0.150 | 0.103 | -0.90% |
+| Unsigned integers | 9.119 | 8.916 | 8.644 | -3.11% |
+| Long text | 2.370 | 2.319 | 4.981 | -2.61% |
+
+The six-decimal, ASCII-record and mixed-record fixtures improved in all six rounds. Integer-valued doubles, unsigned integers and long text do not exercise the changed move.
+
 ## CompactWriter ASCII record strings
 
 On little-endian AArch64 with NEON, the record string encoder classifies and
