@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -8,6 +9,8 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -21,7 +24,36 @@
 #include "hosq/toml/reader.hh"
 #include "hosq/toml/writer.hh"
 
+namespace {
+struct CountingJsonWriter : hosq::json::CompactWriter<> {
+  using CompactWriter::CompactWriter;
+  std::size_t scalar_writes = 0;
+  auto write(const hosq::WriteRequest& request) -> buffer_type {
+    if (request.type == hosq::TokenType::Scalar) ++scalar_writes;
+    return CompactWriter::write(request);
+  }
+};
+}  // namespace
+
+template <>
+struct hosq::WriterTraits<CountingJsonWriter>
+    : hosq::WriterTraits<hosq::json::CompactWriter<>> {};
+
 namespace hosq::ext {
+template <>
+struct EncodePipeline<json::CompactWriter<73>,
+                      std::remove_cv_t<decltype(encode::value)>>
+    : EncodePipeline<json::CompactWriter<72>,
+                     std::remove_cv_t<decltype(encode::value)>> {
+  using EncodePipeline<json::CompactWriter<72>,
+                       std::remove_cv_t<decltype(encode::value)>>::encode;
+
+  static auto encode(const double& value, json::CompactWriter<73>& writer)
+      -> void {
+    (void)EncodeValue<json::CompactWriter<73>>{}(value + 1.0, writer);
+  }
+};
+
 template <>
 struct EncodeValue<msgpack::Writer<7, 4096>> {
   template <class T>
@@ -155,6 +187,402 @@ auto expect_wire(const T& value, const std::string& expected) -> void {
   W writer(output);
   ASSERT_TRUE(encode_into(value, writer)) << writer.error().detail;
   EXPECT_EQ(output, expected);
+}
+
+TEST(EncodeFormats, DerivedJsonWriterReceivesConstantKeyAndStringValue) {
+  struct Fields {
+    types::String<"name"> name;
+  } fields;
+  *fields.name = "value";
+  std::string output;
+  CountingJsonWriter writer(output);
+  ASSERT_TRUE(encode_into(fields, writer));
+  EXPECT_EQ(writer.scalar_writes, 2u);
+  EXPECT_EQ(output, R"({"name":"value"})");
+}
+
+TEST(EncodeFormats, CompactWriterBorrowsOwnedStringEvenWhenItIsTheOutput) {
+  types::value::String field;
+  field.value() = std::string(120, 'a') + "\n";
+  const auto original = field.value();
+  json::CompactWriter writer(field.value());
+  ASSERT_TRUE(encode_into(field, writer));
+  EXPECT_EQ(field.value(), original + '"' + std::string(120, 'a') + R"(\n")");
+}
+
+TEST(EncodeFormats, DerivedJsonWriterReceivesFormattedLiterals) {
+  struct Row {
+    types::Int64<"n"> n;
+    types::Bool<"b"> b;
+  } row;
+  *row.n = -42;
+  *row.b = true;
+  std::string output;
+  CountingJsonWriter writer(output);
+  ASSERT_TRUE(encode_into(row, writer));
+  EXPECT_EQ(writer.scalar_writes, 4u);
+  EXPECT_EQ(output, R"({"n":-42,"b":true})");
+}
+
+TEST(EncodeFormats, JsonRealPreservesShortestNotationAndTheRealTag) {
+  for (const double value : {0.0, -0.0, -9999.0, 10000.0, 100000.0, -100001.0,
+                             1000000.5, 0x1p53 - 1.0, 0x1p53, 0x1p53 + 2.0, 1e23,
+                             1e-6, std::numeric_limits<double>::denorm_min(),
+                             std::numeric_limits<double>::max()}) {
+    std::array<char, 128> digits;
+    const auto result =
+        std::to_chars(digits.data(), digits.data() + digits.size(), value);
+    ASSERT_EQ(result.ec, std::errc{});
+    std::string expected(digits.data(), result.ptr);
+    if (expected.find_first_of(".eE") == expected.npos) expected += ".0";
+    types::value::Float64 field;
+    field.value() = value;
+    expect_wire<json::CompactWriter<>>(field, expected);
+  }
+}
+
+TEST(EncodeFormats, NumericArraysWriteDecimalNumbersAndArraySeparators) {
+  using namespace types::value;
+  Array<Int64> signed_values;
+  signed_values.value() = {INT64_MIN, 0, INT64_MAX};
+  expect_wire<json::CompactWriter<>>(
+      signed_values, "[-9223372036854775808,0,9223372036854775807]");
+  Array<Array<Uint64>> nested;
+  nested.value() = {{}, {UINT64_MAX}, {}};
+  expect_wire<json::CompactWriter<>>(nested, "[[],[18446744073709551615],[]]");
+  Array<Null> nulls;
+  nulls.value() = {nullptr, nullptr};
+  expect_wire<json::CompactWriter<>>(nulls, "[null,null]");
+
+  Array<Float32> floats;
+  floats.value() = {-0.0F, 0.1F};
+  expect_wire<json::CompactWriter<>>(floats, "[-0.0,0.10000000149011612]");
+  Array<Float64> doubles;
+  doubles.value() = {0.0,
+                     -0.0,
+                     0.125,
+                     -1.23456,
+                     12.34567,
+                     -123.45678,
+                     1234.56789,
+                     -12345.67891,
+                     std::numeric_limits<double>::denorm_min(),
+                     std::numeric_limits<double>::max()};
+  expect_wire<json::CompactWriter<>>(
+      doubles,
+      "[0.0,-0.0,0.125,-1.23456,12.34567,-123.45678,1234.56789,"
+      "-12345.67891,5e-324,1.7976931348623157e+308]");
+
+  std::string output;
+  json::CompactWriter<1> limited(output);
+  EXPECT_FALSE(encode_into(nested, limited));
+  EXPECT_EQ(output, "[");
+  EXPECT_EQ(limited.error().code, EC::depth_limit_exceeded);
+  EXPECT_EQ(limited.error().offset, output.size());
+}
+
+TEST(EncodeFormats, FractionArraysPreserveShortestBytesAtRoundingBoundaries) {
+  types::value::Array<types::value::Float64> numbers;
+  std::string expected = "[";
+  auto append_neighborhood = [&](double center) {
+    for (double value : {std::nextafter(center, 0.0), center,
+                         std::nextafter(center, INFINITY)}) {
+      for (double number : {value, -value}) {
+        std::array<char, 64> buffer;
+        const auto result =
+            std::to_chars(buffer.data(), buffer.data() + buffer.size(), number);
+        ASSERT_EQ(result.ec, std::errc{});
+        const std::string_view text(buffer.data(), result.ptr);
+        if (!numbers.value().empty()) expected += ',';
+        expected += text;
+        if (text.find_first_of(".eE") == text.npos) expected += ".0";
+        numbers.value().push_back(number);
+      }
+    }
+  };
+  for (int exponent = -10; exponent <= 52; ++exponent)
+    append_neighborhood(std::ldexp(1.0, exponent));
+  for (int exponent = -4; exponent <= 16; ++exponent)
+    append_neighborhood(std::pow(10.0, exponent));
+  // Halfway between decimal candidates, with even and odd lower digits.
+  append_neighborhood(0x1.974p-10);
+  append_neighborhood(0x1.bdcp-10);
+  expected += ']';
+  expect_wire<json::CompactWriter<>>(numbers, expected);
+}
+
+TEST(EncodeFormats, NonfiniteArrayElementsPreserveTheWrittenPrefix) {
+  // RFC 8259 section 6 excludes these values. The error offset and preserved
+  // bytes are part of the CompactWriter contract.
+  for (double bad : {std::numeric_limits<double>::infinity(),
+                     -std::numeric_limits<double>::infinity(),
+                     std::numeric_limits<double>::quiet_NaN()}) {
+    for (std::size_t valid_count : {0u, 1u, 2048u}) {
+      types::value::Array<types::value::Float64> values;
+      values.value().assign(valid_count, 0.5);
+      values.value().push_back(bad);
+      values.value().push_back(1.0);
+      std::string expected = "prefix[";
+      for (std::size_t i = 0; i < valid_count; ++i) {
+        if (i) expected += ',';
+        expected += "0.5";
+      }
+      std::string output = "prefix";
+      json::CompactWriter writer(output);
+      EXPECT_FALSE(encode_into(values, writer));
+      EXPECT_EQ(writer.error().code, EC::unsupported_type);
+      EXPECT_EQ(writer.error().offset, expected.size());
+      EXPECT_EQ(output, expected);
+    }
+  }
+}
+
+TEST(EncodeFormats, NumericArraysHonorElementPipelinesAndDerivedWriters) {
+  using Adjusted =
+      Elem<step<Slot<int>>,
+           Pipeline<[](int n) { return n + 10; }>{} | encode::value>;
+  types::value::Array<Adjusted> adjusted;
+  adjusted.value() = {-4, 2};
+  expect_wire<json::CompactWriter<>>(adjusted, "[6,12]");
+  types::value::Array<types::value::Uint32> plain;
+  plain.value() = {4, 2};
+  std::string output;
+  CountingJsonWriter writer(output);
+  ASSERT_TRUE(encode_into(plain, writer));
+  EXPECT_EQ(output, "[4,2]");
+  EXPECT_EQ(writer.scalar_writes, 2u);
+
+  types::value::Array<types::value::Float64> reals;
+  reals.value() = {-1.0, 2.5};
+  expect_wire<json::CompactWriter<73>>(reals, "[0.0,3.5]");
+}
+
+TEST(EncodeFormats, RecordArrayCanAppendToAStringInALaterRow) {
+  struct Row {
+    types::String<"name"> name;
+  };
+  Leaf<std::vector<Row>> rows;
+  rows.value().resize(2);
+  *rows.value()[0].name = std::string(150, 'x');
+  *rows.value()[1].name = "tail";
+  auto& output = **rows.value()[1].name;
+  json::CompactWriter writer(output);
+  ASSERT_TRUE(encode_into(rows, writer));
+  EXPECT_EQ(output, R"(tail[{"name":")" + std::string(150, 'x') +
+                        R"("},{"name":"tail"}])");
+}
+
+TEST(EncodeFormats, PlainRecordArraysMatchTokenWritesAcrossFallbacks) {
+  struct Row {
+    types::Uint64<"id"> id;
+    types::String<"name"> name;
+    types::Float64<"score"> score;
+    types::Bool<"ok"> ok;
+  };
+  Leaf<std::vector<Row>> rows;
+  rows.value().resize(130);
+  for (std::size_t i = 0; i < rows.value().size(); ++i) {
+    auto& row = rows.value()[i];
+    *row.id = i;
+    *row.name = "alice";
+    *row.score = 0.125;
+    *row.ok = false;
+  }
+  auto compare = [&](EC expected) {
+    std::string tokens = "prefix", output = "prefix";
+    json::CompactWriter reference(tokens), writer(output);
+    ASSERT_TRUE(token(reference, TT::ArrayBegin));
+    for (const Row& row : rows.value())
+      if (!ext::EncodeValue<decltype(reference)>{}(row, reference)) break;
+    if (reference.error().is_ok()) {
+      ASSERT_TRUE(token(reference, TT::ArrayEnd));
+      ASSERT_TRUE(token(reference, TT::End));
+    }
+    ASSERT_EQ(encode_into(rows, writer), expected == EC::ok);
+    EXPECT_EQ(writer.error().code, expected);
+    EXPECT_EQ(writer.error().code, reference.error().code);
+    EXPECT_EQ(writer.error().offset, reference.error().offset);
+    EXPECT_EQ(output, tokens);
+  };
+  rows.value()[64] = Row{};  // All fields omitted, with more rows following.
+  auto& middle = rows.value()[65];
+  *middle.name = std::string(32769, 'a');
+  compare(EC::ok);
+  *middle.name = "line\n日";
+  compare(EC::ok);
+  middle.name->reset();
+  compare(EC::ok);
+  *middle.name = std::string(97, 'a') + octets({0xc0, 0xaf});
+  compare(EC::invalid_utf8);
+  *middle.name = "alice";
+  *middle.score = std::numeric_limits<double>::infinity();
+  compare(EC::unsupported_type);
+
+  std::string output = "prefix";
+  json::CompactWriter<1> limited(output);
+  EXPECT_FALSE(encode_into(rows, limited));
+  EXPECT_EQ(output, "prefix[");
+  EXPECT_EQ(limited.error().code, EC::depth_limit_exceeded);
+  EXPECT_EQ(limited.error().offset, output.size());
+}
+
+struct IncrementStoredField {
+  template <class Context>
+  auto operator()(int value, Context& ctx) const -> int {
+    ++ctx.arg();
+    return value + 1;
+  }
+};
+
+TEST(EncodeFormats, RecordArraySnapshotsRowsWithMutableCustomFieldPipelines) {
+  using Field =
+      Elem<step<Slot<int>>, step<IncrementStoredField> | encode::value>;
+  struct Row {
+    Entry<Key<"n">, Field> n;
+  };
+  Leaf<std::vector<Row>> rows;
+  rows.value().resize(1);
+  *rows.value()[0].n = 41;
+  expect_wire<json::CompactWriter<>>(rows, R"([{"n":42}])");
+  EXPECT_EQ(*rows.value()[0].n, 41);
+}
+
+TEST(EncodeFormats, CompactWriterEscapesAtBlockBoundaries) {
+  for (std::size_t i = 0; i < 40; ++i) {
+    const std::string prefix(i, 'a');
+    types::value::String field;
+    field.value() = prefix + "日\n" + prefix + "\x7f" + prefix + "\"" + prefix;
+    expect_wire<json::CompactWriter<>>(field, '"' + prefix + R"(日\n)" + prefix +
+                                                  R"(\u007f)" + prefix +
+                                                  R"(\")" + prefix + '"');
+  }
+}
+
+struct StringRow {
+  types::String<"a"> a;
+  types::String<"b"> b;
+};
+
+TEST(EncodeFormats, RecordStringsKeepEveryByteAcrossBlockBoundaries) {
+  Leaf<std::vector<StringRow>> rows;
+  std::string expected = "[";
+  auto add = [&](std::string a, std::string b, const std::string& escaped_a,
+                 const std::string& escaped_b) {
+    if (!rows.value().empty()) expected += ',';
+    expected += R"({"a":")" + escaped_a + R"(","b":")" + escaped_b + R"("})";
+    auto& row = rows.value().emplace_back();
+    *row.a = std::move(a);
+    *row.b = std::move(b);
+  };
+  for (std::size_t length : {15u, 16u, 17u, 31u, 32u, 33u, 63u, 64u, 65u}) {
+    std::string plain;
+    constexpr std::string_view printable = " !#AZ[]az}~";
+    for (std::size_t i = 0; i < length; ++i)
+      plain += printable[i % printable.size()];
+    add(plain, plain, plain, plain);
+    for (std::size_t i = 0; i < length; ++i) {
+      std::string text = plain, escaped = plain;
+      text[i] = '\n';
+      escaped.replace(i, 1, R"(\n)");
+      add(plain, text, plain, escaped);
+    }
+  }
+  std::string controls;
+  for (int c = 0; c < 32; ++c) controls += static_cast<char>(c);
+  const std::string escaped_controls =
+      R"(\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f)"
+      R"(\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f)";
+  add(controls, "\"\\/\x7f¢日😀", escaped_controls, R"(\"\\/\u007f¢日😀)");
+  const auto boundaries = octets(
+      {0xc2, 0x80, 0xdf, 0xbf, 0xe0, 0xa0, 0x80, 0xed, 0x9f, 0xbf, 0xee, 0x80,
+       0x80, 0xef, 0xbf, 0xbf, 0xf0, 0x90, 0x80, 0x80, 0xf4, 0x8f, 0xbf, 0xbf});
+  add(boundaries, "", boundaries, "");
+  const std::string long_string(5000, '\0');
+  std::string expanded;
+  for (std::size_t i = 0; i < long_string.size(); ++i) expanded += R"(\u0000)";
+  add(long_string, "", expanded, "");
+  add("after", "last", "after", "last");
+  expected += ']';
+  expect_wire<json::CompactWriter<>>(rows, expected);
+}
+
+TEST(EncodeFormats, InvalidUtf8InEitherRecordStringPreservesTheTokenPrefix) {
+  Leaf<std::vector<StringRow>> rows;
+  rows.value().resize(3);
+  for (auto& row : rows.value()) {
+    *row.a = "日\n";
+    *row.b = "ok";
+  }
+  for (const std::string& invalid :
+       {octets({0xc1, 0xbf}), octets({0xe0, 0x9f, 0xbf}),
+        octets({0xf0, 0x8f, 0xbf, 0xbf}), octets({0xf4, 0x90, 0x80, 0x80}),
+        octets({0xf5, 0x80, 0x80, 0x80}), octets({0xc2, 0x41}),
+        octets({0xe1, 0x80, 0x41}), octets({0xf1, 0x80, 0x80, 0x41}),
+        octets({0x80}) + std::string(32, 'x'),
+        std::string(15, 'x') + octets({0xed, 0xa0, 0x80}) + "tail",
+        std::string(32, 'x') + octets({0xf0, 0x9f})}) {
+    for (bool first_field : {true, false}) {
+      auto& field = first_field ? *rows.value()[1].a : *rows.value()[1].b;
+      auto saved = field;
+      field = invalid;
+      std::string tokens = "prefix", output = tokens;
+      json::CompactWriter reference(tokens), writer(output);
+      ASSERT_TRUE(token(reference, TT::ArrayBegin));
+      ASSERT_TRUE(
+          ext::EncodeValue<decltype(reference)>{}(rows.value()[0], reference));
+      ASSERT_FALSE(
+          ext::EncodeValue<decltype(reference)>{}(rows.value()[1], reference));
+      EXPECT_FALSE(encode_into(rows, writer));
+      const std::string expected =
+          R"(prefix[{"a":"日\n","b":"ok"},{)" +
+          std::string(first_field ? R"("a":)" : R"("a":"日\n","b":)");
+      EXPECT_EQ(output, expected);
+      EXPECT_EQ(output, tokens);
+      EXPECT_EQ(writer.error().code, EC::invalid_utf8);
+      EXPECT_EQ(writer.error().code, reference.error().code);
+      EXPECT_EQ(writer.error().offset, expected.size());
+      EXPECT_EQ(writer.error().offset, reference.error().offset);
+      field = std::move(saved);
+    }
+  }
+}
+
+TEST(EncodeFormats, CompactWriterPreservesEscapesInConstantKeysAndValues) {
+  struct Fields {
+    types::String<""> empty;
+    types::String<"a\0b"> nul;
+    types::String<"\x7f日本語\n\"\\"> escaped;
+  } fields;
+  *fields.empty = "";
+  *fields.nul = std::string("\x01\b\t\n\f\r\0", 7);
+  *fields.escaped = "日本語/\x7f";
+  expect_wire<json::CompactWriter<>>(
+      fields,
+      R"({"":"","a\u0000b":"\u0001\b\t\n\f\r\u0000","\u007f日本語\n\"\\":"日本語/\u007f"})");
+}
+
+TEST(EncodeFormats, CompactWriterCanReadStringFromItsGrowingOutput) {
+  std::string out(256, 'a');
+  out.resize(out.capacity(), 'a');
+  out.back() = '\n';
+  const auto original = out;
+  json::CompactWriter writer(out);
+  Leaf<std::string_view> value;
+  value.value() = out;
+  ASSERT_TRUE(encode_into(value, writer));
+  EXPECT_EQ(out,
+            original + '"' + original.substr(0, original.size() - 1) + R"(\n")");
+}
+
+TEST(EncodeFormats, InvalidUtf8AfterEscapeWritesNoKeyOrValuePrefix) {
+  std::string out;
+  json::CompactWriter writer(out);
+  ASSERT_TRUE(token(writer, TT::ObjectBegin));
+  const std::string bad("ascii\n\xc0\xaf");
+  EXPECT_FALSE(ext::EncodeValue<decltype(writer)>{}(bad, writer));
+  EXPECT_EQ(out, "{");
+  EXPECT_EQ(writer.error().code, EC::invalid_utf8);
+  EXPECT_EQ(writer.error().offset, 1u);
 }
 
 TEST(EncodeFormats, OmitAbsentDistinguishesMissingNullAndFalse) {

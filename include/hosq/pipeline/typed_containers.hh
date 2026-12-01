@@ -79,7 +79,7 @@ auto encode_container_element(const Value& value, W& writer) -> bool {
     // guessing.
     auto& storage = const_cast<typename E::storage_type&>(value);  // NOLINT
     EncodeContext<typename E::storage_type, W> ctx{storage, writer};
-    E::encoder_type::invoke(value, ctx);
+    invoke_stored_encoder<typename E::encoder_type>(value, ctx);
     return ::hosq::detail::writer_error(writer).is_ok();
   }
 }
@@ -172,11 +172,43 @@ struct TypedArrayImpl {
     if (reader.current_token(state).type != TokenType::ArrayBegin)
       return hosq::detail::container_error<Result>(ctx, ErrorCode::type_mismatch,
                                                    "typed array expected array");
+    if constexpr (requires {
+                    ext::DecodeSemanticScalar<typename Context::reader_type>::
+                        template try_read_typed_array<E>(reader, state, result);
+                  }) {
+      if (ext::DecodeSemanticScalar<typename Context::reader_type>::
+              template try_read_typed_array<E>(reader, state, result))
+        return result;
+    }
     while (hosq::next_token<Expect::next_element_or_end>(reader, state)) {
       if (reader.current_token(state).type == TokenType::ArrayEnd) break;
-      auto item = hosq::detail::decode_container_element<E>(reader, state);
-      if (::hosq::detail::reader_error(reader, state)) break;
-      result.push_back(std::move(item));
+      if constexpr (!std::same_as<typename E::storage_type, bool>) {
+        auto& slot = result.emplace_back();
+        using ElemCtx = DecodeContext<typename E::storage_type,
+                                      std::remove_cvref_t<decltype(reader)>,
+                                      TryPhase::first>;
+        ElemCtx elem_ctx{slot, reader, state};
+        using Dec = typename E::decoder_type;
+        if constexpr (E::template decoder_const_invokable<ElemCtx>) {
+          using Raw = decltype(Dec::invoke(std::declval<const ElemCtx&>()));
+          static_assert(!hosq::detail::MatchResultT<Raw>,
+                        "matching pipeline is only allowed inside Try");
+          (void)Dec::invoke(static_cast<const ElemCtx&>(elem_ctx));
+        } else {
+          using Raw = decltype(Dec::invoke(std::declval<ElemCtx&>()));
+          static_assert(!hosq::detail::MatchResultT<Raw>,
+                        "matching pipeline is only allowed inside Try");
+          (void)Dec::invoke(elem_ctx);
+        }
+        if (::hosq::detail::reader_error(reader, state)) {
+          result.pop_back();
+          break;
+        }
+      } else {
+        auto item = hosq::detail::decode_container_element<E>(reader, state);
+        if (::hosq::detail::reader_error(reader, state)) break;
+        result.push_back(std::move(item));
+      }
     }
     return result;
   }

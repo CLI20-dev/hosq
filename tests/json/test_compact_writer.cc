@@ -118,6 +118,22 @@ TEST(CompactWriterValid, EmptyObject) {
   EXPECT_EQ(out, "{}");
 }
 
+TEST(CompactWriterValid, ResetReusesWriterAndOutputBuffer) {
+  std::string out;
+  CW w{out};
+  ASSERT_TRUE(wr_lit(w, "1"));
+  ASSERT_TRUE(wr_end(w));
+  EXPECT_EQ(out, "1");
+  out.clear();
+  w.reset();
+  ASSERT_TRUE(wr_ob(w));
+  ASSERT_TRUE(wr_str(w, "k"));
+  ASSERT_TRUE(wr_lit(w, "2"));
+  ASSERT_TRUE(wr_oe(w));
+  ASSERT_TRUE(wr_end(w));
+  EXPECT_EQ(out, R"({"k":2})");
+}
+
 TEST(CompactWriterValid, ArrayOfStrings) {
   std::string out;
   CW w{out};

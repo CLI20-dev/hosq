@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cfenv>
 #include <cmath>
 #include <limits>
 #include <random>
@@ -85,6 +86,29 @@ void compare_number(std::string_view input, bool resolve_first) {
   EXPECT_EQ(reader.current_token(a).type, reader.current_token(b).type);
   EXPECT_EQ(reader.error(a).code, reader.error(b).code);
 }
+
+#if defined(FE_DOWNWARD) && defined(FE_UPWARD) && defined(FE_TOWARDZERO)
+TEST(ReaderNumberView, ShortDecimalUsesBackendRoundingInTypedFields) {
+  struct Row {
+    types::Float64<"x"> x;
+  };
+  std::fenv_t saved;
+  ASSERT_EQ(std::fegetenv(&saved), 0);
+  for (int mode : {FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO}) {
+    if (std::fesetround(mode) != 0) continue;
+    Row row;
+    const auto error = decode_document_into<R>(row, R"({"x":0.1})");
+    constexpr std::string_view text = "0.1";
+    double expected{};
+    const auto result = detail::number_from_chars<double, true>(
+        text.data(), text.data() + text.size(), expected);
+    ASSERT_EQ(std::fesetenv(&saved), 0);
+    ASSERT_TRUE(error.is_ok());
+    ASSERT_EQ(result.ec, std::errc{});
+    EXPECT_EQ(**row.x, expected);
+  }
+}
+#endif
 
 TEST(ReaderNumberView, PreservesValuesErrorsCacheAndPartialWrites) {
   for (std::string_view input : {"0",
@@ -210,6 +234,14 @@ TEST(ReaderNumberView, GroupedIntegerParserMatchesFromChars) {
     compare_integer_parser<uint32_t>(number);
     compare_integer_parser<int16_t>(number);
     compare_integer_parser<uint8_t>(number);
+  }
+  for (std::size_t zeroes : {0, 1, 7, 8, 16, 24, 64}) {
+    const std::string prefix(zeroes, '0');
+    for (const char* tail : {"1", "18446744073709551615", "18446744073709551616",
+                             "9223372036854775808"}) {
+      compare_integer_parser<uint64_t>(prefix + tail);
+      compare_integer_parser<int64_t>("-" + prefix + tail);
+    }
   }
   for (int position = 0; position < 8; ++position) {
     for (int byte = 0; byte < 256; ++byte) {

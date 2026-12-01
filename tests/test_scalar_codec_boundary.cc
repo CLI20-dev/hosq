@@ -203,4 +203,25 @@ TEST(ScalarCodecBoundary, StrictUnsignedJsonRetainsNegativeIntegerZero) {
   EXPECT_EQ(decode_into<json::FastReader<>>(value, "-0").code,
             ErrorCode::out_of_range);
 }
+
+TEST(ScalarCodecBoundary, FastIntegerShortcutPreservesJsonGrammarAndRange) {
+  for (std::string_view input :
+       {"0", "01", "-01", "-", "-0", "1e", "1.0", "18446744073709551615",
+        "18446744073709551616", "-9223372036854775808", "-9223372036854775809",
+        "\"123\""}) {
+    SCOPED_TRACE(input);
+    auto compare = [&]<class T>() {
+      T expected, actual;
+      const auto reference =
+          decode_document_into<json::SimpleReader>(expected, input);
+      const auto fast = decode_document_into<json::FastReader<>>(actual, input);
+      EXPECT_EQ(reference.code, fast.code);
+      EXPECT_EQ(reference.offset, fast.offset);
+      EXPECT_EQ(reference.detail, fast.detail);
+      EXPECT_EQ(*expected, *actual);
+    };
+    compare.template operator()<types::value::Int64>();
+    compare.template operator()<types::value::Uint64>();
+  }
+}
 }  // namespace

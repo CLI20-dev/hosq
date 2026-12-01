@@ -140,3 +140,36 @@ TEST(ReaderSkipTransitions, SeparatorsWhitespaceAndTruncation) {
         {input.data(), size}, hosq::ErrorCode::unexpected_eof, 0, size);
   }
 }
+
+TEST(ReaderSkipTransitions, QuotedBracketsAndEscapesAcrossClassificationWords) {
+  using enum hosq::ErrorCode;
+  constexpr auto bounded = hosq::json::InputPadding::none;
+  for (std::size_t prefix = 0; prefix < 16; ++prefix) {
+    for (std::size_t slashes = 0; slashes <= 4; ++slashes) {
+      std::string input = "[\"" + std::string(prefix, 'x') + "][{}";
+      input.append(slashes, '\\');
+      if (slashes % 2) input += "\"}][";
+      input += "\",{\"\":\"\"}]";
+      const auto close = input.size() - 1;
+      check_skip<bounded>(input + " trailing", ok, close + 1);
+      input[close] = '}';
+      check_skip<bounded>(input, unexpected_token, 0, close);
+      input.resize(close);
+      check_skip<bounded>(input, unexpected_eof, 0, close);
+    }
+  }
+}
+
+TEST(ReaderSkipTransitions, NumericBlocksKeepQuotesAndContainerBoundaries) {
+  constexpr auto bounded = hosq::json::InputPadding::none;
+  for (std::size_t size = 15; size <= 48; ++size) {
+    const std::string digits(size, '3');
+    // The first ']' occurs inside a string after a complete numeric block.
+    const auto input = "[\"" + digits + "]\\\"\" ," + digits + "]";
+    check_skip<bounded>(input + " tail", hosq::ErrorCode::ok, input.size());
+    auto malformed = input;
+    malformed.back() = '}';
+    check_skip<bounded>(malformed, hosq::ErrorCode::unexpected_token, 0,
+                        malformed.size() - 1);
+  }
+}
