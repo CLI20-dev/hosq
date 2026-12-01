@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <iterator>
 #include <memory>
 #include <span>
 #include <string>
@@ -37,8 +38,17 @@ concept FastDomReaderState = requires(State& s) {
   s.current;
   s.expect;
   s.ctx_size;
-  s.ctx_stack;
+  std::size(s.ctx_stack);
 };
+
+template <FastDomReaderState State>
+auto subtree_depth_limit(const State& state, std::size_t limit) -> std::size_t {
+  // The opening token already occupies one reader frame.
+  const std::size_t cap = std::size(state.ctx_stack);
+  if (state.ctx_size == 0) return limit;
+  if (state.ctx_size > cap) return 0;
+  return std::min(limit, cap - state.ctx_size + 1);
+}
 
 inline auto dom_is_ws(char c) noexcept -> bool {
   return c == ' ' || c == '\n' || c == '\r' || c == '\t';
@@ -315,6 +325,7 @@ auto visit_validated_fast(R& reader, typename R::state_type& state,
     return fail(ErrorCode::unexpected_token, root_tok.offset,
                 "expected JSON value");
   }
+  max_depth = subtree_depth_limit(state, max_depth);
   if (max_depth == 0)
     return fail(ErrorCode::depth_limit_exceeded, root_tok.offset,
                 "JSON subtree container depth limit");

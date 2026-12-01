@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cfenv>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -729,10 +730,28 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
     return meta::match(scan_key(), handlers);
   }
 
+  static HOSQ_ALWAYS_INLINE auto is_round_to_nearest() noexcept -> bool {
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+    std::uint64_t fpcr = 0;
+    asm volatile("mrs %0, fpcr" : "=r"(fpcr));
+    // ARMv8 FPCR.RMode [23:22]: 00 = RN (FE_TONEAREST).
+    return (fpcr & (std::uint64_t{3} << 22)) == 0;
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    unsigned int mxcsr = 0;
+    asm volatile("stmxcsr %0" : "=m"(mxcsr));
+    // x86 MXCSR.RC [14:13]: 00 = FE_TONEAREST.
+    return (mxcsr & 0x6000u) == 0;
+#elif defined(FE_TONEAREST)
+    return std::fegetround() == FE_TONEAREST;
+#else
+    return false;
+#endif
+  }
+
   // Exact IEEE-754 fast path for short decimal floats without exponent
   // (up to 15 significant digits, 1..15 fractional digits: both mantissa < 2^53
-  // and 10^frac_digits <= 10^15 are exact in binary64, so one division is
-  // guaranteed correctly rounded to nearest-even).
+  // and 10^frac_digits <= 10^15 are exact in binary64). Use the configured
+  // backend when division would follow a different rounding mode.
   static HOSQ_ALWAYS_INLINE auto try_parse_short_decimal(
       const char* first, const char* end, double& out,
       const char*& parsed_end) noexcept -> bool {
@@ -780,6 +799,8 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
     const auto frac_digits = static_cast<std::size_t>(p - frac_start);
     if (frac_digits == 0 || frac_digits > 15) return false;
     if (p < end && (*p == 'e' || *p == 'E')) return false;
+    if (!is_round_to_nearest()) [[unlikely]]
+      return false;
     const double value = static_cast<double>(mantissa) / kPow10[frac_digits];
     out = negative ? -value : value;
     parsed_end = p;

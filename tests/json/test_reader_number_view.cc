@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cfenv>
 #include <cmath>
 #include <limits>
 #include <random>
@@ -85,6 +86,29 @@ void compare_number(std::string_view input, bool resolve_first) {
   EXPECT_EQ(reader.current_token(a).type, reader.current_token(b).type);
   EXPECT_EQ(reader.error(a).code, reader.error(b).code);
 }
+
+#if defined(FE_DOWNWARD) && defined(FE_UPWARD) && defined(FE_TOWARDZERO)
+TEST(ReaderNumberView, ShortDecimalUsesBackendRoundingInTypedFields) {
+  struct Row {
+    types::Float64<"x"> x;
+  };
+  std::fenv_t saved;
+  ASSERT_EQ(std::fegetenv(&saved), 0);
+  for (int mode : {FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO}) {
+    if (std::fesetround(mode) != 0) continue;
+    Row row;
+    const auto error = decode_document_into<R>(row, R"({"x":0.1})");
+    constexpr std::string_view text = "0.1";
+    double expected{};
+    const auto result = detail::number_from_chars<double, true>(
+        text.data(), text.data() + text.size(), expected);
+    ASSERT_EQ(std::fesetenv(&saved), 0);
+    ASSERT_TRUE(error.is_ok());
+    ASSERT_EQ(result.ec, std::errc{});
+    EXPECT_EQ(**row.x, expected);
+  }
+}
+#endif
 
 TEST(ReaderNumberView, PreservesValuesErrorsCacheAndPartialWrites) {
   for (std::string_view input : {"0",

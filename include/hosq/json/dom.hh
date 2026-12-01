@@ -91,9 +91,10 @@ struct IndexedDomData : DomData {
           {ErrorCode::out_of_range, 0, "JSON DOM document exceeds 2 GiB"});
       return false;
     }
-    if (source.size() >= 64) {
-      elements.reserve(source.size() / 32);
-      members.reserve(source.size() / 32);
+    // Only whole-document assignment owns the input before building the index.
+    if (input.size() >= 64) {
+      elements.reserve(input.size() / 32);
+      members.reserve(input.size() / 32);
     }
     // Each completed container publishes one contiguous span of children.
     // Siblings at the same depth reuse their staging vector.
@@ -258,6 +259,7 @@ struct DeferredDomData : DomData {
       return fail(ErrorCode::unexpected_token, root_tok.offset,
                   "expected JSON value");
     }
+    max_depth = subtree_depth_limit(state, max_depth);
     if (max_depth == 0)
       return fail(ErrorCode::depth_limit_exceeded, root_tok.offset,
                   "JSON subtree container depth limit");
@@ -565,8 +567,8 @@ struct DeferredDomData : DomData {
           {ErrorCode::out_of_range, 0, "JSON DOM document exceeds 2 GiB"});
       return false;
     }
-    if (input_size >= 64) {
-      tape.reserve(input_size / 12 + 16);
+    if (input.size() >= 64) {
+      tape.reserve(input.size() / 12 + 16);
     }
     if constexpr (FastDomReaderState<typename R::state_type>) {
       if (::hosq::detail::reader_error(reader, state)) return false;

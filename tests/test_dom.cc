@@ -229,6 +229,22 @@ TEST(OwnedDom, EnforcesExactContainerDepthLimit) {
   EXPECT_EQ(deferred.assign("[[[0]]]").code, ErrorCode::depth_limit_exceeded);
 }
 
+TEST(OwnedDomPipeline, CaptureRespectsTheReaderAndSubtreeDepthLimits) {
+  auto check = []<auto Capture, std::size_t ReaderDepth>() {
+    using Value = Elem<Capture | store::assign, encode::json_dom>;
+    types::value::Array<Value> accepted, rejected;
+    using Reader = json::FastReader<ReaderDepth>;
+    ASSERT_TRUE(decode_document_into<Reader>(accepted, "[{},[0],0]").is_ok());
+    auto error = decode_document_into<Reader>(rejected, R"([{"x":[]}])");
+    EXPECT_EQ(error.code, ErrorCode::depth_limit_exceeded);
+    EXPECT_EQ(error.offset, 6u);
+  };
+  check.template operator()<decode::json_dom<>, 2>();
+  check.template operator()<decode::json_deferred<>, 2>();
+  check.template operator()<decode::json_dom<1>, 8>();
+  check.template operator()<decode::json_deferred<1>, 8>();
+}
+
 template <class Reader, auto Capture>
 void check_typed_dom_containers() {
   using Value = Elem<Capture | store::assign, encode::json_dom>;
