@@ -776,8 +776,20 @@ class Decoder<R> {
                         .template decode_projection_members<deferred_key>(
                             const_key_entries, reader, reader_state);
                   }) {
-      ext::EntryInput<R>{}.template decode_projection_members<deferred_key>(
-          const_key_entries, reader, reader_state);
+      if constexpr (std::same_as<
+                        decltype(ext::EntryInput<R>{}
+                                     .template decode_projection_members<
+                                         deferred_key>(const_key_entries, reader,
+                                                       reader_state)),
+                        bool>) {
+        if (ext::EntryInput<R>{}
+                .template decode_projection_members<deferred_key>(
+                    const_key_entries, reader, reader_state)) [[likely]]
+          return detail::reader_error(reader, reader_state);
+      } else {
+        ext::EntryInput<R>{}.template decode_projection_members<deferred_key>(
+            const_key_entries, reader, reader_state);
+      }
       if (detail::reader_error(reader, reader_state))
         return detail::reader_error(reader, reader_state);
     }
