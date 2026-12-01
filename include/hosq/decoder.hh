@@ -296,14 +296,27 @@ class Decoder<R> {
           });
     }
     auto tuple = detail::as_tuple(t);
-    [&]<std::size_t... I>(std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR
-        -> void {
-      // The && fold evaluates entries left-to-right and stops at the first
-      // failed decode. If decode puts the reader into an error state,
-      // subsequent next_token() is a noop and the error is reported below.
-      (void)(decode_entry(std::get<I>(tuple), reader, reader_state) && ...);
-    }(std::make_index_sequence<
-            std::tuple_size_v<std::remove_cvref_t<decltype(tuple)>>>{});
+    auto fallback = [&](auto& entry) HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      return decode_entry(entry, reader, reader_state);
+    };
+    if constexpr (requires {
+                    ext::EntryInput<reader_type>{}.decode_ordered_entries(
+                        tuple, reader, reader_state, fallback);
+                  }) {
+      if (ext::EntryInput<reader_type>{}.decode_ordered_entries(
+              tuple, reader, reader_state, fallback)) [[likely]] {
+        return detail::ErrorState::ok();
+      }
+    } else {
+      [&]<std::size_t... I>(std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR
+          -> void {
+        // The && fold evaluates entries left-to-right and stops at the first
+        // failed decode. If decode puts the reader into an error state,
+        // subsequent next_token() is a noop and the error is reported below.
+        (void)(decode_entry(std::get<I>(tuple), reader, reader_state) && ...);
+      }(std::make_index_sequence<
+              std::tuple_size_v<std::remove_cvref_t<decltype(tuple)>>>{});
+    }
     if (!hosq::next_token<Expect::next_member_or_end>(reader, reader_state))
         [[unlikely]] {
       return detail::reader_error(reader, reader_state);

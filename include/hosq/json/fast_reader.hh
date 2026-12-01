@@ -2287,11 +2287,20 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
     return ::hosq::detail::reader_error(reader, state).is_ok();
   }
 
+  template <class T>
+  struct UnwrapEntry {
+    using type = std::remove_cvref_t<T>;
+  };
+  template <hosq::detail::TryT T>
+  struct UnwrapEntry<T> {
+    using type = ::hosq::detail::try_base_t<T>;
+  };
+
   template <bool Matched, int CommaHint = -1, class Item>
   static HOSQ_ALWAYS_INLINE auto decode_projected_member(
       Item& item, Reader& reader, typename Reader::state_type& state,
       const char* first = nullptr) -> bool {
-    using Entry = ::hosq::detail::try_base_t<Item>;
+    using Entry = typename UnwrapEntry<Item>::type;
     constexpr auto key = Entry::key_literal;
     using Value = typename Entry::value_type;
     using Ctx =
@@ -2798,6 +2807,23 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
     bool can_nest;
     const char* key;
     bool consumed;
+    const char* last_val_start{nullptr};
+    std::uint8_t last_val_kind{0};  // 0=scalar lit, 1=scalar str, 2=array end
+
+    HOSQ_ALWAYS_INLINE auto record_local_value(const char* val_start,
+                                               const char* val_end) -> void {
+      last_val_start = val_start;
+      if (*val_start == '"') {
+        last_val_kind = 1;
+      } else if (*val_start == '[') {
+        last_val_kind = 2;
+      } else {
+        last_val_kind = 0;
+      }
+      p = val_end;
+      has_comma = true;
+      dirty = true;
+    }
 
     HOSQ_ALWAYS_INLINE auto sync_state(Reader& reader,
                                        typename Reader::state_type& state)
@@ -2806,8 +2832,22 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
         state.pos = p;
         state.expect = has_comma ? json::JsonFastExpect::comma_delimiter
                                  : json::JsonFastExpect::key_or_end;
-        state.current.length = 0;
-        state.current.type = TokenType::Scalar;
+        if (last_val_kind == 1) {
+          const char* first = last_val_start + 1;
+          state.current = Reader::make_tok(
+              Reader::off(state, first),
+              static_cast<std::size_t>((p - 1) - first), TokenType::Scalar,
+              static_cast<std::uint8_t>(JsonTokenContext::string));
+        } else if (last_val_kind == 2) {
+          state.current = Reader::make_tok(
+              Reader::off(state, p - 1), 1, TokenType::ArrayEnd,
+              static_cast<std::uint8_t>(JsonTokenContext::none));
+        } else {
+          state.current = Reader::make_tok(
+              Reader::off(state, last_val_start),
+              static_cast<std::size_t>(p - last_val_start), TokenType::Scalar,
+              static_cast<std::uint8_t>(JsonTokenContext::literal));
+        }
         reader.clear_success_error(state);
         dirty = false;
       }
@@ -2832,7 +2872,7 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
   static HOSQ_ALWAYS_INLINE auto decode_ordered_prefix_item(
       Item& item, Reader& reader, typename Reader::state_type& state,
       ProjectionCursor& cur) -> bool {
-    using Entry = ::hosq::detail::try_base_t<Item>;
+    using Entry = typename UnwrapEntry<Item>::type;
     constexpr auto Key = Entry::key_literal;
     using Value = typename Entry::value_type;
     using Ctx =
@@ -2882,11 +2922,10 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
       }
 
       if constexpr (is_local_value_pipeline<Value>()) {
+        const char* const val_start = vp;
         if (try_decode_local_value(value, vp, cur.end, cur.can_nest))
             [[likely]] {
-          cur.p = vp;
-          cur.has_comma = true;
-          cur.dirty = true;
+          cur.record_local_value(val_start, vp);
           return true;
         }
         return false;
@@ -2930,12 +2969,11 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
             ready = Reader::skip_whitespace(vp, cur.end);
           }
         }
+        const char* const val_start = vp;
         if (ready &&
             try_decode_local_value(::hosq::detail::EntryAccess::value_elem(item),
                                    vp, cur.end, cur.can_nest)) [[likely]] {
-          cur.p = vp;
-          cur.has_comma = true;
-          cur.dirty = true;
+          cur.record_local_value(val_start, vp);
           cur.consumed = true;
           return;
         }
@@ -2997,6 +3035,9 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
 
       // Ordered prefix directly on the local cursor (p, end).
       if (!cur.has_comma) {
+        if constexpr (Mode != json::WhitespaceMode::Compact) {
+          (void)Reader::skip_whitespace(cur.p, cur.end);
+        }
         [&]<std::size_t... I>(std::index_sequence<I...>)
             HOSQ_ALWAYS_INLINE_ATTR {
               (void)(decode_ordered_prefix_item<I>(std::get<I>(entries), reader,
@@ -3053,6 +3094,69 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
       }
       cur.sync_state(reader, state);
     }
+    return false;
+  }
+
+  template <class... Entries, class Fallback>
+  static HOSQ_COLD_NOINLINE auto resume_ordered_entries_cold(
+      std::tuple<Entries&...>& entries, std::size_t done, Fallback& fallback)
+      -> void {
+    [&]<std::size_t... I>(std::index_sequence<I...>) {
+      (void)(((I < done) || fallback(std::get<I>(entries))) && ...);
+    }(std::index_sequence_for<Entries...>{});
+  }
+
+  template <class... Entries, class Fallback>
+    requires((hosq::detail::ConstKeyEntryT<std::remove_cvref_t<Entries>> &&
+              ...) &&
+             (json::detail::plain_member_key(
+                  std::remove_cvref_t<Entries>::key_literal.view()) &&
+              ...))
+  HOSQ_ALWAYS_INLINE auto decode_ordered_entries(
+      std::tuple<Entries&...>& entries, Reader& reader,
+      typename Reader::state_type& state, Fallback fallback) const -> bool {
+    if (state.error_flag || !reader.in_object(state) ||
+        state.expect != json::JsonFastExpect::key_or_end) {
+      resume_ordered_entries_cold(entries, 0, fallback);
+      return false;
+    }
+    ProjectionCursor cur{
+        .p = state.pos,
+        .end = state.end,
+        .has_comma = false,
+        .dirty = false,
+        .can_nest = state.ctx_size < Depth,
+        .key = nullptr,
+        .consumed = false,
+    };
+    if constexpr (Mode != json::WhitespaceMode::Compact) {
+      (void)Reader::skip_whitespace(cur.p, cur.end);
+    }
+    std::size_t done = 0;
+    [&]<std::size_t... I>(std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR {
+      (void)((decode_ordered_prefix_item<I>(std::get<I>(entries), reader, state,
+                                            cur)
+                  ? (++done, true)
+                  : false) &&
+             ...);
+    }(std::index_sequence_for<Entries...>{});
+    if (done == sizeof...(Entries)) [[likely]] {
+      const char* q = cur.p;
+      if (Reader::skip_whitespace(q, cur.end) && *q == '}') [[likely]] {
+        state.current =
+            Reader::make_tok(Reader::off(state, q), 1, TokenType::ObjectEnd,
+                             static_cast<std::uint8_t>(JsonTokenContext::none));
+        state.pos = q + 1;
+        reader.pop_ctx(state);
+        state.expect = json::JsonFastExpect::comma_delimiter;
+        reader.clear_success_error(state);
+        return true;
+      }
+      cur.sync_state(reader, state);
+      return false;
+    }
+    cur.sync_state(reader, state);
+    resume_ordered_entries_cold(entries, done, fallback);
     return false;
   }
 
