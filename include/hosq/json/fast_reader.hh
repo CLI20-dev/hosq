@@ -2593,6 +2593,185 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
     return decode_projected_member<true>(item, reader, state, first);
   }
 
+  struct ProjectionCursor {
+    const char* p;
+    const char* end;
+    bool has_comma;
+    bool dirty;
+    bool can_nest;
+    const char* key;
+    bool consumed;
+
+    HOSQ_ALWAYS_INLINE auto sync_state(Reader& reader,
+                                       typename Reader::state_type& state)
+        -> void {
+      if (dirty) {
+        state.pos = p;
+        state.expect = has_comma ? json::JsonFastExpect::comma_delimiter
+                                 : json::JsonFastExpect::key_or_end;
+        state.current.length = 0;
+        state.current.type = TokenType::Scalar;
+        reader.clear_success_error(state);
+        dirty = false;
+      }
+    }
+
+    HOSQ_ALWAYS_INLINE auto reload_state(
+        const typename Reader::state_type& state) -> void {
+      p = state.pos;
+      has_comma = (state.expect == json::JsonFastExpect::comma_delimiter);
+      dirty = false;
+    }
+  };
+
+  struct ProjectionNoCommit {
+    HOSQ_ALWAYS_INLINE auto operator()(std::size_t) const noexcept -> void {}
+  };
+
+  // Keep each ordered-prefix step and matched-key handler dependent only on
+  // its own Entry type so wide schemas do not embed the full Entries... pack
+  // inside every handler's mangled type or debug info.
+  template <std::size_t Idx, class Item>
+  static HOSQ_ALWAYS_INLINE auto decode_ordered_prefix_item(
+      Item& item, Reader& reader, typename Reader::state_type& state,
+      ProjectionCursor& cur) -> bool {
+    using Entry = ::hosq::detail::try_base_t<Item>;
+    constexpr auto Key = Entry::key_literal;
+    using Value = typename Entry::value_type;
+    using Ctx =
+        DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
+    auto& value = ::hosq::detail::EntryAccess::value_elem(item);
+    if constexpr (!std::is_void_v<decltype(value.decode(
+                      std::declval<Ctx&>()))>) {
+      return false;
+    } else {
+      static constexpr auto punctuated = [] {
+        constexpr auto k = Entry::key_literal;
+        std::array<char, k.size() + 4> result{};
+        result[0] = ',';
+        result[1] = '"';
+        for (std::size_t i = 0; i < k.size(); ++i) result[i + 2] = k.value[i];
+        result[k.size() + 2] = '"';
+        result.back() = ':';
+        return result;
+      }();
+      const char* vp = cur.p;
+      const char* key_first = nullptr;
+      if constexpr (Mode == json::WhitespaceMode::Compact) {
+        constexpr std::size_t prefix_len =
+            Idx == 0 ? punctuated.size() - 1 : punctuated.size();
+        constexpr std::size_t offset = Idx == 0 ? 1 : 0;
+        if (static_cast<std::size_t>(cur.end - vp) < prefix_len + 1 ||
+            std::memcmp(vp, punctuated.data() + offset, prefix_len) != 0)
+          return false;
+        key_first = vp + (Idx == 0 ? 1 : 2);
+        vp += prefix_len;
+        if (Reader::is_ws(*vp)) return false;
+      } else {
+        if constexpr (Idx > 0) {
+          if (!Reader::skip_whitespace(vp, cur.end) || *vp != ',') return false;
+          ++vp;
+        }
+        if (!Reader::skip_whitespace(vp, cur.end)) return false;
+        constexpr std::size_t quoted_len = Key.size() + 2;
+        if (static_cast<std::size_t>(cur.end - vp) < quoted_len ||
+            std::memcmp(vp, punctuated.data() + 1, quoted_len) != 0)
+          return false;
+        key_first = vp + 1;
+        vp += quoted_len;
+        if (!Reader::skip_whitespace(vp, cur.end) || *vp != ':') return false;
+        ++vp;
+        if (!Reader::skip_whitespace(vp, cur.end)) return false;
+      }
+
+      if constexpr (is_local_value_pipeline<Value>()) {
+        if (try_decode_local_value(value, vp, cur.end, cur.can_nest))
+            [[likely]] {
+          cur.p = vp;
+          cur.has_comma = true;
+          cur.dirty = true;
+          return true;
+        }
+        return false;
+      } else {
+        cur.sync_state(reader, state);
+        const bool ok =
+            decode_projected_member<true>(item, reader, state, key_first);
+        cur.reload_state(state);
+        return ok;
+      }
+    }
+  }
+
+  template <class Item>
+  static HOSQ_ALWAYS_INLINE auto make_projection_handler(
+      Item& item, Reader& reader, typename Reader::state_type& state,
+      ProjectionCursor& cur) {
+    using Entry = ::hosq::detail::try_base_t<Item>;
+    constexpr auto Key = Entry::key_literal;
+    return meta::make_handler<Key>([&item, &reader, &state,
+                                    &cur]() HOSQ_ALWAYS_INLINE_ATTR -> void {
+      using Value = typename Entry::value_type;
+      using Ctx =
+          DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
+      if constexpr (std::is_void_v<
+                        decltype(::hosq::detail::EntryAccess::value_elem(item)
+                                     .decode(std::declval<Ctx&>()))> &&
+                    is_local_value_pipeline<Value>()) {
+        const char* vp = cur.key + Entry::key_literal.size() + 1;
+        bool ready = false;
+        if constexpr (Mode == json::WhitespaceMode::Compact) {
+          if (cur.end - vp >= 2 && *vp == ':' && !Reader::is_ws(vp[1]))
+              [[likely]] {
+            ++vp;
+            ready = true;
+          }
+        }
+        if (!ready) {
+          if (Reader::skip_whitespace(vp, cur.end) && *vp == ':') {
+            ++vp;
+            ready = Reader::skip_whitespace(vp, cur.end);
+          }
+        }
+        if (ready &&
+            try_decode_local_value(::hosq::detail::EntryAccess::value_elem(item),
+                                   vp, cur.end, cur.can_nest)) [[likely]] {
+          cur.p = vp;
+          cur.has_comma = true;
+          cur.dirty = true;
+          cur.consumed = true;
+          return;
+        }
+        cur.sync_state(reader, state);
+        cur.consumed =
+            decode_projected_member_cold(item, reader, state, cur.key);
+        cur.reload_state(state);
+        return;
+      }
+      cur.sync_state(reader, state);
+      cur.consumed = decode_projected_member<true>(item, reader, state, cur.key);
+      cur.reload_state(state);
+    });
+  }
+
+  static HOSQ_ALWAYS_INLINE auto next_projection_key(const ProjectionCursor& cur)
+      -> const char* {
+    const char* q = cur.p;
+    if (cur.has_comma) {
+      if constexpr (Mode == json::WhitespaceMode::Compact) {
+        if (cur.end - q >= 2 && q[0] == ',' && q[1] == '"') return q + 2;
+        if (q < cur.end && *q == '}') return nullptr;
+      }
+      if (!Reader::skip_whitespace(q, cur.end) || *q != ',') return nullptr;
+      ++q;
+    } else if constexpr (Mode == json::WhitespaceMode::Compact) {
+      if (q < cur.end && *q == '"') return q + 1;
+      if (q < cur.end && *q == '}') return nullptr;
+    }
+    if (!Reader::skip_whitespace(q, cur.end) || *q != '"') return nullptr;
+    return q + 1;
+  }
+
   template <bool SkipUnknown = true, class... Entries>
   auto decode_projection_members(std::tuple<Entries&...>& entries,
                                  Reader& reader,
@@ -2609,199 +2788,55 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
         return;
       }
 
-      const char* p = state.pos;
-      const char* const end = state.end;
-      bool has_comma = (state.expect == json::JsonFastExpect::comma_delimiter);
-      bool dirty = false;
-      const bool can_nest = state.ctx_size < Depth;
-
-      auto sync_state = [&]() HOSQ_ALWAYS_INLINE_ATTR {
-        if (dirty) {
-          state.pos = p;
-          state.expect = has_comma ? json::JsonFastExpect::comma_delimiter
-                                   : json::JsonFastExpect::key_or_end;
-          state.current.length = 0;
-          state.current.type = TokenType::Scalar;
-          reader.clear_success_error(state);
-          dirty = false;
-        }
-      };
-      auto reload_state = [&]() HOSQ_ALWAYS_INLINE_ATTR {
-        p = state.pos;
-        has_comma = (state.expect == json::JsonFastExpect::comma_delimiter);
-        dirty = false;
+      ProjectionCursor cur{
+          .p = state.pos,
+          .end = state.end,
+          .has_comma = (state.expect == json::JsonFastExpect::comma_delimiter),
+          .dirty = false,
+          .can_nest = state.ctx_size < Depth,
+          .key = nullptr,
+          .consumed = false,
       };
 
       // Ordered prefix directly on the local cursor (p, end).
-      if (!has_comma) {
-        [&]<std::size_t... I>(
-            std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR {
-          (void)([&]<std::size_t Idx>() HOSQ_ALWAYS_INLINE_ATTR -> bool {
-            auto& item = std::get<Idx>(entries);
-            using Entry = ::hosq::detail::try_base_t<decltype(item)>;
-            constexpr auto Key = Entry::key_literal;
-            using Value = typename Entry::value_type;
-            using Ctx = DecodeContext<typename Value::storage_type, Reader,
-                                      TryPhase::first>;
-            auto& value = ::hosq::detail::EntryAccess::value_elem(item);
-            if constexpr (!std::is_void_v<decltype(value.decode(
-                              std::declval<Ctx&>()))>) {
-              return false;
-            } else {
-              static constexpr auto punctuated = [] {
-                constexpr auto k = Entry::key_literal;
-                std::array<char, k.size() + 4> result{};
-                result[0] = ',';
-                result[1] = '"';
-                for (std::size_t i = 0; i < k.size(); ++i)
-                  result[i + 2] = k.value[i];
-                result[k.size() + 2] = '"';
-                result.back() = ':';
-                return result;
-              }();
-              const char* vp = p;
-              const char* key_first = nullptr;
-              if constexpr (Mode == json::WhitespaceMode::Compact) {
-                constexpr std::size_t prefix_len =
-                    Idx == 0 ? punctuated.size() - 1 : punctuated.size();
-                constexpr std::size_t offset = Idx == 0 ? 1 : 0;
-                if (static_cast<std::size_t>(end - vp) < prefix_len + 1 ||
-                    std::memcmp(vp, punctuated.data() + offset, prefix_len) != 0)
-                  return false;
-                key_first = vp + (Idx == 0 ? 1 : 2);
-                vp += prefix_len;
-                if (Reader::is_ws(*vp)) return false;
-              } else {
-                if constexpr (Idx > 0) {
-                  if (!Reader::skip_whitespace(vp, end) || *vp != ',')
-                    return false;
-                  ++vp;
-                }
-                if (!Reader::skip_whitespace(vp, end)) return false;
-                constexpr std::size_t quoted_len = Key.size() + 2;
-                if (static_cast<std::size_t>(end - vp) < quoted_len ||
-                    std::memcmp(vp, punctuated.data() + 1, quoted_len) != 0)
-                  return false;
-                key_first = vp + 1;
-                vp += quoted_len;
-                if (!Reader::skip_whitespace(vp, end) || *vp != ':')
-                  return false;
-                ++vp;
-                if (!Reader::skip_whitespace(vp, end)) return false;
-              }
-
-              if constexpr (is_local_value_pipeline<Value>()) {
-                if (try_decode_local_value(value, vp, end, can_nest))
-                    [[likely]] {
-                  p = vp;
-                  has_comma = true;
-                  dirty = true;
-                  return true;
-                }
-                return false;
-              } else {
-                sync_state();
-                const bool ok = decode_projected_member<true>(item, reader,
-                                                              state, key_first);
-                reload_state();
-                return ok;
-              }
-            }
-          }.template operator()<I>() && ...);
-        }(std::index_sequence_for<Entries...>{});
+      if (!cur.has_comma) {
+        [&]<std::size_t... I>(std::index_sequence<I...>)
+            HOSQ_ALWAYS_INLINE_ATTR {
+              (void)(decode_ordered_prefix_item<I>(std::get<I>(entries), reader,
+                                                   state, cur) &&
+                     ...);
+            }(std::index_sequence_for<Entries...>{});
       }
 
       // After the ordered prefix, dispatch directly from the source key.
       // A rejected candidate or custom skip stays at the original cursor.
-      const char* key;
-      bool consumed;
-      auto make_handler = [&](auto& item) {
-        using Entry = ::hosq::detail::try_base_t<decltype(item)>;
-        constexpr auto Key = Entry::key_literal;
-        using Value = typename Entry::value_type;
-        using Ctx =
-            DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
-        return meta::make_handler<Key>([&]() HOSQ_ALWAYS_INLINE_ATTR {
-          if constexpr (std::is_void_v<
-                            decltype(::hosq::detail::EntryAccess::value_elem(
-                                         item)
-                                         .decode(std::declval<Ctx&>()))> &&
-                        is_local_value_pipeline<Value>()) {
-            const char* vp = key + Key.size() + 1;
-            bool ready = false;
-            if constexpr (Mode == json::WhitespaceMode::Compact) {
-              if (end - vp >= 2 && *vp == ':' && !Reader::is_ws(vp[1]))
-                  [[likely]] {
-                ++vp;
-                ready = true;
-              }
-            }
-            if (!ready) {
-              if (Reader::skip_whitespace(vp, end) && *vp == ':') {
-                ++vp;
-                ready = Reader::skip_whitespace(vp, end);
-              }
-            }
-            if (ready && try_decode_local_value(
-                             ::hosq::detail::EntryAccess::value_elem(item), vp,
-                             end, can_nest)) [[likely]] {
-              p = vp;
-              has_comma = true;
-              dirty = true;
-              consumed = true;
-              return;
-            }
-            sync_state();
-            consumed = decode_projected_member_cold(item, reader, state, key);
-            reload_state();
-            return;
-          }
-          sync_state();
-          consumed = decode_projected_member<true>(item, reader, state, key);
-          reload_state();
-        });
-      };
-      auto handlers = std::apply(
-          [&](auto&... item) { return std::tuple{make_handler(item)...}; },
-          entries);
-      auto next_key = [&]() HOSQ_ALWAYS_INLINE_ATTR -> const char* {
-        const char* q = p;
-        if (has_comma) {
-          if constexpr (Mode == json::WhitespaceMode::Compact) {
-            if (end - q >= 2 && q[0] == ',' && q[1] == '"') return q + 2;
-            if (q < end && *q == '}') return nullptr;
-          }
-          if (!Reader::skip_whitespace(q, end) || *q != ',') return nullptr;
-          ++q;
-        } else if constexpr (Mode == json::WhitespaceMode::Compact) {
-          if (q < end && *q == '"') return q + 1;
-          if (q < end && *q == '}') return nullptr;
-        }
-        if (!Reader::skip_whitespace(q, end) || *q != '"') return nullptr;
-        return q + 1;
-      };
-      while ((key = next_key())) {
+      auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
+        return std::tuple{make_projection_handler(std::get<I>(entries), reader,
+                                                  state, cur)...};
+      }(std::index_sequence_for<Entries...>{});
+      while ((cur.key = next_projection_key(cur))) {
         if (meta::match_terminated<'"'>(
-                std::string_view(key, static_cast<std::size_t>(end - key)),
-                handlers, [](std::size_t) {})) {
-          if (!consumed) break;
+                std::string_view(cur.key,
+                                 static_cast<std::size_t>(cur.end - cur.key)),
+                handlers, ProjectionNoCommit{})) {
+          if (!cur.consumed) break;
         } else if constexpr (SkipUnknown && Reader::builtin_member_skip()) {
-          const char* key_end = Reader::string_end(key, end);
-          if (key_end == end) break;
-          sync_state();
-          reader.select_projection_key(state, key,
-                                       static_cast<std::size_t>(key_end - key));
+          const char* key_end = Reader::string_end(cur.key, cur.end);
+          if (key_end == cur.end) break;
+          cur.sync_state(reader, state);
+          reader.select_projection_key(
+              state, cur.key, static_cast<std::size_t>(key_end - cur.key));
           if (!hosq::next_token<ReadPosition::member_value>(reader, state))
             break;
           DecodeContext<void, Reader, TryPhase::first> ctx{reader, state};
           ext::DecodeSkipValue<Reader>{}(ctx);
-          reload_state();
+          cur.reload_state(state);
           if (!::hosq::detail::reader_error(reader, state).is_ok()) break;
         } else {
           break;
         }
       }
-      sync_state();
+      cur.sync_state(reader, state);
     }
   }
 

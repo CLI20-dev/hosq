@@ -188,7 +188,7 @@ HOSQ_ALWAYS_INLINE auto match_leaf(std::string_view input, Tuple& handlers,
       if (std::memcmp(input.data(), key.data(), key.size()) != 0) return false;
     }
   } else {
-    static constexpr auto terminated = [] {
+    constexpr auto terminated = [] {
       constexpr auto k = Metadata::keys[Index];
       std::array<char, k.size() + 1> buf{};
       for (std::size_t i = 0; i < k.size(); ++i) buf[i] = k[i];
