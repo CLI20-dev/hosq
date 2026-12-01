@@ -11,6 +11,7 @@ The public implementation is under `include/hosq`. Add `include` to your
 compiler's header search path; the examples below use C++20.
 
 - [Quick start](#quick-start)
+- [Design principles](docs/design-principles.md)
 - [Basic schemas](#basic-schemas)
 - [Common types](#common-types)
 - [Decoding complete documents](#decoding-complete-documents)
