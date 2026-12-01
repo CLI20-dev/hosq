@@ -46,11 +46,27 @@ auto lossless_float(double value, T& out) -> bool {
 template <class T, bool Floating>
 struct TypedNumberImpl {
   using view_step = TypedNumberImpl;
-  template <class>
-  using input_type = ScalarView;
-
   template <class Context>
-  auto operator()(const ScalarView& view, const Context& ctx) const -> T {
+  using input_type = hosq::detail::extension_input_t<
+      ext::DecodeSemanticScalar<
+          typename std::remove_cvref_t<Context>::reader_type>,
+      ScalarView>;
+
+  template <class View, class Context>
+  auto operator()(const View& view, const Context& ctx) const -> T {
+    if constexpr (requires(T& out) {
+                    ext::DecodeSemanticScalar<typename Context::reader_type>{}
+                        .template decode_typed_number<T, Floating>(view, ctx,
+                                                                   out);
+                  }) {
+      T out{};
+      if (ext::DecodeSemanticScalar<typename Context::reader_type>{}
+              .template decode_typed_number<T, Floating>(view, ctx, out))
+        return out;
+      if constexpr (!std::same_as<View, ScalarView>) {
+        return (*this)(view.materialize(const_cast<Context&>(ctx)), ctx);
+      }
+    }
     T out{};
     if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
       return out;
@@ -91,10 +107,13 @@ struct TypedNumberImpl {
 template <class Value>
 struct ScalarCodecImpl {
   using view_step = ScalarCodecImpl;
-  template <class>
-  using input_type = ScalarView;
   template <class Context>
-  auto operator()(const ScalarView& view, const Context& ctx) const -> Value {
+  using input_type = hosq::detail::extension_input_t<
+      ext::DecodeSemanticScalar<
+          typename std::remove_cvref_t<Context>::reader_type>,
+      ScalarView>;
+  template <class View, class Context>
+  auto operator()(const View& view, const Context& ctx) const -> Value {
     Value output{};
     if (!::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
       (void)ext::DecodeSemanticScalar<typename Context::reader_type>{}(view, ctx,

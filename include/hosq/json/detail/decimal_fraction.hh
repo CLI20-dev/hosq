@@ -30,21 +30,27 @@ namespace hosq::json::compact_detail {
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+inline constexpr auto digit_table = [] {
+  std::array<char, 200> digits{};
+  for (unsigned i = 0; i < 100; ++i) {
+    digits[i * 2] = static_cast<char>('0' + i / 10);
+    digits[i * 2 + 1] = static_cast<char>('0' + i % 10);
+  }
+  return digits;
+}();
+
+inline auto write_4_digits(char* out, std::uint32_t group) noexcept -> char* {
+  const auto hi = (group * 5243u) >> 19;
+  const auto lo = group - hi * 100u;
+  std::memcpy(out, digit_table.data() + hi * 2, 2);
+  std::memcpy(out + 2, digit_table.data() + lo * 2, 2);
+  return out + 4;
+}
+
 // The candidate has 16 or 17 digits. Emit four at a time and skip
 // low groups of zeros. Only the last emitted group needs trimming.
 inline auto write_significand(char* out, std::uint64_t value) -> char* {
-  static constexpr auto pairs = [] {
-    std::array<std::array<char, 2>, 100> digits{};
-    for (unsigned i = 0; i < 100; ++i)
-      digits[i] = {static_cast<char>('0' + i / 10),
-                   static_cast<char>('0' + i % 10)};
-    return digits;
-  }();
-  auto four = [&](std::uint32_t group) {
-    std::memcpy(out, pairs[group / 100].data(), 2);
-    std::memcpy(out + 2, pairs[group % 100].data(), 2);
-    out += 4;
-  };
+  auto four = [&](std::uint32_t group) { out = write_4_digits(out, group); };
   const auto high = static_cast<std::uint32_t>(value / 100000000);
   const auto low = static_cast<std::uint32_t>(value % 100000000);
   const auto leading = high / 100000000;

@@ -172,11 +172,35 @@ struct TypedArrayImpl {
     if (reader.current_token(state).type != TokenType::ArrayBegin)
       return hosq::detail::container_error<Result>(ctx, ErrorCode::type_mismatch,
                                                    "typed array expected array");
+    if constexpr (requires {
+                    ext::DecodeSemanticScalar<typename Context::reader_type>::
+                        template try_read_typed_array<E>(reader, state, result);
+                  }) {
+      if (ext::DecodeSemanticScalar<typename Context::reader_type>::
+              template try_read_typed_array<E>(reader, state, result))
+        return result;
+    }
     while (hosq::next_token<Expect::next_element_or_end>(reader, state)) {
       if (reader.current_token(state).type == TokenType::ArrayEnd) break;
-      auto item = hosq::detail::decode_container_element<E>(reader, state);
-      if (::hosq::detail::reader_error(reader, state)) break;
-      result.push_back(std::move(item));
+      if constexpr (!std::same_as<typename E::storage_type, bool>) {
+        auto& slot = result.emplace_back();
+        DecodeContext<typename E::storage_type,
+                      std::remove_cvref_t<decltype(reader)>, TryPhase::first>
+            elem_ctx{slot, reader, state};
+        using Dec = typename E::decoder_type;
+        if constexpr (E::template decoder_const_invokable<decltype(elem_ctx)>)
+          (void)Dec::invoke(static_cast<const decltype(elem_ctx)&>(elem_ctx));
+        else
+          (void)Dec::invoke(elem_ctx);
+        if (::hosq::detail::reader_error(reader, state)) {
+          result.pop_back();
+          break;
+        }
+      } else {
+        auto item = hosq::detail::decode_container_element<E>(reader, state);
+        if (::hosq::detail::reader_error(reader, state)) break;
+        result.push_back(std::move(item));
+      }
     }
     return result;
   }

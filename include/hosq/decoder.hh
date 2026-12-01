@@ -768,13 +768,16 @@ class Decoder<R> {
     bool matched = true;
 
     // The reader can consume projected members while the standard skip pair
-    // is active. Resume normal dispatch at the first unhandled member.
-    if constexpr (const_key_tuple_size > 0 && deferred_key && requires {
-                    ext::EntryInput<R>{}.decode_projection_members(
-                        const_key_entries, reader, reader_state);
+    // is active, or when all entries have constant keys. Resume normal
+    // dispatch at the first unhandled member.
+    if constexpr (const_key_tuple_size > 0 &&
+                  (deferred_key || entry_tuple_size == 0) && requires {
+                    ext::EntryInput<R>{}
+                        .template decode_projection_members<deferred_key>(
+                            const_key_entries, reader, reader_state);
                   }) {
-      ext::EntryInput<R>{}.decode_projection_members(const_key_entries, reader,
-                                                     reader_state);
+      ext::EntryInput<R>{}.template decode_projection_members<deferred_key>(
+          const_key_entries, reader, reader_state);
       if (detail::reader_error(reader, reader_state))
         return detail::reader_error(reader, reader_state);
     }

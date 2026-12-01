@@ -2,6 +2,8 @@
 
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
 #include <arm_neon.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
 #endif
 
 #include <array>
@@ -65,9 +67,18 @@ inline bool valid_string_tail(std::string_view tail) {
 }
 
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
-inline auto copy_record_block(char* output, const char* input) {
+inline auto scan_plain_block(const char* input) {
   const auto bytes = vld1q_u8(reinterpret_cast<const std::uint8_t*>(input));
   // Unsigned subtraction maps printable ASCII to [0, 94].
+  const auto outside =
+      vcgtq_u8(vsubq_u8(bytes, vdupq_n_u8(0x20)), vdupq_n_u8(0x7e - 0x20));
+  const auto quoted = vorrq_u8(vceqq_u8(bytes, vdupq_n_u8('"')),
+                               vceqq_u8(bytes, vdupq_n_u8('\\')));
+  return vorrq_u8(outside, quoted);
+}
+
+inline auto copy_record_block(char* output, const char* input) {
+  const auto bytes = vld1q_u8(reinterpret_cast<const std::uint8_t*>(input));
   const auto outside =
       vcgtq_u8(vsubq_u8(bytes, vdupq_n_u8(0x20)), vdupq_n_u8(0x7e - 0x20));
   const auto quoted = vorrq_u8(vceqq_u8(bytes, vdupq_n_u8('"')),
@@ -83,7 +94,42 @@ inline auto first_special_byte(uint8x16_t flags) -> std::size_t {
   const auto nibbles = vshrn_n_u16(vreinterpretq_u16_u8(flags), 4);
   return std::countr_zero(vget_lane_u64(vreinterpret_u64_u8(nibbles), 0)) / 4;
 }
+#elif defined(__SSE2__)
+inline auto scan_plain_block(const char* input) -> std::uint32_t {
+  const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(input));
+  // Printable ASCII is [0x20, 0x7e]. In signed int8, bytes < 0x20 (includes
+  // negative >= 0x80) or == 0x7f need escaping/validation.
+  const auto low_or_non_ascii = _mm_cmplt_epi8(bytes, _mm_set1_epi8(0x20));
+  const auto del = _mm_cmpeq_epi8(bytes, _mm_set1_epi8(0x7f));
+  const auto quote = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('"'));
+  const auto slash = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('\\'));
+  const auto special = _mm_or_si128(_mm_or_si128(low_or_non_ascii, del),
+                                    _mm_or_si128(quote, slash));
+  return static_cast<std::uint32_t>(_mm_movemask_epi8(special));
+}
+
+inline auto copy_record_block(char* output, const char* input) -> std::uint32_t {
+  const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(input));
+  const auto low_or_non_ascii = _mm_cmplt_epi8(bytes, _mm_set1_epi8(0x20));
+  const auto del = _mm_cmpeq_epi8(bytes, _mm_set1_epi8(0x7f));
+  const auto quote = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('"'));
+  const auto slash = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('\\'));
+  const auto special = _mm_or_si128(_mm_or_si128(low_or_non_ascii, del),
+                                    _mm_or_si128(quote, slash));
+  _mm_storeu_si128(reinterpret_cast<__m128i*>(output), bytes);
+  return static_cast<std::uint32_t>(_mm_movemask_epi8(special));
+}
+
+inline bool has_special_byte(std::uint32_t flags) { return flags != 0; }
+
+inline auto first_special_byte(std::uint32_t flags) -> std::size_t {
+  return static_cast<std::size_t>(std::countr_zero(flags));
+}
 #else
+inline auto scan_plain_block(const char* input) {
+  return block_flags<false>(input);
+}
+
 inline auto copy_record_block(char* output, const char* input) {
   const auto flags = block_flags<false>(input);
   std::memcpy(output, input, 16);
@@ -103,6 +149,36 @@ inline auto first_special_byte(std::array<std::uint64_t, 2> flags)
   return (flags[0] ? 0 : 8) + zeros / 8;
 }
 #endif
+
+// Fast SIMD scan for the first byte requiring escape or UTF-8 validation.
+// When ShortHint is true (e.g. object keys), avoid the horizontal reduction on
+// the first 16-byte block since the closing quote almost always lands there.
+template <bool ShortHint = false>
+inline auto find_plain_prefix_simd(const char* data, std::size_t size) noexcept
+    -> std::size_t {
+  std::size_t i = 0;
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+  if constexpr (ShortHint) {
+    if (size >= 16) {
+      const auto flags = scan_plain_block(data);
+      const auto nibbles = vshrn_n_u16(vreinterpretq_u16_u8(flags), 4);
+      const auto mask = vget_lane_u64(vreinterpret_u64_u8(nibbles), 0);
+      if (mask) return static_cast<std::size_t>(std::countr_zero(mask) / 4);
+      i = 16;
+    }
+  }
+#endif
+  while (size - i >= 16) {
+    const auto flags = scan_plain_block(data + i);
+    if (has_special_byte(flags)) return i + first_special_byte(flags);
+    i += 16;
+  }
+  while (i < size && !needs_escape_or_validation<false>(
+                         static_cast<unsigned char>(data[i]))) {
+    ++i;
+  }
+  return i;
+}
 
 // The destination is an uncommitted record window with room for text.size()
 // bytes. Store whole blocks, including the one containing the first escape.

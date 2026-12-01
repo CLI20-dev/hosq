@@ -192,6 +192,16 @@ TYPED_TEST(OwnedDomTest, AssignsFromItsOwnBorrowedSource) {
   EXPECT_EQ(dom["/1/x"].source(), "2");
 }
 
+TYPED_TEST(OwnedDomTest, MoveAssignAndAllowDuplicateKeysOptIn) {
+  TypeParam dom;
+  std::string owned = R"({"x":1,"x":2,"y":3})";
+  EXPECT_EQ(dom.assign(owned).code, ErrorCode::duplicate_member);
+  ASSERT_TRUE(
+      dom.assign(std::move(owned), {.allow_duplicate_keys = true}).is_ok());
+  EXPECT_EQ(dom["/x"].source(), "1");
+  EXPECT_EQ(dom["/y"].source(), "3");
+}
+
 TYPED_TEST(OwnedDomTest, WideObjectsAndSiblingArraysKeepTheirOwnChildren) {
   TypeParam dom;
   const std::string wide =

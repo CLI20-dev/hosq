@@ -1,5 +1,11 @@
 #pragma once
 
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+#include <arm_neon.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -17,6 +23,10 @@
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
 #include "hosq/pipeline/scan.hh"
+#include "hosq/pipeline/store.hh"
+#include "hosq/pipeline/string.hh"
+#include "hosq/pipeline/typed_decode.hh"
+#include "hosq/pipeline/validate.hh"
 #include "hosq/reader_base.hh"
 
 namespace hosq::json::detail {
@@ -279,18 +289,29 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
     st.last_error = canonical;
   }
 
-  template <StringLiteral Key>
+  template <StringLiteral Key, int CommaHint = -1>
   HOSQ_ALWAYS_INLINE auto const_member_start(
       const state_type& st, const char** key_end = nullptr) const -> const
       char* {
     if constexpr (!detail::plain_member_key(Key.view())) return nullptr;
     if (st.error_flag || !in_object(st)) return nullptr;
     const char* p = st.pos;
-    const bool comma = st.expect == JsonFastExpect::comma_delimiter;
-    if (comma) {
-      if (st.current.length == unresolved_length) return nullptr;
-    } else if (st.expect != JsonFastExpect::key_or_end)
-      return nullptr;
+    bool comma;
+    if constexpr (CommaHint == 1) {
+      if (st.expect != JsonFastExpect::comma_delimiter ||
+          st.current.length == unresolved_length)
+        return nullptr;
+      comma = true;
+    } else if constexpr (CommaHint == 0) {
+      if (st.expect != JsonFastExpect::key_or_end) return nullptr;
+      comma = false;
+    } else {
+      comma = st.expect == JsonFastExpect::comma_delimiter;
+      if (comma) {
+        if (st.current.length == unresolved_length) return nullptr;
+      } else if (st.expect != JsonFastExpect::key_or_end)
+        return nullptr;
+    }
     static constexpr auto punctuated = [] {
       std::array<char, Key.size() + 4> result{};
       result[0] = ',';
@@ -300,28 +321,59 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
       result.back() = ':';
       return result;
     }();
-    const auto prefix_size = punctuated.size() - (comma ? 0 : 1);
-    if (std::size_t(st.end - p) >= prefix_size &&
-        (comma ? std::memcmp(p, punctuated.data(), punctuated.size()) == 0
-               : std::memcmp(p, punctuated.data() + 1, punctuated.size() - 1) ==
-                     0)) {
-      p += prefix_size;
-      if (key_end) *key_end = p - 1;
-    } else {
-      if (comma) {
-        if (!skip_whitespace(p, st.end) || *p != ',') return nullptr;
-        ++p;
+    if constexpr (Mode != WhitespaceMode::Pretty) {
+      if constexpr (CommaHint == 1) {
+        if (std::size_t(st.end - p) >= punctuated.size() &&
+            std::memcmp(p, punctuated.data(), punctuated.size()) == 0) {
+          p += punctuated.size();
+          if (key_end) *key_end = p - 1;
+          if (!skip_whitespace(p, st.end)) return nullptr;
+          return p;
+        }
+        if constexpr (Mode == WhitespaceMode::Compact) {
+          if (st.end - p >= 2 && p[0] == ',' && p[1] == '"' &&
+              (Key.size() == 0 || (st.end - p >= 3 && p[2] != Key.value[0])))
+            return nullptr;
+        }
+      } else if constexpr (CommaHint == 0) {
+        if (std::size_t(st.end - p) >= punctuated.size() - 1 &&
+            std::memcmp(p, punctuated.data() + 1, punctuated.size() - 1) == 0) {
+          p += punctuated.size() - 1;
+          if (key_end) *key_end = p - 1;
+          if (!skip_whitespace(p, st.end)) return nullptr;
+          return p;
+        }
+        if constexpr (Mode == WhitespaceMode::Compact) {
+          if (st.end - p >= 2 && p[0] == '"' &&
+              (Key.size() == 0 || p[1] != Key.value[0]))
+            return nullptr;
+        }
+      } else {
+        const auto prefix_size = punctuated.size() - (comma ? 0 : 1);
+        if (std::size_t(st.end - p) >= prefix_size &&
+            (comma ? std::memcmp(p, punctuated.data(), punctuated.size()) == 0
+                   : std::memcmp(p, punctuated.data() + 1,
+                                 punctuated.size() - 1) == 0)) {
+          p += prefix_size;
+          if (key_end) *key_end = p - 1;
+          if (!skip_whitespace(p, st.end)) return nullptr;
+          return p;
+        }
       }
-      if (!skip_whitespace(p, st.end)) return nullptr;
-      constexpr auto quoted_size = Key.size() + 2;
-      if (std::size_t(st.end - p) < quoted_size ||
-          std::memcmp(p, punctuated.data() + 1, quoted_size) != 0)
-        return nullptr;
-      p += quoted_size;
-      if (key_end) *key_end = p;
-      if (!skip_whitespace(p, st.end) || *p != ':') return nullptr;
+    }
+    if (comma) {
+      if (!skip_whitespace(p, st.end) || *p != ',') return nullptr;
       ++p;
     }
+    if (!skip_whitespace(p, st.end)) return nullptr;
+    constexpr auto quoted_size = Key.size() + 2;
+    if (std::size_t(st.end - p) < quoted_size ||
+        std::memcmp(p, punctuated.data() + 1, quoted_size) != 0)
+      return nullptr;
+    p += quoted_size;
+    if (key_end) *key_end = p;
+    if (!skip_whitespace(p, st.end) || *p != ':') return nullptr;
+    ++p;
     if (!skip_whitespace(p, st.end)) return nullptr;
     return p;
   }
@@ -372,9 +424,9 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
  public:
   // A successful probe performs the normal key/value transition without
   // materializing an intermediate key token. A miss leaves all state intact.
-  template <StringLiteral Key>
+  template <StringLiteral Key, int CommaHint = -1>
   HOSQ_ALWAYS_INLINE bool try_read_const_member(state_type& st) const {
-    const char* p = const_member_start<Key>(st);
+    const char* p = const_member_start<Key, CommaHint>(st);
     if (!p) return false;
     const char c = *p;
     if (c == '{' || c == '[') {
@@ -400,10 +452,11 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
 
   // A hit establishes the pending-member phase encoded by MemberInput.
   // Projected entries expose the same resolved key as regular Try dispatch.
-  template <StringLiteral Key, bool Projected = false>
+  template <StringLiteral Key, bool Projected = false, int CommaHint = -1>
   HOSQ_ALWAYS_INLINE bool begin_const_scalar_member(state_type& st) const {
     const char* key_end;
-    const char* p = const_member_start<Key>(st, Projected ? &key_end : nullptr);
+    const char* p =
+        const_member_start<Key, CommaHint>(st, Projected ? &key_end : nullptr);
     if (!p ||
         (*p != '"' && !is_num_start(*p) && *p != 't' && *p != 'f' && *p != 'n'))
       return false;
@@ -418,7 +471,20 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
   HOSQ_ALWAYS_INLINE bool begin_matched_scalar_member(state_type& st) const {
     if (st.error_flag || st.expect != JsonFastExpect::colon_delimiter)
       return false;
-    const char* p = st.pos;
+    return begin_projection_scalar_member(st, st.pos);
+  }
+
+  HOSQ_ALWAYS_INLINE bool begin_projection_scalar_member(state_type& st,
+                                                         const char* p) const {
+    if constexpr (Mode == WhitespaceMode::Compact) {
+      if (st.end - p >= 2 && *p == ':') {
+        const char c = p[1];
+        if (c == '"' || is_num_start(c) || c == 't' || c == 'f' || c == 'n') {
+          st.pos = p + 1;
+          return true;
+        }
+      }
+    }
     if (!skip_whitespace(p, st.end) || *p != ':') return false;
     ++p;
     if (!skip_whitespace(p, st.end)) return false;
@@ -426,6 +492,28 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
       return false;
     st.pos = p;
     return true;
+  }
+
+  HOSQ_ALWAYS_INLINE bool begin_projection_container_member(
+      state_type& st, const char* p) const {
+    if constexpr (Mode == WhitespaceMode::Compact) {
+      if (st.end - p >= 2 && *p == ':') {
+        const char c = p[1];
+        if (c == '{' || c == '[') {
+          if (st.ctx_size == MaxDepth) return false;
+          st.ctx_stack[st.ctx_size++] = c == '{' ? 1 : 0;
+          st.pos = p + 2;
+          st.current =
+              make_tok(off(st, p + 1), 1,
+                       c == '{' ? TokenType::ObjectBegin : TokenType::ArrayBegin,
+                       kNoneCtx);
+          st.expect = c == '{' ? JsonFastExpect::key_or_end
+                               : JsonFastExpect::value_or_end;
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   HOSQ_ALWAYS_INLINE void materialize_scalar_member(state_type& st) const {
@@ -785,6 +873,38 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
                                             const char* end) noexcept -> const
       char* {
     constexpr std::size_t width = 16;
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+    while (end - p >= static_cast<std::ptrdiff_t>(width)) {
+      const auto bytes = vld1q_u8(reinterpret_cast<const std::uint8_t*>(p));
+      const auto flags = vorrq_u8(vceqq_u8(bytes, vdupq_n_u8('"')),
+                                  vceqq_u8(bytes, vdupq_n_u8('\\')));
+      if (vmaxvq_u8(flags) == 0) {
+        p += width;
+        continue;
+      }
+      const auto nibbles = vshrn_n_u16(vreinterpretq_u16_u8(flags), 4);
+      p += std::countr_zero(vget_lane_u64(vreinterpret_u64_u8(nibbles), 0)) / 4;
+      if (*p == '"') return p;
+      if (end - p < 2) return end;
+      p += 2;
+    }
+#elif defined(__SSE2__)
+    while (end - p >= static_cast<std::ptrdiff_t>(width)) {
+      const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+      const auto flags =
+          _mm_or_si128(_mm_cmpeq_epi8(bytes, _mm_set1_epi8('"')),
+                       _mm_cmpeq_epi8(bytes, _mm_set1_epi8('\\')));
+      const auto mask = static_cast<std::uint32_t>(_mm_movemask_epi8(flags));
+      if (mask == 0) {
+        p += width;
+        continue;
+      }
+      p += std::countr_zero(mask);
+      if (*p == '"') return p;
+      if (end - p < 2) return end;
+      p += 2;
+    }
+#else
     while (end - p >= static_cast<std::ptrdiff_t>(width)) {
       // A local copy makes independence from the input explicit to the
       // optimizer. The optimized loop keeps these bytes in registers.
@@ -817,6 +937,7 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
       if (end - p < 2) return end;
       p += 2;
     }
+#endif
     while (p < end) {
       if (*p == '"') return p;
       if (*p == '\\') {
@@ -920,19 +1041,28 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
                                                 const char* end) noexcept
       -> bool {
     if constexpr (Padding != InputPadding::none) {
-      while (is_ws(*p)) {
-        if (*p == ' ' && std::memcmp(p, "    ", 4) == 0)
-          p += 4;
-        else
-          ++p;
+      if (!is_ws(*p)) return true;
+      if (*p == '\n') ++p;
+      if (*p == ' ') {
+        if constexpr (padding_bytes >= 8) {
+          while (std::memcmp(p, "        ", 8) == 0) p += 8;
+        } else {
+          while (end - p >= 8 && std::memcmp(p, "        ", 8) == 0) p += 8;
+        }
+        if (std::memcmp(p, "    ", 4) == 0) p += 4;
       }
+      while (is_ws(*p)) ++p;
     } else {
-      while (p < end && is_ws(*p)) {
-        if (*p == ' ' && end - p >= 4 && std::memcmp(p, "    ", 4) == 0)
-          p += 4;
-        else
-          ++p;
+      if (!is_ws(*p)) return true;
+      if (*p == '\n') {
+        ++p;
+        if (p == end) return false;
       }
+      if (*p == ' ') {
+        while (end - p >= 8 && std::memcmp(p, "        ", 8) == 0) p += 8;
+        if (end - p >= 4 && std::memcmp(p, "    ", 4) == 0) p += 4;
+      }
+      while (p < end && is_ws(*p)) ++p;
     }
     return p < end;
   }
@@ -1878,6 +2008,34 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
     return std::same_as<std::remove_cvref_t<decltype(First)>,
                         scan::detail::ScanScalar>;
   }
+  template <class Pipe>
+  struct IsOwnedJsonStringPipeline : std::false_type {};
+  template <auto Scan, auto Src, auto Make, auto JsonUnesc, auto TomlUnesc,
+            auto Utf8, auto Store>
+    requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                          scan::detail::ScanScalar> &&
+             std::same_as<std::remove_cvref_t<decltype(Src)>,
+                          decode::detail::StringSourceImpl> &&
+             std::same_as<std::remove_cvref_t<decltype(Make)>,
+                          hosq::detail::ConstructFn<std::string>> &&
+             std::same_as<std::remove_cvref_t<decltype(JsonUnesc)>,
+                          decode::detail::UnescapeStringImpl<Format::json>> &&
+             std::same_as<std::remove_cvref_t<decltype(TomlUnesc)>,
+                          decode::detail::UnescapeStringImpl<Format::toml>> &&
+             std::same_as<std::remove_cvref_t<decltype(Utf8)>,
+                          validate::detail::Utf8Impl> &&
+             (std::same_as<std::remove_cvref_t<decltype(Store)>,
+                           store::detail::OnceImpl> ||
+              std::same_as<std::remove_cvref_t<decltype(Store)>,
+                           store::detail::AssignImpl>))
+  struct IsOwnedJsonStringPipeline<
+      Pipeline<Scan, Src, Make, JsonUnesc, TomlUnesc, Utf8, Store>>
+      : std::true_type {
+    static constexpr bool is_once =
+        std::same_as<std::remove_cvref_t<decltype(Store)>,
+                     store::detail::OnceImpl>;
+  };
+
   template <StringLiteral Key, TryPhase Phase, class Value, class Prepare>
   static HOSQ_ALWAYS_INLINE auto decode_scalar(
       Value& value, Reader& reader, typename Reader::state_type& state,
@@ -1885,6 +2043,39 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
     using Pipe = typename Value::decoder_type;
     using Ctx = DecodeContext<typename Value::storage_type, Reader, Phase>;
     using Tag = json::detail::MemberInput<Reader, Key>;
+    if constexpr (IsOwnedJsonStringPipeline<Pipe>::value) {
+      if (!prepare()) return false;
+      const char* p = state.pos;
+      if (*p == '"') {
+        bool can_store = true;
+        if constexpr (IsOwnedJsonStringPipeline<Pipe>::is_once) {
+          can_store = !value.storage().has_value();
+        }
+        if (can_store) {
+          const char* const first = p + 1;
+          const auto plain = json::string_codec::find_plain_prefix_simd(
+              first, static_cast<std::size_t>(state.end - first));
+          if (first + plain < state.end && first[plain] == '"') {
+            if constexpr (IsOwnedJsonStringPipeline<Pipe>::is_once) {
+              value.storage().emplace(first, plain);
+            } else {
+              value.storage().assign(first, plain);
+            }
+            state.current = {
+                .offset = static_cast<std::size_t>(first - state.begin),
+                .length = plain,
+                .type = TokenType::Scalar,
+                .context = static_cast<std::uint8_t>(JsonTokenContext::string)};
+            state.pos = first + plain + 1;
+            state.expect = json::JsonFastExpect::comma_delimiter;
+            return true;
+          }
+        }
+      }
+      Ctx ctx{value.storage(), reader, state};
+      (void)Pipe::invoke(Tag{}, ctx);
+      return true;
+    }
     if constexpr (accepts(static_cast<Pipe*>(nullptr))) {
       constexpr bool use_const = Value::template decoder_const_invokable<Ctx>;
       constexpr bool accepts_tag =
@@ -1919,7 +2110,7 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
         });
   }
 
-  template <bool Matched, class Item>
+  template <bool Matched, int CommaHint = -1, class Item>
   static HOSQ_ALWAYS_INLINE auto decode_projected_member(
       Item& item, Reader& reader, typename Reader::state_type& state,
       const char* first = nullptr) -> bool {
@@ -1930,18 +2121,23 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
         DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
     auto& value = ::hosq::detail::EntryAccess::value_elem(item);
     if constexpr (std::is_void_v<decltype(value.decode(std::declval<Ctx&>()))>) {
-      if constexpr (Matched)
-        reader.select_projection_key(state, first, key.size());
       if (!decode_scalar<key, TryPhase::first>(value, reader, state, [&] {
             if constexpr (Matched)
-              return reader.begin_matched_scalar_member(state);
+              return reader.begin_projection_scalar_member(
+                  state, first + key.size() + 1);
             else
-              return reader.template begin_const_scalar_member<key, true>(state);
+              return reader
+                  .template begin_const_scalar_member<key, false, CommaHint>(
+                      state);
           })) {
         if constexpr (Matched) {
-          if (!hosq::next_token<ReadPosition::member_value>(reader, state))
-            return false;
-        } else if (!reader.template try_read_const_member<key>(state))
+          if (!reader.begin_projection_container_member(
+                  state, first + key.size() + 1)) {
+            reader.select_projection_key(state, first, key.size());
+            if (!hosq::next_token<ReadPosition::member_value>(reader, state))
+              return false;
+          }
+        } else if (!reader.template try_read_const_member<key, CommaHint>(state))
           return false;
         Ctx ctx{value.storage(), reader, state};
         value.decode(ctx);
@@ -1953,7 +2149,7 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
     }
   }
 
-  template <class... Entries>
+  template <bool SkipUnknown = true, class... Entries>
   auto decode_projection_members(std::tuple<Entries&...>& entries,
                                  Reader& reader,
                                  typename Reader::state_type& state) const
@@ -1962,11 +2158,11 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
                        ::hosq::detail::try_base_t<Entries>::key_literal
                            .view()) &&
                    ...)) {
-      std::apply(
-          [&](auto&... item) {
-            (void)(decode_projected_member<false>(item, reader, state) && ...);
-          },
-          entries);
+      [&]<std::size_t... I>(std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR {
+        (void)(decode_projected_member<false, I == 0 ? 0 : 1>(
+                   std::get<I>(entries), reader, state) &&
+               ...);
+      }(std::index_sequence_for<Entries...>{});
 
       // After the ordered prefix, dispatch directly from the source key.
       // A rejected candidate or custom skip stays at the original cursor.
@@ -1982,12 +2178,29 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
       auto handlers = std::apply(
           [&](auto&... item) { return std::tuple{make_handler(item)...}; },
           entries);
+      auto next_key = [&]() HOSQ_ALWAYS_INLINE_ATTR -> const char* {
+        if constexpr (Mode == json::WhitespaceMode::Compact) {
+          const char* p = state.pos;
+          if (!state.error_flag) {
+            if (state.expect == json::JsonFastExpect::comma_delimiter) {
+              if (state.end - p >= 2 && p[0] == ',' && p[1] == '"' &&
+                  state.current.length != unresolved_length)
+                return p + 2;
+              if (p < state.end && *p == '}') return nullptr;
+            } else if (state.expect == json::JsonFastExpect::key_or_end) {
+              if (p < state.end && *p == '"') return p + 1;
+              if (p < state.end && *p == '}') return nullptr;
+            }
+          }
+        }
+        return reader.projection_key(state);
+      };
       while (::hosq::detail::reader_error(reader, state).is_ok() &&
-             (key = reader.projection_key(state))) {
+             (key = next_key())) {
         if (meta::match_terminated<'"'>(std::string_view(key, state.end - key),
                                         handlers, [](std::size_t) {})) {
           if (!consumed) break;
-        } else if constexpr (Reader::builtin_member_skip()) {
+        } else if constexpr (SkipUnknown && Reader::builtin_member_skip()) {
           const char* end = Reader::string_end(key, state.end);
           if (end == state.end) break;
           reader.select_projection_key(state, key, end - key);
@@ -2036,10 +2249,251 @@ template <std::size_t Depth, json::InputPadding Padding,
           json::WhitespaceMode Mode>
 struct DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode>>
     : json::detail::SemanticScalarCodec {
+  using Reader = json::FastReader<Depth, Padding, Mode>;
+  using input_type = json::detail::ScalarInput<Reader>;
   using json::detail::SemanticScalarCodec::operator();
 
-  template <class View, class Context>
-  auto operator()(const View& view, const Context& ctx,
+  template <class T, bool Floating>
+  static HOSQ_ALWAYS_INLINE auto try_parse_typed_number(const char* first,
+                                                        const char* end, T& out,
+                                                        const char*& parsed_end)
+      -> bool {
+    if constexpr (!Floating) {
+      if (first >= end) return false;
+      const bool negative = *first == '-';
+      if constexpr (std::unsigned_integral<T>) {
+        if (negative) return false;
+      }
+      const char* digits = first + negative;
+      if (digits >= end) return false;
+      if (*digits == '0') {
+        if (digits + 1 < end &&
+            !(json::detail::fast_byte_classes[static_cast<unsigned char>(
+                  digits[1])] &
+              2))
+          return false;
+        out = 0;
+        parsed_end = digits + 1;
+        return true;
+      }
+      if (*digits < '1' || *digits > '9') return false;
+      T val{};
+      const auto res = Reader::parse_number(first, end, val);
+      if (res.ec != std::errc{}) return false;
+      const char* p = res.ptr;
+      if (p < end &&
+          !(json::detail::fast_byte_classes[static_cast<unsigned char>(*p)] & 2))
+        return false;
+      out = val;
+      parsed_end = p;
+      return true;
+    } else if constexpr (std::same_as<T, double>) {
+      if (first >= end) return false;
+      const char* p = first + (*first == '-');
+      if (p >= end || *p < '0' || *p > '9') return false;
+      const bool leading_zero = *p == '0';
+      ++p;
+      if (!leading_zero) {
+        while (p < end && static_cast<unsigned char>(*p - '0') <= 9) ++p;
+      }
+      if (p >= end || !((*p == '.' && p + 1 < end &&
+                         static_cast<unsigned char>(p[1] - '0') <= 9) ||
+                        *p == 'e' || *p == 'E'))
+        return false;
+      double val{};
+      const auto res =
+          hosq::detail::number_from_chars<double, true>(first, end, val);
+      if (res.ec != std::errc{}) return false;
+      if (res.ptr < end &&
+          !(json::detail::fast_byte_classes[static_cast<unsigned char>(
+                *res.ptr)] &
+            2))
+        return false;
+      out = val;
+      parsed_end = res.ptr;
+      return true;
+    }
+    return false;
+  }
+
+  template <class Step>
+  struct TypedNumberStep {
+    static constexpr bool value = false;
+  };
+  template <class T, bool Floating>
+  struct TypedNumberStep<decode::detail::TypedNumberImpl<T, Floating>> {
+    static constexpr bool value = true;
+    using type = T;
+    static constexpr bool floating = Floating;
+  };
+
+  template <class Pipe>
+  struct TypedNumericElement {
+    static constexpr bool value = false;
+  };
+  template <auto Scan, auto Num, auto Store>
+    requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                          scan::detail::ScanScalar> &&
+             TypedNumberStep<std::remove_cvref_t<decltype(Num)>>::value &&
+             std::same_as<std::remove_cvref_t<decltype(Store)>,
+                          store::detail::AssignImpl>)
+  struct TypedNumericElement<Pipeline<Scan, Num, Store>> {
+    static constexpr bool value = true;
+    using type =
+        typename TypedNumberStep<std::remove_cvref_t<decltype(Num)>>::type;
+    static constexpr bool floating =
+        TypedNumberStep<std::remove_cvref_t<decltype(Num)>>::floating;
+  };
+
+  template <class E, class Result>
+  static HOSQ_ALWAYS_INLINE auto try_read_typed_array(
+      Reader&, typename Reader::state_type& st, Result& out) -> bool {
+    using Info = TypedNumericElement<typename E::decoder_type>;
+    if constexpr (Info::value) {
+      using T = typename Info::type;
+      constexpr bool Floating = Info::floating;
+      if (st.error_flag || st.expect != json::JsonFastExpect::value_or_end ||
+          st.ctx_size == 0 || st.ctx_stack[st.ctx_size - 1] != 0 ||
+          st.current.type != TokenType::ArrayBegin)
+        return false;
+      const char* p = st.pos;
+      if (!Reader::skip_whitespace(p, st.end)) return false;
+      if (*p == ']') {
+        st.current = {
+            .offset = static_cast<std::size_t>(p - st.begin),
+            .length = 1,
+            .type = TokenType::ArrayEnd,
+            .context = static_cast<std::uint8_t>(JsonTokenContext::none)};
+        st.pos = p + 1;
+        --st.ctx_size;
+        st.expect = json::JsonFastExpect::comma_delimiter;
+        return true;
+      }
+      out.reserve(4);
+      for (;;) {
+        T val{};
+        const char* parsed_end = nullptr;
+        if (!try_parse_typed_number<T, Floating>(p, st.end, val, parsed_end)) {
+          out.clear();
+          return false;
+        }
+        out.push_back(val);
+        p = parsed_end;
+        if (!Reader::skip_whitespace(p, st.end)) {
+          out.clear();
+          return false;
+        }
+        if (*p == ',') {
+          ++p;
+          if (!Reader::skip_whitespace(p, st.end)) {
+            out.clear();
+            return false;
+          }
+          continue;
+        }
+        if (*p == ']') {
+          st.current = {
+              .offset = static_cast<std::size_t>(p - st.begin),
+              .length = 1,
+              .type = TokenType::ArrayEnd,
+              .context = static_cast<std::uint8_t>(JsonTokenContext::none)};
+          st.pos = p + 1;
+          --st.ctx_size;
+          st.expect = json::JsonFastExpect::comma_delimiter;
+          return true;
+        }
+        out.clear();
+        return false;
+      }
+    }
+    return false;
+  }
+
+  template <class T, bool Floating, StringLiteral Key, class Context>
+  HOSQ_ALWAYS_INLINE auto decode_typed_number(
+      json::detail::MemberInput<Reader, Key, true> input, const Context& ctx,
+      T& out) const -> bool {
+    auto& st = input.state(const_cast<Context&>(ctx));
+    if (st.error_flag) return true;
+    const char* p = st.pos;
+    if (*p == '"') return false;
+    const char* parsed_end = nullptr;
+    if (!try_parse_typed_number<T, Floating>(p, st.end, out, parsed_end))
+      return false;
+    st.current = {
+        .offset = static_cast<std::size_t>(p - st.begin),
+        .length = static_cast<std::size_t>(parsed_end - p),
+        .type = TokenType::Scalar,
+        .context = static_cast<std::uint8_t>(JsonTokenContext::literal)};
+    st.pos = parsed_end;
+    st.expect = json::JsonFastExpect::comma_delimiter;
+    return true;
+  }
+
+  template <class T, bool Floating, class Context>
+  HOSQ_ALWAYS_INLINE auto decode_typed_number(const input_type&,
+                                              const Context& ctx, T& out) const
+      -> bool {
+    auto& st = const_cast<typename Reader::state_type&>(ctx.reader_state());
+    if (st.error_flag) return true;
+    auto& tok = st.current;
+    if (tok.type == TokenType::Scalar &&
+        tok.context == static_cast<std::uint8_t>(JsonTokenContext::literal) &&
+        tok.length == unresolved_length) {
+      const char* first = st.begin + tok.offset;
+      const char* parsed_end = nullptr;
+      if (try_parse_typed_number<T, Floating>(first, st.end, out, parsed_end)) {
+        tok.length = static_cast<std::size_t>(parsed_end - first);
+        st.pos = parsed_end;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  template <class T, bool Floating, class Context>
+  HOSQ_ALWAYS_INLINE auto decode_typed_number(const ScalarView&, const Context&,
+                                              T&) const -> bool {
+    return false;
+  }
+
+  template <StringLiteral Key, class Context, class T>
+  HOSQ_ALWAYS_INLINE auto operator()(
+      json::detail::MemberInput<Reader, Key, true> input, const Context& ctx,
+      T& output) const -> bool {
+    auto& st = input.state(const_cast<Context&>(ctx));
+    if constexpr (std::same_as<T, bool>) {
+      if (*st.pos != '"' && ctx.reader().try_read_member_boolean(st, output))
+        return true;
+    } else if constexpr (std::same_as<T, std::nullptr_t>) {
+      const char* p = st.pos;
+      if (st.end - p >= 4 && std::memcmp(p, "null", 4) == 0 &&
+          (p + 4 == st.end ||
+           (json::detail::fast_byte_classes[static_cast<unsigned char>(p[4])] &
+            2))) {
+        st.current = {
+            .offset = static_cast<std::size_t>(p - st.begin),
+            .length = 4,
+            .type = TokenType::Scalar,
+            .context = static_cast<std::uint8_t>(JsonTokenContext::literal)};
+        st.pos = p + 4;
+        st.expect = json::JsonFastExpect::comma_delimiter;
+        return true;
+      }
+    }
+    auto view = input.materialize(const_cast<Context&>(ctx));
+    return (*this)(view, ctx, output);
+  }
+
+  template <class Context, class T>
+  HOSQ_ALWAYS_INLINE auto operator()(const input_type&, const Context& ctx,
+                                     T& output) const -> bool {
+    auto view = input_type::materialize(const_cast<Context&>(ctx));
+    return (*this)(view, ctx, output);
+  }
+
+  template <class Context>
+  auto operator()(const ScalarView& view, const Context& ctx,
                   SemanticNumber& output) const -> bool {
     const auto& state = ctx.reader_state();
     const auto& token = ctx.reader().current_token(state);
@@ -2072,6 +2526,33 @@ struct DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode>>
           return true;
         }
       }
+    } else if (output.requested == SemanticNumber::Category::floating &&
+               !::hosq::detail::reader_error(ctx.reader(), state) &&
+               token.type == TokenType::Scalar &&
+               token.context ==
+                   static_cast<std::uint8_t>(JsonTokenContext::literal) &&
+               token.length != unresolved_length && token.length != 0) {
+      const char* first = state.begin + token.offset;
+      const char* end = first + token.length;
+      const char* p = first + (*first == '-');
+      if (p != end && (*p >= '0' && *p <= '9')) {
+        const bool leading_zero = *p == '0';
+        ++p;
+        if (!leading_zero) {
+          while (p != end && static_cast<unsigned char>(*p - '0') <= 9) ++p;
+        }
+        if (p != end && ((*p == '.' && p + 1 != end &&
+                          static_cast<unsigned char>(p[1] - '0') <= 9) ||
+                         *p == 'e' || *p == 'E')) {
+          double value{};
+          const auto result =
+              hosq::detail::number_from_chars<double, true>(first, end, value);
+          if (result.ec == std::errc{} && result.ptr == end) {
+            output.value = value;
+            return true;
+          }
+        }
+      }
     }
     return json::detail::SemanticScalarCodec::operator()(view, ctx, output);
   }
@@ -2082,7 +2563,29 @@ namespace hosq::ext {
 template <std::size_t Depth, json::InputPadding Padding,
           json::WhitespaceMode Mode>
 struct DecodeStringSource<json::FastReader<Depth, Padding, Mode>>
-    : json::detail::StringSourceCodec {};
+    : json::detail::StringSourceCodec {
+  using Reader = json::FastReader<Depth, Padding, Mode>;
+  using input_type = json::detail::ScalarInput<Reader>;
+  using json::detail::StringSourceCodec::operator();
+
+  template <StringLiteral Key, class Context>
+  HOSQ_ALWAYS_INLINE auto operator()(
+      json::detail::MemberInput<Reader, Key, true> input, const Context& ctx,
+      std::string_view& output) const -> bool {
+    auto& st = input.state(const_cast<Context&>(ctx));
+    if (*st.pos == '"' && ctx.reader().try_read_member_string_view(st, output))
+      return true;
+    auto view = input.materialize(const_cast<Context&>(ctx));
+    return json::detail::StringSourceCodec::operator()(view, ctx, output);
+  }
+
+  template <class Context>
+  HOSQ_ALWAYS_INLINE auto operator()(const input_type&, const Context& ctx,
+                                     std::string_view& output) const -> bool {
+    auto view = input_type::materialize(const_cast<Context&>(ctx));
+    return json::detail::StringSourceCodec::operator()(view, ctx, output);
+  }
+};
 template <std::size_t Depth, json::InputPadding Padding,
           json::WhitespaceMode Mode>
 struct UnescapeString<json::FastReader<Depth, Padding, Mode>, Format::json>

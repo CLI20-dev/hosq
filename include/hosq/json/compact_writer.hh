@@ -37,6 +37,16 @@ class CompactWriter {
 
   ~CompactWriter() = default;
 
+  /// Reset writer state for encoding another document into the same buffer.
+  /// Does not clear the underlying output string.
+  auto reset() noexcept -> void {
+    depth_ = 0;
+    root_written_ = false;
+    finished_ = false;
+    pending_ = {};
+    error_ = ::hosq::detail::ErrorInfo::ok();
+  }
+
   [[nodiscard]]
   auto write(const WriteRequest& request) -> buffer_type {
     if (error_.has_error() || finished_ || pending_.active) [[unlikely]] {
@@ -327,8 +337,6 @@ class CompactWriter {
 
   template <class Row>
   void write_records(std::span<const Row> rows) {
-    (void)write({0, TokenType::ArrayBegin, 0});
-    if (error_) return;
     using Fields = decltype(::hosq::detail::as_tuple(rows.front()));
     constexpr auto fixed = []<class... F>(std::type_identity<std::tuple<F...>>) {
       if constexpr ((record_field_bound<std::remove_cvref_t<F>>() && ...))
@@ -337,6 +345,51 @@ class CompactWriter {
       else
         return std::size_t{0};
     }(std::type_identity<Fields>{});
+    if (fixed && !rows.empty() && rows.size() <= 4 && depth_ == 0 &&
+        !root_written_ && !finished_ && !pending_.active &&
+        !error_.has_error() && MaxDepth >= 2) {
+      const auto start = output_.size();
+      const auto room =
+          std::min(rows.size() * (fixed + 64) + 2, output_.max_size() - start);
+      if (room >= rows.size() * fixed + 2) {
+        bool all_done = false;
+        resize_output(start + room, [&](char* data, std::size_t) noexcept {
+          char* cur = data + start;
+          char* const end = cur + room - 1;  // reserve 1 byte for ']'
+          *cur++ = '[';
+          std::size_t count = 0;
+          for (const Row& row : rows) {
+            const auto available = static_cast<std::size_t>(end - cur);
+            if (available < fixed) return start;
+            auto extra = available - fixed;
+            if (count) *cur++ = ',';
+            *cur++ = '{';
+            const auto first_key = cur;
+            const auto members = ::hosq::detail::as_tuple(row);
+            if (!std::apply(
+                    [&](const auto&... field) {
+                      return (append_record_field(cur, extra, field) && ...);
+                    },
+                    members))
+              return start;
+            if (cur == first_key)
+              *cur++ = '}';
+            else
+              cur[-1] = '}';
+            ++count;
+          }
+          *cur++ = ']';
+          all_done = true;
+          return static_cast<std::size_t>(cur - data);
+        });
+        if (all_done) {
+          root_written_ = true;
+          return;
+        }
+      }
+    }
+    (void)write({0, TokenType::ArrayBegin, 0});
+    if (error_) return;
     while (fixed && !rows.empty() && depth_ < MaxDepth) {
       const auto start = output_.size();
       const auto room = std::min(std::min(rows.size(), std::size_t{256}) * 128,
