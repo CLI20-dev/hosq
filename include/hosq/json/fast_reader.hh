@@ -513,6 +513,21 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
         }
       }
     }
+    if (!skip_whitespace(p, st.end) || *p != ':') return false;
+    ++p;
+    if (!skip_whitespace(p, st.end)) return false;
+    const char c = *p;
+    if (c == '{' || c == '[') {
+      if (st.ctx_size == MaxDepth) return false;
+      st.ctx_stack[st.ctx_size++] = c == '{' ? 1 : 0;
+      st.pos = p + 1;
+      st.current = make_tok(
+          off(st, p), 1,
+          c == '{' ? TokenType::ObjectBegin : TokenType::ArrayBegin, kNoneCtx);
+      st.expect =
+          c == '{' ? JsonFastExpect::key_or_end : JsonFastExpect::value_or_end;
+      return true;
+    }
     return false;
   }
 
@@ -2242,6 +2257,342 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
     }
   }
 
+  template <class Store>
+  struct IsSimpleStore : std::false_type {};
+  template <>
+  struct IsSimpleStore<store::detail::AssignImpl> : std::true_type {
+    static constexpr bool is_once = false;
+  };
+  template <>
+  struct IsSimpleStore<store::detail::OnceImpl> : std::true_type {
+    static constexpr bool is_once = true;
+  };
+
+  template <class Pipe>
+  struct LocalValueTraits {
+    static constexpr int kind = 0;
+  };
+  template <auto Scan, auto Dec, auto Store>
+    requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                          scan::detail::ScanScalar> &&
+             std::same_as<std::remove_cvref_t<decltype(Dec)>,
+                          decode::detail::StringViewImpl> &&
+             IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::value)
+  struct LocalValueTraits<Pipeline<Scan, Dec, Store>> {
+    static constexpr int kind = 1;  // string_view
+    static constexpr bool is_once =
+        IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::is_once;
+  };
+  template <auto Scan, auto Dec, auto Store>
+    requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                          scan::detail::ScanScalar> &&
+             requires {
+               typename json::detail::NumberValue<
+                   std::remove_cvref_t<decltype(Dec)>>::type;
+             } && IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::value)
+  struct LocalValueTraits<Pipeline<Scan, Dec, Store>> {
+    static constexpr int kind = 2;  // decode::number<T>
+    using value_type = typename json::detail::NumberValue<
+        std::remove_cvref_t<decltype(Dec)>>::type;
+    static constexpr bool is_once =
+        IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::is_once;
+  };
+  template <auto Scan, auto Dec, auto Store>
+    requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                          scan::detail::ScanScalar> &&
+             std::same_as<std::remove_cvref_t<decltype(Dec)>,
+                          decode::detail::BooleanImpl> &&
+             IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::value)
+  struct LocalValueTraits<Pipeline<Scan, Dec, Store>> {
+    static constexpr int kind = 3;  // decode::boolean
+    static constexpr bool is_once =
+        IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::is_once;
+  };
+  template <class Step>
+  struct TypedNumInfo {
+    static constexpr bool value = false;
+  };
+  template <class T, bool Floating>
+  struct TypedNumInfo<decode::detail::TypedNumberImpl<T, Floating>> {
+    static constexpr bool value = true;
+    using type = T;
+    static constexpr bool floating = Floating;
+  };
+  template <auto Scan, auto Dec, auto Store>
+    requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                          scan::detail::ScanScalar> &&
+             TypedNumInfo<std::remove_cvref_t<decltype(Dec)>>::value &&
+             IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::value)
+  struct LocalValueTraits<Pipeline<Scan, Dec, Store>> {
+    static constexpr int kind = 4;  // TypedNumberImpl<T, Floating>
+    using value_type =
+        typename TypedNumInfo<std::remove_cvref_t<decltype(Dec)>>::type;
+    static constexpr bool floating =
+        TypedNumInfo<std::remove_cvref_t<decltype(Dec)>>::floating;
+    static constexpr bool is_once =
+        IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::is_once;
+  };
+  template <auto Scan, auto Dec, auto Store>
+    requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                          scan::detail::ScanScalar> &&
+             std::same_as<std::remove_cvref_t<decltype(Dec)>,
+                          decode::detail::ScalarCodecImpl<bool>> &&
+             IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::value)
+  struct LocalValueTraits<Pipeline<Scan, Dec, Store>> {
+    static constexpr int kind = 5;  // types::Bool
+    static constexpr bool is_once =
+        IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::is_once;
+  };
+  template <class Pipe>
+  struct NumScalarPipeInfo {
+    static constexpr bool value = false;
+  };
+  template <auto Scan, auto Num>
+    requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                          scan::detail::ScanScalar> &&
+             requires {
+               typename json::detail::NumberValue<
+                   std::remove_cvref_t<decltype(Num)>>::type;
+             })
+  struct NumScalarPipeInfo<Pipeline<Scan, Num>> {
+    static constexpr bool value = true;
+    using elem_type = typename json::detail::NumberValue<
+        std::remove_cvref_t<decltype(Num)>>::type;
+  };
+  template <class Step>
+  struct FixedNumCollectInfo {
+    static constexpr bool value = false;
+  };
+  template <auto InnerPipe, auto N>
+    requires(
+        NumScalarPipeInfo<std::remove_cvref_t<decltype(InnerPipe)>>::value &&
+        std::integral<decltype(N)> && !std::same_as<decltype(N), bool> && N >= 0)
+  struct FixedNumCollectInfo<decode::detail::CollectImpl<InnerPipe, N>> {
+    static constexpr bool value = true;
+    using elem_type = typename NumScalarPipeInfo<
+        std::remove_cvref_t<decltype(InnerPipe)>>::elem_type;
+    static constexpr std::size_t size = static_cast<std::size_t>(N);
+  };
+  template <auto Scan, auto Collect, auto Store>
+    requires(
+        std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                     scan::detail::ScanArray> &&
+        FixedNumCollectInfo<std::remove_cvref_t<decltype(Collect)>>::value &&
+        IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::value)
+  struct LocalValueTraits<Pipeline<Scan, Collect, Store>> {
+    static constexpr int kind = 6;  // fixed numeric std::array<T, N>
+    using elem_type = typename FixedNumCollectInfo<
+        std::remove_cvref_t<decltype(Collect)>>::elem_type;
+    static constexpr std::size_t size =
+        FixedNumCollectInfo<std::remove_cvref_t<decltype(Collect)>>::size;
+    static constexpr bool is_once =
+        IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::is_once;
+  };
+
+  template <class Value>
+  static consteval auto is_local_value_pipeline() -> bool {
+    using Pipe = typename Value::decoder_type;
+    return IsOwnedJsonStringPipeline<Pipe>::value ||
+           LocalValueTraits<Pipe>::kind != 0;
+  }
+
+  template <bool IsOnce, class Storage, class V>
+  static HOSQ_ALWAYS_INLINE auto store_local(Storage& storage, V&& val) -> bool {
+    if constexpr (IsOnce) {
+      if (storage.has_value()) return false;
+      storage.emplace(std::forward<V>(val));
+    } else {
+      storage = std::forward<V>(val);
+    }
+    return true;
+  }
+
+  template <class T, bool Floating>
+  static HOSQ_ALWAYS_INLINE auto try_parse_typed_number_local(
+      const char* first, const char* end, T& out, const char*& parsed_end)
+      -> bool {
+    if constexpr (!Floating) {
+      if (first >= end) return false;
+      const bool negative = *first == '-';
+      if constexpr (std::unsigned_integral<T>) {
+        if (negative) return false;
+      }
+      const char* digits = first + negative;
+      if (digits >= end) return false;
+      if (*digits == '0') {
+        if (digits + 1 < end &&
+            !(json::detail::fast_byte_classes[static_cast<unsigned char>(
+                  digits[1])] &
+              2))
+          return false;
+        out = 0;
+        parsed_end = digits + 1;
+        return true;
+      }
+      if (*digits < '1' || *digits > '9') return false;
+      T val{};
+      const auto res = Reader::parse_number(first, end, val);
+      if (res.ec != std::errc{}) return false;
+      const char* q = res.ptr;
+      if (q < end &&
+          !(json::detail::fast_byte_classes[static_cast<unsigned char>(*q)] & 2))
+        return false;
+      out = val;
+      parsed_end = q;
+      return true;
+    } else if constexpr (std::same_as<T, double>) {
+      if (first >= end) return false;
+      const char* q = first + (*first == '-');
+      if (q >= end || *q < '0' || *q > '9') return false;
+      const bool leading_zero = *q == '0';
+      ++q;
+      if (!leading_zero) {
+        while (q < end && static_cast<unsigned char>(*q - '0') <= 9) ++q;
+      }
+      if (q >= end || !((*q == '.' && q + 1 < end &&
+                         static_cast<unsigned char>(q[1] - '0') <= 9) ||
+                        *q == 'e' || *q == 'E'))
+        return false;
+      double val{};
+      const auto res =
+          hosq::detail::number_from_chars<double, true>(first, end, val);
+      if (res.ec != std::errc{}) return false;
+      if (res.ptr < end &&
+          !(json::detail::fast_byte_classes[static_cast<unsigned char>(
+                *res.ptr)] &
+            2))
+        return false;
+      out = val;
+      parsed_end = res.ptr;
+      return true;
+    }
+    return false;
+  }
+
+  template <class Value>
+  static HOSQ_ALWAYS_INLINE auto try_decode_local_value(Value& value,
+                                                        const char*& p,
+                                                        const char* end,
+                                                        bool can_nest) -> bool {
+    using Pipe = typename Value::decoder_type;
+    if constexpr (IsOwnedJsonStringPipeline<Pipe>::value) {
+      if (p >= end || *p != '"') return false;
+      constexpr bool is_once = IsOwnedJsonStringPipeline<Pipe>::is_once;
+      if constexpr (is_once) {
+        if (value.storage().has_value()) return false;
+      }
+      const char* const first = p + 1;
+      const auto plain = json::string_codec::find_plain_prefix_simd(
+          first, static_cast<std::size_t>(end - first));
+      if (first + plain < end && first[plain] == '"') [[likely]] {
+        if constexpr (is_once) {
+          value.storage().emplace(first, plain);
+        } else {
+          value.storage().assign(first, plain);
+        }
+        p = first + plain + 1;
+        return true;
+      }
+      return false;
+    } else if constexpr (LocalValueTraits<Pipe>::kind == 1) {
+      if (p >= end || *p != '"') return false;
+      const char* const first = p + 1;
+      const char* const q = Reader::string_end(first, end);
+      if (q == end) return false;
+      if (!store_local<LocalValueTraits<Pipe>::is_once>(
+              value.storage(),
+              std::string_view(first, static_cast<std::size_t>(q - first))))
+        return false;
+      p = q + 1;
+      return true;
+    } else if constexpr (LocalValueTraits<Pipe>::kind == 2) {
+      using T = typename LocalValueTraits<Pipe>::value_type;
+      if (p >= end || *p == '"') return false;
+      T parsed{};
+      const auto res = Reader::parse_number(p, end, parsed);
+      if (res.ec != std::errc{}) return false;
+      const char* const q = res.ptr;
+      if (q < end &&
+          !(json::detail::fast_byte_classes[static_cast<unsigned char>(*q)] & 2))
+        return false;
+      if (!store_local<LocalValueTraits<Pipe>::is_once>(value.storage(), parsed))
+        return false;
+      p = q;
+      return true;
+    } else if constexpr (LocalValueTraits<Pipe>::kind == 3 ||
+                         LocalValueTraits<Pipe>::kind == 5) {
+      const auto avail = static_cast<std::size_t>(end - p);
+      std::size_t len;
+      bool parsed;
+      if (avail >= 4 && std::memcmp(p, "true", 4) == 0) {
+        len = 4;
+        parsed = true;
+      } else if (avail >= 5 && std::memcmp(p, "false", 5) == 0) {
+        len = 5;
+        parsed = false;
+      } else {
+        return false;
+      }
+      const char* const q = p + len;
+      if (q < end &&
+          !(json::detail::fast_byte_classes[static_cast<unsigned char>(*q)] & 2))
+        return false;
+      if (!store_local<LocalValueTraits<Pipe>::is_once>(value.storage(), parsed))
+        return false;
+      p = q;
+      return true;
+    } else if constexpr (LocalValueTraits<Pipe>::kind == 4) {
+      using T = typename LocalValueTraits<Pipe>::value_type;
+      constexpr bool Floating = LocalValueTraits<Pipe>::floating;
+      if (p >= end || *p == '"') return false;
+      T parsed{};
+      const char* parsed_end = nullptr;
+      if (!try_parse_typed_number_local<T, Floating>(p, end, parsed, parsed_end))
+        return false;
+      if (!store_local<LocalValueTraits<Pipe>::is_once>(value.storage(), parsed))
+        return false;
+      p = parsed_end;
+      return true;
+    } else if constexpr (LocalValueTraits<Pipe>::kind == 6) {
+      using T = typename LocalValueTraits<Pipe>::elem_type;
+      constexpr std::size_t N = LocalValueTraits<Pipe>::size;
+      if (!can_nest || p >= end || *p != '[') return false;
+      const char* q = p + 1;
+      std::array<T, N> parsed{};
+      for (std::size_t i = 0; i < N; ++i) {
+        if (!Reader::skip_whitespace(q, end)) return false;
+        if (*q == '"') return false;
+        if constexpr (!std::integral<T>) {
+          if (!Reader::is_num_start(*q)) return false;
+        }
+        const auto res = Reader::parse_number(q, end, parsed[i]);
+        if (res.ec != std::errc{}) return false;
+        q = res.ptr;
+        if (!Reader::skip_whitespace(q, end)) return false;
+        if (i + 1 < N) {
+          if (*q != ',') return false;
+          ++q;
+        }
+      }
+      if constexpr (N == 0) {
+        if (!Reader::skip_whitespace(q, end)) return false;
+      }
+      if (*q != ']') return false;
+      if (!store_local<LocalValueTraits<Pipe>::is_once>(value.storage(), parsed))
+        return false;
+      p = q + 1;
+      return true;
+    }
+    return false;
+  }
+
+  template <class Item>
+  static HOSQ_COLD_NOINLINE auto decode_projected_member_cold(
+      Item& item, Reader& reader, typename Reader::state_type& state,
+      const char* first) -> bool {
+    return decode_projected_member<true>(item, reader, state, first);
+  }
+
   template <bool SkipUnknown = true, class... Entries>
   auto decode_projection_members(std::tuple<Entries&...>& entries,
                                  Reader& reader,
@@ -2251,11 +2602,114 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
                        ::hosq::detail::try_base_t<Entries>::key_literal
                            .view()) &&
                    ...)) {
-      [&]<std::size_t... I>(std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR {
-        (void)(decode_projected_member<false, I == 0 ? 0 : 1>(
-                   std::get<I>(entries), reader, state) &&
-               ...);
-      }(std::index_sequence_for<Entries...>{});
+      if (state.error_flag || !reader.in_object(state)) return;
+      if (state.expect == json::JsonFastExpect::comma_delimiter) {
+        if (state.current.length == unresolved_length) return;
+      } else if (state.expect != json::JsonFastExpect::key_or_end) {
+        return;
+      }
+
+      const char* p = state.pos;
+      const char* const end = state.end;
+      bool has_comma = (state.expect == json::JsonFastExpect::comma_delimiter);
+      bool dirty = false;
+      const bool can_nest = state.ctx_size < Depth;
+
+      auto sync_state = [&]() HOSQ_ALWAYS_INLINE_ATTR {
+        if (dirty) {
+          state.pos = p;
+          state.expect = has_comma ? json::JsonFastExpect::comma_delimiter
+                                   : json::JsonFastExpect::key_or_end;
+          state.current.length = 0;
+          state.current.type = TokenType::Scalar;
+          reader.clear_success_error(state);
+          dirty = false;
+        }
+      };
+      auto reload_state = [&]() HOSQ_ALWAYS_INLINE_ATTR {
+        p = state.pos;
+        has_comma = (state.expect == json::JsonFastExpect::comma_delimiter);
+        dirty = false;
+      };
+
+      // Ordered prefix directly on the local cursor (p, end).
+      if (!has_comma) {
+        [&]<std::size_t... I>(
+            std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR {
+          (void)([&]<std::size_t Idx>() HOSQ_ALWAYS_INLINE_ATTR -> bool {
+            auto& item = std::get<Idx>(entries);
+            using Entry = ::hosq::detail::try_base_t<decltype(item)>;
+            constexpr auto Key = Entry::key_literal;
+            using Value = typename Entry::value_type;
+            using Ctx = DecodeContext<typename Value::storage_type, Reader,
+                                      TryPhase::first>;
+            auto& value = ::hosq::detail::EntryAccess::value_elem(item);
+            if constexpr (!std::is_void_v<decltype(value.decode(
+                              std::declval<Ctx&>()))>) {
+              return false;
+            } else {
+              static constexpr auto punctuated = [] {
+                constexpr auto k = Entry::key_literal;
+                std::array<char, k.size() + 4> result{};
+                result[0] = ',';
+                result[1] = '"';
+                for (std::size_t i = 0; i < k.size(); ++i)
+                  result[i + 2] = k.value[i];
+                result[k.size() + 2] = '"';
+                result.back() = ':';
+                return result;
+              }();
+              const char* vp = p;
+              const char* key_first = nullptr;
+              if constexpr (Mode == json::WhitespaceMode::Compact) {
+                constexpr std::size_t prefix_len =
+                    Idx == 0 ? punctuated.size() - 1 : punctuated.size();
+                constexpr std::size_t offset = Idx == 0 ? 1 : 0;
+                if (static_cast<std::size_t>(end - vp) < prefix_len + 1 ||
+                    std::memcmp(vp, punctuated.data() + offset, prefix_len) != 0)
+                  return false;
+                key_first = vp + (Idx == 0 ? 1 : 2);
+                vp += prefix_len;
+                if (Reader::is_ws(*vp)) return false;
+              } else {
+                if constexpr (Idx > 0) {
+                  if (!Reader::skip_whitespace(vp, end) || *vp != ',')
+                    return false;
+                  ++vp;
+                }
+                if (!Reader::skip_whitespace(vp, end)) return false;
+                constexpr std::size_t quoted_len = Key.size() + 2;
+                if (static_cast<std::size_t>(end - vp) < quoted_len ||
+                    std::memcmp(vp, punctuated.data() + 1, quoted_len) != 0)
+                  return false;
+                key_first = vp + 1;
+                vp += quoted_len;
+                if (!Reader::skip_whitespace(vp, end) || *vp != ':')
+                  return false;
+                ++vp;
+                if (!Reader::skip_whitespace(vp, end)) return false;
+              }
+
+              if constexpr (is_local_value_pipeline<Value>()) {
+                if (try_decode_local_value(value, vp, end, can_nest))
+                    [[likely]] {
+                  p = vp;
+                  has_comma = true;
+                  dirty = true;
+                  return true;
+                }
+                return false;
+              } else {
+                sync_state();
+                const bool ok = decode_projected_member<true>(item, reader,
+                                                              state, key_first);
+                reload_state();
+                return ok;
+              }
+            }
+          }.template operator()<I>() && ...);
+        }(std::index_sequence_for<Entries...>{});
+      }
 
       // After the ordered prefix, dispatch directly from the source key.
       // A rejected candidate or custom skip stays at the original cursor.
@@ -2263,47 +2717,91 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
       bool consumed;
       auto make_handler = [&](auto& item) {
         using Entry = ::hosq::detail::try_base_t<decltype(item)>;
-        return meta::make_handler<Entry::key_literal>(
-            [&]() HOSQ_ALWAYS_INLINE_ATTR {
-              consumed = decode_projected_member<true>(item, reader, state, key);
-            });
+        constexpr auto Key = Entry::key_literal;
+        using Value = typename Entry::value_type;
+        using Ctx =
+            DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
+        return meta::make_handler<Key>([&]() HOSQ_ALWAYS_INLINE_ATTR {
+          if constexpr (std::is_void_v<
+                            decltype(::hosq::detail::EntryAccess::value_elem(
+                                         item)
+                                         .decode(std::declval<Ctx&>()))> &&
+                        is_local_value_pipeline<Value>()) {
+            const char* vp = key + Key.size() + 1;
+            bool ready = false;
+            if constexpr (Mode == json::WhitespaceMode::Compact) {
+              if (end - vp >= 2 && *vp == ':' && !Reader::is_ws(vp[1]))
+                  [[likely]] {
+                ++vp;
+                ready = true;
+              }
+            }
+            if (!ready) {
+              if (Reader::skip_whitespace(vp, end) && *vp == ':') {
+                ++vp;
+                ready = Reader::skip_whitespace(vp, end);
+              }
+            }
+            if (ready && try_decode_local_value(
+                             ::hosq::detail::EntryAccess::value_elem(item), vp,
+                             end, can_nest)) [[likely]] {
+              p = vp;
+              has_comma = true;
+              dirty = true;
+              consumed = true;
+              return;
+            }
+            sync_state();
+            consumed = decode_projected_member_cold(item, reader, state, key);
+            reload_state();
+            return;
+          }
+          sync_state();
+          consumed = decode_projected_member<true>(item, reader, state, key);
+          reload_state();
+        });
       };
       auto handlers = std::apply(
           [&](auto&... item) { return std::tuple{make_handler(item)...}; },
           entries);
       auto next_key = [&]() HOSQ_ALWAYS_INLINE_ATTR -> const char* {
-        if constexpr (Mode == json::WhitespaceMode::Compact) {
-          const char* p = state.pos;
-          if (!state.error_flag) {
-            if (state.expect == json::JsonFastExpect::comma_delimiter) {
-              if (state.end - p >= 2 && p[0] == ',' && p[1] == '"' &&
-                  state.current.length != unresolved_length)
-                return p + 2;
-              if (p < state.end && *p == '}') return nullptr;
-            } else if (state.expect == json::JsonFastExpect::key_or_end) {
-              if (p < state.end && *p == '"') return p + 1;
-              if (p < state.end && *p == '}') return nullptr;
-            }
+        const char* q = p;
+        if (has_comma) {
+          if constexpr (Mode == json::WhitespaceMode::Compact) {
+            if (end - q >= 2 && q[0] == ',' && q[1] == '"') return q + 2;
+            if (q < end && *q == '}') return nullptr;
           }
+          if (!Reader::skip_whitespace(q, end) || *q != ',') return nullptr;
+          ++q;
+        } else if constexpr (Mode == json::WhitespaceMode::Compact) {
+          if (q < end && *q == '"') return q + 1;
+          if (q < end && *q == '}') return nullptr;
         }
-        return reader.projection_key(state);
+        if (!Reader::skip_whitespace(q, end) || *q != '"') return nullptr;
+        return q + 1;
       };
-      while (::hosq::detail::reader_error(reader, state).is_ok() &&
-             (key = next_key())) {
-        if (meta::match_terminated<'"'>(std::string_view(key, state.end - key),
-                                        handlers, [](std::size_t) {})) {
+      while ((key = next_key())) {
+        if (meta::match_terminated<'"'>(
+                std::string_view(key, static_cast<std::size_t>(end - key)),
+                handlers, [](std::size_t) {})) {
           if (!consumed) break;
         } else if constexpr (SkipUnknown && Reader::builtin_member_skip()) {
-          const char* end = Reader::string_end(key, state.end);
-          if (end == state.end) break;
-          reader.select_projection_key(state, key, end - key);
+          const char* key_end = Reader::string_end(key, end);
+          if (key_end == end) break;
+          sync_state();
+          reader.select_projection_key(state, key,
+                                       static_cast<std::size_t>(key_end - key));
           if (!hosq::next_token<ReadPosition::member_value>(reader, state))
             break;
           DecodeContext<void, Reader, TryPhase::first> ctx{reader, state};
           ext::DecodeSkipValue<Reader>{}(ctx);
-        } else
+          reload_state();
+          if (!::hosq::detail::reader_error(reader, state).is_ok()) break;
+        } else {
           break;
+        }
       }
+      sync_state();
     }
   }
 
