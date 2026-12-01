@@ -26,6 +26,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
@@ -77,22 +78,68 @@ struct key_metadata {
   static_assert(unique, "duplicated meta::match key");
 };
 
-// Sequential-trie tables for the keys in Indices at depth N.
+// Compressed sequential-trie tables for the keys in Indices starting at N.
+// Skips single-branch common prefixes so shared prefixes (e.g. "user_*") jump
+// directly to the first distinguishing byte with zero extra branches/templates.
 template <class Metadata, std::size_t N, auto Indices>
 struct trie_node {
+  static constexpr std::size_t split_pos = [] {
+    std::size_t pos = N;
+    if constexpr (Indices.size() <= 1) return pos;
+    for (;;) {
+      bool has_terminal = false;
+      unsigned char first_byte = 0;
+      bool has_first = false;
+      bool differs = false;
+      for (auto index : Indices) {
+        const auto key = Metadata::keys[index];
+        if (key.size() == pos) {
+          has_terminal = true;
+          break;
+        }
+        const auto b = static_cast<unsigned char>(key[pos]);
+        if (!has_first) {
+          first_byte = b;
+          has_first = true;
+        } else if (b != first_byte) {
+          differs = true;
+          break;
+        }
+      }
+      if (has_terminal || differs || !has_first) return pos;
+      ++pos;
+    }
+  }();
   static constexpr auto counts = [] {
     std::array<std::size_t, 256> result{};
     for (auto index : Indices) {
       const auto key = Metadata::keys[index];
-      if (N < key.size()) ++result[static_cast<unsigned char>(key[N])];
+      if (split_pos < key.size()) {
+        ++result[static_cast<unsigned char>(key[split_pos])];
+      }
     }
     return result;
   }();
   static constexpr auto terminal = [] {
     for (auto index : Indices) {
-      if (Metadata::keys[index].size() == N) return index;
+      if (Metadata::keys[index].size() == split_pos) return index;
     }
     return no_index;
+  }();
+  static constexpr std::size_t active_count = [] {
+    std::size_t count = 0;
+    for (std::size_t c = 0; c < 256; ++c) {
+      if (counts[c] != 0) ++count;
+    }
+    return count;
+  }();
+  static constexpr auto active_bytes = [] {
+    std::array<unsigned char, active_count> result{};
+    std::size_t out = 0;
+    for (std::size_t c = 0; c < 256; ++c) {
+      if (counts[c] != 0) result[out++] = static_cast<unsigned char>(c);
+    }
+    return result;
   }();
   template <unsigned char Byte>
   static constexpr auto candidates = [] {
@@ -100,7 +147,8 @@ struct trie_node {
     std::size_t out = 0;
     for (auto index : Indices) {
       const auto key = Metadata::keys[index];
-      if (N < key.size() && static_cast<unsigned char>(key[N]) == Byte) {
+      if (split_pos < key.size() &&
+          static_cast<unsigned char>(key[split_pos]) == Byte) {
         result[out++] = index;
       }
     }
@@ -109,7 +157,8 @@ struct trie_node {
 };
 
 // Full unsigned-byte source switches let the optimizer choose jump tables,
-// bit tests or comparisons. Absent branches never instantiate child traversal.
+// bit tests or comparisons for wide nodes (> 16 distinct outgoing bytes).
+// Absent branches never instantiate child traversal.
 // Keep the generated label lists aligned; clang-format is not idempotent here.
 // clang-format off
 #define HOSQ_META_DETAIL_16(F, B) \
@@ -134,10 +183,20 @@ HOSQ_ALWAYS_INLINE auto match_leaf(std::string_view input, Tuple& handlers,
                                    Commit& commit) -> bool {
   constexpr auto key = Metadata::keys[Index];
   if constexpr (Terminator < 0) {
-    if (input != key) return false;
+    if (input.size() != key.size()) return false;
+    if constexpr (key.size() > 0) {
+      if (std::memcmp(input.data(), key.data(), key.size()) != 0) return false;
+    }
   } else {
-    if (input.size() <= key.size() || input.substr(0, key.size()) != key ||
-        static_cast<unsigned char>(input[key.size()]) != Terminator) {
+    constexpr auto terminated = [] {
+      constexpr auto k = Metadata::keys[Index];
+      std::array<char, k.size() + 1> buf{};
+      for (std::size_t i = 0; i < k.size(); ++i) buf[i] = k[i];
+      buf[k.size()] = static_cast<char>(Terminator);
+      return buf;
+    }();
+    if (input.size() < terminated.size() ||
+        std::memcmp(input.data(), terminated.data(), terminated.size()) != 0) {
       return false;
     }
   }
@@ -150,43 +209,69 @@ template <int Terminator, class Metadata, std::size_t N, auto Indices,
           class Commit, class Tuple>
 HOSQ_ALWAYS_INLINE auto dispatch(std::string_view input, Tuple& handlers,
                                  Commit& commit) -> bool {
-  using node = trie_node<Metadata, N, Indices>;
-  const bool at_end = [&] {
-    if constexpr (Terminator < 0) {
-      return input.size() == N;
-    } else {
-      return input.size() > N &&
-             static_cast<unsigned char>(input[N]) == Terminator;
-    }
-  }();
-  if (at_end) {
-    if constexpr (node::terminal != no_index) {
-      commit(N);
-      std::get<node::terminal>(handlers)();
-      return true;
-    }
+  if constexpr (Indices.size() == 0) {
     return false;
+  } else if constexpr (Indices.size() == 1) {
+    return match_leaf<Terminator, Metadata, Indices[0]>(input, handlers, commit);
+  } else {
+    using node = trie_node<Metadata, N, Indices>;
+    constexpr std::size_t pos = node::split_pos;
+    if constexpr (node::terminal != no_index) {
+      const bool at_end = [&]() HOSQ_ALWAYS_INLINE_ATTR {
+        if constexpr (Terminator < 0) {
+          return input.size() == pos;
+        } else {
+          return input.size() > pos &&
+                 static_cast<unsigned char>(input[pos]) == Terminator;
+        }
+      }();
+      if (at_end) {
+        return match_leaf<Terminator, Metadata, node::terminal>(input, handlers,
+                                                                commit);
+      }
+    }
+    if (pos >= input.size()) return false;
+    const auto byte = static_cast<unsigned char>(input[pos]);
+    if constexpr (node::active_count <= 16) {
+      return [&]<std::size_t... I>(
+                 std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR -> bool {
+        bool matched = false;
+        (void)((byte == node::active_bytes[I] &&
+                ((matched = [&]() HOSQ_ALWAYS_INLINE_ATTR -> bool {
+                   constexpr auto next =
+                       node::template candidates<node::active_bytes[I]>;
+                   if constexpr (next.size() == 1) {
+                     return match_leaf<Terminator, Metadata, next[0]>(
+                         input, handlers, commit);
+                   } else {
+                     return dispatch<Terminator, Metadata, pos + 1, next>(
+                         input, handlers, commit);
+                   }
+                 }()),
+                 true)) ||
+               ...);
+        return matched;
+      }(std::make_index_sequence<node::active_count>{});
+    } else {
+#define HOSQ_META_BRANCH(C)                                                   \
+  case C: {                                                                   \
+    if constexpr (node::counts[C] != 0) {                                     \
+      constexpr auto next = node::template candidates<C>;                     \
+      if constexpr (next.size() == 1) {                                       \
+        return match_leaf<Terminator, Metadata, next[0]>(input, handlers,     \
+                                                         commit);             \
+      } else {                                                                \
+        return dispatch<Terminator, Metadata, pos + 1, next>(input, handlers, \
+                                                             commit);         \
+      }                                                                       \
+    }                                                                         \
+    return false;                                                             \
   }
-  if (N >= input.size()) return false;
-#define HOSQ_META_BRANCH(C)                                                 \
-  case C: {                                                                 \
-    if constexpr (node::counts[C] != 0) {                                   \
-      constexpr auto next = node::template candidates<C>;                   \
-      if constexpr (next.size() == 1) {                                     \
-        return match_leaf<Terminator, Metadata, next[0]>(input, handlers,   \
-                                                         commit);           \
-      } else {                                                              \
-        return dispatch<Terminator, Metadata, N + 1, next>(input, handlers, \
-                                                           commit);         \
-      }                                                                     \
-    }                                                                       \
-    return false;                                                           \
-  }
-  switch (static_cast<unsigned char>(input[N])) {
-    HOSQ_META_DETAIL_BYTES(HOSQ_META_BRANCH)
-  }
+      switch (byte) { HOSQ_META_DETAIL_BYTES(HOSQ_META_BRANCH) }
 #undef HOSQ_META_BRANCH
-  return false;
+      return false;
+    }
+  }
 }
 
 #undef HOSQ_META_DETAIL_BYTES

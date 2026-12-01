@@ -43,6 +43,97 @@
             rev = "ff49d109861c1ad25af53f687f2aef19ab650600";
             hash = "sha256-HwRAQ7FJXIDIHDtrjxn/wa8wHpSWCTVohz/ID7Nj+Jk=";
           };
+          yyjsonSrc = pkgs.fetchFromGitHub {
+            owner = "ibireme";
+            repo = "yyjson";
+            rev = "0.12.0";
+            hash = "sha256-1CYnEgUMUc7eqdkv6M/KyL/MdVQBMov9HgLCycF6++w=";
+          };
+          glazeSrc = pkgs.fetchFromGitHub {
+            owner = "stephenberry";
+            repo = "glaze";
+            rev = "v8.3.0";
+            hash = "sha256-fP68d+m8xsZpH9Alku/MGBKHu9gKNGowsW7mw3nMzgU=";
+          };
+          benchJsonBins = pkgs.stdenvNoCC.mkDerivation {
+            pname = "hosq-bench-json";
+            inherit version;
+            src = ./.;
+            nativeBuildInputs = [
+              pkgs.llvmPackages.libcxxClang
+              pkgs.cmake
+              pkgs.ninja
+            ];
+            buildInputs = [ googleBenchmark ];
+            configurePhase = ''
+              runHook preConfigure
+              cmake -S bench/comparison -B build -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DYYJSON_SOURCE=${yyjsonSrc}/src/yyjson.c \
+                -DGLAZE_SOURCE_DIR=${glazeSrc}
+              runHook postConfigure
+            '';
+            buildPhase = ''
+              runHook preBuild
+              cmake --build build -j"$NIX_BUILD_CORES"
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              mkdir -p "$out/bin"
+              cp build/hosq_bench_* "$out/bin/"
+              runHook postInstall
+            '';
+          };
+          benchJsonApp = pkgs.writeShellApplication {
+            name = "hosq-bench-json";
+            text = ''
+              bin_dir="${benchJsonBins}/bin"
+              all_cases=(
+                typed_owned
+                id_only
+                partial_fields
+                partial_fields_randomize
+                partial_fields_pretty
+                all_fields
+                all_fields_randomize
+                all_fields_pretty
+                all_fields_randomize_pretty
+                dom
+                writer
+              )
+              cases=()
+              gbench_args=()
+              parsing_flags=0
+              for arg in "$@"; do
+                if [ "$parsing_flags" -eq 1 ]; then
+                  gbench_args+=("$arg")
+                elif [ "$arg" = "--" ]; then
+                  parsing_flags=1
+                elif [ "$arg" = "--list" ] || [ "$arg" = "-l" ]; then
+                  printf '%s\n' "''${all_cases[@]}"
+                  exit 0
+                elif [[ "$arg" == --* ]]; then
+                  gbench_args+=("$arg")
+                else
+                  cases+=("$arg")
+                fi
+              done
+              if [ "''${#cases[@]}" -eq 0 ]; then
+                cases=("''${all_cases[@]}")
+              fi
+              for name in "''${cases[@]}"; do
+                exe="$bin_dir/hosq_bench_$name"
+                if [ ! -x "$exe" ]; then
+                  echo "Unknown benchmark case: $name" >&2
+                  echo "Available: ''${all_cases[*]}" >&2
+                  exit 2
+                fi
+                echo "=== $name ==="
+                "$exe" "''${gbench_args[@]}"
+              done
+            '';
+          };
           conformancePython = pkgs.python3.withPackages (ps: [
             ps.msgpack
             ps.pymongo
@@ -114,6 +205,13 @@
                 python3 "$src/tests/support/check_writer_interop.py" ./writer_interop
                 touch "$out"
               '';
+
+          packages.bench-json = benchJsonBins;
+
+          apps.bench-json = {
+            type = "app";
+            program = "${benchJsonApp}/bin/hosq-bench-json";
+          };
 
           packages.default = pkgs.stdenvNoCC.mkDerivation {
             pname = "hosq";

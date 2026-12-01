@@ -1,12 +1,22 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <string_view>
 
 namespace hosq::detail {
 // Returns the first invalid byte, or size() for valid UTF-8.
 inline auto invalid_utf8_offset(std::string_view input) -> std::size_t {
-  for (std::size_t i = 0; i < input.size();) {
+  std::size_t i = 0;
+  while (input.size() - i >= 16) {
+    std::array<std::uint64_t, 2> words;
+    std::memcpy(words.data(), input.data() + i, 16);
+    if ((words[0] | words[1]) & 0x8080808080808080ULL) break;
+    i += 16;
+  }
+  for (; i < input.size();) {
     const auto start = i;
     const unsigned first = static_cast<unsigned char>(input[i++]);
     if (first < 0x80) continue;

@@ -19,6 +19,7 @@ CASES = (
     "id_only_pretty", "partial_fields_pretty", "all_fields_pretty",
     "all_fields_randomize_pretty",
 )
+WRITER_CASES = ("single", "records", "escaped_records", "mixed_records", "uint_array", "whole_reals", "decimal_reals", "long_text")
 MARKER = "<!-- hosq-performance-v1 -->"
 WORKFLOW = ".github/workflows/performance.yml"
 MAX_ARCHIVE = 8 * 1024 * 1024
@@ -61,6 +62,20 @@ def read_report(archive):
     return json.loads(data, object_pairs_hook=unique_object)
 
 
+def validate_stats(row, sides):
+    for side in sides:
+        stats = row.get(side)
+        require(type(stats) is dict, "Missing statistics")
+        require(positive(stats.get("cpu_ns")) and positive(stats.get("wall_ns")), "Invalid timing")
+        cv = stats.get("cv_percent")
+        require(type(cv) in (int, float) and math.isfinite(cv) and 0 <= cv < 1e6, "Invalid variation")
+        require(stats.get("processes") == 2 and type(stats["processes"]) is int, "Expected two ABBA processes")
+        require(integer(stats.get("samples"), 2, 200) and stats["samples"] % 2 == 0, "Invalid sample count")
+    require(len({row[side]["samples"] for side in sides}) == 1, "Unequal sample counts")
+    delta = row["head"]["cpu_ns"] / row["base"]["cpu_ns"] - 1
+    require(math.isfinite(delta * 100), "Unrepresentable timing ratio")
+
+
 def validate_report(report, repository, run):
     require(type(report) is dict and type(report.get("schema_version")) is int
             and report["schema_version"] == 1, "Unknown report schema")
@@ -79,18 +94,22 @@ def validate_report(report, repository, run):
         require(integer(row.get("bytes"), 1, 1_000_000_000), "Invalid input size")
         require(type(row.get("input_hash")) is str and re.fullmatch(r"[0-9]{1,20}", row["input_hash"]), "Invalid input hash")
         require(int(row["input_hash"]) < 2**64, "Invalid input hash")
-        for side in ("base", "head"):
-            stats = row.get(side)
-            require(type(stats) is dict, "Missing statistics")
-            require(positive(stats.get("cpu_ns")) and positive(stats.get("wall_ns")), "Invalid timing")
-            cv = stats.get("cv_percent")
-            require(type(cv) in (int, float) and math.isfinite(cv) and 0 <= cv < 1e6, "Invalid variation")
-            require(stats.get("processes") == 2 and type(stats["processes"]) is int, "Expected two ABBA processes")
-            require(integer(stats.get("samples"), 2, 200) and stats["samples"] % 2 == 0, "Invalid sample count")
-        require(row["base"]["samples"] == row["head"]["samples"], "Unequal sample counts")
-        delta = row["head"]["cpu_ns"] / row["base"]["cpu_ns"] - 1
-        require(math.isfinite(delta * 100), "Unrepresentable timing ratio")
+        validate_stats(row, ("base", "head"))
     require(seen == set(CASES), "Missing workloads")
+    if "writer_cases" in report:
+        writers = report["writer_cases"]
+        require(type(writers) is list, "Invalid writer workloads")
+        # The original writer report predates the mixed-record fixture.
+        expected = set(WRITER_CASES)
+        if len(writers) == len(expected) - 1:
+            expected.remove("mixed_records")
+        require(len(writers) == len(expected), "Missing writer workloads")
+        names = set()
+        for row in writers:
+            require(type(row) is dict and row.get("name") in WRITER_CASES, "Unknown writer workload")
+            names.add(row["name"])
+            validate_stats(row, ("base", "head", "yyjson"))
+        require(names == expected, "Missing or duplicate writer workload")
     return report
 
 
@@ -139,9 +158,20 @@ def render(report, repository, server="https://github.com"):
         b, h = row["base"], row["head"]
         delta = (h["cpu_ns"] / b["cpu_ns"] - 1) * 100
         lines.append(f"| {name} | {b['cpu_ns']/1000:.2f} | {h['cpu_ns']/1000:.2f} | {delta:+.2f}% | {b['wall_ns']/1000:.2f} | {h['wall_ns']/1000:.2f} | {b['cv_percent']:.2f}% / {h['cv_percent']:.2f}% |")
+    if "writer_cases" in report:
+        lines += ["", "#### Compact JSON writing", "",
+                  "CPU time to deliver a fresh buffer from prebuilt HOSQ values or a yyjson 0.12.0 DOM. Output allocation is timed. Parsing and output release are excluded.", "",
+                  "| Fixture | Base CPU µs | Head CPU µs | CPU change | yyjson CPU µs |",
+                  "|---|---:|---:|---:|---:|"]
+        writers = {row["name"]: row for row in report["writer_cases"]}
+        for name in WRITER_CASES:
+            if name not in writers:
+                continue
+            b, h, y = [writers[name][side]["cpu_ns"] for side in ("base", "head", "yyjson")]
+            lines.append(f"| {name} | {b/1000:.3f} | {h/1000:.3f} | {(h/b-1)*100:+.2f}% | {y/1000:.3f} |")
     counts = sorted({row["base"]["samples"] for row in rows.values()})
     lines += ["", f"Samples per revision/workload: {', '.join(map(str, counts))} across two processes. CV = sample CPU standard deviation / mean.", "",
-              "Report only: no regression threshold. Hosted-runner noise can dominate small differences; repetitions within a process are correlated. These eight valid-JSON workloads are not a complete API or safety assessment. Measurements come from PR-controlled code; the publisher validates their structure and identities, not their truth."]
+              "Report only: no regression threshold. Hosted-runner noise can dominate small differences; repetitions within a process are correlated. Measurements come from PR-controlled code; the publisher validates their structure and identities, not their truth."]
     return "\n".join(lines) + "\n"
 
 

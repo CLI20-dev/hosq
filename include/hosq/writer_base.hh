@@ -10,6 +10,12 @@
 
 namespace hosq {
 
+namespace ext {
+// Optional replacement for a complete encoder pipeline on stored input.
+template <class W, class Pipeline>
+struct EncodePipeline {};
+}  // namespace ext
+
 struct WriteRequest {
   std::size_t length;
   TokenType type;

@@ -52,10 +52,13 @@ struct UnescapeString {
 namespace hosq::decode::detail {
 struct StringSourceImpl {
   using view_step = StringSourceImpl;
-  template <class>
-  using input_type = ScalarView;
   template <class Context>
-  auto operator()(const ScalarView& view, const Context& ctx) const
+  using input_type = hosq::detail::extension_input_t<
+      ext::DecodeStringSource<
+          typename std::remove_cvref_t<Context>::reader_type>,
+      ScalarView>;
+  template <class View, class Context>
+  auto operator()(const View& view, const Context& ctx) const
       -> std::string_view {
     std::string_view output;
     if (!::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))

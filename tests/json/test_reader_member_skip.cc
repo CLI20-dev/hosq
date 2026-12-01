@@ -122,3 +122,75 @@ TEST(ReaderMemberSkip, CustomSkipAdapterIsNotBypassed) {
   EXPECT_EQ(member_skip_test::value_calls, 4);
   EXPECT_EQ(*f.id, 7);
 }
+
+TEST(ReaderMemberSkip, OrderedProjectionResumesAfterUnknownAndRepeatedKeys) {
+  struct Projection {
+    Try<Entry<Key<"first">, Number>> first;
+    Try<Entry<Key<"second">, Number>> second;
+    Try<Entry<SkipKey, SkipValue>> skip;
+  };
+  for (std::string_view input :
+       {R"({"first":1,"second":2,"first":7})",
+        R"({"second":2,"unused":[{"first":9}],"first":7})",
+        R"({"first":1,"unused":true,"first":7, "second" : 2})"}) {
+    Projection row;
+    ASSERT_TRUE(decode_into<json::FastReader<>>(row, input).is_ok()) << input;
+    EXPECT_EQ(*row.first, 7);
+    EXPECT_EQ(*row.second, 2);
+  }
+}
+
+TEST(ReaderMemberSkip, OrderedProjectionPreservesValueRejection) {
+  using Positive =
+      Elem<scan::scalar | decode::number<int> |
+               match::predicate<[](int n) { return n > 0; }> | store::assign,
+           noop_encoder>;
+  struct Projection {
+    Try<Entry<Key<"first">, Number>> first;
+    Try<Entry<Key<"positive">, Positive>> positive;
+    Try<Entry<SkipKey, SkipValue>> skip;
+  } row;
+  *row.positive = 5;
+  ASSERT_TRUE(decode_into<json::FastReader<>>(
+                  row, R"({"first":1,"positive":-3,"first":7})")
+                  .is_ok());
+  EXPECT_EQ(*row.first, 7);
+  EXPECT_EQ(*row.positive, 5);
+}
+
+TEST(ReaderMemberSkip, OrderedProjectionHonorsNamedFieldOnceStorage) {
+  struct Projection {
+    Try<types::Uint64<"id">> id;
+    Try<Entry<SkipKey, SkipValue>> skip;
+  } row;
+  using R = json::FastReader<>;
+  auto error = decode_document_into<R>(row, R"({"id":7,"extra":[],"id":8})");
+  EXPECT_EQ(error.code, ErrorCode::duplicate_member);
+  EXPECT_EQ(*row.id, 7U);
+  error = decode_document_into<R>(row, R"({"id":9})");
+  EXPECT_EQ(error.code, ErrorCode::duplicate_member);
+  EXPECT_EQ(*row.id, 7U);
+}
+
+TEST(ReaderMemberSkip, UnorderedProjectionSharesPrefixesAndPreservesRejection) {
+  using Positive =
+      Elem<scan::scalar | decode::number<int> |
+               match::predicate<[](int n) { return n > 0; }> | store::assign,
+           noop_encoder>;
+  struct Projection {
+    Try<Entry<Key<"x">, Number>> x;
+    Try<Entry<Key<"xy">, Positive>> xy;
+    Try<Entry<Key<"">, Number>> empty;
+    Try<Entry<SkipKey, SkipValue>> skip;
+  } row;
+  *row.xy = 4;
+  ASSERT_TRUE(decode_into<json::FastReader<>>(
+                  row, R"({"":[0],"xyz":{"x":[1]},"xy":-3,"":8,"x":2})")
+                  .has_error());
+  ASSERT_TRUE(decode_into<json::FastReader<>>(
+                  row, R"({"xyz":{"x":[1]},"":8,"xy":-3,"x":2})")
+                  .is_ok());
+  EXPECT_EQ(*row.x, 2);
+  EXPECT_EQ(*row.xy, 4);
+  EXPECT_EQ(*row.empty, 8);
+}

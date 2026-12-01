@@ -9,6 +9,7 @@
 #include <utility>
 #include <variant>
 
+#include "hosq/detail/compiler.hh"
 #include "hosq/pipeline/decode.hh"
 #include "hosq/scalar_codec.hh"
 
@@ -46,55 +47,83 @@ auto lossless_float(double value, T& out) -> bool {
 template <class T, bool Floating>
 struct TypedNumberImpl {
   using view_step = TypedNumberImpl;
-  template <class>
-  using input_type = ScalarView;
-
   template <class Context>
-  auto operator()(const ScalarView& view, const Context& ctx) const -> T {
-    T out{};
-    if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
+  using input_type = hosq::detail::extension_input_t<
+      ext::DecodeSemanticScalar<
+          typename std::remove_cvref_t<Context>::reader_type>,
+      ScalarView>;
+
+  template <class View, class Context>
+  HOSQ_COLD_NOINLINE auto decode_fallback(const View& view,
+                                          const Context& ctx) const -> T {
+    if constexpr (!std::same_as<View, ScalarView>) {
+      return decode_fallback(view.materialize(const_cast<Context&>(ctx)), ctx);
+    } else {
+      T out{};
+      if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
+        return out;
+      SemanticNumber number;
+      number.requested = Floating ? SemanticNumber::Category::floating
+                                  : SemanticNumber::Category::integer;
+      if (!ext::DecodeSemanticScalar<typename Context::reader_type>{}(view, ctx,
+                                                                      number))
+        return out;
+      bool category = false, fits = false;
+      std::visit(
+          [&](auto value) {
+            using V = decltype(value);
+            if constexpr (Floating && std::same_as<V, double>) {
+              category = true;
+              fits = lossless_float(value, out);
+            } else if constexpr (!Floating && (std::same_as<V, std::int64_t> ||
+                                               std::same_as<V, std::uint64_t>)) {
+              category = true;
+              fits = std::in_range<T>(value);
+              if constexpr (std::unsigned_integral<T>)
+                fits = fits && !number.negative_integer;
+              if (fits) out = static_cast<T>(value);
+            }
+          },
+          number.value);
+      if (!category)
+        typed_error(ctx, ErrorCode::type_mismatch,
+                    Floating ? "expected floating-point category"
+                             : "expected integer category");
+      else if (!fits)
+        typed_error(ctx, ErrorCode::out_of_range,
+                    "numeric conversion would lose range or precision");
       return out;
-    SemanticNumber number;
-    number.requested = Floating ? SemanticNumber::Category::floating
-                                : SemanticNumber::Category::integer;
-    if (!ext::DecodeSemanticScalar<typename Context::reader_type>{}(view, ctx,
-                                                                    number))
-      return out;
-    bool category = false, fits = false;
-    std::visit(
-        [&](auto value) {
-          using V = decltype(value);
-          if constexpr (Floating && std::same_as<V, double>) {
-            category = true;
-            fits = lossless_float(value, out);
-          } else if constexpr (!Floating && (std::same_as<V, std::int64_t> ||
-                                             std::same_as<V, std::uint64_t>)) {
-            category = true;
-            fits = std::in_range<T>(value);
-            if constexpr (std::unsigned_integral<T>)
-              fits = fits && !number.negative_integer;
-            if (fits) out = static_cast<T>(value);
-          }
-        },
-        number.value);
-    if (!category)
-      typed_error(ctx, ErrorCode::type_mismatch,
-                  Floating ? "expected floating-point category"
-                           : "expected integer category");
-    else if (!fits)
-      typed_error(ctx, ErrorCode::out_of_range,
-                  "numeric conversion would lose range or precision");
-    return out;
+    }
+  }
+
+  template <class View, class Context>
+  auto operator()(const View& view, const Context& ctx) const -> T {
+    if constexpr (requires(T& out) {
+                    ext::DecodeSemanticScalar<typename Context::reader_type>{}
+                        .template decode_typed_number<T, Floating>(view, ctx,
+                                                                   out);
+                  }) {
+      T out{};
+      if (ext::DecodeSemanticScalar<typename Context::reader_type>{}
+              .template decode_typed_number<T, Floating>(view, ctx, out))
+          [[likely]]
+        return out;
+      return decode_fallback(view, ctx);
+    }
+    return decode_fallback(view, ctx);
   }
 };
 
 template <class Value>
 struct ScalarCodecImpl {
   using view_step = ScalarCodecImpl;
-  template <class>
-  using input_type = ScalarView;
   template <class Context>
-  auto operator()(const ScalarView& view, const Context& ctx) const -> Value {
+  using input_type = hosq::detail::extension_input_t<
+      ext::DecodeSemanticScalar<
+          typename std::remove_cvref_t<Context>::reader_type>,
+      ScalarView>;
+  template <class View, class Context>
+  auto operator()(const View& view, const Context& ctx) const -> Value {
     Value output{};
     if (!::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
       (void)ext::DecodeSemanticScalar<typename Context::reader_type>{}(view, ctx,

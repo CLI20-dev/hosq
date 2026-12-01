@@ -10,6 +10,23 @@
 
 namespace hosq {
 
+namespace detail {
+template <class Pipeline, class T, class Context>
+HOSQ_ALWAYS_INLINE auto invoke_stored_encoder(const T& input, Context& ctx) {
+  using W = std::remove_cvref_t<decltype(ctx.writer())>;
+  using Replacement = ext::EncodePipeline<W, Pipeline>;
+  if constexpr (requires {
+                  requires std::same_as<
+                      typename ext::InputView<T>::identity_view,
+                      ext::InputView<T>>;
+                  Replacement::encode(input, ctx.writer());
+                })
+    return Replacement::encode(input, ctx.writer());
+  else
+    return Pipeline::invoke(input, ctx);
+}
+}  // namespace detail
+
 template <auto Decoder, auto Encoder>
 struct Elem {
   static_assert(detail::PipelineObject<decltype(Decoder)>,
@@ -155,14 +172,14 @@ struct Elem<Decoder, Encoder> {
   template <WriterConcept W>
     requires(!encoder_const_invokable<EncodeContext<storage_type, W>>)
   HOSQ_ALWAYS_INLINE auto encode(EncodeContext<storage_type, W>& ctx) const {
-    return encoder_type::invoke(value_, ctx);
+    return detail::invoke_stored_encoder<encoder_type>(value_, ctx);
   }
 
   template <WriterConcept W>
     requires(encoder_const_invokable<EncodeContext<storage_type, W>>)
   HOSQ_ALWAYS_INLINE auto encode(
       const EncodeContext<storage_type, W>& ctx) const {
-    return encoder_type::invoke(value_, ctx);
+    return detail::invoke_stored_encoder<encoder_type>(value_, ctx);
   }
 
  private:

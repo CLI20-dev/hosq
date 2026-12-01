@@ -74,6 +74,20 @@ TYPED_TEST(OwnedDomTest, ResolvesPointersEmptyKeysEscapesAndContainers) {
   EXPECT_EQ(pair.value()[1], 4);
 }
 
+TYPED_TEST(OwnedDomTest, PointerEscapesAndSourceRangesAfterSkippedSiblings) {
+  TypeParam dom;
+  ASSERT_TRUE(
+      dom.assign(
+             R"( [ {"ignore":["]}",{"nested":true}]}, {"~1": [ "a\"b" ],"/":null} ] )")
+          .is_ok());
+  EXPECT_EQ(dom["/1/~01"].source(), R"([ "a\"b" ])");
+  EXPECT_EQ(dom["/1/~01/0"].source(), R"("a\"b")");
+  EXPECT_EQ(dom["/1/~1"].source(), "null");
+  DomNumber<int> number;
+  EXPECT_EQ(dom["/missing/~2"].decode_into(number).code,
+            ErrorCode::invalid_token);
+}
+
 TYPED_TEST(OwnedDomTest, LeavesConversionAndValidationToChosenPipeline) {
   TypeParam dom;
   ASSERT_TRUE(dom.assign(R"({"n":7,"s":"a\nb"})").is_ok());
@@ -178,6 +192,34 @@ TYPED_TEST(OwnedDomTest, AssignsFromItsOwnBorrowedSource) {
   EXPECT_EQ(dom["/1/x"].source(), "2");
 }
 
+TYPED_TEST(OwnedDomTest, MoveAssignAndAllowDuplicateKeysOptIn) {
+  TypeParam dom;
+  std::string owned = R"({"x":1,"x":2,"y":3})";
+  EXPECT_EQ(dom.assign(owned).code, ErrorCode::duplicate_member);
+  ASSERT_TRUE(
+      dom.assign(std::move(owned), {.allow_duplicate_keys = true}).is_ok());
+  EXPECT_EQ(dom["/x"].source(), "1");
+  EXPECT_EQ(dom["/y"].source(), "3");
+}
+
+TYPED_TEST(OwnedDomTest, WideObjectsAndSiblingArraysKeepTheirOwnChildren) {
+  TypeParam dom;
+  const std::string wide =
+      R"({"j":0,"i":1,"h":2,"g":3,"f":4,"e":5,"d":6,"c":7,"b":8,"\u0061":[{"~":9}]})";
+  ASSERT_TRUE(dom.assign("[" + wide + ",{},[],[1,2]," + wide + "]").is_ok());
+  EXPECT_EQ(dom["/0/a/0/~0"].source(), "9");
+  EXPECT_EQ(dom["/1"].source(), "{}");
+  EXPECT_FALSE(dom["/2/0"].exists());
+  EXPECT_EQ(dom["/3/1"].source(), "2");
+  EXPECT_EQ(dom["/4/b"].source(), "8");
+  EXPECT_FALSE(dom["/4/k"].exists());
+  const auto duplicate = wide.substr(0, wide.size() - 1) + R"(,"\u006a":42})";
+  auto error = dom.assign(duplicate);
+  EXPECT_EQ(error.code, ErrorCode::duplicate_member);
+  EXPECT_EQ(error.offset, duplicate.rfind("\\u006a"));
+  EXPECT_EQ(dom["/4/a/0/~0"].source(), "9");
+}
+
 TEST(OwnedDom, EnforcesExactContainerDepthLimit) {
   json::GenericDom<2> generic;
   json::DeferredDom<2> deferred;
@@ -185,6 +227,22 @@ TEST(OwnedDom, EnforcesExactContainerDepthLimit) {
   EXPECT_TRUE(deferred.assign("[[0]]").is_ok());
   EXPECT_EQ(generic.assign("[[[0]]]").code, ErrorCode::depth_limit_exceeded);
   EXPECT_EQ(deferred.assign("[[[0]]]").code, ErrorCode::depth_limit_exceeded);
+}
+
+TEST(OwnedDomPipeline, CaptureRespectsTheReaderAndSubtreeDepthLimits) {
+  auto check = []<auto Capture, std::size_t ReaderDepth>() {
+    using Value = Elem<Capture | store::assign, encode::json_dom>;
+    types::value::Array<Value> accepted, rejected;
+    using Reader = json::FastReader<ReaderDepth>;
+    ASSERT_TRUE(decode_document_into<Reader>(accepted, "[{},[0],0]").is_ok());
+    auto error = decode_document_into<Reader>(rejected, R"([{"x":[]}])");
+    EXPECT_EQ(error.code, ErrorCode::depth_limit_exceeded);
+    EXPECT_EQ(error.offset, 6u);
+  };
+  check.template operator()<decode::json_dom<>, 2>();
+  check.template operator()<decode::json_deferred<>, 2>();
+  check.template operator()<decode::json_dom<1>, 8>();
+  check.template operator()<decode::json_deferred<1>, 8>();
 }
 
 template <class Reader, auto Capture>
@@ -221,6 +279,38 @@ TEST(OwnedDomPipeline, CapturesWithinTypedContainersAndContinuesReader) {
   check_typed_dom_containers<json::FastReader<>, decode::json_dom<>>();
   check_typed_dom_containers<json::SimpleReader, decode::json_deferred<>>();
   check_typed_dom_containers<json::FastReader<>, decode::json_deferred<>>();
+}
+
+TEST(OwnedDomPipeline, DeferredArrayCheckpointsAreLocalToEachCapturedArray) {
+  using Deferred =
+      Elem<decode::json_deferred<> | store::assign, encode::json_dom>;
+  struct Document {
+    Entry<Key<"rows">, Deferred> rows;
+  } document;
+  std::string input = R"({ "rows" : [)";
+  for (int row = 0; row < 68; ++row) {
+    if (row) input += ',';
+    input += R"({ "unused" : [{"x":[]}, {}], "\u0061/b" : [)";
+    for (int col = 0; col < 66; ++col) {
+      if (col) input += ',';
+      input += std::to_string(row * 100 + col);
+    }
+    input += "]}";
+  }
+  input += "]}";
+  ASSERT_TRUE(decode_document_into<json::FastReader<>>(document, input).is_ok());
+  const auto& dom = *document.rows;
+  for (int row : {0, 31, 32, 33, 63, 64, 67}) {
+    auto path = "/" + std::to_string(row) + "/a~1b/";
+    for (int col : {0, 31, 32, 33, 63, 64, 65})
+      EXPECT_EQ(dom[path + std::to_string(col)].source(),
+                std::to_string(row * 100 + col));
+    EXPECT_FALSE(dom[path + "66"].exists());
+  }
+  EXPECT_FALSE(dom["/68"].exists());
+  EXPECT_FALSE(dom["/96"].exists());
+  EXPECT_FALSE(dom["/18446744073709551616"].exists());
+  EXPECT_EQ(dom["/32/unused/0/x"].source(), "[]");
 }
 
 template <auto Capture>
