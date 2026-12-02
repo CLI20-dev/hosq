@@ -173,18 +173,66 @@ missing: !!null
   EXPECT_TRUE(*doc.flag);
 }
 
+struct ReadTaggedInteger {
+  template <class Context>
+  auto operator()(int value, const Context& ctx) const
+      -> std::pair<std::string, int> {
+    return {std::string(ctx.reader_state().tag), value};
+  }
+};
+
+TEST(YamlReader, PipelineCanReadOrIgnoreApplicationTags) {
+  using Tagged = Elem<scan::scalar | decode::number<int> |
+                          step<ReadTaggedInteger> | store::assign,
+                      noop_encoder>;
+  constexpr std::string_view input = "[&d !meter 3, *d, 4, !!int 5]";
+  types::value::Array<Tagged> tagged;
+  ASSERT_FALSE(parse<yaml::Reader<>>(tagged, input));
+  EXPECT_EQ(tagged.value(),
+            (std::vector<std::pair<std::string, int>>{
+                {"!meter", 3}, {"!meter", 3}, {"", 4}, {"!!int", 5}}));
+  types::value::Array<types::value::Int<int>> plain;
+  ASSERT_FALSE(parse<yaml::Reader<>>(plain, input));
+  EXPECT_EQ(plain.value(), (std::vector<int>{3, 3, 4, 5}));
+}
+
+TEST(YamlReader, CollectionTagsFollowTheOpeningEventThroughRollback) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  reader.reset(state, "[&box !box {a: 1}, *box, !<urn:unit:kg> 2]");
+  ASSERT_FALSE(state.failure);
+  for (int i = 0; i < 6; ++i) ASSERT_TRUE(reader.next_token(state));
+  ASSERT_EQ(state.token.type, TokenType::ObjectBegin);
+  ASSERT_EQ(state.tag, "!box");
+  const auto saved = state.checkpoint();
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_TRUE(state.tag.empty());
+  state.rollback(saved);
+  EXPECT_EQ(state.tag, "!box");
+  for (int i = 0; i < 3; ++i) {
+    ASSERT_TRUE(reader.next_token(state));
+    EXPECT_TRUE(state.tag.empty());
+  }
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_EQ(state.tag, "!<urn:unit:kg>");
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_TRUE(state.tag.empty());
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_TRUE(state.tag.empty());
+}
+
 TEST(YamlReader, RejectsUnsupportedTagsAndInvalidTaggedValues) {
   yaml::Reader<> reader;
   yaml::Reader<>::state_type state;
-  for (const auto input : {"!meters 3", "[!local 1]", "{!meters key: 3}",
-                           "!<urn:example:meters> 3", "!!timestamp 2025-01-01",
+  for (const auto input : {"!!timestamp 2025-01-01",
                            "%TAG !e! tag:example.com,2000:/\n--- !e!meters 3"}) {
     reader.reset(state, input);
     EXPECT_EQ(state.failure.code, ErrorCode::unsupported_feature) << input;
   }
   for (const auto input :
        {"!!bool 1", "!!int 2.5", "!!float 0xFF", "!!str [1]", "!!map [1]",
-        "!!seq {}", "!!null no", "!!int !!str 1", "!!int &a\n!!str 1"}) {
+        "!!seq {}", "!!null no", "!!int !!str 1", "!!int &a\n!!str 1",
+        "!bad%xx 3", "!missing!meter 3", "!bad|name 3", "!<!> x", "!<$:?> x"}) {
     reader.reset(state, input);
     EXPECT_EQ(state.failure.code, ErrorCode::invalid_token) << input;
   }
