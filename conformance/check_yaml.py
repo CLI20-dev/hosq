@@ -103,6 +103,8 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
     cases = sorted(p.parent for p in corpus.rglob("in.yaml"))
     valid_pass = 0
     valid_rejected = set()
+    no_reference_accepted = 0
+    no_reference_rejected = 0
     mismatches = set()
     error_rejected = 0
     invalid_failures = []
@@ -127,13 +129,17 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
                 reason = "accepted" if res.returncode == 0 else f"unexpected exit {res.returncode}"
                 invalid_failures.append((case_id, reason))
             continue
-        if not json_file.exists():
-            continue
         try:
             expected_text = json_file.read_text(encoding="utf-8").strip()
             expected = json.loads(expected_text)
-        except Exception:
-            # Multi-document JSON stream (not single-document).
+        except (FileNotFoundError, json.JSONDecodeError):
+            # Cases without a single JSON reference still exercise the reader.
+            if res.returncode == 0:
+                no_reference_accepted += 1
+            elif res.returncode == 1:
+                no_reference_rejected += 1
+            else:
+                crashes.append((case_id, f"unexpected exit {res.returncode}"))
             continue
         if case_id == "UGM3":
             # Both YAML prices have a .00 suffix. The upstream JSON drops it.
@@ -154,6 +160,8 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
         "valid_pass": valid_pass,
         "valid_rejected": valid_rejected,
         "mismatches": mismatches,
+        "no_reference_accepted": no_reference_accepted,
+        "no_reference_rejected": no_reference_rejected,
         "error_rejected": error_rejected,
         "error_total": error_total,
         "invalid_failures": invalid_failures,
@@ -179,20 +187,18 @@ def main():
         f"valid single-doc matched={suite['valid_pass']}, "
         f"valid rejected={len(suite['valid_rejected'])}, value mismatches={len(suite['mismatches'])}, "
         f"error-cases rejected={suite['error_rejected']}/{suite['error_total']}, "
-        f"crashes={len(suite['crashes'])}"
+        f"no single JSON reference (accepted={suite['no_reference_accepted']}, "
+        f"rejected={suite['no_reference_rejected']}), crashes={len(suite['crashes'])}"
     )
 
-    expected = set(Path(__file__).with_name("yaml-known-rejections.txt").read_text().splitlines())
     rejected = suite["valid_rejected"]
     if not suite["error_total"]:
         sys.exit("YAML corpus contains no error cases")
-    if interop_failures or suite["invalid_failures"] or suite["crashes"] or suite["mismatches"] or rejected != expected:
+    if interop_failures or suite["invalid_failures"] or suite["crashes"] or suite["mismatches"] or rejected:
         for case in sorted(suite["mismatches"]):
             print(f"  WRONG VALUE {case}", file=sys.stderr)
-        for case in sorted(rejected - expected):
+        for case in sorted(rejected):
             print(f"  NEW REJECTION {case}", file=sys.stderr)
-        for case in sorted(expected - rejected):
-            print(f"  NO LONGER REJECTED {case}: update yaml-known-rejections.txt", file=sys.stderr)
         for k, msg in interop_failures:
             print(f"  INTEROP FAIL {k}: {msg}", file=sys.stderr)
         for k, msg in suite["invalid_failures"]:
