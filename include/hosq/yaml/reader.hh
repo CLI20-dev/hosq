@@ -514,9 +514,10 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           emit_raw_string(body_start, len);
           return true;
         }
-        if (in[pos] == '\n' || in[pos] == '\r')
-          return fail(ErrorCode::unexpected_eof,
-                      "unterminated YAML single-quoted string");
+        if (in[pos] == '\n' || in[pos] == '\r') {
+          has_escape = true;
+          break;
+        }
         ++pos;
       }
       if (!has_escape)
@@ -534,9 +535,31 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           emit_pool_string(start, pos - start, out);
           return true;
         }
-        if (c == '\n' || c == '\r')
-          return fail(ErrorCode::unexpected_eof,
-                      "unterminated YAML single-quoted string");
+        if (c == '\n' || c == '\r') {
+          while (!out.empty() && (out.back() == ' ' || out.back() == '\t'))
+            out.pop_back();
+          if (c == '\r' && pos < in.size() && in[pos] == '\n') ++pos;
+          std::size_t newlines = 1;
+          while (pos < in.size()) {
+            const std::size_t saved = pos;
+            while (pos < in.size() && (in[pos] == ' ' || in[pos] == '\t')) ++pos;
+            if (pos < in.size() && (in[pos] == '\n' || in[pos] == '\r')) {
+              if (in[pos] == '\r' && pos + 1 < in.size() && in[pos + 1] == '\n')
+                pos += 2;
+              else
+                ++pos;
+              ++newlines;
+              continue;
+            }
+            (void)saved;
+            break;
+          }
+          if (newlines == 1)
+            out.push_back(' ');
+          else
+            out.append(newlines - 1, '\n');
+          continue;
+        }
         out.push_back(c);
       }
       return fail(ErrorCode::unexpected_eof,
@@ -887,6 +910,12 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return true;
     }
 
+    auto at_explicit_key() const noexcept -> bool {
+      return pos < in.size() && in[pos] == '?' &&
+             (pos + 1 == in.size() || in[pos + 1] == ' ' ||
+              in[pos + 1] == '\n' || in[pos + 1] == '\r');
+    }
+
     auto parse_block_map(std::size_t map_indent, std::size_t depth) -> bool {
       if (depth >= MaxDepth)
         return fail(ErrorCode::depth_limit_exceeded, "YAML container depth");
@@ -905,25 +934,64 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           if (next_indent > map_indent)
             return fail(ErrorCode::invalid_token,
                         "unexpected YAML mapping indentation");
-          if (find_mapping_colon() == std::numeric_limits<std::size_t>::max()) {
+          if (!at_explicit_key() &&
+              find_mapping_colon() == std::numeric_limits<std::size_t>::max()) {
             pos = saved;
             break;
           }
         }
         first = false;
-        const std::size_t colon = find_mapping_colon();
-        if (colon == std::numeric_limits<std::size_t>::max())
-          return fail(ErrorCode::unexpected_token, "expected ':' in YAML map");
-        if (in[pos] == '"') {
-          if (!parse_double_quoted()) return false;
-        } else if (in[pos] == '\'') {
-          if (!parse_single_quoted()) return false;
+        if (at_explicit_key()) {
+          ++pos;
+          skip_inline_spaces();
+          if (in[pos] == '"') {
+            if (!parse_double_quoted()) return false;
+            skip_inline_spaces();
+            if (pos < in.size() && in[pos] == '#') skip_to_eol();
+            (void)consume_eol();
+          } else if (in[pos] == '\'') {
+            if (!parse_single_quoted()) return false;
+            skip_inline_spaces();
+            if (pos < in.size() && in[pos] == '#') skip_to_eol();
+            (void)consume_eol();
+          } else if (eof() || consume_eol()) {
+            emit_null(pos);
+          } else {
+            const std::size_t kstart = pos;
+            while (pos < in.size() && in[pos] != '\n' && in[pos] != '\r' &&
+                   !(in[pos] == '#' && pos > kstart && in[pos - 1] == ' '))
+              ++pos;
+            std::size_t kend = pos;
+            while (kend > kstart && in[kend - 1] == ' ') --kend;
+            if (pos < in.size() && in[pos] == '#') skip_to_eol();
+            (void)consume_eol();
+            if (!emit_typed_plain(kstart, in.substr(kstart, kend - kstart)))
+              return false;
+          }
+          const std::size_t val_indent = skip_trivia_and_indent();
+          if (s.failure) return false;
+          if (eof() || val_indent != map_indent || in[pos] != ':' ||
+              (pos + 1 < in.size() && in[pos + 1] != ' ' &&
+               in[pos + 1] != '\n' && in[pos + 1] != '\r')) {
+            emit_null(pos);
+            continue;
+          }
+          ++pos;
         } else {
-          std::size_t kend = colon;
-          while (kend > pos && in[kend - 1] == ' ') --kend;
-          if (!emit_typed_plain(pos, in.substr(pos, kend - pos))) return false;
+          const std::size_t colon = find_mapping_colon();
+          if (colon == std::numeric_limits<std::size_t>::max())
+            return fail(ErrorCode::unexpected_token, "expected ':' in YAML map");
+          if (in[pos] == '"') {
+            if (!parse_double_quoted()) return false;
+          } else if (in[pos] == '\'') {
+            if (!parse_single_quoted()) return false;
+          } else {
+            std::size_t kend = colon;
+            while (kend > pos && in[kend - 1] == ' ') --kend;
+            if (!emit_typed_plain(pos, in.substr(pos, kend - pos))) return false;
+          }
+          pos = colon + 1;
         }
-        pos = colon + 1;
         skip_inline_spaces();
         if (pos < in.size() && in[pos] == '#') skip_to_eol();
         if (eof() || consume_eol()) {
@@ -975,7 +1043,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         return true;
       }
       if (at_seq_item()) return parse_block_seq(indent, depth);
-      if (find_mapping_colon() != std::numeric_limits<std::size_t>::max())
+      if (at_explicit_key() ||
+          find_mapping_colon() != std::numeric_limits<std::size_t>::max())
         return parse_block_map(indent, depth);
       return parse_inline_scalar(indent);
     }

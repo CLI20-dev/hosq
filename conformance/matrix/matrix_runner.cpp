@@ -7,6 +7,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 #include "hosq/bson/reader.hh"
 #include "hosq/bson/writer.hh"
@@ -46,6 +47,30 @@ auto run_roundtrip(std::string_view input) -> int {
   }
   std::cout.write(out.data(), static_cast<std::streamsize>(out.size()));
   return 0;
+}
+
+template <class Reader>
+auto run_validate(std::string_view input) -> int {
+  Elem<decode::skip, noop_encoder> any{};
+  const auto err = hosq::parse<Reader>(any, input);
+  if (err) {
+    std::cerr << "validate error: " << err.detail << " (offset=" << err.offset
+              << ")\n";
+    return 2;
+  }
+  return 0;
+}
+
+auto dispatch_validate(std::string_view fmt, std::string_view input) -> int {
+  if (fmt == "json") return run_validate<json::FastReader<>>(input);
+  if (fmt == "toml") return run_validate<toml::Reader<>>(input);
+  if (fmt == "msgpack") return run_validate<msgpack::Reader<>>(input);
+  if (fmt == "bson") return run_validate<bson::Reader<>>(input);
+  if (fmt == "cbor") return run_validate<cbor::Reader<>>(input);
+  if (fmt == "flexbuffers") return run_validate<flexbuffers::Reader<>>(input);
+  if (fmt == "yaml") return run_validate<yaml::Reader<>>(input);
+  std::cerr << "unknown format: " << fmt << "\n";
+  return 1;
 }
 
 template <class Schema>
@@ -283,6 +308,347 @@ struct Case_FlexbuffersTypedVectors_27 {
   t::Array<"strings", v::String, t::allow_missing> strings_3;
 };
 
+struct Case_ImpJsonYArrayHeterogeneous_28 {
+  v::Null e_0;
+  v::Int64 e_1;
+  v::String e_2;
+  v::Mapping<v::String, v::Int64> e_3;
+};
+
+struct Case_ImpJsonYArrayWithSeveralNull_29 {
+  v::Int64 e_0;
+  v::Null e_1;
+  v::Null e_2;
+  v::Null e_3;
+  v::Int64 e_4;
+};
+
+struct Case_ImpJsonYObject_30 {
+  t::String<"asd", t::allow_missing> asd_0;
+  t::String<"dfg", t::allow_missing> dfg_1;
+};
+
+struct Case_ImpTomlArrayArraySubtables_31_arr_0_Elem_32_subtab_0_33 {
+  t::Int64<"val", t::allow_missing> val_0;
+};
+
+struct Case_ImpTomlArrayArraySubtables_31_arr_0_Elem_32 {
+  t::Field<
+      "subtab",
+      Elem<
+          scan::object |
+              decode::to<
+                  Case_ImpTomlArrayArraySubtables_31_arr_0_Elem_32_subtab_0_33> |
+              store::assign,
+          encode::value>,
+      t::allow_missing>
+      subtab_0;
+};
+
+struct Case_ImpTomlArrayArraySubtables_31 {
+  t::Array<
+      "arr",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlArrayArraySubtables_31_arr_0_Elem_32> |
+               store::assign,
+           encode::value>,
+      t::allow_missing>
+      arr_0;
+};
+
+struct Case_ImpTomlArrayBool_34 {
+  t::Array<"a", v::Bool, t::allow_missing> a_0;
+};
+
+struct Case_ImpTomlArrayEmpty_35 {
+  t::Array<"thevoid", v::Array<v::Array<v::Array<v::Array<v::Int64>>>>,
+           t::allow_missing>
+      thevoid_0;
+};
+
+struct Case_ImpTomlArrayHetergeneous_36_mixed_0_37 {
+  v::Array<v::Int64> e_0;
+  v::Array<v::String> e_1;
+  v::Array<v::Float64> e_2;
+};
+
+struct Case_ImpTomlArrayHetergeneous_36 {
+  t::Field<"mixed",
+           Elem<scan::array |
+                    decode::to<Case_ImpTomlArrayHetergeneous_36_mixed_0_37> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      mixed_0;
+};
+
+struct Case_ImpTomlArrayMixedIntArray_38_arrays_and_ints_0_39 {
+  v::Int64 e_0;
+  v::Array<v::String> e_1;
+};
+
+struct Case_ImpTomlArrayMixedIntArray_38 {
+  t::Field<"arrays-and-ints",
+           Elem<scan::array |
+                    decode::to<
+                        Case_ImpTomlArrayMixedIntArray_38_arrays_and_ints_0_39> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      arrays_and_ints_0;
+};
+
+struct Case_ImpTomlArrayMixedIntFloat_40_ints_and_floats_0_41 {
+  v::Int64 e_0;
+  v::Float64 e_1;
+};
+
+struct Case_ImpTomlArrayMixedIntFloat_40 {
+  t::Field<"ints-and-floats",
+           Elem<scan::array |
+                    decode::to<
+                        Case_ImpTomlArrayMixedIntFloat_40_ints_and_floats_0_41> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      ints_and_floats_0;
+};
+
+struct Case_ImpTomlArrayMixedIntString_42_strings_and_ints_0_43 {
+  v::String e_0;
+  v::Int64 e_1;
+};
+
+struct Case_ImpTomlArrayMixedIntString_42 {
+  t::Field<
+      "strings-and-ints",
+      Elem<scan::array |
+               decode::to<
+                   Case_ImpTomlArrayMixedIntString_42_strings_and_ints_0_43> |
+               store::assign,
+           encode::value>,
+      t::allow_missing>
+      strings_and_ints_0;
+};
+
+struct Case_ImpTomlArrayMixedStringTable_44_contributors_0_45_E1_46 {
+  t::String<"name", t::allow_missing> name_0;
+  t::String<"email", t::allow_missing> email_1;
+  t::String<"url", t::allow_missing> url_2;
+};
+
+struct Case_ImpTomlArrayMixedStringTable_44_contributors_0_45 {
+  v::String e_0;
+  Elem<scan::object |
+           decode::to<
+               Case_ImpTomlArrayMixedStringTable_44_contributors_0_45_E1_46> |
+           store::assign,
+       encode::value>
+      e_1;
+};
+
+struct Case_ImpTomlArrayMixedStringTable_44_mixed_1_47_E0_48 {
+  t::String<"k", t::allow_missing> k_0;
+};
+
+struct Case_ImpTomlArrayMixedStringTable_44_mixed_1_47 {
+  Elem<scan::object |
+           decode::to<Case_ImpTomlArrayMixedStringTable_44_mixed_1_47_E0_48> |
+           store::assign,
+       encode::value>
+      e_0;
+  v::String e_1;
+  v::Int64 e_2;
+};
+
+struct Case_ImpTomlArrayMixedStringTable_44 {
+  t::Field<"contributors",
+           Elem<scan::array |
+                    decode::to<
+                        Case_ImpTomlArrayMixedStringTable_44_contributors_0_45> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      contributors_0;
+  t::Field<"mixed",
+           Elem<scan::array |
+                    decode::to<Case_ImpTomlArrayMixedStringTable_44_mixed_1_47> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      mixed_1;
+};
+
+struct Case_ImpCborVec64_49 {
+  v::Int64 e_0;
+  v::Array<v::Int64> e_1;
+  v::Array<v::Int64> e_2;
+};
+
+struct Case_ImpCborVec68_50 {
+  t::Int64<"a", t::allow_missing> a_0;
+  t::Array<"b", v::Int64, t::allow_missing> b_1;
+};
+
+struct Case_ImpCborVec69_51_E1_52 {
+  t::String<"b", t::allow_missing> b_0;
+};
+
+struct Case_ImpCborVec69_51 {
+  v::String e_0;
+  Elem<scan::object | decode::to<Case_ImpCborVec69_51_E1_52> | store::assign,
+       encode::value>
+      e_1;
+};
+
+struct Case_ImpCborVec70_53 {
+  t::String<"a", t::allow_missing> a_0;
+  t::String<"b", t::allow_missing> b_1;
+  t::String<"c", t::allow_missing> c_2;
+  t::String<"d", t::allow_missing> d_3;
+  t::String<"e", t::allow_missing> e_4;
+};
+
+struct Case_ImpMsgpack41Map1_54 {
+  t::Int64<"a", t::allow_missing> a_0;
+};
+
+struct Case_ImpMsgpack41Map2_55 {
+  t::String<"a", t::allow_missing> a_0;
+};
+
+struct Case_ImpBsonDocument0_56 {
+  t::Mapping<"x", v::String, v::Int64, t::allow_missing> x_0;
+};
+
+struct Case_ImpBsonDocument1_57_x_0_58 {
+  t::String<"", t::allow_missing> f__0;
+};
+
+struct Case_ImpBsonDocument1_57 {
+  t::Field<"x",
+           Elem<scan::object | decode::to<Case_ImpBsonDocument1_57_x_0_58> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      x_0;
+};
+
+struct Case_ImpBsonArray0_59 {
+  t::Array<"a", v::Int64, t::allow_missing> a_0;
+};
+
+struct Case_ImpBsonBoolean0_60 {
+  t::Bool<"b", t::allow_missing> b_0;
+};
+
+struct Case_ImpBsonInt640_61 {
+  t::Int64<"a", t::allow_missing> a_0;
+};
+
+struct Case_ImpBsonDouble0_62 {
+  t::Float64<"d", t::allow_missing> d_0;
+};
+
+struct Case_ImpBsonString0_63 {
+  t::String<"a", t::allow_missing> a_0;
+};
+
+struct Case_ImpBsonNull0_64 {
+  t::Null<"a", t::allow_missing> a_0;
+};
+
+struct Case_ImpYaml229q_Elem_65 {
+  t::String<"name", t::allow_missing> name_0;
+  t::Int64<"hr", t::allow_missing> hr_1;
+  t::Float64<"avg", t::allow_missing> avg_2;
+};
+
+struct Case_ImpYaml26dv_66_top1_0_67 {
+  t::String<"key1", t::allow_missing> key1_0;
+};
+
+struct Case_ImpYaml26dv_66_top2_1_68 {
+  t::String<"key2", t::allow_missing> key2_0;
+};
+
+struct Case_ImpYaml26dv_66_top3_2_69 {
+  t::String<"scalar1", t::allow_missing> scalar1_0;
+};
+
+struct Case_ImpYaml26dv_66_top4_3_70 {
+  t::String<"scalar2", t::allow_missing> scalar2_0;
+};
+
+struct Case_ImpYaml26dv_66_top6_5_71 {
+  t::String<"key6", t::allow_missing> key6_0;
+};
+
+struct Case_ImpYaml26dv_66 {
+  t::Field<"top1",
+           Elem<scan::object | decode::to<Case_ImpYaml26dv_66_top1_0_67> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      top1_0;
+  t::Field<"top2",
+           Elem<scan::object | decode::to<Case_ImpYaml26dv_66_top2_1_68> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      top2_1;
+  t::Field<"top3",
+           Elem<scan::object | decode::to<Case_ImpYaml26dv_66_top3_2_69> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      top3_2;
+  t::Field<"top4",
+           Elem<scan::object | decode::to<Case_ImpYaml26dv_66_top4_3_70> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      top4_3;
+  t::String<"top5", t::allow_missing> top5_4;
+  t::Field<"top6",
+           Elem<scan::object | decode::to<Case_ImpYaml26dv_66_top6_5_71> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      top6_5;
+};
+
+struct Case_ImpYaml2auy_72 {
+  v::String e_0;
+  v::String e_1;
+  v::Int64 e_2;
+  v::String e_3;
+};
+
+struct Case_ImpYaml2ebw_73 {
+  t::String<"a!\"#$%&'()*+,-./09:;<=>?@AZ[\\]^_`az{|}~", t::allow_missing>
+      a_______________09_______AZ______az_____0;
+  t::String<"?foo", t::allow_missing> _foo_1;
+  t::String<":foo", t::allow_missing> _foo_2;
+  t::String<"-foo", t::allow_missing> _foo_3;
+  t::String<"this is#not", t::allow_missing> this_is_not_4;
+};
+
+struct Case_ImpYaml2sxe_74 {
+  t::String<"key", t::allow_missing> key_0;
+  t::String<"foo", t::allow_missing> foo_1;
+};
+
+struct Case_ImpYaml2xxw_75 {
+  t::Null<"Mark McGwire", t::allow_missing> Mark_McGwire_0;
+  t::Null<"Sammy Sosa", t::allow_missing> Sammy_Sosa_1;
+  t::Null<"Ken Griff", t::allow_missing> Ken_Griff_2;
+};
+
+struct Case_ImpYaml36f6_76 {
+  t::String<"plain", t::allow_missing> plain_0;
+};
+
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
@@ -294,6 +660,7 @@ auto main(int argc, char** argv) -> int {
   const std::string_view case_id(argv[2]);
   const std::string input{std::istreambuf_iterator<char>(std::cin),
                           std::istreambuf_iterator<char>()};
+  if (case_id == "__validate__") return dispatch_validate(fmt, input);
   if (case_id == "core_flat_primitives")
     return dispatch_format<Case_CoreFlatPrimitives_1>(fmt, input);
   if (case_id == "core_deep_nested_struct")
@@ -333,6 +700,120 @@ auto main(int argc, char** argv) -> int {
     return dispatch_format<Case_YamlNonFiniteFloats_26>(fmt, input);
   if (case_id == "flexbuffers_typed_vectors")
     return dispatch_format<Case_FlexbuffersTypedVectors_27>(fmt, input);
+  if (case_id == "imp_json_y_array_arrayswithspaces")
+    return dispatch_format<v::Array<v::Array<v::Int64>>>(fmt, input);
+  if (case_id == "imp_json_y_array_empty_string")
+    return dispatch_format<v::Array<v::String>>(fmt, input);
+  if (case_id == "imp_json_y_array_empty")
+    return dispatch_format<v::Array<v::Int64>>(fmt, input);
+  if (case_id == "imp_json_y_array_ending_with_newline")
+    return dispatch_format<v::Array<v::String>>(fmt, input);
+  if (case_id == "imp_json_y_array_false")
+    return dispatch_format<v::Array<v::Bool>>(fmt, input);
+  if (case_id == "imp_json_y_array_heterogeneous")
+    return dispatch_format<
+        Elem<scan::array | decode::to<Case_ImpJsonYArrayHeterogeneous_28> |
+                 store::assign,
+             encode::value>>(fmt, input);
+  if (case_id == "imp_json_y_array_null")
+    return dispatch_format<v::Array<v::Null>>(fmt, input);
+  if (case_id == "imp_json_y_array_with_several_null")
+    return dispatch_format<
+        Elem<scan::array | decode::to<Case_ImpJsonYArrayWithSeveralNull_29> |
+                 store::assign,
+             encode::value>>(fmt, input);
+  if (case_id == "imp_json_y_number")
+    return dispatch_format<v::Array<v::Float64>>(fmt, input);
+  if (case_id == "imp_json_y_object")
+    return dispatch_format<Case_ImpJsonYObject_30>(fmt, input);
+  if (case_id == "imp_toml_array_array_subtables")
+    return dispatch_format<Case_ImpTomlArrayArraySubtables_31>(fmt, input);
+  if (case_id == "imp_toml_array_bool")
+    return dispatch_format<Case_ImpTomlArrayBool_34>(fmt, input);
+  if (case_id == "imp_toml_array_empty")
+    return dispatch_format<Case_ImpTomlArrayEmpty_35>(fmt, input);
+  if (case_id == "imp_toml_array_hetergeneous")
+    return dispatch_format<Case_ImpTomlArrayHetergeneous_36>(fmt, input);
+  if (case_id == "imp_toml_array_mixed_int_array")
+    return dispatch_format<Case_ImpTomlArrayMixedIntArray_38>(fmt, input);
+  if (case_id == "imp_toml_array_mixed_int_float")
+    return dispatch_format<Case_ImpTomlArrayMixedIntFloat_40>(fmt, input);
+  if (case_id == "imp_toml_array_mixed_int_string")
+    return dispatch_format<Case_ImpTomlArrayMixedIntString_42>(fmt, input);
+  if (case_id == "imp_toml_array_mixed_string_table")
+    return dispatch_format<Case_ImpTomlArrayMixedStringTable_44>(fmt, input);
+  if (case_id == "imp_cbor_vec_53") return dispatch_format<v::Bytes>(fmt, input);
+  if (case_id == "imp_cbor_vec_62")
+    return dispatch_format<v::Array<v::Int64>>(fmt, input);
+  if (case_id == "imp_cbor_vec_64")
+    return dispatch_format<
+        Elem<scan::array | decode::to<Case_ImpCborVec64_49> | store::assign,
+             encode::value>>(fmt, input);
+  if (case_id == "imp_cbor_vec_66")
+    return dispatch_format<v::Mapping<v::String, v::Int64>>(fmt, input);
+  if (case_id == "imp_cbor_vec_67")
+    return dispatch_format<v::Mapping<v::Int64, v::Int64>>(fmt, input);
+  if (case_id == "imp_cbor_vec_68")
+    return dispatch_format<Case_ImpCborVec68_50>(fmt, input);
+  if (case_id == "imp_cbor_vec_69")
+    return dispatch_format<
+        Elem<scan::array | decode::to<Case_ImpCborVec69_51> | store::assign,
+             encode::value>>(fmt, input);
+  if (case_id == "imp_cbor_vec_70")
+    return dispatch_format<Case_ImpCborVec70_53>(fmt, input);
+  if (case_id == "imp_msgpack_12_binary_0")
+    return dispatch_format<v::Bytes>(fmt, input);
+  if (case_id == "imp_msgpack_40_array_0")
+    return dispatch_format<v::Array<v::Int64>>(fmt, input);
+  if (case_id == "imp_msgpack_40_array_4")
+    return dispatch_format<v::Array<v::String>>(fmt, input);
+  if (case_id == "imp_msgpack_41_map_0")
+    return dispatch_format<v::Mapping<v::String, v::Int64>>(fmt, input);
+  if (case_id == "imp_msgpack_41_map_1")
+    return dispatch_format<Case_ImpMsgpack41Map1_54>(fmt, input);
+  if (case_id == "imp_msgpack_41_map_2")
+    return dispatch_format<Case_ImpMsgpack41Map2_55>(fmt, input);
+  if (case_id == "imp_msgpack_42_nested_0")
+    return dispatch_format<v::Array<v::Array<v::Int64>>>(fmt, input);
+  if (case_id == "imp_msgpack_42_nested_1")
+    return dispatch_format<v::Array<v::Mapping<v::String, v::Int64>>>(fmt,
+                                                                      input);
+  if (case_id == "imp_bson_document_0")
+    return dispatch_format<Case_ImpBsonDocument0_56>(fmt, input);
+  if (case_id == "imp_bson_document_1")
+    return dispatch_format<Case_ImpBsonDocument1_57>(fmt, input);
+  if (case_id == "imp_bson_array_0")
+    return dispatch_format<Case_ImpBsonArray0_59>(fmt, input);
+  if (case_id == "imp_bson_boolean_0")
+    return dispatch_format<Case_ImpBsonBoolean0_60>(fmt, input);
+  if (case_id == "imp_bson_int64_0")
+    return dispatch_format<Case_ImpBsonInt640_61>(fmt, input);
+  if (case_id == "imp_bson_double_0")
+    return dispatch_format<Case_ImpBsonDouble0_62>(fmt, input);
+  if (case_id == "imp_bson_string_0")
+    return dispatch_format<Case_ImpBsonString0_63>(fmt, input);
+  if (case_id == "imp_bson_null_0")
+    return dispatch_format<Case_ImpBsonNull0_64>(fmt, input);
+  if (case_id == "imp_yaml_229q")
+    return dispatch_format<v::Array<
+        Elem<scan::object | decode::to<Case_ImpYaml229q_Elem_65> | store::assign,
+             encode::value>>>(fmt, input);
+  if (case_id == "imp_yaml_26dv")
+    return dispatch_format<Case_ImpYaml26dv_66>(fmt, input);
+  if (case_id == "imp_yaml_2auy")
+    return dispatch_format<
+        Elem<scan::array | decode::to<Case_ImpYaml2auy_72> | store::assign,
+             encode::value>>(fmt, input);
+  if (case_id == "imp_yaml_2ebw")
+    return dispatch_format<Case_ImpYaml2ebw_73>(fmt, input);
+  if (case_id == "imp_yaml_2sxe")
+    return dispatch_format<Case_ImpYaml2sxe_74>(fmt, input);
+  if (case_id == "imp_yaml_2xxw")
+    return dispatch_format<Case_ImpYaml2xxw_75>(fmt, input);
+  if (case_id == "imp_yaml_33x3")
+    return dispatch_format<v::Array<v::Int64>>(fmt, input);
+  if (case_id == "imp_yaml_36f6")
+    return dispatch_format<Case_ImpYaml36f6_76>(fmt, input);
   std::cerr << "unknown case_id: " << case_id << "\n";
   return 1;
 }
