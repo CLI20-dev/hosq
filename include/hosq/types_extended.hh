@@ -20,22 +20,22 @@ using Extension = detail::ScalarValue<decode::msgpack_extension>;
 }  // namespace hosq::types::value
 
 namespace hosq::types {
-template <StringLiteral K>
-using Instant = detail::ScalarField<K, decode::instant>;
-template <StringLiteral K>
-using OffsetDateTime = detail::ScalarField<K, decode::offset_date_time>;
-template <StringLiteral K>
-using LocalDateTime = detail::ScalarField<K, decode::local_date_time>;
-template <StringLiteral K>
-using LocalDate = detail::ScalarField<K, decode::local_date>;
-template <StringLiteral K>
-using LocalTime = detail::ScalarField<K, decode::local_time>;
-template <StringLiteral K>
-using Decimal128 = detail::ScalarField<K, decode::decimal128>;
-template <StringLiteral K>
-using ObjectId = detail::ScalarField<K, decode::object_id>;
-template <StringLiteral K>
-using BsonTimestamp = detail::ScalarField<K, decode::bson_timestamp>;
-template <StringLiteral K>
-using Extension = detail::ScalarField<K, decode::msgpack_extension>;
+template <StringLiteral K, auto... Opts>
+using Instant = detail::ScalarField<K, decode::instant, Opts...>;
+template <StringLiteral K, auto... Opts>
+using OffsetDateTime = detail::ScalarField<K, decode::offset_date_time, Opts...>;
+template <StringLiteral K, auto... Opts>
+using LocalDateTime = detail::ScalarField<K, decode::local_date_time, Opts...>;
+template <StringLiteral K, auto... Opts>
+using LocalDate = detail::ScalarField<K, decode::local_date, Opts...>;
+template <StringLiteral K, auto... Opts>
+using LocalTime = detail::ScalarField<K, decode::local_time, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Decimal128 = detail::ScalarField<K, decode::decimal128, Opts...>;
+template <StringLiteral K, auto... Opts>
+using ObjectId = detail::ScalarField<K, decode::object_id, Opts...>;
+template <StringLiteral K, auto... Opts>
+using BsonTimestamp = detail::ScalarField<K, decode::bson_timestamp, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Extension = detail::ScalarField<K, decode::msgpack_extension, Opts...>;
 }  // namespace hosq::types

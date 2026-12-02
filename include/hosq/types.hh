@@ -44,41 +44,42 @@ using Bytes = detail::ScalarValue<decode::bytes>;
 }  // namespace hosq::types::value
 
 namespace hosq::types {
-template <StringLiteral K, std::signed_integral T = std::int64_t>
-using Int = detail::ScalarField<K, decode::integer<T>>;
-template <StringLiteral K, std::unsigned_integral T = std::uint64_t>
+template <StringLiteral K, std::signed_integral T = std::int64_t, auto... Opts>
+using Int = detail::ScalarField<K, decode::integer<T>, Opts...>;
+template <StringLiteral K, std::unsigned_integral T = std::uint64_t,
+          auto... Opts>
   requires(!std::same_as<T, bool>)
-using Uint = detail::ScalarField<K, decode::unsigned_integer<T>>;
-template <StringLiteral K, std::floating_point T = double>
-using Float = detail::ScalarField<K, decode::floating<T>>;
-template <StringLiteral K>
-using Int8 = Int<K, std::int8_t>;
-template <StringLiteral K>
-using Int16 = Int<K, std::int16_t>;
-template <StringLiteral K>
-using Int32 = Int<K, std::int32_t>;
-template <StringLiteral K>
-using Int64 = Int<K>;
-template <StringLiteral K>
-using Uint8 = Uint<K, std::uint8_t>;
-template <StringLiteral K>
-using Uint16 = Uint<K, std::uint16_t>;
-template <StringLiteral K>
-using Uint32 = Uint<K, std::uint32_t>;
-template <StringLiteral K>
-using Uint64 = Uint<K>;
-template <StringLiteral K>
-using Float32 = Float<K, float>;
-template <StringLiteral K>
-using Float64 = Float<K>;
-template <StringLiteral K>
-using Bool = detail::ScalarField<K, decode::typed_boolean>;
-template <StringLiteral K>
-using Null = detail::ScalarField<K, decode::null>;
-template <StringLiteral K>
-using String = detail::ScalarField<K, detail::string_decoder>;
-template <StringLiteral K>
-using Bytes = detail::ScalarField<K, decode::bytes>;
+using Uint = detail::ScalarField<K, decode::unsigned_integer<T>, Opts...>;
+template <StringLiteral K, std::floating_point T = double, auto... Opts>
+using Float = detail::ScalarField<K, decode::floating<T>, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Int8 = Int<K, std::int8_t, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Int16 = Int<K, std::int16_t, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Int32 = Int<K, std::int32_t, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Int64 = Int<K, std::int64_t, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Uint8 = Uint<K, std::uint8_t, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Uint16 = Uint<K, std::uint16_t, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Uint32 = Uint<K, std::uint32_t, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Uint64 = Uint<K, std::uint64_t, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Float32 = Float<K, float, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Float64 = Float<K, double, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Bool = detail::ScalarField<K, decode::typed_boolean, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Null = detail::ScalarField<K, decode::null, Opts...>;
+template <StringLiteral K, auto... Opts>
+using String = detail::ScalarField<K, detail::string_decoder, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Bytes = detail::ScalarField<K, decode::bytes, Opts...>;
 }  // namespace hosq::types
 
 #include "hosq/types_containers.hh"
