@@ -315,9 +315,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           if (type != "str" && type != "int" && type != "float" &&
               type != "bool" && type != "null" && type != "seq" &&
               type != "map") {
-            fail(ErrorCode::unsupported_feature, "unsupported YAML standard tag",
-                 offset);
-            return;
+            // Non-Core tags retain the node value for YAML-aware pipelines.
+            continue;
           }
         }
         if ((ev.token.type == TokenType::ObjectBegin &&

@@ -24,10 +24,10 @@ measure inputs that actually exercise HOSQ.
 
 The native suites use the original upstream inputs. The schema matrix imports values
 with distinct representable shapes from the same pinned sources and re-encodes
-them in each applicable format. For YAML, `yaml-known-rejections.txt` lists
-valid inputs with a single JSON expectation that the reader currently rejects.
-Any accepted input with a differing value fails the check.
-CI reports changes to that list and rejects newly accepted invalid inputs.
+them in each applicable format. For YAML, CI requires every valid input with a single JSON reference
+to match its expected value and every marked invalid input to be rejected.
+For inputs without a single JSON reference the checker reports how many the
+reader accepts and rejects.
 
 ## Running via Nix
 

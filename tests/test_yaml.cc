@@ -181,20 +181,22 @@ struct ReadTaggedInteger {
   }
 };
 
-TEST(YamlReader, PipelineCanReadOrIgnoreApplicationTags) {
+TEST(YamlReader, PipelineCanReadOrIgnoreNonCoreTags) {
   using Tagged = Elem<scan::scalar | decode::number<int> |
                           step<ReadTaggedInteger> | store::assign,
                       noop_encoder>;
-  constexpr std::string_view input = "[&d !meter 3, *d, 4, !!int 5]";
+  constexpr std::string_view input = "[&d !meter 3, *d, 4, !!int 5, !!units 6]";
   types::value::Array<Tagged> tagged;
   ASSERT_FALSE(parse<yaml::Reader<>>(tagged, input));
-  EXPECT_EQ(
-      tagged.value(),
-      (std::vector<std::pair<std::string, int>>{
-          {"!meter", 3}, {"!meter", 3}, {"", 4}, {"tag:yaml.org,2002:int", 5}}));
+  EXPECT_EQ(tagged.value(), (std::vector<std::pair<std::string, int>>{
+                                {"!meter", 3},
+                                {"!meter", 3},
+                                {"", 4},
+                                {"tag:yaml.org,2002:int", 5},
+                                {"tag:yaml.org,2002:units", 6}}));
   types::value::Array<types::value::Int<int>> plain;
   ASSERT_FALSE(parse<yaml::Reader<>>(plain, input));
-  EXPECT_EQ(plain.value(), (std::vector<int>{3, 3, 4, 5}));
+  EXPECT_EQ(plain.value(), (std::vector<int>{3, 3, 4, 5, 6}));
 }
 
 TEST(YamlReader, PipelineReceivesExpandedTagsFromDocumentHandles) {
@@ -266,14 +268,31 @@ TEST(YamlReader, CollectionTagsFollowTheOpeningEventThroughRollback) {
   EXPECT_TRUE(state.tag.empty());
 }
 
-TEST(YamlReader, RejectsUnsupportedTagsAndInvalidTaggedValues) {
+TEST(YamlReader, ExposesNonCoreTagsWithTheirOriginalNodeKinds) {
   yaml::Reader<> reader;
   yaml::Reader<>::state_type state;
-  for (const auto input : {"!!timestamp 2025-01-01", "!!set {a}",
-                           "!!omap [a: b]", "!!binary SGk="}) {
+  struct Case {
+    std::string_view input;
+    std::string_view tag;
+    TokenType kind;
+  };
+  for (const auto& [input, tag, kind] :
+       {Case{"!!set {a}", "tag:yaml.org,2002:set", TokenType::ObjectBegin},
+        Case{"!!omap [a: b]", "tag:yaml.org,2002:omap", TokenType::ArrayBegin},
+        Case{"!!binary SGk=", "tag:yaml.org,2002:binary", TokenType::Scalar},
+        Case{"!!timestamp 2025-01-01", "tag:yaml.org,2002:timestamp",
+             TokenType::Scalar}}) {
     reader.reset(state, input);
-    EXPECT_EQ(state.failure.code, ErrorCode::unsupported_feature) << input;
+    ASSERT_FALSE(state.failure) << input;
+    ASSERT_TRUE(reader.next_token(state));
+    EXPECT_EQ(state.tag, tag);
+    EXPECT_EQ(state.token.type, kind);
   }
+}
+
+TEST(YamlReader, RejectsInvalidTaggedValues) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
   for (const auto input :
        {"!!bool 1", "!!int 2.5", "!!float 0xFF", "!!str [1]", "!!map [1]",
         "!!seq {}", "!!null no", "!!int !!str 1", "!!int &a\n!!str 1",
