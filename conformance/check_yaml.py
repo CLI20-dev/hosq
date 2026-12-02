@@ -7,6 +7,7 @@
 import argparse
 import json
 import math
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -98,13 +99,56 @@ def check_interop(probe: Path):
     return len(docs), failures
 
 
+def reference_nodes(lines):
+    """Project upstream events onto the reader's expanded node stream."""
+    nodes = []
+    anchors = {}
+    ends = {}
+    containers = []
+    escapes = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "\\": "\\"}
+    for line in lines:
+        kind = line[:4]
+        if kind in ("+STR", "-STR", "+DOC", "-DOC"):
+            continue
+        if kind == "=ALI":
+            begin = anchors[line.removeprefix("=ALI *")]
+            nodes.extend(nodes[begin:ends[begin]])
+            continue
+        if kind in ("-SEQ", "-MAP"):
+            nodes.append([kind, ""])
+            begin, anchor = containers.pop()
+        else:
+            match = re.fullmatch(
+                r"(\+MAP|\+SEQ|=VAL)(?: \[\]| \{\})?(?: &(\S+))?(?: <([^>]+)>)?"
+                r"(?: ([:'\"|>])(.*))?", line
+            )
+            if not match:
+                raise ValueError(f"unknown upstream YAML event {line!r}")
+            kind, anchor, tag, style, scalar = match.groups()
+            begin = len(nodes)
+            if anchor:
+                anchors[anchor] = begin
+            node = [kind, tag or ""]
+            nodes.append(node)
+            if kind != "=VAL":
+                containers.append((begin, anchor))
+                continue
+            if style is None:
+                raise ValueError(f"missing scalar style in {line!r}")
+            node.append(re.sub(r"\\(.)", lambda m: escapes[m[1]], scalar))
+        if anchor:
+            ends[begin] = len(nodes)
+    return nodes
+
+
 def check_yaml_test_suite(probe: Path, corpus: Path):
     # Locate all test directories containing in.yaml.
     cases = sorted(p.parent for p in corpus.rglob("in.yaml"))
     valid_pass = 0
     valid_rejected = set()
-    no_reference_accepted = 0
-    no_reference_rejected = 0
+    event_matches = 0
+    stream_accepted = 0
+    stream_rejected = 0
     mismatches = set()
     error_rejected = 0
     invalid_failures = []
@@ -119,27 +163,35 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
         res = run_probe(probe, "yaml-decode", raw)
         if is_error:
             error_total += 1
-        if res.returncode < 0:
-            crashes.append((case_id, f"signal {-res.returncode}"))
+        if res.returncode not in (0, 1):
+            crashes.append((case_id, f"unexpected exit {res.returncode}"))
             continue
         if is_error:
             if res.returncode == 1:
                 error_rejected += 1
             else:
-                reason = "accepted" if res.returncode == 0 else f"unexpected exit {res.returncode}"
-                invalid_failures.append((case_id, reason))
+                invalid_failures.append((case_id, "accepted"))
             continue
         try:
-            expected_text = json_file.read_text(encoding="utf-8").strip()
-            expected = json.loads(expected_text)
+            expected = json.loads(json_file.read_text(encoding="utf-8"))
         except (FileNotFoundError, json.JSONDecodeError):
-            # Cases without a single JSON reference still exercise the reader.
-            if res.returncode == 0:
-                no_reference_accepted += 1
-            elif res.returncode == 1:
-                no_reference_rejected += 1
+            lines = (case_dir / "test.event").read_text(encoding="utf-8").splitlines()
+            if sum(line.startswith("+DOC") for line in lines) != 1:
+                if res.returncode:
+                    stream_rejected += 1
+                else:
+                    stream_accepted += 1
+                continue
+            if res.returncode:
+                valid_rejected.add(case_id)
+                continue
+            events = run_probe(probe, "yaml-events", raw)
+            if events.returncode:
+                crashes.append((case_id, f"event probe exit {events.returncode}"))
+            elif [json.loads(line) for line in events.stdout.splitlines()] == reference_nodes(lines):
+                event_matches += 1
             else:
-                crashes.append((case_id, f"unexpected exit {res.returncode}"))
+                mismatches.add(case_id)
             continue
         if case_id == "UGM3":
             # Both YAML prices have a .00 suffix. The upstream JSON drops it.
@@ -148,8 +200,6 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
                 product["price"] = float(product["price"])
         if res.returncode == 1:
             valid_rejected.add(case_id)
-        elif res.returncode != 0:
-            crashes.append((case_id, f"unexpected exit {res.returncode}"))
         elif equal(untag(json.loads(res.stdout)), expected):
             valid_pass += 1
         else:
@@ -160,8 +210,9 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
         "valid_pass": valid_pass,
         "valid_rejected": valid_rejected,
         "mismatches": mismatches,
-        "no_reference_accepted": no_reference_accepted,
-        "no_reference_rejected": no_reference_rejected,
+        "event_matches": event_matches,
+        "stream_accepted": stream_accepted,
+        "stream_rejected": stream_rejected,
         "error_rejected": error_rejected,
         "error_total": error_total,
         "invalid_failures": invalid_failures,
@@ -184,11 +235,12 @@ def main():
     )
     print(
         f"YAML yaml-test-suite ({suite['total_cases']} cases): "
-        f"valid single-doc matched={suite['valid_pass']}, "
+        f"valid single-doc matched={suite['valid_pass'] + suite['event_matches']} "
+        f"(JSON values={suite['valid_pass']}, node streams={suite['event_matches']}), "
         f"valid rejected={len(suite['valid_rejected'])}, value mismatches={len(suite['mismatches'])}, "
         f"error-cases rejected={suite['error_rejected']}/{suite['error_total']}, "
-        f"no single JSON reference (accepted={suite['no_reference_accepted']}, "
-        f"rejected={suite['no_reference_rejected']}), crashes={len(suite['crashes'])}"
+        f"empty or multi-document streams (accepted={suite['stream_accepted']}, "
+        f"rejected={suite['stream_rejected']}), crashes={len(suite['crashes'])}"
     )
 
     rejected = suite["valid_rejected"]
