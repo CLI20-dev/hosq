@@ -393,6 +393,53 @@ TEST(YamlReader, ExplicitKeysPreserveSiblingIndentation) {
   EXPECT_EQ(*rows.value()[0].present, 42);
 }
 
+TEST(YamlReader, ReadsBlockCollectionKeysIntoTypedMappings) {
+  using List = types::value::Array<types::value::String>;
+  using Row = types::value::Mapping<List, List>;
+  types::value::Array<Row> rows;
+  const auto err = parse<yaml::Reader<>>(rows,
+                                         "- &outer\n"
+                                         "  &key [&leaf a, *leaf]: *key\n"
+                                         "  [b]: [*leaf]\n"
+                                         "  ?\n"
+                                         "  - c\n"
+                                         "  : [d]\n"
+                                         "- *outer\n");
+  ASSERT_FALSE(err) << err.detail;
+  ASSERT_EQ(rows.value().size(), 2U);
+  for (const auto& row : rows.value()) {
+    using Values = std::vector<std::string>;
+    EXPECT_EQ(row.entries(),
+              (std::vector<std::pair<Values, Values>>{
+                  {{"a", "a"}, {"a", "a"}}, {{"b"}, {"a"}}, {{"c"}, {"d"}}}));
+  }
+}
+
+TEST(YamlReader, DistinguishesCollectionKeysFromStandaloneNodes) {
+  yaml::Reader<2> reader;
+  yaml::Reader<2>::state_type state;
+  auto error = [&](std::string_view input) {
+    reader.reset(state, input);
+    return state.failure.code;
+  };
+  EXPECT_EQ(error("[']:', {a: b}] # standalone"), ErrorCode::ok);
+  EXPECT_EQ(error("!outer\n!key [a]: b"), ErrorCode::ok);
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_EQ(state.tag, "!outer");
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_EQ(state.tag, "!key");
+  EXPECT_EQ(error("!outer\n!inner [a]"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("&outer\n&inner [a]"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("[[x]]: y"), ErrorCode::depth_limit_exceeded);
+  EXPECT_EQ(error("[x,\n y]: z"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("? [x,\n y]\n: z"), ErrorCode::ok);
+  EXPECT_EQ(error("a: b\n\t[c]: d"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("--- [x]: y"), ErrorCode::unexpected_token);
+  const std::string limit(1022, 'x');
+  EXPECT_EQ(error("[" + limit + "]: y"), ErrorCode::ok);
+  EXPECT_EQ(error("[" + limit + "x]: y"), ErrorCode::invalid_token);
+}
+
 TEST(YamlReader, EmptyExplicitKeyAtEndOfInput) {
   types::value::Mapping<types::value::Null, types::value::Null> mapping;
   ASSERT_FALSE(parse<yaml::Reader<>>(mapping, "?"));
