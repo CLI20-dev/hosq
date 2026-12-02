@@ -3,7 +3,8 @@
 HOSQ is a C++20 header-only library for decoding structured input into typed
 schemas without first constructing a general-purpose DOM. Common
 `hosq::types` describe integers, strings, arrays, and maps once; JSON,
-BSON, MessagePack, and TOML readers and writers handle their wire formats.
+MessagePack, BSON, CBOR, FlexBuffers, TOML, and YAML readers and writers
+handle their wire formats.
 Custom scanning, decoding, validation, and storage pipelines remain available
 when an application needs more control.
 
@@ -609,11 +610,14 @@ be partial after any error and must not be treated as a complete document.
 The following C++20 readers implement the same token, checkpoint, and schema
 API as the JSON readers:
 
-| Header | Reader | Input |
-| --- | --- | --- |
-| `hosq/msgpack/reader.hh` | `hosq::msgpack::Reader<>` | `std::string_view` of binary bytes |
-| `hosq/bson/reader.hh` | `hosq::bson::Reader<>` | `std::string_view` of binary bytes |
-| `hosq/toml/reader.hh` | `hosq::toml::Reader<>` | UTF-8 `std::string_view` |
+| Format | Reader Header / Type | Writer Header / Type | Input |
+| --- | --- | --- | --- |
+| MessagePack | `hosq/msgpack/reader.hh` (`hosq::msgpack::Reader<>`) | `hosq/msgpack/writer.hh` (`hosq::msgpack::Writer<>`) | `std::string_view` of binary bytes |
+| BSON | `hosq/bson/reader.hh` (`hosq::bson::Reader<>`) | `hosq/bson/writer.hh` (`hosq::bson::Writer<>`) | `std::string_view` of binary bytes |
+| CBOR (RFC 8949) | `hosq/cbor/reader.hh` (`hosq::cbor::Reader<>`) | `hosq/cbor/writer.hh` (`hosq::cbor::Writer<>`) | `std::string_view` of binary bytes |
+| FlexBuffers | `hosq/flexbuffers/reader.hh` (`hosq::flexbuffers::Reader<>`) | `hosq/flexbuffers/writer.hh` (`hosq::flexbuffers::Writer<>`) | `std::string_view` of binary bytes |
+| TOML 1.0 | `hosq/toml/reader.hh` (`hosq::toml::Reader<>`) | `hosq/toml/writer.hh` (`hosq::toml::Writer<>`) | UTF-8 `std::string_view` |
+| YAML 1.2 | `hosq/yaml/reader.hh` (`hosq::yaml::Reader<>`) | `hosq/yaml/writer.hh` (`hosq::yaml::Writer<>`) | UTF-8 `std::string_view` |
 
 For example, replace `json::FastReader<>` in `decode_document_into` with
 `msgpack::Reader<>` to decode a MessagePack object into the same schema.
@@ -857,6 +861,29 @@ ctest --test-dir build
 ```
 
 The [strict JSON corpus check](tests/json_corpus/README.md) runs pinned JSONTestSuite fixtures against both DOMs and independently parses numeric array output.
+
+### Supported formats and external verification
+
+External conformance corpora and cross-library interoperability checks live in
+[`conformance/`](conformance/README.md) (kept separate from `tests/`) and run
+together in the reproducible Nix check `nix flake check`
+(`checks.format-conformance`):
+
+| Format | External Spec Corpus | Independent Reference Interop | Latest Verified Result |
+| --- | --- | --- | --- |
+| **JSON** | `nst/JSONTestSuite` (`tests/json_corpus/`) | Python `json`, `yyjson` | Strict corpus & writer checks pass |
+| **TOML 1.0** | `toml-lang/toml-test` (`ff49d10`) | Python `tomllib` | `208` valid, `501` invalid, `0` failures; `19` writer fixtures |
+| **MessagePack** | — | Python `msgpack` (exact wire bytes + decoded values) | `49` writer fixtures + unit tests pass |
+| **BSON** | — | `PyMongo` `bson` (exact wire bytes + decoded values) | `20` writer fixtures + unit tests pass |
+| **CBOR (RFC 8949)** | `cbor/test-vectors` `appendix_a.json` (`aba89b6`) | Python `cbor2` (bidirectional) | `74/74` supported passed (`8` expected-unsupported: bignums, indefinite strings, unassigned simples); `4/4` `cbor2` interop |
+| **FlexBuffers** | — | Google `flatbuffers.flexbuffers` (bidirectional) | `10/10` bidirectional interop cases pass |
+| **YAML 1.2** | `yaml/yaml-test-suite` `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | `5/5` `PyYAML` interop; `105` single-doc suite matches, `61/94` error cases rejected, `0` crashes (anchors/aliases, custom tags, multi-doc streams currently unsupported) |
+
+To run all external conformance and interoperability checks via Nix:
+
+```sh
+nix flake check
+```
 
 ### TOML corpus verification
 
