@@ -1009,4 +1009,13 @@ auto decode_document_into(T& t, typename R::input_type input,
   return decoder.decode_document(t, input, options);
 }
 
+/// Concise alias for decode_document_into.
+template <ReaderConcept R, class T>
+  requires detail::RequiredDecoderAcceptableT<T>
+[[nodiscard]]
+auto parse(T& t, typename R::input_type input, DecodeOptions options = {})
+    -> Error {
+  return decode_document_into<R>(t, input, options);
+}
+
 }  // namespace hosq
