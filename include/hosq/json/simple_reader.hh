@@ -665,6 +665,12 @@ struct ReaderErrorAccess<json::SimpleReader> {
     state.error = error;
   }
 };
+
+template <class R>
+  requires(reader_traits_t<R>::format == Format::json)
+struct DiagnosticReplayReader<R> {
+  using type = json::SimpleReader;
+};
 }  // namespace detail
 
 static_assert(ReaderConcept<json::SimpleReader>);

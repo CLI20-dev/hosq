@@ -9,6 +9,8 @@
 #include "hosq/detail/utf8.hh"
 #include "hosq/error.hh"
 #include "hosq/pipeline.hh"
+#include "hosq/reader_base.hh"
+#include "hosq/string_literal.hh"
 
 namespace hosq::validate {
 

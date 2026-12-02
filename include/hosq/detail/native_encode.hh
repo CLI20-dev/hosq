@@ -1,10 +1,10 @@
 #pragma once
 
-#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -14,13 +14,12 @@
 #include <variant>
 
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/decimal_fraction.hh"
 #include "hosq/detail/input_view.hh"
 #include "hosq/detail/type_traits.hh"
 #include "hosq/detail/utf8.hh"
 #include "hosq/extended_value_types.hh"
 #include "hosq/fwd.hh"
-#include "hosq/json/detail/decimal_fraction.hh"
-#include "hosq/json/string_codec.hh"
 #include "hosq/map.hh"
 #include "hosq/mapping_value.hh"
 #include "hosq/string_literal.hh"
@@ -60,7 +59,7 @@ auto encode_json_scalar(W& writer, std::string_view value, bool string) -> bool 
        static_cast<std::uint8_t>(string ? JsonTokenContext::string
                                         : JsonTokenContext::literal)});
   if (::hosq::detail::writer_error(writer)) return false;
-  std::copy(value.begin(), value.end(), buffer.data());
+  if (!value.empty()) std::memcpy(buffer.data(), value.data(), value.size());
   return writer.commit(value.size());
 }
 // A formatted literal is backed by the conversion buffer or a string literal.
@@ -72,8 +71,43 @@ auto encode_json_literal(W& writer, std::string_view text) -> bool {
     return encode_json_scalar(writer, text, false);
 }
 inline auto escaped_string_body(std::string_view value) -> std::string {
+  static constexpr char hex[] = "0123456789abcdef";
   std::string out;
-  json::string_codec::append_escaped_body(out, value);
+  out.reserve(value.size());
+  for (unsigned char c : value) {
+    switch (c) {
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\b':
+        out += "\\b";
+        break;
+      case '\f':
+        out += "\\f";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      default:
+        if (c < 0x20) {
+          out += "\\u00";
+          out.push_back(hex[c >> 4]);
+          out.push_back(hex[c & 0x0f]);
+        } else {
+          out.push_back(static_cast<char>(c));
+        }
+        break;
+    }
+  }
   return out;
 }
 

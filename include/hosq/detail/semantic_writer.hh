@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <array>
 #include <bit>
 #include <charconv>
@@ -89,7 +88,8 @@ class SemanticWriter {
     return true;
   }
   auto room(std::size_t count) -> bool {
-    const auto limit = std::min(MaxOutput, output_.max_size());
+    const auto limit =
+        MaxOutput < output_.max_size() ? MaxOutput : output_.max_size();
     if (output_.size() > limit || count > limit - output_.size())
       return fail(ErrorCode::output_too_large, "writer output limit");
     return true;
