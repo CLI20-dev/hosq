@@ -40,6 +40,8 @@ struct FieldMeta {
   bool positional = false;
   ValueKind kind = ValueKind::Auto;
   ValueKind elem_kind = ValueKind::Auto;
+  std::array<std::string_view, 8> aliases{};
+  std::size_t alias_count = 0;
 };
 
 template <class T>
@@ -139,6 +141,25 @@ struct SchemaTraits<Schema> {
               m.short_name = field_short_name<Raw>();
               m.positional = field_is_positional<Raw>();
               m.description = field_description<Raw>();
+              if constexpr (::hosq::detail::has_field_aliases_v<Raw>) {
+                constexpr auto& lits =
+                    ::hosq::detail::FieldAliases<Raw>::literals;
+                constexpr std::size_t AC =
+                    ::hosq::detail::FieldAliases<Raw>::count;
+                [&]<std::size_t... A>(std::index_sequence<A...>) {
+                  (
+                      [&] {
+                        const std::string_view av = std::get<A>(lits).view();
+                        if (m.alias_count < m.aliases.size()) {
+                          m.aliases[m.alias_count++] = av;
+                        }
+                        if (m.short_name == '\0' && av.size() == 1) {
+                          m.short_name = av[0];
+                        }
+                      }(),
+                      ...);
+                }(std::make_index_sequence<AC>{});
+              }
               if constexpr (requires {
                               typename Entry::value_type::storage_type;
                             }) {
@@ -275,8 +296,8 @@ auto help(std::string_view program, std::string_view summary = "")
 /// short option aliases (-p / -vj4), typed array coercion, and positional
 /// argument routing.
 template <class Schema = void, std::size_t MaxDepth = 64>
-class Reader : public ReaderBase<Reader<Schema, MaxDepth>>,
-               public ::hosq::detail::NativeReaderAccess {
+class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>>,
+                    public ::hosq::detail::NativeReaderAccess {
   using C = ::hosq::detail::NativeContext;
   using Traits = detail::SchemaTraits<Schema>;
 
@@ -394,15 +415,16 @@ class Reader : public ReaderBase<Reader<Schema, MaxDepth>>,
           }
         }
         const auto* meta = find_by_key(key);
+        const std::string_view target_key = meta ? meta->key : key;
         const auto kind = meta ? meta->kind : detail::ValueKind::Auto;
         const auto ekind = meta ? meta->elem_kind : detail::ValueKind::Auto;
         if (has_eq) {
-          if (!assign_path(root, key, eq_val, arg.offset, kind, ekind, s))
+          if (!assign_path(root, target_key, eq_val, arg.offset, kind, ekind, s))
             return;
           continue;
         }
         if (kind == detail::ValueKind::Bool) {
-          if (!assign_path(root, key, "true", arg.offset,
+          if (!assign_path(root, target_key, "true", arg.offset,
                            detail::ValueKind::Bool, detail::ValueKind::Auto, s))
             return;
           continue;
@@ -412,11 +434,11 @@ class Reader : public ReaderBase<Reader<Schema, MaxDepth>>,
              args[i + 1].text.empty() || args[i + 1].text[0] != '-' ||
              looks_negative_number(args[i + 1].text))) {
           const auto& val_arg = args[++i];
-          if (!assign_path(root, key, val_arg.text, val_arg.offset, kind, ekind,
-                           s))
+          if (!assign_path(root, target_key, val_arg.text, val_arg.offset, kind,
+                           ekind, s))
             return;
         } else if (kind == detail::ValueKind::Auto) {
-          if (!assign_path(root, key, "true", arg.offset,
+          if (!assign_path(root, target_key, "true", arg.offset,
                            detail::ValueKind::Bool, detail::ValueKind::Auto, s))
             return;
         } else {
@@ -546,6 +568,9 @@ class Reader : public ReaderBase<Reader<Schema, MaxDepth>>,
       -> const detail::FieldMeta* {
     for (std::size_t i = 0; i < Traits::count; ++i) {
       if (Traits::fields[i].key == key) return &Traits::fields[i];
+      for (std::size_t a = 0; a < Traits::fields[i].alias_count; ++a) {
+        if (Traits::fields[i].aliases[a] == key) return &Traits::fields[i];
+      }
     }
     return nullptr;
   }
@@ -553,6 +578,12 @@ class Reader : public ReaderBase<Reader<Schema, MaxDepth>>,
   static auto find_by_short(char c) noexcept -> const detail::FieldMeta* {
     for (std::size_t i = 0; i < Traits::count; ++i) {
       if (Traits::fields[i].short_name == c) return &Traits::fields[i];
+      for (std::size_t a = 0; a < Traits::fields[i].alias_count; ++a) {
+        if (Traits::fields[i].aliases[a].size() == 1 &&
+            Traits::fields[i].aliases[a][0] == c) {
+          return &Traits::fields[i];
+        }
+      }
     }
     return nullptr;
   }
@@ -820,6 +851,9 @@ class Reader : public ReaderBase<Reader<Schema, MaxDepth>>,
     emit_scalar(node, s);
   }
 };
+
+template <class Schema = void>
+using Reader = BasicReader<Schema, 64>;
 }  // namespace hosq::cli
 
 namespace hosq::detail {
@@ -835,33 +869,36 @@ template <class E, char S, bool P, StringLiteral D>
 struct TryBase<cli::Field<E, S, P, D>> {
   using type = cli::Field<E, S, P, D>;
 };
+template <class E, char S, bool P, StringLiteral D>
+struct FieldAliases<cli::Field<E, S, P, D>> : FieldAliases<E> {};
 }  // namespace hosq::detail
 
 namespace hosq {
 template <class Schema, std::size_t N>
-struct ReaderTraits<cli::Reader<Schema, N>> {
+struct ReaderTraits<cli::BasicReader<Schema, N>> {
   static constexpr Format format = Format::cli;
   static constexpr bool is_binary_format = false;
 };
 
 namespace ext {
 template <class Schema, std::size_t N>
-struct DecodeNumber<cli::Reader<Schema, N>> : detail::NativeDecodeNumber {};
+struct DecodeNumber<cli::BasicReader<Schema, N>> : detail::NativeDecodeNumber {};
 template <class Schema, std::size_t N>
-struct DecodeNumberInto<cli::Reader<Schema, N>>
+struct DecodeNumberInto<cli::BasicReader<Schema, N>>
     : detail::NativeDecodeNumberInto {};
 template <class Schema, std::size_t N>
-struct DecodeBoolean<cli::Reader<Schema, N>> : detail::NativeDecodeBoolean {};
+struct DecodeBoolean<cli::BasicReader<Schema, N>> : detail::NativeDecodeBoolean {
+};
 
 template <class Schema, std::size_t N>
-struct DecodeStringView<cli::Reader<Schema, N>> {
+struct DecodeStringView<cli::BasicReader<Schema, N>> {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const
       -> std::string_view {
     const auto& s = ctx.reader_state();
     if (s.token.context ==
         static_cast<std::uint8_t>(detail::NativeContext::string))
-      return cli::Reader<Schema, N>::current_string(s);
+      return cli::BasicReader<Schema, N>::current_string(s);
     detail::report_reader_error(
         ctx.reader(), s,
         {ErrorCode::type_mismatch, s.token.offset, "expected string"});
