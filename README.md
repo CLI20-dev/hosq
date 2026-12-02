@@ -882,7 +882,7 @@ together in the reproducible Nix check `nix flake check`
 | **BSON** | — | `PyMongo` `bson` (exact wire bytes + decoded values) | `20` writer fixtures + unit tests pass |
 | **CBOR (RFC 8949)** | [`cbor/test-vectors`](https://github.com/cbor/test-vectors) `appendix_a.json` (`aba89b6`) | Python `cbor2` (bidirectional) | `74/74` supported passed (`8` expected-unsupported: bignums, indefinite strings, unassigned simples); `4/4` `cbor2` interop |
 | **FlexBuffers** | — | Google `flatbuffers.flexbuffers` (bidirectional) | `10/10` bidirectional interop cases pass |
-| **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | `5/5` `PyYAML` interop; `112` single-doc suite matches, `60/94` error cases rejected, `0` crashes (anchors/aliases, custom tags, multi-doc streams currently unsupported) |
+| **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | `5/5` `PyYAML` interop; `117` single-doc suite matches, `94/94` error cases rejected, `0` crashes (anchors/aliases, custom tags, multi-doc streams currently unsupported) |
 | **CLI** | — | Cross-format schema parity with JSON / TOML / YAML (`tests/test_cli.cc`) | `9` unit test suites pass (long/short via `t::alias`, clusters, `--no-*`, positionals, dotted nesting, `from_argv`, `--help`) |
 
 #### Unified schema-driven round-trip & invalid matrix (`conformance/matrix/`)
