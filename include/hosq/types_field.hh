@@ -83,8 +83,9 @@ using OnceField =
 template <auto Decode>
 using ScalarValue = Elem<scan::scalar | Decode | store::assign, encode::value>;
 
-template <StringLiteral K, auto Decode>
-using ScalarField = OnceField<K, scan::scalar | Decode>;
+template <StringLiteral K, auto Decode,
+          FieldOptions Options = FieldOptions::none>
+using ScalarField = OnceField<K, scan::scalar | Decode, encode::value, Options>;
 
 }  // namespace detail
 
