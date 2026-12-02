@@ -871,13 +871,14 @@ together in the reproducible Nix check `nix flake check`
 
 | Format | External Spec Corpus | Independent Reference Interop | Latest Verified Result |
 | --- | --- | --- | --- |
-| **JSON** | `nst/JSONTestSuite` (`tests/json_corpus/`) | Python `json`, `yyjson` | Strict corpus & writer checks pass |
-| **TOML 1.0** | `toml-lang/toml-test` (`ff49d10`) | Python `tomllib` | `208` valid, `501` invalid, `0` failures; `19` writer fixtures |
+| **JSON** | [`nst/JSONTestSuite`](https://github.com/nst/JSONTestSuite) (`tests/json_corpus/`) | Python `json`, `yyjson` | Strict corpus & writer checks pass |
+| **TOML 1.0** | [`toml-lang/toml-test`](https://github.com/toml-lang/toml-test) (`ff49d10`) | Python `tomllib` | `208/208` valid accepted, `501/501` invalid rejected (`0` failures); `19` writer fixtures |
 | **MessagePack** | — | Python `msgpack` (exact wire bytes + decoded values) | `49` writer fixtures + unit tests pass |
 | **BSON** | — | `PyMongo` `bson` (exact wire bytes + decoded values) | `20` writer fixtures + unit tests pass |
-| **CBOR (RFC 8949)** | `cbor/test-vectors` `appendix_a.json` (`aba89b6`) | Python `cbor2` (bidirectional) | `74/74` supported passed (`8` expected-unsupported: bignums, indefinite strings, unassigned simples); `4/4` `cbor2` interop |
+| **CBOR (RFC 8949)** | [`cbor/test-vectors`](https://github.com/cbor/test-vectors) `appendix_a.json` (`aba89b6`) | Python `cbor2` (bidirectional) | `74/74` supported passed (`8` expected-unsupported: bignums, indefinite strings, unassigned simples); `4/4` `cbor2` interop |
 | **FlexBuffers** | — | Google `flatbuffers.flexbuffers` (bidirectional) | `10/10` bidirectional interop cases pass |
-| **YAML 1.2** | `yaml/yaml-test-suite` `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | `5/5` `PyYAML` interop; `105` single-doc suite matches, `61/94` error cases rejected, `0` crashes (anchors/aliases, custom tags, multi-doc streams currently unsupported) |
+| **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | `5/5` `PyYAML` interop; `105` single-doc suite matches, `61/94` error cases rejected, `0` crashes (anchors/aliases, custom tags, multi-doc streams currently unsupported) |
+| **CLI** | — | Cross-format schema parity with JSON / TOML / YAML (`tests/test_cli.cc`) | `9` unit test suites pass (long/short via `t::alias`, clusters, `--no-*`, positionals, dotted nesting, `from_argv`, `--help`) |
 
 To run all external conformance and interoperability checks via Nix:
 
