@@ -246,4 +246,15 @@ struct ReaderTraits {
 template <class R>
 using reader_traits_t = ReaderTraits<std::remove_cvref_t<R>>;
 
+namespace detail {
+template <class R>
+struct DiagnosticReplayReader {
+  using type = R;
+};
+
+template <class R>
+using diagnostic_replay_reader_t =
+    typename DiagnosticReplayReader<std::remove_cvref_t<R>>::type;
+}  // namespace detail
+
 }  // namespace hosq

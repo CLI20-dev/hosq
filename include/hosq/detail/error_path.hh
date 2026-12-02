@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "hosq/context.hh"
-#include "hosq/json/simple_reader.hh"
+#include "hosq/reader_base.hh"
 #include "hosq/scalar_codec.hh"
 
 namespace hosq::detail {
@@ -18,8 +18,7 @@ namespace hosq::detail {
 template <ReaderConcept R>
 auto locate_error_path(typename R::input_type input, std::size_t offset)
     -> ErrorPath {
-  using Replay = std::conditional_t<reader_traits_t<R>::format == Format::json,
-                                    json::SimpleReader, R>;
+  using Replay = diagnostic_replay_reader_t<R>;
   if constexpr (!std::default_initializable<Replay> ||
                 !std::default_initializable<typename Replay::state_type> ||
                 !std::constructible_from<typename Replay::input_type,
