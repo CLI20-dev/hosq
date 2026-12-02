@@ -57,11 +57,28 @@ struct no_commit {
   HOSQ_ALWAYS_INLINE auto operator()(std::size_t) const noexcept -> void {}
 };
 
+template <StringLiteral Key, char Terminator>
+struct terminated_key {
+  static constexpr auto value = [] {
+    constexpr auto k = Key.view();
+    std::array<char, k.size() + 1> buf{};
+    for (std::size_t i = 0; i < k.size(); ++i) buf[i] = k[i];
+    buf[k.size()] = Terminator;
+    return buf;
+  }();
+  static constexpr auto view() noexcept -> std::string_view {
+    return {value.data(), value.size()};
+  }
+};
+
 // Neither metadata nor candidate sets depend on callable types.
 template <StringLiteral... Keys>
 struct key_metadata {
   static constexpr std::array<std::string_view, sizeof...(Keys)> keys{
       Keys.view()...};
+  template <char Terminator>
+  static constexpr std::array<std::string_view, sizeof...(Keys)> terminated_keys{
+      terminated_key<Keys, Terminator>::view()...};
   static constexpr auto indices = [] {
     std::array<std::size_t, sizeof...(Keys)> result{};
     for (std::size_t i = 0; i < result.size(); ++i) result[i] = i;
@@ -176,43 +193,36 @@ struct trie_node {
 // clang-format on
 
 // Terminator == -1 matches the complete view. Otherwise a successful match
-// must be followed by that byte, and commits the reader before the handler.
-template <int Terminator, class Metadata, std::size_t Index, class Commit,
-          class Tuple>
-HOSQ_ALWAYS_INLINE auto match_leaf(std::string_view input, Tuple& handlers,
-                                   Commit& commit) -> bool {
-  constexpr auto key = Metadata::keys[Index];
+// must be followed by that byte. Key-only lookup does not depend on handler
+// or commit types, so one trie instantiation is shared across all callers.
+template <int Terminator, class Metadata, std::size_t Index>
+HOSQ_ALWAYS_INLINE auto match_leaf_index(std::string_view input) noexcept
+    -> std::size_t {
   if constexpr (Terminator < 0) {
-    if (input.size() != key.size()) return false;
+    constexpr auto key = Metadata::keys[Index];
+    if (input.size() != key.size()) return no_index;
     if constexpr (key.size() > 0) {
-      if (std::memcmp(input.data(), key.data(), key.size()) != 0) return false;
+      if (std::memcmp(input.data(), key.data(), key.size()) != 0)
+        return no_index;
     }
   } else {
-    constexpr auto terminated = [] {
-      constexpr auto k = Metadata::keys[Index];
-      std::array<char, k.size() + 1> buf{};
-      for (std::size_t i = 0; i < k.size(); ++i) buf[i] = k[i];
-      buf[k.size()] = static_cast<char>(Terminator);
-      return buf;
-    }();
-    if (input.size() < terminated.size() ||
-        std::memcmp(input.data(), terminated.data(), terminated.size()) != 0) {
-      return false;
+    constexpr auto term =
+        Metadata::template terminated_keys<static_cast<char>(Terminator)>[Index];
+    if (input.size() < term.size() ||
+        std::memcmp(input.data(), term.data(), term.size()) != 0) {
+      return no_index;
     }
   }
-  commit(key.size());
-  std::get<Index>(handlers)();
-  return true;
+  return Index;
 }
 
-template <int Terminator, class Metadata, std::size_t N, auto Indices,
-          class Commit, class Tuple>
-HOSQ_ALWAYS_INLINE auto dispatch(std::string_view input, Tuple& handlers,
-                                 Commit& commit) -> bool {
+template <int Terminator, class Metadata, std::size_t N, auto Indices>
+HOSQ_ALWAYS_INLINE auto find_index(std::string_view input) noexcept
+    -> std::size_t {
   if constexpr (Indices.size() == 0) {
-    return false;
+    return no_index;
   } else if constexpr (Indices.size() == 1) {
-    return match_leaf<Terminator, Metadata, Indices[0]>(input, handlers, commit);
+    return match_leaf_index<Terminator, Metadata, Indices[0]>(input);
   } else {
     using node = trie_node<Metadata, N, Indices>;
     constexpr std::size_t pos = node::split_pos;
@@ -226,52 +236,61 @@ HOSQ_ALWAYS_INLINE auto dispatch(std::string_view input, Tuple& handlers,
         }
       }();
       if (at_end) {
-        return match_leaf<Terminator, Metadata, node::terminal>(input, handlers,
-                                                                commit);
+        return match_leaf_index<Terminator, Metadata, node::terminal>(input);
       }
     }
-    if (pos >= input.size()) return false;
+    if (pos >= input.size()) return no_index;
     const auto byte = static_cast<unsigned char>(input[pos]);
     if constexpr (node::active_count <= 16) {
-      return [&]<std::size_t... I>(
-                 std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR -> bool {
-        bool matched = false;
-        (void)((byte == node::active_bytes[I] &&
-                ((matched = [&]() HOSQ_ALWAYS_INLINE_ATTR -> bool {
-                   constexpr auto next =
-                       node::template candidates<node::active_bytes[I]>;
-                   if constexpr (next.size() == 1) {
-                     return match_leaf<Terminator, Metadata, next[0]>(
-                         input, handlers, commit);
-                   } else {
-                     return dispatch<Terminator, Metadata, pos + 1, next>(
-                         input, handlers, commit);
-                   }
-                 }()),
-                 true)) ||
-               ...);
-        return matched;
-      }(std::make_index_sequence<node::active_count>{});
+      return
+          [&]<std::size_t... I>(
+              std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR -> std::size_t {
+            std::size_t found = no_index;
+            (void)((byte == node::active_bytes[I] &&
+                    ((found = [&]() HOSQ_ALWAYS_INLINE_ATTR -> std::size_t {
+                       constexpr auto next =
+                           node::template candidates<node::active_bytes[I]>;
+                       if constexpr (next.size() == 1) {
+                         return match_leaf_index<Terminator, Metadata, next[0]>(
+                             input);
+                       } else {
+                         return find_index<Terminator, Metadata, pos + 1, next>(
+                             input);
+                       }
+                     }()),
+                     true)) ||
+                   ...);
+            return found;
+          }(std::make_index_sequence<node::active_count>{});
     } else {
-#define HOSQ_META_BRANCH(C)                                                   \
-  case C: {                                                                   \
-    if constexpr (node::counts[C] != 0) {                                     \
-      constexpr auto next = node::template candidates<C>;                     \
-      if constexpr (next.size() == 1) {                                       \
-        return match_leaf<Terminator, Metadata, next[0]>(input, handlers,     \
-                                                         commit);             \
-      } else {                                                                \
-        return dispatch<Terminator, Metadata, pos + 1, next>(input, handlers, \
-                                                             commit);         \
-      }                                                                       \
-    }                                                                         \
-    return false;                                                             \
+#define HOSQ_META_BRANCH(C)                                            \
+  case C: {                                                            \
+    if constexpr (node::counts[C] != 0) {                              \
+      constexpr auto next = node::template candidates<C>;              \
+      if constexpr (next.size() == 1) {                                \
+        return match_leaf_index<Terminator, Metadata, next[0]>(input); \
+      } else {                                                         \
+        return find_index<Terminator, Metadata, pos + 1, next>(input); \
+      }                                                                \
+    }                                                                  \
+    return no_index;                                                   \
   }
       switch (byte) { HOSQ_META_DETAIL_BYTES(HOSQ_META_BRANCH) }
 #undef HOSQ_META_BRANCH
-      return false;
+      return no_index;
     }
   }
+}
+
+template <class Metadata, class Commit, class Tuple, std::size_t... I>
+HOSQ_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers,
+                                     Commit& commit, std::index_sequence<I...>)
+    -> bool {
+  if (idx == no_index) return false;
+  (void)((idx == I &&
+          (commit(Metadata::keys[I].size()), std::get<I>(handlers)(), true)) ||
+         ...);
+  return true;
 }
 
 #undef HOSQ_META_DETAIL_BYTES
@@ -285,8 +304,10 @@ HOSQ_ALWAYS_INLINE auto match(std::string_view input,
     -> bool {
   using metadata = detail::key_metadata<Keys...>;
   detail::no_commit commit;
-  return detail::dispatch<-1, metadata, 0, metadata::indices>(input, handlers,
-                                                              commit);
+  const std::size_t idx =
+      detail::find_index<-1, metadata, 0, metadata::indices>(input);
+  return detail::invoke_index<metadata>(
+      idx, handlers, commit, std::make_index_sequence<sizeof...(Keys)>{});
 }
 
 template <char Terminator, class Commit, StringLiteral... Keys, class... Fns>
@@ -294,8 +315,11 @@ HOSQ_ALWAYS_INLINE auto match_terminated(
     std::string_view input, std::tuple<Handler<Keys, Fns>...>& handlers,
     Commit commit) -> bool {
   using metadata = detail::key_metadata<Keys...>;
-  return detail::dispatch<static_cast<unsigned char>(Terminator), metadata, 0,
-                          metadata::indices>(input, handlers, commit);
+  const std::size_t idx =
+      detail::find_index<static_cast<unsigned char>(Terminator), metadata, 0,
+                         metadata::indices>(input);
+  return detail::invoke_index<metadata>(
+      idx, handlers, commit, std::make_index_sequence<sizeof...(Keys)>{});
 }
 
 }  // namespace hosq::meta
