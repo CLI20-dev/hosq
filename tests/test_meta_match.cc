@@ -169,6 +169,25 @@ TEST(MetaMatch, TerminatedCommitRunsOnceBeforeHandler) {
   EXPECT_EQ(called, 2);
 }
 
+TEST(MetaMatch, NulTerminatedLookupChoosesACompletePrefix) {
+  std::size_t selected = none;
+  auto handlers = std::tuple{meta::make_handler<"b">([&] { selected = 0; }),
+                             meta::make_handler<"abc">([&] { selected = 1; }),
+                             meta::make_handler<"a">([&] { selected = 2; }),
+                             meta::make_handler<"a\0b">([&] { selected = 3; })};
+  std::size_t committed = none;
+  auto commit = [&](std::size_t n) { committed = n; };
+  const std::string_view tail{"a\0b\0", 4};
+  EXPECT_TRUE(meta::match_terminated<'\0'>(tail, handlers, commit));
+  EXPECT_EQ(selected, 2u);
+  EXPECT_EQ(committed, 1u);
+  EXPECT_TRUE(meta::match(tail.substr(0, 3), handlers));
+  EXPECT_EQ(selected, 3u);
+  EXPECT_FALSE(meta::match_terminated<'\0'>("ab", handlers, commit));
+  EXPECT_EQ(committed, 1u);
+  EXPECT_EQ(selected, 3u);
+}
+
 TEST(MetaMatch, StatefulMoveOnlyHandlerIsNotCopiedAndExceptionsPropagate) {
   auto handlers = std::tuple{
       meta::make_handler<"key">([state = std::make_unique<int>(0)]() mutable {
