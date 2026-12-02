@@ -1,5 +1,31 @@
 {
-  "version": 1,
+  "version": 2,
+  "sources": {
+    "nst/JSONTestSuite": {
+      "url": "https://github.com/nst/JSONTestSuite",
+      "rev": "1ef36fa01286573e846ac449e8683f8833c5b26a"
+    },
+    "toml-lang/toml-test": {
+      "url": "https://github.com/toml-lang/toml-test",
+      "rev": "ff49d109861c1ad25af53f687f2aef19ab650600"
+    },
+    "cbor/test-vectors": {
+      "url": "https://github.com/cbor/test-vectors",
+      "rev": "aba89b653e484bc8573c22f3ff35641d79dfd8c1"
+    },
+    "yaml/yaml-test-suite": {
+      "url": "https://github.com/yaml/yaml-test-suite",
+      "rev": "6ad3d2c62885d82fc349026c136ef560838fdf3d"
+    },
+    "kawanet/msgpack-test-suite": {
+      "url": "https://github.com/kawanet/msgpack-test-suite",
+      "rev": "e04f6edeaae589c768d6b70fcce80aa786b7800e"
+    },
+    "mongodb/specifications": {
+      "url": "https://github.com/mongodb/specifications",
+      "rev": "4597fe9d19640643419df4c216403787a31f81e4"
+    }
+  },
   "cases": [
     {
       "id": "core_flat_primitives",
@@ -8,11 +34,36 @@
       "schema": {
         "type": "object",
         "fields": [
-          {"key": "name", "schema": {"type": "string"}},
-          {"key": "signed_val", "schema": {"type": "int64"}},
-          {"key": "unsigned_val", "schema": {"type": "uint64"}},
-          {"key": "ratio", "schema": {"type": "float64"}},
-          {"key": "active", "schema": {"type": "bool"}}
+          {
+            "key": "name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "signed_val",
+            "schema": {
+              "type": "int64"
+            }
+          },
+          {
+            "key": "unsigned_val",
+            "schema": {
+              "type": "uint64"
+            }
+          },
+          {
+            "key": "ratio",
+            "schema": {
+              "type": "float64"
+            }
+          },
+          {
+            "key": "active",
+            "schema": {
+              "type": "bool"
+            }
+          }
         ]
       },
       "data": {
@@ -30,27 +81,57 @@
       "schema": {
         "type": "object",
         "fields": [
-          {"key": "service", "schema": {"type": "string"}},
+          {
+            "key": "service",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "key": "cluster",
             "schema": {
               "type": "object",
               "fields": [
-                {"key": "region", "schema": {"type": "string"}},
+                {
+                  "key": "region",
+                  "schema": {
+                    "type": "string"
+                  }
+                },
                 {
                   "key": "primary",
                   "schema": {
                     "type": "object",
                     "fields": [
-                      {"key": "host", "schema": {"type": "string"}},
-                      {"key": "port", "schema": {"type": "uint64"}},
+                      {
+                        "key": "host",
+                        "schema": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "key": "port",
+                        "schema": {
+                          "type": "uint64"
+                        }
+                      },
                       {
                         "key": "limits",
                         "schema": {
                           "type": "object",
                           "fields": [
-                            {"key": "max_conn", "schema": {"type": "int64"}},
-                            {"key": "tls", "schema": {"type": "bool"}}
+                            {
+                              "key": "max_conn",
+                              "schema": {
+                                "type": "int64"
+                              }
+                            },
+                            {
+                              "key": "tls",
+                              "schema": {
+                                "type": "bool"
+                              }
+                            }
                           ]
                         }
                       }
@@ -59,7 +140,12 @@
                 },
                 {
                   "key": "tags",
-                  "schema": {"type": "array", "elem": {"type": "string"}}
+                  "schema": {
+                    "type": "array",
+                    "elem": {
+                      "type": "string"
+                    }
+                  }
                 }
               ]
             }
@@ -78,7 +164,11 @@
               "tls": true
             }
           },
-          "tags": ["prod", "edge", "v2"]
+          "tags": [
+            "prod",
+            "edge",
+            "v2"
+          ]
         }
       }
     },
@@ -96,11 +186,26 @@
               "elem": {
                 "type": "object",
                 "fields": [
-                  {"key": "id", "schema": {"type": "uint64"}},
-                  {"key": "name", "schema": {"type": "string"}},
+                  {
+                    "key": "id",
+                    "schema": {
+                      "type": "uint64"
+                    }
+                  },
+                  {
+                    "key": "name",
+                    "schema": {
+                      "type": "string"
+                    }
+                  },
                   {
                     "key": "scores",
-                    "schema": {"type": "array", "elem": {"type": "int64"}}
+                    "schema": {
+                      "type": "array",
+                      "elem": {
+                        "type": "int64"
+                      }
+                    }
                   }
                 ]
               }
@@ -110,18 +215,53 @@
             "key": "matrix",
             "schema": {
               "type": "array",
-              "elem": {"type": "array", "elem": {"type": "int64"}}
+              "elem": {
+                "type": "array",
+                "elem": {
+                  "type": "int64"
+                }
+              }
             }
           }
         ]
       },
       "data": {
         "users": [
-          {"id": 1, "name": "alice", "scores": [10, 20, 30]},
-          {"id": 2, "name": "bob", "scores": []},
-          {"id": 3, "name": "carol", "scores": [-5, 0, 99]}
+          {
+            "id": 1,
+            "name": "alice",
+            "scores": [
+              10,
+              20,
+              30
+            ]
+          },
+          {
+            "id": 2,
+            "name": "bob",
+            "scores": []
+          },
+          {
+            "id": 3,
+            "name": "carol",
+            "scores": [
+              -5,
+              0,
+              99
+            ]
+          }
         ],
-        "matrix": [[1, 2], [3, 4], []]
+        "matrix": [
+          [
+            1,
+            2
+          ],
+          [
+            3,
+            4
+          ],
+          []
+        ]
       }
     },
     {
@@ -131,14 +271,31 @@
       "schema": {
         "type": "object",
         "fields": [
-          {"key": "empty_str", "schema": {"type": "string"}},
-          {"key": "empty_ints", "schema": {"type": "array", "elem": {"type": "int64"}}},
+          {
+            "key": "empty_str",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "empty_ints",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "int64"
+              }
+            }
+          },
           {
             "key": "empty_map",
             "schema": {
               "type": "mapping",
-              "key": {"type": "string"},
-              "value": {"type": "int64"}
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "type": "int64"
+              }
             }
           }
         ]
@@ -160,12 +317,24 @@
             "key": "endpoints",
             "schema": {
               "type": "mapping",
-              "key": {"type": "string"},
+              "key": {
+                "type": "string"
+              },
               "value": {
                 "type": "object",
                 "fields": [
-                  {"key": "port", "schema": {"type": "uint64"}},
-                  {"key": "secure", "schema": {"type": "bool"}}
+                  {
+                    "key": "port",
+                    "schema": {
+                      "type": "uint64"
+                    }
+                  },
+                  {
+                    "key": "secure",
+                    "schema": {
+                      "type": "bool"
+                    }
+                  }
                 ]
               }
             }
@@ -174,8 +343,14 @@
       },
       "data": {
         "endpoints": {
-          "api": {"port": 443, "secure": true},
-          "metrics": {"port": 9090, "secure": false}
+          "api": {
+            "port": 443,
+            "secure": true
+          },
+          "metrics": {
+            "port": 9090,
+            "secure": false
+          }
         }
       }
     },
@@ -186,8 +361,25 @@
       "schema": {
         "type": "object",
         "fields": [
-          {"key": "id", "aliases": ["i", "uid"], "schema": {"type": "uint64"}},
-          {"key": "name", "aliases": ["n"], "schema": {"type": "string"}}
+          {
+            "key": "id",
+            "aliases": [
+              "i",
+              "uid"
+            ],
+            "schema": {
+              "type": "uint64"
+            }
+          },
+          {
+            "key": "name",
+            "aliases": [
+              "n"
+            ],
+            "schema": {
+              "type": "string"
+            }
+          }
         ]
       },
       "data": {
@@ -202,10 +394,30 @@
       "schema": {
         "type": "object",
         "fields": [
-          {"key": "japanese", "schema": {"type": "string"}},
-          {"key": "emoji", "schema": {"type": "string"}},
-          {"key": "escaped", "schema": {"type": "string"}},
-          {"key": "tabs_and_lines", "schema": {"type": "string"}}
+          {
+            "key": "japanese",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "emoji",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "escaped",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "tabs_and_lines",
+            "schema": {
+              "type": "string"
+            }
+          }
         ]
       },
       "data": {
@@ -222,17 +434,43 @@
       "schema": {
         "type": "object",
         "fields": [
-          {"key": "nothing", "schema": {"type": "null"}},
-          {"key": "yes", "schema": {"type": "bool"}},
-          {"key": "no", "schema": {"type": "bool"}},
-          {"key": "nulls", "schema": {"type": "array", "elem": {"type": "null"}}}
+          {
+            "key": "nothing",
+            "schema": {
+              "type": "null"
+            }
+          },
+          {
+            "key": "yes",
+            "schema": {
+              "type": "bool"
+            }
+          },
+          {
+            "key": "no",
+            "schema": {
+              "type": "bool"
+            }
+          },
+          {
+            "key": "nulls",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "null"
+              }
+            }
+          }
         ]
       },
       "data": {
         "nothing": null,
         "yes": true,
         "no": false,
-        "nulls": [null, null]
+        "nulls": [
+          null,
+          null
+        ]
       }
     },
     {
@@ -244,14 +482,30 @@
         "elem": {
           "type": "object",
           "fields": [
-            {"key": "k", "schema": {"type": "string"}},
-            {"key": "v", "schema": {"type": "int64"}}
+            {
+              "key": "k",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "v",
+              "schema": {
+                "type": "int64"
+              }
+            }
           ]
         }
       },
       "data": [
-        {"k": "alpha", "v": 1},
-        {"k": "beta", "v": -2}
+        {
+          "k": "alpha",
+          "v": 1
+        },
+        {
+          "k": "beta",
+          "v": -2
+        }
       ]
     },
     {
@@ -261,16 +515,41 @@
       "schema": {
         "type": "object",
         "fields": [
-          {"key": "simple-key", "schema": {"type": "string"}},
-          {"key": "key with spaces", "schema": {"type": "int64"}},
-          {"key": "dotted.key", "schema": {"type": "bool"}},
+          {
+            "key": "simple-key",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "key with spaces",
+            "schema": {
+              "type": "int64"
+            }
+          },
+          {
+            "key": "dotted.key",
+            "schema": {
+              "type": "bool"
+            }
+          },
           {
             "key": "nested",
             "schema": {
               "type": "object",
               "fields": [
-                {"key": "日本語キー", "schema": {"type": "string"}},
-                {"key": "count", "schema": {"type": "int64"}}
+                {
+                  "key": "日本語キー",
+                  "schema": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "key": "count",
+                  "schema": {
+                    "type": "int64"
+                  }
+                }
               ]
             }
           }
@@ -300,15 +579,35 @@
               "elem": {
                 "type": "object",
                 "fields": [
-                  {"key": "name", "schema": {"type": "string"}},
-                  {"key": "sku", "schema": {"type": "int64"}},
+                  {
+                    "key": "name",
+                    "schema": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "key": "sku",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  },
                   {
                     "key": "dim",
                     "schema": {
                       "type": "object",
                       "fields": [
-                        {"key": "w", "schema": {"type": "float64"}},
-                        {"key": "h", "schema": {"type": "float64"}}
+                        {
+                          "key": "w",
+                          "schema": {
+                            "type": "float64"
+                          }
+                        },
+                        {
+                          "key": "h",
+                          "schema": {
+                            "type": "float64"
+                          }
+                        }
                       ]
                     }
                   }
@@ -320,8 +619,22 @@
       },
       "data": {
         "products": [
-          {"name": "Hammer", "sku": 738594937, "dim": {"w": 12.5, "h": 30.0}},
-          {"name": "Nail", "sku": 284758393, "dim": {"w": 0.5, "h": 5.0}}
+          {
+            "name": "Hammer",
+            "sku": 738594937,
+            "dim": {
+              "w": 12.5,
+              "h": 30.0
+            }
+          },
+          {
+            "name": "Nail",
+            "sku": 284758393,
+            "dim": {
+              "w": 0.5,
+              "h": 5.0
+            }
+          }
         ]
       }
     },
@@ -332,9 +645,24 @@
       "schema": {
         "type": "object",
         "fields": [
-          {"key": "max_u64", "schema": {"type": "uint64"}},
-          {"key": "above_i64", "schema": {"type": "uint64"}},
-          {"key": "zero", "schema": {"type": "uint64"}}
+          {
+            "key": "max_u64",
+            "schema": {
+              "type": "uint64"
+            }
+          },
+          {
+            "key": "above_i64",
+            "schema": {
+              "type": "uint64"
+            }
+          },
+          {
+            "key": "zero",
+            "schema": {
+              "type": "uint64"
+            }
+          }
         ]
       },
       "data": {
@@ -350,14 +678,33 @@
       "schema": {
         "type": "object",
         "fields": [
-          {"key": "payload", "schema": {"type": "bytes"}},
-          {"key": "empty_bin", "schema": {"type": "bytes"}},
-          {"key": "label", "schema": {"type": "string"}}
+          {
+            "key": "payload",
+            "schema": {
+              "type": "bytes"
+            }
+          },
+          {
+            "key": "empty_bin",
+            "schema": {
+              "type": "bytes"
+            }
+          },
+          {
+            "key": "label",
+            "schema": {
+              "type": "string"
+            }
+          }
         ]
       },
       "data": {
-        "payload": {"$bytes": "000102deadbeef7f80ff"},
-        "empty_bin": {"$bytes": ""},
+        "payload": {
+          "$bytes": "000102deadbeef7f80ff"
+        },
+        "empty_bin": {
+          "$bytes": ""
+        },
         "label": "bin-frame"
       }
     },
@@ -372,14 +719,31 @@
             "key": "codes",
             "schema": {
               "type": "mapping",
-              "key": {"type": "int64"},
-              "value": {"type": "string"}
+              "key": {
+                "type": "int64"
+              },
+              "value": {
+                "type": "string"
+              }
             }
           }
         ]
       },
       "data": {
-        "codes": [[1, "one"], [-2, "minus-two"], [200, "ok"]]
+        "codes": [
+          [
+            1,
+            "one"
+          ],
+          [
+            -2,
+            "minus-two"
+          ],
+          [
+            200,
+            "ok"
+          ]
+        ]
       }
     },
     {
@@ -389,7 +753,15 @@
       "schema": {
         "type": "object",
         "fields": [
-          {"key": "values", "schema": {"type": "array", "elem": {"type": "int64"}}}
+          {
+            "key": "values",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "int64"
+              }
+            }
+          }
         ]
       },
       "data": {
@@ -420,16 +792,41 @@
       "schema": {
         "type": "object",
         "fields": [
-          {"key": "id", "schema": {"type": "int64"}},
-          {"key": "raw", "schema": {"type": "bytes"}},
-          {"key": "deleted_at", "schema": {"type": "null"}},
+          {
+            "key": "id",
+            "schema": {
+              "type": "int64"
+            }
+          },
+          {
+            "key": "raw",
+            "schema": {
+              "type": "bytes"
+            }
+          },
+          {
+            "key": "deleted_at",
+            "schema": {
+              "type": "null"
+            }
+          },
           {
             "key": "meta",
             "schema": {
               "type": "object",
               "fields": [
-                {"key": "score", "schema": {"type": "float64"}},
-                {"key": "ok", "schema": {"type": "bool"}}
+                {
+                  "key": "score",
+                  "schema": {
+                    "type": "float64"
+                  }
+                },
+                {
+                  "key": "ok",
+                  "schema": {
+                    "type": "bool"
+                  }
+                }
               ]
             }
           }
@@ -437,7 +834,9 @@
       },
       "data": {
         "id": 9007199254740993,
-        "raw": {"$bytes": "cafebabe00ff"},
+        "raw": {
+          "$bytes": "cafebabe00ff"
+        },
         "deleted_at": null,
         "meta": {
           "score": -0.125,
@@ -452,14 +851,33 @@
       "schema": {
         "type": "object",
         "fields": [
-          {"key": "pos_inf", "schema": {"type": "float64"}},
-          {"key": "neg_inf", "schema": {"type": "float64"}},
-          {"key": "finite", "schema": {"type": "float64"}}
+          {
+            "key": "pos_inf",
+            "schema": {
+              "type": "float64"
+            }
+          },
+          {
+            "key": "neg_inf",
+            "schema": {
+              "type": "float64"
+            }
+          },
+          {
+            "key": "finite",
+            "schema": {
+              "type": "float64"
+            }
+          }
         ]
       },
       "data": {
-        "pos_inf": {"$float": "inf"},
-        "neg_inf": {"$float": "-inf"},
+        "pos_inf": {
+          "$float": "inf"
+        },
+        "neg_inf": {
+          "$float": "-inf"
+        },
         "finite": 1.5
       }
     },
@@ -470,18 +888,1759 @@
       "schema": {
         "type": "object",
         "fields": [
-          {"key": "ints", "schema": {"type": "array", "elem": {"type": "int64"}}},
-          {"key": "floats", "schema": {"type": "array", "elem": {"type": "float64"}}},
-          {"key": "bools", "schema": {"type": "array", "elem": {"type": "bool"}}},
-          {"key": "strings", "schema": {"type": "array", "elem": {"type": "string"}}}
+          {
+            "key": "ints",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "int64"
+              }
+            }
+          },
+          {
+            "key": "floats",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "float64"
+              }
+            }
+          },
+          {
+            "key": "bools",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "bool"
+              }
+            }
+          },
+          {
+            "key": "strings",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "string"
+              }
+            }
+          }
         ]
       },
       "data": {
-        "ints": [-100, 0, 100, 100000],
-        "floats": [-1.5, 0.0, 2.5, 1e10],
-        "bools": [true, false, true],
-        "strings": ["", "a", "hello world", "日本語"]
+        "ints": [
+          -100,
+          0,
+          100,
+          100000
+        ],
+        "floats": [
+          -1.5,
+          0.0,
+          2.5,
+          10000000000.0
+        ],
+        "bools": [
+          true,
+          false,
+          true
+        ],
+        "strings": [
+          "",
+          "a",
+          "hello world",
+          "日本語"
+        ]
       }
+    },
+    {
+      "id": "imp_json_y_array_arrayswithspaces",
+      "suite": "json-suite",
+      "source_file": "test_parsing/y_array_arraysWithSpaces.json",
+      "description": "Imported from nst/JSONTestSuite (y_array_arraysWithSpaces.json)",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      "data": [
+        []
+      ]
+    },
+    {
+      "id": "imp_json_y_array_empty_string",
+      "suite": "json-suite",
+      "source_file": "test_parsing/y_array_empty-string.json",
+      "description": "Imported from nst/JSONTestSuite (y_array_empty-string.json)",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "string"
+        }
+      },
+      "data": [
+        ""
+      ]
+    },
+    {
+      "id": "imp_json_y_array_empty",
+      "suite": "json-suite",
+      "source_file": "test_parsing/y_array_empty.json",
+      "description": "Imported from nst/JSONTestSuite (y_array_empty.json)",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "int64"
+        }
+      },
+      "data": []
+    },
+    {
+      "id": "imp_json_y_array_ending_with_newline",
+      "suite": "json-suite",
+      "source_file": "test_parsing/y_array_ending_with_newline.json",
+      "description": "Imported from nst/JSONTestSuite (y_array_ending_with_newline.json)",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "string"
+        }
+      },
+      "data": [
+        "a"
+      ]
+    },
+    {
+      "id": "imp_json_y_array_false",
+      "suite": "json-suite",
+      "source_file": "test_parsing/y_array_false.json",
+      "description": "Imported from nst/JSONTestSuite (y_array_false.json)",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "bool"
+        }
+      },
+      "data": [
+        false
+      ]
+    },
+    {
+      "id": "imp_json_y_array_heterogeneous",
+      "suite": "json-suite",
+      "source_file": "test_parsing/y_array_heterogeneous.json",
+      "description": "Imported from nst/JSONTestSuite (y_array_heterogeneous.json)",
+      "schema": {
+        "type": "tuple",
+        "elems": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "int64"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "mapping",
+            "key": {
+              "type": "string"
+            },
+            "value": {
+              "type": "int64"
+            }
+          }
+        ]
+      },
+      "data": [
+        null,
+        1,
+        "1",
+        {}
+      ]
+    },
+    {
+      "id": "imp_json_y_array_null",
+      "suite": "json-suite",
+      "source_file": "test_parsing/y_array_null.json",
+      "description": "Imported from nst/JSONTestSuite (y_array_null.json)",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "null"
+        }
+      },
+      "data": [
+        null
+      ]
+    },
+    {
+      "id": "imp_json_y_array_with_several_null",
+      "suite": "json-suite",
+      "source_file": "test_parsing/y_array_with_several_null.json",
+      "description": "Imported from nst/JSONTestSuite (y_array_with_several_null.json)",
+      "schema": {
+        "type": "tuple",
+        "elems": [
+          {
+            "type": "int64"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "type": "null"
+          },
+          {
+            "type": "int64"
+          }
+        ]
+      },
+      "data": [
+        1,
+        null,
+        null,
+        null,
+        2
+      ]
+    },
+    {
+      "id": "imp_json_y_number",
+      "suite": "json-suite",
+      "source_file": "test_parsing/y_number.json",
+      "description": "Imported from nst/JSONTestSuite (y_number.json)",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "float64"
+        }
+      },
+      "data": [
+        1.23e+67
+      ]
+    },
+    {
+      "id": "imp_json_y_object",
+      "suite": "json-suite",
+      "source_file": "test_parsing/y_object.json",
+      "description": "Imported from nst/JSONTestSuite (y_object.json)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "asd",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "dfg",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "data": {
+        "asd": "sdf",
+        "dfg": "fgh"
+      }
+    },
+    {
+      "id": "imp_toml_array_array_subtables",
+      "suite": "toml-suite",
+      "source_file": "tests/valid/array/array-subtables.toml",
+      "description": "Imported from toml-lang/toml-test (tests/valid/array/array-subtables.toml)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "arr",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "subtab",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "val",
+                          "schema": {
+                            "type": "int64"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "data": {
+        "arr": [
+          {
+            "subtab": {
+              "val": 1
+            }
+          },
+          {
+            "subtab": {
+              "val": 2
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "imp_toml_array_bool",
+      "suite": "toml-suite",
+      "source_file": "tests/valid/array/bool.toml",
+      "description": "Imported from toml-lang/toml-test (tests/valid/array/bool.toml)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "a",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "bool"
+              }
+            }
+          }
+        ]
+      },
+      "data": {
+        "a": [
+          true,
+          false
+        ]
+      }
+    },
+    {
+      "id": "imp_toml_array_empty",
+      "suite": "toml-suite",
+      "source_file": "tests/valid/array/empty.toml",
+      "description": "Imported from toml-lang/toml-test (tests/valid/array/empty.toml)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "thevoid",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "array",
+                "elem": {
+                  "type": "array",
+                  "elem": {
+                    "type": "array",
+                    "elem": {
+                      "type": "array",
+                      "elem": {
+                        "type": "int64"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "data": {
+        "thevoid": [
+          [
+            [
+              [
+                []
+              ]
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "id": "imp_toml_array_hetergeneous",
+      "suite": "toml-suite",
+      "source_file": "tests/valid/array/hetergeneous.toml",
+      "description": "Imported from toml-lang/toml-test (tests/valid/array/hetergeneous.toml)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "mixed",
+            "schema": {
+              "type": "tuple",
+              "elems": [
+                {
+                  "type": "array",
+                  "elem": {
+                    "type": "int64"
+                  }
+                },
+                {
+                  "type": "array",
+                  "elem": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "array",
+                  "elem": {
+                    "type": "float64"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "data": {
+        "mixed": [
+          [
+            1,
+            2
+          ],
+          [
+            "a",
+            "b"
+          ],
+          [
+            1.1,
+            2.1
+          ]
+        ]
+      }
+    },
+    {
+      "id": "imp_toml_array_mixed_int_array",
+      "suite": "toml-suite",
+      "source_file": "tests/valid/array/mixed-int-array.toml",
+      "description": "Imported from toml-lang/toml-test (tests/valid/array/mixed-int-array.toml)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "arrays-and-ints",
+            "schema": {
+              "type": "tuple",
+              "elems": [
+                {
+                  "type": "int64"
+                },
+                {
+                  "type": "array",
+                  "elem": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "data": {
+        "arrays-and-ints": [
+          1,
+          [
+            "Arrays are not integers."
+          ]
+        ]
+      }
+    },
+    {
+      "id": "imp_toml_array_mixed_int_float",
+      "suite": "toml-suite",
+      "source_file": "tests/valid/array/mixed-int-float.toml",
+      "description": "Imported from toml-lang/toml-test (tests/valid/array/mixed-int-float.toml)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "ints-and-floats",
+            "schema": {
+              "type": "tuple",
+              "elems": [
+                {
+                  "type": "int64"
+                },
+                {
+                  "type": "float64"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "data": {
+        "ints-and-floats": [
+          1,
+          1.1
+        ]
+      }
+    },
+    {
+      "id": "imp_toml_array_mixed_int_string",
+      "suite": "toml-suite",
+      "source_file": "tests/valid/array/mixed-int-string.toml",
+      "description": "Imported from toml-lang/toml-test (tests/valid/array/mixed-int-string.toml)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "strings-and-ints",
+            "schema": {
+              "type": "tuple",
+              "elems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "int64"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "data": {
+        "strings-and-ints": [
+          "hi",
+          42
+        ]
+      }
+    },
+    {
+      "id": "imp_toml_array_mixed_string_table",
+      "suite": "toml-suite",
+      "source_file": "tests/valid/array/mixed-string-table.toml",
+      "description": "Imported from toml-lang/toml-test (tests/valid/array/mixed-string-table.toml)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "contributors",
+            "schema": {
+              "type": "tuple",
+              "elems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "key": "name",
+                      "schema": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "key": "email",
+                      "schema": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "key": "url",
+                      "schema": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "mixed",
+            "schema": {
+              "type": "tuple",
+              "elems": [
+                {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "key": "k",
+                      "schema": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "int64"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "data": {
+        "contributors": [
+          "Foo Bar <foo@example.com>",
+          {
+            "name": "Baz Qux",
+            "email": "bazqux@example.com",
+            "url": "https://example.com/bazqux"
+          }
+        ],
+        "mixed": [
+          {
+            "k": "a"
+          },
+          "b",
+          1
+        ]
+      }
+    },
+    {
+      "id": "imp_cbor_vec_53",
+      "suite": "cbor-suite",
+      "source_file": "appendix_a.json[53]",
+      "description": "Imported from cbor/test-vectors appendix_a.json[53]",
+      "schema": {
+        "type": "bytes"
+      },
+      "data": {
+        "$bytes": ""
+      }
+    },
+    {
+      "id": "imp_cbor_vec_62",
+      "suite": "cbor-suite",
+      "source_file": "appendix_a.json[62]",
+      "description": "Imported from cbor/test-vectors appendix_a.json[62]",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "int64"
+        }
+      },
+      "data": []
+    },
+    {
+      "id": "imp_cbor_vec_64",
+      "suite": "cbor-suite",
+      "source_file": "appendix_a.json[64]",
+      "description": "Imported from cbor/test-vectors appendix_a.json[64]",
+      "schema": {
+        "type": "tuple",
+        "elems": [
+          {
+            "type": "int64"
+          },
+          {
+            "type": "array",
+            "elem": {
+              "type": "int64"
+            }
+          },
+          {
+            "type": "array",
+            "elem": {
+              "type": "int64"
+            }
+          }
+        ]
+      },
+      "data": [
+        1,
+        [
+          2,
+          3
+        ],
+        [
+          4,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "imp_cbor_vec_66",
+      "suite": "cbor-suite",
+      "source_file": "appendix_a.json[66]",
+      "description": "Imported from cbor/test-vectors appendix_a.json[66]",
+      "schema": {
+        "type": "mapping",
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "int64"
+        }
+      },
+      "data": {}
+    },
+    {
+      "id": "imp_cbor_vec_67",
+      "suite": "cbor-suite",
+      "source_file": "appendix_a.json[67]",
+      "description": "Imported from cbor/test-vectors appendix_a.json[67]",
+      "schema": {
+        "type": "mapping",
+        "key": {
+          "type": "int64"
+        },
+        "value": {
+          "type": "int64"
+        }
+      },
+      "data": [
+        [
+          1,
+          2
+        ],
+        [
+          3,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "imp_cbor_vec_68",
+      "suite": "cbor-suite",
+      "source_file": "appendix_a.json[68]",
+      "description": "Imported from cbor/test-vectors appendix_a.json[68]",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "a",
+            "schema": {
+              "type": "int64"
+            }
+          },
+          {
+            "key": "b",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "int64"
+              }
+            }
+          }
+        ]
+      },
+      "data": {
+        "a": 1,
+        "b": [
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "id": "imp_cbor_vec_69",
+      "suite": "cbor-suite",
+      "source_file": "appendix_a.json[69]",
+      "description": "Imported from cbor/test-vectors appendix_a.json[69]",
+      "schema": {
+        "type": "tuple",
+        "elems": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "fields": [
+              {
+                "key": "b",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "data": [
+        "a",
+        {
+          "b": "c"
+        }
+      ]
+    },
+    {
+      "id": "imp_cbor_vec_70",
+      "suite": "cbor-suite",
+      "source_file": "appendix_a.json[70]",
+      "description": "Imported from cbor/test-vectors appendix_a.json[70]",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "a",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "b",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "c",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "d",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "e",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "data": {
+        "a": "A",
+        "b": "B",
+        "c": "C",
+        "d": "D",
+        "e": "E"
+      }
+    },
+    {
+      "id": "imp_msgpack_12_binary_0",
+      "suite": "msgpack-suite",
+      "source_file": "src/12.binary.yaml[0]",
+      "description": "Imported from kawanet/msgpack-test-suite (12.binary.yaml[0])",
+      "schema": {
+        "type": "bytes"
+      },
+      "data": {
+        "$bytes": ""
+      }
+    },
+    {
+      "id": "imp_msgpack_40_array_0",
+      "suite": "msgpack-suite",
+      "source_file": "src/40.array.yaml[0]",
+      "description": "Imported from kawanet/msgpack-test-suite (40.array.yaml[0])",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "int64"
+        }
+      },
+      "data": []
+    },
+    {
+      "id": "imp_msgpack_40_array_4",
+      "suite": "msgpack-suite",
+      "source_file": "src/40.array.yaml[4]",
+      "description": "Imported from kawanet/msgpack-test-suite (40.array.yaml[4])",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "string"
+        }
+      },
+      "data": [
+        "a"
+      ]
+    },
+    {
+      "id": "imp_msgpack_41_map_0",
+      "suite": "msgpack-suite",
+      "source_file": "src/41.map.yaml[0]",
+      "description": "Imported from kawanet/msgpack-test-suite (41.map.yaml[0])",
+      "schema": {
+        "type": "mapping",
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "int64"
+        }
+      },
+      "data": {}
+    },
+    {
+      "id": "imp_msgpack_41_map_1",
+      "suite": "msgpack-suite",
+      "source_file": "src/41.map.yaml[1]",
+      "description": "Imported from kawanet/msgpack-test-suite (41.map.yaml[1])",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "a",
+            "schema": {
+              "type": "int64"
+            }
+          }
+        ]
+      },
+      "data": {
+        "a": 1
+      }
+    },
+    {
+      "id": "imp_msgpack_41_map_2",
+      "suite": "msgpack-suite",
+      "source_file": "src/41.map.yaml[2]",
+      "description": "Imported from kawanet/msgpack-test-suite (41.map.yaml[2])",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "a",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "data": {
+        "a": "A"
+      }
+    },
+    {
+      "id": "imp_msgpack_42_nested_0",
+      "suite": "msgpack-suite",
+      "source_file": "src/42.nested.yaml[0]",
+      "description": "Imported from kawanet/msgpack-test-suite (42.nested.yaml[0])",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      "data": [
+        []
+      ]
+    },
+    {
+      "id": "imp_msgpack_42_nested_1",
+      "suite": "msgpack-suite",
+      "source_file": "src/42.nested.yaml[1]",
+      "description": "Imported from kawanet/msgpack-test-suite (42.nested.yaml[1])",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "mapping",
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "int64"
+          }
+        }
+      },
+      "data": [
+        {}
+      ]
+    },
+    {
+      "id": "imp_bson_document_0",
+      "suite": "bson-suite",
+      "source_file": "source/bson-corpus/tests/document.json[valid:0]",
+      "description": "Imported from mongodb/specifications (document.json: Empty subdoc)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "x",
+            "schema": {
+              "type": "mapping",
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "type": "int64"
+              }
+            }
+          }
+        ]
+      },
+      "data": {
+        "x": {}
+      }
+    },
+    {
+      "id": "imp_bson_document_1",
+      "suite": "bson-suite",
+      "source_file": "source/bson-corpus/tests/document.json[valid:1]",
+      "description": "Imported from mongodb/specifications (document.json: Empty-string key subdoc)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "x",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "data": {
+        "x": {
+          "": "b"
+        }
+      }
+    },
+    {
+      "id": "imp_bson_array_0",
+      "suite": "bson-suite",
+      "source_file": "source/bson-corpus/tests/array.json[valid:0]",
+      "description": "Imported from mongodb/specifications (array.json: Empty)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "a",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "int64"
+              }
+            }
+          }
+        ]
+      },
+      "data": {
+        "a": []
+      }
+    },
+    {
+      "id": "imp_bson_boolean_0",
+      "suite": "bson-suite",
+      "source_file": "source/bson-corpus/tests/boolean.json[valid:0]",
+      "description": "Imported from mongodb/specifications (boolean.json: True)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "b",
+            "schema": {
+              "type": "bool"
+            }
+          }
+        ]
+      },
+      "data": {
+        "b": true
+      }
+    },
+    {
+      "id": "imp_bson_int64_0",
+      "suite": "bson-suite",
+      "source_file": "source/bson-corpus/tests/int64.json[valid:0]",
+      "description": "Imported from mongodb/specifications (int64.json: MinValue)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "a",
+            "schema": {
+              "type": "int64"
+            }
+          }
+        ]
+      },
+      "data": {
+        "a": -9223372036854775808
+      }
+    },
+    {
+      "id": "imp_bson_double_0",
+      "suite": "bson-suite",
+      "source_file": "source/bson-corpus/tests/double.json[valid:0]",
+      "description": "Imported from mongodb/specifications (double.json: +1.0)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "d",
+            "schema": {
+              "type": "float64"
+            }
+          }
+        ]
+      },
+      "data": {
+        "d": 1.0
+      }
+    },
+    {
+      "id": "imp_bson_string_0",
+      "suite": "bson-suite",
+      "source_file": "source/bson-corpus/tests/string.json[valid:0]",
+      "description": "Imported from mongodb/specifications (string.json: Empty string)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "a",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "data": {
+        "a": ""
+      }
+    },
+    {
+      "id": "imp_bson_null_0",
+      "suite": "bson-suite",
+      "source_file": "source/bson-corpus/tests/null.json[valid:0]",
+      "description": "Imported from mongodb/specifications (null.json: Null)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "a",
+            "schema": {
+              "type": "null"
+            }
+          }
+        ]
+      },
+      "data": {
+        "a": null
+      }
+    },
+    {
+      "id": "imp_yaml_229q",
+      "suite": "yaml-suite",
+      "source_file": "229Q/in.json",
+      "description": "Imported from yaml/yaml-test-suite (229Q)",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "name",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "hr",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "avg",
+              "schema": {
+                "type": "float64"
+              }
+            }
+          ]
+        }
+      },
+      "data": [
+        {
+          "name": "Mark McGwire",
+          "hr": 65,
+          "avg": 0.278
+        },
+        {
+          "name": "Sammy Sosa",
+          "hr": 63,
+          "avg": 0.288
+        }
+      ]
+    },
+    {
+      "id": "imp_yaml_26dv",
+      "suite": "yaml-suite",
+      "source_file": "26DV/in.json",
+      "description": "Imported from yaml/yaml-test-suite (26DV)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "top1",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "key1",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "key": "top2",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "key2",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "key": "top3",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "scalar1",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "key": "top4",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "scalar2",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "key": "top5",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "top6",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "key6",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "data": {
+        "top1": {
+          "key1": "scalar1"
+        },
+        "top2": {
+          "key2": "scalar2"
+        },
+        "top3": {
+          "scalar1": "scalar3"
+        },
+        "top4": {
+          "scalar2": "scalar4"
+        },
+        "top5": "scalar5",
+        "top6": {
+          "key6": "scalar6"
+        }
+      }
+    },
+    {
+      "id": "imp_yaml_2auy",
+      "suite": "yaml-suite",
+      "source_file": "2AUY/in.json",
+      "description": "Imported from yaml/yaml-test-suite (2AUY)",
+      "schema": {
+        "type": "tuple",
+        "elems": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "int64"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "data": [
+        "a",
+        "b",
+        42,
+        "d"
+      ]
+    },
+    {
+      "id": "imp_yaml_2ebw",
+      "suite": "yaml-suite",
+      "source_file": "2EBW/in.json",
+      "description": "Imported from yaml/yaml-test-suite (2EBW)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "a!\"#$%&'()*+,-./09:;<=>?@AZ[\\]^_`az{|}~",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "?foo",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": ":foo",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "-foo",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "this is#not",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "data": {
+        "a!\"#$%&'()*+,-./09:;<=>?@AZ[\\]^_`az{|}~": "safe",
+        "?foo": "safe question mark",
+        ":foo": "safe colon",
+        "-foo": "safe dash",
+        "this is#not": "a comment"
+      }
+    },
+    {
+      "id": "imp_yaml_2sxe",
+      "suite": "yaml-suite",
+      "source_file": "2SXE/in.json",
+      "description": "Imported from yaml/yaml-test-suite (2SXE)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "key",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "foo",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "data": {
+        "key": "value",
+        "foo": "key"
+      }
+    },
+    {
+      "id": "imp_yaml_2xxw",
+      "suite": "yaml-suite",
+      "source_file": "2XXW/in.json",
+      "description": "Imported from yaml/yaml-test-suite (2XXW)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "Mark McGwire",
+            "schema": {
+              "type": "null"
+            }
+          },
+          {
+            "key": "Sammy Sosa",
+            "schema": {
+              "type": "null"
+            }
+          },
+          {
+            "key": "Ken Griff",
+            "schema": {
+              "type": "null"
+            }
+          }
+        ]
+      },
+      "data": {
+        "Mark McGwire": null,
+        "Sammy Sosa": null,
+        "Ken Griff": null
+      }
+    },
+    {
+      "id": "imp_yaml_33x3",
+      "suite": "yaml-suite",
+      "source_file": "33X3/in.json",
+      "description": "Imported from yaml/yaml-test-suite (33X3)",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "int64"
+        }
+      },
+      "data": [
+        1,
+        -2,
+        33
+      ]
+    },
+    {
+      "id": "imp_yaml_36f6",
+      "suite": "yaml-suite",
+      "source_file": "36F6/in.json",
+      "description": "Imported from yaml/yaml-test-suite (36F6)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "plain",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "data": {
+        "plain": "a b\nc"
+      }
+    }
+  ],
+  "schema_invalid_cases": [
+    {
+      "id": "schema_inv_string_for_int",
+      "target_case": "core_flat_primitives",
+      "description": "String supplied where Int64 is declared",
+      "data": {
+        "name": "ok",
+        "signed_val": "not-an-int",
+        "unsigned_val": 1,
+        "ratio": 1.0,
+        "active": true
+      }
+    },
+    {
+      "id": "schema_inv_float_for_int",
+      "target_case": "core_flat_primitives",
+      "description": "Fractional float supplied where Int64 is declared",
+      "data": {
+        "name": "ok",
+        "signed_val": 1.5,
+        "unsigned_val": 1,
+        "ratio": 1.0,
+        "active": true
+      }
+    },
+    {
+      "id": "schema_inv_int_for_bool",
+      "target_case": "core_flat_primitives",
+      "description": "Integer 1 supplied where Bool is declared",
+      "data": {
+        "name": "ok",
+        "signed_val": 1,
+        "unsigned_val": 1,
+        "ratio": 1.0,
+        "active": 1
+      }
+    },
+    {
+      "id": "schema_inv_negative_for_uint64",
+      "target_case": "core_flat_primitives",
+      "description": "Negative integer supplied where Uint64 is declared",
+      "data": {
+        "name": "ok",
+        "signed_val": 1,
+        "unsigned_val": -1,
+        "ratio": 1.0,
+        "active": true
+      }
+    },
+    {
+      "id": "schema_inv_unknown_member",
+      "target_case": "core_flat_primitives",
+      "description": "Undeclared extra member rejected by strict schema",
+      "data": {
+        "name": "ok",
+        "signed_val": 1,
+        "unsigned_val": 1,
+        "ratio": 1.0,
+        "active": true,
+        "unexpected": 999
+      }
+    },
+    {
+      "id": "schema_inv_duplicate_canonical_and_alias",
+      "target_case": "core_field_aliases",
+      "description": "Both canonical key 'id' and alias 'i' supplied in same object",
+      "data": {
+        "id": 1,
+        "i": 2,
+        "name": "dup"
+      }
+    }
+  ],
+  "wire_invalid_cases": [
+    {
+      "id": "wire_json_n_array_1_true_without_comma",
+      "format": "json",
+      "source_file": "test_parsing/n_array_1_true_without_comma.json",
+      "hex": "5b3120747275655d"
+    },
+    {
+      "id": "wire_json_n_array_unclosed",
+      "format": "json",
+      "source_file": "test_parsing/n_array_unclosed.json",
+      "hex": "5b2222"
+    },
+    {
+      "id": "wire_json_n_number_0_1_2",
+      "format": "json",
+      "source_file": "test_parsing/n_number_0.1.2.json",
+      "hex": "5b302e312e325d"
+    },
+    {
+      "id": "wire_json_n_object_trailing_comma",
+      "format": "json",
+      "source_file": "test_parsing/n_object_trailing_comma.json",
+      "hex": "7b226964223a302c7d"
+    },
+    {
+      "id": "wire_json_n_object_unquoted_key",
+      "format": "json",
+      "source_file": "test_parsing/n_object_unquoted_key.json",
+      "hex": "7b613a202262227d"
+    },
+    {
+      "id": "wire_json_n_string_1_surrogate_then_escape",
+      "format": "json",
+      "source_file": "test_parsing/n_string_1_surrogate_then_escape.json",
+      "hex": "5b225c75443830305c225d"
+    },
+    {
+      "id": "wire_json_n_string_unescaped_newline",
+      "format": "json",
+      "source_file": "test_parsing/n_string_unescaped_newline.json",
+      "hex": "5b226e65770a6c696e65225d"
+    },
+    {
+      "id": "wire_json_n_structure_trailing",
+      "format": "json",
+      "source_file": "test_parsing/n_structure_trailing_#.json",
+      "hex": "7b2261223a2262227d237b7d"
+    },
+    {
+      "id": "wire_toml_array_double_comma_01",
+      "format": "toml",
+      "source_file": "tests/invalid/array/double-comma-01.toml",
+      "hex": "646f75626c652d636f6d6d612d3031203d205b312c2c325d0a"
+    },
+    {
+      "id": "wire_toml_array_double_comma_02",
+      "format": "toml",
+      "source_file": "tests/invalid/array/double-comma-02.toml",
+      "hex": "646f75626c652d636f6d6d612d3032203d205b312c322c2c5d0a"
+    },
+    {
+      "id": "wire_toml_array_extend_defined_aot",
+      "format": "toml",
+      "source_file": "tests/invalid/array/extend-defined-aot.toml",
+      "hex": "5b5b7461622e6172725d5d0a5b7461625d0a6172722e76616c313d310a"
+    },
+    {
+      "id": "wire_toml_array_extending_table",
+      "format": "toml",
+      "source_file": "tests/invalid/array/extending-table.toml",
+      "hex": "61203d205b7b2062203d2031207d5d0a0a232043616e6e6f7420657874656e64207461626c65732077697468696e20737461746963206172726179730a232068747470733a2f2f6769746875622e636f6d2f746f6d6c2d6c616e672f746f6d6c2f6973737565732f3930380a5b612e635d0a666f6f203d20310a"
+    },
+    {
+      "id": "wire_toml_array_missing_separator_01",
+      "format": "toml",
+      "source_file": "tests/invalid/array/missing-separator-01.toml",
+      "hex": "61727272203d205b747275652066616c73655d0a"
+    },
+    {
+      "id": "wire_toml_array_missing_separator_02",
+      "format": "toml",
+      "source_file": "tests/invalid/array/missing-separator-02.toml",
+      "hex": "77726f6e67203d205b203120322033205d0a"
+    },
+    {
+      "id": "wire_toml_array_no_close_01",
+      "format": "toml",
+      "source_file": "tests/invalid/array/no-close-01.toml",
+      "hex": "6e6f2d636c6f73652d3031203d205b20312c20322c20330a"
+    },
+    {
+      "id": "wire_toml_array_no_close_02",
+      "format": "toml",
+      "source_file": "tests/invalid/array/no-close-02.toml",
+      "hex": "6e6f2d636c6f73652d3032203d205b312c0a"
+    },
+    {
+      "id": "wire_bson_document_0",
+      "format": "bson",
+      "source_file": "source/bson-corpus/tests/document.json[decodeErrors:0]",
+      "hex": "1800000003666f6f000f0000001062617200ffffff7f0000"
+    },
+    {
+      "id": "wire_bson_document_1",
+      "format": "bson",
+      "source_file": "source/bson-corpus/tests/document.json[decodeErrors:1]",
+      "hex": "1500000003666f6f000a0000000862617200010000"
+    },
+    {
+      "id": "wire_bson_document_2",
+      "format": "bson",
+      "source_file": "source/bson-corpus/tests/document.json[decodeErrors:2]",
+      "hex": "1c00000003666f6f001200000002626172000500000062617a000000"
+    },
+    {
+      "id": "wire_bson_document_3",
+      "format": "bson",
+      "source_file": "source/bson-corpus/tests/document.json[decodeErrors:3]",
+      "hex": "150000000378000d00000010610000010000000000"
+    },
+    {
+      "id": "wire_bson_array_0",
+      "format": "bson",
+      "source_file": "source/bson-corpus/tests/array.json[decodeErrors:0]",
+      "hex": "140000000461000d0000001030000a0000000000"
+    },
+    {
+      "id": "wire_bson_array_1",
+      "format": "bson",
+      "source_file": "source/bson-corpus/tests/array.json[decodeErrors:1]",
+      "hex": "140000000461000b0000001030000a0000000000"
+    },
+    {
+      "id": "wire_bson_array_2",
+      "format": "bson",
+      "source_file": "source/bson-corpus/tests/array.json[decodeErrors:2]",
+      "hex": "1a00000004666f6f00100000000230000500000062617a000000"
+    },
+    {
+      "id": "wire_bson_boolean_0",
+      "format": "bson",
+      "source_file": "source/bson-corpus/tests/boolean.json[decodeErrors:0]",
+      "hex": "090000000862000200"
+    },
+    {
+      "id": "wire_cbor_truncated_array",
+      "format": "cbor",
+      "source_file": "handcrafted",
+      "hex": "8201"
+    },
+    {
+      "id": "wire_cbor_truncated_string",
+      "format": "cbor",
+      "source_file": "handcrafted",
+      "hex": "656162"
+    },
+    {
+      "id": "wire_cbor_trailing_byte",
+      "format": "cbor",
+      "source_file": "handcrafted",
+      "hex": "0102"
+    },
+    {
+      "id": "wire_msgpack_truncated_map",
+      "format": "msgpack",
+      "source_file": "handcrafted",
+      "hex": "81a161"
+    },
+    {
+      "id": "wire_msgpack_never_used_c1",
+      "format": "msgpack",
+      "source_file": "handcrafted",
+      "hex": "c1"
+    },
+    {
+      "id": "wire_msgpack_trailing_byte",
+      "format": "msgpack",
+      "source_file": "handcrafted",
+      "hex": "0102"
+    },
+    {
+      "id": "wire_flexbuffers_empty",
+      "format": "flexbuffers",
+      "source_file": "handcrafted",
+      "hex": ""
+    },
+    {
+      "id": "wire_flexbuffers_truncated",
+      "format": "flexbuffers",
+      "source_file": "handcrafted",
+      "hex": "0001"
+    },
+    {
+      "id": "wire_yaml_unterminated_quote",
+      "format": "yaml",
+      "source_file": "handcrafted",
+      "hex": "613a2022756e7465726d696e617465640a"
+    },
+    {
+      "id": "wire_yaml_unterminated_flow",
+      "format": "yaml",
+      "source_file": "handcrafted",
+      "hex": "5b312c20320a"
     }
   ]
 }

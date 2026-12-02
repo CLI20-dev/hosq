@@ -880,21 +880,23 @@ together in the reproducible Nix check `nix flake check`
 | **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | `5/5` `PyYAML` interop; `105` single-doc suite matches, `61/94` error cases rejected, `0` crashes (anchors/aliases, custom tags, multi-doc streams currently unsupported) |
 | **CLI** | — | Cross-format schema parity with JSON / TOML / YAML (`tests/test_cli.cc`) | `9` unit test suites pass (long/short via `t::alias`, clusters, `--no-*`, positionals, dotted nesting, `from_argv`, `--help`) |
 
-#### Unified schema-driven round-trip matrix (`conformance/matrix/`)
+#### Unified schema-driven round-trip & invalid matrix (`conformance/matrix/`)
 
-In addition to per-format external corpora, `conformance/matrix/cases.json` defines typed nested-struct schemas (1:1 with `hosq::types`) that `conformance/gen_matrix.py` compiles into C++ structs and `conformance/check_matrix.py` round-trips through **Reference Encode → `hosq` Read → `hosq` Write → Reference Decode** across all 7 data formats, skipping only spec-level incompatibilities (e.g. `null` in TOML, non-string keys in JSON/TOML/BSON/FlexBuffers, raw `bytes` in JSON/TOML/YAML, non-finite floats in JSON):
+In addition to per-format external corpora, `conformance/matrix/cases.json` imports real cases (recording each upstream repo + commit `rev`) from `nst/JSONTestSuite`, `toml-lang/toml-test`, `cbor/test-vectors`, `yaml/yaml-test-suite`, `kawanet/msgpack-test-suite`, and `mongodb/specifications` (`bson-corpus`), plus schema-invalid and wire-invalid cases. `conformance/gen_matrix.py` compiles every case into 1:1 C++ nested `struct`s and `conformance/check_matrix.py` verifies **Reference Encode → `hosq` Read → `hosq` Write → Reference Decode** plus schema-level and DOM-free wire-level rejection across all 7 data formats using format-independent `CodecProfile` capabilities:
 
 | Suite | json | toml | msgpack | bson | cbor | flexbuffers | yaml |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `core` | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
-| `json-suite` | 3/3 | 1/1 (2 skip) | 3/3 | 2/2 (1 skip) | 3/3 | 3/3 | 3/3 |
-| `toml-suite` | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 1/1 (1 skip) | 2/2 |
-| `cbor-suite` | 1/1 (2 skip) | 0/0 (3 skip) | 3/3 | 1/1 (2 skip) | 3/3 | 1/1 (2 skip) | 2/2 (1 skip) |
-| `msgpack-suite` | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
-| `bson-suite` | 0/0 (1 skip) | 0/0 (1 skip) | 1/1 | 1/1 | 1/1 | 1/1 | 0/0 (1 skip) |
-| `yaml-suite` | 0/0 (1 skip) | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
+| `json-suite` | 13/13 | 2/2 (11 skip) | 13/13 | 3/3 (10 skip) | 13/13 | 12/12 (1 skip) | 13/13 |
+| `toml-suite` | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 9/9 (1 skip) | 10/10 |
+| `cbor-suite` | 7/7 (4 skip) | 2/2 (9 skip) | 11/11 | 3/3 (8 skip) | 11/11 | 8/8 (3 skip) | 9/9 (2 skip) |
+| `msgpack-suite` | 8/8 (1 skip) | 3/3 (6 skip) | 9/9 | 3/3 (6 skip) | 9/9 | 9/9 | 8/8 (1 skip) |
+| `bson-suite` | 8/8 (1 skip) | 7/7 (2 skip) | 9/9 | 9/9 | 9/9 | 9/9 | 8/8 (1 skip) |
+| `yaml-suite` | 8/8 (1 skip) | 5/5 (4 skip) | 9/9 | 6/6 (3 skip) | 9/9 | 9/9 | 9/9 |
 | `flexbuffers-suite` | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
-| **Total** | **14/14** (4 skip) | **12/12** (6 skip) | **18/18** | **15/15** (3 skip) | **18/18** | **15/15** (3 skip) | **16/16** (2 skip) |
+| **Valid Total** | **61/61** (7 skip) | **36/36** (32 skip) | **68/68** | **41/41** (27 skip) | **68/68** | **63/63** (5 skip) | **64/64** (4 skip) |
+| **Schema Invalid** | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| **Wire Invalid** | 8/8 | 8/8 | 3/3 | 8/8 | 3/3 | 2/2 | 2/2 |
 
 To run all external conformance and interoperability checks via Nix:
 

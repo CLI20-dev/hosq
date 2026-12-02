@@ -79,6 +79,9 @@ class CodeGen:
         if kind == "array":
             elem_ty = self.value_type_for(schema["elem"], f"{prefix}_Elem")
             return f"v::Array<{elem_ty}>"
+        if kind == "tuple":
+            sname = self.emit_tuple_struct(schema, prefix)
+            return f"Elem<scan::array | decode::to<{sname}> | store::assign, encode::value>"
         if kind == "mapping":
             k_ty = self.value_type_for(schema["key"], f"{prefix}_Key")
             v_ty = self.value_type_for(schema["value"], f"{prefix}_Val")
@@ -108,6 +111,13 @@ class CodeGen:
         if kind == "array":
             elem_ty = self.value_type_for(schema["elem"], f"{prefix}_{member_name}_Elem")
             return f"  t::Array<{key_lit}, {elem_ty}{opt_suffix}> {member_name};"
+        if kind == "tuple":
+            sname = self.emit_tuple_struct(schema, f"{prefix}_{member_name}")
+            return (
+                f"  t::Field<{key_lit}, "
+                f"Elem<scan::array | decode::to<{sname}> | store::assign, encode::value>"
+                f"{opt_suffix}> {member_name};"
+            )
         if kind == "mapping":
             k_ty = self.value_type_for(schema["key"], f"{prefix}_{member_name}_Key")
             v_ty = self.value_type_for(schema["value"], f"{prefix}_{member_name}_Val")
@@ -120,6 +130,16 @@ class CodeGen:
                 f"{opt_suffix}> {member_name};"
             )
         raise ValueError(f"Unsupported field schema type: {kind}")
+
+    def emit_tuple_struct(self, schema: dict[str, Any], prefix: str) -> str:
+        sname = self.next_struct_name(prefix)
+        lines = [f"struct {sname} {{"]
+        for idx, elem in enumerate(schema["elems"]):
+            elem_ty = self.value_type_for(elem, f"{sname}_E{idx}")
+            lines.append(f"  {elem_ty} e_{idx};")
+        lines.append("};")
+        self.struct_defs.append("\n".join(lines))
+        return sname
 
     def emit_object_struct(self, schema: dict[str, Any], prefix: str) -> str:
         sname = self.next_struct_name(prefix)
@@ -157,6 +177,7 @@ def generate(cases_path: pathlib.Path, out_path: pathlib.Path) -> None:
         "#include <iterator>",
         "#include <string>",
         "#include <string_view>",
+        "#include <tuple>",
         "",
         '#include "hosq/bson/reader.hh"',
         '#include "hosq/bson/writer.hh"',
@@ -195,6 +216,29 @@ def generate(cases_path: pathlib.Path, out_path: pathlib.Path) -> None:
         "  }",
         "  std::cout.write(out.data(), static_cast<std::streamsize>(out.size()));",
         "  return 0;",
+        "}",
+        "",
+        "template <class Reader>",
+        "auto run_validate(std::string_view input) -> int {",
+        "  Elem<decode::skip, noop_encoder> any{};",
+        "  const auto err = hosq::parse<Reader>(any, input);",
+        "  if (err) {",
+        '    std::cerr << "validate error: " << err.detail << " (offset=" << err.offset << ")\\n";',
+        "    return 2;",
+        "  }",
+        "  return 0;",
+        "}",
+        "",
+        "auto dispatch_validate(std::string_view fmt, std::string_view input) -> int {",
+        '  if (fmt == "json") return run_validate<json::FastReader<>>(input);',
+        '  if (fmt == "toml") return run_validate<toml::Reader<>>(input);',
+        '  if (fmt == "msgpack") return run_validate<msgpack::Reader<>>(input);',
+        '  if (fmt == "bson") return run_validate<bson::Reader<>>(input);',
+        '  if (fmt == "cbor") return run_validate<cbor::Reader<>>(input);',
+        '  if (fmt == "flexbuffers") return run_validate<flexbuffers::Reader<>>(input);',
+        '  if (fmt == "yaml") return run_validate<yaml::Reader<>>(input);',
+        '  std::cerr << "unknown format: " << fmt << "\\n";',
+        "  return 1;",
         "}",
         "",
         "template <class Schema>",
@@ -236,6 +280,7 @@ def generate(cases_path: pathlib.Path, out_path: pathlib.Path) -> None:
             "  const std::string_view case_id(argv[2]);",
             "  const std::string input{std::istreambuf_iterator<char>(std::cin),",
             "                          std::istreambuf_iterator<char>()};",
+            '  if (case_id == "__validate__") return dispatch_validate(fmt, input);',
         ]
     )
 

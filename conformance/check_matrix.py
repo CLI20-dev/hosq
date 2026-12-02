@@ -29,6 +29,7 @@ class CodecProfile:
     null: bool = True
     bytes: bool = True
     uint64_full: bool = True       # unsigned integers > INT64_MAX
+    float64_wide: bool = True      # finite floats outside float32 range (> 3.4e38)
     non_finite_float: bool = True  # NaN / +/-Inf
     typed_key: bool = True         # non-string mapping keys (e.g. int64)
     unicode_key: bool = True       # non-ASCII UTF-8 mapping keys
@@ -42,6 +43,7 @@ class CodecProfile:
                 "null",
                 "bytes",
                 "uint64_full",
+                "float64_wide",
                 "non_finite_float",
                 "typed_key",
                 "unicode_key",
@@ -68,6 +70,7 @@ CODEC_PROFILES: dict[str, CodecProfile] = {
         typed_key=False,
         unicode_key=False,  # Python flatbuffers.flexbuffers encodes keys as ASCII
         uint64_full=False,  # Python flatbuffers.flexbuffers rejects uint64 > INT64_MAX
+        float64_wide=False,  # Python flatbuffers.flexbuffers packs float vectors as f32
     ),
     "yaml": CodecProfile(bytes=False),
 }
@@ -91,9 +94,14 @@ def required_capabilities(schema: dict[str, Any], data: Any, is_root: bool = Tru
     elif kind == "float64":
         if isinstance(data, dict) and "$float" in data:
             req.add("non_finite_float")
+        elif isinstance(data, (int, float)) and abs(float(data)) > 3.4e38:
+            req.add("float64_wide")
     elif kind == "array":
         for item in data:
             req |= required_capabilities(schema["elem"], item, is_root=False)
+    elif kind == "tuple":
+        for elem_schema, item in zip(schema["elems"], data):
+            req |= required_capabilities(elem_schema, item, is_root=False)
     elif kind == "object":
         for field in schema["fields"]:
             k = field["key"]
@@ -130,6 +138,8 @@ def materialize_py(schema: dict[str, Any], data: Any) -> Any:
         return float(data)
     if kind == "array":
         return [materialize_py(schema["elem"], x) for x in data]
+    if kind == "tuple":
+        return [materialize_py(s, x) for s, x in zip(schema["elems"], data)]
     if kind == "object":
         return {
             f["key"]: materialize_py(f["schema"], data[f["key"]])
@@ -354,6 +364,51 @@ def main() -> int:
             stats[suite][fmt][0] += 1
             totals[fmt][0] += 1
 
+    # Layer 2: Schema-level invalid cases (must be rejected by generated struct across all 7 formats)
+    schema_inv_pass = {fmt: 0 for fmt in FORMATS}
+    schema_inv_fail = {fmt: 0 for fmt in FORMATS}
+    for inv in doc.get("schema_invalid_cases", []):
+        iid = inv["id"]
+        target = inv["target_case"]
+        payload = inv["data"]
+        for fmt in FORMATS:
+            try:
+                encoded_in = ref_encode(fmt, payload)
+            except Exception as exc:
+                failures.append(f"[{fmt}] {iid}: reference encode failed: {exc}")
+                schema_inv_fail[fmt] += 1
+                continue
+            proc = subprocess.run(
+                [runner_bin, fmt, target],
+                input=encoded_in,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            if proc.returncode == 0:
+                failures.append(f"[{fmt}] {iid}: expected schema decode error on {target}, but succeeded")
+                schema_inv_fail[fmt] += 1
+            else:
+                schema_inv_pass[fmt] += 1
+
+    # Layer 3: Wire/syntax-level invalid cases (must be rejected by DOM-free __validate__)
+    wire_inv_pass = {fmt: 0 for fmt in FORMATS}
+    wire_inv_fail = {fmt: 0 for fmt in FORMATS}
+    for inv in doc.get("wire_invalid_cases", []):
+        iid = inv["id"]
+        fmt = inv["format"]
+        raw = bytes.fromhex(inv["hex"])
+        proc = subprocess.run(
+            [runner_bin, fmt, "__validate__"],
+            input=raw,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        if proc.returncode == 0:
+            failures.append(f"[{fmt}] {iid}: expected wire/syntax error, but __validate__ accepted")
+            wire_inv_fail[fmt] += 1
+        else:
+            wire_inv_pass[fmt] += 1
+
     # Print Markdown matrix summary
     suites_ordered = list(dict.fromkeys(c["suite"] for c in cases))
     header = "| Suite | " + " | ".join(FORMATS) + " |"
@@ -380,7 +435,19 @@ def main() -> int:
         if f:
             cell += f" **{f} FAIL**"
         total_cells.append(cell)
-    print("| **Total** | " + " | ".join(total_cells) + " |")
+    print("| **Valid Total** | " + " | ".join(total_cells) + " |")
+    sinv_cells = [
+        f"{schema_inv_pass[fmt]}/{schema_inv_pass[fmt] + schema_inv_fail[fmt]}"
+        + (f" **{schema_inv_fail[fmt]} FAIL**" if schema_inv_fail[fmt] else "")
+        for fmt in FORMATS
+    ]
+    print("| **Schema Invalid** | " + " | ".join(sinv_cells) + " |")
+    winv_cells = [
+        f"{wire_inv_pass[fmt]}/{wire_inv_pass[fmt] + wire_inv_fail[fmt]}"
+        + (f" **{wire_inv_fail[fmt]} FAIL**" if wire_inv_fail[fmt] else "")
+        for fmt in FORMATS
+    ]
+    print("| **Wire Invalid** | " + " | ".join(winv_cells) + " |")
 
     if failures:
         print("\nFailures:", file=sys.stderr)
@@ -390,7 +457,13 @@ def main() -> int:
 
     total_passed = sum(totals[fmt][0] for fmt in FORMATS)
     total_skipped = sum(totals[fmt][1] for fmt in FORMATS)
-    print(f"\nMatrix OK: {total_passed} Read->Write struct round-trips passed, {total_skipped} spec-skipped, 0 failed.")
+    total_sinv = sum(schema_inv_pass.values())
+    total_winv = sum(wire_inv_pass.values())
+    print(
+        f"\nMatrix OK: {total_passed} valid Read->Write round-trips passed "
+        f"({total_skipped} spec-skipped), {total_sinv} schema-invalid rejected, "
+        f"{total_winv} wire-invalid rejected, 0 failed."
+    )
     return 0
 
 

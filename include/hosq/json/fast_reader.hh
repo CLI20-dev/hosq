@@ -727,7 +727,50 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
         }
       }
     }
-    return meta::match(scan_key(), handlers);
+    const std::string_view raw = scan_key();
+    if (raw.find('\\') == std::string_view::npos) {
+      return meta::match(raw, handlers);
+    }
+    std::string unescaped;
+    unescaped.reserve(raw.size());
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+      if (raw[i] != '\\' || i + 1 >= raw.size()) {
+        unescaped.push_back(raw[i]);
+        continue;
+      }
+      const char esc = raw[++i];
+      switch (esc) {
+        case '"':
+          unescaped.push_back('"');
+          break;
+        case '\\':
+          unescaped.push_back('\\');
+          break;
+        case '/':
+          unescaped.push_back('/');
+          break;
+        case 'b':
+          unescaped.push_back('\b');
+          break;
+        case 'f':
+          unescaped.push_back('\f');
+          break;
+        case 'n':
+          unescaped.push_back('\n');
+          break;
+        case 'r':
+          unescaped.push_back('\r');
+          break;
+        case 't':
+          unescaped.push_back('\t');
+          break;
+        default:
+          unescaped.push_back('\\');
+          unescaped.push_back(esc);
+          break;
+      }
+    }
+    return meta::match(unescaped, handlers);
   }
 
   static HOSQ_ALWAYS_INLINE auto is_round_to_nearest() noexcept -> bool {
