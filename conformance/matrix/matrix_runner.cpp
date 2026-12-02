@@ -4994,6 +4994,178 @@ struct Case_ImpYamlZwk4_556 {
   t::Int64<"c", t::allow_missing> c_2;
 };
 
+struct Case_ImpFlexbuffersUintMinMaxValues_557 {
+  v::Int64 e_0;
+  v::Int64 e_1;
+  v::Int64 e_2;
+  v::Int64 e_3;
+  v::Uint64 e_4;
+};
+
+struct Case_ImpFlexbuffers2e4a3a75bc46_558 {
+  v::String e_0;
+  v::Int64 e_1;
+};
+
+struct Case_ImpFlexbuffersAa25a7f3f492_559 {
+  t::Int64<"bar", t::allow_missing> bar_0;
+  t::Int64<"foo", t::allow_missing> foo_1;
+};
+
+struct Case_ImpFlexbuffers3b09b814917d_560 {
+  v::Int64 e_0;
+  v::String e_1;
+  v::Bool e_2;
+};
+
+struct Case_ImpFlexbuffersD619351b340d_561_mymap_5_562 {
+  t::String<"foo", t::allow_missing> foo_0;
+};
+
+struct Case_ImpFlexbuffersD619351b340d_561_vec_6_563 {
+  v::Int64 e_0;
+  v::String e_1;
+  v::Float64 e_2;
+  v::Bytes e_3;
+  v::Bool e_4;
+  v::Float64 e_5;
+};
+
+struct Case_ImpFlexbuffersD619351b340d_561 {
+  t::Array<"bar", v::Int64, t::allow_missing> bar_0;
+  t::Array<"bar3", v::Int64, t::allow_missing> bar3_1;
+  t::Bool<"bool", t::allow_missing> bool_2;
+  t::Array<"bools", v::Bool, t::allow_missing> bools_3;
+  t::Float64<"foo", t::allow_missing> foo_4;
+  t::Field<"mymap",
+           Elem<scan::object |
+                    decode::to<Case_ImpFlexbuffersD619351b340d_561_mymap_5_562> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      mymap_5;
+  t::Field<"vec",
+           Elem<scan::array |
+                    decode::to<Case_ImpFlexbuffersD619351b340d_561_vec_6_563> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      vec_6;
+};
+
+struct Case_ImpFlexbuffersB6bfbcd1821f_564 {
+  t::Array<"ftv", v::Float64, t::allow_missing> ftv_0;
+  t::Array<"tv", v::Int64, t::allow_missing> tv_1;
+  t::Array<"v", v::Int64, t::allow_missing> v_2;
+};
+
+struct Case_ImpFlexbuffersCe37fa28289c_565_v_12_566 {
+  v::Int64 e_0;
+  v::Int64 e_1;
+  v::Float64 e_2;
+};
+
+struct Case_ImpFlexbuffersCe37fa28289c_565 {
+  t::Bool<"b", t::allow_missing> b_0;
+  t::Bytes<"bb", t::allow_missing> bb_1;
+  t::Float64<"f", t::allow_missing> f_2;
+  t::Array<"ftv", v::Float64, t::allow_missing> ftv_3;
+  t::Int64<"i", t::allow_missing> i_4;
+  t::Float64<"if", t::allow_missing> if_5;
+  t::Int64<"ii", t::allow_missing> ii_6;
+  t::Int64<"iu", t::allow_missing> iu_7;
+  t::Null<"n", t::allow_missing> n_8;
+  t::String<"s", t::allow_missing> s_9;
+  t::Array<"tv", v::Int64, t::allow_missing> tv_10;
+  t::Int64<"u", t::allow_missing> u_11;
+  t::Field<"v",
+           Elem<scan::array |
+                    decode::to<Case_ImpFlexbuffersCe37fa28289c_565_v_12_566> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      v_12;
+};
+
+struct Case_ImpFlexbuffersFa788167f8d1_567 {
+  t::String<"key", t::allow_missing> key_0;
+};
+
+struct Case_ImpFlexbuffers0533f10fe369_568 {
+  t::Null<"x", t::allow_missing> x_0;
+  t::Int64<"y", t::allow_missing> y_1;
+  t::Int64<"z", t::allow_missing> z_2;
+};
+
+struct Case_ImpFlexbuffers7cfbffceefe2_569_ccc_1_570 {
+  v::String e_0;
+  v::Int64 e_1;
+  v::Bool e_2;
+  v::Null e_3;
+  v::Bool e_4;
+};
+
+struct Case_ImpFlexbuffers7cfbffceefe2_569 {
+  t::Float64<"aaa", t::allow_missing> aaa_0;
+  t::Field<"ccc",
+           Elem<scan::array |
+                    decode::to<Case_ImpFlexbuffers7cfbffceefe2_569_ccc_1_570> |
+                    store::assign,
+                encode::value>,
+           t::allow_missing>
+      ccc_1;
+  t::Int64<"zzz", t::allow_missing> zzz_2;
+};
+
+struct Case_ImpFlexbuffers8ba1438724bc_571_address_0_572_lines_1_573 {
+  v::Int64 e_0;
+  v::String e_1;
+};
+
+struct Case_ImpFlexbuffers8ba1438724bc_571_address_0_572 {
+  t::String<"city", t::allow_missing> city_0;
+  t::Field<
+      "lines",
+      Elem<
+          scan::array |
+              decode::to<
+                  Case_ImpFlexbuffers8ba1438724bc_571_address_0_572_lines_1_573> |
+              store::assign,
+          encode::value>,
+      t::allow_missing>
+      lines_1;
+  t::Int64<"zip", t::allow_missing> zip_2;
+};
+
+struct Case_ImpFlexbuffers8ba1438724bc_571 {
+  t::Field<
+      "address",
+      Elem<scan::object |
+               decode::to<Case_ImpFlexbuffers8ba1438724bc_571_address_0_572> |
+               store::assign,
+           encode::value>,
+      t::allow_missing>
+      address_0;
+  t::Array<"name", v::String, t::allow_missing> name_1;
+  t::Null<"note", t::allow_missing> note_2;
+  t::Bool<"valid", t::allow_missing> valid_3;
+};
+
+struct Case_ImpFlexbuffers8829b55aad01_574 {
+  v::String e_0;
+  v::Int64 e_1;
+  v::Array<v::Int64> e_2;
+  v::String e_3;
+};
+
+struct Case_ImpFlexbuffers1b8420c45c8b_575 {
+  v::Float64 e_0;
+  v::String e_1;
+  v::Int64 e_2;
+  v::Bool e_3;
+  v::Int64 e_4;
+};
+
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
@@ -5579,6 +5751,71 @@ auto main(int argc, char** argv) -> int {
     return dispatch_format<Case_ImpYamlZk9h_555>(fmt, input);
   if (case_id == "imp_yaml_zwk4")
     return dispatch_format<Case_ImpYamlZwk4_556>(fmt, input);
+  if (case_id == "imp_flexbuffers_int_min_max_values")
+    return dispatch_format<v::Array<v::Int64>>(fmt, input);
+  if (case_id == "imp_flexbuffers_uint_min_max_values")
+    return dispatch_format<
+        Elem<scan::array | decode::to<Case_ImpFlexbuffersUintMinMaxValues_557> |
+                 store::assign,
+             encode::value>>(fmt, input);
+  if (case_id == "imp_flexbuffers_2e4a3a75bc46")
+    return dispatch_format<
+        Elem<scan::array | decode::to<Case_ImpFlexbuffers2e4a3a75bc46_558> |
+                 store::assign,
+             encode::value>>(fmt, input);
+  if (case_id == "imp_flexbuffers_ccbd2757808f")
+    return dispatch_format<v::Bytes>(fmt, input);
+  if (case_id == "imp_flexbuffers_c9476110e470")
+    return dispatch_format<v::Bool>(fmt, input);
+  if (case_id == "imp_flexbuffers_563b153ae658")
+    return dispatch_format<v::Mapping<v::String, v::Int64>>(fmt, input);
+  if (case_id == "imp_flexbuffers_2adc830335e9")
+    return dispatch_format<v::Array<v::Float64>>(fmt, input);
+  if (case_id == "imp_flexbuffers_f0a1060f8b34")
+    return dispatch_format<v::Float64>(fmt, input);
+  if (case_id == "imp_flexbuffers_2d0c2328a243")
+    return dispatch_format<v::Int64>(fmt, input);
+  if (case_id == "imp_flexbuffers_8d31c9901470")
+    return dispatch_format<v::Uint64>(fmt, input);
+  if (case_id == "imp_flexbuffers_d1675e3db997")
+    return dispatch_format<v::String>(fmt, input);
+  if (case_id == "imp_flexbuffers_aa25a7f3f492")
+    return dispatch_format<Case_ImpFlexbuffersAa25a7f3f492_559>(fmt, input);
+  if (case_id == "imp_flexbuffers_cf7605ed1bc7")
+    return dispatch_format<v::Null>(fmt, input);
+  if (case_id == "imp_flexbuffers_eb20bb4b2941")
+    return dispatch_format<v::Array<v::Bool>>(fmt, input);
+  if (case_id == "imp_flexbuffers_96514bc1486a")
+    return dispatch_format<v::Array<v::String>>(fmt, input);
+  if (case_id == "imp_flexbuffers_3b09b814917d")
+    return dispatch_format<
+        Elem<scan::array | decode::to<Case_ImpFlexbuffers3b09b814917d_560> |
+                 store::assign,
+             encode::value>>(fmt, input);
+  if (case_id == "imp_flexbuffers_d619351b340d")
+    return dispatch_format<Case_ImpFlexbuffersD619351b340d_561>(fmt, input);
+  if (case_id == "imp_flexbuffers_b6bfbcd1821f")
+    return dispatch_format<Case_ImpFlexbuffersB6bfbcd1821f_564>(fmt, input);
+  if (case_id == "imp_flexbuffers_ce37fa28289c")
+    return dispatch_format<Case_ImpFlexbuffersCe37fa28289c_565>(fmt, input);
+  if (case_id == "imp_flexbuffers_fa788167f8d1")
+    return dispatch_format<Case_ImpFlexbuffersFa788167f8d1_567>(fmt, input);
+  if (case_id == "imp_flexbuffers_0533f10fe369")
+    return dispatch_format<Case_ImpFlexbuffers0533f10fe369_568>(fmt, input);
+  if (case_id == "imp_flexbuffers_7cfbffceefe2")
+    return dispatch_format<Case_ImpFlexbuffers7cfbffceefe2_569>(fmt, input);
+  if (case_id == "imp_flexbuffers_8ba1438724bc")
+    return dispatch_format<Case_ImpFlexbuffers8ba1438724bc_571>(fmt, input);
+  if (case_id == "imp_flexbuffers_8829b55aad01")
+    return dispatch_format<
+        Elem<scan::array | decode::to<Case_ImpFlexbuffers8829b55aad01_574> |
+                 store::assign,
+             encode::value>>(fmt, input);
+  if (case_id == "imp_flexbuffers_1b8420c45c8b")
+    return dispatch_format<
+        Elem<scan::array | decode::to<Case_ImpFlexbuffers1b8420c45c8b_575> |
+                 store::assign,
+             encode::value>>(fmt, input);
   std::cerr << "unknown case_id: " << case_id << "\n";
   return 1;
 }

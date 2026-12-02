@@ -327,6 +327,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       case 12:  // VectorUInt
       case 13:  // VectorFloat
       case 14:  // VectorKey
+      case 15:  // VectorString (deprecated)
       // Fixed-length typed vectors encode the length and scalar type in ftype.
       case 16:
       case 17:
@@ -358,6 +359,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         unsigned element_type = 0;
         if (fixed_length)
           element_type = 1 + (ftype - 16) % 3;
+        else if (ftype == 15)
+          element_type = 4;  // No string length width is stored. Read as keys.
         else if (ftype == 36)
           element_type = 26;
         else if (ftype != 10)

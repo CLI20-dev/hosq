@@ -3,11 +3,14 @@
 Google's official flatbuffers.flexbuffers Python implementation (bidirectional).
 """
 import argparse
+import importlib.util
 import json
 import math
 from pathlib import Path
 import subprocess
 import sys
+import unittest
+from unittest.mock import patch
 
 from flatbuffers import flexbuffers as fb
 
@@ -58,12 +61,72 @@ def equal(actual, expected):
             return False
         if math.isnan(expected):
             return math.isnan(actual)
-        return math.isclose(actual, expected, rel_tol=1e-6, abs_tol=1e-12)
+        return actual == expected and math.copysign(1, actual) == math.copysign(1, expected)
     return type(actual) is type(expected) and actual == expected
 
 
 def run_probe(probe: Path, mode: str, data: bytes):
     return subprocess.run([str(probe), mode], input=data, capture_output=True)
+
+
+def google_fixtures(corpus):
+    """Run the pinned upstream tests and retain the wire inputs they decode."""
+    path = corpus / "tests/py_flexbuffers_test.py"
+    spec = importlib.util.spec_from_file_location("google_flexbuffers_tests", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    reference_loads = fb.Loads
+    fixtures = {}
+
+    def capture(buffer):
+        # Some tests modify a bytearray and call Loads again on the same object.
+        wire = bytes(buffer)
+        expected = reference_loads(wire)
+        fixtures.setdefault(wire, (test.id().split(".", 1)[1], expected))
+        return expected
+
+    result = unittest.TestResult()
+    result.failfast = True
+    suite = unittest.defaultTestLoader.loadTestsFromModule(module)
+    with patch.object(fb, "Loads", capture):
+        for group in suite:
+            for test in group:
+                test.run(result)
+                if not result.wasSuccessful():
+                    raise RuntimeError((result.failures + result.errors)[0][1])
+    if not fixtures:
+        raise RuntimeError("no FlexBuffers wire inputs found in upstream tests")
+    return fixtures, result.testsRun, module
+
+
+def check_google_suite(probe, corpus):
+    fixtures, test_count, _ = google_fixtures(corpus)
+    writer_inputs = set()
+    for wire, (name, expected) in fixtures.items():
+        result = run_probe(probe, "flexbuffers-decode", wire)
+        if result.returncode:
+            raise AssertionError(f"{name}: HOSQ reader: {result.stderr.decode()}")
+        actual = untag(json.loads(result.stdout))
+        if not equal(actual, expected):
+            raise AssertionError(f"{name}: HOSQ reader: {actual!r} != {expected!r}")
+
+        # The writer probe takes JSON values. Blobs and non-finite floats still
+        # exercise the reader using their original upstream bytes.
+        try:
+            value = json.dumps(expected, allow_nan=False).encode()
+        except (TypeError, ValueError):
+            continue
+        if value not in writer_inputs:
+            result = run_probe(probe, "flexbuffers-encode", value)
+            if result.returncode:
+                raise AssertionError(f"{name}: HOSQ writer: {result.stderr.decode()}")
+            actual = fb.Loads(result.stdout)
+            if not equal(actual, expected):
+                raise AssertionError(f"{name}: HOSQ writer: {actual!r} != {expected!r}")
+            writer_inputs.add(value)
+    print(f"Google FlexBuffers Python suite: {test_count} tests, "
+          f"{len(fixtures)} distinct wire inputs checked by HOSQ Reader, "
+          f"{len(writer_inputs)} distinct JSON values checked by HOSQ Writer")
 
 
 def main():
@@ -121,14 +184,7 @@ def main():
         passed += 1
 
     print(f"FlexBuffers official flatbuffers interop: {passed}/{len(cases)} bidirectional cases passed")
-    golden = (args.corpus / "tests/gold_flexbuffer_example.bin").read_bytes()
-    decoded = run_probe(probe, "flexbuffers-decode", golden)
-    if decoded.returncode:
-        failures.append(("upstream golden buffer", decoded.stderr.decode().strip()))
-    elif not equal(untag(json.loads(decoded.stdout)), fb.Loads(golden)):
-        failures.append(("upstream golden buffer", "different values from reference reader"))
-    else:
-        print("FlexBuffers upstream golden buffer matched reference values")
+    check_google_suite(probe, args.corpus)
     if failures:
         for k, msg in failures:
             print(f"  FAIL {k}: {msg}", file=sys.stderr)

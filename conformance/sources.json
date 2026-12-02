@@ -22,5 +22,9 @@
   "mongodb/specifications": {
     "url": "https://github.com/mongodb/specifications",
     "rev": "4597fe9d19640643419df4c216403787a31f81e4"
+  },
+  "google/flatbuffers": {
+    "url": "https://github.com/google/flatbuffers",
+    "pinned_by": "flake.lock: nixpkgs, pkgs.flatbuffers.src"
   }
 }

@@ -24,6 +24,10 @@
     "mongodb/specifications": {
       "url": "https://github.com/mongodb/specifications",
       "rev": "4597fe9d19640643419df4c216403787a31f81e4"
+    },
+    "google/flatbuffers": {
+      "url": "https://github.com/google/flatbuffers",
+      "pinned_by": "flake.lock: nixpkgs, pkgs.flatbuffers.src"
     }
   },
   "cases": [
@@ -13020,6 +13024,845 @@
         "b": null,
         "c": 3
       }
+    },
+    {
+      "id": "imp_flexbuffers_int_min_max_values",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::INT_MIN_MAX_VALUES",
+      "description": "Imported from google/flatbuffers (INT_MIN_MAX_VALUES)",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "int64"
+        }
+      },
+      "data": [
+        -128,
+        127,
+        -32768,
+        32767,
+        -2147483648,
+        2147483647,
+        -9223372036854775808,
+        9223372036854775807
+      ]
+    },
+    {
+      "id": "imp_flexbuffers_uint_min_max_values",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::UINT_MIN_MAX_VALUES",
+      "description": "Imported from google/flatbuffers (UINT_MIN_MAX_VALUES)",
+      "schema": {
+        "type": "tuple",
+        "elems": [
+          {
+            "type": "int64"
+          },
+          {
+            "type": "int64"
+          },
+          {
+            "type": "int64"
+          },
+          {
+            "type": "int64"
+          },
+          {
+            "type": "uint64"
+          }
+        ]
+      },
+      "data": [
+        0,
+        255,
+        65535,
+        4294967295,
+        18446744073709551615
+      ]
+    },
+    {
+      "id": "imp_flexbuffers_2e4a3a75bc46",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_alignment",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_alignment)",
+      "schema": {
+        "type": "tuple",
+        "elems": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "int64"
+          }
+        ]
+      },
+      "data": [
+        "test",
+        7
+      ]
+    },
+    {
+      "id": "imp_flexbuffers_ccbd2757808f",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_blob",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_blob)",
+      "schema": {
+        "type": "bytes"
+      },
+      "data": {
+        "$bytes": ""
+      }
+    },
+    {
+      "id": "imp_flexbuffers_c9476110e470",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_bool",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_bool)",
+      "schema": {
+        "type": "bool"
+      },
+      "data": false
+    },
+    {
+      "id": "imp_flexbuffers_563b153ae658",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_empty_map",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_empty_map)",
+      "schema": {
+        "type": "mapping",
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "int64"
+        }
+      },
+      "data": {}
+    },
+    {
+      "id": "imp_flexbuffers_2adc830335e9",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_fixed_typed_vector_float",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_fixed_typed_vector_float)",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "float64"
+        }
+      },
+      "data": [
+        -75.0,
+        34.88999938964844
+      ]
+    },
+    {
+      "id": "imp_flexbuffers_f0a1060f8b34",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_float",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_float)",
+      "schema": {
+        "type": "float64"
+      },
+      "data": -1.0
+    },
+    {
+      "id": "imp_flexbuffers_2d0c2328a243",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_indirect_int",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_indirect_int)",
+      "schema": {
+        "type": "int64"
+      },
+      "data": 0
+    },
+    {
+      "id": "imp_flexbuffers_8d31c9901470",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_inidirect_uint",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_inidirect_uint)",
+      "schema": {
+        "type": "uint64"
+      },
+      "data": 18446744073709551615
+    },
+    {
+      "id": "imp_flexbuffers_d1675e3db997",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_key",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_key)",
+      "schema": {
+        "type": "string"
+      },
+      "data": ""
+    },
+    {
+      "id": "imp_flexbuffers_aa25a7f3f492",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_map",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_map)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "bar",
+            "schema": {
+              "type": "int64"
+            }
+          },
+          {
+            "key": "foo",
+            "schema": {
+              "type": "int64"
+            }
+          }
+        ]
+      },
+      "data": {
+        "bar": 14,
+        "foo": 13
+      }
+    },
+    {
+      "id": "imp_flexbuffers_cf7605ed1bc7",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_null",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_null)",
+      "schema": {
+        "type": "null"
+      },
+      "data": null
+    },
+    {
+      "id": "imp_flexbuffers_eb20bb4b2941",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_typed_vector_bool",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_typed_vector_bool)",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "bool"
+        }
+      },
+      "data": [
+        true,
+        false,
+        false,
+        false,
+        true
+      ]
+    },
+    {
+      "id": "imp_flexbuffers_96514bc1486a",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_typed_vector_key",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_typed_vector_key)",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "string"
+        }
+      },
+      "data": [
+        "red",
+        "green",
+        "blue"
+      ]
+    },
+    {
+      "id": "imp_flexbuffers_3b09b814917d",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_vector2",
+      "description": "Imported from google/flatbuffers (DecoderTest.test_vector2)",
+      "schema": {
+        "type": "tuple",
+        "elems": [
+          {
+            "type": "int64"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "bool"
+          }
+        ]
+      },
+      "data": [
+        1984,
+        "August",
+        true
+      ]
+    },
+    {
+      "id": "imp_flexbuffers_d619351b340d",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_gold_from_builder",
+      "description": "Imported from google/flatbuffers (EncoderTest.test_gold_from_builder)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "bar",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "int64"
+              }
+            }
+          },
+          {
+            "key": "bar3",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "int64"
+              }
+            }
+          },
+          {
+            "key": "bool",
+            "schema": {
+              "type": "bool"
+            }
+          },
+          {
+            "key": "bools",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "bool"
+              }
+            }
+          },
+          {
+            "key": "foo",
+            "schema": {
+              "type": "float64"
+            }
+          },
+          {
+            "key": "mymap",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "foo",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "key": "vec",
+            "schema": {
+              "type": "tuple",
+              "elems": [
+                {
+                  "type": "int64"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "float64"
+                },
+                {
+                  "type": "bytes"
+                },
+                {
+                  "type": "bool"
+                },
+                {
+                  "type": "float64"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "data": {
+        "bar": [
+          1,
+          2,
+          3
+        ],
+        "bar3": [
+          1,
+          2,
+          3
+        ],
+        "bool": true,
+        "bools": [
+          true,
+          false,
+          true,
+          false
+        ],
+        "foo": 100.0,
+        "mymap": {
+          "foo": "Fred"
+        },
+        "vec": [
+          -100,
+          "Fred",
+          4.0,
+          {
+            "$bytes": "4d"
+          },
+          false,
+          4.0
+        ]
+      }
+    },
+    {
+      "id": "imp_flexbuffers_b6bfbcd1821f",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_map_builder",
+      "description": "Imported from google/flatbuffers (EncoderTest.test_map_builder)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "ftv",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "float64"
+              }
+            }
+          },
+          {
+            "key": "tv",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "int64"
+              }
+            }
+          },
+          {
+            "key": "v",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "int64"
+              }
+            }
+          }
+        ]
+      },
+      "data": {
+        "ftv": [
+          -2.0,
+          1.0
+        ],
+        "tv": [
+          -7
+        ],
+        "v": [
+          45
+        ]
+      }
+    },
+    {
+      "id": "imp_flexbuffers_ce37fa28289c",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_map_builder",
+      "description": "Imported from google/flatbuffers (EncoderTest.test_map_builder)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "b",
+            "schema": {
+              "type": "bool"
+            }
+          },
+          {
+            "key": "bb",
+            "schema": {
+              "type": "bytes"
+            }
+          },
+          {
+            "key": "f",
+            "schema": {
+              "type": "float64"
+            }
+          },
+          {
+            "key": "ftv",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "float64"
+              }
+            }
+          },
+          {
+            "key": "i",
+            "schema": {
+              "type": "int64"
+            }
+          },
+          {
+            "key": "if",
+            "schema": {
+              "type": "float64"
+            }
+          },
+          {
+            "key": "ii",
+            "schema": {
+              "type": "int64"
+            }
+          },
+          {
+            "key": "iu",
+            "schema": {
+              "type": "int64"
+            }
+          },
+          {
+            "key": "n",
+            "schema": {
+              "type": "null"
+            }
+          },
+          {
+            "key": "s",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "tv",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "int64"
+              }
+            }
+          },
+          {
+            "key": "u",
+            "schema": {
+              "type": "int64"
+            }
+          },
+          {
+            "key": "v",
+            "schema": {
+              "type": "tuple",
+              "elems": [
+                {
+                  "type": "int64"
+                },
+                {
+                  "type": "int64"
+                },
+                {
+                  "type": "float64"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "data": {
+        "b": false,
+        "bb": {
+          "$bytes": "64617461"
+        },
+        "f": -0.85,
+        "ftv": [
+          2.0,
+          -6.0
+        ],
+        "i": -27,
+        "if": 0.0,
+        "ii": -9500,
+        "iu": 540,
+        "n": null,
+        "s": "String",
+        "tv": [
+          2,
+          1,
+          0
+        ],
+        "u": 27,
+        "v": [
+          2,
+          1,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": "imp_flexbuffers_fa788167f8d1",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_map_python",
+      "description": "Imported from google/flatbuffers (EncoderTest.test_map_python)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "key",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "data": {
+        "key": "value"
+      }
+    },
+    {
+      "id": "imp_flexbuffers_0533f10fe369",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_map_python",
+      "description": "Imported from google/flatbuffers (EncoderTest.test_map_python)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "x",
+            "schema": {
+              "type": "null"
+            }
+          },
+          {
+            "key": "y",
+            "schema": {
+              "type": "int64"
+            }
+          },
+          {
+            "key": "z",
+            "schema": {
+              "type": "int64"
+            }
+          }
+        ]
+      },
+      "data": {
+        "x": null,
+        "y": 3400,
+        "z": -7040
+      }
+    },
+    {
+      "id": "imp_flexbuffers_7cfbffceefe2",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_map_python",
+      "description": "Imported from google/flatbuffers (EncoderTest.test_map_python)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "aaa",
+            "schema": {
+              "type": "float64"
+            }
+          },
+          {
+            "key": "ccc",
+            "schema": {
+              "type": "tuple",
+              "elems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "int64"
+                },
+                {
+                  "type": "bool"
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "bool"
+                }
+              ]
+            }
+          },
+          {
+            "key": "zzz",
+            "schema": {
+              "type": "int64"
+            }
+          }
+        ]
+      },
+      "data": {
+        "aaa": 5.0,
+        "ccc": [
+          "Test",
+          32,
+          false,
+          null,
+          true
+        ],
+        "zzz": 100
+      }
+    },
+    {
+      "id": "imp_flexbuffers_8ba1438724bc",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_map_python",
+      "description": "Imported from google/flatbuffers (EncoderTest.test_map_python)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "address",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "city",
+                  "schema": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "key": "lines",
+                  "schema": {
+                    "type": "tuple",
+                    "elems": [
+                      {
+                        "type": "int64"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": "zip",
+                  "schema": {
+                    "type": "int64"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "key": "name",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "key": "note",
+            "schema": {
+              "type": "null"
+            }
+          },
+          {
+            "key": "valid",
+            "schema": {
+              "type": "bool"
+            }
+          }
+        ]
+      },
+      "data": {
+        "address": {
+          "city": "San Francisco",
+          "lines": [
+            175,
+            "Alhambra"
+          ],
+          "zip": 94123
+        },
+        "name": [
+          "John",
+          "Smith"
+        ],
+        "note": null,
+        "valid": true
+      }
+    },
+    {
+      "id": "imp_flexbuffers_8829b55aad01",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_nested_vectors",
+      "description": "Imported from google/flatbuffers (EncoderTest.test_nested_vectors)",
+      "schema": {
+        "type": "tuple",
+        "elems": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "int64"
+          },
+          {
+            "type": "array",
+            "elem": {
+              "type": "int64"
+            }
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "data": [
+        "begin",
+        42,
+        [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "end"
+      ]
+    },
+    {
+      "id": "imp_flexbuffers_1b8420c45c8b",
+      "suite": "flexbuffers-suite",
+      "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_vector",
+      "description": "Imported from google/flatbuffers (EncoderTest.test_vector)",
+      "schema": {
+        "type": "tuple",
+        "elems": [
+          {
+            "type": "float64"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "int64"
+          },
+          {
+            "type": "bool"
+          },
+          {
+            "type": "int64"
+          }
+        ]
+      },
+      "data": [
+        56.0,
+        "flexbuffers",
+        0,
+        false,
+        75123
+      ]
     }
   ],
   "schema_invalid_cases": [
