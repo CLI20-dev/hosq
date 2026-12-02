@@ -138,6 +138,21 @@ TEST(YamlReader, BlockScalarsLiteralAndFolded) {
   EXPECT_EQ(*doc.fold, "hello world");
 }
 
+TEST(YamlReader, BlockScalarBreaksAndIndentedLines) {
+  struct Text {
+    types::String<"literal"> literal;
+    types::String<"folded"> folded;
+  };
+  const std::string_view input =
+      "literal: |+\r\n\r\n  a\r\n   \r\n  b\r\n\r\n"
+      "folded: >-\n  a\n  b\n\n  c\n    indented\n  d\n\n";
+  Text doc;
+  const auto err = decode_document_into<yaml::Reader<>>(doc, input);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.literal, "\na\n \nb\n\n");
+  EXPECT_EQ(*doc.folded, "a b\nc\n  indented\nd");
+}
+
 TEST(YamlReader, CompactSequenceOfMappingsAndProjectionSkip) {
   const std::string_view input =
       "- id: 1\n"

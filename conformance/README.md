@@ -8,7 +8,7 @@ This directory is intentionally separate from `tests/` (which holds fast, self-c
 | **JSON** | `nst/JSONTestSuite/test_parsing`, including implementation-defined inputs | `tests/json_corpus/check.py` |
 | **TOML 1.0** | `toml-lang/toml-test` 1.0 manifest, valid values and invalid syntax | `tests/support/check_toml_conformance.py` |
 | **MessagePack** | Every upstream wire encoding in `kawanet/msgpack-test-suite`, decoded against Python `msgpack` | `check_msgpack.py` |
-| **BSON** | Wire acceptance and rejection for MongoDB's BSON corpus. The four noncanonical encodings rejected by HOSQ are counted separately. | `check_bson.py` |
+| **BSON** | Wire acceptance and rejection for MongoDB's BSON corpus, plus decoded values compared with canonical and converted Extended JSON. The four noncanonical encodings rejected by HOSQ are counted separately. | `check_bson.py` |
 | **CBOR** | RFC 8949 `cbor/test-vectors` (`appendix_a.json`) + Python `cbor2` | `check_cbor.py` |
 | **FlexBuffers** | Google’s pinned `tests/py_flexbuffers_test.py`, including the golden buffer, plus local bidirectional interop | `check_flexbuffers.py` |
 | **YAML 1.2** | `yaml/yaml-test-suite` (`data` branch) (every input marked `error` must be rejected) + `PyYAML` bidirectional interop | `check_yaml.py` |
@@ -24,8 +24,9 @@ measure inputs that actually exercise HOSQ.
 
 The native suites use the original upstream inputs. The schema matrix imports values
 with distinct representable shapes from the same pinned sources and re-encodes
-them in each applicable format. For YAML, `yaml-known-differences.txt` lists
-valid inputs whose decoded values do not yet match the upstream single-document JSON.
+them in each applicable format. For YAML, `yaml-known-rejections.txt` lists
+valid inputs with a single JSON expectation that the reader currently rejects.
+Any accepted input with a differing value fails the check.
 CI reports changes to that list and rejects newly accepted invalid inputs.
 
 ## Running via Nix
