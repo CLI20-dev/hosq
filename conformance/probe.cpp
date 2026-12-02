@@ -1,8 +1,9 @@
-// Standalone conformance probe for CBOR, FlexBuffers, and YAML.
+// Standalone conformance probe for CBOR, FlexBuffers, MessagePack, and YAML.
 // Kept outside tests/ so external conformance corpora stay decoupled from unit
 // tests. Modes:
 //   cbor-decode | cbor-encode
 //   flexbuffers-decode | flexbuffers-encode
+//   msgpack-decode
 //   yaml-decode | yaml-encode
 #include <cmath>
 #include <cstdint>
@@ -20,6 +21,7 @@
 #include "hosq/flexbuffers/writer.hh"
 #include "hosq/hosq.hh"
 #include "hosq/json/simple_reader.hh"
+#include "hosq/msgpack/reader.hh"
 #include "hosq/yaml/reader.hh"
 #include "hosq/yaml/writer.hh"
 
@@ -149,6 +151,24 @@ auto emit_value(Reader& reader, typename Reader::state_type& s, std::string& out
     write_hex(out, bv.value);
     out.push_back('}');
     return true;
+  }
+  if constexpr (std::same_as<Reader, msgpack::Reader<>>) {
+    if (ctx == C::extension) {
+      ExtensionValue ext;
+      if (!reader.read_semantic(s, ext)) return false;
+      if (ext.type == -1) {
+        InstantValue timestamp;
+        if (!reader.read_semantic(s, timestamp)) return false;
+        out += "{\"t\":\"timestamp\",\"v\":[" +
+               std::to_string(timestamp.seconds) + "," +
+               std::to_string(timestamp.nanoseconds) + "]}";
+      } else {
+        out += "{\"t\":\"ext\",\"v\":[" + std::to_string(ext.type) + ",";
+        write_hex(out, ext.payload);
+        out += "]}";
+      }
+      return true;
+    }
   }
   if (ctx == C::number) {
     SemanticNumber num;
@@ -318,6 +338,7 @@ int main(int argc, char** argv) {
     return run_decode<flexbuffers::Reader<>>(input);
   if (mode == "flexbuffers-encode")
     return run_encode<flexbuffers::Writer<>>(input);
+  if (mode == "msgpack-decode") return run_decode<msgpack::Reader<>>(input);
   if (mode == "yaml-decode") return run_decode<yaml::Reader<>>(input);
   if (mode == "yaml-encode") return run_encode<yaml::Writer<>>(input);
   std::cerr << "unknown mode: " << mode << '\n';

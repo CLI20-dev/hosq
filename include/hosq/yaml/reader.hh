@@ -996,7 +996,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           }
         }
         first = false;
-        if (at_explicit_key()) {
+        const bool explicit_key = at_explicit_key();
+        if (explicit_key) {
           ++pos;
           skip_inline_spaces();
           if (peek() == '#') skip_to_eol();
@@ -1045,6 +1046,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           }
           pos = colon + 1;
         }
+        const std::size_t colon_pos = pos - 1;
         skip_inline_spaces();
         if (pos < in.size() && in[pos] == '#') skip_to_eol();
         if (eof() || consume_eol()) {
@@ -1059,6 +1061,15 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
             if (!parse_node(child_indent, depth + 1, map_indent + 1))
               return false;
           }
+        } else if (explicit_key && (at_seq_item() || at_block_map())) {
+          // A separate ':' indicator can introduce a compact block collection.
+          if (in.substr(colon_pos + 1, pos - colon_pos - 1).find('\t') !=
+              std::string_view::npos)
+            return fail(ErrorCode::invalid_token,
+                        "tab in YAML compact collection indentation");
+          if (!parse_node(map_indent + pos - colon_pos, depth + 1,
+                          map_indent + 1))
+            return false;
         } else {
           if (!parse_inline_node(depth + 1, map_indent, map_indent + 1))
             return false;

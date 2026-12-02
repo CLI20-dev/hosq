@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import math
 import pathlib
+import re
 import subprocess
 import sys
 import tomllib
@@ -172,7 +173,7 @@ def toml_escape_str(s: str) -> str:
             out.append("\\r")
         elif ch == "\t":
             out.append("\\t")
-        elif ord(ch) < 0x20:
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
             out.append(f"\\u{ord(ch):04x}")
         else:
             out.append(ch)
@@ -209,6 +210,17 @@ def encode_toml(obj: dict[str, Any]) -> bytes:
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
+class Yaml12Dumper(yaml.SafeDumper):
+    """Keep strings such as '10e3' quoted when writing for a YAML 1.2 reader."""
+
+
+Yaml12Dumper.add_implicit_resolver(
+    "tag:yaml.org,2002:float",
+    re.compile(r"^[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[eE][-+]?[0-9]+$"),
+    list("-+0123456789."),
+)
+
+
 def ref_encode(fmt: str, value: Any) -> bytes:
     if fmt == "json":
         return json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
@@ -223,7 +235,7 @@ def ref_encode(fmt: str, value: Any) -> bytes:
     if fmt == "flexbuffers":
         return bytes(flexbuffers.Dumps(value))
     if fmt == "yaml":
-        return yaml.safe_dump(value, allow_unicode=True, sort_keys=False).encode("utf-8")
+        return yaml.dump(value, Dumper=Yaml12Dumper, allow_unicode=True, sort_keys=False).encode("utf-8")
     raise ValueError(f"Unknown format: {fmt}")
 
 
@@ -305,10 +317,11 @@ def check_rejection(runner: str, fmt: str, target: str, payload: bytes) -> str |
 
 def main() -> int:
     if len(sys.argv) < 2:
-        print("usage: check_matrix.py <matrix_runner_bin> [cases.json]", file=sys.stderr)
+        print("usage: check_matrix.py <matrix_runner_binary_or_directory> [cases.json]", file=sys.stderr)
         return 1
 
-    runner_bin = sys.argv[1]
+    runner_path = pathlib.Path(sys.argv[1]).resolve()
+    runners = {fmt: str(runner_path / fmt if runner_path.is_dir() else runner_path) for fmt in FORMATS}
     root = pathlib.Path(__file__).resolve().parent
     cases_path = pathlib.Path(sys.argv[2]) if len(sys.argv) >= 3 else root / "matrix" / "cases.json"
     doc = json.loads(cases_path.read_text(encoding="utf-8"))
@@ -344,8 +357,17 @@ def main() -> int:
                 totals[fmt][2] += 1
                 continue
 
+            validation = subprocess.run(
+                [runners[fmt], fmt, "__validate__"], input=encoded_in, capture_output=True
+            )
+            if validation.returncode:
+                failures.append(f"[{fmt}] {cid}: wire validator rejected valid input: {validation.stderr!r}")
+                stats[suite][fmt][2] += 1
+                totals[fmt][2] += 1
+                continue
+
             proc = subprocess.run(
-                [runner_bin, fmt, cid],
+                [runners[fmt], fmt, cid],
                 input=encoded_in,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -389,7 +411,7 @@ def main() -> int:
                 failures.append(f"[{fmt}] {iid}: reference encode failed: {exc}")
                 schema_inv_fail[fmt] += 1
                 continue
-            error = check_rejection(runner_bin, fmt, target, encoded_in)
+            error = check_rejection(runners[fmt], fmt, target, encoded_in)
             if error is not None:
                 failures.append(f"[{fmt}] {iid}: {error}")
                 schema_inv_fail[fmt] += 1
@@ -403,7 +425,7 @@ def main() -> int:
         iid = inv["id"]
         fmt = inv["format"]
         raw = bytes.fromhex(inv["hex"])
-        error = check_rejection(runner_bin, fmt, "__validate__", raw)
+        error = check_rejection(runners[fmt], fmt, "__validate__", raw)
         if error is not None:
             failures.append(f"[{fmt}] {iid}: {error}")
             wire_inv_fail[fmt] += 1

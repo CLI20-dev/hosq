@@ -69,6 +69,7 @@ def run_probe(probe: Path, mode: str, data: bytes):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("probe", type=Path)
+    ap.add_argument("corpus", type=Path, help="Google FlatBuffers source directory")
     args = ap.parse_args()
     probe = args.probe.resolve()
 
@@ -120,6 +121,14 @@ def main():
         passed += 1
 
     print(f"FlexBuffers official flatbuffers interop: {passed}/{len(cases)} bidirectional cases passed")
+    golden = (args.corpus / "tests/gold_flexbuffer_example.bin").read_bytes()
+    decoded = run_probe(probe, "flexbuffers-decode", golden)
+    if decoded.returncode:
+        failures.append(("upstream golden buffer", decoded.stderr.decode().strip()))
+    elif not equal(untag(json.loads(decoded.stdout)), fb.Loads(golden)):
+        failures.append(("upstream golden buffer", "different values from reference reader"))
+    else:
+        print("FlexBuffers upstream golden buffer matched reference values")
     if failures:
         for k, msg in failures:
             print(f"  FAIL {k}: {msg}", file=sys.stderr)

@@ -1,0 +1,26 @@
+{
+  "nst/JSONTestSuite": {
+    "url": "https://github.com/nst/JSONTestSuite",
+    "rev": "1ef36fa01286573e846ac449e8683f8833c5b26a"
+  },
+  "toml-lang/toml-test": {
+    "url": "https://github.com/toml-lang/toml-test",
+    "rev": "ff49d109861c1ad25af53f687f2aef19ab650600"
+  },
+  "cbor/test-vectors": {
+    "url": "https://github.com/cbor/test-vectors",
+    "rev": "aba89b653e484bc8573c22f3ff35641d79dfd8c1"
+  },
+  "yaml/yaml-test-suite": {
+    "url": "https://github.com/yaml/yaml-test-suite",
+    "rev": "6ad3d2c62885d82fc349026c136ef560838fdf3d"
+  },
+  "kawanet/msgpack-test-suite": {
+    "url": "https://github.com/kawanet/msgpack-test-suite",
+    "rev": "e04f6edeaae589c768d6b70fcce80aa786b7800e"
+  },
+  "mongodb/specifications": {
+    "url": "https://github.com/mongodb/specifications",
+    "rev": "4597fe9d19640643419df4c216403787a31f81e4"
+  }
+}

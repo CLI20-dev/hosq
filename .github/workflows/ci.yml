@@ -14,34 +14,14 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
       - name: Check formatting
         run: nix fmt -- --ci
-      - name: Check out JSON grammar fixtures
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: nst/JSONTestSuite
-          ref: 1ef36fa01286573e846ac449e8683f8833c5b26a
-          path: build/json-corpus/source
-          sparse-checkout: test_parsing
-          persist-credentials: false
-      - name: Check strict JSON parsing and numeric array writing
-        run: |
-          nix develop .#ci --command bash -euo pipefail -c '
-            clang++ -std=c++20 -O2 -Iinclude tests/json_corpus/probe.cpp -o build/json-corpus/probe
-            python3 tests/json_corpus/check.py build/json-corpus/probe build/json-corpus/source/test_parsing
-          '
-
-      - name: Check YAML reader against the pinned corpus
-        run: |
-          nix develop .#conformance --command bash -euo pipefail -c '
-            mkdir -p build/yaml-corpus
-            clang++ -std=c++20 -O1 -Iinclude conformance/probe.cpp -o build/yaml-corpus/probe
-            python3 conformance/check_yaml.py build/yaml-corpus/probe "$HOSQ_YAML_CORPUS"
-          '
+      - name: Run pinned format corpora and interoperability checks
+        run: nix build --no-link -L .#checks.x86_64-linux.format-conformance
 
   test:
     runs-on: ubuntu-24.04
