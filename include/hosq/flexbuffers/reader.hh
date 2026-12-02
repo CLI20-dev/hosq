@@ -327,32 +327,43 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       case 12:  // VectorUInt
       case 13:  // VectorFloat
       case 14:  // VectorKey
+      // Fixed-length typed vectors encode the length and scalar type in ftype.
+      case 16:
+      case 17:
+      case 18:  // int2, uint2, float2
+      case 19:
+      case 20:
+      case 21:  // int3, uint3, float3
+      case 22:
+      case 23:
+      case 24:  // int4, uint4, float4
       case 36:  // VectorBool
       {
         if (s.flex_frames.size() >= MaxDepth)
           return fail(s, ErrorCode::depth_limit_exceeded,
                       "FlexBuffers container depth");
         std::size_t vpos = 0;
-        if (!detail::indirect(base, pos, parent_w, size, vpos) || vpos < child_w)
+        const bool fixed_length = ftype >= 16 && ftype <= 24;
+        if (!detail::indirect(base, pos, parent_w, size, vpos) ||
+            (!fixed_length && vpos < child_w))
           return fail(s, ErrorCode::invalid_length,
                       "invalid FlexBuffers vector");
         const std::uint64_t len =
-            detail::load_le_u(base + vpos - child_w, child_w);
+            fixed_length ? 2 + (ftype - 16) / 3
+                         : detail::load_le_u(base + vpos - child_w, child_w);
         const std::size_t per_elem = ftype == 10 ? (child_w + 1) : child_w;
         if (len > (size - vpos) / per_elem)
           return fail(s, ErrorCode::invalid_length,
                       "FlexBuffers vector length exceeds buffer");
-        std::uint8_t fixed = 0;
-        if (ftype == 11)
-          fixed = static_cast<std::uint8_t>((1u << 2) | (packed & 3u));
-        else if (ftype == 12)
-          fixed = static_cast<std::uint8_t>((2u << 2) | (packed & 3u));
-        else if (ftype == 13)
-          fixed = static_cast<std::uint8_t>((3u << 2) | (packed & 3u));
-        else if (ftype == 14)
-          fixed = static_cast<std::uint8_t>((4u << 2) | (packed & 3u));
+        unsigned element_type = 0;
+        if (fixed_length)
+          element_type = 1 + (ftype - 16) % 3;
         else if (ftype == 36)
-          fixed = static_cast<std::uint8_t>((26u << 2) | (packed & 3u));
+          element_type = 26;
+        else if (ftype != 10)
+          element_type = ftype - 10;
+        const auto fixed = static_cast<std::uint8_t>(
+            element_type == 0 ? 0 : (element_type << 2) | (packed & 3u));
         s.flex_frames.push_back(Frame{
             .end = TokenType::ArrayEnd,
             .data_pos = vpos,

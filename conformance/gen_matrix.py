@@ -158,6 +158,23 @@ class CodeGen:
         return self.value_type_for(schema, prefix)
 
 
+def format_dispatch() -> list[str]:
+    # A standalone build supports every codec. CI builds one executable per
+    # format to bound the number of template instantiations in each compiler.
+    lines = []
+    for fmt in ("json", "toml", "msgpack", "bson", "cbor", "flexbuffers", "yaml"):
+        reader = "FastReader" if fmt == "json" else "Reader"
+        writer = "CompactWriter" if fmt == "json" else "Writer"
+        lines.extend([
+            "#ifdef HOSQ_MATRIX_FORMAT",
+            f'  if constexpr (std::string_view(HOSQ_MATRIX_FORMAT) == "{fmt}")',
+            "#endif",
+            f'  if (fmt == "{fmt}")',
+            f"    return run_roundtrip<{fmt}::{reader}<>, {fmt}::{writer}<>, Schema>(input);",
+        ])
+    return lines
+
+
 def generate(cases_path: pathlib.Path, out_path: pathlib.Path) -> None:
     doc = json.loads(cases_path.read_text(encoding="utf-8"))
     cases = doc["cases"]
@@ -188,6 +205,7 @@ def generate(cases_path: pathlib.Path, out_path: pathlib.Path) -> None:
         '#include "hosq/hosq.hh"',
         '#include "hosq/json/compact_writer.hh"',
         '#include "hosq/json/fast_reader.hh"',
+        '#include "hosq/json/detail/validated_value.hh"',
         '#include "hosq/msgpack/reader.hh"',
         '#include "hosq/msgpack/writer.hh"',
         '#include "hosq/toml/reader.hh"',
@@ -220,13 +238,23 @@ def generate(cases_path: pathlib.Path, out_path: pathlib.Path) -> None:
         "",
         "template <class Reader>",
         "auto run_validate(std::string_view input) -> int {",
-        "  Elem<decode::skip, noop_encoder> any{};",
-        "  const auto err = hosq::parse<Reader>(any, input);",
+        "  Reader reader;",
+        "  typename Reader::state_type state{};",
+        "  reader.reset(state, input);",
+        "  if (reader.next_token(state)) {",
+        "    if constexpr (std::same_as<Reader, json::FastReader<>>) {",
+        "      if (json::detail::validate_value<false>(reader, state, [](auto&, auto) {}))",
+        "        (void)reader.next_token(state);",
+        "    } else {",
+        "      while (reader.current_token(state).type != TokenType::End && reader.next_token(state)) {}",
+        "    }",
+        "    if (!reader.error(state) && reader.current_token(state).type == TokenType::End) return 0;",
+        "  }",
+        "  const auto err = reader.error(state);",
         "  if (err) {",
         '    std::cerr << "validate error: " << err.detail << " (offset=" << err.offset << ")\\n";',
-        "    return 2;",
         "  }",
-        "  return 0;",
+        "  return 2;",
         "}",
         "",
         "auto dispatch_validate(std::string_view fmt, std::string_view input) -> int {",
@@ -243,20 +271,7 @@ def generate(cases_path: pathlib.Path, out_path: pathlib.Path) -> None:
         "",
         "template <class Schema>",
         "auto dispatch_format(std::string_view fmt, std::string_view input) -> int {",
-        '  if (fmt == "json")',
-        "    return run_roundtrip<json::FastReader<>, json::CompactWriter<>, Schema>(input);",
-        '  if (fmt == "toml")',
-        "    return run_roundtrip<toml::Reader<>, toml::Writer<>, Schema>(input);",
-        '  if (fmt == "msgpack")',
-        "    return run_roundtrip<msgpack::Reader<>, msgpack::Writer<>, Schema>(input);",
-        '  if (fmt == "bson")',
-        "    return run_roundtrip<bson::Reader<>, bson::Writer<>, Schema>(input);",
-        '  if (fmt == "cbor")',
-        "    return run_roundtrip<cbor::Reader<>, cbor::Writer<>, Schema>(input);",
-        '  if (fmt == "flexbuffers")',
-        "    return run_roundtrip<flexbuffers::Reader<>, flexbuffers::Writer<>, Schema>(input);",
-        '  if (fmt == "yaml")',
-        "    return run_roundtrip<yaml::Reader<>, yaml::Writer<>, Schema>(input);",
+        *format_dispatch(),
         '  std::cerr << "unknown format: " << fmt << "\\n";',
         "  return 1;",
         "}",

@@ -37,23 +37,51 @@
             pkgs.python3
             gtest
           ];
+          corpusSources = builtins.fromJSON (builtins.readFile ./conformance/sources.json);
+          jsonCorpus = pkgs.fetchFromGitHub {
+            owner = "nst";
+            repo = "JSONTestSuite";
+            inherit (corpusSources."nst/JSONTestSuite") rev;
+            hash = "sha256-s2yMgVWq2DwibAjOvLKhGDbEwXm4yke/g4mp7u565H4=";
+          };
+          msgpackCorpus = pkgs.fetchFromGitHub {
+            owner = "kawanet";
+            repo = "msgpack-test-suite";
+            inherit (corpusSources."kawanet/msgpack-test-suite") rev;
+            hash = "sha256-3pH5mVUlMPVSsN5fxDoOFfUp3SKnxCmru+RBVRn0goY=";
+          };
+          bsonCorpus = pkgs.fetchFromGitHub {
+            owner = "mongodb";
+            repo = "specifications";
+            inherit (corpusSources."mongodb/specifications") rev;
+            hash = "sha256-mO3zKZfSlqV6nUU48NKn7JfO1kkYmRqOLJVVcR6tELU=";
+          };
           tomlCorpus = pkgs.fetchFromGitHub {
             owner = "toml-lang";
             repo = "toml-test";
-            rev = "ff49d109861c1ad25af53f687f2aef19ab650600";
+            inherit (corpusSources."toml-lang/toml-test") rev;
             hash = "sha256-HwRAQ7FJXIDIHDtrjxn/wa8wHpSWCTVohz/ID7Nj+Jk=";
           };
           cborCorpus = pkgs.fetchFromGitHub {
             owner = "cbor";
             repo = "test-vectors";
-            rev = "aba89b653e484bc8573c22f3ff35641d79dfd8c1";
+            inherit (corpusSources."cbor/test-vectors") rev;
             hash = "sha256-TBeO0CDDZ2KbdBmkqLMDW4DS1zMAB41yS3Rv9a6HpHk=";
           };
           yamlCorpus = pkgs.fetchFromGitHub {
             owner = "yaml";
             repo = "yaml-test-suite";
-            rev = "6ad3d2c62885d82fc349026c136ef560838fdf3d";
+            inherit (corpusSources."yaml/yaml-test-suite") rev;
             hash = "sha256-zXJy/dvbxkR47gWcfD4iN8mdr2gGR/L37KbcdYy3rAM=";
+          };
+          corpusEnvironment = {
+            HOSQ_JSON_CORPUS = jsonCorpus;
+            HOSQ_MSGPACK_CORPUS = msgpackCorpus;
+            HOSQ_BSON_CORPUS = bsonCorpus;
+            HOSQ_TOML_CORPUS = tomlCorpus;
+            HOSQ_CBOR_CORPUS = cborCorpus;
+            HOSQ_YAML_CORPUS = yamlCorpus;
+            HOSQ_FLATBUFFERS_CORPUS = pkgs.flatbuffers.src;
           };
           yyjsonSrc = pkgs.fetchFromGitHub {
             owner = "ibireme";
@@ -198,37 +226,49 @@
                 googleBenchmark
               ];
             };
-            conformance = pkgs.mkShellNoCC {
-              packages = developmentTools ++ [ conformancePython ];
-              HOSQ_TOML_CORPUS = tomlCorpus;
-              HOSQ_CBOR_CORPUS = cborCorpus;
-              HOSQ_YAML_CORPUS = yamlCorpus;
-            };
+            conformance = pkgs.mkShellNoCC (
+              corpusEnvironment
+              // {
+                packages = [ conformancePython ] ++ developmentTools;
+              }
+            );
           };
 
           checks.format-conformance =
             pkgs.runCommand "hosq-format-conformance"
-              {
-                nativeBuildInputs = [
-                  pkgs.llvmPackages.libcxxClang
-                  clangTools
-                  conformancePython
-                ];
-                src = ./.;
-              }
+              (
+                corpusEnvironment
+                // {
+                  nativeBuildInputs = [
+                    pkgs.llvmPackages.libcxxClang
+                    clangTools
+                    conformancePython
+                  ];
+                  src = ./.;
+                }
+              )
               ''
+                python3 "$src/conformance/import_corpora.py" --output cases.json
+                diff -u "$src/conformance/matrix/cases.json" cases.json
                 python3 "$src/conformance/gen_matrix.py" --output matrix_runner.cpp
                 diff -u "$src/conformance/matrix/matrix_runner.cpp" matrix_runner.cpp
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/toml_conformance.cpp" -o toml_conformance
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/writer_interop.cpp" -o writer_interop
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/conformance/probe.cpp" -o hosq_probe
-                clang++ -std=c++20 -O1 -I"$src/include" matrix_runner.cpp -o hosq_matrix_runner
+                mkdir matrix-runners
+                for fmt in json toml msgpack bson cbor flexbuffers yaml; do
+                  clang++ -std=c++20 -O0 -I"$src/include" "-DHOSQ_MATRIX_FORMAT=\"$fmt\"" matrix_runner.cpp -o "matrix-runners/$fmt"
+                done
+                clang++ -std=c++20 -O2 -I"$src/include" "$src/tests/json_corpus/probe.cpp" -o json_probe
+                python3 "$src/tests/json_corpus/check.py" ./json_probe ${jsonCorpus}/test_parsing
+                python3 "$src/conformance/check_msgpack.py" ./hosq_probe ${msgpackCorpus}
+                python3 "$src/conformance/check_bson.py" matrix-runners/bson ${bsonCorpus}
                 python3 "$src/tests/support/check_toml_conformance.py" ./toml_conformance ${tomlCorpus}
                 python3 "$src/tests/support/check_writer_interop.py" ./writer_interop
                 python3 "$src/conformance/check_cbor.py" ./hosq_probe ${cborCorpus}
-                python3 "$src/conformance/check_flexbuffers.py" ./hosq_probe
+                python3 "$src/conformance/check_flexbuffers.py" ./hosq_probe ${pkgs.flatbuffers.src}
                 python3 "$src/conformance/check_yaml.py" ./hosq_probe ${yamlCorpus}
-                python3 "$src/conformance/check_matrix.py" ./hosq_matrix_runner "$src/conformance/matrix/cases.json"
+                python3 "$src/conformance/check_matrix.py" matrix-runners "$src/conformance/matrix/cases.json"
                 touch "$out"
               '';
 

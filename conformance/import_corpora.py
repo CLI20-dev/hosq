@@ -7,6 +7,7 @@ committed matrix stays 100% reproducible offline and inside Nix sandboxes.
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
@@ -43,9 +44,9 @@ def infer_schema_and_data(value: Any, depth: int = 0) -> tuple[dict[str, Any], A
         return {"type": "bool"}, value
     if isinstance(value, int):
         if I64_MIN <= value <= I64_MAX:
-            return {"type": "int64"}, value
+            return {"type": "int64"}, int(value)
         if 0 <= value <= U64_MAX:
-            return {"type": "uint64"}, value
+            return {"type": "uint64"}, int(value)
         return None  # bignum > 64-bit
     if isinstance(value, float):
         if math.isnan(value):
@@ -147,14 +148,11 @@ def schema_signature(schema: dict[str, Any]) -> str:
     return kind
 
 
-def import_json_suite(repo_dir: pathlib.Path, max_cases: int = 10) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def import_json_suite(repo_dir: pathlib.Path) -> list[dict[str, Any]]:
     valid_cases: list[dict[str, Any]] = []
-    wire_invalid: list[dict[str, Any]] = []
     seen_sigs: set[str] = set()
     test_dir = repo_dir / "test_parsing"
     for p in sorted(test_dir.glob("y_*.json")):
-        if len(valid_cases) >= max_cases:
-            break
         try:
             val = json.loads(p.read_bytes().decode("utf-8"))
         except Exception:
@@ -164,7 +162,7 @@ def import_json_suite(repo_dir: pathlib.Path, max_cases: int = 10) -> tuple[list
             continue
         schema, data = res
         sig = schema_signature(schema)
-        if sig in seen_sigs and len(valid_cases) >= 4:
+        if sig in seen_sigs:
             continue
         seen_sigs.add(sig)
         valid_cases.append(
@@ -177,39 +175,16 @@ def import_json_suite(repo_dir: pathlib.Path, max_cases: int = 10) -> tuple[list
                 "data": data,
             }
         )
-    # Pick representative n_*.json wire-invalid cases
-    n_targets = [
-        "n_array_1_true_without_comma.json",
-        "n_array_unclosed.json",
-        "n_number_0.1.2.json",
-        "n_object_trailing_comma.json",
-        "n_object_unquoted_key.json",
-        "n_string_1_surrogate_then_escape.json",
-        "n_string_unescaped_newline.json",
-        "n_structure_trailing_#.json",
-    ]
-    for name in n_targets:
-        p = test_dir / name
-        if p.exists():
-            wire_invalid.append(
-                {
-                    "id": sanitize_id(f"wire_json_{p.stem}"),
-                    "format": "json",
-                    "source_file": f"test_parsing/{p.name}",
-                    "hex": p.read_bytes().hex(),
-                }
-            )
-    return valid_cases, wire_invalid
+    return valid_cases
 
 
-def import_toml_suite(repo_dir: pathlib.Path, max_cases: int = 8) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def import_toml_suite(repo_dir: pathlib.Path) -> list[dict[str, Any]]:
     valid_cases: list[dict[str, Any]] = []
-    wire_invalid: list[dict[str, Any]] = []
     seen_sigs: set[str] = set()
-    valid_dir = repo_dir / "tests" / "valid"
-    for p in sorted(valid_dir.rglob("*.toml")):
-        if len(valid_cases) >= max_cases:
-            break
+    tests = repo_dir / "tests"
+    manifest = (tests / "files-toml-1.0.0").read_text().splitlines()
+    for name in sorted(n for n in manifest if n.startswith("valid/") and n.endswith(".toml")):
+        p = tests / name
         try:
             val = tomllib.loads(p.read_bytes().decode("utf-8"))
         except Exception:
@@ -233,28 +208,15 @@ def import_toml_suite(repo_dir: pathlib.Path, max_cases: int = 8) -> tuple[list[
                 "data": data,
             }
         )
-    inv_dir = repo_dir / "tests" / "invalid"
-    for p in sorted(inv_dir.rglob("*.toml"))[:8]:
-        rel = p.relative_to(repo_dir).as_posix()
-        wire_invalid.append(
-            {
-                "id": sanitize_id(f"wire_toml_{p.parent.name}_{p.stem}"),
-                "format": "toml",
-                "source_file": rel,
-                "hex": p.read_bytes().hex(),
-            }
-        )
-    return valid_cases, wire_invalid
+    return valid_cases
 
 
-def import_cbor_suite(repo_dir: pathlib.Path, max_cases: int = 8) -> list[dict[str, Any]]:
+def import_cbor_suite(repo_dir: pathlib.Path) -> list[dict[str, Any]]:
     valid_cases: list[dict[str, Any]] = []
     seen_sigs: set[str] = set()
     vec_file = repo_dir / "appendix_a.json"
     entries = json.loads(vec_file.read_text(encoding="utf-8"))
     for idx, entry in enumerate(entries):
-        if len(valid_cases) >= max_cases:
-            break
         try:
             raw = bytes.fromhex(entry["hex"])
             val = cbor2.loads(raw)
@@ -284,13 +246,11 @@ def import_cbor_suite(repo_dir: pathlib.Path, max_cases: int = 8) -> list[dict[s
     return valid_cases
 
 
-def import_msgpack_suite(repo_dir: pathlib.Path, max_cases: int = 8) -> list[dict[str, Any]]:
+def import_msgpack_suite(repo_dir: pathlib.Path) -> list[dict[str, Any]]:
     valid_cases: list[dict[str, Any]] = []
     seen_sigs: set[str] = set()
     src_dir = repo_dir / "src"
     for p in sorted(src_dir.glob("*.yaml")):
-        if len(valid_cases) >= max_cases:
-            break
         try:
             entries = yaml.safe_load(p.read_text(encoding="utf-8"))
         except Exception:
@@ -298,8 +258,6 @@ def import_msgpack_suite(repo_dir: pathlib.Path, max_cases: int = 8) -> list[dic
         if not isinstance(entries, list):
             continue
         for idx, entry in enumerate(entries):
-            if len(valid_cases) >= max_cases:
-                break
             if not isinstance(entry, dict) or "msgpack" not in entry:
                 continue
             hex_list = entry["msgpack"]
@@ -333,11 +291,12 @@ def import_msgpack_suite(repo_dir: pathlib.Path, max_cases: int = 8) -> list[dic
     return valid_cases
 
 
-def import_bson_suite(repo_dir: pathlib.Path, max_cases: int = 8) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def import_bson_suite(repo_dir: pathlib.Path) -> list[dict[str, Any]]:
     valid_cases: list[dict[str, Any]] = []
-    wire_invalid: list[dict[str, Any]] = []
     seen_sigs: set[str] = set()
     test_dir = repo_dir / "source" / "bson-corpus" / "tests"
+    # Types with a portable value model for the cross-format matrix.
+    # check_bson.py separately reads every BSON corpus file, including BSON-specific types.
     target_files = ["document.json", "array.json", "boolean.json", "int64.json", "double.json", "string.json", "null.json", "binary.json"]
     for fname in target_files:
         p = test_dir / fname
@@ -345,8 +304,6 @@ def import_bson_suite(repo_dir: pathlib.Path, max_cases: int = 8) -> tuple[list[
             continue
         doc = json.loads(p.read_text(encoding="utf-8"))
         for idx, v in enumerate(doc.get("valid", [])):
-            if len(valid_cases) >= max_cases:
-                break
             cbson = v.get("canonical_bson")
             if not cbson:
                 continue
@@ -372,29 +329,15 @@ def import_bson_suite(repo_dir: pathlib.Path, max_cases: int = 8) -> tuple[list[
                     "data": data,
                 }
             )
-        for idx, d in enumerate(doc.get("decodeErrors", [])):
-            if len(wire_invalid) >= 8:
-                break
-            bhex = d.get("bson")
-            if bhex:
-                wire_invalid.append(
-                    {
-                        "id": sanitize_id(f"wire_bson_{p.stem}_{idx}"),
-                        "format": "bson",
-                        "source_file": f"source/bson-corpus/tests/{fname}[decodeErrors:{idx}]",
-                        "hex": bhex.lower(),
-                    }
-                )
-    return valid_cases, wire_invalid
+    return valid_cases
 
 
-def import_yaml_suite(repo_dir: pathlib.Path, max_cases: int = 8) -> list[dict[str, Any]]:
+def import_yaml_suite(repo_dir: pathlib.Path) -> list[dict[str, Any]]:
     valid_cases: list[dict[str, Any]] = []
     seen_sigs: set[str] = set()
-    for case_dir in sorted(repo_dir.iterdir()):
-        if len(valid_cases) >= max_cases:
-            break
-        if not case_dir.is_dir() or (case_dir / "error").exists():
+    for source in sorted(repo_dir.rglob("in.yaml")):
+        case_dir = source.parent
+        if (case_dir / "error").exists():
             continue
         in_json = case_dir / "in.json"
         if not in_json.exists():
@@ -413,12 +356,13 @@ def import_yaml_suite(repo_dir: pathlib.Path, max_cases: int = 8) -> list[dict[s
         if sig in seen_sigs:
             continue
         seen_sigs.add(sig)
+        case_name = case_dir.relative_to(repo_dir).as_posix()
         valid_cases.append(
             {
-                "id": sanitize_id(f"imp_yaml_{case_dir.name}"),
+                "id": sanitize_id(f"imp_yaml_{case_name}"),
                 "suite": "yaml-suite",
-                "source_file": f"{case_dir.name}/in.json",
-                "description": f"Imported from yaml/yaml-test-suite ({case_dir.name})",
+                "source_file": f"{case_name}/in.json",
+                "description": f"Imported from yaml/yaml-test-suite ({case_name})",
                 "schema": schema,
                 "data": data,
             }
@@ -429,112 +373,27 @@ def import_yaml_suite(repo_dir: pathlib.Path, max_cases: int = 8) -> list[dict[s
 def main() -> int:
     root = pathlib.Path(__file__).resolve().parent
     cases_path = root / "matrix" / "cases.json"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=pathlib.Path, default=cases_path)
+    output = parser.parse_args().output
     existing = json.loads(cases_path.read_text(encoding="utf-8"))
 
     # Keep handcrafted cases (non-imp_* IDs)
     handcrafted = [c for c in existing["cases"] if not c["id"].startswith("imp_")]
 
-    corpora_tmp = pathlib.Path(os.environ.get("HOSQ_IMPORT_TMP", "/tmp/hosq_corpora"))
     toml_dir = pathlib.Path(os.environ["HOSQ_TOML_CORPUS"])
     cbor_dir = pathlib.Path(os.environ["HOSQ_CBOR_CORPUS"])
     yaml_dir = pathlib.Path(os.environ["HOSQ_YAML_CORPUS"])
-    json_dir = corpora_tmp / "JSONTestSuite"
-    msgpack_dir = corpora_tmp / "msgpack-test-suite"
-    bson_dir = corpora_tmp / "mongodb-specs"
+    json_dir = pathlib.Path(os.environ["HOSQ_JSON_CORPUS"])
+    msgpack_dir = pathlib.Path(os.environ["HOSQ_MSGPACK_CORPUS"])
+    bson_dir = pathlib.Path(os.environ["HOSQ_BSON_CORPUS"])
 
-    json_valid, json_inv = import_json_suite(json_dir)
-    toml_valid, toml_inv = import_toml_suite(toml_dir)
+    json_valid = import_json_suite(json_dir)
+    toml_valid = import_toml_suite(toml_dir)
     cbor_valid = import_cbor_suite(cbor_dir)
     msgpack_valid = import_msgpack_suite(msgpack_dir)
-    bson_valid, bson_inv = import_bson_suite(bson_dir)
+    bson_valid = import_bson_suite(bson_dir)
     yaml_valid = import_yaml_suite(yaml_dir)
-
-    extra_wire_invalid = [
-        {"id": "wire_cbor_truncated_array", "format": "cbor", "source_file": "handcrafted", "hex": "8201"},
-        {"id": "wire_cbor_truncated_string", "format": "cbor", "source_file": "handcrafted", "hex": "656162"},
-        {"id": "wire_cbor_trailing_byte", "format": "cbor", "source_file": "handcrafted", "hex": "0102"},
-        {"id": "wire_msgpack_truncated_map", "format": "msgpack", "source_file": "handcrafted", "hex": "81a161"},
-        {"id": "wire_msgpack_never_used_c1", "format": "msgpack", "source_file": "handcrafted", "hex": "c1"},
-        {"id": "wire_msgpack_trailing_byte", "format": "msgpack", "source_file": "handcrafted", "hex": "0102"},
-        {"id": "wire_flexbuffers_empty", "format": "flexbuffers", "source_file": "handcrafted", "hex": ""},
-        {"id": "wire_flexbuffers_truncated", "format": "flexbuffers", "source_file": "handcrafted", "hex": "0001"},
-        {"id": "wire_yaml_unterminated_quote", "format": "yaml", "source_file": "handcrafted", "hex": b'a: "unterminated\n'.hex()},
-        {"id": "wire_yaml_unterminated_flow", "format": "yaml", "source_file": "handcrafted", "hex": b"[1, 2\n".hex()},
-    ]
-
-    schema_invalid_cases = [
-        {
-            "id": "schema_inv_string_for_int",
-            "target_case": "core_flat_primitives",
-            "description": "String supplied where Int64 is declared",
-            "data": {
-                "name": "ok",
-                "signed_val": "not-an-int",
-                "unsigned_val": 1,
-                "ratio": 1.0,
-                "active": True,
-            },
-        },
-        {
-            "id": "schema_inv_float_for_int",
-            "target_case": "core_flat_primitives",
-            "description": "Fractional float supplied where Int64 is declared",
-            "data": {
-                "name": "ok",
-                "signed_val": 1.5,
-                "unsigned_val": 1,
-                "ratio": 1.0,
-                "active": True,
-            },
-        },
-        {
-            "id": "schema_inv_int_for_bool",
-            "target_case": "core_flat_primitives",
-            "description": "Integer 1 supplied where Bool is declared",
-            "data": {
-                "name": "ok",
-                "signed_val": 1,
-                "unsigned_val": 1,
-                "ratio": 1.0,
-                "active": 1,
-            },
-        },
-        {
-            "id": "schema_inv_negative_for_uint64",
-            "target_case": "core_flat_primitives",
-            "description": "Negative integer supplied where Uint64 is declared",
-            "data": {
-                "name": "ok",
-                "signed_val": 1,
-                "unsigned_val": -1,
-                "ratio": 1.0,
-                "active": True,
-            },
-        },
-        {
-            "id": "schema_inv_unknown_member",
-            "target_case": "core_flat_primitives",
-            "description": "Undeclared extra member rejected by strict schema",
-            "data": {
-                "name": "ok",
-                "signed_val": 1,
-                "unsigned_val": 1,
-                "ratio": 1.0,
-                "active": True,
-                "unexpected": 999,
-            },
-        },
-        {
-            "id": "schema_inv_duplicate_canonical_and_alias",
-            "target_case": "core_field_aliases",
-            "description": "Both canonical key 'id' and alias 'i' supplied in same object",
-            "data": {
-                "id": 1,
-                "i": 2,
-                "name": "dup",
-            },
-        },
-    ]
 
     all_cases = (
         handcrafted
@@ -546,44 +405,32 @@ def main() -> int:
         + yaml_valid
     )
 
+    wire_invalid = existing["wire_invalid_cases"]
+    wire_sources = {"json": json_dir, "toml": toml_dir}
+    for case in wire_invalid:
+        source = case["source_file"]
+        if source == "handcrafted":
+            continue
+        if case["format"] == "bson":
+            filename, index = source.removesuffix("]").split("[decodeErrors:")
+            group = json.loads((bson_dir / filename).read_text())
+            case["hex"] = group["decodeErrors"][int(index)]["bson"].lower()
+        else:
+            case["hex"] = (wire_sources[case["format"]] / source).read_bytes().hex()
+
     out_doc = {
         "version": 2,
-        "sources": {
-            "nst/JSONTestSuite": {
-                "url": "https://github.com/nst/JSONTestSuite",
-                "rev": "1ef36fa01286573e846ac449e8683f8833c5b26a",
-            },
-            "toml-lang/toml-test": {
-                "url": "https://github.com/toml-lang/toml-test",
-                "rev": "ff49d109861c1ad25af53f687f2aef19ab650600",
-            },
-            "cbor/test-vectors": {
-                "url": "https://github.com/cbor/test-vectors",
-                "rev": "aba89b653e484bc8573c22f3ff35641d79dfd8c1",
-            },
-            "yaml/yaml-test-suite": {
-                "url": "https://github.com/yaml/yaml-test-suite",
-                "rev": "6ad3d2c62885d82fc349026c136ef560838fdf3d",
-            },
-            "kawanet/msgpack-test-suite": {
-                "url": "https://github.com/kawanet/msgpack-test-suite",
-                "rev": "e04f6edeaae589c768d6b70fcce80aa786b7800e",
-            },
-            "mongodb/specifications": {
-                "url": "https://github.com/mongodb/specifications",
-                "rev": "4597fe9d19640643419df4c216403787a31f81e4",
-            },
-        },
+        "sources": json.loads((root / "sources.json").read_text()),
         "cases": all_cases,
-        "schema_invalid_cases": schema_invalid_cases,
-        "wire_invalid_cases": json_inv + toml_inv + bson_inv + extra_wire_invalid,
+        "schema_invalid_cases": existing["schema_invalid_cases"],
+        "wire_invalid_cases": wire_invalid,
     }
 
-    cases_path.write_text(json.dumps(out_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    output.write_text(json.dumps(out_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(
         f"Imported {len(all_cases)} valid cases "
         f"(+{len(all_cases) - len(handcrafted)} from external suites), "
-        f"{len(schema_invalid_cases)} schema-invalid cases, "
+        f"{len(out_doc['schema_invalid_cases'])} schema-invalid cases, "
         f"{len(out_doc['wire_invalid_cases'])} wire-invalid cases."
     )
     return 0

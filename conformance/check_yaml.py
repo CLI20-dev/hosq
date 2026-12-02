@@ -102,7 +102,7 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
     # Locate all test directories containing in.yaml.
     cases = sorted(p.parent for p in corpus.rglob("in.yaml"))
     valid_pass = 0
-    valid_unsupported = 0
+    valid_unsupported = set()
     error_rejected = 0
     invalid_failures = []
     error_total = 0
@@ -138,14 +138,14 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
             try:
                 actual = untag(json.loads(res.stdout.decode()))
             except Exception:
-                valid_unsupported += 1
+                valid_unsupported.add(case_id)
                 continue
             if equal(actual, expected):
                 valid_pass += 1
             else:
-                valid_unsupported += 1
+                valid_unsupported.add(case_id)
         else:
-            valid_unsupported += 1
+            valid_unsupported.add(case_id)
 
     return {
         "total_cases": len(cases),
@@ -174,12 +174,20 @@ def main():
     print(
         f"YAML yaml-test-suite ({suite['total_cases']} cases): "
         f"valid single-doc matched={suite['valid_pass']}, "
-        f"unsupported/diff={suite['valid_unsupported']}, "
+        f"unsupported/diff={len(suite['valid_unsupported'])}, "
         f"error-cases rejected={suite['error_rejected']}/{suite['error_total']}, "
         f"crashes={len(suite['crashes'])}"
     )
 
-    if interop_failures or suite["invalid_failures"] or suite["crashes"]:
+    expected = set(Path(__file__).with_name("yaml-known-differences.txt").read_text().splitlines())
+    differences = suite["valid_unsupported"]
+    if not suite["error_total"]:
+        sys.exit("YAML corpus contains no error cases")
+    if interop_failures or suite["invalid_failures"] or suite["crashes"] or differences != expected:
+        for case in sorted(differences - expected):
+            print(f"  NEW MISMATCH {case}", file=sys.stderr)
+        for case in sorted(expected - differences):
+            print(f"  NO LONGER DIFFERS {case}: update yaml-known-differences.txt", file=sys.stderr)
         for k, msg in interop_failures:
             print(f"  INTEROP FAIL {k}: {msg}", file=sys.stderr)
         for k, msg in suite["invalid_failures"]:
