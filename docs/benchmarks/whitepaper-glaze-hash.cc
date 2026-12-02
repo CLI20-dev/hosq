@@ -5,45 +5,54 @@
 
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 #include <glaze/glaze.hpp>
 #include <hosq/hosq.hh>
 #include <hosq/json/fast_reader.hh>
 
 struct Keys {
-  int field_A{}, field_a{}, other_A{};
+  int command{}, commend{}, comment{};
 };
 
 struct Control {
-  int field_A{}, field_b{}, other_A{};
+  int aba{}, abb{}, baa{};
 };
 
 namespace t = hosq::types;
 struct Schema {
-  t::Try<t::Int64<"field_A">> first;
-  t::Try<t::Int64<"field_a">> second;
-  t::Try<t::Int64<"other_A">> third;
+  t::Try<t::Int64<"command">> first;
+  t::Try<t::Int64<"commend">> second;
+  t::Try<t::Int64<"comment">> third;
 };
 
 static_assert(glz::hash_info<Keys>.type == glz::hash_type::invalid);
-static_assert(glz::hash_info<Control>.type != glz::hash_type::invalid);
+static_assert(glz::hash_info<Control>.type == glz::hash_type::full_flat);
 
 int main() {
-  std::string input = R"({"other_A":3,"field_a":2,"field_A":1})";
+  std::string input = R"({"comment":3,"commend":2,"command":1})";
 #ifdef TRY_GLAZE_READ
   Keys keys;
   return bool(glz::read_json(keys, input));
 #else
+  constexpr auto buckets = glz::bucket_size(glz::hash_type::full_flat, 3);
+  for (auto seed : glz::primes_64) {
+    auto bucket = [seed](std::string_view word) {
+      return glz::full_hash_impl(word, seed, 7, 7) % buckets;
+    };
+    if (bucket("commend") != bucket("comment")) return 1;
+  }
+
   Schema record;
   auto error = hosq::decode_document_into<hosq::json::FastReader<>>(record, input);
   if (error || record.first->value() != 1 || record.second->value() != 2 ||
       record.third->value() != 3) return 1;
 
   Control control;
-  std::string renamed = R"({"other_A":3,"field_b":2,"field_A":1})";
-  if (glz::read_json(control, renamed) || control.field_A != 1 ||
-      control.field_b != 2 || control.other_A != 3) return 1;
+  std::string short_keys = R"({"baa":3,"abb":2,"aba":1})";
+  if (glz::read_json(control, short_keys) || control.aba != 1 ||
+      control.abb != 2 || control.baa != 3) return 1;
 
-  std::puts("HOSQ decoded all three keys; Glaze decoded the renamed control.");
+  std::puts("HOSQ decoded command, commend, comment; Glaze decoded aba, abb, baa.");
 #endif
 }
