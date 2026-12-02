@@ -45,7 +45,25 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 
     void expand_into(std::string& tag) const {
       tag.assign(prefix);
-      tag.append(suffix);
+      // Only shorthand suffixes escape YAML flow indicators and '!'.
+      // URI escapes in the prefix or a verbatim tag retain their spelling.
+      auto rest = suffix;
+      if (!prefix.empty()) {
+        for (auto offset = rest.find('%'); offset != rest.npos;
+             offset = rest.find('%')) {
+          tag.append(rest.substr(0, offset));
+          rest.remove_prefix(offset);
+          unsigned byte = 0;
+          std::from_chars(rest.data() + 1, rest.data() + 3, byte, 16);
+          const auto c = static_cast<char>(byte);
+          if (std::string_view("![],{}").find(c) != rest.npos)
+            tag.push_back(c);
+          else
+            tag.append(rest.substr(0, 3));
+          rest.remove_prefix(3);
+        }
+      }
+      tag.append(rest);
     }
   };
 
@@ -94,20 +112,41 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
   };
 
-  void reset(state_type& s, input_type in) const {
+  // Initialize a stream without selecting a document. The input must outlive
+  // traversal, just as for a single document.
+  void reset_stream(state_type& s, input_type in) const {
     s = {};
     s.input = in;
     const auto invalid = ::hosq::detail::invalid_utf8_offset(in);
     if (invalid != in.size()) {
       s.failure = ::hosq::detail::ErrorInfo{ErrorCode::invalid_utf8, invalid,
                                             "invalid YAML UTF-8"};
-      return;
     }
+  }
+
+  // A successful call positions the reader before the first token of a fresh
+  // document. False means end of stream or an error reported by error(state).
+  auto next_document(state_type& s) const -> bool {
+    if (s.failure) return false;
+    s.events.clear();
+    s.tags.clear();
+    s.tag_handles.clear();
+    s.warnings.clear();
+    s.pool.clear();
+    s.tag.clear();
+    s.aliases.clear();
+    s.current = std::numeric_limits<std::size_t>::max();
+    s.cursor = 0;
+    s.scalar = {};
+    s.token = {s.pos, 0, TokenType::End, 0};
+    return read_document(s, false);
+  }
+
+  void reset(state_type& s, input_type in) const {
+    reset_stream(s, in);
+    if (s.failure) return;
     s.events.reserve(in.size() / 8 + 8);
-    Parser p{s, in};
-    p.parse_document();
-    if (!s.failure) p.resolve_tags();
-    if (!s.failure && p.has_alias) p.check_alias_depth();
+    (void)read_document(s, true);
   }
 
   auto read_string_source(const state_type& s, std::string_view& output) const
@@ -147,7 +186,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     s.tag.clear();
     if (s.cursor >= s.events.size()) {
       s.current = s.events.size();
-      s.token = {s.input.size(), 0, TokenType::End, 0};
+      s.token = {s.pos, 0, TokenType::End, 0};
       s.scalar = {};
       return true;
     }
@@ -179,6 +218,15 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
 
  private:
+  static auto read_document(state_type& s, bool single) -> bool {
+    Parser parser{s, s.input, s.pos};
+    parser.parse_document(single);
+    s.pos = parser.pos;
+    if (!s.failure) parser.resolve_tags();
+    if (!s.failure && parser.has_alias) parser.check_alias_depth();
+    return !s.failure && !s.events.empty();
+  }
+
   struct Parser {
     state_type& s;
     std::string_view in;
@@ -1445,7 +1493,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           const std::size_t saved = pos;
           const std::size_t next_indent = skip_trivia_and_indent();
           if (s.failure) return false;
-          if (eof() || at_doc_marker("...") || next_indent != seq_indent ||
+          if (eof() || at_document_boundary() || next_indent != seq_indent ||
               !at_seq_item()) {
             pos = saved;
             break;
@@ -1469,7 +1517,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           const std::size_t saved = pos;
           const std::size_t child_indent = skip_trivia_and_indent();
           if (s.failure) return false;
-          if (eof() || at_doc_marker("...") || child_indent <= seq_indent) {
+          if (eof() || at_document_boundary() || child_indent <= seq_indent) {
             pos = saved;
             emit_null(saved);
           } else {
@@ -1503,7 +1551,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         const std::size_t saved = pos;
         const std::size_t child_indent = skip_trivia_and_indent();
         if (s.failure) return false;
-        if (eof() || at_doc_marker("...") || (child_indent < map_indent) ||
+        if (eof() || at_document_boundary() || (child_indent < map_indent) ||
             (child_indent == map_indent && !at_seq_item())) {
           pos = saved;
           emit_null(saved);
@@ -1537,7 +1585,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           const std::size_t saved = pos;
           const std::size_t next_indent = skip_trivia_and_indent();
           if (s.failure) return false;
-          if (eof() || at_doc_marker("...") || next_indent < map_indent) {
+          if (eof() || at_document_boundary() || next_indent < map_indent) {
             pos = saved;
             break;
           }
@@ -1688,11 +1736,26 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                   "expected YAML document start after directives");
     }
 
-    void parse_document() {
-      std::size_t indent = skip_trivia_and_indent();
+    auto consume_document_end() -> bool {
+      pos += 3;
+      return finish_line();
+    }
+
+    // End markers may also appear in a stream prefix without ending a document.
+    auto skip_stream_prefix() -> std::size_t {
+      auto indent = skip_trivia_and_indent();
+      while (!s.failure && at_doc_marker("...")) {
+        if (!consume_document_end()) break;
+        indent = skip_trivia_and_indent();
+      }
+      return indent;
+    }
+
+    void parse_document(bool single) {
+      std::size_t indent = skip_stream_prefix();
       if (s.failure) return;
       if (eof()) {
-        fail(ErrorCode::unexpected_eof, "empty YAML document");
+        if (single) fail(ErrorCode::unexpected_eof, "empty YAML document");
         return;
       }
       if (at_line_start() && peek() == '%' && !parse_directives(indent)) return;
@@ -1722,9 +1785,10 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       (void)skip_trivia_and_indent();
       if (s.failure) return;
       if (at_doc_marker("...")) {
-        pos += 3;
-        (void)skip_trivia_and_indent();
-        if (s.failure) return;
+        if (!consume_document_end() || !single) return;
+        (void)skip_stream_prefix();
+      } else if (!single && at_doc_marker("---")) {
+        return;
       }
       if (!eof()) {
         fail(ErrorCode::trailing_data, "trailing data after YAML document");

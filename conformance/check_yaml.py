@@ -141,14 +141,25 @@ def reference_nodes(lines):
     return nodes
 
 
+def reference_stream(lines):
+    events = []
+    for index, line in enumerate(lines):
+        if line.startswith("+DOC"):
+            start = index + 1
+            events.append(["+DOC"])
+        elif line.startswith("-DOC"):
+            events.extend(reference_nodes(lines[start:index]))
+            events.append(["-DOC"])
+    return events
+
+
 def check_yaml_test_suite(probe: Path, corpus: Path):
     # Locate all test directories containing in.yaml.
     cases = sorted(p.parent for p in corpus.rglob("in.yaml"))
     valid_pass = 0
     valid_rejected = set()
     event_matches = 0
-    stream_accepted = 0
-    stream_rejected = 0
+    stream_matches = 0
     mismatches = set()
     error_rejected = 0
     invalid_failures = []
@@ -161,46 +172,46 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
         is_error = (case_dir / "error").exists()
         json_file = case_dir / "in.json"
         res = run_probe(probe, "yaml-decode", raw)
+        stream = run_probe(probe, "yaml-stream", raw)
         if is_error:
             error_total += 1
-        if res.returncode not in (0, 1):
-            crashes.append((case_id, f"unexpected exit {res.returncode}"))
+        if res.returncode not in (0, 1) or stream.returncode not in (0, 1):
+            crashes.append((case_id, f"document exit {res.returncode}, stream exit {stream.returncode}"))
             continue
         if is_error:
-            if res.returncode == 1:
+            if res.returncode == stream.returncode == 1:
                 error_rejected += 1
             else:
-                invalid_failures.append((case_id, "accepted"))
+                invalid_failures.append((case_id, f"document exit {res.returncode}, stream exit {stream.returncode}"))
+            continue
+        if stream.returncode:
+            valid_rejected.add(case_id)
+            continue
+        lines = (case_dir / "test.event").read_text(encoding="utf-8").splitlines()
+        expected_stream = reference_stream(lines)
+        if [json.loads(line) for line in stream.stdout.splitlines()] != expected_stream:
+            mismatches.add(case_id)
+            continue
+        if expected_stream.count(["+DOC"]) != 1:
+            if res.returncode == 0:
+                mismatches.add(case_id)
+            else:
+                stream_matches += 1
+            continue
+        if res.returncode:
+            valid_rejected.add(case_id)
             continue
         try:
             expected = json.loads(json_file.read_text(encoding="utf-8"))
         except (FileNotFoundError, json.JSONDecodeError):
-            lines = (case_dir / "test.event").read_text(encoding="utf-8").splitlines()
-            if sum(line.startswith("+DOC") for line in lines) != 1:
-                if res.returncode:
-                    stream_rejected += 1
-                else:
-                    stream_accepted += 1
-                continue
-            if res.returncode:
-                valid_rejected.add(case_id)
-                continue
-            events = run_probe(probe, "yaml-events", raw)
-            if events.returncode:
-                crashes.append((case_id, f"event probe exit {events.returncode}"))
-            elif [json.loads(line) for line in events.stdout.splitlines()] == reference_nodes(lines):
-                event_matches += 1
-            else:
-                mismatches.add(case_id)
+            event_matches += 1
             continue
         if case_id == "UGM3":
             # Both YAML prices have a .00 suffix. The upstream JSON drops it.
             # Preserve their YAML float type as well as the reference values.
             for product in expected["product"]:
                 product["price"] = float(product["price"])
-        if res.returncode == 1:
-            valid_rejected.add(case_id)
-        elif equal(untag(json.loads(res.stdout)), expected):
+        if equal(untag(json.loads(res.stdout)), expected):
             valid_pass += 1
         else:
             mismatches.add(case_id)
@@ -211,8 +222,7 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
         "valid_rejected": valid_rejected,
         "mismatches": mismatches,
         "event_matches": event_matches,
-        "stream_accepted": stream_accepted,
-        "stream_rejected": stream_rejected,
+        "stream_matches": stream_matches,
         "error_rejected": error_rejected,
         "error_total": error_total,
         "invalid_failures": invalid_failures,
@@ -239,8 +249,7 @@ def main():
         f"(JSON values={suite['valid_pass']}, node streams={suite['event_matches']}), "
         f"valid rejected={len(suite['valid_rejected'])}, value mismatches={len(suite['mismatches'])}, "
         f"error-cases rejected={suite['error_rejected']}/{suite['error_total']}, "
-        f"empty or multi-document streams (accepted={suite['stream_accepted']}, "
-        f"rejected={suite['stream_rejected']}), crashes={len(suite['crashes'])}"
+        f"empty or multi-document streams matched={suite['stream_matches']}, crashes={len(suite['crashes'])}"
     )
 
     rejected = suite["valid_rejected"]

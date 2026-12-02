@@ -24,12 +24,12 @@ measure inputs that actually exercise HOSQ.
 
 The native suites use the original upstream inputs. The schema matrix imports values
 with distinct representable shapes from the same pinned sources and re-encodes
-them in each applicable format. For YAML, CI requires every valid input with a single JSON reference
-to match its expected value and every marked invalid input to be rejected.
-For single documents without a JSON reference, CI compares node kinds, scalar
-text, expanded tags and nesting against the upstream `test.event` stream,
-expanding aliases to match Reader traversal. It reports acceptance and
-rejection separately for empty and multi-document streams.
+them in each applicable format. For YAML, CI checks all valid streams against the upstream
+`test.event` files, including document boundaries, node kinds, scalar text,
+expanded tags and nesting. Aliases are expanded to match Reader traversal.
+The single-document API must also match every available JSON value and reject
+streams containing zero or multiple documents. Both entry points must reject
+every marked invalid input.
 
 ## Running via Nix
 
