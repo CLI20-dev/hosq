@@ -269,8 +269,11 @@ TEST(YamlReader, CollectionTagsFollowTheOpeningEventThroughRollback) {
 TEST(YamlReader, RejectsUnsupportedTagsAndInvalidTaggedValues) {
   yaml::Reader<> reader;
   yaml::Reader<>::state_type state;
-  reader.reset(state, "!!timestamp 2025-01-01");
-  EXPECT_EQ(state.failure.code, ErrorCode::unsupported_feature);
+  for (const auto input : {"!!timestamp 2025-01-01", "!!set {a}",
+                           "!!omap [a: b]", "!!binary SGk="}) {
+    reader.reset(state, input);
+    EXPECT_EQ(state.failure.code, ErrorCode::unsupported_feature) << input;
+  }
   for (const auto input :
        {"!!bool 1", "!!int 2.5", "!!float 0xFF", "!!str [1]", "!!map [1]",
         "!!seq {}", "!!null no", "!!int !!str 1", "!!int &a\n!!str 1",
@@ -398,6 +401,73 @@ TEST(YamlReader, BlockScalarsLiteralAndFolded) {
   EXPECT_EQ(*doc.lit, "line1\nline2\n");
   EXPECT_EQ(*doc.strip, "no_newline");
   EXPECT_EQ(*doc.fold, "hello world");
+}
+
+TEST(YamlReader, FoldsScalarContinuationsWithoutConsumingSiblings) {
+  struct Doc {
+    types::String<"plain"> plain;
+    types::String<"quoted"> quoted;
+    types::String<"alias"> alias;
+    types::String<"single"> single;
+  };
+  Doc doc;
+  const auto err = parse<yaml::Reader<>>(
+      doc,
+      "plain: false\r\n  alarm\r\n\r\n  again # comment\r\n"
+      "quoted: &q \"a\\ \t\r\n  b\\\r\n  c\"\r\n"
+      "alias: *q\r\n"
+      "single: 'a\n  b\n\n  c'\n");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.plain, "false alarm\nagain");
+  EXPECT_EQ(*doc.quoted, "a  bc");
+  EXPECT_EQ(*doc.alias, *doc.quoted);
+  EXPECT_EQ(*doc.single, "a b\nc");
+}
+
+TEST(YamlReader, BlockScalarIndentationAndChomping) {
+  types::value::Array<types::value::String> values;
+  const auto err = parse<yaml::Reader<>>(
+      values, "- |2-\n    a\n  b\n- >+2\n  a\n  b\n\n- |+\n   ");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(values.value(),
+            (std::vector<std::string>{"  a\nb", "a b\n\n", "\n"}));
+  types::value::String root;
+  ASSERT_FALSE(parse<yaml::Reader<>>(root, "--- |\na\nb\n...\n"));
+  EXPECT_EQ(root.value(), "a\nb\n");
+  for (const auto input :
+       {"x: |\n\t\ny: 1", "x: |02\n  text", "x: |-+\n  text"}) {
+    yaml::Reader<> reader;
+    yaml::Reader<>::state_type state;
+    reader.reset(state, input);
+    EXPECT_TRUE(state.failure) << input;
+  }
+}
+
+TEST(YamlReader, DirectiveWarningsAreDocumentScoped) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  constexpr std::string_view input = "%FUTURE x\n%YAML 1.3\n--- {enabled}";
+  reader.reset(state, input);
+  ASSERT_FALSE(state.failure);
+  ASSERT_EQ(state.warnings.size(), 2U);
+  EXPECT_EQ(state.warnings[0].offset, 0U);
+  EXPECT_EQ(state.warnings[1].offset, input.find("%YAML"));
+  struct Options {
+    types::Null<"enabled"> enabled;
+  } options;
+  ASSERT_FALSE(parse<yaml::Reader<>>(options, input));
+  EXPECT_EQ(*options.enabled, nullptr);
+  reader.reset(state, "%YAML 01.02\n--- null");
+  ASSERT_FALSE(state.failure);
+  EXPECT_TRUE(state.warnings.empty());
+  reader.reset(state, "%YAML 2.0\n--- null");
+  EXPECT_EQ(state.failure.code, ErrorCode::unsupported_feature);
+  for (const auto invalid : {"%YAML 1.\n--- null", "%YAML 1.x\n--- null",
+                             "%YAML 1.2\n%YAML 1.3\n--- null", "%Foo\nnull",
+                             "\t%YAML 1.2\n--- null"}) {
+    reader.reset(state, invalid);
+    EXPECT_TRUE(state.failure) << invalid;
+  }
 }
 
 TEST(YamlReader, BlockScalarBreaksAndIndentedLines) {

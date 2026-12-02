@@ -135,6 +135,11 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
         except Exception:
             # Multi-document JSON stream (not single-document).
             continue
+        if case_id == "UGM3":
+            # Both YAML prices have a .00 suffix. The upstream JSON drops it.
+            # Preserve their YAML float type as well as the reference values.
+            for product in expected["product"]:
+                product["price"] = float(product["price"])
         if res.returncode == 1:
             valid_rejected.add(case_id)
         elif res.returncode != 0:
