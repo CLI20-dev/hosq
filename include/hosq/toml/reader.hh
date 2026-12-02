@@ -75,6 +75,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       fail(s, ErrorCode::depth_limit_exceeded, "TOML root depth");
       return;
     }
+    s.nodes.reserve(in.size() / 16 + 8);
+    s.events.reserve(in.size() / 8 + 8);
     make_container(s, TokenType::ObjectBegin, 0);
     s.nodes[0].defined = true;
     std::size_t table = 0;
@@ -676,9 +678,14 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         scalar_token(s, start, C::datetime);
       } else {
         const int form = number_form(raw);
-        std::string clean;
-        for (char c : raw)
-          if (c != '_') clean += c;
+        std::string clean_buf;
+        std::string_view clean = raw;
+        if (raw.find('_') != std::string_view::npos) {
+          clean_buf.reserve(raw.size());
+          for (char c : raw)
+            if (c != '_') clean_buf += c;
+          clean = clean_buf;
+        }
         if (form > 0) {
           std::string_view digits = clean;
           if (form != 10)
