@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tomllib
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import Any
 
 import bson
@@ -20,71 +21,102 @@ import yaml
 
 FORMATS = ["json", "toml", "msgpack", "bson", "cbor", "flexbuffers", "yaml"]
 
-# Spec-level format incompatibilities (explicitly skipped and reported in matrix).
-UNSUPPORTED_CAPABILITIES: dict[str, set[str]] = {
-    "json": {"has_bytes", "has_non_string_key", "has_non_finite_float"},
-    "toml": {
-        "has_null",
-        "has_bytes",
-        "has_uint64_above_i64",
-        "has_non_string_key",
-        "has_root_non_object",
-    },
-    "msgpack": set(),
-    "bson": {
-        "has_uint64_above_i64",
-        "has_non_string_key",
-        "has_root_non_object",
-    },
-    "cbor": set(),
-    "flexbuffers": {
-        "has_non_string_key",
-        "has_non_ascii_key",     # Python flatbuffers.flexbuffers encodes keys as ASCII
-        "has_uint64_above_i64",  # Python flatbuffers.flexbuffers rejects uint64 > INT64_MAX
-    },
-    "yaml": {"has_bytes"},  # YAML 1.2 core schema has no native binary tag yet
+
+@dataclass(frozen=True)
+class CodecProfile:
+    """Positive data-model capabilities supported by a format + reference codec."""
+
+    null: bool = True
+    bytes: bool = True
+    uint64_full: bool = True       # unsigned integers > INT64_MAX
+    non_finite_float: bool = True  # NaN / +/-Inf
+    typed_key: bool = True         # non-string mapping keys (e.g. int64)
+    unicode_key: bool = True       # non-ASCII UTF-8 mapping keys
+    non_object_root: bool = True   # root value may be array/scalar
+    duplicate_key: bool = False    # reserved for duplicate-key policy tests
+
+    def capabilities(self) -> set[str]:
+        return {
+            name
+            for name in (
+                "null",
+                "bytes",
+                "uint64_full",
+                "non_finite_float",
+                "typed_key",
+                "unicode_key",
+                "non_object_root",
+                "duplicate_key",
+            )
+            if getattr(self, name)
+        }
+
+
+CODEC_PROFILES: dict[str, CodecProfile] = {
+    "json": CodecProfile(bytes=False, non_finite_float=False, typed_key=False),
+    "toml": CodecProfile(
+        null=False,
+        bytes=False,
+        uint64_full=False,
+        typed_key=False,
+        non_object_root=False,
+    ),
+    "msgpack": CodecProfile(),
+    "bson": CodecProfile(uint64_full=False, typed_key=False, non_object_root=False),
+    "cbor": CodecProfile(),
+    "flexbuffers": CodecProfile(
+        typed_key=False,
+        unicode_key=False,  # Python flatbuffers.flexbuffers encodes keys as ASCII
+        uint64_full=False,  # Python flatbuffers.flexbuffers rejects uint64 > INT64_MAX
+    ),
+    "yaml": CodecProfile(bytes=False),
 }
 
 I64_MAX = (1 << 63) - 1
 
 
-def detect_capabilities(schema: dict[str, Any], data: Any, is_root: bool = True) -> set[str]:
-    caps: set[str] = set()
+def required_capabilities(schema: dict[str, Any], data: Any, is_root: bool = True) -> set[str]:
+    """Derive format-independent data-model capabilities required by a case."""
+    req: set[str] = set()
     kind = schema["type"]
     if is_root and kind != "object":
-        caps.add("has_root_non_object")
+        req.add("non_object_root")
     if kind == "null":
-        caps.add("has_null")
+        req.add("null")
     elif kind == "bytes":
-        caps.add("has_bytes")
+        req.add("bytes")
     elif kind == "uint64":
         if isinstance(data, int) and not isinstance(data, bool) and data > I64_MAX:
-            caps.add("has_uint64_above_i64")
+            req.add("uint64_full")
     elif kind == "float64":
         if isinstance(data, dict) and "$float" in data:
-            caps.add("has_non_finite_float")
+            req.add("non_finite_float")
     elif kind == "array":
         for item in data:
-            caps |= detect_capabilities(schema["elem"], item, is_root=False)
+            req |= required_capabilities(schema["elem"], item, is_root=False)
     elif kind == "object":
         for field in schema["fields"]:
             k = field["key"]
             if not k.isascii():
-                caps.add("has_non_ascii_key")
+                req.add("unicode_key")
             if k in data:
-                caps |= detect_capabilities(field["schema"], data[k], is_root=False)
+                req |= required_capabilities(field["schema"], data[k], is_root=False)
     elif kind == "mapping":
         if schema["key"]["type"] != "string":
-            caps.add("has_non_string_key")
+            req.add("typed_key")
         if isinstance(data, dict):
             for k, v in data.items():
-                caps |= detect_capabilities(schema["key"], k, is_root=False)
-                caps |= detect_capabilities(schema["value"], v, is_root=False)
+                if isinstance(k, str) and not k.isascii():
+                    req.add("unicode_key")
+                req |= required_capabilities(schema["key"], k, is_root=False)
+                req |= required_capabilities(schema["value"], v, is_root=False)
         else:
             for k, v in data:
-                caps |= detect_capabilities(schema["key"], k, is_root=False)
-                caps |= detect_capabilities(schema["value"], v, is_root=False)
-    return caps
+                if isinstance(k, str) and not k.isascii():
+                    req.add("unicode_key")
+                req |= required_capabilities(schema["key"], k, is_root=False)
+                req |= required_capabilities(schema["value"], v, is_root=False)
+    return req
 
 
 def materialize_py(schema: dict[str, Any], data: Any) -> Any:
@@ -273,12 +305,12 @@ def main() -> int:
         suite = case["suite"]
         schema = case["schema"]
         raw_data = case["data"]
-        caps = detect_capabilities(schema, raw_data, is_root=True)
+        req = required_capabilities(schema, raw_data, is_root=True)
         expected = materialize_py(schema, raw_data)
 
         for fmt in FORMATS:
-            blocked = caps & UNSUPPORTED_CAPABILITIES[fmt]
-            if blocked:
+            missing = req - CODEC_PROFILES[fmt].capabilities()
+            if missing:
                 stats[suite][fmt][1] += 1
                 totals[fmt][1] += 1
                 continue
