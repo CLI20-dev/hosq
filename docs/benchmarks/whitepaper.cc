@@ -7,6 +7,12 @@
  *   /tmp/hosq-paper --benchmark_repetitions=7 --benchmark_min_time=0.1s \
  *     --benchmark_enable_random_interleaving=true
  *
+ * For the array-length and reader controls, run the following twice with
+ * separate output paths to collect the ten CPU times per case:
+ *   /tmp/hosq-paper --benchmark_filter='^(Decode|Checkpoints)/' \
+ *     --benchmark_repetitions=5 --benchmark_min_time=0.1s \
+ *     --benchmark_enable_random_interleaving=true --benchmark_out=round1.json
+ *
  * For the generic writer control, rebuild with -DHOSQ_PAPER_GENERIC_ENCODER
  * and add --benchmark_filter=Write to the run command.
  */
@@ -53,12 +59,12 @@ struct Sample {
   t::Array<"values", v::Int64> values;
 };
 
-auto make_sample() -> Sample {
+auto make_sample(std::size_t count) -> Sample {
   Sample sample;
   *sample.id = 42;
   *sample.name = "detector";
-  auto& values = sample.values->emplace(128);
-  std::iota(values.begin(), values.end(), 0);
+  auto& values = sample.values->emplace(count);
+  for (std::size_t i = 0; i < count; ++i) values[i] = i % 128;
   return sample;
 }
 
@@ -72,7 +78,7 @@ auto wire(const Schema& value) -> std::string {
 
 template <class Reader, class Writer>
 void Decode(benchmark::State& state) {
-  const Sample expected = make_sample();
+  const Sample expected = make_sample(static_cast<std::size_t>(state.range(0)));
   const auto input = wire<Writer>(expected);
   Sample check;
   if (decode_document_into<Reader>(check, input) || *check.id != *expected.id ||
@@ -88,11 +94,29 @@ void Decode(benchmark::State& state) {
 }
 
 BENCHMARK(Decode<json::FastReader<>, json::CompactWriter<>>)
-    ->Name("Decode/JSON");
-BENCHMARK(Decode<bson::Reader<>, bson::Writer<>>)->Name("Decode/BSON");
+    ->Name("Decode/JSON")
+    ->Arg(0)
+    ->Arg(8)
+    ->Arg(128)
+    ->Arg(2048);
+BENCHMARK(Decode<bson::Reader<>, bson::Writer<>>)
+    ->Name("Decode/BSON")
+    ->Arg(0)
+    ->Arg(8)
+    ->Arg(128)
+    ->Arg(2048);
 BENCHMARK(Decode<msgpack::Reader<>, msgpack::Writer<>>)
-    ->Name("Decode/MessagePack");
-BENCHMARK(Decode<toml::Reader<>, toml::Writer<>>)->Name("Decode/TOML");
+    ->Name("Decode/MessagePack")
+    ->Arg(0)
+    ->Arg(8)
+    ->Arg(128)
+    ->Arg(2048);
+BENCHMARK(Decode<toml::Reader<>, toml::Writer<>>)
+    ->Name("Decode/TOML")
+    ->Arg(0)
+    ->Arg(8)
+    ->Arg(128)
+    ->Arg(2048);
 
 using Numbers =
     Elem<scan::array | decode::collect<scan::scalar | decode::integer<int>> |
@@ -146,28 +170,40 @@ struct CountingReader : json::SimpleReader {
   };
 };
 
-template <auto Reject>
+template <auto Reject, class Reader = CountingReader>
 void Checkpoints(benchmark::State& state) {
   struct Choices {
     Probe<Reject> reject;
     Probe<[](const auto&) { return true; }> accept;
   } choices;
-  CountingReader reader;
-  CountingReader::state_type cursor;
+  Reader reader;
+  typename Reader::state_type cursor;
   constexpr std::string_view input = "[0,1,2,3,4,5,6,7]";
   for (auto _ : state) {
     reader.reset(cursor, input);
-    cursor.saves = cursor.restores = 0;
+    if constexpr (std::is_same_v<Reader, CountingReader>)
+      cursor.saves = cursor.restores = 0;
     if (!reader.next_token(cursor) ||
-        !Decoder<CountingReader>::decode_nested(choices, reader, cursor).is_ok())
+        !Decoder<Reader>::decode_nested(choices, reader, cursor).is_ok())
       std::abort();
     benchmark::DoNotOptimize(cursor);
   }
-  state.counters["saves"] = cursor.saves;
-  state.counters["restores"] = cursor.restores;
+  if constexpr (std::is_same_v<Reader, CountingReader>) {
+    state.counters["saves"] = cursor.saves;
+    state.counters["restores"] = cursor.restores;
+  }
 }
 BENCHMARK(Checkpoints<RejectConst{}>)->Name("Checkpoints/const");
 BENCHMARK(Checkpoints<RejectMutable{}>)->Name("Checkpoints/mutable");
+
+BENCHMARK(Checkpoints<RejectConst{}, json::SimpleReader>)
+    ->Name("Checkpoints/Simple/const");
+BENCHMARK(Checkpoints<RejectMutable{}, json::SimpleReader>)
+    ->Name("Checkpoints/Simple/mutable");
+BENCHMARK(Checkpoints<RejectConst{}, json::FastReader<>>)
+    ->Name("Checkpoints/Fast/const");
+BENCHMARK(Checkpoints<RejectMutable{}, json::FastReader<>>)
+    ->Name("Checkpoints/Fast/mutable");
 
 template <StringLiteral Key>
 auto count_key(std::size_t& checksum, std::size_t id) {
