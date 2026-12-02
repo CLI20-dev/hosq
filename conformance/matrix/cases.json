@@ -1,0 +1,487 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "core_flat_primitives",
+      "suite": "core",
+      "description": "Flat struct with string, int64, uint64, float64, and bool",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {"key": "name", "schema": {"type": "string"}},
+          {"key": "signed_val", "schema": {"type": "int64"}},
+          {"key": "unsigned_val", "schema": {"type": "uint64"}},
+          {"key": "ratio", "schema": {"type": "float64"}},
+          {"key": "active", "schema": {"type": "bool"}}
+        ]
+      },
+      "data": {
+        "name": "hosq-core",
+        "signed_val": -1234567890123,
+        "unsigned_val": 9876543210,
+        "ratio": 3.25,
+        "active": true
+      }
+    },
+    {
+      "id": "core_deep_nested_struct",
+      "suite": "core",
+      "description": "4-level deeply nested structs with arrays at each level",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {"key": "service", "schema": {"type": "string"}},
+          {
+            "key": "cluster",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {"key": "region", "schema": {"type": "string"}},
+                {
+                  "key": "primary",
+                  "schema": {
+                    "type": "object",
+                    "fields": [
+                      {"key": "host", "schema": {"type": "string"}},
+                      {"key": "port", "schema": {"type": "uint64"}},
+                      {
+                        "key": "limits",
+                        "schema": {
+                          "type": "object",
+                          "fields": [
+                            {"key": "max_conn", "schema": {"type": "int64"}},
+                            {"key": "tls", "schema": {"type": "bool"}}
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "key": "tags",
+                  "schema": {"type": "array", "elem": {"type": "string"}}
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "data": {
+        "service": "gateway",
+        "cluster": {
+          "region": "ap-northeast-1",
+          "primary": {
+            "host": "10.0.1.42",
+            "port": 8443,
+            "limits": {
+              "max_conn": 4096,
+              "tls": true
+            }
+          },
+          "tags": ["prod", "edge", "v2"]
+        }
+      }
+    },
+    {
+      "id": "core_array_of_structs",
+      "suite": "core",
+      "description": "Array of nested structs and nested 2D integer arrays",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "users",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "object",
+                "fields": [
+                  {"key": "id", "schema": {"type": "uint64"}},
+                  {"key": "name", "schema": {"type": "string"}},
+                  {
+                    "key": "scores",
+                    "schema": {"type": "array", "elem": {"type": "int64"}}
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "key": "matrix",
+            "schema": {
+              "type": "array",
+              "elem": {"type": "array", "elem": {"type": "int64"}}
+            }
+          }
+        ]
+      },
+      "data": {
+        "users": [
+          {"id": 1, "name": "alice", "scores": [10, 20, 30]},
+          {"id": 2, "name": "bob", "scores": []},
+          {"id": 3, "name": "carol", "scores": [-5, 0, 99]}
+        ],
+        "matrix": [[1, 2], [3, 4], []]
+      }
+    },
+    {
+      "id": "core_empty_containers",
+      "suite": "core",
+      "description": "Empty strings, empty arrays, and empty string-keyed mappings",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {"key": "empty_str", "schema": {"type": "string"}},
+          {"key": "empty_ints", "schema": {"type": "array", "elem": {"type": "int64"}}},
+          {
+            "key": "empty_map",
+            "schema": {
+              "type": "mapping",
+              "key": {"type": "string"},
+              "value": {"type": "int64"}
+            }
+          }
+        ]
+      },
+      "data": {
+        "empty_str": "",
+        "empty_ints": [],
+        "empty_map": {}
+      }
+    },
+    {
+      "id": "core_string_mapping",
+      "suite": "core",
+      "description": "Dynamic string-keyed mapping with nested struct values",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "endpoints",
+            "schema": {
+              "type": "mapping",
+              "key": {"type": "string"},
+              "value": {
+                "type": "object",
+                "fields": [
+                  {"key": "port", "schema": {"type": "uint64"}},
+                  {"key": "secure", "schema": {"type": "bool"}}
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "data": {
+        "endpoints": {
+          "api": {"port": 443, "secure": true},
+          "metrics": {"port": 9090, "secure": false}
+        }
+      }
+    },
+    {
+      "id": "core_field_aliases",
+      "suite": "core",
+      "description": "Schema with t::alias canonical round-trip",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {"key": "id", "aliases": ["i", "uid"], "schema": {"type": "uint64"}},
+          {"key": "name", "aliases": ["n"], "schema": {"type": "string"}}
+        ]
+      },
+      "data": {
+        "id": 42,
+        "name": "aliased-user"
+      }
+    },
+    {
+      "id": "json_unicode_and_escapes",
+      "suite": "json-suite",
+      "description": "Unicode CJK, emoji surrogate pairs, quotes, backslashes, and control chars",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {"key": "japanese", "schema": {"type": "string"}},
+          {"key": "emoji", "schema": {"type": "string"}},
+          {"key": "escaped", "schema": {"type": "string"}},
+          {"key": "tabs_and_lines", "schema": {"type": "string"}}
+        ]
+      },
+      "data": {
+        "japanese": "日本語テスト",
+        "emoji": "🚀✨🔥",
+        "escaped": "quote:\" backslash:\\ slash:/",
+        "tabs_and_lines": "line1\n\tline2\r\nline3"
+      }
+    },
+    {
+      "id": "json_null_and_booleans",
+      "suite": "json-suite",
+      "description": "Null fields alongside booleans and nested nullable-free struct",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {"key": "nothing", "schema": {"type": "null"}},
+          {"key": "yes", "schema": {"type": "bool"}},
+          {"key": "no", "schema": {"type": "bool"}},
+          {"key": "nulls", "schema": {"type": "array", "elem": {"type": "null"}}}
+        ]
+      },
+      "data": {
+        "nothing": null,
+        "yes": true,
+        "no": false,
+        "nulls": [null, null]
+      }
+    },
+    {
+      "id": "json_root_array_of_objects",
+      "suite": "json-suite",
+      "description": "Root-level array of nested structs",
+      "schema": {
+        "type": "array",
+        "elem": {
+          "type": "object",
+          "fields": [
+            {"key": "k", "schema": {"type": "string"}},
+            {"key": "v", "schema": {"type": "int64"}}
+          ]
+        }
+      },
+      "data": [
+        {"k": "alpha", "v": 1},
+        {"k": "beta", "v": -2}
+      ]
+    },
+    {
+      "id": "toml_special_keys_and_tables",
+      "suite": "toml-suite",
+      "description": "Quoted special keys (dots, spaces, hyphens, unicode) and nested tables",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {"key": "simple-key", "schema": {"type": "string"}},
+          {"key": "key with spaces", "schema": {"type": "int64"}},
+          {"key": "dotted.key", "schema": {"type": "bool"}},
+          {
+            "key": "nested",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {"key": "日本語キー", "schema": {"type": "string"}},
+                {"key": "count", "schema": {"type": "int64"}}
+              ]
+            }
+          }
+        ]
+      },
+      "data": {
+        "simple-key": "ok",
+        "key with spaces": 77,
+        "dotted.key": false,
+        "nested": {
+          "日本語キー": "値",
+          "count": 3
+        }
+      }
+    },
+    {
+      "id": "toml_array_of_tables",
+      "suite": "toml-suite",
+      "description": "Array of nested tables with sub-tables (TOML [[products]])",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "products",
+            "schema": {
+              "type": "array",
+              "elem": {
+                "type": "object",
+                "fields": [
+                  {"key": "name", "schema": {"type": "string"}},
+                  {"key": "sku", "schema": {"type": "int64"}},
+                  {
+                    "key": "dim",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {"key": "w", "schema": {"type": "float64"}},
+                        {"key": "h", "schema": {"type": "float64"}}
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "data": {
+        "products": [
+          {"name": "Hammer", "sku": 738594937, "dim": {"w": 12.5, "h": 30.0}},
+          {"name": "Nail", "sku": 284758393, "dim": {"w": 0.5, "h": 5.0}}
+        ]
+      }
+    },
+    {
+      "id": "cbor_uint64_above_i64",
+      "suite": "cbor-suite",
+      "description": "Unsigned 64-bit integers above INT64_MAX (RFC 8949 major type 0)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {"key": "max_u64", "schema": {"type": "uint64"}},
+          {"key": "above_i64", "schema": {"type": "uint64"}},
+          {"key": "zero", "schema": {"type": "uint64"}}
+        ]
+      },
+      "data": {
+        "max_u64": 18446744073709551615,
+        "above_i64": 9223372036854775808,
+        "zero": 0
+      }
+    },
+    {
+      "id": "cbor_bytes_and_nested",
+      "suite": "cbor-suite",
+      "description": "Binary byte strings (empty and non-empty with NUL/high bytes)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {"key": "payload", "schema": {"type": "bytes"}},
+          {"key": "empty_bin", "schema": {"type": "bytes"}},
+          {"key": "label", "schema": {"type": "string"}}
+        ]
+      },
+      "data": {
+        "payload": {"$bytes": "000102deadbeef7f80ff"},
+        "empty_bin": {"$bytes": ""},
+        "label": "bin-frame"
+      }
+    },
+    {
+      "id": "cbor_int_keyed_mapping",
+      "suite": "cbor-suite",
+      "description": "Non-string (int64) keyed mapping (COSE/CBOR/MsgPack/YAML style)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {
+            "key": "codes",
+            "schema": {
+              "type": "mapping",
+              "key": {"type": "int64"},
+              "value": {"type": "string"}
+            }
+          }
+        ]
+      },
+      "data": {
+        "codes": [[1, "one"], [-2, "minus-two"], [200, "ok"]]
+      }
+    },
+    {
+      "id": "msgpack_int_boundaries",
+      "suite": "msgpack-suite",
+      "description": "Signed int64 min/max and fixint/int8/int16/int32/int64 boundary values",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {"key": "values", "schema": {"type": "array", "elem": {"type": "int64"}}}
+        ]
+      },
+      "data": {
+        "values": [
+          -9223372036854775808,
+          -2147483649,
+          -32769,
+          -129,
+          -33,
+          -32,
+          -1,
+          0,
+          127,
+          128,
+          255,
+          256,
+          65535,
+          65536,
+          2147483647,
+          9223372036854775807
+        ]
+      }
+    },
+    {
+      "id": "bson_document_with_binary_and_null",
+      "suite": "bson-suite",
+      "description": "BSON-style nested document with binary subtype, null, int64, and floats",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {"key": "id", "schema": {"type": "int64"}},
+          {"key": "raw", "schema": {"type": "bytes"}},
+          {"key": "deleted_at", "schema": {"type": "null"}},
+          {
+            "key": "meta",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {"key": "score", "schema": {"type": "float64"}},
+                {"key": "ok", "schema": {"type": "bool"}}
+              ]
+            }
+          }
+        ]
+      },
+      "data": {
+        "id": 9007199254740993,
+        "raw": {"$bytes": "cafebabe00ff"},
+        "deleted_at": null,
+        "meta": {
+          "score": -0.125,
+          "ok": true
+        }
+      }
+    },
+    {
+      "id": "yaml_non_finite_floats",
+      "suite": "yaml-suite",
+      "description": "Positive and negative infinity floats (valid in YAML/TOML/CBOR/MsgPack/BSON/FlexBuffers, invalid in JSON)",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {"key": "pos_inf", "schema": {"type": "float64"}},
+          {"key": "neg_inf", "schema": {"type": "float64"}},
+          {"key": "finite", "schema": {"type": "float64"}}
+        ]
+      },
+      "data": {
+        "pos_inf": {"$float": "inf"},
+        "neg_inf": {"$float": "-inf"},
+        "finite": 1.5
+      }
+    },
+    {
+      "id": "flexbuffers_typed_vectors",
+      "suite": "flexbuffers-suite",
+      "description": "Homogeneous int64, float64, bool, and string vectors in one struct",
+      "schema": {
+        "type": "object",
+        "fields": [
+          {"key": "ints", "schema": {"type": "array", "elem": {"type": "int64"}}},
+          {"key": "floats", "schema": {"type": "array", "elem": {"type": "float64"}}},
+          {"key": "bools", "schema": {"type": "array", "elem": {"type": "bool"}}},
+          {"key": "strings", "schema": {"type": "array", "elem": {"type": "string"}}}
+        ]
+      },
+      "data": {
+        "ints": [-100, 0, 100, 100000],
+        "floats": [-1.5, 0.0, 2.5, 1e10],
+        "bools": [true, false, true],
+        "strings": ["", "a", "hello world", "日本語"]
+      }
+    }
+  ]
+}
