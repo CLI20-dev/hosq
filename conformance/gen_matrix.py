@@ -3,12 +3,12 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import pathlib
 import re
 import shutil
 import subprocess
-import sys
 from typing import Any
 
 
@@ -51,7 +51,7 @@ def cpp_str_literal(s: str) -> str:
         elif 0x20 <= b <= 0x7E:
             out.append(chr(b))
         else:
-            out.append(f"\\x{b:02x}")
+            out.append(f"\\{b:03o}")
     out.append('"')
     return "".join(out)
 
@@ -303,13 +303,16 @@ def generate(cases_path: pathlib.Path, out_path: pathlib.Path) -> None:
 
     clang_format = shutil.which("clang-format")
     if clang_format:
-        subprocess.run([clang_format, "-i", str(out_path)], check=True)
+        style = pathlib.Path(__file__).resolve().parents[1] / ".clang-format"
+        subprocess.run([clang_format, f"--style=file:{style}", "-i", str(out_path)], check=True)
 
 
 def main() -> int:
     root = pathlib.Path(__file__).resolve().parent
     cases_path = root / "matrix" / "cases.json"
-    out_path = root / "matrix" / "matrix_runner.cpp"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=pathlib.Path, default=root / "matrix" / "matrix_runner.cpp")
+    out_path = parser.parse_args().output
     generate(cases_path, out_path)
     print(f"Generated {out_path} from {cases_path}")
     return 0

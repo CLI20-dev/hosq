@@ -144,7 +144,7 @@ TEST(ConstEntryJoinedPrefix, CompactWhitespaceEmptyAndLongKeysMatchOrdinary) {
 using JoinedNumber =
     Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>;
 struct JoinedEscapedKeyRecord {
-  Entry<hosq::Key<R"(a\\b)">, JoinedNumber> escaped;
+  Entry<hosq::Key<R"(a\b)">, JoinedNumber> escaped;
 };
 
 TEST(ConstEntryJoinedPrefix, ShortPrefixesAreImmutableAndEscapedKeysFallback) {
@@ -179,6 +179,33 @@ TEST(ConstEntryJoinedPrefix, ShortPrefixesAreImmutableAndEscapedKeysFallback) {
   const auto mismatch_error =
       decode_into<json::FastReader<>>(mismatch, R"({"a\\c":12})");
   EXPECT_EQ(mismatch_error.code, ErrorCode::unknown_member);
+}
+
+TEST(ConstEntryJoinedPrefix, ResolvesUnicodeEscapesBeforeDispatchOrSkip) {
+  struct Ordered {
+    types::Int64<"id"> id;
+  };
+  Ordered ordered;
+  ASSERT_FALSE(parse<json::FastReader<>>(ordered, R"({"\u0069d":11})"));
+  EXPECT_EQ(*ordered.id, 11);
+
+  struct Projected {
+    Try<Entry<Key<"id">, JoinedNumber>> id;
+    Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
+              Elem<decode::skip, noop_encoder>>>
+        unknown;
+  };
+  Projected projected;
+  ASSERT_FALSE(parse<json::FastReader<>>(
+      projected, R"({"other":0,"i\u0064":12,"more":1})"));
+  EXPECT_EQ(*projected.id, 12);
+
+  struct Aliased {
+    types::Int64<"count", types::alias<"😀">> count;
+  };
+  Aliased aliased;
+  ASSERT_FALSE(parse<json::FastReader<>>(aliased, R"({"\uD83D\uDE00":13})"));
+  EXPECT_EQ(*aliased.count, 13);
 }
 
 #if defined(__unix__) || defined(__APPLE__)

@@ -190,6 +190,11 @@ it adds no new matching or rollback policy. Low-level `Elem`, `Entry`, and
 `Key` remain available unchanged. See [Advanced: custom pipelines](#advanced-custom-pipelines)
 for the all-`Try` aggregate dispatch contract.
 
+JSON constant keys and aliases use the decoded member name. For example,
+`t::Uint64<"id">` matches both `"id"` and `"\u0069d"` on the wire. A literal
+backslash in a member name is written once in a C++ raw string, as in
+`Key<R"(a\b)">` for the JSON member `"a\\b"`.
+
 Numeric encoders pass their arithmetic storage directly to `encode::value`.
 The existing `decode::number<T>` and `encode::number<T>` retain their previous
 behavior: in particular, native
@@ -877,7 +882,7 @@ together in the reproducible Nix check `nix flake check`
 | **BSON** | — | `PyMongo` `bson` (exact wire bytes + decoded values) | `20` writer fixtures + unit tests pass |
 | **CBOR (RFC 8949)** | [`cbor/test-vectors`](https://github.com/cbor/test-vectors) `appendix_a.json` (`aba89b6`) | Python `cbor2` (bidirectional) | `74/74` supported passed (`8` expected-unsupported: bignums, indefinite strings, unassigned simples); `4/4` `cbor2` interop |
 | **FlexBuffers** | — | Google `flatbuffers.flexbuffers` (bidirectional) | `10/10` bidirectional interop cases pass |
-| **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | `5/5` `PyYAML` interop; `105` single-doc suite matches, `61/94` error cases rejected, `0` crashes (anchors/aliases, custom tags, multi-doc streams currently unsupported) |
+| **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | `5/5` `PyYAML` interop; `112` single-doc suite matches, `60/94` error cases rejected, `0` crashes (anchors/aliases, custom tags, multi-doc streams currently unsupported) |
 | **CLI** | — | Cross-format schema parity with JSON / TOML / YAML (`tests/test_cli.cc`) | `9` unit test suites pass (long/short via `t::alias`, clusters, `--no-*`, positionals, dotted nesting, `from_argv`, `--help`) |
 
 #### Unified schema-driven round-trip & invalid matrix (`conformance/matrix/`)
@@ -889,12 +894,12 @@ In addition to per-format external corpora, `conformance/matrix/cases.json` impo
 | `core` | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
 | `json-suite` | 13/13 | 2/2 (11 skip) | 13/13 | 3/3 (10 skip) | 13/13 | 12/12 (1 skip) | 13/13 |
 | `toml-suite` | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 9/9 (1 skip) | 10/10 |
-| `cbor-suite` | 7/7 (4 skip) | 2/2 (9 skip) | 11/11 | 3/3 (8 skip) | 11/11 | 8/8 (3 skip) | 9/9 (2 skip) |
-| `msgpack-suite` | 8/8 (1 skip) | 3/3 (6 skip) | 9/9 | 3/3 (6 skip) | 9/9 | 9/9 | 8/8 (1 skip) |
+| `cbor-suite` | 7/7 (4 skip) | 3/3 (8 skip) | 11/11 | 4/4 (7 skip) | 11/11 | 8/8 (3 skip) | 9/9 (2 skip) |
+| `msgpack-suite` | 8/8 (1 skip) | 4/4 (5 skip) | 9/9 | 4/4 (5 skip) | 9/9 | 9/9 | 8/8 (1 skip) |
 | `bson-suite` | 8/8 (1 skip) | 7/7 (2 skip) | 9/9 | 9/9 | 9/9 | 9/9 | 8/8 (1 skip) |
 | `yaml-suite` | 8/8 (1 skip) | 5/5 (4 skip) | 9/9 | 6/6 (3 skip) | 9/9 | 9/9 | 9/9 |
 | `flexbuffers-suite` | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
-| **Valid Total** | **61/61** (7 skip) | **36/36** (32 skip) | **68/68** | **41/41** (27 skip) | **68/68** | **63/63** (5 skip) | **64/64** (4 skip) |
+| **Valid Total** | **61/61** (7 skip) | **38/38** (30 skip) | **68/68** | **43/43** (25 skip) | **68/68** | **63/63** (5 skip) | **64/64** (4 skip) |
 | **Schema Invalid** | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
 | **Wire Invalid** | 8/8 | 8/8 | 3/3 | 8/8 | 3/3 | 2/2 | 2/2 |
 

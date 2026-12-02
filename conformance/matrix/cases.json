@@ -539,7 +539,7 @@
               "type": "object",
               "fields": [
                 {
-                  "key": "日本語キー",
+                  "key": "日本語キーA",
                   "schema": {
                     "type": "string"
                   }
@@ -560,7 +560,7 @@
         "key with spaces": 77,
         "dotted.key": false,
         "nested": {
-          "日本語キー": "値",
+          "日本語キーA": "値",
           "count": 3
         }
       }
