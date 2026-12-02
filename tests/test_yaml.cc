@@ -90,6 +90,63 @@ TEST(YamlReader, FlowSyntaxAndQuotedStrings) {
   EXPECT_FALSE((*doc.flag).value());
 }
 
+TEST(YamlReader, CompactFlowPairsPreserveKeyBindings) {
+  using Strings = types::value::String;
+  using Pair = types::value::Mapping<Strings, Strings>;
+  types::value::Array<Pair> pairs;
+  const auto err = parse<yaml::Reader<>>(
+      pairs, R"([&k !!str false: *k, *k : again, "quoted":adjacent])");
+  ASSERT_FALSE(err) << err.detail;
+  ASSERT_EQ(pairs.value().size(), 3U);
+  const std::vector<std::pair<std::string, std::string>> expected = {
+      {"false", "false"}, {"false", "again"}, {"quoted", "adjacent"}};
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    ASSERT_EQ(pairs.value()[i].size(), 1U);
+    EXPECT_EQ(pairs.value()[i].entries().front(), expected[i]);
+  }
+  types::value::Array<Strings> plain;
+  ASSERT_FALSE(parse<yaml::Reader<>>(plain, "[a:b, https://example.com]"));
+  EXPECT_EQ(plain.value(),
+            (std::vector<std::string>{"a:b", "https://example.com"}));
+}
+
+TEST(YamlReader, CompactCollectionKeysMatchBracedMappings) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type compact, braced;
+  reader.reset(compact, "[&key [&a inner, *a]: *key, *a, : empty, ? lonely]");
+  reader.reset(braced,
+               "[{&key [&a inner, *a]: *key}, *a, {: empty}, {lonely:}]");
+  ASSERT_FALSE(compact.failure) << compact.failure.detail;
+  ASSERT_FALSE(braced.failure) << braced.failure.detail;
+  do {
+    ASSERT_TRUE(reader.next_token(compact));
+    ASSERT_TRUE(reader.next_token(braced));
+    ASSERT_EQ(compact.token.type, braced.token.type);
+    ASSERT_EQ(compact.token.context, braced.token.context);
+    if (braced.token.type == TokenType::Scalar) {
+      EXPECT_EQ(reader.current_string(compact), reader.current_string(braced));
+    }
+  } while (braced.token.type != TokenType::End);
+}
+
+TEST(YamlReader, CompactFlowPairLimitsAndNestedKeys) {
+  yaml::Reader<3> reader;
+  yaml::Reader<3>::state_type state;
+  auto error = [&](std::string_view input) {
+    reader.reset(state, input);
+    return state.failure.code;
+  };
+  EXPECT_EQ(error("[[&a 1, *a]: *a]"), ErrorCode::ok);
+  EXPECT_EQ(error("[[[1]]: 2]"), ErrorCode::depth_limit_exceeded);
+  EXPECT_EQ(error("[a\n: next]"), ErrorCode::unexpected_token);
+  EXPECT_EQ(error("[&k a, *k :attached]"), ErrorCode::unexpected_token);
+  std::string key;
+  for (int i = 0; i < 1024; ++i) key += "é";
+  EXPECT_EQ(error("[" + key + ": b]"), ErrorCode::ok);
+  EXPECT_EQ(error("[" + key + "é: b]"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("[? " + key + "é : b]"), ErrorCode::ok);
+}
+
 TEST(YamlReader, ResolvesCoreTagsBeforeTypedDecode) {
   struct Doc {
     types::String<"label"> label;
