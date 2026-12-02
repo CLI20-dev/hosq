@@ -2,7 +2,7 @@
 """Verify hosq::yaml::Reader and hosq::yaml::Writer against:
 1. Bidirectional interoperability with PyYAML (yaml.safe_load / yaml.safe_dump)
 2. Official yaml/yaml-test-suite corpus (reporting exact pass / unsupported /
-   fail breakdown and ensuring zero crashes on any test case)
+   fail breakdown and requiring rejection of every marked error case)
 """
 import argparse
 import json
@@ -104,7 +104,8 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
     valid_pass = 0
     valid_unsupported = 0
     error_rejected = 0
-    error_accepted = 0
+    invalid_failures = []
+    error_total = 0
     crashes = []
 
     for case_dir in cases:
@@ -113,14 +114,17 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
         is_error = (case_dir / "error").exists()
         json_file = case_dir / "in.json"
         res = run_probe(probe, "yaml-decode", raw)
+        if is_error:
+            error_total += 1
         if res.returncode < 0:
             crashes.append((case_id, f"signal {-res.returncode}"))
             continue
         if is_error:
-            if res.returncode != 0:
+            if res.returncode == 1:
                 error_rejected += 1
             else:
-                error_accepted += 1
+                reason = "accepted" if res.returncode == 0 else f"unexpected exit {res.returncode}"
+                invalid_failures.append((case_id, reason))
             continue
         if not json_file.exists():
             continue
@@ -148,7 +152,8 @@ def check_yaml_test_suite(probe: Path, corpus: Path):
         "valid_pass": valid_pass,
         "valid_unsupported": valid_unsupported,
         "error_rejected": error_rejected,
-        "error_accepted": error_accepted,
+        "error_total": error_total,
+        "invalid_failures": invalid_failures,
         "crashes": crashes,
     }
 
@@ -170,13 +175,15 @@ def main():
         f"YAML yaml-test-suite ({suite['total_cases']} cases): "
         f"valid single-doc matched={suite['valid_pass']}, "
         f"unsupported/diff={suite['valid_unsupported']}, "
-        f"error-cases rejected={suite['error_rejected']}/{suite['error_rejected'] + suite['error_accepted']}, "
+        f"error-cases rejected={suite['error_rejected']}/{suite['error_total']}, "
         f"crashes={len(suite['crashes'])}"
     )
 
-    if interop_failures or suite["crashes"]:
+    if interop_failures or suite["invalid_failures"] or suite["crashes"]:
         for k, msg in interop_failures:
             print(f"  INTEROP FAIL {k}: {msg}", file=sys.stderr)
+        for k, msg in suite["invalid_failures"]:
+            print(f"  INVALID CASE {k}: {msg}", file=sys.stderr)
         for k, msg in suite["crashes"]:
             print(f"  CRASH {k}: {msg}", file=sys.stderr)
         sys.exit(1)

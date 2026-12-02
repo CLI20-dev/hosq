@@ -7,7 +7,7 @@ This directory is intentionally separate from `tests/` (which holds fast, self-c
 | **All 7 Formats (Schema Matrix)** | Canonical `matrix/cases.json` → auto-generated nested `struct`s (`gen_matrix.py`) → Read → Write → independent Python reference validation | `gen_matrix.py`, `check_matrix.py` |
 | **CBOR** | RFC 8949 `cbor/test-vectors` (`appendix_a.json`) + Python `cbor2` | `check_cbor.py` |
 | **FlexBuffers** | Google `flatbuffers` (`flatbuffers.flexbuffers`) bidirectional interop | `check_flexbuffers.py` |
-| **YAML 1.2** | `yaml/yaml-test-suite` (`data` branch) + `PyYAML` bidirectional interop | `check_yaml.py` |
+| **YAML 1.2** | `yaml/yaml-test-suite` (`data` branch) (every input marked `error` must be rejected) + `PyYAML` bidirectional interop | `check_yaml.py` |
 
 TOML 1.0 (`toml-lang/toml-test`) and MessagePack / BSON / TOML / JSON writer byte-level interop remain wired in `flake.nix` under `checks.format-conformance`.
 

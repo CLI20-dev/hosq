@@ -35,6 +35,14 @@ jobs:
             python3 tests/json_corpus/check.py build/json-corpus/probe build/json-corpus/source/test_parsing
           '
 
+      - name: Check YAML reader against the pinned corpus
+        run: |
+          nix develop .#conformance --command bash -euo pipefail -c '
+            mkdir -p build/yaml-corpus
+            clang++ -std=c++20 -O1 -Iinclude conformance/probe.cpp -o build/yaml-corpus/probe
+            python3 conformance/check_yaml.py build/yaml-corpus/probe "$HOSQ_YAML_CORPUS"
+          '
+
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
