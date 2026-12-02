@@ -8,6 +8,9 @@ handle their wire formats.
 Custom scanning, decoding, validation, and storage pipelines remain available
 when an application needs more control.
 
+HOSQ stands for **Higher-Order Schema Query**. Read the
+[design whitepaper](docs/whitepaper.pdf) or browse its [Typst source](docs/whitepaper.typ).
+
 The public implementation is under `include/hosq`. Add `include` to your
 compiler's header search path; the examples below use C++20.
 
