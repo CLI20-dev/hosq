@@ -20,22 +20,22 @@ using Extension = detail::ScalarValue<decode::msgpack_extension>;
 }  // namespace hosq::types::value
 
 namespace hosq::types {
-template <StringLiteral K, FieldOptions Options = FieldOptions::none>
-using Instant = detail::ScalarField<K, decode::instant, Options>;
-template <StringLiteral K, FieldOptions Options = FieldOptions::none>
-using OffsetDateTime = detail::ScalarField<K, decode::offset_date_time, Options>;
-template <StringLiteral K, FieldOptions Options = FieldOptions::none>
-using LocalDateTime = detail::ScalarField<K, decode::local_date_time, Options>;
-template <StringLiteral K, FieldOptions Options = FieldOptions::none>
-using LocalDate = detail::ScalarField<K, decode::local_date, Options>;
-template <StringLiteral K, FieldOptions Options = FieldOptions::none>
-using LocalTime = detail::ScalarField<K, decode::local_time, Options>;
-template <StringLiteral K, FieldOptions Options = FieldOptions::none>
-using Decimal128 = detail::ScalarField<K, decode::decimal128, Options>;
-template <StringLiteral K, FieldOptions Options = FieldOptions::none>
-using ObjectId = detail::ScalarField<K, decode::object_id, Options>;
-template <StringLiteral K, FieldOptions Options = FieldOptions::none>
-using BsonTimestamp = detail::ScalarField<K, decode::bson_timestamp, Options>;
-template <StringLiteral K, FieldOptions Options = FieldOptions::none>
-using Extension = detail::ScalarField<K, decode::msgpack_extension, Options>;
+template <StringLiteral K, auto... Opts>
+using Instant = detail::ScalarField<K, decode::instant, Opts...>;
+template <StringLiteral K, auto... Opts>
+using OffsetDateTime = detail::ScalarField<K, decode::offset_date_time, Opts...>;
+template <StringLiteral K, auto... Opts>
+using LocalDateTime = detail::ScalarField<K, decode::local_date_time, Opts...>;
+template <StringLiteral K, auto... Opts>
+using LocalDate = detail::ScalarField<K, decode::local_date, Opts...>;
+template <StringLiteral K, auto... Opts>
+using LocalTime = detail::ScalarField<K, decode::local_time, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Decimal128 = detail::ScalarField<K, decode::decimal128, Opts...>;
+template <StringLiteral K, auto... Opts>
+using ObjectId = detail::ScalarField<K, decode::object_id, Opts...>;
+template <StringLiteral K, auto... Opts>
+using BsonTimestamp = detail::ScalarField<K, decode::bson_timestamp, Opts...>;
+template <StringLiteral K, auto... Opts>
+using Extension = detail::ScalarField<K, decode::msgpack_extension, Opts...>;
 }  // namespace hosq::types

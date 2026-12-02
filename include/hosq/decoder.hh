@@ -213,7 +213,19 @@ class Decoder<R> {
       auto scan_key = [&]() -> std::string_view {
         return (scan::scalar | decode::string_view).invoke(key_ctx);
       };
-      auto handlers = std::tuple{meta::make_handler<T::key_literal>([] {})};
+      auto handlers = [] {
+        if constexpr (detail::has_field_aliases_v<T>) {
+          using RawT = std::remove_cvref_t<T>;
+          constexpr auto& aliases = detail::FieldAliases<RawT>::literals;
+          return [&]<std::size_t... A>(std::index_sequence<A...>) {
+            return std::tuple{
+                meta::make_handler<T::key_literal>([] {}),
+                meta::make_handler<std::get<A>(aliases)>([] {})...};
+          }(std::make_index_sequence<detail::FieldAliases<RawT>::count>{});
+        } else {
+          return std::tuple{meta::make_handler<T::key_literal>([] {})};
+        }
+      }();
       bool matched;
       if constexpr (requires {
                       reader.match_const_key(reader_state, handlers, scan_key,
@@ -255,7 +267,8 @@ class Decoder<R> {
   [[nodiscard]]
   static HOSQ_ALWAYS_INLINE auto decode_entry(T& t, ReaderT& reader,
                                               StateT& reader_state) -> bool {
-    if constexpr (!ColdFallback && detail::ConstKeyEntryT<T> && requires {
+    if constexpr (!ColdFallback && detail::ConstKeyEntryT<T> &&
+                  !detail::has_field_aliases_v<T> && requires {
                     ext::EntryInput<ReaderT>{}.template decode<T::key_literal>(
                         ::hosq::detail::EntryAccess::value_elem(t), reader,
                         reader_state);
@@ -265,7 +278,8 @@ class Decoder<R> {
         return true;
     }
     bool ready = false;
-    if constexpr (!ColdFallback && detail::ConstKeyEntryT<T>) {
+    if constexpr (!ColdFallback && detail::ConstKeyEntryT<T> &&
+                  !detail::has_field_aliases_v<T>) {
       if constexpr (requires {
                       reader.template try_read_const_member<T::key_literal>(
                           reader_state);
@@ -301,7 +315,7 @@ class Decoder<R> {
     auto fallback = [&](auto& entry) -> bool {
       return decode_entry<true>(entry, reader, reader_state);
     };
-    if constexpr (requires {
+    if constexpr (!detail::tuple_has_aliases_v<decltype(tuple)> && requires {
                     ext::EntryInput<reader_type>{}.decode_ordered_entries(
                         tuple, reader, reader_state, fallback);
                   }) {
@@ -562,96 +576,111 @@ class Decoder<R> {
   // Keep each handler's type dependent only on its own entry. A lambda
   // declared in match_try_constkey_entry_tuple embeds the entire schema tuple
   // in every handler type, multiplying GCC's debug information for wide schemas.
-  template <bool ColdFallback = false, class TryEntry>
+  template <auto KeyLiteral, bool ColdFallback = false, class TryEntry>
   static auto make_constkey_entry_handler(TryEntry& entry, reader_type& reader,
                                           reader_state_type& reader_state,
                                           bool& decoded) {
-    using Entry = detail::try_base_t<TryEntry>;
     if constexpr (ColdFallback) {
-      return hosq::meta::make_handler<Entry::key_literal>(
+      return hosq::meta::make_handler<KeyLiteral>(
           [&entry, &reader, &reader_state, &decoded]() -> void {
             decode_constkey_value_cold<detail::TryT<TryEntry>>(
                 ::hosq::detail::EntryAccess::value_elem(entry), reader,
                 reader_state, decoded);
           });
     } else {
-      return hosq::meta::make_handler<
-          Entry::key_literal>([&entry, &reader, &reader_state,
-                               &decoded]() HOSQ_ALWAYS_INLINE_ATTR -> void {
-        using try_entry_type = TryEntry;
-        using entry_type = detail::try_base_t<try_entry_type>;
-        using value_type = typename entry_type::value_type;
-        using value_storage_type = typename value_type::storage_type;
-        using value_context_type =
-            DecodeContext<value_storage_type, R, TryPhase::first>;
+      return hosq::meta::make_handler<KeyLiteral>(
+          [&entry, &reader, &reader_state,
+           &decoded]() HOSQ_ALWAYS_INLINE_ATTR -> void {
+            using try_entry_type = TryEntry;
+            using entry_type = detail::try_base_t<try_entry_type>;
+            using value_type = typename entry_type::value_type;
+            using value_storage_type = typename value_type::storage_type;
+            using value_context_type =
+                DecodeContext<value_storage_type, R, TryPhase::first>;
 
-        static constexpr bool value_is_const_decodable =
-            value_type::template decoder_const_invokable<value_context_type>;
+            static constexpr bool value_is_const_decodable =
+                value_type::template decoder_const_invokable<value_context_type>;
 
-        using value_raw_result_type =
-            decode_raw_result_t<value_is_const_decodable, value_type,
-                                value_context_type>;
-        static_assert(
-            detail::TryT<try_entry_type> ||
-                !detail::MatchResultT<value_raw_result_type>,
-            "field presence does not enable matching; use Try dispatch");
+            using value_raw_result_type =
+                decode_raw_result_t<value_is_const_decodable, value_type,
+                                    value_context_type>;
+            static_assert(
+                detail::TryT<try_entry_type> ||
+                    !detail::MatchResultT<value_raw_result_type>,
+                "field presence does not enable matching; use Try dispatch");
 
-        if constexpr (detail::MatchResultT<value_raw_result_type>) {
-          auto checkpoint = reader_state.checkpoint();
-          const auto key_token = reader.current_token(reader_state);
+            if constexpr (detail::MatchResultT<value_raw_result_type>) {
+              auto checkpoint = reader_state.checkpoint();
+              const auto key_token = reader.current_token(reader_state);
 
-          if (!hosq::next_token<ReadPosition::member_value>(
-                  reader, reader_state)) [[unlikely]] {
-            decoded = false;
-            return;
-          }
+              if (!hosq::next_token<ReadPosition::member_value>(
+                      reader, reader_state)) [[unlikely]] {
+                decoded = false;
+                return;
+              }
 
-          auto& value = ::hosq::detail::EntryAccess::value_elem(entry);
-          auto value_ctx = make_decode_context<value_type, TryPhase::first>(
-              value, reader, reader_state);
+              auto& value = ::hosq::detail::EntryAccess::value_elem(entry);
+              auto value_ctx = make_decode_context<value_type, TryPhase::first>(
+                  value, reader, reader_state);
 
-          const auto outcome = detail::invoke_decode(value, value_ctx);
-          if (outcome.status == DecodeStatus::no_match) {
-            rollback_try_candidate(reader, reader_state, std::move(checkpoint),
-                                   key_token);
-            decoded = false;
-            return;
-          }
+              const auto outcome = detail::invoke_decode(value, value_ctx);
+              if (outcome.status == DecodeStatus::no_match) {
+                rollback_try_candidate(reader, reader_state,
+                                       std::move(checkpoint), key_token);
+                decoded = false;
+                return;
+              }
 
-          decoded = true;
-          return;
-        } else {
-          if constexpr (requires {
-                          ext::EntryInput<R>{}
-                              .template decode_matched<entry_type::key_literal>(
-                                  ::hosq::detail::EntryAccess::value_elem(entry),
-                                  reader, reader_state);
-                        }) {
-            if (ext::EntryInput<R>{}
-                    .template decode_matched<entry_type::key_literal>(
+              decoded = true;
+              return;
+            } else {
+              if constexpr (requires {
+                              ext::EntryInput<R>{}
+                                  .template decode_matched<KeyLiteral>(
+                                      ::hosq::detail::EntryAccess::value_elem(
+                                          entry),
+                                      reader, reader_state);
+                            }) {
+                if (ext::EntryInput<R>{}.template decode_matched<KeyLiteral>(
                         ::hosq::detail::EntryAccess::value_elem(entry), reader,
                         reader_state)) {
+                  decoded = true;
+                  return;
+                }
+              }
+              if (!hosq::next_token<ReadPosition::member_value>(
+                      reader, reader_state)) [[unlikely]] {
+                decoded = false;
+                return;
+              }
+
+              auto& value = ::hosq::detail::EntryAccess::value_elem(entry);
+              auto value_ctx = make_decode_context<value_type, TryPhase::first>(
+                  value, reader, reader_state);
+
+              (void)detail::invoke_decode(value, value_ctx);
+
               decoded = true;
               return;
             }
-          }
-          if (!hosq::next_token<ReadPosition::member_value>(
-                  reader, reader_state)) [[unlikely]] {
-            decoded = false;
-            return;
-          }
-
-          auto& value = ::hosq::detail::EntryAccess::value_elem(entry);
-          auto value_ctx = make_decode_context<value_type, TryPhase::first>(
-              value, reader, reader_state);
-
-          (void)detail::invoke_decode(value, value_ctx);
-
-          decoded = true;
-          return;
-        }
-      });
+          });
     }
+  }
+
+  template <bool ColdFallback = false, class TryEntry>
+  static auto make_constkey_entry_handlers(TryEntry& entry, reader_type& reader,
+                                           reader_state_type& reader_state,
+                                           bool& decoded) {
+    using RawTry = std::remove_cvref_t<TryEntry>;
+    using Entry = detail::try_base_t<RawTry>;
+    constexpr auto& aliases = detail::FieldAliases<RawTry>::literals;
+    return [&]<std::size_t... A>(std::index_sequence<A...>) {
+      return std::tuple{
+          make_constkey_entry_handler<Entry::key_literal, ColdFallback>(
+              entry, reader, reader_state, decoded),
+          make_constkey_entry_handler<std::get<A>(aliases), ColdFallback>(
+              entry, reader, reader_state, decoded)...};
+    }(std::make_index_sequence<detail::FieldAliases<RawTry>::count>{});
   }
 
   template <bool DeferredKey = false, bool ColdFallback = false,
@@ -668,8 +697,18 @@ class Decoder<R> {
     };
 
     bool decoded = false;
-    auto handlers = std::tuple{make_constkey_entry_handler<ColdFallback>(
-        std::get<I>(tuple), reader, reader_state, decoded)...};
+    auto make_all_handlers = [&]() {
+      if constexpr (detail::tuple_has_aliases_v<decltype(tuple)>) {
+        return std::tuple_cat(make_constkey_entry_handlers<ColdFallback>(
+            std::get<I>(tuple), reader, reader_state, decoded)...);
+      } else {
+        return std::tuple{make_constkey_entry_handler<
+            detail::try_base_t<
+                std::remove_cvref_t<decltype(std::get<I>(tuple))>>::key_literal,
+            ColdFallback>(std::get<I>(tuple), reader, reader_state, decoded)...};
+      }
+    };
+    auto handlers = make_all_handlers();
 
     bool matched;
     if constexpr (requires {
@@ -916,7 +955,7 @@ class Decoder<R> {
     // dispatch at the first unhandled member.
     constexpr bool has_projection =
         const_key_tuple_size > 0 && (deferred_key || entry_tuple_size == 0) &&
-        requires {
+        !detail::tuple_has_aliases_v<decltype(const_key_entries)> && requires {
           ext::EntryInput<R>{}.template decode_projection_members<deferred_key>(
               const_key_entries, reader, reader_state);
         };
@@ -1016,6 +1055,16 @@ template <ReaderConcept R, class T>
 auto parse(T& t, typename R::input_type input, DecodeOptions options = {})
     -> Error {
   return decode_document_into<R>(t, input, options);
+}
+
+/// Convenience overload for schema-parameterized readers (e.g.
+/// hosq::parse<cli::Reader>(target, input) deduces cli::Reader<T>).
+template <template <class...> class R, class T>
+  requires detail::RequiredDecoderAcceptableT<T> && ReaderConcept<R<T>>
+[[nodiscard]]
+auto parse(T& t, typename R<T>::input_type input, DecodeOptions options = {})
+    -> Error {
+  return decode_document_into<R<T>>(t, input, options);
 }
 
 }  // namespace hosq

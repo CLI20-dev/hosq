@@ -29,27 +29,24 @@ using Optional = Elem<decode::optional<E> | store::assign,
 
 namespace hosq::types {
 
-template <StringLiteral K, hosq::detail::ElemT E,
-          FieldOptions Options = FieldOptions::none>
+template <StringLiteral K, hosq::detail::ElemT E, auto... Opts>
 using Array =
     detail::OnceField<K, decode::array<E>,
                       step<encode::detail::TypedOptionalImpl<value::Array<E>>>,
-                      Options>;
+                      Opts...>;
 
 template <StringLiteral K, hosq::detail::ElemT KeyElem,
-          hosq::detail::ElemT ValueElem,
-          FieldOptions Options = FieldOptions::none>
+          hosq::detail::ElemT ValueElem, auto... Opts>
 using Mapping = detail::OnceField<
     K, decode::mapping<KeyElem, ValueElem>,
     step<encode::detail::TypedOptionalImpl<value::Mapping<KeyElem, ValueElem>>>,
-    Options>;
+    Opts...>;
 
 /// A field that may be absent while decoding. A present value must match E,
 /// with no implicit null conversion.
-template <StringLiteral K, hosq::detail::ElemT E,
-          FieldOptions Options = FieldOptions::none>
+template <StringLiteral K, hosq::detail::ElemT E, auto... Opts>
 using Optional = detail::OnceField<K, step<decode::detail::TypedValueImpl<E>>,
                                    step<encode::detail::TypedOptionalImpl<E>>,
-                                   allow_missing | Options>;
+                                   allow_missing, Opts...>;
 
 }  // namespace hosq::types

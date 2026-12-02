@@ -6,8 +6,10 @@
 
 #include "hosq/cli/reader.hh"
 #include "hosq/hosq.hh"
+#include "hosq/json/compact_writer.hh"
 #include "hosq/json/fast_reader.hh"
 #include "hosq/toml/reader.hh"
+#include "hosq/yaml/reader.hh"
 
 namespace {
 using namespace hosq;
@@ -145,6 +147,73 @@ TEST(CliReader, PlainRequiredTypesWorkAcrossJsonTomlAndCli) {
   EXPECT_EQ(*from_cli.port, 8080U);
   EXPECT_TRUE((*from_cli.verbose).value());
   EXPECT_EQ(*from_cli.files, (std::vector<std::string>{"a.txt"}));
+}
+
+TEST(CliReader, UnifiedFieldAliasWorksAcrossJsonTomlYamlAndCli) {
+  struct User {
+    t::Uint64<"id", t::alias<"i", "uid">> id;
+    t::String<"name", t::alias<"n">> name;
+  };
+
+  // JSON accepts canonical keys or any alias, and always encodes canonical keys.
+  User from_json;
+  ASSERT_FALSE(
+      hosq::parse<json::FastReader<>>(from_json, R"({"i":42,"n":"alice"})"));
+  EXPECT_EQ(*from_json.id, 42U);
+  EXPECT_EQ(*from_json.name, "alice");
+
+  std::string encoded;
+  json::CompactWriter<> writer{encoded};
+  ASSERT_TRUE(encode_into(from_json, writer));
+  EXPECT_EQ(encoded, R"({"id":42,"name":"alice"})");
+
+  // TOML accepts aliases too.
+  User from_toml;
+  ASSERT_FALSE(hosq::parse<toml::Reader<>>(from_toml, "uid = 7\nn = \"bob\"\n"));
+  EXPECT_EQ(*from_toml.id, 7U);
+  EXPECT_EQ(*from_toml.name, "bob");
+
+  // YAML accepts aliases too.
+  User from_yaml;
+  ASSERT_FALSE(hosq::parse<yaml::Reader<>>(from_yaml, "i: 99\nname: carol\n"));
+  EXPECT_EQ(*from_yaml.id, 99U);
+  EXPECT_EQ(*from_yaml.name, "carol");
+
+  // CLI deduces cli::Reader<User>, treats 1-char alias as -i/-n and multi-char
+  // alias as --uid, in any order.
+  User from_cli_short;
+  ASSERT_FALSE(hosq::parse<cli::Reader>(from_cli_short, "-n dave -i 123"));
+  EXPECT_EQ(*from_cli_short.id, 123U);
+  EXPECT_EQ(*from_cli_short.name, "dave");
+
+  User from_cli_long;
+  ASSERT_FALSE(hosq::parse<cli::Reader>(from_cli_long, "--uid=55 --name eve"));
+  EXPECT_EQ(*from_cli_long.id, 55U);
+  EXPECT_EQ(*from_cli_long.name, "eve");
+
+  const std::string help_text = cli::help<User>("userctl");
+  EXPECT_NE(help_text.find("-i, --id <number>"), std::string::npos);
+  EXPECT_NE(help_text.find("-n, --name <string>"), std::string::npos);
+}
+
+TEST(CliReader, OptionalAliasRejectsDuplicateCanonicalAndAliasKey) {
+  struct OptUser {
+    t::Uint64<"id", t::alias<"i">, t::allow_missing> id;
+    t::String<"name", t::allow_missing, t::alias<"n">> name;
+  };
+
+  OptUser u;
+  ASSERT_FALSE(hosq::parse<json::FastReader<>>(u, R"({"n":"zoe"})"));
+  EXPECT_FALSE((*u.id).has_value());
+  EXPECT_EQ(*u.name, "zoe");
+
+  OptUser dup;
+  EXPECT_TRUE(hosq::parse<json::FastReader<>>(dup, R"({"id":1,"i":2})"));
+
+  OptUser from_cli;
+  ASSERT_FALSE(hosq::parse<cli::Reader>(from_cli, "-i 9"));
+  EXPECT_EQ(*from_cli.id, 9U);
+  EXPECT_FALSE((*from_cli.name).has_value());
 }
 
 TEST(CliReader, RejectsMalformedInputs) {
