@@ -1,7 +1,17 @@
 #pragma once
 
+#include <array>
+#include <cstring>
+
+#include "hosq/context.hh"
 #include "hosq/detail/native_reader.hh"
+#include "hosq/entry.hh"
 #include "hosq/extended_value_types.hh"
+#include "hosq/meta_match.hh"
+#include "hosq/pipeline/scan.hh"
+#include "hosq/pipeline/store.hh"
+#include "hosq/pipeline/string.hh"
+#include "hosq/pipeline/typed_decode.hh"
 
 namespace hosq::msgpack {
 // All map key types remain traversable for decode::skip. Constant object
@@ -211,6 +221,250 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 };
 }  // namespace hosq::msgpack
 
+namespace hosq::msgpack::detail {
+inline auto load_be(const unsigned char* p, unsigned n) noexcept
+    -> std::uint64_t {
+  if constexpr (std::endian::native == std::endian::little) {
+    if (n == 1) return *p;
+    if (n == 2) {
+      std::uint16_t v;
+      std::memcpy(&v, p, 2);
+      return static_cast<std::uint16_t>((v >> 8) | (v << 8));
+    }
+    if (n == 4) {
+      std::uint32_t v;
+      std::memcpy(&v, p, 4);
+      return ((v & 0x000000ffU) << 24) | ((v & 0x0000ff00U) << 8) |
+             ((v & 0x00ff0000U) >> 8) | ((v & 0xff000000U) >> 24);
+    }
+    if (n == 8) {
+      std::uint64_t v;
+      std::memcpy(&v, p, 8);
+      return ((v & 0x00000000000000ffULL) << 56) |
+             ((v & 0x000000000000ff00ULL) << 40) |
+             ((v & 0x0000000000ff0000ULL) << 24) |
+             ((v & 0x00000000ff000000ULL) << 8) |
+             ((v & 0x000000ff00000000ULL) >> 8) |
+             ((v & 0x0000ff0000000000ULL) >> 24) |
+             ((v & 0x00ff000000000000ULL) >> 40) |
+             ((v & 0xff00000000000000ULL) >> 56);
+    }
+  }
+  std::uint64_t v = 0;
+  for (unsigned i = 0; i < n; ++i) v = (v << 8) | p[i];
+  return v;
+}
+
+template <std::size_t MaxDepth>
+inline auto skip_items(const unsigned char*& p, const unsigned char* end,
+                       std::uint64_t count, std::size_t base_depth,
+                       ErrorCode& err) noexcept -> bool {
+  if (count == 0) return true;
+  std::array<std::uint64_t, MaxDepth + 2> stack{};
+  std::size_t sp = 0;
+  stack[0] = count;
+  while (true) {
+    while (stack[sp] == 0) {
+      if (sp == 0) return true;
+      --sp;
+    }
+    --stack[sp];
+    if (p >= end) {
+      err = ErrorCode::unexpected_eof;
+      return false;
+    }
+    const unsigned m = *p++;
+    if (m <= 0x7f || m >= 0xe0 || m == 0xc0 || m == 0xc2 || m == 0xc3) {
+      continue;
+    }
+    if (m >= 0xa0 && m <= 0xbf) {
+      const std::size_t n = m & 31;
+      if (static_cast<std::size_t>(end - p) < n) {
+        err = ErrorCode::unexpected_eof;
+        return false;
+      }
+      p += n;
+      continue;
+    }
+    if (m >= 0x90 && m <= 0x9f) {
+      const std::uint64_t n = m & 15;
+      if (base_depth + sp >= MaxDepth) {
+        err = ErrorCode::depth_limit_exceeded;
+        return false;
+      }
+      if (n > 0) stack[++sp] = n;
+      continue;
+    }
+    if (m >= 0x80 && m <= 0x8f) {
+      const std::uint64_t n = (m & 15) * 2ULL;
+      if (base_depth + sp >= MaxDepth) {
+        err = ErrorCode::depth_limit_exceeded;
+        return false;
+      }
+      if (n > 0) stack[++sp] = n;
+      continue;
+    }
+    if (m >= 0xcc && m <= 0xd3) {
+      const std::size_t w = std::size_t{1} << (m - (m >= 0xd0 ? 0xd0 : 0xcc));
+      if (static_cast<std::size_t>(end - p) < w) {
+        err = ErrorCode::unexpected_eof;
+        return false;
+      }
+      p += w;
+      continue;
+    }
+    if (m == 0xca || m == 0xcb) {
+      const std::size_t w = m == 0xca ? 4 : 8;
+      if (static_cast<std::size_t>(end - p) < w) {
+        err = ErrorCode::unexpected_eof;
+        return false;
+      }
+      p += w;
+      continue;
+    }
+    if ((m >= 0xd9 && m <= 0xdb) || (m >= 0xc4 && m <= 0xc6)) {
+      const unsigned w = 1u << (m >= 0xd9 ? (m - 0xd9) : (m - 0xc4));
+      if (static_cast<std::size_t>(end - p) < w) {
+        err = ErrorCode::unexpected_eof;
+        return false;
+      }
+      const std::uint64_t n = load_be(p, w);
+      p += w;
+      if (n > static_cast<std::uint64_t>(end - p)) {
+        err = ErrorCode::unexpected_eof;
+        return false;
+      }
+      p += static_cast<std::size_t>(n);
+      continue;
+    }
+    if (m >= 0xdc && m <= 0xdf) {
+      const unsigned w = (m & 1) ? 4 : 2;
+      if (static_cast<std::size_t>(end - p) < w) {
+        err = ErrorCode::unexpected_eof;
+        return false;
+      }
+      const std::uint64_t n = load_be(p, w);
+      p += w;
+      if (base_depth + sp >= MaxDepth) {
+        err = ErrorCode::depth_limit_exceeded;
+        return false;
+      }
+      const std::uint64_t items = m >= 0xde ? n * 2ULL : n;
+      if (items > 0) stack[++sp] = items;
+      continue;
+    }
+    if ((m >= 0xc7 && m <= 0xc9) || (m >= 0xd4 && m <= 0xd8)) {
+      std::uint64_t n = 0;
+      if (m <= 0xc9) {
+        const unsigned w = 1u << (m - 0xc7);
+        if (static_cast<std::size_t>(end - p) < w) {
+          err = ErrorCode::unexpected_eof;
+          return false;
+        }
+        n = load_be(p, w);
+        p += w;
+      } else {
+        n = std::uint64_t{1} << (m - 0xd4);
+      }
+      if (n + 1 > static_cast<std::uint64_t>(end - p)) {
+        err = ErrorCode::unexpected_eof;
+        return false;
+      }
+      p += static_cast<std::size_t>(n + 1);
+      continue;
+    }
+    err = ErrorCode::invalid_type_marker;
+    return false;
+  }
+}
+
+inline auto read_string_span(const unsigned char*& p, const unsigned char* end,
+                             std::string_view& out) noexcept -> bool {
+  if (p >= end) return false;
+  const unsigned m = *p;
+  if (m >= 0xa0 && m <= 0xbf) {
+    const std::size_t n = m & 31;
+    if (static_cast<std::size_t>(end - p) < 1 + n) return false;
+    out = {reinterpret_cast<const char*>(p + 1), n};
+    p += 1 + n;
+    return true;
+  }
+  if (m >= 0xd9 && m <= 0xdb) {
+    const unsigned w = 1u << (m - 0xd9);
+    if (static_cast<std::size_t>(end - p) < 1 + w) return false;
+    const std::uint64_t n = load_be(p + 1, w);
+    if (n > static_cast<std::uint64_t>(end - (p + 1 + w))) return false;
+    out = {reinterpret_cast<const char*>(p + 1 + w),
+           static_cast<std::size_t>(n)};
+    p += 1 + w + static_cast<std::size_t>(n);
+    return true;
+  }
+  return false;
+}
+
+template <class T>
+inline auto read_int_local(const unsigned char*& p, const unsigned char* end,
+                           T& out) noexcept -> bool {
+  if (p >= end) return false;
+  const unsigned m = *p;
+  if (m <= 0x7f) {
+    if (!std::in_range<T>(static_cast<std::uint64_t>(m))) return false;
+    out = static_cast<T>(m);
+    ++p;
+    return true;
+  }
+  if (m >= 0xe0) {
+    const auto v = static_cast<std::int64_t>(static_cast<std::int8_t>(m));
+    if (!std::in_range<T>(v)) return false;
+    out = static_cast<T>(v);
+    ++p;
+    return true;
+  }
+  if (m >= 0xcc && m <= 0xcf) {
+    const unsigned w = 1u << (m - 0xcc);
+    if (static_cast<std::size_t>(end - p) < 1 + w) return false;
+    const std::uint64_t v = load_be(p + 1, w);
+    if (!std::in_range<T>(v)) return false;
+    out = static_cast<T>(v);
+    p += 1 + w;
+    return true;
+  }
+  if (m >= 0xd0 && m <= 0xd3) {
+    const unsigned w = 1u << (m - 0xd0);
+    if (static_cast<std::size_t>(end - p) < 1 + w) return false;
+    std::uint64_t bits = load_be(p + 1, w);
+    if (w < 8 && (bits & (std::uint64_t{1} << (w * 8 - 1))))
+      bits |= ~std::uint64_t{0} << (w * 8);
+    const auto v = std::bit_cast<std::int64_t>(bits);
+    if (!std::in_range<T>(v)) return false;
+    out = static_cast<T>(v);
+    p += 1 + w;
+    return true;
+  }
+  return false;
+}
+
+inline auto read_double_local(const unsigned char*& p, const unsigned char* end,
+                              double& out) noexcept -> bool {
+  if (p >= end) return false;
+  const unsigned m = *p;
+  if (m == 0xcb) {
+    if (end - p < 9) return false;
+    out = std::bit_cast<double>(load_be(p + 1, 8));
+    p += 9;
+    return true;
+  }
+  if (m == 0xca) {
+    if (end - p < 5) return false;
+    out = static_cast<double>(
+        std::bit_cast<float>(static_cast<std::uint32_t>(load_be(p + 1, 4))));
+    p += 5;
+    return true;
+  }
+  return false;
+}
+}  // namespace hosq::msgpack::detail
+
 namespace hosq {
 template <std::size_t N>
 struct ReaderTraits<msgpack::Reader<N>> {
@@ -226,6 +480,271 @@ template <std::size_t N>
 struct DecodeBoolean<msgpack::Reader<N>> : detail::NativeDecodeBoolean {};
 template <std::size_t N>
 struct DecodeStringView<msgpack::Reader<N>> : detail::NativeDecodeStringView {};
+
+template <std::size_t N>
+struct DecodeSkipValue<msgpack::Reader<N>> {
+  using Reader = msgpack::Reader<N>;
+  template <class T, TryPhase Phase>
+  auto operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
+    auto& reader = ctx.reader();
+    auto& s = ctx.reader_state();
+    if constexpr (Phase == TryPhase::normal) {
+      if (!reader.next_token(s)) [[unlikely]]
+        return;
+    }
+    const auto type = s.token.type;
+    if (type == TokenType::Scalar) return;
+    if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
+      if (s.frames.empty()) return;
+      const auto frame = s.frames.back();
+      s.frames.pop_back();
+      const auto* base = reinterpret_cast<const unsigned char*>(s.input.data());
+      const auto* p = base + s.pos;
+      const auto* end = base + s.input.size();
+      ErrorCode err = ErrorCode::ok;
+      if (!msgpack::detail::skip_items<N>(p, end, frame.remaining,
+                                          s.frames.size() + 1, err)) {
+        s.pos = static_cast<std::size_t>(p - base);
+        ::hosq::detail::report_reader_error(
+            reader, s, {err, s.pos, "MessagePack skip failed"});
+        s.token = {s.pos, 0, TokenType::Error, 0};
+        return;
+      }
+      s.pos = static_cast<std::size_t>(p - base);
+      s.token = {s.pos, 0, frame.end, 0};
+      return;
+    }
+    ::hosq::detail::report_reader_error(
+        reader, s,
+        {ErrorCode::type_mismatch, s.token.offset,
+         "MessagePack decode::skip expected scalar, array, or object"});
+  }
+  template <class T, TryPhase Phase>
+  auto operator()(const ScalarView&, DecodeContext<T, Reader, Phase>&) const
+      -> void {}
+  template <class T, TryPhase Phase>
+  auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const
+      -> void {
+    (*this)(ctx);
+  }
+  template <class T, TryPhase Phase>
+  auto operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const
+      -> void {
+    (*this)(ctx);
+  }
+};
+
+template <std::size_t N>
+struct EntryInput<msgpack::Reader<N>> {
+  using Reader = msgpack::Reader<N>;
+  using State = typename Reader::state_type;
+
+  template <class Store, class Storage, class Value, class V>
+  static auto store_local(Value& value, V&& v) -> bool {
+    if constexpr (std::same_as<Store, store::detail::AssignImpl>) {
+      value.value() = std::forward<V>(v);
+      return true;
+    } else if constexpr (std::same_as<Store, store::detail::OnceImpl>) {
+      if (value.value().has_value()) return false;
+      value.value().emplace(std::forward<V>(v));
+      return true;
+    }
+    return false;
+  }
+
+  template <class Value>
+  static auto try_decode_local(Value& value, const unsigned char*& p,
+                               const unsigned char* end) -> bool {
+    using Dec = typename Value::decoder_type;
+    using Storage = typename Value::storage_type;
+    if constexpr (decode::detail::Number<Storage>) {
+      if constexpr (std::same_as<Dec,
+                                 Pipeline<scan::detail::ScanScalar{},
+                                          decode::detail::NumberImpl<Storage>{},
+                                          store::detail::AssignImpl{}>>) {
+        if constexpr (std::integral<Storage> && !std::same_as<Storage, bool>) {
+          Storage v{};
+          if (!msgpack::detail::read_int_local(p, end, v)) return false;
+          value.value() = v;
+          return true;
+        } else if constexpr (std::same_as<Storage, double>) {
+          double v{};
+          if (!msgpack::detail::read_double_local(p, end, v)) return false;
+          value.value() = v;
+          return true;
+        }
+      }
+    }
+    if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
+                                             decode::detail::StringViewImpl{},
+                                             store::detail::AssignImpl{}>>) {
+      std::string_view sv;
+      if (!msgpack::detail::read_string_span(p, end, sv)) return false;
+      value.value() = sv;
+      return true;
+    } else if constexpr (std::same_as<Dec,
+                                      Pipeline<scan::detail::ScanScalar{},
+                                               decode::detail::BooleanImpl{},
+                                               store::detail::AssignImpl{}>>) {
+      if (p >= end || (*p != 0xc2 && *p != 0xc3)) return false;
+      value.value() = (*p++ == 0xc3);
+      return true;
+    } else if constexpr (requires { typename Storage::value_type; }) {
+      using Inner = typename Storage::value_type;
+      if constexpr (std::integral<Inner> && !std::same_as<Inner, bool>) {
+        if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
+                                                 decode::detail::TypedNumberImpl<
+                                                     Inner, false>{},
+                                                 store::detail::OnceImpl{}>>) {
+          Inner v{};
+          if (!msgpack::detail::read_int_local(p, end, v)) return false;
+          return store_local<store::detail::OnceImpl, Storage>(value, v);
+        }
+      }
+      if constexpr (std::same_as<
+                        Dec,
+                        Pipeline<scan::detail::ScanScalar{},
+                                 decode::detail::TypedNumberImpl<double, true>{},
+                                 store::detail::OnceImpl{}>>) {
+        double v{};
+        if (!msgpack::detail::read_double_local(p, end, v)) return false;
+        return store_local<store::detail::OnceImpl, Storage>(value, v);
+      } else if constexpr (std::same_as<Dec,
+                                        Pipeline<scan::detail::ScanScalar{},
+                                                 decode::detail::ScalarCodecImpl<
+                                                     std::string>{},
+                                                 store::detail::OnceImpl{}>>) {
+        std::string_view sv;
+        if (!msgpack::detail::read_string_span(p, end, sv)) return false;
+        if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
+        if (value.value().has_value()) return false;
+        value.value().emplace(sv.data(), sv.size());
+        return true;
+      } else if constexpr (std::same_as<
+                               Dec, Pipeline<scan::detail::ScanScalar{},
+                                             decode::detail::TypedBooleanImpl{},
+                                             store::detail::OnceImpl{}>>) {
+        if (p >= end || (*p != 0xc2 && *p != 0xc3)) return false;
+        return store_local<store::detail::OnceImpl, Storage>(value,
+                                                             *p++ == 0xc3);
+      } else if constexpr (std::same_as<Dec,
+                                        Pipeline<scan::detail::ScanScalar{},
+                                                 decode::detail::ScalarCodecImpl<
+                                                     std::nullptr_t>{},
+                                                 store::detail::OnceImpl{}>>) {
+        if (p >= end || *p != 0xc0) return false;
+        ++p;
+        return store_local<store::detail::OnceImpl, Storage>(value, nullptr);
+      }
+    }
+    return false;
+  }
+
+  template <bool SkipUnknown = true, class... Entries>
+  auto decode_projection_members(std::tuple<Entries&...>& entries,
+                                 Reader& reader, State& s) const -> bool {
+    if (s.failure || s.frames.empty() ||
+        s.frames.back().end != TokenType::ObjectEnd)
+      return false;
+    const auto* base = reinterpret_cast<const unsigned char*>(s.input.data());
+    const auto* p = base + s.pos;
+    const auto* end = base + s.input.size();
+    std::uint64_t rem = s.frames.back().remaining;
+    bool ok = true;
+
+    auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
+      return std::tuple{meta::make_handler<
+          ::hosq::detail::try_base_t<Entries>::key_literal>([&]() -> void {
+        auto& item = std::get<I>(entries);
+        auto& val = ::hosq::detail::EntryAccess::value_elem(item);
+        using Value = std::remove_cvref_t<decltype(val)>;
+        using Ctx =
+            DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
+        if constexpr (std::is_void_v<decltype(val.decode(
+                          std::declval<Ctx&>()))>) {
+          const auto* saved = p;
+          if (try_decode_local(val, p, end)) {
+            return;
+          }
+          p = saved;
+          s.pos = static_cast<std::size_t>(p - base);
+          s.frames.back().remaining = rem + 1;
+          if (!reader.next_token(s)) {
+            ok = false;
+            return;
+          }
+          if constexpr (std::is_void_v<typename Value::storage_type>) {
+            Ctx ctx{reader, s};
+            val.decode(ctx);
+          } else {
+            Ctx ctx{val.value(), reader, s};
+            val.decode(ctx);
+          }
+          if (s.failure) {
+            ok = false;
+            return;
+          }
+          p = base + s.pos;
+          rem = s.frames.back().remaining;
+          return;
+        }
+        ok = false;
+      })...};
+    }(std::index_sequence_for<Entries...>{});
+
+    while (rem >= 2) {
+      const auto* key_start = p;
+      std::string_view key;
+      if (!msgpack::detail::read_string_span(p, end, key)) {
+        if constexpr (SkipUnknown) {
+          p = key_start;
+          ErrorCode err = ErrorCode::ok;
+          if (!msgpack::detail::skip_items<N>(p, end, 2, s.frames.size(), err)) {
+            s.pos = static_cast<std::size_t>(key_start - base);
+            s.frames.back().remaining = rem;
+            return false;
+          }
+          rem -= 2;
+          continue;
+        } else {
+          s.pos = static_cast<std::size_t>(key_start - base);
+          s.frames.back().remaining = rem;
+          return false;
+        }
+      }
+      rem -= 2;
+      if (meta::match(key, handlers)) {
+        if (!ok) {
+          if (!s.failure) {
+            s.pos = static_cast<std::size_t>(key_start - base);
+            s.frames.back().remaining = rem + 2;
+          }
+          return false;
+        }
+      } else if constexpr (SkipUnknown) {
+        ErrorCode err = ErrorCode::ok;
+        if (!msgpack::detail::skip_items<N>(p, end, 1, s.frames.size(), err)) {
+          s.pos = static_cast<std::size_t>(key_start - base);
+          s.frames.back().remaining = rem + 2;
+          return false;
+        }
+      } else {
+        s.pos = static_cast<std::size_t>(key_start - base);
+        s.frames.back().remaining = rem + 2;
+        return false;
+      }
+    }
+    if (rem == 0) {
+      s.pos = static_cast<std::size_t>(p - base);
+      s.frames.pop_back();
+      s.token = {s.pos, 0, TokenType::ObjectEnd, 0};
+      return true;
+    }
+    s.pos = static_cast<std::size_t>(p - base);
+    s.frames.back().remaining = rem;
+    return false;
+  }
+};
 }  // namespace ext
 static_assert(ReaderConcept<msgpack::Reader<>>);
 }  // namespace hosq

@@ -1,0 +1,229 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "hosq/hosq.hh"
+#include "hosq/yaml/reader.hh"
+#include "hosq/yaml/writer.hh"
+
+namespace {
+using namespace hosq;
+
+struct YamlPayload {
+  types::String<"name"> name;
+  types::Uint64<"count"> count;
+  types::Float64<"ratio"> ratio;
+  types::Bool<"ok"> ok;
+  types::Null<"none"> none;
+  types::Array<"values", types::value::Int64> values;
+};
+
+struct YamlRecord {
+  types::Uint64<"id"> id;
+  types::Field<"payload",
+               Elem<scan::object | decode::to<YamlPayload> | store::assign,
+                    encode::value>>
+      payload;
+};
+
+struct ProjectedRecord {
+  Try<Entry<Key<"id">,
+            Elem<scan::scalar | decode::number<std::uint64_t> | store::assign,
+                 noop_encoder>>>
+      id;
+  Try<Entry<Key<"name">, Elem<scan::scalar | decode::string_view | store::assign,
+                              noop_encoder>>>
+      name;
+  Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
+            Elem<decode::skip, noop_encoder>>>
+      unknown;
+};
+
+TEST(YamlReader, BlockMappingAndNestedSequence) {
+  const std::string_view input = R"(---
+# Leading comment
+id: 42
+payload:
+  name: "hello\nworld"
+  count: 0x20
+  ratio: 3.5
+  ok: true
+  none: ~
+  values:
+    - -10
+    - 0
+    - 99
+...
+)";
+  YamlRecord rec;
+  const auto err = decode_document_into<yaml::Reader<>>(rec, input);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*rec.id, 42U);
+  EXPECT_EQ(*rec.payload->name, "hello\nworld");
+  EXPECT_EQ(*rec.payload->count, 32U);
+  EXPECT_DOUBLE_EQ((*rec.payload->ratio).value(), 3.5);
+  EXPECT_TRUE((*rec.payload->ok).value());
+  EXPECT_EQ(*rec.payload->none, nullptr);
+  EXPECT_EQ(*rec.payload->values, (std::vector<std::int64_t>{-10, 0, 99}));
+}
+
+TEST(YamlReader, FlowSyntaxAndQuotedStrings) {
+  struct FlowDoc {
+    types::String<"single"> single;
+    types::String<"unicode"> unicode;
+    types::Array<"nums", types::value::Int64> nums;
+    types::Bool<"flag"> flag;
+  };
+  const std::string_view input =
+      R"({single: 'it''s fine', unicode: "\u3042\uD83D\uDE00", nums: [1, 0o10, -5], flag: False})";
+  FlowDoc doc;
+  const auto err = decode_document_into<yaml::Reader<>>(doc, input);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.single, "it's fine");
+  EXPECT_EQ(*doc.unicode, "\xE3\x81\x82\xF0\x9F\x98\x80");
+  EXPECT_EQ(*doc.nums, (std::vector<std::int64_t>{1, 8, -5}));
+  EXPECT_FALSE((*doc.flag).value());
+}
+
+TEST(YamlReader, BlockScalarsLiteralAndFolded) {
+  struct BlockDoc {
+    types::String<"lit"> lit;
+    types::String<"strip"> strip;
+    types::String<"fold"> fold;
+  };
+  const std::string_view input =
+      "lit: |\n"
+      "  line1\n"
+      "  line2\n"
+      "strip: |-\n"
+      "  no_newline\n"
+      "fold: >-\n"
+      "  hello\n"
+      "  world\n";
+  BlockDoc doc;
+  const auto err = decode_document_into<yaml::Reader<>>(doc, input);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.lit, "line1\nline2\n");
+  EXPECT_EQ(*doc.strip, "no_newline");
+  EXPECT_EQ(*doc.fold, "hello world");
+}
+
+TEST(YamlReader, CompactSequenceOfMappingsAndProjectionSkip) {
+  const std::string_view input =
+      "- id: 1\n"
+      "  extra:\n"
+      "    nested: [1, 2, {a: true}]\n"
+      "  name: alice\n"
+      "- name: bob\n"
+      "  ignored: 12345\n"
+      "  id: 2\n";
+  Elem<scan::array |
+           decode::collect<scan::object | decode::to<ProjectedRecord>> |
+           store::assign,
+       noop_encoder>
+      rows;
+  const auto err = decode_document_into<yaml::Reader<>>(rows, input);
+  ASSERT_FALSE(err) << err.detail;
+  ASSERT_EQ(rows.value().size(), 2U);
+  EXPECT_EQ(*rows.value()[0].id, 1U);
+  EXPECT_EQ(*rows.value()[0].name, "alice");
+  EXPECT_EQ(*rows.value()[1].id, 2U);
+  EXPECT_EQ(*rows.value()[1].name, "bob");
+}
+
+TEST(YamlWriter, RoundTripsStructuredRecordsAndEmptyContainers) {
+  types::value::Array<
+      Elem<scan::object | decode::to<YamlRecord> | store::assign, encode::value>>
+      src;
+  YamlRecord r1;
+  *r1.id = 101;
+  *r1.payload->name = "alpha \"quoted\"\nline2";
+  *r1.payload->count = 7;
+  *r1.payload->ratio = 2.0;
+  *r1.payload->ok = true;
+  *r1.payload->none = nullptr;
+  *r1.payload->values = std::vector<std::int64_t>{1, 2, 3};
+
+  YamlRecord r2;
+  *r2.id = 202;
+  *r2.payload->name = "beta";
+  *r2.payload->count = 0;
+  *r2.payload->ratio = -0.25;
+  *r2.payload->ok = false;
+  *r2.payload->none = nullptr;
+  *r2.payload->values = std::vector<std::int64_t>{};
+
+  src.value().push_back(r1);
+  src.value().push_back(r2);
+
+  std::string out;
+  yaml::Writer<> writer(out);
+  ASSERT_TRUE(encode_into(src, writer));
+  EXPECT_FALSE(out.empty());
+
+  types::value::Array<
+      Elem<scan::object | decode::to<YamlRecord> | store::assign, encode::value>>
+      dst;
+  const auto err = decode_document_into<yaml::Reader<>>(dst, out);
+  ASSERT_FALSE(err) << err.detail << "\nYAML:\n" << out;
+  ASSERT_EQ(dst.value().size(), 2U);
+  EXPECT_EQ(*dst.value()[0].id, 101U);
+  EXPECT_EQ(*dst.value()[0].payload->name, "alpha \"quoted\"\nline2");
+  EXPECT_EQ(*dst.value()[0].payload->count, 7U);
+  EXPECT_DOUBLE_EQ((*dst.value()[0].payload->ratio).value(), 2.0);
+  EXPECT_TRUE((*dst.value()[0].payload->ok).value());
+  EXPECT_EQ(*dst.value()[0].payload->values,
+            (std::vector<std::int64_t>{1, 2, 3}));
+  EXPECT_EQ(*dst.value()[1].id, 202U);
+  EXPECT_EQ(*dst.value()[1].payload->name, "beta");
+  EXPECT_FALSE((*dst.value()[1].payload->ok).value());
+  EXPECT_TRUE((*dst.value()[1].payload->values)->empty());
+}
+
+TEST(YamlWriter, NonFiniteFloatsAndSpecialKeys) {
+  struct SpecialDoc {
+    types::Float64<"pos_inf"> pos_inf;
+    types::Float64<"neg_inf"> neg_inf;
+    types::Float64<"not_num"> not_num;
+    types::String<"true"> reserved_key;
+  };
+  SpecialDoc src;
+  *src.pos_inf = std::numeric_limits<double>::infinity();
+  *src.neg_inf = -std::numeric_limits<double>::infinity();
+  *src.not_num = std::numeric_limits<double>::quiet_NaN();
+  *src.reserved_key = "yes";
+
+  std::string out;
+  yaml::Writer<> writer(out);
+  ASSERT_TRUE(encode_into(src, writer));
+
+  SpecialDoc dst;
+  const auto err = decode_document_into<yaml::Reader<>>(dst, out);
+  ASSERT_FALSE(err) << err.detail << "\nYAML:\n" << out;
+  EXPECT_TRUE(std::isinf((*dst.pos_inf).value()) && (*dst.pos_inf).value() > 0);
+  EXPECT_TRUE(std::isinf((*dst.neg_inf).value()) && (*dst.neg_inf).value() < 0);
+  EXPECT_TRUE(std::isnan((*dst.not_num).value()));
+  EXPECT_EQ(*dst.reserved_key, "yes");
+}
+
+TEST(YamlReader, RejectsMalformedInputsAndDepthLimit) {
+  struct Tiny {
+    types::Int64<"a"> a;
+  };
+  Tiny t;
+  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(t, ""));
+  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(t, "\xff\xfe"));
+  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(t, "a: \"unterminated"));
+  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(t, "\ta: 1\n"));
+  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(t, "{a: 1"));
+  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(t, "a: 1\n...\nextra: 2\n"));
+
+  Elem<decode::skip, noop_encoder> any;
+  EXPECT_TRUE(decode_document_into<yaml::Reader<2>>(any, "[[[1]]]"));
+}
+}  // namespace

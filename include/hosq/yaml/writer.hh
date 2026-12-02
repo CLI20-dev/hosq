@@ -1,0 +1,299 @@
+#pragma once
+
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <string_view>
+
+#include "hosq/bytes_view.hh"
+#include "hosq/detail/semantic_writer.hh"
+#include "hosq/string_literal.hh"
+
+namespace hosq::yaml {
+// YAML 1.2 block writer. Emits clean block mappings/sequences with 2-space
+// indentation and flow {} / [] for empty containers.
+template <std::size_t MaxDepth = 64,
+          std::size_t MaxOutput = std::numeric_limits<std::size_t>::max()>
+class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>,
+                                                     MaxOutput> {
+  using Base = ::hosq::detail::SemanticWriter<Writer, MaxOutput>;
+  struct Frame {
+    bool array = false;
+    bool key = true;
+    std::size_t count = 0;
+    std::size_t indent = 0;
+  };
+
+ public:
+  explicit Writer(std::string& output) : Base(output) {}
+
+  auto check_string_size(std::size_t n) -> bool {
+    if (n > MaxOutput)
+      return this->fail(ErrorCode::output_too_large,
+                        "YAML string exceeds output limit");
+    return true;
+  }
+
+  auto write_string(std::string_view value) -> bool {
+    if (!this->ready() || !this->valid_string(value)) return false;
+    if (this->aliases_output(value)) [[unlikely]] {
+      const std::string copy(value);
+      return write_string_unaliased(copy);
+    }
+    return write_string_unaliased(value);
+  }
+
+  template <StringLiteral Name>
+  auto write_const_key() -> bool {
+    constexpr auto view = Name.view();
+    if (!this->ready() || !check_string_size(view.size())) return false;
+    if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
+      return this->fail(ErrorCode::invalid_utf8,
+                        "writer string must be valid UTF-8");
+    }
+    if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
+      auto& f = frames_[depth_ - 1];
+      if (!prepare_member_prefix(f)) return false;
+      if constexpr (is_safe_plain_key(view)) {
+        if (!this->append(view)) return false;
+      } else {
+        if (!this->append_quoted_string(view)) return false;
+      }
+      if (!this->byte(':')) return false;
+      f.key = false;
+      return true;
+    }
+    return write_string_unaliased(view);
+  }
+
+  template <std::integral T>
+    requires(!std::same_as<T, bool>)
+  auto write_number(T value) -> bool {
+    if (!this->ready() || !before_scalar()) return false;
+    if constexpr (sizeof(T) > 8)
+      return this->fail(ErrorCode::unsupported_type,
+                        "YAML integers wider than 64 bits are unsupported");
+    std::array<char, 32> buf{};
+    const auto res = std::to_chars(buf.data(), buf.data() + buf.size(), value);
+    return this->append(
+               {buf.data(), static_cast<std::size_t>(res.ptr - buf.data())}) &&
+           after_scalar();
+  }
+
+  template <std::floating_point T>
+  auto write_number(T value) -> bool {
+    if (!this->ready() || !before_scalar()) return false;
+    double converted = 0.0;
+    if (!this->binary_double(value, converted)) return false;
+    if (std::isnan(converted)) {
+      return this->append(".nan") && after_scalar();
+    }
+    if (!std::isfinite(converted)) {
+      return this->append(std::signbit(converted) ? "-.inf" : ".inf") &&
+             after_scalar();
+    }
+    std::array<char, 128> buf{};
+    const auto res =
+        std::to_chars(buf.data(), buf.data() + buf.size() - 2, converted);
+    if (res.ec != std::errc{})
+      return this->fail(ErrorCode::conversion_error, "cannot format YAML float");
+    char* end = res.ptr;
+    const std::string_view text(buf.data(),
+                                static_cast<std::size_t>(end - buf.data()));
+    if (text.find_first_of(".eE") == std::string_view::npos) {
+      *end++ = '.';
+      *end++ = '0';
+    }
+    return this->append(
+               {buf.data(), static_cast<std::size_t>(end - buf.data())}) &&
+           after_scalar();
+  }
+
+  auto write_boolean(bool value) -> bool {
+    return this->ready() && before_scalar() &&
+           this->append(value ? "true" : "false") && after_scalar();
+  }
+
+  auto write_null() -> bool {
+    return this->ready() && before_scalar() && this->append("null") &&
+           after_scalar();
+  }
+
+  auto write_binary(BytesView) -> bool {
+    if (!this->ready()) return false;
+    return this->fail(ErrorCode::unsupported_type,
+                      "YAML writer does not encode raw binary values");
+  }
+
+ private:
+  friend Base;
+
+  static constexpr auto is_safe_plain_key(std::string_view s) noexcept -> bool {
+    if (s.empty()) return false;
+    if (s == "true" || s == "false" || s == "null" || s == "True" ||
+        s == "False" || s == "Null" || s == "TRUE" || s == "FALSE" ||
+        s == "NULL" || s == "~")
+      return false;
+    const unsigned char first = static_cast<unsigned char>(s.front());
+    if (!((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') ||
+          first == '_'))
+      return false;
+    for (unsigned char c : s) {
+      if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'))
+        return false;
+    }
+    return true;
+  }
+
+  auto append_indent(std::size_t spaces) -> bool {
+    if (spaces == 0) return true;
+    if (!this->room(spaces)) return false;
+    this->output_.append(spaces, ' ');
+    return true;
+  }
+
+  auto prepare_member_prefix(Frame& f) -> bool {
+    if (f.count > 0 || depth_ > 1) {
+      if (f.count > 0) {
+        if (!this->byte('\n') || !append_indent(f.indent)) return false;
+      } else {
+        // First member of a nested container: start on a new line at f.indent.
+        if (!this->byte('\n') || !append_indent(f.indent)) return false;
+      }
+    }
+    return true;
+  }
+
+  auto write_string_unaliased(std::string_view value) -> bool {
+    if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
+      auto& f = frames_[depth_ - 1];
+      if (!prepare_member_prefix(f)) return false;
+      if (is_safe_plain_key(value)) {
+        if (!this->append(value)) return false;
+      } else {
+        if (!this->append_quoted_string(value)) return false;
+      }
+      if (!this->byte(':')) return false;
+      f.key = false;
+      return true;
+    }
+    return before_scalar() && this->append_quoted_string(value) &&
+           after_scalar();
+  }
+
+  auto before_scalar() -> bool {
+    if (depth_ == 0) {
+      if (root_)
+        return this->fail(ErrorCode::invalid_state, "YAML root already written");
+      return true;
+    }
+    auto& f = frames_[depth_ - 1];
+    if (!f.array) {
+      if (f.key)
+        return this->fail(ErrorCode::type_mismatch,
+                          "YAML mapping key must be a string");
+      return this->byte(' ');
+    }
+    if (f.count > 0 || depth_ > 1) {
+      if (!this->byte('\n') || !append_indent(f.indent)) return false;
+    }
+    return this->append("- ");
+  }
+
+  auto after_scalar() -> bool {
+    if (depth_ == 0) {
+      root_ = true;
+      return true;
+    }
+    auto& f = frames_[depth_ - 1];
+    if (!f.array) f.key = true;
+    ++f.count;
+    return true;
+  }
+
+  void write_structure(TokenType type) {
+    if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
+      if (depth_ >= MaxDepth) {
+        this->fail(ErrorCode::depth_limit_exceeded, "YAML writer depth");
+        return;
+      }
+      const bool array = type == TokenType::ArrayBegin;
+      std::size_t indent = 0;
+      if (depth_ == 0) {
+        if (root_) {
+          this->fail(ErrorCode::invalid_state, "YAML root already written");
+          return;
+        }
+      } else {
+        auto& parent = frames_[depth_ - 1];
+        if (!parent.array) {
+          if (parent.key) {
+            this->fail(ErrorCode::type_mismatch,
+                       "YAML mapping key must be a string");
+            return;
+          }
+          indent = parent.indent + 2;
+        } else {
+          if (parent.count > 0 || depth_ > 1) {
+            if (!this->byte('\n') || !append_indent(parent.indent)) return;
+          }
+          if (!this->byte('-')) return;
+          indent = parent.indent + 2;
+        }
+      }
+      frames_[depth_++] = Frame{array, true, 0, indent};
+      return;
+    }
+    if (type == TokenType::ObjectEnd || type == TokenType::ArrayEnd) {
+      const bool array = type == TokenType::ArrayEnd;
+      if (depth_ == 0 || frames_[depth_ - 1].array != array ||
+          (!array && !frames_[depth_ - 1].key)) {
+        this->fail(ErrorCode::invalid_state,
+                   "mismatched or incomplete YAML container");
+        return;
+      }
+      const auto frame = frames_[--depth_];
+      if (frame.count == 0) {
+        if (depth_ > 0 && !this->byte(' ')) return;
+        if (!this->append(array ? "[]" : "{}")) return;
+      }
+      (void)after_scalar();
+      return;
+    }
+    if (type == TokenType::End) {
+      if (depth_ != 0 || !root_) {
+        this->fail(ErrorCode::invalid_state, "unfinished YAML document");
+        return;
+      }
+      if (!this->output_.empty() && this->output_.back() != '\n') {
+        if (!this->byte('\n')) return;
+      }
+      this->finished_ = true;
+      return;
+    }
+    this->fail(ErrorCode::invalid_token, "unexpected YAML writer token");
+  }
+
+  std::array<Frame, MaxDepth> frames_{};
+  std::size_t depth_ = 0;
+  bool root_ = false;
+};
+}  // namespace hosq::yaml
+
+namespace hosq {
+template <std::size_t D, std::size_t O>
+struct WriterTraits<yaml::Writer<D, O>> {
+  static constexpr Format format = Format::yaml;
+  static constexpr bool is_binary_format = false;
+  template <StringLiteral Name>
+  static auto write_key(yaml::Writer<D, O>& writer) -> bool {
+    return writer.template write_const_key<Name>();
+  }
+};
+static_assert(WriterConcept<yaml::Writer<>>);
+}  // namespace hosq
