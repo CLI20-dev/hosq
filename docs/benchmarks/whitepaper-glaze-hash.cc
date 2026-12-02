@@ -12,25 +12,25 @@
 #include <hosq/json/fast_reader.hh>
 
 struct Keys {
-  int command{}, commend{}, comment{};
+  int restart{}, rebuild{}, rebuilt{};
 };
 
 struct Control {
-  int aba{}, abb{}, baa{};
+  int cat{}, cut{}, cup{};
 };
 
 namespace t = hosq::types;
 struct Schema {
-  t::Try<t::Int64<"command">> first;
-  t::Try<t::Int64<"commend">> second;
-  t::Try<t::Int64<"comment">> third;
+  t::Try<t::Int64<"restart">> first;
+  t::Try<t::Int64<"rebuild">> second;
+  t::Try<t::Int64<"rebuilt">> third;
 };
 
 static_assert(glz::hash_info<Keys>.type == glz::hash_type::invalid);
 static_assert(glz::hash_info<Control>.type == glz::hash_type::full_flat);
 
 int main() {
-  std::string input = R"({"comment":3,"commend":2,"command":1})";
+  std::string input = R"({"rebuilt":3,"rebuild":2,"restart":1})";
 #ifdef TRY_GLAZE_READ
   Keys keys;
   return bool(glz::read_json(keys, input));
@@ -40,7 +40,7 @@ int main() {
     auto bucket = [seed](std::string_view word) {
       return glz::full_hash_impl(word, seed, 7, 7) % buckets;
     };
-    if (bucket("commend") != bucket("comment")) return 1;
+    if (bucket("rebuild") != bucket("rebuilt")) return 1;
   }
 
   Schema record;
@@ -49,10 +49,10 @@ int main() {
       record.third->value() != 3) return 1;
 
   Control control;
-  std::string short_keys = R"({"baa":3,"abb":2,"aba":1})";
-  if (glz::read_json(control, short_keys) || control.aba != 1 ||
-      control.abb != 2 || control.baa != 3) return 1;
+  std::string short_keys = R"({"cup":3,"cut":2,"cat":1})";
+  if (glz::read_json(control, short_keys) || control.cat != 1 ||
+      control.cut != 2 || control.cup != 3) return 1;
 
-  std::puts("HOSQ decoded command, commend, comment; Glaze decoded aba, abb, baa.");
+  std::puts("HOSQ decoded restart, rebuild, rebuilt; Glaze decoded cat, cut, cup.");
 #endif
 }

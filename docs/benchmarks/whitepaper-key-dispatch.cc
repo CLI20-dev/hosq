@@ -12,14 +12,14 @@
 
 int key_index(std::string_view s) {
   if (s.size() != 3) return -1;
-  switch (s[0]) {
-    case 'a':
+  switch (s[1]) {
+    case 'a': return s == "cat" ? 0 : -1;
+    case 'u':
       switch (s[2]) {
-        case 'c': return s == "abc" ? 0 : -1;
-        case 'd': return s == "abd" ? 1 : -1;
+        case 't': return s == "cut" ? 1 : -1;
+        case 'p': return s == "cup" ? 2 : -1;
       }
       break;
-    case 'x': return s == "xyz" ? 2 : -1;
   }
   return -1;
 }
@@ -28,15 +28,15 @@ int hosq_index(std::string_view input) {
   using hosq::meta::make_handler;
   int index = -1;
   auto handlers = std::tuple{
-      make_handler<"abc">([&] { index = 0; }),
-      make_handler<"abd">([&] { index = 1; }),
-      make_handler<"xyz">([&] { index = 2; })};
+      make_handler<"cat">([&] { index = 0; }),
+      make_handler<"cut">([&] { index = 1; }),
+      make_handler<"cup">([&] { index = 2; })};
   hosq::meta::match(input, handlers);
   return index;
 }
 
 void check(std::string_view input) {
-  constexpr std::array<std::string_view, 3> keys{"abc", "abd", "xyz"};
+  constexpr std::array<std::string_view, 3> keys{"cat", "cut", "cup"};
   int expected = -1;
   for (std::size_t i = 0; i < keys.size(); ++i) {
     if (input == keys[i]) expected = static_cast<int>(i);
@@ -47,7 +47,7 @@ void check(std::string_view input) {
 }
 
 int main() {
-  for (auto input : {"", "a", "ab", "abcx", "abd!", "xyz0"}) check(input);
+  for (auto input : {"", "c", "cu", "cats", "cute", "cups"}) check(input);
   for (unsigned first = 0; first < 256; ++first) {
     for (unsigned middle = 0; middle < 256; ++middle) {
       for (unsigned last = 0; last < 256; ++last) {

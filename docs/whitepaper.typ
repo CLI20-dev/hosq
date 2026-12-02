@@ -172,24 +172,24 @@ When object members arrive out of order, HOSQ can dispatch literal keys to named
 ```cpp
 int key_index(std::string_view s) {
   if (s.size() != 3) return -1;
-  switch (s[0]) {
-    case 'a':
+  switch (s[1]) {
+    case 'a': return s == "cat" ? 0 : -1;
+    case 'u':
       switch (s[2]) {
-        case 'c': return s == "abc" ? 0 : -1;
-        case 'd': return s == "abd" ? 1 : -1;
+        case 't': return s == "cut" ? 1 : -1;
+        case 'p': return s == "cup" ? 2 : -1;
       }
       break;
-    case 'x': return s == "xyz" ? 2 : -1;
   }
   return -1;
 }
 ```
 
-Under `a`, byte 1 is common to both candidates, so byte 2 selects the leaf. Full equality rejects `axc`. HOSQ derives split positions at compile time and emits comparisons at small nodes or a switch at wide ones. On arm64, Apple Clang 21 (`-O3`) compiled the HOSQ example into branches on bytes 0 and 2, two-byte and one-byte loads for leaf equality, and three inlined handlers. The accompanying probe checks all $256^3$ three-byte inputs against linear equality.
+All three words start with `c`. Byte 1 selects `cat` or the `cu` branch, where byte 2 distinguishes `cut` from `cup`. Leaf equality rejects `put`. HOSQ derives split positions at compile time and emits comparisons at small nodes or a switch at wide ones. On arm64, Apple Clang 21 (`-O3`) compiled the HOSQ example into branches on bytes 1 and 2, two-byte and one-byte loads for leaf equality, and three inlined handlers. The accompanying probe checks all $256^3$ three-byte inputs against linear equality.
 
-*Why construction always succeeds.* Distinct byte strings eventually differ in a byte (`abc` versus `abd`) or reach the end of one key (`ab` versus `abc`). Either split shrinks every child’s candidate set. This constructs a trie for every finite set of distinct keys. A perfect hash also exists for every such set, but a generator’s chosen hash family can fail to separate the keys.
+*Why construction always succeeds.* Distinct byte strings eventually differ in a byte (`cut` versus `cup`) or reach the end of one key (`at` versus `ate`). Either split shrinks every child’s candidate set. This constructs a trie for every finite set of distinct keys. A perfect hash also exists for every such set, but a generator’s chosen hash family can fail to separate the keys.
 
-*A three-word counterexample.* For `aba`, `abb`, and `baa`, Glaze’s full-key hash finds distinct slots (3, 2, and 0). Now use `command`, `commend`, and `comment`. No byte position distinguishes all three. The #link("https://github.com/stephenberry/glaze/blob/dce5e0f7ec572725ec369a0bc59a00eeb2270a9a/include/glaze/core/reflect.hpp#L2229-L2269")[full-key hash] places `commend` and `comment` in the same bucket for all 128 candidate seeds. In Glaze 8.3.0 and #link("https://github.com/stephenberry/glaze/blob/43b175e7446862b84ed07b2e5f5138433777680e/include/glaze/json/read.hpp#L449")[9.1.0], Apple Clang 21 reports `invalid hash algorithm` when instantiating `glz::read_json`. HOSQ splits at byte 4 (`a` or `e`), then at byte 6 (`d` or `t`) on the `e` branch, and reads all three fields.
+*A three-word counterexample.* Glaze’s full-key hash assigns `cat`, `cut`, and `cup` to slots 1, 0, and 3. A dictionary search yields `restart`, `rebuild`, and `rebuilt`. No byte position distinguishes all three. The #link("https://github.com/stephenberry/glaze/blob/dce5e0f7ec572725ec369a0bc59a00eeb2270a9a/include/glaze/core/reflect.hpp#L2229-L2269")[full-key hash] places `rebuild` and `rebuilt` in the same bucket for all 128 candidate seeds. In Glaze 8.3.0 and #link("https://github.com/stephenberry/glaze/blob/43b175e7446862b84ed07b2e5f5138433777680e/include/glaze/json/read.hpp#L449")[9.1.0], Apple Clang 21 reports `invalid hash algorithm` when instantiating `glz::read_json`. HOSQ splits at byte 2 (`s` or `b`), then at byte 6 (`d` or `t`) on the `b` branch, and reads all three fields.
 
 *Why JSON member names fit.* For `"user_name":42`, the #src("include/hosq/json/fast_reader.hh")[reader] can check a plain literal and its closing quote together. A hit gives both the handler index and the key length, saving a separate delimiter scan. With a known key length, ten lookups on HOSQ’s eight-key fixture took 16.0 ns for the trie and 14.9 ns for linear search @harness.
 
