@@ -155,6 +155,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     std::size_t pos = 0;
 
     std::map<std::string_view, std::size_t> anchors{};
+    // Keep definitions in source order so an implicit pair can relocate only
+    // the anchors in its key, including names rebound inside that key.
+    std::vector<std::size_t> anchor_nodes{};
     bool has_alias = false;
 
     auto name_end(std::size_t start) const -> std::size_t {
@@ -168,7 +171,6 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       std::string_view type;
     };
     std::vector<TaggedNode> tags{};
-    std::size_t last_anchor = std::string_view::npos;
 
     auto at_property() const -> bool { return peek() == '&' || peek() == '!'; }
 
@@ -183,9 +185,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       const auto index = s.events.size();
       const auto start = pos;
       if (peek() == '&') {
-        if (last_anchor == index)
+        if (!anchor_nodes.empty() && anchor_nodes.back() == index)
           return fail(ErrorCode::invalid_token, "duplicate YAML anchor");
-        last_anchor = index;
         return parse_reference();
       }
       if (!tags.empty() && tags.back().index == index)
@@ -265,13 +266,14 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                       start + 1 + i);
       }
       if (in[start] == '&') {
-        anchors.insert_or_assign(name, s.events.size());
+        anchors.insert_or_assign(name, anchor_nodes.size());
+        anchor_nodes.push_back(s.events.size());
         return true;
       }
       const auto found = anchors.find(name);
       if (found == anchors.end())
         return fail(ErrorCode::invalid_token, "undefined YAML alias", start);
-      const auto target = found->second;
+      const auto target = anchor_nodes[found->second];
       if (target == s.events.size() ||
           (s.events[target].token.type != TokenType::Scalar &&
            s.events[target].end_index == 0))
@@ -899,6 +901,97 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return true;
     }
 
+    auto parse_pair_value(std::size_t depth, std::size_t min_indent, char close)
+        -> bool {
+      ++pos;  // consume ':'
+      if (!skip_flow_ws(min_indent)) return false;
+      if (peek() == ',' || peek() == close) {
+        emit_null(pos);
+        return true;
+      }
+      return parse_flow_value(depth, min_indent);
+    }
+
+    auto parse_sequence_entry(std::size_t depth, std::size_t min_indent)
+        -> bool {
+      const auto start = pos;
+      const auto begin = s.events.size();
+      const bool explicit_key =
+          peek() == '?' && (is_blank(peek(1)) || is_break(peek(1)));
+      if (explicit_key) {
+        ++pos;
+        if (!skip_flow_ws(min_indent)) return false;
+      }
+      if ((peek() == ':' && !plain_safe(pos + 1, true)) ||
+          (explicit_key && (peek() == ',' || peek() == ']'))) {
+        emit_null(pos);
+      } else if (!parse_flow_value(depth, min_indent)) {
+        return false;
+      }
+      if (!explicit_key && (peek() == ',' || peek() == ']')) return true;
+      skip_inline_spaces();
+      if (explicit_key && !skip_flow_ws(min_indent)) return false;
+      if (!explicit_key && peek() != ':') return true;
+      if (peek() == ':' && s.events[begin].is_alias && plain_safe(pos + 1, true))
+        return fail(ErrorCode::unexpected_token,
+                    "expected separation after YAML alias key");
+      return finish_sequence_pair(start, begin, depth, min_indent, explicit_key);
+    }
+
+    auto finish_sequence_pair(std::size_t start, std::size_t begin,
+                              std::size_t depth, std::size_t min_indent,
+                              bool explicit_key) -> bool {
+      if (depth >= MaxDepth)
+        return fail(ErrorCode::depth_limit_exceeded, "YAML container depth",
+                    start);
+      if (!explicit_key) {
+        const auto key = in.substr(start, pos - start);
+        if (key.find_first_of("\r\n") != key.npos ||
+            (key.size() > 1024 &&
+             std::count_if(key.begin(), key.end(), [](unsigned char c) {
+               return (c & 0xc0) != 0x80;
+             }) > 1024))
+          return fail(ErrorCode::invalid_token, "invalid YAML implicit key",
+                      start);
+      }
+
+      // Only a pair needs a mapping event. The key has already been parsed,
+      // so inserting before it moves exactly its tape entries by one.
+      s.events.insert(s.events.begin() + begin,
+                      Event{{start, 0, TokenType::ObjectBegin, 0}, {}});
+      std::size_t key_depth = depth + 1;
+      for (auto i = begin + 1; i < s.events.size(); ++i) {
+        auto& ev = s.events[i];
+        if (ev.is_alias) {
+          if (ev.end_index >= begin) ++ev.end_index;
+        } else if (ev.token.type == TokenType::ArrayBegin ||
+                   ev.token.type == TokenType::ObjectBegin) {
+          if (key_depth++ >= MaxDepth)
+            return fail(ErrorCode::depth_limit_exceeded, "YAML container depth",
+                        ev.token.offset);
+          ++ev.end_index;
+        } else if (ev.token.type == TokenType::ArrayEnd ||
+                   ev.token.type == TokenType::ObjectEnd) {
+          --key_depth;
+        }
+      }
+      for (auto it = anchor_nodes.rbegin();
+           it != anchor_nodes.rend() && *it >= begin; ++it)
+        ++*it;
+      for (auto it = tags.rbegin(); it != tags.rend() && it->index >= begin;
+           ++it)
+        ++it->index;
+
+      if (peek() == ':') {
+        if (!parse_pair_value(depth + 1, min_indent, ']')) return false;
+      } else {
+        emit_null(pos);
+      }
+      s.events[begin].end_index = s.events.size();
+      s.events.push_back(Event{{pos, 0, TokenType::ObjectEnd, 0}, {}});
+      return true;
+    }
+
     auto parse_flow_seq(std::size_t depth, std::size_t min_indent) -> bool {
       if (depth >= MaxDepth)
         return fail(ErrorCode::depth_limit_exceeded, "YAML container depth");
@@ -912,7 +1005,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         return true;
       }
       while (true) {
-        if (!parse_flow_value(depth + 1, min_indent)) return false;
+        if (!parse_sequence_entry(depth + 1, min_indent)) return false;
         if (!skip_flow_ws(min_indent)) return false;
         if (pos < in.size() && in[pos] == ',') {
           ++pos;
@@ -960,13 +1053,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         if (pos >= in.size() || in[pos] != ':')
           return fail(ErrorCode::unexpected_token,
                       "expected ':' in YAML flow mapping");
-        ++pos;
-        if (!skip_flow_ws(min_indent)) return false;
-        if (pos < in.size() && (in[pos] == ',' || in[pos] == '}')) {
-          emit_null(pos);
-        } else {
-          if (!parse_flow_value(depth + 1, min_indent)) return false;
-        }
+        if (!parse_pair_value(depth + 1, min_indent, '}')) return false;
         if (!skip_flow_ws(min_indent)) return false;
         if (pos < in.size() && in[pos] == ',') {
           ++pos;
