@@ -1,0 +1,325 @@
+// Standalone conformance probe for CBOR, FlexBuffers, and YAML.
+// Kept outside tests/ so external conformance corpora stay decoupled from unit
+// tests. Modes:
+//   cbor-decode | cbor-encode
+//   flexbuffers-decode | flexbuffers-encode
+//   yaml-decode | yaml-encode
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "hosq/cbor/reader.hh"
+#include "hosq/cbor/writer.hh"
+#include "hosq/flexbuffers/reader.hh"
+#include "hosq/flexbuffers/writer.hh"
+#include "hosq/hosq.hh"
+#include "hosq/json/simple_reader.hh"
+#include "hosq/yaml/reader.hh"
+#include "hosq/yaml/writer.hh"
+
+namespace {
+using namespace hosq;
+
+auto read_stdin() -> std::string {
+  std::string out;
+  char buf[4096];
+  while (const auto n = std::fread(buf, 1, sizeof(buf), stdin)) {
+    out.append(buf, n);
+  }
+  return out;
+}
+
+void write_json_string(std::string& out, std::string_view sv) {
+  static constexpr char hex[] = "0123456789abcdef";
+  out.push_back('"');
+  for (unsigned char c : sv) {
+    switch (c) {
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\b':
+        out += "\\b";
+        break;
+      case '\f':
+        out += "\\f";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      default:
+        if (c < 0x20) {
+          out += "\\u00";
+          out.push_back(hex[c >> 4]);
+          out.push_back(hex[c & 0x0f]);
+        } else {
+          out.push_back(static_cast<char>(c));
+        }
+        break;
+    }
+  }
+  out.push_back('"');
+}
+
+void write_hex(std::string& out, const std::vector<std::byte>& bytes) {
+  static constexpr char hex[] = "0123456789abcdef";
+  out.push_back('"');
+  for (std::byte b : bytes) {
+    const auto u = std::to_integer<unsigned char>(b);
+    out.push_back(hex[u >> 4]);
+    out.push_back(hex[u & 0x0f]);
+  }
+  out.push_back('"');
+}
+
+template <class Reader>
+auto emit_value(Reader& reader, typename Reader::state_type& s, std::string& out)
+    -> bool {
+  const auto& tok = reader.current_token(s);
+  if (tok.type == TokenType::ObjectBegin) {
+    out += "{\"t\":\"obj\",\"v\":[";
+    bool first = true;
+    while (true) {
+      if (!reader.next_token(s)) return false;
+      if (reader.current_token(s).type == TokenType::ObjectEnd) break;
+      if (!first) out.push_back(',');
+      first = false;
+      out.push_back('[');
+      if (!emit_value(reader, s, out)) return false;
+      out.push_back(',');
+      if (!reader.next_token(s)) return false;
+      if (!emit_value(reader, s, out)) return false;
+      out.push_back(']');
+    }
+    out += "]}";
+    return true;
+  }
+  if (tok.type == TokenType::ArrayBegin) {
+    out += "{\"t\":\"arr\",\"v\":[";
+    bool first = true;
+    while (true) {
+      if (!reader.next_token(s)) return false;
+      if (reader.current_token(s).type == TokenType::ArrayEnd) break;
+      if (!first) out.push_back(',');
+      first = false;
+      if (!emit_value(reader, s, out)) return false;
+    }
+    out += "]}";
+    return true;
+  }
+  if (tok.type != TokenType::Scalar) return false;
+  using C = ::hosq::detail::NativeContext;
+  const auto ctx = static_cast<C>(tok.context);
+  if (ctx == C::null) {
+    out += "{\"t\":\"null\"}";
+    return true;
+  }
+  if (ctx == C::boolean) {
+    bool b = false;
+    if (!reader.read_semantic(s, b)) return false;
+    out += b ? "{\"t\":\"bool\",\"v\":true}" : "{\"t\":\"bool\",\"v\":false}";
+    return true;
+  }
+  if (ctx == C::string) {
+    std::string str;
+    if (!reader.read_string(s, str)) return false;
+    out += "{\"t\":\"str\",\"v\":";
+    write_json_string(out, str);
+    out.push_back('}');
+    return true;
+  }
+  if (ctx == C::binary) {
+    BytesValue bv;
+    if (!reader.read_bytes(s, bv)) return false;
+    out += "{\"t\":\"bytes\",\"v\":";
+    write_hex(out, bv.value);
+    out.push_back('}');
+    return true;
+  }
+  if (ctx == C::number) {
+    SemanticNumber num;
+    if (!reader.read_semantic(s, num)) return false;
+    if (const auto* iv = std::get_if<std::int64_t>(&num.value)) {
+      out += "{\"t\":\"int\",\"v\":";
+      out += std::to_string(*iv);
+      out.push_back('}');
+      return true;
+    }
+    if (const auto* uv = std::get_if<std::uint64_t>(&num.value)) {
+      out += "{\"t\":\"uint\",\"v\":";
+      out += std::to_string(*uv);
+      out.push_back('}');
+      return true;
+    }
+    if (const auto* dv = std::get_if<double>(&num.value)) {
+      out += "{\"t\":\"float\",\"v\":";
+      if (std::isnan(*dv)) {
+        out += "\"nan\"";
+      } else if (std::isinf(*dv)) {
+        out += std::signbit(*dv) ? "\"-inf\"" : "\"inf\"";
+      } else {
+        char buf[64];
+        const auto res = std::to_chars(buf, buf + sizeof(buf), *dv);
+        out.append(buf, static_cast<std::size_t>(res.ptr - buf));
+      }
+      out.push_back('}');
+      return true;
+    }
+  }
+  return false;
+}
+
+template <class Reader>
+auto run_decode(std::string_view input) -> int {
+  Reader reader;
+  typename Reader::state_type state{};
+  reader.reset(state, input);
+  if (reader.error(state)) {
+    std::cerr << reader.error(state).detail << '\n';
+    return 1;
+  }
+  if (!reader.next_token(state)) {
+    std::cerr << reader.error(state).detail << '\n';
+    return 1;
+  }
+  std::string out;
+  if (!emit_value(reader, state, out)) {
+    std::cerr << reader.error(state).detail << '\n';
+    return 1;
+  }
+  if (!reader.next_token(state) ||
+      reader.current_token(state).type != TokenType::End ||
+      reader.error(state)) {
+    std::cerr << (reader.error(state) ? reader.error(state).detail
+                                      : "trailing data")
+              << '\n';
+    return 1;
+  }
+  std::cout << out << '\n';
+  return 0;
+}
+
+// Simple JSON-to-Writer encoder for JSON emitted by Python interop tests.
+template <class Writer>
+auto encode_json_node(json::SimpleReader& r, json::SimpleReader::state_type& s,
+                      Writer& w) -> bool {
+  const auto& tok = r.current_token(s);
+  if (tok.type == TokenType::ObjectBegin) {
+    if (!w.write({0, TokenType::ObjectBegin, 0}).empty() || w.error())
+      return false;
+    while (true) {
+      if (!r.next_token(s)) return false;
+      if (r.current_token(s).type == TokenType::ObjectEnd) break;
+      std::string key;
+      DecodeContext<void, json::SimpleReader> ctx{r, s};
+      struct ScalarTag {};
+      if (!ext::DecodeSemanticScalar<json::SimpleReader>{}(ScalarTag{}, ctx,
+                                                           key))
+        return false;
+      if (!w.write_string(key)) return false;
+      if (!r.next_token(s)) return false;
+      if (!encode_json_node(r, s, w)) return false;
+    }
+    (void)w.write({0, TokenType::ObjectEnd, 0});
+    return !w.error();
+  }
+  if (tok.type == TokenType::ArrayBegin) {
+    (void)w.write({0, TokenType::ArrayBegin, 0});
+    if (w.error()) return false;
+    while (true) {
+      if (!r.next_token(s)) return false;
+      if (r.current_token(s).type == TokenType::ArrayEnd) break;
+      if (!encode_json_node(r, s, w)) return false;
+    }
+    (void)w.write({0, TokenType::ArrayEnd, 0});
+    return !w.error();
+  }
+  if (tok.type == TokenType::Scalar) {
+    DecodeContext<void, json::SimpleReader> ctx{r, s};
+    if (tok.context == static_cast<std::uint8_t>(JsonTokenContext::string)) {
+      std::string str;
+      struct ScalarTag {};
+      if (!ext::DecodeSemanticScalar<json::SimpleReader>{}(ScalarTag{}, ctx,
+                                                           str))
+        return false;
+      return w.write_string(str);
+    }
+    const auto sv = r.input(s).as_string_view().substr(tok.offset, tok.length);
+    if (sv == "null") return w.write_null();
+    if (sv == "true") return w.write_boolean(true);
+    if (sv == "false") return w.write_boolean(false);
+    if (sv.find_first_of(".eE") == std::string_view::npos) {
+      if (!sv.empty() && sv.front() == '-') {
+        std::int64_t iv = 0;
+        const auto res = std::from_chars(sv.data(), sv.data() + sv.size(), iv);
+        if (res.ec == std::errc{} && res.ptr == sv.data() + sv.size())
+          return w.write_number(iv);
+      } else {
+        std::uint64_t uv = 0;
+        const auto res = std::from_chars(sv.data(), sv.data() + sv.size(), uv);
+        if (res.ec == std::errc{} && res.ptr == sv.data() + sv.size())
+          return w.write_number(uv);
+      }
+    }
+    double dv = 0.0;
+    const auto res = std::from_chars(sv.data(), sv.data() + sv.size(), dv);
+    if (res.ec == std::errc{} && res.ptr == sv.data() + sv.size())
+      return w.write_number(dv);
+  }
+  return false;
+}
+
+template <class Writer>
+auto run_encode(std::string_view json_in) -> int {
+  json::SimpleReader r;
+  json::SimpleReader::state_type s{};
+  r.reset(s, json_in);
+  if (!r.next_token(s)) return 1;
+  std::string out;
+  Writer w(out);
+  if (!encode_json_node(r, s, w)) {
+    std::cerr << w.error().detail << '\n';
+    return 1;
+  }
+  (void)w.write({0, TokenType::End, 0});
+  if (w.error()) {
+    std::cerr << w.error().detail << '\n';
+    return 1;
+  }
+  std::fwrite(out.data(), 1, out.size(), stdout);
+  return 0;
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc != 2) {
+    std::cerr << "usage: probe <format>-<decode|encode>\n";
+    return 2;
+  }
+  const std::string_view mode = argv[1];
+  const std::string input = read_stdin();
+  if (mode == "cbor-decode") return run_decode<cbor::Reader<>>(input);
+  if (mode == "cbor-encode") return run_encode<cbor::Writer<>>(input);
+  if (mode == "flexbuffers-decode")
+    return run_decode<flexbuffers::Reader<>>(input);
+  if (mode == "flexbuffers-encode")
+    return run_encode<flexbuffers::Writer<>>(input);
+  if (mode == "yaml-decode") return run_decode<yaml::Reader<>>(input);
+  if (mode == "yaml-encode") return run_encode<yaml::Writer<>>(input);
+  std::cerr << "unknown mode: " << mode << '\n';
+  return 2;
+}

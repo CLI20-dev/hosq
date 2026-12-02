@@ -43,6 +43,18 @@
             rev = "ff49d109861c1ad25af53f687f2aef19ab650600";
             hash = "sha256-HwRAQ7FJXIDIHDtrjxn/wa8wHpSWCTVohz/ID7Nj+Jk=";
           };
+          cborCorpus = pkgs.fetchFromGitHub {
+            owner = "cbor";
+            repo = "test-vectors";
+            rev = "aba89b653e484bc8573c22f3ff35641d79dfd8c1";
+            hash = "sha256-TBeO0CDDZ2KbdBmkqLMDW4DS1zMAB41yS3Rv9a6HpHk=";
+          };
+          yamlCorpus = pkgs.fetchFromGitHub {
+            owner = "yaml";
+            repo = "yaml-test-suite";
+            rev = "6ad3d2c62885d82fc349026c136ef560838fdf3d";
+            hash = "sha256-zXJy/dvbxkR47gWcfD4iN8mdr2gGR/L37KbcdYy3rAM=";
+          };
           yyjsonSrc = pkgs.fetchFromGitHub {
             owner = "ibireme";
             repo = "yyjson";
@@ -135,8 +147,11 @@
             '';
           };
           conformancePython = pkgs.python3.withPackages (ps: [
+            ps.cbor2
+            ps.flatbuffers
             ps.msgpack
             ps.pymongo
+            ps.pyyaml
           ]);
           formatter = pkgs.writeShellApplication {
             name = "hosq-fmt";
@@ -186,6 +201,8 @@
             conformance = pkgs.mkShellNoCC {
               packages = developmentTools ++ [ conformancePython ];
               HOSQ_TOML_CORPUS = tomlCorpus;
+              HOSQ_CBOR_CORPUS = cborCorpus;
+              HOSQ_YAML_CORPUS = yamlCorpus;
             };
           };
 
@@ -201,8 +218,12 @@
               ''
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/toml_conformance.cpp" -o toml_conformance
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/writer_interop.cpp" -o writer_interop
+                clang++ -std=c++20 -O1 -I"$src/include" "$src/conformance/probe.cpp" -o hosq_probe
                 python3 "$src/tests/support/check_toml_conformance.py" ./toml_conformance ${tomlCorpus}
                 python3 "$src/tests/support/check_writer_interop.py" ./writer_interop
+                python3 "$src/conformance/check_cbor.py" ./hosq_probe ${cborCorpus}
+                python3 "$src/conformance/check_flexbuffers.py" ./hosq_probe
+                python3 "$src/conformance/check_yaml.py" ./hosq_probe ${yamlCorpus}
                 touch "$out"
               '';
 
