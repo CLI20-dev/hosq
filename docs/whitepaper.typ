@@ -41,10 +41,10 @@
 ]
 
 #heading(level: 1, numbering: none, outlined: false)[Abstract]
-HOSQ (Higher-Order Schema Query) decodes structured input directly into typed C++ storage. A schema specifies which fields to select, how to interpret their values, and what to retain. Two properties of a decoder pipeline determine whether an array candidate needs a checkpoint: its terminal type records whether it can reject the input, and its call signatures determine whether it requires mutable access to the reader. On an eight-element JSON array, accepting a const context eliminated all eight checkpoint copies and restores and reduced median dispatch time from 168.9 to 40.5 ns on an Apple M3 Max. We examine where object traversal still requires a checkpoint and measure the same typed schema across four wire formats.
+HOSQ (Higher-Order Schema Query) lets a C++ application use one type and one set of decoding rules across wire formats. A reader interprets the bytes of a JSON number or a MessagePack integer; a shared field definition decides whether to accept that value and where to store it. Those rules can themselves take other rules as arguments. We show how a match inside an array changes which parts of a decoder can reject input and when the reader must save its position. In an instrumented JSON reader that rejected the first candidate on each of eight elements, accepting a const context eliminated eight saves and restores. Experiments measure four encodings of the same record and compare HOSQ, Glaze, and yyjson on 2,048-record JSON projections.
 
 = Introduction
-Consider a consumer of detector readings. It needs an integer station identifier and a list of samples. Another consumer needs just the identifier. A DOM gives both programs a reusable representation of every field, which pays off when later queries are unknown. For a fixed projection, it also means building a representation that one program will immediately discard. A typed decoder can read directly into the result and assign a skip operation to the rest of the input.
+A change of wire format should not require an application to express the same field rules a second time. For a small example, consider a station identifier and a sequence of samples. JSON spells them as text. MessagePack has integer tags and a length-prefixed array. In either case the application wants a signed 64-bit identifier and a vector of signed 64-bit samples. The following schema states that contract once.
 
 ```cpp
 namespace t = hosq::types;
@@ -55,11 +55,19 @@ struct Reading {
 ```
 
 ```cpp
-Reading r;
-auto error = hosq::decode_document_into<hosq::json::FastReader<>>(
-    r, R"({"station":42,"samples":[3,5]})");
-assert(!error && r.samples->value().at(1) == 5);
+constexpr std::string_view packet =
+    "\x82\xa7" "station" "\x2a\xa7" "samples" "\x92\x03\x05";
+Reading json, packed;
+auto a = hosq::decode_document_into<hosq::json::FastReader<>>(
+    json, R"({"station":42,"samples":[3,5]})");
+auto b = hosq::decode_document_into<hosq::msgpack::Reader<>>(
+    packed, packet);
+assert(!a && !b);
+assert(json.station->value() == 42 && *json.station == *packed.station);
+assert(json.samples->value().at(1) == 5 && *json.samples == *packed.samples);
 ```
+
+The first byte of `packet` (hex 82) introduces a MessagePack map with two members. The final three bytes (92 03 05) encode the two samples. Both calls use `Reading`, including its names, integer bounds, and storage policy. A string containing `"42"` would fail the integer rule in either format. The schema can also select a subset of an object: a consumer interested only in the identifier can supply a catch-all entry that skips unselected values.
 
 The literal `"station"` names a wire key. Renaming the C++ member leaves this contract intact. Each named field above tracks presence and owns its decoded value. The ordinary entry aggregate expects declaration order. A producer that can reorder keys calls for a schema with key dispatch. Both choices are visible in the schema, as are decisions such as retaining an owned string, borrowing its source bytes, or rejecting a duplicate.
 
@@ -68,7 +76,7 @@ HOSQ is a header-only C++20 library. The default CMake target enables the bundle
 = Design
 == Schema composition
 
-An `Elem<Decoder, Encoder>` binds two pipelines to one storage type. In a storing decoder, one step declares `storage_type<Input>`. Thus changing the operation that retains a value can change the result type without changing the reader. A matching decoder may also finish without storage. An `Entry<Key, Value>` pairs two elements. The key can have a decoder, storage, and an encoder of its own. A literal key has a specialization that keeps its spelling in the type. A MessagePack map can even use an object as a key when its key schema describes one. JSON object member names must be strings.
+“Higher-order” describes operations such as `decode::collect<P>`: its argument `P` is itself a decoding pipeline, which it runs for each element. Changing that argument can change whether the enclosing collection accepts an array. An `Elem<Decoder, Encoder>` binds two pipelines to one storage type. In a storing decoder, one step declares `storage_type<Input>`. Thus changing the operation that retains a value can change the result type without changing the reader. A matching decoder may also finish without storage. An `Entry<Key, Value>` pairs two elements. The key can have a decoder, storage, and an encoder of its own. A literal key has a specialization that keeps its spelling in the type. A MessagePack map can even use an object as a key when its key schema describes one. JSON object member names must be strings.
 
 *Pipeline invocation.*
 The pipe operator concatenates the steps into `Pipeline<auto... Fns>`. With an input, each invocation first tries `fn(input, ctx)` and then `fn(input)`. Without a payload it tries `fn(ctx)` and then `fn()`. Each chosen signature supplies the input type for the next step. A successful `MatchResult<T>` exposes its payload to that step, while retaining the possibility of rejection in the final pipeline type. Returning an ordinary `bool` produces data. Applying `match::predicate` turns a Boolean decision into candidate control flow.
@@ -95,12 +103,14 @@ Apply `Choices` to `[[1,1],[1,2]]`. The outer aggregate tries its candidates for
 Choices choices;
 auto error = decode_document_into<json::SimpleReader>(
     choices, "[[1,1],[1,2]]");
-assert(!error && choices.fallback->at(0) == 1);
+assert(!error);
+assert((*choices.ones == std::vector<int>{1, 1}));
+assert((*choices.fallback == std::vector<int>{1, 2}));
 ```
 
 A malformed integer follows a different path. Once the reader records an error, dispatch ends and returns the original failure. This distinction allows a schema author to choose between “try another interpretation” and “this document violates the selected interpretation.” A consuming candidate that writes application state before it rejects leaves that write observable.
 
-The collection tests exercise this propagation for nested arrays and objects @collection.
+The same ownership issue applies to a hard error. If a program decodes directly into its live configuration, an earlier field may already have been assigned when a later field fails. A caller that needs all-or-nothing replacement can decode into a temporary and move it into place on success @hosq @collection.
 
 == Checkpoint selection
 
@@ -153,32 +163,54 @@ Successful decodes carry no stack of path segments for diagnostics. On a failure
 
 = Evaluation
 == Experimental setup
-The measurements made for this report use revision `827de53` on an Apple M3 Max (arm64) running macOS 27.2.1. We compiled with Apple Clang 21.0.0, C++20, `-O3 -DNDEBUG`, and bundled fast_float. Google Benchmark 1.9.4 ran seven repetitions of at least 0.1 s per case. We report median CPU time. The default cases ran in randomized interleaved order; the generic writer control ran in a separate process. CPU affinity was unrestricted. The harness includes build commands, input generation, and correctness checks @harness.
+The four-format and controlled pipeline measurements use revision `827de53` on an Apple M3 Max (arm64) running macOS 27.2.1. We compiled with Apple Clang 21.0.0, C++20, `-O3 -DNDEBUG`, and bundled fast_float. Google Benchmark 1.9.4 ran seven repetitions of at least 0.1 s per case. We report median CPU time. The default cases ran in randomized interleaved order; the generic writer control ran in a separate process. CPU affinity was unrestricted. The harness includes build commands, input generation, and correctness checks @harness.
 
 == One schema, four encodings
-Our first experiment decodes the same object into fresh typed storage. Its `id` is 42, its `name` is `"detector"`, and its `values` array holds signed 64-bit integers from 0 through 127. Each HOSQ writer prepares its input before timing. Each reader must reproduce every field. A timed iteration includes decoder setup, a full-document read, and destruction of the owned result. Wire bytes per second answers a different question from time per logical object: BSON spells out array indices, whereas MessagePack can represent the small positive integers in one byte each.
+Our first experiment decodes the same object into fresh typed storage. Its `id` is 42, its `name` is `"detector"`, and its `values` array holds signed 64-bit integers from 0 through 127. Each HOSQ writer prepares its input before timing. Each reader must reproduce every field. A timed iteration includes decoder setup, a full-document read, and destruction of the owned result. BSON spells out array indices; MessagePack can represent each small positive integer in one byte. A byte rate therefore weights these encodings differently.
 
+#let time-bar(us) = box(width: 32mm, height: 5pt, rect(width: us / 7 * 32mm, height: 5pt, fill: accent, stroke: none))
+#figure(tab(columns: (1fr, auto, auto, auto, auto), align: (left, right, right, left, right),
+  table.header([*Reader*], [*Bytes*], [*µs/doc*], [*Time (0–7 µs)*], [*MiB/s*]),
+  [JSON (`FastReader`)], [440], [0.669], time-bar(0.669), [627.3],
+  [BSON], [1,603], [3.277], time-bar(3.277), [466.5],
+  [MessagePack], [157], [1.442], time-bar(1.442), [103.8],
+  [TOML], [572], [6.863], time-bar(6.863), [79.5]),
+  caption: [Time to recover the same typed record (shorter bars are faster). HOSQ `827de53`, one warm input per format, 128 integers, median CPU time over seven repetitions @harness.])
+
+MessagePack used the fewest bytes (157). JSON returned the values in the least time (0.669 µs). BSON processed more wire bytes per second than MessagePack, yet took more than twice as long per record. Each reader performs different work to initialize its state and interpret the input; the table measures those costs together.
+
+== End-to-end JSON comparison
+Each benchmark reads a compact JSON array of 2,048 records, computes a checksum over the requested values, and destroys the output. We rebuilt the repository's comparison executables for this report with the pinned Nix Release toolchain (Clang 21.1.8, C++23, Google Benchmark 1.9.4) on the same M3 Max. Each case ran in two processes, five repetitions per library per process, at least 0.1 s each. We reversed case order on the second pass and randomly interleaved libraries within each process @comparison.
+
+#let trials = csv("benchmarks/whitepaper-json-2026-12-02.csv", row-type: dictionary)
+#let timing-row(name, key) = {
+  let cells = ("HOSQ", "Glaze", "yyjson").map(lib => {
+    let times = trials.filter(r => r.case == key and r.library == lib).map(r => float(r.cpu_us_per_document)).sorted()
+    if times.len() == 0 { return [—] }
+    assert(times.len() == 10)
+    let median = (times.at(4) + times.at(5)) / 2
+    let tenths = calc.round(median * 10)
+    [#calc.div-euclid(tenths, 10).#calc.rem(tenths, 10)]
+  })
+  (name, ..cells)
+}
 #figure(tab(columns: (1fr, auto, auto, auto), align: (left, right, right, right),
-  table.header([*Reader*], [*Bytes/doc*], [*µs/doc*], [*MiB/s*]),
-  [JSON (`FastReader`)], [440], [0.669], [627.3],
-  [BSON], [1,603], [3.277], [466.5],
-  [MessagePack], [157], [1.442], [103.8],
-  [TOML], [572], [6.863], [79.5]),
-  caption: [This report, HOSQ `827de53` @harness. Median CPU time and wire throughput for one object with 128 integers. Inputs are resident and reused. MiB = $2^20$ bytes.])
+  table.header([*Requested values and key order*], [*HOSQ*], [*Glaze*], [*yyjson*]),
+  ..timing-row([ID only, fixed], "id_only"),
+  ..timing-row([Five fields, fixed], "partial_fields"),
+  ..timing-row([Five fields, shuffled], "partial_fields_randomize"),
+  ..timing-row([All fields, fixed], "all_fields"),
+  ..timing-row([All fields, shuffled], "all_fields_randomize"),
+  ..timing-row([Same owning record type, fixed], "typed_owned")),
+  caption: [This report. Median CPU µs per document (ten measurements). HOSQ `827de53`, Glaze 8.3.0, yyjson 0.12.0. For unselected values HOSQ skips structure, Glaze validates the skipped input, and yyjson builds the full DOM. The owning-output case has no Glaze implementation @comparison.]) <projection-table>
 
-The BSON reader processes more bytes per second than the MessagePack reader on this input, yet takes more than twice as long to return the object. The fastest result for this fixture comes from the JSON reader. The schema is identical across the four rows; instruction paths for decoding integers, container traversal, and initialization are specific to each reader. The experiment varies all those factors together.
+On the ID-only projection HOSQ skips the nested payload. On the five-field projection it also reads the name, count, ratio, and Boolean flag. For the first five rows HOSQ and Glaze build typed records and borrow the names when selected. yyjson reads fields from its DOM. Glaze's mutable-buffer padding and restoration are timed. The last row changes the output contract: both implementations produce the same owned strings and vectors. The times move closer together there. Each case verifies checksums before timing; equivalent results on this valid fixture establish neither equivalent validation nor equivalent memory use.
 
-== JSON projection in earlier revisions
-An archived JSON comparison @projection holds a 2,048-record input fixed and varies the projection. HOSQ and Glaze build typed outputs. yyjson builds and frees its DOM. Each implementation computes the same checksum over the selected fields inside the timer. Glaze's input padding and restoration are included. @archived-json reports three compact-input cases from that run.
+== Why key order affects the decoder
+An earlier experiment varied the implementation while holding the five-field projection fixed @fast-reader. The intermediate build combined integer-conversion and structural-skip changes. The third build also tried the next declared key directly against the input bytes. For the compact member `"id":`, an arm64 assembly probe showed a four-byte load and a one-byte load. A match advances to the value; a miss incurs the probe and still needs ordinary dispatch.
 
-#figure(tab(columns: (1fr, auto, auto, auto), align: (left, right, right, right),
-  table.header([*Projection and key order*], [*HOSQ*], [*Glaze*], [*yyjson*]),
-  [ID only, fixed], [356.6], [262.7], [227.1],
-  [All fields, fixed], [460.3], [246.6], [254.7],
-  [All fields, shuffled per record], [557.1], [270.1], [283.9]),
-  caption: [Archived measurements from 9 September 2026 @projection. Median CPU µs per compact 2,048-record document, seven repetitions of at least 0.1 s in separate processes.]) <archived-json>
-
-A later ordered-prefix experiment @fast-reader measured 145.4 µs for HOSQ and 230.0 µs for yyjson on a compact ID projection. On five fields with shuffled keys it measured 391.6 and 250.7 µs respectively. Trying keys in declaration order saved 20.4% on compact fixed-order input and *cost* 7.1% on compact shuffled input in a paired comparison with the intermediate decoder. These historical runs describe their own revisions. Pooling their numbers with the new four-format experiment would confound schema, input size, and implementation changes.
+#figure(image("benchmarks/whitepaper-key-order.svg", width: 94%),
+  caption: [Archived HOSQ ablation @fast-reader, starting at `575abf0`. Each point is median CPU µs per 2,048-record compact document, ten samples. The final probe reduced fixed-order time (299.4 to 237.9 µs) and increased shuffled-order time (371.0 to 391.6 µs). These are earlier builds, measured separately from @projection-table.])
 
 == Controlled comparisons
 *Checkpoint elision.*
@@ -188,7 +220,7 @@ To isolate the access qualifier, the first candidate always rejects; a second al
   table.header([*Rejecting candidate*], [*Saves*], [*Restores*], [*ns/array*]),
   [Accepts const context], [0], [0], [40.5],
   [Requires mutable context], [8], [8], [168.9]),
-  caption: [This report, HOSQ `827de53` @harness. Checkpoint counts and median CPU time per eight-element array. The fallback and input bytes are identical.])
+  caption: [This report, HOSQ `827de53` @harness. Checkpoint counts and median CPU time per eight-element array. Both variants reset and traverse the same input; only the mutable case executes the counter increments inside save and restore. The times include instrumentation.])
 
 *Constant-key lookup.*
 The lookup probe compares this matcher with a short-circuit fold over the same eight literal/handler pairs. Each batch presents eight hits and two misses in a fixed shuffled order; four registered names share `user_`. The trie took *16.0 ns* per ten lookups, and linear lookup took *14.9 ns*. For a small, repeatedly visited key set, the linear method is already competitive. This isolates lookup and handler invocation; real documents also pay for obtaining the key, decoding its value, and dealing with escaped spellings.
@@ -215,7 +247,7 @@ Boost.Parser @boost composes parsers and synthesizes attributes from successful 
 
 = Conclusion
 #block(breakable: false)[
-The central design choice is to make the selection rule part of the field's type. It gives the decoder two distinct pieces of information: whether a candidate can decline the current input, and whether invoking it needs mutable access to the reader. Together they explain both a measurable saving and a necessary cost. A const array predicate can decline in place; an object candidate that has crossed from key to value must recover the key position before another interpretation can proceed. Format-specific optimizations are most tractable where the same observable behavior can be checked against the generic pipeline.
+A field type can carry the same selection, conversion, and storage rules from one wire format to another. Encoding those rules as pipelines also exposes information for optimization. It gives the decoder two distinct pieces of information: whether a candidate can decline the current input, and whether invoking it needs mutable access to the reader. Together they explain both a measurable saving and a necessary cost. A const array predicate can decline in place; an object candidate that has crossed from key to value must recover the key position before another interpretation can proceed. Format-specific optimizations are most tractable where the same observable behavior can be checked against the generic pipeline.
 ]
 
 #bibliography("whitepaper.bib", style: "ieee", title: [References])

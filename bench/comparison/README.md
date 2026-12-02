@@ -148,3 +148,25 @@ The id-only and partial-fields cases intentionally reflect each library's
 normal unknown-member handling: HOSQ performs structural skip, Glaze validates
 skipped input, and yyjson materializes the complete DOM. It is an end-to-end
 application comparison, not a parser-only or conformance claim.
+
+### Whitepaper projection measurements (2 December 2026)
+
+The [per-repetition CPU times](../../docs/benchmarks/whitepaper-json-2026-12-02.csv)
+cover HOSQ revision `827de53`, Glaze 8.3.0, and yyjson 0.12.0 on an Apple M3 Max.
+The pinned Nix Release build used Clang 21.1.8, C++23 and Google Benchmark 1.9.4.
+Each executable ran twice, with the case order reversed on the second pass.
+Library repetitions were randomly interleaved within each process. Run from the
+repository root:
+
+```sh
+nix run .#bench-json -- id_only partial_fields partial_fields_randomize \
+  all_fields all_fields_randomize typed_owned -- --benchmark_repetitions=5 \
+  --benchmark_min_time=0.1s --benchmark_enable_random_interleaving=true
+nix run .#bench-json -- typed_owned all_fields_randomize all_fields \
+  partial_fields_randomize partial_fields id_only -- --benchmark_repetitions=5 \
+  --benchmark_min_time=0.1s --benchmark_enable_random_interleaving=true
+```
+
+The table in the paper uses the median of the ten CPU times per library and
+case, in microseconds per document. The `typed_owned` case implements HOSQ and
+yyjson only. Each implementation produces the same owning HOSQ record type.
