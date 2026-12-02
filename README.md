@@ -882,8 +882,13 @@ together in the reproducible Nix check `nix flake check`
 | **BSON** | [`mongodb/specifications`](https://github.com/mongodb/specifications) BSON corpus (`4597fe9`) | `PyMongo` `bson` (exact wire bytes + decoded values) | 731 canonical and 11 converted documents matched their upstream Extended JSON values, 75 decode errors rejected. HOSQ also rejects 4 noncanonical encodings the corpus permits. 180 text parse cases fall outside the BSON wire API. 20 writer fixtures |
 | **CBOR (RFC 8949)** | [`cbor/test-vectors`](https://github.com/cbor/test-vectors) `appendix_a.json` (`aba89b6`) | Python `cbor2` (bidirectional) | 76 decoded values matched, including the magnitude bytes of two unwrapped bignum tags. Six unsupported encodings were rejected. 4/4 `cbor2` interop |
 | **FlexBuffers** | [Google FlatBuffers Python tests](https://github.com/google/flatbuffers/blob/v25.12.19/tests/py_flexbuffers_test.py), including the golden buffer | Google `flatbuffers.flexbuffers` (bidirectional) | 60 upstream Python tests. HOSQ Reader matched 1,290 distinct wire inputs, and Google decoded HOSQ Writer output for 101 distinct JSON-compatible values. 10/10 local bidirectional cases also passed |
-| **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | 94/94 invalid inputs rejected. Of the 308 valid inputs, 179 match the expected value, 77 are rejected, and 52 lack a single JSON reference value. 5/5 PyYAML interop cases pass |
+| **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | 94/94 invalid inputs rejected. Of the 308 valid inputs, 253 match the expected value, 3 use unsupported standard tags (`!!set`, `!!binary`, `!!omap`), and 52 lack a single JSON reference value. 5/5 PyYAML interop cases pass |
 | **CLI** | — | Cross-format schema parity with JSON / TOML / YAML (`tests/test_cli.cc`) | `9` unit test suites pass (long/short via `t::alias`, clusters, `--no-*`, positionals, dotted nesting, `from_argv`, `--help`) |
+
+The YAML reader folds multiline plain and quoted scalars and supports explicit
+indentation and chomping on literal and folded block scalars. In flow mappings,
+a key with an omitted value decodes as null, so `{enabled}` and `{enabled:}`
+give the same result.
 
 YAML flow sequences support single-pair mappings. For example, `[a: b]`
 decodes as `[{"a": "b"}]`, while `[a:b]` contains the string `a:b`.
@@ -911,7 +916,12 @@ events. Untagged nodes and closing events expose an empty string.
 Both elements decode as `3` and expose the tag `urn:units:meter`. A verbatim
 `!<urn:units:meter>` exposes the same name. Handles apply to one document.
 The defaults expand `!meter` to `!meter` and `!!str` to `tag:yaml.org,2002:str`.
-A document can redefine either handle. The expanded name determines whether
+A document can redefine either handle. The reader records unknown directives
+and YAML 1.x versions other than 1.2 in `ctx.reader_state().warnings` with
+their byte offsets and continues under YAML 1.2 rules. Other major versions
+return `unsupported_feature`.
+
+The expanded name determines whether
 the reader applies a Core type. Unsupported standard types such as
 `tag:yaml.org,2002:timestamp` return `unsupported_feature`.
 
