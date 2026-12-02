@@ -61,15 +61,33 @@ void tree(State& state, std::size_t id) {
       value = std::get<bool>(node.scalar) ? "true" : "false";
     } else if (context == C::datetime) {
       const auto raw = state.input.substr(node.token.offset, node.token.length);
-      if (raw.size() == 10)
-        type = "date-local";
-      else if (raw[2] == ':')
-        type = "time-local";
-      else if (raw.ends_with("z") || raw.ends_with("Z") ||
-               raw.substr(19).find_first_of("+-") != std::string_view::npos)
-        type = "datetime";
-      else
-        type = "datetime-local";
+      state.current = id;
+      state.token = node.token;
+      auto read = [&]<class T>(T temporal, auto format) {
+        if (!hosq::toml::Reader<>{}.read_semantic(state, temporal)) std::exit(3);
+        return format(temporal);
+      };
+      using namespace hosq;
+      switch (detail::classify_temporal(raw)) {
+        case detail::TemporalKind::date:
+          type = "date-local";
+          value = read(LocalDateValue{}, detail::format_local_date);
+          break;
+        case detail::TemporalKind::time:
+          type = "time-local";
+          value = read(LocalTimeValue{}, detail::format_local_time);
+          break;
+        case detail::TemporalKind::local_datetime:
+          type = "datetime-local";
+          value = read(LocalDateTimeValue{}, detail::format_local_datetime);
+          break;
+        case detail::TemporalKind::offset_datetime:
+          type = "datetime";
+          value = read(OffsetDateTimeValue{}, detail::format_offset_datetime);
+          break;
+        case detail::TemporalKind::invalid:
+          std::exit(3);
+      }
     } else {
       std::visit(
           [&](auto scalar) {

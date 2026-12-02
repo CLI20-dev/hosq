@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -622,64 +623,53 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       }
       if (!finish_line()) return false;
 
-      std::size_t block_indent = std::numeric_limits<std::size_t>::max();
-      std::string out;
-      std::size_t trailing_newlines = 0;
+      std::size_t block_indent = 0;
       std::size_t leading_spaces = 0;
-      bool first_line = true;
+      std::size_t breaks = 0;
+      bool previous_indented = false;
+      std::string out;
       while (!eof()) {
         const std::size_t line_start = pos;
-        std::size_t spaces = 0;
-        while (pos < in.size() && in[pos] == ' ') {
-          ++pos;
-          ++spaces;
-        }
-        if (eof() || in[pos] == '\n' || in[pos] == '\r') {
-          if (first_line && spaces > leading_spaces) leading_spaces = spaces;
-          if (consume_eol()) ++trailing_newlines;
+        while (!eof() && peek() == ' ') ++pos;
+        const std::size_t spaces = pos - line_start;
+        const bool blank = eof() || is_break(peek());
+        if (blank && (block_indent == 0 || spaces <= block_indent)) {
+          leading_spaces = std::max(leading_spaces, spaces);
+          (void)consume_eol();
+          ++breaks;
           continue;
         }
-        if (block_indent == std::numeric_limits<std::size_t>::max()) {
-          if (spaces <= parent_indent) {
-            pos = line_start;
-            break;
-          }
+        if (spaces <= parent_indent || (block_indent && spaces < block_indent)) {
+          pos = line_start;
+          break;
+        }
+        if (block_indent == 0) {
           if (leading_spaces > spaces)
             return fail(ErrorCode::invalid_token,
                         "over-indented leading empty line in YAML block scalar");
           block_indent = spaces;
-        } else if (spaces < block_indent) {
-          pos = line_start;
-          break;
         }
+
         const std::size_t content_start = line_start + block_indent;
+        const bool indented = is_blank(in[content_start]);
+        if (folded && !out.empty() && !previous_indented && !indented) {
+          if (breaks == 1)
+            out.push_back(' ');
+          else
+            out.append(breaks - 1, '\n');
+        } else {
+          out.append(breaks, '\n');
+        }
         skip_to_eol();
-        const std::string_view line =
-            in.substr(content_start, pos - content_start);
+        out.append(in.substr(content_start, pos - content_start));
         (void)consume_eol();
-        if (!first_line) {
-          if (trailing_newlines > 0) {
-            for (std::size_t i = 0; i < trailing_newlines; ++i)
-              out.push_back('\n');
-          } else {
-            out.push_back(folded ? ' ' : '\n');
-          }
-        }
-        trailing_newlines = 0;
-        first_line = false;
-        out.append(line);
+        breaks = 1;
+        previous_indented = indented;
       }
-      if (!first_line) {
-        if (chomp == 0) {
-          out.push_back('\n');
-        } else if (chomp > 0) {
-          out.push_back('\n');
-          for (std::size_t i = 0; i < trailing_newlines; ++i)
-            out.push_back('\n');
-        }
-      } else if (chomp > 0) {
-        for (std::size_t i = 0; i < trailing_newlines; ++i) out.push_back('\n');
-      }
+      if (chomp > 0)
+        out.append(breaks, '\n');
+      else if (chomp == 0 && !out.empty())
+        out.push_back('\n');
       emit_pool_string(start, pos - start, out);
       return true;
     }

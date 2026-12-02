@@ -262,7 +262,7 @@
                 clang++ -std=c++20 -O2 -I"$src/include" "$src/tests/json_corpus/probe.cpp" -o json_probe
                 python3 "$src/tests/json_corpus/check.py" ./json_probe ${jsonCorpus}/test_parsing
                 python3 "$src/conformance/check_msgpack.py" ./hosq_probe ${msgpackCorpus}
-                python3 "$src/conformance/check_bson.py" matrix-runners/bson ${bsonCorpus}
+                python3 "$src/conformance/check_bson.py" matrix-runners/bson ./hosq_probe ${bsonCorpus}
                 python3 "$src/tests/support/check_toml_conformance.py" ./toml_conformance ${tomlCorpus}
                 python3 "$src/tests/support/check_writer_interop.py" ./writer_interop
                 python3 "$src/conformance/check_cbor.py" ./hosq_probe ${cborCorpus}

@@ -879,10 +879,10 @@ together in the reproducible Nix check `nix flake check`
 | **JSON** | [`nst/JSONTestSuite`](https://github.com/nst/JSONTestSuite) (`tests/json_corpus/`) | Python `json`, `yyjson` | 318 original inputs checked (95 valid, 188 invalid, 35 implementation-defined), including two duplicate-key policy cases |
 | **TOML 1.0** | [`toml-lang/toml-test`](https://github.com/toml-lang/toml-test) (`ff49d10`) | Python `tomllib` | `208/208` valid accepted, `501/501` invalid rejected (`0` failures); `19` writer fixtures |
 | **MessagePack** | [`kawanet/msgpack-test-suite`](https://github.com/kawanet/msgpack-test-suite) (`e04f6ed`) | Python `msgpack` (exact wire bytes + decoded values) | 233/233 upstream wire encodings matched reference values across 15 groups, plus 49 writer fixtures |
-| **BSON** | [`mongodb/specifications`](https://github.com/mongodb/specifications) BSON corpus (`4597fe9`) | `PyMongo` `bson` (exact wire bytes + decoded values) | 731 canonical and 11 converted documents accepted, 75 decode errors rejected. HOSQ also rejects 4 noncanonical encodings the corpus permits. 180 text parse cases fall outside the BSON wire API. 20 writer fixtures |
-| **CBOR (RFC 8949)** | [`cbor/test-vectors`](https://github.com/cbor/test-vectors) `appendix_a.json` (`aba89b6`) | Python `cbor2` (bidirectional) | `74/74` supported passed (`8` expected-unsupported: bignums, indefinite strings, unassigned simples); `4/4` `cbor2` interop |
+| **BSON** | [`mongodb/specifications`](https://github.com/mongodb/specifications) BSON corpus (`4597fe9`) | `PyMongo` `bson` (exact wire bytes + decoded values) | 731 canonical and 11 converted documents matched their upstream Extended JSON values, 75 decode errors rejected. HOSQ also rejects 4 noncanonical encodings the corpus permits. 180 text parse cases fall outside the BSON wire API. 20 writer fixtures |
+| **CBOR (RFC 8949)** | [`cbor/test-vectors`](https://github.com/cbor/test-vectors) `appendix_a.json` (`aba89b6`) | Python `cbor2` (bidirectional) | 76 decoded values matched, including the magnitude bytes of two unwrapped bignum tags. Six unsupported encodings were rejected. 4/4 `cbor2` interop |
 | **FlexBuffers** | [Google FlatBuffers Python tests](https://github.com/google/flatbuffers/blob/v25.12.19/tests/py_flexbuffers_test.py), including the golden buffer | Google `flatbuffers.flexbuffers` (bidirectional) | 60 upstream Python tests. HOSQ Reader matched 1,290 distinct wire inputs, and Google decoded HOSQ Writer output for 101 distinct JSON-compatible values. 10/10 local bidirectional cases also passed |
-| **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | 94/94 invalid inputs rejected. Of the 308 valid inputs, 118 match the expected value, 138 have a known difference, and 52 lack a single JSON reference value. 5/5 PyYAML interop cases pass |
+| **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | 94/94 invalid inputs rejected. Of the 308 valid inputs, 129 match the expected value, 127 are rejected, and 52 lack a single JSON reference value. 5/5 PyYAML interop cases pass |
 | **CLI** | — | Cross-format schema parity with JSON / TOML / YAML (`tests/test_cli.cc`) | `9` unit test suites pass (long/short via `t::alias`, clusters, `--no-*`, positionals, dotted nesting, `from_argv`, `--help`) |
 
 #### Unified schema-driven round-trip & invalid matrix (`conformance/matrix/`)
@@ -917,11 +917,9 @@ The reproducible checker in [`tests/support`](tests/support) uses
 [`toml-lang/toml-test`](https://github.com/toml-lang/toml-test), pinned for this
 validation to `ff49d109861c1ad25af53f687f2aef19ab650600`.
 It checks the TOML 1.0 list: invalid rejection, valid acceptance, decoded key
-and container/type structure, and string/integer/float/boolean values
-against golden JSON. String comparisons use the owned `read_string` API.
-This corpus checker does not compare decoded calendar field values; those
-codecs have separate unit tests. This is not a claim of full calendar-value
-conformance.
+and container/type structure, and scalar values against golden JSON. The checker
+reads 47 calendar values in 19 upstream fixtures through the typed temporal API and compares local dates,
+times, fractional seconds and UTC offsets. Strings use the owned `read_string` API.
 
 With that corpus checked out in `/tmp/hosq-toml-test`:
 
