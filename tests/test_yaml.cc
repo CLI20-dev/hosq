@@ -90,6 +90,31 @@ TEST(YamlReader, FlowSyntaxAndQuotedStrings) {
   EXPECT_FALSE((*doc.flag).value());
 }
 
+TEST(YamlReader, ExplicitKeysPreserveSiblingIndentation) {
+  struct Row {
+    types::Null<"missing"> missing;
+    types::Int64<"present"> present;
+  };
+  types::value::Array<
+      Elem<scan::object | decode::to<Row> | store::assign, encode::value>>
+      rows;
+  const auto err = parse<yaml::Reader<>>(rows,
+                                         "- ? missing\n"
+                                         "  # no value for missing\n"
+                                         "  ? 'present'\n"
+                                         "  : 42\n");
+  ASSERT_FALSE(err) << err.detail;
+  ASSERT_EQ(rows.value().size(), 1U);
+  EXPECT_EQ(*rows.value()[0].missing, nullptr);
+  EXPECT_EQ(*rows.value()[0].present, 42);
+}
+
+TEST(YamlReader, EmptyExplicitKeyAtEndOfInput) {
+  types::value::Mapping<types::value::Null, types::value::Null> mapping;
+  ASSERT_FALSE(parse<yaml::Reader<>>(mapping, "?"));
+  EXPECT_EQ(mapping.value().size(), 1U);
+}
+
 TEST(YamlReader, BlockScalarsLiteralAndFolded) {
   struct BlockDoc {
     types::String<"lit"> lit;

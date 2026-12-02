@@ -210,9 +210,9 @@ struct Case_JsonRootArrayOfObjects_Elem_14 {
 };
 
 struct Case_TomlSpecialKeysAndTables_15_nested_3_16 {
-  t::String<"\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x82\xad\xe3\x83\xbc",
+  t::String<"\346\227\245\346\234\254\350\252\236\343\202\255\343\203\274A",
             t::allow_missing>
-      ______0;
+      _____A_0;
   t::Int64<"count", t::allow_missing> count_1;
 };
 

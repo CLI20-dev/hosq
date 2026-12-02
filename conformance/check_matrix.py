@@ -82,7 +82,7 @@ def required_capabilities(schema: dict[str, Any], data: Any, is_root: bool = Tru
     """Derive format-independent data-model capabilities required by a case."""
     req: set[str] = set()
     kind = schema["type"]
-    if is_root and kind != "object":
+    if is_root and kind not in ("object", "mapping"):
         req.add("non_object_root")
     if kind == "null":
         req.add("null")
@@ -292,6 +292,17 @@ def semantic_equal(expected: Any, actual: Any, path: str = "$") -> str | None:
     return f"{path}: unsupported expected type {type(expected)}"
 
 
+def check_rejection(runner: str, fmt: str, target: str, payload: bytes) -> str | None:
+    proc = subprocess.run([runner, fmt, target], input=payload, capture_output=True)
+    # matrix_runner returns 2 only when hosq::parse rejects the input.
+    if proc.returncode == 2:
+        return None
+    if proc.returncode == 0:
+        return f"{target} accepted the input"
+    detail = proc.stderr.decode("utf-8", errors="replace").strip()
+    return f"{target} exited with {proc.returncode}, expected decode rejection (2): {detail}"
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print("usage: check_matrix.py <matrix_runner_bin> [cases.json]", file=sys.stderr)
@@ -378,14 +389,9 @@ def main() -> int:
                 failures.append(f"[{fmt}] {iid}: reference encode failed: {exc}")
                 schema_inv_fail[fmt] += 1
                 continue
-            proc = subprocess.run(
-                [runner_bin, fmt, target],
-                input=encoded_in,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            if proc.returncode == 0:
-                failures.append(f"[{fmt}] {iid}: expected schema decode error on {target}, but succeeded")
+            error = check_rejection(runner_bin, fmt, target, encoded_in)
+            if error is not None:
+                failures.append(f"[{fmt}] {iid}: {error}")
                 schema_inv_fail[fmt] += 1
             else:
                 schema_inv_pass[fmt] += 1
@@ -397,14 +403,9 @@ def main() -> int:
         iid = inv["id"]
         fmt = inv["format"]
         raw = bytes.fromhex(inv["hex"])
-        proc = subprocess.run(
-            [runner_bin, fmt, "__validate__"],
-            input=raw,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        if proc.returncode == 0:
-            failures.append(f"[{fmt}] {iid}: expected wire/syntax error, but __validate__ accepted")
+        error = check_rejection(runner_bin, fmt, "__validate__", raw)
+        if error is not None:
+            failures.append(f"[{fmt}] {iid}: {error}")
             wire_inv_fail[fmt] += 1
         else:
             wire_inv_pass[fmt] += 1

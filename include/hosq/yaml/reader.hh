@@ -541,7 +541,6 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           if (c == '\r' && pos < in.size() && in[pos] == '\n') ++pos;
           std::size_t newlines = 1;
           while (pos < in.size()) {
-            const std::size_t saved = pos;
             while (pos < in.size() && (in[pos] == ' ' || in[pos] == '\t')) ++pos;
             if (pos < in.size() && (in[pos] == '\n' || in[pos] == '\r')) {
               if (in[pos] == '\r' && pos + 1 < in.size() && in[pos + 1] == '\n')
@@ -551,7 +550,6 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
               ++newlines;
               continue;
             }
-            (void)saved;
             break;
           }
           if (newlines == 1)
@@ -897,8 +895,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
             (void)consume_eol();
           } else if (at_seq_item()) {
             if (!parse_block_seq(item_indent, depth + 1)) return false;
-          } else if (find_mapping_colon() !=
-                     std::numeric_limits<std::size_t>::max()) {
+          } else if (at_explicit_key() ||
+                     find_mapping_colon() !=
+                         std::numeric_limits<std::size_t>::max()) {
             if (!parse_block_map(item_indent, depth + 1)) return false;
           } else {
             if (!parse_inline_scalar(seq_indent)) return false;
@@ -944,18 +943,18 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         if (at_explicit_key()) {
           ++pos;
           skip_inline_spaces();
-          if (in[pos] == '"') {
-            if (!parse_double_quoted()) return false;
-            skip_inline_spaces();
-            if (pos < in.size() && in[pos] == '#') skip_to_eol();
-            (void)consume_eol();
-          } else if (in[pos] == '\'') {
-            if (!parse_single_quoted()) return false;
-            skip_inline_spaces();
-            if (pos < in.size() && in[pos] == '#') skip_to_eol();
-            (void)consume_eol();
-          } else if (eof() || consume_eol()) {
+          if (peek() == '#') skip_to_eol();
+          if (eof() || consume_eol()) {
             emit_null(pos);
+          } else if (in[pos] == '"' || in[pos] == '\'') {
+            if (!(in[pos] == '"' ? parse_double_quoted()
+                                 : parse_single_quoted()))
+              return false;
+            skip_inline_spaces();
+            if (peek() == '#') skip_to_eol();
+            if (!eof() && !consume_eol())
+              return fail(ErrorCode::unexpected_token,
+                          "expected end of YAML explicit key");
           } else {
             const std::size_t kstart = pos;
             while (pos < in.size() && in[pos] != '\n' && in[pos] != '\r' &&
@@ -968,11 +967,13 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
             if (!emit_typed_plain(kstart, in.substr(kstart, kend - kstart)))
               return false;
           }
+          const std::size_t value_line = pos;
           const std::size_t val_indent = skip_trivia_and_indent();
           if (s.failure) return false;
           if (eof() || val_indent != map_indent || in[pos] != ':' ||
               (pos + 1 < in.size() && in[pos + 1] != ' ' &&
                in[pos + 1] != '\n' && in[pos + 1] != '\r')) {
+            pos = value_line;
             emit_null(pos);
             continue;
           }

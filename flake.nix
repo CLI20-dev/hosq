@@ -211,15 +211,18 @@
               {
                 nativeBuildInputs = [
                   pkgs.llvmPackages.libcxxClang
+                  clangTools
                   conformancePython
                 ];
                 src = ./.;
               }
               ''
+                python3 "$src/conformance/gen_matrix.py" --output matrix_runner.cpp
+                diff -u "$src/conformance/matrix/matrix_runner.cpp" matrix_runner.cpp
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/toml_conformance.cpp" -o toml_conformance
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/writer_interop.cpp" -o writer_interop
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/conformance/probe.cpp" -o hosq_probe
-                clang++ -std=c++20 -O1 -I"$src/include" "$src/conformance/matrix/matrix_runner.cpp" -o hosq_matrix_runner
+                clang++ -std=c++20 -O1 -I"$src/include" matrix_runner.cpp -o hosq_matrix_runner
                 python3 "$src/tests/support/check_toml_conformance.py" ./toml_conformance ${tomlCorpus}
                 python3 "$src/tests/support/check_writer_interop.py" ./writer_interop
                 python3 "$src/conformance/check_cbor.py" ./hosq_probe ${cborCorpus}
