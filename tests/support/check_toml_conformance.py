@@ -3,13 +3,13 @@
 
 Checks every invalid input is rejected, every valid input is accepted, and
 valid key/container/type structure plus string/integer/float/boolean values match
-its golden JSON. Date/time values are intentionally excluded: HOSQ
-has no calendar conversion schema. Strings use the owned read_string API.
+its golden JSON. Calendar and offset fields retain nanosecond precision. Strings use the owned read_string API.
 No corpus is downloaded by this script; pass a pinned toml-lang/toml-test tree.
 """
 import argparse
 import json
 import math
+import re
 from pathlib import Path
 import subprocess
 
@@ -21,7 +21,11 @@ def normalized(value):
         if set(value) == {"type", "value"} and isinstance(value["type"], str):
             kind, data = value["type"], value["value"]
             if kind in {"date-local", "time-local", "datetime", "datetime-local"}:
-                return kind, "raw"
+                # Fractional trailing zeros and known UTC offset spellings are equivalent.
+                data = re.sub(r"\.(\d+)", lambda m: ("." + m[1].rstrip("0")).rstrip("."), data)
+                if data.endswith("+00:00"):
+                    data = data[:-6] + "Z"
+                return kind, data
             if kind == "integer":
                 return kind, int(data)
             if kind == "float":
@@ -56,7 +60,7 @@ def main():
         elif expected_valid:
             expected = json.loads((tests / path).with_suffix(".json").read_text())
             if normalized(actual["tree"]) != normalized(expected):
-                failures.append(f"{path}: key/type/numeric structure differs")
+                failures.append(f"{path}: decoded type or value differs")
     expected_count = sum(line.endswith(".toml") for line in files.splitlines())
     if valid + invalid != expected_count:
         failures.append(f"case count differs: {valid + invalid} != {expected_count}")

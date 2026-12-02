@@ -12,12 +12,9 @@ import sys
 
 import cbor2
 
-# Vectors intentionally unsupported by hosq::cbor::Reader (e.g. bignums beyond
-# int64/uint64, indefinite-length byte/text strings, non-standard simple values).
+# Only these Appendix A inputs may return an ordinary decode rejection.
 EXPECTED_UNSUPPORTED_HEX = {
     "3bffffffffffffffff",  # -18446744073709551616 (below int64 min)
-    "c249010000000000000000",  # tag(2) bignum
-    "c349010000000000000000",  # tag(3) negative bignum
     "5f42010243030405ff",  # indefinite byte string
     "7f657374726561646d696e67ff",  # indefinite text string
     "f0",  # simple(16)
@@ -54,13 +51,6 @@ def equal(actual, expected):
     if isinstance(expected, cbor2.CBORTag):
         # hosq unwraps semantic tags to their underlying value.
         return equal(actual, expected.value)
-    if type(expected).__name__ == "datetime":
-        # cbor2 decodes tag 0/1 to datetime; hosq unwraps to string or epoch number.
-        if isinstance(actual, str):
-            return True
-        if isinstance(actual, (int, float)):
-            return math.isclose(float(actual), expected.timestamp(), rel_tol=0, abs_tol=1e-6)
-        return False
     if expected is cbor2.undefined:
         return actual is None
     if isinstance(expected, dict):
@@ -110,18 +100,17 @@ def main():
         hx = vec["hex"]
         raw = bytes.fromhex(hx)
         res = run_probe(probe, "cbor-decode", raw)
-        if hx in EXPECTED_UNSUPPORTED_HEX:
-            # Must reject cleanly (no crash) or decode if supported.
-            if res.returncode < 0:
-                failures.append((hx, f"crashed with signal {-res.returncode}"))
-            else:
-                unsupported += 1
+        if res.returncode == 1 and hx in EXPECTED_UNSUPPORTED_HEX:
+            unsupported += 1
             continue
         if res.returncode != 0:
-            failures.append((hx, f"decode failed: {res.stderr.decode().strip()}"))
+            failures.append((hx, f"decode exited {res.returncode}: {res.stderr.decode().strip()}"))
             continue
         actual = untag(json.loads(res.stdout.decode()))
-        expected = cbor2.loads(raw)
+        # Appendix A encodes tags 0..3 in one byte. HOSQ exposes the
+        # underlying text, epoch number or magnitude bytes without the tag.
+        payload = raw[1:] if raw[0] in (0xc0, 0xc1, 0xc2, 0xc3) else raw
+        expected = cbor2.loads(payload)
         if not equal(actual, expected):
             failures.append((hx, f"mismatch: actual={actual!r} expected={expected!r}"))
             continue

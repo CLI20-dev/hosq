@@ -90,6 +90,31 @@ TEST(YamlReader, FlowSyntaxAndQuotedStrings) {
   EXPECT_FALSE((*doc.flag).value());
 }
 
+TEST(YamlReader, ExplicitKeysPreserveSiblingIndentation) {
+  struct Row {
+    types::Null<"missing"> missing;
+    types::Int64<"present"> present;
+  };
+  types::value::Array<
+      Elem<scan::object | decode::to<Row> | store::assign, encode::value>>
+      rows;
+  const auto err = parse<yaml::Reader<>>(rows,
+                                         "- ? missing\n"
+                                         "  # no value for missing\n"
+                                         "  ? 'present'\n"
+                                         "  : 42\n");
+  ASSERT_FALSE(err) << err.detail;
+  ASSERT_EQ(rows.value().size(), 1U);
+  EXPECT_EQ(*rows.value()[0].missing, nullptr);
+  EXPECT_EQ(*rows.value()[0].present, 42);
+}
+
+TEST(YamlReader, EmptyExplicitKeyAtEndOfInput) {
+  types::value::Mapping<types::value::Null, types::value::Null> mapping;
+  ASSERT_FALSE(parse<yaml::Reader<>>(mapping, "?"));
+  EXPECT_EQ(mapping.value().size(), 1U);
+}
+
 TEST(YamlReader, BlockScalarsLiteralAndFolded) {
   struct BlockDoc {
     types::String<"lit"> lit;
@@ -111,6 +136,21 @@ TEST(YamlReader, BlockScalarsLiteralAndFolded) {
   EXPECT_EQ(*doc.lit, "line1\nline2\n");
   EXPECT_EQ(*doc.strip, "no_newline");
   EXPECT_EQ(*doc.fold, "hello world");
+}
+
+TEST(YamlReader, BlockScalarBreaksAndIndentedLines) {
+  struct Text {
+    types::String<"literal"> literal;
+    types::String<"folded"> folded;
+  };
+  const std::string_view input =
+      "literal: |+\r\n\r\n  a\r\n   \r\n  b\r\n\r\n"
+      "folded: >-\n  a\n  b\n\n  c\n    indented\n  d\n\n";
+  Text doc;
+  const auto err = decode_document_into<yaml::Reader<>>(doc, input);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.literal, "\na\n \nb\n\n");
+  EXPECT_EQ(*doc.folded, "a b\nc\n  indented\nd");
 }
 
 TEST(YamlReader, CompactSequenceOfMappingsAndProjectionSkip) {

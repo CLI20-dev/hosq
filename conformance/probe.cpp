@@ -1,8 +1,10 @@
-// Standalone conformance probe for CBOR, FlexBuffers, and YAML.
-// Kept outside tests/ so external conformance corpora stay decoupled from unit
-// tests. Modes:
+// Standalone conformance probe for BSON, CBOR, FlexBuffers, MessagePack, and
+// YAML. Kept outside tests/ so external conformance corpora stay decoupled from
+// unit tests. Modes:
+//   bson-decode
 //   cbor-decode | cbor-encode
 //   flexbuffers-decode | flexbuffers-encode
+//   msgpack-decode
 //   yaml-decode | yaml-encode
 #include <cmath>
 #include <cstdint>
@@ -10,16 +12,19 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "hosq/bson/reader.hh"
 #include "hosq/cbor/reader.hh"
 #include "hosq/cbor/writer.hh"
 #include "hosq/flexbuffers/reader.hh"
 #include "hosq/flexbuffers/writer.hh"
 #include "hosq/hosq.hh"
 #include "hosq/json/simple_reader.hh"
+#include "hosq/msgpack/reader.hh"
 #include "hosq/yaml/reader.hh"
 #include "hosq/yaml/writer.hh"
 
@@ -75,7 +80,7 @@ void write_json_string(std::string& out, std::string_view sv) {
   out.push_back('"');
 }
 
-void write_hex(std::string& out, const std::vector<std::byte>& bytes) {
+void write_hex(std::string& out, std::span<const std::byte> bytes) {
   static constexpr char hex[] = "0123456789abcdef";
   out.push_back('"');
   for (std::byte b : bytes) {
@@ -84,6 +89,50 @@ void write_hex(std::string& out, const std::vector<std::byte>& bytes) {
     out.push_back(hex[u & 0x0f]);
   }
   out.push_back('"');
+}
+
+auto emit_bson_extension(bson::Reader<>& reader, bson::Reader<>::state_type& s,
+                         std::string& out) -> bool {
+  switch (s.scalar_marker) {
+    case 0x07: {
+      ObjectIdValue id;
+      if (!reader.read_semantic(s, id)) return false;
+      out += "{\"t\":\"oid\",\"v\":";
+      write_hex(out, id.bytes);
+      break;
+    }
+    case 0x09: {
+      InstantValue time;
+      if (!reader.read_semantic(s, time)) return false;
+      out += "{\"t\":\"instant\",\"v\":[" + std::to_string(time.seconds) + "," +
+             std::to_string(time.nanoseconds) + "]";
+      break;
+    }
+    case 0x11: {
+      BsonTimestampValue timestamp;
+      if (!reader.read_semantic(s, timestamp)) return false;
+      out += "{\"t\":\"timestamp\",\"v\":[" + std::to_string(timestamp.seconds) +
+             "," + std::to_string(timestamp.increment) + "]";
+      break;
+    }
+    case 0x13: {
+      Decimal128Value decimal;
+      if (!reader.read_semantic(s, decimal)) return false;
+      out += "{\"t\":\"decimal128\",\"v\":";
+      write_hex(out, decimal.bytes);
+      break;
+    }
+    default: {
+      // The BSON reader exposes the remaining extension types as opaque tokens.
+      auto payload = s.input.substr(s.token.offset, s.token.length);
+      out += "{\"t\":\"opaque\",\"marker\":" + std::to_string(s.scalar_marker) +
+             ",\"v\":";
+      write_hex(out, std::as_bytes(std::span(payload)));
+      break;
+    }
+  }
+  out.push_back('}');
+  return true;
 }
 
 template <class Reader>
@@ -147,14 +196,42 @@ auto emit_value(Reader& reader, typename Reader::state_type& s, std::string& out
     if (!reader.read_bytes(s, bv)) return false;
     out += "{\"t\":\"bytes\",\"v\":";
     write_hex(out, bv.value);
+    if constexpr (std::same_as<Reader, bson::Reader<>>)
+      out += ",\"subtype\":" + std::to_string(bv.subtype);
     out.push_back('}');
     return true;
+  }
+  if constexpr (std::same_as<Reader, bson::Reader<>>) {
+    if (ctx == C::extension) return emit_bson_extension(reader, s, out);
+  }
+  if constexpr (std::same_as<Reader, msgpack::Reader<>>) {
+    if (ctx == C::extension) {
+      ExtensionValue ext;
+      if (!reader.read_semantic(s, ext)) return false;
+      if (ext.type == -1) {
+        InstantValue timestamp;
+        if (!reader.read_semantic(s, timestamp)) return false;
+        out += "{\"t\":\"timestamp\",\"v\":[" +
+               std::to_string(timestamp.seconds) + "," +
+               std::to_string(timestamp.nanoseconds) + "]}";
+      } else {
+        out += "{\"t\":\"ext\",\"v\":[" + std::to_string(ext.type) + ",";
+        write_hex(out, ext.payload);
+        out += "]}";
+      }
+      return true;
+    }
   }
   if (ctx == C::number) {
     SemanticNumber num;
     if (!reader.read_semantic(s, num)) return false;
     if (const auto* iv = std::get_if<std::int64_t>(&num.value)) {
-      out += "{\"t\":\"int\",\"v\":";
+      if constexpr (std::same_as<Reader, bson::Reader<>>) {
+        out += s.scalar_marker == 0x10 ? "{\"t\":\"int32\",\"v\":"
+                                       : "{\"t\":\"int64\",\"v\":";
+      } else {
+        out += "{\"t\":\"int\",\"v\":";
+      }
       out += std::to_string(*iv);
       out.push_back('}');
       return true;
@@ -174,7 +251,10 @@ auto emit_value(Reader& reader, typename Reader::state_type& s, std::string& out
       } else {
         char buf[64];
         const auto res = std::to_chars(buf, buf + sizeof(buf), *dv);
-        out.append(buf, static_cast<std::size_t>(res.ptr - buf));
+        if (*dv == 0 && std::signbit(*dv))
+          out += "-0.0";
+        else
+          out.append(buf, static_cast<std::size_t>(res.ptr - buf));
       }
       out.push_back('}');
       return true;
@@ -312,12 +392,14 @@ int main(int argc, char** argv) {
   }
   const std::string_view mode = argv[1];
   const std::string input = read_stdin();
+  if (mode == "bson-decode") return run_decode<bson::Reader<>>(input);
   if (mode == "cbor-decode") return run_decode<cbor::Reader<>>(input);
   if (mode == "cbor-encode") return run_encode<cbor::Writer<>>(input);
   if (mode == "flexbuffers-decode")
     return run_decode<flexbuffers::Reader<>>(input);
   if (mode == "flexbuffers-encode")
     return run_encode<flexbuffers::Writer<>>(input);
+  if (mode == "msgpack-decode") return run_decode<msgpack::Reader<>>(input);
   if (mode == "yaml-decode") return run_decode<yaml::Reader<>>(input);
   if (mode == "yaml-encode") return run_encode<yaml::Writer<>>(input);
   std::cerr << "unknown mode: " << mode << '\n';
