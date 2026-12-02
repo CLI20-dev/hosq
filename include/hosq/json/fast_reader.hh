@@ -713,12 +713,14 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
           if (meta::match_terminated<'"'>(
                   std::string_view(first, st.end - first), handlers, commit))
             return true;
+          const char* end = plain_key_end(first, st.end);
+          if (end == st.end || *end != '"') break;
           if constexpr (DeferredKey) {
             // Only the standard skip pair permits bypassing its callbacks.
             // Continue at the next key; a final member or uncertain prefix
             // stays on the ordinary path, including its exact error handling.
             if constexpr (builtin_member_skip()) {
-              if (try_skip_scalar_member(st)) continue;
+              if (try_skip_scalar_member(st, end + 1)) continue;
             }
           } else {
             (void)scan_key();
@@ -727,7 +729,17 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
         }
       }
     }
-    return meta::match(scan_key(), handlers);
+    const std::string_view raw = scan_key();
+    if (raw.find('\\') == std::string_view::npos) {
+      return meta::match(raw, handlers);
+    }
+    std::string unescaped;
+    if (!string_codec::unescape_json_string(raw, unescaped)) {
+      report_error(st, {ErrorCode::invalid_escape, st.current.offset,
+                        "invalid JSON member name"});
+      return false;
+    }
+    return meta::match(unescaped, handlers);
   }
 
   static HOSQ_ALWAYS_INLINE auto is_round_to_nearest() noexcept -> bool {
@@ -1100,10 +1112,14 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
   static constexpr auto kNoneCtx =
       static_cast<std::uint8_t>(JsonTokenContext::none);
 
-  HOSQ_ALWAYS_INLINE bool try_skip_scalar_member(state_type& st) const noexcept {
-    const char* p = string_end(st.begin + st.current.offset, st.end);
-    if (p == st.end) return false;
-    ++p;
+  static auto plain_key_end(const char* first, const char* end) noexcept -> const
+      char* {
+    return first + string_codec::find_plain_prefix_simd<true>(
+                       first, static_cast<std::size_t>(end - first));
+  }
+
+  HOSQ_ALWAYS_INLINE bool try_skip_scalar_member(state_type& st,
+                                                 const char* p) const noexcept {
     if (!skip_whitespace(p, st.end) || *p != ':') return false;
     ++p;
     if (!skip_whitespace(p, st.end)) return false;
@@ -3087,8 +3103,10 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
             return false;
           }
         } else if constexpr (SkipUnknown && Reader::builtin_member_skip()) {
-          const char* key_end = Reader::string_end(cur.key, cur.end);
-          if (key_end == cur.end) {
+          const char* key_end = Reader::plain_key_end(cur.key, cur.end);
+          // An escaped spelling may name a projected field. Resume ordinary
+          // key dispatch before consuming this member.
+          if (key_end == cur.end || *key_end != '"') {
             cur.sync_state(reader, state);
             return false;
           }

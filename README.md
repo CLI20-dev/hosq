@@ -190,6 +190,11 @@ it adds no new matching or rollback policy. Low-level `Elem`, `Entry`, and
 `Key` remain available unchanged. See [Advanced: custom pipelines](#advanced-custom-pipelines)
 for the all-`Try` aggregate dispatch contract.
 
+JSON constant keys and aliases use the decoded member name. For example,
+`t::Uint64<"id">` matches both `"id"` and `"\u0069d"` on the wire. A literal
+backslash in a member name is written once in a C++ raw string, as in
+`Key<R"(a\b)">` for the JSON member `"a\\b"`.
+
 Numeric encoders pass their arithmetic storage directly to `encode::value`.
 The existing `decode::number<T>` and `encode::number<T>` retain their previous
 behavior: in particular, native
@@ -871,14 +876,34 @@ together in the reproducible Nix check `nix flake check`
 
 | Format | External Spec Corpus | Independent Reference Interop | Latest Verified Result |
 | --- | --- | --- | --- |
-| **JSON** | [`nst/JSONTestSuite`](https://github.com/nst/JSONTestSuite) (`tests/json_corpus/`) | Python `json`, `yyjson` | Strict corpus & writer checks pass |
+| **JSON** | [`nst/JSONTestSuite`](https://github.com/nst/JSONTestSuite) (`tests/json_corpus/`) | Python `json`, `yyjson` | 318 original inputs checked (95 valid, 188 invalid, 35 implementation-defined), including two duplicate-key policy cases |
 | **TOML 1.0** | [`toml-lang/toml-test`](https://github.com/toml-lang/toml-test) (`ff49d10`) | Python `tomllib` | `208/208` valid accepted, `501/501` invalid rejected (`0` failures); `19` writer fixtures |
-| **MessagePack** | — | Python `msgpack` (exact wire bytes + decoded values) | `49` writer fixtures + unit tests pass |
-| **BSON** | — | `PyMongo` `bson` (exact wire bytes + decoded values) | `20` writer fixtures + unit tests pass |
-| **CBOR (RFC 8949)** | [`cbor/test-vectors`](https://github.com/cbor/test-vectors) `appendix_a.json` (`aba89b6`) | Python `cbor2` (bidirectional) | `74/74` supported passed (`8` expected-unsupported: bignums, indefinite strings, unassigned simples); `4/4` `cbor2` interop |
-| **FlexBuffers** | — | Google `flatbuffers.flexbuffers` (bidirectional) | `10/10` bidirectional interop cases pass |
-| **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | `5/5` `PyYAML` interop; `105` single-doc suite matches, `61/94` error cases rejected, `0` crashes (anchors/aliases, custom tags, multi-doc streams currently unsupported) |
+| **MessagePack** | [`kawanet/msgpack-test-suite`](https://github.com/kawanet/msgpack-test-suite) (`e04f6ed`) | Python `msgpack` (exact wire bytes + decoded values) | 233/233 upstream wire encodings matched reference values across 15 groups, plus 49 writer fixtures |
+| **BSON** | [`mongodb/specifications`](https://github.com/mongodb/specifications) BSON corpus (`4597fe9`) | `PyMongo` `bson` (exact wire bytes + decoded values) | 731 canonical and 11 converted documents matched their upstream Extended JSON values, 75 decode errors rejected. HOSQ also rejects 4 noncanonical encodings the corpus permits. 180 text parse cases fall outside the BSON wire API. 20 writer fixtures |
+| **CBOR (RFC 8949)** | [`cbor/test-vectors`](https://github.com/cbor/test-vectors) `appendix_a.json` (`aba89b6`) | Python `cbor2` (bidirectional) | 76 decoded values matched, including the magnitude bytes of two unwrapped bignum tags. Six unsupported encodings were rejected. 4/4 `cbor2` interop |
+| **FlexBuffers** | [Google FlatBuffers Python tests](https://github.com/google/flatbuffers/blob/v25.12.19/tests/py_flexbuffers_test.py), including the golden buffer | Google `flatbuffers.flexbuffers` (bidirectional) | 60 upstream Python tests. HOSQ Reader matched 1,290 distinct wire inputs, and Google decoded HOSQ Writer output for 101 distinct JSON-compatible values. 10/10 local bidirectional cases also passed |
+| **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | 94/94 invalid inputs rejected. Of the 308 valid inputs, 129 match the expected value, 127 are rejected, and 52 lack a single JSON reference value. 5/5 PyYAML interop cases pass |
 | **CLI** | — | Cross-format schema parity with JSON / TOML / YAML (`tests/test_cli.cc`) | `9` unit test suites pass (long/short via `t::alias`, clusters, `--no-*`, positionals, dotted nesting, `from_argv`, `--help`) |
+
+#### Unified schema-driven round-trip & invalid matrix (`conformance/matrix/`)
+
+The corpus checks above feed each original input to its format's reader. The matrix asks a different question. Given a value and its C++ schema, can each format carry that value through **reference encode → HOSQ read → HOSQ write → reference decode**? It also checks schema and wire errors. For example, YAML indentation is tested with the original YAML input. The same value represented as a C++ struct can also exercise JSON and BSON in the matrix.
+
+The matrix has 276 valid cases, including 258 imported from seven pinned suites. The importer selects representative schema shapes among values it can map to C++ types. Each column counts the cases that the format and reference codec can represent. Nix regenerates the imported cases and C++ runner during the check.
+
+| Suite | json | toml | msgpack | bson | cbor | flexbuffers | yaml |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `core` | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| `json-suite` | 23/23 | 8/8 (15 skip) | 23/23 | 9/9 (14 skip) | 23/23 | 22/22 (1 skip) | 23/23 |
+| `toml-suite` | 110/110 | 110/110 | 110/110 | 110/110 | 110/110 | 102/102 (8 skip) | 110/110 |
+| `cbor-suite` | 8/8 (4 skip) | 4/4 (8 skip) | 12/12 | 5/5 (7 skip) | 12/12 | 9/9 (3 skip) | 10/10 (2 skip) |
+| `msgpack-suite` | 10/10 (1 skip) | 6/6 (5 skip) | 11/11 | 6/6 (5 skip) | 11/11 | 11/11 | 10/10 (1 skip) |
+| `bson-suite` | 9/9 (2 skip) | 8/8 (3 skip) | 11/11 | 11/11 | 11/11 | 11/11 | 9/9 (2 skip) |
+| `yaml-suite` | 76/76 (1 skip) | 39/39 (38 skip) | 77/77 | 46/46 (31 skip) | 77/77 | 77/77 | 77/77 |
+| `flexbuffers-suite` | 23/23 (3 skip) | 5/5 (21 skip) | 26/26 | 10/10 (16 skip) | 26/26 | 24/24 (2 skip) | 23/23 (3 skip) |
+| **Valid Total** | **265/265** (11 skip) | **186/186** (90 skip) | **276/276** | **203/203** (73 skip) | **276/276** | **262/262** (14 skip) | **268/268** (8 skip) |
+| **Schema Invalid** | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| **Wire Invalid** | 8/8 | 8/8 | 3/3 | 8/8 | 3/3 | 2/2 | 2/2 |
 
 To run all external conformance and interoperability checks via Nix:
 
@@ -892,11 +917,9 @@ The reproducible checker in [`tests/support`](tests/support) uses
 [`toml-lang/toml-test`](https://github.com/toml-lang/toml-test), pinned for this
 validation to `ff49d109861c1ad25af53f687f2aef19ab650600`.
 It checks the TOML 1.0 list: invalid rejection, valid acceptance, decoded key
-and container/type structure, and string/integer/float/boolean values
-against golden JSON. String comparisons use the owned `read_string` API.
-This corpus checker does not compare decoded calendar field values; those
-codecs have separate unit tests. This is not a claim of full calendar-value
-conformance.
+and container/type structure, and scalar values against golden JSON. The checker
+reads 47 calendar values in 19 upstream fixtures through the typed temporal API and compares local dates,
+times, fractional seconds and UTC offsets. Strings use the owned `read_string` API.
 
 With that corpus checked out in `/tmp/hosq-toml-test`:
 
@@ -940,7 +963,7 @@ boundary tests. Semantic equality is checked rather than requiring the same
 formatting or integer-width choices on re-encoding. The fixtures are hand-authored
 or constructed directly from the wire specifications, not generated by HOSQ.
 
-For the official TOML 1.0 corpus and independent writer checks, use:
+To run the CMake tests in the conformance shell and the external suites, use:
 
 ```sh
 nix develop path:.#conformance --command cmake -S . -B build-conformance -DCXX_HOSQ_ENABLE_TEST=ON
@@ -950,21 +973,16 @@ nix build path:.#checks.aarch64-darwin.format-conformance
 ```
 
 Replace `aarch64-darwin` with the current Nix system on other hosts. The last
-command runs the TOML corpus checker and independent MessagePack/BSON/TOML/JSON
-writer checker; it is also available through `nix flake check path:.`.
-`path:.` includes local untracked implementation files during development.
+command runs the external checks listed above. It is also available through
+`nix flake check path:.`. The `path:.` form includes local untracked files.
 
-Nix fetches `toml-lang/toml-test` at the revision and content hash in [`flake.nix`](flake.nix)
-into its store. No corpus files, Git history, global-profile installs or test-time
-network downloads are needed. The first Nix setup needs network access; later
-runs reuse the store. Update both the revision and hash intentionally when
-updating the corpus. Plain CMake remains offline and dependency-light; the TOML
-corpus test is added only when `HOSQ_TOML_CORPUS` is supplied as an environment
+Nix fetches the six suites at the revisions in
+[`conformance/sources.json`](conformance/sources.json) with the content hashes
+in [`flake.nix`](flake.nix). The FlexBuffers tests and golden buffer come from the
+FlatBuffers source in the locked nixpkgs. Tests read these inputs from the Nix
+store and can run offline once the inputs are present. Plain CMake adds the TOML
+corpus test only when `HOSQ_TOML_CORPUS` is supplied as an environment
 variable or CMake cache path. The conformance shell sets it automatically.
-
-Only TOML currently uses an upstream official corpus. BSON and MessagePack use
-the local file fixtures and independent codec checks; this does not claim full
-upstream corpus coverage for those formats.
 
 ## Benchmarks
 

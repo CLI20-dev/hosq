@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -104,9 +105,18 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     char* end = res.ptr;
     const std::string_view text(buf.data(),
                                 static_cast<std::size_t>(end - buf.data()));
-    if (text.find_first_of(".eE") == std::string_view::npos) {
-      *end++ = '.';
-      *end++ = '0';
+    if (text.find('.') == std::string_view::npos) {
+      const auto exp_pos = text.find_first_of("eE");
+      if (exp_pos == std::string_view::npos) {
+        *end++ = '.';
+        *end++ = '0';
+      } else {
+        std::memmove(buf.data() + exp_pos + 2, buf.data() + exp_pos,
+                     static_cast<std::size_t>(end - (buf.data() + exp_pos)));
+        buf[exp_pos] = '.';
+        buf[exp_pos + 1] = '0';
+        end += 2;
+      }
     }
     return this->append(
                {buf.data(), static_cast<std::size_t>(end - buf.data())}) &&
@@ -136,7 +146,10 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if (s.empty()) return false;
     if (s == "true" || s == "false" || s == "null" || s == "True" ||
         s == "False" || s == "Null" || s == "TRUE" || s == "FALSE" ||
-        s == "NULL" || s == "~")
+        s == "NULL" || s == "~" || s == "yes" || s == "no" || s == "Yes" ||
+        s == "No" || s == "YES" || s == "NO" || s == "on" || s == "off" ||
+        s == "On" || s == "Off" || s == "ON" || s == "OFF" || s == "y" ||
+        s == "n" || s == "Y" || s == "N")
       return false;
     const unsigned char first = static_cast<unsigned char>(s.front());
     if (!((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') ||
@@ -194,9 +207,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     }
     auto& f = frames_[depth_ - 1];
     if (!f.array) {
-      if (f.key)
-        return this->fail(ErrorCode::type_mismatch,
-                          "YAML mapping key must be a string");
+      if (f.key) return prepare_member_prefix(f);
       return this->byte(' ');
     }
     if (f.count > 0 || depth_ > 1) {
@@ -211,7 +222,14 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return true;
     }
     auto& f = frames_[depth_ - 1];
-    if (!f.array) f.key = true;
+    if (!f.array) {
+      if (f.key) {
+        if (!this->byte(':')) return false;
+        f.key = false;
+        return true;
+      }
+      f.key = true;
+    }
     ++f.count;
     return true;
   }
