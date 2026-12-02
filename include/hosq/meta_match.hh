@@ -20,13 +20,14 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-// Internal key dispatch. Key-only indexing is adapted from gen740/meta_match
-// at fbc01a0; hosq uses one sequential trie for both reader paths.
+// Bit-partitioned key lookup adapted from gen740/meta_match at 9deaa1e.
+// Delimited readers route directly on the remaining input.
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
-#include <cstring>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
@@ -79,222 +80,143 @@ struct key_metadata {
   template <char Terminator>
   static constexpr std::array<std::string_view, sizeof...(Keys)> terminated_keys{
       terminated_key<Keys, Terminator>::view()...};
-  static constexpr auto indices = [] {
-    std::array<std::size_t, sizeof...(Keys)> result{};
-    for (std::size_t i = 0; i < result.size(); ++i) result[i] = i;
+};
+
+struct entry {
+  std::string_view key;
+  std::size_t index;
+};
+
+// A complete view can discriminate on length first. A delimited reader only
+// knows the remaining buffer size, so its entries are ordered by spelling.
+template <class Metadata, bool Delimited>
+struct key_plan {
+  static constexpr auto entries = [] {
+    std::array<entry, Metadata::keys.size()> result{};
+    for (std::size_t i = 0; i < result.size(); ++i) {
+      result[i] = {Metadata::keys[i], i};
+    }
+    std::sort(result.begin(), result.end(), [](entry a, entry b) {
+      if constexpr (Delimited) {
+        return a.key < b.key;
+      } else {
+        if (a.key.size() != b.key.size()) return a.key.size() < b.key.size();
+        return std::char_traits<char>::compare(a.key.data(), b.key.data(),
+                                               a.key.size()) < 0;
+      }
+    });
     return result;
   }();
-  static constexpr bool unique = [] {
-    for (std::size_t i = 0; i < keys.size(); ++i) {
-      for (std::size_t j = i + 1; j < keys.size(); ++j) {
-        if (keys[i] == keys[j]) return false;
-      }
-    }
-    return true;
-  }();
+  static constexpr bool unique =
+      std::adjacent_find(entries.begin(), entries.end(), [](entry a, entry b) {
+        return a.key == b.key;
+      }) == entries.end();
   static_assert(unique, "duplicated meta::match key");
-};
 
-// Compressed sequential-trie tables for the keys in Indices starting at N.
-// Skips single-branch common prefixes so shared prefixes (e.g. "user_*") jump
-// directly to the first distinguishing byte with zero extra branches/templates.
-template <class Metadata, std::size_t N, auto Indices>
-struct trie_node {
-  static constexpr std::size_t split_pos = [] {
-    std::size_t pos = N;
-    if constexpr (Indices.size() <= 1) return pos;
-    for (;;) {
-      bool has_terminal = false;
-      unsigned char first_byte = 0;
-      bool has_first = false;
-      bool differs = false;
-      for (auto index : Indices) {
-        const auto key = Metadata::keys[index];
-        if (key.size() == pos) {
-          has_terminal = true;
-          break;
-        }
-        const auto b = static_cast<unsigned char>(key[pos]);
-        if (!has_first) {
-          first_byte = b;
-          has_first = true;
-        } else if (b != first_byte) {
-          differs = true;
-          break;
-        }
-      }
-      if (has_terminal || differs || !has_first) return pos;
-      ++pos;
+  static constexpr auto first_bytes = [] {
+    std::array<bool, 256> present{};
+    for (auto key : Metadata::keys) {
+      if (!key.empty()) present[static_cast<unsigned char>(key.front())] = true;
     }
-  }();
-  static constexpr auto counts = [] {
-    std::array<std::size_t, 256> result{};
-    for (auto index : Indices) {
-      const auto key = Metadata::keys[index];
-      if (split_pos < key.size()) {
-        ++result[static_cast<unsigned char>(key[split_pos])];
-      }
-    }
-    return result;
-  }();
-  static constexpr auto terminal = [] {
-    for (auto index : Indices) {
-      if (Metadata::keys[index].size() == split_pos) return index;
-    }
-    return no_index;
-  }();
-  static constexpr std::size_t active_count = [] {
-    std::size_t count = 0;
-    for (std::size_t c = 0; c < 256; ++c) {
-      if (counts[c] != 0) ++count;
-    }
-    return count;
-  }();
-  static constexpr auto active_bytes = [] {
-    std::array<unsigned char, active_count> result{};
-    std::size_t out = 0;
-    for (std::size_t c = 0; c < 256; ++c) {
-      if (counts[c] != 0) result[out++] = static_cast<unsigned char>(c);
-    }
-    return result;
-  }();
-  template <unsigned char Byte>
-  static constexpr auto candidates = [] {
-    std::array<std::size_t, counts[Byte]> result{};
-    std::size_t out = 0;
-    for (auto index : Indices) {
-      const auto key = Metadata::keys[index];
-      if (split_pos < key.size() &&
-          static_cast<unsigned char>(key[split_pos]) == Byte) {
-        result[out++] = index;
-      }
-    }
-    return result;
+    return present;
   }();
 };
 
-// Full unsigned-byte source switches let the optimizer choose jump tables,
-// bit tests or comparisons for wide nodes (> 16 distinct outgoing bytes).
-// Absent branches never instantiate child traversal.
-// Keep the generated label lists aligned; clang-format is not idempotent here.
-// clang-format off
-#define HOSQ_META_DETAIL_16(F, B) \
-  F(B) F(B + 1) F(B + 2) F(B + 3) F(B + 4) F(B + 5) F(B + 6) F(B + 7) \
-  F(B + 8) F(B + 9) F(B + 10) F(B + 11) F(B + 12) F(B + 13) F(B + 14) F(B + 15)
-#define HOSQ_META_DETAIL_BYTES(F) \
-  HOSQ_META_DETAIL_16(F, 0x00) HOSQ_META_DETAIL_16(F, 0x10) \
-  HOSQ_META_DETAIL_16(F, 0x20) HOSQ_META_DETAIL_16(F, 0x30) \
-  HOSQ_META_DETAIL_16(F, 0x40) HOSQ_META_DETAIL_16(F, 0x50) \
-  HOSQ_META_DETAIL_16(F, 0x60) HOSQ_META_DETAIL_16(F, 0x70) \
-  HOSQ_META_DETAIL_16(F, 0x80) HOSQ_META_DETAIL_16(F, 0x90) \
-  HOSQ_META_DETAIL_16(F, 0xa0) HOSQ_META_DETAIL_16(F, 0xb0) \
-  HOSQ_META_DETAIL_16(F, 0xc0) HOSQ_META_DETAIL_16(F, 0xd0) \
-  HOSQ_META_DETAIL_16(F, 0xe0) HOSQ_META_DETAIL_16(F, 0xf0)
-// clang-format on
+// position == no_index selects a length bit. A zero bit separates a key
+// ending at position from its longer extensions in a delimited lookup.
+struct split_point {
+  std::size_t position;
+  std::size_t bit;
+  std::size_t middle;
+};
 
-// Terminator == -1 matches the complete view. Otherwise a successful match
-// must be followed by that byte. Key-only lookup does not depend on handler
-// or commit types, so one trie instantiation is shared across all callers.
-template <int Terminator, class Metadata, std::size_t Index>
-HOSQ_ALWAYS_INLINE auto match_leaf_index(std::string_view input) noexcept
-    -> std::size_t {
-  if constexpr (Terminator < 0) {
-    constexpr auto key = Metadata::keys[Index];
-    if (input.size() != key.size()) return no_index;
-    if constexpr (key.size() > 0) {
-      if (std::memcmp(input.data(), key.data(), key.size()) != 0)
-        return no_index;
-    }
-  } else {
-    constexpr auto term =
-        Metadata::template terminated_keys<static_cast<char>(Terminator)>[Index];
-    if (input.size() < term.size() ||
-        std::memcmp(input.data(), term.data(), term.size()) != 0) {
-      return no_index;
-    }
+template <class Plan, std::size_t Begin, std::size_t End, bool Delimited>
+inline constexpr auto split = []() consteval -> split_point {
+  constexpr auto first = Plan::entries[Begin].key;
+  constexpr auto last = Plan::entries[End - 1].key;
+  std::size_t position = no_index;
+  std::size_t difference = first.size() ^ last.size();
+  if (Delimited || difference == 0) {
+    position = 0;
+    while (position < first.size() && position < last.size() &&
+           first[position] == last[position])
+      ++position;
+    if (position == first.size()) return {position, 0, Begin + 1};
+    difference = static_cast<unsigned char>(first[position]) ^
+                 static_cast<unsigned char>(last[position]);
   }
-  return Index;
-}
+  const auto bit = std::bit_floor(difference);
+  std::size_t middle = Begin + 1;
+  while (middle < End) {
+    const auto key = Plan::entries[middle].key;
+    const auto value = position == no_index
+                           ? key.size()
+                           : static_cast<unsigned char>(key[position]);
+    if ((value & bit) != 0) break;
+    ++middle;
+  }
+  return {position, bit, middle};
+}();
 
-template <int Terminator, class Metadata, std::size_t N, auto Indices>
+template <int Terminator, class Metadata, std::size_t Begin, std::size_t End>
 HOSQ_ALWAYS_INLINE auto find_index(std::string_view input) noexcept
     -> std::size_t {
-  if constexpr (Indices.size() == 0) {
+  using plan = key_plan<Metadata, (Terminator >= 0)>;
+  if constexpr (!plan::unique || Begin == End) {
     return no_index;
-  } else if constexpr (Indices.size() == 1) {
-    return match_leaf_index<Terminator, Metadata, Indices[0]>(input);
+  } else if constexpr (End == Begin + 1) {
+    constexpr auto leaf = plan::entries[Begin];
+    if constexpr (Terminator < 0) {
+      if (input != leaf.key) return no_index;
+    } else {
+      constexpr auto key = Metadata::template terminated_keys<static_cast<char>(
+          Terminator)>[leaf.index];
+      if (!input.starts_with(key)) return no_index;
+    }
+    return leaf.index;
   } else {
-    using node = trie_node<Metadata, N, Indices>;
-    constexpr std::size_t pos = node::split_pos;
-    if constexpr (node::terminal != no_index) {
-      const bool at_end = [&]() HOSQ_ALWAYS_INLINE_ATTR {
-        if constexpr (Terminator < 0) {
-          return input.size() == pos;
-        } else {
-          return input.size() > pos &&
-                 static_cast<unsigned char>(input[pos]) == Terminator;
-        }
-      }();
-      if (at_end) {
-        return match_leaf_index<Terminator, Metadata, node::terminal>(input);
+    constexpr auto node = split<plan, Begin, End, (Terminator >= 0)>;
+    bool upper;
+    if constexpr (node.position == no_index) {
+      upper = (input.size() & node.bit) != 0;
+    } else {
+      if constexpr (Terminator < 0) {
+        if (input.size() != plan::entries[Begin].key.size()) return no_index;
+      } else {
+        if (input.size() <= node.position) return no_index;
+      }
+      const auto byte = static_cast<unsigned char>(input[node.position]);
+      if constexpr (node.bit == 0) {
+        upper = byte != Terminator;
+      } else {
+        upper = (byte & node.bit) != 0;
       }
     }
-    if (pos >= input.size()) return no_index;
-    const auto byte = static_cast<unsigned char>(input[pos]);
-    if constexpr (node::active_count <= 16) {
-      return
-          [&]<std::size_t... I>(
-              std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR -> std::size_t {
-            std::size_t found = no_index;
-            (void)((byte == node::active_bytes[I] &&
-                    ((found = [&]() HOSQ_ALWAYS_INLINE_ATTR -> std::size_t {
-                       constexpr auto next =
-                           node::template candidates<node::active_bytes[I]>;
-                       if constexpr (next.size() == 1) {
-                         return match_leaf_index<Terminator, Metadata, next[0]>(
-                             input);
-                       } else {
-                         return find_index<Terminator, Metadata, pos + 1, next>(
-                             input);
-                       }
-                     }()),
-                     true)) ||
-                   ...);
-            return found;
-          }(std::make_index_sequence<node::active_count>{});
-    } else {
-#define HOSQ_META_BRANCH(C)                                            \
-  case C: {                                                            \
-    if constexpr (node::counts[C] != 0) {                              \
-      constexpr auto next = node::template candidates<C>;              \
-      if constexpr (next.size() == 1) {                                \
-        return match_leaf_index<Terminator, Metadata, next[0]>(input); \
-      } else {                                                         \
-        return find_index<Terminator, Metadata, pos + 1, next>(input); \
-      }                                                                \
-    }                                                                  \
-    return no_index;                                                   \
-  }
-      switch (byte) { HOSQ_META_DETAIL_BYTES(HOSQ_META_BRANCH) }
-#undef HOSQ_META_BRANCH
-      return no_index;
-    }
+    if (upper) return find_index<Terminator, Metadata, node.middle, End>(input);
+    return find_index<Terminator, Metadata, Begin, node.middle>(input);
   }
 }
 
-template <class Metadata, class Commit, class Tuple, std::size_t... I>
+template <class Metadata, std::size_t Base = 0, class Commit, class Tuple,
+          std::size_t... I>
 HOSQ_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers,
                                      Commit& commit, std::index_sequence<I...>)
     -> bool {
-  if (idx == no_index) return false;
-  (void)((idx == I &&
-          (commit(Metadata::keys[I].size()), std::get<I>(handlers)(), true)) ||
-         ...);
-  return true;
+  if constexpr (sizeof...(I) > 256) {
+    constexpr auto half = sizeof...(I) / 2;
+    if (idx < Base + half) {
+      return invoke_index<Metadata, Base>(idx, handlers, commit,
+                                          std::make_index_sequence<half>{});
+    }
+    return invoke_index<Metadata, Base + half>(
+        idx, handlers, commit, std::make_index_sequence<sizeof...(I) - half>{});
+  } else {
+    return ((idx == Base + I &&
+             (static_cast<void>(commit(Metadata::keys[Base + I].size())),
+              std::get<Base + I>(handlers)(), true)) ||
+            ...);
+  }
 }
-
-#undef HOSQ_META_DETAIL_BYTES
-#undef HOSQ_META_DETAIL_16
 }  // namespace detail
 
 // These entry points accept only the Handler tuples constructed by the decoder.
@@ -303,9 +225,14 @@ HOSQ_ALWAYS_INLINE auto match(std::string_view input,
                               std::tuple<Handler<Keys, Fns>...>& handlers)
     -> bool {
   using metadata = detail::key_metadata<Keys...>;
+  using plan = detail::key_plan<metadata, false>;
+  if (!input.empty() &&
+      !plan::first_bytes[static_cast<unsigned char>(input.front())])
+    return false;
   detail::no_commit commit;
   const std::size_t idx =
-      detail::find_index<-1, metadata, 0, metadata::indices>(input);
+      detail::find_index<-1, metadata, 0, sizeof...(Keys)>(input);
+  if (idx == detail::no_index) return false;
   return detail::invoke_index<metadata>(
       idx, handlers, commit, std::make_index_sequence<sizeof...(Keys)>{});
 }
@@ -317,7 +244,8 @@ HOSQ_ALWAYS_INLINE auto match_terminated(
   using metadata = detail::key_metadata<Keys...>;
   const std::size_t idx =
       detail::find_index<static_cast<unsigned char>(Terminator), metadata, 0,
-                         metadata::indices>(input);
+                         sizeof...(Keys)>(input);
+  if (idx == detail::no_index) return false;
   return detail::invoke_index<metadata>(
       idx, handlers, commit, std::make_index_sequence<sizeof...(Keys)>{});
 }
