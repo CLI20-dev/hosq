@@ -90,6 +90,49 @@ TEST(YamlReader, FlowSyntaxAndQuotedStrings) {
   EXPECT_FALSE((*doc.flag).value());
 }
 
+TEST(YamlReader, ResolvesCoreTagsBeforeTypedDecode) {
+  struct Doc {
+    types::String<"label"> label;
+    types::String<"alias"> alias;
+    types::Int64<"count"> count;
+    types::Float64<"ratio"> ratio;
+    types::Bool<"flag"> flag;
+    types::Null<"missing"> missing;
+  };
+  Doc doc;
+  const auto err = parse<yaml::Reader<>>(doc, R"(!!map
+label: &label !!str false
+alias: *label
+count: !!int "\x34\x32"
+ratio: !!float '2'
+flag: !<tag:yaml.org,2002:bool> TRUE
+missing: !!null
+)");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.label, "false");
+  EXPECT_EQ(*doc.alias, "false");
+  EXPECT_EQ(*doc.count, 42);
+  EXPECT_EQ(*doc.ratio, 2.0);
+  EXPECT_TRUE(*doc.flag);
+}
+
+TEST(YamlReader, RejectsUnsupportedTagsAndInvalidTaggedValues) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  for (const auto input : {"!meters 3", "[!local 1]", "{!meters key: 3}",
+                           "!<urn:example:meters> 3", "!!timestamp 2025-01-01",
+                           "%TAG !e! tag:example.com,2000:/\n--- !e!meters 3"}) {
+    reader.reset(state, input);
+    EXPECT_EQ(state.failure.code, ErrorCode::unsupported_feature) << input;
+  }
+  for (const auto input :
+       {"!!bool 1", "!!int 2.5", "!!float 0xFF", "!!str [1]", "!!map [1]",
+        "!!seq {}", "!!null no", "!!int !!str 1", "!!int &a\n!!str 1"}) {
+    reader.reset(state, input);
+    EXPECT_EQ(state.failure.code, ErrorCode::invalid_token) << input;
+  }
+}
+
 TEST(YamlReader, ProjectsAnchoredValuesWithTheirOriginalBindings) {
   // Only "result" is projected. Its alias refers back to the skipped row
   // where "id" still denoted 7.
