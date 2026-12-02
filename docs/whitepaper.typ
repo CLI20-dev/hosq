@@ -12,7 +12,7 @@
 #let tab(..args) = {
   set text(size: 10pt)
   table(stroke: (x, y) => if y == 0 { (bottom: 0.7pt + accent) } else { (bottom: 0.3pt + rule) },
-    inset: (x: 5pt, y: 5pt), fill: (_, y) => if y == 0 { pale }, ..args)
+    inset: (x: 5pt, y: 3.5pt), fill: (_, y) => if y == 0 { pale }, ..args)
 }
 #set page(paper: "a4", margin: (top: 20mm, bottom: 20mm, x: 21mm),
   header: context if counter(page).get().first() > 1 {
@@ -27,7 +27,7 @@
 #show heading.where(level: 1): set text(size: 16pt, fill: ink)
 #show heading.where(level: 2): set text(size: 12.5pt, fill: ink)
 #show link: set text(fill: accent)
-#show bibliography: set par(justify: false)
+#show bibliography: set par(justify: false, leading: 0.40em)
 #show bibliography: set text(size: 10pt)
 #show raw: set text(font: "DejaVu Sans Mono", size: 0.86em)
 #show raw.where(block: true): it => block(width: 100%, breakable: false, inset: (x: 10pt, y: 7pt),
@@ -173,9 +173,22 @@ For an object whose keys may arrive in any order, the decoder can group alternat
 
 *Building the search.* The eight keys in our benchmark split four ways at the first byte: `c` for `count`, `e` for `enabled`, `r` for `ratio` and `region`, and `u` for four `user_` keys. In that last group, bytes 1 through 4 are identical in every candidate. The next branch therefore tests byte 5. A node with at most 16 distinct outgoing bytes tests the active bytes; wider nodes use a switch. The compiler builds this index from the ordered key spellings alone. Callers with different handler types can reuse it.
 
-*Following one lookup.* For `user_name`, the runtime path tests `u` at byte 0 and `n` at byte 5. That selects one possible index. The leaf checks the full length and spelling before the handler can run. Thus `user_namex` takes the same two branches and fails at the leaf, while `user_age` drops out at byte 5. When the #src("include/hosq/json/fast_reader.hh")[JSON reader] has only plain literal keys in its handler tuple and the current key length is unresolved, `match_terminated` can compare the spelling *and* the quote directly in the remaining input. On a hit it commits the key length before invoking the handler.
+*Following one lookup.* For `user_name`, the runtime path tests `u` at byte 0 and `n` at byte 5. That selects one possible index. The leaf checks the full length and spelling before the handler can run. Thus `user_namex` takes the same two branches and fails at the leaf, while `user_age` drops out at byte 5. An absent branch can reject a key without comparing every spelling.
 
-*Measured cost.* On the M3 Max a batch of ten lookups took a median *16.0 ns* for the trie and *14.9 ns* for a short-circuit linear scan over the same handlers @harness. The batch repeats eight hits and two misses (`user_age` and `x`) in a fixed shuffled order. Linear search won on this small set of complete string views. The quote-terminated path has a different input contract and is outside this measurement.
+*Why JSON member names fit.* While reading `"user_name":42`, the #src("include/hosq/json/fast_reader.hh")[JSON reader] may still be looking for the end of the key. With plain literals, `match_terminated` checks the candidate spelling and closing quote together. A hit supplies both the handler index and the key length, so the reader can advance past the quote without a separate delimiter scan. With the end already known, ten complete-view lookups on the HOSQ eight-key fixture took 16.0 ns for the trie and 14.9 ns for linear search @harness.
+
+*What does the upstream matcher achieve on field names?* The standalone `gen740/meta_match` benchmark uses ten names including `id`, `name`, `created_at`, and `updated_at`. Their ten distinct first bytes let a first-byte filter reject some unknown names immediately. For this set the upstream planner groups surviving candidates by known length, tests discriminating bytes within a group, and verifies the complete spelling. HOSQ uses the sequential trie described above so that it can also handle an unresolved key boundary.
+
+#figure(tab(columns: (1fr, auto, auto, auto), align: (left, right, right, right),
+  table.header([*JSON field lookup*], [*meta_match*], [*Linear*], [*Glaze hash*]),
+  [All known, shuffled], [3.593], [3.639], [9.425],
+  [Half known, shuffled], [3.177], [3.165], [6.429],
+  [Unknown first byte], [0.688], [2.194], [0.698],
+  [Changed final byte], [2.695], [2.219], [6.031],
+  [Unregistered length], [1.597], [0.947], [2.060],
+), caption: [Upstream `json_fields_10`, median CPU ns per lookup at revision `fbc01a0` @key-report. Each repetition processes batches of 30,600 prepared key views, including the loop and hit-handler work. Three interleaved repetitions on arm64 macOS, Clang 22.1.5, C++23, `-O3 -march=native`.]) <field-lookup>
+
+For known names, upstream and linear search both took about 3.6 ns. An absent first byte favored upstream; a changed final byte favored the linear scan. In a separate #link("https://github.com/gen740/meta_match/blob/fbc01a0/artifacts/optimization/summary.md")[before/after experiment] using the same field names, the upstream header changes reduced all-hit time from 7.431 to 4.426 ns per lookup. Both experiments start with complete key views. The saving from discovering the closing quote in HOSQ remains unmeasured.
 
 = Evaluation
 == Questions and measurement protocol
@@ -268,7 +281,7 @@ The wire protocol has a compile-time counterpart: a schema of $k$ fields special
 
 An earlier frozen-source comparison @compile-time compiled the same translation unit on arm64 macOS with GCC 16.2.0 and C++20. With `-O0 -g`, wall time fell from *118.65 s to 38.31 s* and object size from *1,956.04 MiB to 226.06 MiB*. GCC's symbol-output phase fell from 75.40 s to 8.70 s. With `-O3` and no debug information, time changed from 54.82 s to 52.59 s and the object from 1.19 MiB to 1.20 MiB. Each cell was measured once on a shared machine. Debug emission accounts for most of the observed saving.
 
-For a linked-size reference at revision `827de53`, we also compiled the repository’s standalone five-root workload, `bench/compile_time/decode_schema.cc`, into an arm64 Mach-O dynamic library. Apple Clang 21 took 6.67 s to compile and link it; the resulting file occupied 1,065,536 bytes. This single measurement includes the linkage and symbols of that artifact. It can be repeated from the repository root with the command below.
+For a linked-size reference at `827de53`, Apple Clang 21 compiled and linked the five-root workload below into an arm64 Mach-O library in 6.67 s. Its 1,065,536 bytes include linkage and symbols. We measured this build once.
 
 ```sh
 clang++ -std=c++20 -O3 -DNDEBUG -DHOSQ_USE_FAST_FLOAT=1 \
@@ -277,16 +290,16 @@ clang++ -std=c++20 -O3 -DNDEBUG -DHOSQ_USE_FAST_FLOAT=1 \
 ```
 
 == Scope of the results
-All runtime fixtures fit in memory and reuse valid, warm input on one arm64 host. Each repetition averages many iterations, and repetitions within one process share allocator and cache state. The ranges above describe run-to-run variation, not the distribution of individual request latencies. The benchmarks include output allocation where specified, but do not count bytes allocated or peak live memory. No timing here estimates the cost of recovering a diagnostic path on malformed input.
+Our HOSQ runtime fixtures reuse valid, warm, in-memory input on one arm64 host. Each repetition averages many iterations, and repetitions within one process share allocator and cache state. The ranges above describe run-to-run variation, not the distribution of individual request latencies. The benchmarks include output allocation where specified, but do not count bytes allocated or peak live memory. No timing here estimates the cost of recovering a diagnostic path on malformed input.
 
 = Related work
-Glaze @glaze maps C++ members through reflection and supports explicit overrides such as `glz::meta` for wire names. reflect-cpp @reflect also exposes a reflected type model across multiple formats and supports field-level validation. Both are natural choices when an existing domain type describes the desired result. HOSQ's unit of composition is a field operation: two fields with the same C++ payload can use different matching, duplicate-handling, or borrowing rules. The cost is that an ordinary aggregate of `int` and `std::string` members needs a schema to express those rules.
+Glaze @glaze maps C++ members by reflection and accepts explicit wire names through `glz::meta`. reflect-cpp @reflect supports reflected types and field validation across formats. Both suit existing domain types. In HOSQ each field specifies its own matching, duplicate, and ownership rules, so an ordinary aggregate needs an explicit schema.
 
-Boost.Parser @boost composes parsers and synthesizes attributes from successful parses. lexy @lexy describes productions with rules and value callbacks, and gives the grammar author explicit control of branch points. HOSQ shares the idea that composition should determine both the output type and how alternatives behave. It starts composition at the structured-token boundary. A schema can decide that an array of integers is acceptable without specifying JSON brackets, MessagePack lengths, or TOML separators.
+Boost.Parser @boost composes parsers and synthesizes attributes. lexy @lexy combines grammar productions, value callbacks, and explicit branch points. HOSQ also derives results and alternative handling from composition, but begins at structured tokens. One array rule can accept integers from JSON, MessagePack, or TOML while the reader handles each format’s delimiters or lengths.
 
 = Conclusion
 #block(breakable: false)[
-A field type can carry the same selection, conversion, and storage rules from one wire format to another. Encoding those rules as pipelines also exposes information for optimization. It gives the decoder two distinct pieces of information: whether a candidate can decline the current input, and whether invoking it needs mutable access to the reader. Together they explain both a measurable saving and a necessary cost. A const array predicate can decline in place; an object candidate that has crossed from key to value must recover the key position before another interpretation can proceed. Format-specific optimizations are most tractable where the same observable behavior can be checked against the generic pipeline.
+A HOSQ field carries its selection, conversion, and storage rules across formats. Its pipeline also tells the decoder whether it can reject an input and whether it needs mutable reader access. A const array predicate can reject in place. An object candidate that has already crossed from key to value must recover the key position before trying another interpretation. The same schema thus explains both when backtracking is avoidable and when correctness requires it.
 ]
 
 #bibliography("whitepaper.bib", style: "ieee", title: [References])
