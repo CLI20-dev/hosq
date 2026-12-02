@@ -5,7 +5,7 @@
 //   cbor-decode | cbor-encode
 //   flexbuffers-decode | flexbuffers-encode
 //   msgpack-decode
-//   yaml-decode | yaml-encode | yaml-events
+//   yaml-decode | yaml-encode | yaml-stream
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -294,10 +294,8 @@ auto run_decode(std::string_view input) -> int {
 }
 
 // Report the logical node stream, including collection-valued mapping keys.
-auto run_yaml_events(std::string_view input) -> int {
-  yaml::Reader<> reader;
-  yaml::Reader<>::state_type state;
-  reader.reset(state, input);
+auto emit_yaml_events(yaml::Reader<>& reader, yaml::Reader<>::state_type& state)
+    -> int {
   while (reader.next_token(state)) {
     std::string_view kind;
     switch (state.token.type) {
@@ -333,6 +331,22 @@ auto run_yaml_events(std::string_view input) -> int {
   }
   std::cerr << reader.error(state).detail << '\n';
   return 1;
+}
+
+auto run_yaml_stream(std::string_view input) -> int {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  reader.reset_stream(state, input);
+  while (reader.next_document(state)) {
+    std::cout << "[\"+DOC\"]\n";
+    if (emit_yaml_events(reader, state) != 0) return 1;
+    std::cout << "[\"-DOC\"]\n";
+  }
+  if (const auto error = reader.error(state)) {
+    std::cerr << error.detail << '\n';
+    return 1;
+  }
+  return 0;
 }
 
 // Simple JSON-to-Writer encoder for JSON emitted by Python interop tests.
@@ -442,7 +456,7 @@ int main(int argc, char** argv) {
   if (mode == "flexbuffers-encode")
     return run_encode<flexbuffers::Writer<>>(input);
   if (mode == "msgpack-decode") return run_decode<msgpack::Reader<>>(input);
-  if (mode == "yaml-events") return run_yaml_events(input);
+  if (mode == "yaml-stream") return run_yaml_stream(input);
   if (mode == "yaml-decode") return run_decode<yaml::Reader<>>(input);
   if (mode == "yaml-encode") return run_encode<yaml::Writer<>>(input);
   std::cerr << "unknown mode: " << mode << '\n';

@@ -882,8 +882,28 @@ together in the reproducible Nix check `nix flake check`
 | **BSON** | [`mongodb/specifications`](https://github.com/mongodb/specifications) BSON corpus (`4597fe9`) | `PyMongo` `bson` (exact wire bytes + decoded values) | 731 canonical and 11 converted documents matched their upstream Extended JSON values, 75 decode errors rejected. HOSQ also rejects 4 noncanonical encodings the corpus permits. 180 text parse cases fall outside the BSON wire API. 20 writer fixtures |
 | **CBOR (RFC 8949)** | [`cbor/test-vectors`](https://github.com/cbor/test-vectors) `appendix_a.json` (`aba89b6`) | Python `cbor2` (bidirectional) | 76 decoded values matched, including the magnitude bytes of two unwrapped bignum tags. Six unsupported encodings were rejected. 4/4 `cbor2` interop |
 | **FlexBuffers** | [Google FlatBuffers Python tests](https://github.com/google/flatbuffers/blob/v25.12.19/tests/py_flexbuffers_test.py), including the golden buffer | Google `flatbuffers.flexbuffers` (bidirectional) | 60 upstream Python tests. HOSQ Reader matched 1,290 distinct wire inputs, and Google decoded HOSQ Writer output for 101 distinct JSON-compatible values. 10/10 local bidirectional cases also passed |
-| **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | 94/94 invalid inputs rejected. All 284 valid single documents match their upstream references (256 JSON values and 28 node streams). Of the 24 empty or multi-document streams, the reader accepts 2 and rejects 22. 5/5 PyYAML interop cases pass |
+| **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | 402/402 cases pass. All 308 valid streams match upstream document boundaries and node events (284 single documents, 19 multi-document streams, 5 zero-document streams). All 256 available single JSON values match, and both reader entry points reject all 94 invalid inputs. 5/5 PyYAML interop cases pass |
 | **CLI** | — | Cross-format schema parity with JSON / TOML / YAML (`tests/test_cli.cc`) | `9` unit test suites pass (long/short via `t::alias`, clusters, `--no-*`, positionals, dotted nesting, `from_argv`, `--help`) |
+
+Use `parse<yaml::Reader<>>` for exactly one document. To read a stream, call
+`reset_stream` once and advance with `next_document`. Each successful call
+positions the reader before the first token of one document and starts a fresh
+anchor and tag-handle scope. The input buffer must stay alive during traversal.
+
+```cpp
+using Reader = hosq::yaml::Reader<>;
+Reader reader;
+Reader::state_type state;
+reader.reset_stream(state, "--- 10\n--- 20\n");
+while (reader.next_document(state)) {
+  hosq::types::value::Int<int> value;
+  if (!reader.next_token(state)) return reader.error(state);
+  if (auto err = hosq::Decoder<Reader>::decode_nested(value, reader, state))
+    return err;
+  // Consume value.value() here.
+}
+return reader.error(state);  // Success at end of stream, including an empty stream.
+```
 
 The YAML reader folds multiline plain and quoted scalars and supports explicit
 indentation and chomping on literal and folded block scalars. In flow mappings,

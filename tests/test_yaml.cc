@@ -212,7 +212,8 @@ TEST(YamlReader, PipelineReceivesExpandedTagsFromDocumentHandles) {
                             "%TAG !! urn:custom:\r\n"
                             "%TAG !core! tag:yaml.org,2002:\r\n"
                             "--- [&m !u!m%2Fs 3, *m, !speed 4, !!str 5, "
-                            "!core!int '6', !<urn:units:m%2Fs> 7]");
+                            "!core!int '6', !<urn:units:m%2Fs> 7, !u!m%21 8, "
+                            "!<urn:units:m%21> 9]");
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(items.value(), (std::vector<std::pair<std::string, int>>{
                                {"urn:units:m%2Fs", 3},
@@ -220,7 +221,83 @@ TEST(YamlReader, PipelineReceivesExpandedTagsFromDocumentHandles) {
                                {"!app-speed", 4},
                                {"urn:custom:str", 5},
                                {"tag:yaml.org,2002:int", 6},
-                               {"urn:units:m%2Fs", 7}}));
+                               {"urn:units:m%2Fs", 7},
+                               {"urn:units:m!", 8},
+                               {"urn:units:m%21", 9}}));
+}
+
+TEST(YamlReader, DecodesOneTypedValuePerStreamDocument) {
+  using Reader = yaml::Reader<>;
+  Reader reader;
+  Reader::state_type state;
+  constexpr std::string_view input =
+      "# preamble\r\n...\r\n--- &value [1, *missing]\r\n";
+  reader.reset_stream(state, input);
+  EXPECT_FALSE(reader.next_document(state));
+  EXPECT_EQ(state.failure.offset, input.find("*missing"));
+  EXPECT_FALSE(reader.next_document(state));
+
+  reader.reset_stream(
+      state, "--- &value 10\r\n... # end\r\n...\r\n20\r\n--- &value 30\r\n");
+  std::vector<int> values;
+  while (reader.next_document(state)) {
+    types::value::Int<int> value;
+    ASSERT_TRUE(reader.next_token(state));
+    ASSERT_FALSE(Decoder<Reader>::decode_nested(value, reader, state));
+    values.push_back(value.value());
+    ASSERT_TRUE(reader.next_token(state));
+    EXPECT_EQ(state.token.type, TokenType::End);
+  }
+  EXPECT_FALSE(reader.error(state));
+  EXPECT_EQ(values, (std::vector<int>{10, 20, 30}));
+  EXPECT_FALSE(reader.next_document(state));
+}
+
+TEST(YamlReader, SeparatesStreamEndFromExplicitNullDocuments) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  for (const auto input :
+       {"", "# comment\n", "...\n", "# comment\n...\n... # end"}) {
+    reader.reset_stream(state, input);
+    EXPECT_FALSE(reader.next_document(state)) << input;
+    EXPECT_FALSE(reader.error(state)) << input;
+    reader.reset(state, input);
+    EXPECT_EQ(state.failure.code, ErrorCode::unexpected_eof) << input;
+  }
+  reader.reset_stream(state, "---\n---\n");
+  for (int i = 0; i < 2; ++i) {
+    ASSERT_TRUE(reader.next_document(state));
+    ASSERT_TRUE(reader.next_token(state));
+    EXPECT_EQ(state.token.context,
+              static_cast<std::uint8_t>(detail::NativeContext::null));
+  }
+  EXPECT_FALSE(reader.next_document(state));
+  EXPECT_FALSE(reader.error(state));
+  reader.reset(state, "---\n---\n");
+  EXPECT_EQ(state.failure.code, ErrorCode::trailing_data);
+}
+
+TEST(YamlReader, StreamBindingsAndErrorsAreDocumentScoped) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  for (std::string_view input :
+       {"--- &a 1\n--- *a", "%TAG !x! urn:one:\n--- !x!m 1\n--- !x!m 2"}) {
+    reader.reset_stream(state, input);
+    ASSERT_TRUE(reader.next_document(state));
+    EXPECT_FALSE(reader.next_document(state));
+    EXPECT_EQ(state.failure.code, ErrorCode::invalid_token);
+    EXPECT_GT(state.failure.offset, input.rfind("---"));
+  }
+  reader.reset_stream(
+      state,
+      "%TAG !x! urn:one:\n--- !x!m 1\n...\n%TAG !x! urn:two:\n--- !x!m 2");
+  for (const auto tag : {"urn:one:m", "urn:two:m"}) {
+    ASSERT_TRUE(reader.next_document(state));
+    ASSERT_TRUE(reader.next_token(state));
+    EXPECT_EQ(state.tag, tag);
+  }
+  EXPECT_FALSE(reader.next_document(state));
+  EXPECT_FALSE(reader.error(state));
 }
 
 TEST(YamlReader, TagHandlesAreDocumentScoped) {
