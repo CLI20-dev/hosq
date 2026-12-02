@@ -8,6 +8,7 @@ committed matrix stays 100% reproducible offline and inside Nix sandboxes.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -21,6 +22,8 @@ import bson
 import cbor2
 import msgpack
 import yaml
+
+from check_flexbuffers import google_fixtures
 
 I64_MIN = -(1 << 63)
 I64_MAX = (1 << 63) - 1
@@ -370,6 +373,38 @@ def import_yaml_suite(repo_dir: pathlib.Path) -> list[dict[str, Any]]:
     return valid_cases
 
 
+def import_flexbuffers_suite(repo_dir: pathlib.Path) -> list[dict[str, Any]]:
+    fixtures, _, upstream = google_fixtures(repo_dir)
+    values = [
+        (name.lower(), name, list(getattr(upstream, name)))
+        for name in ("INT_MIN_MAX_VALUES", "UINT_MIN_MAX_VALUES")
+    ]
+    for wire, (name, value) in fixtures.items():
+        digest = hashlib.sha256(wire).hexdigest()[:12]
+        values.append((digest, name, value))
+
+    cases = []
+    seen = set()
+    for ident, source, value in values:
+        inferred = infer_schema_and_data(value)
+        if inferred is None:
+            continue
+        schema, data = inferred
+        signature = schema_signature(schema)
+        if signature in seen:
+            continue
+        seen.add(signature)
+        cases.append({
+            "id": f"imp_flexbuffers_{ident}",
+            "suite": "flexbuffers-suite",
+            "source_file": f"tests/py_flexbuffers_test.py::{source}",
+            "description": f"Imported from google/flatbuffers ({source})",
+            "schema": schema,
+            "data": data,
+        })
+    return cases
+
+
 def main() -> int:
     root = pathlib.Path(__file__).resolve().parent
     cases_path = root / "matrix" / "cases.json"
@@ -403,6 +438,7 @@ def main() -> int:
         + msgpack_valid
         + bson_valid
         + yaml_valid
+        + import_flexbuffers_suite(pathlib.Path(os.environ["HOSQ_FLATBUFFERS_CORPUS"]))
     )
 
     wire_invalid = existing["wire_invalid_cases"]

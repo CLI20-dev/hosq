@@ -10,10 +10,18 @@ This directory is intentionally separate from `tests/` (which holds fast, self-c
 | **MessagePack** | Every upstream wire encoding in `kawanet/msgpack-test-suite`, decoded against Python `msgpack` | `check_msgpack.py` |
 | **BSON** | Wire acceptance and rejection for MongoDB's BSON corpus. The four noncanonical encodings rejected by HOSQ are counted separately. | `check_bson.py` |
 | **CBOR** | RFC 8949 `cbor/test-vectors` (`appendix_a.json`) + Python `cbor2` | `check_cbor.py` |
-| **FlexBuffers** | Google FlatBuffers golden buffer and Python `flatbuffers.flexbuffers` bidirectional interop | `check_flexbuffers.py` |
+| **FlexBuffers** | Google’s pinned `tests/py_flexbuffers_test.py`, including the golden buffer, plus local bidirectional interop | `check_flexbuffers.py` |
 | **YAML 1.2** | `yaml/yaml-test-suite` (`data` branch) (every input marked `error` must be rejected) + `PyYAML` bidirectional interop | `check_yaml.py` |
 
 The check also runs byte-level writer interop for MessagePack, BSON, TOML and JSON.
+For FlexBuffers, the checker runs Google's Python tests and captures the bytes they
+pass to `flatbuffers.flexbuffers.Loads`, including snapshots before and after
+in-place mutations. HOSQ decodes each distinct buffer and compares the value with
+Google's decoder. The checker also sends each distinct JSON-compatible value
+through HOSQ Writer and reads the output with Google's decoder. The upstream
+test count includes tests of Python-specific APIs. The reader and writer counts
+measure inputs that actually exercise HOSQ.
+
 The native suites use the original upstream inputs. The schema matrix imports values
 with distinct representable shapes from the same pinned sources and re-encodes
 them in each applicable format. For YAML, `yaml-known-differences.txt` lists

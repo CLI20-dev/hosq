@@ -881,7 +881,7 @@ together in the reproducible Nix check `nix flake check`
 | **MessagePack** | [`kawanet/msgpack-test-suite`](https://github.com/kawanet/msgpack-test-suite) (`e04f6ed`) | Python `msgpack` (exact wire bytes + decoded values) | 233/233 upstream wire encodings matched reference values across 15 groups, plus 49 writer fixtures |
 | **BSON** | [`mongodb/specifications`](https://github.com/mongodb/specifications) BSON corpus (`4597fe9`) | `PyMongo` `bson` (exact wire bytes + decoded values) | 731 canonical and 11 converted documents accepted, 75 decode errors rejected. HOSQ also rejects 4 noncanonical encodings the corpus permits. 180 text parse cases fall outside the BSON wire API. 20 writer fixtures |
 | **CBOR (RFC 8949)** | [`cbor/test-vectors`](https://github.com/cbor/test-vectors) `appendix_a.json` (`aba89b6`) | Python `cbor2` (bidirectional) | `74/74` supported passed (`8` expected-unsupported: bignums, indefinite strings, unassigned simples); `4/4` `cbor2` interop |
-| **FlexBuffers** | [Google FlatBuffers](https://github.com/google/flatbuffers) upstream golden buffer (source pinned by `flake.lock`) | Google `flatbuffers.flexbuffers` (bidirectional) | Golden buffer decoded to the reference value, plus 10/10 bidirectional cases |
+| **FlexBuffers** | [Google FlatBuffers Python tests](https://github.com/google/flatbuffers/blob/v25.12.19/tests/py_flexbuffers_test.py), including the golden buffer | Google `flatbuffers.flexbuffers` (bidirectional) | 60 upstream Python tests. HOSQ Reader matched 1,290 distinct wire inputs, and Google decoded HOSQ Writer output for 101 distinct JSON-compatible values. 10/10 local bidirectional cases also passed |
 | **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | 94/94 invalid inputs rejected. Of the 308 valid inputs, 118 match the expected value, 138 have a known difference, and 52 lack a single JSON reference value. 5/5 PyYAML interop cases pass |
 | **CLI** | — | Cross-format schema parity with JSON / TOML / YAML (`tests/test_cli.cc`) | `9` unit test suites pass (long/short via `t::alias`, clusters, `--no-*`, positionals, dotted nesting, `from_argv`, `--help`) |
 
@@ -889,7 +889,7 @@ together in the reproducible Nix check `nix flake check`
 
 The corpus checks above feed each original input to its format's reader. The matrix asks a different question. Given a value and its C++ schema, can each format carry that value through **reference encode → HOSQ read → HOSQ write → reference decode**? It also checks schema and wire errors. For example, YAML indentation is tested with the original YAML input. The same value represented as a C++ struct can also exercise JSON and BSON in the matrix.
 
-The matrix has 251 valid cases, including 233 imported from six pinned suites. The importer selects representative schema shapes among values it can map to C++ types. Each column counts the cases that the format and reference codec can represent. Nix regenerates the imported cases and C++ runner during the check.
+The matrix has 276 valid cases, including 258 imported from seven pinned suites. The importer selects representative schema shapes among values it can map to C++ types. Each column counts the cases that the format and reference codec can represent. Nix regenerates the imported cases and C++ runner during the check.
 
 | Suite | json | toml | msgpack | bson | cbor | flexbuffers | yaml |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -900,8 +900,8 @@ The matrix has 251 valid cases, including 233 imported from six pinned suites. T
 | `msgpack-suite` | 10/10 (1 skip) | 6/6 (5 skip) | 11/11 | 6/6 (5 skip) | 11/11 | 11/11 | 10/10 (1 skip) |
 | `bson-suite` | 9/9 (2 skip) | 8/8 (3 skip) | 11/11 | 11/11 | 11/11 | 11/11 | 9/9 (2 skip) |
 | `yaml-suite` | 76/76 (1 skip) | 39/39 (38 skip) | 77/77 | 46/46 (31 skip) | 77/77 | 77/77 | 77/77 |
-| `flexbuffers-suite` | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
-| **Valid Total** | **243/243** (8 skip) | **182/182** (69 skip) | **251/251** | **194/194** (57 skip) | **251/251** | **239/239** (12 skip) | **246/246** (5 skip) |
+| `flexbuffers-suite` | 23/23 (3 skip) | 5/5 (21 skip) | 26/26 | 10/10 (16 skip) | 26/26 | 24/24 (2 skip) | 23/23 (3 skip) |
+| **Valid Total** | **265/265** (11 skip) | **186/186** (90 skip) | **276/276** | **203/203** (73 skip) | **276/276** | **262/262** (14 skip) | **268/268** (8 skip) |
 | **Schema Invalid** | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
 | **Wire Invalid** | 8/8 | 8/8 | 3/3 | 8/8 | 3/3 | 2/2 | 2/2 |
 
@@ -980,7 +980,7 @@ command runs the external checks listed above. It is also available through
 
 Nix fetches the six suites at the revisions in
 [`conformance/sources.json`](conformance/sources.json) with the content hashes
-in [`flake.nix`](flake.nix). The FlexBuffers golden input comes from the
+in [`flake.nix`](flake.nix). The FlexBuffers tests and golden buffer come from the
 FlatBuffers source in the locked nixpkgs. Tests read these inputs from the Nix
 store and can run offline once the inputs are present. Plain CMake adds the TOML
 corpus test only when `HOSQ_TOML_CORPUS` is supplied as an environment
