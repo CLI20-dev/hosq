@@ -48,7 +48,7 @@
 ]
 
 #heading(level: 1, numbering: none, outlined: false)[Abstract]
-HOSQ (Higher-Order Schema Query) lets an application use the same C++ type and field rules across wire formats. A reader interprets the bytes, while composable field pipelines select, convert, and store values. A pipeline’s signature can tell the decoder when it may try another candidate without saving the reader state. On an eight-element array this eliminated eight saves and restores. Median time fell from 174.5 to 41.9 ns for a reader that copies its nesting stack; a reader with a compact checkpoint took about 44 ns in both cases. We also compare four formats across array lengths and three JSON libraries across projections.
+HOSQ (Higher-Order Schema Query) lets an application use the same C++ type and field rules across wire formats. A reader interprets the bytes, while composable field pipelines select, convert, and store values. A pipeline’s signature can tell the decoder when it may try another candidate without saving the reader state. On an eight-element array this eliminated eight saves and restores. Median time fell from 174.5 to 41.9 ns for a reader that copies its nesting stack; a reader with a compact checkpoint took about 44 ns in both cases. The author used AI assistance for readers, writers, and their `ext::` specializations. We show how the generic pipeline, independent codecs, and rejection tests check those implementations before comparing their speed.
 
 = Introduction
 Consider sending the JSON record `{"station":42,"samples":[3,5]}` as MessagePack. JSON spells the station number as decimal digits, C++ holds it as an integer, and MessagePack encodes it in binary. @architecture shows how one schema serves both directions.
@@ -84,14 +84,14 @@ bool to_msgpack(std::string_view json, std::string& output) {
 
 Start with an empty output string. On success, read it back into another `Reading` by calling `decode_document_into<msgpack::Reader<>>` with that object and the output buffer. Both readers apply the same integer rule: the JSON string `"42"` and its MessagePack string equivalent both fail it.
 
-The literal `"station"` names a wire key. Renaming the C++ member leaves this contract intact. Each named field above tracks presence and owns its decoded value. The ordinary entry aggregate expects declaration order. A producer that can reorder keys calls for a schema with key dispatch. Both choices are visible in the schema, as are decisions such as retaining an owned string, borrowing its source bytes, or rejecting a duplicate.
+The literal `"station"` binds the wire key independently of the C++ member name. These fields own their values and track presence. The ordinary aggregate expects declaration order; a producer that reorders members needs key dispatch.
 
-HOSQ is a header-only C++20 library. The default CMake target enables the bundled `fast_float` number backend. Setting `CXX_HOSQ_USE_FAST_FLOAT=OFF` selects `std::from_chars`. The public interfaces and examples correspond to the source revision on the title page @hosq.
+HOSQ targets C++20. Its default number backend is the bundled `fast_float`; `CXX_HOSQ_USE_FAST_FLOAT=OFF` selects `std::from_chars` @hosq.
 
 = Design
 == Schema composition
 
-“Higher-order” describes operations such as `decode::collect<P>`: its argument `P` is itself a decoding pipeline, which it runs for each element. Changing that argument can change whether the enclosing collection accepts an array. An `Elem<Decoder, Encoder>` binds two pipelines to one storage type. In a storing decoder, one step declares `storage_type<Input>`. Thus changing the operation that retains a value can change the result type without changing the reader. A matching decoder may also finish without storage. An `Entry<Key, Value>` pairs two elements. The key can have a decoder, storage, and an encoder of its own. A literal key has a specialization that keeps its spelling in the type. A MessagePack map can even use an object as a key when its key schema describes one. JSON object member names must be strings.
+A higher-order operation takes another pipeline as an argument. For example, `decode::collect<P>` applies `P` to each element. An `Elem<Decoder, Encoder>` binds the two directions to a storage type supplied by a storing step as `storage_type<Input>`. A matcher may finish without storage. An `Entry<Key, Value>` pairs two elements. Its key may be a literal or have pipelines and storage of its own. This lets MessagePack use an object as a map key; JSON requires string member names.
 
 For example, the following two scalar pipelines differ by one step. Both decode an integer. The second accepts it only if it equals one. The examples below use names from `hosq`.
 
@@ -118,17 +118,15 @@ struct Choices {
 ```
 
 *Pipeline invocation.*
-The pipe operator concatenates the steps into `Pipeline<auto... Fns>`. With an input, each invocation first tries `fn(input, ctx)` and then `fn(input)`. Without a payload it tries `fn(ctx)` and then `fn()`. Each chosen signature supplies the input type for the next step. A successful `MatchResult<T>` exposes its payload to that step, while retaining the possibility of rejection in the final pipeline type. Returning an ordinary `bool` produces data. Applying `match::predicate` turns a Boolean decision into candidate control flow.
+The pipe operator concatenates steps into `Pipeline<auto... Fns>`. Given a payload, invocation tries `fn(input, ctx)` then `fn(input)`; without one it tries `fn(ctx)` then `fn()`. A successful `MatchResult<T>` passes its payload to the next step while preserving the possibility of rejection. An ordinary `bool` is data; `match::predicate` turns it into candidate control flow.
 
 == Following a candidate through a nested array
-Apply `Choices` to `[[1,1],[1,2]]`. The outer aggregate tries its candidates for each inner array. The first pair passes both literal tests. The collector produces a vector and `store::assign` writes it to `ones`. In the second pair, the predicate rejects `2`. This rejection propagates out of `collect`, bypassing the assignment. The first candidate has already entered the array. The decoder restores its input position and the second candidate reads the complete pair. The two stored vectors at the end are `{1,1}` and `{1,2}`.
+Apply `Choices` to `[[1,1],[1,2]]`. The first inner array satisfies both literal tests, so `ones` stores `{1,1}`. In the second array, rejection at `2` propagates out of `collect` before assignment. The decoder restores the array-open position. The fallback then reads and stores the complete pair `{1,2}`.
 
 #figure(image("figures/whitepaper-rollback.svg", width: 100%, alt: "The Ones candidate rejects the second value. Restoring the array-open position lets Integers read both values."),
   caption: [Cursor trace for the second inner array. `Ones` can consume input and reject it. `Integers` consumes input with an ordinary terminal. `Ones` assigns only after collection succeeds, so rejection at 2 leaves its previous vector intact. The fallback stores the complete pair.]) <rollback-trace>
 
-A malformed integer follows a different path. Once the reader records an error, dispatch ends and returns the original failure. This distinction allows a schema author to choose between “try another interpretation” and “this document violates the selected interpretation.” A consuming candidate that writes application state before it rejects leaves that write observable.
-
-The same ownership issue applies to a hard error. If a program decodes directly into its live configuration, an earlier field may already have been assigned when a later field fails. A caller that needs all-or-nothing replacement can decode into a temporary and move it into place on success @hosq @collection.
+A malformed integer records a hard error and ends dispatch. Neither hard errors nor soft rejections undo prior writes to application state. For all-or-nothing configuration updates, decode into a temporary and move it into place on success @hosq @collection.
 
 == Checkpoint selection
 
@@ -144,25 +142,23 @@ For an array of alternatives, two questions determine the branch the decoder ins
 *Const propagation.*
 `DecodeContextBase` supplies mutable and const overloads of `reader()` and `reader_state()`. Through a const context, callers see `const R&` and `const R::state_type&`. Advancing a reader through the ordinary mutable traversal interface therefore requires a mutable context. The destination has a deliberately different interface: `DecodeContext<T,R>::value() const` returns `T&`. A step may assign the destination while observing the current token. A reader may also cache a scalar length or record a sticky error during const access.
 
-The compile-time probe `callable_with_const_context` follows the call signatures from left to right with a const context and the payload produced at each step. An unavailable invocation makes the probe false. When it succeeds, the element actually invokes the const overload even if its caller supplied a mutable context. `Elem` exposes the result as `decoder_const_invokable`, and `Entry` exposes the corresponding key and value properties separately. This lets an extension express its reader-access requirement in the signature of its callable. A design using privileged `Mut<T>` and `Im<T>` wrappers would need to expose their construction or define how external steps obtain them. The existing C++ reference qualifiers already work at that boundary.
+The probe `callable_with_const_context` traces the payload and invocation at each step using a const context. If every call is valid, `Elem` invokes the const overload and exposes `decoder_const_invokable`. `Entry` reports key and value properties separately. An extension declares its access requirements in its C++ signature. Privileged `Mut<T>` and `Im<T>` wrappers would require a separate access protocol for external steps.
 
 *Object traversal.*
-Suppose an object candidate accepts the key `"n"` and its value matcher rejects `7`. The dispatcher has moved from the key to the value between the two calls. It must restore the *key* position for a fallback that decodes the key again, even when the value matcher only inspects its token. This traversal step explains why a rule based solely on the constness of the two user callables would miss a checkpoint. Rollback restores the parsing state captured by the reader and, when required, the initial token. Writes to field storage and effects in callbacks survive. A callback that needs atomic publication can place its write after the last rejecting step, as `Ones` does.
-
-The named-key regression makes the distinction observable: the rejected candidate stores 99, and the fallback reads 7 from the restored input @try-tests.
+An object candidate can accept key `"n"` and reject value `7`. The dispatcher itself moved from key to value, so it must restore the key for the fallback even if both matchers only inspect their tokens. Rollback covers the reader state and, when needed, the initial token. In the regression test, a write of 99 by the rejected candidate survives while the fallback reads 7 from the restored input @try-tests.
 
 = Implementation
 == The format boundary
 
-As @architecture illustrates, the reader and writer supply wire-specific operations to the same field schema. For $N$ formats and $M$ application schemas, a separate decoder for every pair would require $N times M$ definitions. HOSQ factors the common work into $N$ format adapters and $M$ schemas. This $N + M$ count describes authoring effort for operations the adapters share. The compiler still instantiates the combinations an application uses. Wire limitations still apply: a BSON document has a different root contract from a JSON value, and a MessagePack extension requires a representation in the target format before it can be transcoded.
+For $N$ formats and $M$ schemas, @architecture replaces $N times M$ separately authored decoders with $N$ adapters and $M$ schemas for their common operations. The compiler still specializes each combination used. BSON imposes a root contract, and transcoding a MessagePack extension requires a representation in the destination format.
 
 *Reader and writer contracts.*
-A reader state satisfies `ReaderStateConcept` when `state.rollback(state.checkpoint())` is well formed and returns `void`. The checkpoint type is inferred. `ReaderConcept` adds the input and state types, reset and token advance, access to the input and current token, and error reporting and retrieval. `WriterConcept` asks for output and buffer types, a buffer for a `WriteRequest`, a commit of the written length, and access to errors and output. A concept check establishes well-formed operations. Each codec still has to implement the semantics of the scalars its schemas use.
+`ReaderStateConcept` requires `state.rollback(state.checkpoint())` to return `void`; the checkpoint type is inferred. `ReaderConcept` adds input and state types, reset, token traversal, input access, and error reporting. `WriterConcept` asks for output and buffer types, a buffer for a `WriteRequest`, a commit of its written length, and output and error access. Codec tests establish the semantics of these operations.
 
-TOML illustrates the freedom this leaves a reader. A dotted assignment and a later table declaration can contribute to one logical object. The TOML reader builds a structural index to reconcile them before exposing tokens. The YAML reader prepares a sequence of events. Neither strategy requires constructing a general-purpose value DOM in the shared decoder. Memory use depends on the format and the chosen storage; a collected vector also grows with the number of selected values.
+TOML builds a structural index during reset because dotted assignments and later table declarations can extend one object. YAML prepares a sequence of events. Both feed the shared decoder without requiring a general-purpose value DOM. A collected vector still grows with the number of selected values.
 
 == Reconstructing a diagnostic path
-Successful decodes carry no stack of path segments for diagnostics. On a failure with an offset, the document API can walk the original input with a separate reader, recovering key names, object member ordinals, and array indices. The schema and its callbacks run once. Malformed input may yield only a partial path, and an offset outside the document may yield none. The original error remains available in either case.
+When an error has an offset, the document API can replay the input with a separate reader to recover keys and indices. Successful decodes need no diagnostic path stack. Replay never reruns schema callbacks; malformed or out-of-range offsets may yield a partial or empty path.
 
 == Writer specialization
 `ext::EncodePipeline<W,P>` lets a writer implement the whole stored-input operation when the input view is the identity and the replacement is well formed. For a vector of integers and the standard `encode::value` pipeline, `CompactWriter` enters the array once and emits digit sequences and separators in bulk. A different encoder or custom input view can require arbitrary user work; eligibility checks retain the generic invocation path. Record-array encoding also handles the case where the destination string aliases a member of the input.
@@ -171,9 +167,25 @@ Successful decodes carry no stack of path segments for diagnostics. On a failure
 
 For an object whose keys may arrive in any order, the decoder can group alternatives with literal keys into a tuple of named handlers. The #src("include/hosq/meta_match.hh")[matcher] adapts key indexing from `gen740/meta_match` (revision `fbc01a0`). A hit selects a handler by index. A miss leaves other candidates available.
 
-*Building the search.* The eight keys in our benchmark split four ways at the first byte: `c` for `count`, `e` for `enabled`, `r` for `ratio` and `region`, and `u` for four `user_` keys. In that last group, bytes 1 through 4 are identical in every candidate. The next branch therefore tests byte 5. A node with at most 16 distinct outgoing bytes tests the active bytes; wider nodes use a switch. The compiler builds this index from the ordered key spellings alone. Callers with different handler types can reuse it.
+*What the compiler sees.* With three registered keys, the decision tree can be written by hand. The return value is the handler index; −1 means no match.
 
-*Following one lookup.* For `user_name`, the runtime path tests `u` at byte 0 and `n` at byte 5. That selects one possible index. The leaf checks the full length and spelling before the handler can run. Thus `user_namex` takes the same two branches and fails at the leaf, while `user_age` drops out at byte 5. An absent branch can reject a key without comparing every spelling.
+```cpp
+int key_index(std::string_view s) {
+  if (s.size() != 3) return -1;
+  switch (s[0]) {
+    case 'a':
+      switch (s[2]) {
+        case 'c': return s == "abc" ? 0 : -1;
+        case 'd': return s == "abd" ? 1 : -1;
+      }
+      break;
+    case 'x': return s == "xyz" ? 2 : -1;
+  }
+  return -1;
+}
+```
+
+Under `a`, byte 1 is common to both candidates, so byte 2 selects the leaf. Full equality rejects `axc` even though it follows the `abc` branches. HOSQ derives split positions at compile time, emitting comparisons at small nodes and a switch at wide nodes. On arm64, Apple Clang 21 (`-O3`) compiled the actual HOSQ matcher for these keys into branches on bytes 0 and 2. A two-byte load and a one-byte load cover leaf equality. All three handlers were inlined. The accompanying `whitepaper-key-dispatch.cc` probe checks this sketch and HOSQ against linear equality for all $256^3$ three-byte inputs.
 
 *Why JSON member names fit.* While reading `"user_name":42`, the #src("include/hosq/json/fast_reader.hh")[JSON reader] may still be looking for the end of the key. With plain literals, `match_terminated` checks the candidate spelling and closing quote together. A hit supplies both the handler index and the key length, so the reader can advance past the quote without a separate delimiter scan. With the end already known, ten complete-view lookups on the HOSQ eight-key fixture took 16.0 ns for the trie and 14.9 ns for linear search @harness.
 
@@ -190,9 +202,21 @@ For an object whose keys may arrive in any order, the decoder can group alternat
 
 For known names, upstream and linear search both took about 3.6 ns. An absent first byte favored upstream; a changed final byte favored the linear scan. In a separate #link("https://github.com/gen740/meta_match/blob/fbc01a0/artifacts/optimization/summary.md")[before/after experiment] using the same field names, the upstream header changes reduced all-hit time from 7.431 to 4.426 ns per lookup. Both experiments start with complete key views. The saving from discovering the closing quote in HOSQ remains unmeasured.
 
+= Validating AI-assisted codec implementations <validation>
+
+The author used AI assistance to implement format readers, writers, and their `ext::` specializations. Each has an observable contract. A reader consumes bytes and exposes tokens, values, and errors. A writer emits bytes another implementation can decode. A specialization must also preserve what the generic pipeline would have done, including which callbacks ran and where traversal resumes.
+
+*Does the shortcut preserve the pipeline?* The #src("tests/json/test_reader_view_specialization.cc")[reader tests] run specialized and ordinary decoding on every prefix of selected JSON members. Even when both return the same integer, they must agree on cursor position, token span, nesting stack, grammar state, and error code, offset, and detail. A user-defined number extension returns the sentinel 77: reading the ordinary number instead exposes a fast path that bypassed the extension. For the writer, a seeded comparison checked bytes and diagnostics against the earlier implementation on 32,000 sequences, including invalid UTF-8 and incomplete writes @fast-reader.
+
+*Who decides which key is right?* The #src("tests/test_meta_match.cc")[matcher tests] use a linear scan for exact equality as the oracle. They try prefixes, extensions, embedded NULs, and byte mutations, checking the selected handler and call count. For quote-terminated input they also check the committed key length. A missing closing quote must leave the handler uncalled. This exercises the leaf equality check in the example above even if the compiler changes the branch sequence.
+
+*Can another codec read the result?* #link("https://github.com/CLI20-dev/hosq/pull/37")[PR 37] adds a seven-format matrix. A fixture supplies a schema and expected value. A reference encoder produces input bytes, HOSQ reads them into the generated C++ type and writes them back, and a reference decoder reads the result for a recursive value comparison. A Boolean where an integer was expected fails even though Python equates `True` with 1. Schema-invalid cases start from legal wire data of the wrong type; wire-invalid cases start from malformed bytes. Only the runner’s explicit parse-rejection exit code counts as a successful rejection.
+
+We rebuilt the runner from #link("https://github.com/CLI20-dev/hosq/tree/680891dc1fddde5ea7dba3a740631e63c6f8bb1a/conformance")[PR revision `680891d`]. The matrix passed 405 eligible round trips, skipped 71 format/reference capability mismatches, and rejected 42 schema-invalid and 34 wire-invalid cases. One #link("https://github.com/CLI20-dev/hosq/blob/680891dc1fddde5ea7dba3a740631e63c6f8bb1a/tests/json/test_reader_joined_entry.cc")[regression] illustrates the boundary: the JSON key `"\u0069d"` spells `id`. If the literal-byte shortcut misses, the reader must still deliver the field to the `id` handler. These conformance results describe the PR revision; performance measurements below identify their own revisions.
+
 = Evaluation
 == Questions and measurement protocol
-We vary the length of the selected array to see how much work the format reader adds to a shared schema. We then hold the JSON input fixed and vary which fields must survive decoding. Finally, we change one candidate signature and repeat the experiment with two readers to determine when a saved checkpoint costs measurable time.
+We vary array length across formats, projection width on fixed JSON input, and the mutability of a rejecting candidate on two readers.
 
 The format and pipeline experiments use revision `827de53` on an Apple M3 Max (arm64) running macOS 27.2.1. We compiled with Apple Clang 21.0.0, C++20, `-O3 -DNDEBUG`, and bundled fast_float. All tables report median CPU time. For the new array-length and checkpoint sweeps we ran two processes, each with five randomly interleaved repetitions per case and a 0.1 s minimum in Google Benchmark 1.9.4 @sweep. The earlier lookup and writer probes used seven repetitions with the same minimum; the generic writer ran in its own process @harness. The benchmark ran without CPU affinity.
 
@@ -277,7 +301,7 @@ A `SimpleReader` checkpoint copies the nesting vector and current token. Eliding
 The writer probe emits the values 0 through 2,047 into a fresh JSON string. The default specialization took *3.34 µs* per array. An empty specialization for the exact same writer and pipeline selects generic invocation and took *22.00 µs*. Both builds check their complete output against independently formatted bytes before timing. This isolates access to the replacement on one integral workload; floating-point formatting and string escaping exercise different code.
 
 == Compilation time and binary size
-The wire protocol has a compile-time counterpart: a schema of $k$ fields specializes dispatch over $k$ handlers. An early implementation defined each handler lambda inside a function specialized on the entire field tuple. Debug information for every lambda consequently repeated types for the surrounding schema. Moving construction to an entry-specific helper and indexing a stable tuple decoupled the handler's type from its neighbors.
+Dispatch over $k$ fields once defined each handler inside a function specialized on the entire field tuple. Every handler’s debug information repeated the surrounding schema. Moving construction to an entry-specific helper and indexing a stable tuple removed that dependency.
 
 An earlier frozen-source comparison @compile-time compiled the same translation unit on arm64 macOS with GCC 16.2.0 and C++20. With `-O0 -g`, wall time fell from *118.65 s to 38.31 s* and object size from *1,956.04 MiB to 226.06 MiB*. GCC's symbol-output phase fell from 75.40 s to 8.70 s. With `-O3` and no debug information, time changed from 54.82 s to 52.59 s and the object from 1.19 MiB to 1.20 MiB. Each cell was measured once on a shared machine. Debug emission accounts for most of the observed saving.
 
@@ -290,7 +314,7 @@ clang++ -std=c++20 -O3 -DNDEBUG -DHOSQ_USE_FAST_FLOAT=1 \
 ```
 
 == Scope of the results
-Our HOSQ runtime fixtures reuse valid, warm, in-memory input on one arm64 host. Each repetition averages many iterations, and repetitions within one process share allocator and cache state. The ranges above describe run-to-run variation, not the distribution of individual request latencies. The benchmarks include output allocation where specified, but do not count bytes allocated or peak live memory. No timing here estimates the cost of recovering a diagnostic path on malformed input.
+All HOSQ timings use valid, warm inputs on one arm64 host. Repetitions share allocator and cache state within a process. Their ranges describe variation across runs. Peak live memory, individual request latencies, and diagnostic replay on malformed input remain unmeasured.
 
 = Related work
 Glaze @glaze maps C++ members by reflection and accepts explicit wire names through `glz::meta`. reflect-cpp @reflect supports reflected types and field validation across formats. Both suit existing domain types. In HOSQ each field specifies its own matching, duplicate, and ownership rules, so an ordinary aggregate needs an explicit schema.
@@ -299,7 +323,7 @@ Boost.Parser @boost composes parsers and synthesizes attributes. lexy @lexy comb
 
 = Conclusion
 #block(breakable: false)[
-A HOSQ field carries its selection, conversion, and storage rules across formats. Its pipeline also tells the decoder whether it can reject an input and whether it needs mutable reader access. A const array predicate can reject in place. An object candidate that has already crossed from key to value must recover the key position before trying another interpretation. The same schema thus explains both when backtracking is avoidable and when correctness requires it.
+A HOSQ field carries its selection, conversion, and storage rules across formats. Its pipeline also tells the decoder whether it can reject an input and whether it needs mutable reader access. A const array predicate can reject in place. An object candidate that has already crossed from key to value must recover the key position before trying another interpretation. For the AI-assisted codecs, that separation also provides a reference behavior: the optimized path can be checked against the generic pipeline and its output against another implementation.
 ]
 
 #bibliography("whitepaper.bib", style: "ieee", title: [References])
