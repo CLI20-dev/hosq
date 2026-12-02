@@ -880,6 +880,22 @@ together in the reproducible Nix check `nix flake check`
 | **YAML 1.2** | [`yaml/yaml-test-suite`](https://github.com/yaml/yaml-test-suite) `data` (`6ad3d2c`, `402` cases) | `PyYAML` (bidirectional) | `5/5` `PyYAML` interop; `105` single-doc suite matches, `61/94` error cases rejected, `0` crashes (anchors/aliases, custom tags, multi-doc streams currently unsupported) |
 | **CLI** | — | Cross-format schema parity with JSON / TOML / YAML (`tests/test_cli.cc`) | `9` unit test suites pass (long/short via `t::alias`, clusters, `--no-*`, positionals, dotted nesting, `from_argv`, `--help`) |
 
+#### Unified schema-driven round-trip matrix (`conformance/matrix/`)
+
+In addition to per-format external corpora, `conformance/matrix/cases.json` defines typed nested-struct schemas (1:1 with `hosq::types`) that `conformance/gen_matrix.py` compiles into C++ structs and `conformance/check_matrix.py` round-trips through **Reference Encode → `hosq` Read → `hosq` Write → Reference Decode** across all 7 data formats, skipping only spec-level incompatibilities (e.g. `null` in TOML, non-string keys in JSON/TOML/BSON/FlexBuffers, raw `bytes` in JSON/TOML/YAML, non-finite floats in JSON):
+
+| Suite | json | toml | msgpack | bson | cbor | flexbuffers | yaml |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `core` | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 |
+| `json-suite` | 3/3 | 1/1 (2 skip) | 3/3 | 2/2 (1 skip) | 3/3 | 3/3 | 3/3 |
+| `toml-suite` | 2/2 | 2/2 | 2/2 | 2/2 | 2/2 | 1/1 (1 skip) | 2/2 |
+| `cbor-suite` | 1/1 (2 skip) | 0/0 (3 skip) | 3/3 | 1/1 (2 skip) | 3/3 | 1/1 (2 skip) | 2/2 (1 skip) |
+| `msgpack-suite` | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
+| `bson-suite` | 0/0 (1 skip) | 0/0 (1 skip) | 1/1 | 1/1 | 1/1 | 1/1 | 0/0 (1 skip) |
+| `yaml-suite` | 0/0 (1 skip) | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
+| `flexbuffers-suite` | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
+| **Total** | **14/14** (4 skip) | **12/12** (6 skip) | **18/18** | **15/15** (3 skip) | **18/18** | **15/15** (3 skip) | **16/16** (2 skip) |
+
 To run all external conformance and interoperability checks via Nix:
 
 ```sh

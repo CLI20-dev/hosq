@@ -716,7 +716,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
             ++pos;
           std::size_t kend = pos;
           while (kend > kstart && in[kend - 1] == ' ') --kend;
-          emit_raw_string(kstart, kend - kstart);
+          if (!emit_typed_plain(kstart, in.substr(kstart, kend - kstart)))
+            return false;
         }
         skip_flow_ws();
         if (pos >= in.size() || in[pos] != ':')
@@ -920,7 +921,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         } else {
           std::size_t kend = colon;
           while (kend > pos && in[kend - 1] == ' ') --kend;
-          emit_raw_string(pos, kend - pos);
+          if (!emit_typed_plain(pos, in.substr(pos, kend - pos))) return false;
         }
         pos = colon + 1;
         skip_inline_spaces();

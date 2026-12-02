@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Generate C++ schema structs and round-trip runner from conformance/matrix/cases.json."""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+from typing import Any
+
+
+PRIMITIVE_FIELD_MAP = {
+    "string": "t::String",
+    "int64": "t::Int64",
+    "uint64": "t::Uint64",
+    "float64": "t::Float64",
+    "bool": "t::Bool",
+    "null": "t::Null",
+    "bytes": "t::Bytes",
+}
+
+PRIMITIVE_VALUE_MAP = {
+    "string": "v::String",
+    "int64": "v::Int64",
+    "uint64": "v::Uint64",
+    "float64": "v::Float64",
+    "bool": "v::Bool",
+    "null": "v::Null",
+    "bytes": "v::Bytes",
+}
+
+
+def cpp_str_literal(s: str) -> str:
+    """Encode a Python str as a valid C++ UTF-8 string literal."""
+    raw = s.encode("utf-8")
+    out = ['"']
+    for b in raw:
+        if b == ord("\\"):
+            out.append("\\\\")
+        elif b == ord('"'):
+            out.append('\\"')
+        elif b == ord("\n"):
+            out.append("\\n")
+        elif b == ord("\r"):
+            out.append("\\r")
+        elif b == ord("\t"):
+            out.append("\\t")
+        elif 0x20 <= b <= 0x7E:
+            out.append(chr(b))
+        else:
+            out.append(f"\\x{b:02x}")
+    out.append('"')
+    return "".join(out)
+
+
+def sanitize_ident(name: str, index: int) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_]", "_", name)
+    if not cleaned or cleaned[0].isdigit():
+        cleaned = f"f_{cleaned}"
+    return f"{cleaned}_{index}"
+
+
+class CodeGen:
+    def __init__(self) -> None:
+        self.struct_defs: list[str] = []
+        self.counter = 0
+
+    def next_struct_name(self, prefix: str) -> str:
+        self.counter += 1
+        return f"{prefix}_{self.counter}"
+
+    def value_type_for(self, schema: dict[str, Any], prefix: str) -> str:
+        kind = schema["type"]
+        if kind in PRIMITIVE_VALUE_MAP:
+            return PRIMITIVE_VALUE_MAP[kind]
+        if kind == "array":
+            elem_ty = self.value_type_for(schema["elem"], f"{prefix}_Elem")
+            return f"v::Array<{elem_ty}>"
+        if kind == "mapping":
+            k_ty = self.value_type_for(schema["key"], f"{prefix}_Key")
+            v_ty = self.value_type_for(schema["value"], f"{prefix}_Val")
+            return f"v::Mapping<{k_ty}, {v_ty}>"
+        if kind == "object":
+            sname = self.emit_object_struct(schema, prefix)
+            return f"Elem<scan::object | decode::to<{sname}> | store::assign, encode::value>"
+        raise ValueError(f"Unsupported schema type: {kind}")
+
+    def field_decl_for(
+        self, field: dict[str, Any], prefix: str, idx: int
+    ) -> str:
+        key_lit = cpp_str_literal(field["key"])
+        schema = field["schema"]
+        kind = schema["type"]
+        member_name = sanitize_ident(field["key"], idx)
+
+        opts: list[str] = ["t::allow_missing"]
+        aliases = field.get("aliases", [])
+        if aliases:
+            alias_args = ", ".join(cpp_str_literal(a) for a in aliases)
+            opts.append(f"t::alias<{alias_args}>")
+        opt_suffix = ", " + ", ".join(opts)
+
+        if kind in PRIMITIVE_FIELD_MAP:
+            return f"  {PRIMITIVE_FIELD_MAP[kind]}<{key_lit}{opt_suffix}> {member_name};"
+        if kind == "array":
+            elem_ty = self.value_type_for(schema["elem"], f"{prefix}_{member_name}_Elem")
+            return f"  t::Array<{key_lit}, {elem_ty}{opt_suffix}> {member_name};"
+        if kind == "mapping":
+            k_ty = self.value_type_for(schema["key"], f"{prefix}_{member_name}_Key")
+            v_ty = self.value_type_for(schema["value"], f"{prefix}_{member_name}_Val")
+            return f"  t::Mapping<{key_lit}, {k_ty}, {v_ty}{opt_suffix}> {member_name};"
+        if kind == "object":
+            sname = self.emit_object_struct(schema, f"{prefix}_{member_name}")
+            return (
+                f"  t::Field<{key_lit}, "
+                f"Elem<scan::object | decode::to<{sname}> | store::assign, encode::value>"
+                f"{opt_suffix}> {member_name};"
+            )
+        raise ValueError(f"Unsupported field schema type: {kind}")
+
+    def emit_object_struct(self, schema: dict[str, Any], prefix: str) -> str:
+        sname = self.next_struct_name(prefix)
+        lines = [f"struct {sname} {{"]
+        for idx, field in enumerate(schema["fields"]):
+            lines.append(self.field_decl_for(field, sname, idx))
+        lines.append("};")
+        self.struct_defs.append("\n".join(lines))
+        return sname
+
+    def root_type_for(self, case_id: str, schema: dict[str, Any]) -> str:
+        pascal = "".join(part.capitalize() for part in case_id.split("_"))
+        prefix = f"Case_{pascal}"
+        if schema["type"] == "object":
+            return self.emit_object_struct(schema, prefix)
+        return self.value_type_for(schema, prefix)
+
+
+def generate(cases_path: pathlib.Path, out_path: pathlib.Path) -> None:
+    doc = json.loads(cases_path.read_text(encoding="utf-8"))
+    cases = doc["cases"]
+
+    cg = CodeGen()
+    case_types: list[tuple[str, str]] = []
+    for case in cases:
+        root_ty = cg.root_type_for(case["id"], case["schema"])
+        case_types.append((case["id"], root_ty))
+
+    lines: list[str] = [
+        "// AUTO-GENERATED by conformance/gen_matrix.py from conformance/matrix/cases.json.",
+        "// Do not edit by hand; run `python3 conformance/gen_matrix.py` to regenerate.",
+        "",
+        "#include <cstdint>",
+        "#include <iostream>",
+        "#include <iterator>",
+        "#include <string>",
+        "#include <string_view>",
+        "",
+        '#include "hosq/bson/reader.hh"',
+        '#include "hosq/bson/writer.hh"',
+        '#include "hosq/cbor/reader.hh"',
+        '#include "hosq/cbor/writer.hh"',
+        '#include "hosq/flexbuffers/reader.hh"',
+        '#include "hosq/flexbuffers/writer.hh"',
+        '#include "hosq/hosq.hh"',
+        '#include "hosq/json/compact_writer.hh"',
+        '#include "hosq/json/fast_reader.hh"',
+        '#include "hosq/msgpack/reader.hh"',
+        '#include "hosq/msgpack/writer.hh"',
+        '#include "hosq/toml/reader.hh"',
+        '#include "hosq/toml/writer.hh"',
+        '#include "hosq/yaml/reader.hh"',
+        '#include "hosq/yaml/writer.hh"',
+        "",
+        "namespace {",
+        "using namespace hosq;",
+        "namespace t = hosq::types;",
+        "namespace v = hosq::types::value;",
+        "",
+        "template <class Reader, class Writer, class Schema>",
+        "auto run_roundtrip(std::string_view input) -> int {",
+        "  Schema doc{};",
+        "  const auto err = hosq::parse<Reader>(doc, input);",
+        "  if (err) {",
+        '    std::cerr << "decode error: " << err.detail << " (offset=" << err.offset << ")\\n";',
+        "    return 2;",
+        "  }",
+        "  std::string out;",
+        "  Writer writer(out);",
+        "  if (!hosq::encode_into(doc, writer)) {",
+        '    std::cerr << "encode error: " << writer.error().detail << "\\n";',
+        "    return 3;",
+        "  }",
+        "  std::cout.write(out.data(), static_cast<std::streamsize>(out.size()));",
+        "  return 0;",
+        "}",
+        "",
+        "template <class Schema>",
+        "auto dispatch_format(std::string_view fmt, std::string_view input) -> int {",
+        '  if (fmt == "json")',
+        "    return run_roundtrip<json::FastReader<>, json::CompactWriter<>, Schema>(input);",
+        '  if (fmt == "toml")',
+        "    return run_roundtrip<toml::Reader<>, toml::Writer<>, Schema>(input);",
+        '  if (fmt == "msgpack")',
+        "    return run_roundtrip<msgpack::Reader<>, msgpack::Writer<>, Schema>(input);",
+        '  if (fmt == "bson")',
+        "    return run_roundtrip<bson::Reader<>, bson::Writer<>, Schema>(input);",
+        '  if (fmt == "cbor")',
+        "    return run_roundtrip<cbor::Reader<>, cbor::Writer<>, Schema>(input);",
+        '  if (fmt == "flexbuffers")',
+        "    return run_roundtrip<flexbuffers::Reader<>, flexbuffers::Writer<>, Schema>(input);",
+        '  if (fmt == "yaml")',
+        "    return run_roundtrip<yaml::Reader<>, yaml::Writer<>, Schema>(input);",
+        '  std::cerr << "unknown format: " << fmt << "\\n";',
+        "  return 1;",
+        "}",
+        "",
+    ]
+
+    for sdef in cg.struct_defs:
+        lines.append(sdef)
+        lines.append("")
+
+    lines.extend(
+        [
+            "}  // namespace",
+            "",
+            "auto main(int argc, char** argv) -> int {",
+            "  if (argc != 3) {",
+            '    std::cerr << "usage: matrix_runner <format> <case_id>\\n";',
+            "    return 1;",
+            "  }",
+            "  const std::string_view fmt(argv[1]);",
+            "  const std::string_view case_id(argv[2]);",
+            "  const std::string input{std::istreambuf_iterator<char>(std::cin),",
+            "                          std::istreambuf_iterator<char>()};",
+        ]
+    )
+
+    for cid, root_ty in case_types:
+        lines.append(
+            f'  if (case_id == "{cid}") return dispatch_format<{root_ty}>(fmt, input);'
+        )
+
+    lines.extend(
+        [
+            '  std::cerr << "unknown case_id: " << case_id << "\\n";',
+            "  return 1;",
+            "}",
+            "",
+        ]
+    )
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(lines), encoding="utf-8")
+
+    clang_format = shutil.which("clang-format")
+    if clang_format:
+        subprocess.run([clang_format, "-i", str(out_path)], check=True)
+
+
+def main() -> int:
+    root = pathlib.Path(__file__).resolve().parent
+    cases_path = root / "matrix" / "cases.json"
+    out_path = root / "matrix" / "matrix_runner.cpp"
+    generate(cases_path, out_path)
+    print(f"Generated {out_path} from {cases_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
