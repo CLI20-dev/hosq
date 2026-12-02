@@ -90,6 +90,78 @@ TEST(YamlReader, FlowSyntaxAndQuotedStrings) {
   EXPECT_FALSE((*doc.flag).value());
 }
 
+TEST(YamlReader, ProjectsAnchoredValuesWithTheirOriginalBindings) {
+  // Only "result" is projected. Its alias refers back to the skipped row
+  // where "id" still denoted 7.
+  struct Row {
+    types::Uint64<"id"> id;
+    types::String<"name"> name;
+  };
+  struct Doc {
+    Try<Entry<Key<"result">, Elem<scan::object | decode::to<Row> | store::assign,
+                                  noop_encoder>>>
+        result;
+    Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
+              Elem<decode::skip, noop_encoder>>>
+        unknown;
+  };
+  Doc doc;
+  const auto err =
+      parse<yaml::Reader<>>(doc,
+                            "first: &id 7\n"
+                            "row: &row {id: *id, name: \"two\\nlines\"}\n"
+                            "ignored: *row\n"
+                            "replacement: &id 9\n"
+                            "result: *row\n");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.result->id, 7U);
+  EXPECT_EQ(*doc.result->name, "two\nlines");
+}
+
+TEST(YamlReader, CheckpointRestoresNestedAliasCursors) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  reader.reset(state, "[&inner [one], &outer [*inner, two], *outer, three]");
+  ASSERT_FALSE(state.failure);
+  // Consume the outermost sequence and both anchor definitions.
+  for (int i = 0; i < 10; ++i) ASSERT_TRUE(reader.next_token(state));
+  // Enter both aliases, then save the position at "one".
+  for (int i = 0; i < 3; ++i) ASSERT_TRUE(reader.next_token(state));
+  ASSERT_EQ(reader.current_string(state), "one");
+  const auto checkpoint = state.checkpoint();
+  auto read_suffix = [&] {
+    EXPECT_TRUE(reader.next_token(state));
+    EXPECT_EQ(state.token.type, TokenType::ArrayEnd);
+    EXPECT_TRUE(reader.next_token(state));
+    EXPECT_EQ(reader.current_string(state), "two");
+    EXPECT_TRUE(reader.next_token(state));
+    EXPECT_EQ(state.token.type, TokenType::ArrayEnd);
+    EXPECT_TRUE(reader.next_token(state));
+    EXPECT_EQ(reader.current_string(state), "three");
+  };
+  read_suffix();
+  state.rollback(checkpoint);
+  read_suffix();
+}
+
+TEST(YamlReader, RejectsUndefinedCyclicAndOverDepthAliases) {
+  types::value::Array<types::value::Array<types::value::Int64>> rows;
+  const auto err = parse<yaml::Reader<2>>(rows, "[&a [1], *a]");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(rows.value(), (std::vector<std::vector<std::int64_t>>{{1}, {1}}));
+  yaml::Reader<2> reader;
+  yaml::Reader<2>::state_type state;
+  auto error = [&](std::string_view input) {
+    reader.reset(state, input);
+    return state.failure.code;
+  };
+  EXPECT_EQ(error("[&a [1], [*a]]"), ErrorCode::depth_limit_exceeded);
+  EXPECT_EQ(error("&a [*a]"), ErrorCode::unsupported_feature);
+  EXPECT_EQ(error("[&bad\x01 1]"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("[*later, &later 1]"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("[&a 1, &b *a]"), ErrorCode::unexpected_token);
+}
+
 TEST(YamlReader, ExplicitKeysPreserveSiblingIndentation) {
   struct Row {
     types::Null<"missing"> missing;
