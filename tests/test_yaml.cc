@@ -188,12 +188,57 @@ TEST(YamlReader, PipelineCanReadOrIgnoreApplicationTags) {
   constexpr std::string_view input = "[&d !meter 3, *d, 4, !!int 5]";
   types::value::Array<Tagged> tagged;
   ASSERT_FALSE(parse<yaml::Reader<>>(tagged, input));
-  EXPECT_EQ(tagged.value(),
-            (std::vector<std::pair<std::string, int>>{
-                {"!meter", 3}, {"!meter", 3}, {"", 4}, {"!!int", 5}}));
+  EXPECT_EQ(
+      tagged.value(),
+      (std::vector<std::pair<std::string, int>>{
+          {"!meter", 3}, {"!meter", 3}, {"", 4}, {"tag:yaml.org,2002:int", 5}}));
   types::value::Array<types::value::Int<int>> plain;
   ASSERT_FALSE(parse<yaml::Reader<>>(plain, input));
   EXPECT_EQ(plain.value(), (std::vector<int>{3, 3, 4, 5}));
+}
+
+TEST(YamlReader, PipelineReceivesExpandedTagsFromDocumentHandles) {
+  using Tagged = Elem<scan::scalar | decode::number<int> |
+                          step<ReadTaggedInteger> | store::assign,
+                      noop_encoder>;
+  types::value::Array<Tagged> items;
+  const auto err =
+      parse<yaml::Reader<>>(items,
+                            "%YAML 1.2\r\n"
+                            "%TAG !u! urn:units: # Named handle\r\n"
+                            "%TAG ! !app-\r\n"
+                            "%TAG !! urn:custom:\r\n"
+                            "%TAG !core! tag:yaml.org,2002:\r\n"
+                            "--- [&m !u!m%2Fs 3, *m, !speed 4, !!str 5, "
+                            "!core!int '6', !<urn:units:m%2Fs> 7]");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(items.value(), (std::vector<std::pair<std::string, int>>{
+                               {"urn:units:m%2Fs", 3},
+                               {"urn:units:m%2Fs", 3},
+                               {"!app-speed", 4},
+                               {"urn:custom:str", 5},
+                               {"tag:yaml.org,2002:int", 6},
+                               {"urn:units:m%2Fs", 7}}));
+}
+
+TEST(YamlReader, TagHandlesAreDocumentScoped) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  reader.reset(state, "%TAG !u! urn:units:\n--- !u!meter 3");
+  ASSERT_FALSE(state.failure);
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_EQ(state.tag, "urn:units:meter");
+  reader.reset(state, "--- !u!meter 3");
+  EXPECT_TRUE(state.tag.empty());
+  EXPECT_EQ(state.failure.code, ErrorCode::invalid_token);
+  for (const auto input :
+       {"%TAG !u! urn:a:\n%TAG !u! urn:b:\n--- 3", "%TAG !u! urn:a:\n!u!x 3",
+        "%TAG !bad_name! urn:a:\n--- 3", "%TAG !u! urn:bad%xx\n--- 3",
+        "%TAG !!\n--- 3", "%TAG !h! urn\n--- !h!invalid 3",
+        "%TAG !u! urn:a: extra\n--- 3"}) {
+    reader.reset(state, input);
+    EXPECT_TRUE(state.failure) << input;
+  }
 }
 
 TEST(YamlReader, CollectionTagsFollowTheOpeningEventThroughRollback) {
@@ -214,7 +259,7 @@ TEST(YamlReader, CollectionTagsFollowTheOpeningEventThroughRollback) {
     EXPECT_TRUE(state.tag.empty());
   }
   ASSERT_TRUE(reader.next_token(state));
-  EXPECT_EQ(state.tag, "!<urn:unit:kg>");
+  EXPECT_EQ(state.tag, "urn:unit:kg");
   ASSERT_TRUE(reader.next_token(state));
   EXPECT_TRUE(state.tag.empty());
   ASSERT_TRUE(reader.next_token(state));
@@ -224,11 +269,8 @@ TEST(YamlReader, CollectionTagsFollowTheOpeningEventThroughRollback) {
 TEST(YamlReader, RejectsUnsupportedTagsAndInvalidTaggedValues) {
   yaml::Reader<> reader;
   yaml::Reader<>::state_type state;
-  for (const auto input : {"!!timestamp 2025-01-01",
-                           "%TAG !e! tag:example.com,2000:/\n--- !e!meters 3"}) {
-    reader.reset(state, input);
-    EXPECT_EQ(state.failure.code, ErrorCode::unsupported_feature) << input;
-  }
+  reader.reset(state, "!!timestamp 2025-01-01");
+  EXPECT_EQ(state.failure.code, ErrorCode::unsupported_feature);
   for (const auto input :
        {"!!bool 1", "!!int 2.5", "!!float 0xFF", "!!str [1]", "!!map [1]",
         "!!seq {}", "!!null no", "!!int !!str 1", "!!int &a\n!!str 1",
