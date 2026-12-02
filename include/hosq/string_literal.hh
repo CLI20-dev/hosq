@@ -1,7 +1,7 @@
 #pragma once
 
-#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <string_view>
 
 namespace hosq {
@@ -28,7 +28,7 @@ struct StringLiteral {
    */
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays, modernize-avoid-c-arrays)
   consteval StringLiteral(const char (&str)[N]) noexcept {
-    std::copy_n(str, N, value.begin());
+    for (std::size_t i = 0; i < N; ++i) value[i] = str[i];
   }
 
   /**

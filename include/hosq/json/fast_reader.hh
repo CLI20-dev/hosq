@@ -6,7 +6,6 @@
 #include <emmintrin.h>
 #endif
 
-#include <algorithm>
 #include <array>
 #include <bit>
 #include <cfenv>
@@ -21,6 +20,7 @@
 #include "hosq/entry.hh"
 #include "hosq/error.hh"
 #include "hosq/json/scalar_codec.hh"
+#include "hosq/json/simple_reader.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
 #include "hosq/pipeline/scan.hh"
@@ -849,7 +849,9 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
       // One more digit can still fit. Leave longer runs (including leading
       // zeroes) to the backend without scanning them twice.
       const char* stop =
-          digits + std::min<std::ptrdiff_t>(end - digits, safe_digits + 1);
+          digits + (end - digits < static_cast<std::ptrdiff_t>(safe_digits + 1)
+                        ? end - digits
+                        : static_cast<std::ptrdiff_t>(safe_digits + 1));
       uint64_t prefix = number;
       while (p != stop) {
         const auto digit = unsigned(static_cast<unsigned char>(*p)) - '0';
@@ -1781,8 +1783,10 @@ struct DecodeSkipValue<hosq::json::FastReader<MaxDepth, Padding, Mode>> {
             std::array<unsigned char, 16> bytes;
             std::memcpy(bytes.data(), p, bytes.size());
             unsigned char maximum = 0;
-            for (const auto c : bytes)
-              maximum = std::max(maximum, static_cast<unsigned char>(c - ','));
+            for (const auto c : bytes) {
+              const auto d = static_cast<unsigned char>(c - ',');
+              if (d > maximum) maximum = d;
+            }
             if (maximum <= '9' - ',') {
               p += bytes.size();
               continue;
@@ -1812,7 +1816,7 @@ struct DecodeSkipValue<hosq::json::FastReader<MaxDepth, Padding, Mode>> {
       }
       // Handle an escape-containing block or a short tail. string_end
       // consumes escape pairs, even if one straddles the block boundary.
-      const char* stop = p + std::min<std::ptrdiff_t>(end - p, 8);
+      const char* stop = p + (end - p < 8 ? end - p : 8);
       while (p < stop) {
         if (bracket(*p)) return p;
         if (*p++ == '"') {
