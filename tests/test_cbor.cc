@@ -1,0 +1,145 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "hosq/cbor/reader.hh"
+#include "hosq/cbor/writer.hh"
+#include "hosq/hosq.hh"
+
+namespace {
+using namespace hosq;
+
+struct CborPayload {
+  types::String<"name"> name;
+  types::Int64<"neg"> neg;
+  types::Uint64<"big"> big;
+  types::Float64<"ratio"> ratio;
+  types::Bool<"ok"> ok;
+  types::Null<"none"> none;
+  types::Array<"values", types::value::Int64> values;
+};
+
+struct CborRecord {
+  types::Uint64<"id"> id;
+  types::Field<"payload",
+               Elem<scan::object | decode::to<CborPayload> | store::assign,
+                    encode::value>>
+      payload;
+};
+
+TEST(CborWriter, RoundTripsRecordsLargeArraysAndBoundaries) {
+  types::value::Array<
+      Elem<scan::object | decode::to<CborRecord> | store::assign, encode::value>>
+      src;
+  for (std::size_t i = 0; i < 30; ++i) {
+    CborRecord r;
+    *r.id = i * 1000;
+    *r.payload->name = "item_" + std::to_string(i);
+    *r.payload->neg = -static_cast<std::int64_t>(i * 100 + 1);
+    *r.payload->big = std::uint64_t{1} << 62;
+    *r.payload->ratio = static_cast<double>(i) * 0.25;
+    *r.payload->ok = (i % 2) == 0;
+    *r.payload->none = nullptr;
+    *r.payload->values = std::vector<std::int64_t>{
+        std::numeric_limits<std::int64_t>::min(), -25, -24, -1, 0, 23, 24,
+        std::numeric_limits<std::int64_t>::max()};
+    src.value().push_back(std::move(r));
+  }
+
+  std::string out;
+  cbor::Writer<> writer(out);
+  ASSERT_TRUE(encode_into(src, writer));
+
+  types::value::Array<
+      Elem<scan::object | decode::to<CborRecord> | store::assign, encode::value>>
+      dst;
+  const auto err = decode_document_into<cbor::Reader<>>(dst, out);
+  ASSERT_FALSE(err) << err.detail;
+  ASSERT_EQ(dst.value().size(), 30U);
+  EXPECT_EQ(*dst.value()[0].id, 0U);
+  EXPECT_EQ(*dst.value()[29].id, 29000U);
+  EXPECT_EQ(*dst.value()[29].payload->name, "item_29");
+  EXPECT_EQ(*dst.value()[29].payload->neg, -2901);
+  EXPECT_EQ(*dst.value()[29].payload->big, std::uint64_t{1} << 62);
+  EXPECT_EQ((*dst.value()[0].payload->values)->front(),
+            std::numeric_limits<std::int64_t>::min());
+  EXPECT_EQ((*dst.value()[0].payload->values)->back(),
+            std::numeric_limits<std::int64_t>::max());
+}
+
+TEST(CborReader, DecodesFloat16TagsAndIndefiniteContainers) {
+  // Indefinite map: { "h": 1.5 (float16 0x3e00), "t": tag(1) 42, "arr": [_ 1, 2]
+  // }
+  std::string raw;
+  raw.push_back(static_cast<char>(0xbf));  // indefinite map
+  raw.push_back(static_cast<char>(0x61));
+  raw.push_back('h');
+  raw.push_back(static_cast<char>(0xf9));  // float16 1.5
+  raw.push_back(static_cast<char>(0x3e));
+  raw.push_back(static_cast<char>(0x00));
+  raw.push_back(static_cast<char>(0x61));
+  raw.push_back('t');
+  raw.push_back(static_cast<char>(0xc1));  // tag 1
+  raw.push_back(static_cast<char>(0x18));
+  raw.push_back(static_cast<char>(42));
+  raw.push_back(static_cast<char>(0x63));
+  raw += "arr";
+  raw.push_back(static_cast<char>(0x9f));  // indefinite array
+  raw.push_back(static_cast<char>(0x01));
+  raw.push_back(static_cast<char>(0x02));
+  raw.push_back(static_cast<char>(0xff));  // break array
+  raw.push_back(static_cast<char>(0xff));  // break map
+
+  struct Doc {
+    types::Float64<"h"> h;
+    types::Int64<"t"> t;
+    types::Array<"arr", types::value::Int64> arr;
+  };
+  Doc doc;
+  const auto err = decode_document_into<cbor::Reader<>>(doc, raw);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_DOUBLE_EQ((*doc.h).value(), 1.5);
+  EXPECT_EQ(*doc.t, 42);
+  EXPECT_EQ(*doc.arr, (std::vector<std::int64_t>{1, 2}));
+}
+
+TEST(CborReader, ProjectionSkipsUnknownNestedAndValidatesErrors) {
+  std::string raw;
+  {
+    cbor::Writer<> w(raw);
+    ASSERT_TRUE(w.write({0, TokenType::ObjectBegin, 0}).empty());
+    ASSERT_TRUE(w.write_string("extra"));
+    ASSERT_TRUE(w.write({0, TokenType::ArrayBegin, 0}).empty());
+    ASSERT_TRUE(w.write_number(1));
+    ASSERT_TRUE(w.write_string("skip_me"));
+    ASSERT_TRUE(w.write({0, TokenType::ArrayEnd, 0}).empty());
+    ASSERT_TRUE(w.write_string("id"));
+    ASSERT_TRUE(w.write_number(77));
+    ASSERT_TRUE(w.write({0, TokenType::ObjectEnd, 0}).empty());
+    ASSERT_TRUE(w.write({0, TokenType::End, 0}).empty());
+  }
+  struct Proj {
+    Try<Entry<Key<"id">,
+              Elem<scan::scalar | decode::number<std::uint64_t> | store::assign,
+                   noop_encoder>>>
+        id;
+    Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
+              Elem<decode::skip, noop_encoder>>>
+        unknown;
+  };
+  Proj proj;
+  const auto err = decode_document_into<cbor::Reader<>>(proj, raw);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*proj.id, 77U);
+
+  // Truncated and trailing data are rejected.
+  EXPECT_TRUE(decode_document_into<cbor::Reader<>>(proj, raw.substr(0, 3)));
+  EXPECT_TRUE(
+      decode_document_into<cbor::Reader<>>(proj, raw + std::string(1, '\0')));
+}
+}  // namespace

@@ -98,7 +98,7 @@ inline auto escaped_string_body(std::string_view value) -> std::string {
         out += "\\t";
         break;
       default:
-        if (c < 0x20) {
+        if (c < 0x20 || c == 0x7f) {
           out += "\\u00";
           out.push_back(hex[c >> 4]);
           out.push_back(hex[c & 0x0f]);

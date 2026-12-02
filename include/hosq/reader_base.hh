@@ -234,7 +234,9 @@ enum class Format : std::uint8_t {
   bson,
   msgpack,
   toml,
-  // cbor,
+  yaml,
+  cbor,
+  flexbuffers,
 };
 
 template <class R>

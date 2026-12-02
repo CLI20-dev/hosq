@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <span>
 #include <string>
@@ -17,6 +18,12 @@
 #include "hosq/writer_base.hh"
 
 namespace hosq::detail {
+// JSON and TOML basic strings share these escapes. Escaping DEL also keeps
+// the result valid in TOML 1.0, which forbids a literal U+007F.
+inline auto quoted_string(std::string_view input) -> std::string {
+  return "\"" + escaped_string_body(input) + "\"";
+}
+
 // Shared reservation/error/size mechanics; syntax and scalar representations
 // stay with the concrete writer. Low-level scalar reservations contain raw
 // semantic strings (context 1), not text or pre-encoded binary numbers.
@@ -94,21 +101,57 @@ class SemanticWriter {
       return fail(ErrorCode::output_too_large, "writer output limit");
     return true;
   }
+  auto aliases_output(std::string_view value) const noexcept -> bool {
+    if (value.empty() || output_.empty()) return false;
+    const auto base = reinterpret_cast<std::uintptr_t>(output_.data());
+    const auto end = base + output_.size();
+    const auto ptr = reinterpret_cast<std::uintptr_t>(value.data());
+    return ptr >= base && ptr < end;
+  }
   auto append(std::string_view bytes) -> bool {
     if (!room(bytes.size())) return false;
     output_.append(bytes);
     return true;
   }
   auto byte(unsigned value) -> bool {
-    const char c = static_cast<char>(value);
-    return append({&c, 1});
+    if (!room(1)) return false;
+    output_.push_back(static_cast<char>(value));
+    return true;
+  }
+  auto append_quoted_string(std::string_view value) -> bool {
+    bool plain = true;
+    for (unsigned char c : value) {
+      if (c < 0x20 || c == '"' || c == '\\' || c == 0x7f) {
+        plain = false;
+        break;
+      }
+    }
+    if (plain) {
+      if (!room(value.size() + 2)) return false;
+      output_.push_back('"');
+      output_.append(value);
+      output_.push_back('"');
+      return true;
+    }
+    const auto escaped = quoted_string(value);
+    return append(escaped);
   }
   auto integer_bytes(std::uint64_t value, unsigned n, bool little = false)
       -> bool {
+    if (!room(n)) return false;
+    if constexpr (std::endian::native == std::endian::little) {
+      if (little) {
+        char data[8];
+        std::memcpy(data, &value, 8);
+        output_.append(data, n);
+        return true;
+      }
+    }
     std::array<char, 8> data{};
     for (unsigned i = 0; i < n; ++i)
       data[i] = static_cast<char>(value >> (8 * (little ? i : n - i - 1)));
-    return append({data.data(), n});
+    output_.append(data.data(), n);
+    return true;
   }
   auto valid_string(std::string_view text) -> bool {
     if (!static_cast<Derived&>(*this).check_string_size(text.size()))
@@ -179,10 +222,4 @@ struct WriterErrorAccess<W> {
     if (!base.error_) base.error_ = error;
   }
 };
-
-// JSON and TOML basic strings share these escapes. Escaping DEL also keeps
-// the result valid in TOML 1.0, which forbids a literal U+007F.
-inline auto quoted_string(std::string_view input) -> std::string {
-  return "\"" + escaped_string_body(input) + "\"";
-}
 }  // namespace hosq::detail

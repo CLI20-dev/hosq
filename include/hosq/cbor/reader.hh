@@ -1,0 +1,744 @@
+#pragma once
+
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <string_view>
+
+#include "hosq/context.hh"
+#include "hosq/detail/native_reader.hh"
+#include "hosq/entry.hh"
+#include "hosq/meta_match.hh"
+#include "hosq/pipeline/scan.hh"
+#include "hosq/pipeline/store.hh"
+#include "hosq/pipeline/string.hh"
+#include "hosq/pipeline/typed_decode.hh"
+
+namespace hosq::cbor::detail {
+inline auto load_be(const unsigned char* p, unsigned n) noexcept
+    -> std::uint64_t {
+  if constexpr (std::endian::native == std::endian::little) {
+    if (n == 1) return *p;
+    if (n == 2) {
+      std::uint16_t v;
+      std::memcpy(&v, p, 2);
+      return static_cast<std::uint16_t>((v >> 8) | (v << 8));
+    }
+    if (n == 4) {
+      std::uint32_t v;
+      std::memcpy(&v, p, 4);
+      return ((v & 0x000000ffU) << 24) | ((v & 0x0000ff00U) << 8) |
+             ((v & 0x00ff0000U) >> 8) | ((v & 0xff000000U) >> 24);
+    }
+    if (n == 8) {
+      std::uint64_t v;
+      std::memcpy(&v, p, 8);
+      return ((v & 0x00000000000000ffULL) << 56) |
+             ((v & 0x000000000000ff00ULL) << 40) |
+             ((v & 0x0000000000ff0000ULL) << 24) |
+             ((v & 0x00000000ff000000ULL) << 8) |
+             ((v & 0x000000ff00000000ULL) >> 8) |
+             ((v & 0x0000ff0000000000ULL) >> 24) |
+             ((v & 0x00ff000000000000ULL) >> 40) |
+             ((v & 0xff00000000000000ULL) >> 56);
+    }
+  }
+  std::uint64_t v = 0;
+  for (unsigned i = 0; i < n; ++i) v = (v << 8) | p[i];
+  return v;
+}
+
+// RFC 8949 Appendix D half-precision IEEE-754 float16 decode.
+inline auto decode_half(std::uint16_t half) noexcept -> double {
+  const int exp = (half >> 10) & 0x1f;
+  const int mant = half & 0x3ff;
+  double val = 0.0;
+  if (exp == 0) {
+    val = std::ldexp(static_cast<double>(mant), -24);
+  } else if (exp != 31) {
+    val = std::ldexp(static_cast<double>(mant + 1024), exp - 25);
+  } else {
+    val = mant == 0 ? std::numeric_limits<double>::infinity()
+                    : std::numeric_limits<double>::quiet_NaN();
+  }
+  return (half & 0x8000u) ? -val : val;
+}
+
+inline auto read_arg(const unsigned char*& p, const unsigned char* end,
+                     unsigned ai, std::uint64_t& arg) noexcept -> bool {
+  if (ai < 24) {
+    arg = ai;
+    return true;
+  }
+  if (ai > 27) return false;
+  const unsigned w = 1u << (ai - 24);
+  if (static_cast<std::size_t>(end - p) < w) return false;
+  arg = load_be(p, w);
+  p += w;
+  return true;
+}
+
+inline auto read_string_span(const unsigned char*& p, const unsigned char* end,
+                             std::string_view& out) noexcept -> bool {
+  if (p >= end) return false;
+  const unsigned ib = *p;
+  if ((ib >> 5) != 3) return false;
+  const unsigned ai = ib & 31;
+  if (ai == 31) return false;
+  const unsigned char* q = p + 1;
+  std::uint64_t n = 0;
+  if (!read_arg(q, end, ai, n)) return false;
+  if (n > static_cast<std::uint64_t>(end - q)) return false;
+  out = {reinterpret_cast<const char*>(q), static_cast<std::size_t>(n)};
+  p = q + static_cast<std::size_t>(n);
+  return true;
+}
+
+template <class T>
+inline auto read_int_local(const unsigned char*& p, const unsigned char* end,
+                           T& out) noexcept -> bool {
+  if (p >= end) return false;
+  const unsigned ib = *p;
+  const unsigned major = ib >> 5;
+  const unsigned ai = ib & 31;
+  if (major != 0 && major != 1) return false;
+  const unsigned char* q = p + 1;
+  std::uint64_t arg = 0;
+  if (!read_arg(q, end, ai, arg)) return false;
+  if (major == 0) {
+    if (!std::in_range<T>(arg)) return false;
+    out = static_cast<T>(arg);
+    p = q;
+    return true;
+  }
+  if (arg > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+    return false;
+  const std::int64_t v = -1 - static_cast<std::int64_t>(arg);
+  if (!std::in_range<T>(v)) return false;
+  out = static_cast<T>(v);
+  p = q;
+  return true;
+}
+
+inline auto read_double_local(const unsigned char*& p, const unsigned char* end,
+                              double& out) noexcept -> bool {
+  if (p >= end) return false;
+  const unsigned ib = *p;
+  if (ib == 0xfb) {
+    if (end - p < 9) return false;
+    out = std::bit_cast<double>(load_be(p + 1, 8));
+    p += 9;
+    return true;
+  }
+  if (ib == 0xfa) {
+    if (end - p < 5) return false;
+    out = static_cast<double>(
+        std::bit_cast<float>(static_cast<std::uint32_t>(load_be(p + 1, 4))));
+    p += 5;
+    return true;
+  }
+  if (ib == 0xf9) {
+    if (end - p < 3) return false;
+    out = decode_half(static_cast<std::uint16_t>(load_be(p + 1, 2)));
+    p += 3;
+    return true;
+  }
+  return false;
+}
+
+template <std::size_t MaxDepth>
+inline auto skip_items(const unsigned char*& p, const unsigned char* end,
+                       std::uint64_t count, bool indefinite_root,
+                       std::size_t base_depth, ErrorCode& err) noexcept -> bool {
+  struct Frame {
+    std::uint64_t remaining;
+    bool indefinite;
+    bool map_indef;
+  };
+  std::array<Frame, MaxDepth + 2> stack{};
+  std::size_t sp = 0;
+  stack[0] = {count, indefinite_root, false};
+  while (true) {
+    auto& top = stack[sp];
+    if (!top.indefinite && top.remaining == 0) {
+      if (sp == 0) return true;
+      --sp;
+      continue;
+    }
+    if (p >= end) {
+      err = ErrorCode::unexpected_eof;
+      return false;
+    }
+    if (top.indefinite && *p == 0xff) {
+      ++p;
+      if (sp == 0) return true;
+      --sp;
+      continue;
+    }
+    if (!top.indefinite) --top.remaining;
+
+    const unsigned ib = *p++;
+    const unsigned major = ib >> 5;
+    const unsigned ai = ib & 31;
+    if (major == 0 || major == 1) {
+      std::uint64_t arg = 0;
+      if (!read_arg(p, end, ai, arg)) {
+        err =
+            ai > 27 ? ErrorCode::invalid_type_marker : ErrorCode::unexpected_eof;
+        return false;
+      }
+      continue;
+    }
+    if (major == 2 || major == 3) {
+      if (ai == 31) {
+        while (true) {
+          if (p >= end) {
+            err = ErrorCode::unexpected_eof;
+            return false;
+          }
+          if (*p == 0xff) {
+            ++p;
+            break;
+          }
+          const unsigned cb = *p++;
+          if ((cb >> 5) != major || (cb & 31) == 31) {
+            err = ErrorCode::invalid_token;
+            return false;
+          }
+          std::uint64_t len = 0;
+          if (!read_arg(p, end, cb & 31, len) ||
+              len > static_cast<std::uint64_t>(end - p)) {
+            err = ErrorCode::unexpected_eof;
+            return false;
+          }
+          p += static_cast<std::size_t>(len);
+        }
+        continue;
+      }
+      std::uint64_t len = 0;
+      if (!read_arg(p, end, ai, len) ||
+          len > static_cast<std::uint64_t>(end - p)) {
+        err =
+            ai > 27 ? ErrorCode::invalid_type_marker : ErrorCode::unexpected_eof;
+        return false;
+      }
+      p += static_cast<std::size_t>(len);
+      continue;
+    }
+    if (major == 4 || major == 5) {
+      if (base_depth + sp >= MaxDepth) {
+        err = ErrorCode::depth_limit_exceeded;
+        return false;
+      }
+      if (ai == 31) {
+        stack[++sp] = {0, true, major == 5};
+        continue;
+      }
+      std::uint64_t n = 0;
+      if (!read_arg(p, end, ai, n)) {
+        err =
+            ai > 27 ? ErrorCode::invalid_type_marker : ErrorCode::unexpected_eof;
+        return false;
+      }
+      const std::uint64_t items = major == 5 ? n * 2ULL : n;
+      if (items > 0) stack[++sp] = {items, false, false};
+      continue;
+    }
+    if (major == 6) {
+      std::uint64_t tag = 0;
+      if (!read_arg(p, end, ai, tag)) {
+        err = ErrorCode::invalid_token;
+        return false;
+      }
+      // Tagged item still consumes the same slot; restore count.
+      if (!top.indefinite) ++top.remaining;
+      continue;
+    }
+    // Major type 7: simple values and floats.
+    if (ai <= 23) continue;
+    if (ai == 24) {
+      if (p >= end) {
+        err = ErrorCode::unexpected_eof;
+        return false;
+      }
+      ++p;
+      continue;
+    }
+    if (ai >= 25 && ai <= 27) {
+      const unsigned w = 1u << (ai - 24);
+      if (static_cast<std::size_t>(end - p) < w) {
+        err = ErrorCode::unexpected_eof;
+        return false;
+      }
+      p += w;
+      continue;
+    }
+    err = ErrorCode::invalid_type_marker;
+    return false;
+  }
+}
+}  // namespace hosq::cbor::detail
+
+namespace hosq::cbor {
+// RFC 8949 CBOR reader supporting definite and indefinite arrays/maps,
+// float16/32/64, negative integers, binary payloads, and semantic tag unwrap.
+template <std::size_t MaxDepth = 64>
+class Reader : public ReaderBase<Reader<MaxDepth>>,
+               public ::hosq::detail::NativeReaderAccess {
+  static constexpr std::uint64_t indefinite_remaining =
+      std::numeric_limits<std::uint64_t>::max();
+
+ public:
+  using ::hosq::detail::NativeReaderAccess::read_semantic;
+
+  auto next_token_impl(state_type& s) const -> bool {
+    using C = ::hosq::detail::NativeContext;
+    if (s.failure) return false;
+    if (!s.frames.empty()) {
+      const auto& top = s.frames.back();
+      if (top.remaining == 0) {
+        const auto end = top.end;
+        s.frames.pop_back();
+        s.token = {s.pos, 0, end, 0};
+        return true;
+      }
+      if (top.remaining == indefinite_remaining) {
+        if (!need(s, 1, s.input.size())) return false;
+        if (static_cast<unsigned char>(s.input[s.pos]) == 0xff) {
+          if (top.end == TokenType::ObjectEnd && !top.key)
+            return fail(s, ErrorCode::invalid_token,
+                        "odd number of items in indefinite CBOR map");
+          ++s.pos;
+          const auto end = top.end;
+          s.frames.pop_back();
+          s.token = {s.pos - 1, 1, end, 0};
+          return true;
+        }
+      }
+    }
+    if (s.started && s.frames.empty()) {
+      if (s.pos != s.input.size())
+        return fail(s, ErrorCode::trailing_data, "data after CBOR root");
+      s.token = {s.pos, 0, TokenType::End, 0};
+      return true;
+    }
+
+    // Consume any leading CBOR semantic tags (major type 6).
+    while (true) {
+      if (!need(s, 1, s.input.size())) return false;
+      const unsigned ib = static_cast<unsigned char>(s.input[s.pos]);
+      if ((ib >> 5) != 6) break;
+      ++s.pos;
+      const unsigned ai = ib & 31;
+      if (ai >= 24 && ai <= 27) {
+        const unsigned w = 1u << (ai - 24);
+        if (!need(s, w, s.input.size())) return false;
+        s.pos += w;
+      } else if (ai > 27) {
+        return fail(s, ErrorCode::invalid_type_marker, "invalid CBOR tag");
+      }
+    }
+
+    if (!need(s, 1, s.input.size())) return false;
+    const auto start = s.pos;
+    const unsigned ib = static_cast<unsigned char>(s.input[s.pos++]);
+    const unsigned major = ib >> 5;
+    const unsigned ai = ib & 31;
+    if (!s.frames.empty()) {
+      auto& top = s.frames.back();
+      if (top.remaining != indefinite_remaining)
+        --top.remaining;
+      else if (top.end == TokenType::ObjectEnd)
+        top.key = !top.key;
+    }
+    s.started = true;
+    s.scalar = {};
+
+    auto read_uint = [&](std::uint64_t& out) -> bool {
+      if (ai < 24) {
+        out = ai;
+        return true;
+      }
+      if (ai > 27)
+        return fail(s, ErrorCode::invalid_type_marker,
+                    "reserved CBOR additional info");
+      const unsigned w = 1u << (ai - 24);
+      if (!need(s, w, s.input.size())) return false;
+      out = uint_bytes(s, w);
+      return true;
+    };
+
+    if (major == 0) {
+      std::uint64_t v = 0;
+      if (!read_uint(v)) return false;
+      s.scalar = v;
+      scalar_token(s, start, C::number);
+      return true;
+    }
+    if (major == 1) {
+      std::uint64_t mag = 0;
+      if (!read_uint(mag)) return false;
+      if (mag >
+          static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+        return fail(s, ErrorCode::out_of_range,
+                    "CBOR negative integer below int64 min");
+      s.scalar = static_cast<std::int64_t>(-1 - static_cast<std::int64_t>(mag));
+      scalar_token(s, start, C::number);
+      return true;
+    }
+    if (major == 2 || major == 3) {
+      if (ai == 31)
+        return fail(s, ErrorCode::unsupported_type,
+                    "indefinite-length CBOR strings are unsupported");
+      std::uint64_t n = 0;
+      if (!read_uint(n)) return false;
+      if (n > std::numeric_limits<std::size_t>::max())
+        return fail(s, ErrorCode::invalid_length,
+                    "CBOR payload exceeds address space");
+      if (!need(s, static_cast<std::size_t>(n), s.input.size())) return false;
+      const auto offset = s.pos;
+      s.pos += static_cast<std::size_t>(n);
+      scalar_token(s, offset, major == 3 ? C::string : C::binary);
+      return true;
+    }
+    if (major == 4 || major == 5) {
+      if (s.frames.size() >= MaxDepth)
+        return fail(s, ErrorCode::depth_limit_exceeded, "CBOR container depth");
+      const bool map = major == 5;
+      std::uint64_t rem = indefinite_remaining;
+      if (ai != 31) {
+        std::uint64_t n = 0;
+        if (!read_uint(n)) return false;
+        if (map && n > std::numeric_limits<std::uint64_t>::max() / 2)
+          return fail(s, ErrorCode::invalid_length, "CBOR map count overflow");
+        rem = map ? n * 2ULL : n;
+      }
+      s.frames.push_back(
+          {map ? TokenType::ObjectEnd : TokenType::ArrayEnd, rem});
+      s.token = {start, s.pos - start,
+                 map ? TokenType::ObjectBegin : TokenType::ArrayBegin, 0};
+      return true;
+    }
+    if (major == 7) {
+      if (ai == 20 || ai == 21) {
+        s.scalar = (ai == 21);
+        scalar_token(s, start, C::boolean);
+        return true;
+      }
+      if (ai == 22 || ai == 23) {
+        scalar_token(s, start, C::null);
+        return true;
+      }
+      if (ai == 25) {
+        if (!need(s, 2, s.input.size())) return false;
+        s.scalar =
+            detail::decode_half(static_cast<std::uint16_t>(uint_bytes(s, 2)));
+        scalar_token(s, start, C::number);
+        return true;
+      }
+      if (ai == 26) {
+        if (!need(s, 4, s.input.size())) return false;
+        s.scalar = static_cast<double>(
+            std::bit_cast<float>(static_cast<std::uint32_t>(uint_bytes(s, 4))));
+        scalar_token(s, start, C::number);
+        return true;
+      }
+      if (ai == 27) {
+        if (!need(s, 8, s.input.size())) return false;
+        s.scalar = std::bit_cast<double>(uint_bytes(s, 8));
+        scalar_token(s, start, C::number);
+        return true;
+      }
+    }
+    return fail(s, ErrorCode::invalid_type_marker,
+                "unsupported CBOR simple value or marker");
+  }
+};
+}  // namespace hosq::cbor
+
+namespace hosq {
+template <std::size_t N>
+struct ReaderTraits<cbor::Reader<N>> {
+  static constexpr Format format = Format::cbor;
+  static constexpr bool is_binary_format = true;
+};
+
+namespace ext {
+template <std::size_t N>
+struct DecodeNumber<cbor::Reader<N>> : detail::NativeDecodeNumber {};
+template <std::size_t N>
+struct DecodeNumberInto<cbor::Reader<N>> : detail::NativeDecodeNumberInto {};
+template <std::size_t N>
+struct DecodeBoolean<cbor::Reader<N>> : detail::NativeDecodeBoolean {};
+template <std::size_t N>
+struct DecodeStringView<cbor::Reader<N>> : detail::NativeDecodeStringView {};
+
+template <std::size_t N>
+struct DecodeSkipValue<cbor::Reader<N>> {
+  using Reader = cbor::Reader<N>;
+  template <class T, TryPhase Phase>
+  auto operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
+    auto& reader = ctx.reader();
+    auto& s = ctx.reader_state();
+    if constexpr (Phase == TryPhase::normal) {
+      if (!reader.next_token(s)) [[unlikely]]
+        return;
+    }
+    if (s.token.type == TokenType::Scalar) return;
+    if (s.token.type == TokenType::ObjectBegin ||
+        s.token.type == TokenType::ArrayBegin) {
+      if (s.frames.empty()) return;
+      const auto frame = s.frames.back();
+      s.frames.pop_back();
+      const auto* base = reinterpret_cast<const unsigned char*>(s.input.data());
+      const auto* p = base + s.pos;
+      const auto* end = base + s.input.size();
+      const bool indef =
+          frame.remaining == std::numeric_limits<std::uint64_t>::max();
+      ErrorCode err = ErrorCode::ok;
+      if (!cbor::detail::skip_items<N>(p, end, indef ? 0 : frame.remaining,
+                                       indef, s.frames.size() + 1, err)) {
+        s.pos = static_cast<std::size_t>(p - base);
+        ::hosq::detail::report_reader_error(reader, s,
+                                            {err, s.pos, "CBOR skip failed"});
+        s.token = {s.pos, 0, TokenType::Error, 0};
+        return;
+      }
+      s.pos = static_cast<std::size_t>(p - base);
+      s.token = {s.pos, 0, frame.end, 0};
+      return;
+    }
+    ::hosq::detail::report_reader_error(
+        reader, s,
+        {ErrorCode::type_mismatch, s.token.offset,
+         "CBOR decode::skip expected scalar, array, or object"});
+  }
+  template <class T, TryPhase Phase>
+  auto operator()(const ScalarView&, DecodeContext<T, Reader, Phase>&) const
+      -> void {}
+  template <class T, TryPhase Phase>
+  auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const
+      -> void {
+    (*this)(ctx);
+  }
+  template <class T, TryPhase Phase>
+  auto operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const
+      -> void {
+    (*this)(ctx);
+  }
+};
+
+template <std::size_t N>
+struct EntryInput<cbor::Reader<N>> {
+  using Reader = cbor::Reader<N>;
+  using State = typename Reader::state_type;
+
+  template <class Value>
+  static auto try_decode_local(Value& value, const unsigned char*& p,
+                               const unsigned char* end) -> bool {
+    using Dec = typename Value::decoder_type;
+    using Storage = typename Value::storage_type;
+    if constexpr (decode::detail::Number<Storage>) {
+      if constexpr (std::same_as<Dec,
+                                 Pipeline<scan::detail::ScanScalar{},
+                                          decode::detail::NumberImpl<Storage>{},
+                                          store::detail::AssignImpl{}>>) {
+        if constexpr (std::integral<Storage> && !std::same_as<Storage, bool>) {
+          Storage v{};
+          if (!cbor::detail::read_int_local(p, end, v)) return false;
+          value.value() = v;
+          return true;
+        } else if constexpr (std::same_as<Storage, double>) {
+          double v{};
+          if (!cbor::detail::read_double_local(p, end, v)) return false;
+          value.value() = v;
+          return true;
+        }
+      }
+    }
+    if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
+                                             decode::detail::StringViewImpl{},
+                                             store::detail::AssignImpl{}>>) {
+      std::string_view sv;
+      if (!cbor::detail::read_string_span(p, end, sv)) return false;
+      value.value() = sv;
+      return true;
+    } else if constexpr (std::same_as<Dec,
+                                      Pipeline<scan::detail::ScanScalar{},
+                                               decode::detail::BooleanImpl{},
+                                               store::detail::AssignImpl{}>>) {
+      if (p >= end || (*p != 0xf4 && *p != 0xf5)) return false;
+      value.value() = (*p++ == 0xf5);
+      return true;
+    } else if constexpr (requires { typename Storage::value_type; }) {
+      using Inner = typename Storage::value_type;
+      if constexpr (std::integral<Inner> && !std::same_as<Inner, bool>) {
+        if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
+                                                 decode::detail::TypedNumberImpl<
+                                                     Inner, false>{},
+                                                 store::detail::OnceImpl{}>>) {
+          Inner v{};
+          if (!cbor::detail::read_int_local(p, end, v)) return false;
+          if (value.value().has_value()) return false;
+          value.value().emplace(v);
+          return true;
+        }
+      }
+      if constexpr (std::same_as<
+                        Dec,
+                        Pipeline<scan::detail::ScanScalar{},
+                                 decode::detail::TypedNumberImpl<double, true>{},
+                                 store::detail::OnceImpl{}>>) {
+        double v{};
+        if (!cbor::detail::read_double_local(p, end, v)) return false;
+        if (value.value().has_value()) return false;
+        value.value().emplace(v);
+        return true;
+      } else if constexpr (std::same_as<Dec,
+                                        Pipeline<scan::detail::ScanScalar{},
+                                                 decode::detail::ScalarCodecImpl<
+                                                     std::string>{},
+                                                 store::detail::OnceImpl{}>>) {
+        std::string_view sv;
+        if (!cbor::detail::read_string_span(p, end, sv)) return false;
+        if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
+        if (value.value().has_value()) return false;
+        value.value().emplace(sv.data(), sv.size());
+        return true;
+      } else if constexpr (std::same_as<
+                               Dec, Pipeline<scan::detail::ScanScalar{},
+                                             decode::detail::TypedBooleanImpl{},
+                                             store::detail::OnceImpl{}>>) {
+        if (p >= end || (*p != 0xf4 && *p != 0xf5)) return false;
+        if (value.value().has_value()) return false;
+        value.value().emplace(*p++ == 0xf5);
+        return true;
+      } else if constexpr (std::same_as<Dec,
+                                        Pipeline<scan::detail::ScanScalar{},
+                                                 decode::detail::ScalarCodecImpl<
+                                                     std::nullptr_t>{},
+                                                 store::detail::OnceImpl{}>>) {
+        if (p >= end || (*p != 0xf6 && *p != 0xf7)) return false;
+        ++p;
+        if (value.value().has_value()) return false;
+        value.value().emplace(nullptr);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  template <bool SkipUnknown = true, class... Entries>
+  auto decode_projection_members(std::tuple<Entries&...>& entries,
+                                 Reader& reader, State& s) const -> bool {
+    if (s.failure || s.frames.empty() ||
+        s.frames.back().end != TokenType::ObjectEnd ||
+        s.frames.back().remaining == std::numeric_limits<std::uint64_t>::max())
+      return false;
+    const auto* base = reinterpret_cast<const unsigned char*>(s.input.data());
+    const auto* p = base + s.pos;
+    const auto* end = base + s.input.size();
+    std::uint64_t rem = s.frames.back().remaining;
+    bool ok = true;
+
+    auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
+      return std::tuple{meta::make_handler<
+          ::hosq::detail::try_base_t<Entries>::key_literal>([&]() -> void {
+        auto& item = std::get<I>(entries);
+        auto& val = ::hosq::detail::EntryAccess::value_elem(item);
+        using Value = std::remove_cvref_t<decltype(val)>;
+        using Ctx =
+            DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
+        if constexpr (std::is_void_v<decltype(val.decode(
+                          std::declval<Ctx&>()))>) {
+          const auto* saved = p;
+          if (try_decode_local(val, p, end)) return;
+          p = saved;
+          s.pos = static_cast<std::size_t>(p - base);
+          s.frames.back().remaining = rem + 1;
+          if (!reader.next_token(s)) {
+            ok = false;
+            return;
+          }
+          if constexpr (std::is_void_v<typename Value::storage_type>) {
+            Ctx ctx{reader, s};
+            val.decode(ctx);
+          } else {
+            Ctx ctx{val.value(), reader, s};
+            val.decode(ctx);
+          }
+          if (s.failure) {
+            ok = false;
+            return;
+          }
+          p = base + s.pos;
+          rem = s.frames.back().remaining;
+          return;
+        }
+        ok = false;
+      })...};
+    }(std::index_sequence_for<Entries...>{});
+
+    while (rem >= 2) {
+      const auto* key_start = p;
+      std::string_view key;
+      if (!cbor::detail::read_string_span(p, end, key)) {
+        if constexpr (SkipUnknown) {
+          p = key_start;
+          ErrorCode err = ErrorCode::ok;
+          if (!cbor::detail::skip_items<N>(p, end, 2, false, s.frames.size(),
+                                           err)) {
+            s.pos = static_cast<std::size_t>(key_start - base);
+            s.frames.back().remaining = rem;
+            return false;
+          }
+          rem -= 2;
+          continue;
+        } else {
+          s.pos = static_cast<std::size_t>(key_start - base);
+          s.frames.back().remaining = rem;
+          return false;
+        }
+      }
+      rem -= 2;
+      if (meta::match(key, handlers)) {
+        if (!ok) {
+          if (!s.failure) {
+            s.pos = static_cast<std::size_t>(key_start - base);
+            s.frames.back().remaining = rem + 2;
+          }
+          return false;
+        }
+      } else if constexpr (SkipUnknown) {
+        ErrorCode err = ErrorCode::ok;
+        if (!cbor::detail::skip_items<N>(p, end, 1, false, s.frames.size(),
+                                         err)) {
+          s.pos = static_cast<std::size_t>(key_start - base);
+          s.frames.back().remaining = rem + 2;
+          return false;
+        }
+      } else {
+        s.pos = static_cast<std::size_t>(key_start - base);
+        s.frames.back().remaining = rem + 2;
+        return false;
+      }
+    }
+    if (rem == 0) {
+      s.pos = static_cast<std::size_t>(p - base);
+      s.frames.pop_back();
+      s.token = {s.pos, 0, TokenType::ObjectEnd, 0};
+      return true;
+    }
+    s.pos = static_cast<std::size_t>(p - base);
+    s.frames.back().remaining = rem;
+    return false;
+  }
+};
+}  // namespace ext
+
+static_assert(ReaderConcept<cbor::Reader<>>);
+}  // namespace hosq

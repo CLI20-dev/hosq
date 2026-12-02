@@ -1,0 +1,128 @@
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <vector>
+
+#include "hosq/flexbuffers/reader.hh"
+#include "hosq/flexbuffers/writer.hh"
+#include "hosq/hosq.hh"
+
+namespace {
+using namespace hosq;
+
+// FlexBuffers maps store keys sorted lexicographically; ordered schemas
+// match sorted key order while Try-based schemas accept any key order.
+struct FlexPayload {
+  types::Uint64<"big"> big;
+  types::String<"name"> name;
+  types::Int64<"neg"> neg;
+  types::Null<"none"> none;
+  types::Bool<"ok"> ok;
+  types::Float64<"ratio"> ratio;
+  types::Array<"values", types::value::Int64> values;
+};
+
+struct FlexRecord {
+  types::Uint64<"id"> id;
+  types::Field<"payload",
+               Elem<scan::object | decode::to<FlexPayload> | store::assign,
+                    encode::value>>
+      payload;
+};
+
+TEST(FlexBuffersWriter, RoundTripsStructuredRecordsAndUnsortedKeys) {
+  types::value::Array<
+      Elem<scan::object | decode::to<FlexRecord> | store::assign, encode::value>>
+      src;
+  for (std::size_t i = 0; i < 16; ++i) {
+    FlexRecord r;
+    *r.id = 500 + i;
+    *r.payload->name = "flex_" + std::to_string(i);
+    *r.payload->neg = -static_cast<std::int64_t>(i * 1000 + 7);
+    *r.payload->big = std::uint64_t{1} << 60;
+    *r.payload->ratio = static_cast<double>(i) * 0.125 + 0.5;
+    *r.payload->ok = (i % 2) == 0;
+    *r.payload->none = nullptr;
+    *r.payload->values = std::vector<std::int64_t>{
+        -100000, -1, 0, 42, std::numeric_limits<std::int64_t>::max()};
+    src.value().push_back(std::move(r));
+  }
+
+  std::string out;
+  flexbuffers::Writer<> writer(out);
+  ASSERT_TRUE(encode_into(src, writer));
+
+  types::value::Array<
+      Elem<scan::object | decode::to<FlexRecord> | store::assign, encode::value>>
+      dst;
+  const auto err = decode_document_into<flexbuffers::Reader<>>(dst, out);
+  ASSERT_FALSE(err) << err.detail;
+  ASSERT_EQ(dst.value().size(), 16U);
+  EXPECT_EQ(*dst.value()[0].id, 500U);
+  EXPECT_EQ(*dst.value()[15].id, 515U);
+  EXPECT_EQ(*dst.value()[15].payload->name, "flex_15");
+  EXPECT_EQ(*dst.value()[15].payload->neg, -15007);
+  EXPECT_EQ(*dst.value()[15].payload->big, std::uint64_t{1} << 60);
+  EXPECT_DOUBLE_EQ((*dst.value()[15].payload->ratio).value(), 2.375);
+  EXPECT_FALSE((*dst.value()[15].payload->ok).value());
+  EXPECT_EQ(*dst.value()[0].payload->values,
+            (std::vector<std::int64_t>{
+                -100000, -1, 0, 42, std::numeric_limits<std::int64_t>::max()}));
+}
+
+TEST(FlexBuffersReader, ProjectionSkipsUnknownNestedInConstantTime) {
+  std::string raw;
+  {
+    flexbuffers::Writer<> w(raw);
+    ASSERT_TRUE(w.write({0, TokenType::ObjectBegin, 0}).empty());
+    ASSERT_TRUE(w.write_string("z_extra"));
+    ASSERT_TRUE(w.write({0, TokenType::ArrayBegin, 0}).empty());
+    ASSERT_TRUE(w.write_number(1));
+    ASSERT_TRUE(w.write_string("deep"));
+    ASSERT_TRUE(w.write({0, TokenType::ArrayEnd, 0}).empty());
+    ASSERT_TRUE(w.write_string("a_id"));
+    ASSERT_TRUE(w.write_number(999));
+    ASSERT_TRUE(w.write({0, TokenType::ObjectEnd, 0}).empty());
+    ASSERT_TRUE(w.write({0, TokenType::End, 0}).empty());
+  }
+
+  struct Proj {
+    Try<Entry<Key<"a_id">,
+              Elem<scan::scalar | decode::number<std::uint64_t> | store::assign,
+                   noop_encoder>>>
+        id;
+    Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
+              Elem<decode::skip, noop_encoder>>>
+        unknown;
+  };
+  Proj proj;
+  const auto err = decode_document_into<flexbuffers::Reader<>>(proj, raw);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*proj.id, 999U);
+
+  // Truncated buffer is rejected cleanly.
+  EXPECT_TRUE(
+      decode_document_into<flexbuffers::Reader<>>(proj, raw.substr(0, 2)));
+  EXPECT_TRUE(decode_document_into<flexbuffers::Reader<>>(proj, ""));
+}
+
+TEST(FlexBuffersWriter, BinaryBlobRoundTrip) {
+  struct BlobDoc {
+    types::Bytes<"bin"> bin;
+  };
+  BlobDoc src;
+  *src.bin = BytesValue{
+      {std::byte{0xde}, std::byte{0xad}, std::byte{0xbe}, std::byte{0xef}}, 0};
+
+  std::string raw;
+  flexbuffers::Writer<> w(raw);
+  ASSERT_TRUE(encode_into(src, w));
+
+  BlobDoc dst;
+  const auto err = decode_document_into<flexbuffers::Reader<>>(dst, raw);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ((*dst.bin)->value, (*src.bin)->value);
+}
+}  // namespace

@@ -1,17 +1,18 @@
 #pragma once
 
-#include <vector>
+#include <array>
 
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/extended_value_types.hh"
+#include "hosq/string_literal.hh"
 
 namespace hosq::msgpack {
 template <std::size_t MaxDepth = 64,
           std::size_t MaxOutput = std::numeric_limits<std::size_t>::max()>
-class Writer
-    : public detail::SemanticWriter<Writer<MaxDepth, MaxOutput>, MaxOutput> {
-  using Base = detail::SemanticWriter<Writer, MaxOutput>;
+class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>,
+                                                     MaxOutput> {
+  using Base = ::hosq::detail::SemanticWriter<Writer, MaxOutput>;
   struct Frame {
     bool map;
     bool key = true;
@@ -30,14 +31,28 @@ class Writer
   auto write_string(std::string_view value) -> bool {
     if (!this->ready() || !this->valid_string(value) || !before_value())
       return false;
-    // Snapshot before output growth so a view of writer.output() is safe.
-    const std::string copy(value);
-    if (value.size() <= 31) {
-      if (!this->byte(0xa0 + value.size())) return false;
-    } else if (!sized_marker(0xd9, copy.size()))
+    if (this->aliases_output(value)) [[unlikely]] {
+      const std::string copy(value);
+      return write_string_unaliased(copy);
+    }
+    return write_string_unaliased(value);
+  }
+  template <StringLiteral Name>
+  auto write_const_key() -> bool {
+    constexpr auto view = Name.view();
+    if (!this->ready() || !check_string_size(view.size()) || !before_value())
       return false;
-    if (!this->append(copy)) return false;
-    return after_value();
+    if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
+      return this->fail(ErrorCode::invalid_utf8,
+                        "writer string must be valid UTF-8");
+    }
+    if constexpr (view.size() <= 31) {
+      if (!this->room(1 + view.size())) return false;
+      this->output_.push_back(static_cast<char>(0xa0 + view.size()));
+      this->output_.append(view);
+      return after_value();
+    }
+    return write_string_unaliased(view);
   }
   template <std::integral T>
     requires(!std::same_as<T, bool>)
@@ -110,40 +125,23 @@ class Writer
   auto write_binary(BytesView value) -> bool {
     if (!this->ready() || !check_string_size(value.size()) || !before_value())
       return false;
-    const std::string copy(value.as_string_view());
-    return sized_marker(0xc4, copy.size()) && this->append(copy) &&
-           after_value();
+    const auto sv = value.as_string_view();
+    if (this->aliases_output(sv)) [[unlikely]] {
+      const std::string copy(sv);
+      return sized_marker(0xc4, copy.size()) && this->append(copy) &&
+             after_value();
+    }
+    return sized_marker(0xc4, sv.size()) && this->append(sv) && after_value();
   }
   auto write_extension(std::int8_t type, BytesView value) -> bool {
     if (!this->ready() || !check_string_size(value.size()) || !before_value())
       return false;
-    const std::string copy(value.as_string_view());
-    unsigned fixed = 0;
-    switch (copy.size()) {
-      case 1:
-        fixed = 0xd4;
-        break;
-      case 2:
-        fixed = 0xd5;
-        break;
-      case 4:
-        fixed = 0xd6;
-        break;
-      case 8:
-        fixed = 0xd7;
-        break;
-      case 16:
-        fixed = 0xd8;
-        break;
-      default:
-        break;
+    const auto sv = value.as_string_view();
+    if (this->aliases_output(sv)) [[unlikely]] {
+      const std::string copy(sv);
+      return write_extension_unaliased(type, copy);
     }
-    if (fixed) {
-      if (!this->byte(fixed)) return false;
-    } else if (!sized_marker(0xc7, copy.size()))
-      return false;
-    return this->byte(static_cast<unsigned char>(type)) && this->append(copy) &&
-           after_value();
+    return write_extension_unaliased(type, sv);
   }
   auto write_semantic(const InstantValue& value) -> bool {
     if (!this->ready()) return false;
@@ -201,7 +199,7 @@ class Writer
   friend Base;
   void write_structure(TokenType type) {
     if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
-      if (frames_.size() >= MaxDepth) {
+      if (depth_ >= MaxDepth) {
         this->fail(ErrorCode::depth_limit_exceeded, "MessagePack writer depth");
         return;
       }
@@ -209,36 +207,36 @@ class Writer
       const bool map = type == TokenType::ObjectBegin;
       const auto start = this->output_.size();
       if (!this->byte(map ? 0x80 : 0x90)) return;
-      frames_.push_back({map, true, 0, start});
+      frames_[depth_++] = Frame{map, true, 0, start};
       return;
     }
     if (type == TokenType::ObjectEnd || type == TokenType::ArrayEnd) {
       const bool map = type == TokenType::ObjectEnd;
-      if (frames_.empty() || frames_.back().map != map ||
-          (map && !frames_.back().key)) {
+      if (depth_ == 0 || frames_[depth_ - 1].map != map ||
+          (map && !frames_[depth_ - 1].key)) {
         this->fail(ErrorCode::invalid_state,
                    "mismatched or incomplete MessagePack container");
         return;
       }
-      const auto frame = frames_.back();
-      frames_.pop_back();
-      std::string header;
-      if (frame.count <= 15)
-        header += static_cast<char>((map ? 0x80 : 0x90) + frame.count);
-      else {
+      const auto frame = frames_[--depth_];
+      if (frame.count <= 15) {
+        this->output_[frame.header] =
+            static_cast<char>((map ? 0x80 : 0x90) + frame.count);
+      } else {
         const unsigned n = frame.count <= 65535 ? 2 : 4;
-        header += static_cast<char>(map ? (n == 2 ? 0xde : 0xdf)
-                                        : (n == 2 ? 0xdc : 0xdd));
+        char header[5];
+        header[0] = static_cast<char>(map ? (n == 2 ? 0xde : 0xdf)
+                                          : (n == 2 ? 0xdc : 0xdd));
         for (unsigned i = 0; i < n; ++i)
-          header += static_cast<char>(frame.count >> (8 * (n - i - 1)));
+          header[1 + i] = static_cast<char>(frame.count >> (8 * (n - i - 1)));
+        if (!this->room(n)) return;
+        this->output_.replace(frame.header, 1, header, 1 + n);
       }
-      if (!this->room(header.size() - 1)) return;
-      this->output_.replace(frame.header, 1, header);
       (void)after_value();
       return;
     }
     if (type == TokenType::End) {
-      if (!frames_.empty() || !root_) {
+      if (depth_ != 0 || !root_) {
         this->fail(ErrorCode::invalid_state, "unfinished MessagePack document");
         return;
       }
@@ -249,18 +247,56 @@ class Writer
   }
 
  private:
+  auto write_string_unaliased(std::string_view value) -> bool {
+    if (value.size() <= 31) {
+      if (!this->room(1 + value.size())) return false;
+      this->output_.push_back(static_cast<char>(0xa0 + value.size()));
+      this->output_.append(value);
+      return after_value();
+    }
+    return sized_marker(0xd9, value.size()) && this->append(value) &&
+           after_value();
+  }
+  auto write_extension_unaliased(std::int8_t type, std::string_view sv) -> bool {
+    unsigned fixed = 0;
+    switch (sv.size()) {
+      case 1:
+        fixed = 0xd4;
+        break;
+      case 2:
+        fixed = 0xd5;
+        break;
+      case 4:
+        fixed = 0xd6;
+        break;
+      case 8:
+        fixed = 0xd7;
+        break;
+      case 16:
+        fixed = 0xd8;
+        break;
+      default:
+        break;
+    }
+    if (fixed) {
+      if (!this->byte(fixed)) return false;
+    } else if (!sized_marker(0xc7, sv.size()))
+      return false;
+    return this->byte(static_cast<unsigned char>(type)) && this->append(sv) &&
+           after_value();
+  }
   auto before_value() -> bool {
-    if (frames_.empty() && root_)
+    if (depth_ == 0 && root_)
       return this->fail(ErrorCode::invalid_state,
                         "MessagePack root already written");
     return true;
   }
   auto after_value() -> bool {
-    if (frames_.empty()) {
+    if (depth_ == 0) {
       root_ = true;
       return true;
     }
-    auto& f = frames_.back();
+    auto& f = frames_[depth_ - 1];
     if (f.map) {
       f.key = !f.key;
       if (!f.key) return true;
@@ -278,7 +314,8 @@ class Writer
                                            : 2)) &&
            this->integer_bytes(n, width);
   }
-  std::vector<Frame> frames_;
+  std::array<Frame, MaxDepth> frames_{};
+  std::size_t depth_ = 0;
   bool root_ = false;
 };
 }  // namespace hosq::msgpack
@@ -287,6 +324,10 @@ template <std::size_t D, std::size_t O>
 struct WriterTraits<msgpack::Writer<D, O>> {
   static constexpr Format format = Format::msgpack;
   static constexpr bool is_binary_format = true;
+  template <StringLiteral Name>
+  static auto write_key(msgpack::Writer<D, O>& writer) -> bool {
+    return writer.template write_const_key<Name>();
+  }
 };
 static_assert(WriterConcept<msgpack::Writer<>>);
 }  // namespace hosq

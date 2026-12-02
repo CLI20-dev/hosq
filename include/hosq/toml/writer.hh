@@ -20,7 +20,22 @@ class Writer
     bool root;
     bool key = true;
     std::size_t count = 0;
+    std::vector<std::string> small_keys;
     std::unordered_set<std::string> keys;
+    auto insert_key(std::string_view k) -> bool {
+      if (keys.empty()) {
+        for (const auto& existing : small_keys)
+          if (existing == k) return false;
+        if (small_keys.size() < 16) {
+          small_keys.emplace_back(k);
+          return true;
+        }
+        keys.reserve(32);
+        for (auto& existing : small_keys) keys.emplace(std::move(existing));
+        small_keys.clear();
+      }
+      return keys.emplace(k).second;
+    }
   };
 
  public:
@@ -33,18 +48,11 @@ class Writer
   }
   auto write_string(std::string_view value) -> bool {
     if (!this->ready() || !this->valid_string(value)) return false;
-    const auto escaped = detail::quoted_string(value);
-    if (!frames_.empty() && !frames_.back().array && frames_.back().key) {
-      auto& f = frames_.back();
-      if (!f.keys.emplace(value).second)
-        return this->fail(ErrorCode::duplicate_member,
-                          "duplicate TOML output key");
-      if (!f.root && f.count && !this->append(", ")) return false;
-      if (!this->append(escaped) || !this->append(" = ")) return false;
-      f.key = false;
-      return true;
+    if (this->aliases_output(value)) [[unlikely]] {
+      const std::string copy(value);
+      return write_string_unaliased(copy);
     }
-    return before_value() && this->append(escaped) && after_value();
+    return write_string_unaliased(value);
   }
   template <std::integral T>
     requires(!std::same_as<T, bool>)
@@ -74,14 +82,21 @@ class Writer
     if (!this->binary_double(value, converted)) return false;
     std::array<char, 128> data{};
     const auto result =
-        std::to_chars(data.data(), data.data() + data.size(), converted);
+        std::to_chars(data.data(), data.data() + data.size() - 2, converted);
     if (result.ec != std::errc{})
       return this->fail(ErrorCode::conversion_error, "cannot format TOML float");
-    std::string text(data.data(), result.ptr);
+    char* end = result.ptr;
+    const std::string_view text(data.data(),
+                                static_cast<std::size_t>(end - data.data()));
     if (std::isfinite(converted) &&
-        text.find_first_of(".eE") == std::string::npos)
-      text += ".0";
-    return before_value() && this->append(text) && after_value();
+        text.find_first_of(".eE") == std::string_view::npos) {
+      *end++ = '.';
+      *end++ = '0';
+    }
+    return before_value() &&
+           this->append(
+               {data.data(), static_cast<std::size_t>(end - data.data())}) &&
+           after_value();
   }
   auto write_boolean(bool value) -> bool {
     return this->ready() && before_value() &&
@@ -126,6 +141,20 @@ class Writer
   }
 
  private:
+  auto write_string_unaliased(std::string_view value) -> bool {
+    if (!frames_.empty() && !frames_.back().array && frames_.back().key) {
+      auto& f = frames_.back();
+      if (!f.insert_key(value))
+        return this->fail(ErrorCode::duplicate_member,
+                          "duplicate TOML output key");
+      if (!f.root && f.count && !this->append(", ")) return false;
+      if (!this->append_quoted_string(value) || !this->append(" = "))
+        return false;
+      f.key = false;
+      return true;
+    }
+    return before_value() && this->append_quoted_string(value) && after_value();
+  }
   auto invalid_temporal() -> bool {
     return this->fail(ErrorCode::out_of_range,
                       "invalid or unrepresentable TOML date/time");
@@ -149,7 +178,7 @@ class Writer
         }
       } else if (!before_value() || !this->append(array ? "[" : "{"))
         return;
-      frames_.push_back({array, root, true, 0, {}});
+      frames_.push_back(Frame{array, root, true, 0, {}, {}});
       return;
     }
     if (type == TokenType::ObjectEnd || type == TokenType::ArrayEnd) {
