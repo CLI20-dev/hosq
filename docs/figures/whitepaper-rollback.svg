@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="170" viewBox="0 0 720 170" role="img" aria-labelledby="title desc">
+  <title id="title">Soft rejection restores the start of the inner array</title>
+  <desc id="desc">Ones saves the array-open position, accepts one, then rejects two. The dispatcher restores the array-open position. Integers reads both values and assigns the completed vector to fallback.</desc>
+  <defs>
+    <marker id="next" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7Z" fill="#436169"/></marker>
+    <marker id="back" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7Z" fill="#995837"/></marker>
+  </defs>
+  <g font-family="DejaVu Sans, sans-serif" fill="#182837" font-size="15">
+    <g fill="#edf3f3" stroke="#b5c7c8">
+      <rect x="117" y="10" width="112" height="34" rx="4"/><rect x="253" y="10" width="94" height="34" rx="4"/><rect x="371" y="10" width="100" height="34" rx="4"/><rect x="495" y="10" width="92" height="34" rx="4"/>
+    </g>
+    <g text-anchor="middle" font-weight="bold"><text x="173" y="33">[</text><text x="300" y="33">1</text><text x="421" y="33">2</text><text x="541" y="33">]</text></g>
+    <g font-weight="bold"><text x="4" y="33">Token</text><text x="4" y="77">Ones</text><text x="4" y="151">Integers</text></g>
+    <g text-anchor="middle"><text x="173" y="77">save cursor</text><text x="300" y="77">accept</text><text x="421" y="77" fill="#853f25">reject</text>
+      <text x="173" y="151">restart</text><text x="300" y="151">read 1</text><text x="421" y="151">read 2</text><text x="541" y="151">finish</text></g>
+    <g fill="none" stroke="#436169" stroke-width="1.6" marker-end="url(#next)">
+      <path d="M220 72 H266"/><path d="M335 72 H388"/><path d="M207 146 H264"/><path d="M334 146 H386"/><path d="M456 146 H508"/><path d="M573 146 H601"/>
+    </g>
+    <path d="M421 84 V112 H173 V132" fill="none" stroke="#995837" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#back)"/>
+    <text x="241" y="106" fill="#853f25">restore checkpoint</text><text x="610" y="151">assign [1, 2]</text>
+  </g>
+</svg>

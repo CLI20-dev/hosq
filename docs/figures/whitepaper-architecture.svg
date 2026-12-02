@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="254" viewBox="0 0 900 254" role="img" aria-labelledby="title desc">
+  <title id="title">Reader, Writer, and the two pipelines of a schema element</title>
+  <desc id="desc">Read the upper row left to right. A format Reader interprets input bytes. Decoder traverses the schema, applying its decode rules to populate typed storage. Read the lower row right to left. Encoder traverses the same schema, applying its encode rules to stored values. The selected Writer produces output bytes. The two adapters can implement different formats.</desc>
+  <defs>
+    <marker id="decode" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8z" fill="#245a64"/></marker>
+    <marker id="encode" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8z" fill="#875332"/></marker>
+  </defs>
+  <g font-family="DejaVu Sans, sans-serif" fill="#182837">
+    <g font-size="18" font-weight="bold">
+      <text x="3" y="22">Wire bytes</text><text x="143" y="22">Format adapter</text>
+      <text x="341" y="22">Schema traversal and field pipelines</text><text x="742" y="22">Typed storage</text>
+    </g>
+    <rect x="328" y="35" width="372" height="212" rx="8" fill="#f6f8f8" stroke="#a6bbbf"/>
+    <text x="341" y="62" font-size="16" font-weight="bold">Library traversal</text>
+    <text x="341" y="84" font-size="16">visit each Entry</text>
+    <text x="487" y="62" font-size="16" font-weight="bold">Application schema</text>
+    <text x="487" y="84" font-size="16">Elem pairs the pipelines</text>
+    <path d="M342 95H686 M476 48V233" stroke="#c6d2d3"/>
+    <g fill="#e7f1f1" stroke="#a6bbbf">
+      <rect x="135" y="103" width="148" height="55" rx="5"/>
+    </g>
+    <g fill="#f7ede4" stroke="#cdb89f">
+      <rect x="135" y="179" width="148" height="55" rx="5"/>
+    </g>
+    <g font-size="18" font-weight="bold">
+      <text x="3" y="125" fill="#245a64">Input</text><text x="3" y="202" fill="#875332">Output</text>
+      <text x="147" y="126">Reader</text><text x="147" y="203">Writer</text>
+      <text x="341" y="125" fill="#245a64">Decoder&lt;R&gt;</text><text x="341" y="202" fill="#875332">Encoder&lt;W&gt;</text>
+    </g>
+    <g font-size="16">
+      <text x="3" y="149">JSON</text><text x="3" y="225">MessagePack</text>
+      <text x="147" y="148">interpret bytes</text><text x="147" y="225">emit bytes</text>
+      <text x="341" y="149">traverse fields</text>
+      <text x="487" y="125" font-weight="bold">Decode pipeline</text><text x="487" y="149">scan → convert → store</text>
+      <text x="341" y="225">traverse fields</text>
+      <text x="487" y="202" font-weight="bold">Encode pipeline</text><text x="487" y="225">emit the stored value</text>
+    </g>
+    <rect x="734" y="103" width="162" height="131" rx="5" fill="#fff" stroke="#a6bbbf"/>
+    <text x="747" y="140" font-size="19" font-weight="bold">Reading</text>
+    <text x="747" y="172" font-size="17">station = 42</text>
+    <text x="747" y="199" font-size="17">samples = [3, 5]</text>
+    <g fill="none" stroke-width="2.4">
+      <g stroke="#245a64" marker-end="url(#decode)"><path d="M66 130H128"/><path d="M284 130H322"/><path d="M701 130H728"/></g>
+      <g stroke="#875332" marker-end="url(#encode)"><path d="M134 207H75"/><path d="M327 207H291"/><path d="M733 207H707"/></g>
+    </g>
+  </g>
+</svg>
