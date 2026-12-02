@@ -39,7 +39,14 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 
   struct TaggedNode {
     std::size_t index;
-    std::string_view spelling;
+    std::size_t offset;
+    std::string_view prefix;
+    std::string_view suffix;
+
+    void expand_into(std::string& tag) const {
+      tag.assign(prefix);
+      tag.append(suffix);
+    }
   };
 
  public:
@@ -48,8 +55,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   struct state_type : detail::NativeState {
     std::vector<Event> events;
     std::vector<TaggedNode> tags;
-    // Source spelling on the current scalar or opening collection event.
-    std::string_view tag;
+    // Explicit handle declarations for this document. Unredefined ! and !!
+    // use the YAML defaults.
+    std::map<std::string_view, std::string_view> tag_handles;
+    // Expanded tag on the current scalar or opening collection event.
+    std::string tag;
     std::string pool;
     std::size_t cursor = 0;
     std::size_t current = std::numeric_limits<std::size_t>::max();
@@ -62,7 +72,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       std::vector<AliasFrame> aliases;
       std::size_t cursor;
       std::size_t current;
-      std::string_view tag;
+      std::string tag;
       Token token;
       detail::NativeScalar scalar;
     };
@@ -73,7 +83,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       aliases = std::move(c.aliases);
       cursor = c.cursor;
       current = c.current;
-      tag = c.tag;
+      tag = std::move(c.tag);
       token = c.token;
       scalar = c.scalar;
     }
@@ -129,7 +139,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       s.cursor = s.aliases.back().resume;
       s.aliases.pop_back();
     }
-    s.tag = {};
+    s.tag.clear();
     if (s.cursor >= s.events.size()) {
       s.current = s.events.size();
       s.token = {s.input.size(), 0, TokenType::End, 0};
@@ -148,8 +158,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
     const auto& ev = s.events[s.current];
     if (ev.has_tag)
-      s.tag = std::ranges::lower_bound(s.tags, s.current, {}, &TaggedNode::index)
-                  ->spelling;
+      std::ranges::lower_bound(s.tags, s.current, {}, &TaggedNode::index)
+          ->expand_into(s.tag);
     s.token = ev.token;
     s.scalar = ev.scalar;
     return true;
@@ -201,31 +211,70 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         return fail(ErrorCode::invalid_token, "duplicate YAML tag");
       pos = property_end(pos);
       const auto spelling = in.substr(start, pos - start);
-      if (spelling == "!!" ||
-          (spelling.starts_with("!<") &&
-           (!spelling.ends_with('>') || spelling.size() == 3)))
-        return fail(ErrorCode::invalid_token, "invalid YAML tag", start);
-      s.tags.push_back({index, spelling});
+      TaggedNode node{index, start, {}, spelling};
+      if (spelling.starts_with("!<")) {
+        if (!spelling.ends_with('>') || spelling.size() < 4)
+          return fail(ErrorCode::invalid_token, "invalid YAML verbatim tag",
+                      start);
+        node.suffix = spelling.substr(2, spelling.size() - 3);
+        if (!valid_tag_prefix(node.suffix) || node.suffix == "!")
+          return fail(ErrorCode::invalid_token, "invalid YAML verbatim tag",
+                      start);
+      } else if (spelling != "!") {
+        const auto end = spelling.find('!', 1);
+        const auto handle =
+            spelling.substr(0, end == spelling.npos ? 1 : end + 1);
+        node.suffix = spelling.substr(handle.size());
+        if (!valid_tag_chars(node.suffix, false))
+          return fail(ErrorCode::invalid_token, "invalid YAML tag suffix",
+                      start);
+        const auto declared = s.tag_handles.find(handle);
+        if (declared != s.tag_handles.end()) {
+          node.prefix = declared->second;
+          // A global prefix may end partway through the URI scheme.
+          if (!node.prefix.starts_with('!') &&
+              node.prefix.find(':') == node.prefix.npos) {
+            const auto colon = node.suffix.find(':');
+            if (colon == node.suffix.npos ||
+                node.suffix.substr(0, colon).find_first_not_of(scheme_chars) !=
+                    node.suffix.npos)
+              return fail(ErrorCode::invalid_token,
+                          "expanded YAML tag needs a URI scheme", start);
+          }
+        } else if (handle == "!")
+          node.prefix = "!";
+        else if (handle == "!!")
+          node.prefix = yaml_prefix;
+        else
+          return fail(ErrorCode::invalid_token, "undeclared YAML tag handle",
+                      start);
+      }
+      s.tags.push_back(node);
       return true;
     }
 
-    static auto valid_tag_suffix(std::string_view suffix, bool verbatim)
+    static constexpr std::string_view yaml_prefix = "tag:yaml.org,2002:";
+    static constexpr std::string_view letters =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+    static constexpr std::string_view scheme_chars =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+.-";
+
+    static auto valid_tag_prefix(std::string_view prefix, bool partial = false)
         -> bool {
-      constexpr std::string_view letters =
-          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-      constexpr std::string_view scheme_chars =
-          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+.-";
+      if (!valid_tag_chars(prefix, true)) return false;
+      if (prefix.starts_with('!')) return true;
+      const auto colon = prefix.find(':');
+      return (partial || colon != prefix.npos) &&
+             letters.find(prefix.front()) != letters.npos &&
+             prefix.substr(0, colon).find_first_not_of(scheme_chars) ==
+                 prefix.npos;
+    }
+
+    static auto valid_tag_chars(std::string_view suffix, bool verbatim) -> bool {
       constexpr std::string_view hex = "0123456789abcdefABCDEF";
       constexpr std::string_view punctuation = "-#;/?:@&=+$_.~*'()";
-      if (suffix.empty() || (verbatim && suffix == "!")) return false;
-      if (verbatim && !suffix.starts_with('!')) {
-        const auto colon = suffix.find(':');
-        if (colon == suffix.npos ||
-            letters.find(suffix.front()) == letters.npos ||
-            suffix.substr(0, colon).find_first_not_of(scheme_chars) !=
-                suffix.npos)
-          return false;
-      }
+      if (suffix.empty()) return false;
       for (std::size_t i = 0; i < suffix.size(); ++i) {
         const char c = suffix[i];
         if (c == '%') {
@@ -245,27 +294,19 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
 
     void resolve_tags() {
-      constexpr std::string_view yaml_prefix = "tag:yaml.org,2002:";
-      for (const auto& [index, spelling] : s.tags) {
-        auto& ev = s.events[index];
+      std::string expanded;
+      for (const auto& node : s.tags) {
+        auto& ev = s.events[node.index];
         ev.has_tag = true;
-        const auto offset =
-            static_cast<std::size_t>(spelling.data() - in.data());
-        auto type = spelling;
-        if (spelling != "!") {
-          const bool verbatim = spelling.starts_with("!<");
-          const bool standard = spelling.starts_with("!!");
-          type.remove_prefix(verbatim || standard ? 2 : 1);
-          if (verbatim) type.remove_suffix(1);
-          if (!valid_tag_suffix(type, verbatim)) {
-            fail(ErrorCode::invalid_token,
-                 "invalid YAML tag suffix or undeclared handle", offset);
-            return;
-          }
-          if (verbatim && type.starts_with(yaml_prefix))
-            type.remove_prefix(yaml_prefix.size());
-          else if (!standard)
-            continue;  // Application tag. Preserve the node's ordinary value.
+        // Application handles need expansion only when their event is read.
+        if (!yaml_prefix.starts_with(node.prefix.substr(0, yaml_prefix.size())))
+          continue;
+        node.expand_into(expanded);
+        std::string_view type = expanded;
+        const auto offset = node.offset;
+        if (type != "!") {
+          if (!type.starts_with(yaml_prefix)) continue;
+          type.remove_prefix(yaml_prefix.size());
           if (type != "str" && type != "int" && type != "float" &&
               type != "bool" && type != "null" && type != "seq" &&
               type != "map") {
@@ -1427,6 +1468,56 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return parse_inline_node(depth, indent, min_flow_indent, indentless_seq);
     }
 
+    auto directive_word() -> std::string_view {
+      skip_inline_spaces();
+      const auto start = pos;
+      while (!eof() && !is_blank(peek()) && !is_break(peek())) ++pos;
+      return in.substr(start, pos - start);
+    }
+
+    auto parse_directives(std::size_t& indent) -> bool {
+      bool version_seen = false;
+      while (indent == 0 && peek() == '%') {
+        const auto start = pos;
+        const auto directive = directive_word();
+        if (directive == "%TAG") {
+          const auto handle = directive_word();
+          constexpr std::string_view word =
+              "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-";
+          if (handle.empty() || handle.front() != '!' || handle.back() != '!' ||
+              (handle.size() > 2 &&
+               handle.substr(1, handle.size() - 2).find_first_not_of(word) !=
+                   handle.npos))
+            return fail(ErrorCode::invalid_token, "invalid YAML tag handle",
+                        start);
+          const auto prefix = directive_word();
+          if (!valid_tag_prefix(prefix, true))
+            return fail(ErrorCode::invalid_token, "invalid YAML tag prefix",
+                        start);
+          if (!s.tag_handles.emplace(handle, prefix).second)
+            return fail(ErrorCode::invalid_token, "duplicate YAML tag handle",
+                        start);
+        } else if (directive == "%YAML") {
+          if (version_seen)
+            return fail(ErrorCode::invalid_token,
+                        "duplicate YAML version directive", start);
+          if (directive_word() != "1.2")
+            return fail(ErrorCode::unsupported_feature,
+                        "unsupported YAML version", start);
+          version_seen = true;
+        } else {
+          return fail(ErrorCode::unsupported_feature,
+                      "unsupported YAML directive", start);
+        }
+        if (!finish_line()) return false;
+        indent = skip_trivia_and_indent();
+        if (s.failure) return false;
+      }
+      return (indent == 0 && at_doc_marker("---")) ||
+             fail(ErrorCode::invalid_token,
+                  "expected YAML document start after directives");
+    }
+
     void parse_document() {
       std::size_t indent = skip_trivia_and_indent();
       if (s.failure) return;
@@ -1434,30 +1525,26 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         fail(ErrorCode::unexpected_eof, "empty YAML document");
         return;
       }
-      if (indent == 0 && in.substr(pos).starts_with("%TAG") &&
-          is_blank(peek(4))) {
-        fail(ErrorCode::unsupported_feature,
-             "YAML tag handle directives are unsupported");
-        return;
-      }
-      if (indent == 0 && at_doc_marker("---")) {
+      if (indent == 0 && peek() == '%' && !parse_directives(indent)) return;
+      const bool explicit_start = indent == 0 && at_doc_marker("---");
+      if (explicit_start) {
         pos += 3;
         skip_inline_spaces();
         if (pos < in.size() && in[pos] == '#') skip_to_eol();
         if (consume_eol()) {
           indent = skip_trivia_and_indent();
           if (s.failure) return;
-          if (eof() || at_doc_marker("...")) {
-            emit_null(pos);
-            return;
-          }
         } else if (at_seq_item() || at_block_map()) {
           fail(ErrorCode::unexpected_token,
                "block collection on YAML document start line");
           return;
         }
       }
-      if (!parse_node(indent, 0, 0)) return;
+      if (explicit_start && (eof() || at_document_boundary())) {
+        emit_null(pos);
+      } else if (!parse_node(indent, 0, 0)) {
+        return;
+      }
       (void)skip_trivia_and_indent();
       if (s.failure) return;
       if (at_doc_marker("...")) {
@@ -1521,7 +1608,7 @@ struct DecodeSkipValue<yaml::Reader<N>> {
         s.current < s.events.size()) {
       const std::size_t end_idx = s.events[s.current].end_index;
       if (end_idx < s.events.size()) {
-        s.tag = {};
+        s.tag.clear();
         s.current = end_idx;
         s.cursor = end_idx + 1;
         s.token = s.events[end_idx].token;
