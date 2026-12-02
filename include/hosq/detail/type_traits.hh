@@ -76,6 +76,27 @@ struct IsOptionalField : std::false_type {};
 template <class T>
 struct IsOmitAbsentField : std::false_type {};
 
+template <class T>
+struct FieldAliases {
+  static constexpr std::size_t count = 0;
+  static constexpr auto literals = std::tuple<>{};
+};
+
+template <class T>
+inline constexpr bool has_field_aliases_v =
+    FieldAliases<std::remove_cvref_t<T>>::count > 0;
+
+template <class Tuple>
+struct TupleHasAliases : std::false_type {};
+
+template <class... Ts>
+struct TupleHasAliases<std::tuple<Ts...>>
+    : std::bool_constant<(has_field_aliases_v<Ts> || ...)> {};
+
+template <class Tuple>
+inline constexpr bool tuple_has_aliases_v =
+    TupleHasAliases<std::remove_cvref_t<Tuple>>::value;
+
 template <class... Ts>
 struct EntryTuple<std::tuple<Ts...>>
     : std::bool_constant<(sizeof...(Ts) > 0) && (EntryT<Ts> && ...) &&
@@ -106,6 +127,9 @@ template <class U>
 struct TryBase<::hosq::Try<U>> {
   using type = U;
 };
+
+template <class U>
+struct FieldAliases<::hosq::Try<U>> : FieldAliases<U> {};
 
 template <class T>
 using try_base_t = typename TryBase<std::remove_cvref_t<T>>::type;

@@ -237,6 +237,7 @@ enum class Format : std::uint8_t {
   yaml,
   cbor,
   flexbuffers,
+  cli,
 };
 
 template <class R>
