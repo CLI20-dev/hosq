@@ -91,4 +91,8 @@ inline constexpr auto json_unescape =
 /// pass through. This step consumes and returns an owned string.
 inline constexpr auto toml_unescape =
     step<detail::UnescapeStringImpl<Format::toml>>;
+/// Resolve a YAML quoted, folded, or block scalar into an owned string. Other
+/// formats pass through.
+inline constexpr auto yaml_unescape =
+    step<detail::UnescapeStringImpl<Format::yaml>>;
 }  // namespace hosq::decode
