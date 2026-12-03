@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <type_traits>
 
@@ -30,7 +31,9 @@ void tree(State& state, std::size_t id) {
   if (node.token.type == hosq::TokenType::ObjectBegin) {
     std::cout << '{';
     bool first = true;
-    for (auto child : node.children) {
+    for (auto child = node.first_child;
+         child != std::numeric_limits<std::size_t>::max();
+         child = state.nodes[child].next_sibling) {
       if (!first) std::cout << ',';
       first = false;
       write_json_string(state.nodes[child].key);
@@ -41,7 +44,9 @@ void tree(State& state, std::size_t id) {
   } else if (node.token.type == hosq::TokenType::ArrayBegin) {
     std::cout << '[';
     bool first = true;
-    for (auto child : node.children) {
+    for (auto child = node.first_child;
+         child != std::numeric_limits<std::size_t>::max();
+         child = state.nodes[child].next_sibling) {
       if (!first) std::cout << ',';
       first = false;
       tree(state, child);
