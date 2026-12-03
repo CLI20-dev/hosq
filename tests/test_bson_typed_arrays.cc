@@ -88,7 +88,7 @@ TEST(BsonTypedArrays, PreservesFallbackForMixedWidthsAndMalformedKeys) {
   std::string mixed = bson_element('\x12', "0", little_endian(4, 8));
   for (std::size_t i = 1; i < 17; ++i)
     mixed += bson_element('\x10', std::to_string(i), little_endian(i));
-  const auto into_doc = [](std::string_view body) {
+  const auto into_doc = [](std::string_view body) -> std::string {
     return bson_document(bson_element('\x04', "readings", bson_document(body)) +
                          bson_element('\x10', "id", little_endian(23)));
   };
