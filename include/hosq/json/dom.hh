@@ -971,12 +971,12 @@ struct EncodeDom {
           const auto bytes = dom.source().substr(token.offset, token.length);
           const auto buffer =
               writer.write({token.length, token.type, token.context});
-          if (::hosq::detail::writer_error(writer)) return;
+          if (::hosq::detail::writer_error(writer)) break;
           if (buffer.size() < bytes.size()) {
             ::hosq::detail::report_writer_error(
                 writer, {ErrorCode::write_failed, writer.output().size(),
                          "JSON Writer returned a short scalar buffer"});
-            return;
+            break;
           }
           std::copy(bytes.begin(), bytes.end(), buffer.begin());
           if (!writer.commit(bytes.size())) {
@@ -984,12 +984,23 @@ struct EncodeDom {
               ::hosq::detail::report_writer_error(
                   writer, {ErrorCode::write_failed, writer.output().size(),
                            "JSON Writer refused scalar commit"});
-            return;
+            break;
           }
         } else {
           (void)writer.write({0, token.type, 0});
-          if (::hosq::detail::writer_error(writer)) return;
+          if (::hosq::detail::writer_error(writer)) break;
         }
+      }
+      if (::hosq::detail::writer_error(writer)) {
+        // The failed token belongs to the DOM's validated source. Its input
+        // location composes with the path of the enclosing schema.
+        if constexpr (requires { writer.append_error_parent(PathSegment{}); }) {
+          auto path = ::hosq::detail::locate_error_path<SimpleReader>(
+              dom.source(), reader.current_token(state).offset);
+          for (auto it = path.rbegin(); it != path.rend(); ++it)
+            writer.append_error_parent(std::move(*it));
+        }
+        return;
       }
       ::hosq::detail::report_writer_error(
           writer, {ErrorCode::invalid_state, writer.output().size(),
