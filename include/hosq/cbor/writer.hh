@@ -255,9 +255,9 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     return put_bytes_slow(data, n);
   }
 
-  HOSQ_ALWAYS_INLINE auto write_head(unsigned major, std::uint64_t arg) -> bool {
+  HOSQ_ALWAYS_INLINE static auto encode_head(char* buf, unsigned major,
+                                             std::uint64_t arg) -> std::size_t {
     const unsigned base = major << 5;
-    char buf[9];
     std::size_t len = 0;
     if (arg <= 23) {
       buf[0] = static_cast<char>(base | static_cast<unsigned>(arg));
@@ -279,7 +279,19 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       store_be64(buf + 1, arg);
       len = 9;
     }
-    return put_bytes(buf, len);
+    return len;
+  }
+
+  HOSQ_ALWAYS_INLINE auto write_head(unsigned major, std::uint64_t arg) -> bool {
+    if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      if (buf_.size() - buf_len_ >= 9) [[likely]] {
+        buf_len_ += encode_head(buf_.data() + buf_len_, major, arg);
+        return true;
+      }
+    }
+    char tmp[9];
+    const auto size = encode_head(tmp, major, arg);
+    return put_bytes(tmp, size);
   }
 
   HOSQ_ALWAYS_INLINE auto before_value() -> bool {

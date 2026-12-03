@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,6 +71,27 @@ TEST(CborWriter, RoundTripsRecordsLargeArraysAndBoundaries) {
             std::numeric_limits<std::int64_t>::min());
   EXPECT_EQ((*dst.value()[0].payload->values)->back(),
             std::numeric_limits<std::int64_t>::max());
+}
+
+TEST(CborWriter, IntegerHeadAcrossStagingAndOutputLimits) {
+  // The final 9-byte head starts at 4093 and cannot fit in the staging buffer.
+  std::vector<std::uint64_t> values(4091);
+  values.back() = std::numeric_limits<std::uint64_t>::max();
+  std::string prefix{"\x99\x0f\xfb", 3};
+  prefix.append(4090, '\0');
+  const auto expected = prefix + '\x1b' + std::string(8, '\xff');
+
+  std::string out;
+  cbor::Writer writer(out);
+  ASSERT_TRUE(writer.write_number_array(std::span<const std::uint64_t>(values)));
+  EXPECT_EQ(out, expected);
+
+  std::string partial;
+  cbor::Writer<64, 4096> limited(partial);
+  EXPECT_FALSE(
+      limited.write_number_array(std::span<const std::uint64_t>(values)));
+  EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
+  EXPECT_EQ(partial, prefix);
 }
 
 TEST(CborReader, DecodesFloat16TagsAndIndefiniteContainers) {
