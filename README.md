@@ -161,6 +161,7 @@ representation and rejects values that its format cannot represent.
 | `Bool`, `Null` | `bool`, `std::nullptr_t`; strict scalar categories |
 | `String` | Owned `std::string`, with escapes resolved |
 | `Bytes` | Owned `BytesValue` payload and BSON binary subtype |
+| `Variant<A, B, ...>` | `std::variant` of the candidate storage types, tried in declaration order |
 | `Array<E>` | `std::vector<E::storage_type>` |
 | `Mapping<K, V>` | `hosq::MappingValue<K::storage_type, V::storage_type>` with paired entries |
 | `Optional<E>` | `std::optional<E::storage_type>`, for observable absence |
@@ -181,6 +182,7 @@ key-first counterpart, such as `t::Uint64<"id">`, `t::String<"name">`, and
 
 | Named alias | Meaning |
 | --- | --- |
+| `t::Variant<"audience", v::Array<v::String>, v::String>` | A named variant field |
 | `t::Array<"ids", v::Uint64>` | A named array |
 | `t::Mapping<"scores", v::String, v::Int64>` | A named dynamic map |
 | `t::Optional<"nickname", v::String>` | A named field of `v::String` that may be absent on input |
