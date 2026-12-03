@@ -43,21 +43,59 @@ constexpr bool inline_scalar =
 template <class T>
 constexpr bool inline_scalar<std::optional<T>> = inline_scalar<T>;
 
-template <class F>
-concept ScalarMember =
-    hosq::detail::ConstKeyEntryT<F> &&
-    std::same_as<typename F::value_type::encoder_type, ValuePipeline> &&
-    inline_scalar<typename F::value_type::storage_type> &&
-    IdentityInput<typename F::value_type::storage_type>;
-
 template <class T>
-consteval auto is_scalar_record() -> bool {
+struct RecordField {
+  using type = T;
+};
+template <hosq::detail::TryT T>
+struct RecordField<T> {
+  using type = hosq::detail::try_base_t<T>;
+};
+template <class T>
+using record_field_t = typename RecordField<std::remove_cvref_t<T>>::type;
+
+// Only standard integer element encoding can bypass the per-element
+// writer protocol. Never match an overridden pipeline or input view.
+template <class W, class P>
+struct RecordIntegers : std::false_type {};
+
+template <class W, class Step>
+struct RecordIntegerStep : std::false_type {};
+
+template <class W, class E>
+  requires CompactNumber<typename E::storage_type> &&
+           std::integral<typename E::storage_type> &&
+           std::same_as<typename E::encoder_type, ValuePipeline> &&
+           IdentityInput<typename E::storage_type>
+struct RecordIntegerStep<W, encode::detail::TypedArrayImpl<E>> : std::true_type {
+};
+
+template <class W, class E>
+  requires IdentityInput<typename E::storage_type>
+struct RecordIntegerStep<W, encode::detail::TypedOptionalImpl<E>>
+    : RecordIntegers<W, typename E::encoder_type> {};
+
+template <class W, auto Step>
+  requires DefaultPipeline<W, Pipeline<Step>>
+struct RecordIntegers<W, Pipeline<Step>>
+    : RecordIntegerStep<W, std::remove_cv_t<decltype(Step)>> {};
+
+template <class W, class F>
+concept RecordMember =
+    hosq::detail::ConstKeyEntryT<F> &&
+    IdentityInput<typename F::value_type::storage_type> &&
+    ((std::same_as<typename F::value_type::encoder_type, ValuePipeline> &&
+      inline_scalar<typename F::value_type::storage_type>) ||
+     RecordIntegers<W, typename F::value_type::encoder_type>::value);
+
+template <class W, class T>
+consteval auto is_record() -> bool {
   if constexpr (std::is_aggregate_v<T> && std::is_standard_layout_v<T> &&
                 (hosq::detail::AsEntryTupleT<T> ||
                  hosq::detail::AsTryEntryTupleT<T>)) {
     using Fields = decltype(hosq::detail::as_tuple(std::declval<T&>()));
     return []<class... F>(std::type_identity<std::tuple<F...>>) {
-      return (ScalarMember<std::remove_cvref_t<F>> && ...);
+      return (RecordMember<W, record_field_t<F>> && ...);
     }(std::type_identity<Fields>{});
   }
   return false;
@@ -82,7 +120,7 @@ struct CompactEncodeStep<encode::detail::ValueImpl> {
   }
 
   template <class Row, NativeAdapter W>
-    requires(is_scalar_record<Row>())
+    requires(is_record<W, Row>())
   static auto encode(const std::vector<Row>& rows, W& writer) -> void {
     // A member may itself own the output string. Snapshot before punctuation
     // changes that member, just as by-value pipeline invocation would.
@@ -95,12 +133,12 @@ struct CompactEncodeStep<encode::detail::ValueImpl> {
 
 template <class E>
   requires std::same_as<typename E::encoder_type, ValuePipeline> &&
-           IdentityInput<typename E::storage_type> &&
-           (CompactNumber<typename E::storage_type> ||
-            is_scalar_record<typename E::storage_type>())
+           IdentityInput<typename E::storage_type>
 struct CompactEncodeStep<encode::detail::TypedArrayImpl<E>> {
   template <class T, NativeAdapter W>
-    requires std::same_as<T, std::vector<typename E::storage_type>>
+    requires std::same_as<T, std::vector<typename E::storage_type>> &&
+             (CompactNumber<typename E::storage_type> ||
+              is_record<W, typename E::storage_type>())
   static auto encode(const T& values, W& writer) -> void {
     CompactEncodeStep<encode::detail::ValueImpl>::encode(values, writer);
   }
