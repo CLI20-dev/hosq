@@ -18,11 +18,15 @@ template <std::size_t MaxDepth = 64>
 class Reader : public ReaderBase<Reader<MaxDepth>>,
                public detail::NativeReaderAccess {
   static constexpr std::size_t absent = std::numeric_limits<std::size_t>::max();
+  static constexpr std::size_t kIndexThreshold = 32;
   struct Node {
     Token token{0, 0, TokenType::End, 0};
     detail::NativeScalar scalar;
     std::string key;
     std::vector<std::size_t> children;
+    // Lazily populated open-addressing hash index for wide tables
+    // (children.size() >= kIndexThreshold) so duplicate-key checks stay O(1).
+    std::vector<std::size_t> child_index;
     bool defined = false;
     bool explicit_header = false;
     bool sealed = false;
@@ -279,9 +283,41 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     s.nodes.push_back(std::move(node));
     return s.nodes.size() - 1;
   }
+  static auto hash_key(std::string_view name) noexcept -> std::size_t {
+    std::uint64_t h = 14695981039346656037ULL;
+    for (unsigned char c : name) {
+      h ^= c;
+      h *= 1099511628211ULL;
+    }
+    return static_cast<std::size_t>(h);
+  }
+  static void index_insert(const state_type& s, std::vector<std::size_t>& idx,
+                           std::size_t id) noexcept {
+    const std::size_t mask = idx.size() - 1;
+    std::size_t slot = hash_key(s.nodes[id].key) & mask;
+    while (idx[slot] != absent) slot = (slot + 1) & mask;
+    idx[slot] = id;
+  }
+  static void rebuild_index(state_type& s, std::size_t object,
+                            std::size_t buckets) {
+    auto& idx = s.nodes[object].child_index;
+    idx.assign(buckets, absent);
+    for (auto id : s.nodes[object].children) index_insert(s, idx, id);
+  }
   static auto member(const state_type& s, std::size_t object,
                      std::string_view name) -> std::size_t {
-    for (auto key : s.nodes[object].children)
+    const auto& node = s.nodes[object];
+    if (!node.child_index.empty()) {
+      const std::size_t mask = node.child_index.size() - 1;
+      std::size_t slot = hash_key(name) & mask;
+      while (true) {
+        const auto key = node.child_index[slot];
+        if (key == absent) return absent;
+        if (s.nodes[key].key == name) return key;
+        slot = (slot + 1) & mask;
+      }
+    }
+    for (auto key : node.children)
       if (s.nodes[key].key == name) return key;
     return absent;
   }
@@ -294,7 +330,17 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     node.children.push_back(value);
     const auto id = s.nodes.size();
     s.nodes.push_back(std::move(node));
-    s.nodes[object].children.push_back(id);
+    auto& obj = s.nodes[object];
+    obj.children.push_back(id);
+    if (!obj.child_index.empty()) {
+      if (obj.children.size() * 2 > obj.child_index.size()) {
+        rebuild_index(s, object, obj.child_index.size() * 2);
+      } else {
+        index_insert(s, obj.child_index, id);
+      }
+    } else if (obj.children.size() >= kIndexThreshold) {
+      rebuild_index(s, object, kIndexThreshold * 2);
+    }
     return id;
   }
   static auto table_child(state_type& s, std::size_t parent, const KeyPart& key,
