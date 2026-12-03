@@ -409,6 +409,25 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     store_le64(tmp, v);
     return put_bytes(tmp, 8);
   }
+  HOSQ_ALWAYS_INLINE auto put_short_prefix(unsigned marker, const char* key,
+                                           std::size_t size) -> bool {
+    const auto bytes = size + 2;
+    if (!has_room(bytes)) [[unlikely]]
+      return false;
+    if (buf_len_ + bytes <= buf_.size()) [[likely]] {
+      auto* dst = buf_.data() + buf_len_;
+      *dst = static_cast<char>(marker);
+      if (size != 0) std::memcpy(dst + 1, key, size);
+      dst[1 + size] = '\0';
+      buf_len_ += bytes;
+      return true;
+    }
+    char tmp[64];
+    tmp[0] = static_cast<char>(marker);
+    if (size != 0) std::memcpy(tmp + 1, key, size);
+    tmp[1 + size] = '\0';
+    return put_bytes_slow(tmp, bytes);
+  }
   auto prefix(unsigned marker) -> bool {
     if (depth_ == 0)
       return fail_flushed(ErrorCode::unsupported_type,
@@ -420,10 +439,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if (f.array) {
       if (f.count < writer_detail::kArrayIndexTable.size()) [[likely]] {
         const auto& e = writer_detail::kArrayIndexTable[f.count];
-        char tmp[5];
-        tmp[0] = static_cast<char>(marker);
-        std::memcpy(tmp + 1, e.text, static_cast<std::size_t>(e.len) + 1);
-        return put_bytes(tmp, static_cast<std::size_t>(e.len) + 2);
+        return put_short_prefix(marker, e.text, e.len);
       }
       char digits[26];
       digits[0] = static_cast<char>(marker);
@@ -433,13 +449,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return put_bytes(digits, static_cast<std::size_t>(res.ptr - digits) + 1);
     }
     const std::string_view key = f.use_const_name ? f.const_name : dynamic_key_;
-    if (key.size() <= 62) [[likely]] {
-      char tmp[64];
-      tmp[0] = static_cast<char>(marker);
-      if (!key.empty()) std::memcpy(tmp + 1, key.data(), key.size());
-      tmp[1 + key.size()] = '\0';
-      return put_bytes(tmp, key.size() + 2);
-    }
+    if (key.size() <= 62) [[likely]]
+      return put_short_prefix(marker, key.data(), key.size());
     return put_byte(marker) && put_bytes(key.data(), key.size()) && put_byte(0);
   }
   auto after_value() -> bool {

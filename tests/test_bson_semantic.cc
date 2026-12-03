@@ -302,6 +302,27 @@ TEST(BsonSemantic, WriterArrayIndexingAndDepthConstraints) {
   EXPECT_EQ(shallow_writer.error().code, EC::depth_limit_exceeded);
 }
 
+TEST(BsonSemantic, WriterPrefixesAcrossBufferBoundary) {
+  std::string encoded;
+  bson::Writer writer(encoded);
+  ASSERT_TRUE(token(writer, TT::ObjectBegin));
+  ASSERT_TRUE(writer.write_string("padding"));
+  const std::string padding(4074, 'x');
+  ASSERT_TRUE(writer.write_string(padding));
+  const std::string short_key(62, 's');
+  const std::string long_key(63, 'l');
+  ASSERT_TRUE(writer.write_string(short_key));
+  ASSERT_TRUE(writer.write_number(std::int32_t{1}));
+  ASSERT_TRUE(writer.write_string(long_key));
+  ASSERT_TRUE(writer.write_number(std::int32_t{2}));
+  ASSERT_TRUE(token(writer, TT::ObjectEnd));
+  ASSERT_TRUE(token(writer, TT::End));
+  EXPECT_EQ(encoded,
+            document(member(2, little(4075) + padding + '\0', "padding") +
+                     member(16, little(1), short_key) +
+                     member(16, little(2), long_key)));
+}
+
 TEST(BsonSemantic, PublicAliasesUseSemanticCodecs) {
   typed_roundtrip<types::value::Instant>(InstantValue{-1, 999000000}, 9,
                                          little(~std::uint64_t{0}, 8));
