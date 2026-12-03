@@ -39,6 +39,31 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     std::string name;
     std::size_t source = 0;
   };
+  // Most assignments are a single bare or quoted key. Keep that component
+  // inline; only genuinely dotted paths need storage beyond it.
+  struct KeyPath {
+    KeyPart first{};
+    std::vector<KeyPart> rest;
+    bool has_first = false;
+
+    void push_back(KeyPart part) {
+      if (!has_first) {
+        first = std::move(part);
+        has_first = true;
+      } else {
+        rest.push_back(std::move(part));
+      }
+    }
+    [[nodiscard]] auto size() const -> std::size_t {
+      return has_first ? rest.size() + 1 : 0;
+    }
+    [[nodiscard]] auto operator[](std::size_t i) const -> const KeyPart& {
+      return i == 0 ? first : rest[i - 1];
+    }
+    [[nodiscard]] auto back() const -> const KeyPart& {
+      return rest.empty() ? first : rest.back();
+    }
+  };
   struct Event {
     std::size_t node;
     TokenType type;
@@ -91,7 +116,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         const auto start = s.pos++;
         const bool array = at(s, '[');
         if (array) ++s.pos;
-        std::vector<KeyPart> path;
+        KeyPath path;
         if (!key_path(s, path)) return;
         if (!at(s, ']')) {
           fail(s, ErrorCode::unexpected_token, "unclosed TOML table header");
@@ -374,8 +399,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     if (dotted) s.nodes[child].defined = true;
     return child;
   }
-  static auto declare_table(state_type& s, const std::vector<KeyPart>& path,
-                            bool array, std::size_t start) -> std::size_t {
+  static auto declare_table(state_type& s, const KeyPath& path, bool array,
+                            std::size_t start) -> std::size_t {
     std::size_t parent = 0;
     for (std::size_t i = 0; i + 1 < path.size(); ++i) {
       parent = table_child(s, parent, path[i], false);
@@ -420,7 +445,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
   static auto assignment(state_type& s, std::size_t object, std::size_t depth)
       -> bool {
-    std::vector<KeyPart> path;
+    KeyPath path;
     if (!key_path(s, path)) return false;
     if (!at(s, '='))
       return fail(s, ErrorCode::unexpected_token, "expected TOML equals");
@@ -508,7 +533,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     s.token.context = static_cast<std::uint8_t>(detail::NativeContext::string);
     return true;
   }
-  static auto key_path(state_type& s, std::vector<KeyPart>& parts) -> bool {
+  static auto key_path(state_type& s, KeyPath& parts) -> bool {
     do {
       whitespace(s, false);
       if (s.failure) return false;
