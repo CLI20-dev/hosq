@@ -961,6 +961,11 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
     }
   }
 
+  void clear_error(const state_type& st) const noexcept {
+    st.error_flag = false;
+    st.last_error = Error::ok();
+  }
+
   [[nodiscard]] HOSQ_ALWAYS_INLINE auto current_token(
       const state_type& st) const noexcept -> const Token& {
     if (st.error_flag) [[unlikely]]

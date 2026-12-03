@@ -402,6 +402,11 @@ class SimpleReader : public ReaderBase<SimpleReader> {
     state.error = std::move(error);
   }
 
+  auto clear_error(const state_type& state) const -> void {
+    state.has_error = false;
+    state.error = Error::ok();
+  }
+
   [[nodiscard]] auto error(const state_type& state) const -> Error {
     return state.error;
   }
