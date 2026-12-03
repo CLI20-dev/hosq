@@ -54,29 +54,30 @@ auto decode_msgpack_cxx(std::string_view input) -> PlainDoc {
   return doc;
 }
 
-auto encode_msgpack_cxx(const PlainDoc& doc) -> msgpack::sbuffer {
-  msgpack::sbuffer buf;
+auto encode_msgpack_cxx(const PlainDoc& doc, msgpack::sbuffer& buf)
+    -> std::size_t {
+  buf.clear();
   msgpack::packer<msgpack::sbuffer> pk(&buf);
   pk.pack_map(1);
   pk.pack(std::string_view("records"));
   pk.pack_array(static_cast<std::uint32_t>(doc.records.size()));
   for (const auto& r : doc.records) {
     pk.pack_map(6);
+    pk.pack(std::string_view("active"));
+    pk.pack(r.active);
+    pk.pack(std::string_view("count"));
+    pk.pack(r.count);
     pk.pack(std::string_view("id"));
     pk.pack(r.id);
     pk.pack(std::string_view("name"));
     pk.pack(r.name);
-    pk.pack(std::string_view("count"));
-    pk.pack(r.count);
     pk.pack(std::string_view("ratio"));
     pk.pack(r.ratio);
-    pk.pack(std::string_view("active"));
-    pk.pack(r.active);
     pk.pack(std::string_view("scores"));
     pk.pack_array(static_cast<std::uint32_t>(r.scores.size()));
     for (auto s : r.scores) pk.pack(s);
   }
-  return buf;
+  return buf.size();
 }
 
 void BM_Hosq_MsgPack_Decode(benchmark::State& state) {
@@ -89,7 +90,7 @@ void BM_Hosq_MsgPack_Decode(benchmark::State& state) {
     HosqDoc doc;
     const auto err = hosq::parse<hosq::msgpack::Reader<>>(doc, kMsgPackInput);
     if (err) std::abort();
-    benchmark::DoNotOptimize(checksum(doc));
+    benchmark::DoNotOptimize(doc);
   }
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
                           static_cast<std::int64_t>(kMsgPackInput.size()));
@@ -100,16 +101,25 @@ void BM_MsgPackCxx_MsgPack_Decode(benchmark::State& state) {
                    checksum(decode_msgpack_cxx(kMsgPackInput)), kExpected);
   for (auto _ : state) {
     auto doc = decode_msgpack_cxx(kMsgPackInput);
-    benchmark::DoNotOptimize(checksum(doc));
+    benchmark::DoNotOptimize(doc);
   }
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
                           static_cast<std::int64_t>(kMsgPackInput.size()));
 }
 
 void BM_Hosq_MsgPack_Encode(benchmark::State& state) {
+  std::string out;
+  out.reserve(kMsgPackInput.size());
+  {
+    hosq::msgpack::Writer<> w(out);
+    if (!hosq::encode_into(kHosq, w)) std::abort();
+    HosqDoc check;
+    if (hosq::parse<hosq::msgpack::Reader<>>(check, out)) std::abort();
+    require_checksum("hosq msgpack encode", checksum(check), kExpected);
+  }
   std::size_t bytes = 0;
   for (auto _ : state) {
-    std::string out;
+    out.clear();
     hosq::msgpack::Writer<> writer(out);
     if (!hosq::encode_into(kHosq, writer)) std::abort();
     bytes = out.size();
@@ -120,11 +130,19 @@ void BM_Hosq_MsgPack_Encode(benchmark::State& state) {
 }
 
 void BM_MsgPackCxx_MsgPack_Encode(benchmark::State& state) {
+  msgpack::sbuffer buf(kMsgPackInput.size());
+  encode_msgpack_cxx(kPlain, buf);
+  {
+    HosqDoc check;
+    if (hosq::parse<hosq::msgpack::Reader<>>(
+            check, std::string_view(buf.data(), buf.size())))
+      std::abort();
+    require_checksum("msgpack-cxx encode", checksum(check), kExpected);
+  }
   std::size_t bytes = 0;
   for (auto _ : state) {
-    auto out = encode_msgpack_cxx(kPlain);
-    bytes = out.size();
-    benchmark::DoNotOptimize(out.data());
+    bytes = encode_msgpack_cxx(kPlain, buf);
+    benchmark::DoNotOptimize(buf.data());
   }
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
                           static_cast<std::int64_t>(bytes));

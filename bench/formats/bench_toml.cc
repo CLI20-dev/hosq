@@ -44,11 +44,11 @@ auto encode_tomlpp(const PlainDoc& doc) -> std::string {
   toml::array records;
   for (const auto& r : doc.records) {
     toml::table obj;
+    obj.insert("active", r.active);
+    obj.insert("count", r.count);
     obj.insert("id", static_cast<std::int64_t>(r.id));
     obj.insert("name", r.name);
-    obj.insert("count", r.count);
     obj.insert("ratio", r.ratio);
-    obj.insert("active", r.active);
     toml::array scores;
     for (auto s : r.scores) scores.push_back(s);
     obj.insert("scores", std::move(scores));
@@ -70,7 +70,7 @@ void BM_Hosq_Toml_Decode(benchmark::State& state) {
     HosqDoc doc;
     const auto err = hosq::parse<hosq::toml::Reader<>>(doc, kTomlInput);
     if (err) std::abort();
-    benchmark::DoNotOptimize(checksum(doc));
+    benchmark::DoNotOptimize(doc);
   }
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
                           static_cast<std::int64_t>(kTomlInput.size()));
@@ -81,16 +81,26 @@ void BM_Tomlpp_Toml_Decode(benchmark::State& state) {
                    kExpected);
   for (auto _ : state) {
     auto doc = decode_tomlpp(kTomlInput);
-    benchmark::DoNotOptimize(checksum(doc));
+    benchmark::DoNotOptimize(doc);
   }
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
                           static_cast<std::int64_t>(kTomlInput.size()));
 }
 
 void BM_Hosq_Toml_Encode(benchmark::State& state) {
+  {
+    std::string check_wire;
+    hosq::toml::Writer<> w(check_wire);
+    if (!hosq::encode_into(kHosq, w)) std::abort();
+    HosqDoc check;
+    if (hosq::parse<hosq::toml::Reader<>>(check, check_wire)) std::abort();
+    require_checksum("hosq toml encode", checksum(check), kExpected);
+  }
+  std::string out;
+  out.reserve(kTomlInput.size());
   std::size_t bytes = 0;
   for (auto _ : state) {
-    std::string out;
+    out.clear();
     hosq::toml::Writer<> writer(out);
     if (!hosq::encode_into(kHosq, writer)) std::abort();
     bytes = out.size();
@@ -101,6 +111,11 @@ void BM_Hosq_Toml_Encode(benchmark::State& state) {
 }
 
 void BM_Tomlpp_Toml_Encode(benchmark::State& state) {
+  {
+    auto check_wire = encode_tomlpp(kPlain);
+    require_checksum("toml++ encode", checksum(decode_tomlpp(check_wire)),
+                     kExpected);
+  }
   std::size_t bytes = 0;
   for (auto _ : state) {
     auto out = encode_tomlpp(kPlain);

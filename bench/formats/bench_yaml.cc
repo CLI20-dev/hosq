@@ -43,8 +43,10 @@ auto decode_ryml(std::string_view input) -> PlainDoc {
   return doc;
 }
 
-auto encode_ryml(const PlainDoc& doc) -> std::string {
-  ryml::Tree tree;
+auto encode_ryml(const PlainDoc& doc, ryml::Tree& tree, std::string& out)
+    -> std::size_t {
+  tree.clear();
+  tree.clear_arena();
   ryml::NodeRef root = tree.rootref();
   root |= ryml::MAP;
   ryml::NodeRef records = root["records"];
@@ -52,16 +54,17 @@ auto encode_ryml(const PlainDoc& doc) -> std::string {
   for (const auto& r : doc.records) {
     ryml::NodeRef elem = records.append_child();
     elem |= ryml::MAP;
+    elem["active"] << r.active;
+    elem["count"] << r.count;
     elem["id"] << r.id;
     elem["name"] << r.name;
-    elem["count"] << r.count;
     elem["ratio"] << r.ratio;
-    elem["active"] << r.active;
     ryml::NodeRef scores = elem["scores"];
     scores |= ryml::SEQ;
     for (auto s : r.scores) scores.append_child() << s;
   }
-  return ryml::emitrs_yaml<std::string>(tree);
+  ryml::emitrs_yaml(tree, &out);
+  return out.size();
 }
 
 auto decode_yaml_cpp(const std::string& input) -> PlainDoc {
@@ -90,11 +93,11 @@ auto encode_yaml_cpp(const PlainDoc& doc) -> std::string {
       << YAML::BeginSeq;
   for (const auto& r : doc.records) {
     out << YAML::BeginMap;
+    out << YAML::Key << "active" << YAML::Value << r.active;
+    out << YAML::Key << "count" << YAML::Value << r.count;
     out << YAML::Key << "id" << YAML::Value << r.id;
     out << YAML::Key << "name" << YAML::Value << r.name;
-    out << YAML::Key << "count" << YAML::Value << r.count;
     out << YAML::Key << "ratio" << YAML::Value << r.ratio;
-    out << YAML::Key << "active" << YAML::Value << r.active;
     out << YAML::Key << "scores" << YAML::Value << YAML::BeginSeq;
     for (auto s : r.scores) out << s;
     out << YAML::EndSeq << YAML::EndMap;
@@ -113,7 +116,7 @@ void BM_Hosq_Yaml_Decode(benchmark::State& state) {
     HosqDoc doc;
     const auto err = hosq::parse<hosq::yaml::Reader<>>(doc, kYamlInput);
     if (err) std::abort();
-    benchmark::DoNotOptimize(checksum(doc));
+    benchmark::DoNotOptimize(doc);
   }
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
                           static_cast<std::int64_t>(kYamlInput.size()));
@@ -123,7 +126,7 @@ void BM_RapidYaml_Yaml_Decode(benchmark::State& state) {
   require_checksum("ryml decode", checksum(decode_ryml(kYamlInput)), kExpected);
   for (auto _ : state) {
     auto doc = decode_ryml(kYamlInput);
-    benchmark::DoNotOptimize(checksum(doc));
+    benchmark::DoNotOptimize(doc);
   }
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
                           static_cast<std::int64_t>(kYamlInput.size()));
@@ -134,16 +137,25 @@ void BM_YamlCpp_Yaml_Decode(benchmark::State& state) {
                    kExpected);
   for (auto _ : state) {
     auto doc = decode_yaml_cpp(kYamlInput);
-    benchmark::DoNotOptimize(checksum(doc));
+    benchmark::DoNotOptimize(doc);
   }
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
                           static_cast<std::int64_t>(kYamlInput.size()));
 }
 
 void BM_Hosq_Yaml_Encode(benchmark::State& state) {
+  std::string out;
+  out.reserve(kYamlInput.size());
+  {
+    hosq::yaml::Writer<> w(out);
+    if (!hosq::encode_into(kHosq, w)) std::abort();
+    HosqDoc check;
+    if (hosq::parse<hosq::yaml::Reader<>>(check, out)) std::abort();
+    require_checksum("hosq yaml encode", checksum(check), kExpected);
+  }
   std::size_t bytes = 0;
   for (auto _ : state) {
-    std::string out;
+    out.clear();
     hosq::yaml::Writer<> writer(out);
     if (!hosq::encode_into(kHosq, writer)) std::abort();
     bytes = out.size();
@@ -154,10 +166,14 @@ void BM_Hosq_Yaml_Encode(benchmark::State& state) {
 }
 
 void BM_RapidYaml_Yaml_Encode(benchmark::State& state) {
+  ryml::Tree tree;
+  std::string out;
+  out.reserve(kYamlInput.size());
+  encode_ryml(kPlain, tree, out);
+  require_checksum("ryml encode", checksum(decode_ryml(out)), kExpected);
   std::size_t bytes = 0;
   for (auto _ : state) {
-    auto out = encode_ryml(kPlain);
-    bytes = out.size();
+    bytes = encode_ryml(kPlain, tree, out);
     benchmark::DoNotOptimize(out.data());
   }
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
@@ -165,6 +181,11 @@ void BM_RapidYaml_Yaml_Encode(benchmark::State& state) {
 }
 
 void BM_YamlCpp_Yaml_Encode(benchmark::State& state) {
+  {
+    auto check_wire = encode_yaml_cpp(kPlain);
+    require_checksum("yaml-cpp encode", checksum(decode_ryml(check_wire)),
+                     kExpected);
+  }
   std::size_t bytes = 0;
   for (auto _ : state) {
     auto out = encode_yaml_cpp(kPlain);

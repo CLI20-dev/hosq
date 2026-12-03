@@ -538,10 +538,62 @@ struct EntryInput<cbor::Reader<N>> {
   using State = typename Reader::state_type;
 
   template <class Value>
-  static auto try_decode_local(Value& value, const unsigned char*& p,
-                               const unsigned char* end) -> bool {
+  static HOSQ_ALWAYS_INLINE auto try_decode_local(Value& value,
+                                                  const unsigned char*& p,
+                                                  const unsigned char* end,
+                                                  std::size_t depth) -> bool {
     using Dec = typename Value::decoder_type;
     using Storage = typename Value::storage_type;
+    if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::value) {
+      std::string_view sv;
+      if (!cbor::detail::read_string_span(p, end, sv)) return false;
+      if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
+      if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::is_once) {
+        if (value.value().has_value()) return false;
+        value.value().emplace(sv.data(), sv.size());
+      } else {
+        value.value().assign(sv.data(), sv.size());
+      }
+      return true;
+    } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
+      using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
+      using ElemT = typename ArrayInfo::info::elem_type;
+      constexpr bool is_float = ArrayInfo::info::floating;
+      if (depth >= N || p >= end) return false;
+      const unsigned ib = *p;
+      if ((ib >> 5) != 4u) return false;
+      const unsigned ai = ib & 31u;
+      if (ai == 31u) return false;
+      const unsigned char* cur = p + 1;
+      std::uint64_t len = 0;
+      if (!cbor::detail::read_arg(cur, end, ai, len)) return false;
+      if (len > static_cast<std::uint64_t>(end - cur)) return false;
+      std::vector<ElemT> vec;
+      vec.reserve(static_cast<std::size_t>(len));
+      for (std::uint64_t i = 0; i < len; ++i) {
+        if constexpr (is_float) {
+          if constexpr (std::same_as<ElemT, double>) {
+            double v{};
+            if (!cbor::detail::read_double_local(cur, end, v)) return false;
+            vec.push_back(v);
+          } else {
+            return false;
+          }
+        } else {
+          ElemT v{};
+          if (!cbor::detail::read_int_local(cur, end, v)) return false;
+          vec.push_back(v);
+        }
+      }
+      if constexpr (ArrayInfo::is_once) {
+        if (value.value().has_value()) return false;
+        value.value().emplace(std::move(vec));
+      } else {
+        value.value() = std::move(vec);
+      }
+      p = cur;
+      return true;
+    }
     if constexpr (decode::detail::Number<Storage>) {
       if constexpr (std::same_as<Dec,
                                  Pipeline<scan::detail::ScanScalar{},
@@ -656,7 +708,7 @@ struct EntryInput<cbor::Reader<N>> {
         if constexpr (std::is_void_v<decltype(val.decode(
                           std::declval<Ctx&>()))>) {
           const auto* saved = p;
-          if (try_decode_local(val, p, end)) return;
+          if (try_decode_local(val, p, end, s.frames.size())) return;
           p = saved;
           s.pos = static_cast<std::size_t>(p - base);
           s.frames.back().remaining = rem + 1;
@@ -727,6 +779,81 @@ struct EntryInput<cbor::Reader<N>> {
         return false;
       }
     }
+    if (rem == 0) {
+      s.pos = static_cast<std::size_t>(p - base);
+      s.frames.pop_back();
+      s.token = {s.pos, 0, TokenType::ObjectEnd, 0};
+      return true;
+    }
+    s.pos = static_cast<std::size_t>(p - base);
+    s.frames.back().remaining = rem;
+    return false;
+  }
+
+  template <class... Entries, class Fallback>
+  auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
+                              State& s, Fallback& fallback) const -> bool {
+    if (s.failure || s.frames.empty() ||
+        s.frames.back().end != TokenType::ObjectEnd)
+      return false;
+    if (s.frames.back().remaining == std::numeric_limits<std::uint64_t>::max()) {
+      (void)std::apply(
+          [&](auto&... entry) -> bool { return (fallback(entry) && ...); },
+          entries);
+      return false;
+    }
+    const auto* base = reinterpret_cast<const unsigned char*>(s.input.data());
+    const auto* p = base + s.pos;
+    const auto* end = base + s.input.size();
+    std::uint64_t rem = s.frames.back().remaining;
+    const std::size_t depth = s.frames.size();
+    bool ok = true;
+
+    auto step_entry = [&]<class Entry>(Entry& entry) -> bool {
+      using RawEntry = std::remove_cvref_t<Entry>;
+      if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
+        if (rem >= 2) {
+          constexpr auto key = RawEntry::key_literal.view();
+          const auto* key_start = p;
+          bool key_matched = false;
+          if constexpr (key.size() <= 23) {
+            if (static_cast<std::size_t>(end - p) >= 1 + key.size() &&
+                p[0] == static_cast<unsigned char>((3u << 5) | key.size()) &&
+                std::memcmp(p + 1, key.data(), key.size()) == 0) {
+              p += 1 + key.size();
+              key_matched = true;
+            }
+          } else {
+            std::string_view ksv;
+            if (cbor::detail::read_string_span(p, end, ksv) && ksv == key) {
+              key_matched = true;
+            }
+          }
+          if (key_matched) {
+            auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
+            if (try_decode_local(val, p, end, depth)) {
+              rem -= 2;
+              return true;
+            }
+          }
+          p = key_start;
+        }
+      }
+      s.pos = static_cast<std::size_t>(p - base);
+      s.frames.back().remaining = rem;
+      if (!fallback(entry) || s.failure) {
+        ok = false;
+        return false;
+      }
+      p = base + s.pos;
+      rem = s.frames.back().remaining;
+      return true;
+    };
+
+    (void)std::apply(
+        [&](auto&... entry) -> bool { return (step_entry(entry) && ...); },
+        entries);
+    if (!ok) return false;
     if (rem == 0) {
       s.pos = static_cast<std::size_t>(p - base);
       s.frames.pop_back();

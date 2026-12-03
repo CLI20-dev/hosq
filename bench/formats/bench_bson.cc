@@ -97,9 +97,8 @@ auto decode_libbson(std::string_view wire) -> PlainDoc {
   return out;
 }
 
-auto encode_libbson(const PlainDoc& doc) -> std::string {
-  bson_t root;
-  bson_init(&root);
+auto encode_libbson(const PlainDoc& doc, bson_t& root) -> std::size_t {
+  bson_reinit(&root);
   bson_t arr;
   BSON_APPEND_ARRAY_BEGIN(&root, "records", &arr);
   char idx_buf[16];
@@ -127,10 +126,7 @@ auto encode_libbson(const PlainDoc& doc) -> std::string {
     bson_append_document_end(&arr, &rec);
   }
   bson_append_array_end(&root, &arr);
-
-  std::string out(reinterpret_cast<const char*>(bson_get_data(&root)), root.len);
-  bson_destroy(&root);
-  return out;
+  return root.len;
 }
 
 void BM_Hosq_Bson_Decode(benchmark::State& state) {
@@ -176,15 +172,20 @@ void BM_Hosq_Bson_Encode(benchmark::State& state) {
 
 void BM_Libbson_Bson_Encode(benchmark::State& state) {
   const auto& f = fixture();
-  auto check = encode_libbson(f.plain);
+  bson_t root;
+  bson_init(&root);
+  std::size_t len = encode_libbson(f.plain, root);
   hosq_bench::require_checksum(
-      "BSON/Encode/libbson", checksum(decode_hosq(check)), f.expected_checksum);
+      "BSON/Encode/libbson",
+      checksum(decode_hosq(std::string_view(
+          reinterpret_cast<const char*>(bson_get_data(&root)), len))),
+      f.expected_checksum);
   std::size_t bytes = 0;
   for (auto _ : state) {
-    auto out = encode_libbson(f.plain);
-    bytes = out.size();
-    benchmark::DoNotOptimize(out.data());
+    bytes = encode_libbson(f.plain, root);
+    benchmark::DoNotOptimize(bson_get_data(&root));
   }
+  bson_destroy(&root);
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
                           static_cast<std::int64_t>(bytes));
 }

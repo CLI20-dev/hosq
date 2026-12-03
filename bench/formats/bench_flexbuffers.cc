@@ -87,11 +87,11 @@ auto encode_flatbuffers(const PlainDoc& doc, flexbuffers::Builder& fbb)
     fbb.Vector("records", [&]() {
       for (const auto& r : doc.records) {
         fbb.Map([&]() {
+          fbb.Bool("active", r.active);
+          fbb.Int("count", r.count);
           fbb.UInt("id", r.id);
           fbb.String("name", r.name);
-          fbb.Int("count", r.count);
           fbb.Double("ratio", r.ratio);
-          fbb.Bool("active", r.active);
           fbb.Vector("scores", [&]() {
             for (auto s : r.scores) fbb.Int(s);
           });

@@ -129,7 +129,8 @@ auto build_cbor_int64(std::int64_t val) -> cbor_item_t* {
   return cbor_build_negint64(static_cast<std::uint64_t>(-(val + 1)));
 }
 
-auto encode_libcbor(const PlainDoc& doc) -> std::string {
+auto encode_libcbor(const PlainDoc& doc, std::vector<unsigned char>& out)
+    -> std::size_t {
   cbor_item_t* root = cbor_new_definite_map(1);
   cbor_item_t* arr = cbor_new_definite_array(doc.records.size());
   for (const auto& r : doc.records) {
@@ -174,13 +175,10 @@ auto encode_libcbor(const PlainDoc& doc) -> std::string {
     std::abort();
   }
 
-  unsigned char* buf = nullptr;
-  std::size_t buf_size = 0;
-  std::size_t len = cbor_serialize_alloc(root, &buf, &buf_size);
-  std::string out(reinterpret_cast<const char*>(buf), len);
-  std::free(buf);
+  std::size_t len = cbor_serialize(root, out.data(), out.size());
   cbor_decref(&root);
-  return out;
+  if (len == 0) std::abort();
+  return len;
 }
 
 auto decode_nlohmann(std::string_view wire) -> PlainDoc {
@@ -276,13 +274,16 @@ void BM_Hosq_Cbor_Encode(benchmark::State& state) {
 
 void BM_Libcbor_Cbor_Encode(benchmark::State& state) {
   const auto& f = fixture();
-  auto check = encode_libcbor(f.plain);
+  std::vector<unsigned char> out(f.wire.size() * 2 + 1024);
+  std::size_t len = encode_libcbor(f.plain, out);
   hosq_bench::require_checksum(
-      "CBOR/Encode/libcbor", checksum(decode_hosq(check)), f.expected_checksum);
+      "CBOR/Encode/libcbor",
+      checksum(decode_hosq(
+          std::string_view(reinterpret_cast<const char*>(out.data()), len))),
+      f.expected_checksum);
   std::size_t bytes = 0;
   for (auto _ : state) {
-    auto out = encode_libcbor(f.plain);
-    bytes = out.size();
+    bytes = encode_libcbor(f.plain, out);
     benchmark::DoNotOptimize(out.data());
   }
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *

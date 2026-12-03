@@ -49,22 +49,30 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
   template <StringLiteral Name>
-  auto write_const_key() -> bool {
+  HOSQ_ALWAYS_INLINE auto write_const_key() -> bool {
     constexpr auto view = Name.view();
-    if (!this->ready() || !check_string_size(view.size())) return false;
+    if (!this->ready() || !check_string_size(view.size())) [[unlikely]]
+      return false;
     if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
       return this->fail(ErrorCode::invalid_utf8,
                         "writer string must be valid UTF-8");
     }
-    if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
+    if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key)
+        [[likely]] {
       auto& f = frames_[depth_ - 1];
       if (!prepare_member_prefix(f)) return false;
       if constexpr (is_safe_plain_key(view)) {
-        if (!this->append(view)) return false;
+        static constexpr auto kKeyColon = []() {
+          constexpr auto v = Name.view();
+          std::array<char, v.size() + 1> buf{};
+          for (std::size_t i = 0; i < v.size(); ++i) buf[i] = v[i];
+          buf[v.size()] = ':';
+          return buf;
+        }();
+        if (!this->append({kKeyColon.data(), kKeyColon.size()})) return false;
       } else {
-        if (!this->append_quoted_string(view)) return false;
+        if (!this->append_quoted_string(view) || !this->byte(':')) return false;
       }
-      if (!this->byte(':')) return false;
       f.key = false;
       return true;
     }
@@ -73,21 +81,22 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 
   template <std::integral T>
     requires(!std::same_as<T, bool>)
-  auto write_number(T value) -> bool {
-    if (!this->ready() || !before_scalar()) return false;
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
+    if (!this->ready() || !before_scalar()) [[unlikely]]
+      return false;
     if constexpr (sizeof(T) > 8)
       return this->fail(ErrorCode::unsupported_type,
                         "YAML integers wider than 64 bits are unsupported");
-    std::array<char, 32> buf{};
-    const auto res = std::to_chars(buf.data(), buf.data() + buf.size(), value);
-    return this->append(
-               {buf.data(), static_cast<std::size_t>(res.ptr - buf.data())}) &&
+    char buf[32];
+    const auto res = std::to_chars(buf, buf + sizeof(buf), value);
+    return this->append({buf, static_cast<std::size_t>(res.ptr - buf)}) &&
            after_scalar();
   }
 
   template <std::floating_point T>
-  auto write_number(T value) -> bool {
-    if (!this->ready() || !before_scalar()) return false;
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
+    if (!this->ready() || !before_scalar()) [[unlikely]]
+      return false;
     double converted = 0.0;
     if (!this->binary_double(value, converted)) return false;
     if (std::isnan(converted)) {
@@ -97,29 +106,26 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return this->append(std::signbit(converted) ? "-.inf" : ".inf") &&
              after_scalar();
     }
-    std::array<char, 128> buf{};
-    const auto res =
-        std::to_chars(buf.data(), buf.data() + buf.size() - 2, converted);
+    char buf[128];
+    const auto res = std::to_chars(buf, buf + sizeof(buf) - 2, converted);
     if (res.ec != std::errc{})
       return this->fail(ErrorCode::conversion_error, "cannot format YAML float");
     char* end = res.ptr;
-    const std::string_view text(buf.data(),
-                                static_cast<std::size_t>(end - buf.data()));
+    const std::string_view text(buf, static_cast<std::size_t>(end - buf));
     if (text.find('.') == std::string_view::npos) {
       const auto exp_pos = text.find_first_of("eE");
       if (exp_pos == std::string_view::npos) {
         *end++ = '.';
         *end++ = '0';
       } else {
-        std::memmove(buf.data() + exp_pos + 2, buf.data() + exp_pos,
-                     static_cast<std::size_t>(end - (buf.data() + exp_pos)));
+        std::memmove(buf + exp_pos + 2, buf + exp_pos,
+                     static_cast<std::size_t>(end - (buf + exp_pos)));
         buf[exp_pos] = '.';
         buf[exp_pos + 1] = '0';
         end += 2;
       }
     }
-    return this->append(
-               {buf.data(), static_cast<std::size_t>(end - buf.data())}) &&
+    return this->append({buf, static_cast<std::size_t>(end - buf)}) &&
            after_scalar();
   }
 

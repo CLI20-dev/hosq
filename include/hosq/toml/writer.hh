@@ -6,6 +6,7 @@
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/detail/temporal.hh"
+#include "hosq/string_literal.hh"
 
 namespace hosq::toml {
 // Canonical TOML 1.0: one assignment per root member; nested tables and arrays
@@ -16,21 +17,52 @@ class Writer
     : public detail::SemanticWriter<Writer<MaxDepth, MaxOutput>, MaxOutput> {
   using Base = detail::SemanticWriter<Writer, MaxOutput>;
   struct Frame {
-    bool array;
-    bool root;
+    bool array = false;
+    bool root = false;
     bool key = true;
     std::size_t count = 0;
+    std::array<std::string_view, 16> const_keys{};
+    std::size_t const_key_count = 0;
     std::vector<std::string> small_keys;
     std::unordered_set<std::string> keys;
+    void reset(bool is_array, bool is_root) noexcept {
+      array = is_array;
+      root = is_root;
+      key = true;
+      count = 0;
+      const_key_count = 0;
+      if (!small_keys.empty()) small_keys.clear();
+      if (!keys.empty()) keys.clear();
+    }
+    auto insert_const_key(std::string_view k) -> bool {
+      if (keys.empty() && small_keys.empty()) [[likely]] {
+        for (std::size_t i = 0; i < const_key_count; ++i)
+          if (const_keys[i] == k) return false;
+        if (const_key_count < const_keys.size()) [[likely]] {
+          const_keys[const_key_count++] = k;
+          return true;
+        }
+        keys.reserve(32);
+        for (std::size_t i = 0; i < const_key_count; ++i)
+          keys.emplace(const_keys[i]);
+        const_key_count = 0;
+      }
+      return insert_key(k);
+    }
     auto insert_key(std::string_view k) -> bool {
       if (keys.empty()) {
+        for (std::size_t i = 0; i < const_key_count; ++i)
+          if (const_keys[i] == k) return false;
         for (const auto& existing : small_keys)
           if (existing == k) return false;
-        if (small_keys.size() < 16) {
+        if (const_key_count + small_keys.size() < 16) {
           small_keys.emplace_back(k);
           return true;
         }
         keys.reserve(32);
+        for (std::size_t i = 0; i < const_key_count; ++i)
+          keys.emplace(const_keys[i]);
+        const_key_count = 0;
         for (auto& existing : small_keys) keys.emplace(std::move(existing));
         small_keys.clear();
       }
@@ -54,10 +86,59 @@ class Writer
     }
     return write_string_unaliased(value);
   }
+  template <StringLiteral Name>
+  HOSQ_ALWAYS_INLINE auto write_const_key() -> bool {
+    constexpr auto view = Name.view();
+    if (!this->ready() || !check_string_size(view.size())) [[unlikely]]
+      return false;
+    if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
+      return this->fail(ErrorCode::invalid_utf8,
+                        "writer string must be valid UTF-8");
+    }
+    if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key)
+        [[likely]] {
+      auto& f = frames_[depth_ - 1];
+      if (!f.insert_const_key(view)) [[unlikely]]
+        return this->fail(ErrorCode::duplicate_member,
+                          "duplicate TOML output key");
+      constexpr bool plain = []() {
+        constexpr auto v = Name.view();
+        for (unsigned char c : v)
+          if (c < 0x20 || c == '"' || c == '\\' || c == 0x7f) return false;
+        return true;
+      }();
+      if constexpr (plain) {
+        static constexpr auto kQuotedEq = []() {
+          constexpr auto v = Name.view();
+          std::array<char, v.size() + 7> buf{};
+          buf[0] = ',';
+          buf[1] = ' ';
+          buf[2] = '"';
+          for (std::size_t i = 0; i < v.size(); ++i) buf[3 + i] = v[i];
+          buf[3 + v.size()] = '"';
+          buf[4 + v.size()] = ' ';
+          buf[5 + v.size()] = '=';
+          buf[6 + v.size()] = ' ';
+          return buf;
+        }();
+        const std::size_t off = (!f.root && f.count) ? 0 : 2;
+        if (!this->append({kQuotedEq.data() + off, kQuotedEq.size() - off}))
+          return false;
+      } else {
+        if (!f.root && f.count && !this->append(", ")) return false;
+        if (!this->append_quoted_string(view) || !this->append(" = "))
+          return false;
+      }
+      f.key = false;
+      return true;
+    }
+    return write_string_unaliased(view);
+  }
   template <std::integral T>
     requires(!std::same_as<T, bool>)
-  auto write_number(T value) -> bool {
-    if (!this->ready()) return false;
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
+    if (!this->ready()) [[unlikely]]
+      return false;
     if constexpr (sizeof(T) > 8)
       return this->fail(ErrorCode::unsupported_type,
                         "TOML integers wider than 64 bits are unsupported");
@@ -67,38 +148,35 @@ class Writer
         return this->fail(ErrorCode::out_of_range,
                           "TOML integers must fit int64");
     }
-    std::array<char, 32> data{};
-    const auto result = std::to_chars(data.data(), data.data() + data.size(),
+    char data[32];
+    const auto result = std::to_chars(data, data + sizeof(data),
                                       static_cast<std::int64_t>(value));
     return before_value() &&
-           this->append({data.data(),
-                         static_cast<std::size_t>(result.ptr - data.data())}) &&
+           this->append({data, static_cast<std::size_t>(result.ptr - data)}) &&
            after_value();
   }
   template <std::floating_point T>
-  auto write_number(T value) -> bool {
-    if (!this->ready()) return false;
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
+    if (!this->ready()) [[unlikely]]
+      return false;
     double converted;
     if (!this->binary_double(value, converted)) return false;
-    std::array<char, 128> data{};
-    const auto result =
-        std::to_chars(data.data(), data.data() + data.size() - 2, converted);
+    char data[128];
+    const auto result = std::to_chars(data, data + sizeof(data) - 2, converted);
     if (result.ec != std::errc{})
       return this->fail(ErrorCode::conversion_error, "cannot format TOML float");
     char* end = result.ptr;
-    const std::string_view text(data.data(),
-                                static_cast<std::size_t>(end - data.data()));
+    const std::string_view text(data, static_cast<std::size_t>(end - data));
     if (std::isfinite(converted) &&
         text.find_first_of(".eE") == std::string_view::npos) {
       *end++ = '.';
       *end++ = '0';
     }
     return before_value() &&
-           this->append(
-               {data.data(), static_cast<std::size_t>(end - data.data())}) &&
+           this->append({data, static_cast<std::size_t>(end - data)}) &&
            after_value();
   }
-  auto write_boolean(bool value) -> bool {
+  HOSQ_ALWAYS_INLINE auto write_boolean(bool value) -> bool {
     return this->ready() && before_value() &&
            this->append(value ? "true" : "false") && after_value();
   }
@@ -142,8 +220,8 @@ class Writer
 
  private:
   auto write_string_unaliased(std::string_view value) -> bool {
-    if (!frames_.empty() && !frames_.back().array && frames_.back().key) {
-      auto& f = frames_.back();
+    if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
+      auto& f = frames_[depth_ - 1];
       if (!f.insert_key(value))
         return this->fail(ErrorCode::duplicate_member,
                           "duplicate TOML output key");
@@ -163,40 +241,41 @@ class Writer
     return before_value() && this->append(text) && after_value();
   }
   friend Base;
-  void write_structure(TokenType type) {
+  HOSQ_ALWAYS_INLINE void write_structure(TokenType type) {
     if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
-      if (frames_.size() >= MaxDepth) {
+      if (depth_ >= MaxDepth) [[unlikely]] {
         this->fail(ErrorCode::depth_limit_exceeded, "TOML writer depth");
         return;
       }
       const bool array = type == TokenType::ArrayBegin;
-      const bool root = frames_.empty();
+      const bool root = depth_ == 0;
       if (root) {
         if (root_ || array) {
           this->fail(ErrorCode::unsupported_type, "TOML root must be one table");
           return;
         }
-      } else if (!before_value() || !this->append(array ? "[" : "{"))
+      } else if (!before_value() || !this->byte(array ? '[' : '{'))
         return;
-      frames_.push_back(Frame{array, root, true, 0, {}, {}});
+      if (depth_ == frames_.size()) frames_.emplace_back();
+      frames_[depth_++].reset(array, root);
       return;
     }
     if (type == TokenType::ObjectEnd || type == TokenType::ArrayEnd) {
       const bool array = type == TokenType::ArrayEnd;
-      if (frames_.empty() || frames_.back().array != array ||
-          (!array && !frames_.back().key)) {
+      if (depth_ == 0 || frames_[depth_ - 1].array != array ||
+          (!array && !frames_[depth_ - 1].key)) [[unlikely]] {
         this->fail(ErrorCode::invalid_state,
                    "mismatched or incomplete TOML container");
         return;
       }
-      const bool root = frames_.back().root;
-      if (!root && !this->append(array ? "]" : "}")) return;
-      frames_.pop_back();
+      const bool root = frames_[depth_ - 1].root;
+      if (!root && !this->byte(array ? ']' : '}')) return;
+      --depth_;
       (void)after_value();
       return;
     }
     if (type == TokenType::End) {
-      if (!root_ || !frames_.empty()) {
+      if (!root_ || depth_ != 0) [[unlikely]] {
         this->fail(ErrorCode::invalid_state, "unfinished TOML document");
         return;
       }
@@ -207,29 +286,30 @@ class Writer
   }
 
  private:
-  auto before_value() -> bool {
-    if (frames_.empty())
+  HOSQ_ALWAYS_INLINE auto before_value() -> bool {
+    if (depth_ == 0) [[unlikely]]
       return this->fail(ErrorCode::unsupported_type,
                         "TOML root must be a table");
-    const auto& f = frames_.back();
-    if (!f.array && f.key)
+    const auto& f = frames_[depth_ - 1];
+    if (!f.array && f.key) [[unlikely]]
       return this->fail(ErrorCode::type_mismatch,
                         "TOML object key must be a string");
     if (f.array && f.count) return this->append(", ");
     return true;
   }
-  auto after_value() -> bool {
-    if (frames_.empty()) {
+  HOSQ_ALWAYS_INLINE auto after_value() -> bool {
+    if (depth_ == 0) {
       root_ = true;
       return true;
     }
-    auto& f = frames_.back();
+    auto& f = frames_[depth_ - 1];
     f.key = true;
     ++f.count;
-    if (f.root) return this->append("\n");
+    if (f.root) return this->byte('\n');
     return true;
   }
   std::vector<Frame> frames_;
+  std::size_t depth_ = 0;
   bool root_ = false;
 };
 }  // namespace hosq::toml
@@ -238,6 +318,10 @@ template <std::size_t D, std::size_t O>
 struct WriterTraits<toml::Writer<D, O>> {
   static constexpr Format format = Format::toml;
   static constexpr bool is_binary_format = false;
+  template <StringLiteral Name>
+  static HOSQ_ALWAYS_INLINE auto write_key(toml::Writer<D, O>& writer) -> bool {
+    return writer.template write_const_key<Name>();
+  }
 };
 static_assert(WriterConcept<toml::Writer<>>);
 }  // namespace hosq
