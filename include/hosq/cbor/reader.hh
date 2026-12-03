@@ -121,9 +121,21 @@ inline auto read_int_local(const unsigned char*& p, const unsigned char* end,
                            T& out) noexcept -> bool {
   if (p >= end) return false;
   const unsigned ib = *p;
+  if (ib >= (2u << 5)) return false;
   const unsigned major = ib >> 5;
   const unsigned ai = ib & 31;
-  if (major != 0 && major != 1) return false;
+  if constexpr (std::signed_integral<T> &&
+                std::numeric_limits<T>::digits >= 16) {
+    // Wider signed destinations can consume a 16-bit CBOR argument directly:
+    // both arg and -1 - arg are representable for any 16-bit argument.
+    if (ai == 25) {
+      if (end - p < 3) return false;
+      const auto arg = static_cast<T>(load_be(p + 1, 2));
+      out = major == 0 ? arg : -1 - arg;
+      p += 3;
+      return true;
+    }
+  }
   const unsigned char* q = p + 1;
   std::uint64_t arg = 0;
   if (!read_arg(q, end, ai, arg)) return false;
