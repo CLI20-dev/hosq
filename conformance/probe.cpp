@@ -5,7 +5,7 @@
 //   cbor-decode | cbor-encode
 //   flexbuffers-decode | flexbuffers-encode
 //   msgpack-decode
-//   yaml-decode | yaml-encode
+//   yaml-decode | yaml-encode | yaml-stream
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -293,6 +293,62 @@ auto run_decode(std::string_view input) -> int {
   return 0;
 }
 
+// Report the logical node stream, including collection-valued mapping keys.
+auto emit_yaml_events(yaml::Reader<>& reader, yaml::Reader<>::state_type& state)
+    -> int {
+  while (reader.next_token(state)) {
+    std::string_view kind;
+    switch (state.token.type) {
+      case TokenType::ObjectBegin:
+        kind = "+MAP";
+        break;
+      case TokenType::ObjectEnd:
+        kind = "-MAP";
+        break;
+      case TokenType::ArrayBegin:
+        kind = "+SEQ";
+        break;
+      case TokenType::ArrayEnd:
+        kind = "-SEQ";
+        break;
+      case TokenType::Scalar:
+        kind = "=VAL";
+        break;
+      case TokenType::End:
+        return 0;
+      default:
+        return 1;
+    }
+    std::string line = "[";
+    write_json_string(line, kind);
+    line.push_back(',');
+    write_json_string(line, state.tag);
+    if (state.token.type == TokenType::Scalar) {
+      line.push_back(',');
+      write_json_string(line, reader.current_string(state));
+    }
+    std::cout << line << "]\n";
+  }
+  std::cerr << reader.error(state).detail << '\n';
+  return 1;
+}
+
+auto run_yaml_stream(std::string_view input) -> int {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  reader.reset_stream(state, input);
+  while (reader.next_document(state)) {
+    std::cout << "[\"+DOC\"]\n";
+    if (emit_yaml_events(reader, state) != 0) return 1;
+    std::cout << "[\"-DOC\"]\n";
+  }
+  if (const auto error = reader.error(state)) {
+    std::cerr << error.detail << '\n';
+    return 1;
+  }
+  return 0;
+}
+
 // Simple JSON-to-Writer encoder for JSON emitted by Python interop tests.
 template <class Writer>
 auto encode_json_node(json::SimpleReader& r, json::SimpleReader::state_type& s,
@@ -400,6 +456,7 @@ int main(int argc, char** argv) {
   if (mode == "flexbuffers-encode")
     return run_encode<flexbuffers::Writer<>>(input);
   if (mode == "msgpack-decode") return run_decode<msgpack::Reader<>>(input);
+  if (mode == "yaml-stream") return run_yaml_stream(input);
   if (mode == "yaml-decode") return run_decode<yaml::Reader<>>(input);
   if (mode == "yaml-encode") return run_encode<yaml::Writer<>>(input);
   std::cerr << "unknown mode: " << mode << '\n';

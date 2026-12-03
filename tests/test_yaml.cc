@@ -90,6 +90,367 @@ TEST(YamlReader, FlowSyntaxAndQuotedStrings) {
   EXPECT_FALSE((*doc.flag).value());
 }
 
+TEST(YamlReader, CompactFlowPairsPreserveKeyBindings) {
+  using Strings = types::value::String;
+  using Pair = types::value::Mapping<Strings, Strings>;
+  types::value::Array<Pair> pairs;
+  const auto err = parse<yaml::Reader<>>(
+      pairs, R"([&k !!str false: *k, *k : again, "quoted":adjacent])");
+  ASSERT_FALSE(err) << err.detail;
+  ASSERT_EQ(pairs.value().size(), 3U);
+  const std::vector<std::pair<std::string, std::string>> expected = {
+      {"false", "false"}, {"false", "again"}, {"quoted", "adjacent"}};
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    ASSERT_EQ(pairs.value()[i].size(), 1U);
+    EXPECT_EQ(pairs.value()[i].entries().front(), expected[i]);
+  }
+  types::value::Array<Strings> plain;
+  ASSERT_FALSE(parse<yaml::Reader<>>(plain, "[a:b, https://example.com]"));
+  EXPECT_EQ(plain.value(),
+            (std::vector<std::string>{"a:b", "https://example.com"}));
+}
+
+TEST(YamlReader, CompactCollectionKeysMatchBracedMappings) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type compact, braced;
+  reader.reset(compact, "[&key [&a inner, *a]: *key, *a, : empty, ? lonely]");
+  reader.reset(braced,
+               "[{&key [&a inner, *a]: *key}, *a, {: empty}, {lonely:}]");
+  ASSERT_FALSE(compact.failure) << compact.failure.detail;
+  ASSERT_FALSE(braced.failure) << braced.failure.detail;
+  do {
+    ASSERT_TRUE(reader.next_token(compact));
+    ASSERT_TRUE(reader.next_token(braced));
+    ASSERT_EQ(compact.token.type, braced.token.type);
+    ASSERT_EQ(compact.token.context, braced.token.context);
+    if (braced.token.type == TokenType::Scalar) {
+      EXPECT_EQ(reader.current_string(compact), reader.current_string(braced));
+    }
+  } while (braced.token.type != TokenType::End);
+}
+
+TEST(YamlReader, CompactFlowPairLimitsAndNestedKeys) {
+  yaml::Reader<3> reader;
+  yaml::Reader<3>::state_type state;
+  auto error = [&](std::string_view input) {
+    reader.reset(state, input);
+    return state.failure.code;
+  };
+  EXPECT_EQ(error("[[&a 1, *a]: *a]"), ErrorCode::ok);
+  EXPECT_EQ(error("[[[1]]: 2]"), ErrorCode::depth_limit_exceeded);
+  EXPECT_EQ(error("[a\n: next]"), ErrorCode::unexpected_token);
+  EXPECT_EQ(error("[&k a, *k :attached]"), ErrorCode::unexpected_token);
+  std::string key;
+  for (int i = 0; i < 1024; ++i) key += "é";
+  EXPECT_EQ(error("[" + key + ": b]"), ErrorCode::ok);
+  EXPECT_EQ(error("[" + key + "é: b]"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("[? " + key + "é : b]"), ErrorCode::ok);
+}
+
+TEST(YamlReader, ResolvesCoreTagsBeforeTypedDecode) {
+  struct Doc {
+    types::String<"label"> label;
+    types::String<"alias"> alias;
+    types::Int64<"count"> count;
+    types::Float64<"ratio"> ratio;
+    types::Bool<"flag"> flag;
+    types::Null<"missing"> missing;
+  };
+  Doc doc;
+  const auto err = parse<yaml::Reader<>>(doc, R"(!!map
+label: &label !!str false
+alias: *label
+count: !!int "\x34\x32"
+ratio: !!float '2'
+flag: !<tag:yaml.org,2002:bool> TRUE
+missing: !!null
+)");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.label, "false");
+  EXPECT_EQ(*doc.alias, "false");
+  EXPECT_EQ(*doc.count, 42);
+  EXPECT_EQ(*doc.ratio, 2.0);
+  EXPECT_TRUE(*doc.flag);
+}
+
+struct ReadTaggedInteger {
+  template <class Context>
+  auto operator()(int value, const Context& ctx) const
+      -> std::pair<std::string, int> {
+    return {std::string(ctx.reader_state().tag), value};
+  }
+};
+
+TEST(YamlReader, PipelineCanReadOrIgnoreNonCoreTags) {
+  using Tagged = Elem<scan::scalar | decode::number<int> |
+                          step<ReadTaggedInteger> | store::assign,
+                      noop_encoder>;
+  constexpr std::string_view input = "[&d !meter 3, *d, 4, !!int 5, !!units 6]";
+  types::value::Array<Tagged> tagged;
+  ASSERT_FALSE(parse<yaml::Reader<>>(tagged, input));
+  EXPECT_EQ(tagged.value(), (std::vector<std::pair<std::string, int>>{
+                                {"!meter", 3},
+                                {"!meter", 3},
+                                {"", 4},
+                                {"tag:yaml.org,2002:int", 5},
+                                {"tag:yaml.org,2002:units", 6}}));
+  types::value::Array<types::value::Int<int>> plain;
+  ASSERT_FALSE(parse<yaml::Reader<>>(plain, input));
+  EXPECT_EQ(plain.value(), (std::vector<int>{3, 3, 4, 5, 6}));
+}
+
+TEST(YamlReader, PipelineReceivesExpandedTagsFromDocumentHandles) {
+  using Tagged = Elem<scan::scalar | decode::number<int> |
+                          step<ReadTaggedInteger> | store::assign,
+                      noop_encoder>;
+  types::value::Array<Tagged> items;
+  const auto err =
+      parse<yaml::Reader<>>(items,
+                            "%YAML 1.2\r\n"
+                            "%TAG !u! urn:units: # Named handle\r\n"
+                            "%TAG ! !app-\r\n"
+                            "%TAG !! urn:custom:\r\n"
+                            "%TAG !core! tag:yaml.org,2002:\r\n"
+                            "--- [&m !u!m%2Fs 3, *m, !speed 4, !!str 5, "
+                            "!core!int '6', !<urn:units:m%2Fs> 7, !u!m%21 8, "
+                            "!<urn:units:m%21> 9]");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(items.value(), (std::vector<std::pair<std::string, int>>{
+                               {"urn:units:m%2Fs", 3},
+                               {"urn:units:m%2Fs", 3},
+                               {"!app-speed", 4},
+                               {"urn:custom:str", 5},
+                               {"tag:yaml.org,2002:int", 6},
+                               {"urn:units:m%2Fs", 7},
+                               {"urn:units:m!", 8},
+                               {"urn:units:m%21", 9}}));
+}
+
+TEST(YamlReader, DecodesOneTypedValuePerStreamDocument) {
+  using Reader = yaml::Reader<>;
+  Reader reader;
+  Reader::state_type state;
+  constexpr std::string_view input =
+      "# preamble\r\n...\r\n--- &value [1, *missing]\r\n";
+  reader.reset_stream(state, input);
+  EXPECT_FALSE(reader.next_document(state));
+  EXPECT_EQ(state.failure.offset, input.find("*missing"));
+  EXPECT_FALSE(reader.next_document(state));
+
+  reader.reset_stream(
+      state, "--- &value 10\r\n... # end\r\n...\r\n20\r\n--- &value 30\r\n");
+  std::vector<int> values;
+  while (reader.next_document(state)) {
+    types::value::Int<int> value;
+    ASSERT_TRUE(reader.next_token(state));
+    ASSERT_FALSE(Decoder<Reader>::decode_nested(value, reader, state));
+    values.push_back(value.value());
+    ASSERT_TRUE(reader.next_token(state));
+    EXPECT_EQ(state.token.type, TokenType::End);
+  }
+  EXPECT_FALSE(reader.error(state));
+  EXPECT_EQ(values, (std::vector<int>{10, 20, 30}));
+  EXPECT_FALSE(reader.next_document(state));
+}
+
+TEST(YamlReader, SeparatesStreamEndFromExplicitNullDocuments) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  for (const auto input :
+       {"", "# comment\n", "...\n", "# comment\n...\n... # end"}) {
+    reader.reset_stream(state, input);
+    EXPECT_FALSE(reader.next_document(state)) << input;
+    EXPECT_FALSE(reader.error(state)) << input;
+    reader.reset(state, input);
+    EXPECT_EQ(state.failure.code, ErrorCode::unexpected_eof) << input;
+  }
+  reader.reset_stream(state, "---\n---\n");
+  for (int i = 0; i < 2; ++i) {
+    ASSERT_TRUE(reader.next_document(state));
+    ASSERT_TRUE(reader.next_token(state));
+    EXPECT_EQ(state.token.context,
+              static_cast<std::uint8_t>(detail::NativeContext::null));
+  }
+  EXPECT_FALSE(reader.next_document(state));
+  EXPECT_FALSE(reader.error(state));
+  reader.reset(state, "---\n---\n");
+  EXPECT_EQ(state.failure.code, ErrorCode::trailing_data);
+}
+
+TEST(YamlReader, StreamBindingsAndErrorsAreDocumentScoped) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  for (std::string_view input :
+       {"--- &a 1\n--- *a", "%TAG !x! urn:one:\n--- !x!m 1\n--- !x!m 2"}) {
+    reader.reset_stream(state, input);
+    ASSERT_TRUE(reader.next_document(state));
+    EXPECT_FALSE(reader.next_document(state));
+    EXPECT_EQ(state.failure.code, ErrorCode::invalid_token);
+    EXPECT_GT(state.failure.offset, input.rfind("---"));
+  }
+  reader.reset_stream(
+      state,
+      "%TAG !x! urn:one:\n--- !x!m 1\n...\n%TAG !x! urn:two:\n--- !x!m 2");
+  for (const auto tag : {"urn:one:m", "urn:two:m"}) {
+    ASSERT_TRUE(reader.next_document(state));
+    ASSERT_TRUE(reader.next_token(state));
+    EXPECT_EQ(state.tag, tag);
+  }
+  EXPECT_FALSE(reader.next_document(state));
+  EXPECT_FALSE(reader.error(state));
+}
+
+TEST(YamlReader, TagHandlesAreDocumentScoped) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  reader.reset(state, "%TAG !u! urn:units:\n--- !u!meter 3");
+  ASSERT_FALSE(state.failure);
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_EQ(state.tag, "urn:units:meter");
+  reader.reset(state, "--- !u!meter 3");
+  EXPECT_TRUE(state.tag.empty());
+  EXPECT_EQ(state.failure.code, ErrorCode::invalid_token);
+  for (const auto input :
+       {"%TAG !u! urn:a:\n%TAG !u! urn:b:\n--- 3", "%TAG !u! urn:a:\n!u!x 3",
+        "%TAG !bad_name! urn:a:\n--- 3", "%TAG !u! urn:bad%xx\n--- 3",
+        "%TAG !!\n--- 3", "%TAG !h! urn\n--- !h!invalid 3",
+        "%TAG !u! urn:a: extra\n--- 3"}) {
+    reader.reset(state, input);
+    EXPECT_TRUE(state.failure) << input;
+  }
+}
+
+TEST(YamlReader, CollectionTagsFollowTheOpeningEventThroughRollback) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  reader.reset(state, "[&box !box {a: 1}, *box, !<urn:unit:kg> 2]");
+  ASSERT_FALSE(state.failure);
+  for (int i = 0; i < 6; ++i) ASSERT_TRUE(reader.next_token(state));
+  ASSERT_EQ(state.token.type, TokenType::ObjectBegin);
+  ASSERT_EQ(state.tag, "!box");
+  const auto saved = state.checkpoint();
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_TRUE(state.tag.empty());
+  state.rollback(saved);
+  EXPECT_EQ(state.tag, "!box");
+  for (int i = 0; i < 3; ++i) {
+    ASSERT_TRUE(reader.next_token(state));
+    EXPECT_TRUE(state.tag.empty());
+  }
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_EQ(state.tag, "urn:unit:kg");
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_TRUE(state.tag.empty());
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_TRUE(state.tag.empty());
+}
+
+TEST(YamlReader, ExposesNonCoreTagsWithTheirOriginalNodeKinds) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  struct Case {
+    std::string_view input;
+    std::string_view tag;
+    TokenType kind;
+  };
+  for (const auto& [input, tag, kind] :
+       {Case{"!!set {a}", "tag:yaml.org,2002:set", TokenType::ObjectBegin},
+        Case{"!!omap [a: b]", "tag:yaml.org,2002:omap", TokenType::ArrayBegin},
+        Case{"!!binary SGk=", "tag:yaml.org,2002:binary", TokenType::Scalar},
+        Case{"!!timestamp 2025-01-01", "tag:yaml.org,2002:timestamp",
+             TokenType::Scalar}}) {
+    reader.reset(state, input);
+    ASSERT_FALSE(state.failure) << input;
+    ASSERT_TRUE(reader.next_token(state));
+    EXPECT_EQ(state.tag, tag);
+    EXPECT_EQ(state.token.type, kind);
+  }
+}
+
+TEST(YamlReader, RejectsInvalidTaggedValues) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  for (const auto input :
+       {"!!bool 1", "!!int 2.5", "!!float 0xFF", "!!str [1]", "!!map [1]",
+        "!!seq {}", "!!null no", "!!int !!str 1", "!!int &a\n!!str 1",
+        "!bad%xx 3", "!missing!meter 3", "!bad|name 3", "!<!> x", "!<$:?> x"}) {
+    reader.reset(state, input);
+    EXPECT_EQ(state.failure.code, ErrorCode::invalid_token) << input;
+  }
+}
+
+TEST(YamlReader, ProjectsAnchoredValuesWithTheirOriginalBindings) {
+  // Only "result" is projected. Its alias refers back to the skipped row
+  // where "id" still denoted 7.
+  struct Row {
+    types::Uint64<"id"> id;
+    types::String<"name"> name;
+  };
+  struct Doc {
+    Try<Entry<Key<"result">, Elem<scan::object | decode::to<Row> | store::assign,
+                                  noop_encoder>>>
+        result;
+    Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
+              Elem<decode::skip, noop_encoder>>>
+        unknown;
+  };
+  Doc doc;
+  const auto err =
+      parse<yaml::Reader<>>(doc,
+                            "first: &id 7\n"
+                            "row: &row {id: *id, name: \"two\\nlines\"}\n"
+                            "ignored: *row\n"
+                            "replacement: &id 9\n"
+                            "result: *row\n");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.result->id, 7U);
+  EXPECT_EQ(*doc.result->name, "two\nlines");
+}
+
+TEST(YamlReader, CheckpointRestoresNestedAliasCursors) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  reader.reset(state, "[&inner [one], &outer [*inner, two], *outer, three]");
+  ASSERT_FALSE(state.failure);
+  // Consume the outermost sequence and both anchor definitions.
+  for (int i = 0; i < 10; ++i) ASSERT_TRUE(reader.next_token(state));
+  // Enter both aliases, then save the position at "one".
+  for (int i = 0; i < 3; ++i) ASSERT_TRUE(reader.next_token(state));
+  ASSERT_EQ(reader.current_string(state), "one");
+  const auto checkpoint = state.checkpoint();
+  auto read_suffix = [&] {
+    EXPECT_TRUE(reader.next_token(state));
+    EXPECT_EQ(state.token.type, TokenType::ArrayEnd);
+    EXPECT_TRUE(reader.next_token(state));
+    EXPECT_EQ(reader.current_string(state), "two");
+    EXPECT_TRUE(reader.next_token(state));
+    EXPECT_EQ(state.token.type, TokenType::ArrayEnd);
+    EXPECT_TRUE(reader.next_token(state));
+    EXPECT_EQ(reader.current_string(state), "three");
+  };
+  read_suffix();
+  state.rollback(checkpoint);
+  read_suffix();
+}
+
+TEST(YamlReader, RejectsUndefinedCyclicAndOverDepthAliases) {
+  types::value::Array<types::value::Array<types::value::Int64>> rows;
+  const auto err = parse<yaml::Reader<2>>(rows, "[&a [1], *a]");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(rows.value(), (std::vector<std::vector<std::int64_t>>{{1}, {1}}));
+  yaml::Reader<2> reader;
+  yaml::Reader<2>::state_type state;
+  auto error = [&](std::string_view input) {
+    reader.reset(state, input);
+    return state.failure.code;
+  };
+  EXPECT_EQ(error("[&a [1], [*a]]"), ErrorCode::depth_limit_exceeded);
+  EXPECT_EQ(error("&a [*a]"), ErrorCode::unsupported_feature);
+  EXPECT_EQ(error("[&bad\x01 1]"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("[*later, &later 1]"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("[&a 1, &b *a]"), ErrorCode::unexpected_token);
+}
+
 TEST(YamlReader, ExplicitKeysPreserveSiblingIndentation) {
   struct Row {
     types::Null<"missing"> missing;
@@ -107,6 +468,53 @@ TEST(YamlReader, ExplicitKeysPreserveSiblingIndentation) {
   ASSERT_EQ(rows.value().size(), 1U);
   EXPECT_EQ(*rows.value()[0].missing, nullptr);
   EXPECT_EQ(*rows.value()[0].present, 42);
+}
+
+TEST(YamlReader, ReadsBlockCollectionKeysIntoTypedMappings) {
+  using List = types::value::Array<types::value::String>;
+  using Row = types::value::Mapping<List, List>;
+  types::value::Array<Row> rows;
+  const auto err = parse<yaml::Reader<>>(rows,
+                                         "- &outer\n"
+                                         "  &key [&leaf a, *leaf]: *key\n"
+                                         "  [b]: [*leaf]\n"
+                                         "  ?\n"
+                                         "  - c\n"
+                                         "  : [d]\n"
+                                         "- *outer\n");
+  ASSERT_FALSE(err) << err.detail;
+  ASSERT_EQ(rows.value().size(), 2U);
+  for (const auto& row : rows.value()) {
+    using Values = std::vector<std::string>;
+    EXPECT_EQ(row.entries(),
+              (std::vector<std::pair<Values, Values>>{
+                  {{"a", "a"}, {"a", "a"}}, {{"b"}, {"a"}}, {{"c"}, {"d"}}}));
+  }
+}
+
+TEST(YamlReader, DistinguishesCollectionKeysFromStandaloneNodes) {
+  yaml::Reader<2> reader;
+  yaml::Reader<2>::state_type state;
+  auto error = [&](std::string_view input) {
+    reader.reset(state, input);
+    return state.failure.code;
+  };
+  EXPECT_EQ(error("[']:', {a: b}] # standalone"), ErrorCode::ok);
+  EXPECT_EQ(error("!outer\n!key [a]: b"), ErrorCode::ok);
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_EQ(state.tag, "!outer");
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_EQ(state.tag, "!key");
+  EXPECT_EQ(error("!outer\n!inner [a]"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("&outer\n&inner [a]"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("[[x]]: y"), ErrorCode::depth_limit_exceeded);
+  EXPECT_EQ(error("[x,\n y]: z"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("? [x,\n y]\n: z"), ErrorCode::ok);
+  EXPECT_EQ(error("a: b\n\t[c]: d"), ErrorCode::invalid_token);
+  EXPECT_EQ(error("--- [x]: y"), ErrorCode::unexpected_token);
+  const std::string limit(1022, 'x');
+  EXPECT_EQ(error("[" + limit + "]: y"), ErrorCode::ok);
+  EXPECT_EQ(error("[" + limit + "x]: y"), ErrorCode::invalid_token);
 }
 
 TEST(YamlReader, EmptyExplicitKeyAtEndOfInput) {
@@ -136,6 +544,73 @@ TEST(YamlReader, BlockScalarsLiteralAndFolded) {
   EXPECT_EQ(*doc.lit, "line1\nline2\n");
   EXPECT_EQ(*doc.strip, "no_newline");
   EXPECT_EQ(*doc.fold, "hello world");
+}
+
+TEST(YamlReader, FoldsScalarContinuationsWithoutConsumingSiblings) {
+  struct Doc {
+    types::String<"plain"> plain;
+    types::String<"quoted"> quoted;
+    types::String<"alias"> alias;
+    types::String<"single"> single;
+  };
+  Doc doc;
+  const auto err = parse<yaml::Reader<>>(
+      doc,
+      "plain: false\r\n  alarm\r\n\r\n  again # comment\r\n"
+      "quoted: &q \"a\\ \t\r\n  b\\\r\n  c\"\r\n"
+      "alias: *q\r\n"
+      "single: 'a\n  b\n\n  c'\n");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.plain, "false alarm\nagain");
+  EXPECT_EQ(*doc.quoted, "a  bc");
+  EXPECT_EQ(*doc.alias, *doc.quoted);
+  EXPECT_EQ(*doc.single, "a b\nc");
+}
+
+TEST(YamlReader, BlockScalarIndentationAndChomping) {
+  types::value::Array<types::value::String> values;
+  const auto err = parse<yaml::Reader<>>(
+      values, "- |2-\n    a\n  b\n- >+2\n  a\n  b\n\n- |+\n   ");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(values.value(),
+            (std::vector<std::string>{"  a\nb", "a b\n\n", "\n"}));
+  types::value::String root;
+  ASSERT_FALSE(parse<yaml::Reader<>>(root, "--- |\na\nb\n...\n"));
+  EXPECT_EQ(root.value(), "a\nb\n");
+  for (const auto input :
+       {"x: |\n\t\ny: 1", "x: |02\n  text", "x: |-+\n  text"}) {
+    yaml::Reader<> reader;
+    yaml::Reader<>::state_type state;
+    reader.reset(state, input);
+    EXPECT_TRUE(state.failure) << input;
+  }
+}
+
+TEST(YamlReader, DirectiveWarningsAreDocumentScoped) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  constexpr std::string_view input = "%FUTURE x\n%YAML 1.3\n--- {enabled}";
+  reader.reset(state, input);
+  ASSERT_FALSE(state.failure);
+  ASSERT_EQ(state.warnings.size(), 2U);
+  EXPECT_EQ(state.warnings[0].offset, 0U);
+  EXPECT_EQ(state.warnings[1].offset, input.find("%YAML"));
+  struct Options {
+    types::Null<"enabled"> enabled;
+  } options;
+  ASSERT_FALSE(parse<yaml::Reader<>>(options, input));
+  EXPECT_EQ(*options.enabled, nullptr);
+  reader.reset(state, "%YAML 01.02\n--- null");
+  ASSERT_FALSE(state.failure);
+  EXPECT_TRUE(state.warnings.empty());
+  reader.reset(state, "%YAML 2.0\n--- null");
+  EXPECT_EQ(state.failure.code, ErrorCode::unsupported_feature);
+  for (const auto invalid : {"%YAML 1.\n--- null", "%YAML 1.x\n--- null",
+                             "%YAML 1.2\n%YAML 1.3\n--- null", "%Foo\nnull",
+                             "\t%YAML 1.2\n--- null"}) {
+    reader.reset(state, invalid);
+    EXPECT_TRUE(state.failure) << invalid;
+  }
 }
 
 TEST(YamlReader, BlockScalarBreaksAndIndentedLines) {
