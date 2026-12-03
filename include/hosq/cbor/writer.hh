@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -7,6 +8,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/semantic_writer.hh"
@@ -130,15 +132,31 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if (depth_ >= MaxDepth) [[unlikely]]
       return fail_flushed(ErrorCode::depth_limit_exceeded, "CBOR writer depth");
     if (!write_head(4, values.size())) return false;
-    for (T value : values) {
-      if constexpr (std::is_signed_v<T>) {
-        if (value < 0) {
-          if (!write_head(1, static_cast<std::uint64_t>(-(value + 1))))
-            return false;
+    if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      constexpr std::size_t max_size = 1 + sizeof(T);
+      while (!values.empty()) {
+        // Each item fits in max_size bytes. Write a whole run before updating
+        // writer state; the normal single-item path still handles boundaries.
+        const auto remaining = (buf_.size() - buf_len_) / max_size;
+        if (remaining == 0) {
+          if (!write_integral_item(values.front())) return false;
+          values = values.subspan(1);
           continue;
         }
+        const auto count = std::min(remaining, values.size());
+        char* const begin = buf_.data() + buf_len_;
+        char* cursor = begin;
+        for (T value : values.first(count)) {
+          auto [major, arg] = integer_head(value);
+          cursor += encode_head(cursor, major, arg);
+        }
+        buf_len_ += static_cast<std::size_t>(cursor - begin);
+        values = values.subspan(count);
       }
-      if (!write_head(0, static_cast<std::uint64_t>(value))) return false;
+    } else {
+      for (T value : values) {
+        if (!write_integral_item(value)) return false;
+      }
     }
     return after_value();
   }
@@ -280,6 +298,21 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       len = 9;
     }
     return len;
+  }
+
+  template <std::integral T>
+  HOSQ_ALWAYS_INLINE static auto integer_head(T value)
+      -> std::pair<unsigned, std::uint64_t> {
+    if constexpr (std::is_signed_v<T>) {
+      if (value < 0) return {1, static_cast<std::uint64_t>(-(value + 1))};
+    }
+    return {0, static_cast<std::uint64_t>(value)};
+  }
+
+  template <std::integral T>
+  HOSQ_ALWAYS_INLINE auto write_integral_item(T value) -> bool {
+    auto [major, arg] = integer_head(value);
+    return write_head(major, arg);
   }
 
   HOSQ_ALWAYS_INLINE auto write_head(unsigned major, std::uint64_t arg) -> bool {

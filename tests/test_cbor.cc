@@ -94,6 +94,43 @@ TEST(CborWriter, IntegerHeadAcrossStagingAndOutputLimits) {
   EXPECT_EQ(partial, prefix);
 }
 
+TEST(CborWriter, BatchedIntegralEncodingMatchesScalarAcrossBufferFlushes) {
+  constexpr std::int64_t widths[] = {std::numeric_limits<std::int64_t>::min(),
+                                     -4294967297,
+                                     -65537,
+                                     -257,
+                                     -25,
+                                     -24,
+                                     -1,
+                                     0,
+                                     23,
+                                     24,
+                                     255,
+                                     256,
+                                     65535,
+                                     65536,
+                                     4294967295,
+                                     4294967296,
+                                     std::numeric_limits<std::int64_t>::max()};
+  std::vector<std::int64_t> values;
+  for (int i = 0; i < 1000; ++i) {
+    for (auto value : widths) values.push_back(value);
+  }
+
+  std::string batch;
+  cbor::Writer<> batched_writer(batch);
+  ASSERT_TRUE(
+      batched_writer.write_number_array(std::span<const std::int64_t>(values)));
+
+  std::string scalar;
+  cbor::Writer<> scalar_writer(scalar);
+  ASSERT_TRUE(scalar_writer.write({0, TokenType::ArrayBegin, 0}).empty());
+  for (auto value : values) ASSERT_TRUE(scalar_writer.write_number(value));
+  ASSERT_TRUE(scalar_writer.write({0, TokenType::ArrayEnd, 0}).empty());
+  ASSERT_TRUE(scalar_writer.write({0, TokenType::End, 0}).empty());
+  EXPECT_EQ(batch, scalar);
+}
+
 TEST(CborReader, DecodesFloat16TagsAndIndefiniteContainers) {
   // Indefinite map: { "h": 1.5 (float16 0x3e00), "t": tag(1) 42, "arr": [_ 1, 2]
   // }
