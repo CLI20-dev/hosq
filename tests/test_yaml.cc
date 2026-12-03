@@ -700,6 +700,32 @@ TEST(YamlWriter, RoundTripsStructuredRecordsAndEmptyContainers) {
   EXPECT_TRUE((*dst.value()[1].payload->values)->empty());
 }
 
+TEST(YamlWriter, IntegralSequencesPreserveLayoutAndLimits) {
+  const auto minimum = std::numeric_limits<std::int64_t>::min();
+  types::value::Array<types::value::Int64> values;
+  values.value() = {-33, minimum, 0};
+
+  std::string root;
+  yaml::Writer root_writer(root);
+  ASSERT_TRUE(encode_into(values, root_writer));
+  EXPECT_EQ(root, "- -33\n- -9223372036854775808\n- 0\n");
+
+  struct Nested {
+    types::Array<"values", types::value::Int64> values;
+  } nested;
+  *nested.values = values.value();
+  std::string block;
+  yaml::Writer nested_writer(block);
+  ASSERT_TRUE(encode_into(nested, nested_writer));
+  EXPECT_EQ(block, "values:\n  - -33\n  - -9223372036854775808\n  - 0\n");
+
+  std::string partial;
+  yaml::Writer<64, 6> limited(partial);
+  EXPECT_FALSE(encode_into(values, limited));
+  EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
+  EXPECT_EQ(partial, "- -33\n");
+}
+
 TEST(YamlWriter, NonFiniteFloatsAndSpecialKeys) {
   struct SpecialDoc {
     types::Float64<"pos_inf"> pos_inf;

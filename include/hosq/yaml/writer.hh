@@ -82,7 +82,32 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   template <std::integral T>
     requires(!std::same_as<T, bool>)
   HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
-    if (!this->ready() || !before_scalar()) [[unlikely]]
+    if (!this->ready()) [[unlikely]]
+      return false;
+    if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max() &&
+                  sizeof(T) <= 8) {
+      if (depth_ != 0 && frames_[depth_ - 1].array) {
+        auto& f = frames_[depth_ - 1];
+        constexpr std::size_t kMaxIndent = 32;
+        char line[kMaxIndent + 35];
+        if (f.indent <= kMaxIndent &&
+            this->output_.max_size() - this->output_.size() >= sizeof(line)) {
+          char* next = line;
+          if (f.count > 0 || depth_ > 1) {
+            *next++ = '\n';
+            std::memset(next, ' ', f.indent);
+            next += f.indent;
+          }
+          *next++ = '-';
+          *next++ = ' ';
+          const auto res = std::to_chars(next, line + sizeof(line), value);
+          this->output_.append(line, static_cast<std::size_t>(res.ptr - line));
+          ++f.count;
+          return true;
+        }
+      }
+    }
+    if (!before_scalar()) [[unlikely]]
       return false;
     if constexpr (sizeof(T) > 8)
       return this->fail(ErrorCode::unsupported_type,
