@@ -429,6 +429,15 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
   auto write_string_unaliased(std::string_view value) -> bool {
     if (value.size() <= 31) {
+      if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+        if (buf_.size() - buf_len_ >= 1 + value.size()) [[likely]] {
+          buf_[buf_len_++] = static_cast<char>(0xa0 + value.size());
+          if (!value.empty())
+            std::memcpy(buf_.data() + buf_len_, value.data(), value.size());
+          buf_len_ += value.size();
+          return after_value();
+        }
+      }
       char buf[32];
       buf[0] = static_cast<char>(0xa0 + value.size());
       if (!value.empty()) std::memcpy(buf + 1, value.data(), value.size());
