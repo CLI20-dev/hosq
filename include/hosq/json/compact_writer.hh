@@ -5,6 +5,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <span>
 #include <string>
@@ -328,6 +329,35 @@ class CompactWriter {
     return true;
   }
 
+  template <std::integral T>
+  static auto write_record_integer(char* cur, T value) -> char* {
+    using Unsigned = std::make_unsigned_t<T>;
+    bool negative = false;
+    if constexpr (std::signed_integral<T>) negative = value < 0;
+    const auto raw = static_cast<Unsigned>(value);
+    const auto magnitude = negative ? static_cast<Unsigned>(0 - raw) : raw;
+    if (magnitude < 10000) {
+      if (negative) *cur++ = '-';
+      auto digits = static_cast<unsigned>(magnitude);
+      const auto* pairs = compact_detail::digit_table.data();
+      if (digits >= 100) {
+        const auto high = digits / 100;
+        const auto one = static_cast<unsigned>(high < 10);
+        // With a single leading digit the next pair overwrites the spare
+        // byte. The caller has already reserved a full integer-width slot.
+        std::memcpy(cur, pairs + high * 2 + one, 2);
+        cur += 2 - one;
+        digits %= 100;
+      } else if (digits < 10) {
+        *cur++ = static_cast<char>('0' + digits);
+        return cur;
+      }
+      std::memcpy(cur, pairs + digits * 2, 2);
+      return cur + 2;
+    }
+    return std::to_chars(cur, cur + record_value_bound<T>(), value).ptr;
+  }
+
   template <class T>
   static auto append_record_integers(char*& cur, std::size_t& extra,
                                      const T& value) -> bool {
@@ -341,7 +371,7 @@ class CompactWriter {
       bool comma = false;
       for (auto item : value) {
         if (comma) *cur++ = ',';
-        cur = std::to_chars(cur, cur + width - 1, item).ptr;
+        cur = write_record_integer(cur, item);
         comma = true;
       }
       extra -= static_cast<std::size_t>(cur - begin);
