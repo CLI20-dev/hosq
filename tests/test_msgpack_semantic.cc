@@ -121,6 +121,72 @@ TEST(MessagePackReader, LargeTypedArrayHasSameValuesAndTypeErrors) {
             EC::type_mismatch);
 }
 
+std::vector<int> observed_mp_array_values;
+struct ObserveMsgpackArrayValue {
+  auto operator()(int x) const -> int {
+    observed_mp_array_values.push_back(x);
+    return x;
+  }
+};
+
+TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
+  struct Typed {
+    types::Try<types::String<"label">> label;
+    types::Try<types::Array<"values", types::value::Int32>> values;
+  };
+  using ObserveItem = decltype(scan::scalar | decode::integer<int> |
+                               step<ObserveMsgpackArrayValue>);
+  struct Custom {
+    types::Try<types::String<"label">> label;
+    types::Try<types::Field<
+        "values",
+        Elem<scan::array | decode::collect<ObserveItem{}> | store::assign,
+             encode::value>>>
+        values;
+  };
+  const auto prefix = msgpack_octets({0x82, 0xa6}) + "values";
+  const auto label = msgpack_octets({0xa5}) + "label";
+  const auto padded = label + msgpack_octets({0xd9, 80}) + std::string(80, 'x');
+  const auto input =
+      prefix + msgpack_octets({0x96, 0x7f, 0xff, 0xcd, 0x80, 0,    0xd1, 0x80,
+                               0,    0xd2, 0x80, 0,    0,    0,    0xd3, 0,
+                               0,    0,    0,    0x7f, 0xff, 0xff, 0xff});
+  const std::vector<int> expected{127,
+                                  -1,
+                                  32768,
+                                  -32768,
+                                  std::numeric_limits<int>::min(),
+                                  std::numeric_limits<int>::max()};
+  for (const auto& footer : {padded, label + msgpack_octets({0xa0})}) {
+    // One input's trailing label gives enough wire budget for every integer;
+    // the shorter one exercises the checked loop instead.
+    Typed typed;
+    ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(typed, input + footer));
+    EXPECT_EQ(*typed.values, expected);
+    Custom custom;
+    observed_mp_array_values.clear();
+    ASSERT_FALSE(
+        decode_document_into<msgpack::Reader<>>(custom, input + footer));
+    EXPECT_EQ(*custom.values, expected);
+    EXPECT_EQ(observed_mp_array_values, expected);
+  }
+  for (const auto& [element, code] : {
+           std::pair{msgpack_octets({0xc3}), EC::type_mismatch},
+           std::pair{msgpack_octets({0xce, 0x80, 0, 0, 0}), EC::out_of_range},
+           std::pair{msgpack_octets({0xc1}), EC::invalid_type_marker},
+       }) {
+    const auto invalid = prefix + msgpack_octets({0x92, 1}) + element + padded;
+    Typed typed;
+    const auto error = decode_document_into<msgpack::Reader<>>(typed, invalid);
+    EXPECT_EQ(error.code, code);
+    EXPECT_NE(error.offset, 0ul);
+  }
+  Typed typed;
+  const auto truncated = prefix + msgpack_octets({0x92, 1, 0xd3, 0, 1});
+  EXPECT_EQ(decode_document_into<msgpack::Reader<>>(typed, truncated).code,
+            EC::unexpected_eof);
+}
+
 TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
   using Item = decltype(scan::scalar | decode::number<int>);
   struct Payload {
