@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstring>
+#include <vector>
 
 #include "hosq/context.hh"
 #include "hosq/detail/native_reader.hh"
@@ -463,6 +464,21 @@ HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
   return false;
 }
 
+// Prove the byte bound once before unchecked loads. Tag and range checks
+// still apply, and the caller commits the cursor only after all values pass.
+inline auto read_int32_vector(const unsigned char* p, const unsigned char* end,
+                              std::vector<std::int32_t>& dst) noexcept -> const
+    unsigned char* {
+  if (dst.size() <= static_cast<std::size_t>(end - p) / kMaxIntegerWireSize) {
+    for (auto& v : dst)
+      if (!read_int_local<std::int32_t, false>(p, end, v)) return nullptr;
+  } else {
+    for (auto& v : dst)
+      if (!read_int_local(p, end, v)) return nullptr;
+  }
+  return p;
+}
+
 inline auto read_double_local(const unsigned char*& p, const unsigned char* end,
                               double& out) noexcept -> bool {
   if (p >= end) return false;
@@ -643,6 +659,40 @@ struct EntryInput<msgpack::Reader<N>> {
         p = cur;
         return true;
       }
+      constexpr std::size_t eager_byte_limit = std::size_t{1024} * 1024;
+      if constexpr (!is_float && std::same_as<ElemT, std::int32_t>) {
+        if (len <= eager_byte_limit / sizeof(ElemT)) {
+          const auto count = static_cast<std::size_t>(len);
+          if constexpr (ArrayInfo::is_once) {
+            auto& slot = value.value();
+            // Replay an occupied field so integer errors still take precedence
+            // over duplicate-member errors.
+            if (slot.has_value()) return false;
+            auto& vec = slot.emplace(count);
+            cur = msgpack::detail::read_int32_vector(cur, end, vec);
+            if (cur == nullptr) {
+              slot.reset();
+              return false;
+            }
+            p = cur;
+            return true;
+          } else {
+            auto& vec = value.value();
+            // Rollback can discard a new allocation only when there was no
+            // prior capacity or data pointer to preserve.
+            if (vec.capacity() == 0 && vec.data() == nullptr) {
+              vec.resize(count);
+              cur = msgpack::detail::read_int32_vector(cur, end, vec);
+              if (cur == nullptr) {
+                std::vector<ElemT>{}.swap(vec);
+                return false;
+              }
+              p = cur;
+              return true;
+            }
+          }
+        }
+      }
       const auto read_one = [&](ElemT& v) {
         if constexpr (is_float) {
           if constexpr (std::same_as<ElemT, double>)
@@ -654,22 +704,11 @@ struct EntryInput<msgpack::Reader<N>> {
         }
       };
       std::vector<ElemT> vec;
-      constexpr std::size_t eager_byte_limit = 1024 * 1024;
       if (len <= eager_byte_limit / sizeof(ElemT)) {
         if constexpr (!is_float && std::same_as<ElemT, std::int32_t>) {
           vec.resize(static_cast<std::size_t>(len));
-          // Integer markers consume at most nine bytes. Prove the bound
-          // once, without multiplication overflow, before the unchecked
-          // loads. A bad tag or value still takes the normal error path.
-          if (len <= static_cast<std::size_t>(end - cur) /
-                         msgpack::detail::kMaxIntegerWireSize) {
-            for (auto& v : vec)
-              if (!msgpack::detail::read_int_local<ElemT, false>(cur, end, v))
-                return false;
-          } else {
-            for (auto& v : vec)
-              if (!read_one(v)) return false;
-          }
+          cur = msgpack::detail::read_int32_vector(cur, end, vec);
+          if (cur == nullptr) return false;
         } else {
           vec.resize(static_cast<std::size_t>(len));
           for (auto& v : vec)
