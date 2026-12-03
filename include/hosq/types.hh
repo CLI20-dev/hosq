@@ -15,7 +15,7 @@ namespace hosq::types::detail {
 
 inline constexpr auto string_decoder =
     decode::string_source | construct<std::string> | decode::json_unescape |
-    decode::toml_unescape | validate::utf8;
+    decode::toml_unescape | decode::yaml_unescape | validate::utf8;
 
 }  // namespace hosq::types::detail
 
