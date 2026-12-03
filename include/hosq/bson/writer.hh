@@ -148,6 +148,11 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return fail_flushed(ErrorCode::unsupported_type,
                           "BSON root must be one document");
     if (!prefix(4)) return false;
+    if constexpr (std::signed_integral<T> && sizeof(T) <= 4) {
+      // These values all use int32 on wire. The usual small array fits a
+      // single checked span, and its BSON length is known before encoding.
+      if (try_write_small_int32_array(values)) return after_value();
+    }
     const auto start = logical_size();
     if (!put_le32(0)) return false;
     constexpr bool wide_type = sizeof(T) > 4;
@@ -427,6 +432,41 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if (size != 0) std::memcpy(tmp + 1, key, size);
     tmp[1 + size] = '\0';
     return put_bytes_slow(tmp, bytes);
+  }
+  template <std::signed_integral T>
+  auto try_write_small_int32_array(std::span<const T> values) -> bool {
+    if (values.size() > 100) return false;
+    const std::size_t one_digit = values.size() < 10 ? values.size() : 10;
+    const std::size_t bytes =
+        5 + 7 * one_digit + 8 * (values.size() - one_digit);
+    const auto size = logical_size();
+    const auto limit = MaxOutput < this->output_.max_size()
+                           ? MaxOutput
+                           : this->output_.max_size();
+    // Do not advance or fail here: the usual path has specific partial-output
+    // behavior if the next item crosses the staging or output limit.
+    if (size > limit || bytes > limit - size || bytes > buf_.size() - buf_len_)
+      return false;
+
+    auto* dst = buf_.data() + buf_len_;
+    store_le32(dst, static_cast<std::uint32_t>(bytes));
+    dst += 4;
+    for (std::size_t i = 0; i < one_digit; ++i) {
+      dst[0] = '\x10';
+      dst[1] = static_cast<char>('0' + i);
+      dst[2] = '\0';
+      store_le32(dst + 3, static_cast<std::uint32_t>(values[i]));
+      dst += 7;
+    }
+    for (std::size_t i = one_digit; i < values.size(); ++i) {
+      dst[0] = '\x10';
+      std::memcpy(dst + 1, writer_detail::kArrayIndexTable[i].text, 3);
+      store_le32(dst + 4, static_cast<std::uint32_t>(values[i]));
+      dst += 8;
+    }
+    *dst = '\0';
+    buf_len_ += bytes;
+    return true;
   }
   auto prefix(unsigned marker) -> bool {
     if (depth_ == 0)

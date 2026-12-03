@@ -1,0 +1,153 @@
+#include <gtest/gtest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "hosq/bson/reader.hh"
+#include "hosq/bson/writer.hh"
+#include "hosq/hosq.hh"
+
+namespace {
+using namespace hosq;
+
+auto little_endian(std::uint64_t value, std::size_t width = 4) -> std::string {
+  std::string out;
+  for (std::size_t i = 0; i < width; ++i)
+    out.push_back(static_cast<char>(value >> (8 * i)));
+  return out;
+}
+
+auto bson_element(char marker, std::string_view key, std::string_view payload)
+    -> std::string {
+  std::string out(1, marker);
+  out += key;
+  out += '\0';
+  out += payload;
+  return out;
+}
+
+auto bson_document(std::string_view elements) -> std::string {
+  auto out = little_endian(elements.size() + 5);
+  out += elements;
+  out += '\0';
+  return out;
+}
+
+struct TypedArrays {
+  types::Try<types::Array<"readings", types::value::Int32>> readings;
+  types::Try<types::Int32<"id">> id;
+};
+
+struct WritableArrays {
+  types::Array<"readings", types::value::Int32> readings;
+  types::Int32<"id"> id;
+};
+
+auto int32_array(const std::vector<std::int32_t>& values) -> std::string {
+  std::string elements;
+  for (std::size_t i = 0; i < values.size(); ++i)
+    elements +=
+        bson_element('\x10', std::to_string(i),
+                     little_endian(static_cast<std::uint32_t>(values[i])));
+  return bson_document(elements);
+}
+
+TEST(BsonTypedArrays, WireAndLengthBoundaries) {
+  for (const auto size : {0U, 1U, 9U, 10U, 11U, 99U, 100U, 101U, 210U}) {
+    SCOPED_TRACE(size);
+    std::vector<std::int32_t> values(size);
+    for (std::size_t i = 0; i < size; ++i)
+      values[i] = i % 2 == 0 ? std::numeric_limits<std::int32_t>::min()
+                             : std::numeric_limits<std::int32_t>::max();
+    const auto arr = bson_element('\x04', "readings", int32_array(values));
+    const auto id = bson_element('\x10', "id", little_endian(23));
+    WritableArrays src;
+    *src.readings = values;
+    *src.id = 23;
+    std::string out;
+    bson::Writer writer(out);
+    ASSERT_TRUE(encode_into(src, writer));
+    EXPECT_EQ(out, bson_document(arr + id));
+
+    TypedArrays decoded;
+    // Opposite field order, not an ordered-layout shortcut.
+    ASSERT_TRUE(
+        decode_document_into<bson::Reader<>>(decoded, bson_document(id + arr))
+            .is_ok());
+    ASSERT_TRUE(decoded.readings->has_value());
+    EXPECT_EQ(decoded.readings->value(), values);
+    EXPECT_EQ(*decoded.id, 23);
+  }
+}
+
+TEST(BsonTypedArrays, PreservesFallbackForMixedWidthsAndMalformedKeys) {
+  std::string mixed = bson_element('\x12', "0", little_endian(4, 8));
+  for (std::size_t i = 1; i < 17; ++i)
+    mixed += bson_element('\x10', std::to_string(i), little_endian(i));
+  const auto into_doc = [](std::string_view body) {
+    return bson_document(bson_element('\x04', "readings", bson_document(body)) +
+                         bson_element('\x10', "id", little_endian(23)));
+  };
+  TypedArrays decoded;
+  ASSERT_TRUE(
+      decode_document_into<bson::Reader<>>(decoded, into_doc(mixed)).is_ok());
+  ASSERT_TRUE(decoded.readings->has_value());
+  ASSERT_EQ(decoded.readings->value().size(), 17U);
+  EXPECT_EQ(decoded.readings->value()[0], 4);
+  EXPECT_EQ(decoded.readings->value()[16], 16);
+
+  for (const auto marker : {'\x10', '\x12'}) {
+    SCOPED_TRACE(static_cast<int>(marker));
+    TypedArrays bad_key;
+    const auto wrong =
+        bson_element(marker, "1", little_endian(4, marker == '\x10' ? 4 : 8));
+    EXPECT_EQ(
+        decode_document_into<bson::Reader<>>(bad_key, into_doc(wrong)).code,
+        ErrorCode::invalid_token);
+    TypedArrays invalid_utf8;
+    const auto bad_utf8 =
+        bson_element(marker, "\xff", little_endian(4, marker == '\x10' ? 4 : 8));
+    EXPECT_EQ(
+        decode_document_into<bson::Reader<>>(invalid_utf8, into_doc(bad_utf8))
+            .code,
+        ErrorCode::invalid_utf8);
+  }
+}
+
+TEST(BsonTypedArrays, PreservesBoundedPartialWritesAndStagingCrossings) {
+  struct Value {
+    types::Array<"a", types::value::Int32> a;
+  };
+  Value short_input;
+  *short_input.a = std::vector<std::int32_t>{1, 2};
+  std::string out;
+  bson::Writer<64, 23> bounded(out);
+  EXPECT_FALSE(encode_into(short_input, bounded));
+  EXPECT_EQ(bounded.error().code, ErrorCode::output_too_large);
+  EXPECT_EQ(out,
+            std::string(4, '\0') +
+                bson_element('\x04', "a",
+                             std::string(4, '\0') +
+                                 bson_element('\x10', "0", little_endian(1))));
+
+  struct Values {
+    types::String<"s"> s;
+    types::Array<"a", types::value::Int32> a;
+  };
+  Values data;
+  *data.s = std::string(4000, 'x');
+  *data.a = std::vector<std::int32_t>(100, -1);
+  std::string crossing;
+  bson::Writer writer(crossing);
+  ASSERT_TRUE(encode_into(data, writer));
+  EXPECT_EQ(
+      crossing,
+      bson_document(bson_element('\x02', "s",
+                                 little_endian(4001) + data.s->value() + '\0') +
+                    bson_element('\x04', "a", int32_array(data.a->value()))));
+}
+}  // namespace
