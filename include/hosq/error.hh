@@ -232,7 +232,7 @@ struct Error {
 namespace detail {
 
 // Internal propagation is exactly one code. Location/detail belong to the
-// Reader's diagnostic state; owned paths exist only in the public Error.
+// reader or writer's diagnostic state; no path travels with this status.
 struct ErrorState {
   ErrorCode code{ErrorCode::unknown_error};
   [[nodiscard]] static constexpr auto ok() noexcept -> ErrorState {

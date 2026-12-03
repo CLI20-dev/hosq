@@ -251,10 +251,15 @@ auto encode_native_value(const T& value, W& writer) -> bool {
       return writer.write_binary(value);
   } else if constexpr (IsMappingValue<V>::value) {
     if (!encode_token(writer, TokenType::ObjectBegin)) return false;
-    for (const auto& [key, item] : value.entries())
-      if (!encode_native_value(key, writer) ||
-          !encode_native_value(item, writer))
+    std::size_t ordinal = 0;
+    for (const auto& [key, item] : value.entries()) {
+      if (!encode_mapping_member(
+              writer, ordinal, [&] { return mapping_key_segment(key, ordinal); },
+              [&] { return encode_native_value(key, writer); },
+              [&] { return encode_native_value(item, writer); }))
         return false;
+      ++ordinal;
+    }
     return encode_token(writer, TokenType::ObjectEnd);
   } else if constexpr (IsEncodeMap<V>::value) {
     if constexpr (std::ranges::sized_range<decltype(value.keys())> &&
@@ -265,10 +270,16 @@ auto encode_native_value(const T& value, W& writer) -> bool {
       if (!encode_token(writer, TokenType::ObjectBegin)) return false;
       auto key = std::ranges::begin(value.keys());
       auto item = std::ranges::begin(value.values());
-      for (; key != std::ranges::end(value.keys()); ++key, ++item)
-        if (!encode_native_value(*key, writer) ||
-            !encode_native_value(*item, writer))
+      for (std::size_t ordinal = 0; key != std::ranges::end(value.keys());
+           ++key, ++item, ++ordinal) {
+        const auto& name = *key;
+        if (!encode_mapping_member(
+                writer, ordinal,
+                [&] { return mapping_key_segment(name, ordinal); },
+                [&] { return encode_native_value(name, writer); },
+                [&] { return encode_native_value(*item, writer); }))
           return false;
+      }
       return encode_token(writer, TokenType::ObjectEnd);
     } else
       return encode_error(writer, ErrorCode::unsupported_type,
@@ -278,8 +289,14 @@ auto encode_native_value(const T& value, W& writer) -> bool {
     return Encoder<W>::encode_to_writer(value, writer);
   } else if constexpr (std::ranges::input_range<const V>) {
     if (!encode_token(writer, TokenType::ArrayBegin)) return false;
-    for (const auto& item : value)
-      if (!encode_native_value(item, writer)) return false;
+    std::size_t index = 0;
+    for (const auto& item : value) {
+      if (!encode_at(
+              writer, [&] { return PathSegment::element(index); },
+              [&] { return encode_native_value(item, writer); }))
+        return false;
+      ++index;
+    }
     return encode_token(writer, TokenType::ArrayEnd);
   }
   return encode_error(writer, ErrorCode::unsupported_type,
@@ -293,13 +310,13 @@ namespace hosq::ext {
 template <WriterConcept W>
 struct EncodeValue {
   using native_adapter = EncodeValue;
+  using native_encoder = EncodeValue;
 
   template <StringLiteral Name>
     requires requires(W& w) { writer_traits_t<W>::template write_key<Name>(w); }
   auto key(W& writer) const -> bool {
     return writer_traits_t<W>::template write_key<Name>(writer);
   }
-
   template <class T>
   auto operator()(const T& value, W& writer) const -> bool {
     return detail::encode_native_value(value, writer);

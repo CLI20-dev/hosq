@@ -448,11 +448,12 @@ numeric range when a selected value is converted.
 ## Error locations
 
 `Error::path` is an owning `ErrorPath` (`std::vector<PathSegment>`), ordered
-from the input root to the byte position in `Error::offset`. `code`, `offset`,
+from the root to the failure. For decoding it locates the input byte position
+in `Error::offset`. `code`, `offset`,
 and `detail` retain their existing meanings. Existing positional and designated
 `Error` initializers remain valid; their path defaults to empty.
 
-Internally, decoding propagates a code-only status. Built-in Reader and Writer
+Internally, decoding propagates a code-only status. Built-in Reader
 states keep the original byte offset and detail without owning a path. The
 public `Error` is assembled at the API boundary; its name and existing fields
 are unchanged. The original custom Reader/Writer protocols remain supported.
@@ -506,7 +507,7 @@ The offset is authoritative even for user-reported errors; an offset outside
 the input does not acquire a schema-derived path. Directly invoking a pipeline
 with a `DecodeContext` does not add a diagnostic pass. Custom Reader extensions
 used during replay must support independent state; scalar codec hooks can be
-called to interpret keys. Encoding does not diagnose paths automatically.
+called to interpret keys.
 
 ## Encoding with the format writers
 
@@ -558,6 +559,48 @@ depth is 64; BSON's default output limit is INT32_MAX, while MessagePack/TOML
 default to the string's addressable size. Output limits include any bytes
 already in the supplied string. JSON's `CompactWriter<MaxDepth>` has a default
 depth of 1024 and no separate output-size template argument.
+
+On an encoding failure, `writer.error().path` locates the child that failed.
+Constant schema keys contribute `PathSegment::field(name)`. Tuples and ranges
+contribute zero-based `element(index)` segments. A mapping value uses
+`key(name, ordinal)` for an ordinary `std::string` or `std::string_view` key
+written by the native value encoder. A rejected key, duplicate key, non-text
+key, or custom key encoder uses `key_at(ordinal)`. Errors inside a compound
+key can have further segments. Optionals and variants pass through the
+location of their contained value. A root failure has an empty path.
+
+For example, if the second string in a named array contains invalid UTF-8:
+
+```cpp
+struct Batch {
+  t::Array<"labels", v::String> labels;
+};
+Batch batch;
+*batch.labels = {"ok", std::string(1, static_cast<char>(0xff))};
+std::string output;
+hosq::msgpack::Writer writer{output};
+assert(!hosq::encode_into(batch, writer));
+const auto error = writer.error();
+assert(error.path == (hosq::ErrorPath{hosq::PathSegment::field("labels"),
+                                     hosq::PathSegment::element(1)}));
+assert(hosq::format_encode_error(error) == R"($["labels"][1]: invalid UTF-8)");
+```
+
+`format_encode_error` produces one ASCII line from the path and error code.
+It prints dynamic mapping keys by ordinal, so a key containing credentials
+stays private. Pass `MappingKeyDisplay::name` to include available key names
+with quotes, backslashes, control bytes and non-ASCII bytes escaped.
+The structured path owns its names. The formatter omits scalar values,
+partial output and free-form `detail`.
+
+Structural encoders compose with `hosq::encode_at(writer, location, operation)`.
+The operation encodes one child and returns a success flag. On failure the
+location callable supplies its parent segment, so a successful traversal
+does not allocate a path or copy key names. A custom container step can use
+the same primitive. A custom Writer can implement
+`append_error_parent(PathSegment)` to collect segments from leaf to root
+and return them in root-first order from `error()`. Manual writer operations
+outside a located traversal report their own writer diagnostics.
 
 Supported common values are booleans, arithmetic values, semantic UTF-8
 strings, explicit `nullptr`, `BytesValue`/`BytesView`, populated `optional`,

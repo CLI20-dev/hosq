@@ -104,18 +104,19 @@ class Encoder<W> {
       return false;
     }
 
-    bool ok = true;
-    std::apply(
-        [&](const auto&... entry) HOSQ_ALWAYS_INLINE_ATTR -> auto {
-          ([&]() HOSQ_ALWAYS_INLINE_ATTR -> bool {
-            if constexpr (object)
-              ok = encode_one_member(entry);
-            else
-              ok = encode_value(entry);
-            return !ok;
-          }() || ...);
-        },
-        hosq::detail::as_tuple(t));
+    std::size_t ordinal = 0;
+    auto child = [&](const auto& entry) {
+      const auto index = ordinal++;
+      if constexpr (object)
+        return encode_one_member(entry, index);
+      else
+        return hosq::encode_at(
+            writer(), [&] { return PathSegment::element(index); },
+            [&] { return encode_value(entry); });
+    };
+    const bool ok =
+        std::apply([&](const auto&... entry) { return (child(entry) && ...); },
+                   hosq::detail::as_tuple(t));
     if (!ok) {
       return false;
     }
@@ -131,16 +132,30 @@ class Encoder<W> {
   template <class Entry>
     requires(detail::EntryT<std::remove_cvref_t<Entry>> || detail::TryT<Entry>)
   [[nodiscard]]
-  HOSQ_ALWAYS_INLINE auto encode_one_member(const Entry& entry) -> bool {
+  HOSQ_ALWAYS_INLINE auto encode_one_member(const Entry& entry,
+                                            std::size_t ordinal) -> bool {
     if constexpr (detail::TryT<Entry>) {
       return encode_one_member(
-          static_cast<const detail::try_base_t<Entry>&>(entry));
+          static_cast<const detail::try_base_t<Entry>&>(entry), ordinal);
     } else {
       if constexpr (detail::IsOmitAbsentField<Entry>::value) {
         if (!(*entry).has_value()) return true;
       }
-      if (!encode_entry_key(entry)) return false;
-      return encode_entry_value(entry);
+      auto key = [&] { return encode_entry_key(entry); };
+      auto value = [&] { return encode_entry_value(entry); };
+      if constexpr (detail::ConstKeyEntryT<Entry>) {
+        return hosq::encode_at(
+            writer(), [&] { return PathSegment::field(entry.key()); },
+            [&] { return key() && value(); });
+      } else {
+        return detail::encode_mapping_member(
+            writer(), ordinal,
+            [&] {
+              return detail::encoded_key_segment<typename Entry::key_type, W>(
+                  entry.key(), ordinal);
+            },
+            key, value);
+      }
     }
   }
 
