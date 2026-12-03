@@ -41,7 +41,25 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
   auto write_string(std::string_view value) -> bool {
-    if (!this->ready() || !this->valid_string(value)) return false;
+    if (!this->ready()) return false;
+    if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      const bool key =
+          depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key;
+      // A bounded printable-ASCII check replaces separate UTF-8 and escaping
+      // passes. Keep the normal path for aliases, mapping keys and escapes.
+      constexpr std::size_t kQuotedSize = 64;
+      if (!key && value.size() <= kQuotedSize - 2 &&
+          !this->aliases_output(value) && ascii_without_escapes(value)) {
+        std::array<char, kQuotedSize> line;
+        line[0] = '"';
+        if (!value.empty())
+          std::memcpy(line.data() + 1, value.data(), value.size());
+        line[value.size() + 1] = '"';
+        return before_scalar() &&
+               this->append({line.data(), value.size() + 2}) && after_scalar();
+      }
+    }
+    if (!this->valid_string(value)) return false;
     if (this->aliases_output(value)) [[unlikely]] {
       const std::string copy(value);
       return write_string_unaliased(copy);
@@ -231,6 +249,26 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 
  private:
   friend Base;
+
+  static auto ascii_without_escapes(std::string_view text) noexcept -> bool {
+    constexpr auto kHigh = 0x8080808080808080ULL;
+    constexpr auto kOnes = 0x0101010101010101ULL;
+    const auto has_zero = [](std::uint64_t word) {
+      return ((word - kOnes) & ~word & kHigh) != 0;
+    };
+    while (text.size() >= 8) {
+      std::uint64_t word;
+      std::memcpy(&word, text.data(), 8);
+      if ((word & kHigh) || ((word - 0x2020202020202020ULL) & kHigh) ||
+          ((word + kOnes) & kHigh) || has_zero(word ^ 0x2222222222222222ULL) ||
+          has_zero(word ^ 0x5c5c5c5c5c5c5c5cULL))
+        return false;
+      text.remove_prefix(8);
+    }
+    for (const unsigned char c : text)
+      if (c < 0x20 || c >= 0x7f || c == '"' || c == '\\') return false;
+    return true;
+  }
 
   static constexpr auto is_safe_plain_key(std::string_view s) noexcept -> bool {
     if (s.empty()) return false;

@@ -808,6 +808,42 @@ TEST(YamlWriter, BatchedIntegerSequencesKeepDeeperIndentation) {
   }
 }
 
+TEST(YamlWriter, ShortQuotedStringsMatchBoundedWriter) {
+  const std::vector<std::string> samples{{},
+                                         "ascii",
+                                         "abcdefghijklmnopqrstuvw",
+                                         "abcdefg\"hijklmnop",
+                                         "abcdefgh\\ijklmnop",
+                                         "abcdefg\nijklmnop",
+                                         "abcdefg\x7f"
+                                         "hij",
+                                         "abcdefgh\xe6\x82\x9f"
+                                         "ijklmnop",
+                                         std::string(61, 'a'),
+                                         std::string(62, 'b'),
+                                         std::string(63, 'c')};
+  types::value::Array<types::value::String> values;
+  values.value() = samples;
+  std::string fast, reference;
+  yaml::Writer fast_writer(fast);
+  yaml::Writer<64, 4096> reference_writer(reference);
+  ASSERT_TRUE(encode_into(values, fast_writer));
+  ASSERT_TRUE(encode_into(values, reference_writer));
+  EXPECT_EQ(fast, reference);
+  types::value::Array<types::value::String> decoded;
+  ASSERT_FALSE(decode_document_into<yaml::Reader<>>(decoded, fast));
+  EXPECT_EQ(decoded.value(), samples);
+
+  for (const std::size_t n : {0, 7, 8, 15, 62}) {
+    auto invalid = std::string(n, 'a') + "\xff";
+    std::string actual;
+    yaml::Writer writer(actual);
+    ASSERT_FALSE(writer.write_string(invalid));
+    EXPECT_EQ(writer.error().code, ErrorCode::invalid_utf8);
+    EXPECT_TRUE(actual.empty());
+  }
+}
+
 TEST(YamlWriter, NonFiniteFloatsAndSpecialKeys) {
   struct SpecialDoc {
     types::Float64<"pos_inf"> pos_inf;
