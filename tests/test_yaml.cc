@@ -741,4 +741,66 @@ TEST(YamlReader, RejectsMalformedInputsAndDepthLimit) {
   Elem<decode::skip, noop_encoder> any;
   EXPECT_TRUE(decode_document_into<yaml::Reader<2>>(any, "[[[1]]]"));
 }
+
+TEST(YamlReader, BorrowedStringViewRequiresCallerInputBacking) {
+  struct Borrowed {
+    Entry<Key<"name">,
+          Elem<scan::scalar | decode::string_view | store::assign, noop_encoder>>
+        name;
+  };
+
+  // Plain unescaped scalar borrows directly from caller's input buffer.
+  const std::string plain_input = "name: alice\n";
+  Borrowed plain;
+  const auto ok = decode_document_into<yaml::Reader<>>(plain, plain_input);
+  ASSERT_FALSE(ok) << ok.detail;
+  EXPECT_EQ(*plain.name, "alice");
+  EXPECT_GE(plain.name->data(), plain_input.data());
+  EXPECT_LE(plain.name->data() + plain.name->size(),
+            plain_input.data() + plain_input.size());
+
+  // Escaped or folded strings live in reader state's temporary pool and must
+  // not escape as dangling string_views; owned types::String handles them.
+  Borrowed escaped;
+  const auto esc_err =
+      decode_document_into<yaml::Reader<>>(escaped, "name: \"hello\\nworld\"\n");
+  EXPECT_EQ(esc_err.code, ErrorCode::unsupported_type);
+
+  Borrowed block;
+  const auto blk_err =
+      decode_document_into<yaml::Reader<>>(block, "name: |\n  line1\n  line2\n");
+  EXPECT_EQ(blk_err.code, ErrorCode::unsupported_type);
+
+  // Constant schema keys still match decoded escaped keys via match_const_key.
+  struct EscapedKeyDoc {
+    types::Int64<"a\nb"> val;
+  };
+  EscapedKeyDoc kd;
+  const auto kd_err =
+      decode_document_into<yaml::Reader<>>(kd, "\"a\\nb\": 42\n");
+  ASSERT_FALSE(kd_err) << kd_err.detail;
+  EXPECT_EQ(*kd.val, 42);
+}
+
+TEST(YamlReader, LargeSingleScalarDoesNotOverReserveEvents) {
+  const std::string input = std::string(65536, 'a');
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  reader.reset(state, input);
+  ASSERT_FALSE(state.failure);
+  EXPECT_EQ(state.events.size(), 1U);
+  EXPECT_LE(state.events.capacity(), 512U);
+}
+
+TEST(YamlReader, ErrorPathReportsTailOverflowOnWideDocument) {
+  std::string input;
+  for (int i = 0; i < 256; ++i) {
+    input += "k" + std::to_string(i) + ": " + (i == 255 ? "999" : "1") + "\n";
+  }
+  types::value::Mapping<types::value::String, types::value::Uint8> doc;
+  const auto err = decode_document_into<yaml::Reader<>>(doc, input);
+  ASSERT_TRUE(err);
+  ASSERT_EQ(err.path.size(), 1U);
+  EXPECT_EQ(err.path[0].name, "k255");
+}
 }  // namespace

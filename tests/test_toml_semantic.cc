@@ -293,4 +293,24 @@ TEST(TomlSemantic, ForgedTemporalTokenSpansFailWithoutThrowing) {
     EXPECT_EQ(reader.error(state).code, ErrorCode::invalid_state);
   }
 }
+
+TEST(TomlSemantic, WideTablePreservesOrderAndRejectsDuplicates) {
+  std::string input;
+  for (int i = 0; i < 512; ++i) {
+    input += "k" + std::to_string(i) + " = " + std::to_string(i) + "\n";
+  }
+  types::value::Mapping<types::value::String, types::value::Int64> doc;
+  const auto err = decode_document_into<toml::Reader<>>(doc, input);
+  ASSERT_FALSE(err) << err.detail;
+  ASSERT_EQ(doc.value().size(), 512U);
+  EXPECT_EQ(doc.value().entries().front().first, "k0");
+  EXPECT_EQ(doc.value().entries().front().second, 0);
+  EXPECT_EQ(doc.value().entries().back().first, "k511");
+  EXPECT_EQ(doc.value().entries().back().second, 511);
+
+  const std::string dup_input = input + "k0 = 999\n";
+  types::value::Mapping<types::value::String, types::value::Int64> dup;
+  const auto dup_err = decode_document_into<toml::Reader<>>(dup, dup_input);
+  EXPECT_EQ(dup_err.code, ErrorCode::duplicate_member);
+}
 }  // namespace
