@@ -16,6 +16,7 @@
 #include "hosq/detail/native_reader.hh"
 #include "hosq/detail/utf8.hh"
 #include "hosq/meta_match.hh"
+#include "hosq/pipeline/string.hh"
 
 namespace hosq::yaml {
 // YAML 1.2 (Core Schema) reader. Builds a flat event stream backed by the
@@ -122,6 +123,21 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     if (invalid != in.size()) {
       s.failure = ::hosq::detail::ErrorInfo{ErrorCode::invalid_utf8, invalid,
                                             "invalid YAML UTF-8"};
+      return;
+    }
+    for (std::size_t i = 0; i < in.size(); ++i) {
+      const unsigned char c = static_cast<unsigned char>(in[i]);
+      if ((c < 0x20 && c != '\t' && c != '\n' && c != '\r') || c == 0x7F) {
+        s.failure = ::hosq::detail::ErrorInfo{
+            ErrorCode::invalid_token, i,
+            "non-printable control character in YAML input"};
+        return;
+      }
+    }
+    if (in.size() >= 3 && static_cast<unsigned char>(in[0]) == 0xEF &&
+        static_cast<unsigned char>(in[1]) == 0xBB &&
+        static_cast<unsigned char>(in[2]) == 0xBF) {
+      s.pos = 3;
     }
   }
 
@@ -150,6 +166,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     (void)read_document(s, true);
   }
 
+  // Borrow the raw YAML source slice owned by the caller's input buffer (never
+  // state.pool). Owned types::String resolves escapes/folding via
+  // decode::yaml_unescape -> read_string().
   auto read_string_source(const state_type& s, std::string_view& output) const
       -> bool {
     output = {};
@@ -160,7 +179,13 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           s, {ErrorCode::type_mismatch, s.token.offset, "expected string"});
       return false;
     }
-    output = current_string(s);
+    if (s.token.offset > s.input.size() ||
+        s.token.length > s.input.size() - s.token.offset) {
+      report_error_info(s, {ErrorCode::invalid_state, s.token.offset,
+                            "invalid YAML string token span"});
+      return false;
+    }
+    output = s.input.substr(s.token.offset, s.token.length);
     return true;
   }
 
@@ -566,7 +591,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
 
     auto at_line_start() const noexcept -> bool {
-      return pos == 0 || is_break(in[pos - 1]);
+      if (pos == 0 || is_break(in[pos - 1])) return true;
+      return pos >= 3 && static_cast<unsigned char>(in[pos - 3]) == 0xEF &&
+             static_cast<unsigned char>(in[pos - 2]) == 0xBB &&
+             static_cast<unsigned char>(in[pos - 1]) == 0xBF &&
+             (pos == 3 || is_break(in[pos - 4]));
     }
 
     auto at_doc_marker(std::string_view marker) const noexcept -> bool {
@@ -1755,9 +1784,19 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 
     // End markers may also appear in a stream prefix without ending a document.
     auto skip_stream_prefix() -> std::size_t {
+      auto skip_bom = [&] {
+        if (pos + 3 <= in.size() &&
+            static_cast<unsigned char>(in[pos]) == 0xEF &&
+            static_cast<unsigned char>(in[pos + 1]) == 0xBB &&
+            static_cast<unsigned char>(in[pos + 2]) == 0xBF) {
+          pos += 3;
+        }
+      };
+      skip_bom();
       auto indent = skip_trivia_and_indent();
       while (!s.failure && at_doc_marker("...")) {
         if (!consume_document_end()) break;
+        skip_bom();
         indent = skip_trivia_and_indent();
       }
       return indent;
@@ -1824,6 +1863,16 @@ template <std::size_t N>
 struct DecodeNumberInto<yaml::Reader<N>> : detail::NativeDecodeNumberInto {};
 template <std::size_t N>
 struct DecodeBoolean<yaml::Reader<N>> : detail::NativeDecodeBoolean {};
+
+template <std::size_t N>
+struct UnescapeString<yaml::Reader<N>, Format::yaml> {
+  template <class Context>
+  auto operator()(std::string, const Context& ctx) const -> std::string {
+    std::string out;
+    (void)ctx.reader().read_string(ctx.reader_state(), out);
+    return out;
+  }
+};
 
 template <std::size_t N>
 struct DecodeStringView<yaml::Reader<N>> {

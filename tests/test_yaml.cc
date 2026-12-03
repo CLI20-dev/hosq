@@ -766,6 +766,29 @@ TEST(YamlReader, BorrowedStringViewRequiresCallerInputBacking) {
       decode_document_into<yaml::Reader<>>(escaped, "name: \"hello\\nworld\"\n");
   EXPECT_EQ(esc_err.code, ErrorCode::unsupported_type);
 
+  // decode::string_source borrows the raw slice inside caller's input buffer
+  // (never state.pool), while types::String resolves escapes into owned memory.
+  struct BorrowedSource {
+    Entry<Key<"name">, Elem<scan::scalar | decode::string_source | store::assign,
+                            noop_encoder>>
+        name;
+  };
+  const std::string esc_input = "name: \"hello\\nworld\"\n";
+  BorrowedSource src;
+  const auto src_err = decode_document_into<yaml::Reader<>>(src, esc_input);
+  ASSERT_FALSE(src_err) << src_err.detail;
+  EXPECT_EQ(*src.name, "\"hello\\nworld\"");
+  EXPECT_GE(src.name->data(), esc_input.data());
+  EXPECT_LE(src.name->data() + src.name->size(),
+            esc_input.data() + esc_input.size());
+
+  struct OwnedDoc {
+    types::String<"name"> name;
+  };
+  OwnedDoc owned;
+  ASSERT_FALSE(decode_document_into<yaml::Reader<>>(owned, esc_input));
+  EXPECT_EQ(*owned.name, "hello\nworld");
+
   Borrowed block;
   const auto blk_err =
       decode_document_into<yaml::Reader<>>(block, "name: |\n  line1\n  line2\n");
@@ -802,5 +825,29 @@ TEST(YamlReader, ErrorPathReportsTailOverflowOnWideDocument) {
   ASSERT_TRUE(err);
   ASSERT_EQ(err.path.size(), 1U);
   EXPECT_EQ(err.path[0].name, "k255");
+}
+
+TEST(YamlReader, StripsUtf8BomAndRejectsRawControlCharacters) {
+  struct Config {
+    types::Uint16<"port"> port;
+  };
+  Config cfg;
+  const std::string bom_input =
+      "\xEF\xBB\xBF"
+      "port: 80\n";
+  const auto err = decode_document_into<yaml::Reader<>>(cfg, bom_input);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*cfg.port, 80U);
+
+  struct TextDoc {
+    types::String<"val"> val;
+  };
+  TextDoc bad;
+  const std::string ctrl_input(
+      "val: a\x01"
+      "b\n",
+      9);
+  const auto ctrl_err = decode_document_into<yaml::Reader<>>(bad, ctrl_input);
+  EXPECT_EQ(ctrl_err.code, ErrorCode::invalid_token);
 }
 }  // namespace

@@ -13,6 +13,22 @@
 
 namespace hosq::decode::detail {
 
+constexpr auto is_variant_syntax_error(ErrorCode code) noexcept -> bool {
+  switch (code) {
+    case ErrorCode::unexpected_eof:
+    case ErrorCode::unexpected_token:
+    case ErrorCode::invalid_token:
+    case ErrorCode::invalid_escape:
+    case ErrorCode::invalid_utf8:
+    case ErrorCode::invalid_number:
+    case ErrorCode::trailing_data:
+    case ErrorCode::depth_limit_exceeded:
+      return true;
+    default:
+      return false;
+  }
+}
+
 template <class... Candidates>
   requires(sizeof...(Candidates) > 0 &&
            (::hosq::detail::EntryCodecT<Candidates> && ...))
@@ -42,6 +58,7 @@ struct VariantImpl {
     const auto checkpoint = state.checkpoint();
     storage_type out{};
     bool matched = false;
+    std::optional<Error> best_syntax_error;
 
     auto try_one = [&]<std::size_t I, class RawCandidate>() -> bool {
       using ElemType = typename ::hosq::detail::EntryCodec<RawCandidate>::type;
@@ -49,11 +66,16 @@ struct VariantImpl {
       DecodeContext<typename ElemType::storage_type, Reader, TryPhase::first>
           sub_ctx{elem.storage(), reader, state};
       const auto outcome = ::hosq::detail::invoke_decode(elem, sub_ctx);
-      if (outcome.status != DecodeStatus::no_match &&
-          ::hosq::detail::reader_error(reader, state).is_ok()) {
+      const auto err = reader.error(state);
+      if (outcome.status != DecodeStatus::no_match && err.is_ok()) {
         out.template emplace<I>(std::move(elem.storage()));
         matched = true;
         return true;
+      }
+      if (err.has_error() && is_variant_syntax_error(err.code)) {
+        if (!best_syntax_error || err.offset > best_syntax_error->offset) {
+          best_syntax_error = err;
+        }
       }
       state.rollback(checkpoint);
       if constexpr (requires { reader.clear_error(state); }) {
@@ -78,11 +100,19 @@ struct VariantImpl {
 
     if (matched) return out;
 
-    ::hosq::detail::report_reader_error(
-        reader, state,
-        ::hosq::detail::ErrorInfo{ErrorCode::candidate_rejected,
-                                  initial_token.offset,
-                                  "no variant candidate matched input value"});
+    if (best_syntax_error) {
+      ::hosq::detail::report_reader_error(
+          reader, state,
+          ::hosq::detail::ErrorInfo{best_syntax_error->code,
+                                    best_syntax_error->offset,
+                                    best_syntax_error->detail});
+    } else {
+      ::hosq::detail::report_reader_error(
+          reader, state,
+          ::hosq::detail::ErrorInfo{ErrorCode::candidate_rejected,
+                                    initial_token.offset,
+                                    "no variant candidate matched input value"});
+    }
     return {};
   }
 };

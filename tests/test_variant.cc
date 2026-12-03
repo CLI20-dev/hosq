@@ -177,6 +177,19 @@ TEST(Variant, ReportsCandidateRejectedAndEncodeErrorPath) {
   const auto err = parse<json::FastReader<>>(req, R"({"audience": 123})");
   EXPECT_EQ(err.code, ErrorCode::candidate_rejected);
 
+  // Syntax errors inside a candidate preserve the deepest syntax error & offset
+  // instead of collapsing to candidate_rejected at offset 0.
+  using ArrVariant = v::Variant<v::Array<v::String>, v::Array<v::Int64>>;
+  ArrVariant fast_arr;
+  const auto fast_syn = parse<json::FastReader<>>(fast_arr, "[1,2,]");
+  EXPECT_EQ(fast_syn.code, ErrorCode::unexpected_token);
+  EXPECT_EQ(fast_syn.offset, 5U);
+
+  ArrVariant simple_arr;
+  const auto simple_syn = parse<json::SimpleReader>(simple_arr, "[1,2,]");
+  EXPECT_EQ(simple_syn.code, ErrorCode::unexpected_token);
+  EXPECT_EQ(simple_syn.offset, 5U);
+
   Request bad;
   *bad.audience = std::vector<std::string>{"ok", "bad\xff"};
   std::string out;
