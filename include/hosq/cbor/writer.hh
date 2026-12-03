@@ -148,6 +148,18 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
         char* cursor = begin;
         for (T value : values.first(count)) {
           auto [major, arg] = integer_head(value);
+          if constexpr (sizeof(T) >= 2) {
+            // Keep shortest-form encoding: arguments in this interval
+            // occupy exactly two bytes after the head.
+            constexpr std::uint64_t min_arg = 0x100;
+            constexpr std::uint64_t max_arg = 0xffff;
+            if (arg - min_arg <= max_arg - min_arg) {
+              cursor[0] = static_cast<char>((major << 5) | 25u);
+              store_be16(cursor + 1, static_cast<std::uint16_t>(arg));
+              cursor += 3;
+              continue;
+            }
+          }
           cursor += encode_head(cursor, major, arg);
         }
         buf_len_ += static_cast<std::size_t>(cursor - begin);
