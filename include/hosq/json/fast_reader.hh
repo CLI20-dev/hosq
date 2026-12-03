@@ -2806,16 +2806,27 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
       }
       const char* q = p + 1;
       if (!Reader::skip_whitespace(q, end)) return false;
+      // Stage a short prefix without reallocating the result on each growth.
+      // This does not impose a limit on the decoded array.
+      std::array<T, 32> prefix{};
+      std::size_t prefix_size = 0;
       std::vector<T> parsed;
       if (*q != ']') {
-        parsed.reserve(4);
         for (;;) {
           T val{};
           const char* parsed_end = nullptr;
           if (!try_parse_typed_number_local<T, Floating>(q, end, val,
                                                          parsed_end))
             return false;
-          parsed.push_back(val);
+          if (prefix_size < prefix.size()) {
+            prefix[prefix_size++] = val;
+          } else {
+            if (parsed.empty()) {
+              parsed.reserve(prefix.size() * 2);
+              parsed.assign(prefix.begin(), prefix.end());
+            }
+            parsed.push_back(val);
+          }
           q = parsed_end;
           if (!Reader::skip_whitespace(q, end)) return false;
           if (*q == ',') {
@@ -2827,6 +2838,8 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
           return false;
         }
       }
+      if (parsed.empty() && prefix_size)
+        parsed.assign(prefix.data(), prefix.data() + prefix_size);
       if constexpr (is_once) {
         value.storage().emplace(std::move(parsed));
       } else {

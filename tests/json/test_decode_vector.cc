@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <hosq/hosq.hh>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -248,4 +249,40 @@ TYPED_TEST(DecodeVectorTest, AggregatesMatchResultsAcrossMembers) {
   EXPECT_FALSE(result.matched());
   EXPECT_TRUE(object_state.keys().empty());
   EXPECT_TRUE(object_state.values().empty());
+}
+
+TEST(FastJsonTypedVector, DecodesAcrossInlinePrefixAndGrowthBoundaries) {
+  struct Document {
+    Try<types::Array<"ids", types::value::Int32>> ids;
+    Try<types::Int32<"version">> version;
+  };
+  for (const int size : {0, 1, 31, 32, 33, 63, 64, 65, 130}) {
+    SCOPED_TRACE(size);
+    std::string raw = R"({"version":2,"ids":[)";
+    std::vector<int> expected;
+    for (int i = 0; i < size; ++i) {
+      if (i != 0) raw += ',';
+      expected.push_back(i - 33);
+      raw += std::to_string(expected.back());
+    }
+    auto fallback = raw;
+    raw += "]}";
+    Document compact;
+    ASSERT_TRUE(decode_document_into<json::FastReader<>>(compact, raw).is_ok());
+    EXPECT_EQ(*compact.version, 2);
+    EXPECT_EQ(*compact.ids, expected);
+    if (size == 0) continue;
+    fallback += ",2147483648]}";
+    Document fast_error;
+    Document simple_error;
+    const auto actual =
+        decode_document_into<json::FastReader<>>(fast_error, fallback);
+    const auto reference =
+        decode_document_into<json::SimpleReader>(simple_error, fallback);
+    EXPECT_FALSE(actual.is_ok());
+    EXPECT_EQ(actual.code, reference.code);
+    EXPECT_EQ(actual.offset, reference.offset);
+    EXPECT_EQ(actual.path, reference.path);
+    EXPECT_EQ(*fast_error.ids, *simple_error.ids);
+  }
 }
