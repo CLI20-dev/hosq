@@ -131,7 +131,7 @@ inline auto read_int_local(const unsigned char*& p, const unsigned char* end,
     if (ai == 25) {
       if (end - p < 3) return false;
       const auto arg = static_cast<T>(load_be(p + 1, 2));
-      out = major == 0 ? arg : -1 - arg;
+      out = static_cast<T>(major == 0 ? arg : -1 - arg);
       p += 3;
       return true;
     }
@@ -513,15 +513,15 @@ template <std::size_t N>
 struct DecodeNumberInto<cbor::Reader<N>> : detail::NativeDecodeNumberInto {};
 template <std::size_t N, class Element>
 struct DecodeArraySizeHint<cbor::Reader<N>, Element> {
-  auto operator()(const typename cbor::Reader<N>::state_type& s) const
-      -> std::size_t {
+  [[nodiscard]] auto operator()(
+      const typename cbor::Reader<N>::state_type& s) const -> std::size_t {
     if (s.failure || s.frames.empty() || s.token.type != TokenType::ArrayBegin)
       return 0;
     const auto& f = s.frames.back();
     if (f.end != TokenType::ArrayEnd || f.remaining > s.input.size() - s.pos)
       return 0;
     // Never speculatively allocate an arbitrary amount on an unverified count.
-    constexpr std::size_t byte_limit = 1024 * 1024;
+    constexpr auto byte_limit = std::size_t{1024} * 1024;
     constexpr std::size_t count_limit = byte_limit / sizeof(Element);
     return f.remaining <= count_limit ? static_cast<std::size_t>(f.remaining)
                                       : count_limit;

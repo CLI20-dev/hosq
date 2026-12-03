@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -95,23 +96,24 @@ TEST(CborWriter, IntegerHeadAcrossStagingAndOutputLimits) {
 }
 
 TEST(CborWriter, BatchedIntegralEncodingMatchesScalarAcrossBufferFlushes) {
-  constexpr std::int64_t widths[] = {std::numeric_limits<std::int64_t>::min(),
-                                     -4294967297,
-                                     -65537,
-                                     -257,
-                                     -25,
-                                     -24,
-                                     -1,
-                                     0,
-                                     23,
-                                     24,
-                                     255,
-                                     256,
-                                     65535,
-                                     65536,
-                                     4294967295,
-                                     4294967296,
-                                     std::numeric_limits<std::int64_t>::max()};
+  constexpr std::array<std::int64_t, 17> widths = {
+      std::numeric_limits<std::int64_t>::min(),
+      -4294967297,
+      -65537,
+      -257,
+      -25,
+      -24,
+      -1,
+      0,
+      23,
+      24,
+      255,
+      256,
+      65535,
+      65536,
+      4294967295,
+      4294967296,
+      std::numeric_limits<std::int64_t>::max()};
   std::vector<std::int64_t> values;
   for (int i = 0; i < 1000; ++i) {
     for (auto value : widths) values.push_back(value);
