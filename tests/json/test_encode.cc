@@ -223,3 +223,45 @@ TEST(EncodeJson, RecordArraySnapshotsStringAliasedWithOutput) {
   ASSERT_TRUE(encode_into(rows, writer));
   EXPECT_EQ(output, R"(start[{"name":"start","ints":[-1,2]}])");
 }
+
+TEST(EncodeJson, RecordWriterIntegerPairsKeepSignsAndDecimalWidths) {
+  struct Record {
+    Try<types::Array<"signed", types::value::Int32>> signed_values;
+    Try<types::Array<"unsigned", types::value::Uint64>> unsigned_values;
+  };
+  Rows<Record> rows;
+  for (int repeat = 0; repeat < 20; ++repeat) {
+    auto& row = rows.value().emplace_back();
+    *row.signed_values =
+        std::vector<std::int32_t>{std::numeric_limits<std::int32_t>::min(),
+                                  -10000,
+                                  -9999,
+                                  -1000,
+                                  -999,
+                                  -100,
+                                  -99,
+                                  -10,
+                                  -9,
+                                  -1,
+                                  0,
+                                  9,
+                                  10,
+                                  99,
+                                  100,
+                                  999,
+                                  1000,
+                                  9999,
+                                  10000,
+                                  std::numeric_limits<std::int32_t>::max()};
+    *row.unsigned_values = std::vector<std::uint64_t>{
+        0,   9,    10,   99,    100,
+        999, 1000, 9999, 10000, std::numeric_limits<std::uint64_t>::max()};
+  }
+  std::string specialized;
+  json::CompactWriter writer{specialized};
+  ASSERT_TRUE(encode_into(rows, writer));
+  std::string generic;
+  json::CompactWriter token_writer{generic};
+  ASSERT_TRUE(hosq::detail::encode_native_value(rows.value(), token_writer));
+  EXPECT_EQ(specialized, generic);
+}
