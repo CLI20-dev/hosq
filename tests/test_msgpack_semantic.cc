@@ -375,6 +375,41 @@ TEST(MessagePackSemantic, ForgedExtensionTokensRejectInvalidPayloadBounds) {
     EXPECT_EQ(extension, ExtensionValue{});
   }
 }
+TEST(MsgpackSemantic, ShortStringsUseSameBytesAcrossStagingAndOutputLimits) {
+  const std::string short_value = std::string(30, 'x') + '\0';
+  const auto suffix = msgpack_octets({0xbf}) + short_value;
+  std::string out;
+  msgpack::Writer writer(out);
+  ASSERT_TRUE(writer.write({0, TokenType::ArrayBegin, 0}).empty());
+  ASSERT_TRUE(writer.write_string(""));
+  ASSERT_TRUE(writer.write_string(short_value));
+  ASSERT_TRUE(writer.write({0, TokenType::ArrayEnd, 0}).empty());
+  ASSERT_TRUE(writer.write({0, TokenType::End, 0}).empty());
+  EXPECT_EQ(out, msgpack_octets({0x92, 0xa0}) + suffix);
+
+  // The binary value takes 4094 bytes so the following string spans staging.
+  const std::string binary(4091, 'x');
+  const BytesView binary_view{
+      reinterpret_cast<const std::uint8_t*>(binary.data()), binary.size()};
+  std::string crossing;
+  msgpack::Writer crossing_writer(crossing);
+  ASSERT_TRUE(crossing_writer.write({0, TokenType::ArrayBegin, 0}).empty());
+  ASSERT_TRUE(crossing_writer.write_binary(binary_view));
+  ASSERT_TRUE(crossing_writer.write_string(short_value));
+  ASSERT_TRUE(crossing_writer.write({0, TokenType::ArrayEnd, 0}).empty());
+  ASSERT_TRUE(crossing_writer.write({0, TokenType::End, 0}).empty());
+  EXPECT_EQ(crossing,
+            msgpack_octets({0x92, 0xc5, 0x0f, 0xfb}) + binary + suffix);
+
+  std::string partial;
+  msgpack::Writer<64, 4096> limited(partial);
+  ASSERT_TRUE(limited.write({0, TokenType::ArrayBegin, 0}).empty());
+  ASSERT_TRUE(limited.write_binary(binary_view));
+  EXPECT_FALSE(limited.write_string(short_value));
+  EXPECT_EQ(limited.error().code, EC::output_too_large);
+  EXPECT_EQ(partial, msgpack_octets({0x90, 0xc5, 0x0f, 0xfb}) + binary);
+}
+
 TEST(MsgpackSemantic, IntegerAcrossStagingAndOutputLimits) {
   // The final 9-byte integer starts at 4093.
   std::vector<std::int64_t> values(4091);
