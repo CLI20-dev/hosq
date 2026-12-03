@@ -141,7 +141,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       }
     } else if (!values.empty()) {
       // All but the first line of a root array have the same prefix.
-      std::array<char, kMaxIndent + 3> prefix;
+      std::array<char, kMaxIndent + 3> prefix{};
       prefix[0] = '\n';
       std::memset(prefix.data() + 1, ' ', frame.indent);
       const std::size_t prefix_size = frame.indent + 3;
@@ -158,7 +158,14 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
           at = chunk.data();
         }
         const std::size_t skip = (depth_ == 1 && frame.count == 0) ? 1 : 0;
-        std::memcpy(at, prefix.data() + skip, prefix_size - skip);
+        // Every chunk slot has kMaxLine writable bytes. For short prefixes,
+        // copy one fixed-width block, then write digits at their actual offset.
+        // Bytes beyond the actual line end are never emitted.
+        constexpr std::size_t kShortCopy = 16;
+        if (prefix_size <= kShortCopy)
+          std::memcpy(at, prefix.data() + skip, kShortCopy);
+        else
+          std::memcpy(at, prefix.data() + skip, prefix_size - skip);
         at += prefix_size - skip;
         at = std::to_chars(at, chunk.data() + chunk.size(), value).ptr;
         ++frame.count;
