@@ -687,6 +687,21 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     const auto result = std::from_chars(text.data(), end, number);
     return result.ec == std::errc{} && result.ptr == end;
   }
+  static constexpr auto scalar_delimiter(char ch) -> bool {
+    switch (ch) {
+      case ' ':
+      case '\t':
+      case '\r':
+      case '\n':
+      case ',':
+      case '#':
+      case ']':
+      case '}':
+        return true;
+      default:
+        return false;
+    }
+  }
   static auto parse_value(state_type& s, std::size_t depth) -> std::size_t {
     using C = detail::NativeContext;
     whitespace(s, false);
@@ -740,9 +755,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     if (at(s, '"') || at(s, '\'')) {
       if (!string(s)) return absent;
     } else {
-      while (s.pos < s.input.size() &&
-             std::string_view(" \t\r\n,#]}").find(s.input[s.pos]) ==
-                 std::string_view::npos)
+      while (s.pos < s.input.size() && !scalar_delimiter(s.input[s.pos]))
         ++s.pos;
       auto raw = s.input.substr(start, s.pos - start);
       // RFC 3339 permits a single space between a full date and its time.
@@ -750,8 +763,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           s.input.size() - s.pos >= 9 && s.input[s.pos + 3] == ':') {
         ++s.pos;
         while (s.pos < s.input.size() &&
-               std::string_view(" \t\r\n,#]}").find(s.input[s.pos]) ==
-                   std::string_view::npos)
+               !scalar_delimiter(s.input[s.pos]))
           ++s.pos;
         raw = s.input.substr(start, s.pos - start);
       }
