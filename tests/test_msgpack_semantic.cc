@@ -101,6 +101,28 @@ TEST(MessagePackReader, ShuffledTypedVectorsPreserveSizesAndBounds) {
             EC::out_of_range);
 }
 
+TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
+  using Item = decltype(scan::scalar | decode::number<int>);
+  struct Payload {
+    types::Try<types::String<"label">> label;
+    types::Try<types::Field<
+        "values", Elem<scan::array | decode::collect<Item{}> | store::assign,
+                       encode::value>>>
+        values;
+  };
+  const auto prefix = msgpack_octets({0x82, 0xa6}) + "values";
+  const auto label = msgpack_octets({0xa5}) + "label" + msgpack_octets({0xa0});
+  Payload payload;
+  const auto valid = prefix + msgpack_octets({0x93, 0x01, 0x02, 0x03}) + label;
+  ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(payload, valid));
+  EXPECT_EQ(*payload.values, (std::vector<int>{1, 2, 3}));
+  const auto too_large = prefix + msgpack_octets({0xdd, 0xff, 0xff, 0xff, 0xff});
+  Payload truncated_payload;
+  EXPECT_EQ(
+      decode_document_into<msgpack::Reader<>>(truncated_payload, too_large).code,
+      EC::unexpected_eof);
+}
+
 template <class Value>
 auto read_msgpack_semantic(std::string_view input, Value& value) -> Error {
   msgpack::Reader<> reader;

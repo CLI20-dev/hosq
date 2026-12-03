@@ -488,6 +488,27 @@ template <std::size_t N>
 struct DecodeNumber<msgpack::Reader<N>> : detail::NativeDecodeNumber {};
 template <std::size_t N>
 struct DecodeNumberInto<msgpack::Reader<N>> : detail::NativeDecodeNumberInto {};
+template <std::size_t N, class Element>
+struct DecodeArraySizeHint<msgpack::Reader<N>, Element> {
+  auto operator()(const typename msgpack::Reader<N>::state_type& s) const
+      -> std::size_t {
+    if (s.failure || s.frames.empty() || s.token.type != TokenType::ArrayBegin ||
+        s.pos > s.input.size())
+      return 0;
+    const auto& frame = s.frames.back();
+    // Each element requires at least a marker byte. Keep eager reservation
+    // bounded even if a hostile header advertises a plausible count.
+    if (frame.end != TokenType::ArrayEnd ||
+        frame.remaining > s.input.size() - s.pos)
+      return 0;
+    constexpr std::size_t byte_limit = 1024 * 1024;
+    constexpr auto max_count = byte_limit / sizeof(Element);
+    return frame.remaining <= max_count
+               ? static_cast<std::size_t>(frame.remaining)
+               : max_count;
+  }
+};
+
 template <std::size_t N>
 struct DecodeBoolean<msgpack::Reader<N>> : detail::NativeDecodeBoolean {};
 template <std::size_t N>
