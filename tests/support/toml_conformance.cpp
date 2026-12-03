@@ -31,20 +31,20 @@ void tree(State& state, std::size_t id) {
   if (node.token.type == hosq::TokenType::ObjectBegin) {
     std::cout << '{';
     bool first = true;
-    for (auto child = node.first_child;
+    for (auto child = state.container(id).first_child;
          child != std::numeric_limits<std::size_t>::max();
          child = state.nodes[child].next_sibling) {
       if (!first) std::cout << ',';
       first = false;
-      write_json_string(state.nodes[child].key);
+      write_json_string(state.member_data(child).key);
       std::cout << ':';
-      tree(state, state.nodes[child].member_value);
+      tree(state, state.member_data(child).value);
     }
     std::cout << '}';
   } else if (node.token.type == hosq::TokenType::ArrayBegin) {
     std::cout << '[';
     bool first = true;
-    for (auto child = node.first_child;
+    for (auto child = state.container(id).first_child;
          child != std::numeric_limits<std::size_t>::max();
          child = state.nodes[child].next_sibling) {
       if (!first) std::cout << ',';

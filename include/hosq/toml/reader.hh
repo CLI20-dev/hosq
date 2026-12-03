@@ -19,25 +19,31 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                public detail::NativeReaderAccess {
   static constexpr std::size_t absent = std::numeric_limits<std::size_t>::max();
   static constexpr std::size_t kIndexThreshold = 32;
+  // Keep the token and wire scalar together across token replay. The payload
+  // points into the container or member arena, or is the scalar source offset.
   struct Node {
     Token token{0, 0, TokenType::End, 0};
     detail::NativeScalar scalar;
-    std::string key;
+    std::size_t payload = 0;
+    std::size_t next_sibling = absent;
+    bool is_member = false;
+  };
+  struct Container {
     std::size_t first_child = absent;
     std::size_t last_child = absent;
-    std::size_t next_sibling = absent;
     std::size_t child_count = 0;
-    // A member has one value; only containers need a vector.
-    std::size_t member_value = absent;
-    // Lazily populated open-addressing hash index for wide tables
-    // (children.size() >= kIndexThreshold) so duplicate-key checks stay O(1).
+    // A lazily populated open-addressing index for wide tables.
     std::size_t child_index = absent;
+    std::size_t end = 0;
     bool defined = false;
     bool explicit_header = false;
     bool sealed = false;
     bool array_of_tables = false;
-    std::size_t end = 0;
-    std::size_t source = 0;
+  };
+  struct Member {
+    std::string key;
+    std::size_t source;
+    std::size_t value;
   };
   struct KeyPart {
     Token token;
@@ -78,6 +84,18 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   using detail::NativeReaderAccess::read_semantic;
   struct state_type : detail::NativeState {
     std::vector<Node> nodes;
+    std::vector<Container> containers;
+    std::vector<Member> members;
+
+    auto container(std::size_t node) -> Container& {
+      return containers[nodes[node].payload];
+    }
+    auto container(std::size_t node) const -> const Container& {
+      return containers[nodes[node].payload];
+    }
+    auto member_data(std::size_t node) const -> const Member& {
+      return members[nodes[node].payload];
+    }
     std::vector<std::vector<std::size_t>> child_indices;
     std::vector<Event> events;
     std::size_t cursor = 0;
@@ -113,7 +131,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     s.nodes.reserve(in.size() / 16 + 8);
     s.events.reserve(in.size() / 8 + 8);
     make_container(s, TokenType::ObjectBegin, 0);
-    s.nodes[0].defined = true;
+    s.container(0).defined = true;
     std::size_t table = 0;
     while (true) {
       whitespace(s, true);
@@ -144,7 +162,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         return;
     }
     if (s.failure) return;
-    s.nodes[0].end = in.size();
+    s.container(0).end = in.size();
     if (!index_events(s, 0, 1)) return;
     s.token = {0, 0, TokenType::End, 0};
     s.scalar = {};
@@ -163,7 +181,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     s.scalar = node.scalar;
     s.token = node.token;
     if (e.type == TokenType::ObjectEnd || e.type == TokenType::ArrayEnd)
-      s.token = {node.end, 0, e.type, 0};
+      s.token = {s.container(e.node).end, 0, e.type, 0};
     return true;
   }
   // Preserve the quote kind and multiline syntax for an explicit conversion.
@@ -180,8 +198,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return false;
     }
     const auto& node = s.nodes[s.current];
-    const auto start = node.source;
-    if (node.member_value != absent && s.input[start] != '"' &&
+    const auto start = node.is_member ? s.member_data(s.current).source : node.payload;
+    if (node.is_member && s.input[start] != '"' &&
         s.input[start] != '\'') {
       output = s.input.substr(s.token.offset, s.token.length);
       return true;
@@ -208,13 +226,13 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return false;
     }
     const auto& node = s.nodes[s.current];
-    if (node.member_value != absent) {
-      output = node.key;
+    if (node.is_member) {
+      output = s.member_data(s.current).key;
       return true;
     }
     state_type cursor;
     cursor.input = s.input;
-    cursor.pos = node.source;
+    cursor.pos = node.payload;
     if (!string(cursor, &output)) {
       output.clear();
       detail::report_reader_error(*this, s, cursor.failure);
@@ -260,7 +278,10 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   auto match_const_key(state_type& s, Handlers& handlers, Scan&&, Deferred) const
       -> bool {
     if (s.current == absent || s.token.type != TokenType::Scalar) return false;
-    return meta::match(std::string_view{s.nodes[s.current].key}, handlers);
+    const auto key = s.nodes[s.current].is_member
+                         ? std::string_view{s.member_data(s.current).key}
+                         : std::string_view{};
+    return meta::match(key, handlers);
   }
 
  private:
@@ -310,13 +331,14 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       -> std::size_t {
     Node node;
     node.token = {offset, 0, type, 0};
-    node.end = s.input.size();
-    s.nodes.push_back(std::move(node));
+    node.payload = s.containers.size();
+    s.containers.emplace_back().end = s.input.size();
+    s.nodes.push_back(node);
     return s.nodes.size() - 1;
   }
   static void append_child(state_type& s, std::size_t parent,
                            std::size_t child) {
-    auto& p = s.nodes[parent];
+    auto& p = s.container(parent);
     if (p.last_child == absent)
       p.first_child = child;
     else
@@ -335,13 +357,13 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   static void index_insert(const state_type& s, std::vector<std::size_t>& idx,
                            std::size_t id) noexcept {
     const std::size_t mask = idx.size() - 1;
-    std::size_t slot = hash_key(s.nodes[id].key) & mask;
+    std::size_t slot = hash_key(s.member_data(id).key) & mask;
     while (idx[slot] != absent) slot = (slot + 1) & mask;
     idx[slot] = id;
   }
   static void rebuild_index(state_type& s, std::size_t object,
                             std::size_t buckets) {
-    auto& table = s.nodes[object];
+    auto& table = s.container(object);
     if (table.child_index == absent) {
       table.child_index = s.child_indices.size();
       s.child_indices.emplace_back();
@@ -353,7 +375,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
   static auto member(const state_type& s, std::size_t object,
                      std::string_view name) -> std::size_t {
-    const auto& node = s.nodes[object];
+    const auto& node = s.container(object);
     if (node.child_index != absent) {
       const auto& idx = s.child_indices[node.child_index];
       const std::size_t mask = idx.size() - 1;
@@ -361,26 +383,26 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       while (true) {
         const auto key = idx[slot];
         if (key == absent) return absent;
-        if (s.nodes[key].key == name) return key;
+        if (s.member_data(key).key == name) return key;
         slot = (slot + 1) & mask;
       }
     }
     for (auto key = node.first_child; key != absent;
          key = s.nodes[key].next_sibling)
-      if (s.nodes[key].key == name) return key;
+      if (s.member_data(key).key == name) return key;
     return absent;
   }
   static auto attach(state_type& s, std::size_t object, const KeyPart& key,
                      std::size_t value) -> std::size_t {
     Node node;
     node.token = key.token;
-    node.key = key.name;
-    node.source = key.source;
-    node.member_value = value;
+    node.payload = s.members.size();
+    node.is_member = true;
+    s.members.push_back({key.name, key.source, value});
     const auto id = s.nodes.size();
-    s.nodes.push_back(std::move(node));
+    s.nodes.push_back(node);
     append_child(s, object, id);
-    const auto& obj = s.nodes[object];
+    const auto& obj = s.container(object);
     if (obj.child_index != absent) {
       auto& idx = s.child_indices[obj.child_index];
       if (obj.child_count * 2 > idx.size()) {
@@ -395,7 +417,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
   static auto table_child(state_type& s, std::size_t parent, const KeyPart& key,
                           bool dotted) -> std::size_t {
-    if (s.nodes[parent].sealed) {
+    if (s.container(parent).sealed) {
       fail(s, ErrorCode::duplicate_member, "cannot extend inline TOML table");
       return absent;
     }
@@ -403,25 +425,26 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     if (k == absent) {
       const auto child =
           make_container(s, TokenType::ObjectBegin, key.token.offset);
-      s.nodes[child].defined = dotted;
+      s.container(child).defined = dotted;
       attach(s, parent, key, child);
       return child;
     }
-    auto child = s.nodes[k].member_value;
-    if (!dotted && s.nodes[child].array_of_tables)
-      child = s.nodes[child].last_child;
+    auto child = s.member_data(k).value;
+    if (!dotted && s.nodes[child].token.type == TokenType::ArrayBegin &&
+        s.container(child).array_of_tables)
+      child = s.container(child).last_child;
     if (s.nodes[child].token.type != TokenType::ObjectBegin ||
-        s.nodes[child].sealed) {
+        s.container(child).sealed) {
       fail(s, ErrorCode::duplicate_member,
            "TOML table conflicts with existing value");
       return absent;
     }
-    if (dotted && s.nodes[child].explicit_header) {
+    if (dotted && s.container(child).explicit_header) {
       fail(s, ErrorCode::duplicate_member,
            "dotted key cannot extend explicitly declared TOML table");
       return absent;
     }
-    if (dotted) s.nodes[child].defined = true;
+    if (dotted) s.container(child).defined = true;
     return child;
   }
   static auto declare_table(state_type& s, const KeyPath& path, bool array,
@@ -431,7 +454,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       parent = table_child(s, parent, path[i], false);
       if (parent == absent) return absent;
     }
-    if (s.nodes[parent].sealed) {
+    if (s.container(parent).sealed) {
       fail(s, ErrorCode::duplicate_member, "cannot extend inline TOML table");
       return absent;
     }
@@ -442,30 +465,31 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       value = make_container(
           s, array ? TokenType::ArrayBegin : TokenType::ObjectBegin, start);
       attach(s, parent, last, value);
-      s.nodes[value].array_of_tables = array;
+      s.container(value).array_of_tables = array;
     } else {
-      value = s.nodes[key].member_value;
+      value = s.member_data(key).value;
       if (array) {
-        if (!s.nodes[value].array_of_tables) {
+        if (s.nodes[value].token.type != TokenType::ArrayBegin ||
+            !s.container(value).array_of_tables) {
           fail(s, ErrorCode::duplicate_member,
                "array table conflicts with TOML value");
           return absent;
         }
       } else if (s.nodes[value].token.type != TokenType::ObjectBegin ||
-                 s.nodes[value].defined || s.nodes[value].sealed) {
+                 s.container(value).defined || s.container(value).sealed) {
         fail(s, ErrorCode::duplicate_member, "duplicate TOML table");
         return absent;
       }
     }
     if (array) {
       const auto child = make_container(s, TokenType::ObjectBegin, start);
-      s.nodes[child].defined = true;
-      s.nodes[child].explicit_header = true;
+      s.container(child).defined = true;
+      s.container(child).explicit_header = true;
       append_child(s, value, child);
       return child;
     }
-    s.nodes[value].defined = true;
-    s.nodes[value].explicit_header = true;
+    s.container(value).defined = true;
+    s.container(value).explicit_header = true;
     return value;
   }
   static auto assignment(state_type& s, std::size_t object, std::size_t depth)
@@ -482,7 +506,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       object = table_child(s, object, path[i], true);
       if (object == absent) return false;
     }
-    if (s.nodes[object].sealed || member(s, object, path.back().name) != absent)
+    if (s.container(object).sealed || member(s, object, path.back().name) != absent)
       return fail(s, ErrorCode::duplicate_member, "duplicate TOML key");
     attach(s, object, path.back(), value);
     return true;
@@ -496,11 +520,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return fail(s, ErrorCode::depth_limit_exceeded, "TOML container depth");
     s.events.push_back({node, type});
     if (!container) return true;
-    for (auto child = s.nodes[node].first_child; child != absent;
+    for (auto child = s.container(node).first_child; child != absent;
          child = s.nodes[child].next_sibling) {
       if (object) {
         s.events.push_back({child, TokenType::Scalar});
-        if (!index_events(s, s.nodes[child].member_value, depth + 1))
+        if (!index_events(s, s.member_data(child).value, depth + 1))
           return false;
       } else if (!index_events(s, child, depth + 1))
         return false;
@@ -769,11 +793,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           return absent;
         }
       }
-      s.nodes[node].end = s.pos++;
+      s.container(node).end = s.pos++;
       if (!array)
         for (std::size_t i = node; i < s.nodes.size(); ++i)
           if (s.nodes[i].token.type == TokenType::ObjectBegin)
-            s.nodes[i].sealed = true;
+            s.container(i).sealed = true;
       return node;
     }
     if (at(s, '"') || at(s, '\'')) {
@@ -867,7 +891,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     Node node;
     node.token = s.token;
     node.scalar = s.scalar;
-    node.source = start;
+    node.payload = start;
     s.nodes.push_back(std::move(node));
     return s.nodes.size() - 1;
   }
@@ -924,7 +948,7 @@ struct DecodeSemanticScalar<toml::Reader<N>> {
         if (s.failure || s.current >= s.nodes.size() ||
             s.token.type != TokenType::ArrayBegin)
           return false;
-        const auto& node = s.nodes[s.current];
+        const auto& node = s.container(s.current);
         Result parsed;
         parsed.reserve(node.child_count);
         constexpr auto end = std::numeric_limits<std::size_t>::max();
