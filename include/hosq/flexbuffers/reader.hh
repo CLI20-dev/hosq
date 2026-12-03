@@ -473,10 +473,9 @@ struct EntryInput<flexbuffers::Reader<N>> {
   using State = typename Reader::state_type;
 
   template <class Value>
-  static auto try_decode_local(Value& value, const unsigned char* base,
-                               std::size_t size, std::size_t pos,
-                               std::size_t parent_w, std::uint8_t packed,
-                               std::size_t depth) -> bool {
+  static HOSQ_ALWAYS_INLINE auto try_decode_local(
+      Value& value, const unsigned char* base, std::size_t size, std::size_t pos,
+      std::size_t parent_w, std::uint8_t packed, std::size_t depth) -> bool {
     using Dec = typename Value::decoder_type;
     using Storage = typename Value::storage_type;
     const unsigned ftype = packed >> 2;

@@ -140,20 +140,47 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
   template <StringLiteral Name>
-  auto write_const_key() -> bool {
+  HOSQ_ALWAYS_INLINE auto write_const_key() -> bool {
     constexpr auto view = Name.view();
     if (!this->ready() || !check_string_size(view.size()) || !before_value())
+        [[unlikely]]
       return false;
     if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
       return this->fail(ErrorCode::invalid_utf8,
                         "writer string must be valid UTF-8");
+    }
+    if (depth_ != 0 && frames_[depth_ - 1].map && frames_[depth_ - 1].key)
+        [[likely]] {
+      if constexpr (view.find('\0') != std::string_view::npos) {
+        return this->fail(ErrorCode::invalid_token,
+                          "FlexBuffers key cannot contain NUL");
+      }
+      constexpr std::size_t kSlot = hash_key(view) & 255u;
+      const std::size_t cached = key_cache_[kSlot];
+      if (cached != 0) [[likely]] {
+        const std::size_t off = cached - 1;
+        if (off + view.size() < this->output_.size() &&
+            this->output_[off + view.size()] == '\0' &&
+            (view.empty() || std::memcmp(this->output_.data() + off, view.data(),
+                                         view.size()) == 0)) [[likely]] {
+          push_value(Value{off, FType::Key, BitWidth::W8});
+          return after_value();
+        }
+      }
+      const std::size_t start = this->output_.size();
+      if (!this->room(view.size() + 1)) return false;
+      this->output_.append(view);
+      this->output_.push_back('\0');
+      key_cache_[kSlot] = start + 1;
+      push_value(Value{start, FType::Key, BitWidth::W8});
+      return after_value();
     }
     return write_string_unaliased(view);
   }
 
   template <std::integral T>
     requires(!std::same_as<T, bool>)
-  auto write_number(T value) -> bool {
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
     if (!this->ready() || !before_value()) return false;
     if constexpr (sizeof(T) > 8)
       return this->fail(ErrorCode::unsupported_type,
@@ -170,7 +197,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
   template <std::floating_point T>
-  auto write_number(T value) -> bool {
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
     if (!this->ready() || !before_value()) return false;
     double converted = 0.0;
     if (!this->binary_double(value, converted)) return false;
@@ -179,7 +206,54 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     return after_value();
   }
 
-  auto write_boolean(bool value) -> bool {
+  template <std::integral T>
+    requires(!std::same_as<T, bool> && sizeof(T) <= 8)
+  HOSQ_ALWAYS_INLINE auto write_number_array(std::span<const T> values) -> bool {
+    if (!this->ready() || !before_value()) [[unlikely]]
+      return false;
+    if (depth_ >= MaxDepth) [[unlikely]]
+      return this->fail(ErrorCode::depth_limit_exceeded,
+                        "FlexBuffers writer depth");
+    if (depth_ != 0 && frames_[depth_ - 1].map && frames_[depth_ - 1].key)
+        [[unlikely]]
+      return this->fail(ErrorCode::type_mismatch,
+                        "FlexBuffers map key must be a string");
+    const std::size_t len = values.size();
+    BitWidth bw = detail::width_u(len);
+    for (T value : values) {
+      BitWidth ebw;
+      if constexpr (std::is_signed_v<T>) {
+        ebw = detail::width_i(static_cast<std::int64_t>(value));
+      } else {
+        ebw = detail::width_u(static_cast<std::uint64_t>(value));
+      }
+      if (ebw > bw) bw = ebw;
+    }
+    const std::size_t w = detail::byte_width(bw);
+    const std::size_t base_size = this->output_.size();
+    const std::size_t pad = (~base_size + 1) & (w - 1);
+    const std::size_t total = pad + (1 + len) * w + len;
+    if (!this->room(total)) return false;
+    this->output_.resize(base_size + total);
+    char* dst = this->output_.data() + base_size;
+    if (pad != 0) {
+      std::memset(dst, 0, pad);
+      dst += pad;
+    }
+    store_le_raw(dst, len, w);
+    dst += w;
+    const std::size_t vloc = base_size + pad + w;
+    for (T value : values) {
+      store_le_raw(dst, static_cast<std::uint64_t>(value), w);
+      dst += w;
+    }
+    const char elem_packed = static_cast<char>(
+        detail::pack_type(std::is_signed_v<T> ? FType::Int : FType::UInt, bw));
+    if (len != 0) std::memset(dst, elem_packed, len);
+    push_value(Value{vloc, FType::Vector, bw});
+    return after_value();
+  }
+  HOSQ_ALWAYS_INLINE auto write_boolean(bool value) -> bool {
     if (!this->ready() || !before_value()) return false;
     push_value(Value{value ? 1ULL : 0ULL, FType::Bool, BitWidth::W8});
     return after_value();
@@ -236,7 +310,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     return write_le(rel, bw);
   }
 
-  static auto hash_key(std::string_view sv) noexcept -> std::size_t {
+  static constexpr auto hash_key(std::string_view sv) noexcept -> std::size_t {
     std::size_t h = 1469598103934665603ULL;
     for (unsigned char c : sv) {
       h ^= c;
@@ -523,7 +597,8 @@ struct WriterTraits<flexbuffers::Writer<D, O>> {
   static constexpr Format format = Format::flexbuffers;
   static constexpr bool is_binary_format = true;
   template <StringLiteral Name>
-  static auto write_key(flexbuffers::Writer<D, O>& writer) -> bool {
+  static HOSQ_ALWAYS_INLINE auto write_key(flexbuffers::Writer<D, O>& writer)
+      -> bool {
     return writer.template write_const_key<Name>();
   }
 };

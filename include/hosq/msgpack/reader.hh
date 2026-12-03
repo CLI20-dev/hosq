@@ -222,7 +222,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 }  // namespace hosq::msgpack
 
 namespace hosq::msgpack::detail {
-inline auto load_be(const unsigned char* p, unsigned n) noexcept
+HOSQ_ALWAYS_INLINE auto load_be(const unsigned char* p, unsigned n) noexcept
     -> std::uint64_t {
   if constexpr (std::endian::native == std::endian::little) {
     if (n == 1) return *p;
@@ -378,8 +378,10 @@ inline auto skip_items(const unsigned char*& p, const unsigned char* end,
   }
 }
 
-inline auto read_string_span(const unsigned char*& p, const unsigned char* end,
-                             std::string_view& out) noexcept -> bool {
+HOSQ_ALWAYS_INLINE auto read_string_span(const unsigned char*& p,
+                                         const unsigned char* end,
+                                         std::string_view& out) noexcept
+    -> bool {
   if (p >= end) return false;
   const unsigned m = *p;
   if (m >= 0xa0 && m <= 0xbf) {
@@ -403,8 +405,9 @@ inline auto read_string_span(const unsigned char*& p, const unsigned char* end,
 }
 
 template <class T>
-inline auto read_int_local(const unsigned char*& p, const unsigned char* end,
-                           T& out) noexcept -> bool {
+HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
+                                       const unsigned char* end, T& out) noexcept
+    -> bool {
   if (p >= end) return false;
   const unsigned m = *p;
   if (m <= 0x7f) {
@@ -553,9 +556,10 @@ struct EntryInput<msgpack::Reader<N>> {
   }
 
   template <class Value>
-  static auto try_decode_local(Value& value, const unsigned char*& p,
-                               const unsigned char* end, std::size_t depth)
-      -> bool {
+  static HOSQ_ALWAYS_INLINE auto try_decode_local(Value& value,
+                                                  const unsigned char*& p,
+                                                  const unsigned char* end,
+                                                  std::size_t depth) -> bool {
     using Dec = typename Value::decoder_type;
     using Storage = typename Value::storage_type;
     if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::value) {

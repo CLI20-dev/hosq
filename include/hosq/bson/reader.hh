@@ -495,8 +495,10 @@ struct EntryInput<bson::Reader<N>> {
   using State = typename Reader::state_type;
 
   template <class Value>
-  static auto try_decode_local(Value& value, unsigned marker, const char*& p,
-                               const char* limit, std::size_t depth) -> bool {
+  static HOSQ_ALWAYS_INLINE auto try_decode_local(Value& value, unsigned marker,
+                                                  const char*& p,
+                                                  const char* limit,
+                                                  std::size_t depth) -> bool {
     using Dec = typename Value::decoder_type;
     using Storage = typename Value::storage_type;
     auto read_int = [&](auto& out) -> bool {

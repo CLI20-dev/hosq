@@ -18,6 +18,11 @@ constexpr auto invalid_utf8_offset(std::string_view input) -> std::size_t {
       if ((words[0] | words[1]) & 0x8080808080808080ULL) break;
       i += 16;
     }
+    if (input.size() - i >= 8) {
+      std::uint64_t word;
+      std::memcpy(&word, input.data() + i, 8);
+      if ((word & 0x8080808080808080ULL) == 0) i += 8;
+    }
   }
   for (; i < input.size();) {
     const auto start = i;
