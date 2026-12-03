@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -280,6 +281,134 @@ TEST(TomlSemantic, TypedIntegerArrayFallbackKeepsExactErrors) {
   const auto negative = decode_temporal(unsigned_integer, "[1, -2]");
   EXPECT_EQ(negative.code, ErrorCode::out_of_range);
   EXPECT_EQ(negative.offset, 12U);
+}
+
+template <class Id>
+struct FlatRow {
+  Id id;
+  types::Try<types::String<"label">> label;
+  types::Try<types::Array<"values", types::value::Int32>> values;
+};
+
+template <class Row>
+struct FlatDocument {
+  types::Try<types::String<"version">> version;
+  types::Try<
+      Entry<Key<"rows">,
+            Elem<scan::array | decode::collect<scan::object | decode::to<Row>> |
+                     store::assign,
+                 encode::value>>>
+      rows;
+};
+
+using PlainRows = FlatDocument<FlatRow<types::Try<types::Int32<"id">>>>;
+using FlatReader = toml::Reader<>;
+
+template <class T>
+concept CanPrepareToml =
+    requires(FlatReader& r, FlatReader::state_type& s, std::string_view input) {
+      ext::EntryInput<FlatReader>{}.template prepare_document<T>(r, s, input);
+    };
+
+struct ObserveInt {
+  auto operator()(int value) const -> int { return value; }
+};
+using CustomId =
+    types::Try<types::Field<"id", Elem<scan::scalar | decode::number<int> |
+                                           step<ObserveInt> | store::assign,
+                                       encode::value>>>;
+static_assert(CanPrepareToml<PlainRows>);
+static_assert(!CanPrepareToml<FlatDocument<FlatRow<CustomId>>>);
+
+TEST(TomlSemantic, FlatTableArrayStreamsWithoutIndexedEvents) {
+  constexpr std::string_view input =
+      "version = \"v2\"\r\n"
+      "[[ rows ]] # free key order\r\n"
+      "label = 'first'\r\n"
+      "values = [0x12, # use the ordinary number grammar\r\n"
+      "  -2147483648, +5, 1_000,]\r\n"
+      "id = 19\r\n"
+      "[[rows]]\r\n"
+      "id = 7\r\n"
+      "values = []\r\n"
+      "label = \"a\\tb\"";
+  FlatReader r;
+  FlatReader::state_type state;
+  ASSERT_TRUE(ext::EntryInput<FlatReader>{}.prepare_document<PlainRows>(r, state,
+                                                                        input));
+  EXPECT_TRUE(state.nodes.empty());
+  EXPECT_TRUE(state.events.empty());
+
+  PlainRows fast, slow;
+  ASSERT_TRUE(decode_document_into<FlatReader>(fast, input).is_ok());
+  ASSERT_TRUE(decode_into<FlatReader>(slow, input).is_ok());
+  ASSERT_EQ(fast.rows->size(), 2U);
+  ASSERT_EQ(fast.rows->size(), slow.rows->size());
+  EXPECT_EQ(*fast.version, *slow.version);
+  for (std::size_t i = 0; i < fast.rows->size(); ++i) {
+    const auto& a = (*fast.rows)[i];
+    const auto& b = (*slow.rows)[i];
+    EXPECT_EQ(*a.id, *b.id);
+    EXPECT_EQ(*a.label, *b.label);
+    EXPECT_EQ(*a.values, *b.values);
+  }
+  EXPECT_EQ((*fast.rows)[1].label->value_or(""), "a\tb");
+}
+
+TEST(TomlSemantic, FlatTableArrayFallsBackWithoutChangingErrorPrecedence) {
+  constexpr std::array<std::string_view, 6> cases = {
+      "version = 'new'\nrows = [{id = 7, label = 'inline'}]\n",
+      "version = 'new'\n[[rows]]\nid = 2147483648\nid = 5\n",
+      "version = 'new'\n[[rows]]\nid = 1\n'oops' = [1, {nested = true}]\n",
+      "version = 'new'\n[[rows]]\nid = 1\n[rows.extra]\na = 1\n",
+      "version = 'new'\n[[rows]]\nid = 1\n[[other]]\nid = 2\n",
+      "version = 'new'\n[[rows]]\nid = [1,2\n"};
+  for (const auto input : cases) {
+    SCOPED_TRACE(input);
+    FlatReader r;
+    FlatReader::state_type state;
+    EXPECT_FALSE(ext::EntryInput<FlatReader>{}.prepare_document<PlainRows>(
+        r, state, input));
+
+    PlainRows fast, slow;
+    const auto ef = decode_document_into<FlatReader>(fast, input);
+    const auto es = decode_into<FlatReader>(slow, input);
+    EXPECT_EQ(ef.code, es.code);
+    EXPECT_EQ(ef.offset, es.offset);
+    EXPECT_EQ(ef.detail, es.detail);
+    EXPECT_EQ(ef.path, es.path);
+    EXPECT_EQ(*fast.version, *slow.version);
+    EXPECT_EQ(fast.rows->size(), slow.rows->size());
+  }
+}
+
+TEST(TomlSemantic, FlatTableArraySemanticFailureRetainsExactDiagnostics) {
+  constexpr std::array<std::string_view, 5> cases = {
+      "version = 'new'\n[[rows]]\nid = 2147483648\n",
+      "version = 'new'\n[[rows]]\nvalues = [1,2,2147483648]\n",
+      "version = 'new'\n[[rows]]\nvalues = [1,2.0]\n",
+      "version = 'new'\n[[rows]]\nlabel = 3\n",
+      "version = 'new'\n[[rows]]\nunknown = 3\n",
+  };
+  for (const auto input : cases) {
+    SCOPED_TRACE(input);
+    FlatReader r;
+    FlatReader::state_type state;
+    ASSERT_TRUE(ext::EntryInput<FlatReader>{}.prepare_document<PlainRows>(
+        r, state, input));
+
+    PlainRows fast, slow;
+    *fast.version = *slow.version = "old";
+    const auto ef = decode_document_into<FlatReader>(fast, input);
+    const auto es = decode_into<FlatReader>(slow, input);
+    EXPECT_FALSE(ef.is_ok());
+    EXPECT_EQ(ef.code, es.code);
+    EXPECT_EQ(ef.offset, es.offset);
+    EXPECT_EQ(ef.detail, es.detail);
+    EXPECT_EQ(ef.path, es.path);
+    EXPECT_EQ(*fast.version, *slow.version);
+    EXPECT_EQ(fast.rows->size(), slow.rows->size());
+  }
 }
 
 TEST(TomlSemantic, IntegralArrayWriterPreservesSeparatorsAndLimits) {

@@ -1,13 +1,17 @@
 #pragma once
 
+#include <array>
 #include <charconv>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "hosq/detail/native_reader.hh"
 #include "hosq/detail/temporal.hh"
 #include "hosq/meta_match.hh"
+#include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
+#include "hosq/pipeline/typed_decode.hh"
 #include "hosq/toml/string_codec.hh"
 
 namespace hosq::toml {
@@ -80,6 +84,28 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     TokenType type;
   };
 
+  enum class FlatPhase : unsigned char {
+    root_begin,
+    root_key,
+    root_value,
+    group_value,
+    row_begin,
+    row_key,
+    row_value,
+    array_first,
+    array_tail,
+    root_end,
+    done,
+  };
+  struct FlatCursor {
+    FlatPhase phase = FlatPhase::root_begin;
+    FlatPhase after_array = FlatPhase::root_key;
+    std::size_t value_start = 0;
+    std::size_t first_header = 0;
+    bool active = false;
+    bool is_key = false;
+  };
+
  public:
   using detail::NativeReaderAccess::read_semantic;
   struct state_type : detail::NativeState {
@@ -100,17 +126,28 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     std::vector<Event> events;
     std::size_t cursor = 0;
     std::size_t current = absent;
+    FlatCursor flat;
     struct Checkpoint {
-      std::size_t cursor, current;
-      Token token;
-      detail::NativeScalar scalar;
+      std::size_t cursor = 0;
+      std::size_t current = absent;
+      std::size_t pos = 0;
+      FlatCursor flat{};
+      Token token{};
+      detail::NativeScalar scalar{};
     };
     auto checkpoint() const -> Checkpoint {
-      return {cursor, current, token, scalar};
+      return {.cursor = cursor,
+              .current = current,
+              .pos = pos,
+              .flat = flat,
+              .token = token,
+              .scalar = scalar};
     }
     void rollback(Checkpoint c) {
       cursor = c.cursor;
       current = c.current;
+      pos = c.pos;
+      flat = c.flat;
       token = c.token;
       scalar = c.scalar;
     }
@@ -169,6 +206,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
   auto next_token_impl(state_type& s) const -> bool {
     if (s.failure) return false;
+    if (s.flat.active) return flat_next(s);
     if (s.cursor == s.events.size()) {
       s.current = absent;
       s.token = {s.input.size(), 0, TokenType::End, 0};
@@ -189,7 +227,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       -> bool {
     output = {};
     if (s.failure) return false;
-    if (s.current == absent || s.token.type != TokenType::Scalar ||
+    if ((!s.flat.active && s.current == absent) ||
+        s.token.type != TokenType::Scalar ||
         s.token.context !=
             static_cast<std::uint8_t>(detail::NativeContext::string)) {
       detail::report_reader_error(
@@ -197,10 +236,16 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           {ErrorCode::type_mismatch, s.token.offset, "expected TOML string"});
       return false;
     }
-    const auto& node = s.nodes[s.current];
-    const auto start = node.is_member ? s.member_data(s.current).source : node.payload;
-    if (node.is_member && s.input[start] != '"' &&
-        s.input[start] != '\'') {
+    if (s.flat.active && s.flat.is_key) {
+      output = s.input.substr(s.token.offset, s.token.length);
+      return true;
+    }
+    const auto start = s.flat.active ? s.flat.value_start : [&]() -> std::size_t {
+      return s.nodes[s.current].is_member ? s.member_data(s.current).source
+                                          : s.nodes[s.current].payload;
+    }();
+    if (!s.flat.active && s.nodes[s.current].is_member &&
+        s.input[start] != '"' && s.input[start] != '\'') {
       output = s.input.substr(s.token.offset, s.token.length);
       return true;
     }
@@ -217,7 +262,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   auto read_string(const state_type& s, std::string& output) const -> bool {
     output.clear();
     if (s.failure) return false;
-    if (s.current == absent || s.token.type != TokenType::Scalar ||
+    if ((!s.flat.active && s.current == absent) ||
+        s.token.type != TokenType::Scalar ||
         s.token.context !=
             static_cast<std::uint8_t>(detail::NativeContext::string)) {
       detail::report_reader_error(
@@ -225,14 +271,17 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           {ErrorCode::type_mismatch, s.token.offset, "expected TOML string"});
       return false;
     }
-    const auto& node = s.nodes[s.current];
-    if (node.is_member) {
+    if (s.flat.active && s.flat.is_key) {
+      output.assign(s.input.substr(s.token.offset, s.token.length));
+      return true;
+    }
+    if (!s.flat.active && s.nodes[s.current].is_member) {
       output = s.member_data(s.current).key;
       return true;
     }
     state_type cursor;
     cursor.input = s.input;
-    cursor.pos = node.payload;
+    cursor.pos = s.flat.active ? s.flat.value_start : s.nodes[s.current].payload;
     if (!string(cursor, &output)) {
       output.clear();
       detail::report_reader_error(*this, s, cursor.failure);
@@ -277,6 +326,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   template <class Handlers, class Scan, class Deferred>
   auto match_const_key(state_type& s, Handlers& handlers, Scan&&, Deferred) const
       -> bool {
+    if (s.flat.active) {
+      if (!s.flat.is_key || s.token.type != TokenType::Scalar) return false;
+      return meta::match(s.input.substr(s.token.offset, s.token.length),
+                         handlers);
+    }
     if (s.current == absent || s.token.type != TokenType::Scalar) return false;
     const auto key = s.nodes[s.current].is_member
                          ? std::string_view{s.member_data(s.current).key}
@@ -284,13 +338,310 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     return meta::match(key, handlers);
   }
 
+  // Preflight the full wire before any user type is constructed. This proof
+  // covers flat root assignments followed by one array of flat tables. No
+  // scalar nodes or event offsets survive this check. Anything else uses the
+  // ordinary parser, even when this is a valid TOML document.
+  auto prepare_flat_document(state_type& s, input_type in) const -> bool {
+    if constexpr (MaxDepth < 3) return false;
+    state_type scan;
+    scan.input = in;
+    std::array<std::string_view, 16> keys{};
+    std::size_t count = 0;
+    std::string_view group{};
+    std::size_t first_header = 0;
+    for (;;) {
+      whitespace(scan, true);
+      if (scan.failure) return false;
+      if (scan.pos == in.size()) break;
+      if (at(scan, '[')) {
+        const auto start = scan.pos;
+        const auto name = flat_header(scan);
+        if (name.empty()) return false;
+        if (group.empty()) {
+          for (std::size_t i = 0; i < count; ++i)
+            if (keys[i] == name) return false;
+          group = name;
+          first_header = start;
+        } else if (name != group) {
+          return false;
+        }
+        count = 0;
+        continue;
+      }
+      const auto key = flat_key(scan);
+      if (key.empty() || count == keys.size()) return false;
+      for (std::size_t i = 0; i < count; ++i)
+        if (keys[i] == key) return false;
+      keys[count++] = key;
+      whitespace(scan, false);
+      if (!at(scan, '=')) return false;
+      ++scan.pos;
+      whitespace(scan, false);
+      if (at(scan, '[')) {
+        if (!group.empty() && MaxDepth < 4) return false;
+        ++scan.pos;
+        whitespace(scan, true);
+        while (!at(scan, ']')) {
+          if (!flat_scalar<false>(scan)) return false;
+          whitespace(scan, true);
+          if (at(scan, ']')) break;
+          if (!at(scan, ',')) return false;
+          ++scan.pos;
+          whitespace(scan, true);
+        }
+        ++scan.pos;
+      } else if (!flat_scalar<false>(scan)) {
+        return false;
+      }
+      if (!line_end(scan)) return false;
+    }
+    // Validate UTF-8 before exposing a prepared cursor, but avoid a
+    // redundant full-input scan when an unsupported shape declines early.
+    if (group.empty() || detail::invalid_utf8_offset(in) != in.size())
+      return false;
+    s = {};
+    s.input = in;
+    s.flat.active = true;
+    s.flat.first_header = first_header;
+    return true;
+  }
+
+  template <class Result>
+  auto try_read_flat_array(state_type& s, Result& out) const -> bool {
+    if (s.failure || s.token.type != TokenType::ArrayBegin ||
+        s.flat.phase != FlatPhase::array_first)
+      return false;
+    using T = typename Result::value_type;
+    const auto before = s.checkpoint();
+    const auto decline = [&]() -> bool {
+      s.rollback(before);
+      return false;
+    };
+    Result parsed;
+    std::array<T, 64> block{};
+    std::size_t count = 0;
+    const auto flush = [&]() -> void {
+      parsed.insert(parsed.end(), block.data(), block.data() + count);
+      count = 0;
+    };
+    whitespace(s, true);
+    while (!at(s, ']')) {
+      if (s.failure || s.pos == s.input.size()) return decline();
+      std::int64_t value = 0;
+      if (!flat_decimal<true>(s.input, s.pos, value)) {
+        if (!flat_scalar(s)) return decline();
+        const auto* integer = std::get_if<std::int64_t>(&s.scalar);
+        if (integer == nullptr) return decline();
+        value = *integer;
+      }
+      if (!std::in_range<T>(value)) return decline();
+      block[count++] = static_cast<T>(value);
+      if (count == block.size()) flush();
+      whitespace(s, true);
+      if (at(s, ']')) break;
+      if (!at(s, ',')) return decline();
+      ++s.pos;
+      whitespace(s, true);
+    }
+    const auto close = s.pos++;
+    if (!line_end(s)) return decline();
+    if (count != 0) flush();
+    s.scalar = {};
+    s.token = {close, 0, TokenType::ArrayEnd, 0};
+    s.flat.phase = s.flat.after_array;
+    out = std::move(parsed);
+    return true;
+  }
+
+  template <class Store>
+  auto try_read_flat_plain_string(state_type& s, Store&& store) const -> bool {
+    const bool root = s.flat.phase == FlatPhase::root_value;
+    if (!s.flat.active || (!root && s.flat.phase != FlatPhase::row_value) ||
+        s.pos == s.input.size())
+      return false;
+    const auto first = s.pos;
+    const char quote = s.input[first];
+    if (quote != '"' && quote != '\'') return false;
+    if (s.input.size() - first >= 3 && s.input[first + 1] == quote &&
+        s.input[first + 2] == quote)
+      return false;
+    const auto last = s.input.find(quote, first + 1);
+    if (last == std::string_view::npos) return false;
+    const auto plain = s.input.substr(first + 1, last - first - 1);
+    if (quote == '"' && plain.find('\\') != std::string_view::npos) return false;
+
+    // The preflight has already checked lexical string and UTF-8 validity.
+    s.pos = last + 1;
+    s.flat.phase = root ? FlatPhase::root_key : FlatPhase::row_key;
+    s.flat.value_start = first;
+    s.flat.is_key = false;
+    s.scalar = {};
+    s.token = {first + 1, plain.size(), TokenType::Scalar,
+               static_cast<std::uint8_t>(detail::NativeContext::string)};
+    const bool complete = line_end(s);
+    if (complete) std::forward<Store>(store)(plain);
+    return true;
+  }
+
  private:
+  static auto flat_key(state_type& s) -> std::string_view {
+    whitespace(s, false);
+    const auto start = s.pos;
+    while (s.pos < s.input.size()) {
+      const auto c = s.input[s.pos];
+      if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '_' || c == '-'))
+        break;
+      ++s.pos;
+    }
+    s.token = {start, s.pos - start, TokenType::Scalar,
+               static_cast<std::uint8_t>(detail::NativeContext::string)};
+    return s.input.substr(start, s.pos - start);
+  }
+  static auto flat_header(state_type& s) -> std::string_view {
+    if (!at(s, '[')) return {};
+    ++s.pos;
+    if (!at(s, '[')) return {};
+    ++s.pos;
+    const auto key = flat_key(s);
+    whitespace(s, false);
+    if (key.empty() || !at(s, ']')) return {};
+    ++s.pos;
+    if (!at(s, ']')) return {};
+    ++s.pos;
+    if (!line_end(s)) return {};
+    return key;
+  }
+
+  // Combine the scan and conversion for the bounded subset of plain decimal
+  // integers. Unusual integer syntax and all other scalars share parse_leaf.
+  template <bool Decode>
+  static auto flat_decimal(std::string_view in, std::size_t& position,
+                           std::int64_t& out) -> bool {
+    auto p = position;
+    const bool negative{in[p] == '-'};
+    if (negative || in[p] == '+') ++p;
+    if (p == in.size()) return false;
+    const auto start = p;
+    if (in[p] < '0' || in[p] > '9') return false;
+    std::int64_t value = 0;
+    while (p < in.size() && in[p] >= '0' && in[p] <= '9') {
+      if (p - start == 9) return false;
+      if constexpr (Decode) value = value * 10 + in[p] - '0';
+      ++p;
+    }
+    if ((p < in.size() && !scalar_delimiter(in[p])) ||
+        (in[start] == '0' && p - start > 1))
+      return false;
+    position = p;
+    if constexpr (Decode) out = negative ? -value : value;
+    return true;
+  }
+  template <bool Decode = true>
+  static auto flat_scalar(state_type& s) -> bool {
+    if (s.failure || s.pos == s.input.size() || at(s, '[') || at(s, '{'))
+      return false;
+    s.scalar = {};
+    const auto start = s.pos;
+    s.flat.value_start = start;
+    std::int64_t value = 0;
+    if (flat_decimal<Decode>(s.input, s.pos, value)) {
+      if constexpr (Decode) {
+        s.scalar = value;
+        scalar_token(s, start, detail::NativeContext::number);
+      }
+      return true;
+    }
+    return parse_leaf(s, start);
+  }
+
+  static auto flat_next(state_type& s) -> bool {
+    const auto emit = [&](std::size_t offset, TokenType type,
+                          FlatPhase next) -> bool {
+      s.token = {offset, 0, type, 0};
+      s.flat.phase = next;
+      return true;
+    };
+    s.scalar = {};
+    s.flat.is_key = false;
+    switch (s.flat.phase) {
+      case FlatPhase::root_begin:
+        return emit(0, TokenType::ObjectBegin, FlatPhase::root_key);
+      case FlatPhase::root_key:
+      case FlatPhase::row_key: {
+        const bool root = s.flat.phase == FlatPhase::root_key;
+        whitespace(s, true);
+        if (root && s.pos == s.flat.first_header) {
+          const auto before = s.pos;
+          if (flat_header(s).empty()) return false;
+          s.pos = before;
+          s.flat.phase = FlatPhase::group_value;
+        } else if (!root && (at(s, '[') || s.pos == s.input.size())) {
+          return emit(s.input.size(), TokenType::ObjectEnd,
+                      FlatPhase::row_begin);
+        } else {
+          if (flat_key(s).empty()) return false;
+          whitespace(s, false);
+          if (!at(s, '=')) return false;
+          ++s.pos;
+          whitespace(s, false);
+          s.flat.phase = root ? FlatPhase::root_value : FlatPhase::row_value;
+        }
+        s.flat.is_key = true;
+        return true;
+      }
+      case FlatPhase::root_value:
+      case FlatPhase::row_value: {
+        const auto next = s.flat.phase == FlatPhase::root_value
+                              ? FlatPhase::root_key
+                              : FlatPhase::row_key;
+        if (at(s, '[')) {
+          s.flat.after_array = next;
+          return emit(s.pos++, TokenType::ArrayBegin, FlatPhase::array_first);
+        }
+        s.flat.phase = next;
+        return flat_scalar(s) && line_end(s);
+      }
+      case FlatPhase::group_value:
+        return emit(s.pos, TokenType::ArrayBegin, FlatPhase::row_begin);
+      case FlatPhase::row_begin: {
+        whitespace(s, true);
+        if (s.pos == s.input.size())
+          return emit(s.pos, TokenType::ArrayEnd, FlatPhase::root_end);
+        const auto start = s.pos;
+        if (flat_header(s).empty()) return false;
+        return emit(start, TokenType::ObjectBegin, FlatPhase::row_key);
+      }
+      case FlatPhase::array_first:
+      case FlatPhase::array_tail:
+        whitespace(s, true);
+        if (s.flat.phase == FlatPhase::array_tail && !at(s, ']')) {
+          if (!at(s, ',')) return false;
+          ++s.pos;
+          whitespace(s, true);
+        }
+        if (at(s, ']')) {
+          const auto close = s.pos++;
+          return line_end(s) &&
+                 emit(close, TokenType::ArrayEnd, s.flat.after_array);
+        }
+        s.flat.phase = FlatPhase::array_tail;
+        return flat_scalar(s);
+      case FlatPhase::root_end:
+        return emit(s.input.size(), TokenType::ObjectEnd, FlatPhase::done);
+      case FlatPhase::done:
+        return emit(s.input.size(), TokenType::End, FlatPhase::done);
+    }
+    return false;
+  }
   template <class Value, class Parse>
   auto read_temporal(const state_type& s, Value& output,
                      detail::TemporalKind kind, Parse parse) const -> bool {
     output = {};
     if (s.failure) return false;
-    if (s.current == absent || s.token.type != TokenType::Scalar ||
+    if ((!s.flat.active && s.current == absent) ||
+        s.token.type != TokenType::Scalar ||
         s.token.context !=
             static_cast<std::uint8_t>(detail::NativeContext::datetime)) {
       detail::report_reader_error(*this, s,
@@ -298,7 +649,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                                    "expected native TOML date/time"});
       return false;
     }
-    if (s.current >= s.nodes.size() || s.token.offset > s.input.size() ||
+    if ((!s.flat.active && s.current >= s.nodes.size()) ||
+        s.token.offset > s.input.size() ||
         s.token.length > s.input.size() - s.token.offset) {
       detail::report_reader_error(*this, s,
                                   {ErrorCode::invalid_state, s.token.offset,
@@ -750,8 +1102,99 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         return false;
     }
   }
-  static auto parse_value(state_type& s, std::size_t depth) -> std::size_t {
+  static auto parse_leaf(state_type& s, std::size_t start) -> bool {
     using C = detail::NativeContext;
+    if (at(s, '"') || at(s, '\'')) {
+      if (!string(s)) return false;
+    } else {
+      while (s.pos < s.input.size() && !scalar_delimiter(s.input[s.pos]))
+        ++s.pos;
+      auto raw = s.input.substr(start, s.pos - start);
+      // RFC 3339 permits a single space between a full date and its time.
+      if (raw.size() == 10 && raw[4] == '-' && raw[7] == '-' && at(s, ' ') &&
+          s.input.size() - s.pos >= 9 && s.input[s.pos + 3] == ':') {
+        ++s.pos;
+        while (s.pos < s.input.size() &&
+               !scalar_delimiter(s.input[s.pos]))
+          ++s.pos;
+        raw = s.input.substr(start, s.pos - start);
+      }
+      std::int64_t decimal = 0;
+      if (plain_decimal(raw, decimal)) {
+        s.scalar = decimal;
+        scalar_token(s, start, C::number);
+      } else if (raw == "true" || raw == "false") {
+        s.scalar = raw == "true";
+        scalar_token(s, start, C::boolean);
+      } else if ((raw.size() >= 10 && raw[4] == '-' && raw[7] == '-') ||
+                 raw.find(':') != std::string_view::npos) {
+        if (!datetime(raw)) {
+          fail(s, ErrorCode::invalid_token, "invalid TOML date/time");
+          return false;
+        }
+        scalar_token(s, start, C::datetime);
+      } else {
+        const int form = number_form(raw);
+        std::string clean_buf;
+        std::string_view clean = raw;
+        if (raw.find('_') != std::string_view::npos) {
+          clean_buf.reserve(raw.size());
+          for (char c : raw)
+            if (c != '_') clean_buf += c;
+          clean = clean_buf;
+        }
+        if (form > 0) {
+          std::string_view digits = clean;
+          if (form != 10)
+            digits.remove_prefix(2);
+          else if (!digits.empty() && digits[0] == '+')
+            digits.remove_prefix(1);
+          std::int64_t number = 0;
+          const auto result = std::from_chars(
+              digits.data(), digits.data() + digits.size(), number, form);
+          if (result.ec == std::errc::result_out_of_range) {
+            fail(s, ErrorCode::out_of_range, "TOML integer exceeds int64");
+            return false;
+          }
+          if (result.ec != std::errc{} ||
+              result.ptr != digits.data() + digits.size()) {
+            fail(s, ErrorCode::invalid_number, "invalid TOML integer");
+            return false;
+          }
+          s.scalar = number;
+        } else if (raw == "inf" || raw == "+inf" || raw == "-inf" ||
+                   raw == "nan" || raw == "+nan" || raw == "-nan") {
+          s.scalar = raw.ends_with("nan")
+                         ? std::numeric_limits<double>::quiet_NaN()
+                         : (raw.front() == '-'
+                                ? -std::numeric_limits<double>::infinity()
+                                : std::numeric_limits<double>::infinity());
+        } else if (form == -10) {
+          std::string_view digits = clean;
+          if (digits[0] == '+') digits.remove_prefix(1);
+          double number = 0;
+          const auto result = std::from_chars(
+              digits.data(), digits.data() + digits.size(), number);
+          if (result.ec == std::errc::result_out_of_range) {
+            fail(s, ErrorCode::out_of_range, "TOML float out of range");
+            return false;
+          }
+          if (result.ec != std::errc{} ||
+              result.ptr != digits.data() + digits.size()) {
+            fail(s, ErrorCode::invalid_number, "invalid TOML float");
+            return false;
+          }
+          s.scalar = number;
+        } else {
+          fail(s, ErrorCode::invalid_number, "invalid TOML value");
+          return false;
+        }
+        scalar_token(s, start, C::number);
+      }
+    }
+    return true;
+  }
+  static auto parse_value(state_type& s, std::size_t depth) -> std::size_t {
     whitespace(s, false);
     s.scalar = {};
     if (s.pos == s.input.size()) {
@@ -800,94 +1243,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
             s.container(i).sealed = true;
       return node;
     }
-    if (at(s, '"') || at(s, '\'')) {
-      if (!string(s)) return absent;
-    } else {
-      while (s.pos < s.input.size() && !scalar_delimiter(s.input[s.pos]))
-        ++s.pos;
-      auto raw = s.input.substr(start, s.pos - start);
-      // RFC 3339 permits a single space between a full date and its time.
-      if (raw.size() == 10 && raw[4] == '-' && raw[7] == '-' && at(s, ' ') &&
-          s.input.size() - s.pos >= 9 && s.input[s.pos + 3] == ':') {
-        ++s.pos;
-        while (s.pos < s.input.size() &&
-               !scalar_delimiter(s.input[s.pos]))
-          ++s.pos;
-        raw = s.input.substr(start, s.pos - start);
-      }
-      std::int64_t decimal = 0;
-      if (plain_decimal(raw, decimal)) {
-        s.scalar = decimal;
-        scalar_token(s, start, C::number);
-      } else if (raw == "true" || raw == "false") {
-        s.scalar = raw == "true";
-        scalar_token(s, start, C::boolean);
-      } else if ((raw.size() >= 10 && raw[4] == '-' && raw[7] == '-') ||
-                 raw.find(':') != std::string_view::npos) {
-        if (!datetime(raw)) {
-          fail(s, ErrorCode::invalid_token, "invalid TOML date/time");
-          return absent;
-        }
-        scalar_token(s, start, C::datetime);
-      } else {
-        const int form = number_form(raw);
-        std::string clean_buf;
-        std::string_view clean = raw;
-        if (raw.find('_') != std::string_view::npos) {
-          clean_buf.reserve(raw.size());
-          for (char c : raw)
-            if (c != '_') clean_buf += c;
-          clean = clean_buf;
-        }
-        if (form > 0) {
-          std::string_view digits = clean;
-          if (form != 10)
-            digits.remove_prefix(2);
-          else if (!digits.empty() && digits[0] == '+')
-            digits.remove_prefix(1);
-          std::int64_t number = 0;
-          const auto result = std::from_chars(
-              digits.data(), digits.data() + digits.size(), number, form);
-          if (result.ec == std::errc::result_out_of_range) {
-            fail(s, ErrorCode::out_of_range, "TOML integer exceeds int64");
-            return absent;
-          }
-          if (result.ec != std::errc{} ||
-              result.ptr != digits.data() + digits.size()) {
-            fail(s, ErrorCode::invalid_number, "invalid TOML integer");
-            return absent;
-          }
-          s.scalar = number;
-        } else if (raw == "inf" || raw == "+inf" || raw == "-inf" ||
-                   raw == "nan" || raw == "+nan" || raw == "-nan") {
-          s.scalar = raw.ends_with("nan")
-                         ? std::numeric_limits<double>::quiet_NaN()
-                         : (raw.front() == '-'
-                                ? -std::numeric_limits<double>::infinity()
-                                : std::numeric_limits<double>::infinity());
-        } else if (form == -10) {
-          std::string_view digits = clean;
-          if (digits[0] == '+') digits.remove_prefix(1);
-          double number = 0;
-          const auto result = std::from_chars(
-              digits.data(), digits.data() + digits.size(), number);
-          if (result.ec == std::errc::result_out_of_range) {
-            fail(s, ErrorCode::out_of_range, "TOML float out of range");
-            return absent;
-          }
-          if (result.ec != std::errc{} ||
-              result.ptr != digits.data() + digits.size()) {
-            fail(s, ErrorCode::invalid_number, "invalid TOML float");
-            return absent;
-          }
-          s.scalar = number;
-        } else {
-          fail(s, ErrorCode::invalid_number, "invalid TOML value");
-          return absent;
-        }
-        scalar_token(s, start, C::number);
-      }
-    }
+    if (!parse_leaf(s, start)) return absent;
     Node node;
     node.token = s.token;
     node.scalar = s.scalar;
@@ -937,6 +1293,23 @@ struct DecodeSemanticScalar<toml::Reader<N>> {
     }
   }
 
+  template <class T, bool Floating, class Context>
+  auto decode_typed_number(const ScalarView&, const Context& ctx, T& out) const
+      -> bool {
+    if constexpr (!Floating) {
+      const auto& s = ctx.reader_state();
+      if (s.failure || !s.flat.active || s.token.type != TokenType::Scalar ||
+          s.token.context !=
+              static_cast<std::uint8_t>(detail::NativeContext::number))
+        return false;
+      const auto* value = std::get_if<std::int64_t>(&s.scalar);
+      if (value == nullptr || !std::in_range<T>(*value)) return false;
+      out = static_cast<T>(*value);
+      return true;
+    }
+    return false;
+  }
+
   template <class Elem, class Result>
   static auto try_read_typed_array(Reader& reader,
                                    typename Reader::state_type& s, Result& out)
@@ -945,6 +1318,7 @@ struct DecodeSemanticScalar<toml::Reader<N>> {
     if constexpr (Info::value) {
       using T = typename Info::info::elem_type;
       if constexpr (!Info::info::floating) {
+        if (s.flat.active) return reader.try_read_flat_array(s, out);
         if (s.failure || s.current >= s.nodes.size() ||
             s.token.type != TokenType::ArrayBegin)
           return false;
@@ -965,6 +1339,125 @@ struct DecodeSemanticScalar<toml::Reader<N>> {
         out = std::move(parsed);
         return true;
       }
+    }
+    return false;
+  }
+};
+// Opt in only constant unordered fields with exact built-in value pipelines.
+// In particular, cursor-observing callbacks never see the replay state.
+template <class T>
+struct TomlFlatCollection : std::false_type {};
+
+template <auto Scan, auto Collect, auto Store>
+struct TomlFlatCollection<Pipeline<Scan, Collect, Store>> {
+  template <class C>
+  struct CollectInfo : std::false_type {};
+  template <auto P>
+  struct CollectInfo<decode::detail::CollectImpl<P>> {
+    using C = decode::detail::CollectImpl<P>;
+    using row = typename C::container_type::value_type;
+    static constexpr bool value = []() -> bool {
+      if constexpr (detail::AsTryEntryTupleT<row>)
+        return std::same_as<
+            typename C::pipeline_type,
+            std::remove_cvref_t<decltype(scan::object | decode::to<row>)>>;
+      return false;
+    }();
+  };
+  using info = CollectInfo<std::remove_cvref_t<decltype(Collect)>>;
+  static constexpr bool value =
+      std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                   scan::detail::ScanArray> &&
+      std::same_as<std::remove_cvref_t<decltype(Store)>,
+                   store::detail::AssignImpl> &&
+      info::value;
+};
+
+template <class Pipe>
+inline constexpr bool toml_flat_builtin =
+    detail::IsOwnedTypedStringPipeline<Pipe>::value ||
+    detail::TypedNumArrayPipelineInfo<Pipe>::value ||
+    detail::TypedNumScalarPipeInfo<Pipe>::value ||
+    std::same_as<
+        Pipe, std::remove_cvref_t<decltype(scan::scalar | decode::typed_boolean |
+                                           store::once)>> ||
+    std::same_as<Pipe, std::remove_cvref_t<decltype(scan::scalar |
+                                                    decode::number<double> |
+                                                    store::assign)>>;
+
+template <class Pipe>
+struct TomlFlatOnce : std::false_type {};
+template <auto S, auto N>
+struct TomlFlatOnce<Pipeline<S, N, store::detail::OnceImpl{}>>
+    : std::bool_constant<detail::TypedNumScalarPipeInfo<
+          Pipeline<S, N, store::detail::AssignImpl{}>>::value> {};
+
+template <class Field, bool Root>
+consteval auto toml_flat_field() -> bool {
+  using F = std::remove_cvref_t<Field>;
+  if constexpr (detail::TryT<F>) {
+    using E = detail::try_base_t<F>;
+    if constexpr (detail::ConstKeyEntryT<E> && !detail::has_field_aliases_v<E>) {
+      using P = typename E::value_type::decoder_type;
+      if constexpr (Root && TomlFlatCollection<P>::value) {
+        using Row = typename TomlFlatCollection<P>::info::row;
+        using Tuple = decltype(detail::as_tuple(std::declval<Row&>()));
+        return []<class... RowField>(std::tuple<RowField...>*) -> bool {
+          return (toml_flat_field<RowField, false>() && ...);
+        }(static_cast<Tuple*>(nullptr));
+      }
+      return toml_flat_builtin<P> || TomlFlatOnce<P>::value;
+    }
+  }
+  return false;
+}
+template <class Field>
+consteval auto toml_flat_collection_field() -> bool {
+  using F = std::remove_cvref_t<Field>;
+  if constexpr (detail::TryT<F>) {
+    using E = detail::try_base_t<F>;
+    if constexpr (detail::ConstKeyEntryT<E>) {
+      return TomlFlatCollection<typename E::value_type::decoder_type>::value;
+    }
+  }
+  return false;
+}
+
+template <class T>
+consteval auto toml_flat_schema() -> bool {
+  if constexpr (detail::AsTryEntryTupleT<T>) {
+    using Tuple = decltype(detail::as_tuple(std::declval<T&>()));
+    return []<class... Field>(std::tuple<Field...>*) -> bool {
+      return (toml_flat_collection_field<Field>() || ...) &&
+             (toml_flat_field<Field, true>() && ...);
+    }(static_cast<Tuple*>(nullptr));
+  }
+  return false;
+}
+
+template <std::size_t N>
+struct EntryInput<toml::Reader<N>> {
+  using Reader = toml::Reader<N>;
+  template <class T>
+    requires(toml_flat_schema<T>())
+  auto prepare_document(Reader& reader, typename Reader::state_type& s,
+                        std::string_view in) const -> bool {
+    return reader.prepare_flat_document(s, in);
+  }
+  template <StringLiteral Key, class Value>
+  auto decode_matched(Value& value, Reader& reader,
+                      typename Reader::state_type& s) const -> bool {
+    using Info =
+        detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>;
+    if constexpr (Info::value) {
+      if constexpr (Info::is_once)
+        if (value.value().has_value()) return false;
+      return reader.try_read_flat_plain_string(s, [&](std::string_view plain) -> void {
+        if constexpr (Info::is_once)
+          value.value().emplace(plain);
+        else
+          value.value().assign(plain);
+      });
     }
     return false;
   }
