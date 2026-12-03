@@ -864,6 +864,61 @@ template <std::size_t N>
 struct DecodeBoolean<toml::Reader<N>> : detail::NativeDecodeBoolean {};
 template <std::size_t N>
 struct DecodeStringView<toml::Reader<N>> : detail::NativeDecodeStringView {};
+// Use the fully validated structural index to avoid a second scalar pipeline
+// dispatch for every plain typed integer array element. All other pipelines,
+// and input/type/range errors, use the ordinary reader unchanged.
+template <std::size_t N>
+struct DecodeSemanticScalar<toml::Reader<N>> {
+  using Reader = toml::Reader<N>;
+
+  template <class View, class Context, class T>
+  auto operator()(const View&, const Context& ctx, T& output) const -> bool {
+    if constexpr (requires {
+                    ctx.reader().read_semantic(ctx.reader_state(), output);
+                  }) {
+      return ctx.reader().read_semantic(ctx.reader_state(), output);
+    } else if constexpr (std::same_as<T, std::string>) {
+      return ctx.reader().read_string(ctx.reader_state(), output);
+    } else {
+      detail::report_reader_error(
+          ctx.reader(), ctx.reader_state(),
+          {ErrorCode::unsupported_type,
+           ctx.reader().current_token(ctx.reader_state()).offset,
+           "this format has no codec for this scalar type"});
+      return false;
+    }
+  }
+
+  template <class Elem, class Result>
+  static auto try_read_typed_array(Reader& reader,
+                                   typename Reader::state_type& s, Result& out)
+      -> bool {
+    using Info = detail::TypedNumScalarPipeInfo<typename Elem::decoder_type>;
+    if constexpr (Info::value) {
+      using T = typename Info::info::elem_type;
+      if constexpr (!Info::info::floating) {
+        if (s.failure || s.current >= s.nodes.size() ||
+            s.token.type != TokenType::ArrayBegin)
+          return false;
+        const auto& children = s.nodes[s.current].children;
+        Result parsed;
+        parsed.reserve(children.size());
+        for (auto id : children) {
+          const auto* number = std::get_if<std::int64_t>(&s.nodes[id].scalar);
+          if (number == nullptr || !std::in_range<T>(*number)) return false;
+          parsed.push_back(static_cast<T>(*number));
+        }
+        // Scalar children occupy exactly one event each. Leave the cursor on
+        // the closing token, as the generic element loop would.
+        s.cursor += children.size();
+        (void)reader.next_token(s);
+        out = std::move(parsed);
+        return true;
+      }
+    }
+    return false;
+  }
+};
 }  // namespace ext
 static_assert(ReaderConcept<toml::Reader<>>);
 }  // namespace hosq

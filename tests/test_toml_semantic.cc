@@ -234,6 +234,54 @@ TEST(TomlSemantic, TemporalValuesRespectRootKeyAndOutputLimits) {
   EXPECT_LE(limited.size(), 15u);
 }
 
+TEST(TomlSemantic, TypedIntegerArrayKeepsShuffledKeysAndNextToken) {
+  struct Doc {
+    types::Try<types::Array<"array", types::value::Int32>> array;
+    types::Try<types::Bool<"enabled">> enabled;
+    types::Try<types::String<"label">> label;
+  };
+  Doc doc;
+  ASSERT_TRUE(decode_document_into<toml::Reader<>>(
+                  doc,
+                  "enabled = true\narray = [ -2147483648, # min\n"
+                  "0x12, 1_000, +4, 2147483647, ]\nlabel = 'ok'")
+                  .is_ok());
+  ASSERT_TRUE((*doc.array).has_value());
+  EXPECT_EQ(doc.array->value(),
+            (std::vector<std::int32_t>{
+                std::numeric_limits<std::int32_t>::min(), 18, 1000, 4,
+                std::numeric_limits<std::int32_t>::max()}));
+  EXPECT_TRUE(*doc.enabled);
+  EXPECT_EQ(*doc.label, "ok");
+
+  Doc empty;
+  ASSERT_TRUE(decode_document_into<toml::Reader<>>(
+                  empty, "enabled = false\narray = []\nlabel = 'empty'")
+                  .is_ok());
+  ASSERT_TRUE((*empty.array).has_value());
+  EXPECT_TRUE(empty.array->value().empty());
+  EXPECT_EQ(*empty.label, "empty");
+}
+
+TEST(TomlSemantic, TypedIntegerArrayFallbackKeepsExactErrors) {
+  TemporalDocument<types::value::Array<types::value::Int32>> range;
+  const auto overflow = decode_temporal(range, "[1, 2147483648]");
+  EXPECT_EQ(overflow.code, ErrorCode::out_of_range);
+  EXPECT_EQ(overflow.offset, 12U);
+  EXPECT_EQ(overflow.detail, "numeric conversion would lose range or precision");
+
+  TemporalDocument<types::value::Array<types::value::Int32>> category;
+  const auto floating = decode_temporal(category, "[1, 2.0]");
+  EXPECT_EQ(floating.code, ErrorCode::type_mismatch);
+  EXPECT_EQ(floating.offset, 12U);
+  EXPECT_EQ(floating.detail, "expected integer category");
+
+  TemporalDocument<types::value::Array<types::value::Uint32>> unsigned_integer;
+  const auto negative = decode_temporal(unsigned_integer, "[1, -2]");
+  EXPECT_EQ(negative.code, ErrorCode::out_of_range);
+  EXPECT_EQ(negative.offset, 12U);
+}
+
 TEST(TomlSemantic, IntegralArrayWriterPreservesSeparatorsAndLimits) {
   struct Document {
     types::Array<"values", types::value::Int64> values;
