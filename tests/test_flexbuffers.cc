@@ -108,6 +108,41 @@ TEST(FlexBuffersReader, ProjectionSkipsUnknownNestedInConstantTime) {
   EXPECT_TRUE(decode_document_into<flexbuffers::Reader<>>(proj, ""));
 }
 
+TEST(FlexBuffersReader, VariableSignedArrayBulkAndMixedFallback) {
+  struct Doc {
+    types::Try<types::Array<"a", types::value::Int32>> a;
+  };
+  for (const auto low : {std::int32_t{-128}, std::int32_t{-32768},
+                         std::numeric_limits<std::int32_t>::min()}) {
+    const std::vector<std::int32_t> values{low, -3, -2, -1, 0, 1, 2, 7, 8};
+    Doc src;
+    *src.a = values;
+    std::string raw;
+    flexbuffers::Writer<> writer(raw);
+    ASSERT_TRUE(encode_into(src, writer));
+    Doc dst;
+    const auto err = decode_document_into<flexbuffers::Reader<>>(dst, raw);
+    ASSERT_FALSE(err) << err.detail;
+    EXPECT_EQ(*dst.a, values);
+  }
+
+  std::string raw;
+  flexbuffers::Writer<> writer(raw);
+  ASSERT_TRUE(writer.write({0, TokenType::ObjectBegin, 0}).empty());
+  ASSERT_TRUE(writer.write_string("a"));
+  ASSERT_TRUE(writer.write({0, TokenType::ArrayBegin, 0}).empty());
+  for (int i = -4; i < 4; ++i) ASSERT_TRUE(writer.write_number(i));
+  ASSERT_TRUE(writer.write_number(std::uint32_t{99}));
+  ASSERT_TRUE(writer.write({0, TokenType::ArrayEnd, 0}).empty());
+  ASSERT_TRUE(writer.write({0, TokenType::ObjectEnd, 0}).empty());
+  ASSERT_TRUE(writer.write({0, TokenType::End, 0}).empty());
+  Doc mixed;
+  const auto err = decode_document_into<flexbuffers::Reader<>>(mixed, raw);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*mixed.a,
+            (std::vector<std::int32_t>{-4, -3, -2, -1, 0, 1, 2, 3, 99}));
+}
+
 TEST(FlexBuffersWriter, BinaryBlobRoundTrip) {
   struct BlobDoc {
     types::Bytes<"bin"> bin;

@@ -541,7 +541,41 @@ struct EntryInput<flexbuffers::Reader<N>> {
       vec.reserve(static_cast<std::size_t>(len));
       if (ftype == 10) {
         const std::size_t tbase = vpos + static_cast<std::size_t>(len) * child_w;
-        for (std::size_t i = 0; i < len; ++i) {
+        bool converted = false;
+        if constexpr (!is_float && std::signed_integral<ElemT> &&
+                      std::endian::native == std::endian::little) {
+          if (len >= 8 && child_w <= sizeof(ElemT) && child_w <= 4) {
+            bool all_signed = true;
+            for (std::size_t i = 0; i < len; ++i)
+              all_signed &= (base[tbase + i] >> 2) == 1;
+            if (all_signed) {
+              vec.resize(static_cast<std::size_t>(len));
+              const auto convert = [&]<class Source>() {
+                for (std::size_t i = 0; i < len; ++i) {
+                  Source value;
+                  std::memcpy(&value, base + vpos + i * sizeof(Source),
+                              sizeof(Source));
+                  vec[i] = static_cast<ElemT>(value);
+                }
+              };
+              switch (child_w) {
+                case 1:
+                  convert.template operator()<std::int8_t>();
+                  break;
+                case 2:
+                  convert.template operator()<std::int16_t>();
+                  break;
+                case 4:
+                  convert.template operator()<std::int32_t>();
+                  break;
+                default:
+                  break;
+              }
+              converted = true;
+            }
+          }
+        }
+        for (std::size_t i = 0; !converted && i < len; ++i) {
           const unsigned ef = base[tbase + i] >> 2;
           const unsigned char* ep = base + vpos + i * child_w;
           if constexpr (is_float) {
