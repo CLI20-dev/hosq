@@ -671,6 +671,22 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     return offset_hour >= 0 && offset_hour <= 23 && offset_minute >= 0 &&
            offset_minute <= 59;
   }
+  // Plain decimal integers can use the conversion as their digit check.
+  // Leave leading zeroes, underscores, suffixes, and overflows to the
+  // ordinary grammar so acceptance and error precedence are unchanged.
+  static auto plain_decimal(std::string_view text, std::int64_t& number)
+      -> bool {
+    if (text.empty()) return false;
+    auto digits = text;
+    if (text[0] == '+' || text[0] == '-') digits.remove_prefix(1);
+    if (digits.empty() || digits[0] < '0' || digits[0] > '9' ||
+        (digits[0] == '0' && digits.size() != 1))
+      return false;
+    if (text[0] == '+') text.remove_prefix(1);
+    const auto* end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, number);
+    return result.ec == std::errc{} && result.ptr == end;
+  }
   static auto parse_value(state_type& s, std::size_t depth) -> std::size_t {
     using C = detail::NativeContext;
     whitespace(s, false);
@@ -739,7 +755,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           ++s.pos;
         raw = s.input.substr(start, s.pos - start);
       }
-      if (raw == "true" || raw == "false") {
+      std::int64_t decimal = 0;
+      if (plain_decimal(raw, decimal)) {
+        s.scalar = decimal;
+        scalar_token(s, start, C::number);
+      } else if (raw == "true" || raw == "false") {
         s.scalar = raw == "true";
         scalar_token(s, start, C::boolean);
       } else if ((raw.size() >= 10 && raw[4] == '-' && raw[7] == '-') ||
