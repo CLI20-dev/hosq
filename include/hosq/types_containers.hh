@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hosq/pipeline/typed_containers.hh"
+#include "hosq/pipeline/variant.hh"
 #include "hosq/types_field.hh"
 
 namespace hosq::types::value {
@@ -25,6 +26,14 @@ template <hosq::detail::ElemT E>
 using Optional = Elem<decode::optional<E> | store::assign,
                       step<encode::detail::TypedOptionalImpl<E>>>;
 
+/// A variant of candidate Elem or aggregate schemas, tried in declaration order
+/// and stored as std::variant<...>.
+template <class... Candidates>
+  requires(sizeof...(Candidates) > 0 &&
+           (hosq::detail::EntryCodecT<Candidates> && ...))
+using Variant = Elem<decode::variant<Candidates...> | store::assign,
+                     encode::variant<Candidates...>>;
+
 }  // namespace hosq::types::value
 
 namespace hosq::types {
@@ -48,5 +57,13 @@ template <StringLiteral K, hosq::detail::ElemT E, auto... Opts>
 using Optional = detail::OnceField<K, step<decode::detail::TypedValueImpl<E>>,
                                    step<encode::detail::TypedOptionalImpl<E>>,
                                    allow_missing, Opts...>;
+
+/// A named variant field accepting any of Candidates... in declaration order.
+template <StringLiteral K, class... Candidates>
+  requires(sizeof...(Candidates) > 0 &&
+           (hosq::detail::EntryCodecT<Candidates> && ...))
+using Variant = detail::OnceField<
+    K, decode::variant<Candidates...>,
+    step<encode::detail::TypedOptionalImpl<value::Variant<Candidates...>>>>;
 
 }  // namespace hosq::types
