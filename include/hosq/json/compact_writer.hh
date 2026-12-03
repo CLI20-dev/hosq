@@ -281,9 +281,13 @@ class CompactWriter {
 
   template <class Field>
   static consteval std::size_t record_field_bound() {
+    using F = compact_detail::record_field_t<Field>;
     constexpr auto value =
-        record_value_bound<typename Field::value_type::storage_type>();
-    constexpr auto name = Field::key_literal.view();
+        compact_detail::RecordIntegers<
+            CompactWriter, typename F::value_type::encoder_type>::value
+            ? 2
+            : record_value_bound<typename F::value_type::storage_type>();
+    constexpr auto name = F::key_literal.view();
     if constexpr (value == 0 ||
                   string_codec::copyable_prefix<false>(name) != name.size())
       return 0;
@@ -324,18 +328,47 @@ class CompactWriter {
     return true;
   }
 
+  template <class T>
+  static auto append_record_integers(char*& cur, std::size_t& extra,
+                                     const T& value) -> bool {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+      return value && append_record_integers(cur, extra, *value);
+    } else {
+      constexpr auto width = record_value_bound<typename T::value_type>() + 1;
+      if (value.size() > extra / width) return false;
+      *cur++ = '[';
+      const char* const begin = cur;
+      bool comma = false;
+      for (auto item : value) {
+        if (comma) *cur++ = ',';
+        cur = std::to_chars(cur, cur + width - 1, item).ptr;
+        comma = true;
+      }
+      extra -= static_cast<std::size_t>(cur - begin);
+      *cur++ = ']';
+      return true;
+    }
+  }
+
   template <class Field>
   static bool append_record_field(char*& cur, std::size_t& extra,
                                   const Field& field) {
-    static constexpr auto name = Field::key_literal;
-    if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value) {
+    using F = compact_detail::record_field_t<Field>;
+    static constexpr auto name = F::key_literal;
+    if constexpr (::hosq::detail::IsOmitAbsentField<F>::value) {
       if (!(*field).has_value()) return true;
     }
     *cur++ = '"';
     cur = std::copy_n(name.data(), name.size(), cur);
     *cur++ = '"';
     *cur++ = ':';
-    if (!append_record_value(cur, extra, *field)) return false;
+    if constexpr (compact_detail::RecordIntegers<
+                      CompactWriter,
+                      typename F::value_type::encoder_type>::value) {
+      if (!append_record_integers(cur, extra, *field)) return false;
+    } else {
+      if (!append_record_value(cur, extra, *field)) return false;
+    }
     *cur++ = ',';
     return true;
   }
@@ -350,9 +383,17 @@ class CompactWriter {
       else
         return std::size_t{0};
     }(std::type_identity<Fields>{});
+    constexpr auto extra_depth =
+        []<class... F>(std::type_identity<std::tuple<F...>>) {
+          return std::size_t{
+              (compact_detail::RecordIntegers<
+                   CompactWriter, typename compact_detail::record_field_t<
+                                      F>::value_type::encoder_type>::value ||
+               ...)};
+        }(std::type_identity<Fields>{});
     if (fixed && !rows.empty() && rows.size() <= 4 && depth_ == 0 &&
         !root_written_ && !finished_ && !pending_.active &&
-        !error_.has_error() && MaxDepth >= 2) {
+        !error_.has_error() && MaxDepth >= 2 + extra_depth) {
       const auto start = output_.size();
       const auto room =
           std::min(rows.size() * (fixed + 64) + 2, output_.max_size() - start);
@@ -395,7 +436,8 @@ class CompactWriter {
     }
     (void)write({0, TokenType::ArrayBegin, 0});
     if (error_) return;
-    while (fixed && !rows.empty() && depth_ < MaxDepth) {
+    std::size_t index = 0;
+    while (fixed && !rows.empty() && MaxDepth - depth_ > extra_depth) {
       const auto start = output_.size();
       const auto room = std::min(std::min(rows.size(), std::size_t{256}) * 128,
                                  output_.max_size() - start);
@@ -431,17 +473,30 @@ class CompactWriter {
       if (count) {
         frame().has_value = true;
         rows = rows.subspan(count);
+        index += count;
       } else {
         // Replay only the uncommitted row, preserving errors and partial
         // output. Later rows can still use the schema-specific writer.
-        if (!::hosq::detail::encode_native_value(rows.front(), *this)) return;
+        if (!hosq::encode_at(
+                *this, [&] { return PathSegment::element(index); },
+                [&] {
+                  return ::hosq::detail::encode_native_value(rows.front(),
+                                                             *this);
+                }))
+          return;
         rows = rows.subspan(1);
+        ++index;
       }
     }
     // Handle unsupported schemas and report nesting errors in the ordinary
     // writer.
-    for (const Row& row : rows)
-      if (!::hosq::detail::encode_native_value(row, *this)) return;
+    for (const Row& row : rows) {
+      if (!hosq::encode_at(
+              *this, [&] { return PathSegment::element(index); },
+              [&] { return ::hosq::detail::encode_native_value(row, *this); }))
+        return;
+      ++index;
+    }
     (void)write({0, TokenType::ArrayEnd, 0});
   }
 

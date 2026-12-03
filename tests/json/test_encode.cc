@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include "hosq/hosq.hh"
 #include "hosq/json/compact_writer.hh"
@@ -116,4 +118,108 @@ TEST(EncodeJson, CanEncodeIntoExistingWriterStream) {
   ASSERT_FALSE(writer.error().has_error());
 
   EXPECT_EQ(output, R"([{"id":1,"name":"Bob","age":41}])");
+}
+
+namespace {
+
+struct IntegerArrayRecord {
+  Try<types::String<"name">> name;
+  Try<types::Array<"ints", types::value::Int32>> ints;
+};
+
+template <class Row>
+using Rows = Elem<scan::array | decode::collect<scan::object | decode::to<Row>> |
+                      store::assign,
+                  encode::value>;
+
+struct EncodeFortyTwo {
+  template <class Ctx>
+  auto operator()(std::int32_t, Ctx& ctx) const -> void {
+    (void)write_scalar(ctx.writer(), "42", JTC::literal);
+  }
+};
+
+}  // namespace
+
+TEST(EncodeJson, RecordCursorMatchesTokenWriterWithRaggedIntegerArrays) {
+  Rows<IntegerArrayRecord> rows;
+  for (const int length : {0, 1, 23, 75, 1200, 0}) {
+    IntegerArrayRecord row;
+    *row.name = length == 75 ? "escape\n and \"quote\"" : "short";
+    *row.ints = std::vector<std::int32_t>(length, -10000);
+    if (length == 23)
+      row.ints->value().back() = std::numeric_limits<std::int32_t>::min();
+    rows.value().push_back(std::move(row));
+  }
+  std::string specialized;
+  json::CompactWriter writer{specialized};
+  ASSERT_TRUE(encode_into(rows, writer));
+  std::string generic;
+  json::CompactWriter token_writer{generic};
+  ASSERT_TRUE(hosq::detail::encode_native_value(rows.value(), token_writer));
+  EXPECT_EQ(specialized, generic);
+}
+
+TEST(EncodeJson, RecordIntegerArrayRetainsArrayDepthAndFailurePath) {
+  Rows<IntegerArrayRecord> rows;
+  rows.value().resize(1);
+  *rows.value().front().name = "here";
+  *rows.value().front().ints = std::vector<std::int32_t>{1};
+  std::string specialized;
+  json::CompactWriter<2> writer{specialized};
+  EXPECT_FALSE(encode_into(rows, writer));
+  std::string generic;
+  json::CompactWriter<2> token_writer{generic};
+  EXPECT_FALSE(hosq::detail::encode_native_value(rows.value(), token_writer));
+  EXPECT_EQ(writer.error().code, ErrorCode::depth_limit_exceeded);
+  EXPECT_EQ(writer.error().path, token_writer.error().path);
+  EXPECT_EQ(writer.error().offset, token_writer.error().offset);
+  EXPECT_EQ(specialized, generic);
+}
+
+TEST(EncodeJson, RecordIntegerArrayRetainsInvalidStringAndFailurePath) {
+  Rows<IntegerArrayRecord> rows;
+  rows.value().resize(2);
+  *rows.value()[0].name = "valid";
+  *rows.value()[0].ints = std::vector<std::int32_t>{1};
+  *rows.value()[1].name = std::string(1, static_cast<char>(0xFF));
+  *rows.value()[1].ints = std::vector<std::int32_t>{2};
+
+  std::string specialized;
+  json::CompactWriter writer{specialized};
+  EXPECT_FALSE(encode_into(rows, writer));
+  std::string generic;
+  json::CompactWriter token_writer{generic};
+  EXPECT_FALSE(hosq::detail::encode_native_value(rows.value(), token_writer));
+  EXPECT_EQ(writer.error().code, ErrorCode::invalid_utf8);
+  EXPECT_EQ(writer.error().path, token_writer.error().path);
+  EXPECT_EQ(writer.error().offset, token_writer.error().offset);
+  EXPECT_EQ(specialized, generic);
+}
+
+TEST(EncodeJson, RecordArrayStillRunsCustomIntegerElementEncoder) {
+  using Custom =
+      Elem<scan::scalar | decode::number<std::int32_t> | store::assign,
+           step<EncodeFortyTwo>>;
+  struct Record {
+    Try<types::Array<"ints", Custom>> ints;
+  };
+  Rows<Record> rows;
+  rows.value().resize(1);
+  *rows.value()[0].ints = std::vector<std::int32_t>{1, 2};
+  std::string output;
+  json::CompactWriter writer{output};
+  ASSERT_TRUE(encode_into(rows, writer));
+  EXPECT_EQ(output, R"([{"ints":[42,42]}])");
+}
+
+TEST(EncodeJson, RecordArraySnapshotsStringAliasedWithOutput) {
+  Rows<IntegerArrayRecord> rows;
+  rows.value().resize(1);
+  *rows.value()[0].name = "start";
+  *rows.value()[0].ints = std::vector<std::int32_t>{-1, 2};
+  std::string& output = rows.value()[0].name->value();
+  json::CompactWriter writer{output};
+  ASSERT_TRUE(encode_into(rows, writer));
+  EXPECT_EQ(output, R"(start[{"name":"start","ints":[-1,2]}])");
 }
