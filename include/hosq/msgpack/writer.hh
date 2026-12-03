@@ -22,10 +22,12 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 
  public:
   explicit Writer(std::string& output) : Base(output) {}
+  ~Writer() { flush(); }
   auto check_string_size(std::size_t n) -> bool {
     if (n > 0xffffffffULL || n > MaxOutput)
-      return this->fail(ErrorCode::output_too_large,
-                        "MessagePack string length exceeds uint32/output limit");
+      return fail_flushed(
+          ErrorCode::output_too_large,
+          "MessagePack string length exceeds uint32/output limit");
     return true;
   }
   auto write_string(std::string_view value) -> bool {
@@ -43,13 +45,18 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if (!this->ready() || !check_string_size(view.size()) || !before_value())
       return false;
     if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
-      return this->fail(ErrorCode::invalid_utf8,
-                        "writer string must be valid UTF-8");
+      return fail_flushed(ErrorCode::invalid_utf8,
+                          "writer string must be valid UTF-8");
     }
     if constexpr (view.size() <= 31) {
-      if (!this->room(1 + view.size())) return false;
-      this->output_.push_back(static_cast<char>(0xa0 + view.size()));
-      this->output_.append(view);
+      static constexpr auto kEncoded = []() {
+        constexpr auto v = Name.view();
+        std::array<char, 1 + v.size()> buf{};
+        buf[0] = static_cast<char>(0xa0 + v.size());
+        for (std::size_t i = 0; i < v.size(); ++i) buf[1 + i] = v[i];
+        return buf;
+      }();
+      if (!put_bytes(kEncoded.data(), kEncoded.size())) return false;
       return after_value();
     }
     return write_string_unaliased(view);
@@ -59,68 +66,89 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   auto write_number(T value) -> bool {
     if (!this->ready() || !before_value()) return false;
     if constexpr (sizeof(T) > 8)
-      return this->fail(
+      return fail_flushed(
           ErrorCode::unsupported_type,
           "MessagePack integers wider than 64 bits are unsupported");
+    char buf[9];
+    std::size_t len = 0;
     if constexpr (std::is_signed_v<T>) {
       if (value < 0) {
         const auto v = static_cast<std::int64_t>(value);
         if (v >= -32) {
-          if (!this->byte(static_cast<unsigned char>(v))) return false;
+          buf[0] = static_cast<char>(static_cast<unsigned char>(v));
+          len = 1;
+        } else if (v >= -128) {
+          buf[0] = static_cast<char>(0xd0);
+          buf[1] = static_cast<char>(static_cast<std::int8_t>(v));
+          len = 2;
+        } else if (v >= -32768) {
+          buf[0] = static_cast<char>(0xd1);
+          store_be16(buf + 1, static_cast<std::uint16_t>(v));
+          len = 3;
+        } else if (v >= std::numeric_limits<std::int32_t>::min()) {
+          buf[0] = static_cast<char>(0xd2);
+          store_be32(buf + 1, static_cast<std::uint32_t>(v));
+          len = 5;
         } else {
-          const unsigned width = v >= -128     ? 1
-                                 : v >= -32768 ? 2
-                                 : v >= std::numeric_limits<std::int32_t>::min()
-                                     ? 4
-                                     : 8;
-          const unsigned marker = width == 1   ? 0xd0
-                                  : width == 2 ? 0xd1
-                                  : width == 4 ? 0xd2
-                                               : 0xd3;
-          if (!this->byte(marker) ||
-              !this->integer_bytes(static_cast<std::uint64_t>(v), width))
-            return false;
+          buf[0] = static_cast<char>(0xd3);
+          store_be64(buf + 1, static_cast<std::uint64_t>(v));
+          len = 9;
         }
+        if (!put_bytes(buf, len)) return false;
         return after_value();
       }
     }
     const auto v = static_cast<std::uint64_t>(value);
     if (v <= 127) {
-      if (!this->byte(static_cast<unsigned>(v))) return false;
+      buf[0] = static_cast<char>(v);
+      len = 1;
+    } else if (v <= 255) {
+      buf[0] = static_cast<char>(0xcc);
+      buf[1] = static_cast<char>(v);
+      len = 2;
+    } else if (v <= 65535) {
+      buf[0] = static_cast<char>(0xcd);
+      store_be16(buf + 1, static_cast<std::uint16_t>(v));
+      len = 3;
+    } else if (v <= 0xffffffffULL) {
+      buf[0] = static_cast<char>(0xce);
+      store_be32(buf + 1, static_cast<std::uint32_t>(v));
+      len = 5;
     } else {
-      const unsigned width = v <= 255             ? 1
-                             : v <= 65535         ? 2
-                             : v <= 0xffffffffULL ? 4
-                                                  : 8;
-      const unsigned marker = width == 1   ? 0xcc
-                              : width == 2 ? 0xcd
-                              : width == 4 ? 0xce
-                                           : 0xcf;
-      if (!this->byte(marker) || !this->integer_bytes(v, width)) return false;
+      buf[0] = static_cast<char>(0xcf);
+      store_be64(buf + 1, v);
+      len = 9;
     }
+    if (!put_bytes(buf, len)) return false;
     return after_value();
   }
   template <std::floating_point T>
   auto write_number(T value) -> bool {
     if (!this->ready() || !before_value()) return false;
     if constexpr (std::same_as<T, float>) {
-      if (!this->byte(0xca) ||
-          !this->integer_bytes(std::bit_cast<std::uint32_t>(value), 4))
-        return false;
+      char buf[5];
+      buf[0] = static_cast<char>(0xca);
+      store_be32(buf + 1, std::bit_cast<std::uint32_t>(value));
+      if (!put_bytes(buf, 5)) return false;
     } else {
       double converted;
-      if (!this->binary_double(value, converted) || !this->byte(0xcb) ||
-          !this->integer_bytes(std::bit_cast<std::uint64_t>(converted), 8))
+      if (!this->binary_double(value, converted)) {
+        flush();
         return false;
+      }
+      char buf[9];
+      buf[0] = static_cast<char>(0xcb);
+      store_be64(buf + 1, std::bit_cast<std::uint64_t>(converted));
+      if (!put_bytes(buf, 9)) return false;
     }
     return after_value();
   }
   auto write_boolean(bool value) -> bool {
-    return this->ready() && before_value() && this->byte(value ? 0xc3 : 0xc2) &&
+    return this->ready() && before_value() && put_byte(value ? 0xc3 : 0xc2) &&
            after_value();
   }
   auto write_null() -> bool {
-    return this->ready() && before_value() && this->byte(0xc0) && after_value();
+    return this->ready() && before_value() && put_byte(0xc0) && after_value();
   }
   auto write_binary(BytesView value) -> bool {
     if (!this->ready() || !check_string_size(value.size()) || !before_value())
@@ -128,10 +156,11 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     const auto sv = value.as_string_view();
     if (this->aliases_output(sv)) [[unlikely]] {
       const std::string copy(sv);
-      return sized_marker(0xc4, copy.size()) && this->append(copy) &&
-             after_value();
+      return sized_marker(0xc4, copy.size()) &&
+             put_bytes(copy.data(), copy.size()) && after_value();
     }
-    return sized_marker(0xc4, sv.size()) && this->append(sv) && after_value();
+    return sized_marker(0xc4, sv.size()) && put_bytes(sv.data(), sv.size()) &&
+           after_value();
   }
   auto write_extension(std::int8_t type, BytesView value) -> bool {
     if (!this->ready() || !check_string_size(value.size()) || !before_value())
@@ -200,13 +229,14 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   void write_structure(TokenType type) {
     if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
       if (depth_ >= MaxDepth) {
-        this->fail(ErrorCode::depth_limit_exceeded, "MessagePack writer depth");
+        (void)fail_flushed(ErrorCode::depth_limit_exceeded,
+                           "MessagePack writer depth");
         return;
       }
       if (!before_value()) return;
       const bool map = type == TokenType::ObjectBegin;
-      const auto start = this->output_.size();
-      if (!this->byte(map ? 0x80 : 0x90)) return;
+      const auto start = logical_size();
+      if (!put_byte(map ? 0x80 : 0x90)) return;
       frames_[depth_++] = Frame{map, true, 0, start};
       return;
     }
@@ -214,15 +244,20 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       const bool map = type == TokenType::ObjectEnd;
       if (depth_ == 0 || frames_[depth_ - 1].map != map ||
           (map && !frames_[depth_ - 1].key)) {
-        this->fail(ErrorCode::invalid_state,
-                   "mismatched or incomplete MessagePack container");
+        (void)fail_flushed(ErrorCode::invalid_state,
+                           "mismatched or incomplete MessagePack container");
         return;
       }
       const auto frame = frames_[--depth_];
       if (frame.count <= 15) {
-        this->output_[frame.header] =
-            static_cast<char>((map ? 0x80 : 0x90) + frame.count);
+        const char marker = static_cast<char>((map ? 0x80 : 0x90) + frame.count);
+        if (frame.header >= this->output_.size()) {
+          buf_[frame.header - this->output_.size()] = marker;
+        } else {
+          this->output_[frame.header] = marker;
+        }
       } else {
+        flush();
         const unsigned n = frame.count <= 65535 ? 2 : 4;
         char header[5];
         header[0] = static_cast<char>(map ? (n == 2 ? 0xde : 0xdf)
@@ -237,25 +272,102 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     }
     if (type == TokenType::End) {
       if (depth_ != 0 || !root_) {
-        this->fail(ErrorCode::invalid_state, "unfinished MessagePack document");
+        (void)fail_flushed(ErrorCode::invalid_state,
+                           "unfinished MessagePack document");
         return;
       }
+      flush();
       this->finished_ = true;
       return;
     }
-    this->fail(ErrorCode::invalid_token, "unexpected MessagePack writer token");
+    (void)fail_flushed(ErrorCode::invalid_token,
+                       "unexpected MessagePack writer token");
   }
 
  private:
+  auto logical_size() const noexcept -> std::size_t {
+    return this->output_.size() + buf_len_;
+  }
+  void flush() {
+    if (buf_len_ != 0) {
+      this->output_.append(buf_.data(), buf_len_);
+      buf_len_ = 0;
+    }
+  }
+  auto fail_flushed(ErrorCode code, std::string_view why) -> bool {
+    flush();
+    return this->fail(code, why);
+  }
+  auto has_room(std::size_t count) -> bool {
+    const auto cur = logical_size();
+    const auto limit = MaxOutput < this->output_.max_size()
+                           ? MaxOutput
+                           : this->output_.max_size();
+    if (cur > limit || count > limit - cur) [[unlikely]]
+      return fail_flushed(ErrorCode::output_too_large, "writer output limit");
+    return true;
+  }
+  auto put_byte(unsigned value) -> bool {
+    if (!has_room(1)) [[unlikely]]
+      return false;
+    if (buf_len_ == buf_.size()) [[unlikely]]
+      flush();
+    buf_[buf_len_++] = static_cast<char>(value);
+    return true;
+  }
+  auto put_bytes(const char* data, std::size_t n) -> bool {
+    if (!has_room(n)) [[unlikely]]
+      return false;
+    if (buf_len_ + n <= buf_.size()) [[likely]] {
+      if (n != 0) std::memcpy(buf_.data() + buf_len_, data, n);
+      buf_len_ += n;
+      return true;
+    }
+    flush();
+    if (n <= buf_.size()) {
+      std::memcpy(buf_.data(), data, n);
+      buf_len_ = n;
+    } else {
+      this->output_.append(data, n);
+    }
+    return true;
+  }
+  static void store_be16(char* dst, std::uint16_t v) noexcept {
+    if constexpr (std::endian::native == std::endian::little) {
+      v = static_cast<std::uint16_t>((v >> 8) | (v << 8));
+    }
+    std::memcpy(dst, &v, 2);
+  }
+  static void store_be32(char* dst, std::uint32_t v) noexcept {
+    if constexpr (std::endian::native == std::endian::little) {
+      v = ((v & 0x000000ffU) << 24) | ((v & 0x0000ff00U) << 8) |
+          ((v & 0x00ff0000U) >> 8) | ((v & 0xff000000U) >> 24);
+    }
+    std::memcpy(dst, &v, 4);
+  }
+  static void store_be64(char* dst, std::uint64_t v) noexcept {
+    if constexpr (std::endian::native == std::endian::little) {
+      v = ((v & 0x00000000000000ffULL) << 56) |
+          ((v & 0x000000000000ff00ULL) << 40) |
+          ((v & 0x0000000000ff0000ULL) << 24) |
+          ((v & 0x00000000ff000000ULL) << 8) |
+          ((v & 0x000000ff00000000ULL) >> 8) |
+          ((v & 0x0000ff0000000000ULL) >> 24) |
+          ((v & 0x00ff000000000000ULL) >> 40) |
+          ((v & 0xff00000000000000ULL) >> 56);
+    }
+    std::memcpy(dst, &v, 8);
+  }
   auto write_string_unaliased(std::string_view value) -> bool {
     if (value.size() <= 31) {
-      if (!this->room(1 + value.size())) return false;
-      this->output_.push_back(static_cast<char>(0xa0 + value.size()));
-      this->output_.append(value);
+      char buf[32];
+      buf[0] = static_cast<char>(0xa0 + value.size());
+      if (!value.empty()) std::memcpy(buf + 1, value.data(), value.size());
+      if (!put_bytes(buf, 1 + value.size())) return false;
       return after_value();
     }
-    return sized_marker(0xd9, value.size()) && this->append(value) &&
-           after_value();
+    return sized_marker(0xd9, value.size()) &&
+           put_bytes(value.data(), value.size()) && after_value();
   }
   auto write_extension_unaliased(std::int8_t type, std::string_view sv) -> bool {
     unsigned fixed = 0;
@@ -279,20 +391,21 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
         break;
     }
     if (fixed) {
-      if (!this->byte(fixed)) return false;
+      if (!put_byte(fixed)) return false;
     } else if (!sized_marker(0xc7, sv.size()))
       return false;
-    return this->byte(static_cast<unsigned char>(type)) && this->append(sv) &&
-           after_value();
+    return put_byte(static_cast<unsigned char>(type)) &&
+           put_bytes(sv.data(), sv.size()) && after_value();
   }
   auto before_value() -> bool {
     if (depth_ == 0 && root_)
-      return this->fail(ErrorCode::invalid_state,
-                        "MessagePack root already written");
+      return fail_flushed(ErrorCode::invalid_state,
+                          "MessagePack root already written");
     return true;
   }
   auto after_value() -> bool {
     if (depth_ == 0) {
+      flush();
       root_ = true;
       return true;
     }
@@ -302,19 +415,32 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       if (!f.key) return true;
     }
     if (f.count == 0xffffffffULL)
-      return this->fail(ErrorCode::output_too_large,
-                        "MessagePack container count exceeds uint32");
+      return fail_flushed(ErrorCode::output_too_large,
+                          "MessagePack container count exceeds uint32");
     ++f.count;
     return true;
   }
   auto sized_marker(unsigned base, std::size_t n) -> bool {
-    const unsigned width = n <= 255 ? 1 : n <= 65535 ? 2 : 4;
-    return this->byte(base + (width == 1   ? 0
-                              : width == 2 ? 1
-                                           : 2)) &&
-           this->integer_bytes(n, width);
+    char buf[5];
+    std::size_t len = 0;
+    if (n <= 255) {
+      buf[0] = static_cast<char>(base);
+      buf[1] = static_cast<char>(n);
+      len = 2;
+    } else if (n <= 65535) {
+      buf[0] = static_cast<char>(base + 1);
+      store_be16(buf + 1, static_cast<std::uint16_t>(n));
+      len = 3;
+    } else {
+      buf[0] = static_cast<char>(base + 2);
+      store_be32(buf + 1, static_cast<std::uint32_t>(n));
+      len = 5;
+    }
+    return put_bytes(buf, len);
   }
-  std::array<Frame, MaxDepth> frames_{};
+  std::array<char, 4096> buf_;
+  std::size_t buf_len_ = 0;
+  std::array<Frame, MaxDepth> frames_;
   std::size_t depth_ = 0;
   bool root_ = false;
 };

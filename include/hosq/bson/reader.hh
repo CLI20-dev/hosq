@@ -351,6 +351,55 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 };
 }  // namespace hosq::bson
 namespace hosq::bson::detail {
+struct ArrayIndexEntry {
+  char text[4];
+  std::uint8_t len;
+};
+
+inline constexpr auto kArrayIndexTable = []() {
+  std::array<ArrayIndexEntry, 1000> table{};
+  for (std::size_t i = 0; i < 1000; ++i) {
+    if (i < 10) {
+      table[i].text[0] = static_cast<char>('0' + i);
+      table[i].text[1] = '\0';
+      table[i].len = 1;
+    } else if (i < 100) {
+      table[i].text[0] = static_cast<char>('0' + (i / 10));
+      table[i].text[1] = static_cast<char>('0' + (i % 10));
+      table[i].text[2] = '\0';
+      table[i].len = 2;
+    } else {
+      table[i].text[0] = static_cast<char>('0' + (i / 100));
+      table[i].text[1] = static_cast<char>('0' + ((i / 10) % 10));
+      table[i].text[2] = static_cast<char>('0' + (i % 10));
+      table[i].text[3] = '\0';
+      table[i].len = 3;
+    }
+  }
+  return table;
+}();
+
+inline auto match_array_index(const char*& p, const char* limit,
+                              std::size_t index) noexcept -> bool {
+  if (index < kArrayIndexTable.size()) [[likely]] {
+    const auto& e = kArrayIndexTable[index];
+    const std::size_t n = static_cast<std::size_t>(e.len) + 1;
+    if (static_cast<std::size_t>(limit - p) < n ||
+        std::memcmp(p, e.text, n) != 0)
+      return false;
+    p += n;
+    return true;
+  }
+  char digits[32];
+  const auto res = std::to_chars(digits, digits + sizeof(digits) - 1, index);
+  *res.ptr = '\0';
+  const std::size_t n = static_cast<std::size_t>(res.ptr - digits) + 1;
+  if (static_cast<std::size_t>(limit - p) < n || std::memcmp(p, digits, n) != 0)
+    return false;
+  p += n;
+  return true;
+}
+
 inline auto load_le32(const char* p) noexcept -> std::uint32_t {
   if constexpr (std::endian::native == std::endian::little) {
     std::uint32_t v;
@@ -447,7 +496,7 @@ struct EntryInput<bson::Reader<N>> {
 
   template <class Value>
   static auto try_decode_local(Value& value, unsigned marker, const char*& p,
-                               const char* limit) -> bool {
+                               const char* limit, std::size_t depth) -> bool {
     using Dec = typename Value::decoder_type;
     using Storage = typename Value::storage_type;
     auto read_int = [&](auto& out) -> bool {
@@ -494,6 +543,72 @@ struct EntryInput<bson::Reader<N>> {
       p = body + n;
       return true;
     };
+
+    if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::value) {
+      std::string_view sv;
+      if (!read_str(sv)) return false;
+      if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::is_once) {
+        if (value.value().has_value()) return false;
+        value.value().emplace(sv.data(), sv.size());
+      } else {
+        value.value().assign(sv.data(), sv.size());
+      }
+      return true;
+    } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
+      using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
+      using ElemT = typename ArrayInfo::info::elem_type;
+      constexpr bool is_float = ArrayInfo::info::floating;
+      if (marker != 0x04 || depth >= N || limit - p < 5) return false;
+      const auto doc_len = bson::detail::load_le32(p);
+      if (doc_len < 5 || doc_len > 0x7fffffffU ||
+          static_cast<std::size_t>(limit - p) < doc_len ||
+          p[doc_len - 1] != '\0')
+        return false;
+      const char* cur = p + 4;
+      const char* arr_end = p + doc_len - 1;
+      std::vector<ElemT> vec;
+      std::size_t idx = 0;
+      while (cur < arr_end) {
+        const unsigned em = static_cast<unsigned char>(*cur++);
+        if (!bson::detail::match_array_index(cur, arr_end, idx++)) return false;
+        if constexpr (is_float) {
+          if constexpr (std::same_as<ElemT, double>) {
+            if (em != 0x01 || arr_end - cur < 8) return false;
+            vec.push_back(std::bit_cast<double>(bson::detail::load_le64(cur)));
+            cur += 8;
+          } else {
+            return false;
+          }
+        } else {
+          if (em == 0x10) {
+            if (arr_end - cur < 4) return false;
+            const auto v = static_cast<std::int64_t>(
+                std::bit_cast<std::int32_t>(bson::detail::load_le32(cur)));
+            if (!std::in_range<ElemT>(v)) return false;
+            vec.push_back(static_cast<ElemT>(v));
+            cur += 4;
+          } else if (em == 0x12) {
+            if (arr_end - cur < 8) return false;
+            const auto v =
+                std::bit_cast<std::int64_t>(bson::detail::load_le64(cur));
+            if (!std::in_range<ElemT>(v)) return false;
+            vec.push_back(static_cast<ElemT>(v));
+            cur += 8;
+          } else {
+            return false;
+          }
+        }
+      }
+      if (cur != arr_end) return false;
+      if constexpr (ArrayInfo::is_once) {
+        if (value.value().has_value()) return false;
+        value.value().emplace(std::move(vec));
+      } else {
+        value.value() = std::move(vec);
+      }
+      p += doc_len;
+      return true;
+    }
 
     if constexpr (decode::detail::Number<Storage>) {
       if constexpr (std::same_as<Dec,
@@ -611,7 +726,7 @@ struct EntryInput<bson::Reader<N>> {
         if constexpr (std::is_void_v<decltype(val.decode(
                           std::declval<Ctx&>()))>) {
           const char* saved = p;
-          if (try_decode_local(val, marker, p, limit)) return;
+          if (try_decode_local(val, marker, p, limit, s.frames.size())) return;
           p = saved;
           s.pos = static_cast<std::size_t>(p - base);
           s.frames.back().marker = static_cast<std::uint8_t>(marker);
@@ -679,6 +794,64 @@ struct EntryInput<bson::Reader<N>> {
         return false;
       }
     }
+    if (p == limit && *p == '\0') {
+      s.pos = frame_limit;
+      s.frames.pop_back();
+      s.token = {frame_limit - 1, 1, TokenType::ObjectEnd, 0};
+      return true;
+    }
+    s.pos = static_cast<std::size_t>(p - base);
+    return false;
+  }
+
+  template <class... Entries, class Fallback>
+  auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
+                              State& s, Fallback& fallback) const -> bool {
+    if (s.failure || s.frames.empty() ||
+        s.frames.back().end != TokenType::ObjectEnd || !s.frames.back().key)
+      return false;
+    const char* base = s.input.data();
+    const char* p = base + s.pos;
+    const std::size_t frame_limit = s.frames.back().limit;
+    const char* limit = base + frame_limit - 1;
+    const std::size_t depth = s.frames.size();
+    bool ok = true;
+
+    auto step_entry = [&]<class Entry>(Entry& entry) -> bool {
+      using RawEntry = std::remove_cvref_t<Entry>;
+      if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
+        constexpr auto key = RawEntry::key_literal.view();
+        if constexpr (::hosq::detail::invalid_utf8_offset(key) == key.size()) {
+          constexpr std::size_t key_zlen = key.size() + 1;
+          if (p < limit) {
+            const char* elem_start = p;
+            const unsigned marker = static_cast<unsigned char>(*p++);
+            if (marker != 0 && static_cast<std::size_t>(limit - p) >= key_zlen &&
+                std::memcmp(p, RawEntry::key_literal.data(), key_zlen) == 0) {
+              p += key_zlen;
+              auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
+              if (try_decode_local(val, marker, p, limit, depth)) {
+                return true;
+              }
+            }
+            p = elem_start;
+          }
+        }
+      }
+      s.pos = static_cast<std::size_t>(p - base);
+      s.frames.back().key = true;
+      if (!fallback(entry) || s.failure) {
+        ok = false;
+        return false;
+      }
+      p = base + s.pos;
+      return true;
+    };
+
+    (void)std::apply(
+        [&](auto&... entry) -> bool { return (step_entry(entry) && ...); },
+        entries);
+    if (!ok) return false;
     if (p == limit && *p == '\0') {
       s.pos = frame_limit;
       s.frames.pop_back();
