@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -774,6 +776,36 @@ TEST(YamlWriter, IntegralSequencesCrossBatchBoundaries) {
   values.value().clear();
   ASSERT_TRUE(encode_into(values, empty_writer));
   EXPECT_EQ(empty, "[]\n");
+}
+
+TEST(YamlWriter, BatchedIntegerSequencesKeepDeeperIndentation) {
+  for (const std::size_t depth : {8, 10, 17}) {
+    std::string actual, expected;
+    yaml::Writer writer(actual);
+    for (std::size_t i = 0; i < depth; ++i) {
+      (void)writer.write({0, TokenType::ObjectBegin, 0});
+      ASSERT_TRUE(writer.write_string("item"));
+      if (i != 0) {
+        expected += '\n';
+        expected.append(2 * i, ' ');
+      }
+      expected += "item:";
+    }
+    const std::array<std::int32_t, 2> values{-1, 0};
+    ASSERT_TRUE(
+        writer.write_number_array(std::span<const std::int32_t>(values)));
+    for (const std::string_view number : {"-1", "0"}) {
+      expected += '\n';
+      expected.append(2 * depth, ' ');
+      expected += "- ";
+      expected += number;
+    }
+    for (std::size_t i = 0; i < depth; ++i)
+      (void)writer.write({0, TokenType::ObjectEnd, 0});
+    (void)writer.write({0, TokenType::End, 0});
+    expected += '\n';
+    EXPECT_EQ(actual, expected);
+  }
 }
 
 TEST(YamlWriter, NonFiniteFloatsAndSpecialKeys) {
