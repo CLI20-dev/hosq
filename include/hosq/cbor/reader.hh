@@ -74,12 +74,30 @@ inline auto read_arg(const unsigned char*& p, const unsigned char* end,
     arg = ai;
     return true;
   }
-  if (ai > 27) return false;
-  const unsigned w = 1u << (ai - 24);
-  if (static_cast<std::size_t>(end - p) < w) return false;
-  arg = load_be(p, w);
-  p += w;
-  return true;
+  const auto available = end - p;
+  switch (ai) {
+    case 24:
+      if (available < 1) return false;
+      arg = *p++;
+      return true;
+    case 25:
+      if (available < 2) return false;
+      arg = load_be(p, 2);
+      p += 2;
+      return true;
+    case 26:
+      if (available < 4) return false;
+      arg = load_be(p, 4);
+      p += 4;
+      return true;
+    case 27:
+      if (available < 8) return false;
+      arg = load_be(p, 8);
+      p += 8;
+      return true;
+    default:
+      return false;
+  }
 }
 
 inline auto read_string_span(const unsigned char*& p, const unsigned char* end,
@@ -481,6 +499,23 @@ template <std::size_t N>
 struct DecodeNumber<cbor::Reader<N>> : detail::NativeDecodeNumber {};
 template <std::size_t N>
 struct DecodeNumberInto<cbor::Reader<N>> : detail::NativeDecodeNumberInto {};
+template <std::size_t N, class Element>
+struct DecodeArraySizeHint<cbor::Reader<N>, Element> {
+  auto operator()(const typename cbor::Reader<N>::state_type& s) const
+      -> std::size_t {
+    if (s.failure || s.frames.empty() || s.token.type != TokenType::ArrayBegin)
+      return 0;
+    const auto& f = s.frames.back();
+    if (f.end != TokenType::ArrayEnd || f.remaining > s.input.size() - s.pos)
+      return 0;
+    // Never speculatively allocate an arbitrary amount on an unverified count.
+    constexpr std::size_t byte_limit = 1024 * 1024;
+    constexpr std::size_t count_limit = byte_limit / sizeof(Element);
+    return f.remaining <= count_limit ? static_cast<std::size_t>(f.remaining)
+                                      : count_limit;
+  }
+};
+
 template <std::size_t N>
 struct DecodeBoolean<cbor::Reader<N>> : detail::NativeDecodeBoolean {};
 template <std::size_t N>
@@ -577,21 +612,19 @@ struct EntryInput<cbor::Reader<N>> {
       std::uint64_t len = 0;
       if (!cbor::detail::read_arg(cur, end, ai, len)) return false;
       if (len > static_cast<std::uint64_t>(end - cur)) return false;
-      std::vector<ElemT> vec;
-      vec.reserve(static_cast<std::size_t>(len));
-      for (std::uint64_t i = 0; i < len; ++i) {
+      // A definite array has proven capacity: decode into the sized scratch
+      // vector without a push_back capacity branch for every scalar.
+      std::vector<ElemT> vec(static_cast<std::size_t>(len));
+      for (auto& element : vec) {
         if constexpr (is_float) {
           if constexpr (std::same_as<ElemT, double>) {
-            double v{};
-            if (!cbor::detail::read_double_local(cur, end, v)) return false;
-            vec.push_back(v);
+            if (!cbor::detail::read_double_local(cur, end, element))
+              return false;
           } else {
             return false;
           }
         } else {
-          ElemT v{};
-          if (!cbor::detail::read_int_local(cur, end, v)) return false;
-          vec.push_back(v);
+          if (!cbor::detail::read_int_local(cur, end, element)) return false;
         }
       }
       if constexpr (ArrayInfo::is_once) {

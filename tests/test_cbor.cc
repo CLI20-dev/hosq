@@ -161,6 +161,61 @@ TEST(CborReader, TypedSignedArrayChecksBothIntegerLimits) {
   }
 }
 
+TEST(CborReader, DynamicCollectAcceptsCountHintsWithoutChangingFallback) {
+  using Value =
+      Elem<scan::array | decode::collect<scan::scalar | decode::number<int>> |
+               store::assign,
+           noop_encoder>;
+  for (const auto raw : {std::string_view{"\x83\x01\x18\x19\x20", 5},
+                         std::string_view{"\x9f\x01\x18\x19\x20\xff", 6}}) {
+    Value decoded;
+    const auto error = decode_document_into<cbor::Reader<>>(decoded, raw);
+    ASSERT_FALSE(error) << error.detail;
+    EXPECT_EQ(decoded.value(), (std::vector<int>{1, 25, -1}));
+  }
+
+  const std::string_view oversized{"\x9a\xff\xff\xff\xff\x01", 6};
+  cbor::Reader<> reader;
+  cbor::Reader<>::state_type state;
+  reader.reset(state, oversized);
+  ASSERT_TRUE(reader.next_token(state));
+  const auto hint = ext::DecodeArraySizeHint<cbor::Reader<>, int>{}(state);
+  EXPECT_EQ(hint, 0U);
+  EXPECT_EQ(state.pos, 5U);
+  EXPECT_EQ(state.token.type, TokenType::ArrayBegin);
+
+  Value decoded;
+  const auto error = decode_document_into<cbor::Reader<>>(decoded, oversized);
+  EXPECT_EQ(error.code, ErrorCode::unexpected_eof);
+  EXPECT_EQ(error.offset, oversized.size());
+}
+
+TEST(CborReader, ReadsDefiniteTypedFloatArraysIntoShuffledFields) {
+  struct Doc {
+    types::Try<types::Array<"a", types::value::Float64>> values;
+    types::Try<types::Int32<"b">> other;
+  };
+  // Each IEEE width exercises a distinct fast path, followed by a check
+  // that the cursor must still return the full document to the pipeline.
+  const std::string_view raw{
+      "\xa2\x61"
+      "b"
+      "\x18\x19\x61"
+      "a"
+      "\x83\xf9\x3e\x00\xfa\x40\x20\x00\x00"
+      "\xfb\xc0\x08\x00\x00\x00\x00\x00\x00",
+      25};
+  Doc doc;
+  const auto error = decode_document_into<cbor::Reader<>>(doc, raw);
+  ASSERT_FALSE(error) << error.detail;
+  EXPECT_EQ(*doc.other, 25);
+  EXPECT_EQ(*doc.values, (std::vector<double>{1.5, 2.5, -3.0}));
+  Doc truncated;
+  const auto truncated_error =
+      decode_document_into<cbor::Reader<>>(truncated, raw.substr(0, 24));
+  EXPECT_TRUE(truncated_error);
+}
+
 TEST(CborReader, ProjectionSkipsUnknownNestedAndValidatesErrors) {
   std::string raw;
   {
