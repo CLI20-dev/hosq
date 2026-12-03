@@ -90,6 +90,37 @@ TEST(YamlReader, FlowSyntaxAndQuotedStrings) {
   EXPECT_FALSE((*doc.flag).value());
 }
 
+TEST(YamlReader, ShuffledTypedArraysPreserveNumericFallbacks) {
+  struct Doc {
+    Try<types::String<"label">> label;
+    Try<types::Array<"nums", types::value::Int64>> nums;
+  };
+  const std::string_view input = R"(
+nums: [+01, -0, -999999999999999999, 9223372036854775807,
+       -9223372036854775808, 0o10, !!int 19, &n 20, *n]
+label: row
+)";
+  Doc doc;
+  const auto err = decode_document_into<yaml::Reader<>>(doc, input);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.label, "row");
+  EXPECT_EQ(
+      *doc.nums,
+      (std::vector<std::int64_t>{
+          1, 0, -999999999999999999, std::numeric_limits<std::int64_t>::max(),
+          std::numeric_limits<std::int64_t>::min(), 8, 19, 20, 20}));
+
+  Doc simple, empty, rejected;
+  ASSERT_FALSE(decode_document_into<yaml::Reader<>>(
+      simple, "nums: [1 , +2, -3, 004 ]\nlabel: after\n"));
+  EXPECT_EQ(*simple.label, "after");
+  EXPECT_EQ(*simple.nums, (std::vector<std::int64_t>{1, 2, -3, 4}));
+  ASSERT_FALSE(decode_document_into<yaml::Reader<>>(empty, "nums: []\n"));
+  EXPECT_TRUE(empty.nums->value().empty());
+  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(
+      rejected, "nums: [1, 9223372036854775808]\n"));
+}
+
 TEST(YamlReader, CompactFlowPairsPreserveKeyBindings) {
   using Strings = types::value::String;
   using Pair = types::value::Mapping<Strings, Strings>;
@@ -724,6 +755,25 @@ TEST(YamlWriter, IntegralSequencesPreserveLayoutAndLimits) {
   EXPECT_FALSE(encode_into(values, limited));
   EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
   EXPECT_EQ(partial, "- -33\n");
+}
+
+TEST(YamlWriter, IntegralSequencesCrossBatchBoundaries) {
+  types::value::Array<types::value::Uint64> values;
+  const auto maximum = std::numeric_limits<std::uint64_t>::max();
+  values.value().resize(256, maximum);
+  std::string expected;
+  for (std::size_t i = 0; i < values.value().size(); ++i)
+    expected += "- 18446744073709551615\n";
+  std::string root;
+  yaml::Writer writer(root);
+  ASSERT_TRUE(encode_into(values, writer));
+  EXPECT_EQ(root, expected);
+
+  std::string empty;
+  yaml::Writer empty_writer(empty);
+  values.value().clear();
+  ASSERT_TRUE(encode_into(values, empty_writer));
+  EXPECT_EQ(empty, "[]\n");
 }
 
 TEST(YamlWriter, NonFiniteFloatsAndSpecialKeys) {

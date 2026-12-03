@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -116,6 +117,57 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     const auto res = std::to_chars(buf, buf + sizeof(buf), value);
     return this->append({buf, static_cast<std::size_t>(res.ptr - buf)}) &&
            after_scalar();
+  }
+
+  template <std::integral T>
+    requires(!std::same_as<T, bool> && sizeof(T) <= 8 &&
+             MaxOutput == std::numeric_limits<std::size_t>::max())
+  auto write_number_array(std::span<const T> values) -> bool {
+    if (!this->ready()) return false;
+    write_structure(TokenType::ArrayBegin);
+    if (!this->ready()) return false;
+    auto& frame = frames_[depth_ - 1];
+    constexpr std::size_t kMaxIndent = 32;
+    constexpr std::size_t kMaxDigits = 20;
+    constexpr std::size_t kMaxLine = kMaxIndent + 3 + kMaxDigits;
+    const std::size_t available =
+        this->output_.max_size() - this->output_.size();
+    if (frame.indent > kMaxIndent || values.size() > available / kMaxLine) {
+      for (std::size_t i = 0; i < values.size(); ++i) {
+        if (!write_number(values[i])) {
+          this->append_error_parent(PathSegment::element(i));
+          return false;
+        }
+      }
+    } else if (!values.empty()) {
+      // All but the first line of a root array have the same prefix.
+      std::array<char, kMaxIndent + 3> prefix;
+      prefix[0] = '\n';
+      std::memset(prefix.data() + 1, ' ', frame.indent);
+      const std::size_t prefix_size = frame.indent + 3;
+      prefix[prefix_size - 2] = '-';
+      prefix[prefix_size - 1] = ' ';
+
+      std::array<char, 512> chunk;
+      char* at = chunk.data();
+      for (T value : values) {
+        if (static_cast<std::size_t>(chunk.data() + chunk.size() - at) <
+            kMaxLine) {
+          this->output_.append(chunk.data(),
+                               static_cast<std::size_t>(at - chunk.data()));
+          at = chunk.data();
+        }
+        const std::size_t skip = (depth_ == 1 && frame.count == 0) ? 1 : 0;
+        std::memcpy(at, prefix.data() + skip, prefix_size - skip);
+        at += prefix_size - skip;
+        at = std::to_chars(at, chunk.data() + chunk.size(), value).ptr;
+        ++frame.count;
+      }
+      this->output_.append(chunk.data(),
+                           static_cast<std::size_t>(at - chunk.data()));
+    }
+    write_structure(TokenType::ArrayEnd);
+    return this->ready();
   }
 
   template <std::floating_point T>
