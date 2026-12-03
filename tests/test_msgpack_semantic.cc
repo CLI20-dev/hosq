@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -296,5 +297,26 @@ TEST(MessagePackSemantic, ForgedExtensionTokensRejectInvalidPayloadBounds) {
     EXPECT_EQ(reader.error(state).code, EC::invalid_length);
     EXPECT_EQ(extension, ExtensionValue{});
   }
+}
+TEST(MsgpackSemantic, IntegerAcrossStagingAndOutputLimits) {
+  // The final 9-byte integer starts at 4093.
+  std::vector<std::int64_t> values(4091);
+  values.back() = std::numeric_limits<std::int64_t>::min();
+  std::string prefix = msgpack_octets({0xdc, 0x0f, 0xfb});
+  prefix.append(4090, '\0');
+  const auto expected =
+      prefix + msgpack_octets({0xd3, 0x80}) + std::string(7, '\0');
+
+  std::string out;
+  msgpack::Writer writer(out);
+  ASSERT_TRUE(writer.write_number_array(std::span<const std::int64_t>(values)));
+  EXPECT_EQ(out, expected);
+
+  std::string partial;
+  msgpack::Writer<64, 4096> limited(partial);
+  EXPECT_FALSE(
+      limited.write_number_array(std::span<const std::int64_t>(values)));
+  EXPECT_EQ(limited.error().code, EC::output_too_large);
+  EXPECT_EQ(partial, prefix);
 }
 }  // namespace
