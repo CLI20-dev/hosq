@@ -187,6 +187,76 @@ TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
             EC::unexpected_eof);
 }
 
+// NOLINTNEXTLINE(modernize-use-trailing-return-type)
+TEST(MessagePackReader, TypedIntArrayDeclineRestoresDestinationAndOffset) {
+  using FastInput = hosq::ext::EntryInput<msgpack::Reader<>>;
+  using Item = types::value::Int32;
+  types::value::Array<Item> assign;
+  using Once = types::Array<"values", Item>;
+  Once field;
+  auto& once = hosq::detail::EntryAccess::value_elem(field);
+  const auto probe = [](auto& dest, const std::string& bytes, bool success,
+                        std::size_t consumed) -> void {
+    const std::vector<unsigned char> octets(bytes.begin(), bytes.end());
+    const auto* first = octets.data();
+    const auto* p = first;
+    EXPECT_EQ(FastInput::try_decode_local(dest, p, first + bytes.size(), 1),
+              success);
+    EXPECT_EQ(p, first + consumed);
+  };
+  const auto good = msgpack_octets({0x93, 0x7f, 0xff, 0xcd, 0x80, 0x01});
+  const auto wrong_type = msgpack_octets({0x93, 1, 2, 0xc3});
+  const auto overflow = msgpack_octets({0x93, 1, 2, 0xce, 0x80, 0, 0, 0});
+  const auto truncated = msgpack_octets({0x93, 1, 2, 0xd3, 0x80});
+  for (const auto& bad : {wrong_type, overflow, truncated}) {
+    for (const bool padded : {false, true}) {
+      if (padded && bad == truncated) continue;
+      auto input = bad;
+      if (padded) input.append(34, 'x');
+      probe(once, input, false, 0);
+      EXPECT_FALSE(once.value().has_value());
+      const auto* first = assign.value().data();
+      probe(assign, input, false, 0);
+      EXPECT_EQ(assign.value().data(), first);
+      EXPECT_EQ(assign.value().capacity(), 0u);
+      EXPECT_TRUE(assign.value().empty());
+    }
+  }
+  probe(assign, good, true, good.size());
+  EXPECT_EQ(assign.value(), (std::vector<std::int32_t>{127, -1, 32769}));
+  assign.value().reserve(14);
+  const auto cap = assign.value().capacity();
+  auto* buffer = assign.value().data();
+  probe(assign, wrong_type, false, 0);
+  EXPECT_EQ(assign.value().capacity(), cap);
+  EXPECT_EQ(assign.value().data(), buffer);
+  assign.value().assign({3, 4, 5});
+  probe(assign, overflow, false, 0);
+  EXPECT_EQ(assign.value(), (std::vector<std::int32_t>{3, 4, 5}));
+  EXPECT_EQ(assign.value().capacity(), cap);
+  EXPECT_EQ(assign.value().data(), buffer);
+  probe(assign, good, true, good.size());
+  EXPECT_EQ(assign.value(), (std::vector<std::int32_t>{127, -1, 32769}));
+  std::vector<std::int32_t> expected_capacity;
+  expected_capacity.resize(3);
+  EXPECT_EQ(assign.value().capacity(), expected_capacity.capacity());
+  probe(once, good, true, good.size());
+  const auto& slot = once.value();
+  const auto capacity = [](const auto& vec) -> std::size_t {
+    return vec.capacity();
+  };
+  const auto data = [](const auto& vec) -> const std::int32_t* {
+    return vec.data();
+  };
+  const auto once_cap = slot.transform(capacity);
+  const auto once_data = slot.transform(data);
+  probe(once, good, false, 0);
+  probe(once, overflow, false, 0);
+  EXPECT_EQ(slot, (std::vector<std::int32_t>{127, -1, 32769}));
+  EXPECT_EQ(slot.transform(data), once_data);
+  EXPECT_EQ(slot.transform(capacity), once_cap);
+}
+
 TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
   using Item = decltype(scan::scalar | decode::number<int>);
   struct Payload {
