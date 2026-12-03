@@ -301,6 +301,59 @@ TEST(TomlSemantic, IntegralArrayWriterPreservesSeparatorsAndLimits) {
   EXPECT_EQ(partial, "\"values\" = [-33, ");
 }
 
+TEST(TomlSemantic, SignedArrayWriterKeepsBytesAcrossStagingBoundaries) {
+  struct Document {
+    types::Array<"values", types::value::Int64> values;
+    types::LocalDate<"date"> date;
+  } source;
+  const std::vector<std::int64_t> edges{
+      std::numeric_limits<std::int64_t>::min(),
+      -10001,
+      -10000,
+      -9999,
+      -1000,
+      -100,
+      -10,
+      -9,
+      0,
+      9,
+      10,
+      99,
+      100,
+      999,
+      1000,
+      9999,
+      10000,
+      10001,
+      std::numeric_limits<std::int64_t>::max()};
+  std::vector<std::int64_t> values;
+  for (int i = 0; i < 13; ++i)
+    values.insert(values.end(), edges.begin(), edges.end());
+  *source.values = values;
+  *source.date = LocalDateValue{2000, 2, 29};
+  std::string expected = "\"values\" = [";
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    if (i != 0) expected += ", ";
+    expected += std::to_string(values[i]);
+  }
+  expected += "]\n\"date\" = 2000-02-29\n";
+
+  std::string out;
+  toml::Writer writer(out);
+  ASSERT_TRUE(encode_into(source, writer));
+  EXPECT_EQ(out, expected);
+
+  // A bounded writer deliberately continues to use the per-element fallback.
+  std::string bounded;
+  toml::Writer<64, 4096> limited(bounded);
+  ASSERT_TRUE(encode_into(source, limited));
+  EXPECT_EQ(bounded, out);
+  Document decoded;
+  ASSERT_TRUE(decode_document_into<toml::Reader<>>(decoded, out).is_ok());
+  EXPECT_EQ(*decoded.values, *source.values);
+  EXPECT_EQ(*decoded.date, *source.date);
+}
+
 TEST(TomlSemantic, TemporalArraysAndInlineTablesKeepWriterStructure) {
   using Nested =
       Elem<scan::object | decode::to<TemporalDocument<types::value::LocalTime>> |

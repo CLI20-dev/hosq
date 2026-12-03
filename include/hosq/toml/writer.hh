@@ -173,6 +173,49 @@ class Writer
            this->append({data, static_cast<std::size_t>(result.ptr - data)}) &&
            after_value();
   }
+  template <std::signed_integral T>
+    requires(sizeof(T) <= sizeof(std::int64_t) &&
+             MaxOutput == std::numeric_limits<std::size_t>::max())
+  HOSQ_ALWAYS_INLINE auto write_number_array(std::span<const T> values) -> bool {
+    // Leave low headroom and invalid writer states on the regular path, whose
+    // incremental bytes and element error paths are observable.
+    constexpr std::size_t kElementBytes = std::numeric_limits<T>::digits10 + 4;
+    constexpr std::size_t kFramingBytes = 8;
+    const auto room = this->output_.max_size() - this->output_.size();
+    if (depth_ == 0 || depth_ >= MaxDepth || room < kFramingBytes ||
+        values.size() > (room - kFramingBytes) / kElementBytes) [[unlikely]] {
+      if (!hosq::detail::encode_token(*this, TokenType::ArrayBegin))
+        return false;
+      for (std::size_t i = 0; i < values.size(); ++i)
+        if (!hosq::encode_at(
+                *this, [&] { return PathSegment::element(i); },
+                [&] { return write_number(values[i]); }))
+          return false;
+      return hosq::detail::encode_token(*this, TokenType::ArrayEnd);
+    }
+
+    if (!this->ready() || !before_value()) [[unlikely]]
+      return false;
+    char buf[768];
+    char* p = buf;
+    *p++ = '[';
+    bool first = true;
+    for (T value : values) {
+      if (p > buf + sizeof(buf) - kElementBytes - 1) {
+        this->output_.append(buf, static_cast<std::size_t>(p - buf));
+        p = buf;
+      }
+      if (!first) {
+        *p++ = ',';
+        *p++ = ' ';
+      }
+      first = false;
+      p = write_integer_digits(p, buf + sizeof(buf), value);
+    }
+    *p++ = ']';
+    this->output_.append(buf, static_cast<std::size_t>(p - buf));
+    return after_value();
+  }
   template <std::floating_point T>
   HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
     if (!this->ready()) [[unlikely]]
@@ -237,6 +280,41 @@ class Writer
   }
 
  private:
+  // Convert up to four digits as decimal pairs. Use to_chars for longer values.
+  static HOSQ_ALWAYS_INLINE auto write_integer_digits(char* out, char* end,
+                                                      std::int64_t v) -> char* {
+    constexpr std::int64_t kShortLimit = 10000;
+    if (v <= -kShortLimit || v >= kShortLimit)
+      return std::to_chars(out, end, v).ptr;
+    if (v < 0) {
+      *out++ = '-';
+      v = -v;
+    }
+    unsigned value = static_cast<unsigned>(v);
+    static constexpr auto kPairs = [] {
+      std::array<char, 200> pairs{};
+      for (unsigned i = 0; i < 100; ++i) {
+        pairs[i * 2] = static_cast<char>('0' + i / 10);
+        pairs[i * 2 + 1] = static_cast<char>('0' + i % 10);
+      }
+      return pairs;
+    }();
+    if (value >= 100) {
+      const auto high = value / 100;
+      value -= high * 100;
+      if (high < 10)
+        *out++ = static_cast<char>('0' + high);
+      else {
+        std::memcpy(out, kPairs.data() + high * 2, 2);
+        out += 2;
+      }
+    } else if (value < 10) {
+      *out++ = static_cast<char>('0' + value);
+      return out;
+    }
+    std::memcpy(out, kPairs.data() + value * 2, 2);
+    return out + 2;
+  }
   auto write_string_unaliased(std::string_view value) -> bool {
     if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
       auto& f = frames_[depth_ - 1];
