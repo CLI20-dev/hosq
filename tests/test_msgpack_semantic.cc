@@ -242,19 +242,19 @@ TEST(MessagePackReader, TypedIntArrayDeclineRestoresDestinationAndOffset) {
   EXPECT_EQ(assign.value().capacity(), expected_capacity.capacity());
   probe(once, good, true, good.size());
   const auto& slot = once.value();
-  const auto capacity = [](const auto& vec) -> std::size_t {
-    return vec.capacity();
-  };
-  const auto data = [](const auto& vec) -> const std::int32_t* {
-    return vec.data();
-  };
-  const auto once_cap = slot.transform(capacity);
-  const auto once_data = slot.transform(data);
+  if (!slot.has_value()) {
+    FAIL() << "fresh once slot did not retain the decoded vector";
+  }
+  const auto once_cap = slot->capacity();
+  const auto* const once_data = slot->data();
   probe(once, good, false, 0);
   probe(once, overflow, false, 0);
   EXPECT_EQ(slot, (std::vector<std::int32_t>{127, -1, 32769}));
-  EXPECT_EQ(slot.transform(data), once_data);
-  EXPECT_EQ(slot.transform(capacity), once_cap);
+  if (!slot.has_value()) {
+    FAIL() << "occupied once slot lost its vector";
+  }
+  EXPECT_EQ(slot->data(), once_data);
+  EXPECT_EQ(slot->capacity(), once_cap);
 }
 
 TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
