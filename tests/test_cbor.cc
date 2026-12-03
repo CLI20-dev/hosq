@@ -130,6 +130,37 @@ TEST(CborReader, DecodesFloat16TagsAndIndefiniteContainers) {
   EXPECT_EQ(*doc.arr, (std::vector<std::int64_t>{1, 2}));
 }
 
+TEST(CborReader, TypedSignedArrayChecksBothIntegerLimits) {
+  struct Doc {
+    types::Try<types::Array<"a", types::value::Int32>> values;
+    types::Try<types::Int32<"b">> other;
+  };
+  // Opposite schema order; [INT32_MIN, INT32_MAX, -1] and a separate field.
+  const std::string raw{
+      "\xa2\x61"
+      "b"
+      "\x01\x61"
+      "a"
+      "\x83"
+      "\x3a\x7f\xff\xff\xff\x1a\x7f\xff\xff\xff\x20",
+      18};
+  Doc doc;
+  const auto err = decode_document_into<cbor::Reader<>>(doc, raw);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.other, 1);
+  EXPECT_EQ(*doc.values, (std::vector<std::int32_t>{
+                             std::numeric_limits<std::int32_t>::min(),
+                             std::numeric_limits<std::int32_t>::max(), -1}));
+  auto below = raw;
+  below[8] = static_cast<char>(0x80);
+  auto above = raw;
+  above[13] = static_cast<char>(0x80);
+  for (const auto& invalid : {below, above, raw.substr(0, 10)}) {
+    Doc rejected;
+    EXPECT_TRUE(decode_document_into<cbor::Reader<>>(rejected, invalid));
+  }
+}
+
 TEST(CborReader, ProjectionSkipsUnknownNestedAndValidatesErrors) {
   std::string raw;
   {
