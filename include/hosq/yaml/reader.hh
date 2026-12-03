@@ -15,6 +15,7 @@
 #include "hosq/context.hh"
 #include "hosq/detail/native_reader.hh"
 #include "hosq/detail/utf8.hh"
+#include "hosq/meta_match.hh"
 
 namespace hosq::yaml {
 // YAML 1.2 (Core Schema) reader. Builds a flat event stream backed by the
@@ -145,7 +146,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   void reset(state_type& s, input_type in) const {
     reset_stream(s, in);
     if (s.failure) return;
-    s.events.reserve(in.size() / 8 + 8);
+    s.events.reserve(std::min<std::size_t>(in.size() / 16 + 8, 256));
     (void)read_document(s, true);
   }
 
@@ -207,6 +208,17 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     s.token = ev.token;
     s.scalar = ev.scalar;
     return true;
+  }
+
+  // Constant schema keys compare decoded names while decode::string_view only
+  // borrows slices backed by the caller's input buffer.
+  template <class Handlers, class Scan, class Deferred>
+  auto match_const_key(state_type& s, Handlers& handlers, Scan&&, Deferred) const
+      -> bool {
+    if (s.token.type != TokenType::Scalar ||
+        s.token.context != static_cast<std::uint8_t>(C::string))
+      return false;
+    return meta::match(current_string(s), handlers);
   }
 
   static auto current_string(const state_type& s) noexcept -> std::string_view {
@@ -1819,13 +1831,22 @@ struct DecodeStringView<yaml::Reader<N>> {
   auto operator()(const ScalarView&, const Context& ctx) const
       -> std::string_view {
     const auto& s = ctx.reader_state();
-    if (s.token.context ==
-        static_cast<std::uint8_t>(detail::NativeContext::string))
-      return yaml::Reader<N>::current_string(s);
-    detail::report_reader_error(
-        ctx.reader(), s,
-        {ErrorCode::type_mismatch, s.token.offset, "expected string"});
-    return {};
+    if (s.token.context !=
+        static_cast<std::uint8_t>(detail::NativeContext::string)) {
+      detail::report_reader_error(
+          ctx.reader(), s,
+          {ErrorCode::type_mismatch, s.token.offset, "expected string"});
+      return {};
+    }
+    if (s.current < s.events.size() && s.events[s.current].from_pool) {
+      detail::report_reader_error(
+          ctx.reader(), s,
+          {ErrorCode::unsupported_type, s.token.offset,
+           "YAML string requiring decoding cannot be borrowed as string_view; "
+           "use owned types::String"});
+      return {};
+    }
+    return s.input.substr(s.token.offset, s.token.length);
   }
 };
 
