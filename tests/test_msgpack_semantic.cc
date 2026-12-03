@@ -24,6 +24,83 @@ auto msgpack_octets(std::initializer_list<unsigned> bytes) -> std::string {
   return result;
 }
 
+TEST(MessagePackReader, LocalIntegerWidthsAndTruncation) {
+  const std::array<std::pair<std::string, std::int64_t>, 10> cases{{
+      {msgpack_octets({0x7f}), 127},
+      {msgpack_octets({0xe0}), -32},
+      {msgpack_octets({0xcc, 0xff}), 255},
+      {msgpack_octets({0xcd, 0xff, 0xff}), 65535},
+      {msgpack_octets({0xce, 0xff, 0xff, 0xff, 0xff}), 4294967295LL},
+      {msgpack_octets({0xcf, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}),
+       std::numeric_limits<std::int64_t>::max()},
+      {msgpack_octets({0xd0, 0x80}), -128},
+      {msgpack_octets({0xd1, 0x80, 0x00}), -32768},
+      {msgpack_octets({0xd2, 0x80, 0x00, 0x00, 0x00}),
+       std::numeric_limits<std::int32_t>::min()},
+      {msgpack_octets({0xd3, 0x80, 0, 0, 0, 0, 0, 0, 0}),
+       std::numeric_limits<std::int64_t>::min()},
+  }};
+  for (const auto& [bytes, expected] : cases) {
+    const auto* start = reinterpret_cast<const unsigned char*>(bytes.data());
+    const auto* p = start;
+    std::int64_t value = 42;
+    ASSERT_TRUE(msgpack::detail::read_int_local(p, start + bytes.size(), value));
+    EXPECT_EQ(value, expected);
+    EXPECT_EQ(p, start + bytes.size());
+    for (std::size_t n = 0; n < bytes.size(); ++n) {
+      p = start;
+      value = 42;
+      EXPECT_FALSE(msgpack::detail::read_int_local(p, start + n, value));
+      EXPECT_EQ(value, 42);
+      EXPECT_EQ(p, start);
+    }
+  }
+
+  const auto wide =
+      msgpack_octets({0xcf, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff});
+  const auto* p = reinterpret_cast<const unsigned char*>(wide.data());
+  const auto* end = p + wide.size();
+  std::int64_t signed_out = 0;
+  EXPECT_FALSE(msgpack::detail::read_int_local(p, end, signed_out));
+  EXPECT_EQ(p, reinterpret_cast<const unsigned char*>(wide.data()));
+  std::uint64_t unsigned_out = 0;
+  EXPECT_TRUE(msgpack::detail::read_int_local(p, end, unsigned_out));
+  EXPECT_EQ(unsigned_out, std::numeric_limits<std::uint64_t>::max());
+}
+
+TEST(MessagePackReader, ShuffledTypedVectorsPreserveSizesAndBounds) {
+  struct Payload {
+    types::Try<types::String<"label">> label;
+    types::Try<types::Array<"values", types::value::Int32>> values;
+  };
+  for (const auto length : {0U, 1U, 15U, 16U, 33U}) {
+    const auto prefix = msgpack_octets({0x82, 0xa6}) + "values" +
+                        (length <= 15 ? msgpack_octets({0x90 + length})
+                                      : msgpack_octets({0xdc, 0, length}));
+    std::string encoded = prefix;
+    std::vector<std::int32_t> expected;
+    for (unsigned i = 0; i < length; ++i) {
+      if (i % 2 == 0) {
+        encoded += msgpack_octets({0xd1, 0xfe, 0xc3});
+        expected.push_back(-317);
+      } else {
+        encoded += msgpack_octets({0xcd, 0x80, 0x01});
+        expected.push_back(32769);
+      }
+    }
+    encoded += msgpack_octets({0xa5}) + "label" + msgpack_octets({0xa1}) + "x";
+    Payload decoded;
+    ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(decoded, encoded));
+    EXPECT_EQ(*decoded.values, expected);
+    EXPECT_EQ(*decoded.label, "x");
+  }
+  const auto out_of_range = msgpack_octets({0x81, 0xa6}) + "values" +
+                            msgpack_octets({0x91, 0xce, 0x80, 0, 0, 0});
+  Payload decoded;
+  EXPECT_EQ(decode_document_into<msgpack::Reader<>>(decoded, out_of_range).code,
+            EC::out_of_range);
+}
+
 template <class Value>
 auto read_msgpack_semantic(std::string_view input, Value& value) -> Error {
   msgpack::Reader<> reader;
