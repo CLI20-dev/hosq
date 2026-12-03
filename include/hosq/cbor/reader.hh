@@ -109,6 +109,15 @@ inline auto read_int_local(const unsigned char*& p, const unsigned char* end,
   const unsigned char* q = p + 1;
   std::uint64_t arg = 0;
   if (!read_arg(q, end, ai, arg)) return false;
+  if constexpr (std::signed_integral<T>) {
+    // CBOR encodes negative integers as -1 minus an unsigned argument.
+    // Positive and negative values therefore share the same argument limit.
+    if (!std::in_range<T>(arg)) return false;
+    const auto magnitude = static_cast<T>(arg);
+    out = static_cast<T>(major == 0 ? magnitude : -1 - magnitude);
+    p = q;
+    return true;
+  }
   if (major == 0) {
     if (!std::in_range<T>(arg)) return false;
     out = static_cast<T>(arg);
