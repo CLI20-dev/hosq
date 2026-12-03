@@ -1261,6 +1261,38 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return parse_flow_value(depth, min_indent);
     }
 
+    auto try_emit_flow_decimal() -> bool {
+      const auto start = pos;
+      std::size_t end = start;
+      const bool negative = peek() == '-';
+      if (negative || peek() == '+') ++end;
+      const auto digits_begin = end;
+      std::int64_t magnitude = 0;
+      // Eighteen decimal digits fit in int64_t. Longer values, non-decimal
+      // syntax, comments, multiline scalars and implicit mapping keys must
+      // go through the regular YAML parser without modifying parser state.
+      while (end < in.size() && end - digits_begin < 18) {
+        const auto digit = static_cast<unsigned>(in[end] - '0');
+        if (digit > 9) break;
+        magnitude = magnitude * 10 + digit;
+        ++end;
+      }
+      if (end == digits_begin) return false;
+      auto delimiter = end;
+      while (delimiter < in.size() && is_blank(in[delimiter])) ++delimiter;
+      if (delimiter == in.size() ||
+          (in[delimiter] != ',' && in[delimiter] != ']'))
+        return false;
+
+      Event ev;
+      ev.scalar = negative ? -magnitude : magnitude;
+      ev.token = {start, end - start, TokenType::Scalar,
+                  static_cast<std::uint8_t>(C::number)};
+      s.events.push_back(ev);
+      pos = delimiter;
+      return true;
+    }
+
     auto parse_sequence_entry(std::size_t depth, std::size_t min_indent)
         -> bool {
       const auto start = pos;
@@ -1355,7 +1387,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         return true;
       }
       while (true) {
-        if (!parse_sequence_entry(depth + 1, min_indent)) return false;
+        if (!try_emit_flow_decimal() &&
+            !parse_sequence_entry(depth + 1, min_indent))
+          return false;
         if (!skip_flow_ws(min_indent)) return false;
         if (pos < in.size() && in[pos] == ',') {
           ++pos;
@@ -2160,6 +2194,25 @@ struct EntryInput<yaml::Reader<N>> {
       }
     }
     return false;
+  }
+
+  // The decoder has already matched the key name for a Try member. Reuse
+  // the ordered reader's array specialization without requiring key order.
+  template <StringLiteral, class Value>
+    requires(::hosq::detail::TypedNumArrayPipelineInfo<
+             typename Value::decoder_type>::value)
+  HOSQ_ALWAYS_INLINE auto decode_matched(Value& value, Reader&, State& s) const
+      -> bool {
+    if (s.failure || !s.aliases.empty() || s.cursor >= s.events.size())
+      return false;
+    std::size_t after = s.cursor;
+    if (!try_decode_local(value, s, after, s.events.size())) return false;
+    s.cursor = after;
+    s.current = after - 1;
+    s.tag.clear();
+    s.token = s.events[s.current].token;
+    s.scalar = s.events[s.current].scalar;
+    return true;
   }
 
   template <class... Entries, class Fallback>
