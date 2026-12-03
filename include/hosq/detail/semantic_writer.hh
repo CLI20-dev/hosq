@@ -229,3 +229,45 @@ struct WriterErrorAccess<W> {
   }
 };
 }  // namespace hosq::detail
+
+namespace hosq::encode::detail {
+struct ValueImpl;
+template <hosq::detail::ElemT E>
+struct TypedArrayImpl;
+template <hosq::detail::ElemT K, hosq::detail::ElemT V>
+struct TypedMappingImpl;
+template <hosq::detail::ElemT E>
+struct TypedOptionalImpl;
+}  // namespace hosq::encode::detail
+
+namespace hosq::detail {
+template <class Step>
+struct IsReadOnlySemanticEncodeStep : std::false_type {};
+template <>
+struct IsReadOnlySemanticEncodeStep<encode::detail::ValueImpl> : std::true_type {
+};
+template <ElemT E>
+struct IsReadOnlySemanticEncodeStep<encode::detail::TypedArrayImpl<E>>
+    : std::true_type {};
+template <ElemT K, ElemT V>
+struct IsReadOnlySemanticEncodeStep<encode::detail::TypedMappingImpl<K, V>>
+    : std::true_type {};
+template <ElemT E>
+struct IsReadOnlySemanticEncodeStep<encode::detail::TypedOptionalImpl<E>>
+    : std::true_type {};
+}  // namespace hosq::detail
+
+namespace hosq::ext {
+template <class W, auto Step>
+  requires(requires(W& w) { ::hosq::detail::semantic_writer_base(w); } &&
+           ::hosq::detail::IsReadOnlySemanticEncodeStep<
+               std::remove_cvref_t<decltype(Step)>>::value)
+struct EncodePipeline<W, Pipeline<Step>> {
+  template <class T>
+  static HOSQ_ALWAYS_INLINE auto encode(const T& input, W& writer) -> void {
+    auto& mutable_input = const_cast<T&>(input);  // NOLINT
+    EncodeContext<T, W> ctx{mutable_input, writer};
+    Step(input, ctx);
+  }
+};
+}  // namespace hosq::ext

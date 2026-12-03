@@ -9,6 +9,36 @@
 #include "hosq/string_literal.hh"
 
 namespace hosq::bson {
+namespace writer_detail {
+struct ArrayIndexEntry {
+  char text[4];
+  std::uint8_t len;
+};
+
+inline constexpr auto kArrayIndexTable = []() {
+  std::array<ArrayIndexEntry, 1000> table{};
+  for (std::size_t i = 0; i < 1000; ++i) {
+    if (i < 10) {
+      table[i].text[0] = static_cast<char>('0' + i);
+      table[i].text[1] = '\0';
+      table[i].len = 1;
+    } else if (i < 100) {
+      table[i].text[0] = static_cast<char>('0' + (i / 10));
+      table[i].text[1] = static_cast<char>('0' + (i % 10));
+      table[i].text[2] = '\0';
+      table[i].len = 2;
+    } else {
+      table[i].text[0] = static_cast<char>('0' + (i / 100));
+      table[i].text[1] = static_cast<char>('0' + ((i / 10) % 10));
+      table[i].text[2] = static_cast<char>('0' + (i % 10));
+      table[i].text[3] = '\0';
+      table[i].len = 3;
+    }
+  }
+  return table;
+}();
+}  // namespace writer_detail
+
 template <std::size_t MaxDepth = 64, std::size_t MaxOutput = 0x7fffffffULL>
 class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>,
                                                      MaxOutput> {
@@ -20,49 +50,51 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     std::size_t start = 0;
     std::size_t count = 0;
     std::string_view const_name;
-    std::string name;
   };
 
  public:
   explicit Writer(std::string& output) : Base(output) {}
+  ~Writer() { flush(); }
   auto check_string_size(std::size_t n) -> bool {
     if (n >= 0x7fffffffULL || n > MaxOutput)
-      return this->fail(ErrorCode::output_too_large,
-                        "BSON string length exceeds int32/output limit");
+      return fail_flushed(ErrorCode::output_too_large,
+                          "BSON string length exceeds int32/output limit");
     if (depth_ == 0)
-      return this->fail(ErrorCode::unsupported_type,
-                        "BSON root must be a document");
+      return fail_flushed(ErrorCode::unsupported_type,
+                          "BSON root must be a document");
     return true;
   }
   auto write_string(std::string_view value) -> bool {
     if (!this->ready() || !this->valid_string(value)) return false;
     if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
       if (value.find('\0') != std::string_view::npos)
-        return this->fail(ErrorCode::invalid_token,
-                          "BSON key cannot contain NUL");
-      frames_[depth_ - 1].name.assign(value.data(), value.size());
+        return fail_flushed(ErrorCode::invalid_token,
+                            "BSON key cannot contain NUL");
+      dynamic_key_.assign(value.data(), value.size());
       frames_[depth_ - 1].use_const_name = false;
       frames_[depth_ - 1].key = false;
       return true;
     }
     if (this->aliases_output(value)) [[unlikely]] {
       const std::string copy(value);
-      return prefix(2) && this->integer_bytes(copy.size() + 1, 4, true) &&
-             this->append(copy) && this->byte(0) && after_value();
+      return prefix(2) &&
+             put_le32(static_cast<std::uint32_t>(copy.size() + 1)) &&
+             put_bytes(copy.data(), copy.size()) && put_byte(0) && after_value();
     }
-    return prefix(2) && this->integer_bytes(value.size() + 1, 4, true) &&
-           this->append(value) && this->byte(0) && after_value();
+    return prefix(2) && put_le32(static_cast<std::uint32_t>(value.size() + 1)) &&
+           put_bytes(value.data(), value.size()) && put_byte(0) && after_value();
   }
   template <StringLiteral Name>
   auto write_const_key() -> bool {
     constexpr auto view = Name.view();
     if (!this->ready() || !check_string_size(view.size())) return false;
     if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
-      return this->fail(ErrorCode::invalid_utf8,
-                        "writer string must be valid UTF-8");
+      return fail_flushed(ErrorCode::invalid_utf8,
+                          "writer string must be valid UTF-8");
     }
     if constexpr (view.find('\0') != std::string_view::npos) {
-      return this->fail(ErrorCode::invalid_token, "BSON key cannot contain NUL");
+      return fail_flushed(ErrorCode::invalid_token,
+                          "BSON key cannot contain NUL");
     }
     if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
       frames_[depth_ - 1].const_name = view;
@@ -70,40 +102,43 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       frames_[depth_ - 1].key = false;
       return true;
     }
-    return prefix(2) && this->integer_bytes(view.size() + 1, 4, true) &&
-           this->append(view) && this->byte(0) && after_value();
+    return prefix(2) && put_le32(static_cast<std::uint32_t>(view.size() + 1)) &&
+           put_bytes(view.data(), view.size()) && put_byte(0) && after_value();
   }
   template <std::integral T>
     requires(!std::same_as<T, bool>)
   auto write_number(T value) -> bool {
     if (!this->ready()) return false;
     if constexpr (sizeof(T) > 8)
-      return this->fail(ErrorCode::unsupported_type,
-                        "BSON integers wider than 64 bits are unsupported");
+      return fail_flushed(ErrorCode::unsupported_type,
+                          "BSON integers wider than 64 bits are unsupported");
     if constexpr (!std::is_signed_v<T>) {
       if (static_cast<std::uint64_t>(value) >
           static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
-        return this->fail(ErrorCode::out_of_range,
-                          "BSON has no uint64 number representation");
+        return fail_flushed(ErrorCode::out_of_range,
+                            "BSON has no uint64 number representation");
     }
     const auto v = static_cast<std::int64_t>(value);
     const bool wide =
         sizeof(T) > 4 || v > std::numeric_limits<std::int32_t>::max();
     return prefix(wide ? 0x12 : 0x10) &&
-           this->integer_bytes(static_cast<std::uint64_t>(v), wide ? 8 : 4,
-                               true) &&
+           (wide ? put_le64(static_cast<std::uint64_t>(v))
+                 : put_le32(static_cast<std::uint32_t>(v))) &&
            after_value();
   }
   template <std::floating_point T>
   auto write_number(T value) -> bool {
     double converted;
-    return this->ready() && this->binary_double(value, converted) && prefix(1) &&
-           this->integer_bytes(std::bit_cast<std::uint64_t>(converted), 8,
-                               true) &&
+    if (!this->ready()) return false;
+    if (!this->binary_double(value, converted)) {
+      flush();
+      return false;
+    }
+    return prefix(1) && put_le64(std::bit_cast<std::uint64_t>(converted)) &&
            after_value();
   }
   auto write_boolean(bool value) -> bool {
-    return this->ready() && prefix(8) && this->byte(value ? 1 : 0) &&
+    return this->ready() && prefix(8) && put_byte(value ? 1 : 0) &&
            after_value();
   }
   auto write_null() -> bool {
@@ -113,52 +148,52 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if (!this->ready()) return false;
     std::int64_t milliseconds = 0;
     if (!::hosq::detail::instant_to_milliseconds(value, milliseconds))
-      return this->fail(ErrorCode::out_of_range,
-                        "BSON datetime requires exact int64 milliseconds");
-    return prefix(0x09) &&
-           this->integer_bytes(static_cast<std::uint64_t>(milliseconds), 8,
-                               true) &&
+      return fail_flushed(ErrorCode::out_of_range,
+                          "BSON datetime requires exact int64 milliseconds");
+    return prefix(0x09) && put_le64(static_cast<std::uint64_t>(milliseconds)) &&
            after_value();
   }
   auto write_semantic(const Decimal128Value& value) -> bool {
     return this->ready() && prefix(0x13) &&
-           this->append({reinterpret_cast<const char*>(value.bytes.data()),
-                         value.bytes.size()}) &&
+           put_bytes(reinterpret_cast<const char*>(value.bytes.data()),
+                     value.bytes.size()) &&
            after_value();
   }
   auto write_semantic(const ObjectIdValue& value) -> bool {
     return this->ready() && prefix(0x07) &&
-           this->append({reinterpret_cast<const char*>(value.bytes.data()),
-                         value.bytes.size()}) &&
+           put_bytes(reinterpret_cast<const char*>(value.bytes.data()),
+                     value.bytes.size()) &&
            after_value();
   }
   auto write_semantic(const BsonTimestampValue& value) -> bool {
-    return this->ready() && prefix(0x11) &&
-           this->integer_bytes(value.increment, 4, true) &&
-           this->integer_bytes(value.seconds, 4, true) && after_value();
+    return this->ready() && prefix(0x11) && put_le32(value.increment) &&
+           put_le32(value.seconds) && after_value();
   }
   auto write_binary(BytesView value) -> bool { return write_binary(value, 0); }
   auto write_binary(BytesView value, std::uint8_t subtype) -> bool {
     if (!this->ready()) return false;
     if (subtype > 9 && subtype < 128)
-      return this->fail(ErrorCode::invalid_type_marker,
-                        "reserved BSON binary subtype");
+      return fail_flushed(ErrorCode::invalid_type_marker,
+                          "reserved BSON binary subtype");
     const std::size_t extra = subtype == 2 ? 4 : 0;
     if (value.size() > 0x7fffffffULL - extra || value.size() > MaxOutput)
-      return this->fail(ErrorCode::output_too_large,
-                        "BSON binary length exceeds int32/output limit");
+      return fail_flushed(ErrorCode::output_too_large,
+                          "BSON binary length exceeds int32/output limit");
     const auto sv = value.as_string_view();
     if (this->aliases_output(sv)) [[unlikely]] {
       const std::string copy(sv);
-      return prefix(5) && this->integer_bytes(copy.size() + extra, 4, true) &&
-             this->byte(subtype) &&
-             (subtype != 2 || this->integer_bytes(copy.size(), 4, true)) &&
-             this->append(copy) && after_value();
+      return prefix(5) &&
+             put_le32(static_cast<std::uint32_t>(copy.size() + extra)) &&
+             put_byte(subtype) &&
+             (subtype != 2 ||
+              put_le32(static_cast<std::uint32_t>(copy.size()))) &&
+             put_bytes(copy.data(), copy.size()) && after_value();
     }
-    return prefix(5) && this->integer_bytes(sv.size() + extra, 4, true) &&
-           this->byte(subtype) &&
-           (subtype != 2 || this->integer_bytes(sv.size(), 4, true)) &&
-           this->append(sv) && after_value();
+    return prefix(5) &&
+           put_le32(static_cast<std::uint32_t>(sv.size() + extra)) &&
+           put_byte(subtype) &&
+           (subtype != 2 || put_le32(static_cast<std::uint32_t>(sv.size()))) &&
+           put_bytes(sv.data(), sv.size()) && after_value();
   }
 
  private:
@@ -166,51 +201,54 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   void write_structure(TokenType type) {
     if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
       if (depth_ >= MaxDepth) {
-        this->fail(ErrorCode::depth_limit_exceeded, "BSON writer depth");
+        (void)fail_flushed(ErrorCode::depth_limit_exceeded, "BSON writer depth");
         return;
       }
       const bool array = type == TokenType::ArrayBegin;
       if (depth_ == 0) {
         if (root_ || array) {
-          this->fail(ErrorCode::unsupported_type,
-                     "BSON root must be one document");
+          (void)fail_flushed(ErrorCode::unsupported_type,
+                             "BSON root must be one document");
           return;
         }
       } else if (!prefix(array ? 4 : 3))
         return;
-      const auto start = this->output_.size();
-      if (!this->integer_bytes(0, 4, true)) return;
+      const auto start = logical_size();
+      if (!put_le32(0)) return;
       auto& f = frames_[depth_++];
       f.array = array;
       f.key = true;
       f.use_const_name = false;
       f.start = start;
       f.count = 0;
-      f.name.clear();
       return;
     }
     if (type == TokenType::ObjectEnd || type == TokenType::ArrayEnd) {
       const bool array = type == TokenType::ArrayEnd;
       if (depth_ == 0 || frames_[depth_ - 1].array != array ||
           (!array && !frames_[depth_ - 1].key)) {
-        this->fail(ErrorCode::invalid_state,
-                   "mismatched or incomplete BSON container");
+        (void)fail_flushed(ErrorCode::invalid_state,
+                           "mismatched or incomplete BSON container");
         return;
       }
-      if (!this->byte(0)) return;
+      if (!put_byte(0)) return;
       const auto start = frames_[depth_ - 1].start;
-      const auto length = this->output_.size() - start;
+      const auto length = logical_size() - start;
       if (length > 0x7fffffffULL) {
-        this->fail(ErrorCode::output_too_large,
-                   "BSON document length exceeds int32");
+        (void)fail_flushed(ErrorCode::output_too_large,
+                           "BSON document length exceeds int32");
         return;
       }
       const auto len32 = static_cast<std::uint32_t>(length);
-      if constexpr (std::endian::native == std::endian::little) {
-        std::memcpy(this->output_.data() + start, &len32, 4);
+      char len_bytes[4];
+      store_le32(len_bytes, len32);
+      if (start >= this->output_.size()) {
+        std::memcpy(buf_.data() + (start - this->output_.size()), len_bytes, 4);
+      } else if (start + 4 <= this->output_.size()) {
+        std::memcpy(this->output_.data() + start, len_bytes, 4);
       } else {
-        for (unsigned i = 0; i < 4; ++i)
-          this->output_[start + i] = static_cast<char>(len32 >> (8 * i));
+        flush();
+        std::memcpy(this->output_.data() + start, len_bytes, 4);
       }
       --depth_;
       (void)after_value();
@@ -218,56 +256,138 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     }
     if (type == TokenType::End) {
       if (!root_ || depth_ != 0) {
-        this->fail(ErrorCode::invalid_state, "unfinished BSON document");
+        (void)fail_flushed(ErrorCode::invalid_state, "unfinished BSON document");
         return;
       }
+      flush();
       this->finished_ = true;
       return;
     }
-    this->fail(ErrorCode::invalid_token, "unexpected BSON writer token");
+    (void)fail_flushed(ErrorCode::invalid_token, "unexpected BSON writer token");
   }
 
  private:
-  auto prefix(unsigned marker) -> bool {
-    if (depth_ == 0)
-      return this->fail(ErrorCode::unsupported_type,
-                        "BSON root must be a document");
-    auto& f = frames_[depth_ - 1];
-    if (!f.array && f.key)
-      return this->fail(ErrorCode::type_mismatch,
-                        "BSON object key must be a string");
-    if (f.array) {
-      char digits[24];
-      const auto res = std::to_chars(digits, digits + sizeof(digits), f.count);
-      const std::string_view key(digits,
-                                 static_cast<std::size_t>(res.ptr - digits));
-      if (!this->room(key.size() + 2)) return false;
-      this->output_.push_back(static_cast<char>(marker));
-      this->output_.append(key);
-      this->output_.push_back('\0');
+  auto logical_size() const noexcept -> std::size_t {
+    return this->output_.size() + buf_len_;
+  }
+  void flush() {
+    if (buf_len_ != 0) {
+      this->output_.append(buf_.data(), buf_len_);
+      buf_len_ = 0;
+    }
+  }
+  auto fail_flushed(ErrorCode code, std::string_view why) -> bool {
+    flush();
+    return this->fail(code, why);
+  }
+  auto has_room(std::size_t count) -> bool {
+    const auto cur = logical_size();
+    const auto limit = MaxOutput < this->output_.max_size()
+                           ? MaxOutput
+                           : this->output_.max_size();
+    if (cur > limit || count > limit - cur) [[unlikely]]
+      return fail_flushed(ErrorCode::output_too_large, "writer output limit");
+    return true;
+  }
+  auto put_byte(unsigned value) -> bool {
+    if (!has_room(1)) [[unlikely]]
+      return false;
+    if (buf_len_ == buf_.size()) [[unlikely]]
+      flush();
+    buf_[buf_len_++] = static_cast<char>(value);
+    return true;
+  }
+  auto put_bytes(const char* data, std::size_t n) -> bool {
+    if (!has_room(n)) [[unlikely]]
+      return false;
+    if (buf_len_ + n <= buf_.size()) [[likely]] {
+      if (n != 0) std::memcpy(buf_.data() + buf_len_, data, n);
+      buf_len_ += n;
       return true;
     }
-    const std::string_view key = f.use_const_name ? f.const_name : f.name;
-    if (!this->room(key.size() + 2)) return false;
-    this->output_.push_back(static_cast<char>(marker));
-    this->output_.append(key);
-    this->output_.push_back('\0');
+    flush();
+    if (n <= buf_.size()) {
+      std::memcpy(buf_.data(), data, n);
+      buf_len_ = n;
+    } else {
+      this->output_.append(data, n);
+    }
     return true;
+  }
+  static void store_le32(char* dst, std::uint32_t v) noexcept {
+    if constexpr (std::endian::native == std::endian::little) {
+      std::memcpy(dst, &v, 4);
+    } else {
+      for (unsigned i = 0; i < 4; ++i) dst[i] = static_cast<char>(v >> (8 * i));
+    }
+  }
+  static void store_le64(char* dst, std::uint64_t v) noexcept {
+    if constexpr (std::endian::native == std::endian::little) {
+      std::memcpy(dst, &v, 8);
+    } else {
+      for (unsigned i = 0; i < 8; ++i) dst[i] = static_cast<char>(v >> (8 * i));
+    }
+  }
+  auto put_le32(std::uint32_t v) -> bool {
+    char tmp[4];
+    store_le32(tmp, v);
+    return put_bytes(tmp, 4);
+  }
+  auto put_le64(std::uint64_t v) -> bool {
+    char tmp[8];
+    store_le64(tmp, v);
+    return put_bytes(tmp, 8);
+  }
+  auto prefix(unsigned marker) -> bool {
+    if (depth_ == 0)
+      return fail_flushed(ErrorCode::unsupported_type,
+                          "BSON root must be a document");
+    auto& f = frames_[depth_ - 1];
+    if (!f.array && f.key)
+      return fail_flushed(ErrorCode::type_mismatch,
+                          "BSON object key must be a string");
+    if (f.array) {
+      if (f.count < writer_detail::kArrayIndexTable.size()) [[likely]] {
+        const auto& e = writer_detail::kArrayIndexTable[f.count];
+        char tmp[5];
+        tmp[0] = static_cast<char>(marker);
+        std::memcpy(tmp + 1, e.text, static_cast<std::size_t>(e.len) + 1);
+        return put_bytes(tmp, static_cast<std::size_t>(e.len) + 2);
+      }
+      char digits[26];
+      digits[0] = static_cast<char>(marker);
+      const auto res =
+          std::to_chars(digits + 1, digits + sizeof(digits) - 1, f.count);
+      *res.ptr = '\0';
+      return put_bytes(digits, static_cast<std::size_t>(res.ptr - digits) + 1);
+    }
+    const std::string_view key = f.use_const_name ? f.const_name : dynamic_key_;
+    if (key.size() <= 62) [[likely]] {
+      char tmp[64];
+      tmp[0] = static_cast<char>(marker);
+      if (!key.empty()) std::memcpy(tmp + 1, key.data(), key.size());
+      tmp[1 + key.size()] = '\0';
+      return put_bytes(tmp, key.size() + 2);
+    }
+    return put_byte(marker) && put_bytes(key.data(), key.size()) && put_byte(0);
   }
   auto after_value() -> bool {
     if (depth_ == 0) {
+      flush();
       root_ = true;
       return true;
     }
     auto& f = frames_[depth_ - 1];
     f.key = true;
     f.use_const_name = false;
-    f.name.clear();
     ++f.count;
     return true;
   }
-  std::array<Frame, MaxDepth> frames_{};
+  std::array<char, 4096> buf_;
+  std::size_t buf_len_ = 0;
+  std::array<Frame, MaxDepth> frames_;
   std::size_t depth_ = 0;
+  std::string dynamic_key_;
   bool root_ = false;
 };
 }  // namespace hosq::bson
