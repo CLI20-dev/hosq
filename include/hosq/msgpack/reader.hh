@@ -423,26 +423,35 @@ HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
     ++p;
     return true;
   }
-  if (m >= 0xcc && m <= 0xcf) {
-    const unsigned w = 1u << (m - 0xcc);
-    if (static_cast<std::size_t>(end - p) < 1 + w) return false;
-    const std::uint64_t v = load_be(p + 1, w);
+  // Select the wire type before loading to make each width a compile-time
+  // constant and let the cast do the sign extension.
+  auto read_fixed = [&]<class Wire>() {
+    if (end - p < 1 + static_cast<std::ptrdiff_t>(sizeof(Wire))) return false;
+    const auto bits =
+        static_cast<std::make_unsigned_t<Wire>>(load_be(p + 1, sizeof(Wire)));
+    const auto v = std::bit_cast<Wire>(bits);
     if (!std::in_range<T>(v)) return false;
     out = static_cast<T>(v);
-    p += 1 + w;
+    p += 1 + sizeof(Wire);
     return true;
-  }
-  if (m >= 0xd0 && m <= 0xd3) {
-    const unsigned w = 1u << (m - 0xd0);
-    if (static_cast<std::size_t>(end - p) < 1 + w) return false;
-    std::uint64_t bits = load_be(p + 1, w);
-    if (w < 8 && (bits & (std::uint64_t{1} << (w * 8 - 1))))
-      bits |= ~std::uint64_t{0} << (w * 8);
-    const auto v = std::bit_cast<std::int64_t>(bits);
-    if (!std::in_range<T>(v)) return false;
-    out = static_cast<T>(v);
-    p += 1 + w;
-    return true;
+  };
+  switch (m) {
+    case 0xcc:
+      return read_fixed.template operator()<std::uint8_t>();
+    case 0xcd:
+      return read_fixed.template operator()<std::uint16_t>();
+    case 0xce:
+      return read_fixed.template operator()<std::uint32_t>();
+    case 0xcf:
+      return read_fixed.template operator()<std::uint64_t>();
+    case 0xd0:
+      return read_fixed.template operator()<std::int8_t>();
+    case 0xd1:
+      return read_fixed.template operator()<std::int16_t>();
+    case 0xd2:
+      return read_fixed.template operator()<std::int32_t>();
+    case 0xd3:
+      return read_fixed.template operator()<std::int64_t>();
   }
   return false;
 }
@@ -596,21 +605,17 @@ struct EntryInput<msgpack::Reader<N>> {
         return false;
       }
       if (len > static_cast<std::uint64_t>(end - cur)) return false;
-      std::vector<ElemT> vec;
-      vec.reserve(static_cast<std::size_t>(len));
-      for (std::uint64_t i = 0; i < len; ++i) {
+      // Fill a local, exactly-sized vector; don't publish partial values.
+      std::vector<ElemT> vec(static_cast<std::size_t>(len));
+      for (auto& v : vec) {
         if constexpr (is_float) {
           if constexpr (std::same_as<ElemT, double>) {
-            double v{};
             if (!msgpack::detail::read_double_local(cur, end, v)) return false;
-            vec.push_back(v);
           } else {
             return false;
           }
         } else {
-          ElemT v{};
           if (!msgpack::detail::read_int_local(cur, end, v)) return false;
-          vec.push_back(v);
         }
       }
       if constexpr (ArrayInfo::is_once) {
