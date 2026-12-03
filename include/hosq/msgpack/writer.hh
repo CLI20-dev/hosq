@@ -72,60 +72,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return fail_flushed(
           ErrorCode::unsupported_type,
           "MessagePack integers wider than 64 bits are unsupported");
-    char buf[9];
-    std::size_t len = 0;
-    if constexpr (std::is_signed_v<T>) {
-      if (value < 0) {
-        const auto v = static_cast<std::int64_t>(value);
-        if (v >= -32) {
-          buf[0] = static_cast<char>(static_cast<unsigned char>(v));
-          len = 1;
-        } else if (v >= -128) {
-          buf[0] = static_cast<char>(0xd0);
-          buf[1] = static_cast<char>(static_cast<std::int8_t>(v));
-          len = 2;
-        } else if (v >= -32768) {
-          buf[0] = static_cast<char>(0xd1);
-          store_be16(buf + 1, static_cast<std::uint16_t>(v));
-          len = 3;
-        } else if (v >= std::numeric_limits<std::int32_t>::min()) {
-          buf[0] = static_cast<char>(0xd2);
-          store_be32(buf + 1, static_cast<std::uint32_t>(v));
-          len = 5;
-        } else {
-          buf[0] = static_cast<char>(0xd3);
-          store_be64(buf + 1, static_cast<std::uint64_t>(v));
-          len = 9;
-        }
-        if (!put_bytes(buf, len)) [[unlikely]]
-          return false;
-        return after_value();
-      }
-    }
-    const auto v = static_cast<std::uint64_t>(value);
-    if (v <= 127) {
-      buf[0] = static_cast<char>(v);
-      len = 1;
-    } else if (v <= 255) {
-      buf[0] = static_cast<char>(0xcc);
-      buf[1] = static_cast<char>(v);
-      len = 2;
-    } else if (v <= 65535) {
-      buf[0] = static_cast<char>(0xcd);
-      store_be16(buf + 1, static_cast<std::uint16_t>(v));
-      len = 3;
-    } else if (v <= 0xffffffffULL) {
-      buf[0] = static_cast<char>(0xce);
-      store_be32(buf + 1, static_cast<std::uint32_t>(v));
-      len = 5;
-    } else {
-      buf[0] = static_cast<char>(0xcf);
-      store_be64(buf + 1, v);
-      len = 9;
-    }
-    if (!put_bytes(buf, len)) [[unlikely]]
-      return false;
-    return after_value();
+    return put_integer(value) && after_value();
   }
   template <std::floating_point T>
   HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
@@ -176,61 +123,9 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       store_be32(hdr + 1, static_cast<std::uint32_t>(n));
       if (!put_bytes(hdr, 5)) return false;
     }
-    for (T value : values) {
-      char buf[9];
-      std::size_t len = 0;
-      if constexpr (std::is_signed_v<T>) {
-        if (value < 0) {
-          const auto v = static_cast<std::int64_t>(value);
-          if (v >= -32) {
-            buf[0] = static_cast<char>(static_cast<unsigned char>(v));
-            len = 1;
-          } else if (v >= -128) {
-            buf[0] = static_cast<char>(0xd0);
-            buf[1] = static_cast<char>(static_cast<std::int8_t>(v));
-            len = 2;
-          } else if (v >= -32768) {
-            buf[0] = static_cast<char>(0xd1);
-            store_be16(buf + 1, static_cast<std::uint16_t>(v));
-            len = 3;
-          } else if (v >= std::numeric_limits<std::int32_t>::min()) {
-            buf[0] = static_cast<char>(0xd2);
-            store_be32(buf + 1, static_cast<std::uint32_t>(v));
-            len = 5;
-          } else {
-            buf[0] = static_cast<char>(0xd3);
-            store_be64(buf + 1, static_cast<std::uint64_t>(v));
-            len = 9;
-          }
-          if (!put_bytes(buf, len)) [[unlikely]]
-            return false;
-          continue;
-        }
-      }
-      const auto v = static_cast<std::uint64_t>(value);
-      if (v <= 127) {
-        buf[0] = static_cast<char>(v);
-        len = 1;
-      } else if (v <= 255) {
-        buf[0] = static_cast<char>(0xcc);
-        buf[1] = static_cast<char>(v);
-        len = 2;
-      } else if (v <= 65535) {
-        buf[0] = static_cast<char>(0xcd);
-        store_be16(buf + 1, static_cast<std::uint16_t>(v));
-        len = 3;
-      } else if (v <= 0xffffffffULL) {
-        buf[0] = static_cast<char>(0xce);
-        store_be32(buf + 1, static_cast<std::uint32_t>(v));
-        len = 5;
-      } else {
-        buf[0] = static_cast<char>(0xcf);
-        store_be64(buf + 1, v);
-        len = 9;
-      }
-      if (!put_bytes(buf, len)) [[unlikely]]
+    for (T value : values)
+      if (!put_integer(value)) [[unlikely]]
         return false;
-    }
     return after_value();
   }
   auto write_boolean(bool value) -> bool {
@@ -315,6 +210,72 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
  private:
+  template <std::integral T>
+  HOSQ_ALWAYS_INLINE static auto encode_integer(char* buf, T value)
+      -> std::size_t {
+    std::size_t len = 0;
+    if constexpr (std::is_signed_v<T>) {
+      if (value < 0) {
+        const auto v = static_cast<std::int64_t>(value);
+        if (v >= -32) {
+          buf[0] = static_cast<char>(static_cast<unsigned char>(v));
+          len = 1;
+        } else if (v >= -128) {
+          buf[0] = static_cast<char>(0xd0);
+          buf[1] = static_cast<char>(static_cast<std::int8_t>(v));
+          len = 2;
+        } else if (v >= -32768) {
+          buf[0] = static_cast<char>(0xd1);
+          store_be16(buf + 1, static_cast<std::uint16_t>(v));
+          len = 3;
+        } else if (v >= std::numeric_limits<std::int32_t>::min()) {
+          buf[0] = static_cast<char>(0xd2);
+          store_be32(buf + 1, static_cast<std::uint32_t>(v));
+          len = 5;
+        } else {
+          buf[0] = static_cast<char>(0xd3);
+          store_be64(buf + 1, static_cast<std::uint64_t>(v));
+          len = 9;
+        }
+        return len;
+      }
+    }
+    const auto v = static_cast<std::uint64_t>(value);
+    if (v <= 127) {
+      buf[0] = static_cast<char>(v);
+      len = 1;
+    } else if (v <= 255) {
+      buf[0] = static_cast<char>(0xcc);
+      buf[1] = static_cast<char>(v);
+      len = 2;
+    } else if (v <= 65535) {
+      buf[0] = static_cast<char>(0xcd);
+      store_be16(buf + 1, static_cast<std::uint16_t>(v));
+      len = 3;
+    } else if (v <= 0xffffffffULL) {
+      buf[0] = static_cast<char>(0xce);
+      store_be32(buf + 1, static_cast<std::uint32_t>(v));
+      len = 5;
+    } else {
+      buf[0] = static_cast<char>(0xcf);
+      store_be64(buf + 1, v);
+      len = 9;
+    }
+    return len;
+  }
+  template <std::integral T>
+  HOSQ_ALWAYS_INLINE auto put_integer(T value) -> bool {
+    if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      if (buf_.size() - buf_len_ >= 9) [[likely]] {
+        buf_len_ += encode_integer(buf_.data() + buf_len_, value);
+        return true;
+      }
+    }
+    char tmp[9];
+    const auto size = encode_integer(tmp, value);
+    return put_bytes(tmp, size);
+  }
+
   friend Base;
   HOSQ_ALWAYS_INLINE void write_structure(TokenType type) {
     if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
