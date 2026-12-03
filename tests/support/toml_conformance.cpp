@@ -35,7 +35,7 @@ void tree(State& state, std::size_t id) {
       first = false;
       write_json_string(state.nodes[child].key);
       std::cout << ':';
-      tree(state, state.nodes[child].children[0]);
+      tree(state, state.nodes[child].member_value);
     }
     std::cout << '}';
   } else if (node.token.type == hosq::TokenType::ArrayBegin) {
