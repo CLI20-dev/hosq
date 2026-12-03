@@ -86,6 +86,9 @@ struct NativeReaderAccess {
   void report_error(const state_type& s, Error e) const {
     if (s.failure.is_ok()) s.failure = e;
   }
+  void clear_error(const state_type& s) const noexcept {
+    s.failure = ErrorInfo::ok();
+  }
   auto error(const state_type& s) const -> Error {
     return static_cast<Error>(s.failure);
   }

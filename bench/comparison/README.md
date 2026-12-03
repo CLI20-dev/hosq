@@ -145,6 +145,8 @@ Pretty inputs use a four-space indent at every nesting level and otherwise keep
 the same values and ordering contract as their compact counterparts.
 
 The id-only and partial-fields cases intentionally reflect each library's
-normal unknown-member handling: HOSQ performs structural skip, Glaze validates
-skipped input, and yyjson materializes the complete DOM. It is an end-to-end
-application comparison, not a parser-only or conformance claim.
+normal unknown-member handling: HOSQ performs structural skip, Glaze skips
+unknown keys with its configured options (`error_on_unknown_keys = false`,
+default `validate_skipped = false`), and yyjson materializes the complete DOM.
+It is an end-to-end application comparison, not a parser-only or conformance
+claim.
