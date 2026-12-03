@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <string_view>
@@ -144,12 +146,102 @@ auto container_equal(const T& a, const T& b) -> bool {
   }
 }
 
+template <class T>
+concept HashableScalarKeyT =
+    std::same_as<std::remove_cvref_t<T>, std::string> ||
+    std::same_as<std::remove_cvref_t<T>, std::string_view> ||
+    std::integral<std::remove_cvref_t<T>>;
+
+template <HashableScalarKeyT Key>
+auto hash_scalar_key(const Key& key) noexcept -> std::size_t {
+  using U = std::remove_cvref_t<Key>;
+  if constexpr (std::same_as<U, std::string> ||
+                std::same_as<U, std::string_view>) {
+    std::uint64_t h = 14695981039346656037ULL;
+    for (unsigned char c : key) {
+      h ^= c;
+      h *= 1099511628211ULL;
+    }
+    return static_cast<std::size_t>(h);
+  } else {
+    std::uint64_t x = static_cast<std::uint64_t>(key);
+    x += 0x9e3779b97f4a7c15ULL;
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    return static_cast<std::size_t>(x ^ (x >> 31));
+  }
+}
+
+struct LazyScalarKeyIndex {
+  static constexpr std::size_t kThreshold = 32;
+  static constexpr std::size_t kAbsent = std::numeric_limits<std::size_t>::max();
+  std::vector<std::size_t> buckets;
+
+  template <class Key, class GetKey>
+  auto contains(const Key& key, std::size_t count, GetKey&& get_key) const
+      -> bool {
+    if (buckets.empty()) {
+      for (std::size_t i = 0; i < count; ++i) {
+        if (get_key(i) == key) return true;
+      }
+      return false;
+    }
+    const std::size_t mask = buckets.size() - 1;
+    std::size_t slot = hash_scalar_key(key) & mask;
+    while (true) {
+      const std::size_t idx = buckets[slot];
+      if (idx == kAbsent) return false;
+      if (get_key(idx) == key) return true;
+      slot = (slot + 1) & mask;
+    }
+  }
+
+  template <class GetKey>
+  void rebuild(std::size_t count, std::size_t new_size, GetKey&& get_key) {
+    buckets.assign(new_size, kAbsent);
+    const std::size_t mask = new_size - 1;
+    for (std::size_t i = 0; i < count; ++i) {
+      std::size_t slot = hash_scalar_key(get_key(i)) & mask;
+      while (buckets[slot] != kAbsent) slot = (slot + 1) & mask;
+      buckets[slot] = i;
+    }
+  }
+
+  template <class GetKey>
+  void on_insert(std::size_t new_idx, GetKey&& get_key) {
+    const std::size_t new_count = new_idx + 1;
+    if (!buckets.empty()) {
+      if (new_count * 2 > buckets.size()) {
+        rebuild(new_count, buckets.size() * 2, get_key);
+      } else {
+        const std::size_t mask = buckets.size() - 1;
+        std::size_t slot = hash_scalar_key(get_key(new_idx)) & mask;
+        while (buckets[slot] != kAbsent) slot = (slot + 1) & mask;
+        buckets[slot] = new_idx;
+      }
+    } else if (new_count >= kThreshold) {
+      rebuild(new_count, kThreshold * 2, get_key);
+    }
+  }
+};
+
 template <class Keys>
 auto duplicate_key_index(const Keys& keys) -> std::optional<std::size_t> {
-  for (std::size_t i = 0; i < keys.size(); ++i)
-    for (std::size_t j = 0; j < i; ++j)
-      if (container_equal(keys[i], keys[j])) return i;
-  return std::nullopt;
+  using KeyT = std::remove_cvref_t<decltype(keys[0])>;
+  if constexpr (HashableScalarKeyT<KeyT>) {
+    LazyScalarKeyIndex index;
+    auto get_key = [&](std::size_t i) -> const auto& { return keys[i]; };
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+      if (index.contains(keys[i], i, get_key)) return i;
+      index.on_insert(i, get_key);
+    }
+    return std::nullopt;
+  } else {
+    for (std::size_t i = 0; i < keys.size(); ++i)
+      for (std::size_t j = 0; j < i; ++j)
+        if (container_equal(keys[i], keys[j])) return i;
+    return std::nullopt;
+  }
 }
 
 }  // namespace hosq::detail
@@ -230,20 +322,35 @@ struct TypedMappingImpl {
     if (reader.current_token(state).type != TokenType::ObjectBegin)
       return hosq::detail::container_error<result_type>(
           ctx, ErrorCode::type_mismatch, "typed mapping expected object");
+    hosq::detail::LazyScalarKeyIndex key_index;
+    auto get_key = [&](std::size_t i) -> const auto& {
+      return result.entries()[i].first;
+    };
     while (hosq::next_token<Expect::next_member_or_end>(reader, state)) {
       if (reader.current_token(state).type == TokenType::ObjectEnd) break;
       auto key = hosq::detail::decode_container_element<K>(reader, state);
       if (::hosq::detail::reader_error(reader, state)) break;
-      for (const auto& entry : result) {
-        if (hosq::detail::container_equal(entry.first, key))
+      if constexpr (hosq::detail::HashableScalarKeyT<typename K::storage_type>) {
+        if (key_index.contains(key, result.size(), get_key))
           return hosq::detail::container_error<result_type>(
               ctx, ErrorCode::duplicate_member,
               "typed mapping has duplicate key");
+      } else {
+        for (const auto& entry : result) {
+          if (hosq::detail::container_equal(entry.first, key))
+            return hosq::detail::container_error<result_type>(
+                ctx, ErrorCode::duplicate_member,
+                "typed mapping has duplicate key");
+        }
       }
       if (!hosq::next_token<Expect::member_value>(reader, state)) break;
       auto value = hosq::detail::decode_container_element<V>(reader, state);
       if (::hosq::detail::reader_error(reader, state)) break;
+      const std::size_t idx = result.size();
       result.emplace_back(std::move(key), std::move(value));
+      if constexpr (hosq::detail::HashableScalarKeyT<typename K::storage_type>) {
+        key_index.on_insert(idx, get_key);
+      }
     }
     return result;
   }
