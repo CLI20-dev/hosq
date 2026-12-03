@@ -421,6 +421,38 @@ inline auto load_le64(const char* p) noexcept -> std::uint64_t {
          (static_cast<std::uint64_t>(load_le32(p + 4)) << 32);
 }
 
+// An array holding n wire-int32 values with sequential cstring keys
+// carries seven bytes per one-digit index, then eight per two-digit index.
+inline auto read_small_int32_array(const char* p, const char* end,
+                                   std::vector<std::int32_t>& out) -> bool {
+  constexpr std::size_t small = 10;
+  constexpr std::size_t small_bytes = 7 * small;
+  constexpr std::size_t max_bytes = small_bytes + std::size_t{8} * 90;
+  const auto bytes = static_cast<std::size_t>(end - p);
+  if (bytes > max_bytes) return false;
+  const auto one = bytes < small_bytes ? bytes / 7 : small;
+  const auto two = bytes < small_bytes ? 0 : (bytes - small_bytes) / 8;
+  if (7 * one + 8 * two != bytes) return false;
+
+  // Use full-width, bounded loads. For a one-digit index the high byte
+  // belongs to the payload, which must not be part of the header match.
+  out.resize(one + two);
+  for (std::size_t i = 0; i < one; ++i) {
+    const auto header = 0x10U | (static_cast<std::uint32_t>('0' + i) << 8);
+    if ((load_le32(p) & 0xffffffU) != header) return false;
+    out[i] = std::bit_cast<std::int32_t>(load_le32(p + 3));
+    p += 7;
+  }
+  for (std::size_t i = one; i < one + two; ++i) {
+    const auto* index = kArrayIndexTable[i].text;
+    const auto header = 0x10U | (load_le32(index) << 8);
+    if (load_le32(p) != header) return false;
+    out[i] = std::bit_cast<std::int32_t>(load_le32(p + 4));
+    p += 8;
+  }
+  return true;
+}
+
 inline auto skip_scalar_local(unsigned marker, const char*& p,
                               const char* limit) noexcept -> bool {
   switch (marker) {
@@ -569,6 +601,12 @@ struct EntryInput<bson::Reader<N>> {
       const char* cur = p + 4;
       const char* arr_end = p + doc_len - 1;
       std::vector<ElemT> vec;
+      if constexpr (!is_float && std::same_as<ElemT, std::int32_t>) {
+        if (bson::detail::read_small_int32_array(cur, arr_end, vec))
+          cur = arr_end;
+        else
+          vec.clear();
+      }
       std::size_t idx = 0;
       while (cur < arr_end) {
         const unsigned em = static_cast<unsigned char>(*cur++);
