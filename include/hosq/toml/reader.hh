@@ -24,6 +24,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     detail::NativeScalar scalar;
     std::string key;
     std::vector<std::size_t> children;
+    // A member has one value; only containers need a vector.
+    std::size_t member_value = absent;
     // Lazily populated open-addressing hash index for wide tables
     // (children.size() >= kIndexThreshold) so duplicate-key checks stay O(1).
     std::vector<std::size_t> child_index;
@@ -175,7 +177,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
     const auto& node = s.nodes[s.current];
     const auto start = node.source;
-    if (!node.children.empty() && s.input[start] != '"' &&
+    if (node.member_value != absent && s.input[start] != '"' &&
         s.input[start] != '\'') {
       output = s.input.substr(s.token.offset, s.token.length);
       return true;
@@ -202,7 +204,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return false;
     }
     const auto& node = s.nodes[s.current];
-    if (!node.children.empty()) {
+    if (node.member_value != absent) {
       output = node.key;
       return true;
     }
@@ -352,7 +354,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     node.token = key.token;
     node.key = key.name;
     node.source = key.source;
-    node.children.push_back(value);
+    node.member_value = value;
     const auto id = s.nodes.size();
     s.nodes.push_back(std::move(node));
     auto& obj = s.nodes[object];
@@ -382,7 +384,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       attach(s, parent, key, child);
       return child;
     }
-    auto child = s.nodes[k].children[0];
+    auto child = s.nodes[k].member_value;
     if (!dotted && s.nodes[child].array_of_tables)
       child = s.nodes[child].children.back();
     if (s.nodes[child].token.type != TokenType::ObjectBegin ||
@@ -419,7 +421,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       attach(s, parent, last, value);
       s.nodes[value].array_of_tables = array;
     } else {
-      value = s.nodes[key].children[0];
+      value = s.nodes[key].member_value;
       if (array) {
         if (!s.nodes[value].array_of_tables) {
           fail(s, ErrorCode::duplicate_member,
@@ -474,7 +476,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     for (auto child : s.nodes[node].children) {
       if (object) {
         s.events.push_back({child, TokenType::Scalar});
-        if (!index_events(s, s.nodes[child].children[0], depth + 1))
+        if (!index_events(s, s.nodes[child].member_value, depth + 1))
           return false;
       } else if (!index_events(s, child, depth + 1))
         return false;
