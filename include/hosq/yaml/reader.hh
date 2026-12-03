@@ -6,8 +6,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "hosq/context.hh"
@@ -30,45 +32,121 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     std::size_t pool_len = 0;
     std::size_t end_index = 0;
     bool from_pool = false;
+    // Alias events use end_index for the bound node's position.
+    bool is_alias = false;
+    bool has_tag = false;
+  };
+
+  struct TaggedNode {
+    std::size_t index;
+    std::size_t offset;
+    std::string_view prefix;
+    std::string_view suffix;
+
+    void expand_into(std::string& tag) const {
+      tag.assign(prefix);
+      // Only shorthand suffixes escape YAML flow indicators and '!'.
+      // URI escapes in the prefix or a verbatim tag retain their spelling.
+      auto rest = suffix;
+      if (!prefix.empty()) {
+        for (auto offset = rest.find('%'); offset != rest.npos;
+             offset = rest.find('%')) {
+          tag.append(rest.substr(0, offset));
+          rest.remove_prefix(offset);
+          unsigned byte = 0;
+          std::from_chars(rest.data() + 1, rest.data() + 3, byte, 16);
+          const auto c = static_cast<char>(byte);
+          if (std::string_view("![],{}").find(c) != rest.npos)
+            tag.push_back(c);
+          else
+            tag.append(rest.substr(0, 3));
+          rest.remove_prefix(3);
+        }
+      }
+      tag.append(rest);
+    }
   };
 
  public:
   using detail::NativeReaderAccess::read_semantic;
 
   struct state_type : detail::NativeState {
+    struct Warning {
+      std::size_t offset;
+      std::string_view message;
+    };
+    std::vector<Warning> warnings;
     std::vector<Event> events;
+    std::vector<TaggedNode> tags;
+    // Explicit handle declarations for this document. Unredefined ! and !!
+    // use the YAML defaults.
+    std::map<std::string_view, std::string_view> tag_handles;
+    // Expanded tag on the current scalar or opening collection event.
+    std::string tag;
     std::string pool;
     std::size_t cursor = 0;
     std::size_t current = std::numeric_limits<std::size_t>::max();
+    struct AliasFrame {
+      std::size_t after_target;
+      std::size_t resume;
+    };
+    std::vector<AliasFrame> aliases;
     struct Checkpoint {
+      std::vector<AliasFrame> aliases;
       std::size_t cursor;
       std::size_t current;
+      std::string tag;
       Token token;
       detail::NativeScalar scalar;
     };
     auto checkpoint() const -> Checkpoint {
-      return {cursor, current, token, scalar};
+      return {aliases, cursor, current, tag, token, scalar};
     }
     void rollback(Checkpoint c) {
+      aliases = std::move(c.aliases);
       cursor = c.cursor;
       current = c.current;
+      tag = std::move(c.tag);
       token = c.token;
       scalar = c.scalar;
     }
   };
 
-  void reset(state_type& s, input_type in) const {
+  // Initialize a stream without selecting a document. The input must outlive
+  // traversal, just as for a single document.
+  void reset_stream(state_type& s, input_type in) const {
     s = {};
     s.input = in;
     const auto invalid = ::hosq::detail::invalid_utf8_offset(in);
     if (invalid != in.size()) {
       s.failure = ::hosq::detail::ErrorInfo{ErrorCode::invalid_utf8, invalid,
                                             "invalid YAML UTF-8"};
-      return;
     }
+  }
+
+  // A successful call positions the reader before the first token of a fresh
+  // document. False means end of stream or an error reported by error(state).
+  auto next_document(state_type& s) const -> bool {
+    if (s.failure) return false;
+    s.events.clear();
+    s.tags.clear();
+    s.tag_handles.clear();
+    s.warnings.clear();
+    s.pool.clear();
+    s.tag.clear();
+    s.aliases.clear();
+    s.current = std::numeric_limits<std::size_t>::max();
+    s.cursor = 0;
+    s.scalar = {};
+    s.token = {s.pos, 0, TokenType::End, 0};
+    return read_document(s, false);
+  }
+
+  void reset(state_type& s, input_type in) const {
+    reset_stream(s, in);
+    if (s.failure) return;
     s.events.reserve(in.size() / 8 + 8);
-    Parser p{s, in};
-    p.parse_document();
+    (void)read_document(s, true);
   }
 
   auto read_string_source(const state_type& s, std::string_view& output) const
@@ -101,14 +179,31 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 
   auto next_token_impl(state_type& s) const -> bool {
     if (s.failure) return false;
+    while (!s.aliases.empty() && s.cursor == s.aliases.back().after_target) {
+      s.cursor = s.aliases.back().resume;
+      s.aliases.pop_back();
+    }
+    s.tag.clear();
     if (s.cursor >= s.events.size()) {
       s.current = s.events.size();
-      s.token = {s.input.size(), 0, TokenType::End, 0};
+      s.token = {s.pos, 0, TokenType::End, 0};
       s.scalar = {};
       return true;
     }
     s.current = s.cursor++;
+    if (s.events[s.current].is_alias) {
+      const auto target = s.events[s.current].end_index;
+      const auto& node = s.events[target];
+      if (node.token.type != TokenType::Scalar) {
+        s.aliases.push_back({node.end_index + 1, s.cursor});
+        s.cursor = target + 1;
+      }
+      s.current = target;
+    }
     const auto& ev = s.events[s.current];
+    if (ev.has_tag)
+      std::ranges::lower_bound(s.tags, s.current, {}, &TaggedNode::index)
+          ->expand_into(s.tag);
     s.token = ev.token;
     s.scalar = ev.scalar;
     return true;
@@ -123,10 +218,266 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
 
  private:
+  static auto read_document(state_type& s, bool single) -> bool {
+    Parser parser{s, s.input, s.pos};
+    parser.parse_document(single);
+    s.pos = parser.pos;
+    if (!s.failure) parser.resolve_tags();
+    if (!s.failure && parser.has_alias) parser.check_alias_depth();
+    return !s.failure && !s.events.empty();
+  }
+
   struct Parser {
     state_type& s;
     std::string_view in;
     std::size_t pos = 0;
+
+    std::map<std::string_view, std::size_t> anchors{};
+    // Keep definitions in source order so an implicit pair can relocate only
+    // the anchors in its key, including names rebound inside that key.
+    std::vector<std::size_t> anchor_nodes{};
+    bool has_alias = false;
+
+    auto name_end(std::size_t start) const -> std::size_t {
+      const auto end = in.find_first_of(" \t\r\n[]{},", start);
+      return end == in.npos ? in.size() : end;
+    }
+
+    auto at_property() const -> bool { return peek() == '&' || peek() == '!'; }
+
+    auto property_end(std::size_t start) const -> std::size_t {
+      if (!in.substr(start).starts_with("!<")) return name_end(start + 1);
+      const auto end = in.find_first_of("> \t\r\n", start + 2);
+      if (end == in.npos) return in.size();
+      return end + (in[end] == '>');
+    }
+
+    struct Bindings {
+      std::size_t anchors;
+      std::size_t tags;
+    };
+
+    auto bindings() const -> Bindings {
+      return {anchor_nodes.size(), s.tags.size()};
+    }
+
+    auto parse_property(Bindings first = {0, 0}) -> bool {
+      const auto index = s.events.size();
+      const auto start = pos;
+      if (peek() == '&') {
+        if (anchor_nodes.size() > first.anchors && anchor_nodes.back() == index)
+          return fail(ErrorCode::invalid_token, "duplicate YAML anchor");
+        return parse_reference();
+      }
+      if (s.tags.size() > first.tags && s.tags.back().index == index)
+        return fail(ErrorCode::invalid_token, "duplicate YAML tag");
+      pos = property_end(pos);
+      const auto spelling = in.substr(start, pos - start);
+      TaggedNode node{index, start, {}, spelling};
+      if (spelling.starts_with("!<")) {
+        if (!spelling.ends_with('>') || spelling.size() < 4)
+          return fail(ErrorCode::invalid_token, "invalid YAML verbatim tag",
+                      start);
+        node.suffix = spelling.substr(2, spelling.size() - 3);
+        if (!valid_tag_prefix(node.suffix) || node.suffix == "!")
+          return fail(ErrorCode::invalid_token, "invalid YAML verbatim tag",
+                      start);
+      } else if (spelling != "!") {
+        const auto end = spelling.find('!', 1);
+        const auto handle =
+            spelling.substr(0, end == spelling.npos ? 1 : end + 1);
+        node.suffix = spelling.substr(handle.size());
+        if (!valid_tag_chars(node.suffix, false))
+          return fail(ErrorCode::invalid_token, "invalid YAML tag suffix",
+                      start);
+        const auto declared = s.tag_handles.find(handle);
+        if (declared != s.tag_handles.end()) {
+          node.prefix = declared->second;
+          // A global prefix may end partway through the URI scheme.
+          if (!node.prefix.starts_with('!') &&
+              node.prefix.find(':') == node.prefix.npos) {
+            const auto colon = node.suffix.find(':');
+            if (colon == node.suffix.npos ||
+                node.suffix.substr(0, colon).find_first_not_of(scheme_chars) !=
+                    node.suffix.npos)
+              return fail(ErrorCode::invalid_token,
+                          "expanded YAML tag needs a URI scheme", start);
+          }
+        } else if (handle == "!")
+          node.prefix = "!";
+        else if (handle == "!!")
+          node.prefix = yaml_prefix;
+        else
+          return fail(ErrorCode::invalid_token, "undeclared YAML tag handle",
+                      start);
+      }
+      s.tags.push_back(node);
+      return true;
+    }
+
+    static constexpr std::string_view yaml_prefix = "tag:yaml.org,2002:";
+    static constexpr std::string_view letters =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+    static constexpr std::string_view scheme_chars =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+.-";
+
+    static auto valid_tag_prefix(std::string_view prefix, bool partial = false)
+        -> bool {
+      if (!valid_tag_chars(prefix, true)) return false;
+      if (prefix.starts_with('!')) return true;
+      const auto colon = prefix.find(':');
+      return (partial || colon != prefix.npos) &&
+             letters.find(prefix.front()) != letters.npos &&
+             prefix.substr(0, colon).find_first_not_of(scheme_chars) ==
+                 prefix.npos;
+    }
+
+    static auto valid_tag_chars(std::string_view suffix, bool verbatim) -> bool {
+      constexpr std::string_view hex = "0123456789abcdefABCDEF";
+      constexpr std::string_view punctuation = "-#;/?:@&=+$_.~*'()";
+      if (suffix.empty()) return false;
+      for (std::size_t i = 0; i < suffix.size(); ++i) {
+        const char c = suffix[i];
+        if (c == '%') {
+          if (suffix.size() - i < 3 || hex.find(suffix[i + 1]) == hex.npos ||
+              hex.find(suffix[i + 2]) == hex.npos)
+            return false;
+          i += 2;
+        } else if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                     (c >= '0' && c <= '9') ||
+                     punctuation.find(c) != punctuation.npos ||
+                     (verbatim &&
+                      std::string_view("!,[]").find(c) != suffix.npos))) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    void resolve_tags() {
+      std::string expanded;
+      for (const auto& node : s.tags) {
+        auto& ev = s.events[node.index];
+        ev.has_tag = true;
+        // Application handles need expansion only when their event is read.
+        if (!yaml_prefix.starts_with(node.prefix.substr(0, yaml_prefix.size())))
+          continue;
+        node.expand_into(expanded);
+        std::string_view type = expanded;
+        const auto offset = node.offset;
+        if (type != "!") {
+          if (!type.starts_with(yaml_prefix)) continue;
+          type.remove_prefix(yaml_prefix.size());
+          if (type != "str" && type != "int" && type != "float" &&
+              type != "bool" && type != "null" && type != "seq" &&
+              type != "map") {
+            // Non-Core tags retain the node value for YAML-aware pipelines.
+            continue;
+          }
+        }
+        if ((ev.token.type == TokenType::ObjectBegin &&
+             (type == "map" || type == "!")) ||
+            (ev.token.type == TokenType::ArrayBegin &&
+             (type == "seq" || type == "!")))
+          continue;
+        if (ev.token.type == TokenType::Scalar) {
+          if (type == "str" || type == "!") {
+            ev.token.context = static_cast<std::uint8_t>(C::string);
+            ev.scalar = {};
+            continue;
+          }
+          const auto value =
+              ev.from_pool
+                  ? std::string_view(s.pool).substr(ev.pool_offset, ev.pool_len)
+                  : in.substr(ev.token.offset, ev.token.length);
+          const C context = resolve_scalar(ev, value, type == "float");
+          if ((type == "null" && context == C::null) ||
+              (type == "bool" && context == C::boolean) ||
+              (type == "int" && context == C::number &&
+               !std::holds_alternative<double>(ev.scalar)) ||
+              (type == "float" && std::holds_alternative<double>(ev.scalar))) {
+            ev.token.context = static_cast<std::uint8_t>(context);
+            continue;
+          }
+        }
+        fail(ErrorCode::invalid_token, "YAML tag does not match node", offset);
+        return;
+      }
+    }
+
+    auto parse_reference() -> bool {
+      const auto start = pos++;
+      pos = name_end(pos);
+      const auto name = in.substr(start + 1, pos - start - 1);
+      if (name.empty())
+        return fail(ErrorCode::invalid_token, "expected YAML anchor name",
+                    start);
+      // UTF-8 was checked at reset. YAML names exclude control characters,
+      // the byte order mark and the two noncharacters at the end of the BMP.
+      for (std::size_t i = 0; i < name.size(); ++i) {
+        const auto byte = static_cast<unsigned char>(name[i]);
+        const auto suffix = name.substr(i);
+        if (byte < 0x20 || byte == 0x7f ||
+            (byte == 0xc2 && static_cast<unsigned char>(name[i + 1]) < 0xa0 &&
+             static_cast<unsigned char>(name[i + 1]) != 0x85) ||
+            suffix.starts_with("\xef\xbb\xbf") ||
+            suffix.starts_with("\xef\xbf\xbe") ||
+            suffix.starts_with("\xef\xbf\xbf"))
+          return fail(ErrorCode::invalid_token, "invalid YAML anchor name",
+                      start + 1 + i);
+      }
+      if (in[start] == '&') {
+        anchors.insert_or_assign(name, anchor_nodes.size());
+        anchor_nodes.push_back(s.events.size());
+        return true;
+      }
+      const auto found = anchors.find(name);
+      if (found == anchors.end())
+        return fail(ErrorCode::invalid_token, "undefined YAML alias", start);
+      const auto target = anchor_nodes[found->second];
+      if (target == s.events.size() ||
+          (s.events[target].token.type != TokenType::Scalar &&
+           s.events[target].end_index == 0))
+        return fail(ErrorCode::unsupported_feature, "cyclic YAML alias", start);
+      Event ev;
+      ev.token.offset = start;
+      ev.end_index = target;
+      ev.is_alias = true;
+      s.events.push_back(ev);
+      has_alias = true;
+      return true;
+    }
+
+    // Compute expanded container heights once in tape order. Every alias
+    // refers to a completed node, whose closing event already has its height.
+    void check_alias_depth() {
+      std::vector<std::size_t> heights;
+      for (auto& ev : s.events) {
+        std::size_t height = 0;
+        if (ev.is_alias) {
+          const auto& node = s.events[ev.end_index];
+          if (node.token.type != TokenType::Scalar)
+            height = s.events[node.end_index].end_index;
+          if (height > MaxDepth - heights.size()) {
+            fail(ErrorCode::depth_limit_exceeded, "YAML alias depth",
+                 ev.token.offset);
+            return;
+          }
+        } else if (ev.token.type == TokenType::ArrayBegin ||
+                   ev.token.type == TokenType::ObjectBegin) {
+          heights.push_back(1);
+          continue;
+        } else if (ev.token.type == TokenType::ArrayEnd ||
+                   ev.token.type == TokenType::ObjectEnd) {
+          height = heights.back();
+          heights.pop_back();
+          ev.end_index = height;
+        }
+        if (!heights.empty())
+          heights.back() = std::max(heights.back(), height + 1);
+      }
+    }
 
     auto fail(ErrorCode code, std::string_view why,
               std::size_t offset = std::numeric_limits<std::size_t>::max())
@@ -187,10 +538,12 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           ++pos;
           ++indent;
         }
-        if (pos < in.size() && in[pos] == '\t') {
-          fail(ErrorCode::invalid_token,
-               "tabs are not allowed for YAML indentation");
-          return 0;
+        if (peek() == '\t') {
+          skip_inline_spaces();
+          if (peek() != '#' && (at_seq_item() || at_block_map())) {
+            fail(ErrorCode::invalid_token, "tab in YAML block indentation");
+            return 0;
+          }
         }
         if (pos < in.size() && in[pos] == '#') {
           skip_to_eol();
@@ -200,7 +553,12 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       }
     }
 
+    auto at_line_start() const noexcept -> bool {
+      return pos == 0 || is_break(in[pos - 1]);
+    }
+
     auto at_doc_marker(std::string_view marker) const noexcept -> bool {
+      if (!at_line_start()) return false;
       if (pos + 3 > in.size() || in.substr(pos, 3) != marker) return false;
       if (pos + 3 == in.size()) return true;
       const char next = in[pos + 3];
@@ -208,8 +566,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
 
     auto at_document_boundary() const noexcept -> bool {
-      return (pos == 0 || is_break(in[pos - 1])) &&
-             (at_doc_marker("---") || at_doc_marker("..."));
+      return at_doc_marker("---") || at_doc_marker("...");
     }
 
     void emit_null(std::size_t offset) {
@@ -244,89 +601,65 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
              std::string_view("[]{},").find(in[at]) == std::string_view::npos;
     }
 
-    auto emit_typed_plain(std::size_t offset, std::string_view text,
-                          bool flow = false) -> bool {
-      if (!text.empty()) {
-        const char first = text.front();
-        if (std::string_view(",[]{}#&*!|>'\"%@`").find(first) !=
-                std::string_view::npos ||
-            is_blank(first) ||
-            (std::string_view("-?:").find(first) != std::string_view::npos &&
-             !plain_safe(offset + 1, flow))) {
-          return fail(ErrorCode::unexpected_token,
-                      "unexpected indicator in YAML plain scalar", offset);
-        }
-        for (auto i = text.find(':'); i != std::string_view::npos;
-             i = text.find(':', i + 1)) {
-          if (!plain_safe(offset + i + 1, flow))
-            return fail(ErrorCode::unexpected_token,
-                        "unexpected mapping indicator in YAML plain scalar",
-                        offset + i);
-        }
+    auto valid_plain_start(std::size_t offset, bool flow) -> bool {
+      const char first = in[offset];
+      if (std::string_view(",[]{}#&*!|>'\"%@`").find(first) !=
+              std::string_view::npos ||
+          is_blank(first) ||
+          (std::string_view("-?:").find(first) != std::string_view::npos &&
+           !plain_safe(offset + 1, flow))) {
+        return fail(ErrorCode::unexpected_token,
+                    "unexpected indicator in YAML plain scalar", offset);
       }
+      return true;
+    }
+
+    void emit_typed_plain(std::size_t offset, std::string_view text) {
+      Event ev;
+      const auto context = resolve_scalar(ev, text);
+      ev.token = {offset, text.size(), TokenType::Scalar,
+                  static_cast<std::uint8_t>(context)};
+      s.events.push_back(ev);
+    }
+
+    static auto resolve_scalar(Event& ev, std::string_view text,
+                               bool force_float = false) -> C {
+      ev.scalar = {};
       if (text.empty() || text == "null" || text == "Null" || text == "NULL" ||
           text == "~") {
-        Event ev;
-        ev.token = {offset, text.size(), TokenType::Scalar,
-                    static_cast<std::uint8_t>(C::null)};
-        s.events.push_back(ev);
-        return true;
+        return C::null;
       }
       if (text == "true" || text == "True" || text == "TRUE") {
-        Event ev;
-        ev.token = {offset, text.size(), TokenType::Scalar,
-                    static_cast<std::uint8_t>(C::boolean)};
         ev.scalar = true;
-        s.events.push_back(ev);
-        return true;
+        return C::boolean;
       }
       if (text == "false" || text == "False" || text == "FALSE") {
-        Event ev;
-        ev.token = {offset, text.size(), TokenType::Scalar,
-                    static_cast<std::uint8_t>(C::boolean)};
         ev.scalar = false;
-        s.events.push_back(ev);
-        return true;
+        return C::boolean;
       }
       if (text == ".inf" || text == ".Inf" || text == ".INF" ||
           text == "+.inf" || text == "+.Inf" || text == "+.INF") {
-        Event ev;
-        ev.token = {offset, text.size(), TokenType::Scalar,
-                    static_cast<std::uint8_t>(C::number)};
         ev.scalar = std::numeric_limits<double>::infinity();
-        s.events.push_back(ev);
-        return true;
+        return C::number;
       }
       if (text == "-.inf" || text == "-.Inf" || text == "-.INF") {
-        Event ev;
-        ev.token = {offset, text.size(), TokenType::Scalar,
-                    static_cast<std::uint8_t>(C::number)};
         ev.scalar = -std::numeric_limits<double>::infinity();
-        s.events.push_back(ev);
-        return true;
+        return C::number;
       }
       if (text == ".nan" || text == ".NaN" || text == ".NAN") {
-        Event ev;
-        ev.token = {offset, text.size(), TokenType::Scalar,
-                    static_cast<std::uint8_t>(C::number)};
         ev.scalar = std::numeric_limits<double>::quiet_NaN();
-        s.events.push_back(ev);
-        return true;
+        return C::number;
       }
       // Hex / octal integers (YAML 1.2 Core Schema).
-      if (text.size() > 2 && text[0] == '0' &&
+      if (!force_float && text.size() > 2 && text[0] == '0' &&
           (text[1] == 'x' || text[1] == 'o')) {
         const int base = text[1] == 'x' ? 16 : 8;
         std::uint64_t uv = 0;
         const auto res = std::from_chars(text.data() + 2,
                                          text.data() + text.size(), uv, base);
         if (res.ec == std::errc{} && res.ptr == text.data() + text.size()) {
-          Event ev;
-          ev.token = {offset, text.size(), TokenType::Scalar,
-                      static_cast<std::uint8_t>(C::number)};
           ev.scalar = uv;
-          s.events.push_back(ev);
-          return true;
+          return C::number;
         }
       }
       // Decimal integer or float.
@@ -335,18 +668,16 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           first == '.') {
         std::string_view digits = text;
         if (digits.front() == '+') digits.remove_prefix(1);
-        if (!digits.empty() && digits.front() != '.') {
+        if (digits.empty() || (first == '+' && digits.front() == '-'))
+          return C::string;
+        if (!force_float && digits.front() != '.') {
           std::int64_t iv = 0;
           const auto ires = std::from_chars(
               digits.data(), digits.data() + digits.size(), iv, 10);
           if (ires.ec == std::errc{} &&
               ires.ptr == digits.data() + digits.size()) {
-            Event ev;
-            ev.token = {offset, text.size(), TokenType::Scalar,
-                        static_cast<std::uint8_t>(C::number)};
             ev.scalar = iv;
-            s.events.push_back(ev);
-            return true;
+            return C::number;
           }
           if (ires.ec == std::errc::result_out_of_range &&
               digits.front() != '-') {
@@ -355,32 +686,25 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                 digits.data(), digits.data() + digits.size(), uv, 10);
             if (ures.ec == std::errc{} &&
                 ures.ptr == digits.data() + digits.size()) {
-              Event ev;
-              ev.token = {offset, text.size(), TokenType::Scalar,
-                          static_cast<std::uint8_t>(C::number)};
               ev.scalar = uv;
-              s.events.push_back(ev);
-              return true;
+              return C::number;
             }
           }
         }
-        if (digits.find_first_of(".eE") != std::string_view::npos) {
+        if ((force_float ||
+             digits.find_first_of(".eE") != std::string_view::npos) &&
+            digits.find_first_not_of("0123456789.eE+-") == digits.npos) {
           double dv = 0.0;
           const auto fres =
               std::from_chars(digits.data(), digits.data() + digits.size(), dv);
           if (fres.ec == std::errc{} &&
               fres.ptr == digits.data() + digits.size()) {
-            Event ev;
-            ev.token = {offset, text.size(), TokenType::Scalar,
-                        static_cast<std::uint8_t>(C::number)};
             ev.scalar = dv;
-            s.events.push_back(ev);
-            return true;
+            return C::number;
           }
         }
       }
-      emit_raw_string(offset, text.size());
-      return true;
+      return C::string;
     }
 
     static void append_utf8(std::string& out, std::uint32_t cp) {
@@ -422,18 +746,56 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return true;
     }
 
-    auto parse_double_quoted() -> bool {
+    // Leave pos at the first content byte, or restore it if the next line
+    // belongs to the enclosing collection.
+    auto continuation_breaks(std::size_t min_indent) -> std::size_t {
+      const auto saved = pos;
+      std::size_t breaks = 0;
+      while (consume_eol()) {
+        ++breaks;
+        const auto line = pos;
+        while (peek() == ' ') ++pos;
+        const auto indent = pos - line;
+        skip_inline_spaces();
+        if (is_break(peek())) continue;
+        if (!eof() && !at_document_boundary() && indent >= min_indent)
+          return breaks;
+        break;
+      }
+      pos = saved;
+      return 0;
+    }
+
+    static void append_fold(std::string& out, std::size_t breaks,
+                            bool escaped = false) {
+      if (breaks == 1 && !escaped)
+        out.push_back(' ');
+      else
+        out.append(breaks - 1, '\n');
+    }
+
+    auto fold_quoted(std::string& out, std::size_t min_indent, std::size_t keep,
+                     bool escaped = false) -> bool {
+      const auto breaks = continuation_breaks(min_indent);
+      if (!breaks)
+        return fail(ErrorCode::invalid_token,
+                    "invalid YAML quoted continuation");
+      if (!escaped) {
+        while (out.size() > keep && is_blank(out.back())) out.pop_back();
+      }
+      append_fold(out, breaks, escaped);
+      return true;
+    }
+
+    auto parse_double_quoted(std::size_t min_indent) -> bool {
       const std::size_t start = pos++;
       const std::size_t body_start = pos;
       bool has_escape = false;
       while (pos < in.size() && in[pos] != '"') {
-        if (in[pos] == '\\') {
+        if (in[pos] == '\\' || is_break(in[pos])) {
           has_escape = true;
           break;
         }
-        if (in[pos] == '\n' || in[pos] == '\r')
-          return fail(ErrorCode::unexpected_eof,
-                      "unterminated YAML double-quoted string");
         ++pos;
       }
       if (!has_escape) {
@@ -446,21 +808,29 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         return true;
       }
       std::string out(in.substr(body_start, pos - body_start));
+      std::size_t keep = 0;
       while (pos < in.size()) {
         const char c = in[pos++];
         if (c == '"') {
           emit_pool_string(start, pos - start, out);
           return true;
         }
-        if (c == '\n' || c == '\r')
-          return fail(ErrorCode::unexpected_eof,
-                      "unterminated YAML double-quoted string");
+        if (is_break(c)) {
+          --pos;
+          if (!fold_quoted(out, min_indent, keep)) return false;
+          continue;
+        }
         if (c != '\\') {
           out.push_back(c);
           continue;
         }
         if (pos >= in.size())
           return fail(ErrorCode::invalid_escape, "truncated YAML escape");
+        if (is_break(peek())) {
+          if (!fold_quoted(out, min_indent, out.size(), true)) return false;
+          keep = out.size();
+          continue;
+        }
         const char esc = in[pos++];
         switch (esc) {
           case '"':
@@ -503,6 +873,18 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           case ' ':
             out.push_back(' ');
             break;
+          case 'N':
+            append_utf8(out, 0x85);
+            break;
+          case '_':
+            append_utf8(out, 0xa0);
+            break;
+          case 'L':
+            append_utf8(out, 0x2028);
+            break;
+          case 'P':
+            append_utf8(out, 0x2029);
+            break;
           case 'x': {
             std::uint32_t cp = 0;
             if (!parse_hex(2, cp)) return false;
@@ -541,12 +923,13 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           default:
             return fail(ErrorCode::invalid_escape, "unknown YAML escape");
         }
+        keep = out.size();
       }
       return fail(ErrorCode::unexpected_eof,
                   "unterminated YAML double-quoted string");
     }
 
-    auto parse_single_quoted() -> bool {
+    auto parse_single_quoted(std::size_t min_indent) -> bool {
       const std::size_t start = pos++;
       const std::size_t body_start = pos;
       bool has_escape = false;
@@ -582,30 +965,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           emit_pool_string(start, pos - start, out);
           return true;
         }
-        if (c == '\n' || c == '\r') {
-          while (!out.empty() && (out.back() == ' ' || out.back() == '\t'))
-            out.pop_back();
-          if (c == '\r' && pos < in.size() && in[pos] == '\n') ++pos;
-          std::size_t newlines = 1;
-          while (pos < in.size()) {
-            if (at_document_boundary())
-              return fail(ErrorCode::unexpected_token,
-                          "document marker in YAML quoted scalar");
-            while (pos < in.size() && (in[pos] == ' ' || in[pos] == '\t')) ++pos;
-            if (pos < in.size() && (in[pos] == '\n' || in[pos] == '\r')) {
-              if (in[pos] == '\r' && pos + 1 < in.size() && in[pos + 1] == '\n')
-                pos += 2;
-              else
-                ++pos;
-              ++newlines;
-              continue;
-            }
-            break;
-          }
-          if (newlines == 1)
-            out.push_back(' ');
-          else
-            out.append(newlines - 1, '\n');
+        if (is_break(c)) {
+          --pos;
+          if (!fold_quoted(out, min_indent, 0)) return false;
           continue;
         }
         out.push_back(c);
@@ -614,16 +976,21 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                   "unterminated YAML single-quoted string");
     }
 
-    auto parse_block_scalar(std::size_t parent_indent) -> bool {
+    auto parse_block_scalar(std::size_t min_indent) -> bool {
       const std::size_t start = pos;
       const bool folded = in[pos++] == '>';
-      int chomp = 0;  // 0 = clip, -1 = strip, +1 = keep
-      if (pos < in.size() && (in[pos] == '-' || in[pos] == '+')) {
-        chomp = in[pos++] == '-' ? -1 : 1;
+      int chomp = 0;
+      auto block_indent = in.npos;
+      while (!eof()) {
+        if (!chomp && (peek() == '-' || peek() == '+')) {
+          chomp = in[pos++] == '-' ? -1 : 1;
+        } else if (block_indent == in.npos && peek() >= '1' && peek() <= '9') {
+          block_indent = (min_indent ? min_indent - 1 : 0) + (in[pos++] - '0');
+        } else
+          break;
       }
       if (!finish_line()) return false;
 
-      std::size_t block_indent = 0;
       std::size_t leading_spaces = 0;
       std::size_t breaks = 0;
       bool previous_indented = false;
@@ -632,18 +999,23 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         const std::size_t line_start = pos;
         while (!eof() && peek() == ' ') ++pos;
         const std::size_t spaces = pos - line_start;
+        if (at_document_boundary()) break;
         const bool blank = eof() || is_break(peek());
-        if (blank && (block_indent == 0 || spaces <= block_indent)) {
+        if (blank && (block_indent == in.npos || spaces <= block_indent)) {
           leading_spaces = std::max(leading_spaces, spaces);
           (void)consume_eol();
           ++breaks;
           continue;
         }
-        if (spaces <= parent_indent || (block_indent && spaces < block_indent)) {
+        if (spaces < min_indent ||
+            (block_indent != in.npos && spaces < block_indent)) {
+          if (peek() == '\t')
+            return fail(ErrorCode::invalid_token,
+                        "tab in YAML block scalar indentation");
           pos = line_start;
           break;
         }
-        if (block_indent == 0) {
+        if (block_indent == in.npos) {
           if (leading_spaces > spaces)
             return fail(ErrorCode::invalid_token,
                         "over-indented leading empty line in YAML block scalar");
@@ -668,7 +1040,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       }
       if (chomp > 0)
         out.append(breaks, '\n');
-      else if (chomp == 0 && !out.empty())
+      else if (chomp == 0 && breaks && !out.empty())
         out.push_back('\n');
       emit_pool_string(start, pos - start, out);
       return true;
@@ -677,25 +1049,76 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     auto parse_flow_value(std::size_t depth, std::size_t min_indent) -> bool {
       if (eof())
         return fail(ErrorCode::unexpected_eof, "unexpected EOF in YAML flow");
+      if (peek() == '*') return parse_reference();
+      while (at_property()) {
+        if (!parse_property()) return false;
+        const auto after_name = pos;
+        if (!skip_flow_ws(min_indent)) return false;
+        if (peek() == ',' || peek() == ']' || peek() == '}' ||
+            (peek() == ':' && !plain_safe(pos + 1, true) && pos > after_name)) {
+          emit_null(pos);
+          return true;
+        }
+        if (eof() || pos == after_name || peek() == '*')
+          return fail(ErrorCode::unexpected_token,
+                      "expected anchored YAML node");
+      }
       const char c = in[pos];
       if (c == '[') return parse_flow_seq(depth, min_indent);
       if (c == '{') return parse_flow_map(depth, min_indent);
-      if (c == '"') return parse_double_quoted();
-      if (c == '\'') return parse_single_quoted();
-      const std::size_t start = pos;
-      while (pos < in.size()) {
-        const char ch = in[pos];
-        if (std::string_view(",[]{}").find(ch) != std::string_view::npos ||
-            is_break(ch) || (ch == ':' && !plain_safe(pos + 1, true)))
+      if (c == '"') return parse_double_quoted(min_indent);
+      if (c == '\'') return parse_single_quoted(min_indent);
+      return parse_plain(min_indent, true);
+    }
+
+    auto parse_plain(std::size_t min_indent, bool flow) -> bool {
+      const auto start = pos;
+      if (!valid_plain_start(start, flow)) return false;
+      std::string folded;
+      std::size_t breaks = 0;
+      std::size_t first_end = start;
+      for (;;) {
+        const auto line = pos;
+        while (!eof() && !is_break(peek())) {
+          if (flow && (std::string_view(",[]{}").find(peek()) != in.npos ||
+                       (peek() == ':' && !plain_safe(pos + 1, true))))
+            break;
+          if (peek() == '#' && pos > line && is_blank(in[pos - 1])) break;
+          if (!flow && peek() == ':' && !plain_safe(pos + 1, false))
+            return fail(ErrorCode::unexpected_token,
+                        "unexpected mapping indicator in YAML plain scalar");
+          ++pos;
+        }
+        auto end = pos;
+        while (end > line && is_blank(in[end - 1])) --end;
+        if (line == start) {
+          if (end == start)
+            return fail(ErrorCode::unexpected_token,
+                        "expected YAML plain scalar");
+          first_end = end;
+        } else {
+          if (folded.empty()) folded.assign(in.substr(start, first_end - start));
+          append_fold(folded, breaks);
+          folded.append(in.substr(line, end - line));
+        }
+        const auto saved = pos;
+        breaks = continuation_breaks(min_indent);
+        if (!breaks || peek() == '#' ||
+            (flow && (!plain_safe(pos, true) ||
+                      (peek() == ':' && !plain_safe(pos + 1, true))))) {
+          pos = saved;
           break;
-        if (ch == '#' && pos > start && is_blank(in[pos - 1])) break;
-        ++pos;
+        }
       }
-      std::size_t end = pos;
-      while (end > start && is_blank(in[end - 1])) --end;
-      if (end == start)
-        return fail(ErrorCode::unexpected_token, "expected YAML flow value");
-      return emit_typed_plain(start, in.substr(start, end - start), true);
+      if (folded.empty())
+        emit_typed_plain(start, in.substr(start, first_end - start));
+      else
+        emit_pool_string(start, pos - start, folded);
+      if (!flow) {
+        if (peek() == '#') skip_to_eol();
+        (void)consume_eol();
+      }
+      return true;
     }
 
     auto skip_flow_ws(std::size_t min_indent) -> bool {
@@ -724,6 +1147,98 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return true;
     }
 
+    auto parse_pair_value(std::size_t depth, std::size_t min_indent, char close)
+        -> bool {
+      ++pos;  // consume ':'
+      if (!skip_flow_ws(min_indent)) return false;
+      if (peek() == ',' || peek() == close) {
+        emit_null(pos);
+        return true;
+      }
+      return parse_flow_value(depth, min_indent);
+    }
+
+    auto parse_sequence_entry(std::size_t depth, std::size_t min_indent)
+        -> bool {
+      const auto start = pos;
+      const auto begin = s.events.size();
+      const auto first = bindings();
+      const bool explicit_key =
+          peek() == '?' && (is_blank(peek(1)) || is_break(peek(1)));
+      if (explicit_key) {
+        ++pos;
+        if (!skip_flow_ws(min_indent)) return false;
+      }
+      if ((peek() == ':' && !plain_safe(pos + 1, true)) ||
+          (explicit_key && (peek() == ',' || peek() == ']'))) {
+        emit_null(pos);
+      } else if (!parse_flow_value(depth, min_indent)) {
+        return false;
+      }
+      if (!explicit_key && (peek() == ',' || peek() == ']')) return true;
+      skip_inline_spaces();
+      if (explicit_key && !skip_flow_ws(min_indent)) return false;
+      if (!explicit_key && peek() != ':') return true;
+      if (peek() == ':' && s.events[begin].is_alias && plain_safe(pos + 1, true))
+        return fail(ErrorCode::unexpected_token,
+                    "expected separation after YAML alias key");
+      if (!explicit_key && !valid_implicit_key(start)) return false;
+      if (!open_mapping_around_key(start, begin, depth, first)) return false;
+      if (peek() == ':') {
+        if (!parse_pair_value(depth + 1, min_indent, ']')) return false;
+      } else {
+        emit_null(pos);
+      }
+      s.events[begin].end_index = s.events.size();
+      s.events.push_back(Event{{pos, 0, TokenType::ObjectEnd, 0}, {}});
+      return true;
+    }
+
+    auto valid_implicit_key(std::size_t start) -> bool {
+      const auto key = in.substr(start, pos - start);
+      if (key.find_first_of("\r\n") != key.npos ||
+          (key.size() > 1024 &&
+           std::count_if(key.begin(), key.end(), [](unsigned char c) {
+             return (c & 0xc0) != 0x80;
+           }) > 1024))
+        return fail(ErrorCode::invalid_token, "invalid YAML implicit key",
+                    start);
+      return true;
+    }
+
+    auto open_mapping_around_key(std::size_t start, std::size_t begin,
+                                 std::size_t depth, Bindings first) -> bool {
+      if (depth >= MaxDepth)
+        return fail(ErrorCode::depth_limit_exceeded, "YAML container depth",
+                    start);
+
+      // Only a pair needs a mapping event. The key has already been parsed,
+      // so inserting before it moves exactly its tape entries by one.
+      s.events.insert(s.events.begin() + begin,
+                      Event{{start, 0, TokenType::ObjectBegin, 0}, {}});
+      std::size_t key_depth = depth + 1;
+      for (auto i = begin + 1; i < s.events.size(); ++i) {
+        auto& ev = s.events[i];
+        if (ev.is_alias) {
+          if (ev.end_index >= begin) ++ev.end_index;
+        } else if (ev.token.type == TokenType::ArrayBegin ||
+                   ev.token.type == TokenType::ObjectBegin) {
+          if (key_depth++ >= MaxDepth)
+            return fail(ErrorCode::depth_limit_exceeded, "YAML container depth",
+                        ev.token.offset);
+          ++ev.end_index;
+        } else if (ev.token.type == TokenType::ArrayEnd ||
+                   ev.token.type == TokenType::ObjectEnd) {
+          --key_depth;
+        }
+      }
+      // Properties on an earlier line belong to the enclosing mapping.
+      for (auto i = first.anchors; i < anchor_nodes.size(); ++i)
+        ++anchor_nodes[i];
+      for (auto i = first.tags; i < s.tags.size(); ++i) ++s.tags[i].index;
+      return true;
+    }
+
     auto parse_flow_seq(std::size_t depth, std::size_t min_indent) -> bool {
       if (depth >= MaxDepth)
         return fail(ErrorCode::depth_limit_exceeded, "YAML container depth");
@@ -737,7 +1252,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         return true;
       }
       while (true) {
-        if (!parse_flow_value(depth + 1, min_indent)) return false;
+        if (!parse_sequence_entry(depth + 1, min_indent)) return false;
         if (!skip_flow_ws(min_indent)) return false;
         if (pos < in.size() && in[pos] == ',') {
           ++pos;
@@ -776,34 +1291,25 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         if (eof())
           return fail(ErrorCode::unexpected_eof,
                       "unterminated YAML flow mapping");
-        if (in[pos] == '"') {
-          if (!parse_double_quoted()) return false;
-        } else if (in[pos] == '\'') {
-          if (!parse_single_quoted()) return false;
-        } else {
-          const std::size_t kstart = pos;
-          while (!eof() && !is_break(peek()) &&
-                 std::string_view(",[]{}").find(peek()) ==
-                     std::string_view::npos &&
-                 !(peek() == ':' && !plain_safe(pos + 1, true)) &&
-                 !(peek() == '#' && pos > kstart && is_blank(in[pos - 1])))
-            ++pos;
-          std::size_t kend = pos;
-          while (kend > kstart && is_blank(in[kend - 1])) --kend;
-          if (!emit_typed_plain(kstart, in.substr(kstart, kend - kstart), true))
-            return false;
+        const bool explicit_key = at_explicit_key();
+        if (explicit_key) {
+          ++pos;
+          if (!skip_flow_ws(min_indent)) return false;
+        }
+        if ((explicit_key && (peek() == ',' || peek() == '}')) ||
+            (peek() == ':' && !plain_safe(pos + 1, true))) {
+          emit_null(pos);
+        } else if (!parse_flow_value(depth + 1, min_indent)) {
+          return false;
         }
         if (!skip_flow_ws(min_indent)) return false;
-        if (pos >= in.size() || in[pos] != ':')
+        if (peek() == ':') {
+          if (!parse_pair_value(depth + 1, min_indent, '}')) return false;
+        } else if (peek() == ',' || peek() == '}') {
+          emit_null(pos);
+        } else
           return fail(ErrorCode::unexpected_token,
                       "expected ':' in YAML flow mapping");
-        ++pos;
-        if (!skip_flow_ws(min_indent)) return false;
-        if (pos < in.size() && (in[pos] == ',' || in[pos] == '}')) {
-          emit_null(pos);
-        } else {
-          if (!parse_flow_value(depth + 1, min_indent)) return false;
-        }
         if (!skip_flow_ws(min_indent)) return false;
         if (pos < in.size() && in[pos] == ',') {
           ++pos;
@@ -825,8 +1331,69 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       }
     }
 
+    auto starts_flow_collection() const -> bool {
+      auto i = pos;
+      while (i < in.size() && (in[i] == '&' || in[i] == '!')) {
+        i = property_end(i);
+        while (i < in.size() && is_blank(in[i])) ++i;
+      }
+      return i < in.size() && (in[i] == '[' || in[i] == '{');
+    }
+
+    auto at_value_indicator() const -> bool {
+      return peek() == ':' && !plain_safe(pos + 1, false);
+    }
+
+    auto valid_block_collection_key(std::size_t start) -> bool {
+      for (auto i = start; i && is_blank(in[i - 1]); --i)
+        if (in[i - 1] == '\t')
+          return fail(ErrorCode::invalid_token, "tab in YAML block indentation",
+                      i - 1);
+      return valid_implicit_key(start);
+    }
+
+    // A flow collection at a block boundary can be the whole node or its key.
+    // Only the separator following the parsed collection distinguishes them.
+    auto parse_block_flow_node(std::size_t indent, std::size_t depth,
+                               std::size_t min_indent) -> bool {
+      const auto start = pos;
+      const auto begin = s.events.size();
+      const auto first = bindings();
+      while (at_property()) {
+        if (!parse_property(first)) return false;
+        if (!is_blank(peek()))
+          return fail(ErrorCode::unexpected_token,
+                      "expected separation after YAML property");
+        skip_inline_spaces();
+      }
+      const auto key_bindings = bindings();
+      if (!parse_flow_value(depth, min_indent)) return false;
+      const auto end = pos;
+      skip_inline_spaces();
+      if (!at_value_indicator()) {
+        // Both sets of properties apply to the same standalone collection.
+        if ((first.anchors && first.anchors < key_bindings.anchors &&
+             anchor_nodes[first.anchors - 1] == begin) ||
+            (first.tags && first.tags < key_bindings.tags &&
+             s.tags[first.tags - 1].index == begin))
+          return fail(ErrorCode::invalid_token, "duplicate YAML node property",
+                      start);
+        pos = end;
+        return finish_line();
+      }
+      if (!valid_block_collection_key(start) ||
+          !open_mapping_around_key(start, begin, depth, first))
+        return false;
+      return parse_block_map(indent, depth, begin);
+    }
+
     auto find_mapping_colon() const noexcept -> std::size_t {
       std::size_t i = pos;
+      while (i < in.size() && (in[i] == '&' || in[i] == '!' || in[i] == '*')) {
+        i = property_end(i);
+        while (i < in.size() && is_blank(in[i])) ++i;
+        if (i < in.size() && (in[i] == '[' || in[i] == '{')) return in.npos;
+      }
       if (i < in.size() && (in[i] == '"' || in[i] == '\'')) {
         const char q = in[i++];
         while (i < in.size() && in[i] != '\n' && in[i] != '\r') {
@@ -874,26 +1441,45 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return is_blank(next) || next == '\r' || next == '\n';
     }
 
-    auto parse_inline_node(std::size_t depth, std::size_t parent_indent,
-                           std::size_t min_flow_indent) -> bool {
+    auto parse_inline_node(std::size_t depth, std::size_t min_flow_indent,
+                           bool indentless_seq = false) -> bool {
+      if (peek() == '*') return parse_reference() && finish_line();
+      while (at_property()) {
+        if (!parse_property()) return false;
+        const auto after_name = pos;
+        skip_inline_spaces();
+        if (peek() == '#' && pos > after_name) skip_to_eol();
+        if (eof() || consume_eol()) {
+          const auto next_line = pos;
+          const auto indent = skip_trivia_and_indent();
+          if (s.failure) return false;
+          if (eof() || at_document_boundary() ||
+              (indent < min_flow_indent &&
+               !(indentless_seq && indent + 1 == min_flow_indent &&
+                 at_seq_item()))) {
+            pos = next_line;
+            emit_null(pos);
+            return true;
+          }
+          if (peek() == '*' && !at_block_map())
+            return fail(ErrorCode::unexpected_token,
+                        "unexpected YAML node property");
+          return parse_node(indent, depth, min_flow_indent, indentless_seq);
+        }
+        if (pos == after_name || peek() == '*')
+          return fail(ErrorCode::unexpected_token,
+                      "expected anchored YAML node");
+      }
       const char c = in[pos];
       if (c == '[')
         return parse_flow_seq(depth, min_flow_indent) && finish_line();
       if (c == '{')
         return parse_flow_map(depth, min_flow_indent) && finish_line();
-      if (c == '"') return parse_double_quoted() && finish_line();
-      if (c == '\'') return parse_single_quoted() && finish_line();
-      if (c == '|' || c == '>') return parse_block_scalar(parent_indent);
-      const std::size_t start = pos;
-      while (pos < in.size() && in[pos] != '\n' && in[pos] != '\r') {
-        if (in[pos] == '#' && pos > start && is_blank(in[pos - 1])) break;
-        ++pos;
-      }
-      std::size_t end = pos;
-      while (end > start && is_blank(in[end - 1])) --end;
-      if (pos < in.size() && in[pos] == '#') skip_to_eol();
-      (void)consume_eol();
-      return emit_typed_plain(start, in.substr(start, end - start));
+      if (c == '"') return parse_double_quoted(min_flow_indent) && finish_line();
+      if (c == '\'')
+        return parse_single_quoted(min_flow_indent) && finish_line();
+      if (c == '|' || c == '>') return parse_block_scalar(min_flow_indent);
+      return parse_plain(min_flow_indent, false);
     }
 
     auto parse_block_seq(std::size_t seq_indent, std::size_t depth) -> bool {
@@ -907,7 +1493,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           const std::size_t saved = pos;
           const std::size_t next_indent = skip_trivia_and_indent();
           if (s.failure) return false;
-          if (eof() || at_doc_marker("...") || next_indent != seq_indent ||
+          if (eof() || at_document_boundary() || next_indent != seq_indent ||
               !at_seq_item()) {
             pos = saved;
             break;
@@ -931,7 +1517,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           const std::size_t saved = pos;
           const std::size_t child_indent = skip_trivia_and_indent();
           if (s.failure) return false;
-          if (eof() || at_doc_marker("...") || child_indent <= seq_indent) {
+          if (eof() || at_document_boundary() || child_indent <= seq_indent) {
             pos = saved;
             emit_null(saved);
           } else {
@@ -940,14 +1526,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           }
         } else {
           const std::size_t item_indent = seq_indent + 1 + after_dash;
-          if (at_seq_item()) {
-            if (!parse_block_seq(item_indent, depth + 1)) return false;
-          } else if (at_block_map()) {
-            if (!parse_block_map(item_indent, depth + 1)) return false;
-          } else {
-            if (!parse_inline_node(depth + 1, seq_indent, seq_indent + 1))
-              return false;
-          }
+          if (!parse_node(item_indent, depth + 1, seq_indent + 1)) return false;
         }
       }
       s.events[begin_idx].end_index = s.events.size();
@@ -961,25 +1540,59 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
               in[pos + 1] == '\n' || in[pos + 1] == '\r');
     }
 
-    auto parse_block_map(std::size_t map_indent, std::size_t depth) -> bool {
+    // The node after an explicit '?' follows the same indentation rules as
+    // the value after its separate ':' indicator.
+    auto parse_entry_node(std::size_t map_indent, std::size_t depth,
+                          bool compact_allowed) -> bool {
+      const auto indicator = pos++;
+      skip_inline_spaces();
+      if (pos < in.size() && in[pos] == '#') skip_to_eol();
+      if (eof() || consume_eol()) {
+        const std::size_t saved = pos;
+        const std::size_t child_indent = skip_trivia_and_indent();
+        if (s.failure) return false;
+        if (eof() || at_document_boundary() || (child_indent < map_indent) ||
+            (child_indent == map_indent && !at_seq_item())) {
+          pos = saved;
+          emit_null(saved);
+          return true;
+        }
+        return parse_node(child_indent, depth + 1, map_indent + 1, true);
+      }
+      if (!compact_allowed)
+        return parse_inline_node(depth + 1, map_indent + 1, true);
+      if (in.substr(indicator + 1, pos - indicator - 1).find('\t') != in.npos &&
+          (at_seq_item() || at_block_map()))
+        return fail(ErrorCode::invalid_token,
+                    "tab in YAML compact collection indentation");
+      return parse_node(map_indent + pos - indicator, depth + 1, map_indent + 1);
+    }
+
+    auto parse_block_map(std::size_t map_indent, std::size_t depth,
+                         std::size_t begin_idx = std::string_view::npos)
+        -> bool {
       if (depth >= MaxDepth)
         return fail(ErrorCode::depth_limit_exceeded, "YAML container depth");
-      const std::size_t begin_idx = s.events.size();
-      s.events.push_back(Event{{pos, 0, TokenType::ObjectBegin, 0}, {}});
-      bool first = true;
+      bool first = begin_idx == in.npos;
+      if (first) {
+        begin_idx = s.events.size();
+        s.events.push_back(Event{{pos, 0, TokenType::ObjectBegin, 0}, {}});
+      } else if (!parse_entry_node(map_indent, depth, false)) {
+        return false;
+      }
       while (true) {
         if (!first) {
           const std::size_t saved = pos;
           const std::size_t next_indent = skip_trivia_and_indent();
           if (s.failure) return false;
-          if (eof() || at_doc_marker("...") || next_indent < map_indent) {
+          if (eof() || at_document_boundary() || next_indent < map_indent) {
             pos = saved;
             break;
           }
           if (next_indent > map_indent)
             return fail(ErrorCode::invalid_token,
                         "unexpected YAML mapping indentation");
-          if (!at_explicit_key() &&
+          if (!at_explicit_key() && !starts_flow_collection() &&
               find_mapping_colon() == std::numeric_limits<std::size_t>::max()) {
             pos = saved;
             break;
@@ -988,82 +1601,56 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         first = false;
         const bool explicit_key = at_explicit_key();
         if (explicit_key) {
-          ++pos;
-          skip_inline_spaces();
-          if (peek() == '#') skip_to_eol();
-          if (eof() || consume_eol()) {
-            emit_null(pos);
-          } else if (in[pos] == '"' || in[pos] == '\'') {
-            if (!(in[pos] == '"' ? parse_double_quoted()
-                                 : parse_single_quoted()))
-              return false;
-            if (!finish_line()) return false;
-          } else {
-            const std::size_t kstart = pos;
-            while (pos < in.size() && in[pos] != '\n' && in[pos] != '\r' &&
-                   !(in[pos] == '#' && pos > kstart && is_blank(in[pos - 1])))
-              ++pos;
-            std::size_t kend = pos;
-            while (kend > kstart && is_blank(in[kend - 1])) --kend;
-            if (pos < in.size() && in[pos] == '#') skip_to_eol();
-            (void)consume_eol();
-            if (!emit_typed_plain(kstart, in.substr(kstart, kend - kstart)))
-              return false;
-          }
+          if (!parse_entry_node(map_indent, depth, true)) return false;
           const std::size_t value_line = pos;
           const std::size_t val_indent = skip_trivia_and_indent();
           if (s.failure) return false;
-          if (eof() || val_indent != map_indent || in[pos] != ':' ||
-              (pos + 1 < in.size() && !is_blank(in[pos + 1]) &&
-               in[pos + 1] != '\n' && in[pos + 1] != '\r')) {
+          if (val_indent != map_indent || !at_value_indicator()) {
             pos = value_line;
             emit_null(pos);
             continue;
           }
-          ++pos;
+        } else if (starts_flow_collection()) {
+          const auto start = pos;
+          if (!parse_flow_value(depth + 1, map_indent + 1)) return false;
+          skip_inline_spaces();
+          if (!at_value_indicator())
+            return fail(ErrorCode::unexpected_token,
+                        "expected ':' after YAML collection key");
+          if (!valid_block_collection_key(start)) return false;
         } else {
           const std::size_t colon = find_mapping_colon();
           if (colon == std::numeric_limits<std::size_t>::max())
             return fail(ErrorCode::unexpected_token, "expected ':' in YAML map");
-          if (in[pos] == '"') {
-            if (!parse_double_quoted()) return false;
+          while (at_property()) {
+            if (!parse_property()) return false;
+            const auto after_property = pos;
+            skip_inline_spaces();
+            if (pos == after_property)
+              return fail(ErrorCode::unexpected_token,
+                          "expected space after YAML key property");
+            if (peek() == '*')
+              return fail(ErrorCode::unexpected_token, "anchored YAML alias");
+          }
+          if (peek() == '*') {
+            if (!parse_reference()) return false;
+            skip_inline_spaces();
+            if (pos != colon)
+              return fail(ErrorCode::unexpected_token,
+                          "expected ':' after YAML alias key");
+          } else if (in[pos] == '"') {
+            if (!parse_double_quoted(map_indent + 1)) return false;
           } else if (in[pos] == '\'') {
-            if (!parse_single_quoted()) return false;
+            if (!parse_single_quoted(map_indent + 1)) return false;
           } else {
             std::size_t kend = colon;
             while (kend > pos && is_blank(in[kend - 1])) --kend;
-            if (!emit_typed_plain(pos, in.substr(pos, kend - pos))) return false;
+            if (kend != pos && !valid_plain_start(pos, false)) return false;
+            emit_typed_plain(pos, in.substr(pos, kend - pos));
           }
-          pos = colon + 1;
+          pos = colon;
         }
-        const std::size_t colon_pos = pos - 1;
-        skip_inline_spaces();
-        if (pos < in.size() && in[pos] == '#') skip_to_eol();
-        if (eof() || consume_eol()) {
-          const std::size_t saved = pos;
-          const std::size_t child_indent = skip_trivia_and_indent();
-          if (s.failure) return false;
-          if (eof() || at_doc_marker("...") || (child_indent < map_indent) ||
-              (child_indent == map_indent && !at_seq_item())) {
-            pos = saved;
-            emit_null(saved);
-          } else {
-            if (!parse_node(child_indent, depth + 1, map_indent + 1))
-              return false;
-          }
-        } else if (explicit_key && (at_seq_item() || at_block_map())) {
-          // A separate ':' indicator can introduce a compact block collection.
-          if (in.substr(colon_pos + 1, pos - colon_pos - 1).find('\t') !=
-              std::string_view::npos)
-            return fail(ErrorCode::invalid_token,
-                        "tab in YAML compact collection indentation");
-          if (!parse_node(map_indent + pos - colon_pos, depth + 1,
-                          map_indent + 1))
-            return false;
-        } else {
-          if (!parse_inline_node(depth + 1, map_indent, map_indent + 1))
-            return false;
-        }
+        if (!parse_entry_node(map_indent, depth, explicit_key)) return false;
       }
       s.events[begin_idx].end_index = s.events.size();
       s.events.push_back(Event{{pos, 0, TokenType::ObjectEnd, 0}, {}});
@@ -1071,40 +1658,137 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
 
     auto parse_node(std::size_t indent, std::size_t depth,
-                    std::size_t min_flow_indent) -> bool {
+                    std::size_t min_flow_indent, bool indentless_seq = false)
+        -> bool {
       if (eof()) return fail(ErrorCode::unexpected_eof, "unexpected YAML EOF");
       if (at_seq_item()) return parse_block_seq(indent, depth);
+      if (starts_flow_collection())
+        return parse_block_flow_node(indent, depth, min_flow_indent);
       if (at_block_map()) return parse_block_map(indent, depth);
-      return parse_inline_node(depth, indent, min_flow_indent);
+      return parse_inline_node(depth, min_flow_indent, indentless_seq);
     }
 
-    void parse_document() {
-      std::size_t indent = skip_trivia_and_indent();
+    auto directive_word() -> std::string_view {
+      skip_inline_spaces();
+      const auto start = pos;
+      while (!eof() && !is_blank(peek()) && !is_break(peek())) ++pos;
+      return in.substr(start, pos - start);
+    }
+
+    auto parse_directives(std::size_t& indent) -> bool {
+      bool version_seen = false;
+      while (at_line_start() && peek() == '%') {
+        const auto start = pos;
+        const auto directive = directive_word();
+        if (directive == "%TAG") {
+          const auto handle = directive_word();
+          constexpr std::string_view word =
+              "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-";
+          if (handle.empty() || handle.front() != '!' || handle.back() != '!' ||
+              (handle.size() > 2 &&
+               handle.substr(1, handle.size() - 2).find_first_not_of(word) !=
+                   handle.npos))
+            return fail(ErrorCode::invalid_token, "invalid YAML tag handle",
+                        start);
+          const auto prefix = directive_word();
+          if (!valid_tag_prefix(prefix, true))
+            return fail(ErrorCode::invalid_token, "invalid YAML tag prefix",
+                        start);
+          if (!s.tag_handles.emplace(handle, prefix).second)
+            return fail(ErrorCode::invalid_token, "duplicate YAML tag handle",
+                        start);
+        } else if (directive == "%YAML") {
+          if (version_seen)
+            return fail(ErrorCode::invalid_token,
+                        "duplicate YAML version directive", start);
+          const auto version = directive_word();
+          const auto dot = version.find('.');
+          constexpr std::string_view digits = "0123456789";
+          if (dot == 0 || dot == version.npos || dot + 1 == version.size() ||
+              version.substr(0, dot).find_first_not_of(digits) != version.npos ||
+              version.substr(dot + 1).find_first_not_of(digits) != version.npos)
+            return fail(ErrorCode::invalid_token, "invalid YAML version", start);
+          const auto significant_digits = [](std::string_view digits) {
+            const auto first = digits.find_first_not_of('0');
+            return first == digits.npos ? digits.substr(0, 1)
+                                        : digits.substr(first);
+          };
+          if (significant_digits(version.substr(0, dot)) != "1")
+            return fail(ErrorCode::unsupported_feature,
+                        "unsupported YAML major version", start);
+          if (significant_digits(version.substr(dot + 1)) != "2")
+            s.warnings.push_back(
+                {start, "document processed using YAML 1.2 rules"});
+          version_seen = true;
+        } else {
+          if (directive.size() == 1)
+            return fail(ErrorCode::invalid_token, "empty YAML directive name",
+                        start);
+          s.warnings.push_back({start, "unknown YAML directive ignored"});
+          skip_to_eol();
+        }
+        if (!finish_line()) return false;
+        indent = skip_trivia_and_indent();
+        if (s.failure) return false;
+      }
+      return at_doc_marker("---") ||
+             fail(ErrorCode::invalid_token,
+                  "expected YAML document start after directives");
+    }
+
+    auto consume_document_end() -> bool {
+      pos += 3;
+      return finish_line();
+    }
+
+    // End markers may also appear in a stream prefix without ending a document.
+    auto skip_stream_prefix() -> std::size_t {
+      auto indent = skip_trivia_and_indent();
+      while (!s.failure && at_doc_marker("...")) {
+        if (!consume_document_end()) break;
+        indent = skip_trivia_and_indent();
+      }
+      return indent;
+    }
+
+    void parse_document(bool single) {
+      std::size_t indent = skip_stream_prefix();
       if (s.failure) return;
       if (eof()) {
-        fail(ErrorCode::unexpected_eof, "empty YAML document");
+        if (single) fail(ErrorCode::unexpected_eof, "empty YAML document");
         return;
       }
-      if (indent == 0 && at_doc_marker("---")) {
+      if (at_line_start() && peek() == '%' && !parse_directives(indent)) return;
+      const bool explicit_start = at_doc_marker("---");
+      bool inline_root = false;
+      if (explicit_start) {
         pos += 3;
         skip_inline_spaces();
         if (pos < in.size() && in[pos] == '#') skip_to_eol();
         if (consume_eol()) {
           indent = skip_trivia_and_indent();
           if (s.failure) return;
-          if (eof() || at_doc_marker("...")) {
-            emit_null(pos);
-            return;
-          }
+        } else if (at_seq_item() || at_block_map()) {
+          fail(ErrorCode::unexpected_token,
+               "block collection on YAML document start line");
+          return;
+        } else {
+          inline_root = true;
         }
       }
-      if (!parse_node(indent, 0, 0)) return;
+      if (explicit_start && (eof() || at_document_boundary())) {
+        emit_null(pos);
+      } else if (inline_root ? !parse_inline_node(0, 0)
+                             : !parse_node(indent, 0, 0)) {
+        return;
+      }
       (void)skip_trivia_and_indent();
       if (s.failure) return;
       if (at_doc_marker("...")) {
-        pos += 3;
-        (void)skip_trivia_and_indent();
-        if (s.failure) return;
+        if (!consume_document_end() || !single) return;
+        (void)skip_stream_prefix();
+      } else if (!single && at_doc_marker("---")) {
+        return;
       }
       if (!eof()) {
         fail(ErrorCode::trailing_data, "trailing data after YAML document");
@@ -1162,6 +1846,7 @@ struct DecodeSkipValue<yaml::Reader<N>> {
         s.current < s.events.size()) {
       const std::size_t end_idx = s.events[s.current].end_index;
       if (end_idx < s.events.size()) {
+        s.tag.clear();
         s.current = end_idx;
         s.cursor = end_idx + 1;
         s.token = s.events[end_idx].token;
