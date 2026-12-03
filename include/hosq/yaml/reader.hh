@@ -15,8 +15,12 @@
 #include "hosq/context.hh"
 #include "hosq/detail/native_reader.hh"
 #include "hosq/detail/utf8.hh"
+#include "hosq/entry.hh"
 #include "hosq/meta_match.hh"
+#include "hosq/pipeline/scan.hh"
+#include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
+#include "hosq/pipeline/typed_decode.hh"
 
 namespace hosq::yaml {
 // YAML 1.2 (Core Schema) reader. Builds a flat event stream backed by the
@@ -119,24 +123,82 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   void reset_stream(state_type& s, input_type in) const {
     s = {};
     s.input = in;
-    const auto invalid = ::hosq::detail::invalid_utf8_offset(in);
-    if (invalid != in.size()) {
-      s.failure = ::hosq::detail::ErrorInfo{ErrorCode::invalid_utf8, invalid,
-                                            "invalid YAML UTF-8"};
-      return;
-    }
-    for (std::size_t i = 0; i < in.size(); ++i) {
-      const unsigned char c = static_cast<unsigned char>(in[i]);
-      if ((c < 0x20 && c != '\t' && c != '\n' && c != '\r') || c == 0x7F) {
-        s.failure = ::hosq::detail::ErrorInfo{
-            ErrorCode::invalid_token, i,
-            "non-printable control character in YAML input"};
+    const std::size_t n = in.size();
+    const char* data = in.data();
+    std::size_t i = 0;
+    std::size_t first_ctrl = n;
+    while (i < n) {
+      while (n - i >= 8) {
+        std::uint64_t w;
+        std::memcpy(&w, data + i, 8);
+        const std::uint64_t high = w & 0x8080808080808080ULL;
+        const std::uint64_t low =
+            (w - 0x2020202020202020ULL) & 0x8080808080808080ULL;
+        const std::uint64_t del =
+            (w + 0x0101010101010101ULL) & 0x8080808080808080ULL;
+        if ((high | low | del) != 0) break;
+        i += 8;
+      }
+      if (i >= n) break;
+      const unsigned char c = static_cast<unsigned char>(data[i]);
+      if (c < 0x80) {
+        if ((c < 0x20 && c != '\t' && c != '\n' && c != '\r') || c == 0x7F) {
+          if (first_ctrl == n) first_ctrl = i;
+        }
+        ++i;
+        continue;
+      }
+      const std::size_t start = i++;
+      unsigned need_bytes = 0;
+      unsigned code = 0;
+      unsigned minimum = 0;
+      if (c >= 0xc2 && c <= 0xdf) {
+        need_bytes = 1;
+        code = c & 31u;
+        minimum = 0x80u;
+      } else if (c >= 0xe0 && c <= 0xef) {
+        need_bytes = 2;
+        code = c & 15u;
+        minimum = 0x800u;
+      } else if (c >= 0xf0 && c <= 0xf4) {
+        need_bytes = 3;
+        code = c & 7u;
+        minimum = 0x10000u;
+      } else {
+        s.failure = ::hosq::detail::ErrorInfo{ErrorCode::invalid_utf8, start,
+                                              "invalid YAML UTF-8"};
+        return;
+      }
+      if (need_bytes > n - i) {
+        s.failure = ::hosq::detail::ErrorInfo{ErrorCode::invalid_utf8, start,
+                                              "invalid YAML UTF-8"};
+        return;
+      }
+      for (unsigned j = 0; j < need_bytes; ++j) {
+        const unsigned b = static_cast<unsigned char>(data[i++]);
+        if ((b & 0xc0u) != 0x80u) {
+          s.failure = ::hosq::detail::ErrorInfo{ErrorCode::invalid_utf8, i - 1,
+                                                "invalid YAML UTF-8"};
+          return;
+        }
+        code = (code << 6) | (b & 63u);
+      }
+      if (code < minimum || code > 0x10ffffu ||
+          (code >= 0xd800u && code <= 0xdfffu)) {
+        s.failure = ::hosq::detail::ErrorInfo{ErrorCode::invalid_utf8, start,
+                                              "invalid YAML UTF-8"};
         return;
       }
     }
-    if (in.size() >= 3 && static_cast<unsigned char>(in[0]) == 0xEF &&
-        static_cast<unsigned char>(in[1]) == 0xBB &&
-        static_cast<unsigned char>(in[2]) == 0xBF) {
+    if (first_ctrl != n) [[unlikely]] {
+      s.failure = ::hosq::detail::ErrorInfo{
+          ErrorCode::invalid_token, first_ctrl,
+          "non-printable control character in YAML input"};
+      return;
+    }
+    if (n >= 3 && static_cast<unsigned char>(data[0]) == 0xEF &&
+        static_cast<unsigned char>(data[1]) == 0xBB &&
+        static_cast<unsigned char>(data[2]) == 0xBF) {
       s.pos = 3;
     }
   }
@@ -1941,6 +2003,228 @@ struct DecodeSkipValue<yaml::Reader<N>> {
   auto operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const
       -> void {
     (*this)(ctx);
+  }
+};
+
+template <std::size_t N>
+struct EntryInput<yaml::Reader<N>> {
+  using Reader = yaml::Reader<N>;
+  using State = typename Reader::state_type;
+  using C = detail::NativeContext;
+
+  template <class IntT>
+  static HOSQ_ALWAYS_INLINE auto read_scalar_int(
+      const detail::NativeScalar& scalar, IntT& out) noexcept -> bool {
+    if (const auto* iv = std::get_if<std::int64_t>(&scalar)) {
+      if (!std::in_range<IntT>(*iv)) return false;
+      out = static_cast<IntT>(*iv);
+      return true;
+    }
+    if (const auto* uv = std::get_if<std::uint64_t>(&scalar)) {
+      if (!std::in_range<IntT>(*uv)) return false;
+      out = static_cast<IntT>(*uv);
+      return true;
+    }
+    return false;
+  }
+
+  static HOSQ_ALWAYS_INLINE auto read_scalar_double(
+      const detail::NativeScalar& scalar, double& out) noexcept -> bool {
+    if (const auto* dv = std::get_if<double>(&scalar)) {
+      out = *dv;
+      return true;
+    }
+    if (const auto* iv = std::get_if<std::int64_t>(&scalar)) {
+      out = static_cast<double>(*iv);
+      return true;
+    }
+    if (const auto* uv = std::get_if<std::uint64_t>(&scalar)) {
+      out = static_cast<double>(*uv);
+      return true;
+    }
+    return false;
+  }
+
+  static HOSQ_ALWAYS_INLINE auto event_string(const State& s,
+                                              std::size_t idx) noexcept
+      -> std::string_view {
+    const auto& ev = s.events[idx];
+    if (ev.from_pool)
+      return std::string_view(s.pool).substr(ev.pool_offset, ev.pool_len);
+    return s.input.substr(ev.token.offset, ev.token.length);
+  }
+
+  template <class Value>
+  static HOSQ_ALWAYS_INLINE auto try_decode_local(Value& value, const State& s,
+                                                  std::size_t& cur,
+                                                  std::size_t end_limit)
+      -> bool {
+    using Dec = typename Value::decoder_type;
+    using Storage = typename Value::storage_type;
+    if (cur >= end_limit) return false;
+    const auto& ev = s.events[cur];
+    if (ev.is_alias || ev.has_tag) return false;
+
+    if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::value) {
+      if (ev.token.type != TokenType::Scalar ||
+          ev.token.context != static_cast<std::uint8_t>(C::string))
+        return false;
+      const auto sv = event_string(s, cur);
+      if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::is_once) {
+        if (value.value().has_value()) return false;
+        value.value().emplace(sv.data(), sv.size());
+      } else {
+        value.value().assign(sv.data(), sv.size());
+      }
+      ++cur;
+      return true;
+    } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
+      using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
+      using ElemT = typename ArrayInfo::info::elem_type;
+      constexpr bool is_float = ArrayInfo::info::floating;
+      if (ev.token.type != TokenType::ArrayBegin) return false;
+      const std::size_t arr_end = ev.end_index;
+      if (arr_end >= end_limit || arr_end <= cur) return false;
+      std::vector<ElemT> vec;
+      vec.reserve(arr_end - cur - 1);
+      for (std::size_t i = cur + 1; i < arr_end; ++i) {
+        const auto& e = s.events[i];
+        if (e.is_alias || e.has_tag || e.token.type != TokenType::Scalar ||
+            e.token.context != static_cast<std::uint8_t>(C::number))
+          return false;
+        if constexpr (is_float) {
+          if constexpr (std::same_as<ElemT, double>) {
+            double v{};
+            if (!read_scalar_double(e.scalar, v)) return false;
+            vec.push_back(v);
+          } else {
+            return false;
+          }
+        } else {
+          ElemT v{};
+          if (!read_scalar_int(e.scalar, v)) return false;
+          vec.push_back(v);
+        }
+      }
+      if constexpr (ArrayInfo::is_once) {
+        if (value.value().has_value()) return false;
+        value.value().emplace(std::move(vec));
+      } else {
+        value.value() = std::move(vec);
+      }
+      cur = arr_end + 1;
+      return true;
+    } else if constexpr (requires { typename Storage::value_type; }) {
+      using Inner = typename Storage::value_type;
+      if constexpr (std::integral<Inner> && !std::same_as<Inner, bool>) {
+        if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
+                                                 decode::detail::TypedNumberImpl<
+                                                     Inner, false>{},
+                                                 store::detail::OnceImpl{}>>) {
+          if (ev.token.type != TokenType::Scalar ||
+              ev.token.context != static_cast<std::uint8_t>(C::number))
+            return false;
+          Inner v{};
+          if (!read_scalar_int(ev.scalar, v)) return false;
+          if (value.value().has_value()) return false;
+          value.value().emplace(v);
+          ++cur;
+          return true;
+        }
+      }
+      if constexpr (std::same_as<
+                        Dec,
+                        Pipeline<scan::detail::ScanScalar{},
+                                 decode::detail::TypedNumberImpl<double, true>{},
+                                 store::detail::OnceImpl{}>>) {
+        if (ev.token.type != TokenType::Scalar ||
+            ev.token.context != static_cast<std::uint8_t>(C::number))
+          return false;
+        double v{};
+        if (!read_scalar_double(ev.scalar, v)) return false;
+        if (value.value().has_value()) return false;
+        value.value().emplace(v);
+        ++cur;
+        return true;
+      } else if constexpr (std::same_as<
+                               Dec, Pipeline<scan::detail::ScanScalar{},
+                                             decode::detail::TypedBooleanImpl{},
+                                             store::detail::OnceImpl{}>>) {
+        if (ev.token.type != TokenType::Scalar ||
+            ev.token.context != static_cast<std::uint8_t>(C::boolean))
+          return false;
+        if (value.value().has_value()) return false;
+        value.value().emplace(std::get<bool>(ev.scalar));
+        ++cur;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  template <class... Entries, class Fallback>
+  auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
+                              State& s, Fallback& fallback) const -> bool {
+    if (s.failure || !s.aliases.empty() || s.current >= s.events.size() ||
+        s.events[s.current].token.type != TokenType::ObjectBegin) {
+      (void)std::apply(
+          [&](auto&... entry) -> bool { return (fallback(entry) && ...); },
+          entries);
+      return false;
+    }
+    const std::size_t obj_end = s.events[s.current].end_index;
+    if (obj_end >= s.events.size()) {
+      (void)std::apply(
+          [&](auto&... entry) -> bool { return (fallback(entry) && ...); },
+          entries);
+      return false;
+    }
+    std::size_t cur = s.cursor;
+    bool ok = true;
+
+    auto step_entry = [&]<class Entry>(Entry& entry) -> bool {
+      using RawEntry = std::remove_cvref_t<Entry>;
+      if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
+        if (cur < obj_end && s.aliases.empty()) {
+          const auto& kev = s.events[cur];
+          if (!kev.is_alias && !kev.has_tag &&
+              kev.token.type == TokenType::Scalar &&
+              kev.token.context == static_cast<std::uint8_t>(C::string)) {
+            constexpr auto key = RawEntry::key_literal.view();
+            if (event_string(s, cur) == key) {
+              std::size_t val_cur = cur + 1;
+              auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
+              if (try_decode_local(val, s, val_cur, obj_end)) {
+                cur = val_cur;
+                return true;
+              }
+            }
+          }
+        }
+      }
+      s.cursor = cur;
+      if (!fallback(entry) || s.failure) {
+        ok = false;
+        return false;
+      }
+      cur = s.cursor;
+      return true;
+    };
+
+    (void)std::apply(
+        [&](auto&... entry) -> bool { return (step_entry(entry) && ...); },
+        entries);
+    if (!ok) return false;
+    if (cur == obj_end && s.aliases.empty()) {
+      s.tag.clear();
+      s.current = obj_end;
+      s.cursor = obj_end + 1;
+      s.token = s.events[obj_end].token;
+      s.scalar = {};
+      return true;
+    }
+    s.cursor = cur;
+    return false;
   }
 };
 }  // namespace ext
