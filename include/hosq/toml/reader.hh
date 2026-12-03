@@ -23,12 +23,15 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     Token token{0, 0, TokenType::End, 0};
     detail::NativeScalar scalar;
     std::string key;
-    std::vector<std::size_t> children;
+    std::size_t first_child = absent;
+    std::size_t last_child = absent;
+    std::size_t next_sibling = absent;
+    std::size_t child_count = 0;
     // A member has one value; only containers need a vector.
     std::size_t member_value = absent;
     // Lazily populated open-addressing hash index for wide tables
     // (children.size() >= kIndexThreshold) so duplicate-key checks stay O(1).
-    std::vector<std::size_t> child_index;
+    std::size_t child_index = absent;
     bool defined = false;
     bool explicit_header = false;
     bool sealed = false;
@@ -75,6 +78,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   using detail::NativeReaderAccess::read_semantic;
   struct state_type : detail::NativeState {
     std::vector<Node> nodes;
+    std::vector<std::vector<std::size_t>> child_indices;
     std::vector<Event> events;
     std::size_t cursor = 0;
     std::size_t current = absent;
@@ -310,6 +314,16 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     s.nodes.push_back(std::move(node));
     return s.nodes.size() - 1;
   }
+  static void append_child(state_type& s, std::size_t parent,
+                           std::size_t child) {
+    auto& p = s.nodes[parent];
+    if (p.last_child == absent)
+      p.first_child = child;
+    else
+      s.nodes[p.last_child].next_sibling = child;
+    p.last_child = child;
+    ++p.child_count;
+  }
   static auto hash_key(std::string_view name) noexcept -> std::size_t {
     std::uint64_t h = 14695981039346656037ULL;
     for (unsigned char c : name) {
@@ -327,24 +341,32 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
   static void rebuild_index(state_type& s, std::size_t object,
                             std::size_t buckets) {
-    auto& idx = s.nodes[object].child_index;
+    auto& table = s.nodes[object];
+    if (table.child_index == absent) {
+      table.child_index = s.child_indices.size();
+      s.child_indices.emplace_back();
+    }
+    auto& idx = s.child_indices[table.child_index];
     idx.assign(buckets, absent);
-    for (auto id : s.nodes[object].children) index_insert(s, idx, id);
+    for (auto id = table.first_child; id != absent; id = s.nodes[id].next_sibling)
+      index_insert(s, idx, id);
   }
   static auto member(const state_type& s, std::size_t object,
                      std::string_view name) -> std::size_t {
     const auto& node = s.nodes[object];
-    if (!node.child_index.empty()) {
-      const std::size_t mask = node.child_index.size() - 1;
+    if (node.child_index != absent) {
+      const auto& idx = s.child_indices[node.child_index];
+      const std::size_t mask = idx.size() - 1;
       std::size_t slot = hash_key(name) & mask;
       while (true) {
-        const auto key = node.child_index[slot];
+        const auto key = idx[slot];
         if (key == absent) return absent;
         if (s.nodes[key].key == name) return key;
         slot = (slot + 1) & mask;
       }
     }
-    for (auto key : node.children)
+    for (auto key = node.first_child; key != absent;
+         key = s.nodes[key].next_sibling)
       if (s.nodes[key].key == name) return key;
     return absent;
   }
@@ -357,15 +379,16 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     node.member_value = value;
     const auto id = s.nodes.size();
     s.nodes.push_back(std::move(node));
-    auto& obj = s.nodes[object];
-    obj.children.push_back(id);
-    if (!obj.child_index.empty()) {
-      if (obj.children.size() * 2 > obj.child_index.size()) {
-        rebuild_index(s, object, obj.child_index.size() * 2);
+    append_child(s, object, id);
+    const auto& obj = s.nodes[object];
+    if (obj.child_index != absent) {
+      auto& idx = s.child_indices[obj.child_index];
+      if (obj.child_count * 2 > idx.size()) {
+        rebuild_index(s, object, idx.size() * 2);
       } else {
-        index_insert(s, obj.child_index, id);
+        index_insert(s, idx, id);
       }
-    } else if (obj.children.size() >= kIndexThreshold) {
+    } else if (obj.child_count >= kIndexThreshold) {
       rebuild_index(s, object, kIndexThreshold * 2);
     }
     return id;
@@ -386,7 +409,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
     auto child = s.nodes[k].member_value;
     if (!dotted && s.nodes[child].array_of_tables)
-      child = s.nodes[child].children.back();
+      child = s.nodes[child].last_child;
     if (s.nodes[child].token.type != TokenType::ObjectBegin ||
         s.nodes[child].sealed) {
       fail(s, ErrorCode::duplicate_member,
@@ -438,7 +461,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       const auto child = make_container(s, TokenType::ObjectBegin, start);
       s.nodes[child].defined = true;
       s.nodes[child].explicit_header = true;
-      s.nodes[value].children.push_back(child);
+      append_child(s, value, child);
       return child;
     }
     s.nodes[value].defined = true;
@@ -473,7 +496,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return fail(s, ErrorCode::depth_limit_exceeded, "TOML container depth");
     s.events.push_back({node, type});
     if (!container) return true;
-    for (auto child : s.nodes[node].children) {
+    for (auto child = s.nodes[node].first_child; child != absent;
+         child = s.nodes[child].next_sibling) {
       if (object) {
         s.events.push_back({child, TokenType::Scalar});
         if (!index_events(s, s.nodes[child].member_value, depth + 1))
@@ -727,7 +751,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         if (array) {
           const auto child = parse_value(s, depth + 1);
           if (child == absent) return absent;
-          s.nodes[node].children.push_back(child);
+          append_child(s, node, child);
         } else if (!assignment(s, node, depth))
           return absent;
         whitespace(s, array);
@@ -900,17 +924,19 @@ struct DecodeSemanticScalar<toml::Reader<N>> {
         if (s.failure || s.current >= s.nodes.size() ||
             s.token.type != TokenType::ArrayBegin)
           return false;
-        const auto& children = s.nodes[s.current].children;
+        const auto& node = s.nodes[s.current];
         Result parsed;
-        parsed.reserve(children.size());
-        for (auto id : children) {
+        parsed.reserve(node.child_count);
+        constexpr auto end = std::numeric_limits<std::size_t>::max();
+        for (auto id = node.first_child; id != end;
+             id = s.nodes[id].next_sibling) {
           const auto* number = std::get_if<std::int64_t>(&s.nodes[id].scalar);
           if (number == nullptr || !std::in_range<T>(*number)) return false;
           parsed.push_back(static_cast<T>(*number));
         }
         // Scalar children occupy exactly one event each. Leave the cursor on
         // the closing token, as the generic element loop would.
-        s.cursor += children.size();
+        s.cursor += node.child_count;
         (void)reader.next_token(s);
         out = std::move(parsed);
         return true;
