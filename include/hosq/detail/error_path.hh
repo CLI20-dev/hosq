@@ -75,8 +75,27 @@ auto locate_error_path(typename R::input_type input, std::size_t offset)
       if (!frames.empty() && frames.back().object && frames.back().key &&
           token.type == TokenType::Scalar && ok) {
         // A rejected string probe must not poison traversal (binary mappings
-        // can use arbitrary scalar or compound keys).
-        if constexpr (std::copy_constructible<typename Replay::state_type>) {
+        // can use arbitrary scalar or compound keys). Prefer checkpoint +
+        // rollback when supported so readers that own event/node tables avoid
+        // copying the entire parsed document on every key.
+        if constexpr (requires(typename Replay::state_type& st) {
+                        st.checkpoint();
+                        st.rollback(st.checkpoint());
+                        reader.clear_error(st);
+                      }) {
+          auto saved = state.checkpoint();
+          DecodeContext<void, Replay> ctx{reader, state};
+          std::string name;
+          struct ScalarProbe {};
+          if (ext::DecodeSemanticScalar<Replay>{}(ScalarProbe{}, ctx, name) &&
+              !reader.error(state)) {
+            frames.back().member = PathSegment::key(name, frames.back().ordinal);
+            here = position();
+          }
+          state.rollback(std::move(saved));
+          reader.clear_error(state);
+        } else if constexpr (std::copy_constructible<
+                                 typename Replay::state_type>) {
           auto probe = state;
           DecodeContext<void, Replay> ctx{reader, probe};
           std::string name;
