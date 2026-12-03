@@ -4,6 +4,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "hosq/hosq.hh"
 #include "hosq/toml/reader.hh"
@@ -231,6 +232,25 @@ TEST(TomlSemantic, TemporalValuesRespectRootKeyAndOutputLimits) {
   EXPECT_FALSE(encode_into(document, limited_writer));
   EXPECT_EQ(limited_writer.error().code, ErrorCode::output_too_large);
   EXPECT_LE(limited.size(), 15u);
+}
+
+TEST(TomlSemantic, IntegralArrayWriterPreservesSeparatorsAndLimits) {
+  struct Document {
+    types::Array<"values", types::value::Int64> values;
+  } source;
+  *source.values = std::vector<std::int64_t>{
+      -33, std::numeric_limits<std::int64_t>::min(), 0};
+
+  std::string out;
+  toml::Writer writer(out);
+  ASSERT_TRUE(encode_into(source, writer));
+  EXPECT_EQ(out, "\"values\" = [-33, -9223372036854775808, 0]\n");
+
+  std::string partial;
+  toml::Writer<64, 17> limited(partial);
+  EXPECT_FALSE(encode_into(source, limited));
+  EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
+  EXPECT_EQ(partial, "\"values\" = [-33, ");
 }
 
 TEST(TomlSemantic, TemporalArraysAndInlineTablesKeepWriterStructure) {

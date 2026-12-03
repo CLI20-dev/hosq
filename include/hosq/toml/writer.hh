@@ -148,6 +148,24 @@ class Writer
         return this->fail(ErrorCode::out_of_range,
                           "TOML integers must fit int64");
     }
+    if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      if (depth_ != 0 && frames_[depth_ - 1].array &&
+          this->output_.max_size() - this->output_.size() >= 32) {
+        auto& f = frames_[depth_ - 1];
+        char line[32];
+        char* begin = line;
+        if (f.count != 0) {
+          *begin++ = ',';
+          *begin++ = ' ';
+        }
+        const auto end = std::to_chars(begin, line + sizeof(line),
+                                       static_cast<std::int64_t>(value))
+                             .ptr;
+        this->output_.append(line, static_cast<std::size_t>(end - line));
+        ++f.count;
+        return true;
+      }
+    }
     char data[32];
     const auto result = std::to_chars(data, data + sizeof(data),
                                       static_cast<std::int64_t>(value));
