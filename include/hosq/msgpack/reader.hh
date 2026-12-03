@@ -404,11 +404,16 @@ HOSQ_ALWAYS_INLINE auto read_string_span(const unsigned char*& p,
   return false;
 }
 
-template <class T>
+// When CheckBounds is false the caller must guarantee room for the full
+// nine-byte integer form. Tag and target range validation still apply.
+inline constexpr std::size_t kMaxIntegerWireSize = 1 + sizeof(std::uint64_t);
+template <class T, bool CheckBounds = true>
 HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
                                        const unsigned char* end, T& out) noexcept
     -> bool {
-  if (p >= end) return false;
+  if constexpr (CheckBounds) {
+    if (p >= end) return false;
+  }
   const unsigned m = *p;
   if (m <= 0x7f) {
     if (!std::in_range<T>(static_cast<std::uint64_t>(m))) return false;
@@ -426,7 +431,9 @@ HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
   // Select the wire type before loading to make each width a compile-time
   // constant and let the cast do the sign extension.
   auto read_fixed = [&]<class Wire>() {
-    if (end - p < 1 + static_cast<std::ptrdiff_t>(sizeof(Wire))) return false;
+    if constexpr (CheckBounds) {
+      if (end - p < 1 + static_cast<std::ptrdiff_t>(sizeof(Wire))) return false;
+    }
     const auto bits =
         static_cast<std::make_unsigned_t<Wire>>(load_be(p + 1, sizeof(Wire)));
     const auto v = std::bit_cast<Wire>(bits);
@@ -626,6 +633,16 @@ struct EntryInput<msgpack::Reader<N>> {
         return false;
       }
       if (len > static_cast<std::uint64_t>(end - cur)) return false;
+      if (len == 0) {
+        if constexpr (ArrayInfo::is_once) {
+          if (value.value().has_value()) return false;
+          value.value().emplace();
+        } else {
+          value.value() = std::vector<ElemT>{};
+        }
+        p = cur;
+        return true;
+      }
       const auto read_one = [&](ElemT& v) {
         if constexpr (is_float) {
           if constexpr (std::same_as<ElemT, double>)
@@ -639,10 +656,25 @@ struct EntryInput<msgpack::Reader<N>> {
       std::vector<ElemT> vec;
       constexpr std::size_t eager_byte_limit = 1024 * 1024;
       if (len <= eager_byte_limit / sizeof(ElemT)) {
-        // Fill a local, exactly-sized vector; don't publish partial values.
-        vec.resize(static_cast<std::size_t>(len));
-        for (auto& v : vec)
-          if (!read_one(v)) return false;
+        if constexpr (!is_float && std::same_as<ElemT, std::int32_t>) {
+          vec.resize(static_cast<std::size_t>(len));
+          // Integer markers consume at most nine bytes. Prove the bound
+          // once, without multiplication overflow, before the unchecked
+          // loads. A bad tag or value still takes the normal error path.
+          if (len <= static_cast<std::size_t>(end - cur) /
+                         msgpack::detail::kMaxIntegerWireSize) {
+            for (auto& v : vec)
+              if (!msgpack::detail::read_int_local<ElemT, false>(cur, end, v))
+                return false;
+          } else {
+            for (auto& v : vec)
+              if (!read_one(v)) return false;
+          }
+        } else {
+          vec.resize(static_cast<std::size_t>(len));
+          for (auto& v : vec)
+            if (!read_one(v)) return false;
+        }
       } else {
         vec.reserve(static_cast<std::size_t>(len));
         for (std::uint64_t i = 0; i < len; ++i) {
