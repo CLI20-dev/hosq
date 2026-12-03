@@ -40,9 +40,10 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     return write_string_unaliased(value);
   }
   template <StringLiteral Name>
-  auto write_const_key() -> bool {
+  HOSQ_ALWAYS_INLINE auto write_const_key() -> bool {
     constexpr auto view = Name.view();
     if (!this->ready() || !check_string_size(view.size()) || !before_value())
+        [[unlikely]]
       return false;
     if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
       return fail_flushed(ErrorCode::invalid_utf8,
@@ -56,15 +57,17 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
         for (std::size_t i = 0; i < v.size(); ++i) buf[1 + i] = v[i];
         return buf;
       }();
-      if (!put_bytes(kEncoded.data(), kEncoded.size())) return false;
+      if (!put_bytes(kEncoded.data(), kEncoded.size())) [[unlikely]]
+        return false;
       return after_value();
     }
     return write_string_unaliased(view);
   }
   template <std::integral T>
     requires(!std::same_as<T, bool>)
-  auto write_number(T value) -> bool {
-    if (!this->ready() || !before_value()) return false;
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
+    if (!this->ready() || !before_value()) [[unlikely]]
+      return false;
     if constexpr (sizeof(T) > 8)
       return fail_flushed(
           ErrorCode::unsupported_type,
@@ -94,7 +97,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
           store_be64(buf + 1, static_cast<std::uint64_t>(v));
           len = 9;
         }
-        if (!put_bytes(buf, len)) return false;
+        if (!put_bytes(buf, len)) [[unlikely]]
+          return false;
         return after_value();
       }
     }
@@ -119,27 +123,113 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       store_be64(buf + 1, v);
       len = 9;
     }
-    if (!put_bytes(buf, len)) return false;
+    if (!put_bytes(buf, len)) [[unlikely]]
+      return false;
     return after_value();
   }
   template <std::floating_point T>
-  auto write_number(T value) -> bool {
-    if (!this->ready() || !before_value()) return false;
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
+    if (!this->ready() || !before_value()) [[unlikely]]
+      return false;
     if constexpr (std::same_as<T, float>) {
       char buf[5];
       buf[0] = static_cast<char>(0xca);
       store_be32(buf + 1, std::bit_cast<std::uint32_t>(value));
-      if (!put_bytes(buf, 5)) return false;
+      if (!put_bytes(buf, 5)) [[unlikely]]
+        return false;
     } else {
       double converted;
-      if (!this->binary_double(value, converted)) {
+      if (!this->binary_double(value, converted)) [[unlikely]] {
         flush();
         return false;
       }
       char buf[9];
       buf[0] = static_cast<char>(0xcb);
       store_be64(buf + 1, std::bit_cast<std::uint64_t>(converted));
-      if (!put_bytes(buf, 9)) return false;
+      if (!put_bytes(buf, 9)) [[unlikely]]
+        return false;
+    }
+    return after_value();
+  }
+  template <std::integral T>
+    requires(!std::same_as<T, bool> && sizeof(T) <= 8)
+  HOSQ_ALWAYS_INLINE auto write_number_array(std::span<const T> values) -> bool {
+    if (!this->ready() || !before_value()) [[unlikely]]
+      return false;
+    if (depth_ >= MaxDepth) [[unlikely]]
+      return fail_flushed(ErrorCode::depth_limit_exceeded,
+                          "MessagePack writer depth");
+    const std::size_t n = values.size();
+    if (n > 0xffffffffULL) [[unlikely]]
+      return fail_flushed(ErrorCode::output_too_large,
+                          "MessagePack container count exceeds uint32");
+    if (n <= 15) [[likely]] {
+      if (!put_byte(0x90 + n)) return false;
+    } else if (n <= 65535) {
+      char hdr[3];
+      hdr[0] = static_cast<char>(0xdc);
+      store_be16(hdr + 1, static_cast<std::uint16_t>(n));
+      if (!put_bytes(hdr, 3)) return false;
+    } else {
+      char hdr[5];
+      hdr[0] = static_cast<char>(0xdd);
+      store_be32(hdr + 1, static_cast<std::uint32_t>(n));
+      if (!put_bytes(hdr, 5)) return false;
+    }
+    for (T value : values) {
+      char buf[9];
+      std::size_t len = 0;
+      if constexpr (std::is_signed_v<T>) {
+        if (value < 0) {
+          const auto v = static_cast<std::int64_t>(value);
+          if (v >= -32) {
+            buf[0] = static_cast<char>(static_cast<unsigned char>(v));
+            len = 1;
+          } else if (v >= -128) {
+            buf[0] = static_cast<char>(0xd0);
+            buf[1] = static_cast<char>(static_cast<std::int8_t>(v));
+            len = 2;
+          } else if (v >= -32768) {
+            buf[0] = static_cast<char>(0xd1);
+            store_be16(buf + 1, static_cast<std::uint16_t>(v));
+            len = 3;
+          } else if (v >= std::numeric_limits<std::int32_t>::min()) {
+            buf[0] = static_cast<char>(0xd2);
+            store_be32(buf + 1, static_cast<std::uint32_t>(v));
+            len = 5;
+          } else {
+            buf[0] = static_cast<char>(0xd3);
+            store_be64(buf + 1, static_cast<std::uint64_t>(v));
+            len = 9;
+          }
+          if (!put_bytes(buf, len)) [[unlikely]]
+            return false;
+          continue;
+        }
+      }
+      const auto v = static_cast<std::uint64_t>(value);
+      if (v <= 127) {
+        buf[0] = static_cast<char>(v);
+        len = 1;
+      } else if (v <= 255) {
+        buf[0] = static_cast<char>(0xcc);
+        buf[1] = static_cast<char>(v);
+        len = 2;
+      } else if (v <= 65535) {
+        buf[0] = static_cast<char>(0xcd);
+        store_be16(buf + 1, static_cast<std::uint16_t>(v));
+        len = 3;
+      } else if (v <= 0xffffffffULL) {
+        buf[0] = static_cast<char>(0xce);
+        store_be32(buf + 1, static_cast<std::uint32_t>(v));
+        len = 5;
+      } else {
+        buf[0] = static_cast<char>(0xcf);
+        store_be64(buf + 1, v);
+        len = 9;
+      }
+      if (!put_bytes(buf, len)) [[unlikely]]
+        return false;
     }
     return after_value();
   }
@@ -226,52 +316,46 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 
  private:
   friend Base;
-  void write_structure(TokenType type) {
+  HOSQ_ALWAYS_INLINE void write_structure(TokenType type) {
     if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
-      if (depth_ >= MaxDepth) {
+      if (depth_ >= MaxDepth) [[unlikely]] {
         (void)fail_flushed(ErrorCode::depth_limit_exceeded,
                            "MessagePack writer depth");
         return;
       }
-      if (!before_value()) return;
+      if (!before_value()) [[unlikely]]
+        return;
       const bool map = type == TokenType::ObjectBegin;
       const auto start = logical_size();
-      if (!put_byte(map ? 0x80 : 0x90)) return;
+      if (!put_byte(map ? 0x80 : 0x90)) [[unlikely]]
+        return;
       frames_[depth_++] = Frame{map, true, 0, start};
       return;
     }
     if (type == TokenType::ObjectEnd || type == TokenType::ArrayEnd) {
       const bool map = type == TokenType::ObjectEnd;
       if (depth_ == 0 || frames_[depth_ - 1].map != map ||
-          (map && !frames_[depth_ - 1].key)) {
+          (map && !frames_[depth_ - 1].key)) [[unlikely]] {
         (void)fail_flushed(ErrorCode::invalid_state,
                            "mismatched or incomplete MessagePack container");
         return;
       }
       const auto frame = frames_[--depth_];
-      if (frame.count <= 15) {
+      if (frame.count <= 15) [[likely]] {
         const char marker = static_cast<char>((map ? 0x80 : 0x90) + frame.count);
-        if (frame.header >= this->output_.size()) {
+        if (frame.header >= this->output_.size()) [[likely]] {
           buf_[frame.header - this->output_.size()] = marker;
         } else {
           this->output_[frame.header] = marker;
         }
       } else {
-        flush();
-        const unsigned n = frame.count <= 65535 ? 2 : 4;
-        char header[5];
-        header[0] = static_cast<char>(map ? (n == 2 ? 0xde : 0xdf)
-                                          : (n == 2 ? 0xdc : 0xdd));
-        for (unsigned i = 0; i < n; ++i)
-          header[1 + i] = static_cast<char>(frame.count >> (8 * (n - i - 1)));
-        if (!this->room(n)) return;
-        this->output_.replace(frame.header, 1, header, 1 + n);
+        if (!patch_large_header(frame, map)) return;
       }
       (void)after_value();
       return;
     }
     if (type == TokenType::End) {
-      if (depth_ != 0 || !root_) {
+      if (depth_ != 0 || !root_) [[unlikely]] {
         (void)fail_flushed(ErrorCode::invalid_state,
                            "unfinished MessagePack document");
         return;
@@ -285,20 +369,33 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
  private:
-  auto logical_size() const noexcept -> std::size_t {
+  HOSQ_COLD_NOINLINE auto patch_large_header(Frame frame, bool map) -> bool {
+    flush();
+    const unsigned n = frame.count <= 65535 ? 2 : 4;
+    char header[5];
+    header[0] =
+        static_cast<char>(map ? (n == 2 ? 0xde : 0xdf) : (n == 2 ? 0xdc : 0xdd));
+    for (unsigned i = 0; i < n; ++i)
+      header[1 + i] = static_cast<char>(frame.count >> (8 * (n - i - 1)));
+    if (!this->room(n)) return false;
+    this->output_.replace(frame.header, 1, header, 1 + n);
+    return true;
+  }
+  HOSQ_ALWAYS_INLINE auto logical_size() const noexcept -> std::size_t {
     return this->output_.size() + buf_len_;
   }
-  void flush() {
+  HOSQ_COLD_NOINLINE void flush() {
     if (buf_len_ != 0) {
       this->output_.append(buf_.data(), buf_len_);
       buf_len_ = 0;
     }
   }
-  auto fail_flushed(ErrorCode code, std::string_view why) -> bool {
+  HOSQ_COLD_NOINLINE auto fail_flushed(ErrorCode code, std::string_view why)
+      -> bool {
     flush();
     return this->fail(code, why);
   }
-  auto has_room(std::size_t count) -> bool {
+  HOSQ_ALWAYS_INLINE auto has_room(std::size_t count) -> bool {
     const auto cur = logical_size();
     const auto limit = MaxOutput < this->output_.max_size()
                            ? MaxOutput
@@ -307,22 +404,9 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return fail_flushed(ErrorCode::output_too_large, "writer output limit");
     return true;
   }
-  auto put_byte(unsigned value) -> bool {
-    if (!has_room(1)) [[unlikely]]
-      return false;
-    if (buf_len_ == buf_.size()) [[unlikely]]
-      flush();
-    buf_[buf_len_++] = static_cast<char>(value);
-    return true;
-  }
-  auto put_bytes(const char* data, std::size_t n) -> bool {
-    if (!has_room(n)) [[unlikely]]
-      return false;
-    if (buf_len_ + n <= buf_.size()) [[likely]] {
-      if (n != 0) std::memcpy(buf_.data() + buf_len_, data, n);
-      buf_len_ += n;
-      return true;
-    }
+  HOSQ_COLD_NOINLINE auto put_bytes_slow(const char* data, std::size_t n)
+      -> bool {
+    if (!has_room(n)) return false;
     flush();
     if (n <= buf_.size()) {
       std::memcpy(buf_.data(), data, n);
@@ -331,6 +415,30 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       this->output_.append(data, n);
     }
     return true;
+  }
+  HOSQ_ALWAYS_INLINE auto put_byte(unsigned value) -> bool {
+    if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max()) {
+      if (!has_room(1)) [[unlikely]]
+        return false;
+    }
+    if (buf_len_ < buf_.size()) [[likely]] {
+      buf_[buf_len_++] = static_cast<char>(value);
+      return true;
+    }
+    const char c = static_cast<char>(value);
+    return put_bytes_slow(&c, 1);
+  }
+  HOSQ_ALWAYS_INLINE auto put_bytes(const char* data, std::size_t n) -> bool {
+    if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max()) {
+      if (!has_room(n)) [[unlikely]]
+        return false;
+    }
+    if (buf_len_ + n <= buf_.size()) [[likely]] {
+      if (n != 0) std::memcpy(buf_.data() + buf_len_, data, n);
+      buf_len_ += n;
+      return true;
+    }
+    return put_bytes_slow(data, n);
   }
   static void store_be16(char* dst, std::uint16_t v) noexcept {
     if constexpr (std::endian::native == std::endian::little) {
@@ -451,7 +559,8 @@ struct WriterTraits<msgpack::Writer<D, O>> {
   static constexpr Format format = Format::msgpack;
   static constexpr bool is_binary_format = true;
   template <StringLiteral Name>
-  static auto write_key(msgpack::Writer<D, O>& writer) -> bool {
+  static HOSQ_ALWAYS_INLINE auto write_key(msgpack::Writer<D, O>& writer)
+      -> bool {
     return writer.template write_const_key<Name>();
   }
 };

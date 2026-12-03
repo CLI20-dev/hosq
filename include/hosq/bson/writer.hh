@@ -85,7 +85,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
            put_bytes(value.data(), value.size()) && put_byte(0) && after_value();
   }
   template <StringLiteral Name>
-  auto write_const_key() -> bool {
+  HOSQ_ALWAYS_INLINE auto write_const_key() -> bool {
     constexpr auto view = Name.view();
     if (!this->ready() || !check_string_size(view.size())) return false;
     if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
@@ -107,7 +107,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
   template <std::integral T>
     requires(!std::same_as<T, bool>)
-  auto write_number(T value) -> bool {
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
     if (!this->ready()) return false;
     if constexpr (sizeof(T) > 8)
       return fail_flushed(ErrorCode::unsupported_type,
@@ -127,7 +127,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
            after_value();
   }
   template <std::floating_point T>
-  auto write_number(T value) -> bool {
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
     double converted;
     if (!this->ready()) return false;
     if (!this->binary_double(value, converted)) {
@@ -137,7 +137,70 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     return prefix(1) && put_le64(std::bit_cast<std::uint64_t>(converted)) &&
            after_value();
   }
-  auto write_boolean(bool value) -> bool {
+  template <std::integral T>
+    requires(!std::same_as<T, bool> && sizeof(T) <= 8)
+  HOSQ_ALWAYS_INLINE auto write_number_array(std::span<const T> values) -> bool {
+    if (!this->ready()) [[unlikely]]
+      return false;
+    if (depth_ >= MaxDepth) [[unlikely]]
+      return fail_flushed(ErrorCode::depth_limit_exceeded, "BSON writer depth");
+    if (depth_ == 0) [[unlikely]]
+      return fail_flushed(ErrorCode::unsupported_type,
+                          "BSON root must be one document");
+    if (!prefix(4)) return false;
+    const auto start = logical_size();
+    if (!put_le32(0)) return false;
+    constexpr bool wide_type = sizeof(T) > 4;
+    for (std::size_t i = 0; i < values.size(); ++i) {
+      const T value = values[i];
+      if constexpr (!std::is_signed_v<T>) {
+        if (static_cast<std::uint64_t>(value) >
+            static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+          return fail_flushed(ErrorCode::out_of_range,
+                              "BSON has no uint64 number representation");
+      }
+      const auto v = static_cast<std::int64_t>(value);
+      const bool wide =
+          wide_type || v > std::numeric_limits<std::int32_t>::max();
+      const unsigned marker = wide ? 0x12 : 0x10;
+      char tmp[36];
+      std::size_t klen = 0;
+      tmp[0] = static_cast<char>(marker);
+      if (i < writer_detail::kArrayIndexTable.size()) [[likely]] {
+        const auto& e = writer_detail::kArrayIndexTable[i];
+        klen = static_cast<std::size_t>(e.len) + 1;
+        std::memcpy(tmp + 1, e.text, klen);
+      } else {
+        const auto res = std::to_chars(tmp + 1, tmp + 24, i);
+        *res.ptr = '\0';
+        klen = static_cast<std::size_t>(res.ptr - (tmp + 1)) + 1;
+      }
+      if (wide) {
+        store_le64(tmp + 1 + klen, static_cast<std::uint64_t>(v));
+        if (!put_bytes(tmp, 1 + klen + 8)) return false;
+      } else {
+        store_le32(tmp + 1 + klen, static_cast<std::uint32_t>(v));
+        if (!put_bytes(tmp, 1 + klen + 4)) return false;
+      }
+    }
+    if (!put_byte(0)) return false;
+    const auto length = logical_size() - start;
+    if (length > 0x7fffffffULL)
+      return fail_flushed(ErrorCode::output_too_large,
+                          "BSON document length exceeds int32");
+    char len_bytes[4];
+    store_le32(len_bytes, static_cast<std::uint32_t>(length));
+    if (start >= this->output_.size()) {
+      std::memcpy(buf_.data() + (start - this->output_.size()), len_bytes, 4);
+    } else if (start + 4 <= this->output_.size()) {
+      std::memcpy(this->output_.data() + start, len_bytes, 4);
+    } else {
+      flush();
+      std::memcpy(this->output_.data() + start, len_bytes, 4);
+    }
+    return after_value();
+  }
+  HOSQ_ALWAYS_INLINE auto write_boolean(bool value) -> bool {
     return this->ready() && prefix(8) && put_byte(value ? 1 : 0) &&
            after_value();
   }
@@ -267,20 +330,21 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
  private:
-  auto logical_size() const noexcept -> std::size_t {
+  HOSQ_ALWAYS_INLINE auto logical_size() const noexcept -> std::size_t {
     return this->output_.size() + buf_len_;
   }
-  void flush() {
+  HOSQ_COLD_NOINLINE void flush() {
     if (buf_len_ != 0) {
       this->output_.append(buf_.data(), buf_len_);
       buf_len_ = 0;
     }
   }
-  auto fail_flushed(ErrorCode code, std::string_view why) -> bool {
+  HOSQ_COLD_NOINLINE auto fail_flushed(ErrorCode code, std::string_view why)
+      -> bool {
     flush();
     return this->fail(code, why);
   }
-  auto has_room(std::size_t count) -> bool {
+  HOSQ_ALWAYS_INLINE auto has_room(std::size_t count) -> bool {
     const auto cur = logical_size();
     const auto limit = MaxOutput < this->output_.max_size()
                            ? MaxOutput
@@ -289,22 +353,9 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return fail_flushed(ErrorCode::output_too_large, "writer output limit");
     return true;
   }
-  auto put_byte(unsigned value) -> bool {
-    if (!has_room(1)) [[unlikely]]
-      return false;
-    if (buf_len_ == buf_.size()) [[unlikely]]
-      flush();
-    buf_[buf_len_++] = static_cast<char>(value);
-    return true;
-  }
-  auto put_bytes(const char* data, std::size_t n) -> bool {
-    if (!has_room(n)) [[unlikely]]
-      return false;
-    if (buf_len_ + n <= buf_.size()) [[likely]] {
-      if (n != 0) std::memcpy(buf_.data() + buf_len_, data, n);
-      buf_len_ += n;
-      return true;
-    }
+  HOSQ_COLD_NOINLINE auto put_bytes_slow(const char* data, std::size_t n)
+      -> bool {
+    if (!has_room(n)) return false;
     flush();
     if (n <= buf_.size()) {
       std::memcpy(buf_.data(), data, n);
@@ -313,6 +364,26 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       this->output_.append(data, n);
     }
     return true;
+  }
+  HOSQ_ALWAYS_INLINE auto put_byte(unsigned value) -> bool {
+    if (!has_room(1)) [[unlikely]]
+      return false;
+    if (buf_len_ < buf_.size()) [[likely]] {
+      buf_[buf_len_++] = static_cast<char>(value);
+      return true;
+    }
+    const char c = static_cast<char>(value);
+    return put_bytes_slow(&c, 1);
+  }
+  HOSQ_ALWAYS_INLINE auto put_bytes(const char* data, std::size_t n) -> bool {
+    if (!has_room(n)) [[unlikely]]
+      return false;
+    if (buf_len_ + n <= buf_.size()) [[likely]] {
+      if (n != 0) std::memcpy(buf_.data() + buf_len_, data, n);
+      buf_len_ += n;
+      return true;
+    }
+    return put_bytes_slow(data, n);
   }
   static void store_le32(char* dst, std::uint32_t v) noexcept {
     if constexpr (std::endian::native == std::endian::little) {
@@ -397,7 +468,7 @@ struct WriterTraits<bson::Writer<D, O>> {
   static constexpr Format format = Format::bson;
   static constexpr bool is_binary_format = true;
   template <StringLiteral Name>
-  static auto write_key(bson::Writer<D, O>& writer) -> bool {
+  static HOSQ_ALWAYS_INLINE auto write_key(bson::Writer<D, O>& writer) -> bool {
     return writer.template write_const_key<Name>();
   }
 };

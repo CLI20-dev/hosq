@@ -402,6 +402,7 @@ namespace hosq::encode::detail {
 
 template <hosq::detail::ElemT E>
 struct TypedArrayImpl {
+  using element_type = E;
   template <class Context>
     requires(!std::is_const_v<Context>)
   auto operator()(const std::vector<typename E::storage_type>& value,
