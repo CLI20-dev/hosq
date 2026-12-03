@@ -626,17 +626,29 @@ struct EntryInput<msgpack::Reader<N>> {
         return false;
       }
       if (len > static_cast<std::uint64_t>(end - cur)) return false;
-      // Fill a local, exactly-sized vector; don't publish partial values.
-      std::vector<ElemT> vec(static_cast<std::size_t>(len));
-      for (auto& v : vec) {
+      const auto read_one = [&](ElemT& v) {
         if constexpr (is_float) {
-          if constexpr (std::same_as<ElemT, double>) {
-            if (!msgpack::detail::read_double_local(cur, end, v)) return false;
-          } else {
+          if constexpr (std::same_as<ElemT, double>)
+            return msgpack::detail::read_double_local(cur, end, v);
+          else
             return false;
-          }
         } else {
-          if (!msgpack::detail::read_int_local(cur, end, v)) return false;
+          return msgpack::detail::read_int_local(cur, end, v);
+        }
+      };
+      std::vector<ElemT> vec;
+      constexpr std::size_t eager_byte_limit = 1024 * 1024;
+      if (len <= eager_byte_limit / sizeof(ElemT)) {
+        // Fill a local, exactly-sized vector; don't publish partial values.
+        vec.resize(static_cast<std::size_t>(len));
+        for (auto& v : vec)
+          if (!read_one(v)) return false;
+      } else {
+        vec.reserve(static_cast<std::size_t>(len));
+        for (std::uint64_t i = 0; i < len; ++i) {
+          ElemT v{};
+          if (!read_one(v)) return false;
+          vec.push_back(v);
         }
       }
       if constexpr (ArrayInfo::is_once) {

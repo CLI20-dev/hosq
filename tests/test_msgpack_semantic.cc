@@ -101,6 +101,26 @@ TEST(MessagePackReader, ShuffledTypedVectorsPreserveSizesAndBounds) {
             EC::out_of_range);
 }
 
+TEST(MessagePackReader, LargeTypedArrayHasSameValuesAndTypeErrors) {
+  struct Payload {
+    types::Try<types::Array<"values", types::value::Int32>> values;
+  };
+  constexpr std::size_t count = (1024 * 1024 / sizeof(std::int32_t)) + 1;
+  const auto prefix = msgpack_octets({0x81, 0xa6}) + "values" +
+                      msgpack_octets({0xdd, 0, 4, 0, 1});
+  auto input = prefix + std::string(count, '\x01');
+  Payload decoded;
+  ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(decoded, input));
+  ASSERT_EQ(decoded.values->value().size(), count);
+  EXPECT_EQ(decoded.values->value().front(), 1);
+  EXPECT_EQ(decoded.values->value().back(), 1);
+
+  input[prefix.size()] = static_cast<char>(0xc3);
+  Payload wrong_type;
+  EXPECT_EQ(decode_document_into<msgpack::Reader<>>(wrong_type, input).code,
+            EC::type_mismatch);
+}
+
 TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
   using Item = decltype(scan::scalar | decode::number<int>);
   struct Payload {
