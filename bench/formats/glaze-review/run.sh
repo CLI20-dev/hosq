@@ -42,13 +42,15 @@ for profile in $profiles; do
    dir="$out/inputs/$profile/$n"
    exe="$out/compare"
    if [ "$profile" = wide64 ]; then exe="$out/compare64"; fi
-   for spec in json bson cbor msgpack toml toml-inline yaml; do
+   for spec in json bson cbor cbor-packed msgpack toml toml-inline yaml; do
      fmt=${spec%%-*}
      input="$dir/input.$fmt"
      if [ "$spec" = toml-inline ]; then input="$dir/inline.toml"; fi
      key="$profile-$n-$spec"
      for ((proc=0;proc<processes;proc++)); do
-        "$exe" "$fmt" "$input" "$dir/input.json" \
+        local_mode="$fmt"
+        if [ "$spec" = cbor-packed ]; then local_mode=cbor-packed; fi
+        "$exe" "$local_mode" "$input" "$dir/input.json" \
             "$out/writers/$key" "$rounds" "$((${PAIR_SEED:-13871}+proc))" \
             > "$out/timings/$key.run$proc.csv"
      done

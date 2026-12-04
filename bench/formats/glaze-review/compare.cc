@@ -210,7 +210,7 @@ void compare(std::string_view format, const std::string& input, const Plain<>& o
     const auto e = read(value, bytes);
     if (e) return false;
     // Binary readers report consumed bytes; require the complete frame here.
-    return (format != "bson" && format != "cbor" && format != "msgpack") ||
+    return (format != "bson" && format != "cbor" && format != "cbor-packed" && format != "msgpack") ||
            e.count == bytes.size();
   };
   auto gwrite = [&](std::string& bytes) { return !write(g_in, bytes); };
@@ -227,8 +227,9 @@ void compare(std::string_view format, const std::string& input, const Plain<>& o
          std::to_string(h_input_ok) + " Glaze=" + std::to_string(g_input_ok));
   if (!hwrite(h_bytes) || !gwrite(g_bytes)) fail("encode failed");
   std::filesystem::create_directories(dest);
-  write_file(dest / ("hosq." + std::string(format)), h_bytes);
-  write_file(dest / ("glaze." + std::string(format)), g_bytes);
+  const auto extension = std::string(format == "cbor-packed" ? "cbor" : format);
+  write_file(dest / ("hosq." + extension), h_bytes);
+  write_file(dest / ("glaze." + extension), g_bytes);
   // Cross-acceptance is a separate observation; independent Python checks
   // each output before the runner marks the case verified.
   const auto [hh, gh] = verify(h_bytes);
@@ -330,6 +331,13 @@ int main(int argc, char** argv) {
         format, input, oracle, argv[4], rounds, seed,
         [](auto& d, const auto& b) { return glz::read<JsonReadOpts{}>(d, b); },
         [](const auto& d, auto& b) { return glz::write_json(d, b); });
+    return 0;
+  }
+  if (format == "cbor-packed") {
+    compare<hosq::cbor::Reader<>, hosq::cbor::Writer<>>(
+        format, input, oracle, argv[4], rounds, seed,
+        [](auto& d, const auto& b) { return glz::read_cbor(d, b); },
+        [](const auto& d, auto& b) { return glz::write_cbor(d, b); });
     return 0;
   }
   if (format == "cbor") {

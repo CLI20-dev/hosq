@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import random
+import struct
 import tomllib
 from pathlib import Path
 
@@ -82,6 +83,14 @@ def encode(doc, fmt, inline=False):
     ).encode()
 
 
+def cbor_typed_int_array(_decoder, tag):
+    # RFC 8746 signed typed arrays used by Glaze's vector<int32/int64> writer.
+    types = {74: ">i", 75: ">q", 78: "<i", 79: "<q"}
+    if tag.tag not in types or not isinstance(tag.value, bytes):
+        raise ValueError(f"unexpected CBOR tag {tag.tag}")
+    return [value for (value,) in struct.iter_unpack(types[tag.tag], tag.value)]
+
+
 def decode(raw, fmt):
     if fmt == "json":
         return json.loads(raw)
@@ -90,7 +99,7 @@ def decode(raw, fmt):
     if fmt == "cbor":
         # cbor2.loads accepts a valid leading item; also verify EOS.
         f = io.BytesIO(raw)
-        value = cbor2.CBORDecoder(f).decode()
+        value = cbor2.CBORDecoder(f, tag_hook=cbor_typed_int_array).decode()
         if f.read(1):
             raise ValueError("trailing CBOR data")
         return value
@@ -108,9 +117,9 @@ def verify(value, ref):
     assert type(value["rows"]) is list and len(value["rows"]) == len(ref["rows"])
     assert value["version"] == ref["version"]
     for ar, er in zip(value["rows"], ref["rows"], strict=True):
-        assert ar == er and type(ar["id"]) is int and type(ar["enabled"]) is bool
+        assert ar == er and isinstance(ar["id"], int) and not isinstance(ar["id"], bool) and type(ar["enabled"]) is bool
         assert type(ar["value"]) in (float, int) and type(ar["label"]) is str
-        assert type(ar["readings"]) is list and all(type(n) is int for n in ar["readings"])
+        assert type(ar["readings"]) is list and all(isinstance(n, int) and not isinstance(n, bool) for n in ar["readings"])
 
 
 def make(out, profiles, counts):
