@@ -24,8 +24,10 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   using Base = ::hosq::detail::SemanticWriter<Writer, MaxOutput>;
   struct Frame {
     bool map = false;
-    bool key = true;
-    std::uint64_t count = 0;
+    // Keys and values both count as one wire item. Only a map's closing
+    // header needs to convert wire items into key/value pairs.
+    std::uint64_t items = 0;
+    auto count() const noexcept -> std::uint64_t { return items >> map; }
     std::size_t header = 0;
   };
 
@@ -392,11 +394,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return true;
     }
     auto& f = frames_[depth_ - 1];
-    if (f.map) {
-      f.key = !f.key;
-      if (!f.key) return true;
-    }
-    ++f.count;
+    ++f.items;
     return true;
   }
 
@@ -405,21 +403,21 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     flush();
     char hdr[9];
     unsigned n = 0;
-    if (frame.count <= 0xffULL) {
+    if (frame.count() <= 0xffULL) {
       hdr[0] = static_cast<char>(base | 24u);
-      hdr[1] = static_cast<char>(frame.count);
+      hdr[1] = static_cast<char>(frame.count());
       n = 1;
-    } else if (frame.count <= 0xffffULL) {
+    } else if (frame.count() <= 0xffffULL) {
       hdr[0] = static_cast<char>(base | 25u);
-      store_be16(hdr + 1, static_cast<std::uint16_t>(frame.count));
+      store_be16(hdr + 1, static_cast<std::uint16_t>(frame.count()));
       n = 2;
-    } else if (frame.count <= 0xffffffffULL) {
+    } else if (frame.count() <= 0xffffffffULL) {
       hdr[0] = static_cast<char>(base | 26u);
-      store_be32(hdr + 1, static_cast<std::uint32_t>(frame.count));
+      store_be32(hdr + 1, static_cast<std::uint32_t>(frame.count()));
       n = 4;
     } else {
       hdr[0] = static_cast<char>(base | 27u);
-      store_be64(hdr + 1, frame.count);
+      store_be64(hdr + 1, frame.count());
       n = 8;
     }
     if (!this->room(n)) return false;
@@ -439,22 +437,22 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       const auto start = logical_size();
       if (!put_byte((map ? 5u : 4u) << 5)) [[unlikely]]
         return;
-      frames_[depth_++] = Frame{map, true, 0, start};
+      frames_[depth_++] = Frame{map, 0, start};
       return;
     }
     if (type == TokenType::ObjectEnd || type == TokenType::ArrayEnd) {
       const bool map = type == TokenType::ObjectEnd;
       if (depth_ == 0 || frames_[depth_ - 1].map != map ||
-          (map && !frames_[depth_ - 1].key)) [[unlikely]] {
+          (map && (frames_[depth_ - 1].items & 1))) [[unlikely]] {
         (void)fail_flushed(ErrorCode::invalid_state,
                            "mismatched or incomplete CBOR container");
         return;
       }
       const auto frame = frames_[--depth_];
       const unsigned base = (map ? 5u : 4u) << 5;
-      if (frame.count <= 23) [[likely]] {
+      if (frame.count() <= 23) [[likely]] {
         const char marker =
-            static_cast<char>(base | static_cast<unsigned>(frame.count));
+            static_cast<char>(base | static_cast<unsigned>(frame.count()));
         if (frame.header >= this->output_.size()) [[likely]] {
           buf_[frame.header - this->output_.size()] = marker;
         } else {
