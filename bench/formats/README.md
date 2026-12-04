@@ -37,3 +37,7 @@ array) into/from owned C++ structs.
 Before timing begins, every decode and encode benchmark verifies a semantic
 checksum over all decoded fields (and round-trip decodes encoded output) so
 comparisons reflect equivalent work.
+
+## Glaze audit and per-format sources
+
+See [the same-input, typed HOSQ vs Glaze audit](glaze-review/README.md).
