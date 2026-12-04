@@ -95,6 +95,12 @@
             rev = "v8.3.0";
             hash = "sha256-fP68d+m8xsZpH9Alku/MGBKHu9gKNGowsW7mw3nMzgU=";
           };
+          glazeFormatsSrc = pkgs.fetchFromGitHub {
+            owner = "stephenberry";
+            repo = "glaze";
+            rev = "v9.1.0";
+            hash = "sha256-eL6Y2frjqttrGQuRbovrQumZ1nvzHyOtBFZDy6Grcz8=";
+          };
           benchJsonBins = pkgs.stdenvNoCC.mkDerivation {
             pname = "hosq-bench-json";
             inherit version;
@@ -175,7 +181,6 @@
             '';
           };
           benchRapidyaml = pkgs.rapidyaml.override { stdenv = pkgs.libcxxStdenv; };
-          benchYamlCpp = pkgs.yaml-cpp.override { stdenv = pkgs.libcxxStdenv; };
           benchFlatbuffers = pkgs.flatbuffers.override { stdenv = pkgs.libcxxStdenv; };
           benchFormatsBins = pkgs.stdenvNoCC.mkDerivation {
             pname = "hosq-bench-formats";
@@ -191,7 +196,6 @@
               googleBenchmark
               pkgs.tomlplusplus
               benchRapidyaml
-              benchYamlCpp
               pkgs.msgpack-cxx
               pkgs.libcbor
               pkgs.nlohmann_json
@@ -201,7 +205,8 @@
             configurePhase = ''
               runHook preConfigure
               cmake -S bench/formats -B build -G Ninja \
-                -DCMAKE_BUILD_TYPE=Release
+                -DCMAKE_BUILD_TYPE=Release \
+                -DHOSQ_BENCH_GLAZE_INCLUDE=${glazeFormatsSrc}/include
               runHook postConfigure
             '';
             buildPhase = ''

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdlib>
 #include <glaze/yaml.hpp>
 #include <string>
@@ -18,5 +19,24 @@ inline auto decode_glaze(std::string_view input) -> PlainDoc {
 inline void encode_glaze(const PlainDoc& doc, std::string& output) {
   if (glz::write_yaml(doc, output)) std::abort();
 }
+
+struct Glaze {
+  static constexpr bool supports_reserve = true;
+
+  static auto prepare(const PlainDoc& doc) -> PlainDoc { return doc; }
+  static auto read(std::string_view input) -> PlainDoc { return decode_glaze(input); }
+  static auto make_buffer(std::size_t reserve) -> std::string {
+    std::string output;
+    output.reserve(reserve);
+    return output;
+  }
+  static void write(const PlainDoc& doc, std::string& output) {
+    output.clear();
+    encode_glaze(doc, output);
+  }
+  static auto bytes(const std::string& output) -> std::string_view {
+    return output;
+  }
+};
 
 }  // namespace hosq_bench::yaml_typed_record_array
