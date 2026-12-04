@@ -665,9 +665,9 @@ struct EntryInput<msgpack::Reader<N>> {
                                                   std::size_t depth) -> bool {
     using Dec = typename Value::decoder_type;
     using Storage = typename Value::storage_type;
-    if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::value) {
+    if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
       return read_owned_string<
-          ::hosq::detail::IsOwnedTypedStringPipeline<Dec>::is_once>(
+          ::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once>(
           value.value(), p, end);
     } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
       using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
@@ -849,12 +849,6 @@ struct EntryInput<msgpack::Reader<N>> {
         double v{};
         if (!msgpack::detail::read_double_local(p, end, v)) return false;
         return store_local<store::detail::OnceImpl, Storage>(value, v);
-      } else if constexpr (std::same_as<Dec,
-                                        Pipeline<scan::detail::ScanScalar{},
-                                                 decode::detail::ScalarCodecImpl<
-                                                     std::string>{},
-                                                 store::detail::OnceImpl{}>>) {
-        return read_owned_string<true>(value.value(), p, end);
       } else if constexpr (std::same_as<
                                Dec, Pipeline<scan::detail::ScanScalar{},
                                              decode::detail::TypedBooleanImpl{},

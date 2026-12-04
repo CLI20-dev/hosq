@@ -334,6 +334,8 @@ struct NativeDecodeStringView {
 
 namespace hosq::decode::detail {
 struct StringSourceImpl;
+template <class>
+struct ScalarCodecImpl;
 template <Format>
 struct UnescapeStringImpl;
 template <class, bool>
@@ -388,6 +390,22 @@ struct IsOwnedTypedStringPipeline<
   static constexpr bool is_once =
       std::same_as<std::remove_cvref_t<decltype(Store)>,
                    store::detail::OnceImpl>;
+};
+
+// The scalar codec and the composed string pipeline have the same checked
+// native read for binary formats. Text readers retain their own escape rules.
+template <class Pipe>
+struct BinaryOwnedStringPipeline : IsOwnedTypedStringPipeline<Pipe> {};
+
+template <auto Scan, auto Codec, auto Store>
+  requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                        scan::detail::ScanScalar> &&
+           std::same_as<std::remove_cvref_t<decltype(Codec)>,
+                        decode::detail::ScalarCodecImpl<std::string>> &&
+           std::same_as<std::remove_cvref_t<decltype(Store)>,
+                        store::detail::OnceImpl>)
+struct BinaryOwnedStringPipeline<Pipeline<Scan, Codec, Store>> : std::true_type {
+  static constexpr bool is_once = true;
 };
 
 template <class Pipe>
