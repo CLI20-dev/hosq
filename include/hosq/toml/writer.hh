@@ -25,6 +25,7 @@
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/detail/temporal.hh"
 #include "hosq/json/detail/compact_encode.hh"
+#include "hosq/json/string_codec.hh"
 #include "hosq/string_literal.hh"
 
 namespace hosq::toml {
@@ -534,12 +535,23 @@ class Writer
     if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
       return value ? append_record_scalar(cur, extra, *value) : nullptr;
     } else if constexpr (std::same_as<T, std::string>) {
-      if (value.size() > extra || !short_plain_ascii(value)) return nullptr;
+      if (value.size() > extra) return nullptr;
       *cur++ = '"';
-      std::memcpy(cur, value.data(), value.size());
-      cur += value.size();
+      // TOML basic strings use the same UTF-8 and escape policy as JSON.
+      // A malformed value or a full window leaves the row uncommitted;
+      // the ordinary writer then reports its original error and offset.
+      using namespace ::hosq::json::string_codec;
+      const auto plain = copy_record_prefix(cur, value);
+      cur += plain;
+      extra -= plain;
+      if (plain != value.size()) {
+        const auto remaining = std::string_view(value).substr(plain);
+        auto* next = copy_escaped_tail(cur, remaining, extra);
+        if (!next) return nullptr;
+        extra -= static_cast<std::size_t>(next - cur);
+        cur = next;
+      }
       *cur++ = '"';
-      extra -= value.size();
       return cur;
     } else if constexpr (std::same_as<T, bool>) {
       return value ? std::copy_n("true", 4, cur) : std::copy_n("false", 5, cur);
