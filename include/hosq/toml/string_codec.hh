@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 
@@ -43,32 +44,47 @@ inline auto try_basic_string(Cursor& cursor, std::string& output) -> bool {
   const auto input = cursor.input;
   if (input[start] != '"' || input.substr(start, 3) == "\"\"\"") return false;
   auto p = start + 1;
-  auto run = p;
+  const auto plain = json::string_codec::copyable_prefix<true>(input.substr(p));
+  p += plain;
+  if (p == input.size()) return false;
+  if (input[p] == '"') {
+    output.append(input.data() + start + 1, plain);
+    cursor.token = {start + 1, plain, TokenType::Scalar, 0};
+    cursor.pos = p + 1;
+    cursor.verbatim = true;
+    return true;
+  }
   const auto previous = output.size();
+  char chunk[256];
+  auto* dst = chunk;
   bool escaped = false;
+  const auto flush = [&] {
+    output.append(chunk, static_cast<std::size_t>(dst - chunk));
+    dst = chunk;
+  };
+  if (plain > sizeof(chunk)) {
+    output.append(input.data() + start + 1, plain);
+  } else {
+    std::memcpy(dst, input.data() + start + 1, plain);
+    dst += plain;
+  }
   while (p < input.size()) {
-    const auto count =
-        json::string_codec::copyable_prefix<true>(input.substr(p));
-    p += count;
-    if (p == input.size()) break;
-    if (input[p] == '"') {
-      output.append(input.data() + run, p - run);
-      cursor.token = {start + 1, p - start - 1, TokenType::Scalar, 0};
-      cursor.pos = p + 1;
+    const unsigned char c = static_cast<unsigned char>(input[p++]);
+    if (c == '"') {
+      flush();
+      cursor.token = {start + 1, p - start - 2, TokenType::Scalar, 0};
+      cursor.pos = p;
       cursor.verbatim = !escaped;
       return true;
     }
-    if (input[p] == '\\' && p + 1 < input.size() &&
-        (input[p + 1] == '"' || input[p + 1] == '\\')) {
-      output.append(input.data() + run, p - run);
-      run = ++p;
-      ++p;
+    if (dst == chunk + sizeof(chunk)) flush();
+    if (c == '\\') {
+      if (p == input.size() || (input[p] != '"' && input[p] != '\\')) break;
+      *dst++ = input[p++];
       escaped = true;
-    } else if (input[p] == '\t') {
-      ++p;
-    } else {
-      break;
-    }
+    } else if ((c >= 0x20 && c != 0x7f) || c == '\t') {
+      *dst++ = static_cast<char>(c);
+    } else break;
   }
   output.resize(previous);
   return false;
