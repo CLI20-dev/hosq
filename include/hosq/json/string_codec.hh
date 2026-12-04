@@ -312,75 +312,144 @@ inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room
   return out;
 }
 
-inline void append_text_utf8(std::string& out, std::uint32_t code) {
-  if (code < 0x80)
-    out += static_cast<char>(code);
-  else if (code < 0x800) {
-    out += static_cast<char>(0xc0 | (code >> 6));
-    out += static_cast<char>(0x80 | (code & 63));
-  } else if (code < 0x10000) {
-    out += static_cast<char>(0xe0 | (code >> 12));
-    out += static_cast<char>(0x80 | ((code >> 6) & 63));
-    out += static_cast<char>(0x80 | (code & 63));
-  } else {
-    out += static_cast<char>(0xf0 | (code >> 18));
-    out += static_cast<char>(0x80 | ((code >> 12) & 63));
-    out += static_cast<char>(0x80 | ((code >> 6) & 63));
-    out += static_cast<char>(0x80 | (code & 63));
+inline auto read_hex4(const char*& p, const char* end, std::uint32_t& code)
+    -> bool {
+  if (end - p < 4) return false;
+  code = 0;
+  for (unsigned i = 0; i < 4; ++i) {
+    const char c = *p++;
+    const unsigned digit = c >= '0' && c <= '9'   ? c - '0'
+                           : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                           : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                                  : 16;
+    if (digit == 16) return false;
+    code = (code << 4) | digit;
   }
+  return true;
+}
+
+inline auto decode_unicode_escape(const char*& p, const char* end, char*& dst)
+    -> bool {
+  std::uint32_t code;
+  if (!read_hex4(p, end, code)) return false;
+  if (code >= 0xd800 && code <= 0xdbff) {
+    if (end - p < 6 || p[0] != '\\' || p[1] != 'u') return false;
+    p += 2;
+    std::uint32_t low;
+    if (!read_hex4(p, end, low) || low < 0xdc00 || low > 0xdfff) return false;
+    code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
+  } else if (code >= 0xdc00 && code <= 0xdfff) {
+    return false;
+  }
+  if (code < 0x80) {
+    *dst++ = static_cast<char>(code);
+  } else {
+    if (code < 0x800) {
+      *dst++ = static_cast<char>(0xc0 | (code >> 6));
+    } else {
+      if (code < 0x10000) {
+        *dst++ = static_cast<char>(0xe0 | (code >> 12));
+      } else {
+        *dst++ = static_cast<char>(0xf0 | (code >> 18));
+        *dst++ = static_cast<char>(0x80 | ((code >> 12) & 63));
+      }
+      *dst++ = static_cast<char>(0x80 | ((code >> 6) & 63));
+    }
+    *dst++ = static_cast<char>(0x80 | (code & 63));
+  }
+  return true;
+}
+
+// Both the resolved scalar pipeline and the native field path use this
+// validated decoder. Only the end condition differs: quote or known length.
+template <bool Quoted>
+inline auto read_escaped_string(const char* start, const char* p,
+                                const char* end, std::string& out) -> const
+    char* {
+  // Decode small strings in one buffer and allocate the owned result once.
+  // Long strings flush complete chunks without rescanning the input.
+  char buffer[384];
+  char* const limit = buffer + sizeof(buffer) - 4;
+  char* dst = buffer;
+  constexpr auto escapes = [] {
+    std::array<char, 128> codes{};
+    codes['"'] = '"';
+    codes['\\'] = '\\';
+    codes['/'] = '/';
+    codes['b'] = '\b';
+    codes['f'] = '\f';
+    codes['n'] = '\n';
+    codes['r'] = '\r';
+    codes['t'] = '\t';
+    return codes;
+  }();
+  auto flush = [&] {
+    out.append(buffer, static_cast<std::size_t>(dst - buffer));
+    dst = buffer;
+  };
+  const auto prefix = static_cast<std::size_t>(p - start);
+  if (prefix < static_cast<std::size_t>(limit - buffer)) {
+    std::memcpy(buffer, start, prefix);
+    dst += prefix;
+  } else {
+    out.append(start, prefix);
+  }
+  while (p != end) {
+    if (dst >= limit) [[unlikely]]
+      flush();
+    const auto c = static_cast<unsigned char>(*p);
+    if (c < 0x80) {
+      ++p;
+      if (c == '"') {
+        if constexpr (!Quoted) return nullptr;
+        flush();
+        return p;
+      }
+      if (c == '\\') {
+        if (p == end) return nullptr;
+        const auto escaped = static_cast<unsigned char>(*p++);
+        if (escaped == 'u') {
+          if (!decode_unicode_escape(p, end, dst)) return nullptr;
+        } else {
+          if (escaped >= escapes.size() || escapes[escaped] == 0) return nullptr;
+          *dst++ = escapes[escaped];
+        }
+      } else if (c < 0x20) {
+        return nullptr;
+      } else {
+        *dst++ = static_cast<char>(c);
+      }
+    } else {
+      const auto n = static_cast<std::size_t>(end - p);
+      if (c < 0xe0) {
+        if (!copy_utf8_sequence<2>(dst, p, n)) return nullptr;
+        p += 2;
+        dst += 2;
+      } else if (c < 0xf0) {
+        if (!copy_utf8_sequence<3>(dst, p, n)) return nullptr;
+        p += 3;
+        dst += 3;
+      } else {
+        if (!copy_utf8_sequence<4>(dst, p, n)) return nullptr;
+        p += 4;
+        dst += 4;
+      }
+    }
+  }
+  if constexpr (Quoted) return nullptr;
+  flush();
+  return end;
 }
 
 /// Strictly resolves one JSON string body, including UTF-16 surrogate pairs.
 inline auto unescape_json_string(std::string_view body, std::string& out)
     -> bool {
   out.clear();
-  auto fail = [&]() {
-    out.clear();
-    return false;
-  };
-  auto hex4 = [&](std::size_t& pos, std::uint32_t& code) {
-    if (body.size() - pos < 4) return false;
-    code = 0;
-    for (unsigned j = 0; j < 4; ++j) {
-      const char c = body[pos++];
-      const unsigned digit = c >= '0' && c <= '9'   ? c - '0'
-                             : c >= 'a' && c <= 'f' ? c - 'a' + 10
-                             : c >= 'A' && c <= 'F' ? c - 'A' + 10
-                                                    : 16;
-      if (digit == 16) return false;
-      code = (code << 4) | digit;
-    }
+  if (body.empty()) return true;
+  if (read_escaped_string<false>(body.data(), body.data(),
+                                 body.data() + body.size(), out))
     return true;
-  };
-  for (std::size_t i = 0; i < body.size();) {
-    const unsigned char c = static_cast<unsigned char>(body[i++]);
-    if (c < 0x20 || c == '"') return fail();
-    if (c != '\\') {
-      out += static_cast<char>(c);
-      continue;
-    }
-    if (i == body.size()) return fail();
-    const char escape = body[i++];
-    if (escape != 'u') {
-      const auto index = std::string_view("\"\\/bfnrt").find(escape);
-      if (index == std::string_view::npos) return fail();
-      out += std::string_view("\"\\/\b\f\n\r\t")[index];
-      continue;
-    }
-    std::uint32_t code;
-    if (!hex4(i, code)) return fail();
-    if (code >= 0xd800 && code <= 0xdbff) {
-      if (body.size() - i < 6 || body[i] != '\\' || body[i + 1] != 'u')
-        return fail();
-      i += 2;
-      std::uint32_t low;
-      if (!hex4(i, low) || low < 0xdc00 || low > 0xdfff) return fail();
-      code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
-    } else if (code >= 0xdc00 && code <= 0xdfff)
-      return fail();
-    append_text_utf8(out, code);
-  }
-  if (hosq::detail::invalid_utf8_offset(out) != out.size()) return fail();
-  return true;
+  out.clear();
+  return false;
 }
 }  // namespace hosq::json::string_codec
