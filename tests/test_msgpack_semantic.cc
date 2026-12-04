@@ -51,6 +51,34 @@ TEST(MessagePackReader, FixstrProjectionResumesAtFirstUnconsumedKey) {
   }
 }
 
+TEST(MessagePackReader, DoubleArraySpanPreservesWidthsMarkersAndTailBounds) {
+  const auto f32 = msgpack_octets({0xca, 0xbf, 0x80, 0, 0});
+  const auto f64 = msgpack_octets({0xcb, 0x40, 0, 0, 0, 0, 0, 0, 0});
+  const auto verify = [](const std::string& wire, std::size_t size) {
+    const auto* start = reinterpret_cast<const unsigned char*>(wire.data());
+    const auto* p = start;
+    const auto* q = start;
+    auto got = std::vector<double>{0, 0, 0};
+    auto ref = got;
+    const bool result = msgpack::detail::read_double_vector(p, start + size, got);
+    bool expected = true;
+    for (auto& v : ref) {
+      if (!msgpack::detail::read_double_local(q, start + size, v)) {
+        expected = false;
+        break;
+      }
+    }
+    EXPECT_EQ(result, expected);
+    EXPECT_EQ(p, q);
+    EXPECT_EQ(got, ref);
+  };
+  for (auto wire : {f32 + f64 + f32, f64 + f64 + f64, f64 + f32 + f64,
+                    f64 + msgpack_octets({0xc3}) + f64}) {
+    wire.append(16, 'x');  // Test both sides of the full-span proof.
+    for (std::size_t size = 0; size <= wire.size(); ++size) verify(wire, size);
+  }
+}
+
 TEST(MessagePackReader, LocalIntegerWidthsAndTruncation) {
   const std::array<std::pair<std::string, std::int64_t>, 10> cases{{
       {msgpack_octets({0x7f}), 127},
