@@ -68,6 +68,34 @@ void check_record_writer() {
   EXPECT_EQ(**rows[0].text, snapshot);
 }
 
+TEST(BinaryRecordWriter, SmallTextValidatesEveryByteBeforePublishingTheRow) {
+  struct Row { types::String<"s"> text; };
+  const auto check = []<class W>(const std::string& input) {
+    std::vector<Row> rows(1);
+    *rows[0].text = input;
+    std::string batch, normal;
+    W a(batch), b(normal);
+    ext::EncodePipeline<W, std::remove_cv_t<decltype(encode::value)>>::encode(rows, a);
+    (void)detail::encode_native_value(rows, b);
+    if (!a.error()) (void)a.write({0, TokenType::End, 0});
+    if (!b.error()) (void)b.write({0, TokenType::End, 0});
+    EXPECT_EQ(batch, normal); EXPECT_EQ(a.error().code, b.error().code);
+    EXPECT_EQ(a.error().offset, b.error().offset); EXPECT_EQ(a.error().path, b.error().path);
+  };
+  for (std::size_t n = 0; n <= 33; ++n) {
+    std::string input(n, 'a');
+    for (std::size_t i = 0; i <= n; ++i) {
+      for (auto insertion : {std::string{}, std::string("\xcc\x81"),
+                             std::string("\xf0\x90\x80\x80"), std::string("\xff"),
+                             std::string("\xe2\x80")}) {
+        auto text = input; text.insert(i, insertion);
+        check.template operator()<msgpack::Writer<>>(text);
+        check.template operator()<cbor::Writer<>>(text);
+      }
+    }
+  }
+}
+
 TEST(BinaryRecordWriter, MessagePackStagingAndDiagnostics) {
   check_record_writer<msgpack::Writer>();
 }
