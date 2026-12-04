@@ -157,8 +157,10 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
            after_scalar();
   }
 
-  template <std::integral T>
-    requires(!std::same_as<T, bool> && sizeof(T) <= 8 &&
+  template <class T>
+    requires((std::integral<T> || std::same_as<T, float> ||
+              std::same_as<T, double>) &&
+             !std::same_as<T, bool> && sizeof(T) <= 8 &&
              MaxOutput == std::numeric_limits<std::size_t>::max())
   auto write_number_array(std::span<const T> values) -> bool {
     if (!this->ready()) return false;
@@ -166,7 +168,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if (!this->ready()) return false;
     auto& frame = frames_[depth_ - 1];
     constexpr std::size_t kMaxIndent = 32;
-    constexpr std::size_t kMaxDigits = 20;
+    constexpr std::size_t kMaxDigits = std::floating_point<T> ? 32 : 20;
     constexpr std::size_t kMaxLine = kMaxIndent + 3 + kMaxDigits;
     const std::size_t available =
         this->output_.max_size() - this->output_.size();
@@ -189,9 +191,13 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       const bool root = depth_ == 1;
       constexpr std::size_t kShortCopy = 16;
       constexpr std::size_t kDigits =
-          std::numeric_limits<T>::digits10 + (std::signed_integral<T> ? 2 : 1);
+          std::floating_point<T> ? 32
+                                 : std::numeric_limits<T>::digits10 +
+                                       (std::signed_integral<T> ? 2 : 1);
       const auto write_digits = [](char* at, T value) {
-        if constexpr (std::signed_integral<T>) {
+        if constexpr (std::floating_point<T>) {
+          return format_real(at, static_cast<double>(value));
+        } else if constexpr (std::signed_integral<T>) {
           using U = std::make_unsigned_t<T>;
           // Reserve the sign column, reusing it for the leading digit of a
           // nonnegative number. The magnitude always fits without that column.
@@ -285,32 +291,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return false;
     double converted = 0.0;
     if (!this->binary_double(value, converted)) return false;
-    if (std::isnan(converted)) {
-      return this->append(".nan") && after_scalar();
-    }
-    if (!std::isfinite(converted)) {
-      return this->append(std::signbit(converted) ? "-.inf" : ".inf") &&
-             after_scalar();
-    }
-    char buf[128];
-    const auto res = std::to_chars(buf, buf + sizeof(buf) - 2, converted);
-    if (res.ec != std::errc{})
-      return this->fail(ErrorCode::conversion_error, "cannot format YAML float");
-    char* end = res.ptr;
-    const std::string_view text(buf, static_cast<std::size_t>(end - buf));
-    if (text.find('.') == std::string_view::npos) {
-      const auto exp_pos = text.find_first_of("eE");
-      if (exp_pos == std::string_view::npos) {
-        *end++ = '.';
-        *end++ = '0';
-      } else {
-        std::memmove(buf + exp_pos + 2, buf + exp_pos,
-                     static_cast<std::size_t>(end - (buf + exp_pos)));
-        buf[exp_pos] = '.';
-        buf[exp_pos + 1] = '0';
-        end += 2;
-      }
-    }
+    char buf[32];
+    const char* end = format_real(buf, converted);
     return this->append({buf, static_cast<std::size_t>(end - buf)}) &&
            after_scalar();
   }
@@ -333,6 +315,35 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 
  private:
   friend Base;
+
+  // The shortest binary64 spelling fits in 24 bytes, plus our real suffix.
+  static auto format_real(char* out, double value) -> char* {
+    if (!std::isfinite(value)) [[unlikely]] {
+      if (std::isnan(value)) return std::copy_n(".nan", 4, out);
+      if (std::signbit(value)) *out++ = '-';
+      return std::copy_n(".inf", 4, out);
+    }
+    char* const end = std::to_chars(out, out + 30, value).ptr;
+    const char* first = out + (*out == '-');
+    // Scientific notation places either the decimal point or the exponent
+    // immediately after the first digit. Fixed fractional spellings already
+    // have a decimal point, so neither case needs scanning for punctuation.
+    if (end - first >= 2) {
+      if (first[1] == '.') return end;
+      if (first[1] == 'e' || first[1] == 'E') {
+        char* exponent = out + (first - out) + 1;
+        std::memmove(exponent + 2, exponent,
+                     static_cast<std::size_t>(end - exponent));
+        exponent[0] = '.';
+        exponent[1] = '0';
+        return end + 2;
+      }
+    }
+    if (std::trunc(value) != value) return end;
+    *end = '.';
+    end[1] = '0';
+    return end + 2;
+  }
 
   static auto ascii_without_escapes(std::string_view text) noexcept -> bool {
     constexpr auto kHigh = 0x8080808080808080ULL;
@@ -400,11 +411,23 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       // instead be written in one append, even with six bytes per input byte.
       constexpr std::size_t kCapacity = 384;
       constexpr std::size_t kMaxEscape = 6;
-      if (value.size() <= (kCapacity - 2) / kMaxEscape) {
+      // For long escaped text, reuse the same chunk instead of building an
+      // intermediate escaped string. Keep the bounded-output fallback.
+      if (value.size() <=
+              (this->output_.max_size() - this->output_.size()) / kMaxEscape &&
+          this->output_.max_size() - this->output_.size() -
+                  kMaxEscape * value.size() >=
+              2) {
         std::array<char, kCapacity> buffer;
         char* at = buffer.data();
         *at++ = '"';
+        const bool long_string = value.size() > (kCapacity - 2) / kMaxEscape;
         for (const unsigned char c : value) {
+          if (long_string && at > buffer.data() + kCapacity - kMaxEscape - 1) {
+            this->output_.append(buffer.data(),
+                                 static_cast<std::size_t>(at - buffer.data()));
+            at = buffer.data();
+          }
           char code;
           switch (c) {
             case '"':
