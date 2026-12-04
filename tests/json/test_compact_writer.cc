@@ -601,20 +601,15 @@ TEST(CompactWriterValid, RecordStringBlockMatchesScalarAtBoundaries) {
                 std::string_view(reference).substr(1, reference.size() - 2));
     }
   };
-  const std::string bodies[] = {"\"",
-                                "\\",
-                                "\n",
-                                std::string(1, '\0'),
-                                std::string(1, '\x7f'),
-                                "α",
-                                "観",
-                                "😀",
-                                "\xed\xa0\x80",
-                                "\xf4\x90\x80\x80",
-                                "\xc0\x80",
-                                "\xe2",
-                                "\xf0\x9f",
-                                "\x80"};
+  const std::string bodies[] = {
+      "\"", "\\", "\n", std::string(1, '\0'), std::string(1, '\x7f'), "α", "観",
+      "😀",
+      // The shortest and longest codepoints allowed after each special lead.
+      "\xc2\x80", "\xdf\xbf", "\xe0\xa0\x80", "\xed\x9f\xbf", "\xee\x80\x80",
+      "\xf0\x90\x80\x80", "\xf4\x8f\xbf\xbf",
+      // Each disallowed boundary and incomplete continuations.
+      "\xc0\x80", "\xc1\xbf", "\xe0\x9f\xbf", "\xed\xa0\x80", "\xf0\x8f\xbf\xbf",
+      "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xe2", "\xf0\x9f", "\x80"};
   for (unsigned i = 0; i != 49; ++i) {
     for (const auto& body : bodies) {
       check(std::string(i, 'a') + body + std::string(37, 'b'));
