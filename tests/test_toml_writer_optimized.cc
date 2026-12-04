@@ -17,7 +17,7 @@ namespace {
 
 template <class W>
 void begin_value(W& writer) {
-  writer.write({.type = TokenType::ObjectBegin});
+  writer.write({.length = 0, .type = TokenType::ObjectBegin, .context = 0});
   ASSERT_TRUE(writer.template write_const_key<"value">());
 }
 
@@ -91,12 +91,12 @@ TEST(TomlWriterOptimized, ShortStringsKeepEscapesLimitsAndAliasing) {
   std::string alias;
   toml::Writer writer(alias);
   begin_value(writer);
-  writer.write({.type = TokenType::ArrayBegin});
+  writer.write({.length = 0, .type = TokenType::ArrayBegin, .context = 0});
   ASSERT_TRUE(writer.write_string("before"));
   // Points into the *writer's output*, including the leading quote, so use a
   // short quote-free portion to exercise the fast string alias guard.
   ASSERT_TRUE(writer.write_string(std::string_view{alias}.substr(1, 5)));
-  writer.write({.type = TokenType::ArrayEnd});
+  writer.write({.length = 0, .type = TokenType::ArrayEnd, .context = 0});
   EXPECT_EQ(alias, "\"value\" = [\"before\", \"value\"]\n");
 }
 
@@ -105,7 +105,7 @@ TEST(TomlWriterOptimized, ShortStringsKeepEscapesLimitsAndAliasing) {
 TEST(TomlWriterOptimized, PackedConstantKeysKeepExactDuplicateChecks) {
   std::string out;
   toml::Writer writer(out);
-  writer.write({.type = TokenType::ObjectBegin});
+  writer.write({.length = 0, .type = TokenType::ObjectBegin, .context = 0});
   ASSERT_TRUE(writer.write_const_key<"short">());
   ASSERT_TRUE(writer.write_boolean(true));
   ASSERT_TRUE(writer.write_const_key<"shorter">());
