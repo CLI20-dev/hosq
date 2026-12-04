@@ -15,6 +15,7 @@
 #include <type_traits>
 
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/decimal_integer.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/string_literal.hh"
 
@@ -199,8 +200,12 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
           const auto magnitude = negative ? static_cast<U>(0 - bits) : bits;
           *at = '-';
           at += negative;
+          if constexpr (sizeof(T) >= 4)
+            return ::hosq::detail::decimal_integer::write(at, magnitude);
           return std::to_chars(at, at + (kDigits - 1), magnitude).ptr;
         } else {
+          if constexpr (sizeof(T) >= 4)
+            return ::hosq::detail::decimal_integer::write(at, value);
           return std::to_chars(at, at + kDigits, value).ptr;
         }
       };
