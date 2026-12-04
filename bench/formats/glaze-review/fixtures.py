@@ -14,6 +14,10 @@ import msgpack
 import yaml
 
 FORMATS = ("json", "bson", "cbor", "msgpack", "toml", "yaml")
+PROFILES = ("legacy", "wide", "ordered", "unicode", "wide64",
+            "sparse-short", "long-mixed64")
+INTEGER_RANGES = ((-128, 127), (-32768, 32767), (-2**31, 2**31 - 1),
+                  (-2**63, 2**63 - 1))
 
 
 def generate(profile, count):
@@ -22,6 +26,15 @@ def generate(profile, count):
     for i in range(count):
         if profile == "legacy":
             items = [(i * 31 + j * 97) % 20001 - 10000 for j in range(i % 45)]
+        elif profile == "sparse-short":
+            # Many empty vectors; non-empty vectors contain one to four small values.
+            n = randomizer.randrange(1, 5) if i % 3 == 0 else 0
+            items = [randomizer.randint(-128, 127) for _ in range(n)]
+        elif profile == "long-mixed64":
+            # Short rows dominate; occasional long arrays mix wire widths.
+            n = randomizer.randrange(128, 385) if i % 8 == 0 else randomizer.randrange(9)
+            items = [randomizer.randint(*INTEGER_RANGES[(i + j) % 4])
+                     for j in range(n)]
         else:
             n = randomizer.randrange(129 if i % 37 == 0 else 45)
             lo, hi = randomizer.choice(
@@ -153,8 +166,7 @@ def main():
     sub = p.add_subparsers(dest="action", required=True)
     m = sub.add_parser("make")
     m.add_argument("out", type=Path)
-    m.add_argument("--profiles", nargs="+", choices=["legacy", "wide", "ordered", "unicode", "wide64"],
-                   default=["legacy", "wide", "ordered", "unicode", "wide64"])
+    m.add_argument("--profiles", nargs="+", choices=PROFILES, default=PROFILES)
     m.add_argument("--rows", nargs="+", type=int, default=[100, 1000, 10000])
     c = sub.add_parser("verify-writers")
     c.add_argument("oracle", type=Path)
