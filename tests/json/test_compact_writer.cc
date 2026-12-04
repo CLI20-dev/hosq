@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-#include "hosq/json/compact_writer.hh"
+#include "hosq/json/writer.hh"
 
 using namespace std::string_view_literals;
 

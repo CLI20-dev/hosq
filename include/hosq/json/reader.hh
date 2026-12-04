@@ -3641,3 +3641,10 @@ template <std::size_t Depth, json::InputPadding Padding,
 struct UnescapeString<json::FastReader<Depth, Padding, Mode>, Format::json>
     : json::detail::UnescapeStringCodec {};
 }  // namespace hosq::ext
+
+namespace hosq::json {
+// The default JSON reader shares the existing pipeline specializations.
+template <std::size_t MaxDepth = 128, InputPadding Padding = InputPadding::none,
+          WhitespaceMode Mode = WhitespaceMode::Auto>
+using Reader = FastReader<MaxDepth, Padding, Mode>;
+}  // namespace hosq::json

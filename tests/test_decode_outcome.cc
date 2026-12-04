@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "hosq/hosq.hh"
-#include "hosq/json/fast_reader.hh"
+#include "hosq/json/reader.hh"
 #include "hosq/json/simple_reader.hh"
 #include "hosq/msgpack/reader.hh"
 

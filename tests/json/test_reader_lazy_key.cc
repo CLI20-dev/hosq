@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <hosq/hosq.hh>
-#include <hosq/json/fast_reader.hh>
+#include <hosq/json/reader.hh>
 #include <string>
 
 TEST(LazyKeyMatch, TerminatorAndCommitBeforeHandler) {

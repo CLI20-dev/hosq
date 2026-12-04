@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "hosq/hosq.hh"
-#include "hosq/json/fast_reader.hh"
+#include "hosq/json/reader.hh"
 
 namespace {
 namespace t = hosq::types;

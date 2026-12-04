@@ -17,7 +17,7 @@
 #include "hosq/bson/reader.hh"
 #include "hosq/bson/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/compact_writer.hh"
+#include "hosq/json/writer.hh"
 #include "hosq/json/simple_reader.hh"
 #include "hosq/msgpack/reader.hh"
 #include "hosq/msgpack/writer.hh"
