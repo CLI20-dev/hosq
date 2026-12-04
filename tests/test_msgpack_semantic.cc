@@ -24,6 +24,33 @@ auto msgpack_octets(std::initializer_list<unsigned> bytes) -> std::string {
   return result;
 }
 
+TEST(MessagePackReader, FixstrProjectionResumesAtFirstUnconsumedKey) {
+  struct Doc {
+    types::Try<types::String<"a">> a;
+    types::Try<types::Int<"key", int>> key;
+  };
+  const auto first = msgpack_octets({0xa1, 'a', 0xa1, 'v'});
+  const auto fix = msgpack_octets({0xa3, 'k', 'e', 'y', 7});
+  const auto str8 = msgpack_octets({0xd9, 3, 'k', 'e', 'y', 7});
+  for (const auto& rest : {fix, str8}) {
+    for (const auto& bytes : {first + rest, rest + first}) {
+      Doc doc;
+      ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(
+          doc, msgpack_octets({0x82}) + bytes));
+      EXPECT_EQ(doc.a->value(), "v");
+      EXPECT_EQ(doc.key->value(), 7);
+    }
+  }
+  // Same initial byte and length are not a full match. Neither a truncated
+  // key nor a duplicate following a successfully consumed member can pass.
+  for (const auto& tail : {msgpack_octets({0xa3, 'k', 'e', 'z', 7}),
+                           msgpack_octets({0xa3, 'k', 'e'}), first}) {
+    Doc doc;
+    EXPECT_TRUE(decode_document_into<msgpack::Reader<>>(
+        doc, msgpack_octets({0x82}) + first + tail));
+  }
+}
+
 TEST(MessagePackReader, LocalIntegerWidthsAndTruncation) {
   const std::array<std::pair<std::string, std::int64_t>, 10> cases{{
       {msgpack_octets({0x7f}), 127},
