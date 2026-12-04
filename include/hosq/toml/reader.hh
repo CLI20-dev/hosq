@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "hosq/detail/native_reader.hh"
+#include "hosq/detail/number_parse.hh"
 #include "hosq/detail/temporal.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/store.hh"
@@ -121,6 +122,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     bool direct_store = false;
     bool next_is_group = false;
     bool verbatim_string = false;
+    bool allow_quoted_keys = false;
+    bool quoted_key = false;
     // The lookup that set the seen bit also identified the tuple handler.
     // Preserve its original token span independently of the published token.
     std::uint8_t stream_key_index = 64;
@@ -290,7 +293,10 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return false;
     }
     if (s.flat.active && s.flat.is_key) {
-      output = s.input.substr(s.token.offset, s.token.length);
+      output =
+          s.flat.quoted_key
+              ? s.input.substr(s.flat.value_start, s.flat.stream_key_length + 2)
+              : s.input.substr(s.token.offset, s.token.length);
       return true;
     }
     const auto start = s.flat.active ? s.flat.value_start : [&]() -> std::size_t {
@@ -470,12 +476,13 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                                       collection_key, false);
   }
 
-  template <class RootKeys, class RowKeys>
+  template <class RootKeys, class RowKeys, bool AllowQuotedKeys = false>
   auto prepare_ordinary_stream(state_type& s, input_type input,
                                std::string_view collection_key) const -> bool {
     if (!prepare_ordinary_stream(s, input, RootKeys::keys, RowKeys::keys,
                                  collection_key))
       return false;
+    s.flat.allow_quoted_keys = AllowQuotedKeys;
     s.stream_find_root_key = stream_key_lookup<RootKeys>;
     s.stream_find_row_key = stream_key_lookup<RowKeys>;
     s.stream_collection_index = stream_key_lookup<RootKeys>(collection_key);
@@ -667,10 +674,14 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return false;
     if (s.flat.single_pass && !s.flat.direct_store &&
         s.flat.after_array == FlatPhase::inline_member &&
-        read_json_pattern_inline_integers(s, out))
+        read_inline_numbers(s, out))
       return true;
-    if (s.flat.direct_store) return read_flat_array_impl<true>(s, out);
-    return read_flat_array_impl<false>(s, out);
+    if constexpr (std::integral<typename Result::value_type>) {
+      if (s.flat.direct_store) return read_flat_array_impl<true>(s, out);
+      return read_flat_array_impl<false>(s, out);
+    } else {
+      return false;
+    }
   }
 
  private:
@@ -753,7 +764,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
 
   template <class Result>
-  static HOSQ_ALWAYS_INLINE auto read_json_pattern_inline_integers(
+  static HOSQ_ALWAYS_INLINE auto read_inline_numbers(
       state_type& state, Result& out) -> bool {
     using T = typename Result::value_type;
     const auto input = state.input;
@@ -770,8 +781,14 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     while (*p != ']') {
       T val{};
       const char* parsed_end = nullptr;
-      if (!try_parse_local_typed_integer(p, end, input, val, parsed_end))
-        return false;
+      if constexpr (std::floating_point<T>) {
+        double number;
+        if (!plain_real(p, end, number, parsed_end) ||
+            !decode::detail::lossless_float(number, val)) return false;
+      } else {
+        if (!try_parse_local_typed_integer(p, end, input, val, parsed_end))
+          return false;
+      }
       block[count++] = val;
       if (count == block.size()) flush();
       p = parsed_end;
@@ -956,6 +973,32 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     return true;
   }
 
+  // TOML's ordinary decimal floats use the JSON number grammar, with an
+  // optional leading '+'. Keep integer tokens distinct, and leave underscores,
+  // non-finite spellings, range failures, and diagnostics to parse_leaf.
+  static auto plain_real(const char* first, const char* end, double& number,
+                         const char*& next) -> bool {
+#if HOSQ_USE_FAST_FLOAT
+    const char* digits = first;
+    if (*digits == '+' || *digits == '-') ++digits;
+    const char* mark = digits;
+    while (mark != end && static_cast<unsigned>(*mark - '0') <= 9) ++mark;
+    if (mark == digits || mark == end ||
+        (*mark != '.' && *mark != 'e' && *mark != 'E')) return false;
+    if (*first == '+') ++first;
+    const auto result = fast_float::from_chars(first, end, number,
+                                               fast_float::chars_format::json);
+    if (result.ec == std::errc{} &&
+        (result.ptr == end || scalar_delimiter(*result.ptr))) {
+      next = result.ptr;
+      return true;
+    }
+#else
+    (void)first; (void)end; (void)number; (void)next;
+#endif
+    return false;
+  }
+
   template <bool Decode = true>
   static auto flat_scalar(state_type& s) -> bool {
     if (s.failure || s.pos == s.input.size() || at(s, '[') || at(s, '{'))
@@ -973,6 +1016,17 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         scalar_token(s, start, detail::NativeContext::number);
       }
       return true;
+    }
+    if constexpr (Decode) {
+      const auto* const data = s.input.data();
+      const char* next{};
+      double number{};
+      if (plain_real(data + start, data + s.input.size(), number, next)) {
+        s.pos = static_cast<std::size_t>(next - data);
+        s.scalar = number;
+        scalar_token(s, start, detail::NativeContext::number);
+        return true;
+      }
     }
     return parse_leaf(s, start,
                       s.flat.single_pass ? &s.flat.verbatim_string : nullptr);
@@ -1073,15 +1127,23 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                                                          std::size_t pos,
                                                          bool root) -> bool {
     const auto in = s.input;
-    const auto start = advance_horizontal(in, pos);
+    auto start = advance_horizontal(in, pos);
+    const auto quote = s.flat.allow_quoted_keys && start < in.size() &&
+                               (in[start] == '"' || in[start] == '\'')
+                           ? in[start++]
+                           : '\0';
     auto end = start;
     while (end < in.size() &&
            bare_stream_key_char(static_cast<unsigned char>(in[end])))
       ++end;
-    if (end == start) return false;
-    pos = advance_horizontal(in, end);
+    if (end == start || (quote && (end == in.size() || in[end] != quote)))
+      return false;
+    pos = advance_horizontal(in, end + (quote != 0));
     if (pos == in.size() || in[pos] != '=') return false;
     s.pos = advance_horizontal(in, pos + 1);
+    s.flat.quoted_key = quote != 0;
+    s.flat.value_start = start - (quote != 0);
+    s.flat.stream_key_length = end - start;
     s.token = {start, end - start, TokenType::Scalar,
                static_cast<std::uint8_t>(detail::NativeContext::string)};
     return track_stream_key(s, in.substr(start, end - start), root);
@@ -1096,6 +1158,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     };
     s.scalar = {};
     s.flat.is_key = false;
+    s.flat.quoted_key = false;
     s.flat.verbatim_string = false;
     s.flat.stream_key_index = 64;
     switch (s.flat.phase) {
@@ -1929,8 +1992,15 @@ struct DecodeSemanticScalar<toml::Reader<N>> {
       if (value == nullptr || !std::in_range<T>(*value)) return false;
       out = static_cast<T>(*value);
       return true;
+    } else {
+      const auto& s = ctx.reader_state();
+      if (s.failure || !s.flat.active || s.token.type != TokenType::Scalar ||
+          s.token.context !=
+              static_cast<std::uint8_t>(detail::NativeContext::number))
+        return false;
+      const auto* value = std::get_if<double>(&s.scalar);
+      return value && decode::detail::lossless_float(*value, out);
     }
-    return false;
   }
 
   template <class Elem, class Result>
@@ -1940,8 +2010,8 @@ struct DecodeSemanticScalar<toml::Reader<N>> {
     using Info = detail::TypedNumScalarPipeInfo<typename Elem::decoder_type>;
     if constexpr (Info::value) {
       using T = typename Info::info::elem_type;
+      if (s.flat.active) return reader.try_read_flat_array(s, out);
       if constexpr (!Info::info::floating) {
-        if (s.flat.active) return reader.try_read_flat_array(s, out);
         if (s.failure || s.current >= s.nodes.size() ||
             s.token.type != TokenType::ArrayBegin)
           return false;
@@ -1996,6 +2066,30 @@ struct TomlFlatCollection<Pipeline<Scan, Collect, Store>> {
       info::value;
 };
 
+// An ordinary types::Array<..., Elem<object|to<Row>|assign>> stores
+// optional<vector<Row>>. Let its own typed step perform the once-store.
+template <auto Array, auto Store>
+struct TomlFlatCollection<Pipeline<Array, Store>> {
+  template <class>
+  struct TypedInfo : std::false_type {};
+  template <class E>
+  struct TypedInfo<decode::detail::TypedArrayImpl<E>> {
+    using row = typename E::storage_type;
+    static constexpr bool value = [] {
+      if constexpr (detail::AsEntryTupleT<row> || detail::AsTryEntryTupleT<row>)
+        return std::same_as<
+            typename E::decoder_type,
+            std::remove_cvref_t<decltype(scan::object | decode::to<row> |
+                                         store::assign)>>;
+      else
+        return false;
+    }();
+  };
+  using info = TypedInfo<std::remove_cvref_t<decltype(Array)>>;
+  static constexpr bool value =
+      info::value && std::same_as<std::remove_cvref_t<decltype(Store)>,
+                                  store::detail::OnceImpl>;
+};
 template <class Pipe>
 inline constexpr bool toml_flat_builtin =
     detail::IsOwnedTypedStringPipeline<Pipe>::value ||
@@ -2018,7 +2112,7 @@ struct TomlFlatOnce<Pipeline<S, N, store::detail::OnceImpl{}>>
 template <class Field, bool Root>
 consteval auto toml_flat_field() -> bool {
   using F = std::remove_cvref_t<Field>;
-  if constexpr (detail::TryT<F>) {
+  if constexpr (requires { typename detail::TryBase<F>::type; }) {
     using E = detail::try_base_t<F>;
     if constexpr (detail::ConstKeyEntryT<E> && !detail::has_field_aliases_v<E>) {
       using P = typename E::value_type::decoder_type;
@@ -2037,7 +2131,7 @@ consteval auto toml_flat_field() -> bool {
 template <class Field>
 consteval auto toml_flat_collection_field() -> bool {
   using F = std::remove_cvref_t<Field>;
-  if constexpr (detail::TryT<F>) {
+  if constexpr (requires { typename detail::TryBase<F>::type; }) {
     using E = detail::try_base_t<F>;
     if constexpr (detail::ConstKeyEntryT<E>) {
       return TomlFlatCollection<typename E::value_type::decoder_type>::value;
@@ -2048,7 +2142,7 @@ consteval auto toml_flat_collection_field() -> bool {
 
 template <class T>
 consteval auto toml_flat_schema() -> bool {
-  if constexpr (detail::AsTryEntryTupleT<T>) {
+  if constexpr (detail::AsTryEntryTupleT<T> || detail::AsEntryTupleT<T>) {
     using Tuple = decltype(detail::as_tuple(std::declval<T&>()));
     return []<class... Field>(std::tuple<Field...>*) -> bool {
       return (toml_flat_collection_field<Field>() || ...) &&
@@ -2083,7 +2177,9 @@ struct EntryInput<toml::Reader<N>> {
               if constexpr (sizeof...(RF) <= 64) {
                 using RowKeys = meta::detail::key_metadata<
                     detail::try_base_t<std::remove_cvref_t<RF>>::key_literal...>;
-                return reader.template prepare_ordinary_stream<RootKeys, RowKeys>(
+                return reader.template prepare_ordinary_stream<
+                    RootKeys, RowKeys,
+                    !::hosq::detail::TryT<std::remove_cvref_t<F>>>(
                     s, in, E::key_literal.view());
               }
               return false;
@@ -2095,12 +2191,18 @@ struct EntryInput<toml::Reader<N>> {
       }
       return false;
     }(static_cast<Fields*>(nullptr));
-    return selected || reader.prepare_flat_document(s, in);
+    // An ordinary types::Array goes straight to the native indexed fallback
+    // if streaming declines. Do not add a full syntax preflight for it.
+    constexpr bool legacy = []<class... Field>(std::tuple<Field...>*) {
+      return (::hosq::detail::TryT<std::remove_cvref_t<Field>> && ...);
+    }(static_cast<Fields*>(nullptr));
+    return selected || (legacy && reader.prepare_flat_document(s, in));
   }
   template <StringLiteral Key, class Value>
   auto decode_matched(Value& value, Reader& reader,
                       typename Reader::state_type& s) const -> bool {
-    if constexpr (TomlFlatCollection<typename Value::decoder_type>::value) {
+    if constexpr (TomlFlatCollection<typename Value::decoder_type>::value &&
+                  requires { value.value().clear(); }) {
       if (reader.stream_collection_pending(s)) {
         if (!reader.next_token(s)) return true;
         auto& rows = value.value();
