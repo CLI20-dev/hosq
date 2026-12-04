@@ -82,3 +82,6 @@ corresponding output byte lengths when the writers emit different bytes.
   outside the claims.
 - Each format page links its adapter and special cases; the TOML
   fresh-result experiment is not a claim about the existing public API.
+
+- [Fixed-revision PR comparison](results/2026-12-04-m3-max-pr43/README.md): all sizes, invocations, paired data, and review caveats.
+- [Pipeline extension inventory](EXTENSIONS.md): new hooks and existing backend specializations.

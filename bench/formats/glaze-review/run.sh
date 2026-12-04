@@ -8,6 +8,7 @@ out=${1:-"$PWD/glaze-review-results"}
 mkdir -p "$out"
 out=$(CDPATH= cd -- "$out" && pwd)
 python=${PYTHON:-python3}
+export PYTHONDONTWRITEBYTECODE=1
 cxx=${CXX:-clang++}
 rounds=${ROUNDS:-8}
 processes=${PROCESSES:-2}
