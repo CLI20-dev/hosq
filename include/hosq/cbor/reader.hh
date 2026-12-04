@@ -92,13 +92,15 @@ inline auto read_string_span(const unsigned char*& p, const unsigned char* end,
   return true;
 }
 
-template <class T>
+template <std::integral T>
 HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
                                        const unsigned char* end, T& out) noexcept
     -> bool {
   if (p >= end) return false;
   const unsigned ib = *p;
-  if (ib >= (2u << 5)) return false;
+  // Negative integer encodings cannot fit an unsigned destination.
+  constexpr unsigned major_limit = std::signed_integral<T> ? 2u : 1u;
+  if (ib >= (major_limit << 5)) return false;
   const unsigned major = ib >> 5;
   const unsigned ai = ib & 31;
   if constexpr (std::signed_integral<T> &&
@@ -116,26 +118,14 @@ HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
   const unsigned char* q = p + 1;
   std::uint64_t arg = 0;
   if (!read_arg(q, end, ai, arg)) return false;
-  if constexpr (std::signed_integral<T>) {
-    // CBOR encodes negative integers as -1 minus an unsigned argument.
-    // Positive and negative values therefore share the same argument limit.
-    if (!std::in_range<T>(arg)) return false;
-    const auto magnitude = static_cast<T>(arg);
+  // Major type 1 encodes -1 - arg, so signed positive and negative
+  // destinations share the same maximum representable argument.
+  if (!std::in_range<T>(arg)) return false;
+  const auto magnitude = static_cast<T>(arg);
+  if constexpr (std::signed_integral<T>)
     out = static_cast<T>(major == 0 ? magnitude : -1 - magnitude);
-    p = q;
-    return true;
-  }
-  if (major == 0) {
-    if (!std::in_range<T>(arg)) return false;
-    out = static_cast<T>(arg);
-    p = q;
-    return true;
-  }
-  if (arg > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
-    return false;
-  const std::int64_t v = -1 - static_cast<std::int64_t>(arg);
-  if (!std::in_range<T>(v)) return false;
-  out = static_cast<T>(v);
+  else
+    out = magnitude;
   p = q;
   return true;
 }
