@@ -272,6 +272,14 @@ struct TypedArrayImpl {
               template try_read_typed_array<E>(reader, state, result))
         return result;
     }
+    using Reader = typename Context::reader_type;
+    using Item = typename E::storage_type;
+    if constexpr (requires {
+                    { ext::DecodeArraySizeHint<Reader, Item>{}(state) }
+                        -> std::same_as<std::size_t>;
+                  }) {
+      result.reserve(ext::DecodeArraySizeHint<Reader, Item>{}(state));
+    }
     while (hosq::next_token<Expect::next_element_or_end>(reader, state)) {
       if (reader.current_token(state).type == TokenType::ArrayEnd) break;
       if constexpr (!std::same_as<typename E::storage_type, bool>) {
