@@ -296,12 +296,12 @@ class CompactWriter {
   }
 
   template <class T>
-  static bool append_record_value(char*& cur, std::size_t& extra,
-                                  const T& value) {
+  static auto append_record_value(char* cur, std::size_t& extra,
+                                  const T& value) -> char* {
     if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
-      return value && append_record_value(cur, extra, *value);
+      return value ? append_record_value(cur, extra, *value) : nullptr;
     } else if constexpr (std::same_as<T, std::string>) {
-      if (value.size() > extra) return false;
+      if (value.size() > extra) return nullptr;
       *cur++ = '"';
       const auto plain = string_codec::copy_record_prefix(cur, value);
       cur += plain;
@@ -309,7 +309,7 @@ class CompactWriter {
       if (plain != value.size()) {
         const auto tail = std::string_view(value).substr(plain);
         char* next = string_codec::copy_escaped_tail(cur, tail, extra);
-        if (!next) return false;
+        if (!next) return nullptr;
         extra -= static_cast<std::size_t>(next - cur);
         cur = next;
       }
@@ -318,15 +318,15 @@ class CompactWriter {
       cur = value ? std::copy_n("true", 4, cur) : std::copy_n("false", 5, cur);
     } else if constexpr (compact_detail::CompactNumber<T>) {
       if constexpr (std::floating_point<T>) {
-        if (!std::isfinite(value)) return false;
+        if (!std::isfinite(value)) return nullptr;
         cur = ::hosq::detail::format_json_real(cur, cur + 29, value).ptr;
       } else {
         cur = std::to_chars(cur, cur + record_value_bound<T>(), value).ptr;
       }
     } else {
-      return false;
+      return nullptr;
     }
-    return true;
+    return cur;
   }
 
   template <std::integral T>
@@ -359,15 +359,15 @@ class CompactWriter {
   }
 
   template <class T>
-  static auto append_record_integers(char*& cur, std::size_t& extra,
-                                     const T& value) -> bool {
+  static auto append_record_integers(char* cur, std::size_t& extra,
+                                     const T& value) -> char* {
     if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
-      return value && append_record_integers(cur, extra, *value);
+      return value ? append_record_integers(cur, extra, *value) : nullptr;
     } else {
       constexpr auto width = record_value_bound<typename T::value_type>() + 1;
       if constexpr (sizeof(typename T::value_type) <= 4) {
         const auto size = value.size();
-        if (size > extra / width) return false;
+        if (size > extra / width) return nullptr;
         auto* next = cur;
         *next++ = '[';
         const auto* const begin = next;
@@ -385,7 +385,7 @@ class CompactWriter {
         *next++ = ']';
         cur = next;
       } else {
-        if (value.size() > extra / width) return false;
+        if (value.size() > extra / width) return nullptr;
         *cur++ = '[';
         const char* const begin = cur;
         bool comma = false;
@@ -397,17 +397,17 @@ class CompactWriter {
         extra -= static_cast<std::size_t>(cur - begin);
         *cur++ = ']';
       }
-      return true;
+      return cur;
     }
   }
 
   template <class Field>
-  static bool append_record_field(char*& cur, std::size_t& extra,
-                                  const Field& field) {
+  static auto append_record_field(char* cur, std::size_t& extra,
+                                  const Field& field) -> char* {
     using F = compact_detail::record_field_t<Field>;
     static constexpr auto name = F::key_literal;
     if constexpr (::hosq::detail::IsOmitAbsentField<F>::value) {
-      if (!(*field).has_value()) return true;
+      if (!(*field).has_value()) return cur;
     }
     *cur++ = '"';
     cur = std::copy_n(name.data(), name.size(), cur);
@@ -416,12 +416,25 @@ class CompactWriter {
     if constexpr (compact_detail::RecordIntegers<
                       CompactWriter,
                       typename F::value_type::encoder_type>::value) {
-      if (!append_record_integers(cur, extra, *field)) return false;
+      cur = append_record_integers(cur, extra, *field);
     } else {
-      if (!append_record_value(cur, extra, *field)) return false;
+      cur = append_record_value(cur, extra, *field);
     }
+    if (!cur) return nullptr;
     *cur++ = ',';
-    return true;
+    return cur;
+  }
+
+  template <class Tuple>
+  static auto append_record_members(char* cur, std::size_t& extra,
+                                    const Tuple& members) -> char* {
+    return std::apply(
+        [&](const auto&... field) -> char* {
+          const bool complete =
+              ((cur = append_record_field(cur, extra, field)) && ...);
+          return complete ? cur : nullptr;
+        },
+        members);
   }
 
   template <class Row>
@@ -463,12 +476,8 @@ class CompactWriter {
             *cur++ = '{';
             const auto first_key = cur;
             const auto members = ::hosq::detail::as_tuple(row);
-            if (!std::apply(
-                    [&](const auto&... field) {
-                      return (append_record_field(cur, extra, field) && ...);
-                    },
-                    members))
-              return start;
+            cur = append_record_members(cur, extra, members);
+            if (!cur) return start;
             if (cur == first_key)
               *cur++ = '}';
             else
@@ -506,12 +515,8 @@ class CompactWriter {
           *cur++ = '{';
           const auto first_key = cur;
           const auto members = ::hosq::detail::as_tuple(row);
-          if (!std::apply(
-                  [&](const auto&... field) {
-                    return (append_record_field(cur, extra, field) && ...);
-                  },
-                  members))
-            break;
+          cur = append_record_members(cur, extra, members);
+          if (!cur) break;
           if (cur == first_key)
             *cur++ = '}';
           else
