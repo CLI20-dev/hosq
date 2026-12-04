@@ -442,18 +442,23 @@ inline auto read_hex4(const char*& p, const char* end, std::uint32_t& code)
   return true;
 }
 
-inline auto decode_unicode_escape(const char*& p, const char* end, char*& dst)
-    -> bool {
+struct DecodedEscape {
+  const char* next;
+  char* dst;
+};
+
+inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
+    -> DecodedEscape {
   std::uint32_t code;
-  if (!read_hex4(p, end, code)) return false;
+  if (!read_hex4(p, end, code)) return {};
   if (code >= 0xd800 && code <= 0xdbff) {
-    if (end - p < 6 || p[0] != '\\' || p[1] != 'u') return false;
+    if (end - p < 6 || p[0] != '\\' || p[1] != 'u') return {};
     p += 2;
     std::uint32_t low;
-    if (!read_hex4(p, end, low) || low < 0xdc00 || low > 0xdfff) return false;
+    if (!read_hex4(p, end, low) || low < 0xdc00 || low > 0xdfff) return {};
     code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
   } else if (code >= 0xdc00 && code <= 0xdfff) {
-    return false;
+    return {};
   }
   if (code < 0x80) {
     *dst++ = static_cast<char>(code);
@@ -471,7 +476,7 @@ inline auto decode_unicode_escape(const char*& p, const char* end, char*& dst)
     }
     *dst++ = static_cast<char>(0x80 | (code & 63));
   }
-  return true;
+  return {p, dst};
 }
 
 // Both the resolved scalar pipeline and the native field path use this
@@ -523,7 +528,10 @@ inline auto read_escaped_string(const char* start, const char* p,
         if (p == end) return nullptr;
         const auto escaped = static_cast<unsigned char>(*p++);
         if (escaped == 'u') {
-          if (!decode_unicode_escape(p, end, dst)) return nullptr;
+          const auto decoded = decode_unicode_escape(p, end, dst);
+          if (!decoded.next) return nullptr;
+          p = decoded.next;
+          dst = decoded.dst;
         } else {
           if (escaped >= escapes.size() || escapes[escaped] == 0) return nullptr;
           *dst++ = escapes[escaped];
