@@ -206,6 +206,47 @@ missing: !!null
   EXPECT_TRUE(*doc.flag);
 }
 
+TEST(YamlReader, TapePreservesResolvedScalarsAndPooledAliasSpans) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  constexpr std::string_view input =
+      R"([&i !!int "\x34\x32", &s "one\ntwo", *i, *s, !!float '-0.0', 0xffffffffffffffff])";
+  reader.reset(state, input);
+  ASSERT_FALSE(state.failure);
+  ASSERT_TRUE(reader.next_token(state));
+  ASSERT_TRUE(reader.next_token(state));
+  SemanticNumber number;
+  ASSERT_TRUE(reader.read_semantic(state, number));
+  EXPECT_EQ(std::get<std::int64_t>(number.value), 42);
+  const Token int_span = state.token;
+  ASSERT_TRUE(reader.next_token(state));
+  std::string decoded;
+  ASSERT_TRUE(reader.read_string(state, decoded));
+  EXPECT_EQ(decoded, "one\ntwo");
+  const Token str_span = state.token;
+  const auto checkpoint = state.checkpoint();
+  for (int i = 0; i < 2; ++i) {
+    ASSERT_TRUE(reader.next_token(state));
+    ASSERT_TRUE(reader.read_semantic(state, number));
+    EXPECT_EQ(std::get<std::int64_t>(number.value), 42);
+    EXPECT_EQ(state.token.offset, int_span.offset);
+    EXPECT_EQ(state.token.length, int_span.length);
+    ASSERT_TRUE(reader.next_token(state));
+    ASSERT_TRUE(reader.read_string(state, decoded));
+    EXPECT_EQ(decoded, "one\ntwo");
+    EXPECT_EQ(state.token.offset, str_span.offset);
+    EXPECT_EQ(state.token.length, str_span.length);
+    if (i == 0) state.rollback(checkpoint);
+  }
+  ASSERT_TRUE(reader.next_token(state));
+  ASSERT_TRUE(reader.read_semantic(state, number));
+  EXPECT_TRUE(std::signbit(std::get<double>(number.value)));
+  ASSERT_TRUE(reader.next_token(state));
+  ASSERT_TRUE(reader.read_semantic(state, number));
+  EXPECT_EQ(std::get<std::uint64_t>(number.value),
+            std::numeric_limits<std::uint64_t>::max());
+}
+
 struct ReadTaggedInteger {
   template <class Context>
   auto operator()(int value, const Context& ctx) const
