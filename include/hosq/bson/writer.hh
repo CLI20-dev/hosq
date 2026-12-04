@@ -137,6 +137,52 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     return prefix(1) && put_le64(std::bit_cast<std::uint64_t>(converted)) &&
            after_value();
   }
+  // Fuse short binary64 arrays into staging without changing error/partial
+  // output behavior: before any mutation, prove that the whole array and
+  // its parent prefix fit. Boundary cases use the normal writer.
+  template <class T>
+    requires(std::same_as<T, double> || std::same_as<T, float>)
+  auto try_write_real_array(std::span<const T> values) -> bool {
+    if (depth_ == 0 || depth_ >= MaxDepth || values.size() > 100) return false;
+    const auto& f = frames_[depth_ - 1];
+    if (f.array || f.key || !f.use_const_name || f.const_name.size() > 62)
+      return false;
+    const auto single = std::min(values.size(), std::size_t{10});
+    const auto body = 5 + 11 * single + 12 * (values.size() - single);
+    const auto total = body + 2 + f.const_name.size();
+    const auto limit = std::min(MaxOutput, this->output_.max_size());
+    if (total > buf_.size() - buf_len_ || logical_size() > limit ||
+        total > limit - logical_size())
+      return false;
+    if (!this->ready()) return true;
+    auto* dst = buf_.data() + buf_len_;
+    *dst++ = 4;
+    std::memcpy(dst, f.const_name.data(), f.const_name.size());
+    dst += f.const_name.size();
+    *dst++ = 0;
+    store_le32(dst, static_cast<std::uint32_t>(body));
+    dst += 4;
+    for (std::size_t i = 0; i < single; ++i) {
+      *dst++ = 1;
+      *dst++ = static_cast<char>('0' + i);
+      *dst++ = 0;
+      store_le64(dst,
+                 std::bit_cast<std::uint64_t>(static_cast<double>(values[i])));
+      dst += 8;
+    }
+    for (std::size_t i = single; i < values.size(); ++i) {
+      *dst++ = 1;
+      std::memcpy(dst, writer_detail::kArrayIndexTable[i].text, 3);
+      dst += 3;
+      store_le64(dst,
+                 std::bit_cast<std::uint64_t>(static_cast<double>(values[i])));
+      dst += 8;
+    }
+    *dst = 0;
+    buf_len_ += total;
+    (void)after_value();
+    return true;
+  }
   template <std::integral T>
     requires(!std::same_as<T, bool> && sizeof(T) <= 8)
   HOSQ_ALWAYS_INLINE auto write_number_array(std::span<const T> values) -> bool {
