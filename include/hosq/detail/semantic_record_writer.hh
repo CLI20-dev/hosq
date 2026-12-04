@@ -1,7 +1,7 @@
 #pragma once
 
 #include "hosq/detail/semantic_writer.hh"
-#include "hosq/json/detail/compact_encode.hh"
+#include "hosq/detail/record_encode.hh"
 
 namespace hosq::detail::semantic_record {
 template <class S>
@@ -19,10 +19,10 @@ consteval bool default_record_element() {
     using E = typename S::element_type;
     return std::same_as<Row, typename E::storage_type> &&
            std::same_as<typename E::encoder_type,
-                        json::compact_detail::ValuePipeline> &&
-           json::compact_detail::IdentityInput<Row> &&
-           json::compact_detail::DefaultPipeline<
-               W, json::compact_detail::ValuePipeline>;
+                        record_encode::ValuePipeline> &&
+           record_encode::IdentityInput<Row> &&
+           record_encode::DefaultPipeline<
+               W, record_encode::ValuePipeline>;
   }
 }
 
@@ -32,7 +32,7 @@ struct EncodeStep : SemanticEncodeStep<W, Step> {
   using ::hosq::detail::SemanticEncodeStep<W, Step>::encode;
 
   template <class Row>
-    requires(json::compact_detail::is_record<W, Row, true>()) &&
+    requires(record_encode::is_record<W, Row, true>()) &&
             (default_record_element<std::remove_cvref_t<decltype(Step)>, W,
                                     Row>()) &&
             std::same_as<typename WriterTraits<W>::native_record_traits,
