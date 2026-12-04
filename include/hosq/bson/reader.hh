@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <charconv>
 #include <cstring>
 
@@ -453,6 +454,42 @@ inline auto read_small_int32_array(const char* p, const char* end,
   return true;
 }
 
+// BSON supplies a byte length, not an element count. A small mixed-width
+// array can be collected in local storage and copied to exact-sized output
+// once, rather than making a series of growing vector allocations.
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+inline auto read_small_int64_array(const char* p, const char* end,
+                                   std::vector<std::int64_t>& out) -> bool {
+  constexpr auto capacity = std::size_t{48};
+  // Each valid int32 element needs at least 7/8 bytes (through index 48).
+  // A complete 49-element array cannot fit a smaller span.
+  constexpr auto too_large = 10 * std::size_t{7} + (capacity + 1 - 10) * 8;
+  if (static_cast<std::size_t>(end - p) >= too_large) return false;
+  std::array<std::int64_t, capacity> values;
+  std::size_t n = 0;
+  while (p < end) {
+    const auto marker = static_cast<unsigned char>(*p++);
+    if (!match_array_index(p, end, n)) return false;
+    if (marker == 0x10) {
+      if (end - p < 4) return false;
+      values[n++] = std::bit_cast<std::int32_t>(load_le32(p));
+      p += 4;
+    } else if (marker == 0x12) {
+      if (end - p < 8) return false;
+      values[n++] = std::bit_cast<std::int64_t>(load_le64(p));
+      p += 8;
+    } else {
+      return false;
+    }
+  }
+  out.assign(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(n));
+  return true;
+}
+
 inline auto skip_scalar_local(unsigned marker, const char*& p,
                               const char* limit) noexcept -> bool {
   switch (marker) {
@@ -606,6 +643,9 @@ struct EntryInput<bson::Reader<N>> {
           cur = arr_end;
         else
           vec.clear();
+      } else if constexpr (!is_float && std::same_as<ElemT, std::int64_t>) {
+        if (bson::detail::read_small_int64_array(cur, arr_end, vec))
+          cur = arr_end;
       }
       std::size_t idx = 0;
       while (cur < arr_end) {
