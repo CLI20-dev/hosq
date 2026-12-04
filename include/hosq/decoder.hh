@@ -139,7 +139,7 @@ class Decoder<R> {
       -> detail::ErrorState {
     if (const auto error = detail::reader_error(reader, reader_state); error)
       return error;
-    return ext::ReaderDispatch<R>{}(reader, reader_state, [&](auto* active) {
+    return ext::ReaderDispatch<R>{}(reader, reader_state, [&](auto* active) HOSQ_ALWAYS_INLINE_ATTR {
       using Active = std::remove_pointer_t<decltype(active)>;
       if constexpr (std::same_as<Active, R>) {
         return decode_impl(t, *active, reader_state);
