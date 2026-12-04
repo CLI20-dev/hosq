@@ -357,7 +357,7 @@ TEST(TomlSemantic, FlatTableArrayStreamsWithoutIndexedEvents) {
 
 TEST(TomlSemantic, FlatTableArrayFallsBackWithoutChangingErrorPrecedence) {
   constexpr std::array<std::string_view, 6> cases = {
-      "version = 'new'\nrows = [{id = 7, label = 'inline'}]\n",
+      "version = 'new'\nrows = [{'id' = 7, label = 'inline'}]\n",
       "version = 'new'\n[[rows]]\nid = 2147483648\nid = 5\n",
       "version = 'new'\n[[rows]]\nid = 1\n'oops' = [1, {nested = true}]\n",
       "version = 'new'\n[[rows]]\nid = 1\n[rows.extra]\na = 1\n",
@@ -382,8 +382,103 @@ TEST(TomlSemantic, FlatTableArrayFallsBackWithoutChangingErrorPrecedence) {
   }
 }
 
+TEST(TomlSemantic, InlineRowsKeepExactIndexedTokenSpansAndRollback) {
+  constexpr std::string_view input =
+      "rows = [\r\n # first row\r\n"
+      "{label = 'first', id = +1_000, values = [1, # array spans\r\n"
+      "  0x13, -2147483648,]},\r\n"
+      "{values = [], label = \"a\\tb\", id = 7},\r\n"
+      "]\r\nversion = 'later'";
+  FlatReader r;
+  FlatReader::state_type flat, indexed;
+  ASSERT_TRUE(r.prepare_flat_document(flat, input));
+  EXPECT_TRUE(flat.nodes.empty());
+  EXPECT_TRUE(flat.events.empty());
+  r.reset(indexed, input);
+  ASSERT_TRUE(r.error(indexed).is_ok());
+  while (true) {
+    ASSERT_TRUE(r.next_token(indexed));
+    const auto save = flat.checkpoint();
+    ASSERT_TRUE(r.next_token(flat));
+    const auto actual = r.current_token(flat);
+    const auto expected = r.current_token(indexed);
+    EXPECT_EQ(actual.offset, expected.offset);
+    EXPECT_EQ(actual.type, expected.type);
+    EXPECT_EQ(actual.context, expected.context);
+    EXPECT_EQ(actual.length, expected.length);
+    EXPECT_EQ(flat.scalar, indexed.scalar);
+    flat.rollback(save);
+    ASSERT_TRUE(r.next_token(flat));
+    EXPECT_EQ(flat.token.offset, actual.offset);
+    EXPECT_EQ(flat.token.length, actual.length);
+    if (actual.type == TokenType::End) break;
+  }
+
+  PlainRows a, b;
+  ASSERT_TRUE(decode_document_into<FlatReader>(a, input).is_ok());
+  ASSERT_TRUE(decode_into<FlatReader>(b, input).is_ok());
+  EXPECT_EQ(*a.version, *b.version);
+  ASSERT_EQ(a.rows->size(), 2U);
+  ASSERT_EQ(b.rows->size(), a.rows->size());
+  for (std::size_t i = 0; i < a.rows->size(); ++i) {
+    EXPECT_EQ(*(*a.rows)[i].id, *(*b.rows)[i].id);
+    EXPECT_EQ(*(*a.rows)[i].label, *(*b.rows)[i].label);
+    EXPECT_EQ(*(*a.rows)[i].values, *(*b.rows)[i].values);
+  }
+}
+
+struct InlineEffectRow {
+  static inline std::size_t constructed = 0;
+  types::Try<types::Int32<"id">> id = []()->types::Try<types::Int32<"id">> {
+    ++constructed;
+    return types::Try<types::Int32<"id">>{};
+  }
+  ();
+};
+static_assert(CanPrepareToml<FlatDocument<InlineEffectRow>>);
+
+TEST(TomlSemantic, InlineRowsNeverConstructUserRowsBeforeFullValidation) {
+  constexpr std::array<std::string_view, 6> bad = {
+      "version = 'new'\nrows = [{id=1},{id=2,id=3}]",
+      "version = 'new'\nrows = [{id=1},{id=2,}]",
+      "version = 'new'\nrows = [{id=1},{id=[1,2}]",
+      "version = 'new'\nrows = [{id=1}]\ntrailing=",
+      "version = 'new'\nrows = [{id=1}]\nversion='duplicate'",
+      "version = 'new'\nrows = [{id=1}]\n#\xff"};
+  for (const auto input : bad) {
+    SCOPED_TRACE(input);
+    FlatReader r;
+    FlatReader::state_type s;
+    EXPECT_FALSE(r.prepare_flat_document(s, input));
+    FlatDocument<InlineEffectRow> a, b;
+    *a.version = *b.version = "old";
+    InlineEffectRow::constructed = 0;
+    const auto actual = decode_document_into<FlatReader>(a, input);
+    EXPECT_EQ(InlineEffectRow::constructed, 0U);
+    const auto reference = decode_into<FlatReader>(b, input);
+    EXPECT_EQ(InlineEffectRow::constructed, 0U);
+    EXPECT_FALSE(actual.is_ok());
+    EXPECT_EQ(actual.code, reference.code);
+    EXPECT_EQ(actual.offset, reference.offset);
+    EXPECT_EQ(actual.detail, reference.detail);
+    EXPECT_EQ(actual.path, reference.path);
+    EXPECT_EQ(*a.version, *b.version);
+  }
+  FlatDocument<InlineEffectRow> a;
+  InlineEffectRow::constructed = 0;
+  ASSERT_TRUE(
+      decode_document_into<FlatReader>(a, "version='new'\nrows=[{id=1},{id=2}]")
+          .is_ok());
+  EXPECT_EQ(InlineEffectRow::constructed, 2U);
+}
+
 TEST(TomlSemantic, FlatTableArraySemanticFailureRetainsExactDiagnostics) {
-  constexpr std::array<std::string_view, 5> cases = {
+  constexpr std::array<std::string_view, 10> cases = {
+      "version = 'new'\nrows=[{id=1},{id=2147483648}]",
+      "version = 'new'\nrows=[{values=[1,2,2147483648]}]",
+      "version = 'new'\nrows=[{values=[1,2.0]}]",
+      "version = 'new'\nrows=[{label=3}]",
+      "version = 'new'\nrows=[{unknown=3}]",
       "version = 'new'\n[[rows]]\nid = 2147483648\n",
       "version = 'new'\n[[rows]]\nvalues = [1,2,2147483648]\n",
       "version = 'new'\n[[rows]]\nvalues = [1,2.0]\n",
