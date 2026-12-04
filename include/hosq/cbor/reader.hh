@@ -358,8 +358,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         s.scalar = {};
         s.started = true;
         s.token = {s.pos++, 1, TokenType::ObjectBegin, 0};
-        s.frames.emplace_back(::hosq::detail::NativeFrame{TokenType::ObjectEnd,
-                                                          2u * (ib - 0xa0u)});
+        s.frames.emplace_back(::hosq::detail::NativeFrame::counted(
+            TokenType::ObjectEnd, 2u * (ib - 0xa0u)));
         return true;
       }
     }
@@ -487,8 +487,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           return fail(s, ErrorCode::invalid_length, "CBOR map count overflow");
         rem = map ? n * 2ULL : n;
       }
-      s.frames.push_back(
-          {map ? TokenType::ObjectEnd : TokenType::ArrayEnd, rem});
+      s.frames.push_back(::hosq::detail::NativeFrame::counted(
+          map ? TokenType::ObjectEnd : TokenType::ArrayEnd, rem));
       s.token = {start, s.pos - start,
                  map ? TokenType::ObjectBegin : TokenType::ArrayBegin, 0};
       return true;
