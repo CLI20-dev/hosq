@@ -257,6 +257,34 @@ TEST(MessagePackReader, TypedIntArrayDeclineRestoresDestinationAndOffset) {
   EXPECT_EQ(slot->capacity(), once_cap);
 }
 
+TEST(MessagePackReader, TypedInt64UsesFullRangeAndReplaysMalformedElements) {
+  struct Record {
+    types::Try<types::Array<"values", types::value::Int64>> values;
+  };
+  const auto prefix = msgpack_octets({0x81, 0xa6}) + std::string("values");
+  const auto min64 = msgpack_octets({0xd3, 0x80, 0, 0, 0, 0, 0, 0, 0});
+  const auto max64 =
+      msgpack_octets({0xcf, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff});
+  const auto wide_record =
+      prefix + msgpack_octets({0x94, 0x7f, 0xff}) + min64 + max64;
+  Record out;
+  ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(out, wide_record));
+  ASSERT_TRUE(out.values->has_value());
+  const std::vector<std::int64_t> expected{
+      127, -1, std::numeric_limits<std::int64_t>::min(),
+      std::numeric_limits<std::int64_t>::max()};
+  EXPECT_EQ(out.values->value(), expected);
+
+  const auto overflow = msgpack_octets({0xcf, 0x80, 0, 0, 0, 0, 0, 0, 0});
+  const auto over_doc = prefix + msgpack_octets({0x92, 1}) + overflow;
+  Record invalid;
+  EXPECT_EQ(decode_document_into<msgpack::Reader<>>(invalid, over_doc).code,
+            EC::out_of_range);
+  const auto truncated = prefix + msgpack_octets({0x92, 1}) + min64.substr(0, 8);
+  EXPECT_EQ(decode_document_into<msgpack::Reader<>>(invalid, truncated).code,
+            EC::unexpected_eof);
+}
+
 TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
   using Item = decltype(scan::scalar | decode::number<int>);
   struct Payload {
