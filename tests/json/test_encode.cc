@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "hosq/hosq.hh"
-#include "hosq/json/compact_writer.hh"
+#include "hosq/json/writer.hh"
 
 using namespace std::string_view_literals;
 using namespace hosq;

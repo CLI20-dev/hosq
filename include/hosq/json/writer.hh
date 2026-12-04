@@ -824,3 +824,9 @@ struct WriterTraits<json::CompactWriter<MaxDepth>> {
 };
 
 }  // namespace hosq
+
+namespace hosq::json {
+// JSON output is compact by default.
+template <std::size_t MaxDepth = 1024>
+using Writer = CompactWriter<MaxDepth>;
+}  // namespace hosq::json
