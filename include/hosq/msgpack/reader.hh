@@ -479,24 +479,40 @@ inline auto read_int32_vector(const unsigned char* p, const unsigned char* end,
   return p;
 }
 
-inline auto read_double_local(const unsigned char*& p, const unsigned char* end,
-                              double& out) noexcept -> bool {
-  if (p >= end) return false;
+template <bool Checked = true>
+HOSQ_ALWAYS_INLINE auto read_double_local(const unsigned char*& p,
+                                          const unsigned char* end,
+                                          double& out) noexcept -> bool {
+  if (Checked && p >= end) return false;
   const unsigned m = *p;
   if (m == 0xcb) {
-    if (end - p < 9) return false;
+    if (Checked && end - p < 9) return false;
     out = std::bit_cast<double>(load_be(p + 1, 8));
     p += 9;
     return true;
   }
   if (m == 0xca) {
-    if (end - p < 5) return false;
+    if (Checked && end - p < 5) return false;
     out = static_cast<double>(
         std::bit_cast<float>(static_cast<std::uint32_t>(load_be(p + 1, 4))));
     p += 5;
     return true;
   }
   return false;
+}
+
+inline auto read_double_vector(const unsigned char*& p, const unsigned char* end,
+                               std::vector<double>& out) noexcept -> bool {
+  // Binary64 is the longest accepted representation (one marker + 8 bytes).
+  // Only omit repeated bounds checks after proving the bound for every item.
+  if (out.size() <= static_cast<std::size_t>(end - p) / 9) {
+    for (auto& v : out)
+      if (!read_double_local<false>(p, end, v)) return false;
+  } else {
+    for (auto& v : out)
+      if (!read_double_local(p, end, v)) return false;
+  }
+  return true;
 }
 
 template <bool Floating, class T>
@@ -712,6 +728,9 @@ struct EntryInput<msgpack::Reader<N>> {
           vec.resize(static_cast<std::size_t>(len));
           cur = msgpack::detail::read_int32_vector(cur, end, vec);
           if (cur == nullptr) return false;
+        } else if constexpr (is_float && std::same_as<ElemT, double>) {
+          vec.resize(static_cast<std::size_t>(len));
+          if (!msgpack::detail::read_double_vector(cur, end, vec)) return false;
         } else {
           vec.resize(static_cast<std::size_t>(len));
           for (auto& v : vec)
