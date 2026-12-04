@@ -11,7 +11,7 @@
 #include <string_view>
 #include <utility>
 
-#include "workload.hh"
+#include "input.hh"
 
 namespace hosq_bench::typed_record_array {
 
@@ -175,22 +175,12 @@ struct LibcborBuffer {
   std::size_t size = 0;
 };
 
-struct NativeReference {
-  static constexpr bool supports_reserve = true;
-
+struct Libcbor {
   static auto prepare(const PlainDoc& doc) -> PlainDoc { return doc; }
   static auto read(std::string_view wire) -> PlainDoc {
     return decode_libcbor(wire);
   }
-  static auto make_buffer(std::size_t reserve) -> LibcborBuffer {
-    LibcborBuffer out;
-    if (reserve != 0) {
-      out.data.reset(static_cast<unsigned char*>(std::malloc(reserve)));
-      if (out.data == nullptr) std::abort();
-      out.capacity = reserve;
-    }
-    return out;
-  }
+  static auto make_buffer() -> LibcborBuffer { return {}; }
   static void write(const PlainDoc& doc, LibcborBuffer& out) {
     auto* root = build_cbor_doc(doc);
     out.size = out.data ? cbor_serialize(root, out.data.get(), out.capacity) : 0;

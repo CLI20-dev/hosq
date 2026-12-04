@@ -18,7 +18,7 @@ REFERENCES = {
     "flexbuffers": "flatbuffers",
 }
 CASES = ("mixed-types", "sparse-short", "long-mixed64", "escaped-text")
-MODES = ("read-fresh", "write-fresh", "write-reserved")
+MODES = ("read-fresh", "write-fresh")
 UNITS_US = {"ns": 0.001, "us": 1, "ms": 1000, "s": 1000000}
 
 
@@ -79,7 +79,7 @@ def main():
 
                 rows.append((fmt, case, mode, value("hosq"),
                              value("glaze", fmt != "flexbuffers"), ref,
-                             value(ref, mode != "write-reserved")))
+                             value(ref)))
     with (args.output_dir / "table.csv").open("w", newline="") as output:
         writer = csv.writer(output)
         writer.writerow(columns)

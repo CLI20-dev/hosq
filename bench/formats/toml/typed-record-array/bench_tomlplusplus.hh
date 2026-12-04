@@ -7,7 +7,7 @@
 #include <toml++/toml.hpp>
 #include <utility>
 
-#include "workload.hh"
+#include "input.hh"
 
 namespace hosq_bench::toml_typed_record_array {
 
@@ -64,13 +64,11 @@ inline auto encode_tomlpp(const PlainDoc& doc) -> std::string {
 
 struct TomlPlusPlus {
   // The formatter writes to an ostream, not a caller-owned reserved string.
-  static constexpr bool supports_reserve = false;
-
   static auto prepare(const PlainDoc& doc) -> PlainDoc { return doc; }
   static auto read(std::string_view input) -> PlainDoc {
     return decode_tomlpp(input);
   }
-  static auto make_buffer(std::size_t /*reserve*/) -> std::string { return {}; }
+  static auto make_buffer() -> std::string { return {}; }
   static void write(const PlainDoc& doc, std::string& output) {
     output = encode_tomlpp(doc);
   }

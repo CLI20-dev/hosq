@@ -8,15 +8,12 @@
 #include <utility>
 #include <vector>
 
-#include "workload.hh"
+#include "input.hh"
 
 namespace hosq_bench::json_case {
 
 struct Nlohmann {
   using Doc = nlohmann::json;
-  // dump() returns its own string, so reserving another buffer would not help.
-  static constexpr bool supports_reserve = false;
-
   static auto prepare(const PlainDoc& plain) -> PlainDoc { return plain; }
 
   static auto make_dom(const PlainDoc& plain) -> Doc {
@@ -53,7 +50,7 @@ struct Nlohmann {
     return out;
   }
 
-  static auto make_buffer(std::size_t) -> std::string { return {}; }
+  static auto make_buffer() -> std::string { return {}; }
 
   static auto bytes(const std::string& output) -> std::string_view {
     return output;

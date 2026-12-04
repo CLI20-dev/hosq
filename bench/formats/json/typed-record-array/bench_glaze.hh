@@ -7,7 +7,7 @@
 #include <string>
 #include <string_view>
 
-#include "workload.hh"
+#include "input.hh"
 
 namespace hosq_bench::json_case {
 
@@ -17,8 +17,6 @@ struct GlazeReadOptions : glz::opts {
 
 struct Glaze {
   using Doc = PlainDoc;
-  static constexpr bool supports_reserve = true;
-
   static auto prepare(const PlainDoc& plain) -> Doc { return plain; }
 
   static auto read(std::string_view wire) -> Doc {
@@ -32,11 +30,7 @@ struct Glaze {
     return doc;
   }
 
-  static auto make_buffer(std::size_t reserve) -> std::string {
-    std::string output;
-    output.reserve(reserve);
-    return output;
-  }
+  static auto make_buffer() -> std::string { return {}; }
 
   static auto bytes(const std::string& output) -> std::string_view {
     return output;

@@ -11,7 +11,7 @@
 #include <string_view>
 #include <utility>
 
-#include "workload.hh"
+#include "input.hh"
 
 namespace hosq_bench::bson_typed_record_array {
 
@@ -157,16 +157,12 @@ class LibbsonBuffer {
   bson_t* doc_ = nullptr;
 };
 
-struct NativeReference {
-  static constexpr bool supports_reserve = true;
-
+struct Libbson {
   static auto prepare(const PlainDoc& doc) -> PlainDoc { return doc; }
   static auto read(std::string_view wire) -> PlainDoc {
     return decode_libbson(wire);
   }
-  static auto make_buffer(std::size_t reserve) -> LibbsonBuffer {
-    return LibbsonBuffer(reserve);
-  }
+  static auto make_buffer() -> LibbsonBuffer { return LibbsonBuffer(0); }
   static void write(const PlainDoc& doc, LibbsonBuffer& out) {
     encode_libbson(doc, out.doc());
   }
