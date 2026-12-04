@@ -62,10 +62,11 @@ static_assert(std::same_as<types::value::Uint64::storage_type, std::uint64_t>);
 static_assert(std::same_as<types::value::Float32::storage_type, float>);
 static_assert(std::same_as<types::value::Float64::storage_type, double>);
 
-TEST(ScalarTypes, JsonNumbersKeepStrictCategories) {
+TEST(ScalarTypes, JsonIntegerAndFloat64WireForms) {
   for (auto input : {"1", "-1", "0"}) {
     check_json_category<types::value::Int<>>(input, EC::ok);
-    check_json_category<types::value::Float<>>(input, EC::type_mismatch);
+    check_json_category<types::value::Float<>>(input, EC::ok);
+    check_json_category<types::value::Float32>(input, EC::type_mismatch);
   }
   for (auto input : {"1.0", "1e0", "-0.0"}) {
     check_json_category<types::value::Int<>>(input, EC::type_mismatch);
