@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -33,6 +34,27 @@ struct CborRecord {
                     encode::value>>
       payload;
 };
+
+TEST(CborReader, Binary16WideningMatchesTheReferenceForEveryBitPattern) {
+  for (std::uint32_t bits = 0; bits <= 0xffff; ++bits) {
+    const auto exponent = (bits >> 10) & 31;
+    const auto fraction = bits & 1023;
+    double expected = 0;
+    if (exponent == 0) {
+      expected = std::ldexp(static_cast<double>(fraction), -24);
+    } else if (exponent < 31) {
+      expected = std::ldexp(static_cast<double>(1024 + fraction),
+                            static_cast<int>(exponent) - 25);
+    } else {
+      expected = fraction ? std::numeric_limits<double>::quiet_NaN()
+                          : std::numeric_limits<double>::infinity();
+    }
+    if (bits & 0x8000) expected = -expected;
+    const auto actual = cbor::detail::decode_half(static_cast<std::uint16_t>(bits));
+    ASSERT_EQ(std::bit_cast<std::uint64_t>(actual),
+              std::bit_cast<std::uint64_t>(expected)) << bits;
+  }
+}
 
 TEST(CborWriter, CountsOnlyCompletedMapPairsIncludingNestedValues) {
   for (unsigned pairs : {0u, 1u, 23u, 24u, 255u, 256u}) {
