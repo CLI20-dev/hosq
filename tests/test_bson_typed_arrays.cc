@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -248,4 +249,32 @@ TEST(BsonTypedArrays, Int64ReaderChecksMixedWidthsAndCanonicalIndices) {
               ErrorCode::invalid_token);
   }
 }
+TEST(BsonTypedArrays, DoubleIndexBoundaryPreservesBitsAndRejectsWrongKey) {
+  struct Record {
+    types::Array<"a", types::value::Float64> a;
+  };
+  constexpr std::uint64_t bits[] = {0x8000000000000000ULL,
+                                    0x7ff8000000000037ULL};
+  for (bool wrong_key : {false, true}) {
+    std::string items;
+    for (unsigned i = 0; i < 105; ++i) {
+      const auto key = std::to_string(wrong_key && i == 100 ? 101 : i);
+      items += bson_element('\x01', key, little_endian(bits[i % 2], 8));
+    }
+    const auto wire =
+        bson_document(bson_element('\x04', "a", bson_document(items)));
+    Record out;
+    const auto err = decode_document_into<bson::Reader<>>(out, wire);
+    if (wrong_key) {
+      EXPECT_EQ(err.code, ErrorCode::invalid_token);
+    } else {
+      ASSERT_TRUE(err.is_ok());
+      const auto& values = out.a->value();
+      ASSERT_EQ(values.size(), 105U);
+      for (unsigned i = 0; i < 105; ++i)
+        EXPECT_EQ(std::bit_cast<std::uint64_t>(values[i]), bits[i % 2]);
+    }
+  }
+}
+
 }  // namespace

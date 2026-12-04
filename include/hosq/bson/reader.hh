@@ -422,34 +422,52 @@ inline auto load_le64(const char* p) noexcept -> std::uint64_t {
          (static_cast<std::uint64_t>(load_le32(p + 4)) << 32);
 }
 
-// An array holding n wire-int32 values with sequential cstring keys
-// carries seven bytes per one-digit index, then eight per two-digit index.
-inline auto read_small_int32_array(const char* p, const char* end,
-                                   std::vector<std::int32_t>& out) -> bool {
-  constexpr std::size_t small = 10;
-  constexpr std::size_t small_bytes = 7 * small;
-  constexpr std::size_t max_bytes = small_bytes + std::size_t{8} * 90;
+// For a fixed-width numeric BSON array both the byte stride and the
+// canonical index spelling are known in each decimal digit range.
+template <class T>
+  requires(std::same_as<T, std::int32_t> || std::same_as<T, std::int64_t> ||
+           std::same_as<T, double>)
+inline auto read_fixed_number_array(const char* p, const char* end,
+                                    std::vector<T>& out) -> bool {
+  constexpr unsigned marker = std::same_as<T, double> ? 0x01U
+                              : sizeof(T) == 4        ? 0x10U
+                                                      : 0x12U;
+  constexpr auto width = sizeof(T);
   const auto bytes = static_cast<std::size_t>(end - p);
-  if (bytes > max_bytes) return false;
-  const auto one = bytes < small_bytes ? bytes / 7 : small;
-  const auto two = bytes < small_bytes ? 0 : (bytes - small_bytes) / 8;
-  if (7 * one + 8 * two != bytes) return false;
+  if (bytes == 0) return true;
+  if (static_cast<unsigned char>(*p) != marker) return false;
+  constexpr std::size_t first = 10 * (width + 3);
+  constexpr std::size_t second = first + 90 * (width + 4);
+  const std::size_t one = std::min(bytes, first) / (width + 3);
+  const std::size_t two =
+      bytes <= first ? 0 : (std::min(bytes, second) - first) / (width + 4);
+  const std::size_t three = bytes <= second ? 0 : (bytes - second) / (width + 5);
+  if (three > 900 ||
+      one * (width + 3) + two * (width + 4) + three * (width + 5) != bytes)
+    return false;
 
-  // Use full-width, bounded loads. For a one-digit index the high byte
-  // belongs to the payload, which must not be part of the header match.
-  out.resize(one + two);
-  for (std::size_t i = 0; i < one; ++i) {
-    const auto header = 0x10U | (static_cast<std::uint32_t>('0' + i) << 8);
+  out.resize(one + two + three);
+  const auto load_value = [](const char* v) -> T {
+    if constexpr (sizeof(T) == 4)
+      return std::bit_cast<T>(load_le32(v));
+    else
+      return std::bit_cast<T>(load_le64(v));
+  };
+  for (std::size_t i = 0; i < one; ++i, p += width + 3) {
+    const auto header = marker | (static_cast<unsigned>('0' + i) << 8);
     if ((load_le32(p) & 0xffffffU) != header) return false;
-    out[i] = std::bit_cast<std::int32_t>(load_le32(p + 3));
-    p += 7;
+    out[i] = load_value(p + 3);
   }
-  for (std::size_t i = one; i < one + two; ++i) {
-    const auto* index = kArrayIndexTable[i].text;
-    const auto header = 0x10U | (load_le32(index) << 8);
+  for (std::size_t i = one; i < one + two; ++i, p += width + 4) {
+    const auto header = marker | (load_le32(kArrayIndexTable[i].text) << 8);
     if (load_le32(p) != header) return false;
-    out[i] = std::bit_cast<std::int32_t>(load_le32(p + 4));
-    p += 8;
+    out[i] = load_value(p + 4);
+  }
+  for (std::size_t i = one + two; i < out.size(); ++i, p += width + 5) {
+    if (static_cast<unsigned char>(*p) != marker ||
+        load_le32(p + 1) != load_le32(kArrayIndexTable[i].text))
+      return false;
+    out[i] = load_value(p + 5);
   }
   return true;
 }
@@ -638,14 +656,18 @@ struct EntryInput<bson::Reader<N>> {
       const char* cur = p + 4;
       const char* arr_end = p + doc_len - 1;
       std::vector<ElemT> vec;
-      if constexpr (!is_float && std::same_as<ElemT, std::int32_t>) {
-        if (bson::detail::read_small_int32_array(cur, arr_end, vec))
+      if constexpr ((is_float && std::same_as<ElemT, double>) ||
+                    (!is_float && (std::same_as<ElemT, std::int32_t> ||
+                                   std::same_as<ElemT, std::int64_t>))) {
+        if (bson::detail::read_fixed_number_array(cur, arr_end, vec)) {
           cur = arr_end;
-        else
+        } else {
           vec.clear();
-      } else if constexpr (!is_float && std::same_as<ElemT, std::int64_t>) {
-        if (bson::detail::read_small_int64_array(cur, arr_end, vec))
-          cur = arr_end;
+          if constexpr (std::same_as<ElemT, std::int64_t>) {
+            if (bson::detail::read_small_int64_array(cur, arr_end, vec))
+              cur = arr_end;
+          }
+        }
       }
       std::size_t idx = 0;
       while (cur < arr_end) {
