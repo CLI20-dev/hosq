@@ -41,6 +41,31 @@ void expect_round_trip(std::string_view text, std::string_view canonical) {
   EXPECT_EQ(*decoded.value, *document.value);
 }
 
+TEST(TomlSemantic, InlineBasicStringFlushAndFallbackKeepCallerState) {
+  namespace strings = hosq::toml::string_codec;
+  // An escaped quote followed by a long run crosses the local output chunk.
+  const std::string body = R"(a\"b)" + std::string(512, 'x');
+  const std::string text = "key = \"" + body + R"(\\z")";
+  strings::Cursor cursor{text, 6};
+  std::string out = "prior:";
+  ASSERT_TRUE(strings::try_basic_string(cursor, out));
+  EXPECT_EQ(out, "prior:a\"b" + std::string(512, 'x') + "\\z");
+  EXPECT_EQ(cursor.pos, text.size());
+  EXPECT_FALSE(cursor.verbatim);
+
+  // A later escape is valid TOML but outside the fast subset. A prior
+  // flush must not leak partial data or advance the cursor before fallback.
+  const std::string unicode = "key = \"" + body + R"(\u0041")";
+  strings::Cursor retry{unicode, 6};
+  out = "prior:";
+  EXPECT_FALSE(strings::try_basic_string(retry, out));
+  EXPECT_EQ(out, "prior:");
+  EXPECT_EQ(retry.pos, 6U);
+  EXPECT_TRUE(retry.failure.is_ok());
+  ASSERT_TRUE(strings::parse(retry, &out));
+  EXPECT_EQ(out, "prior:a\"b" + std::string(512, 'x') + "A");
+}
+
 TEST(TomlSemantic, FourNativeDateTimeCategoriesRoundTrip) {
   expect_round_trip<types::value::LocalDate>("2000-02-29", "2000-02-29");
   expect_round_trip<types::value::LocalTime>("07:32:00.123456789",

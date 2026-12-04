@@ -620,6 +620,29 @@ TEST(YamlReader, BlockScalarsLiteralAndFolded) {
   EXPECT_EQ(*doc.fold, "hello world");
 }
 
+TEST(YamlReader, NumericLinesRespectFoldingAndRoundToEven) {
+  struct Doc {
+    types::Float64<"halfway"> halfway;
+    types::Float64<"negative_zero"> negative_zero;
+    types::Float64<"denormal"> denormal;
+    types::String<"folded"> folded;
+    types::String<"suffix"> suffix;
+  } doc;
+  const auto err = parse<yaml::Reader<>>(
+      doc,
+      "halfway: 1.00000000000000011102230246251565404236316680908203125\n"
+      "negative_zero: -0.0\n"
+      "denormal: 4.9406564584124654e-324 # minimum subnormal\n"
+      "folded: 123\n  units\n"
+      "suffix: 1e+\n");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ((*doc.halfway).value(), 1.0);
+  EXPECT_TRUE(std::signbit((*doc.negative_zero).value()));
+  EXPECT_EQ((*doc.denormal).value(), std::numeric_limits<double>::denorm_min());
+  EXPECT_EQ(*doc.folded, "123 units");
+  EXPECT_EQ(*doc.suffix, "1e+");
+}
+
 TEST(YamlReader, FoldsScalarContinuationsWithoutConsumingSiblings) {
   struct Doc {
     types::String<"plain"> plain;
