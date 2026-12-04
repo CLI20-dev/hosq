@@ -246,6 +246,41 @@ TEST(CborReader, DecodesFloat16TagsAndIndefiniteContainers) {
   EXPECT_EQ(*doc.arr, (std::vector<std::int64_t>{1, 2}));
 }
 
+TEST(CborReader, OrderedNativePrefixResumesAtFirstUnconsumedKey) {
+  struct Row {
+    types::Int64<"id"> id;
+    types::Array<"xs", types::value::Int64> xs;
+    types::String<"s"> name;
+  };
+  using Rows = types::value::Array<
+      Elem<scan::object | decode::to<Row> | store::assign, encode::value>>;
+  // [ { id:44, xs:[], s:"ok" } ]; the alternatives are non-preferred but valid.
+  const std::string first = "\x81\xa3\x62id\x18\x2c";
+  const std::string last = "\x61s\x62ok";
+  for (const std::string& middle :
+       {std::string("\x62xs\x80"), std::string("\x78\x02xs\x98\x00", 6),
+        std::string("\x62xs\x9f\xff")}) {
+    Rows rows;
+    const auto err =
+        decode_document_into<cbor::Reader<>>(rows, first + middle + last);
+    ASSERT_FALSE(err) << err.detail;
+    ASSERT_EQ(rows.value().size(), 1u);
+    EXPECT_EQ(*rows.value()[0].id, 44);
+    EXPECT_EQ(*rows.value()[0].xs, (std::vector<std::int64_t>{}));
+    EXPECT_EQ(*rows.value()[0].name, "ok");
+  }
+  const auto canonical = first + "\x62xs\x80" + last;
+  Rows shallow;
+  const auto depth = decode_document_into<cbor::Reader<2>>(shallow, canonical);
+  EXPECT_EQ(depth.code, ErrorCode::depth_limit_exceeded);
+  EXPECT_EQ(depth.offset, 11u);
+  Rows invalid;
+  const auto utf8 = decode_document_into<cbor::Reader<>>(
+      invalid, first + "\x62xs\x80\x61s\x61\xff");
+  EXPECT_TRUE(utf8);
+  EXPECT_EQ(utf8.offset, 14u);
+}
+
 TEST(CborReader, TypedSignedArrayChecksBothIntegerLimits) {
   struct Doc {
     types::Try<types::Array<"a", types::value::Int32>> values;
