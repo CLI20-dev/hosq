@@ -86,6 +86,29 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       output.payload.push_back(static_cast<std::byte>(byte));
     return true;
   }
+  // A definite sequence of records supplies the common map header directly.
+  // All other element types and exceptional boundaries use
+  // next_token_impl.
+  template <Expect E>
+    requires(E == Expect::next_element_or_end)
+  HOSQ_ALWAYS_INLINE auto next_token_impl(state_type& s) const -> bool {
+    if (!s.failure && !s.frames.empty() && s.frames.size() < MaxDepth &&
+        s.pos < s.input.size()) {
+      const auto ib = static_cast<unsigned char>(s.input[s.pos]);
+      auto& frame = s.frames.back();
+      if (ib >= 0x80 && ib <= 0x8f && frame.end == TokenType::ArrayEnd &&
+          frame.remaining) {
+        --frame.remaining;
+        s.scalar = {};
+        s.started = true;
+        s.token = {s.pos++, 1, TokenType::ObjectBegin, 0};
+        s.frames.emplace_back(::hosq::detail::NativeFrame{TokenType::ObjectEnd,
+                                                          2u * (ib - 0x80u)});
+        return true;
+      }
+    }
+    return next_token_impl(s);
+  }
   auto next_token_impl(state_type& s) const -> bool {
     using C = detail::NativeContext;
     if (s.failure) return false;
@@ -515,14 +538,14 @@ inline auto read_double_vector(const unsigned char*& p, const unsigned char* end
   return true;
 }
 
-template <bool Floating, class T>
+template <bool Floating, bool Checked = true, class T>
 HOSQ_ALWAYS_INLINE auto read_typed_array_element(const unsigned char*& p,
                                                  const unsigned char* end,
                                                  T& value) noexcept -> bool {
   if constexpr (!Floating) {
-    return read_int_local(p, end, value);
+    return read_int_local<T, Checked>(p, end, value);
   } else if constexpr (std::same_as<T, double>) {
-    return read_double_local(p, end, value);
+    return read_double_local<Checked>(p, end, value);
   } else {
     return false;
   }
@@ -687,6 +710,36 @@ struct EntryInput<msgpack::Reader<N>> {
         }
         p = cur;
         return true;
+      }
+      // A fixarray carries at most fifteen values. Decode into uninitialized
+      // local storage before constructing one exact allocation: vector::resize
+      // would zero every slot, only for the parser to overwrite it.
+      if constexpr ((is_float && std::same_as<ElemT, double>) ||
+                    (!is_float && std::integral<ElemT> &&
+                     !std::same_as<ElemT, bool>)) {
+        if (m >= 0x90 && m <= 0x9f) {
+          std::array<ElemT, 15> decoded;
+          const auto n = static_cast<std::size_t>(len);
+          const auto fill = [&]<bool Checked>() {
+            for (std::size_t i = 0; i < n; ++i)
+              if (!msgpack::detail::read_typed_array_element<is_float, Checked>(
+                      cur, end, decoded[i]))
+                return false;
+            return true;
+          };
+          if (n <= static_cast<std::size_t>(end - cur) / 9) {
+            if (!fill.template operator()<false>()) return false;
+          } else if (!fill.template operator()<true>())
+            return false;
+          if constexpr (ArrayInfo::is_once) {
+            if (value.value().has_value()) return false;
+            value.value().emplace(decoded.data(), decoded.data() + n);
+          } else
+            value.value() =
+                std::vector<ElemT>(decoded.data(), decoded.data() + n);
+          p = cur;
+          return true;
+        }
       }
       constexpr std::size_t eager_byte_limit = std::size_t{1024} * 1024;
       if constexpr (!is_float && std::same_as<ElemT, std::int32_t>) {
@@ -995,23 +1048,10 @@ struct EntryInput<msgpack::Reader<N>> {
     return false;
   }
 
-  // Keep the generic entry decoder out of the inlined field sequence. Publish
-  // the local cursor and count only when the normal fallback actually runs.
-  template <class Entry, class Fallback>
-  static HOSQ_COLD_NOINLINE auto decode_ordered_fallback(Entry& entry,
-                                                         State& state,
-                                                         Fallback& fallback,
-                                                         std::size_t pos,
-                                                         std::uint64_t remaining)
-      -> bool {
-    state.pos = pos;
-    state.frames.back().remaining = remaining;
-    return fallback(entry) && !state.failure;
-  }
-
   template <class... Entries, class Fallback>
-  auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
-                              State& s, Fallback& fallback) const -> bool {
+  HOSQ_ALWAYS_INLINE auto decode_ordered_entries(
+      std::tuple<Entries&...>& entries, Reader&, State& s,
+      Fallback& fallback) const -> bool {
     if (s.failure || s.frames.empty() ||
         s.frames.back().end != TokenType::ObjectEnd)
       return false;
@@ -1020,53 +1060,69 @@ struct EntryInput<msgpack::Reader<N>> {
     const auto* end = base + s.input.size();
     std::uint64_t rem = s.frames.back().remaining;
     const std::size_t depth = s.frames.size();
-    bool ok = true;
-
-    auto step_entry = [&]<class Entry>(Entry& entry)
-                          HOSQ_ALWAYS_INLINE_ATTR -> bool {
+    std::size_t consumed = 0;
+    auto take_native = [&]<class Entry>(Entry& entry)
+                           HOSQ_ALWAYS_INLINE_ATTR -> bool {
       using RawEntry = std::remove_cvref_t<Entry>;
       if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
-        if (rem >= 2) {
-          constexpr auto key = RawEntry::key_literal.view();
-          const auto* key_start = p;
-          bool key_matched = false;
-          if constexpr (key.size() <= 31) {
-            if (static_cast<std::size_t>(end - p) >= 1 + key.size() &&
-                p[0] == static_cast<unsigned char>(0xa0 + key.size()) &&
-                std::memcmp(p + 1, key.data(), key.size()) == 0) {
-              p += 1 + key.size();
-              key_matched = true;
-            }
-          } else {
-            std::string_view ksv;
-            if (msgpack::detail::read_string_span(p, end, ksv) && ksv == key) {
-              key_matched = true;
-            }
+        constexpr auto key = RawEntry::key_literal.view();
+        const auto* key_start = p;
+        bool key_matched = false;
+        if constexpr (key.size() <= 31) {
+          // Compare the canonical short-string header and contents together.
+          static constexpr auto wire_key = [] {
+            constexpr auto name = RawEntry::key_literal.view();
+            std::array<unsigned char, name.size() + 1> bytes{};
+            bytes[0] = static_cast<unsigned char>(0xa0 + name.size());
+            std::copy(name.begin(), name.end(), bytes.begin() + 1);
+            return bytes;
+          }();
+          if (static_cast<std::size_t>(end - p) >= wire_key.size() &&
+              std::memcmp(p, wire_key.data(), wire_key.size()) == 0) {
+            p += 1 + key.size();
+            key_matched = true;
           }
-          if (key_matched) {
-            auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
-            if (try_decode_local(val, p, end, depth)) {
-              rem -= 2;
-              return true;
-            }
+        } else {
+          std::string_view ksv;
+          if (msgpack::detail::read_string_span(p, end, ksv) && ksv == key) {
+            key_matched = true;
           }
-          p = key_start;
         }
+        if (key_matched) {
+          auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
+          if (try_decode_local(val, p, end, depth)) {
+            ++consumed;
+            return true;
+          }
+        }
+        p = key_start;
       }
-      if (!decode_ordered_fallback(entry, s, fallback,
-                                   static_cast<std::size_t>(p - base), rem)) {
-        ok = false;
-        return false;
-      }
-      p = base + s.pos;
-      rem = s.frames.back().remaining;
-      return true;
+      return false;
     };
-
-    (void)std::apply(
-        [&](auto&... entry) -> bool { return (step_entry(entry) && ...); },
-        entries);
-    if (!ok) return false;
+    // Only the verified prefix is committed. After a mismatch the original
+    // decoder resumes at the first unread key, never repeating field effects.
+    bool complete = false;
+    if (rem >= 2 * sizeof...(Entries)) {
+      complete = std::apply(
+          [&](auto&... entry) { return (take_native(entry) && ...); }, entries);
+      rem -= 2 * consumed;
+    }
+    if (!complete) {
+      s.pos = static_cast<std::size_t>(p - base);
+      s.frames.back().remaining = rem;
+      const auto resume = [&](auto& entry) {
+        if (consumed) {
+          --consumed;
+          return true;
+        }
+        return fallback(entry) && !s.failure;
+      };
+      if (!std::apply([&](auto&... entry) { return (resume(entry) && ...); },
+                      entries))
+        return false;
+      rem = s.frames.back().remaining;
+      p = base + s.pos;
+    }
     if (rem == 0) {
       s.pos = static_cast<std::size_t>(p - base);
       s.frames.pop_back();
