@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <string>
@@ -23,7 +24,6 @@
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
 #include "hosq/pipeline/typed_decode.hh"
-#include "hosq/yaml/quoted_scan.hh"
 
 namespace hosq::yaml {
 // YAML 1.2 (Core Schema) reader. Builds a flat event stream backed by the
@@ -1099,10 +1099,46 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return true;
     }
 
+    // The stream has already been validated. Only quote, escape, and line
+    // breaks can end an ordinary run in a double-quoted YAML scalar.
+    static auto double_quoted_prefix(std::string_view text) noexcept
+        -> std::size_t {
+      constexpr std::uint64_t kHigh = 0x8080808080808080ULL;
+      constexpr std::uint64_t kLow = 0x7f7f7f7f7f7f7f7fULL;
+      constexpr std::uint64_t kOnes = 0x0101010101010101ULL;
+      // Each lane stays in [0, 254] after addition, so flags are exact even when
+      // a matching lane sits immediately before a non-matching one.
+      constexpr auto matching = [&](std::uint64_t word, unsigned char c) {
+        const auto x = word ^ (c * kOnes);
+        return ~(((x & kLow) + kLow) | x) & kHigh;
+      };
+      std::size_t i = 0;
+      for (; text.size() - i >= 8; i += 8) {
+        std::uint64_t word;
+        std::memcpy(&word, text.data() + i, 8);
+        auto flags = matching(word, '"') | matching(word, '\\');
+        flags |= matching(word, '\n') | matching(word, '\r');
+        if (flags != 0) {
+          if constexpr (std::endian::native == std::endian::little)
+            return i + static_cast<std::size_t>(std::countr_zero(flags) / 8);
+          else if constexpr (std::endian::native == std::endian::big)
+            return i + static_cast<std::size_t>(std::countl_zero(flags) / 8);
+          else
+            break;
+        }
+      }
+      for (; i < text.size(); ++i) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if (c == '"' || c == '\\') break;
+        if (c == '\n' || c == '\r') break;
+      }
+      return i;
+    }
+
     auto parse_double_quoted(std::size_t min_indent) -> bool {
       const std::size_t start = pos++;
       const std::size_t body_start = pos;
-      pos += quoted_detail::ordinary_prefix<true>(in.substr(pos));
+      pos += double_quoted_prefix(in.substr(pos));
       if (pos == in.size())
         return fail(ErrorCode::unexpected_eof,
                     "unterminated YAML double-quoted string");
@@ -1133,7 +1169,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           if (!parse_double_escape(out, min_indent)) return false;
           keep = out.size();
         }
-        const auto plain = quoted_detail::ordinary_prefix<true>(
+        const auto plain = double_quoted_prefix(
             std::string_view(in.data() + pos, in.size() - pos));
         if (plain != 0) {
           out.append(in.data() + pos, plain);
