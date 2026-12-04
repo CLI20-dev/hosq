@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hosq/detail/semantic_record_writer.hh"
+#include "hosq/detail/wire_integer.hh"
 
 namespace hosq::detail::binary_record {
 // Both encodings can emit a small definite map at a local cursor. A null
@@ -60,11 +61,11 @@ struct Cursor {
         out += W::encode_integer(out, v);
     } else if constexpr (std::same_as<T, float>) {
       *out++ = static_cast<char>(is_cbor ? 0xfa : 0xca);
-      W::store_be32(out, std::bit_cast<std::uint32_t>(v));
+      wire_integer::store_be(out, std::bit_cast<std::uint32_t>(v));
       out += 4;
     } else if constexpr (std::same_as<T, double>) {
       *out++ = static_cast<char>(is_cbor ? 0xfb : 0xcb);
-      W::store_be64(out, std::bit_cast<std::uint64_t>(v));
+      wire_integer::store_be(out, std::bit_cast<std::uint64_t>(v));
       out += 8;
     } else if constexpr (std::same_as<T, std::string>) {
       if (v.size() > 65535 ||
@@ -79,7 +80,7 @@ struct Cursor {
         *out++ = static_cast<char>(v.size());
       } else {
         *out++ = static_cast<char>(0xda);
-        W::store_be16(out, static_cast<std::uint16_t>(v.size()));
+        wire_integer::store_be(out, static_cast<std::uint16_t>(v.size()));
         out += 2;
       }
       // The two bounded words cover the string completely. Reusing those
@@ -108,7 +109,7 @@ struct Cursor {
         *out++ = static_cast<char>(0x90 + v.size());
       else {
         *out++ = static_cast<char>(0xdc);
-        W::store_be16(out, static_cast<std::uint16_t>(v.size()));
+        wire_integer::store_be(out, static_cast<std::uint16_t>(v.size()));
         out += 2;
       }
       for (Item x : v) out = append_record_value(out, end, x);
