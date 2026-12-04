@@ -267,14 +267,10 @@ template <auto S>
   requires std::same_as<std::remove_cvref_t<decltype(S)>,
                         encode::detail::ValueImpl>
 struct IsValueEncodePipeline<Pipeline<S>> : std::true_type {};
-}  // namespace hosq::detail
-
-namespace hosq::ext {
+// Reusable native step. Format-specific specializations inherit this overload
+// so unsupported schemas keep the original (const, non-copying) path.
 template <class W, auto Step>
-  requires(requires(W& w) { ::hosq::detail::semantic_writer_base(w); } &&
-           ::hosq::detail::IsReadOnlySemanticEncodeStep<
-               std::remove_cvref_t<decltype(Step)>>::value)
-struct EncodePipeline<W, Pipeline<Step>> {
+struct SemanticEncodeStep {
   template <class T>
   static HOSQ_ALWAYS_INLINE auto encode(const T& input, W& writer) -> void {
     using StepT = std::remove_cvref_t<decltype(Step)>;
@@ -303,5 +299,16 @@ struct EncodePipeline<W, Pipeline<Step>> {
     EncodeContext<T, W> ctx{mutable_input, writer};
     Step(input, ctx);
   }
+};
+}  // namespace hosq::detail
+
+namespace hosq::ext {
+template <class W, auto Step>
+  requires(requires(W& w) { ::hosq::detail::semantic_writer_base(w); } &&
+           ::hosq::detail::IsReadOnlySemanticEncodeStep<
+               std::remove_cvref_t<decltype(Step)>>::value)
+struct EncodePipeline<W, Pipeline<Step>>
+    : ::hosq::detail::SemanticEncodeStep<W, Step> {
+  using default_pipeline = EncodePipeline;
 };
 }  // namespace hosq::ext
