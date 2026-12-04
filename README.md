@@ -33,7 +33,7 @@ for key-based Try dispatch and its missing-member behavior.
 ```cpp
 #include <cassert>
 #include <hosq/hosq.hh>
-#include <hosq/json/fast_reader.hh>
+#include <hosq/json/reader.hh>
 
 namespace t = hosq::types;
 
@@ -44,7 +44,7 @@ struct User {
 
 int main() {
   User user;
-  const auto error = hosq::decode_document_into<hosq::json::FastReader<>>(
+  const auto error = hosq::decode_document_into<hosq::json::Reader<>>(
       user, R"({"id":42,"name":"a\nb"})");
   if (error) return 1;  // Inspect error.code, offset, detail, and path.
   assert(user.id->value() == 42);
@@ -90,7 +90,7 @@ value. For nested objects, it connects that schema to the ordinary
 ```cpp
 #include <cassert>
 #include <hosq/hosq.hh>
-#include <hosq/json/fast_reader.hh>
+#include <hosq/json/reader.hh>
 
 namespace t = hosq::types;
 namespace v = hosq::types::value;
@@ -106,7 +106,7 @@ struct Profile {
 
 int main() {
   Profile profile;
-  const auto error = hosq::decode_document_into<hosq::json::FastReader<>>(
+  const auto error = hosq::decode_document_into<hosq::json::Reader<>>(
       profile, R"({"address":{"city":"Kyoto"},
                    "tags":["cpp"],"scores":{"tests":3}})");
   if (error) return 1;
@@ -344,11 +344,11 @@ partially updated storage; only use the result after checking
 With the `User` schema and `user` variable from the quick start:
 
 ```cpp
-const auto trailing = hosq::decode_document_into<hosq::json::FastReader<>>(
+const auto trailing = hosq::decode_document_into<hosq::json::Reader<>>(
     user, R"({"id":42,"name":"Ada"} true)");
 assert(trailing.code == hosq::ErrorCode::trailing_data);
 
-const auto wrong_type = hosq::decode_document_into<hosq::json::FastReader<>>(
+const auto wrong_type = hosq::decode_document_into<hosq::json::Reader<>>(
     user, R"({"id":42.0,"name":"Ada"})");
 assert(wrong_type.code == hosq::ErrorCode::type_mismatch);
 ```
@@ -438,7 +438,7 @@ the subtree is not encoded as a quoted string. This API supports JSON Readers
 and Writers only; other formats report `unsupported_type` rather than coercing
 JSON numbers or inventing representations for format-specific values.
 
-The default maximum container depth is 128, matching `json::FastReader<>`.
+The default maximum container depth is 128, matching `json::Reader<>`.
 Specify `GenericDom<N>`, `DeferredDom<N>`, or the capture step's `<N>` to change
 it; an enclosing Reader may impose a stricter depth limit. Validation and lookup
 use iterative traversal. Both DOMs retain the input bytes. GenericDom also
@@ -469,12 +469,12 @@ an input reconstructible from the Reader's byte view. No Reader protocol
 methods are added.
 
 ```cpp
-const auto error = hosq::decode_document_into<hosq::json::FastReader<>>(
+const auto error = hosq::decode_document_into<hosq::json::Reader<>>(
     user, R"({"id":42.0,"name":"Ada"})");
 assert(error.path[0] == hosq::PathSegment::key("id"));
 
 // Skip the diagnostic traversal even when decoding fails.
-const auto plain = hosq::decode_document_into<hosq::json::FastReader<>>(
+const auto plain = hosq::decode_document_into<hosq::json::Reader<>>(
     user, R"({"id":42.0,"name":"Ada"})",
     hosq::DecodeOptions{.error_path = false});
 assert(plain.path.empty());
@@ -552,8 +552,8 @@ int main() {
 ```
 
 Replace the writer with `bson::Writer`, `toml::Writer`, or
-`json::CompactWriter` for the same schema. The writer headers are
-`hosq/{msgpack,bson,toml}/writer.hh` and `hosq/json/compact_writer.hh`. Each
+`json::Writer` for the same schema. The writer headers are
+`hosq/{msgpack,bson,toml,json}/writer.hh`. Each
 writer takes a `std::string&`, returns `std::string_view` from `output()`, and
 implements `WriterConcept`. For BSON, MessagePack, and TOML,
 `Writer<MaxDepth, MaxOutputBytes>` bounds depth and output size. Their default
@@ -561,6 +561,7 @@ depth is 64; BSON's default output limit is INT32_MAX, while MessagePack/TOML
 default to the string's addressable size. Output limits include any bytes
 already in the supplied string. JSON's `CompactWriter<MaxDepth>` has a default
 depth of 1024 and no separate output-size template argument.
+The older `FastReader` / `CompactWriter` type names still work with the new headers.
 
 On an encoding failure, `writer.error().path` locates the child that failed.
 Constant schema keys contribute `PathSegment::field(name)`. Tuples and ranges
@@ -670,7 +671,7 @@ API as the JSON readers:
 | TOML 1.0 | `hosq/toml/reader.hh` (`hosq::toml::Reader<>`) | `hosq/toml/writer.hh` (`hosq::toml::Writer<>`) | UTF-8 `std::string_view` |
 | YAML 1.2 | `hosq/yaml/reader.hh` (`hosq::yaml::Reader<>`) | `hosq/yaml/writer.hh` (`hosq::yaml::Writer<>`) | UTF-8 `std::string_view` |
 
-For example, replace `json::FastReader<>` in `decode_document_into` with
+For example, replace `json::Reader<>` in `decode_document_into` with
 `msgpack::Reader<>` to decode a MessagePack object into the same schema.
 The optional template argument limits container depth (default: 64).
 `v::String` and `v::Bytes` own their data. Borrowed `string_view` values require
@@ -734,7 +735,7 @@ where needed.
 
 The following hand-written pipelines preserve the legacy `decode::number<T>`,
 `decode::string_view`, and `decode::boolean` behavior. Native `Number<int>` may
-accept an integral floating-point value; JSON `FastReader` rejects a floating
+accept an integral floating-point value; JSON `Reader` rejects a floating
 literal for it. Strict `v::Int<int>` is therefore not a drop-in replacement.
 The legacy `String` copies raw string bytes without resolving escapes.
 `decode_into` here uses the partial cursor API.
@@ -743,7 +744,7 @@ The legacy `String` copies raw string bytes without resolving escapes.
 #include <cassert>
 #include <string>
 #include <hosq/hosq.hh>
-#include <hosq/json/fast_reader.hh>
+#include <hosq/json/reader.hh>
 #include <hosq/json/simple_reader.hh>
 #include <hosq/msgpack/writer.hh>
 
@@ -767,7 +768,7 @@ struct CustomRecord {
 
 int main() {
   CustomRecord record;
-  const auto error = decode_into<json::FastReader<>>(
+  const auto error = decode_into<json::Reader<>>(
       record, R"({"ok":true,"name":"Ada","n":42})");
   if (error) return 1;
   assert(*record.n == 42);
@@ -897,7 +898,7 @@ storage when the input view is the identity. Element and container-element
 encoding use the same dispatch. An unsupported pipeline or storage type runs
 the ordinary pipeline with its usual input snapshot.
 
-`CompactWriter` uses this hook to write standard integer, float and double
+`json::Writer` uses this hook to write standard integer, float and double
 arrays in blocks. The element type selects the number formatter at compile
 time. Standard vectors of flat records with constant keys and built-in scalar
 fields can also be read by reference. If a record field owns the writer's

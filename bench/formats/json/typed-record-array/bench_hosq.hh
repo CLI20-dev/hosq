@@ -5,8 +5,8 @@
 #include <string>
 #include <string_view>
 
-#include "hosq/json/compact_writer.hh"
-#include "hosq/json/fast_reader.hh"
+#include "hosq/json/writer.hh"
+#include "hosq/json/reader.hh"
 #include "workload.hh"
 
 namespace hosq_bench::json_case {
@@ -55,7 +55,7 @@ struct Hosq {
   static auto read(std::string_view wire) -> Doc {
     Doc doc;
     const auto err =
-        hosq::decode_document_into<hosq::json::FastReader<>>(doc, wire);
+        hosq::decode_document_into<hosq::json::Reader<>>(doc, wire);
     if (err) {
       std::cerr << "HOSQ JSON read failed: " << err.detail << '\n';
       std::abort();
@@ -64,7 +64,7 @@ struct Hosq {
   }
 
   static void write(const Doc& doc, std::string& output) {
-    hosq::json::CompactWriter<> writer(output);
+    hosq::json::Writer<> writer(output);
     if (!hosq::encode_into(doc, writer)) {
       std::cerr << "HOSQ JSON write failed: " << writer.error().detail << '\n';
       std::abort();

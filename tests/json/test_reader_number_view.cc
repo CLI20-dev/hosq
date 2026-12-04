@@ -12,7 +12,7 @@
 #endif
 
 #include "hosq/hosq.hh"
-#include "hosq/json/fast_reader.hh"
+#include "hosq/json/reader.hh"
 #include "hosq/json/simple_reader.hh"
 
 namespace {

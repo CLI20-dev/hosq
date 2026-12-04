@@ -8,7 +8,7 @@
 
 #include "hosq/bson/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/compact_writer.hh"
+#include "hosq/json/writer.hh"
 #include "hosq/msgpack/writer.hh"
 #include "hosq/toml/writer.hh"
 
