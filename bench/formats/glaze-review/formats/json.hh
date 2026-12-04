@@ -5,8 +5,8 @@
 #include <string_view>
 
 #include "../fixture.hh"
-#include "hosq/json/compact_writer.hh"
-#include "hosq/json/fast_reader.hh"
+#include "hosq/json/writer.hh"
+#include "hosq/json/reader.hh"
 
 namespace review {
 struct JsonReadOpts : glz::opts {
@@ -20,11 +20,11 @@ struct Json {
   using GlazeArray = Integers;
 
   static auto ReadHosq(HosqDoc& doc, const std::string& input) {
-    return hosq::decode_document_into<hosq::json::FastReader<>>(doc, input);
+    return hosq::decode_document_into<hosq::json::Reader<>>(doc, input);
   }
 
   static bool WriteHosq(const HosqDoc& doc, std::string& output) {
-    hosq::json::CompactWriter<> writer(output);
+    hosq::json::Writer<> writer(output);
     return hosq::encode_into(doc, writer);
   }
 

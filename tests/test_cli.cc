@@ -6,8 +6,8 @@
 
 #include "hosq/cli/reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/compact_writer.hh"
-#include "hosq/json/fast_reader.hh"
+#include "hosq/json/writer.hh"
+#include "hosq/json/reader.hh"
 #include "hosq/toml/reader.hh"
 #include "hosq/yaml/reader.hh"
 
