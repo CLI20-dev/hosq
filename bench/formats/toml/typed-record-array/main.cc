@@ -1,75 +1,33 @@
 #include <benchmark/benchmark.h>
 
-#include <sstream>
+#include <cstdint>
 #include <string>
-#include <toml++/toml.hpp>
+#include <string_view>
 
-#include "hosq/toml/reader.hh"
-#include "hosq/toml/writer.hh"
+#ifdef HOSQ_BENCH_WITH_GLAZE
+#include "bench_glaze.hh"
+#endif
+#include "bench_hosq.hh"
+#include "bench_tomlplusplus.hh"
+#include "toml_typed_record_array_fixture.hh"
 #include "workload.hh"
 
 namespace {
 using namespace hosq_bench;
+using namespace hosq_bench::toml_typed_record_array;
 
 const PlainDoc kPlain = make_plain_doc();
 const HosqDoc kHosq = make_hosq_doc(kPlain);
 const std::uint64_t kExpected = checksum(kPlain);
-const std::string kTomlInput = encode_fixture<hosq::toml::Writer<>>(kHosq);
-
-auto decode_tomlpp(std::string_view input) -> PlainDoc {
-  const auto tbl = toml::parse(input);
-  PlainDoc doc;
-  const auto* arr = tbl["records"].as_array();
-  doc.records.reserve(arr->size());
-  for (const auto& elem : *arr) {
-    const auto* obj = elem.as_table();
-    PlainRecord r;
-    r.id = static_cast<std::uint64_t>((*obj)["id"].value_or<std::int64_t>(0));
-    r.name = (*obj)["name"].value_or<std::string>("");
-    r.count = (*obj)["count"].value_or<std::int64_t>(0);
-    r.ratio = (*obj)["ratio"].value_or<double>(0.0);
-    r.active = (*obj)["active"].value_or<bool>(false);
-    if (const auto* scores = (*obj)["scores"].as_array()) {
-      r.scores.reserve(scores->size());
-      for (const auto& s : *scores)
-        r.scores.push_back(s.value_or<std::int64_t>(0));
-    }
-    doc.records.push_back(std::move(r));
-  }
-  return doc;
-}
-
-auto encode_tomlpp(const PlainDoc& doc) -> std::string {
-  toml::table root;
-  toml::array records;
-  for (const auto& r : doc.records) {
-    toml::table obj;
-    obj.insert("active", r.active);
-    obj.insert("count", r.count);
-    obj.insert("id", static_cast<std::int64_t>(r.id));
-    obj.insert("name", r.name);
-    obj.insert("ratio", r.ratio);
-    toml::array scores;
-    for (auto s : r.scores) scores.push_back(s);
-    obj.insert("scores", std::move(scores));
-    records.push_back(std::move(obj));
-  }
-  root.insert("records", std::move(records));
-  std::ostringstream oss;
-  oss << root;
-  return oss.str();
-}
+const std::string_view kTomlInput{kFixture, sizeof(kFixture) - 1};
 
 void BM_Hosq_Toml_Decode(benchmark::State& state) {
   {
-    HosqDoc check;
-    if (hosq::parse<hosq::toml::Reader<>>(check, kTomlInput)) std::abort();
+    auto check = decode_hosq(kTomlInput);
     require_checksum("hosq toml decode", checksum(check), kExpected);
   }
   for (auto _ : state) {
-    HosqDoc doc;
-    const auto err = hosq::parse<hosq::toml::Reader<>>(doc, kTomlInput);
-    if (err) std::abort();
+    auto doc = decode_hosq(kTomlInput);
     benchmark::DoNotOptimize(doc);
   }
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
@@ -90,10 +48,8 @@ void BM_Tomlpp_Toml_Decode(benchmark::State& state) {
 void BM_Hosq_Toml_Encode(benchmark::State& state) {
   {
     std::string check_wire;
-    hosq::toml::Writer<> w(check_wire);
-    if (!hosq::encode_into(kHosq, w)) std::abort();
-    HosqDoc check;
-    if (hosq::parse<hosq::toml::Reader<>>(check, check_wire)) std::abort();
+    encode_hosq(kHosq, check_wire);
+    auto check = decode_hosq(check_wire);
     require_checksum("hosq toml encode", checksum(check), kExpected);
   }
   std::string out;
@@ -101,8 +57,7 @@ void BM_Hosq_Toml_Encode(benchmark::State& state) {
   std::size_t bytes = 0;
   for (auto _ : state) {
     out.clear();
-    hosq::toml::Writer<> writer(out);
-    if (!hosq::encode_into(kHosq, writer)) std::abort();
+    encode_hosq(kHosq, out);
     bytes = out.size();
     benchmark::DoNotOptimize(out.data());
   }
@@ -125,6 +80,40 @@ void BM_Tomlpp_Toml_Encode(benchmark::State& state) {
   state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
                           static_cast<std::int64_t>(bytes));
 }
+
+#ifdef HOSQ_BENCH_WITH_GLAZE
+void BM_Glaze_Toml_Decode(benchmark::State& state) {
+  require_checksum("glaze toml decode", checksum(decode_glaze(kTomlInput)),
+                   kExpected);
+  for (auto _ : state) {
+    auto doc = decode_glaze(kTomlInput);
+    benchmark::DoNotOptimize(doc);
+  }
+  state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
+                          static_cast<std::int64_t>(kTomlInput.size()));
+}
+
+void BM_Glaze_Toml_Encode(benchmark::State& state) {
+  std::string out;
+  out.reserve(kTomlInput.size());
+  encode_glaze(kPlain, out);
+  // Glaze emits its own key order; the ordered HOSQ fixture schema is not an
+  // appropriate cross-check. Decode with the independent format library.
+  require_checksum("glaze toml encode", checksum(decode_tomlpp(out)), kExpected);
+  std::size_t bytes = 0;
+  for (auto _ : state) {
+    out.clear();
+    encode_glaze(kPlain, out);
+    bytes = out.size();
+    benchmark::DoNotOptimize(out.data());
+  }
+  state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
+                          static_cast<std::int64_t>(bytes));
+}
+
+BENCHMARK(BM_Glaze_Toml_Decode);
+BENCHMARK(BM_Glaze_Toml_Encode);
+#endif
 
 BENCHMARK(BM_Hosq_Toml_Decode);
 BENCHMARK(BM_Tomlpp_Toml_Decode);

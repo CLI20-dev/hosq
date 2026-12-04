@@ -1,43 +1,28 @@
-# Multi-Format Benchmarks (`nix run .#bench-formats`)
+# Format benchmarks
 
-Benchmarks comparing HOSQ's non-JSON format readers and writers against
-well-known C++ libraries on a shared 512-record structured workload
-([`workload.hh`](workload.hh)).
+`<format>/typed-record-array/` holds the exact input, one `bench_*.hh`
+per library, and `main.cc` for verification and timing. The case decodes
+and encodes a 512-record document with owned strings and integer arrays.
 
-## Usage
-
-```bash
-# Run all 6 format benchmarks
-nix run .#bench-formats
-
-# List available formats
+```sh
 nix run .#bench-formats -- --list
-
-# Run a subset of formats with Google Benchmark flags
-nix run .#bench-formats -- toml yaml -- --benchmark_min_time=0.5s
+nix run .#bench-formats -- --benchmark_min_time=1x
+nix run .#bench-formats -- bson toml -- --benchmark_repetitions=5
 ```
 
-## Formats & Competitors
+To include Glaze 9.1.0, configure CMake with
+`-DHOSQ_BENCH_GLAZE_INCLUDE=/path/to/glaze-9.1.0/include`.
 
-| Format | HOSQ | Competitors (from pinned `nixpkgs`) |
-|---|---|---|
-| **TOML** | `hosq::toml::{Reader,Writer}` | `tomlplusplus` (`toml++`) |
-| **YAML** | `hosq::yaml::{Reader,Writer}` | `rapidyaml` (`ryml`), `yaml-cpp` |
-| **MessagePack** | `hosq::msgpack::{Reader,Writer}` | `msgpack-cxx` |
-| **CBOR** | `hosq::cbor::{Reader,Writer}` | `libcbor`, `nlohmann::json` (`from_cbor`/`to_cbor`) |
-| **BSON** | `hosq::bson::{Reader,Writer}` | MongoDB `libbson` (`mongoc`) |
-| **FlexBuffers** | `hosq::flexbuffers::{Reader,Writer}` | Google `flatbuffers::flexbuffers` |
+For additional inputs (mixed widths, shuffled keys and Unicode), the
+[Glaze harness](glaze-review/run.sh) uses [generated fixtures](glaze-review/fixtures.py)
+and [side-by-side adapters](glaze-review/formats/):
 
-## Workload & Verification
+```sh
+python3 -m pip install -r bench/formats/glaze-review/requirements.txt
+GLAZE_INCLUDE=/path/to/glaze-9.1.0/include \
+  bash bench/formats/glaze-review/run.sh /tmp/hosq-glaze
+```
 
-Each benchmark decodes and encodes a 512-record document (`records` array of
-objects with `active`, `count`, `id`, `name`, `ratio`, and 4-element `scores`
-array) into/from owned C++ structs.
-
-Before timing begins, every decode and encode benchmark verifies a semantic
-checksum over all decoded fields (and round-trip decodes encoded output) so
-comparisons reflect equivalent work.
-
-## Glaze audit and per-format sources
-
-See [the same-input, typed HOSQ vs Glaze audit](glaze-review/README.md).
+Compare matching buffer modes. Reads share wire bytes; writes share typed
+values but can produce different bytes. CBOR packed and ordinary arrays are
+different representations. FlexBuffers has no Glaze comparator.
