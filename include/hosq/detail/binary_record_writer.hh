@@ -68,8 +68,7 @@ struct Cursor {
       out += 8;
     } else if constexpr (std::same_as<T, std::string>) {
       if (v.size() > 65535 ||
-          v.size() + 3 > static_cast<std::size_t>(end - out) ||
-          ::hosq::detail::invalid_utf8_offset(v) != v.size())
+          v.size() + 3 > static_cast<std::size_t>(end - out))
         return nullptr;
       if constexpr (is_cbor)
         out += W::encode_head(out, 3, v.size());
@@ -83,6 +82,19 @@ struct Cursor {
         W::store_be16(out, static_cast<std::uint16_t>(v.size()));
         out += 2;
       }
+      // The two bounded words cover the string completely. Reusing those
+      // loads for both validation and emission avoids a second tiny copy.
+      if (v.size() >= 8 && v.size() <= 16) {
+        std::uint64_t first, last;
+        std::memcpy(&first, v.data(), 8);
+        std::memcpy(&last, v.data() + v.size() - 8, 8);
+        if (((first | last) & 0x8080808080808080ULL) == 0) {
+          std::memcpy(out, &first, 8);
+          std::memcpy(out + v.size() - 8, &last, 8);
+          return out + v.size();
+        }
+      }
+      if (::hosq::detail::invalid_utf8_offset(v) != v.size()) return nullptr;
       std::memcpy(out, v.data(), v.size());
       out += v.size();
     } else if constexpr (requires { typename T::value_type; }) {
