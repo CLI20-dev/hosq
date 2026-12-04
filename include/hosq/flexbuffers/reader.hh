@@ -45,6 +45,23 @@ inline auto load_le_u(const unsigned char* p, std::size_t w) noexcept
 
 inline auto load_le_i(const unsigned char* p, std::size_t w) noexcept
     -> std::int64_t {
+  if constexpr (std::endian::native == std::endian::little) {
+    const auto load = [&]<class I>() -> std::int64_t {
+      I v;
+      std::memcpy(&v, p, sizeof(v));
+      return v;
+    };
+    switch (w) {
+      case 1:
+        return load.template operator()<std::int8_t>();
+      case 2:
+        return load.template operator()<std::int16_t>();
+      case 4:
+        return load.template operator()<std::int32_t>();
+      case 8:
+        return load.template operator()<std::int64_t>();
+    }
+  }
   std::uint64_t u = load_le_u(p, w);
   if (w < 8 && (u & (std::uint64_t{1} << (w * 8 - 1))))
     u |= ~std::uint64_t{0} << (w * 8);
@@ -541,41 +558,49 @@ struct EntryInput<flexbuffers::Reader<N>> {
       vec.reserve(static_cast<std::size_t>(len));
       if (ftype == 10) {
         const std::size_t tbase = vpos + static_cast<std::size_t>(len) * child_w;
-        bool converted = false;
+        std::size_t i = 0;
         if constexpr (!is_float && std::signed_integral<ElemT> &&
                       std::endian::native == std::endian::little) {
-          if (len >= 8 && child_w <= sizeof(ElemT) && child_w <= 4) {
-            bool all_signed = true;
-            for (std::size_t i = 0; i < len; ++i)
-              all_signed &= (base[tbase + i] >> 2) == 1;
-            if (all_signed) {
-              vec.resize(static_cast<std::size_t>(len));
-              const auto convert = [&]<class Source>() {
-                for (std::size_t i = 0; i < len; ++i) {
-                  Source value;
-                  std::memcpy(&value, base + vpos + i * sizeof(Source),
-                              sizeof(Source));
-                  vec[i] = static_cast<ElemT>(value);
+          if (len >= 4 && child_w <= sizeof(ElemT)) {
+            // Check four tags while consuming their four values. If the
+            // group is mixed, continue the general decoder at this group.
+            // No values already written to the destination are read again.
+            vec.resize(static_cast<std::size_t>(len));
+            const auto convert = [&]<class Source>() {
+              for (; len - i >= 4; i += 4) {
+                std::uint32_t tags;
+                std::memcpy(&tags, base + tbase + i, sizeof(tags));
+                if ((tags & 0xfcfcfcfcU) != 0x04040404U) break;
+                const auto* src = base + vpos + i * sizeof(Source);
+                if constexpr (std::same_as<Source, ElemT>) {
+                  std::memcpy(vec.data() + i, src, 4 * sizeof(Source));
+                } else {
+                  for (std::size_t j = 0; j < 4; ++j) {
+                    Source v;
+                    std::memcpy(&v, src + j * sizeof(Source), sizeof(Source));
+                    vec[i + j] = static_cast<ElemT>(v);
+                  }
                 }
-              };
-              switch (child_w) {
-                case 1:
-                  convert.template operator()<std::int8_t>();
-                  break;
-                case 2:
-                  convert.template operator()<std::int16_t>();
-                  break;
-                case 4:
-                  convert.template operator()<std::int32_t>();
-                  break;
-                default:
-                  break;
               }
-              converted = true;
+            };
+            switch (child_w) {
+              case 1:
+                convert.template operator()<std::int8_t>();
+                break;
+              case 2:
+                convert.template operator()<std::int16_t>();
+                break;
+              case 4:
+                convert.template operator()<std::int32_t>();
+                break;
+              case 8:
+                convert.template operator()<std::int64_t>();
+                break;
             }
+            vec.resize(i);
           }
         }
-        for (std::size_t i = 0; !converted && i < len; ++i) {
+        for (; i < len; ++i) {
           const unsigned ef = base[tbase + i] >> 2;
           const unsigned char* ep = base + vpos + i * child_w;
           if constexpr (is_float) {
