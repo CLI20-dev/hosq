@@ -246,38 +246,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 }  // namespace hosq::msgpack
 
 namespace hosq::msgpack::detail {
-HOSQ_ALWAYS_INLINE auto load_be(const unsigned char* p, unsigned n) noexcept
-    -> std::uint64_t {
-  if constexpr (std::endian::native == std::endian::little) {
-    if (n == 1) return *p;
-    if (n == 2) {
-      std::uint16_t v;
-      std::memcpy(&v, p, 2);
-      return static_cast<std::uint16_t>((v >> 8) | (v << 8));
-    }
-    if (n == 4) {
-      std::uint32_t v;
-      std::memcpy(&v, p, 4);
-      return ((v & 0x000000ffU) << 24) | ((v & 0x0000ff00U) << 8) |
-             ((v & 0x00ff0000U) >> 8) | ((v & 0xff000000U) >> 24);
-    }
-    if (n == 8) {
-      std::uint64_t v;
-      std::memcpy(&v, p, 8);
-      return ((v & 0x00000000000000ffULL) << 56) |
-             ((v & 0x000000000000ff00ULL) << 40) |
-             ((v & 0x0000000000ff0000ULL) << 24) |
-             ((v & 0x00000000ff000000ULL) << 8) |
-             ((v & 0x000000ff00000000ULL) >> 8) |
-             ((v & 0x0000ff0000000000ULL) >> 24) |
-             ((v & 0x00ff000000000000ULL) >> 40) |
-             ((v & 0xff00000000000000ULL) >> 56);
-    }
-  }
-  std::uint64_t v = 0;
-  for (unsigned i = 0; i < n; ++i) v = (v << 8) | p[i];
-  return v;
-}
+using ::hosq::detail::wire_integer::load_be;
 
 template <std::size_t MaxDepth>
 inline auto skip_items(const unsigned char*& p, const unsigned char* end,

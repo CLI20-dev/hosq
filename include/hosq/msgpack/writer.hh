@@ -7,6 +7,10 @@
 #include "hosq/extended_value_types.hh"
 #include "hosq/string_literal.hh"
 
+namespace hosq::msgpack::detail {
+using ::hosq::detail::wire_integer::store_be;
+}
+
 namespace hosq::msgpack {
 template <std::size_t MaxDepth = 64,
           std::size_t MaxOutput = std::numeric_limits<std::size_t>::max()>
@@ -94,7 +98,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if constexpr (std::same_as<T, float>) {
       char buf[5];
       buf[0] = static_cast<char>(0xca);
-      store_be32(buf + 1, std::bit_cast<std::uint32_t>(value));
+      detail::store_be(buf + 1, std::bit_cast<std::uint32_t>(value));
       if (!put_bytes(buf, 5)) [[unlikely]]
         return false;
     } else {
@@ -105,7 +109,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       }
       char buf[9];
       buf[0] = static_cast<char>(0xcb);
-      store_be64(buf + 1, std::bit_cast<std::uint64_t>(converted));
+      detail::store_be(buf + 1, std::bit_cast<std::uint64_t>(converted));
       if (!put_bytes(buf, 9)) [[unlikely]]
         return false;
     }
@@ -129,10 +133,10 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     for (T item : values) {
       if constexpr (std::same_as<T, float>) {
         *dst++ = static_cast<char>(0xca);
-        store_be32(dst, std::bit_cast<std::uint32_t>(item));
+        detail::store_be(dst, std::bit_cast<std::uint32_t>(item));
       } else {
         *dst++ = static_cast<char>(0xcb);
-        store_be64(dst, std::bit_cast<std::uint64_t>(item));
+        detail::store_be(dst, std::bit_cast<std::uint64_t>(item));
       }
       dst += sizeof(T);
     }
@@ -157,12 +161,12 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     } else if (n <= 65535) {
       char hdr[3];
       hdr[0] = static_cast<char>(0xdc);
-      store_be16(hdr + 1, static_cast<std::uint16_t>(n));
+      detail::store_be(hdr + 1, static_cast<std::uint16_t>(n));
       if (!put_bytes(hdr, 3)) return false;
     } else {
       char hdr[5];
       hdr[0] = static_cast<char>(0xdd);
-      store_be32(hdr + 1, static_cast<std::uint32_t>(n));
+      detail::store_be(hdr + 1, static_cast<std::uint32_t>(n));
       if (!put_bytes(hdr, 5)) return false;
     }
     if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
@@ -276,15 +280,15 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
           len = 2;
         } else if (v >= -32768) {
           buf[0] = static_cast<char>(0xd1);
-          store_be16(buf + 1, static_cast<std::uint16_t>(v));
+          detail::store_be(buf + 1, static_cast<std::uint16_t>(v));
           len = 3;
         } else if (v >= std::numeric_limits<std::int32_t>::min()) {
           buf[0] = static_cast<char>(0xd2);
-          store_be32(buf + 1, static_cast<std::uint32_t>(v));
+          detail::store_be(buf + 1, static_cast<std::uint32_t>(v));
           len = 5;
         } else {
           buf[0] = static_cast<char>(0xd3);
-          store_be64(buf + 1, static_cast<std::uint64_t>(v));
+          detail::store_be(buf + 1, static_cast<std::uint64_t>(v));
           len = 9;
         }
         return len;
@@ -300,15 +304,15 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       len = 2;
     } else if (v <= 65535) {
       buf[0] = static_cast<char>(0xcd);
-      store_be16(buf + 1, static_cast<std::uint16_t>(v));
+      detail::store_be(buf + 1, static_cast<std::uint16_t>(v));
       len = 3;
     } else if (v <= 0xffffffffULL) {
       buf[0] = static_cast<char>(0xce);
-      store_be32(buf + 1, static_cast<std::uint32_t>(v));
+      detail::store_be(buf + 1, static_cast<std::uint32_t>(v));
       len = 5;
     } else {
       buf[0] = static_cast<char>(0xcf);
-      store_be64(buf + 1, v);
+      detail::store_be<std::uint64_t>(buf + 1, v);
       len = 9;
     }
     return len;
@@ -452,32 +456,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     }
     return put_bytes_slow(data, n);
   }
-  static void store_be16(char* dst, std::uint16_t v) noexcept {
-    if constexpr (std::endian::native == std::endian::little) {
-      v = static_cast<std::uint16_t>((v >> 8) | (v << 8));
-    }
-    std::memcpy(dst, &v, 2);
-  }
-  static void store_be32(char* dst, std::uint32_t v) noexcept {
-    if constexpr (std::endian::native == std::endian::little) {
-      v = ((v & 0x000000ffU) << 24) | ((v & 0x0000ff00U) << 8) |
-          ((v & 0x00ff0000U) >> 8) | ((v & 0xff000000U) >> 24);
-    }
-    std::memcpy(dst, &v, 4);
-  }
-  static void store_be64(char* dst, std::uint64_t v) noexcept {
-    if constexpr (std::endian::native == std::endian::little) {
-      v = ((v & 0x00000000000000ffULL) << 56) |
-          ((v & 0x000000000000ff00ULL) << 40) |
-          ((v & 0x0000000000ff0000ULL) << 24) |
-          ((v & 0x00000000ff000000ULL) << 8) |
-          ((v & 0x000000ff00000000ULL) >> 8) |
-          ((v & 0x0000ff0000000000ULL) >> 24) |
-          ((v & 0x00ff000000000000ULL) >> 40) |
-          ((v & 0xff00000000000000ULL) >> 56);
-    }
-    std::memcpy(dst, &v, 8);
-  }
+
   auto write_string_unaliased(std::string_view value) -> bool {
     if (value.size() <= 31) {
       if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
@@ -558,11 +537,11 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       len = 2;
     } else if (n <= 65535) {
       buf[0] = static_cast<char>(base + 1);
-      store_be16(buf + 1, static_cast<std::uint16_t>(n));
+      detail::store_be(buf + 1, static_cast<std::uint16_t>(n));
       len = 3;
     } else {
       buf[0] = static_cast<char>(base + 2);
-      store_be32(buf + 1, static_cast<std::uint32_t>(n));
+      detail::store_be(buf + 1, static_cast<std::uint32_t>(n));
       len = 5;
     }
     return put_bytes(buf, len);
