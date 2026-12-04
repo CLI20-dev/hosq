@@ -133,6 +133,50 @@ TEST(CborWriter, BatchedIntegralEncodingMatchesScalarAcrossBufferFlushes) {
   EXPECT_EQ(batch, scalar);
 }
 
+TEST(CborWriter, ShortStringsMatchAcrossStagingAndOutputLimits) {
+  const auto text = std::string(22, 'x') + '\0';
+  const auto suffix = '\x77' + text;
+  std::string out;
+  cbor::Writer writer(out);
+  ASSERT_TRUE(writer.write({0, TokenType::ArrayBegin, 0}).empty());
+  ASSERT_TRUE(writer.write_string(""));
+  ASSERT_TRUE(writer.write_string(text));
+  ASSERT_TRUE(writer.write({0, TokenType::ArrayEnd, 0}).empty());
+  ASSERT_TRUE(writer.write({0, TokenType::End, 0}).empty());
+  EXPECT_EQ(out, std::string{"\x82\x60", 2} + suffix);
+
+  const std::string binary(4091, 'x');
+  const BytesView payload{reinterpret_cast<const std::uint8_t*>(binary.data()),
+                          binary.size()};
+  std::string crossing;
+  cbor::Writer crossing_writer(crossing);
+  ASSERT_TRUE(crossing_writer.write({0, TokenType::ArrayBegin, 0}).empty());
+  ASSERT_TRUE(crossing_writer.write_binary(payload));
+  ASSERT_TRUE(crossing_writer.write_string(text));
+  ASSERT_TRUE(crossing_writer.write({0, TokenType::ArrayEnd, 0}).empty());
+  ASSERT_TRUE(crossing_writer.write({0, TokenType::End, 0}).empty());
+  EXPECT_EQ(crossing, std::string{"\x82\x59\x0f\xfb", 4} + binary + suffix);
+
+  std::string partial;
+  cbor::Writer<64, 4096> limited(partial);
+  ASSERT_TRUE(limited.write({0, TokenType::ArrayBegin, 0}).empty());
+  ASSERT_TRUE(limited.write_binary(payload));
+  EXPECT_FALSE(limited.write_string(text));
+  EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
+  EXPECT_EQ(partial, std::string{"\x80\x59\x0f\xfb", 4} + binary);
+
+  std::string alias;
+  cbor::Writer alias_writer(alias);
+  ASSERT_TRUE(alias_writer.write_string("shared"));
+  std::string_view aliased_payload(alias.data() + 1, alias.size() - 1);
+  cbor::Writer alias_array_writer(alias);
+  ASSERT_TRUE(alias_array_writer.write({0, TokenType::ArrayBegin, 0}).empty());
+  ASSERT_TRUE(alias_array_writer.write_string(aliased_payload));
+  ASSERT_TRUE(alias_array_writer.write({0, TokenType::ArrayEnd, 0}).empty());
+  ASSERT_TRUE(alias_array_writer.write({0, TokenType::End, 0}).empty());
+  EXPECT_EQ(alias, std::string{"\x66shared\x81\x66shared"});
+}
+
 TEST(CborReader, DecodesFloat16TagsAndIndefiniteContainers) {
   // Indefinite map: { "h": 1.5 (float16 0x3e00), "t": tag(1) 42, "arr": [_ 1, 2]
   // }
