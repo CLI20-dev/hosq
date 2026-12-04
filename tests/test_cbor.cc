@@ -56,6 +56,30 @@ TEST(CborReader, Binary16WideningMatchesTheReferenceForEveryBitPattern) {
   }
 }
 
+TEST(CborReader, SignedAlternativeCanReuseInputAfterUnsignedDeclines) {
+  // Major type 1 encodes -1 - n, including INT64_MIN.
+  const std::array<unsigned char, 9> wire{
+      0x3b, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+  for (std::size_t size = 0; size <= wire.size(); ++size) {
+    const unsigned char* cursor = wire.data();
+    const auto* end = cursor + size;
+    std::uint64_t u = 17;
+    EXPECT_FALSE(cbor::detail::read_int_local(cursor, end, u));
+    EXPECT_EQ(cursor, wire.data());
+    EXPECT_EQ(u, 17u);
+    std::int64_t v = 23;
+    if (size < wire.size()) {
+      EXPECT_FALSE(cbor::detail::read_int_local(cursor, end, v));
+      EXPECT_EQ(cursor, wire.data());
+      EXPECT_EQ(v, 23);
+    } else {
+      ASSERT_TRUE(cbor::detail::read_int_local(cursor, end, v));
+      EXPECT_EQ(cursor, end);
+      EXPECT_EQ(v, std::numeric_limits<std::int64_t>::min());
+    }
+  }
+}
+
 TEST(CborWriter, CountsOnlyCompletedMapPairsIncludingNestedValues) {
   for (unsigned pairs : {0u, 1u, 23u, 24u, 255u, 256u}) {
     std::string out;
