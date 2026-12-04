@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -31,17 +32,90 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                public detail::NativeReaderAccess {
   using C = detail::NativeContext;
 
+  // The tape is written in source order and walked again during decoding.
+  // Fit the kind and flags alongside the source span, and keep one word for
+  // either a collection/alias edge or the offset of a decoded string.
   struct Event {
-    Token token{0, 0, TokenType::End, 0};
-    detail::NativeScalar scalar;
-    std::size_t pool_offset = 0;
+    enum class ScalarKind : std::uint8_t { none, i64, u64, f64, boolean };
+    struct Span {
+      std::size_t offset = 0;
+      std::size_t length = 0;
+      TokenType type = TokenType::End;
+      std::uint8_t context = 0;
+      ScalarKind kind = ScalarKind::none;
+      bool from_pool = false;
+      bool is_alias = false;
+      bool has_tag = false;
+
+      void set(Token value) noexcept {
+        offset = value.offset;
+        length = value.length;
+        type = value.type;
+        context = value.context;
+      }
+
+      auto get() const noexcept -> Token {
+        return {offset, length, type, context};
+      }
+    } token;
+    // A pooled scalar can be tagged with a numeric type. Its pool slice and
+    // its resolved scalar bits are kept independently.
+    std::size_t link = 0;
     std::size_t pool_len = 0;
-    std::size_t end_index = 0;
-    bool from_pool = false;
-    // Alias events use end_index for the bound node's position.
-    bool is_alias = false;
-    bool has_tag = false;
+    std::uint64_t scalar_bits = 0;
+
+    template <class T>
+    static consteval auto kind_of() -> ScalarKind {
+      if constexpr (std::same_as<T, std::int64_t>) return ScalarKind::i64;
+      if constexpr (std::same_as<T, std::uint64_t>) return ScalarKind::u64;
+      if constexpr (std::same_as<T, double>) return ScalarKind::f64;
+      static_assert(std::same_as<T, std::int64_t> ||
+                    std::same_as<T, std::uint64_t> || std::same_as<T, double> ||
+                    std::same_as<T, bool>);
+      return ScalarKind::boolean;
+    }
+
+    void clear_scalar() noexcept { token.kind = ScalarKind::none; }
+
+    template <class T>
+    void set_scalar(T value) noexcept {
+      token.kind = kind_of<T>();
+      if constexpr (std::same_as<T, bool>)
+        scalar_bits = value;
+      else
+        scalar_bits = std::bit_cast<std::uint64_t>(value);
+    }
+
+    template <class T>
+    auto is_scalar() const noexcept -> bool {
+      return token.kind == kind_of<T>();
+    }
+
+    template <class T>
+    auto scalar_as() const noexcept -> T {
+      if constexpr (std::same_as<T, bool>)
+        return scalar_bits != 0;
+      else
+        return std::bit_cast<T>(scalar_bits);
+    }
+
+    auto scalar_value() const noexcept -> detail::NativeScalar {
+      switch (token.kind) {
+        case ScalarKind::i64:
+          return scalar_as<std::int64_t>();
+        case ScalarKind::u64:
+          return scalar_as<std::uint64_t>();
+        case ScalarKind::f64:
+          return scalar_as<double>();
+        case ScalarKind::boolean:
+          return scalar_as<bool>();
+        case ScalarKind::none:
+          return {};
+      }
+      return {};
+    }
   };
+  static_assert(sizeof(std::size_t) != 8 || sizeof(Event) == 48);
 
   struct TaggedNode {
     std::size_t index;
@@ -279,21 +353,21 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return true;
     }
     s.current = s.cursor++;
-    if (s.events[s.current].is_alias) {
-      const auto target = s.events[s.current].end_index;
+    if (s.events[s.current].token.is_alias) {
+      const auto target = s.events[s.current].link;
       const auto& node = s.events[target];
       if (node.token.type != TokenType::Scalar) {
-        s.aliases.push_back({node.end_index + 1, s.cursor});
+        s.aliases.push_back({node.link + 1, s.cursor});
         s.cursor = target + 1;
       }
       s.current = target;
     }
     const auto& ev = s.events[s.current];
-    if (ev.has_tag)
+    if (ev.token.has_tag)
       std::ranges::lower_bound(s.tags, s.current, {}, &TaggedNode::index)
           ->expand_into(s.tag);
-    s.token = ev.token;
-    s.scalar = ev.scalar;
+    s.token = ev.token.get();
+    s.scalar = ev.scalar_value();
     return true;
   }
 
@@ -309,9 +383,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
 
   static auto current_string(const state_type& s) noexcept -> std::string_view {
-    if (s.current < s.events.size() && s.events[s.current].from_pool) {
+    if (s.current < s.events.size() && s.events[s.current].token.from_pool) {
       const auto& ev = s.events[s.current];
-      return std::string_view(s.pool).substr(ev.pool_offset, ev.pool_len);
+      return std::string_view(s.pool).substr(ev.link, ev.pool_len);
     }
     return s.input.substr(s.token.offset, s.token.length);
   }
@@ -458,7 +532,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       std::string expanded;
       for (const auto& node : s.tags) {
         auto& ev = s.events[node.index];
-        ev.has_tag = true;
+        ev.token.has_tag = true;
         // Application handles need expansion only when their event is read.
         if (!yaml_prefix.starts_with(node.prefix.substr(0, yaml_prefix.size())))
           continue;
@@ -483,19 +557,19 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         if (ev.token.type == TokenType::Scalar) {
           if (type == "str" || type == "!") {
             ev.token.context = static_cast<std::uint8_t>(C::string);
-            ev.scalar = {};
+            ev.clear_scalar();
             continue;
           }
           const auto value =
-              ev.from_pool
-                  ? std::string_view(s.pool).substr(ev.pool_offset, ev.pool_len)
+              ev.token.from_pool
+                  ? std::string_view(s.pool).substr(ev.link, ev.pool_len)
                   : in.substr(ev.token.offset, ev.token.length);
           const C context = resolve_scalar(ev, value, type == "float");
           if ((type == "null" && context == C::null) ||
               (type == "bool" && context == C::boolean) ||
               (type == "int" && context == C::number &&
-               !std::holds_alternative<double>(ev.scalar)) ||
-              (type == "float" && std::holds_alternative<double>(ev.scalar))) {
+               !ev.template is_scalar<double>()) ||
+              (type == "float" && ev.template is_scalar<double>())) {
             ev.token.context = static_cast<std::uint8_t>(context);
             continue;
           }
@@ -537,12 +611,12 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       const auto target = anchor_nodes[found->second];
       if (target == s.events.size() ||
           (s.events[target].token.type != TokenType::Scalar &&
-           s.events[target].end_index == 0))
+           s.events[target].link == 0))
         return fail(ErrorCode::unsupported_feature, "cyclic YAML alias", start);
       Event ev;
       ev.token.offset = start;
-      ev.end_index = target;
-      ev.is_alias = true;
+      ev.link = target;
+      ev.token.is_alias = true;
       s.events.push_back(ev);
       has_alias = true;
       return true;
@@ -554,10 +628,10 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       std::vector<std::size_t> heights;
       for (auto& ev : s.events) {
         std::size_t height = 0;
-        if (ev.is_alias) {
-          const auto& node = s.events[ev.end_index];
+        if (ev.token.is_alias) {
+          const auto& node = s.events[ev.link];
           if (node.token.type != TokenType::Scalar)
-            height = s.events[node.end_index].end_index;
+            height = s.events[node.link].link;
           if (height > MaxDepth - heights.size()) {
             fail(ErrorCode::depth_limit_exceeded, "YAML alias depth",
                  ev.token.offset);
@@ -571,7 +645,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                    ev.token.type == TokenType::ObjectEnd) {
           height = heights.back();
           heights.pop_back();
-          ev.end_index = height;
+          ev.link = height;
         }
         if (!heights.empty())
           heights.back() = std::max(heights.back(), height + 1);
@@ -674,27 +748,27 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 
     void emit_null(std::size_t offset) {
       Event ev;
-      ev.token = {offset, 0, TokenType::Scalar,
-                  static_cast<std::uint8_t>(C::null)};
+      ev.token.set(
+          {offset, 0, TokenType::Scalar, static_cast<std::uint8_t>(C::null)});
       s.events.push_back(ev);
     }
 
     void emit_pool_string(std::size_t offset, std::size_t raw_len,
                           std::string_view decoded) {
       Event ev;
-      ev.token = {offset, raw_len, TokenType::Scalar,
-                  static_cast<std::uint8_t>(C::string)};
-      ev.pool_offset = s.pool.size();
+      ev.token.set({offset, raw_len, TokenType::Scalar,
+                    static_cast<std::uint8_t>(C::string)});
+      ev.link = s.pool.size();
       ev.pool_len = decoded.size();
-      ev.from_pool = true;
+      ev.token.from_pool = true;
       s.pool.append(decoded);
       s.events.push_back(ev);
     }
 
     void emit_raw_string(std::size_t offset, std::size_t len) {
       Event ev;
-      ev.token = {offset, len, TokenType::Scalar,
-                  static_cast<std::uint8_t>(C::string)};
+      ev.token.set({offset, len, TokenType::Scalar,
+                    static_cast<std::uint8_t>(C::string)});
       s.events.push_back(ev);
     }
 
@@ -720,37 +794,37 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     void emit_typed_plain(std::size_t offset, std::string_view text) {
       Event ev;
       const auto context = resolve_scalar(ev, text);
-      ev.token = {offset, text.size(), TokenType::Scalar,
-                  static_cast<std::uint8_t>(context)};
+      ev.token.set({offset, text.size(), TokenType::Scalar,
+                    static_cast<std::uint8_t>(context)});
       s.events.push_back(ev);
     }
 
     static auto resolve_scalar(Event& ev, std::string_view text,
                                bool force_float = false) -> C {
-      ev.scalar = {};
+      ev.clear_scalar();
       if (text.empty() || text == "null" || text == "Null" || text == "NULL" ||
           text == "~") {
         return C::null;
       }
       if (text == "true" || text == "True" || text == "TRUE") {
-        ev.scalar = true;
+        ev.set_scalar(true);
         return C::boolean;
       }
       if (text == "false" || text == "False" || text == "FALSE") {
-        ev.scalar = false;
+        ev.set_scalar(false);
         return C::boolean;
       }
       if (text == ".inf" || text == ".Inf" || text == ".INF" ||
           text == "+.inf" || text == "+.Inf" || text == "+.INF") {
-        ev.scalar = std::numeric_limits<double>::infinity();
+        ev.set_scalar(std::numeric_limits<double>::infinity());
         return C::number;
       }
       if (text == "-.inf" || text == "-.Inf" || text == "-.INF") {
-        ev.scalar = -std::numeric_limits<double>::infinity();
+        ev.set_scalar(-std::numeric_limits<double>::infinity());
         return C::number;
       }
       if (text == ".nan" || text == ".NaN" || text == ".NAN") {
-        ev.scalar = std::numeric_limits<double>::quiet_NaN();
+        ev.set_scalar(std::numeric_limits<double>::quiet_NaN());
         return C::number;
       }
       // Hex / octal integers (YAML 1.2 Core Schema).
@@ -761,7 +835,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         const auto res = std::from_chars(text.data() + 2,
                                          text.data() + text.size(), uv, base);
         if (res.ec == std::errc{} && res.ptr == text.data() + text.size()) {
-          ev.scalar = uv;
+          ev.set_scalar(uv);
           return C::number;
         }
       }
@@ -779,7 +853,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
               digits.data(), digits.data() + digits.size(), iv, 10);
           if (ires.ec == std::errc{} &&
               ires.ptr == digits.data() + digits.size()) {
-            ev.scalar = iv;
+            ev.set_scalar(iv);
             return C::number;
           }
           if (ires.ec == std::errc::result_out_of_range &&
@@ -789,7 +863,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                 digits.data(), digits.data() + digits.size(), uv, 10);
             if (ures.ec == std::errc{} &&
                 ures.ptr == digits.data() + digits.size()) {
-              ev.scalar = uv;
+              ev.set_scalar(uv);
               return C::number;
             }
           }
@@ -802,7 +876,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
               std::from_chars(digits.data(), digits.data() + digits.size(), dv);
           if (fres.ec == std::errc{} &&
               fres.ptr == digits.data() + digits.size()) {
-            ev.scalar = dv;
+            ev.set_scalar(dv);
             return C::number;
           }
         }
@@ -1285,9 +1359,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         return false;
 
       Event ev;
-      ev.scalar = negative ? -magnitude : magnitude;
-      ev.token = {start, end - start, TokenType::Scalar,
-                  static_cast<std::uint8_t>(C::number)};
+      ev.set_scalar(negative ? -magnitude : magnitude);
+      ev.token.set({start, end - start, TokenType::Scalar,
+                    static_cast<std::uint8_t>(C::number)});
       s.events.push_back(ev);
       pos = delimiter;
       return true;
@@ -1314,7 +1388,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       skip_inline_spaces();
       if (explicit_key && !skip_flow_ws(min_indent)) return false;
       if (!explicit_key && peek() != ':') return true;
-      if (peek() == ':' && s.events[begin].is_alias && plain_safe(pos + 1, true))
+      if (peek() == ':' && s.events[begin].token.is_alias &&
+          plain_safe(pos + 1, true))
         return fail(ErrorCode::unexpected_token,
                     "expected separation after YAML alias key");
       if (!explicit_key && !valid_implicit_key(start)) return false;
@@ -1324,7 +1399,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       } else {
         emit_null(pos);
       }
-      s.events[begin].end_index = s.events.size();
+      s.events[begin].link = s.events.size();
       s.events.push_back(Event{{pos, 0, TokenType::ObjectEnd, 0}, {}});
       return true;
     }
@@ -1354,14 +1429,14 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       std::size_t key_depth = depth + 1;
       for (auto i = begin + 1; i < s.events.size(); ++i) {
         auto& ev = s.events[i];
-        if (ev.is_alias) {
-          if (ev.end_index >= begin) ++ev.end_index;
+        if (ev.token.is_alias) {
+          if (ev.link >= begin) ++ev.link;
         } else if (ev.token.type == TokenType::ArrayBegin ||
                    ev.token.type == TokenType::ObjectBegin) {
           if (key_depth++ >= MaxDepth)
             return fail(ErrorCode::depth_limit_exceeded, "YAML container depth",
                         ev.token.offset);
-          ++ev.end_index;
+          ++ev.link;
         } else if (ev.token.type == TokenType::ArrayEnd ||
                    ev.token.type == TokenType::ObjectEnd) {
           --key_depth;
@@ -1382,7 +1457,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       s.events.push_back(Event{{start, 1, TokenType::ArrayBegin, 0}, {}});
       if (!skip_flow_ws(min_indent)) return false;
       if (pos < in.size() && in[pos] == ']') {
-        s.events[begin_idx].end_index = s.events.size();
+        s.events[begin_idx].link = s.events.size();
         s.events.push_back(Event{{pos++, 1, TokenType::ArrayEnd, 0}, {}});
         return true;
       }
@@ -1395,14 +1470,14 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           ++pos;
           if (!skip_flow_ws(min_indent)) return false;
           if (pos < in.size() && in[pos] == ']') {
-            s.events[begin_idx].end_index = s.events.size();
+            s.events[begin_idx].link = s.events.size();
             s.events.push_back(Event{{pos++, 1, TokenType::ArrayEnd, 0}, {}});
             return true;
           }
           continue;
         }
         if (pos < in.size() && in[pos] == ']') {
-          s.events[begin_idx].end_index = s.events.size();
+          s.events[begin_idx].link = s.events.size();
           s.events.push_back(Event{{pos++, 1, TokenType::ArrayEnd, 0}, {}});
           return true;
         }
@@ -1419,7 +1494,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       s.events.push_back(Event{{start, 1, TokenType::ObjectBegin, 0}, {}});
       if (!skip_flow_ws(min_indent)) return false;
       if (pos < in.size() && in[pos] == '}') {
-        s.events[begin_idx].end_index = s.events.size();
+        s.events[begin_idx].link = s.events.size();
         s.events.push_back(Event{{pos++, 1, TokenType::ObjectEnd, 0}, {}});
         return true;
       }
@@ -1452,14 +1527,14 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           ++pos;
           if (!skip_flow_ws(min_indent)) return false;
           if (pos < in.size() && in[pos] == '}') {
-            s.events[begin_idx].end_index = s.events.size();
+            s.events[begin_idx].link = s.events.size();
             s.events.push_back(Event{{pos++, 1, TokenType::ObjectEnd, 0}, {}});
             return true;
           }
           continue;
         }
         if (pos < in.size() && in[pos] == '}') {
-          s.events[begin_idx].end_index = s.events.size();
+          s.events[begin_idx].link = s.events.size();
           s.events.push_back(Event{{pos++, 1, TokenType::ObjectEnd, 0}, {}});
           return true;
         }
@@ -1666,7 +1741,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           if (!parse_node(item_indent, depth + 1, seq_indent + 1)) return false;
         }
       }
-      s.events[begin_idx].end_index = s.events.size();
+      s.events[begin_idx].link = s.events.size();
       s.events.push_back(Event{{pos, 0, TokenType::ArrayEnd, 0}, {}});
       return true;
     }
@@ -1789,7 +1864,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         }
         if (!parse_entry_node(map_indent, depth, explicit_key)) return false;
       }
-      s.events[begin_idx].end_index = s.events.size();
+      s.events[begin_idx].link = s.events.size();
       s.events.push_back(Event{{pos, 0, TokenType::ObjectEnd, 0}, {}});
       return true;
     }
@@ -1983,7 +2058,7 @@ struct DecodeStringView<yaml::Reader<N>> {
           {ErrorCode::type_mismatch, s.token.offset, "expected string"});
       return {};
     }
-    if (s.current < s.events.size() && s.events[s.current].from_pool) {
+    if (s.current < s.events.size() && s.events[s.current].token.from_pool) {
       detail::report_reader_error(
           ctx.reader(), s,
           {ErrorCode::unsupported_type, s.token.offset,
@@ -2010,13 +2085,13 @@ struct DecodeSkipValue<yaml::Reader<N>> {
     if ((s.token.type == TokenType::ObjectBegin ||
          s.token.type == TokenType::ArrayBegin) &&
         s.current < s.events.size()) {
-      const std::size_t end_idx = s.events[s.current].end_index;
+      const std::size_t end_idx = s.events[s.current].link;
       if (end_idx < s.events.size()) {
         s.tag.clear();
         s.current = end_idx;
         s.cursor = end_idx + 1;
-        s.token = s.events[end_idx].token;
-        s.scalar = s.events[end_idx].scalar;
+        s.token = s.events[end_idx].token.get();
+        s.scalar = s.events[end_idx].scalar_value();
         return;
       }
     }
@@ -2047,33 +2122,36 @@ struct EntryInput<yaml::Reader<N>> {
   using C = detail::NativeContext;
 
   template <class IntT>
-  static HOSQ_ALWAYS_INLINE auto read_scalar_int(
-      const detail::NativeScalar& scalar, IntT& out) noexcept -> bool {
-    if (const auto* iv = std::get_if<std::int64_t>(&scalar)) {
-      if (!std::in_range<IntT>(*iv)) return false;
-      out = static_cast<IntT>(*iv);
+  static HOSQ_ALWAYS_INLINE auto read_scalar_int(const auto& ev,
+                                                 IntT& out) noexcept -> bool {
+    if (ev.template is_scalar<std::int64_t>()) {
+      const auto v = ev.template scalar_as<std::int64_t>();
+      if (!std::in_range<IntT>(v)) return false;
+      out = static_cast<IntT>(v);
       return true;
     }
-    if (const auto* uv = std::get_if<std::uint64_t>(&scalar)) {
-      if (!std::in_range<IntT>(*uv)) return false;
-      out = static_cast<IntT>(*uv);
+    if (ev.template is_scalar<std::uint64_t>()) {
+      const auto v = ev.template scalar_as<std::uint64_t>();
+      if (!std::in_range<IntT>(v)) return false;
+      out = static_cast<IntT>(v);
       return true;
     }
     return false;
   }
 
-  static HOSQ_ALWAYS_INLINE auto read_scalar_double(
-      const detail::NativeScalar& scalar, double& out) noexcept -> bool {
-    if (const auto* dv = std::get_if<double>(&scalar)) {
-      out = *dv;
+  static HOSQ_ALWAYS_INLINE auto read_scalar_double(const auto& ev,
+                                                    double& out) noexcept
+      -> bool {
+    if (ev.template is_scalar<double>()) {
+      out = ev.template scalar_as<double>();
       return true;
     }
-    if (const auto* iv = std::get_if<std::int64_t>(&scalar)) {
-      out = static_cast<double>(*iv);
+    if (ev.template is_scalar<std::int64_t>()) {
+      out = static_cast<double>(ev.template scalar_as<std::int64_t>());
       return true;
     }
-    if (const auto* uv = std::get_if<std::uint64_t>(&scalar)) {
-      out = static_cast<double>(*uv);
+    if (ev.template is_scalar<std::uint64_t>()) {
+      out = static_cast<double>(ev.template scalar_as<std::uint64_t>());
       return true;
     }
     return false;
@@ -2083,8 +2161,8 @@ struct EntryInput<yaml::Reader<N>> {
                                               std::size_t idx) noexcept
       -> std::string_view {
     const auto& ev = s.events[idx];
-    if (ev.from_pool)
-      return std::string_view(s.pool).substr(ev.pool_offset, ev.pool_len);
+    if (ev.token.from_pool)
+      return std::string_view(s.pool).substr(ev.link, ev.pool_len);
     return s.input.substr(ev.token.offset, ev.token.length);
   }
 
@@ -2097,7 +2175,7 @@ struct EntryInput<yaml::Reader<N>> {
     using Storage = typename Value::storage_type;
     if (cur >= end_limit) return false;
     const auto& ev = s.events[cur];
-    if (ev.is_alias || ev.has_tag) return false;
+    if (ev.token.is_alias || ev.token.has_tag) return false;
 
     if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::value) {
       if (ev.token.type != TokenType::Scalar ||
@@ -2117,26 +2195,27 @@ struct EntryInput<yaml::Reader<N>> {
       using ElemT = typename ArrayInfo::info::elem_type;
       constexpr bool is_float = ArrayInfo::info::floating;
       if (ev.token.type != TokenType::ArrayBegin) return false;
-      const std::size_t arr_end = ev.end_index;
+      const std::size_t arr_end = ev.link;
       if (arr_end >= end_limit || arr_end <= cur) return false;
       std::vector<ElemT> vec;
       vec.reserve(arr_end - cur - 1);
       for (std::size_t i = cur + 1; i < arr_end; ++i) {
         const auto& e = s.events[i];
-        if (e.is_alias || e.has_tag || e.token.type != TokenType::Scalar ||
+        if (e.token.is_alias || e.token.has_tag ||
+            e.token.type != TokenType::Scalar ||
             e.token.context != static_cast<std::uint8_t>(C::number))
           return false;
         if constexpr (is_float) {
           if constexpr (std::same_as<ElemT, double>) {
             double v{};
-            if (!read_scalar_double(e.scalar, v)) return false;
+            if (!read_scalar_double(e, v)) return false;
             vec.push_back(v);
           } else {
             return false;
           }
         } else {
           ElemT v{};
-          if (!read_scalar_int(e.scalar, v)) return false;
+          if (!read_scalar_int(e, v)) return false;
           vec.push_back(v);
         }
       }
@@ -2159,7 +2238,7 @@ struct EntryInput<yaml::Reader<N>> {
               ev.token.context != static_cast<std::uint8_t>(C::number))
             return false;
           Inner v{};
-          if (!read_scalar_int(ev.scalar, v)) return false;
+          if (!read_scalar_int(ev, v)) return false;
           if (value.value().has_value()) return false;
           value.value().emplace(v);
           ++cur;
@@ -2175,7 +2254,7 @@ struct EntryInput<yaml::Reader<N>> {
             ev.token.context != static_cast<std::uint8_t>(C::number))
           return false;
         double v{};
-        if (!read_scalar_double(ev.scalar, v)) return false;
+        if (!read_scalar_double(ev, v)) return false;
         if (value.value().has_value()) return false;
         value.value().emplace(v);
         ++cur;
@@ -2188,7 +2267,7 @@ struct EntryInput<yaml::Reader<N>> {
             ev.token.context != static_cast<std::uint8_t>(C::boolean))
           return false;
         if (value.value().has_value()) return false;
-        value.value().emplace(std::get<bool>(ev.scalar));
+        value.value().emplace(ev.template scalar_as<bool>());
         ++cur;
         return true;
       }
@@ -2210,8 +2289,8 @@ struct EntryInput<yaml::Reader<N>> {
     s.cursor = after;
     s.current = after - 1;
     s.tag.clear();
-    s.token = s.events[s.current].token;
-    s.scalar = s.events[s.current].scalar;
+    s.token = s.events[s.current].token.get();
+    s.scalar = s.events[s.current].scalar_value();
     return true;
   }
 
@@ -2225,7 +2304,7 @@ struct EntryInput<yaml::Reader<N>> {
           entries);
       return false;
     }
-    const std::size_t obj_end = s.events[s.current].end_index;
+    const std::size_t obj_end = s.events[s.current].link;
     if (obj_end >= s.events.size()) {
       (void)std::apply(
           [&](auto&... entry) -> bool { return (fallback(entry) && ...); },
@@ -2240,7 +2319,7 @@ struct EntryInput<yaml::Reader<N>> {
       if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
         if (cur < obj_end && s.aliases.empty()) {
           const auto& kev = s.events[cur];
-          if (!kev.is_alias && !kev.has_tag &&
+          if (!kev.token.is_alias && !kev.token.has_tag &&
               kev.token.type == TokenType::Scalar &&
               kev.token.context == static_cast<std::uint8_t>(C::string)) {
             constexpr auto key = RawEntry::key_literal.view();
@@ -2272,7 +2351,7 @@ struct EntryInput<yaml::Reader<N>> {
       s.tag.clear();
       s.current = obj_end;
       s.cursor = obj_end + 1;
-      s.token = s.events[obj_end].token;
+      s.token = s.events[obj_end].token.get();
       s.scalar = {};
       return true;
     }
