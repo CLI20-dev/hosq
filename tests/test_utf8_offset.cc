@@ -1,0 +1,52 @@
+#include <gtest/gtest.h>
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+
+#include "hosq/detail/utf8.hh"
+
+namespace {
+TEST(Utf8Offset, UnicodeRangesAndFirstErrorsAcrossBlockBoundaries) {
+  struct Example {
+    std::string_view bytes;
+    std::size_t first_error;
+  };
+  constexpr auto ok = std::string_view::npos;
+  const Example examples[]{{"\xc2\x80", ok},
+                           {"\xdf\xbf", ok},
+                           {"\xe0\xa0\x80", ok},
+                           {"\xed\x9f\xbf", ok},
+                           {"\xf0\x90\x80\x80", ok},
+                           {"\xf4\x8f\xbf\xbf", ok},
+                           {"\xc0\x80", 0},
+                           {"\xff", 0},
+                           {"\xe0\x9f\xbf", 0},
+                           {"\xed\xa0\x80", 0},
+                           {"\xf0\x8f\xbf\xbf", 0},
+                           {"\xf4\x90\x80\x80", 0},
+                           {"\xf5\x80\x80\x80", 0},
+                           {"\x80", 0},
+                           {"\xc2!", 1},
+                           {"\xe1\x80!", 2},
+                           {"\xf1\x80\x80!", 3},
+                           {"\xe0\x80!", 2},
+                           {"\xf4\xa0\x80!", 3}};
+  for (std::size_t offset = 48; offset < 112; ++offset) {
+    for (const auto& e : examples) for (const auto suffix : {41, 97}) {
+      const auto text =
+          std::string(offset, 'a') + std::string(e.bytes) + std::string(suffix, 'b');
+      EXPECT_EQ(hosq::detail::invalid_utf8_offset(text),
+                e.first_error == ok ? text.size() : offset + e.first_error);
+    }
+    for (const auto bytes : {"\xc2", "\xe1", "\xe1\x80", "\xf0", "\xf0\x90",
+                             "\xf0\x90\x80", "\xf0!"}) {
+      const auto text = std::string(offset, 'a') + bytes;
+      EXPECT_EQ(hosq::detail::invalid_utf8_offset(text), offset);
+      const std::string prefix = "\xc2\xa2" + std::string(80, 'a');
+      EXPECT_EQ(hosq::detail::invalid_utf8_offset(prefix + text),
+                prefix.size() + offset);
+    }
+  }
+}
+}  // namespace
