@@ -263,6 +263,34 @@ TEST(TomlWriterOptimized, RealRecordArraysRetainNativeSpellingAndErrors) {
   EXPECT_EQ(fast, native);
 }
 
+// NOLINTNEXTLINE(modernize-use-trailing-return-type)
+TEST(TomlWriterOptimized, RecordStringsMatchNativeUtf8EscapingAndErrors) {
+  std::vector<std::string> cases{
+      "", "printable ASCII", "α 観測 🛰️", std::string(1800, '\\'),
+      "quote: \"", "\xc2", "\x80", "\xc0\x80", "\xed\xa0\x80",
+      "\xf4\x90\x80\x80", "\xe0\x80\x80", "\xf0\x80\x80\x80",
+      "\xf5\x80\x80\x80", "\xe2x\xa1", "\xf0\x90x\x80"};
+  std::string controls;
+  for (unsigned byte = 0; byte < 32; ++byte)
+    controls.push_back(static_cast<char>(byte));
+  controls.push_back('\x7f');
+  cases.push_back(controls);
+  cases.push_back(std::string(200, 'a') + '\\' + controls + "星");
+  for (std::size_t i = 0; i < 33; ++i)
+    cases.push_back(std::string(i, 'x') + "α\\\"🛰️" +
+                    std::string(34 - i, 'y'));
+  for (const auto& input : cases) {
+    RecordRows<TomlRecord> rows;
+    for (const auto& value : {std::string("prefix"), input, std::string("tail")}) {
+      auto& row = rows.value().emplace_back();
+      *row.name = value;
+      *row.items = std::vector<std::int64_t>{1, -12345};
+    }
+    check_record_rows<64>(rows);
+  }
+}
+
+
 struct CountExplicitFieldWrites {
   static inline int calls = 0;
   auto operator()(std::int32_t value) const -> std::int32_t {
