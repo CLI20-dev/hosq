@@ -455,6 +455,22 @@ class CompactWriter {
   }
 
   template <class Row>
+  static auto append_record_row(char* cur, std::size_t extra, const Row& row,
+                                bool comma) -> char* {
+    if (comma) *cur++ = ',';
+    *cur++ = '{';
+    const char* const first_key = cur;
+    const auto members = ::hosq::detail::as_tuple(row);
+    cur = append_record_members(cur, extra, members);
+    if (!cur) return nullptr;
+    if (cur == first_key)
+      *cur++ = '}';
+    else
+      cur[-1] = '}';
+    return cur;
+  }
+
+  template <class Row>
   void write_records(std::span<const Row> rows) {
     using Fields = decltype(::hosq::detail::as_tuple(rows.front()));
     constexpr auto fixed = []<class... F>(std::type_identity<std::tuple<F...>>) {
@@ -489,17 +505,8 @@ class CompactWriter {
           for (const Row& row : rows) {
             const auto available = static_cast<std::size_t>(end - cur);
             if (available < fixed) return start;
-            auto extra = available - fixed;
-            if (count) *cur++ = ',';
-            *cur++ = '{';
-            const auto first_key = cur;
-            const auto members = ::hosq::detail::as_tuple(row);
-            cur = append_record_members(cur, extra, members);
+            cur = append_record_row(cur, available - fixed, row, count != 0);
             if (!cur) return start;
-            if (cur == first_key)
-              *cur++ = '}';
-            else
-              cur[-1] = '}';
             ++count;
           }
           *cur++ = ']';
@@ -527,18 +534,9 @@ class CompactWriter {
         for (const Row& row : rows) {
           const auto available = static_cast<std::size_t>(end - committed);
           if (available < fixed) break;
-          auto extra = available - fixed;
-          char* cur = committed;
-          if (comma || count) *cur++ = ',';
-          *cur++ = '{';
-          const auto first_key = cur;
-          const auto members = ::hosq::detail::as_tuple(row);
-          cur = append_record_members(cur, extra, members);
+          char* cur = append_record_row(committed, available - fixed, row,
+                                        comma || count);
           if (!cur) break;
-          if (cur == first_key)
-            *cur++ = '}';
-          else
-            cur[-1] = '}';
           committed = cur;
           ++count;
         }
