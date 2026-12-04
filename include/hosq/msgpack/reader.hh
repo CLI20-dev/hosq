@@ -550,6 +550,20 @@ HOSQ_ALWAYS_INLINE auto read_typed_array_element(const unsigned char*& p,
     return false;
   }
 }
+
+// Return the first unconsumed byte, or nullptr without publishing a partial
+// cursor. The caller owns the destination and the single bounds proof.
+template <bool Floating, bool Checked, class T>
+inline auto read_fixed_array_items(const unsigned char* p,
+                                   const unsigned char* end, T* dest,
+                                   T* last) noexcept -> const unsigned char* {
+  for (; dest != last; ++dest) {
+    if (!read_typed_array_element<Floating, Checked>(p, end, *dest))
+      return nullptr;
+  }
+  return p;
+}
+
 }  // namespace hosq::msgpack::detail
 
 namespace hosq {
@@ -728,17 +742,14 @@ struct EntryInput<msgpack::Reader<N>> {
         if (m >= 0x90 && m <= 0x9f) {
           std::array<ElemT, 15> decoded;
           const auto n = static_cast<std::size_t>(len);
-          const auto fill = [&]<bool Checked>() {
-            for (std::size_t i = 0; i < n; ++i)
-              if (!msgpack::detail::read_typed_array_element<is_float, Checked>(
-                      cur, end, decoded[i]))
-                return false;
-            return true;
-          };
           if (n <= static_cast<std::size_t>(end - cur) / 9) {
-            if (!fill.template operator()<false>()) return false;
-          } else if (!fill.template operator()<true>())
-            return false;
+            cur = msgpack::detail::read_fixed_array_items<is_float, false>(
+                cur, end, decoded.data(), decoded.data() + n);
+          } else {
+            cur = msgpack::detail::read_fixed_array_items<is_float, true>(
+                cur, end, decoded.data(), decoded.data() + n);
+          }
+          if (!cur) return false;
           if constexpr (ArrayInfo::is_once) {
             if (value.value().has_value()) return false;
             value.value().emplace(decoded.data(), decoded.data() + n);
