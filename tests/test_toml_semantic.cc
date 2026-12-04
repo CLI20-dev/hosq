@@ -563,4 +563,92 @@ TEST(TomlSemantic, WideTablePreservesOrderAndRejectsDuplicates) {
   const auto dup_err = decode_document_into<toml::Reader<>>(dup, dup_input);
   EXPECT_EQ(dup_err.code, ErrorCode::duplicate_member);
 }
+TEST(TomlSemantic, PreservesOriginalSourceAndRestoresTokenClassification) {
+  const std::array<std::pair<std::string, std::string>, 9> examples{{
+      {"\"simpleあ\"", "simpleあ"},
+      {"'literal\\n'", "literal\\n"},
+      {R"("a\nb")", "a\nb"},
+      {"\"\"\"\r\nalpha\r\nbeta\"\"\"", "alpha\nbeta"},
+      {R"("""one""""")", "one\"\""},
+      {"'''\n\r\nb'''", "\nb"},
+      {"\"\"\"a\\\r\n  b\"\"\"", "ab"},
+      {"\"\"", ""},
+      {R"("\u65e5")", "日"},
+  }};
+  for (const bool flat : {false, true}) {
+    for (const auto& [quoted, decoded] : examples) {
+      SCOPED_TRACE(quoted);
+      const std::string in = "[[rows]]\nlabel = " + quoted + "\n";
+      toml::Reader<> reader;
+      toml::Reader<>::state_type state;
+      if (flat) {
+        ASSERT_TRUE(reader.prepare_flat_document(state, in));
+      } else {
+        reader.reset(state, in);
+        ASSERT_TRUE(reader.error(state).is_ok());
+      }
+      const auto start = in.find(quoted);
+      while (true) {
+        ASSERT_TRUE(reader.next_token(state));
+        ASSERT_NE(state.token.type, TokenType::End);
+        if (state.token.type == TokenType::Scalar && state.token.offset > start)
+          break;
+      }
+      const auto before = state.checkpoint();
+      for (unsigned i = 0; i < 3; ++i) {
+        std::string_view source{};
+        std::string value;
+        ASSERT_TRUE(reader.read_string_source(state, source));
+        EXPECT_EQ(source, quoted);
+        ASSERT_TRUE(reader.read_string(state, value));
+        EXPECT_EQ(value, decoded);
+        EXPECT_EQ(state.pos, before.pos);
+        if (i == 1) {
+          ASSERT_TRUE(reader.next_token(state));
+          state.rollback(before);
+        }
+      }
+    }
+  }
+}
+TEST(TomlSemantic, QuotedKeysRetainSpellingWithoutDecodingTwice) {
+  const std::string in = "\"a\\u0062\" = 'x'\n";
+  toml::Reader<> reader;
+  toml::Reader<>::state_type state;
+  reader.reset(state, in);
+  ASSERT_TRUE(reader.next_token(state));
+  ASSERT_TRUE(reader.next_token(state));
+  std::string key;
+  std::string_view source{};
+  ASSERT_TRUE(reader.read_string(state, key));
+  EXPECT_EQ(key, "ab");
+  ASSERT_TRUE(reader.read_string_source(state, source));
+  EXPECT_EQ(source, "\"a\\u0062\"");
+}
+TEST(TomlSemantic, CanonicalStringSpanIsNotOverriddenByPublishedToken) {
+  for (const bool flat : {false, true}) {
+    const std::string input = "[[rows]]\nlabel = \"text\"\n";
+    toml::Reader<> reader;
+    toml::Reader<>::state_type state;
+    if (flat) {
+      ASSERT_TRUE(reader.prepare_flat_document(state, input));
+    } else {
+      reader.reset(state, input);
+      ASSERT_TRUE(reader.error(state).is_ok());
+    }
+    while (true) {
+      ASSERT_TRUE(reader.next_token(state));
+      ASSERT_NE(state.token.type, TokenType::End);
+      if (state.token.offset == input.find("text")) break;
+    }
+    state.token.offset = state.token.length =
+        std::numeric_limits<std::size_t>::max();
+    std::string value;
+    std::string_view raw{};
+    ASSERT_TRUE(reader.read_string(state, value));
+    ASSERT_TRUE(reader.read_string_source(state, raw));
+    EXPECT_EQ(value, "text");
+    EXPECT_EQ(raw, "\"text\"");
+  }
+}
 }  // namespace

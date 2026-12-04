@@ -13,6 +13,7 @@ struct Cursor {
   std::string_view input;
   std::size_t pos = 0;
   Token token{};
+  bool verbatim = true;
   detail::ErrorInfo failure = detail::ErrorInfo::ok();
 };
 inline void append_utf8(std::string& text, std::uint32_t code) {
@@ -50,6 +51,7 @@ inline auto parse(Cursor& cursor, std::string* decoded = nullptr,
   };
   if (!at('"') && !at('\''))
     return fail(ErrorCode::type_mismatch, "expected TOML string");
+  cursor.verbatim = true;
   const char quote = cursor.input[cursor.pos++];
   const bool multiline =
       cursor.input.substr(cursor.pos, 2) == std::string(2, quote);
@@ -91,6 +93,7 @@ inline auto parse(Cursor& cursor, std::string* decoded = nullptr,
         c == 0x7f)
       return fail(ErrorCode::invalid_token, "control byte in TOML string");
     if (c == '\r') {
+      cursor.verbatim = false;
       if (!at('\n'))
         return fail(ErrorCode::invalid_token, "bare TOML carriage return");
       ++cursor.pos;
@@ -98,6 +101,7 @@ inline auto parse(Cursor& cursor, std::string* decoded = nullptr,
       continue;
     }
     if (quote == '"' && c == '\\') {
+      cursor.verbatim = false;
       if (!need(1)) return false;
       const auto escape_start = cursor.pos;
       if (multiline) {
