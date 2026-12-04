@@ -12,7 +12,7 @@ export PYTHONDONTWRITEBYTECODE=1
 cxx=${CXX:-clang++}
 rounds=${ROUNDS:-8}
 processes=${PROCESSES:-2}
-profiles=${PROFILES:-"legacy wide ordered unicode wide64"}
+profiles=${PROFILES:-"legacy wide ordered unicode wide64 sparse-short long-mixed64"}
 counts=${COUNTS:-"100 1000 10000"}
 pre=${HOSQ_REF:-$(git -C "$repo" rev-parse HEAD)}
 "$cxx" --version > "$out/compiler.txt"
@@ -30,10 +30,19 @@ pre=${HOSQ_REF:-$(git -C "$repo" rev-parse HEAD)}
 # edit that tree or advance its HEAD while running this experiment.
 "$cxx" -std=c++23 -O3 -DNDEBUG -I"$repo/include" -I"$GLAZE_INCLUDE" \
   "$src/compare.cc" -o "$out/compare"
-if [[ " $profiles " == *" wide64 "* ]]; then
-  "$cxx" -std=c++23 -O3 -DNDEBUG -DHOSQ_REVIEW_INT64 -I"$repo/include" -I"$GLAZE_INCLUDE" \
-    "$src/compare.cc" -o "$out/compare64"
-fi
+needs_int64() {
+  case "$1" in
+    wide64|long-mixed64) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+for profile in $profiles; do
+  if needs_int64 "$profile"; then
+    "$cxx" -std=c++23 -O3 -DNDEBUG -DHOSQ_REVIEW_INT64 -I"$repo/include" -I"$GLAZE_INCLUDE" \
+      "$src/compare.cc" -o "$out/compare64"
+    break
+  fi
+done
 # shellcheck disable=SC2086
 "$python" "$src/fixtures.py" make "$out/inputs" --profiles $profiles --rows $counts \
   > "$out/fixtures.csv"
@@ -42,7 +51,7 @@ for profile in $profiles; do
  for n in $counts; do
    dir="$out/inputs/$profile/$n"
    exe="$out/compare"
-   if [ "$profile" = wide64 ]; then exe="$out/compare64"; fi
+   if needs_int64 "$profile"; then exe="$out/compare64"; fi
    for spec in json bson cbor cbor-packed msgpack toml toml-inline yaml; do
      fmt=${spec%%-*}
      input="$dir/input.$fmt"
