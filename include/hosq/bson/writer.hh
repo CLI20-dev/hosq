@@ -4,6 +4,7 @@
 #include <charconv>
 
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/detail/temporal.hh"
 #include "hosq/string_literal.hh"
@@ -66,6 +67,28 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
  public:
   explicit Writer(std::string& output) : Base(output) {}
   ~Writer() { flush(); }
+  template <class Row>
+  auto contains_record_output(std::span<const Row> rows) const noexcept -> bool {
+    if (rows.empty()) return false;
+    const auto less = std::less<const void*>{};
+    return !less(&this->output_, rows.data()) &&
+           less(&this->output_, rows.data() + rows.size());
+  }
+  template <class Row>
+    requires(json::compact_detail::is_record<Writer, Row, true>())
+  void write_records(std::span<const Row> rows) {
+    if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
+    std::size_t index = 0;
+    for (const auto& row : rows) {
+      if (!stage_record(row) &&
+          !hosq::encode_at(
+              *this, [&] { return PathSegment::element(index); },
+              [&] { return ::hosq::detail::encode_native_value(row, *this); }))
+        return;
+      ++index;
+    }
+    (void)::hosq::detail::encode_token(*this, TokenType::ArrayEnd);
+  }
   auto check_string_size(std::size_t n) -> bool {
     if (n >= 0x7fffffffULL || n > MaxOutput)
       return fail_flushed(ErrorCode::output_too_large,
@@ -166,8 +189,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if (depth_ == 0 || depth_ >= MaxDepth || values.size() > 100) return false;
     const auto& f = frames_[depth_ - 1];
     if (f.state != FrameState::static_value || f.name.size > 62) return false;
-    const auto single = std::min(values.size(), std::size_t{10});
-    const auto body = 5 + 11 * single + 12 * (values.size() - single);
+    const auto body = indexed_bytes<T>(values.size());
     const auto total = body + 2 + f.name.size;
     const auto limit = std::min(MaxOutput, this->output_.max_size());
     if (total > buf_.size() - buf_len_ || logical_size() > limit ||
@@ -177,25 +199,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     auto* dst = buf_.data() + buf_len_;
     *dst++ = 4;
     dst += f.name.size + 1;  // write_const_key already staged the name.
-    store_le32(dst, static_cast<std::uint32_t>(body));
-    dst += 4;
-    for (std::size_t i = 0; i < single; ++i) {
-      *dst++ = 1;
-      *dst++ = static_cast<char>('0' + i);
-      *dst++ = 0;
-      store_le64(dst,
-                 std::bit_cast<std::uint64_t>(static_cast<double>(values[i])));
-      dst += 8;
-    }
-    for (std::size_t i = single; i < values.size(); ++i) {
-      *dst++ = 1;
-      std::memcpy(dst, writer_detail::kArrayIndexTable[i].text, 3);
-      dst += 3;
-      store_le64(dst,
-                 std::bit_cast<std::uint64_t>(static_cast<double>(values[i])));
-      dst += 8;
-    }
-    *dst = 0;
+    write_fixed_payload(dst, values);
     buf_len_ += total;
     (void)after_value();
     return true;
@@ -396,6 +400,111 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
  private:
+  template <class T>
+  static HOSQ_ALWAYS_INLINE char* append_record_value(char* marker, char* cur,
+                                                      const char* end,
+                                                      const T& v) {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+      return v ? append_record_value(marker, cur, end, *v) : nullptr;
+    } else if constexpr (std::same_as<T, std::string>) {
+      if (v.size() > static_cast<std::size_t>(end - cur) - 5 ||
+          ::hosq::detail::invalid_utf8_offset(v) != v.size())
+        return nullptr;
+      *marker = 2;
+      store_le32(cur, static_cast<std::uint32_t>(v.size() + 1));
+      cur += 4;
+      std::memcpy(cur, v.c_str(), v.size() + 1);
+      return cur + v.size() + 1;
+    } else if constexpr (std::same_as<T, bool>) {
+      *marker = 8;
+      *cur++ = v;
+      return cur;
+    } else if constexpr (std::integral<T> && sizeof(T) <= 8) {
+      if constexpr (std::unsigned_integral<T> && sizeof(T) == 8)
+        if (v > std::numeric_limits<std::int64_t>::max()) return nullptr;
+      if (sizeof(T) > 4 || (std::unsigned_integral<T> &&
+                            v > std::numeric_limits<std::int32_t>::max())) {
+        *marker = 18;
+        store_le64(cur, static_cast<std::uint64_t>(v));
+        return cur + 8;
+      }
+      *marker = 16;
+      store_le32(cur, static_cast<std::uint32_t>(v));
+      return cur + 4;
+    } else if constexpr (std::same_as<T, double> || std::same_as<T, float>) {
+      *marker = 1;
+      store_le64(cur, std::bit_cast<std::uint64_t>(static_cast<double>(v)));
+      return cur + 8;
+    } else if constexpr (requires {
+                           typename T::value_type;
+                           v.data();
+                           v.size();
+                         }) {
+      using E = typename T::value_type;
+      if constexpr ((std::signed_integral<E> && sizeof(E) <= 8) ||
+                    std::same_as<E, float> || std::same_as<E, double>) {
+        if (v.size() > writer_detail::kArrayIndexTable.size()) return nullptr;
+        const auto n = indexed_bytes<E>(v.size());
+        if (n > static_cast<std::size_t>(end - cur)) return nullptr;
+        *marker = 4;
+        write_fixed_payload(cur, std::span<const E>(v));
+        return cur + n;
+      }
+      return nullptr;
+    } else
+      return nullptr;
+  }
+  template <class F>
+  static HOSQ_ALWAYS_INLINE char* append_record_member(char* cur,
+                                                       const char* end,
+                                                       const F& f) {
+    using Field = json::compact_detail::record_field_t<F>;
+    constexpr auto key = Field::key_literal.view();
+    if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value)
+      if (!(*f).has_value()) return cur;
+    if constexpr (key.find('\0') != key.npos ||
+                  ::hosq::detail::invalid_utf8_offset(key) != key.size())
+      return nullptr;
+    if (static_cast<std::size_t>(end - cur) < key.size() + 10) return nullptr;
+    std::memcpy(cur + 1, key.data(), key.size());
+    cur[key.size() + 1] = '\0';
+    return append_record_value(cur, cur + 2 + key.size(), end, *f);
+  }
+  // The staging size is unpublished until every field succeeds. A decline
+  // leaves the parent index and byte cursor untouched, so the normal encoder
+  // can supply its precise partial output and error path.
+  template <class Row>
+  auto stage_record(const Row& row) -> bool {
+    if (MaxDepth - depth_ < 2 ||
+        frames_[depth_ - 1].index >= writer_detail::kArrayIndexTable.size())
+      return false;
+    // Keep the ordinary writer's flush boundaries, including on errors.
+    if (buf_.size() - buf_len_ < 16) return false;
+    const auto& key = writer_detail::kArrayIndexTable[frames_[depth_ - 1].index];
+    auto* first = buf_.data() + buf_len_;
+    auto* cur = first;
+    *cur++ = 3;
+    std::memcpy(cur, key.text, key.len + 1);
+    cur += key.len + 1;
+    auto* size = cur;
+    cur += 4;
+    const char* end = buf_.data() + buf_.size() - 1;
+    const auto fields = ::hosq::detail::as_tuple(row);
+    if (!std::apply(
+            [&](const auto&... f) {
+              return ((cur = append_record_member(cur, end, f)) && ...);
+            },
+            fields))
+      return false;
+    *cur++ = 0;
+    store_le32(size, static_cast<std::uint32_t>(cur - size));
+    const auto used = static_cast<std::size_t>(cur - first);
+    const auto limit = std::min(MaxOutput, this->output_.max_size());
+    if (logical_size() > limit || used > limit - logical_size()) return false;
+    buf_len_ += used;
+    ++frames_[depth_ - 1].index;
+    return true;
+  }
   HOSQ_ALWAYS_INLINE auto logical_size() const noexcept -> std::size_t {
     return this->output_.size() + buf_len_;
   }
@@ -494,43 +603,30 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     tmp[1 + size] = '\0';
     return put_bytes_slow(tmp, bytes);
   }
-  template <std::signed_integral T>
-  auto try_write_indexed_signed_array(std::span<const T> values) -> bool {
-    if (values.size() > writer_detail::kArrayIndexTable.size()) return false;
-    constexpr std::size_t width = sizeof(T) <= 4 ? 4 : 8;
-    constexpr char marker = width == 4 ? '\x10' : '\x12';
+  template <class T>
+  static constexpr auto indexed_bytes(std::size_t n) -> std::size_t {
+    constexpr std::size_t width =
+        std::floating_point<T> || sizeof(T) > 4 ? 8 : 4;
+    return 5 + (width + 5) * n - std::min<std::size_t>(10, n) -
+           std::min<std::size_t>(100, n);
+  }
+  template <class T>
+  static HOSQ_ALWAYS_INLINE void write_fixed_payload(char* dst,
+                                                     std::span<const T> values) {
+    constexpr std::size_t width =
+        std::floating_point<T> || sizeof(T) > 4 ? 8 : 4;
+    constexpr unsigned marker = std::floating_point<T> ? 1
+                                : width == 4           ? 16
+                                                       : 18;
+    auto bytes = indexed_bytes<T>(values.size());
     const auto one_digit = std::min<std::size_t>(values.size(), 10);
     const auto two_digits = std::min<std::size_t>(values.size(), 100);
-    const std::size_t bytes = 5 + (3 + width) * one_digit +
-                              (4 + width) * (two_digits - one_digit) +
-                              (5 + width) * (values.size() - two_digits);
-    const auto size = logical_size();
-    const auto limit = std::min(MaxOutput, this->output_.max_size());
-    // On limit failure the scalar path preserves the exact partial output.
-    if (size > limit || bytes > limit - size) return false;
-    char* dst;
-    if (bytes <= buf_.size() - buf_len_) {
-      dst = buf_.data() + buf_len_;
-      buf_len_ += bytes;
-    } else {
-      // Source storage may itself reference output; keep the normal fallback
-      // in that unusual case rather than invalidate it by growing output.
-      const auto source = std::string_view(
-          reinterpret_cast<const char*>(values.data()), values.size_bytes());
-      if (this->aliases_output(source)) return false;
-      flush();
-      if (bytes <= buf_.size()) {
-        dst = buf_.data();
-        buf_len_ = bytes;
-      } else {
-        this->output_.resize(size + bytes);
-        dst = this->output_.data() + size;
-      }
-    }
     store_le32(dst, static_cast<std::uint32_t>(bytes));
     dst += 4;
     const auto store_value = [](char* p, T value) {
-      if constexpr (width == 4)
+      if constexpr (std::floating_point<T>)
+        store_le64(p, std::bit_cast<std::uint64_t>(static_cast<double>(value)));
+      else if constexpr (width == 4)
         store_le32(p, static_cast<std::uint32_t>(value));
       else
         store_le64(p, static_cast<std::uint64_t>(value));
@@ -555,6 +651,35 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       dst += 5 + width;
     }
     *dst = '\0';
+  }
+  template <std::signed_integral T>
+  auto try_write_indexed_signed_array(std::span<const T> values) -> bool {
+    if (values.size() > writer_detail::kArrayIndexTable.size()) return false;
+    const auto bytes = indexed_bytes<T>(values.size());
+    const auto size = logical_size();
+    const auto limit = std::min(MaxOutput, this->output_.max_size());
+    // On limit failure the scalar path preserves the exact partial output.
+    if (size > limit || bytes > limit - size) return false;
+    char* dst;
+    if (bytes <= buf_.size() - buf_len_) {
+      dst = buf_.data() + buf_len_;
+      buf_len_ += bytes;
+    } else {
+      // Source storage may itself reference output; keep the normal fallback
+      // in that unusual case rather than invalidate it by growing output.
+      const auto source = std::string_view(
+          reinterpret_cast<const char*>(values.data()), values.size_bytes());
+      if (this->aliases_output(source)) return false;
+      flush();
+      if (bytes <= buf_.size()) {
+        dst = buf_.data();
+        buf_len_ = bytes;
+      } else {
+        this->output_.resize(size + bytes);
+        dst = this->output_.data() + size;
+      }
+    }
+    write_fixed_payload(dst, values);
     return true;
   }
   HOSQ_ALWAYS_INLINE auto prefix(unsigned marker) -> bool {
@@ -623,6 +748,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 namespace hosq {
 template <std::size_t D, std::size_t O>
 struct WriterTraits<bson::Writer<D, O>> {
+  using native_record_traits = WriterTraits;
   static constexpr Format format = Format::bson;
   static constexpr bool is_binary_format = true;
   template <StringLiteral Name>
@@ -632,3 +758,13 @@ struct WriterTraits<bson::Writer<D, O>> {
 };
 static_assert(WriterConcept<bson::Writer<>>);
 }  // namespace hosq
+
+namespace hosq::ext {
+template <std::size_t D, auto Step>
+  requires ::hosq::detail::semantic_record::RecordStep<
+      std::remove_cvref_t<decltype(Step)>>
+struct EncodePipeline<bson::Writer<D>, Pipeline<Step>>
+    : ::hosq::detail::semantic_record::EncodeStep<bson::Writer<D>, Step> {
+  using default_pipeline = EncodePipeline;
+};
+}  // namespace hosq::ext

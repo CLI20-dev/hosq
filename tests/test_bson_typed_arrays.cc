@@ -277,4 +277,48 @@ TEST(BsonTypedArrays, DoubleIndexBoundaryPreservesBitsAndRejectsWrongKey) {
   }
 }
 
+TEST(BsonTypedArrays, NativeRecordsMatchFallbackAfterStagedPrefix) {
+  struct Row {
+    types::String<"name"> name;
+    types::Uint64<"id"> id;
+    types::Array<"values", types::value::Int64> values;
+  };
+  struct Document {
+    types::Array<"rows", Elem<scan::object | decode::to<Row> | store::assign,
+                              encode::value>>
+        rows;
+  };
+  for (unsigned mode = 0; mode < 5; ++mode) {
+    Document doc;
+    auto& rows = (*doc.rows).emplace(91);
+    for (auto& row : rows) {
+      *row.name = "日本";
+      *row.id = 42;
+      *row.values = std::vector<std::int64_t>{-5, 11};
+    }
+    if (mode == 1) *rows.back().name = std::string(8192, 'x');
+    if (mode == 2) *rows.back().name = std::string(8192, 'x') + "\xff";
+    if (mode == 3) *rows.back().id = std::numeric_limits<std::uint64_t>::max();
+    if (mode == 4) *rows.back().values = std::vector<std::int64_t>(1001, -1);
+    SCOPED_TRACE(mode);
+    std::string staged, normal;
+    Error actual, expected;
+    {
+      bson::Writer<> writer(staged);
+      (void)encode_into(doc, writer);
+      actual = writer.error();
+    }
+    {
+      // The bounded writer uses the ordinary field-by-field pipeline.
+      bson::Writer<64, 2147483646> writer(normal);
+      (void)encode_into(doc, writer);
+      expected = writer.error();
+    }
+    EXPECT_EQ(staged, normal);
+    EXPECT_EQ(actual.code, expected.code);
+    EXPECT_EQ(actual.path, expected.path);
+    EXPECT_EQ(actual.detail, expected.detail);
+    EXPECT_EQ(actual.offset, expected.offset);
+  }
+}
 }  // namespace
