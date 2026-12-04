@@ -60,7 +60,8 @@ TEST(MessagePackReader, DoubleArraySpanPreservesWidthsMarkersAndTailBounds) {
     const auto* q = start;
     auto got = std::vector<double>{0, 0, 0};
     auto ref = got;
-    const bool result = msgpack::detail::read_double_vector(p, start + size, got);
+    const bool result =
+        msgpack::detail::read_double_vector(p, start + size, got);
     bool expected = true;
     for (auto& v : ref) {
       if (!msgpack::detail::read_double_local(q, start + size, v)) {
@@ -671,9 +672,68 @@ TEST(MsgpackSemantic, ShortStringsUseSameBytesAcrossStagingAndOutputLimits) {
   EXPECT_EQ(partial, msgpack_octets({0x90, 0xc5, 0x0f, 0xfb}) + binary);
 }
 
+TEST(MsgpackSemantic, NativeRecordBatchesMatchStagedBytesAndDiagnostics) {
+  struct Row {
+    types::String<"s", types::alias<"old">> text;
+    types::Bool<"flag"> flag;
+    types::Array<"v", types::value::Float64> samples;
+    types::Array<"n", types::value::Int64> numbers;
+  };
+  using Pipe = std::remove_cv_t<decltype(encode::value)>;
+  static_assert(json::compact_detail::is_record<msgpack::Writer<>, Row, true>());
+  const auto run = []<class W>(auto& rows, std::string& out, bool native) {
+    W w(out);
+    if (native)
+      ext::EncodePipeline<W, Pipe>::encode(rows, w);
+    else
+      (void)detail::encode_native_value(rows, w);
+    if (!w.error()) (void)w.write({0, TokenType::End, 0});
+    return w.error();
+  };
+  for (std::size_t n :
+       {0u, 1u, 15u, 16u, 31u, 32u, 255u, 256u, 4070u, 4096u, 65536u}) {
+    std::vector<Row> rows(4);
+    *rows[1].text = std::string(n, 'x');
+    *rows[1].flag = false;
+    (*rows[2].numbers).emplace();
+    *rows[2].samples =
+        std::vector<double>{-0.0, std::numeric_limits<double>::infinity()};
+    *rows[3].numbers =
+        std::vector<std::int64_t>{-129, -33, 128, INT64_MIN, INT64_MAX};
+    *rows[3].text = "end";
+    auto check = [&]<class W>() {
+      std::string fast, ref;
+      auto f = run.template operator()<W>(rows, fast, true);
+      auto r = run.template operator()<W>(rows, ref, false);
+      EXPECT_EQ(fast, ref);
+      EXPECT_EQ(f.code, r.code);
+      EXPECT_EQ(f.offset, r.offset);
+      EXPECT_EQ(f.detail, r.detail);
+      EXPECT_EQ(f.path, r.path);
+    };
+    check.template operator()<msgpack::Writer<>>();
+    check.template operator()<msgpack::Writer<2>>();
+    check.template operator()<msgpack::Writer<64, 20>>();
+    *rows[3].text = std::string("bad") + static_cast<char>(0xff);
+    check.template operator()<msgpack::Writer<>>();
+  }
+  std::vector<Row> rows(2);
+  *rows[0].text = "alias";
+  *rows[1].text = "other";
+  auto original = rows;
+  std::string snapshot = **rows[0].text;
+  auto ref =
+      run.template operator()<msgpack::Writer<>>(original, snapshot, false);
+  auto result =
+      run.template operator()<msgpack::Writer<>>(rows, **rows[0].text, true);
+  EXPECT_EQ(result.code, ref.code);
+  EXPECT_EQ(**rows[0].text, snapshot);
+}
+
 TEST(MsgpackSemantic, BulkIntegersMatchScalarAcrossWidthAndStagingBoundaries) {
   const auto check = []<class T>(std::initializer_list<T> edges) {
-    for (std::size_t n : std::array<std::size_t, 8>{0, 1, 15, 16, 454, 455, 456, 1024}) {
+    for (std::size_t n :
+         std::array<std::size_t, 8>{0, 1, 15, 16, 454, 455, 456, 1024}) {
       std::vector<T> values;
       for (std::size_t i = 0; i < n; ++i)
         values.push_back(edges.begin()[i % edges.size()]);
@@ -689,8 +749,8 @@ TEST(MsgpackSemantic, BulkIntegersMatchScalarAcrossWidthAndStagingBoundaries) {
   check.operator()<std::int64_t>({INT64_MIN, INT32_MIN, INT16_MIN, -129, -33,
                                   -32, -1, 0, 127, 128, 255, 256, 65536,
                                   INT64_MAX});
-  check.operator()<std::uint64_t>({0, 127, 128, 255, 256, 65535, 65536,
-                                   UINT32_MAX, UINT64_MAX});
+  check.operator()<std::uint64_t>(
+      {0, 127, 128, 255, 256, 65535, 65536, UINT32_MAX, UINT64_MAX});
 }
 
 TEST(MsgpackSemantic, IntegerAcrossStagingAndOutputLimits) {
