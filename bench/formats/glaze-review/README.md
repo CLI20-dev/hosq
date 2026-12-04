@@ -74,14 +74,8 @@ and profiles before calling a small difference a win. A ratio below 1 is
 shorter elapsed time for HOSQ. Rewrite summaries of throughput with the
 corresponding output byte lengths when the writers emit different bytes.
 
-## Review trail
+## Review
 
-- [Original dated read-only source and raw logs](legacy/): prior figures,
-  not a combined read/write study. No warm-object or int64 rows in that study.
-- [Astra review and changes](REVIEW.md): what was fixed, and what remains
-  outside the claims.
-- Each format page links its adapter and special cases; the TOML
-  fresh-result experiment is not a claim about the existing public API.
-
-- [Fixed-revision PR comparison](results/2026-12-04-m3-max-pr43/README.md): all sizes, invocations, paired data, and review caveats.
-- [Pipeline extension inventory](EXTENSIONS.md): new hooks and existing backend specializations.
+- [Review checklist](REVIEW.md): comparison methodology and limitations.
+- [Pipeline extension inventory](EXTENSIONS.md): added hooks and backend specializations.
+- [Shared decimal table](DECIMAL200.md): write-only reproduction.
