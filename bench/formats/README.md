@@ -15,7 +15,9 @@ To include Glaze 9.1.0, configure CMake with
 
 For additional inputs (mixed widths, shuffled keys and Unicode), the
 [Glaze harness](glaze-review/run.sh) uses [generated fixtures](glaze-review/fixtures.py)
-and [side-by-side adapters](glaze-review/formats/):
+and [side-by-side adapters](glaze-review/formats/). It includes
+`sparse-short` (mostly empty, up to four small integers) and
+`long-mixed64` (short rows interleaved with 128–384 mixed-width integers).
 
 ```sh
 python3 -m pip install -r bench/formats/glaze-review/requirements.txt
