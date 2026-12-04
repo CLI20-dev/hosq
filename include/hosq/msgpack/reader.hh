@@ -820,6 +820,47 @@ struct EntryInput<msgpack::Reader<N>> {
     return false;
   }
 
+  // Small schemas with distinct initial bytes need no index table or second
+  // dispatch. Full comparison still verifies every byte of the key.
+  template <class... Entries>
+  static consteval auto distinct_short_keys() -> bool {
+    if constexpr (sizeof...(Entries) == 0 || sizeof...(Entries) > 12)
+      return false;
+    std::array<bool, 256> seen{};
+    constexpr std::array<std::string_view, sizeof...(Entries)> keys{
+        ::hosq::detail::try_base_t<Entries>::key_literal.view()...};
+    for (const auto key : keys) {
+      if (key.empty() || key.size() > 31) return false;
+      const auto c = static_cast<unsigned char>(key.front());
+      if (seen[c]) return false;
+      seen[c] = true;
+    }
+    return true;
+  }
+
+  template <StringLiteral Key>
+  static HOSQ_ALWAYS_INLINE auto short_key_equal(std::string_view key) -> bool {
+    constexpr auto target = Key.view();
+    return key.front() == target.front() && key.size() == target.size() &&
+           std::memcmp(key.data() + 1, target.data() + 1, target.size() - 1) ==
+               0;
+  }
+
+  template <class Ctx, class Value>
+  static HOSQ_COLD_NOINLINE auto decode_projected_value(Value& val,
+                                                        Reader& reader, State& s)
+      -> bool {
+    if (!reader.next_token(s)) return false;
+    if constexpr (std::is_void_v<typename Value::storage_type>) {
+      Ctx ctx{reader, s};
+      val.decode(ctx);
+    } else {
+      Ctx ctx{val.value(), reader, s};
+      val.decode(ctx);
+    }
+    return !s.failure;
+  }
+
   template <bool SkipUnknown = true, class... Entries>
   auto decode_projection_members(std::tuple<Entries&...>& entries,
                                  Reader& reader, State& s) const -> bool {
@@ -831,47 +872,57 @@ struct EntryInput<msgpack::Reader<N>> {
     const auto* end = base + s.input.size();
     std::uint64_t rem = s.frames.back().remaining;
     bool ok = true;
+    auto depth = s.frames.size();
 
-    auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
-      return std::tuple{meta::make_handler<
-          ::hosq::detail::try_base_t<Entries>::key_literal>([&]() -> void {
-        auto& item = std::get<I>(entries);
-        auto& val = ::hosq::detail::EntryAccess::value_elem(item);
-        using Value = std::remove_cvref_t<decltype(val)>;
-        using Ctx =
-            DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
-        if constexpr (std::is_void_v<decltype(val.decode(
-                          std::declval<Ctx&>()))>) {
-          const auto* saved = p;
-          if (try_decode_local(val, p, end, s.frames.size())) {
-            return;
-          }
-          p = saved;
-          s.pos = static_cast<std::size_t>(p - base);
-          s.frames.back().remaining = rem + 1;
-          if (!reader.next_token(s)) {
-            ok = false;
-            return;
-          }
-          if constexpr (std::is_void_v<typename Value::storage_type>) {
-            Ctx ctx{reader, s};
-            val.decode(ctx);
-          } else {
-            Ctx ctx{val.value(), reader, s};
-            val.decode(ctx);
-          }
-          if (s.failure) {
-            ok = false;
-            return;
-          }
-          p = base + s.pos;
-          rem = s.frames.back().remaining;
+    auto member = [&]<std::size_t I>() HOSQ_ALWAYS_INLINE_ATTR {
+      auto& item = std::get<I>(entries);
+      auto& val = ::hosq::detail::EntryAccess::value_elem(item);
+      using Value = std::remove_cvref_t<decltype(val)>;
+      using Ctx =
+          DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
+      if constexpr (std::is_void_v<decltype(val.decode(std::declval<Ctx&>()))>) {
+        const auto* cur = p;
+        if (try_decode_local(val, cur, end, depth)) {
+          p = cur;
           return;
         }
-        ok = false;
-      })...};
-    }(std::index_sequence_for<Entries...>{});
+        s.pos = static_cast<std::size_t>(p - base);
+        s.frames.back().remaining = rem + 1;
+        if (!decode_projected_value<Ctx>(val, reader, s)) {
+          ok = false;
+          return;
+        }
+        p = base + s.pos;
+        rem = s.frames.back().remaining;
+        depth = s.frames.size();
+        return;
+      }
+      ok = false;
+    };
 
+    auto match_member = [&](std::string_view key)
+                            HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      if constexpr (distinct_short_keys<Entries...>()) {
+        if (key.empty()) return false;
+        return [&]<std::size_t... I>(
+                   std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR {
+          return (
+              (short_key_equal<::hosq::detail::try_base_t<Entries>::key_literal>(
+                   key) &&
+               (member.template operator()<I>(), true)) ||
+              ...);
+        }(std::index_sequence_for<Entries...>{});
+      } else {
+        auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
+          return std::tuple{meta::make_handler<
+              ::hosq::detail::try_base_t<Entries>::key_literal>(
+              [&]() HOSQ_ALWAYS_INLINE_ATTR {
+                member.template operator()<I>();
+              })...};
+        }(std::index_sequence_for<Entries...>{});
+        return meta::match(key, handlers);
+      }
+    };
     while (rem >= 2) {
       const auto* key_start = p;
       std::string_view key;
@@ -893,7 +944,7 @@ struct EntryInput<msgpack::Reader<N>> {
         }
       }
       rem -= 2;
-      if (meta::match(key, handlers)) {
+      if (match_member(key)) {
         if (!ok) {
           if (!s.failure) {
             s.pos = static_cast<std::size_t>(key_start - base);
