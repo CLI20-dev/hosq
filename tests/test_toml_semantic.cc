@@ -1097,6 +1097,12 @@ TEST(TomlSemantic, RequiredTypedRecordsPreserveIndexedResultsAndDiagnostics) {
   };
   static_assert(ext::toml_flat_schema<Document>());
   for (const std::string text : {
+           R"(rows=[{id=7,name="a\"b\\c\u03b1"}, {id=8,name="next"}])",
+           R"(rows=[{id=7,name="a\"})",
+           R"(rows=[{id=7,name="\uD800"}])",
+           R"(rows=[{id=7,name="ok",name="dupe"}])",
+           R"(rows=[{id=7,name='''literal
+line'''}])",
            R"("rows" = [{'id' = -4, "name" = "abc"}])",
            "rows=[{id=-4,name='α'}]",
            R"(rows=[{id=-4,name="escaped\n"}, {id=5,name="more"}])",
