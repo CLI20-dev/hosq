@@ -278,8 +278,104 @@ inline auto copy_utf8_sequence(char* out, const char* src, std::size_t remaining
   return true;
 }
 
+// For spans with ordinary UTF-8 and the two byte-preserving JSON escapes,
+// classify 16 bytes at once. Return at a character boundary; the scalar
+// encoder handles controls, short tails, and exact error reporting.
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+// All comparisons are lane-local except the shifted previous bytes. The
+// mask is nonzero when this block cannot be emitted by the fast encoder.
+inline auto json_block_errors(uint8x16_t v, uint8x16_t preceding) {
+  const auto prev = vextq_u8(preceding, v, 15);
+  const auto prev2 = vextq_u8(preceding, v, 14);
+  const auto prev3 = vextq_u8(preceding, v, 13);
+  auto expect = vorrq_u8(vcgeq_u8(prev, vdupq_n_u8(0xc0)),
+                         vorrq_u8(vcgeq_u8(prev2, vdupq_n_u8(0xe0)),
+                                  vcgeq_u8(prev3, vdupq_n_u8(0xf0))));
+  auto bad = veorq_u8(expect,
+                      vceqq_u8(vandq_u8(v, vdupq_n_u8(0xc0)), vdupq_n_u8(0x80)));
+  bad = vorrq_u8(bad, vceqq_u8(vandq_u8(v, vdupq_n_u8(0xfe)), vdupq_n_u8(0xc0)));
+  bad = vorrq_u8(bad, vcgtq_u8(v, vdupq_n_u8(0xf4)));
+  bad = vorrq_u8(bad, vandq_u8(vceqq_u8(prev, vdupq_n_u8(0xe0)),
+                               vcltq_u8(v, vdupq_n_u8(0xa0))));
+  bad = vorrq_u8(bad, vandq_u8(vceqq_u8(prev, vdupq_n_u8(0xed)),
+                               vcgeq_u8(v, vdupq_n_u8(0xa0))));
+  bad = vorrq_u8(bad, vandq_u8(vceqq_u8(prev, vdupq_n_u8(0xf0)),
+                               vcltq_u8(v, vdupq_n_u8(0x90))));
+  bad = vorrq_u8(bad, vandq_u8(vceqq_u8(prev, vdupq_n_u8(0xf4)),
+                               vcgeq_u8(v, vdupq_n_u8(0x90))));
+
+  // Control characters (and DEL, which this writer escapes) are uncommon;
+  // the scalar writer preserves their precise JSON spellings.
+  return vorrq_u8(bad, vorrq_u8(vcltq_u8(v, vdupq_n_u8(0x20)),
+                                vceqq_u8(v, vdupq_n_u8(0x7f))));
+}
+
+inline auto copy_quoted_blocks(char* out, std::string_view& tail,
+                               std::size_t& room) -> char* {
+  const auto* const src = reinterpret_cast<const std::uint8_t*>(tail.data());
+  const auto* p = src;
+  const auto* const end = src + tail.size();
+  char* const limit = out + room;
+  uint8x16_t previous = vdupq_n_u8(0);
+  // For a 16-byte block, the final overlapping 16-byte copy begins at
+  // most 16 bytes into the input and 32 bytes into the output.
+  while (end - p >= 32 && limit - out >= 48) {
+    constexpr unsigned n = 16;
+    const auto v = vld1q_u8(p);
+    if (vmaxvq_u8(json_block_errors(v, previous))) break;
+    const auto esc =
+        vorrq_u8(vceqq_u8(v, vdupq_n_u8('"')), vceqq_u8(v, vdupq_n_u8('\\')));
+    if (!vmaxvq_u8(esc)) {
+      vst1q_u8(reinterpret_cast<uint8_t*>(out), v);
+      out += n;
+    } else {
+      const auto flags = vshrn_n_u16(vreinterpretq_u16_u8(esc), 4);
+      auto mask =
+          vget_lane_u64(vreinterpret_u64_u8(flags), 0) & 0x1111111111111111ULL;
+
+      unsigned from = 0;
+      while (mask) {
+        const auto i = static_cast<unsigned>(std::countr_zero(mask) / 4);
+        const auto len = i - from;
+        // Bytes after the next escape are overwritten by the next store.
+        std::memcpy(out, p + from, 16);
+        out += len;
+        *out++ = '\\';
+        *out++ = static_cast<char>(p[i]);
+        from = i + 1;
+        mask &= mask - 1;
+      }
+      std::memcpy(out, p + from, 16);
+      out += n - from;
+    }
+    previous = v;
+    p += n;
+  }
+  if (p != src) {
+    // If a character straddles the block boundary, give the entire
+    // sequence to the scalar validator. Continuations cannot be escapes.
+    auto* q = p;
+    while (q != src && (q[-1] & 0xc0) == 0x80) --q;
+    if (q != src && q[-1] >= 0xc0) {
+      --q;
+      const auto width = (*q < 0xe0 ? 2 : *q < 0xf0 ? 3 : 4);
+      if (p - q < width) {
+        out -= p - q;
+        p = q;
+      }
+    }
+  }
+  room = static_cast<std::size_t>(limit - out);
+  tail.remove_prefix(static_cast<std::size_t>(p - src));
+  return out;
+}
+#endif
+
 inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room)
     -> char* {
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+  if (tail.size() >= 32) out = copy_quoted_blocks(out, tail, room);
+#endif
   // A JSON escape occupies at most six bytes. A tight window is retried by
   // the caller before the ordinary encoder takes over.
   if (tail.size() > room / 6) return nullptr;
