@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <span>
@@ -120,7 +121,14 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     bool direct_store = false;
     bool next_is_group = false;
     bool verbatim_string = false;
+    // The lookup that set the seen bit also identified the tuple handler.
+    // Preserve its original token span independently of the published token.
+    std::uint8_t stream_key_index = 64;
+    std::size_t stream_key_offset = 0;
+    std::size_t stream_key_length = 0;
   };
+
+  using KeyLookup = auto (*)(std::string_view) noexcept -> std::size_t;
 
  public:
   using detail::NativeReaderAccess::read_semantic;
@@ -146,6 +154,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     std::span<const std::string_view> stream_root_keys;
     std::span<const std::string_view> stream_row_keys;
     std::string_view stream_collection_key;
+    KeyLookup stream_find_root_key = nullptr;
+    KeyLookup stream_find_row_key = nullptr;
+    std::size_t stream_collection_index = absent;
     struct Checkpoint {
       std::size_t cursor = 0;
       std::size_t current = absent;
@@ -384,11 +395,27 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
   // Constant schema keys compare decoded names. decode::string_view continues
   // to expose borrowed raw key/value bytes, consistent with the JSON API.
-  template <class Handlers, class Scan, class Deferred>
-  auto match_const_key(state_type& s, Handlers& handlers, Scan&&, Deferred) const
-      -> bool {
+  template <class Scan, class Deferred, StringLiteral... Keys, class... Fns>
+  auto match_const_key(state_type& s,
+                       std::tuple<meta::Handler<Keys, Fns>...>& handlers,
+                       Scan&&, Deferred) const -> bool {
+    using Metadata = meta::detail::key_metadata<Keys...>;
     if (s.flat.active) {
       if (!s.flat.is_key || s.token.type != TokenType::Scalar) return false;
+      if (s.flat.stream_key_index < sizeof...(Keys) &&
+          s.token.offset == s.flat.stream_key_offset &&
+          s.token.length == s.flat.stream_key_length) {
+        const auto schema = s.flat.phase == FlatPhase::root_value
+                                ? s.stream_root_keys
+                                : s.stream_row_keys;
+        if (schema.size() == sizeof...(Keys) &&
+            schema.data() == Metadata::keys.data()) {
+          meta::detail::no_commit commit;
+          return meta::detail::invoke_index<Metadata>(
+              s.flat.stream_key_index, handlers, commit,
+              std::index_sequence_for<Fns...>{});
+        }
+      }
       return meta::match(s.input.substr(s.token.offset, s.token.length),
                          handlers);
     }
@@ -441,6 +468,18 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
     return prepare_flat_inline_stream(s, input, root_keys, row_keys,
                                       collection_key, false);
+  }
+
+  template <class RootKeys, class RowKeys>
+  auto prepare_ordinary_stream(state_type& s, input_type input,
+                               std::string_view collection_key) const -> bool {
+    if (!prepare_ordinary_stream(s, input, RootKeys::keys, RowKeys::keys,
+                                 collection_key))
+      return false;
+    s.stream_find_root_key = stream_key_lookup<RootKeys>;
+    s.stream_find_row_key = stream_key_lookup<RowKeys>;
+    s.stream_collection_index = stream_key_lookup<RootKeys>(collection_key);
+    return true;
   }
 
   // Preflight the full wire before any user type is constructed. This proof
@@ -829,13 +868,16 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
 
  private:
+  static constexpr auto bare_stream_key_char(unsigned char c) -> bool {
+    return ((c | 0x20U) - 'a' <= 'z' - 'a') ||
+           (c - 0U - '0' <= 9) || c == '_' || c == '-';
+  }
+
   static auto flat_key(state_type& s) -> std::string_view {
     whitespace(s, false);
     const auto start = s.pos;
     while (s.pos < s.input.size()) {
-      const auto c = s.input[s.pos];
-      if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-            (c >= '0' && c <= '9') || c == '_' || c == '-'))
+      if (!bare_stream_key_char(static_cast<unsigned char>(s.input[s.pos])))
         break;
       ++s.pos;
     }
@@ -970,24 +1012,75 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     indexed.stream_root_keys = s.stream_root_keys;
     indexed.stream_row_keys = s.stream_row_keys;
     indexed.stream_collection_key = s.stream_collection_key;
+    indexed.stream_find_root_key = s.stream_find_root_key;
+    indexed.stream_find_row_key = s.stream_find_row_key;
+    indexed.stream_collection_index = s.stream_collection_index;
     s = std::move(indexed);
     return next_token_impl(s);
   }
 
+  template <class Metadata>
+  static auto stream_key_lookup(std::string_view key) noexcept -> std::size_t {
+    return meta::detail::find_index<-1, Metadata, 0, Metadata::keys.size()>(key);
+  }
+
   static auto track_stream_key(state_type& s, std::string_view key, bool root)
       -> bool {
-    const auto keys = root ? s.stream_root_keys : s.stream_row_keys;
-    auto& seen = root ? s.flat.seen_root : s.flat.seen_row;
-    for (std::size_t i = 0; i < keys.size(); ++i) {
-      if (keys[i] != key) continue;
-      const auto bit = std::uint64_t{1} << i;
-      if ((seen & bit) != 0)
-        return fail(s, ErrorCode::duplicate_member, "duplicate TOML key");
-      seen |= bit;
-      if (root) s.flat.next_is_group = key == s.stream_collection_key;
-      return true;
+    const auto lookup = root ? s.stream_find_root_key : s.stream_find_row_key;
+    std::size_t index;
+    if (lookup != nullptr) {
+      index = lookup(key);
+    } else {
+      // The private experiment admits runtime key lists.
+      const auto keys = root ? s.stream_root_keys : s.stream_row_keys;
+      const auto found = std::ranges::find(keys, key);
+      index = found == keys.end() ? absent : found - keys.begin();
     }
-    return fail(s, ErrorCode::unknown_member, "unknown TOML stream key");
+    if (index == absent)
+      return fail(s, ErrorCode::unknown_member, "unknown TOML stream key");
+    auto& seen = root ? s.flat.seen_root : s.flat.seen_row;
+    const auto bit = std::uint64_t{1} << index;
+    if ((seen & bit) != 0)
+      return fail(s, ErrorCode::duplicate_member, "duplicate TOML key");
+    seen |= bit;
+    if (lookup != nullptr) {
+      s.flat.stream_key_index = static_cast<std::uint8_t>(index);
+      s.flat.stream_key_offset = s.token.offset;
+      s.flat.stream_key_length = s.token.length;
+    }
+    if (root)
+      s.flat.next_is_group = lookup != nullptr
+                                ? index == s.stream_collection_index
+                                : key == s.stream_collection_key;
+    return true;
+  }
+
+  HOSQ_ALWAYS_INLINE static auto advance_horizontal(std::string_view in,
+                                                    std::size_t pos)
+      -> std::size_t {
+    while (pos < in.size() && (in[pos] == ' ' || in[pos] == '\t')) ++pos;
+    return pos;
+  }
+
+  // Scan the bare key and its assignment delimiter without publishing
+  // intermediate cursor positions or crossing the general whitespace scanner.
+  // A nonmatch lets the ordinary reader supply full syntax and diagnostics.
+  HOSQ_ALWAYS_INLINE static auto flat_stream_assignment(state_type& s,
+                                                         std::size_t pos,
+                                                         bool root) -> bool {
+    const auto in = s.input;
+    const auto start = advance_horizontal(in, pos);
+    auto end = start;
+    while (end < in.size() &&
+           bare_stream_key_char(static_cast<unsigned char>(in[end])))
+      ++end;
+    if (end == start) return false;
+    pos = advance_horizontal(in, end);
+    if (pos == in.size() || in[pos] != '=') return false;
+    s.pos = advance_horizontal(in, pos + 1);
+    s.token = {start, end - start, TokenType::Scalar,
+               static_cast<std::uint8_t>(detail::NativeContext::string)};
+    return track_stream_key(s, in.substr(start, end - start), root);
   }
 
   static auto flat_next(state_type& s) -> bool {
@@ -1000,6 +1093,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     s.scalar = {};
     s.flat.is_key = false;
     s.flat.verbatim_string = false;
+    s.flat.stream_key_index = 64;
     switch (s.flat.phase) {
       case FlatPhase::root_begin:
         return emit(0, TokenType::ObjectBegin, FlatPhase::root_key);
@@ -1019,14 +1113,16 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           return emit(s.input.size(), TokenType::ObjectEnd,
                       FlatPhase::row_begin);
         } else {
-          const auto key = flat_key(s);
-          if (key.empty()) return false;
-          if (s.flat.single_pass && !track_stream_key(s, key, root))
-            return false;
-          whitespace(s, false);
-          if (!at(s, '=')) return false;
-          ++s.pos;
-          whitespace(s, false);
+          if (s.flat.single_pass) {
+            if (!flat_stream_assignment(s, s.pos, root)) return false;
+          } else {
+            const auto key = flat_key(s);
+            if (key.empty()) return false;
+            whitespace(s, false);
+            if (!at(s, '=')) return false;
+            ++s.pos;
+            whitespace(s, false);
+          }
           s.flat.phase = root ? FlatPhase::root_value : FlatPhase::row_value;
         }
         s.flat.is_key = true;
@@ -1076,6 +1172,23 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       }
       case FlatPhase::inline_key:
       case FlatPhase::inline_member: {
+        if (s.flat.single_pass) {
+          const auto in = s.input;
+          auto pos = advance_horizontal(in, s.pos);
+          if (pos == in.size()) return false;
+          if (in[pos] == '}') {
+            s.pos = pos + 1;
+            return emit(pos, TokenType::ObjectEnd, FlatPhase::inline_tail);
+          }
+          if (s.flat.phase == FlatPhase::inline_member) {
+            if (in[pos] != ',') return false;
+            ++pos;
+          }
+          if (!flat_stream_assignment(s, pos, false)) return false;
+          s.flat.phase = FlatPhase::inline_value;
+          s.flat.is_key = true;
+          return true;
+        }
         whitespace(s, false);
         if (at(s, '}'))
           return emit(s.pos++, TokenType::ObjectEnd, FlatPhase::inline_tail);
@@ -1085,7 +1198,6 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         }
         const auto key = flat_key(s);
         if (key.empty()) return false;
-        if (s.flat.single_pass && !track_stream_key(s, key, false)) return false;
         whitespace(s, false);
         if (!at(s, '=')) return false;
         ++s.pos;
@@ -1955,9 +2067,8 @@ struct EntryInput<toml::Reader<N>> {
           (std::size_t{0} + ... +
            std::size_t(toml_flat_collection_field<Field>()));
       if constexpr (group_count == 1 && sizeof...(Field) <= 64) {
-        static constexpr std::array root_keys{
-            detail::try_base_t<std::remove_cvref_t<Field>>::key_literal
-                .view()...};
+        using RootKeys = meta::detail::key_metadata<
+            detail::try_base_t<std::remove_cvref_t<Field>>::key_literal...>;
         const auto try_one = [&]<class F>() -> bool {
           if constexpr (toml_flat_collection_field<F>()) {
             using E = detail::try_base_t<std::remove_cvref_t<F>>;
@@ -1966,12 +2077,10 @@ struct EntryInput<toml::Reader<N>> {
             using RFields = decltype(detail::as_tuple(std::declval<Row&>()));
             return [&]<class... RF>(std::tuple<RF...>*) -> bool {
               if constexpr (sizeof...(RF) <= 64) {
-                static constexpr std::array<std::string_view, sizeof...(RF)>
-                    row_keys{
-                        detail::try_base_t<std::remove_cvref_t<RF>>::key_literal
-                            .view()...};
-                return reader.prepare_ordinary_stream(s, in, root_keys, row_keys,
-                                                      E::key_literal.view());
+                using RowKeys = meta::detail::key_metadata<
+                    detail::try_base_t<std::remove_cvref_t<RF>>::key_literal...>;
+                return reader.template prepare_ordinary_stream<RootKeys, RowKeys>(
+                    s, in, E::key_literal.view());
               }
               return false;
             }(static_cast<RFields*>(nullptr));

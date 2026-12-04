@@ -668,6 +668,69 @@ TEST(TomlSemantic, OrdinaryApiStreamsOnlyMechanicallyEligibleSchemas) {
   EXPECT_TRUE(state.events.empty());
 }
 
+TEST(TomlSemantic, OrdinaryStreamKeyWitnessRejectsChangedSpanAndHandlerOrder) {
+  constexpr auto input =
+      std::string_view{"rows=[{label = 'first', id = 7, values = [2]}]"};
+  FlatReader reader;
+  FlatReader::state_type state;
+  ASSERT_TRUE(ext::EntryInput<FlatReader>{}.prepare_document<PlainRows>(
+      reader, state, input));
+  do {
+    ASSERT_TRUE(reader.next_token(state));
+    ASSERT_NE(state.token.type, TokenType::End);
+  } while (state.token.offset != input.find("label"));
+  const auto checkpoint = state.checkpoint();
+
+  int selected = 0;
+  auto id = meta::make_handler<"id">([&] { selected = 1; });
+  auto label = meta::make_handler<"label">([&] { selected = 2; });
+  auto values = meta::make_handler<"values">([&] { selected = 3; });
+  auto exact = std::tuple{id, label, values};
+  auto permuted = std::tuple{id, values, label};
+  const auto unused = [] {};
+  ASSERT_TRUE(reader.match_const_key(state, exact, unused, std::false_type{}));
+  EXPECT_EQ(selected, 2);
+  selected = 0;
+  ASSERT_TRUE(
+      reader.match_const_key(state, permuted, unused, std::false_type{}));
+  EXPECT_EQ(selected, 2);
+
+  state.token.length = 2;  // Same logical cursor, edited published token.
+  EXPECT_FALSE(reader.match_const_key(state, exact, unused, std::false_type{}));
+  ASSERT_TRUE(reader.next_token(state));
+  state.rollback(checkpoint);
+  selected = 0;
+  EXPECT_TRUE(reader.match_const_key(state, exact, unused, std::false_type{}));
+  EXPECT_EQ(selected, 2);
+}
+
+TEST(TomlSemantic, OrdinaryStreamKeyLookupKeepsExactIdentityAndDuplicates) {
+  using Row = FlatRow<types::Try<types::Int32<"id">>>;
+  for (const std::string_view input :
+       {"rows=[{values=[9,4],label='ok',id=17}]\nversion='v1'",
+        "rows=[{label='one','label'='two'}]",
+        "rows=[{id=3,unknown=1}]", "rows=[{id=3,id=4}]",
+        "rows=[{id=3}]\nrows=[]",
+        "version='foo'\nrows=[{id=1}]\n[version]\nextra=0"}) {
+    SCOPED_TRACE(input);
+    FlatDocument<Row> actual, reference;
+    const auto first = decode_document_into<FlatReader>(actual, input);
+    const auto second = decode_into<FlatReader>(reference, input);
+    ASSERT_EQ(first.code, second.code);
+    EXPECT_EQ(first.offset, second.offset);
+    EXPECT_EQ(first.detail, second.detail);
+    EXPECT_EQ(first.path, second.path);
+    if (first.is_ok()) {
+      EXPECT_EQ(*actual.version, *reference.version);
+      ASSERT_EQ(actual.rows->size(), 1U);
+      ASSERT_EQ(reference.rows->size(), 1U);
+      EXPECT_EQ(*actual.rows->front().id, *reference.rows->front().id);
+      EXPECT_EQ(*actual.rows->front().label, *reference.rows->front().label);
+      EXPECT_EQ(*actual.rows->front().values, *reference.rows->front().values);
+    }
+  }
+}
+
 TEST(TomlSemantic, OrdinaryInlineIntegerArrayKeepsColdSyntaxAndSpeculation) {
   constexpr std::string_view input =
       "version='v1'\nrows=[{id=1,values=[0, 0x10, # a comment\r\n"
