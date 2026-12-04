@@ -521,14 +521,14 @@ struct EntryInput<flexbuffers::Reader<N>> {
       return false;
     };
 
-    if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::value) {
+    if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
       if (ftype != 5) return false;
       std::string_view sv;
       if (!flexbuffers::detail::read_string_at(base, pos, parent_w, child_w,
                                                size, sv))
         return false;
       if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
-      if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::is_once) {
+      if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once) {
         if (value.value().has_value()) return false;
         value.value().emplace(sv.data(), sv.size());
       } else {
@@ -723,20 +723,6 @@ struct EntryInput<flexbuffers::Reader<N>> {
         if (!read_double(v)) return false;
         if (value.value().has_value()) return false;
         value.value().emplace(v);
-        return true;
-      } else if constexpr (std::same_as<Dec,
-                                        Pipeline<scan::detail::ScanScalar{},
-                                                 decode::detail::ScalarCodecImpl<
-                                                     std::string>{},
-                                                 store::detail::OnceImpl{}>>) {
-        if (ftype != 5) return false;
-        std::string_view sv;
-        if (!flexbuffers::detail::read_string_at(base, pos, parent_w, child_w,
-                                                 size, sv))
-          return false;
-        if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
-        if (value.value().has_value()) return false;
-        value.value().emplace(sv.data(), sv.size());
         return true;
       } else if constexpr (std::same_as<
                                Dec, Pipeline<scan::detail::ScanScalar{},
