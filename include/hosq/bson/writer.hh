@@ -197,7 +197,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if constexpr (std::signed_integral<T>) {
       // Signed destinations choose one wire width at compile time. Short
       // arrays can be staged in place with a single checked span.
-      if (try_write_small_signed_array(values)) return after_value();
+      if (try_write_indexed_signed_array(values)) return after_value();
     }
     const auto start = logical_size();
     if (!put_le32(0)) return false;
@@ -480,23 +480,38 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     return put_bytes_slow(tmp, bytes);
   }
   template <std::signed_integral T>
-  auto try_write_small_signed_array(std::span<const T> values) -> bool {
-    if (values.size() > 100) return false;
+  auto try_write_indexed_signed_array(std::span<const T> values) -> bool {
+    if (values.size() > writer_detail::kArrayIndexTable.size()) return false;
     constexpr std::size_t width = sizeof(T) <= 4 ? 4 : 8;
     constexpr char marker = width == 4 ? '\x10' : '\x12';
-    const std::size_t one_digit = values.size() < 10 ? values.size() : 10;
-    const std::size_t bytes =
-        5 + (3 + width) * one_digit + (4 + width) * (values.size() - one_digit);
+    const auto one_digit = std::min<std::size_t>(values.size(), 10);
+    const auto two_digits = std::min<std::size_t>(values.size(), 100);
+    const std::size_t bytes = 5 + (3 + width) * one_digit +
+                              (4 + width) * (two_digits - one_digit) +
+                              (5 + width) * (values.size() - two_digits);
     const auto size = logical_size();
-    const auto limit = MaxOutput < this->output_.max_size()
-                           ? MaxOutput
-                           : this->output_.max_size();
-    // Do not advance or fail here: the usual path has specific partial-output
-    // behavior if the next item crosses the staging or output limit.
-    if (size > limit || bytes > limit - size || bytes > buf_.size() - buf_len_)
-      return false;
-
-    auto* dst = buf_.data() + buf_len_;
+    const auto limit = std::min(MaxOutput, this->output_.max_size());
+    // On limit failure the scalar path preserves the exact partial output.
+    if (size > limit || bytes > limit - size) return false;
+    char* dst;
+    if (bytes <= buf_.size() - buf_len_) {
+      dst = buf_.data() + buf_len_;
+      buf_len_ += bytes;
+    } else {
+      // Source storage may itself reference output; keep the normal fallback
+      // in that unusual case rather than invalidate it by growing output.
+      const auto source = std::string_view(
+          reinterpret_cast<const char*>(values.data()), values.size_bytes());
+      if (this->aliases_output(source)) return false;
+      flush();
+      if (bytes <= buf_.size()) {
+        dst = buf_.data();
+        buf_len_ = bytes;
+      } else {
+        this->output_.resize(size + bytes);
+        dst = this->output_.data() + size;
+      }
+    }
     store_le32(dst, static_cast<std::uint32_t>(bytes));
     dst += 4;
     const auto store_value = [](char* p, T value) {
@@ -512,14 +527,19 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       store_value(dst + 3, values[i]);
       dst += 3 + width;
     }
-    for (std::size_t i = one_digit; i < values.size(); ++i) {
+    for (std::size_t i = one_digit; i < two_digits; ++i) {
       dst[0] = marker;
       std::memcpy(dst + 1, writer_detail::kArrayIndexTable[i].text, 3);
       store_value(dst + 4, values[i]);
       dst += 4 + width;
     }
+    for (std::size_t i = two_digits; i < values.size(); ++i) {
+      dst[0] = marker;
+      std::memcpy(dst + 1, writer_detail::kArrayIndexTable[i].text, 4);
+      store_value(dst + 5, values[i]);
+      dst += 5 + width;
+    }
     *dst = '\0';
-    buf_len_ += bytes;
     return true;
   }
   auto prefix(unsigned marker) -> bool {
