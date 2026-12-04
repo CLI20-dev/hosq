@@ -54,19 +54,24 @@ inline auto load_be(const unsigned char* p, unsigned n) noexcept
 }
 
 // RFC 8949 Appendix D half-precision IEEE-754 float16 decode.
-inline auto decode_half(std::uint16_t half) noexcept -> double {
-  const int exp = (half >> 10) & 0x1f;
-  const int mant = half & 0x3ff;
-  double val = 0.0;
-  if (exp == 0) {
-    val = std::ldexp(static_cast<double>(mant), -24);
-  } else if (exp != 31) {
-    val = std::ldexp(static_cast<double>(mant + 1024), exp - 25);
-  } else {
-    val = mant == 0 ? std::numeric_limits<double>::infinity()
-                    : std::numeric_limits<double>::quiet_NaN();
+[[gnu::noinline]] inline auto decode_half(std::uint16_t half) noexcept -> double {
+  const unsigned exponent = (half >> 10) & 31;
+  const unsigned fraction = half & 1023;
+  const auto sign = static_cast<std::uint64_t>(half >> 15) << 63;
+  if (exponent == 0) {
+    // The smallest binary16 subnormal is exactly 2^-24.
+    const double value = static_cast<double>(fraction) * 0x1p-24;
+    return sign ? -value : value;
   }
-  return (half & 0x8000u) ? -val : val;
+  // Widen a normal by rebiasing its exponent (1023 - 15). Preserve the
+  // existing canonical quiet NaN and its sign, rather than its payload.
+  const auto magnitude = exponent == 31
+      ? std::bit_cast<std::uint64_t>(fraction == 0
+                                        ? std::numeric_limits<double>::infinity()
+                                        : std::numeric_limits<double>::quiet_NaN())
+      : (static_cast<std::uint64_t>(exponent + 1008) << 52) |
+            (static_cast<std::uint64_t>(fraction) << 42);
+  return std::bit_cast<double>(sign | magnitude);
 }
 
 HOSQ_ALWAYS_INLINE auto read_arg(const unsigned char*& p,
@@ -166,7 +171,7 @@ HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
   return true;
 }
 
-inline auto read_double_local(const unsigned char*& p, const unsigned char* end,
+HOSQ_ALWAYS_INLINE auto read_double_local(const unsigned char*& p, const unsigned char* end,
                               double& out) noexcept -> bool {
   if (p >= end) return false;
   const unsigned ib = *p;
