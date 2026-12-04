@@ -31,6 +31,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     std::size_t payload = 0;
     std::size_t next_sibling = absent;
     bool is_member = false;
+    // For an owned TOML string, the validated content span can be copied
+    // verbatim unless the lexer encountered an escape or CRLF normalization.
+    bool verbatim_string = false;
   };
   struct Container {
     std::size_t first_child = absent;
@@ -249,6 +252,16 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       output = s.input.substr(s.token.offset, s.token.length);
       return true;
     }
+    if (!s.flat.active) {
+      // The index owns the canonical span; the published current token can
+      // be modified by other pipeline stages. Extra terminal quotes in a
+      // multiline value are included in its content span.
+      const auto& token = s.nodes[s.current].token;
+      const auto prefix = token.offset - start;
+      const auto closing = prefix >= 3 ? 3U : 1U;
+      output = s.input.substr(start, prefix + token.length + closing);
+      return true;
+    }
     string_codec::Cursor cursor{s.input, start};
     if (!string_codec::parse(cursor)) {
       detail::report_reader_error(*this, s, cursor.failure);
@@ -279,10 +292,15 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       output = s.member_data(s.current).key;
       return true;
     }
-    state_type cursor;
-    cursor.input = s.input;
-    cursor.pos = s.flat.active ? s.flat.value_start : s.nodes[s.current].payload;
-    if (!string(cursor, &output)) {
+    if (!s.flat.active && s.nodes[s.current].verbatim_string) {
+      const auto& token = s.nodes[s.current].token;
+      output.assign(s.input.substr(token.offset, token.length));
+      return true;
+    }
+    const auto start =
+        s.flat.active ? s.flat.value_start : s.nodes[s.current].payload;
+    string_codec::Cursor cursor{s.input, start};
+    if (!string_codec::parse(cursor, &output)) {
       output.clear();
       detail::report_reader_error(*this, s, cursor.failure);
       return false;
@@ -926,11 +944,12 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     return true;
   }
   static auto string(state_type& s, std::string* decoded = nullptr,
-                     bool is_key = false) -> bool {
+                     bool is_key = false, bool* verbatim = nullptr) -> bool {
     string_codec::Cursor cursor{s.input, s.pos};
     const bool valid = string_codec::parse(cursor, decoded, is_key);
     s.pos = cursor.pos;
     if (!valid) return fail(s, cursor.failure.code, cursor.failure.detail);
+    if (verbatim != nullptr) *verbatim = cursor.verbatim;
     s.token = cursor.token;
     s.token.context = static_cast<std::uint8_t>(detail::NativeContext::string);
     return true;
@@ -1102,10 +1121,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         return false;
     }
   }
-  static auto parse_leaf(state_type& s, std::size_t start) -> bool {
+  static auto parse_leaf(state_type& s, std::size_t start,
+                         bool* verbatim = nullptr) -> bool {
     using C = detail::NativeContext;
     if (at(s, '"') || at(s, '\'')) {
-      if (!string(s)) return false;
+      if (!string(s, nullptr, false, verbatim)) return false;
     } else {
       while (s.pos < s.input.size() && !scalar_delimiter(s.input[s.pos]))
         ++s.pos;
@@ -1243,8 +1263,10 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
             s.container(i).sealed = true;
       return node;
     }
-    if (!parse_leaf(s, start)) return absent;
+    bool verbatim = false;
+    if (!parse_leaf(s, start, &verbatim)) return absent;
     Node node;
+    node.verbatim_string = verbatim;
     node.token = s.token;
     node.scalar = s.scalar;
     node.payload = start;
