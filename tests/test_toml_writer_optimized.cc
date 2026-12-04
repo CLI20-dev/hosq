@@ -154,5 +154,115 @@ TEST(TomlWriterOptimized, WideIntsKeepEquivalentOutputAtEveryCapacity) {
   }
 }
 
+struct TomlRecord {
+  Try<types::String<"name">> name;
+  Try<types::Array<"items", types::value::Int64>> items;
+};
+
+template <class Row>
+using RecordRows =
+    Elem<scan::array | decode::collect<scan::object | decode::to<Row>> |
+             store::assign,
+         encode::value>;
+
+// Compare both successful bytes and the exact partial output/error left by
+// the native per-row encoder. The outer array starts inside a root table.
+template <size_t Depth>
+void check_record_rows(RecordRows<TomlRecord>& rows) {
+  std::string fast, native;
+  toml::Writer<Depth> w(fast), oracle(native);
+  begin_value(w);
+  begin_value(oracle);
+  using Pipe = typename RecordRows<TomlRecord>::encoder_type;
+  EncodeContext<typename RecordRows<TomlRecord>::storage_type, decltype(w)> ctx{
+      rows.value(), w};
+  detail::invoke_stored_encoder<Pipe>(rows.value(), ctx);
+  (void)detail::encode_native_value(rows.value(), oracle);
+  EXPECT_EQ(w.error().code, oracle.error().code);
+  EXPECT_EQ(w.error().offset, oracle.error().offset);
+  EXPECT_EQ(w.error().path, oracle.error().path);
+  EXPECT_EQ(fast, native);
+}
+
+// NOLINTNEXTLINE(modernize-use-trailing-return-type)
+TEST(TomlWriterOptimized, RecordBatchRetainsEscapesBoundsDepthAndErrorPath) {
+  RecordRows<TomlRecord> rows;
+  for (const auto length : {0U, 12U, 1400U, 7U}) {
+    auto& r = rows.value().emplace_back();
+    *r.name = length == 12 ? "non-ASCII α \"quoted\"" : "plain";
+    *r.items = std::vector<std::int64_t>(
+        length, std::numeric_limits<std::int64_t>::min());
+  }
+  check_record_rows<64>(rows);
+  check_record_rows<3>(rows);
+  *rows.value().back().name = std::string(1, static_cast<char>(0xff));
+  check_record_rows<64>(rows);
+}
+
+// NOLINTNEXTLINE(modernize-use-trailing-return-type)
+TEST(TomlWriterOptimized, TypedRecordArraysAlsoUseExactElementSemantics) {
+  using E =
+      Elem<scan::object | decode::to<TomlRecord> | store::assign, encode::value>;
+  struct Doc {
+    types::Array<"rows", E> rows;
+  };
+  Doc doc;
+  auto& row = (*doc.rows).emplace().emplace_back();
+  *row.name = "plain";
+  *row.items = std::vector<std::int64_t>{-1, 2};
+  std::string output;
+  toml::Writer writer(output);
+  ASSERT_TRUE(encode_into(doc, writer));
+  EXPECT_EQ(output, R"("rows" = [{"name" = "plain", "items" = [-1, 2]}])"
+                    "\n");
+}
+
+struct CountExplicitFieldWrites {
+  static inline int calls = 0;
+  auto operator()(std::int32_t value) const -> std::int32_t {
+    ++calls;
+    return value + 1;
+  }
+};
+// NOLINTNEXTLINE(modernize-use-trailing-return-type)
+TEST(TomlWriterOptimized, RecordsDoNotBypassCustomElementPipeline) {
+  using Custom =
+      Elem<scan::scalar | decode::number<std::int32_t> | store::assign,
+           step<CountExplicitFieldWrites> | encode::value>;
+  struct Row {
+    Try<types::Array<"items", Custom>> items;
+  };
+  struct Doc {
+    Entry<Key<"rows">, RecordRows<Row>> rows;
+  };
+  Doc doc;
+  *doc.rows->emplace_back().items = std::vector<std::int32_t>{1, 4};
+  std::string out;
+  toml::Writer writer(out);
+  CountExplicitFieldWrites::calls = 0;
+  ASSERT_TRUE(encode_into(doc, writer));
+  EXPECT_EQ(CountExplicitFieldWrites::calls, 2);
+  EXPECT_EQ(out, "\"rows\" = [{\"items\" = [2, 5]}]\n");
+}
+
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+// NOLINTNEXTLINE(modernize-use-trailing-return-type)
+TEST(TomlWriterOptimized, RecordSourceCanOwnTheDestinationString) {
+  RecordRows<TomlRecord> rows;
+  auto& r = rows.value().emplace_back();
+  *r.name = "start";
+  *r.items = std::vector<std::int64_t>{-1, 2};
+  auto& output = r.name->value();
+  toml::Writer writer(output);
+  begin_value(writer);
+  const auto prefix = output;
+  ext::EncodePipeline<decltype(writer), typename decltype(rows)::encoder_type>::
+      encode(rows.value(), writer);
+  EXPECT_FALSE(writer.error());
+  EXPECT_EQ(output, prefix + "[{\"name\" = " + detail::quoted_string(prefix) +
+                        ", \"items\" = [-1, 2]}]\n");
+}
+#endif
 }  // namespace
 }  // namespace hosq
