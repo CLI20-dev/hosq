@@ -916,6 +916,45 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode>> {
     return true;
   }
 
+  template <class T, bool Floating>
+  static HOSQ_ALWAYS_INLINE auto try_parse_typed_number(
+      const char* first, const char* end, T& out, const char*& parsed_end)
+      -> bool {
+    if constexpr (!Floating) {
+      if (first >= end) return false;
+      const bool negative = *first == '-';
+      if constexpr (std::unsigned_integral<T>) {
+        if (negative) return false;
+      }
+      const char* digits = first + negative;
+      if (digits >= end) return false;
+      if (*digits == '0') {
+        if (digits + 1 < end &&
+            !(json::detail::fast_byte_classes[static_cast<unsigned char>(
+                  digits[1])] &
+              2))
+          return false;
+        out = 0;
+        parsed_end = digits + 1;
+        return true;
+      }
+      if (*digits < '1' || *digits > '9') return false;
+      T val{};
+      const auto res = parse_number(first, end, val);
+      if (res.ec != std::errc{}) return false;
+      const char* q = res.ptr;
+      if (q < end &&
+          !(json::detail::fast_byte_classes[static_cast<unsigned char>(*q)] & 2))
+        return false;
+      out = val;
+      parsed_end = q;
+      return true;
+    } else if constexpr (std::same_as<T, double>) {
+      return try_read_binary64(first, end, out, parsed_end);
+    }
+    return false;
+  }
+
   // The adjacent scalar scan + numeric decode can use from_chars' end
   // pointer as the token boundary. No preliminary scalar-length pass is needed.
   // Resolved tokens, invalid prefixes and escapes keep the original path so
@@ -2612,45 +2651,6 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
     return true;
   }
 
-  template <class T, bool Floating>
-  static HOSQ_ALWAYS_INLINE auto try_parse_typed_number_local(
-      const char* first, const char* end, T& out, const char*& parsed_end)
-      -> bool {
-    if constexpr (!Floating) {
-      if (first >= end) return false;
-      const bool negative = *first == '-';
-      if constexpr (std::unsigned_integral<T>) {
-        if (negative) return false;
-      }
-      const char* digits = first + negative;
-      if (digits >= end) return false;
-      if (*digits == '0') {
-        if (digits + 1 < end &&
-            !(json::detail::fast_byte_classes[static_cast<unsigned char>(
-                  digits[1])] &
-              2))
-          return false;
-        out = 0;
-        parsed_end = digits + 1;
-        return true;
-      }
-      if (*digits < '1' || *digits > '9') return false;
-      T val{};
-      const auto res = Reader::parse_number(first, end, val);
-      if (res.ec != std::errc{}) return false;
-      const char* q = res.ptr;
-      if (q < end &&
-          !(json::detail::fast_byte_classes[static_cast<unsigned char>(*q)] & 2))
-        return false;
-      out = val;
-      parsed_end = q;
-      return true;
-    } else if constexpr (std::same_as<T, double>) {
-      return Reader::try_read_binary64(first, end, out, parsed_end);
-    }
-    return false;
-  }
-
   template <class Value>
   static HOSQ_ALWAYS_INLINE auto try_decode_local_value(Value& value,
                                                         const char*& p,
@@ -2729,7 +2729,8 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
       if (p >= end || *p == '"') return false;
       T parsed{};
       const char* parsed_end = nullptr;
-      if (!try_parse_typed_number_local<T, Floating>(p, end, parsed, parsed_end))
+      if (!Reader::template try_parse_typed_number<T, Floating>(
+              p, end, parsed, parsed_end))
         return false;
       if (!store_local<LocalValueTraits<Pipe>::is_once>(value.storage(), parsed))
         return false;
@@ -2796,8 +2797,8 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
         for (;;) {
           T val{};
           const char* parsed_end = nullptr;
-          if (!try_parse_typed_number_local<T, Floating>(q, end, val,
-                                                         parsed_end))
+          if (!Reader::template try_parse_typed_number<T, Floating>(
+                  q, end, val, parsed_end))
             return false;
           if (prefix_size < prefix.size()) {
             prefix[prefix_size++] = val;
@@ -3268,46 +3269,6 @@ struct DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode>>
   using input_type = json::detail::ScalarInput<Reader>;
   using json::detail::SemanticScalarCodec::operator();
 
-  template <class T, bool Floating>
-  static HOSQ_ALWAYS_INLINE auto try_parse_typed_number(const char* first,
-                                                        const char* end, T& out,
-                                                        const char*& parsed_end)
-      -> bool {
-    if constexpr (!Floating) {
-      if (first >= end) return false;
-      const bool negative = *first == '-';
-      if constexpr (std::unsigned_integral<T>) {
-        if (negative) return false;
-      }
-      const char* digits = first + negative;
-      if (digits >= end) return false;
-      if (*digits == '0') {
-        if (digits + 1 < end &&
-            !(json::detail::fast_byte_classes[static_cast<unsigned char>(
-                  digits[1])] &
-              2))
-          return false;
-        out = 0;
-        parsed_end = digits + 1;
-        return true;
-      }
-      if (*digits < '1' || *digits > '9') return false;
-      T val{};
-      const auto res = Reader::parse_number(first, end, val);
-      if (res.ec != std::errc{}) return false;
-      const char* p = res.ptr;
-      if (p < end &&
-          !(json::detail::fast_byte_classes[static_cast<unsigned char>(*p)] & 2))
-        return false;
-      out = val;
-      parsed_end = p;
-      return true;
-    } else if constexpr (std::same_as<T, double>) {
-      return Reader::try_read_binary64(first, end, out, parsed_end);
-    }
-    return false;
-  }
-
   template <class Step>
   struct TypedNumberStep {
     static constexpr bool value = false;
@@ -3365,7 +3326,8 @@ struct DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode>>
       for (;;) {
         T val{};
         const char* parsed_end = nullptr;
-        if (!try_parse_typed_number<T, Floating>(p, st.end, val, parsed_end)) {
+        if (!Reader::template try_parse_typed_number<T, Floating>(
+                p, st.end, val, parsed_end)) {
           out.clear();
           return false;
         }
@@ -3410,7 +3372,8 @@ struct DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode>>
     const char* p = st.pos;
     if (*p == '"') return false;
     const char* parsed_end = nullptr;
-    if (!try_parse_typed_number<T, Floating>(p, st.end, out, parsed_end)) {
+    if (!Reader::template try_parse_typed_number<T, Floating>(
+            p, st.end, out, parsed_end)) {
       if constexpr (Floating && std::same_as<T, double>)
         return json::detail::SemanticScalarCodec::decode_typed_number<T,
                                                                       Floating>(
@@ -3439,7 +3402,8 @@ struct DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode>>
         tok.length == unresolved_length) {
       const char* first = st.begin + tok.offset;
       const char* parsed_end = nullptr;
-      if (try_parse_typed_number<T, Floating>(first, st.end, out, parsed_end)) {
+      if (Reader::template try_parse_typed_number<T, Floating>(
+              first, st.end, out, parsed_end)) {
         tok.length = static_cast<std::size_t>(parsed_end - first);
         st.pos = parsed_end;
         return true;
