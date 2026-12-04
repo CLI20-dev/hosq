@@ -995,6 +995,20 @@ struct EntryInput<msgpack::Reader<N>> {
     return false;
   }
 
+  // Keep the generic entry decoder out of the inlined field sequence. Publish
+  // the local cursor and count only when the normal fallback actually runs.
+  template <class Entry, class Fallback>
+  static HOSQ_COLD_NOINLINE auto decode_ordered_fallback(Entry& entry,
+                                                         State& state,
+                                                         Fallback& fallback,
+                                                         std::size_t pos,
+                                                         std::uint64_t remaining)
+      -> bool {
+    state.pos = pos;
+    state.frames.back().remaining = remaining;
+    return fallback(entry) && !state.failure;
+  }
+
   template <class... Entries, class Fallback>
   auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
                               State& s, Fallback& fallback) const -> bool {
@@ -1008,7 +1022,8 @@ struct EntryInput<msgpack::Reader<N>> {
     const std::size_t depth = s.frames.size();
     bool ok = true;
 
-    auto step_entry = [&]<class Entry>(Entry& entry) -> bool {
+    auto step_entry = [&]<class Entry>(Entry& entry)
+                          HOSQ_ALWAYS_INLINE_ATTR -> bool {
       using RawEntry = std::remove_cvref_t<Entry>;
       if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
         if (rem >= 2) {
@@ -1038,9 +1053,8 @@ struct EntryInput<msgpack::Reader<N>> {
           p = key_start;
         }
       }
-      s.pos = static_cast<std::size_t>(p - base);
-      s.frames.back().remaining = rem;
-      if (!fallback(entry) || s.failure) {
+      if (!decode_ordered_fallback(entry, s, fallback,
+                                   static_cast<std::size_t>(p - base), rem)) {
         ok = false;
         return false;
       }
