@@ -152,6 +152,14 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       store_be32(hdr + 1, static_cast<std::uint32_t>(n));
       if (!put_bytes(hdr, 5)) return false;
     }
+    if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      if (n <= (buf_.size() - buf_len_) / 9) {
+        auto* dst = buf_.data() + buf_len_;
+        for (T value : values) dst += encode_integer(dst, value);
+        buf_len_ = static_cast<std::size_t>(dst - buf_.data());
+        return after_value();
+      }
+    }
     for (T value : values)
       if (!put_integer(value)) [[unlikely]]
         return false;

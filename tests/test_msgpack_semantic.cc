@@ -671,6 +671,28 @@ TEST(MsgpackSemantic, ShortStringsUseSameBytesAcrossStagingAndOutputLimits) {
   EXPECT_EQ(partial, msgpack_octets({0x90, 0xc5, 0x0f, 0xfb}) + binary);
 }
 
+TEST(MsgpackSemantic, BulkIntegersMatchScalarAcrossWidthAndStagingBoundaries) {
+  const auto check = []<class T>(std::initializer_list<T> edges) {
+    for (std::size_t n : std::array<std::size_t, 8>{0, 1, 15, 16, 454, 455, 456, 1024}) {
+      std::vector<T> values;
+      for (std::size_t i = 0; i < n; ++i)
+        values.push_back(edges.begin()[i % edges.size()]);
+      std::string direct, scalar;
+      msgpack::Writer a(direct), b(scalar);
+      ASSERT_TRUE(a.write_number_array(std::span<const T>(values)));
+      ASSERT_TRUE(b.write({0, TokenType::ArrayBegin, 0}).empty());
+      for (auto v : values) ASSERT_TRUE(b.write_number(v));
+      ASSERT_TRUE(b.write({0, TokenType::ArrayEnd, 0}).empty());
+      EXPECT_EQ(direct, scalar);
+    }
+  };
+  check.operator()<std::int64_t>({INT64_MIN, INT32_MIN, INT16_MIN, -129, -33,
+                                  -32, -1, 0, 127, 128, 255, 256, 65536,
+                                  INT64_MAX});
+  check.operator()<std::uint64_t>({0, 127, 128, 255, 256, 65535, 65536,
+                                   UINT32_MAX, UINT64_MAX});
+}
+
 TEST(MsgpackSemantic, IntegerAcrossStagingAndOutputLimits) {
   // The final 9-byte integer starts at 4093.
   std::vector<std::int64_t> values(4091);
