@@ -3,6 +3,7 @@
 #include <array>
 #include <charconv>
 
+#include "hosq/bson/detail/array_index.hh"
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
@@ -10,35 +11,6 @@
 #include "hosq/string_literal.hh"
 
 namespace hosq::bson {
-namespace writer_detail {
-struct ArrayIndexEntry {
-  char text[4];
-  std::uint8_t len;
-};
-
-inline constexpr auto kArrayIndexTable = []() {
-  std::array<ArrayIndexEntry, 1000> table{};
-  for (std::size_t i = 0; i < 1000; ++i) {
-    if (i < 10) {
-      table[i].text[0] = static_cast<char>('0' + i);
-      table[i].text[1] = '\0';
-      table[i].len = 1;
-    } else if (i < 100) {
-      table[i].text[0] = static_cast<char>('0' + (i / 10));
-      table[i].text[1] = static_cast<char>('0' + (i % 10));
-      table[i].text[2] = '\0';
-      table[i].len = 2;
-    } else {
-      table[i].text[0] = static_cast<char>('0' + (i / 100));
-      table[i].text[1] = static_cast<char>('0' + ((i / 10) % 10));
-      table[i].text[2] = static_cast<char>('0' + (i % 10));
-      table[i].text[3] = '\0';
-      table[i].len = 3;
-    }
-  }
-  return table;
-}();
-}  // namespace writer_detail
 
 template <std::size_t MaxDepth = 64, std::size_t MaxOutput = 0x7fffffffULL>
 class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>,
@@ -238,8 +210,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       char tmp[36];
       std::size_t klen = 0;
       tmp[0] = static_cast<char>(marker);
-      if (i < writer_detail::kArrayIndexTable.size()) [[likely]] {
-        const auto& e = writer_detail::kArrayIndexTable[i];
+      if (i < array_index::kTable.size()) [[likely]] {
+        const auto& e = array_index::kTable[i];
         klen = static_cast<std::size_t>(e.len) + 1;
         std::memcpy(tmp + 1, e.text, klen);
       } else {
@@ -443,7 +415,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       using E = typename T::value_type;
       if constexpr ((std::signed_integral<E> && sizeof(E) <= 8) ||
                     std::same_as<E, float> || std::same_as<E, double>) {
-        if (v.size() > writer_detail::kArrayIndexTable.size()) return nullptr;
+        if (v.size() > array_index::kTable.size()) return nullptr;
         const auto n = indexed_bytes<E>(v.size());
         if (n > static_cast<std::size_t>(end - cur)) return nullptr;
         *marker = 4;
@@ -476,11 +448,11 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   template <class Row>
   auto stage_record(const Row& row) -> bool {
     if (MaxDepth - depth_ < 2 ||
-        frames_[depth_ - 1].index >= writer_detail::kArrayIndexTable.size())
+        frames_[depth_ - 1].index >= array_index::kTable.size())
       return false;
     // Keep the ordinary writer's flush boundaries, including on errors.
     if (buf_.size() - buf_len_ < 16) return false;
-    const auto& key = writer_detail::kArrayIndexTable[frames_[depth_ - 1].index];
+    const auto& key = array_index::kTable[frames_[depth_ - 1].index];
     auto* first = buf_.data() + buf_len_;
     auto* cur = first;
     *cur++ = 3;
@@ -640,13 +612,13 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     }
     for (std::size_t i = one_digit; i < two_digits; ++i) {
       dst[0] = marker;
-      std::memcpy(dst + 1, writer_detail::kArrayIndexTable[i].text, 3);
+      std::memcpy(dst + 1, array_index::kTable[i].text, 3);
       store_value(dst + 4, values[i]);
       dst += 4 + width;
     }
     for (std::size_t i = two_digits; i < values.size(); ++i) {
       dst[0] = marker;
-      std::memcpy(dst + 1, writer_detail::kArrayIndexTable[i].text, 4);
+      std::memcpy(dst + 1, array_index::kTable[i].text, 4);
       store_value(dst + 5, values[i]);
       dst += 5 + width;
     }
@@ -654,7 +626,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
   template <std::signed_integral T>
   auto try_write_indexed_signed_array(std::span<const T> values) -> bool {
-    if (values.size() > writer_detail::kArrayIndexTable.size()) return false;
+    if (values.size() > array_index::kTable.size()) return false;
     const auto bytes = indexed_bytes<T>(values.size());
     const auto size = logical_size();
     const auto limit = std::min(MaxOutput, this->output_.max_size());
@@ -706,8 +678,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return fail_flushed(ErrorCode::type_mismatch,
                           "BSON object key must be a string");
     if (f.state == FrameState::array) {
-      if (f.index < writer_detail::kArrayIndexTable.size()) [[likely]] {
-        const auto& e = writer_detail::kArrayIndexTable[f.index];
+      if (f.index < array_index::kTable.size()) [[likely]] {
+        const auto& e = array_index::kTable[f.index];
         return put_short_prefix(marker, e.text, e.len);
       }
       char digits[26];
