@@ -217,6 +217,52 @@ TEST(TomlWriterOptimized, TypedRecordArraysAlsoUseExactElementSemantics) {
                     "\n");
 }
 
+// NOLINTNEXTLINE(modernize-use-trailing-return-type)
+TEST(TomlWriterOptimized, RealRecordArraysRetainNativeSpellingAndErrors) {
+  struct Row {
+    types::String<"name"> name;
+    types::Float64<"ratio"> ratio;
+    types::Array<"points", types::value::Float64> points;
+  };
+  std::vector<Row> rows;
+  for (std::size_t length : {0U, 2U, 3U, 1300U}) {
+    auto& row = rows.emplace_back();
+    *row.name = length == 3 ? "escape \" α" : "ascii";
+    *row.ratio = length == 3 ? -1.0e-291 : -0.0;
+    *row.points = std::vector<double>(length, 1.0 / 17.0);
+    if (length > 1) {
+      (*row.points)->front() = std::numeric_limits<double>::infinity();
+      (*row.points)->back() = length == 2 ? -0.0 : std::numeric_limits<double>::quiet_NaN();
+    }
+  }
+  using E = Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
+  using P = typename types::value::Array<E>::encoder_type;
+  for (const std::size_t capacity : {0U, 8192U, 256000U}) {
+    std::string native, fast;
+    fast.reserve(capacity);
+    toml::Writer<64> writer(fast), oracle(native);
+    begin_value(writer);
+    begin_value(oracle);
+    ext::EncodePipeline<decltype(writer), P>::encode(rows, writer);
+    (void)detail::encode_native_value(rows, oracle);
+    EXPECT_EQ(writer.error().code, oracle.error().code);
+    EXPECT_EQ(writer.error().offset, oracle.error().offset);
+    EXPECT_EQ(writer.error().path, oracle.error().path);
+    EXPECT_EQ(fast, native);
+  }
+  *rows.back().name = std::string(1, static_cast<char>(0xff));
+  std::string native, fast;
+  toml::Writer<64> writer(fast), oracle(native);
+  begin_value(writer);
+  begin_value(oracle);
+  ext::EncodePipeline<decltype(writer), P>::encode(rows, writer);
+  (void)detail::encode_native_value(rows, oracle);
+  EXPECT_EQ(writer.error().code, oracle.error().code);
+  EXPECT_EQ(writer.error().offset, oracle.error().offset);
+  EXPECT_EQ(writer.error().path, oracle.error().path);
+  EXPECT_EQ(fast, native);
+}
+
 struct CountExplicitFieldWrites {
   static inline int calls = 0;
   auto operator()(std::int32_t value) const -> std::int32_t {
