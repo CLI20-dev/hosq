@@ -660,6 +660,21 @@ struct EntryInput<msgpack::Reader<N>> {
     return false;
   }
 
+  template <bool Once, class Slot>
+  static HOSQ_ALWAYS_INLINE auto read_owned_string(
+      Slot& slot, const unsigned char*& p, const unsigned char* end) -> bool {
+    std::string_view sv;
+    if (!msgpack::detail::read_string_span(p, end, sv)) return false;
+    if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
+    if constexpr (Once) {
+      if (slot.has_value()) return false;
+      slot.emplace(sv.data(), sv.size());
+    } else {
+      slot.assign(sv.data(), sv.size());
+    }
+    return true;
+  }
+
   template <class Value>
   static HOSQ_ALWAYS_INLINE auto try_decode_local(Value& value,
                                                   const unsigned char*& p,
@@ -668,16 +683,9 @@ struct EntryInput<msgpack::Reader<N>> {
     using Dec = typename Value::decoder_type;
     using Storage = typename Value::storage_type;
     if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::value) {
-      std::string_view sv;
-      if (!msgpack::detail::read_string_span(p, end, sv)) return false;
-      if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
-      if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::is_once) {
-        if (value.value().has_value()) return false;
-        value.value().emplace(sv.data(), sv.size());
-      } else {
-        value.value().assign(sv.data(), sv.size());
-      }
-      return true;
+      return read_owned_string<
+          ::hosq::detail::IsOwnedTypedStringPipeline<Dec>::is_once>(
+          value.value(), p, end);
     } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
       using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
       using ElemT = typename ArrayInfo::info::elem_type;
@@ -866,12 +874,7 @@ struct EntryInput<msgpack::Reader<N>> {
                                                  decode::detail::ScalarCodecImpl<
                                                      std::string>{},
                                                  store::detail::OnceImpl{}>>) {
-        std::string_view sv;
-        if (!msgpack::detail::read_string_span(p, end, sv)) return false;
-        if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
-        if (value.value().has_value()) return false;
-        value.value().emplace(sv.data(), sv.size());
-        return true;
+        return read_owned_string<true>(value.value(), p, end);
       } else if constexpr (std::same_as<
                                Dec, Pipeline<scan::detail::ScanScalar{},
                                              decode::detail::TypedBooleanImpl{},
