@@ -118,7 +118,7 @@ class Writer
   // Encode only proven native fields into a bounded suffix. A row becomes
   // visible atomically; the normal writer diagnoses any unsupported row.
   template <class Row>
-    requires(json::compact_detail::is_record<Writer, Row, true>())
+    requires(::hosq::detail::record_encode::is_record<Writer, Row, true>())
   void write_records(std::span<const Row> rows) {
     using Fields = decltype(::hosq::detail::as_tuple(rows.front()));
     constexpr auto fixed = []<class... F>(std::type_identity<std::tuple<F...>>) {
@@ -486,7 +486,7 @@ class Writer
 
  private:
   template <class F>
-  using RecordField = json::compact_detail::record_field_t<F>;
+  using RecordField = ::hosq::detail::record_encode::record_field_t<F>;
 
   template <class T>
   static consteval auto record_scalar_bound() -> std::size_t {
@@ -511,7 +511,7 @@ class Writer
     for (const auto c : name)
       if (c < 0x20 || c >= 0x7f || c == '"' || c == '\\') return 0;
     constexpr auto bound =
-        json::compact_detail::RecordNumbers<
+        ::hosq::detail::record_encode::RecordNumbers<
             Writer, typename Field::value_type::encoder_type, true>::value
             ? 2
             : record_scalar_bound<typename Field::value_type::storage_type>();
@@ -630,7 +630,7 @@ class Writer
     cur = std::copy_n(name.data(), name.size(), cur);
     std::memcpy(cur, "\" = ", 4);
     cur += 4;
-    if constexpr (json::compact_detail::RecordNumbers<
+    if constexpr (::hosq::detail::record_encode::RecordNumbers<
                       Writer, typename F::value_type::encoder_type, true>::value)
       return append_record_numbers(cur, extra, *field);
     else

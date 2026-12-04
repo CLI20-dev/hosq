@@ -44,7 +44,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   // Encode only proven native fields into a bounded suffix. A row becomes
   // visible atomically; the normal writer diagnoses any unsupported row.
   template <class Row>
-    requires(json::compact_detail::is_record<Writer, Row, true>())
+    requires(::hosq::detail::record_encode::is_record<Writer, Row, true>())
   void write_records(std::span<const Row> rows) {
     using Fields = decltype(::hosq::detail::as_tuple(rows.front()));
     constexpr auto valid = []<class... F>(std::type_identity<std::tuple<F...>>) {
@@ -413,7 +413,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
   template <class F>
   static consteval bool record_supported() {
-    using Field = json::compact_detail::record_field_t<F>;
+    using Field = ::hosq::detail::record_encode::record_field_t<F>;
     return is_safe_plain_key(Field::key_literal.view()) &&
            native_record_value<typename Field::value_type::storage_type>();
   }
@@ -474,7 +474,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
                                                        const char* end,
                                                        std::size_t indent,
                                                        const F& f) {
-    using Field = json::compact_detail::record_field_t<F>;
+    using Field = ::hosq::detail::record_encode::record_field_t<F>;
     if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value)
       if (!(*f).has_value()) return cur;
     constexpr auto key = Field::key_literal.view();
