@@ -607,10 +607,10 @@ struct EntryInput<bson::Reader<N>> {
       return true;
     };
 
-    if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::value) {
+    if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
       std::string_view sv;
       if (!read_str(sv)) return false;
-      if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::is_once) {
+      if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once) {
         if (value.value().has_value()) return false;
         value.value().emplace(sv.data(), sv.size());
       } else {
@@ -742,16 +742,6 @@ struct EntryInput<bson::Reader<N>> {
         if (!read_double(v)) return false;
         if (value.value().has_value()) return false;
         value.value().emplace(v);
-        return true;
-      } else if constexpr (std::same_as<Dec,
-                                        Pipeline<scan::detail::ScanScalar{},
-                                                 decode::detail::ScalarCodecImpl<
-                                                     std::string>{},
-                                                 store::detail::OnceImpl{}>>) {
-        std::string_view sv;
-        if (!read_str(sv)) return false;
-        if (value.value().has_value()) return false;
-        value.value().emplace(sv.data(), sv.size());
         return true;
       } else if constexpr (std::same_as<
                                Dec, Pipeline<scan::detail::ScanScalar{},
