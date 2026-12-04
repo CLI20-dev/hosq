@@ -1,6 +1,6 @@
 # YAML
 The [input](fixtures.py) uses a block sequence of maps and flow numeric
-vectors. [The comparator](compare.cc) calls the HOSQ YAML reader/writer
+vectors. [The comparator](formats/yaml.hh) calls the HOSQ YAML reader/writer
 and Glaze `read_yaml`/`write_yaml`. PyYAML checks the emitted values.
 Indentation, quoting and the first key on a list item may differ between
 writers. Timing includes output bytes, and the comparison does **not**

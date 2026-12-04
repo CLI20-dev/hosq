@@ -4,8 +4,8 @@ Choose a format: [JSON](JSON.md) · [BSON](BSON.md) · [CBOR](CBOR.md) ·
 [MessagePack](MSGPACK.md) · [TOML](TOML.md) · [YAML](YAML.md) ·
 [FlexBuffers](FLEXBUFFERS.md) (no Glaze implementation).
 
-**Read the code:** [Both implementations, in one program](compare.cc) ·
-[exact typed destination and write preparation](compare.cc) ·
+**Read the code:** [Format adapters](formats/) · [shared timing and verification](benchmark.hh) ·
+[exact typed destination and write preparation](fixture.hh) ·
 [logical input and file generator](fixtures.py) · [negative probes](validation.py) ·
 [run script](run.sh) · [paired analysis](summarize.py).
 
@@ -45,7 +45,8 @@ mixed across rows, a separate int64 destination with widths mixed *within*
 arrays, ordered keys, and Unicode/escapes toward the end. Use 100, 1,000 and
 10,000 rows; the larger text cases are not substitutes for the small ones.
 TOML AoT and inline are separate read wires; this writer API's output shape
-does not change with the read input shape.
+does not change with the read input shape. CBOR reports ordinary and packed
+writer comparisons separately; both read the ordinary wire.
 
 ## Run
 

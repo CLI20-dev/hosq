@@ -1,7 +1,7 @@
 # BSON
 The [fixture generator](fixtures.py) uses PyMongo's BSON codec; input keys
 are shuffled for the legacy/wide profiles and array indices are proper BSON
-string keys. The [same-wire reader](compare.cc) uses
+string keys. The [same-wire reader](formats/bson.hh) uses
 `hosq::bson::Reader<>` versus `glz::read_bson` plus full consumption.
 Writers use `hosq::bson::Writer<>` and `glz::write_bson` on the same
 typed values. Compare actual bytes and checksums per fixture. HOSQ's short

@@ -14,8 +14,8 @@
    equivalent integer-width encodings are separate observations.
 3. **CBOR's default packed format differs.** Use the normal Glaze vector
    reader on ordinary common bytes. For ordinary array output use a
-   vector-backed facade without `data()`; do not claim this is the default
-   RFC 8746 packed output benchmark or a comparison to its bandwidth.
+   vector-backed facade without `data()`. A separate row measures Glaze's
+   stock packed writer against HOSQ's ordinary writer on the same values.
    FlexBuffers is not BEVE; no Glaze timing is reported for it.
 4. **A single favorable fixture is not enough.** Include separate sizes,
    shape/order profiles, independently chosen 64-bit values and malformed
