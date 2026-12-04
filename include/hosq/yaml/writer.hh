@@ -18,6 +18,8 @@
 #include "hosq/detail/decimal_integer.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/string_literal.hh"
+#include "hosq/detail/semantic_record_writer.hh"
+#include "hosq/json/string_codec.hh"
 
 namespace hosq::yaml {
 // YAML 1.2 block writer. Emits clean block mappings/sequences with 2-space
@@ -37,6 +39,84 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
  public:
   explicit Writer(std::string& output) : Base(output) {}
 
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+  // Encode only proven native fields into a bounded suffix. A row becomes
+  // visible atomically; the normal writer diagnoses any unsupported row.
+  template <class Row>
+    requires(json::compact_detail::is_record<Writer, Row, true>())
+  void write_records(std::span<const Row> rows) {
+    using Fields = decltype(::hosq::detail::as_tuple(rows.front()));
+    constexpr auto valid = []<class... F>(std::type_identity<std::tuple<F...>>) {
+      return (record_supported<F>() && ...);
+    }(std::type_identity<Fields>{});
+    if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
+    std::size_t index = 0;
+    while (!rows.empty()) {
+      if constexpr (valid &&
+                    MaxOutput == std::numeric_limits<std::size_t>::max()) {
+        if (MaxDepth - depth_ >= 2 && frames_[depth_ - 1].indent <= 24) {
+          const auto start = this->output_.size();
+          const auto spare = this->output_.capacity() - start;
+          const auto remaining = this->output_.max_size() - start;
+          const auto goal =
+              std::min(rows.size(), std::size_t{64}) * std::size_t{256};
+          const auto room = std::min(std::max(spare, goal), remaining);
+          std::size_t count = 0;
+          const auto& frame = frames_[depth_ - 1];
+          const bool newline = frame.count != 0 || depth_ > 1;
+          if (room >= 64) {
+            this->output_.resize_and_overwrite(
+                start + room, [&](char* data, std::size_t) noexcept {
+                  char* committed = data + start;
+                  const char* const end = committed + room;
+                  for (const Row& row : rows) {
+                    if (end - committed < 64) break;
+                    auto* cur = committed;
+                    if (newline || count) cur = write_indent(cur, frame.indent);
+                    *cur++ = '-';
+                    const auto* start_fields = cur;
+                    cur = append_record_fields(
+                        cur, end, frame.indent + 2, row,
+                        std::make_index_sequence<std::tuple_size_v<Fields>>{});
+                    if (!cur) break;
+                    if (cur == start_fields) cur = std::copy_n(" {}", 3, cur);
+                    committed = cur;
+                    ++count;
+                  }
+                  return static_cast<std::size_t>(committed - data);
+                });
+          }
+          if (count != 0) {
+            frames_[depth_ - 1].count += count;
+            index += count;
+            rows = rows.subspan(count);
+            continue;
+          }
+        }
+      }
+      // Only a committed row updates the frame. The ordinary writer handles
+      // each unsupported row once, with its original offset and path.
+      if (!hosq::encode_at(
+              *this, [&] { return PathSegment::element(index); },
+              [&] {
+                return ::hosq::detail::encode_native_value(rows.front(), *this);
+              }))
+        return;
+      ++index;
+      rows = rows.subspan(1);
+    }
+    (void)::hosq::detail::encode_token(*this, TokenType::ArrayEnd);
+  }
+
+  template <class Row>
+  auto contains_record_output(std::span<const Row> rows) const noexcept -> bool {
+    if (rows.empty()) return false;
+    const auto less = std::less<const void*>{};
+    return !less(&this->output_, rows.data()) &&
+           less(&this->output_, rows.data() + rows.size());
+  }
+#endif
   auto check_string_size(std::size_t n) -> bool {
     if (n > MaxOutput)
       return this->fail(ErrorCode::output_too_large,
@@ -316,6 +396,105 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
  private:
   friend Base;
 
+  template <class T>
+  static consteval bool native_record_value() {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value)
+      return native_record_value<typename T::value_type>();
+    else if constexpr (std::same_as<T, std::string> || std::same_as<T, bool>)
+      return true;
+    else if constexpr (std::integral<T>)
+      return sizeof(T) <= 8;
+    else if constexpr (std::floating_point<T>)
+      return std::same_as<T, float> || std::same_as<T, double>;
+    else if constexpr (requires { typename T::value_type; })
+      return native_record_value<typename T::value_type>();
+    else
+      return false;
+  }
+  template <class F>
+  static consteval bool record_supported() {
+    using Field = json::compact_detail::record_field_t<F>;
+    return is_safe_plain_key(Field::key_literal.view()) &&
+           native_record_value<typename Field::value_type::storage_type>();
+  }
+  // The caller reserves at least 32 bytes. A fixed-width store avoids a
+  // variable-length memcpy for each member and sequence item; surplus spaces
+  // are immediately overwritten or lie beyond the committed suffix.
+  static HOSQ_ALWAYS_INLINE char* write_indent(char* cur, std::size_t indent) {
+    static constexpr char prefix[] = "\n                                ";
+    std::memcpy(cur, prefix, 32);
+    return cur + 1 + indent;
+  }
+  template <class T>
+  static HOSQ_ALWAYS_INLINE char* append_record_value(char* cur, const char* end,
+                                                      std::size_t indent,
+                                                      const T& v) {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value)
+      return v ? append_record_value(cur, end, indent, *v) : nullptr;
+    else if constexpr (std::same_as<T, std::string>) {
+      *cur++ = ' ';
+      *cur++ = '"';
+      std::size_t room = static_cast<std::size_t>(end - cur - 1);
+      if (v.size() > room) return nullptr;
+      using namespace ::hosq::json::string_codec;
+      auto n = copy_record_prefix(cur, v);
+      cur += n;
+      if (n != v.size()) {
+        cur = copy_escaped_tail(cur, std::string_view(v).substr(n), room - n);
+        if (!cur) return nullptr;
+      }
+      *cur++ = '"';
+      return cur;
+    } else if constexpr (std::same_as<T, bool>) {
+      return v ? std::copy_n(" true", 5, cur) : std::copy_n(" false", 6, cur);
+    } else if constexpr (std::integral<T> || std::floating_point<T>) {
+      *cur++ = ' ';
+      if constexpr (std::integral<T>)
+        return ::hosq::detail::decimal_integer::write(cur, v);
+      else
+        return format_real(cur, static_cast<double>(v));
+    } else {
+      if (v.empty()) return std::copy_n(" []", 3, cur);
+      const auto bound = indent + 2 + 4 + 32;
+      if (v.size() > static_cast<std::size_t>(end - cur) / bound) return nullptr;
+      for (const auto x : v) {
+        cur = write_indent(cur, indent + 2);
+        *cur++ = '-';
+        *cur++ = ' ';
+        if constexpr (std::integral<typename T::value_type>)
+          cur = ::hosq::detail::decimal_integer::write(cur, x);
+        else
+          cur = format_real(cur, static_cast<double>(x));
+      }
+      return cur;
+    }
+  }
+  template <class F>
+  static HOSQ_ALWAYS_INLINE char* append_record_member(char* cur,
+                                                       const char* end,
+                                                       std::size_t indent,
+                                                       const F& f) {
+    using Field = json::compact_detail::record_field_t<F>;
+    if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value)
+      if (!(*f).has_value()) return cur;
+    constexpr auto key = Field::key_literal.view();
+    if (static_cast<std::size_t>(end - cur) < 64 + key.size()) return nullptr;
+    cur = write_indent(cur, indent);
+    cur = std::copy_n(key.data(), key.size(), cur);
+    *cur++ = ':';
+    return append_record_value(cur, end, indent, *f);
+  }
+  template <class Row, std::size_t... I>
+  static HOSQ_ALWAYS_INLINE char* append_record_fields(
+      char* cur, const char* end, std::size_t indent, const Row& row,
+      std::index_sequence<I...>) {
+    auto fields = ::hosq::detail::as_tuple(row);
+    return ((cur =
+                 append_record_member(cur, end, indent, std::get<I>(fields))) &&
+            ...)
+               ? cur
+               : nullptr;
+  }
   // The shortest binary64 spelling fits in 24 bytes, plus our real suffix.
   static auto format_real(char* out, double value) -> char* {
     if (!std::isfinite(value)) [[unlikely]] {
@@ -595,6 +774,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 namespace hosq {
 template <std::size_t D, std::size_t O>
 struct WriterTraits<yaml::Writer<D, O>> {
+  using native_record_traits = WriterTraits;
   static constexpr Format format = Format::yaml;
   static constexpr bool is_binary_format = false;
   template <StringLiteral Name>
@@ -604,3 +784,15 @@ struct WriterTraits<yaml::Writer<D, O>> {
 };
 static_assert(WriterConcept<yaml::Writer<>>);
 }  // namespace hosq
+
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+namespace hosq::ext {
+template <std::size_t D, auto Step>
+  requires ::hosq::detail::semantic_record::RecordStep<std::remove_cvref_t<decltype(Step)>>
+struct EncodePipeline<yaml::Writer<D>, Pipeline<Step>>
+    : ::hosq::detail::semantic_record::EncodeStep<yaml::Writer<D>, Step> {
+  using default_pipeline = EncodePipeline;
+};
+}  // namespace hosq::ext
+#endif
