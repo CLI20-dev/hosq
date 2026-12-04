@@ -22,6 +22,7 @@
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
 #include "hosq/pipeline/typed_decode.hh"
+#include "hosq/yaml/quoted_scan.hh"
 
 namespace hosq::yaml {
 // YAML 1.2 (Core Schema) reader. Builds a flat event stream backed by the
@@ -753,17 +754,32 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       s.events.push_back(ev);
     }
 
-    void emit_pool_string(std::size_t offset, std::size_t raw_len,
-                          std::string_view decoded) {
+    void emit_pooled_span(std::size_t offset, std::size_t raw_len,
+                          std::size_t pool_start) {
       Event ev;
       ev.token.set({offset, raw_len, TokenType::Scalar,
                     static_cast<std::uint8_t>(C::string)});
-      ev.link = s.pool.size();
-      ev.pool_len = decoded.size();
+      ev.link = pool_start;
+      ev.pool_len = s.pool.size() - pool_start;
       ev.token.from_pool = true;
-      s.pool.append(decoded);
       s.events.push_back(ev);
     }
+
+    void emit_pool_string(std::size_t offset, std::size_t raw_len,
+                          std::string_view decoded) {
+      const auto start = s.pool.size();
+      s.pool.append(decoded);
+      emit_pooled_span(offset, raw_len, start);
+    }
+
+    struct PoolAppend {
+      std::string& buffer;
+      std::size_t start;
+      bool committed = false;
+      ~PoolAppend() {
+        if (!committed) buffer.resize(start);
+      }
+    };
 
     void emit_raw_string(std::size_t offset, std::size_t len) {
       Event ev;
@@ -976,146 +992,144 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return true;
     }
 
+    auto parse_double_escape(std::string& out, std::size_t min_indent) -> bool {
+      if (pos >= in.size())
+        return fail(ErrorCode::invalid_escape, "truncated YAML escape");
+      if (is_break(peek())) return fold_quoted(out, min_indent, out.size(), true);
+      const char esc = in[pos++];
+      if (esc == '"' || esc == '\\') {
+        out.push_back(esc);
+        return true;
+      }
+      switch (esc) {
+        case '/':
+          out.push_back('/');
+          break;
+        case '0':
+          out.push_back('\0');
+          break;
+        case 'a':
+          out.push_back('\a');
+          break;
+        case 'b':
+          out.push_back('\b');
+          break;
+        case 't':
+        case '\t':
+          out.push_back('\t');
+          break;
+        case 'n':
+          out.push_back('\n');
+          break;
+        case 'v':
+          out.push_back('\v');
+          break;
+        case 'f':
+          out.push_back('\f');
+          break;
+        case 'r':
+          out.push_back('\r');
+          break;
+        case 'e':
+          out.push_back('\x1b');
+          break;
+        case ' ':
+          out.push_back(' ');
+          break;
+        case 'N':
+          append_utf8(out, 0x85);
+          break;
+        case '_':
+          append_utf8(out, 0xa0);
+          break;
+        case 'L':
+          append_utf8(out, 0x2028);
+          break;
+        case 'P':
+          append_utf8(out, 0x2029);
+          break;
+        case 'x': {
+          std::uint32_t cp = 0;
+          if (!parse_hex(2, cp)) return false;
+          append_utf8(out, cp);
+          break;
+        }
+        case 'u': {
+          std::uint32_t cp = 0;
+          if (!parse_hex(4, cp)) return false;
+          if (cp >= 0xd800 && cp <= 0xdbff) {
+            if (pos + 2 > in.size() || in[pos] != '\\' || in[pos + 1] != 'u')
+              return fail(ErrorCode::invalid_escape,
+                          "unpaired YAML high surrogate");
+            pos += 2;
+            std::uint32_t low = 0;
+            if (!parse_hex(4, low) || low < 0xdc00 || low > 0xdfff)
+              return fail(ErrorCode::invalid_escape,
+                          "invalid YAML low surrogate");
+            cp = 0x10000 + (((cp - 0xd800) << 10) | (low - 0xdc00));
+          } else if (cp >= 0xdc00 && cp <= 0xdfff) {
+            return fail(ErrorCode::invalid_escape,
+                        "unpaired YAML low surrogate");
+          }
+          append_utf8(out, cp);
+          break;
+        }
+        case 'U': {
+          std::uint32_t cp = 0;
+          if (!parse_hex(8, cp)) return false;
+          if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+            return fail(ErrorCode::invalid_escape,
+                        "invalid YAML unicode code point");
+          append_utf8(out, cp);
+          break;
+        }
+        default:
+          return fail(ErrorCode::invalid_escape, "unknown YAML escape");
+      }
+      return true;
+    }
+
     auto parse_double_quoted(std::size_t min_indent) -> bool {
       const std::size_t start = pos++;
       const std::size_t body_start = pos;
-      bool has_escape = false;
-      while (pos < in.size() && in[pos] != '"') {
-        if (in[pos] == '\\' || is_break(in[pos])) {
-          has_escape = true;
-          break;
-        }
+      pos += quoted_detail::ordinary_prefix<true>(in.substr(pos));
+      if (pos == in.size())
+        return fail(ErrorCode::unexpected_eof,
+                    "unterminated YAML double-quoted string");
+      if (in[pos] == '"') {
+        emit_raw_string(body_start, pos - body_start);
         ++pos;
-      }
-      if (!has_escape) {
-        if (pos >= in.size() || in[pos] != '"')
-          return fail(ErrorCode::unexpected_eof,
-                      "unterminated YAML double-quoted string");
-        const std::size_t len = pos - body_start;
-        ++pos;
-        emit_raw_string(body_start, len);
         return true;
       }
-      std::string out(in.substr(body_start, pos - body_start));
-      std::size_t keep = 0;
-      while (pos < in.size()) {
+      auto& out = s.pool;
+      const auto pool_start = out.size();
+      PoolAppend staged{out, pool_start};
+      out.append(in.substr(body_start, pos - body_start));
+      std::size_t keep = pool_start;
+      for (;;) {
+        if (pos == in.size())
+          return fail(ErrorCode::unexpected_eof,
+                      "unterminated YAML double-quoted string");
         const char c = in[pos++];
         if (c == '"') {
-          emit_pool_string(start, pos - start, out);
+          emit_pooled_span(start, pos - start, pool_start);
+          staged.committed = true;
           return true;
         }
         if (is_break(c)) {
           --pos;
           if (!fold_quoted(out, min_indent, keep)) return false;
-          continue;
-        }
-        if (c != '\\') {
-          out.push_back(c);
-          continue;
-        }
-        if (pos >= in.size())
-          return fail(ErrorCode::invalid_escape, "truncated YAML escape");
-        if (is_break(peek())) {
-          if (!fold_quoted(out, min_indent, out.size(), true)) return false;
+        } else {
+          if (!parse_double_escape(out, min_indent)) return false;
           keep = out.size();
-          continue;
         }
-        const char esc = in[pos++];
-        switch (esc) {
-          case '"':
-            out.push_back('"');
-            break;
-          case '\\':
-            out.push_back('\\');
-            break;
-          case '/':
-            out.push_back('/');
-            break;
-          case '0':
-            out.push_back('\0');
-            break;
-          case 'a':
-            out.push_back('\a');
-            break;
-          case 'b':
-            out.push_back('\b');
-            break;
-          case 't':
-          case '\t':
-            out.push_back('\t');
-            break;
-          case 'n':
-            out.push_back('\n');
-            break;
-          case 'v':
-            out.push_back('\v');
-            break;
-          case 'f':
-            out.push_back('\f');
-            break;
-          case 'r':
-            out.push_back('\r');
-            break;
-          case 'e':
-            out.push_back('\x1b');
-            break;
-          case ' ':
-            out.push_back(' ');
-            break;
-          case 'N':
-            append_utf8(out, 0x85);
-            break;
-          case '_':
-            append_utf8(out, 0xa0);
-            break;
-          case 'L':
-            append_utf8(out, 0x2028);
-            break;
-          case 'P':
-            append_utf8(out, 0x2029);
-            break;
-          case 'x': {
-            std::uint32_t cp = 0;
-            if (!parse_hex(2, cp)) return false;
-            append_utf8(out, cp);
-            break;
-          }
-          case 'u': {
-            std::uint32_t cp = 0;
-            if (!parse_hex(4, cp)) return false;
-            if (cp >= 0xd800 && cp <= 0xdbff) {
-              if (pos + 2 > in.size() || in[pos] != '\\' || in[pos + 1] != 'u')
-                return fail(ErrorCode::invalid_escape,
-                            "unpaired YAML high surrogate");
-              pos += 2;
-              std::uint32_t low = 0;
-              if (!parse_hex(4, low) || low < 0xdc00 || low > 0xdfff)
-                return fail(ErrorCode::invalid_escape,
-                            "invalid YAML low surrogate");
-              cp = 0x10000 + (((cp - 0xd800) << 10) | (low - 0xdc00));
-            } else if (cp >= 0xdc00 && cp <= 0xdfff) {
-              return fail(ErrorCode::invalid_escape,
-                          "unpaired YAML low surrogate");
-            }
-            append_utf8(out, cp);
-            break;
-          }
-          case 'U': {
-            std::uint32_t cp = 0;
-            if (!parse_hex(8, cp)) return false;
-            if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
-              return fail(ErrorCode::invalid_escape,
-                          "invalid YAML unicode code point");
-            append_utf8(out, cp);
-            break;
-          }
-          default:
-            return fail(ErrorCode::invalid_escape, "unknown YAML escape");
+        const auto plain = quoted_detail::ordinary_prefix<true>(
+            std::string_view(in.data() + pos, in.size() - pos));
+        if (plain != 0) {
+          out.append(in.data() + pos, plain);
+          pos += plain;
         }
-        keep = out.size();
       }
-      return fail(ErrorCode::unexpected_eof,
-                  "unterminated YAML double-quoted string");
     }
 
     auto parse_single_quoted(std::size_t min_indent) -> bool {
@@ -1258,6 +1272,46 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       if (c == '"') return parse_double_quoted(min_indent);
       if (c == '\'') return parse_single_quoted(min_indent);
       return parse_plain(min_indent, true);
+    }
+
+    // Recognize one complete plain decimal line. The lookahead rules out
+    // multiline folding. Leave every other scalar (and error) to parse_plain.
+    auto try_emit_line_number(std::size_t min_indent) -> bool {
+      const auto* const data = in.data();
+      const auto* const end = data + in.size();
+      const auto* const first = data + pos;
+      if (first == end || (!(*first >= '0' && *first <= '9') && *first != '-'))
+        return false;
+      std::int64_t n{};
+      const auto ir = std::from_chars(first, end, n);
+      if (ir.ptr == first) return false;
+      const char* next = ir.ptr;
+      Event ev;
+      if (next != end && (*next == '.' || *next == 'e' || *next == 'E')) {
+        double d{};
+        const auto fr = std::from_chars(first, end, d);
+        if (fr.ec != std::errc{}) return false;
+        next = fr.ptr;
+        ev.set_scalar(d);
+      } else {
+        if (ir.ec != std::errc{}) return false;
+        ev.set_scalar(n);
+      }
+      auto resume = next;
+      if (next != end) {
+        if (*next != '\n') return false;
+        resume = next + 1;
+        const char* look = resume;
+        while (look != end && *look == ' ') ++look;
+        if (look != end && (static_cast<std::size_t>(look - resume) >= min_indent ||
+            *look == '\t' || *look == '\r' || *look == '\n' || *look == '#'))
+          return false;
+      }
+      ev.token.set({pos, static_cast<std::size_t>(next - first),
+                    TokenType::Scalar, static_cast<std::uint8_t>(C::number)});
+      s.events.push_back(ev);
+      pos = static_cast<std::size_t>(resume - data);
+      return true;
     }
 
     auto parse_plain(std::size_t min_indent, bool flow) -> bool {
@@ -1703,7 +1757,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       if (c == '\'')
         return parse_single_quoted(min_flow_indent) && finish_line();
       if (c == '|' || c == '>') return parse_block_scalar(min_flow_indent);
-      return parse_plain(min_flow_indent, false);
+      return try_emit_line_number(min_flow_indent) || parse_plain(min_flow_indent, false);
     }
 
     auto parse_block_seq(std::size_t seq_indent, std::size_t depth) -> bool {
@@ -1805,6 +1859,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         return false;
       }
       while (true) {
+        std::size_t cached_colon = in.npos;
         if (!first) {
           const std::size_t saved = pos;
           const std::size_t next_indent = skip_trivia_and_indent();
@@ -1817,7 +1872,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
             return fail(ErrorCode::invalid_token,
                         "unexpected YAML mapping indentation");
           if (!at_explicit_key() && !starts_flow_collection() &&
-              find_mapping_colon() == std::numeric_limits<std::size_t>::max()) {
+              (cached_colon = find_mapping_colon()) == in.npos) {
             pos = saved;
             break;
           }
@@ -1843,7 +1898,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                         "expected ':' after YAML collection key");
           if (!valid_block_collection_key(start)) return false;
         } else {
-          const std::size_t colon = find_mapping_colon();
+          const auto colon = cached_colon == in.npos ? find_mapping_colon() : cached_colon;
           if (colon == std::numeric_limits<std::size_t>::max())
             return fail(ErrorCode::unexpected_token, "expected ':' in YAML map");
           while (at_property()) {
@@ -1885,6 +1940,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                     std::size_t min_flow_indent, bool indentless_seq = false)
         -> bool {
       if (eof()) return fail(ErrorCode::unexpected_eof, "unexpected YAML EOF");
+      if (try_emit_line_number(min_flow_indent)) return true;
       if (at_seq_item()) return parse_block_seq(indent, depth);
       if (starts_flow_collection())
         return parse_block_flow_node(indent, depth, min_flow_indent);
