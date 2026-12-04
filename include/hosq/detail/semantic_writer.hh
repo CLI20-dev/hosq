@@ -287,6 +287,17 @@ struct SemanticEncodeStep {
       if constexpr (::hosq::detail::IsValueEncodePipeline<
                         typename Elem::encoder_type>::value &&
                     requires {
+                      requires std::same_as<
+                          typename ext::InputView<
+                              typename Elem::storage_type>::identity_view,
+                          ext::InputView<typename Elem::storage_type>>;
+                      requires std::same_as<
+                          typename ext::EncodePipeline<
+                              W, typename Elem::encoder_type>::default_pipeline,
+                          ext::EncodePipeline<W, typename Elem::encoder_type>>;
+                      requires std::same_as<
+                          typename ext::EncodeValue<W>::native_adapter,
+                          ext::EncodeValue<W>>;
                       writer.write_number_array(
                           std::span<const typename T::value_type>(input));
                     }) {
