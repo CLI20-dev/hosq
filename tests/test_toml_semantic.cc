@@ -668,6 +668,40 @@ TEST(TomlSemantic, OrdinaryApiStreamsOnlyMechanicallyEligibleSchemas) {
   EXPECT_TRUE(state.events.empty());
 }
 
+TEST(TomlSemantic, OrdinaryInlineIntegerArrayKeepsColdSyntaxAndSpeculation) {
+  constexpr std::string_view input =
+      "version='v1'\nrows=[{id=1,values=[0, 0x10, # a comment\r\n"
+      " +1_000, -2147483648, 2147483647,]}]";
+  FlatReader reader;
+  FlatReader::state_type state;
+  ASSERT_TRUE(ext::EntryInput<FlatReader>{}.prepare_document<PlainRows>(
+      reader, state, input));
+  ASSERT_TRUE(state.flat.single_pass);
+  while (true) {
+    ASSERT_TRUE(reader.next_token(state));
+    ASSERT_NE(state.token.type, TokenType::End);
+    if (state.token.type == TokenType::ArrayBegin &&
+        input[state.token.offset + 1] == '0')
+      break;
+  }
+  const auto saved = state.checkpoint();
+  std::vector<std::uint32_t> rejected{2};
+  EXPECT_FALSE(reader.try_read_flat_array(state, rejected));
+  EXPECT_EQ(rejected, (std::vector<std::uint32_t>{2}));
+  EXPECT_EQ(state.pos, saved.pos);
+  EXPECT_EQ(state.token.offset, saved.token.offset);
+  std::vector<std::int32_t> values;
+  ASSERT_TRUE(reader.try_read_flat_array(state, values));
+  EXPECT_EQ(values, (std::vector<std::int32_t>{
+                        0, 16, 1000, std::numeric_limits<std::int32_t>::min(),
+                        std::numeric_limits<std::int32_t>::max()}));
+  EXPECT_EQ(state.token.type, TokenType::ArrayEnd);
+  state.rollback(saved);
+  std::vector<std::int32_t> replay;
+  ASSERT_TRUE(reader.try_read_flat_array(state, replay));
+  EXPECT_EQ(replay, values);
+}
+
 TEST(TomlSemantic, OrdinaryStreamKeepsNativeFailurePrecedence) {
   using WithEffects = FlatDocument<InlineEffectRow>;
   for (const std::string_view input :
