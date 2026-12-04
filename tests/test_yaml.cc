@@ -808,6 +808,96 @@ TEST(YamlWriter, BatchedIntegerSequencesKeepDeeperIndentation) {
   }
 }
 
+TEST(YamlWriter, IntegralSequenceReservationsMatchBoundedWriter) {
+  // A one-byte element can be narrower than the fixed prefix store. Cover
+  // tails shorter than that store as well as buffered, chunked emission.
+  std::vector<std::int8_t> data(131);
+  for (std::size_t i = 0; i < data.size(); ++i)
+    data[i] = static_cast<std::int8_t>(static_cast<int>(i) - 128);
+  data.back() = std::numeric_limits<std::int8_t>::max();
+
+  for (const auto size : {1, 2, 13, 129, 131}) {
+    const auto values = std::span{data}.first(static_cast<std::size_t>(size));
+    for (const bool reserved : {false, true}) {
+      for (const auto depth : {0, 1, 6, 7, 8, 16, 17}) {
+        std::string actual, expected;
+        if (reserved) actual.reserve(8192);
+        yaml::Writer direct(actual);
+        yaml::Writer<64, 8192> bounded(expected);
+        auto prefix = [depth](auto& w) {
+          for (int i = 0; i < depth; ++i) {
+            (void)w.write({0, TokenType::ObjectBegin, 0});
+            ASSERT_TRUE(w.template write_const_key<"nested">());
+          }
+        };
+        auto finish = [depth](auto& w) {
+          for (int i = 0; i < depth; ++i)
+            (void)w.write({0, TokenType::ObjectEnd, 0});
+          (void)w.write({0, TokenType::End, 0});
+          ASSERT_FALSE(w.error());
+        };
+        prefix(direct);
+        prefix(bounded);
+        ASSERT_TRUE(
+            direct.write_number_array(std::span<const std::int8_t>(values)));
+        (void)bounded.write({0, TokenType::ArrayBegin, 0});
+        for (const auto n : values) ASSERT_TRUE(bounded.write_number(n));
+        (void)bounded.write({0, TokenType::ArrayEnd, 0});
+        finish(direct);
+        finish(bounded);
+        EXPECT_EQ(actual, expected) << "depth=" << depth << ", size=" << size;
+      }
+    }
+  }
+}
+
+struct ScaleYamlNumber {
+  auto operator()(std::int32_t value) const -> std::int32_t { return 3 * value; }
+};
+
+TEST(YamlWriter, IntegralSequenceSpecializationDoesNotBypassCustomStep) {
+  using Item = Elem<types::value::Int32::decoder_type{},
+                    step<ScaleYamlNumber> | encode::value>;
+  types::value::Array<Item> values;
+  values.value() = {1, -2, 0};
+  std::string actual;
+  actual.reserve(2048);
+  yaml::Writer writer(actual);
+  ASSERT_TRUE(encode_into(values, writer));
+  EXPECT_EQ(actual, "- 3\n- -6\n- 0\n");
+}
+
+TEST(YamlWriter, ConstMemberPrefixMatchesBoundedWriter) {
+  for (const int depth : {1, 8, 9, 10}) {
+    std::string actual, expected;
+    yaml::Writer direct(actual);
+    yaml::Writer<64, 8192> bounded(expected);
+    const auto record = [depth](auto& w) {
+      for (int i = 0; i < depth; ++i) {
+        (void)w.write({0, TokenType::ObjectBegin, 0});
+        if (i + 1 < depth) ASSERT_TRUE(w.template write_const_key<"nested">());
+      }
+      ASSERT_TRUE(w.template write_const_key<"x">());
+      ASSERT_TRUE(w.write_boolean(true));
+      ASSERT_TRUE(w.template write_const_key<"123">());
+      ASSERT_TRUE(w.write_null());
+      ASSERT_TRUE(
+          w.template write_const_key<"abcdefghijklmnopqrstuvwxyzabcdef">());
+      ASSERT_TRUE(w.write_number(42));
+      ASSERT_TRUE(
+          w.template write_const_key<"abcdefghijklmnopqrstuvwxyzabcdefg">());
+      ASSERT_TRUE(w.write_number(-42));
+      for (int i = 0; i < depth; ++i)
+        (void)w.write({0, TokenType::ObjectEnd, 0});
+      (void)w.write({0, TokenType::End, 0});
+      ASSERT_FALSE(w.error());
+    };
+    record(direct);
+    record(bounded);
+    EXPECT_EQ(actual, expected) << "depth=" << depth;
+  }
+}
+
 TEST(YamlWriter, ShortQuotedStringsMatchBoundedWriter) {
   const std::vector<std::string> samples{{},
                                          "ascii",

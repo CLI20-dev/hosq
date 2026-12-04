@@ -1,8 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -10,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/semantic_writer.hh"
@@ -79,6 +82,22 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key)
         [[likely]] {
       auto& f = frames_[depth_ - 1];
+      if constexpr (is_safe_plain_key(view) && view.size() <= 32 &&
+                    MaxOutput == std::numeric_limits<std::size_t>::max()) {
+        constexpr char kIndent[] = "\n                ";
+        if (f.indent <= sizeof(kIndent) - 2 && (f.count > 0 || depth_ > 1) &&
+            this->output_.max_size() - this->output_.size() >=
+                f.indent + view.size() + 2) [[likely]] {
+          char line[sizeof(kIndent) - 1 + view.size() + 1];
+          std::memcpy(line, kIndent, sizeof(kIndent) - 1);
+          const auto offset = f.indent + 1;
+          std::memcpy(line + offset, view.data(), view.size());
+          line[offset + view.size()] = ':';
+          this->output_.append(line, offset + view.size() + 1);
+          f.key = false;
+          return true;
+        }
+      }
       if (!prepare_member_prefix(f)) return false;
       if constexpr (is_safe_plain_key(view)) {
         static constexpr auto kKeyColon = []() {
@@ -158,38 +177,98 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
         }
       }
     } else if (!values.empty()) {
-      // All but the first line of a root array have the same prefix.
+      // Format the first root item separately. Every subsequent line uses
+      // the same prefix, so its dispatch and width are invariant.
       std::array<char, kMaxIndent + 3> prefix{};
       prefix[0] = '\n';
       std::memset(prefix.data() + 1, ' ', frame.indent);
       const std::size_t prefix_size = frame.indent + 3;
       prefix[prefix_size - 2] = '-';
       prefix[prefix_size - 1] = ' ';
-
-      std::array<char, 512> chunk;
-      char* at = chunk.data();
-      for (T value : values) {
-        if (static_cast<std::size_t>(chunk.data() + chunk.size() - at) <
-            kMaxLine) {
-          this->output_.append(chunk.data(),
-                               static_cast<std::size_t>(at - chunk.data()));
-          at = chunk.data();
+      const bool root = depth_ == 1;
+      constexpr std::size_t kShortCopy = 16;
+      constexpr std::size_t kDigits =
+          std::numeric_limits<T>::digits10 + (std::signed_integral<T> ? 2 : 1);
+      const auto write_digits = [](char* at, T value) {
+        if constexpr (std::signed_integral<T>) {
+          using U = std::make_unsigned_t<T>;
+          // Reserve the sign column, reusing it for the leading digit of a
+          // nonnegative number. The magnitude always fits without that column.
+          const bool negative = value < 0;
+          const auto bits = static_cast<U>(value);
+          const auto magnitude = negative ? static_cast<U>(0 - bits) : bits;
+          *at = '-';
+          at += negative;
+          return std::to_chars(at, at + (kDigits - 1), magnitude).ptr;
+        } else {
+          return std::to_chars(at, at + kDigits, value).ptr;
         }
-        const std::size_t skip = (depth_ == 1 && frame.count == 0) ? 1 : 0;
-        // Every chunk slot has kMaxLine writable bytes. For short prefixes,
-        // copy one fixed-width block, then write digits at their actual offset.
-        // Bytes beyond the actual line end are never emitted.
-        constexpr std::size_t kShortCopy = 16;
-        if (prefix_size <= kShortCopy)
-          std::memcpy(at, prefix.data() + skip, kShortCopy);
-        else
-          std::memcpy(at, prefix.data() + skip, prefix_size - skip);
-        at += prefix_size - skip;
-        at = std::to_chars(at, chunk.data() + chunk.size(), value).ptr;
-        ++frame.count;
+      };
+      const auto write_lines = [&]<bool Short, bool Buffered>(char* at,
+                                                              char* end) {
+        const std::size_t line_size = prefix_size + kDigits;
+        const std::size_t stride_bound =
+            Short && line_size < kShortCopy ? kShortCopy : line_size;
+        auto rest = values;
+        char* const chunk = at;
+        if (root) {
+          std::memcpy(at, prefix.data() + 1, prefix_size - 1);
+          at += prefix_size - 1;
+          at = write_digits(at, rest.front());
+          rest = rest.subspan(1);
+        }
+        for (T value : rest) {
+          if constexpr (Buffered) {
+            if (static_cast<std::size_t>(end - at) < stride_bound) {
+              this->output_.append(chunk, static_cast<std::size_t>(at - chunk));
+              at = chunk;
+            }
+          }
+          if constexpr (Short)
+            std::memcpy(at, prefix.data(), kShortCopy);
+          else
+            std::memcpy(at, prefix.data(), prefix_size);
+          at += prefix_size;
+          at = write_digits(at, value);
+        }
+        return at;
+      };
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+      const auto ahead = this->output_.capacity() - this->output_.size();
+      // Reuse existing spare capacity. Do not allocate for a pessimistic
+      // maximum when the numbers might be much shorter.
+      const auto direct_line_bound = std::max(kShortCopy, prefix_size + kDigits);
+      // resize_and_overwrite invalidates views into the string. An aliased
+      // view stays on the existing buffered path.
+      if (values.size() <= ahead / direct_line_bound &&
+          !this->aliases_output(
+              {reinterpret_cast<const char*>(values.data()), 1})) {
+        const auto offset = this->output_.size();
+        this->output_.resize_and_overwrite(
+            offset + values.size() * direct_line_bound,
+            [&](char* out, std::size_t size) noexcept {
+              char* const at =
+                  prefix_size <= kShortCopy
+                      ? write_lines.template operator()<true, false>(
+                            out + offset, out + size)
+                      : write_lines.template operator()<false, false>(
+                            out + offset, out + size);
+              return static_cast<std::size_t>(at - out);
+            });
+      } else
+#endif
+      {
+        std::array<char, 512> chunk;
+        char* const at = prefix_size <= kShortCopy
+                             ? write_lines.template operator()<true, true>(
+                                   chunk.data(), chunk.data() + chunk.size())
+                             : write_lines.template operator()<false, true>(
+                                   chunk.data(), chunk.data() + chunk.size());
+        this->output_.append(chunk.data(),
+                             static_cast<std::size_t>(at - chunk.data()));
       }
-      this->output_.append(chunk.data(),
-                           static_cast<std::size_t>(at - chunk.data()));
+      frame.count = values.size();
     }
     write_structure(TokenType::ArrayEnd);
     return this->ready();
