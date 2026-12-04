@@ -212,4 +212,38 @@ TEST(BsonTypedArrays, Int64WriterKeepsPartialOutputAtLimit) {
                             std::string(4, '\0') +
                                 bson_element('\x12', "0", little_endian(1, 8))));
 }
+
+TEST(BsonTypedArrays, Int64ReaderChecksMixedWidthsAndCanonicalIndices) {
+  struct Record {
+    types::Try<types::Array<"readings", types::value::Int64>> readings;
+  };
+  const auto into_doc = [](std::string_view body) {
+    return bson_document(bson_element('\x04', "readings", bson_document(body)));
+  };
+  for (const auto size : {0U, 1U, 9U, 10U, 11U, 46U, 48U, 49U, 100U}) {
+    SCOPED_TRACE(size);
+    std::vector<std::int64_t> expected;
+    std::string wire;
+    for (std::size_t i = 0; i < size; ++i) {
+      const bool narrow = i % 5 != 0;
+      const auto value = narrow ? std::numeric_limits<std::int32_t>::min()
+                                : std::numeric_limits<std::int64_t>::max();
+      expected.push_back(value);
+      wire += bson_element(
+          narrow ? '\x10' : '\x12', std::to_string(i),
+          little_endian(static_cast<std::uint64_t>(value), narrow ? 4 : 8));
+    }
+    Record decoded;
+    ASSERT_TRUE(
+        decode_document_into<bson::Reader<>>(decoded, into_doc(wire)).is_ok());
+    ASSERT_TRUE(decoded.readings->has_value());
+    EXPECT_EQ(decoded.readings->value(), expected);
+    // The malformed path still reports the native array-index diagnostic,
+    // regardless of whether this byte span is eligible for local collection.
+    auto bad = wire + bson_element('\x12', "9999", little_endian(5, 8));
+    Record rejected;
+    EXPECT_EQ(decode_document_into<bson::Reader<>>(rejected, into_doc(bad)).code,
+              ErrorCode::invalid_token);
+  }
+}
 }  // namespace
