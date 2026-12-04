@@ -19,6 +19,7 @@
 #endif
 
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/decimal_digits.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/detail/temporal.hh"
 #include "hosq/string_literal.hh"
@@ -483,17 +484,8 @@ class Writer
     return out + fraction.size();
   }
 
-  static constexpr auto kDecimalPairs = []() -> std::array<char, 200> {
-    std::array<char, 200> pairs{};
-    for (std::size_t i = 0; i < 100; ++i) {
-      pairs[i * 2] = static_cast<char>('0' + i / 10);
-      pairs[i * 2 + 1] = static_cast<char>('0' + i % 10);
-    }
-    return pairs;
-  }();
-
   static HOSQ_ALWAYS_INLINE void decimal_pair(char* out, std::uint32_t v) {
-    std::memcpy(out, kDecimalPairs.data() + v * 2, 2);
+    std::memcpy(out, ::hosq::detail::decimal_digit_pairs.data() + v * 2, 2);
   }
   static HOSQ_ALWAYS_INLINE void decimal_block4(char* out, std::uint32_t v) {
     const auto high = v / 100;

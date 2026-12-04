@@ -12,6 +12,7 @@
 #include <string_view>
 #include <utility>
 
+#include "hosq/detail/decimal_integer.hh"
 #include "hosq/error.hh"
 #include "hosq/json/detail/compact_encode.hh"
 #include "hosq/json/string_codec.hh"
@@ -355,6 +356,8 @@ class CompactWriter {
       std::memcpy(cur, pairs + digits * 2, 2);
       return cur + 2;
     }
+    if constexpr (sizeof(T) == 4 || sizeof(T) == 8)
+      return ::hosq::detail::decimal_integer::write(cur, value);
     return std::to_chars(cur, cur + record_value_bound<T>(), value).ptr;
   }
 
