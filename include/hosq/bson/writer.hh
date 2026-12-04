@@ -97,6 +97,17 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
                           "BSON key cannot contain NUL");
     }
     if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
+      // The type marker is not known until the value arrives. Populate the
+      // constant cstring in unused staging space now; do not publish the
+      // prefix or change its logical output position until prefix() succeeds.
+      if constexpr (view.size() <= 62) {
+        if (view.size() + 2 <= buf_.size() - buf_len_) {
+          auto* dst = buf_.data() + buf_len_;
+          if constexpr (!view.empty())
+            std::memcpy(dst + 1, view.data(), view.size());
+          dst[1 + view.size()] = 0;
+        }
+      }
       frames_[depth_ - 1].const_name = view;
       frames_[depth_ - 1].use_const_name = true;
       frames_[depth_ - 1].key = false;
@@ -542,7 +553,22 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     *dst = '\0';
     return true;
   }
-  auto prefix(unsigned marker) -> bool {
+  HOSQ_ALWAYS_INLINE auto prefix(unsigned marker) -> bool {
+    if (depth_ != 0) {
+      const auto& f = frames_[depth_ - 1];
+      if (f.use_const_name && f.const_name.size() <= 62) {
+        const auto n = f.const_name.size() + 2;
+        if (n <= buf_.size() - buf_len_) {
+          if (!has_room(n)) return false;
+          buf_[buf_len_] = static_cast<char>(marker);
+          buf_len_ += n;
+          return true;
+        }
+      }
+    }
+    return prefix_unstaged(marker);
+  }
+  auto prefix_unstaged(unsigned marker) -> bool {
     if (depth_ == 0)
       return fail_flushed(ErrorCode::unsupported_type,
                           "BSON root must be a document");
