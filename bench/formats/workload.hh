@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -19,6 +20,7 @@ struct HosqRecord {
   t::Uint64<"id"> id;
   t::String<"name"> name;
   t::Float64<"ratio"> ratio;
+  t::Array<"samples", v::Float64> samples;
   t::Array<"scores", v::Int64> scores;
 };
 
@@ -37,6 +39,7 @@ struct PlainRecord {
   double ratio = 0.0;
   bool active = false;
   std::vector<std::int64_t> scores;
+  std::vector<double> samples;
 };
 
 struct PlainDoc {
@@ -53,7 +56,7 @@ inline auto make_plain_doc(std::size_t count = kRecordCount) -> PlainDoc {
     r.id = 100000ULL + i * 17ULL;
     r.name = "record-" + std::to_string(i);
     r.count = static_cast<std::int64_t>(i) * 3 - 500;
-    r.ratio = static_cast<double>(i % 64) * 0.25;
+    r.ratio = (static_cast<double>(i % 251) - 125.5) / 7.0;
     r.active = (i % 3) != 0;
     r.scores = {
         static_cast<std::int64_t>(i),
@@ -61,6 +64,13 @@ inline auto make_plain_doc(std::size_t count = kRecordCount) -> PlainDoc {
         static_cast<std::int64_t>(i * 3 + 7),
         static_cast<std::int64_t>(i * 4 - 100),
     };
+    r.samples.reserve(5);
+    for (std::size_t j = 0; j < 3 + i % 3; ++j) {
+      const auto mantissa = (static_cast<double>((i * 17 + j * 49) % 997) -
+                             498.5) / 17.0;
+      const auto exponent = static_cast<int>((i + j * 5) % 33) - 16;
+      r.samples.push_back(std::ldexp(mantissa, exponent));
+    }
     doc.records.push_back(std::move(r));
   }
   return doc;
@@ -77,6 +87,7 @@ inline auto make_hosq_doc(const PlainDoc& plain) -> HosqDoc {
     *hr.count = r.count;
     *hr.ratio = r.ratio;
     *hr.active = r.active;
+    *hr.samples = r.samples;
     *hr.scores = r.scores;
     out.push_back(std::move(hr));
   }
