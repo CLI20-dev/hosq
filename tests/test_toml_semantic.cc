@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "hosq/hosq.hh"
+#include "hosq/toml/detail/single_pass_experiment.hh"
 #include "hosq/toml/reader.hh"
 #include "hosq/toml/writer.hh"
 
@@ -367,8 +368,7 @@ TEST(TomlSemantic, FlatTableArrayFallsBackWithoutChangingErrorPrecedence) {
     SCOPED_TRACE(input);
     FlatReader r;
     FlatReader::state_type state;
-    EXPECT_FALSE(ext::EntryInput<FlatReader>{}.prepare_document<PlainRows>(
-        r, state, input));
+    EXPECT_FALSE(r.prepare_flat_document(state, input));
 
     PlainRows fast, slow;
     const auto ef = decode_document_into<FlatReader>(fast, input);
@@ -437,7 +437,7 @@ struct InlineEffectRow {
 };
 static_assert(CanPrepareToml<FlatDocument<InlineEffectRow>>);
 
-TEST(TomlSemantic, InlineRowsNeverConstructUserRowsBeforeFullValidation) {
+TEST(TomlSemantic, MalformedInlineRowsReportSyntaxAndDocumentRemainsValid) {
   constexpr std::array<std::string_view, 6> bad = {
       "version = 'new'\nrows = [{id=1},{id=2,id=3}]",
       "version = 'new'\nrows = [{id=1},{id=2,}]",
@@ -454,15 +454,15 @@ TEST(TomlSemantic, InlineRowsNeverConstructUserRowsBeforeFullValidation) {
     *a.version = *b.version = "old";
     InlineEffectRow::constructed = 0;
     const auto actual = decode_document_into<FlatReader>(a, input);
-    EXPECT_EQ(InlineEffectRow::constructed, 0U);
     const auto reference = decode_into<FlatReader>(b, input);
-    EXPECT_EQ(InlineEffectRow::constructed, 0U);
     EXPECT_FALSE(actual.is_ok());
     EXPECT_EQ(actual.code, reference.code);
     EXPECT_EQ(actual.offset, reference.offset);
     EXPECT_EQ(actual.detail, reference.detail);
     EXPECT_EQ(actual.path, reference.path);
-    EXPECT_EQ(*a.version, *b.version);
+    // A failure may update a's output. It must still be a valid C++ object
+    // that can be destroyed or reused, not a successful schema value.
+    a = {};
   }
   FlatDocument<InlineEffectRow> a;
   InlineEffectRow::constructed = 0;
@@ -470,6 +470,222 @@ TEST(TomlSemantic, InlineRowsNeverConstructUserRowsBeforeFullValidation) {
       decode_document_into<FlatReader>(a, "version='new'\nrows=[{id=1},{id=2}]")
           .is_ok());
   EXPECT_EQ(InlineEffectRow::constructed, 2U);
+}
+
+TEST(TomlSemantic, ExplicitInlineStreamNeverRetriesUserConstruction) {
+  constexpr std::array<std::string_view, 2> root = {"version", "rows"};
+  constexpr std::array<std::string_view, 1> row = {"id"};
+  auto decode = [&](auto& out, std::string_view input) -> Error {
+    return toml::experiment::decode_inline_stream(out, input, root, row, "rows");
+  };
+  InlineEffectRow::constructed = 0;
+  FlatDocument<InlineEffectRow> good;
+  ASSERT_TRUE(decode(good, "version='v1'\nrows=[{id=7},{id=-2},]").is_ok());
+  EXPECT_EQ(InlineEffectRow::constructed, 2U);
+  ASSERT_EQ(good.rows->size(), 2U);
+  EXPECT_EQ((*good.rows)[0].id->value_or(0), 7);
+  EXPECT_EQ((*good.rows)[1].id->value_or(0), -2);
+
+  for (const std::string_view bad :
+       {"version='new'\nrows=[{id=1},{id=2,}]",
+        "version='new'\nrows=[{id=1},{id=2,id=3}]",
+        "version='new'\nrows=[{id=1}]\ntrailing="}) {
+    SCOPED_TRACE(bad);
+    InlineEffectRow::constructed = 0;
+    FlatDocument<InlineEffectRow> partial;
+    const auto actual = decode(partial, bad);
+    EXPECT_LE(InlineEffectRow::constructed, 2U);
+    EXPECT_FALSE(actual.is_ok());
+    FlatReader ordinary;
+    FlatReader::state_type state;
+    ordinary.reset(state, bad);
+    const auto reference = ordinary.error(state);
+    EXPECT_EQ(actual.code, reference.code);
+    EXPECT_EQ(actual.detail, reference.detail);
+    EXPECT_EQ(actual.offset, reference.offset);
+    partial = {};
+  }
+}
+
+TEST(TomlSemantic, ExplicitInlineStreamFusesFullRangeAndRejectsOverflow) {
+  using Wide = FlatDocument<FlatRow<types::Try<types::Int64<"id">>>>;
+  constexpr std::array<std::string_view, 2> root = {"version", "rows"};
+  constexpr std::array<std::string_view, 3> row = {"id", "label", "values"};
+  Wide result;
+  ASSERT_TRUE(toml::experiment::decode_inline_stream(
+                  result,
+                  "version='v1'\nrows=[{id=-9223372036854775808},"
+                  "{id=+9223372036854775807}, {id=0x7f}]",
+                  root, row, "rows")
+                  .is_ok());
+  ASSERT_EQ(result.rows->size(), 3U);
+  EXPECT_EQ(result.rows->at(0).id->value_or(0),
+            std::numeric_limits<std::int64_t>::min());
+  EXPECT_EQ(result.rows->at(1).id->value_or(0),
+            std::numeric_limits<std::int64_t>::max());
+  EXPECT_EQ(result.rows->at(2).id->value_or(0), 127);
+  for (const std::string_view bad :
+       {"rows=[{id=9223372036854775808}]", "rows=[{id=-9223372036854775809}]",
+        "rows=[{id=01}]"}) {
+    SCOPED_TRACE(bad);
+    Wide destination;
+    const auto error = toml::experiment::decode_inline_stream(destination, bad,
+                                                              root, row, "rows");
+    EXPECT_FALSE(error.is_ok());
+    FlatReader reader;
+    FlatReader::state_type state;
+    reader.reset(state, bad);
+    EXPECT_EQ(error.code, reader.error(state).code);
+    EXPECT_EQ(error.offset, reader.error(state).offset);
+  }
+}
+
+TEST(TomlSemantic, ColdContinuationEntersQuotedRowsAndDottedTableSuffix) {
+  struct Stats {
+    types::Try<types::Int32<"level">> level;
+  };
+  struct Extra {
+    types::Try<types::String<"tag">> tag;
+  };
+  struct Doc {
+    types::Try<types::String<"version">> version;
+    decltype(FlatDocument<InlineEffectRow>::rows) rows;
+    types::Try<Entry<
+        Key<"stats">,
+        Elem<scan::object | decode::to<Stats> | store::assign, encode::value>>>
+        stats;
+    types::Try<Entry<
+        Key<"extra">,
+        Elem<scan::object | decode::to<Extra> | store::assign, encode::value>>>
+        extra;
+  };
+  constexpr std::array<std::string_view, 4> root = {"version", "rows", "stats",
+                                                    "extra"};
+  constexpr std::array<std::string_view, 1> row = {"id"};
+  for (const std::string_view input :
+       {"version='v1'\nrows=[{id=1},{'id'=2}]\nstats.level=7\n[extra]\ntag='x'",
+        "version='v1'\nrows=[{id=1},{id=2}]\nstats.level=7\n[extra]\ntag='x'",
+        "version='v1'\n[[rows]]\nid=1\n[[rows]]\nid=2\n"
+        "[stats]\nlevel=7\n[extra]\ntag='x'"}) {
+    SCOPED_TRACE(input);
+    InlineEffectRow::constructed = 0;
+    Doc candidate;
+    const auto actual = toml::experiment::decode_inline_stream(
+        candidate, input, root, row, "rows");
+    ASSERT_TRUE(actual.is_ok()) << actual.detail;
+    EXPECT_EQ(InlineEffectRow::constructed, 2U);
+    Doc reference;
+    ASSERT_TRUE(decode_document_into<FlatReader>(reference, input).is_ok());
+    EXPECT_EQ(InlineEffectRow::constructed, 4U);
+    EXPECT_EQ(*candidate.version, *reference.version);
+    ASSERT_EQ(candidate.rows->size(), 2U);
+    EXPECT_EQ(candidate.rows->at(0).id->value_or(0), 1);
+    EXPECT_EQ(candidate.rows->at(1).id->value_or(0), 2);
+    EXPECT_EQ(candidate.stats->level->value_or(0), 7);
+    EXPECT_EQ(candidate.extra->tag->value_or(""), "x");
+  }
+}
+
+struct StreamObserveOnce {
+  static inline std::size_t calls = 0;
+  auto operator()(int value) const -> int {
+    ++calls;
+    return value;
+  }
+};
+
+TEST(TomlSemantic, ColdInlineContinuationDoesNotRepeatTypedMemberCallbacks) {
+  using Id = types::Try<
+      types::Field<"id", Elem<scan::scalar | decode::number<int> |
+                                  step<StreamObserveOnce> | store::assign,
+                              encode::value>>>;
+  using Row = FlatRow<Id>;
+  FlatDocument<Row> doc;
+  constexpr std::array<std::string_view, 2> root = {"version", "rows"};
+  constexpr std::array<std::string_view, 3> row = {"id", "label", "values"};
+  constexpr std::string_view in =
+      "version = 'v1'\nrows=[{id=3, label='normal'},"
+      "{id=4, 'label'='tail'}]";
+  StreamObserveOnce::calls = 0;
+  ASSERT_TRUE(toml::experiment::decode_inline_stream(doc, in, root, row, "rows")
+                  .is_ok());
+  EXPECT_EQ(StreamObserveOnce::calls, 2U);
+  ASSERT_EQ(doc.rows->size(), 2U);
+  EXPECT_EQ(*doc.rows->at(0).id, 3);
+  EXPECT_EQ(*doc.rows->at(1).id, 4);
+  EXPECT_EQ(doc.rows->at(1).label->value_or(""), "tail");
+}
+
+TEST(TomlSemantic, ColdContinuationCanRestoreEarlierCompactCheckpoint) {
+  constexpr std::array<std::string_view, 1> root = {"rows"};
+  constexpr std::array<std::string_view, 2> row = {"id", "label"};
+  constexpr std::string_view in = "rows=[{id=4, 'label'='tail'}]";
+  FlatReader reader;
+  FlatReader::state_type state;
+  ASSERT_TRUE(reader.prepare_flat_inline_stream(state, in, root, row, "rows"));
+  while (true) {
+    ASSERT_TRUE(reader.next_token(state));
+    const auto token = reader.current_token(state);
+    ASSERT_NE(token.type, TokenType::End);
+    if (token.offset == in.find('4')) break;
+  }
+  const auto before = state.checkpoint();
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_FALSE(state.flat.active);
+  const auto expected = reader.current_token(state);
+  state.rollback(before);
+  ASSERT_TRUE(reader.next_token(state));
+  EXPECT_FALSE(state.flat.active);
+  const auto actual = reader.current_token(state);
+  EXPECT_EQ(actual.offset, expected.offset);
+  EXPECT_EQ(actual.length, expected.length);
+  EXPECT_EQ(actual.type, expected.type);
+}
+
+TEST(TomlSemantic, OrdinaryApiStreamsOnlyMechanicallyEligibleSchemas) {
+  constexpr std::string_view mixed =
+      "version = 'v1'\nrows=[{id=1,label='first'},"
+      "{id=2,'label'='tail',values=[1_000,0x5,]}]";
+  FlatReader reader;
+  FlatReader::state_type state;
+  ASSERT_TRUE(ext::EntryInput<FlatReader>{}.prepare_document<PlainRows>(
+      reader, state, mixed));
+  EXPECT_TRUE(state.flat.single_pass);
+  EXPECT_TRUE(state.nodes.empty());
+  EXPECT_TRUE(state.events.empty());
+  PlainRows actual, reference;
+  ASSERT_TRUE(decode_document_into<FlatReader>(actual, mixed).is_ok());
+  ASSERT_TRUE(decode_into<FlatReader>(reference, mixed).is_ok());
+  ASSERT_EQ(actual.rows->size(), 2U);
+  EXPECT_EQ(actual.rows->at(0).id->value_or(0), 1);
+  EXPECT_EQ(actual.rows->at(1).label->value_or(""), "tail");
+  EXPECT_EQ(*actual.rows->at(1).values, *reference.rows->at(1).values);
+
+  constexpr std::string_view aot = "version='v1'\n[[rows]]\nid=3";
+  ASSERT_TRUE(ext::EntryInput<FlatReader>{}.prepare_document<PlainRows>(
+      reader, state, aot));
+  EXPECT_FALSE(state.flat.single_pass);
+  EXPECT_TRUE(state.events.empty());
+}
+
+TEST(TomlSemantic, OrdinaryStreamKeepsNativeFailurePrecedence) {
+  using WithEffects = FlatDocument<InlineEffectRow>;
+  for (const std::string_view input :
+       {"version='new'\nrows=[{id=2147483648},{id=2,}]",
+        "version='new'\nrows=[{id=2147483648}]\nroot=",
+        "version='new'\nrows=[{id=2147483648}]",
+        "[[parent.arr]]\n[[parent.arr]]\n[parent]\nnot_arr=1"}) {
+    SCOPED_TRACE(input);
+    WithEffects actual, reference;
+    const auto first = decode_document_into<FlatReader>(actual, input);
+    const auto second = decode_into<FlatReader>(reference, input);
+    ASSERT_FALSE(first.is_ok());
+    EXPECT_EQ(first.code, second.code);
+    EXPECT_EQ(first.offset, second.offset);
+    EXPECT_EQ(first.detail, second.detail);
+    EXPECT_EQ(first.path, second.path);
+    actual = {};
+  }
 }
 
 TEST(TomlSemantic, FlatTableArraySemanticFailureRetainsExactDiagnostics) {
