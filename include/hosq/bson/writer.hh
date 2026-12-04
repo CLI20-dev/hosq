@@ -43,13 +43,24 @@ template <std::size_t MaxDepth = 64, std::size_t MaxOutput = 0x7fffffffULL>
 class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>,
                                                      MaxOutput> {
   using Base = ::hosq::detail::SemanticWriter<Writer, MaxOutput>;
+  enum class FrameState : std::uint8_t {
+    array,
+    key,
+    dynamic_value,
+    static_value
+  };
+  struct Key {
+    const char* data;
+    std::size_t size;
+    auto view() const -> std::string_view { return {data, size}; }
+  };
   struct Frame {
-    bool array = false;
-    bool key = true;
-    bool use_const_name = false;
-    std::size_t start = 0;
-    std::size_t count = 0;
-    std::string_view const_name;
+    std::size_t start;
+    FrameState state;
+    union {
+      std::size_t index;
+      Key name;
+    };
   };
 
  public:
@@ -66,13 +77,12 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
   auto write_string(std::string_view value) -> bool {
     if (!this->ready() || !this->valid_string(value)) return false;
-    if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
+    if (depth_ != 0 && frames_[depth_ - 1].state == FrameState::key) {
       if (value.find('\0') != std::string_view::npos)
         return fail_flushed(ErrorCode::invalid_token,
                             "BSON key cannot contain NUL");
       dynamic_key_.assign(value.data(), value.size());
-      frames_[depth_ - 1].use_const_name = false;
-      frames_[depth_ - 1].key = false;
+      frames_[depth_ - 1].state = FrameState::dynamic_value;
       return true;
     }
     if (this->aliases_output(value)) [[unlikely]] {
@@ -96,7 +106,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return fail_flushed(ErrorCode::invalid_token,
                           "BSON key cannot contain NUL");
     }
-    if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
+    if (depth_ != 0 && frames_[depth_ - 1].state == FrameState::key) {
       // The type marker is not known until the value arrives. Populate the
       // constant cstring in unused staging space now; do not publish the
       // prefix or change its logical output position until prefix() succeeds.
@@ -108,9 +118,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
           dst[1 + view.size()] = 0;
         }
       }
-      frames_[depth_ - 1].const_name = view;
-      frames_[depth_ - 1].use_const_name = true;
-      frames_[depth_ - 1].key = false;
+      frames_[depth_ - 1].name = {view.data(), view.size()};
+      frames_[depth_ - 1].state = FrameState::static_value;
       return true;
     }
     return prefix(2) && put_le32(static_cast<std::uint32_t>(view.size() + 1)) &&
@@ -156,11 +165,10 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   auto try_write_real_array(std::span<const T> values) -> bool {
     if (depth_ == 0 || depth_ >= MaxDepth || values.size() > 100) return false;
     const auto& f = frames_[depth_ - 1];
-    if (f.array || f.key || !f.use_const_name || f.const_name.size() > 62)
-      return false;
+    if (f.state != FrameState::static_value || f.name.size > 62) return false;
     const auto single = std::min(values.size(), std::size_t{10});
     const auto body = 5 + 11 * single + 12 * (values.size() - single);
-    const auto total = body + 2 + f.const_name.size();
+    const auto total = body + 2 + f.name.size;
     const auto limit = std::min(MaxOutput, this->output_.max_size());
     if (total > buf_.size() - buf_len_ || logical_size() > limit ||
         total > limit - logical_size())
@@ -168,9 +176,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if (!this->ready()) return true;
     auto* dst = buf_.data() + buf_len_;
     *dst++ = 4;
-    std::memcpy(dst, f.const_name.data(), f.const_name.size());
-    dst += f.const_name.size();
-    *dst++ = 0;
+    dst += f.name.size + 1;  // write_const_key already staged the name.
     store_le32(dst, static_cast<std::uint32_t>(body));
     dst += 4;
     for (std::size_t i = 0; i < single; ++i) {
@@ -341,17 +347,15 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       const auto start = logical_size();
       if (!put_le32(0)) return;
       auto& f = frames_[depth_++];
-      f.array = array;
-      f.key = true;
-      f.use_const_name = false;
+      f.state = array ? FrameState::array : FrameState::key;
       f.start = start;
-      f.count = 0;
+      f.index = 0;
       return;
     }
     if (type == TokenType::ObjectEnd || type == TokenType::ArrayEnd) {
       const bool array = type == TokenType::ArrayEnd;
-      if (depth_ == 0 || frames_[depth_ - 1].array != array ||
-          (!array && !frames_[depth_ - 1].key)) {
+      if (depth_ == 0 || frames_[depth_ - 1].state !=
+                             (array ? FrameState::array : FrameState::key)) {
         (void)fail_flushed(ErrorCode::invalid_state,
                            "mismatched or incomplete BSON container");
         return;
@@ -556,8 +560,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   HOSQ_ALWAYS_INLINE auto prefix(unsigned marker) -> bool {
     if (depth_ != 0) {
       const auto& f = frames_[depth_ - 1];
-      if (f.use_const_name && f.const_name.size() <= 62) {
-        const auto n = f.const_name.size() + 2;
+      if (f.state == FrameState::static_value && f.name.size <= 62) {
+        const auto n = f.name.size + 2;
         if (n <= buf_.size() - buf_len_) {
           if (!has_room(n)) return false;
           buf_[buf_len_] = static_cast<char>(marker);
@@ -573,22 +577,24 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return fail_flushed(ErrorCode::unsupported_type,
                           "BSON root must be a document");
     auto& f = frames_[depth_ - 1];
-    if (!f.array && f.key)
+    if (f.state == FrameState::key)
       return fail_flushed(ErrorCode::type_mismatch,
                           "BSON object key must be a string");
-    if (f.array) {
-      if (f.count < writer_detail::kArrayIndexTable.size()) [[likely]] {
-        const auto& e = writer_detail::kArrayIndexTable[f.count];
+    if (f.state == FrameState::array) {
+      if (f.index < writer_detail::kArrayIndexTable.size()) [[likely]] {
+        const auto& e = writer_detail::kArrayIndexTable[f.index];
         return put_short_prefix(marker, e.text, e.len);
       }
       char digits[26];
       digits[0] = static_cast<char>(marker);
       const auto res =
-          std::to_chars(digits + 1, digits + sizeof(digits) - 1, f.count);
+          std::to_chars(digits + 1, digits + sizeof(digits) - 1, f.index);
       *res.ptr = '\0';
       return put_bytes(digits, static_cast<std::size_t>(res.ptr - digits) + 1);
     }
-    const std::string_view key = f.use_const_name ? f.const_name : dynamic_key_;
+    const std::string_view key = f.state == FrameState::static_value
+                                     ? f.name.view()
+                                     : std::string_view(dynamic_key_);
     if (key.size() <= 62) [[likely]]
       return put_short_prefix(marker, key.data(), key.size());
     return put_byte(marker) && put_bytes(key.data(), key.size()) && put_byte(0);
@@ -600,9 +606,10 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return true;
     }
     auto& f = frames_[depth_ - 1];
-    f.key = true;
-    f.use_const_name = false;
-    ++f.count;
+    if (f.state == FrameState::array)
+      ++f.index;
+    else
+      f.state = FrameState::key;
     return true;
   }
   std::array<char, 4096> buf_;
