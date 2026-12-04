@@ -847,7 +847,17 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         if (digits.front() == '+') digits.remove_prefix(1);
         if (digits.empty() || (first == '+' && digits.front() == '-'))
           return C::string;
-        if (!force_float && digits.front() != '.') {
+        // For a finite decimal, from_chars already stops after the last
+        // integer digit. Reuse that position instead of scanning the entire
+        // spelling twice before passing it to the real-number parser.
+        auto unsigned_digits = digits;
+        if (unsigned_digits.front() == '-') unsigned_digits.remove_prefix(1);
+        if (unsigned_digits.empty() ||
+            (unsigned_digits.front() != '.' &&
+             (unsigned_digits.front() < '0' || unsigned_digits.front() > '9')))
+          return C::string;
+        bool real_candidate = force_float || unsigned_digits.front() == '.';
+        if (!real_candidate) {
           std::int64_t iv = 0;
           const auto ires = std::from_chars(
               digits.data(), digits.data() + digits.size(), iv, 10);
@@ -856,7 +866,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
             ev.set_scalar(iv);
             return C::number;
           }
-          if (ires.ec == std::errc::result_out_of_range &&
+          real_candidate =
+              ires.ptr != digits.data() + digits.size() &&
+              (*ires.ptr == '.' || *ires.ptr == 'e' || *ires.ptr == 'E');
+          if (!real_candidate && ires.ptr == digits.data() + digits.size() &&
+              ires.ec == std::errc::result_out_of_range &&
               digits.front() != '-') {
             std::uint64_t uv = 0;
             const auto ures = std::from_chars(
@@ -868,9 +882,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
             }
           }
         }
-        if ((force_float ||
-             digits.find_first_of(".eE") != std::string_view::npos) &&
-            digits.find_first_not_of("0123456789.eE+-") == digits.npos) {
+        if (real_candidate) {
           double dv = 0.0;
           const auto fres =
               std::from_chars(digits.data(), digits.data() + digits.size(), dv);

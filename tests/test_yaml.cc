@@ -800,6 +800,39 @@ TEST(YamlWriter, IntegralSequencesPreserveLayoutAndLimits) {
   EXPECT_EQ(partial, "- -33\n");
 }
 
+TEST(YamlWriter, FloatingSequencesPreserveScalarSpellings) {
+  types::value::Array<types::value::Float64> values;
+  values.value() = {-0.0,
+                    12.0,
+                    12.5,
+                    1e-7,
+                    1.25e-7,
+                    std::numeric_limits<double>::infinity(),
+                    -std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::quiet_NaN()};
+  for (bool reserved : {false, true}) {
+    std::string out;
+    if (reserved) out.reserve(4096);
+    yaml::Writer writer(out);
+    ASSERT_TRUE(encode_into(values, writer));
+    EXPECT_EQ(out,
+              "- -0.0\n- 12.0\n- 12.5\n- 1.0e-07\n- 1.25e-07\n"
+              "- .inf\n- -.inf\n- .nan\n");
+  }
+}
+
+TEST(YamlWriter, LongEscapedStringsCrossChunkBoundaries) {
+  for (const int n : {63, 64, 378, 379, 384, 820}) {
+    const auto input = std::string(n, '\x01') + "観測\n\"";
+    std::string fast, expected;
+    yaml::Writer writer(fast);
+    yaml::Writer<64, 8192> reference(expected);
+    ASSERT_TRUE(writer.write_string(input));
+    ASSERT_TRUE(reference.write_string(input));
+    EXPECT_EQ(fast, expected);
+  }
+}
+
 TEST(YamlWriter, IntegralSequencesCrossBatchBoundaries) {
   types::value::Array<types::value::Uint64> values;
   const auto maximum = std::numeric_limits<std::uint64_t>::max();
