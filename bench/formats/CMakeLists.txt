@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(hosq_format_benchmarks LANGUAGES C CXX)
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -19,11 +19,16 @@ pkg_check_modules(LIBBSON REQUIRED IMPORTED_TARGET libbson-1.0)
 find_package(Flatbuffers REQUIRED)
 
 set(HOSQ_BENCH_GLAZE_INCLUDE "" CACHE PATH "Glaze 9.1.0 include directory")
+if(NOT EXISTS "${HOSQ_BENCH_GLAZE_INCLUDE}/glaze/glaze.hpp")
+  message(FATAL_ERROR "Set HOSQ_BENCH_GLAZE_INCLUDE to the Glaze include directory")
+endif()
 
 function(add_hosq_format_bench format case fixture)
   set(target "hosq_bench_${format}")
   set(case_dir "${CMAKE_CURRENT_SOURCE_DIR}/${format}/${case}")
   string(REPLACE "-" "_" case_id "${case}")
+  set(generated_dir "${CMAKE_CURRENT_BINARY_DIR}/${format}_${case_id}")
+  file(MAKE_DIRECTORY "${generated_dir}")
   set(fixture_file "${case_dir}/${fixture}")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${fixture_file}")
   file(READ "${fixture_file}" fixture_hex HEX)
@@ -31,7 +36,7 @@ function(add_hosq_format_bench format case fixture)
   string(ASCII 92 backslash)
   string(REPLACE "@byte@" "${backslash}x" fixture_bytes "${fixture_bytes}")
   file(CONFIGURE
-    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${format}_${case_id}_fixture.hh"
+    OUTPUT "${generated_dir}/fixture.hh"
     CONTENT "#pragma once
 inline constexpr char kFixture[] = \"@fixture_bytes@\";
 "
@@ -39,14 +44,10 @@ inline constexpr char kFixture[] = \"@fixture_bytes@\";
 
   add_executable(${target} "${case_dir}/main.cc")
   target_include_directories(${target} PRIVATE
-    "${HOSQ_ROOT}/include" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+    "${HOSQ_ROOT}/include" "${generated_dir}")
   target_compile_options(${target} PRIVATE -O3 -DNDEBUG)
   target_link_libraries(${target} PRIVATE benchmark::benchmark ${ARGN})
-  if(HOSQ_BENCH_GLAZE_INCLUDE)
-    set_property(TARGET ${target} PROPERTY CXX_STANDARD 23)
-    target_include_directories(${target} SYSTEM PRIVATE "${HOSQ_BENCH_GLAZE_INCLUDE}")
-    target_compile_definitions(${target} PRIVATE HOSQ_BENCH_WITH_GLAZE=1)
-  endif()
+  target_include_directories(${target} SYSTEM PRIVATE "${HOSQ_BENCH_GLAZE_INCLUDE}")
 endfunction()
 
 add_hosq_format_bench(json typed-record-array input.json nlohmann_json::nlohmann_json)

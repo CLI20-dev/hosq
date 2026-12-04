@@ -6,11 +6,15 @@
 #include <string>
 #include <string_view>
 
+#include "hosq/hosq.hh"
 #include "hosq/json/reader.hh"
 #include "hosq/json/writer.hh"
-#include "workload.hh"
+#include "input.hh"
 
 namespace hosq_bench::json_case {
+
+namespace t = hosq::types;
+namespace v = t::value;
 
 struct JsonRecord {
   t::Try<t::Bool<"active">> active;
@@ -32,8 +36,6 @@ struct JsonDoc {
 
 struct Hosq {
   using Doc = JsonDoc;
-
-  static constexpr bool supports_reserve = true;
 
   static auto prepare(const PlainDoc& plain) -> Doc {
     Doc doc;
@@ -62,11 +64,7 @@ struct Hosq {
     return doc;
   }
 
-  static auto make_buffer(std::size_t reserve) -> std::string {
-    std::string output;
-    output.reserve(reserve);
-    return output;
-  }
+  static auto make_buffer() -> std::string { return {}; }
 
   static auto bytes(const std::string& output) -> std::string_view {
     return output;
