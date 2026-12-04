@@ -95,6 +95,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     row_begin,
     row_key,
     row_value,
+    inline_first,
+    inline_tail,
+    inline_key,
+    inline_member,
+    inline_value,
     array_first,
     array_tail,
     root_end,
@@ -105,6 +110,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     FlatPhase after_array = FlatPhase::root_key;
     std::size_t value_start = 0;
     std::size_t first_header = 0;
+    std::size_t inline_group = absent;
     bool active = false;
     bool is_key = false;
   };
@@ -357,11 +363,24 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
 
   // Preflight the full wire before any user type is constructed. This proof
-  // covers flat root assignments followed by one array of flat tables. No
+  // covers flat root assignments and one group of flat tables. No
   // scalar nodes or event offsets survive this check. Anything else uses the
   // ordinary parser, even when this is a valid TOML document.
   auto prepare_flat_document(state_type& s, input_type in) const -> bool {
     if constexpr (MaxDepth < 3) return false;
+    return prepare_aot_document(s, in) || prepare_inline_document(s, in);
+  }
+
+ private:
+  static auto finish_flat_preflight(state_type& s, input_type in) -> bool {
+    if (detail::invalid_utf8_offset(in) != in.size()) return false;
+    s = {};
+    s.input = in;
+    s.flat.active = true;
+    return true;
+  }
+
+  static auto prepare_aot_document(state_type& s, input_type in) -> bool {
     state_type scan;
     scan.input = in;
     std::array<std::string_view, 16> keys{};
@@ -414,17 +433,107 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       }
       if (!line_end(scan)) return false;
     }
-    // Validate UTF-8 before exposing a prepared cursor, but avoid a
-    // redundant full-input scan when an unsupported shape declines early.
-    if (group.empty() || detail::invalid_utf8_offset(in) != in.size())
-      return false;
-    s = {};
-    s.input = in;
-    s.flat.active = true;
+    if (group.empty() || !finish_flat_preflight(s, in)) return false;
     s.flat.first_header = first_header;
     return true;
   }
 
+  static auto preflight_flat_key(state_type& scan, auto& keys,
+                                 std::size_t& count) -> bool {
+    const auto key = flat_key(scan);
+    if (key.empty() || count == keys.size()) return false;
+    for (std::size_t i = 0; i < count; ++i) {
+      if (keys[i] == key) return false;
+    }
+    keys[count++] = key;
+    whitespace(scan, false);
+    if (!at(scan, '=')) return false;
+    ++scan.pos;
+    whitespace(scan, false);
+    return !scan.failure;
+  }
+
+  static auto preflight_flat_array(state_type& scan) -> bool {
+    while (!at(scan, ']')) {
+      if (!flat_scalar<false>(scan)) return false;
+      whitespace(scan, true);
+      if (at(scan, ']')) break;
+      if (!at(scan, ',')) return false;
+      ++scan.pos;
+      whitespace(scan, true);
+    }
+    ++scan.pos;
+    return !scan.failure;
+  }
+
+  static auto preflight_inline_row(state_type& scan) -> bool {
+    if (!at(scan, '{')) return false;
+    ++scan.pos;
+    whitespace(scan, false);
+    std::array<std::string_view, 16> keys{};
+    std::size_t count = 0;
+    while (!at(scan, '}')) {
+      if (!preflight_flat_key(scan, keys, count)) return false;
+      if (at(scan, '[')) {
+        if constexpr (MaxDepth < 4) return false;
+        ++scan.pos;
+        whitespace(scan, true);
+        if (!preflight_flat_array(scan)) return false;
+      } else if (!flat_scalar<false>(scan)) {
+        return false;
+      }
+      whitespace(scan, false);
+      if (at(scan, '}')) break;
+      if (!at(scan, ',')) return false;
+      ++scan.pos;
+      whitespace(scan, false);
+      if (at(scan, '}')) return false;
+    }
+    ++scan.pos;
+    return true;
+  }
+
+  static auto prepare_inline_document(state_type& s, input_type in) -> bool {
+    state_type scan;
+    scan.input = in;
+    std::array<std::string_view, 16> keys{};
+    std::size_t count = 0;
+    std::size_t group = absent;
+    for (;;) {
+      whitespace(scan, true);
+      if (scan.failure) return false;
+      if (scan.pos == in.size()) break;
+      if (!preflight_flat_key(scan, keys, count)) return false;
+      if (at(scan, '[')) {
+        const auto start = scan.pos++;
+        whitespace(scan, true);
+        if (at(scan, '{')) {
+          if (group != absent) return false;
+          group = start;
+          while (!at(scan, ']')) {
+            if (!preflight_inline_row(scan)) return false;
+            whitespace(scan, true);
+            if (at(scan, ']')) break;
+            if (!at(scan, ',')) return false;
+            ++scan.pos;
+            whitespace(scan, true);
+          }
+          ++scan.pos;
+        } else if (!preflight_flat_array(scan)) {
+          return false;
+        }
+      } else if (!flat_scalar<false>(scan)) {
+        return false;
+      }
+      if (!line_end(scan)) return false;
+    }
+    if (group == absent || !finish_flat_preflight(s, in)) return false;
+    s.flat.inline_group = group;
+    s.flat.first_header = absent;
+    return true;
+  }
+
+ public:
   template <class Result>
   auto try_read_flat_array(state_type& s, Result& out) const -> bool {
     if (s.failure || s.token.type != TokenType::ArrayBegin ||
@@ -463,7 +572,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       whitespace(s, true);
     }
     const auto close = s.pos++;
-    if (!line_end(s)) return decline();
+    if (s.flat.after_array != FlatPhase::inline_member && !line_end(s))
+      return decline();
     if (count != 0) flush();
     s.scalar = {};
     s.token = {close, 0, TokenType::ArrayEnd, 0};
@@ -475,7 +585,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   template <class Store>
   auto try_read_flat_plain_string(state_type& s, Store&& store) const -> bool {
     const bool root = s.flat.phase == FlatPhase::root_value;
-    if (!s.flat.active || (!root && s.flat.phase != FlatPhase::row_value) ||
+    const bool member = s.flat.phase == FlatPhase::inline_value;
+    if (!s.flat.active ||
+        (!root && !member && s.flat.phase != FlatPhase::row_value) ||
         s.pos == s.input.size())
       return false;
     const auto first = s.pos;
@@ -491,13 +603,15 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 
     // The preflight has already checked lexical string and UTF-8 validity.
     s.pos = last + 1;
-    s.flat.phase = root ? FlatPhase::root_key : FlatPhase::row_key;
+    s.flat.phase = member ? FlatPhase::inline_member
+                   : root ? FlatPhase::root_key
+                          : FlatPhase::row_key;
     s.flat.value_start = first;
     s.flat.is_key = false;
     s.scalar = {};
     s.token = {first + 1, plain.size(), TokenType::Scalar,
                static_cast<std::uint8_t>(detail::NativeContext::string)};
-    const bool complete = line_end(s);
+    const bool complete = member || line_end(s);
     if (complete) std::forward<Store>(store)(plain);
     return true;
   }
@@ -590,6 +704,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       case FlatPhase::row_key: {
         const bool root = s.flat.phase == FlatPhase::root_key;
         whitespace(s, true);
+        if (root && s.flat.inline_group != absent && s.pos == s.input.size())
+          return emit(s.pos, TokenType::ObjectEnd, FlatPhase::done);
         if (root && s.pos == s.flat.first_header) {
           const auto before = s.pos;
           if (flat_header(s).empty()) return false;
@@ -615,6 +731,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                               ? FlatPhase::root_key
                               : FlatPhase::row_key;
         if (at(s, '[')) {
+          if (s.pos == s.flat.inline_group)
+            return emit(s.pos++, TokenType::ArrayBegin, FlatPhase::inline_first);
           s.flat.after_array = next;
           return emit(s.pos++, TokenType::ArrayBegin, FlatPhase::array_first);
         }
@@ -631,6 +749,46 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         if (flat_header(s).empty()) return false;
         return emit(start, TokenType::ObjectBegin, FlatPhase::row_key);
       }
+      case FlatPhase::inline_first:
+      case FlatPhase::inline_tail: {
+        whitespace(s, true);
+        if (s.flat.phase == FlatPhase::inline_tail && !at(s, ']')) {
+          if (!at(s, ',')) return false;
+          ++s.pos;
+          whitespace(s, true);
+        }
+        if (at(s, ']')) {
+          const auto close = s.pos++;
+          return line_end(s) &&
+                 emit(close, TokenType::ArrayEnd, FlatPhase::root_key);
+        }
+        if (!at(s, '{')) return false;
+        return emit(s.pos++, TokenType::ObjectBegin, FlatPhase::inline_key);
+      }
+      case FlatPhase::inline_key:
+      case FlatPhase::inline_member:
+        whitespace(s, false);
+        if (at(s, '}'))
+          return emit(s.pos++, TokenType::ObjectEnd, FlatPhase::inline_tail);
+        if (s.flat.phase == FlatPhase::inline_member) {
+          if (!at(s, ',')) return false;
+          ++s.pos;
+        }
+        if (flat_key(s).empty()) return false;
+        whitespace(s, false);
+        if (!at(s, '=')) return false;
+        ++s.pos;
+        whitespace(s, false);
+        s.flat.phase = FlatPhase::inline_value;
+        s.flat.is_key = true;
+        return true;
+      case FlatPhase::inline_value:
+        if (at(s, '[')) {
+          s.flat.after_array = FlatPhase::inline_member;
+          return emit(s.pos++, TokenType::ArrayBegin, FlatPhase::array_first);
+        }
+        s.flat.phase = FlatPhase::inline_member;
+        return flat_scalar(s);
       case FlatPhase::array_first:
       case FlatPhase::array_tail:
         whitespace(s, true);
@@ -641,7 +799,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         }
         if (at(s, ']')) {
           const auto close = s.pos++;
-          return line_end(s) &&
+          return (s.flat.after_array == FlatPhase::inline_member ||
+                  line_end(s)) &&
                  emit(close, TokenType::ArrayEnd, s.flat.after_array);
         }
         s.flat.phase = FlatPhase::array_tail;
