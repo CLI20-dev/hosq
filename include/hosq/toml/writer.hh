@@ -24,7 +24,7 @@
 #include "hosq/detail/decimal_digits.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/detail/temporal.hh"
-#include "hosq/json/detail/compact_encode.hh"
+#include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/json/string_codec.hh"
 #include "hosq/string_literal.hh"
 
@@ -933,57 +933,12 @@ static_assert(WriterConcept<toml::Writer<>>);
 
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
-namespace hosq::toml::record_detail {
-template <class S>
-concept RecordStep = std::same_as<S, encode::detail::ValueImpl> || requires {
-  typename S::element_type;
-  requires std::same_as<
-      S, encode::detail::TypedArrayImpl<typename S::element_type>>;
-};
-
-template <class S, class W, class Row>
-consteval bool default_record_element() {
-  if constexpr (std::same_as<S, encode::detail::ValueImpl>)
-    return true;
-  else {
-    using E = typename S::element_type;
-    return std::same_as<Row, typename E::storage_type> &&
-           std::same_as<typename E::encoder_type,
-                        json::compact_detail::ValuePipeline> &&
-           json::compact_detail::IdentityInput<Row> &&
-           json::compact_detail::DefaultPipeline<
-               W, json::compact_detail::ValuePipeline>;
-  }
-}
-}  // namespace hosq::toml::record_detail
-
 namespace hosq::ext {
-// Only the native value or typed-array step can use the row encoder. In
-// particular a custom element pipeline is never inferred from its storage.
 template <std::size_t D, auto Step>
-  requires toml::record_detail::RecordStep<std::remove_cvref_t<decltype(Step)>>
+  requires ::hosq::detail::semantic_record::RecordStep<std::remove_cvref_t<decltype(Step)>>
 struct EncodePipeline<toml::Writer<D>, Pipeline<Step>>
-    : ::hosq::detail::SemanticEncodeStep<toml::Writer<D>, Step> {
-  using W = toml::Writer<D>;
-  using ::hosq::detail::SemanticEncodeStep<W, Step>::encode;
+    : ::hosq::detail::semantic_record::EncodeStep<toml::Writer<D>, Step> {
   using default_pipeline = EncodePipeline;
-
-  template <class Row>
-    requires(json::compact_detail::is_record<W, Row, true>()) &&
-            (toml::record_detail::default_record_element<
-                std::remove_cvref_t<decltype(Step)>, W, Row>()) &&
-            std::same_as<typename WriterTraits<W>::native_record_traits,
-                         WriterTraits<W>> &&
-            std::same_as<typename EncodeValue<W>::native_adapter,
-                         EncodeValue<W>> &&
-            std::same_as<typename EncodeValue<W>::native_encoder, EncodeValue<W>>
-  static void encode(const std::vector<Row>& rows, W& writer) {
-    const auto values = std::span<const Row>(rows);
-    if (writer.contains_record_output(values))
-      (void)::hosq::detail::encode_native_value(std::vector<Row>(rows), writer);
-    else
-      writer.write_records(values);
-  }
 };
 }  // namespace hosq::ext
 #endif
