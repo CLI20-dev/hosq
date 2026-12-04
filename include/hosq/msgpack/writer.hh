@@ -3,7 +3,7 @@
 #include <array>
 
 #include "hosq/bytes_view.hh"
-#include "hosq/detail/semantic_record_writer.hh"
+#include "hosq/detail/binary_record_writer.hh"
 #include "hosq/extended_value_types.hh"
 #include "hosq/string_literal.hh"
 
@@ -25,39 +25,15 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   ~Writer() { flush(); }
   template <class Row>
   auto contains_record_output(std::span<const Row> rows) const noexcept -> bool {
-    if (rows.empty()) return false;
-    const auto less = std::less<const void*>{};
-    return !less(&this->output_, rows.data()) &&
-           less(&this->output_, rows.data() + rows.size());
+    return ::hosq::detail::binary_record::Cursor<Writer>::contains_output(*this,
+                                                                          rows);
   }
-
-  // Encode an eligible native record against the uncommitted staging suffix.
-  // The ordinary per-field path handles the first row that cannot fit, or
-  // diagnoses an invalid value with the original offset and field path.
   template <class Row>
-    requires (MaxOutput == std::numeric_limits<std::size_t>::max() &&
-              json::compact_detail::is_record<Writer, Row, true>())
+    requires(MaxOutput == std::numeric_limits<std::size_t>::max() &&
+             json::compact_detail::is_record<Writer, Row, true>())
   void write_records(std::span<const Row> rows) {
-    if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-      if (MaxDepth - depth_ >= 2 && frames_[depth_ - 1].count < 0xffffffffULL &&
-          buf_len_ < buf_.size()) {
-        auto* const start = buf_.data() + buf_len_;
-        if (auto* next =
-                append_record(start, buf_.data() + buf_.size(), rows[i])) {
-          buf_len_ += static_cast<std::size_t>(next - start);
-          ++frames_[depth_ - 1].count;
-          continue;
-        }
-      }
-      if (!hosq::encode_at(
-              *this, [&] { return PathSegment::element(i); },
-              [&] {
-                return ::hosq::detail::encode_native_value(rows[i], *this);
-              }))
-        return;
-    }
-    (void)::hosq::detail::encode_token(*this, TokenType::ArrayEnd);
+    ::hosq::detail::binary_record::Cursor<Writer>::template write<MaxDepth>(
+        *this, rows);
   }
 
   auto check_string_size(std::size_t n) -> bool {
@@ -350,94 +326,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     return put_bytes(tmp, size);
   }
 
-  template <class T>
-  static HOSQ_ALWAYS_INLINE auto append_record_value(char* out, const char* end,
-                                                     const T& v) -> char* {
-    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
-      return v ? append_record_value(out, end, *v) : nullptr;
-    } else if constexpr (std::same_as<T, bool>) {
-      *out++ = static_cast<char>(v ? 0xc3 : 0xc2);
-    } else if constexpr (std::integral<T> && sizeof(T) <= 8) {
-      out += encode_integer(out, v);
-    } else if constexpr (std::same_as<T, float>) {
-      *out++ = static_cast<char>(0xca);
-      store_be32(out, std::bit_cast<std::uint32_t>(v));
-      out += 4;
-    } else if constexpr (std::same_as<T, double>) {
-      *out++ = static_cast<char>(0xcb);
-      store_be64(out, std::bit_cast<std::uint64_t>(v));
-      out += 8;
-    } else if constexpr (std::same_as<T, std::string>) {
-      if (v.size() > 65535 ||
-          v.size() + 3 > static_cast<std::size_t>(end - out) ||
-          ::hosq::detail::invalid_utf8_offset(v) != v.size())
-        return nullptr;
-      if (v.size() <= 31)
-        *out++ = static_cast<char>(0xa0 + v.size());
-      else if (v.size() <= 255) {
-        *out++ = static_cast<char>(0xd9);
-        *out++ = static_cast<char>(v.size());
-      } else {
-        *out++ = static_cast<char>(0xda);
-        store_be16(out, static_cast<std::uint16_t>(v.size()));
-        out += 2;
-      }
-      std::memcpy(out, v.data(), v.size());
-      out += v.size();
-    } else if constexpr (requires { typename T::value_type; }) {
-      using Item = typename T::value_type;
-      if (v.size() > 65535 ||
-          v.size() > (static_cast<std::size_t>(end - out) - 3) / 9)
-        return nullptr;
-      if (v.size() <= 15)
-        *out++ = static_cast<char>(0x90 + v.size());
-      else {
-        *out++ = static_cast<char>(0xdc);
-        store_be16(out, static_cast<std::uint16_t>(v.size()));
-        out += 2;
-      }
-      for (Item x : v) out = append_record_value(out, end, x);
-    } else
-      return nullptr;
-    return out;
-  }
-
-  template <class Field>
-  static HOSQ_ALWAYS_INLINE auto append_record_field(char*& out, const char* end,
-                                                     unsigned& count,
-                                                     const Field& f) -> bool {
-    using F = json::compact_detail::record_field_t<Field>;
-    if constexpr (::hosq::detail::IsOmitAbsentField<F>::value)
-      if (!(*f).has_value()) return true;
-    constexpr auto key = F::key_literal.view();
-    if constexpr (key.size() > 31 ||
-                  ::hosq::detail::invalid_utf8_offset(key) != key.size())
-      return false;
-    if (static_cast<std::size_t>(end - out) < 1 + key.size() + 9) return false;
-    *out++ = static_cast<char>(0xa0 + key.size());
-    std::memcpy(out, key.data(), key.size());
-    out += key.size();
-    out = append_record_value(out, end, *f);
-    ++count;
-    return out != nullptr;
-  }
-  template <class Row>
-  static HOSQ_ALWAYS_INLINE auto append_record(char* start, const char* end,
-                                               const Row& row) -> char* {
-    auto fields = ::hosq::detail::as_tuple(row);
-    if constexpr (std::tuple_size_v<decltype(fields)> > 15) return nullptr;
-    auto* out = start + 1;
-    unsigned count = 0;
-    if (!std::apply(
-            [&](const auto&... f) {
-              return (append_record_field(out, end, count, f) && ...);
-            },
-            fields))
-      return nullptr;
-    *start = static_cast<char>(0x80 + count);
-    return out;
-  }
-
+  friend struct ::hosq::detail::binary_record::Cursor<Writer>;
   friend Base;
   HOSQ_ALWAYS_INLINE void write_structure(TokenType type) {
     if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {

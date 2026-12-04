@@ -1,0 +1,77 @@
+#include <gtest/gtest.h>
+
+#include "hosq/cbor/writer.hh"
+#include "hosq/hosq.hh"
+#include "hosq/msgpack/writer.hh"
+#include "hosq/types.hh"
+
+namespace {
+using namespace hosq;
+template <template <std::size_t, std::size_t> class Writer>
+void check_record_writer() {
+  constexpr auto unlimited = std::numeric_limits<std::size_t>::max();
+  struct Row {
+    types::String<"s", types::alias<"old">> text;
+    types::Bool<"flag"> flag;
+    types::Array<"v", types::value::Float64> samples;
+    types::Array<"n", types::value::Int64> numbers;
+  };
+  using Pipe = std::remove_cv_t<decltype(encode::value)>;
+  static_assert(
+      json::compact_detail::is_record<Writer<64, unlimited>, Row, true>());
+  const auto run = []<class W>(auto& rows, std::string& out, bool native) {
+    W w(out);
+    if (native)
+      ext::EncodePipeline<W, Pipe>::encode(rows, w);
+    else
+      (void)detail::encode_native_value(rows, w);
+    if (!w.error()) (void)w.write({0, TokenType::End, 0});
+    return w.error();
+  };
+  for (std::size_t n :
+       {0u, 1u, 15u, 16u, 31u, 32u, 255u, 256u, 4070u, 4096u, 65536u}) {
+    std::vector<Row> rows(4);
+    *rows[1].text = std::string(n, 'x');
+    *rows[1].flag = false;
+    (*rows[2].numbers).emplace();
+    *rows[2].samples =
+        std::vector<double>{-0.0, std::numeric_limits<double>::infinity()};
+    *rows[3].numbers =
+        std::vector<std::int64_t>{-129, -33, 128, INT64_MIN, INT64_MAX};
+    *rows[3].text = "end";
+    auto check = [&]<class W>() {
+      std::string fast, ref;
+      auto f = run.template operator()<W>(rows, fast, true);
+      auto r = run.template operator()<W>(rows, ref, false);
+      EXPECT_EQ(fast, ref);
+      EXPECT_EQ(f.code, r.code);
+      EXPECT_EQ(f.offset, r.offset);
+      EXPECT_EQ(f.detail, r.detail);
+      EXPECT_EQ(f.path, r.path);
+    };
+    check.template operator()<Writer<64, unlimited>>();
+    check.template operator()<Writer<2, unlimited>>();
+    check.template operator()<Writer<64, 20>>();
+    *rows[3].text = std::string("bad") + static_cast<char>(0xff);
+    check.template operator()<Writer<64, unlimited>>();
+  }
+  std::vector<Row> rows(2);
+  *rows[0].text = "alias";
+  *rows[1].text = "other";
+  auto original = rows;
+  std::string snapshot = **rows[0].text;
+  auto ref =
+      run.template operator()<Writer<64, unlimited>>(original, snapshot, false);
+  auto result =
+      run.template operator()<Writer<64, unlimited>>(rows, **rows[0].text, true);
+  EXPECT_EQ(result.code, ref.code);
+  EXPECT_EQ(**rows[0].text, snapshot);
+}
+
+TEST(BinaryRecordWriter, MessagePackStagingAndDiagnostics) {
+  check_record_writer<msgpack::Writer>();
+}
+TEST(BinaryRecordWriter, CborStagingAndDiagnostics) {
+  check_record_writer<cbor::Writer>();
+}
+}  // namespace
