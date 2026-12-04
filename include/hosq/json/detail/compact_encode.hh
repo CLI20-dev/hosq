@@ -83,23 +83,23 @@ struct RecordNumbers<W, Pipeline<Step>, AllowReal>
 template <class W, class P>
 using RecordIntegers = RecordNumbers<W, P, false>;
 
-template <class W, class F>
+template <class W, class F, bool AllowReal = NativeAdapter<W>>
 concept RecordMember =
     hosq::detail::ConstKeyEntryT<F> &&
     IdentityInput<typename F::value_type::storage_type> &&
     ((std::same_as<typename F::value_type::encoder_type, ValuePipeline> &&
       inline_scalar<typename F::value_type::storage_type>) ||
      RecordNumbers<W, typename F::value_type::encoder_type,
-                   NativeAdapter<W>>::value);
+                   AllowReal>::value);
 
-template <class W, class T>
+template <class W, class T, bool AllowReal = NativeAdapter<W>>
 consteval auto is_record() -> bool {
   if constexpr (std::is_aggregate_v<T> && std::is_standard_layout_v<T> &&
                 (hosq::detail::AsEntryTupleT<T> ||
                  hosq::detail::AsTryEntryTupleT<T>)) {
     using Fields = decltype(hosq::detail::as_tuple(std::declval<T&>()));
     return []<class... F>(std::type_identity<std::tuple<F...>>) {
-      return (RecordMember<W, record_field_t<F>> && ...);
+      return (RecordMember<W, record_field_t<F>, AllowReal> && ...);
     }(std::type_identity<Fields>{});
   }
   return false;

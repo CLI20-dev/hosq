@@ -117,7 +117,7 @@ class Writer
   // Encode only proven native fields into a bounded suffix. A row becomes
   // visible atomically; the normal writer diagnoses any unsupported row.
   template <class Row>
-    requires(json::compact_detail::is_record<Writer, Row>())
+    requires(json::compact_detail::is_record<Writer, Row, true>())
   void write_records(std::span<const Row> rows) {
     using Fields = decltype(::hosq::detail::as_tuple(rows.front()));
     constexpr auto fixed = []<class... F>(std::type_identity<std::tuple<F...>>) {
@@ -433,28 +433,9 @@ class Writer
     // Both formatters fill the exact prefix that we append.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
     std::array<char, 128> data;
-    if (auto* end = write_short_eighths(data.data(), converted);
-        end != nullptr) {
-      return before_value() &&
-             this->append(
-                 {data.data(), static_cast<std::size_t>(end - data.data())}) &&
-             after_value();
-    }
-    const auto result =
-        std::to_chars(data.data(), data.data() + data.size() - 2, converted);
-    if (result.ec != std::errc{})
+    const auto* end = format_real(data.data(), converted);
+    if (!end)
       return this->fail(ErrorCode::conversion_error, "cannot format TOML float");
-    char* end = result.ptr;
-    // A non-integral binary64 value cannot roundtrip from an integer-only
-    // decimal spelling. Only integral, finite values can need '.0'.
-    if (std::isfinite(converted) && std::trunc(converted) == converted &&
-        (std::abs(converted) < 10'000 ||
-         std::string_view(data.data(),
-                          static_cast<std::size_t>(end - data.data()))
-                 .find_first_of("eE") == std::string_view::npos)) {
-      *end++ = '.';
-      *end++ = '0';
-    }
     return before_value() &&
            this->append(
                {data.data(), static_cast<std::size_t>(end - data.data())}) &&
@@ -529,8 +510,8 @@ class Writer
     for (const auto c : name)
       if (c < 0x20 || c >= 0x7f || c == '"' || c == '\\') return 0;
     constexpr auto bound =
-        json::compact_detail::RecordIntegers<
-            Writer, typename Field::value_type::encoder_type>::value
+        json::compact_detail::RecordNumbers<
+            Writer, typename Field::value_type::encoder_type, true>::value
             ? 2
             : record_scalar_bound<typename Field::value_type::storage_type>();
     return bound == 0 ? 0 : bound + name.size() + 7;
@@ -567,26 +548,38 @@ class Writer
         if (value > std::numeric_limits<std::int64_t>::max()) return nullptr;
       return write_integer_digits(cur, nullptr, value);
     } else if constexpr (std::same_as<T, float> || std::same_as<T, double>) {
-      const auto v = static_cast<double>(value);
-      if (auto* next = write_short_eighths(cur, v)) return next;
-      // General values go through the native formatter and its exact
-      // spelling, including non-finite and integral binary64 values.
-      return nullptr;
+      return format_real(cur, static_cast<double>(value));
     } else {
       return nullptr;
     }
   }
 
   template <class T>
-  static HOSQ_ALWAYS_INLINE auto append_record_integers(char* cur,
+  static HOSQ_ALWAYS_INLINE auto append_record_numbers(char* cur,
                                                         std::size_t& extra,
                                                         const T& value)
       -> char* {
     if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
-      return value ? append_record_integers(cur, extra, *value) : nullptr;
+      return value ? append_record_numbers(cur, extra, *value) : nullptr;
     } else {
       using I = typename T::value_type;
-      if constexpr (!std::signed_integral<I>) {
+      if constexpr (std::floating_point<I>) {
+        constexpr std::size_t width = 130;
+        if (value.size() > extra / width) return nullptr;
+        *cur++ = '[';
+        const char* const begin = cur;
+        for (const auto item : value) {
+          if (cur != begin) {
+            std::memcpy(cur, ", ", 2);
+            cur += 2;
+          }
+          cur = format_real(cur, static_cast<double>(item));
+          if (!cur) return nullptr;
+        }
+        extra -= static_cast<std::size_t>(cur - begin);
+        *cur++ = ']';
+        return cur;
+      } else if constexpr (!std::signed_integral<I>) {
         return nullptr;
       } else {
         constexpr auto width = std::numeric_limits<I>::digits10 + 4;
@@ -625,9 +618,9 @@ class Writer
     cur = std::copy_n(name.data(), name.size(), cur);
     std::memcpy(cur, "\" = ", 4);
     cur += 4;
-    if constexpr (json::compact_detail::RecordIntegers<
-                      Writer, typename F::value_type::encoder_type>::value)
-      return append_record_integers(cur, extra, *field);
+    if constexpr (json::compact_detail::RecordNumbers<
+                      Writer, typename F::value_type::encoder_type, true>::value)
+      return append_record_numbers(cur, extra, *field);
     else
       return append_record_scalar(cur, extra, *field);
   }
@@ -691,6 +684,26 @@ class Writer
       if (byte < 0x20 || byte >= 0x7f || byte == '"' || byte == '\\')
         return false;
     return true;
+  }
+
+  static inline auto format_real(char* out, double value) -> char* {
+    if (auto* end = write_short_eighths(out, value)) return end;
+    const auto result =
+        std::to_chars(out, out + 126, value);
+    if (result.ec != std::errc{})
+      return nullptr;
+    char* end = result.ptr;
+    // A non-integral binary64 value cannot roundtrip from an integer-only
+    // decimal spelling. Only integral, finite values can need '.0'.
+    if (std::isfinite(value) && std::trunc(value) == value &&
+        (std::abs(value) < 10'000 ||
+         std::string_view(out,
+                          static_cast<std::size_t>(end - out))
+                 .find_first_of("eE") == std::string_view::npos)) {
+      *end++ = '.';
+      *end++ = '0';
+    }
+    return end;
   }
 
   // In this magnitude range a fixed spelling is no longer than a scientific
@@ -944,7 +957,7 @@ struct EncodePipeline<toml::Writer<D>, Pipeline<Step>>
   using default_pipeline = EncodePipeline;
 
   template <class Row>
-    requires(json::compact_detail::is_record<W, Row>()) &&
+    requires(json::compact_detail::is_record<W, Row, true>()) &&
             (toml::record_detail::default_record_element<
                 std::remove_cvref_t<decltype(Step)>, W, Row>()) &&
             std::same_as<typename WriterTraits<W>::native_record_traits,
