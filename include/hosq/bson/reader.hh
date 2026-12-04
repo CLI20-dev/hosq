@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cstring>
 
+#include "hosq/bson/detail/array_index.hh"
 #include "hosq/context.hh"
 #include "hosq/detail/native_reader.hh"
 #include "hosq/detail/temporal.hh"
@@ -352,38 +353,10 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 };
 }  // namespace hosq::bson
 namespace hosq::bson::detail {
-struct ArrayIndexEntry {
-  char text[4];
-  std::uint8_t len;
-};
-
-inline constexpr auto kArrayIndexTable = []() {
-  std::array<ArrayIndexEntry, 1000> table{};
-  for (std::size_t i = 0; i < 1000; ++i) {
-    if (i < 10) {
-      table[i].text[0] = static_cast<char>('0' + i);
-      table[i].text[1] = '\0';
-      table[i].len = 1;
-    } else if (i < 100) {
-      table[i].text[0] = static_cast<char>('0' + (i / 10));
-      table[i].text[1] = static_cast<char>('0' + (i % 10));
-      table[i].text[2] = '\0';
-      table[i].len = 2;
-    } else {
-      table[i].text[0] = static_cast<char>('0' + (i / 100));
-      table[i].text[1] = static_cast<char>('0' + ((i / 10) % 10));
-      table[i].text[2] = static_cast<char>('0' + (i % 10));
-      table[i].text[3] = '\0';
-      table[i].len = 3;
-    }
-  }
-  return table;
-}();
-
 inline auto match_array_index(const char*& p, const char* limit,
                               std::size_t index) noexcept -> bool {
-  if (index < kArrayIndexTable.size()) [[likely]] {
-    const auto& e = kArrayIndexTable[index];
+  if (index < array_index::kTable.size()) [[likely]] {
+    const auto& e = array_index::kTable[index];
     const std::size_t n = static_cast<std::size_t>(e.len) + 1;
     if (static_cast<std::size_t>(limit - p) < n ||
         std::memcmp(p, e.text, n) != 0)
@@ -459,13 +432,13 @@ inline auto read_fixed_number_array(const char* p, const char* end,
     out[i] = load_value(p + 3);
   }
   for (std::size_t i = one; i < one + two; ++i, p += width + 4) {
-    const auto header = marker | (load_le32(kArrayIndexTable[i].text) << 8);
+    const auto header = marker | (load_le32(array_index::kTable[i].text) << 8);
     if (load_le32(p) != header) return false;
     out[i] = load_value(p + 4);
   }
   for (std::size_t i = one + two; i < out.size(); ++i, p += width + 5) {
     if (static_cast<unsigned char>(*p) != marker ||
-        load_le32(p + 1) != load_le32(kArrayIndexTable[i].text))
+        load_le32(p + 1) != load_le32(array_index::kTable[i].text))
       return false;
     out[i] = load_value(p + 5);
   }
