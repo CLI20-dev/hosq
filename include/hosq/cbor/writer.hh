@@ -49,10 +49,21 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
              after_value();
     }
     if (value.size() <= 23) [[likely]] {
+      const auto size = 1 + value.size();
+      const auto head = static_cast<char>((3u << 5) | value.size());
+      if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+        if (buf_.size() - buf_len_ >= size) [[likely]] {
+          auto* dst = buf_.data() + buf_len_;
+          dst[0] = head;
+          if (!value.empty()) std::memcpy(dst + 1, value.data(), value.size());
+          buf_len_ += size;
+          return after_value();
+        }
+      }
       char tmp[24];
-      tmp[0] = static_cast<char>((3u << 5) | value.size());
+      tmp[0] = head;
       if (!value.empty()) std::memcpy(tmp + 1, value.data(), value.size());
-      return put_bytes(tmp, 1 + value.size()) && after_value();
+      return put_bytes(tmp, size) && after_value();
     }
     return write_head(3, value.size()) &&
            put_bytes(value.data(), value.size()) && after_value();
