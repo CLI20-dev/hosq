@@ -3,8 +3,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "hosq/bson/reader.hh"
@@ -75,6 +77,62 @@ void typed_roundtrip(const Value& original, unsigned marker,
   const auto error = decode_into<bson::Reader<>>(output, encoded);
   ASSERT_TRUE(error.is_ok()) << error.detail;
   EXPECT_EQ(*output.v, original);
+}
+
+TEST(BsonSemantic, ConstantKeyStagingMatchesDynamicAtFlushAndFailure) {
+  // Compare the public output, not just the final bytes: a constant key
+  // has no type marker or committed wire representation until its value.
+  for (std::size_t pad = 4055; pad < 4108; ++pad) {
+    for (unsigned mode = 0; mode < 6; ++mode) {
+      auto run = [&](bool constant) {
+        std::string out = "outside";
+        std::string after_key;
+        Error error;
+        {
+          bson::Writer<64, 4160> w(out);
+          (void)token(w, TT::ObjectBegin);
+          (void)w.write_string("p");
+          (void)w.write_string(std::string(pad, 'a'));
+          if (constant)
+            (void)w.template write_const_key<"amount">();
+          else
+            (void)w.write_string("amount");
+          after_key = std::string(w.output());
+          switch (mode) {
+            case 0:
+              (void)w.write_number(std::int64_t{42});
+              break;
+            case 1:
+              (void)w.write_string(std::string_view(out).substr(0, 7));
+              break;
+            case 2:
+              (void)w.write_string("\xff");
+              break;
+            case 3:
+              (void)w.write_number(std::numeric_limits<std::uint64_t>::max());
+              break;
+            case 4:
+              (void)w.write_string(std::string(80, 'z'));
+              break;
+            case 5: {
+              const auto buf = w.write({3, TT::Scalar, 1});
+              if (buf.size() == 3) {
+                std::memcpy(buf.data(), "abc", 3);
+                (void)w.commit(3);
+              }
+              break;
+            }
+          }
+          (void)token(w, TT::ObjectEnd);
+          (void)token(w, TT::End);
+          error = w.error();
+        }
+        return std::tuple{after_key,    out,          error.code,
+                          error.offset, error.detail, error.path};
+      };
+      EXPECT_EQ(run(true), run(false)) << pad << "/" << mode;
+    }
+  }
 }
 
 TEST(BsonSemantic, InstantSignedMillisecondsAndInt64Extremes) {
