@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -7,7 +8,6 @@
 
 #include "hosq/flexbuffers/reader.hh"
 #include "hosq/flexbuffers/writer.hh"
-
 #include "workload.hh"
 
 namespace hosq_bench::typed_record_array {
@@ -31,5 +31,31 @@ inline auto encode_hosq(const HosqDoc& doc, std::string& out) -> std::size_t {
   }
   return out.size();
 }
+
+struct Hosq {
+  static constexpr bool supports_reserve = true;
+
+  static auto prepare(const PlainDoc& plain) -> HosqDoc {
+    return make_hosq_doc(plain);
+  }
+
+  static auto read(std::string_view wire) -> HosqDoc {
+    return decode_hosq(wire);
+  }
+
+  static auto make_buffer(std::size_t reserve) -> std::string {
+    std::string output;
+    output.reserve(reserve);
+    return output;
+  }
+
+  static auto bytes(const std::string& output) -> std::string_view {
+    return output;
+  }
+
+  static void write(const HosqDoc& doc, std::string& output) {
+    encode_hosq(doc, output);
+  }
+};
 
 }  // namespace hosq_bench::typed_record_array

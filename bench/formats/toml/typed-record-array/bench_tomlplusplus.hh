@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -23,6 +24,10 @@ inline auto decode_tomlpp(std::string_view input) -> PlainDoc {
     r.count = (*obj)["count"].value_or<std::int64_t>(0);
     r.ratio = (*obj)["ratio"].value_or<double>(0.0);
     r.active = (*obj)["active"].value_or<bool>(false);
+    const auto* samples = (*obj)["samples"].as_array();
+    r.samples.reserve(samples->size());
+    for (const auto& sample : *samples)
+      r.samples.push_back(sample.value<double>().value());
     if (const auto* scores = (*obj)["scores"].as_array()) {
       r.scores.reserve(scores->size());
       for (const auto& s : *scores)
@@ -43,6 +48,9 @@ inline auto encode_tomlpp(const PlainDoc& doc) -> std::string {
     obj.insert("id", static_cast<std::int64_t>(r.id));
     obj.insert("name", r.name);
     obj.insert("ratio", r.ratio);
+    toml::array samples;
+    for (const auto sample : r.samples) samples.push_back(sample);
+    obj.insert("samples", std::move(samples));
     toml::array scores;
     for (auto s : r.scores) scores.push_back(s);
     obj.insert("scores", std::move(scores));
@@ -51,7 +59,24 @@ inline auto encode_tomlpp(const PlainDoc& doc) -> std::string {
   root.insert("records", std::move(records));
   std::ostringstream oss;
   oss << root;
-  return oss.str();
+  return std::move(oss).str();
 }
+
+struct TomlPlusPlus {
+  // The formatter writes to an ostream, not a caller-owned reserved string.
+  static constexpr bool supports_reserve = false;
+
+  static auto prepare(const PlainDoc& doc) -> PlainDoc { return doc; }
+  static auto read(std::string_view input) -> PlainDoc {
+    return decode_tomlpp(input);
+  }
+  static auto make_buffer(std::size_t /*reserve*/) -> std::string { return {}; }
+  static void write(const PlainDoc& doc, std::string& output) {
+    output = encode_tomlpp(doc);
+  }
+  static auto bytes(const std::string& output) -> std::string_view {
+    return output;
+  }
+};
 
 }  // namespace hosq_bench::toml_typed_record_array
