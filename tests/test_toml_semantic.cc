@@ -765,6 +765,31 @@ TEST(TomlSemantic, OrdinaryInlineIntegerArrayKeepsColdSyntaxAndSpeculation) {
   EXPECT_EQ(replay, values);
 }
 
+TEST(TomlSemantic, OrdinaryTypedIntegerArrayHandlesFull32BitWidth) {
+  constexpr std::string_view valid =
+      "rows=[{values=[-2147483648, +2147483647, 1_000_000_000, 0x10, 0]}]";
+  PlainRows actual, reference;
+  EXPECT_TRUE(decode_document_into<FlatReader>(actual, valid).is_ok());
+  EXPECT_TRUE(decode_into<FlatReader>(reference, valid).is_ok());
+  ASSERT_EQ(actual.rows->size(), 1U);
+  ASSERT_EQ(reference.rows->size(), 1U);
+  EXPECT_EQ(*actual.rows->front().values, *reference.rows->front().values);
+  for (const std::string_view invalid :
+       {"rows=[{values=[2147483648]}]", "rows=[{values=[-2147483649]}]",
+        "rows=[{values=[0123456789]}]", "rows=[{values=[+10000000000]}]",
+        "rows=[{values=[2147483648]},{id=1,}]"}) {
+    SCOPED_TRACE(invalid);
+    PlainRows fast, indexed;
+    const auto first = decode_document_into<FlatReader>(fast, invalid);
+    const auto second = decode_into<FlatReader>(indexed, invalid);
+    EXPECT_FALSE(first.is_ok());
+    EXPECT_EQ(first.code, second.code);
+    EXPECT_EQ(first.offset, second.offset);
+    EXPECT_EQ(first.detail, second.detail);
+    EXPECT_EQ(first.path, second.path);
+  }
+}
+
 TEST(TomlSemantic, OrdinaryStreamKeepsNativeFailurePrecedence) {
   using WithEffects = FlatDocument<InlineEffectRow>;
   for (const std::string_view input :
