@@ -498,6 +498,19 @@ inline auto read_double_local(const unsigned char*& p, const unsigned char* end,
   }
   return false;
 }
+
+template <bool Floating, class T>
+HOSQ_ALWAYS_INLINE auto read_typed_array_element(const unsigned char*& p,
+                                                 const unsigned char* end,
+                                                 T& value) noexcept -> bool {
+  if constexpr (!Floating) {
+    return read_int_local(p, end, value);
+  } else if constexpr (std::same_as<T, double>) {
+    return read_double_local(p, end, value);
+  } else {
+    return false;
+  }
+}
 }  // namespace hosq::msgpack::detail
 
 namespace hosq {
@@ -693,16 +706,6 @@ struct EntryInput<msgpack::Reader<N>> {
           }
         }
       }
-      const auto read_one = [&](ElemT& v) {
-        if constexpr (is_float) {
-          if constexpr (std::same_as<ElemT, double>)
-            return msgpack::detail::read_double_local(cur, end, v);
-          else
-            return false;
-        } else {
-          return msgpack::detail::read_int_local(cur, end, v);
-        }
-      };
       std::vector<ElemT> vec;
       if (len <= eager_byte_limit / sizeof(ElemT)) {
         if constexpr (!is_float && std::same_as<ElemT, std::int32_t>) {
@@ -712,13 +715,16 @@ struct EntryInput<msgpack::Reader<N>> {
         } else {
           vec.resize(static_cast<std::size_t>(len));
           for (auto& v : vec)
-            if (!read_one(v)) return false;
+            if (!msgpack::detail::read_typed_array_element<is_float>(cur, end,
+                                                                     v))
+              return false;
         }
       } else {
         vec.reserve(static_cast<std::size_t>(len));
         for (std::uint64_t i = 0; i < len; ++i) {
           ElemT v{};
-          if (!read_one(v)) return false;
+          if (!msgpack::detail::read_typed_array_element<is_float>(cur, end, v))
+            return false;
           vec.push_back(v);
         }
       }
