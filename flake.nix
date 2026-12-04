@@ -221,6 +221,7 @@
             text = ''
               bin_dir="${benchFormatsBins}/bin"
               all_formats=(
+                json
                 toml
                 yaml
                 msgpack

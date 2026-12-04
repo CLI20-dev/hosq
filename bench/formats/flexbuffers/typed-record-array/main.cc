@@ -1,106 +1,31 @@
 #include <benchmark/benchmark.h>
-#include <flatbuffers/flexbuffers.h>
 
 #include <cstdint>
-#include <cstdlib>
-#include <iostream>
 #include <string>
 #include <string_view>
+#include <vector>
 
-#include "hosq/flexbuffers/reader.hh"
-#include "hosq/flexbuffers/writer.hh"
-#include "workload.hh"
+#include "bench_hosq.hh"
+#include "bench_flatbuffers.hh"
+#include "flexbuffers_typed_record_array_fixture.hh"
 
 namespace {
 
 using hosq_bench::checksum;
 using hosq_bench::HosqDoc;
 using hosq_bench::PlainDoc;
-using hosq_bench::PlainRecord;
+using namespace hosq_bench::typed_record_array;
 
 struct Fixture {
   PlainDoc plain = hosq_bench::make_plain_doc();
   HosqDoc hosq_doc = hosq_bench::make_hosq_doc(plain);
-  std::string wire =
-      hosq_bench::encode_fixture<hosq::flexbuffers::Writer<>>(hosq_doc);
+  std::string_view wire{kFixture, sizeof(kFixture) - 1};
   std::uint64_t expected_checksum = checksum(plain);
 };
 
 auto fixture() -> const Fixture& {
   static const Fixture f;
   return f;
-}
-
-auto decode_hosq(std::string_view wire) -> HosqDoc {
-  HosqDoc out;
-  if (auto err = hosq::decode_into<hosq::flexbuffers::Reader<>>(out, wire)) {
-    std::cerr << "HOSQ FlexBuffers decode failed: " << err.detail << "\n";
-    std::abort();
-  }
-  return out;
-}
-
-auto encode_hosq(const HosqDoc& doc, std::string& out) -> std::size_t {
-  out.clear();
-  hosq::flexbuffers::Writer<> writer(out);
-  if (!hosq::encode_into(doc, writer)) {
-    std::cerr << "HOSQ FlexBuffers encode failed: " << writer.error().detail
-              << "\n";
-    std::abort();
-  }
-  return out.size();
-}
-
-auto decode_flatbuffers(std::string_view wire) -> PlainDoc {
-  auto root =
-      flexbuffers::GetRoot(reinterpret_cast<const std::uint8_t*>(wire.data()),
-                           wire.size())
-          .AsMap();
-  auto recs = root["records"].AsVector();
-  PlainDoc out;
-  const std::size_t n = recs.size();
-  out.records.reserve(n);
-  for (std::size_t i = 0; i < n; ++i) {
-    auto m = recs[i].AsMap();
-    PlainRecord r;
-    r.id = m["id"].AsUInt64();
-    auto sv = m["name"].AsString();
-    r.name.assign(sv.c_str(), sv.length());
-    r.count = m["count"].AsInt64();
-    r.ratio = m["ratio"].AsDouble();
-    r.active = m["active"].AsBool();
-    auto scores = m["scores"].AsVector();
-    const std::size_t sn = scores.size();
-    r.scores.reserve(sn);
-    for (std::size_t j = 0; j < sn; ++j) {
-      r.scores.push_back(scores[j].AsInt64());
-    }
-    out.records.push_back(std::move(r));
-  }
-  return out;
-}
-
-auto encode_flatbuffers(const PlainDoc& doc, flexbuffers::Builder& fbb)
-    -> std::size_t {
-  fbb.Clear();
-  fbb.Map([&]() {
-    fbb.Vector("records", [&]() {
-      for (const auto& r : doc.records) {
-        fbb.Map([&]() {
-          fbb.Bool("active", r.active);
-          fbb.Int("count", r.count);
-          fbb.UInt("id", r.id);
-          fbb.String("name", r.name);
-          fbb.Double("ratio", r.ratio);
-          fbb.Vector("scores", [&]() {
-            for (auto s : r.scores) fbb.Int(s);
-          });
-        });
-      }
-    });
-  });
-  fbb.Finish();
-  return fbb.GetSize();
 }
 
 void BM_Hosq_FlexBuffers_Decode(benchmark::State& state) {
