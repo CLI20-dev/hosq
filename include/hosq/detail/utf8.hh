@@ -58,10 +58,8 @@ inline auto valid_utf8_blocks(std::string_view input,
   const auto prev_lo = vld1q_u8(tables[1].data());
   const auto cur_hi = vld1q_u8(tables[2].data());
   auto prev = vdupq_n_u8(0), errors = prev;
-  const auto check = [&](uint8x16_t x) {
-    const auto p1 = vextq_u8(prev, x, 15);
-    const auto p2 = vextq_u8(prev, x, 14);
-    const auto p3 = vextq_u8(prev, x, 13);
+  const auto check = [&](uint8x16_t x, uint8x16_t p1, uint8x16_t p2,
+                         uint8x16_t p3) {
     const auto pair =
         vandq_u8(vqtbl1q_u8(prev_hi, vshrq_n_u8(p1, 4)),
                  vandq_u8(vqtbl1q_u8(prev_lo, vandq_u8(p1, vdupq_n_u8(15))),
@@ -69,15 +67,31 @@ inline auto valid_utf8_blocks(std::string_view input,
     const auto more =
         vorrq_u8(vcgeq_u8(p2, vdupq_n_u8(0xe0)), vcgeq_u8(p3, vdupq_n_u8(0xf0)));
     errors = vorrq_u8(errors, veorq_u8(pair, vandq_u8(more, vdupq_n_u8(0x80))));
-    prev = x;
+  };
+  // The first block and the zero-padded tail use register history.
+  const auto adjacent = [&](uint8x16_t x) {
+    check(x, vextq_u8(prev, x, 15), vextq_u8(prev, x, 14),
+          vextq_u8(prev, x, 13));
   };
   // Both source and destination spans cover input.size() bytes (at least 16).
   const auto* begin = reinterpret_cast<const std::uint8_t*>(input.data());
-  for (std::size_t i = 0; i < input.size() - input.size() % 16; i += 16) {
+  const auto first = vld1q_u8(begin);
+  if constexpr (Copy) vst1q_u8(reinterpret_cast<std::uint8_t*>(output), first);
+  adjacent(first);
+  prev = first;
+  // Each interior window, including its three preceding bytes, lies within
+  // the original span. Staggered loads remove a loop-carried shift chain.
+  for (std::size_t i = 16; i < input.size() - input.size() % 16; i += 16) {
     const auto block = vld1q_u8(begin + i);
-    if constexpr (Copy)
+    if constexpr (Copy) {
       vst1q_u8(reinterpret_cast<std::uint8_t*>(output + i), block);
-    check(block);
+      // A copy can overlap earlier bytes; retain the original register history.
+      adjacent(block);
+    } else {
+      check(block, vld1q_u8(begin + i - 1), vld1q_u8(begin + i - 2),
+            vld1q_u8(begin + i - 3));
+    }
+    prev = block;
   }
   const auto tail = input.size() % 16;
   // An overlapping load, shifted with a byte lookup, avoids staging the
@@ -87,7 +101,7 @@ inline auto valid_utf8_blocks(std::string_view input,
   const auto last = vld1q_u8(begin + input.size() - 16);
   if constexpr (Copy)
     vst1q_u8(reinterpret_cast<uint8_t*>(output + input.size() - 16), last);
-  check(vqtbl1q_u8(
+  adjacent(vqtbl1q_u8(
       last, vaddq_u8(lanes, vdupq_n_u8(static_cast<std::uint8_t>(16 - tail)))));
   return vmaxvq_u8(errors) == 0;
 }
