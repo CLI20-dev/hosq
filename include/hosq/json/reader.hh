@@ -2270,6 +2270,17 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
                      store::detail::OnceImpl>;
   };
 
+  // YAML unescaping is an identity on JSON input. Match today's standard
+  // string pipeline as well as the equivalent pipeline without that step.
+  template <auto Scan, auto Src, auto Make, auto Json, auto Toml, auto Yaml,
+            auto Utf8, auto Store>
+    requires std::same_as<std::remove_cvref_t<decltype(Yaml)>,
+                          decode::detail::UnescapeStringImpl<Format::yaml>>
+  struct IsOwnedJsonStringPipeline<
+      Pipeline<Scan, Src, Make, Json, Toml, Yaml, Utf8, Store>>
+      : IsOwnedJsonStringPipeline<
+            Pipeline<Scan, Src, Make, Json, Toml, Utf8, Store>> {};
+
   template <StringLiteral Key, TryPhase Phase, class Value>
   static consteval auto supports_scalar_fast_path() -> bool {
     using Pipe = typename Value::decoder_type;
@@ -2290,6 +2301,45 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
       }
     }
     return false;
+  }
+
+  template <class Value>
+  static HOSQ_ALWAYS_INLINE auto try_read_owned_string(Value& value,
+                                                       const char* first,
+                                                       const char* end) -> const
+      char* {
+    using Pipe = typename Value::decoder_type;
+    constexpr bool is_once = IsOwnedJsonStringPipeline<Pipe>::is_once;
+    if constexpr (is_once) {
+      if (value.storage().has_value()) return nullptr;
+    }
+    const auto plain = json::string_codec::find_plain_prefix_simd(
+        first, static_cast<std::size_t>(end - first));
+    const char* const special = first + plain;
+    if (special == end) return nullptr;
+    if (*special == '"') [[likely]] {
+      if constexpr (is_once)
+        value.storage().emplace(first, plain);
+      else
+        value.storage().assign(first, plain);
+      return special + 1;
+    }
+    return read_owned_escaped_string<is_once>(value, first, special, end);
+  }
+
+  template <bool IsOnce, class Value>
+  static auto read_owned_escaped_string(Value& value, const char* first,
+                                        const char* special, const char* end)
+      -> const char* {
+    std::string decoded;
+    const char* const next = json::string_codec::read_escaped_string<true>(
+        first, special, end, decoded);
+    if (!next) return nullptr;
+    if constexpr (IsOnce)
+      value.storage().emplace(std::move(decoded));
+    else
+      value.storage() = std::move(decoded);
+    return next;
   }
 
   template <StringLiteral Key, TryPhase Phase, class Value>
@@ -2313,29 +2363,28 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
       if (!prepare()) return false;
       const char* p = state.pos;
       if (*p == '"') [[likely]] {
-        bool can_store = true;
-        if constexpr (IsOwnedJsonStringPipeline<Pipe>::is_once) {
-          can_store = !value.storage().has_value();
+        const char* const first = p + 1;
+        if (const char* next = try_read_owned_string(value, first, state.end)) {
+          state.current = {
+              .offset = static_cast<std::size_t>(first - state.begin),
+              .length = static_cast<std::size_t>(next - first - 1),
+              .type = TokenType::Scalar,
+              .context = static_cast<std::uint8_t>(JsonTokenContext::string)};
+          state.pos = next;
+          state.expect = json::JsonFastExpect::comma_delimiter;
+          return true;
         }
-        if (can_store) [[likely]] {
-          const char* const first = p + 1;
-          const auto plain = json::string_codec::find_plain_prefix_simd(
-              first, static_cast<std::size_t>(state.end - first));
-          if (first + plain < state.end && first[plain] == '"') [[likely]] {
-            if constexpr (IsOwnedJsonStringPipeline<Pipe>::is_once) {
-              value.storage().emplace(first, plain);
-            } else {
-              value.storage().assign(first, plain);
-            }
-            state.current = {
-                .offset = static_cast<std::size_t>(first - state.begin),
-                .length = plain,
-                .type = TokenType::Scalar,
-                .context = static_cast<std::uint8_t>(JsonTokenContext::string)};
-            state.pos = first + plain + 1;
-            state.expect = json::JsonFastExpect::comma_delimiter;
-            return true;
-          }
+        // A well-framed but invalid body is a fatal error, not a Try miss.
+        const bool new_value = [&] {
+          if constexpr (IsOwnedJsonStringPipeline<Pipe>::is_once)
+            return !value.storage().has_value();
+          return true;
+        }();
+        if (new_value && Reader::string_end(first, state.end) != state.end) {
+          reader.report_error(
+              state, {ErrorCode::invalid_escape, Reader::off(state, first),
+                      "invalid JSON string body"});
+          return true;
         }
       }
       decode_owned_string_fallback<Key, Phase>(value, reader, state);
@@ -2659,20 +2708,8 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode>> {
     using Pipe = typename Value::decoder_type;
     if constexpr (IsOwnedJsonStringPipeline<Pipe>::value) {
       if (p >= end || *p != '"') return false;
-      constexpr bool is_once = IsOwnedJsonStringPipeline<Pipe>::is_once;
-      if constexpr (is_once) {
-        if (value.storage().has_value()) return false;
-      }
-      const char* const first = p + 1;
-      const auto plain = json::string_codec::find_plain_prefix_simd(
-          first, static_cast<std::size_t>(end - first));
-      if (first + plain < end && first[plain] == '"') [[likely]] {
-        if constexpr (is_once) {
-          value.storage().emplace(first, plain);
-        } else {
-          value.storage().assign(first, plain);
-        }
-        p = first + plain + 1;
+      if (const char* next = try_read_owned_string(value, p + 1, end)) {
+        p = next;
         return true;
       }
       return false;
