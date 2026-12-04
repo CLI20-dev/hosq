@@ -941,6 +941,123 @@ TEST(YamlWriter, IntegralSequenceSpecializationDoesNotBypassCustomStep) {
   EXPECT_EQ(actual, "- 3\n- -6\n- 0\n");
 }
 
+struct NativeYamlRow {
+  types::String<"name"> name;
+  types::Uint64<"id"> id;
+  types::Float64<"ratio"> ratio;
+  types::Bool<"flag"> flag;
+  types::Array<"points", types::value::Float64> points;
+  types::Array<"counts", types::value::Int64> counts;
+};
+
+template <class Row>
+using NativeYamlRows = types::value::Array<
+    Elem<scan::object | decode::to<Row> | store::assign, encode::value>>;
+
+template <std::size_t Depth = 64, class Row>
+void check_yaml_rows(const std::vector<Row>& rows, std::size_t reserve = 0,
+                     unsigned nested = 0) {
+  using Pipe = typename NativeYamlRows<Row>::encoder_type;
+  std::string fast, original;
+  fast.reserve(reserve);
+  yaml::Writer<Depth> w(fast);
+  yaml::Writer<Depth> base(original);
+  const auto token = [](auto& writer, TokenType t) {
+    (void)writer.write({0, t, 0});
+  };
+  for (unsigned i = 0; i < nested; ++i) {
+    token(w, TokenType::ArrayBegin);
+    token(base, TokenType::ArrayBegin);
+  }
+  ext::EncodePipeline<decltype(w), Pipe>::encode(rows, w);
+  (void)detail::encode_native_value(rows, base);
+  for (unsigned i = 0; i < nested; ++i) {
+    token(w, TokenType::ArrayEnd);
+    token(base, TokenType::ArrayEnd);
+  }
+  token(w, TokenType::End);
+  token(base, TokenType::End);
+  EXPECT_EQ(w.error().code, base.error().code);
+  EXPECT_EQ(w.error().offset, base.error().offset);
+  EXPECT_EQ(w.error().path, base.error().path);
+  EXPECT_EQ(w.error().detail, base.error().detail);
+  EXPECT_EQ(fast, original);
+}
+
+TEST(YamlWriter, NativeRecordBatchesPreserveBytesAndErrors) {
+  std::vector<NativeYamlRow> rows(73);
+  for (std::size_t i = 0; i < rows.size() - 1; ++i) {
+    auto& row = rows[i];
+    *row.id = std::numeric_limits<std::uint64_t>::max() - i;
+    *row.flag = i % 2 == 0;
+    if (i % 3) *row.ratio = -0.0;
+    *row.name = i % 3 ? "ASCII" : "escaped \"\\\nα観測🛰️";
+    *row.points = std::vector<double>{-0.0, 1.2e210,
+                                      std::numeric_limits<double>::denorm_min(),
+                                      std::numeric_limits<double>::quiet_NaN(),
+                                      -std::numeric_limits<double>::infinity()};
+    *row.counts = std::vector<std::int64_t>{};
+  }
+  *rows[17].counts =
+      std::vector<std::int64_t>(2048, std::numeric_limits<std::int64_t>::min());
+  for (auto room : {0U, 64U, 4096U, 250000U}) {
+    check_yaml_rows(rows, room);
+    check_yaml_rows(rows, room, 2);
+  }
+  check_yaml_rows(rows, 0, 16);
+  check_yaml_rows<2>(rows);
+  check_yaml_rows<3>(rows, 0, 1);
+  check_yaml_rows(std::vector<NativeYamlRow>{});
+  std::string controls;
+  for (unsigned i = 0; i < 32; ++i) controls.push_back(static_cast<char>(i));
+  controls.push_back(127);
+  *rows[0].name = controls;
+  check_yaml_rows(rows);
+  for (auto bad : {"\xc0\x80", "\xf4\x90\x80\x80", "\xe2x\xa1"}) {
+    *rows[4].name = bad;
+    check_yaml_rows(rows);
+  }
+}
+
+TEST(YamlWriter, RecordEligibilityPreservesAliasesCustomStepsAndUnusualKeys) {
+  std::vector<NativeYamlRow> rows(1);
+  *rows[0].name = "start";
+  auto& out = rows[0].name->value();
+  const auto frozen = rows;
+  std::string expected = out;
+  yaml::Writer w(out), oracle(expected);
+  using P = typename NativeYamlRows<NativeYamlRow>::encoder_type;
+  ext::EncodePipeline<decltype(w), P>::encode(rows, w);
+  (void)detail::encode_native_value(frozen, oracle);
+  EXPECT_EQ(out, expected);
+  struct Dup {
+    types::String<"label"> a, b;
+  };
+  Dup dup;
+  *dup.a = "A";
+  *dup.b = "B";
+  check_yaml_rows(std::vector{dup});
+  struct Special {
+    types::String<"yes"> key;
+  };
+  Special special;
+  *special.key = "quoted key";
+  check_yaml_rows(std::vector{special});
+  struct Nested {
+    types::Array<"nested", types::value::Array<types::value::Int64>> nested;
+  };
+  Nested nested;
+  *nested.nested = std::vector<std::vector<std::int64_t>>{{1}, {}};
+  check_yaml_rows(std::vector{nested});
+  using Scaled = Elem<types::value::Int32::decoder_type{},
+                      step<ScaleYamlNumber> | encode::value>;
+  struct Custom {
+    types::Array<"vals", Scaled> vals;
+  };
+  Custom custom;
+  *custom.vals = std::vector<std::int32_t>{-1, 3};
+  check_yaml_rows(std::vector{custom});
+}
 TEST(YamlWriter, ConstMemberPrefixMatchesBoundedWriter) {
   for (const int depth : {1, 8, 9, 10}) {
     std::string actual, expected;
