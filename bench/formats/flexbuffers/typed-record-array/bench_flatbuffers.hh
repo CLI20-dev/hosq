@@ -9,7 +9,7 @@
 #include <string_view>
 #include <utility>
 
-#include "workload.hh"
+#include "input.hh"
 
 namespace hosq_bench::typed_record_array {
 
@@ -77,17 +77,13 @@ inline auto encode_flatbuffers(const PlainDoc& doc, flexbuffers::Builder& fbb)
 }
 
 struct FlatBuffers {
-  static constexpr bool supports_reserve = true;
-
   static auto prepare(const PlainDoc& plain) -> PlainDoc { return plain; }
 
   static auto read(std::string_view wire) -> PlainDoc {
     return decode_flatbuffers(wire);
   }
 
-  static auto make_buffer(std::size_t reserve) -> flexbuffers::Builder {
-    return flexbuffers::Builder(reserve);
-  }
+  static auto make_buffer() -> flexbuffers::Builder { return flexbuffers::Builder(0); }
 
   static auto bytes(const flexbuffers::Builder& output) -> std::string_view {
     const auto& buffer = output.GetBuffer();

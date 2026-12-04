@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-#include "workload.hh"
+#include "input.hh"
 
 namespace hosq_bench::typed_record_array {
 
@@ -74,9 +74,7 @@ inline auto encode_glaze(const OrdinaryCborDoc& doc, std::string& out)
   return out.size();
 }
 
-struct NativeGlaze {
-  static constexpr bool supports_reserve = true;
-
+struct Glaze {
   static auto prepare(const PlainDoc& doc) -> OrdinaryCborDoc {
     return to_ordinary_cbor_doc(doc);
   }
@@ -85,11 +83,7 @@ struct NativeGlaze {
     return decode_glaze(wire);
   }
 
-  static auto make_buffer(std::size_t reserve) -> std::string {
-    std::string out;
-    if (reserve != 0) out.reserve(reserve);
-    return out;
-  }
+  static auto make_buffer() -> std::string { return {}; }
 
   static void write(const OrdinaryCborDoc& doc, std::string& out) {
     encode_glaze(doc, out);

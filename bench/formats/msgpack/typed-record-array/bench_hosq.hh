@@ -1,48 +1,69 @@
 #pragma once
 
 #include <cstdlib>
-#include <iostream>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "hosq/msgpack/reader.hh"
 #include "hosq/msgpack/writer.hh"
-#include "workload.hh"
+#include "hosq/hosq.hh"
+#include "input.hh"
 
 namespace hosq_bench::typed_record_array {
 
-inline auto decode_hosq(std::string_view input) -> HosqDoc {
-  HosqDoc doc;
-  if (hosq::parse<hosq::msgpack::Reader<>>(doc, input)) std::abort();
-  return doc;
-}
+namespace t = hosq::types;
+namespace v = hosq::types::value;
 
-inline auto encode_hosq(const HosqDoc& doc, std::string& out) -> std::size_t {
-  out.clear();
-  hosq::msgpack::Writer<> writer(out);
-  if (!hosq::encode_into(doc, writer)) std::abort();
-  return out.size();
-}
+struct HosqRecord {
+  t::Bool<"active"> active;
+  t::Int64<"count"> count;
+  t::Uint64<"id"> id;
+  t::String<"name"> name;
+  t::Float64<"ratio"> ratio;
+  t::Array<"samples", v::Float64> samples;
+  t::Array<"scores", v::Int64> scores;
+};
 
-struct NativeHosq {
-  static constexpr bool supports_reserve = true;
+struct HosqDoc {
+  t::Array<"records",
+           hosq::Elem<hosq::scan::object | hosq::decode::to<HosqRecord> |
+                          hosq::store::assign,
+                      hosq::encode::value>>
+      records;
+};
 
-  static auto prepare(const PlainDoc& doc) -> HosqDoc {
-    return make_hosq_doc(doc);
+struct Hosq {
+  static auto prepare(const PlainDoc& plain) -> HosqDoc {
+    HosqDoc doc;
+    auto& out = (*doc.records).emplace();
+    out.reserve(plain.records.size());
+    for (const auto& r : plain.records) {
+      HosqRecord row;
+      *row.id = r.id;
+      *row.name = r.name;
+      *row.count = r.count;
+      *row.ratio = r.ratio;
+      *row.active = r.active;
+      *row.samples = r.samples;
+      *row.scores = r.scores;
+      out.push_back(std::move(row));
+    }
+    return doc;
   }
 
   static auto read(std::string_view wire) -> HosqDoc {
-    return decode_hosq(wire);
+    HosqDoc doc;
+    if (hosq::parse<hosq::msgpack::Reader<>>(doc, wire)) std::abort();
+    return doc;
   }
 
-  static auto make_buffer(std::size_t reserve) -> std::string {
-    std::string out;
-    if (reserve != 0) out.reserve(reserve);
-    return out;
-  }
+  static auto make_buffer() -> std::string { return {}; }
 
   static void write(const HosqDoc& doc, std::string& out) {
-    encode_hosq(doc, out);
+    out.clear();
+    hosq::msgpack::Writer<> writer(out);
+    if (!hosq::encode_into(doc, writer)) std::abort();
   }
 
   static auto bytes(const std::string& out) -> std::string_view { return out; }
