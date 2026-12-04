@@ -47,7 +47,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
            less(&this->output_, rows.data() + rows.size());
   }
   template <class Row>
-    requires(json::compact_detail::is_record<Writer, Row, true>())
+    requires(::hosq::detail::record_encode::is_record<Writer, Row, true>())
   void write_records(std::span<const Row> rows) {
     if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
     std::size_t index = 0;
@@ -430,7 +430,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   static HOSQ_ALWAYS_INLINE char* append_record_member(char* cur,
                                                        const char* end,
                                                        const F& f) {
-    using Field = json::compact_detail::record_field_t<F>;
+    using Field = ::hosq::detail::record_encode::record_field_t<F>;
     constexpr auto key = Field::key_literal.view();
     if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value)
       if (!(*f).has_value()) return cur;
