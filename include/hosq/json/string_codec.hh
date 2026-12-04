@@ -293,17 +293,35 @@ inline auto json_block_errors(uint8x16_t v, uint8x16_t preceding) {
                                   vcgeq_u8(prev3, vdupq_n_u8(0xf0))));
   auto bad = veorq_u8(expect,
                       vceqq_u8(vandq_u8(v, vdupq_n_u8(0xc0)), vdupq_n_u8(0x80)));
-  bad = vorrq_u8(bad, vceqq_u8(vandq_u8(v, vdupq_n_u8(0xfe)), vdupq_n_u8(0xc0)));
-  bad = vorrq_u8(bad, vcgtq_u8(v, vdupq_n_u8(0xf4)));
-  bad = vorrq_u8(bad, vandq_u8(vceqq_u8(prev, vdupq_n_u8(0xe0)),
-                               vcltq_u8(v, vdupq_n_u8(0xa0))));
-  bad = vorrq_u8(bad, vandq_u8(vceqq_u8(prev, vdupq_n_u8(0xed)),
-                               vcgeq_u8(v, vdupq_n_u8(0xa0))));
-  bad = vorrq_u8(bad, vandq_u8(vceqq_u8(prev, vdupq_n_u8(0xf0)),
-                               vcltq_u8(v, vdupq_n_u8(0x90))));
-  bad = vorrq_u8(bad, vandq_u8(vceqq_u8(prev, vdupq_n_u8(0xf4)),
-                               vcgeq_u8(v, vdupq_n_u8(0x90))));
-
+  // A pair is forbidden exactly when the previous high nibble, previous
+  // low nibble, and current high nibble name the same constraint.
+  enum : unsigned char { e0 = 1, ed = 2, f0 = 4, f4 = 8, c01 = 16, f5ff = 32 };
+  static constexpr uint8x16_t prev_high = {
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, c01, 0, e0 | ed, f0 | f4 | f5ff};
+  static constexpr uint8x16_t prev_low = {
+      e0 | f0 | c01, c01,  0,    0,    f4,   f5ff,      f5ff, f5ff,
+      f5ff,          f5ff, f5ff, f5ff, f5ff, ed | f5ff, f5ff, f5ff};
+  static constexpr uint8x16_t next_high = {0,
+                                           0,
+                                           0,
+                                           0,
+                                           0,
+                                           0,
+                                           0,
+                                           0,
+                                           e0 | f0 | c01 | f5ff,
+                                           e0 | f4 | c01 | f5ff,
+                                           ed | f4 | c01 | f5ff,
+                                           ed | f4 | c01 | f5ff,
+                                           0,
+                                           0,
+                                           0,
+                                           0};
+  const auto constraint =
+      vandq_u8(vqtbl1q_u8(prev_high, vshrq_n_u8(prev, 4)),
+               vqtbl1q_u8(prev_low, vandq_u8(prev, vdupq_n_u8(15))));
+  bad = vorrq_u8(bad,
+                 vandq_u8(constraint, vqtbl1q_u8(next_high, vshrq_n_u8(v, 4))));
   // Control characters (and DEL, which this writer escapes) are uncommon;
   // the scalar writer preserves their precise JSON spellings.
   return vorrq_u8(bad, vorrq_u8(vcltq_u8(v, vdupq_n_u8(0x20)),
