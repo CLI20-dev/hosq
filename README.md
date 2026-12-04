@@ -204,9 +204,12 @@ behavior: in particular, native
 `number<int>` may accept an integral floating-point value and must not be used
 as a strict integer category check.
 
-`Float` accepts floating-point wire values only (JSON literals containing a
-decimal point or exponent). The decoder interprets floating input as binary64;
-conversion to a narrower type must preserve that binary value and signed zero.
+`Float` accepts floating-point wire values only, except that JSON `Float64`
+(the default `Float<>`) accepts any JSON number. For example, `1` and `1.0`
+both decode to binary64 `1.0`, and `-0` preserves its sign. JSON integer
+fields still reject decimal and exponent spellings. The decoder interprets
+floating input as binary64; conversion to a narrower type must preserve that
+binary value and signed zero.
 For example, `Float32` accepts `1.5` but rejects binary64 `0.1` rather than
 silently rounding it. NaN payload bits are not preserved. Decimal text is
 rounded to binary64 during parsing, so this is not an arbitrary precision
