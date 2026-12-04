@@ -6,10 +6,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <unordered_set>
 #include <vector>
@@ -22,6 +24,7 @@
 #include "hosq/detail/decimal_digits.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/detail/temporal.hh"
+#include "hosq/json/detail/compact_encode.hh"
 #include "hosq/string_literal.hh"
 
 namespace hosq::toml {
@@ -108,6 +111,93 @@ class Writer
 
  public:
   explicit Writer(std::string& output) : Base(output) {}
+
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+  // Encode only proven native fields into a bounded suffix. A row becomes
+  // visible atomically; the normal writer diagnoses any unsupported row.
+  template <class Row>
+    requires(json::compact_detail::is_record<Writer, Row>())
+  void write_records(std::span<const Row> rows) {
+    using Fields = decltype(::hosq::detail::as_tuple(rows.front()));
+    constexpr auto fixed = []<class... F>(std::type_identity<std::tuple<F...>>) {
+      if constexpr ((record_field_bound<F>() && ...) &&
+                    unique_record_keys<F...>())
+        return std::size_t{4} + (std::size_t{0} + ... + record_field_bound<F>());
+      else
+        return std::size_t{0};
+    }(std::type_identity<Fields>{});
+    if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
+    std::size_t index = 0;
+    while (!rows.empty()) {
+      if constexpr (fixed != 0 &&
+                    MaxOutput == std::numeric_limits<std::size_t>::max()) {
+        if (MaxDepth - depth_ >= 2) {
+          const auto start = this->output_.size();
+          const auto spare = this->output_.capacity() - start;
+          const auto remaining = this->output_.max_size() - start;
+          const auto goal =
+              std::min(rows.size(), std::size_t{64}) * (fixed + 192);
+          const auto room = std::min(std::max(spare, goal), remaining);
+          std::size_t count = 0;
+          const bool comma = frames_[depth_ - 1].count != 0;
+          if (room >= fixed) {
+            this->output_.resize_and_overwrite(
+                start + room, [&](char* data, std::size_t) noexcept {
+                  char* committed = data + start;
+                  const char* const end = committed + room;
+                  for (const Row& row : rows) {
+                    auto remain = static_cast<std::size_t>(end - committed);
+                    if (remain < fixed) break;
+                    auto extra = remain - fixed;
+                    auto* cur = committed;
+                    if (comma || count) {
+                      std::memcpy(cur, ", ", 2);
+                      cur += 2;
+                    }
+                    *cur++ = '{';
+                    const auto* first_key = cur;
+                    cur = append_record_fields(
+                        cur, extra, row, first_key,
+                        std::make_index_sequence<std::tuple_size_v<Fields>>{});
+                    if (!cur) break;
+                    *cur++ = '}';
+                    committed = cur;
+                    ++count;
+                  }
+                  return static_cast<std::size_t>(committed - data);
+                });
+          }
+          if (count != 0) {
+            frames_[depth_ - 1].count += count;
+            index += count;
+            rows = rows.subspan(count);
+            continue;
+          }
+        }
+      }
+      // Only a committed row updates the frame. The ordinary writer handles
+      // each unsupported row once, with its original offset and path.
+      if (!hosq::encode_at(
+              *this, [&] { return PathSegment::element(index); },
+              [&] {
+                return ::hosq::detail::encode_native_value(rows.front(), *this);
+              }))
+        return;
+      ++index;
+      rows = rows.subspan(1);
+    }
+    (void)::hosq::detail::encode_token(*this, TokenType::ArrayEnd);
+  }
+
+  template <class Row>
+  auto contains_record_output(std::span<const Row> rows) const noexcept -> bool {
+    if (rows.empty()) return false;
+    const auto less = std::less<const void*>{};
+    return !less(&this->output_, rows.data()) &&
+           less(&this->output_, rows.data() + rows.size());
+  }
+#endif
   auto check_string_size(std::size_t n) -> bool {
     if (n > MaxOutput)
       return this->fail(ErrorCode::output_too_large,
@@ -413,6 +503,149 @@ class Writer
   }
 
  private:
+  template <class F>
+  using RecordField = json::compact_detail::record_field_t<F>;
+
+  template <class T>
+  static consteval auto record_scalar_bound() -> std::size_t {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value)
+      return record_scalar_bound<typename T::value_type>();
+    else if constexpr (std::same_as<T, std::string>)
+      return 2;
+    else if constexpr (std::same_as<T, bool>)
+      return 5;
+    else if constexpr (std::integral<T> && sizeof(T) <= 8)
+      return std::numeric_limits<T>::digits10 + 3;
+    else if constexpr (std::same_as<T, float> || std::same_as<T, double>)
+      return 131;
+    else
+      return 0;
+  }
+
+  template <class F>
+  static consteval auto record_field_bound() -> std::size_t {
+    using Field = RecordField<F>;
+    constexpr auto name = Field::key_literal.view();
+    for (const auto c : name)
+      if (c < 0x20 || c >= 0x7f || c == '"' || c == '\\') return 0;
+    constexpr auto bound =
+        json::compact_detail::RecordIntegers<
+            Writer, typename Field::value_type::encoder_type>::value
+            ? 2
+            : record_scalar_bound<typename Field::value_type::storage_type>();
+    return bound == 0 ? 0 : bound + name.size() + 7;
+  }
+
+  template <class... F>
+  static consteval auto unique_record_keys() -> bool {
+    constexpr std::array<std::string_view, sizeof...(F)> names{
+        RecordField<F>::key_literal.view()...};
+    for (std::size_t i = 0; i < names.size(); ++i)
+      for (std::size_t j = i + 1; j < names.size(); ++j)
+        if (names[i] == names[j]) return false;
+    return true;
+  }
+
+  template <class T>
+  static HOSQ_ALWAYS_INLINE auto append_record_scalar(char* cur,
+                                                      std::size_t& extra,
+                                                      const T& value) -> char* {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+      return value ? append_record_scalar(cur, extra, *value) : nullptr;
+    } else if constexpr (std::same_as<T, std::string>) {
+      if (value.size() > extra || !short_plain_ascii(value)) return nullptr;
+      *cur++ = '"';
+      std::memcpy(cur, value.data(), value.size());
+      cur += value.size();
+      *cur++ = '"';
+      extra -= value.size();
+      return cur;
+    } else if constexpr (std::same_as<T, bool>) {
+      return value ? std::copy_n("true", 4, cur) : std::copy_n("false", 5, cur);
+    } else if constexpr (std::integral<T> && sizeof(T) <= 8) {
+      if constexpr (std::unsigned_integral<T> && sizeof(T) == 8)
+        if (value > std::numeric_limits<std::int64_t>::max()) return nullptr;
+      return write_integer_digits(cur, nullptr, value);
+    } else if constexpr (std::same_as<T, float> || std::same_as<T, double>) {
+      const auto v = static_cast<double>(value);
+      if (auto* next = write_short_eighths(cur, v)) return next;
+      // General values go through the native formatter and its exact
+      // spelling, including non-finite and integral binary64 values.
+      return nullptr;
+    } else {
+      return nullptr;
+    }
+  }
+
+  template <class T>
+  static HOSQ_ALWAYS_INLINE auto append_record_integers(char* cur,
+                                                        std::size_t& extra,
+                                                        const T& value)
+      -> char* {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+      return value ? append_record_integers(cur, extra, *value) : nullptr;
+    } else {
+      using I = typename T::value_type;
+      if constexpr (!std::signed_integral<I>) {
+        return nullptr;
+      } else {
+        constexpr auto width = std::numeric_limits<I>::digits10 + 4;
+        if (value.size() > extra / width) return nullptr;
+        *cur++ = '[';
+        const char* const begin = cur;
+        if (!value.empty()) {
+          cur = write_integer_digits(cur, nullptr, value.front());
+          for (const auto i : std::span(value).subspan(1)) {
+            std::memcpy(cur, ", ", 2);
+            cur = write_integer_digits(cur + 2, nullptr, i);
+          }
+        }
+        extra -= static_cast<std::size_t>(cur - begin);
+        *cur++ = ']';
+        return cur;
+      }
+    }
+  }
+
+  template <class T>
+  static HOSQ_ALWAYS_INLINE auto append_record_field(char* cur,
+                                                     std::size_t& extra,
+                                                     const T& field,
+                                                     const char* first_key)
+      -> char* {
+    using F = RecordField<T>;
+    constexpr auto name = F::key_literal.view();
+    if constexpr (::hosq::detail::IsOmitAbsentField<F>::value)
+      if (!(*field).has_value()) return cur;
+    if (cur != first_key) {
+      std::memcpy(cur, ", ", 2);
+      cur += 2;
+    }
+    *cur++ = '"';
+    cur = std::copy_n(name.data(), name.size(), cur);
+    std::memcpy(cur, "\" = ", 4);
+    cur += 4;
+    if constexpr (json::compact_detail::RecordIntegers<
+                      Writer, typename F::value_type::encoder_type>::value)
+      return append_record_integers(cur, extra, *field);
+    else
+      return append_record_scalar(cur, extra, *field);
+  }
+
+  template <class Row, std::size_t... I>
+  static HOSQ_ALWAYS_INLINE auto append_record_fields(char* cur,
+                                                      std::size_t& extra,
+                                                      const Row& row,
+                                                      const char* first_key,
+                                                      std::index_sequence<I...>)
+      -> char* {
+    const auto fields = ::hosq::detail::as_tuple(row);
+    return ((cur = append_record_field(cur, extra, std::get<I>(fields),
+                                       first_key)) &&
+            ...)
+               ? cur
+               : nullptr;
+  }
   template <std::size_t Skip, std::size_t N>
   HOSQ_ALWAYS_INLINE auto append_literal_fragment(
       const std::array<char, N>& literal) -> bool {
@@ -662,6 +895,7 @@ class Writer
 namespace hosq {
 template <std::size_t D, std::size_t O>
 struct WriterTraits<toml::Writer<D, O>> {
+  using native_record_traits = WriterTraits;
   static constexpr Format format = Format::toml;
   static constexpr bool is_binary_format = false;
   template <StringLiteral Name>
@@ -671,3 +905,60 @@ struct WriterTraits<toml::Writer<D, O>> {
 };
 static_assert(WriterConcept<toml::Writer<>>);
 }  // namespace hosq
+
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+namespace hosq::toml::record_detail {
+template <class S>
+concept RecordStep = std::same_as<S, encode::detail::ValueImpl> || requires {
+  typename S::element_type;
+  requires std::same_as<
+      S, encode::detail::TypedArrayImpl<typename S::element_type>>;
+};
+
+template <class S, class W, class Row>
+consteval bool default_record_element() {
+  if constexpr (std::same_as<S, encode::detail::ValueImpl>)
+    return true;
+  else {
+    using E = typename S::element_type;
+    return std::same_as<Row, typename E::storage_type> &&
+           std::same_as<typename E::encoder_type,
+                        json::compact_detail::ValuePipeline> &&
+           json::compact_detail::IdentityInput<Row> &&
+           json::compact_detail::DefaultPipeline<
+               W, json::compact_detail::ValuePipeline>;
+  }
+}
+}  // namespace hosq::toml::record_detail
+
+namespace hosq::ext {
+// Only the native value or typed-array step can use the row encoder. In
+// particular a custom element pipeline is never inferred from its storage.
+template <std::size_t D, auto Step>
+  requires toml::record_detail::RecordStep<std::remove_cvref_t<decltype(Step)>>
+struct EncodePipeline<toml::Writer<D>, Pipeline<Step>>
+    : ::hosq::detail::SemanticEncodeStep<toml::Writer<D>, Step> {
+  using W = toml::Writer<D>;
+  using ::hosq::detail::SemanticEncodeStep<W, Step>::encode;
+  using default_pipeline = EncodePipeline;
+
+  template <class Row>
+    requires(json::compact_detail::is_record<W, Row>()) &&
+            (toml::record_detail::default_record_element<
+                std::remove_cvref_t<decltype(Step)>, W, Row>()) &&
+            std::same_as<typename WriterTraits<W>::native_record_traits,
+                         WriterTraits<W>> &&
+            std::same_as<typename EncodeValue<W>::native_adapter,
+                         EncodeValue<W>> &&
+            std::same_as<typename EncodeValue<W>::native_encoder, EncodeValue<W>>
+  static void encode(const std::vector<Row>& rows, W& writer) {
+    const auto values = std::span<const Row>(rows);
+    if (writer.contains_record_output(values))
+      (void)::hosq::detail::encode_native_value(std::vector<Row>(rows), writer);
+    else
+      writer.write_records(values);
+  }
+};
+}  // namespace hosq::ext
+#endif
