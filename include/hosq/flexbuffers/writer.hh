@@ -243,10 +243,13 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     store_le_raw(dst, len, w);
     dst += w;
     const std::size_t vloc = base_size + pad + w;
-    for (T value : values) {
-      store_le_raw(dst, static_cast<std::uint64_t>(value), w);
-      dst += w;
-    }
+    with_bit_width(bw, [&]<BitWidth Width> {
+      constexpr auto w = detail::byte_width(Width);
+      for (T value : values) {
+        store_le_raw(dst, static_cast<std::uint64_t>(value), w);
+        dst += w;
+      }
+    });
     const char elem_packed = static_cast<char>(
         detail::pack_type(std::is_signed_v<T> ? FType::Int : FType::UInt, bw));
     if (len != 0) std::memset(dst, elem_packed, len);
@@ -317,6 +320,21 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       h *= 1099511628211ULL;
     }
     return h;
+  }
+
+  // Dispatch once per vector, so stores in the element loop have fixed width.
+  template <class F>
+  static HOSQ_ALWAYS_INLINE void with_bit_width(BitWidth bw, F&& f) {
+    switch (bw) {
+      case BitWidth::W8:
+        return f.template operator()<BitWidth::W8>();
+      case BitWidth::W16:
+        return f.template operator()<BitWidth::W16>();
+      case BitWidth::W32:
+        return f.template operator()<BitWidth::W32>();
+      case BitWidth::W64:
+        return f.template operator()<BitWidth::W64>();
+    }
   }
 
   static void store_le_raw(char* dst, std::uint64_t v, std::size_t w) noexcept {
@@ -468,11 +486,14 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       cur += w;
     }
     const std::size_t vloc = cur;
-    for (std::size_t i = 0; i < len; ++i) {
-      write_any_raw(dst, cur, stack_[start + i * step], bw, w);
-      dst += w;
-      cur += w;
-    }
+    with_bit_width(bw, [&]<BitWidth Width> {
+      constexpr auto w = detail::byte_width(Width);
+      for (std::size_t i = 0; i < len; ++i) {
+        write_any_raw(dst, cur, stack_[start + i * step], Width, w);
+        dst += w;
+        cur += w;
+      }
+    });
     if (!typed) {
       for (std::size_t i = 0; i < len; ++i) {
         *dst++ = static_cast<char>(stack_[start + i * step].packed_type(bw));
