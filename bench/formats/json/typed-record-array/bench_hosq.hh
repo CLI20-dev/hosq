@@ -17,13 +17,8 @@ struct JsonRecord {
   t::Try<t::Int64<"count">> count;
   t::Try<t::Uint64<"id">> id;
   t::Try<t::String<"name">> name;
-  // JSON has one number grammar. Glaze may emit an integral-valued
-  // double as an integer token; accept its equal value here.
-  using Number = hosq::Elem<hosq::scan::scalar | hosq::decode::number<double> |
-                                hosq::store::assign,
-                            hosq::encode::value>;
-  t::Try<t::Field<"ratio", Number>> ratio;
-  t::Try<t::Array<"samples", Number>> samples;
+  t::Try<t::Float64<"ratio">> ratio;
+  t::Try<t::Array<"samples", v::Float64>> samples;
   t::Try<t::Array<"scores", v::Int64>> scores;
 };
 
