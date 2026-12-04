@@ -357,6 +357,50 @@ TEST(EncodeFormats, NumericArraysHonorElementPipelinesAndDerivedWriters) {
   expect_wire<json::CompactWriter<73>>(reals, "[0.0,3.5]");
 }
 
+TEST(EncodeFormats, MixedRealRecordArraysPreserveBytesAndErrors) {
+  struct Row {
+    types::Array<"samples", types::value::Float64> samples;
+    types::Array<"small", types::value::Float32> small;
+  };
+  static_assert(json::compact_detail::is_record<json::CompactWriter<>, Row>());
+  static_assert(!json::compact_detail::is_record<toml::Writer<>, Row>());
+  Leaf<std::vector<Row>> rows;
+  rows.value().resize(128);
+  for (auto& row : rows.value()) {
+    *row.samples = {-0.0, 1.0, 1.0 / 7.0,
+                    std::numeric_limits<double>::denorm_min()};
+    *row.small = {0.0f, -2.5f, 0.1f};
+  }
+  auto compare = [&](EC expected) {
+    std::string ordinary = "prefix", batch = ordinary;
+    json::CompactWriter ref(ordinary), actual(batch);
+    ASSERT_TRUE(token(ref, TT::ArrayBegin));
+    for (const auto& row : rows.value())
+      if (!ext::EncodeValue<decltype(ref)>{}(row, ref)) break;
+    if (!ref.error()) {
+      ASSERT_TRUE(token(ref, TT::ArrayEnd));
+      ASSERT_TRUE(token(ref, TT::End));
+    }
+    EXPECT_EQ(encode_into(rows, actual), expected == EC::ok);
+    EXPECT_EQ(actual.error().code, expected);
+    EXPECT_EQ(ref.error().code, expected);
+    EXPECT_EQ(actual.error().offset, ref.error().offset);
+    EXPECT_EQ(batch, ordinary);
+  };
+  rows.value()[0].samples->reset();
+  (*rows.value()[1].small)->clear();
+  (*rows.value()[63].samples)->assign(2000, 1.5);
+  compare(EC::ok);
+  (*rows.value()[64].samples)
+      ->push_back(std::numeric_limits<double>::quiet_NaN());
+  compare(EC::unsupported_type);
+
+  rows.value().resize(1);
+  *rows.value()[0].samples = {-1.0, 2.5};
+  rows.value()[0].small->reset();
+  expect_wire<json::CompactWriter<73>>(rows, R"([{"samples":[0.0,3.5]}])");
+}
+
 TEST(EncodeFormats, RecordArrayCanAppendToAStringInALaterRow) {
   struct Row {
     types::String<"name"> name;

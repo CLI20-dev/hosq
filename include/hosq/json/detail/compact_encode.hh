@@ -54,31 +54,34 @@ struct RecordField<T> {
 template <class T>
 using record_field_t = typename RecordField<std::remove_cvref_t<T>>::type;
 
-// Only standard integer element encoding can bypass the per-element
+// Only standard numeric element encoding can bypass the per-element
 // writer protocol. Never match an overridden pipeline or input view.
-template <class W, class P>
-struct RecordIntegers : std::false_type {};
+template <class W, class P, bool AllowReal = false>
+struct RecordNumbers : std::false_type {};
 
-template <class W, class Step>
-struct RecordIntegerStep : std::false_type {};
+template <class W, class Step, bool AllowReal>
+struct RecordNumberStep : std::false_type {};
 
-template <class W, class E>
+template <class W, class E, bool AllowReal>
   requires CompactNumber<typename E::storage_type> &&
-           std::integral<typename E::storage_type> &&
+           (AllowReal || std::integral<typename E::storage_type>) &&
            std::same_as<typename E::encoder_type, ValuePipeline> &&
            IdentityInput<typename E::storage_type>
-struct RecordIntegerStep<W, encode::detail::TypedArrayImpl<E>> : std::true_type {
-};
+struct RecordNumberStep<W, encode::detail::TypedArrayImpl<E>, AllowReal>
+    : std::true_type {};
 
-template <class W, class E>
+template <class W, class E, bool AllowReal>
   requires IdentityInput<typename E::storage_type>
-struct RecordIntegerStep<W, encode::detail::TypedOptionalImpl<E>>
-    : RecordIntegers<W, typename E::encoder_type> {};
+struct RecordNumberStep<W, encode::detail::TypedOptionalImpl<E>, AllowReal>
+    : RecordNumbers<W, typename E::encoder_type, AllowReal> {};
 
-template <class W, auto Step>
+template <class W, auto Step, bool AllowReal>
   requires DefaultPipeline<W, Pipeline<Step>>
-struct RecordIntegers<W, Pipeline<Step>>
-    : RecordIntegerStep<W, std::remove_cv_t<decltype(Step)>> {};
+struct RecordNumbers<W, Pipeline<Step>, AllowReal>
+    : RecordNumberStep<W, std::remove_cv_t<decltype(Step)>, AllowReal> {};
+
+template <class W, class P>
+using RecordIntegers = RecordNumbers<W, P, false>;
 
 template <class W, class F>
 concept RecordMember =
@@ -86,7 +89,8 @@ concept RecordMember =
     IdentityInput<typename F::value_type::storage_type> &&
     ((std::same_as<typename F::value_type::encoder_type, ValuePipeline> &&
       inline_scalar<typename F::value_type::storage_type>) ||
-     RecordIntegers<W, typename F::value_type::encoder_type>::value);
+     RecordNumbers<W, typename F::value_type::encoder_type,
+                   NativeAdapter<W>>::value);
 
 template <class W, class T>
 consteval auto is_record() -> bool {

@@ -285,8 +285,8 @@ class CompactWriter {
   static consteval std::size_t record_field_bound() {
     using F = compact_detail::record_field_t<Field>;
     constexpr auto value =
-        compact_detail::RecordIntegers<
-            CompactWriter, typename F::value_type::encoder_type>::value
+        compact_detail::RecordNumbers<
+            CompactWriter, typename F::value_type::encoder_type, true>::value
             ? 2
             : record_value_bound<typename F::value_type::storage_type>();
     constexpr auto name = F::key_literal.view();
@@ -297,8 +297,8 @@ class CompactWriter {
   }
 
   template <class T>
-  static auto append_record_value(char* cur, std::size_t& extra,
-                                  const T& value) -> char* {
+  static auto append_record_value(char* cur, std::size_t& extra, const T& value)
+      -> char* {
     if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
       return value ? append_record_value(cur, extra, *value) : nullptr;
     } else if constexpr (std::same_as<T, std::string>) {
@@ -362,13 +362,27 @@ class CompactWriter {
   }
 
   template <class T>
-  static auto append_record_integers(char* cur, std::size_t& extra,
-                                     const T& value) -> char* {
+  static auto append_record_numbers(char* cur, std::size_t& extra,
+                                    const T& value) -> char* {
     if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
-      return value ? append_record_integers(cur, extra, *value) : nullptr;
+      return value ? append_record_numbers(cur, extra, *value) : nullptr;
     } else {
       constexpr auto width = record_value_bound<typename T::value_type>() + 1;
-      if constexpr (sizeof(typename T::value_type) <= 4) {
+      using Number = typename T::value_type;
+      if constexpr (std::floating_point<Number>) {
+        if (value.size() > extra / width) return nullptr;
+        *cur++ = '[';
+        const char* const begin = cur;
+        for (const Number item : value) {
+          if (!std::isfinite(item)) [[unlikely]]
+            return nullptr;
+          cur = ::hosq::detail::format_json_real(cur, cur + 29, item).ptr;
+          *cur++ = ',';
+        }
+        if (cur != begin) --cur;
+        extra -= static_cast<std::size_t>(cur - begin);
+        *cur++ = ']';
+      } else if constexpr (sizeof(Number) <= 4) {
         const auto size = value.size();
         if (size > extra / width) return nullptr;
         auto* next = cur;
@@ -416,10 +430,10 @@ class CompactWriter {
     cur = std::copy_n(name.data(), name.size(), cur);
     *cur++ = '"';
     *cur++ = ':';
-    if constexpr (compact_detail::RecordIntegers<
-                      CompactWriter,
-                      typename F::value_type::encoder_type>::value) {
-      cur = append_record_integers(cur, extra, *field);
+    if constexpr (compact_detail::RecordNumbers<
+                      CompactWriter, typename F::value_type::encoder_type,
+                      true>::value) {
+      cur = append_record_numbers(cur, extra, *field);
     } else {
       cur = append_record_value(cur, extra, *field);
     }
@@ -450,14 +464,15 @@ class CompactWriter {
       else
         return std::size_t{0};
     }(std::type_identity<Fields>{});
-    constexpr auto extra_depth =
-        []<class... F>(std::type_identity<std::tuple<F...>>) {
-          return std::size_t{
-              (compact_detail::RecordIntegers<
-                   CompactWriter, typename compact_detail::record_field_t<
-                                      F>::value_type::encoder_type>::value ||
-               ...)};
-        }(std::type_identity<Fields>{});
+    constexpr auto extra_depth = []<class... F>(
+                                     std::type_identity<std::tuple<F...>>) {
+      return std::size_t{
+          (compact_detail::RecordNumbers<CompactWriter,
+                                         typename compact_detail::record_field_t<
+                                             F>::value_type::encoder_type,
+                                         true>::value ||
+           ...)};
+    }(std::type_identity<Fields>{});
     if (fixed && !rows.empty() && rows.size() <= 4 && depth_ == 0 &&
         !root_written_ && !finished_ && !pending_.active &&
         !error_.has_error() && MaxDepth >= 2 + extra_depth) {
