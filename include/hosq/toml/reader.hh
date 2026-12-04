@@ -709,8 +709,12 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     const bool negative = *p == '-';
     if (negative || *p == '+') ++p;
     const auto* const digits = p;
+    // An int64 accumulator safely covers ten decimal digits. The
+    // destination range check still rejects overflow for 32-bit output.
+    constexpr auto kLocalDigits = sizeof(T) == 4 ? 10 : 9;
     std::int64_t number = 0;
-    while (p < end && static_cast<unsigned>(*p - '0') <= 9 && p - digits < 9) {
+    while (p < end && static_cast<unsigned>(*p - '0') <= 9 &&
+           p - digits < kLocalDigits) {
       number = number * 10 + *p++ - '0';
     }
     if (p != digits && (p - digits == 1 || *digits != '0') &&
