@@ -1,0 +1,145 @@
+#pragma once
+
+#include "hosq/detail/semantic_record_writer.hh"
+
+namespace hosq::detail::binary_record {
+// Both encodings can emit a small definite map at a local cursor. A null
+// result discards the entire staging suffix; no writer state has changed.
+template <class W>
+struct Cursor {
+  static constexpr bool is_cbor = WriterTraits<W>::format == Format::cbor;
+  template <class Row>
+  static bool contains_output(const W& w, std::span<const Row> rows) noexcept {
+    if (rows.empty()) return false;
+    const auto less = std::less<const void*>{};
+    return !less(&w.output_, rows.data()) &&
+           less(&w.output_, rows.data() + rows.size());
+  }
+
+  template <std::size_t MaxDepth, class Row>
+  static void write(W& w, std::span<const Row> rows) {
+    if (!encode_token(w, TokenType::ArrayBegin)) return;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      auto& parent = w.frames_[w.depth_ - 1];
+      auto& count = [&]() -> auto& {
+        if constexpr (is_cbor)
+          return parent.items;
+        else
+          return parent.count;
+      }();
+      if (MaxDepth - w.depth_ >= 2 && (is_cbor || count < 0xffffffffULL) &&
+          w.buf_len_ < w.buf_.size()) {
+        auto* start = w.buf_.data() + w.buf_len_;
+        if (auto* next =
+                append_record(start, w.buf_.data() + w.buf_.size(), rows[i])) {
+          w.buf_len_ += static_cast<std::size_t>(next - start);
+          ++count;
+          continue;
+        }
+      }
+      if (!hosq::encode_at(
+              w, [&] { return PathSegment::element(i); },
+              [&] { return encode_native_value(rows[i], w); }))
+        return;
+    }
+    (void)encode_token(w, TokenType::ArrayEnd);
+  }
+
+  template <class T>
+  static HOSQ_ALWAYS_INLINE auto append_record_value(char* out, const char* end,
+                                                     const T& v) -> char* {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+      return v ? append_record_value(out, end, *v) : nullptr;
+    } else if constexpr (std::same_as<T, bool>) {
+      *out++ = static_cast<char>((is_cbor ? 0xf4 : 0xc2) + unsigned(v));
+    } else if constexpr (std::integral<T> && sizeof(T) <= 8) {
+      if constexpr (is_cbor) {
+        const auto [major, arg] = W::integer_head(v);
+        out += W::encode_head(out, major, arg);
+      } else
+        out += W::encode_integer(out, v);
+    } else if constexpr (std::same_as<T, float>) {
+      *out++ = static_cast<char>(is_cbor ? 0xfa : 0xca);
+      W::store_be32(out, std::bit_cast<std::uint32_t>(v));
+      out += 4;
+    } else if constexpr (std::same_as<T, double>) {
+      *out++ = static_cast<char>(is_cbor ? 0xfb : 0xcb);
+      W::store_be64(out, std::bit_cast<std::uint64_t>(v));
+      out += 8;
+    } else if constexpr (std::same_as<T, std::string>) {
+      if (v.size() > 65535 ||
+          v.size() + 3 > static_cast<std::size_t>(end - out) ||
+          ::hosq::detail::invalid_utf8_offset(v) != v.size())
+        return nullptr;
+      if constexpr (is_cbor)
+        out += W::encode_head(out, 3, v.size());
+      else if (v.size() <= 31)
+        *out++ = static_cast<char>(0xa0 + v.size());
+      else if (v.size() <= 255) {
+        *out++ = static_cast<char>(0xd9);
+        *out++ = static_cast<char>(v.size());
+      } else {
+        *out++ = static_cast<char>(0xda);
+        W::store_be16(out, static_cast<std::uint16_t>(v.size()));
+        out += 2;
+      }
+      std::memcpy(out, v.data(), v.size());
+      out += v.size();
+    } else if constexpr (requires { typename T::value_type; }) {
+      using Item = typename T::value_type;
+      if (v.size() > 65535 ||
+          v.size() > (static_cast<std::size_t>(end - out) - 3) / 9)
+        return nullptr;
+      if constexpr (is_cbor)
+        out += W::encode_head(out, 4, v.size());
+      else if (v.size() <= 15)
+        *out++ = static_cast<char>(0x90 + v.size());
+      else {
+        *out++ = static_cast<char>(0xdc);
+        W::store_be16(out, static_cast<std::uint16_t>(v.size()));
+        out += 2;
+      }
+      for (Item x : v) out = append_record_value(out, end, x);
+    } else
+      return nullptr;
+    return out;
+  }
+
+  template <class Field>
+  static HOSQ_ALWAYS_INLINE auto append_record_field(char*& out, const char* end,
+                                                     unsigned& count,
+                                                     const Field& f) -> bool {
+    using F = json::compact_detail::record_field_t<Field>;
+    if constexpr (::hosq::detail::IsOmitAbsentField<F>::value)
+      if (!(*f).has_value()) return true;
+    constexpr auto key = F::key_literal.view();
+    if constexpr (key.size() > (is_cbor ? 23 : 31) ||
+                  ::hosq::detail::invalid_utf8_offset(key) != key.size())
+      return false;
+    if (static_cast<std::size_t>(end - out) < 1 + key.size() + 9) return false;
+    *out++ = static_cast<char>((is_cbor ? 0x60 : 0xa0) + key.size());
+    std::memcpy(out, key.data(), key.size());
+    out += key.size();
+    out = append_record_value(out, end, *f);
+    ++count;
+    return out != nullptr;
+  }
+  template <class Row>
+  static HOSQ_ALWAYS_INLINE auto append_record(char* start, const char* end,
+                                               const Row& row) -> char* {
+    auto fields = ::hosq::detail::as_tuple(row);
+    if constexpr (std::tuple_size_v<decltype(fields)> > (is_cbor ? 23 : 15))
+      return nullptr;
+    auto* out = start + 1;
+    unsigned count = 0;
+    if (!std::apply(
+            [&](const auto&... f) {
+              return (append_record_field(out, end, count, f) && ...);
+            },
+            fields))
+      return nullptr;
+    *start = static_cast<char>((is_cbor ? 0xa0 : 0x80) + count);
+    return out;
+  }
+};
+}  // namespace hosq::detail::binary_record

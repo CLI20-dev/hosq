@@ -11,7 +11,7 @@
 #include <utility>
 
 #include "hosq/bytes_view.hh"
-#include "hosq/detail/semantic_writer.hh"
+#include "hosq/detail/binary_record_writer.hh"
 #include "hosq/string_literal.hh"
 
 namespace hosq::cbor {
@@ -34,6 +34,19 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
  public:
   explicit Writer(std::string& output) : Base(output) {}
   ~Writer() { flush(); }
+
+  template <class Row>
+  auto contains_record_output(std::span<const Row> rows) const noexcept -> bool {
+    return ::hosq::detail::binary_record::Cursor<Writer>::contains_output(*this,
+                                                                          rows);
+  }
+  template <class Row>
+    requires(MaxOutput == std::numeric_limits<std::size_t>::max() &&
+             json::compact_detail::is_record<Writer, Row, true>())
+  void write_records(std::span<const Row> rows) {
+    ::hosq::detail::binary_record::Cursor<Writer>::template write<MaxDepth>(
+        *this, rows);
+  }
 
   auto check_string_size(std::size_t n) -> bool {
     if (n > MaxOutput)
@@ -238,6 +251,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
  private:
+  friend struct ::hosq::detail::binary_record::Cursor<Writer>;
   friend Base;
 
   static void store_be16(char* dst, std::uint16_t v) noexcept {
@@ -487,6 +501,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 namespace hosq {
 template <std::size_t D, std::size_t O>
 struct WriterTraits<cbor::Writer<D, O>> {
+  using native_record_traits = WriterTraits;
   static constexpr Format format = Format::cbor;
   static constexpr bool is_binary_format = true;
   template <StringLiteral Name>
@@ -496,3 +511,12 @@ struct WriterTraits<cbor::Writer<D, O>> {
 };
 static_assert(WriterConcept<cbor::Writer<>>);
 }  // namespace hosq
+namespace hosq::ext {
+template <std::size_t D, auto Step>
+  requires ::hosq::detail::semantic_record::RecordStep<
+      std::remove_cvref_t<decltype(Step)>>
+struct EncodePipeline<cbor::Writer<D>, Pipeline<Step>>
+    : ::hosq::detail::semantic_record::EncodeStep<cbor::Writer<D>, Step> {
+  using default_pipeline = EncodePipeline;
+};
+}  // namespace hosq::ext
