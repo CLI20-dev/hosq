@@ -854,6 +854,88 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
 
  public:
+  struct InlineKey { std::size_t start, value, index; };
+  template <StringLiteral Key>
+  static auto inline_key(state_type& s, InlineKey& out) -> bool {
+    constexpr auto plain = [] {
+      if (Key.view().empty()) return false;
+      for (unsigned char c : Key.view())
+        if (!bare_stream_key_char(c)) return false;
+      return true;
+    }();
+    if constexpr (!plain) return false;
+    if (!s.flat.single_pass || s.failure || !s.stream_find_row_key ||
+        (s.flat.phase != FlatPhase::inline_member &&
+         s.flat.phase != FlatPhase::inline_key))
+      return false;
+    const auto input = s.input;
+    auto pos = advance_horizontal(input, s.pos);
+    if (s.flat.phase == FlatPhase::inline_member) {
+      if (pos == input.size() || input[pos++] != ',') return false;
+      pos = advance_horizontal(input, pos);
+    }
+    constexpr auto key = Key.view();
+    const char kq = pos < input.size() ? input[pos] : 0;
+    const bool quoted = kq == '"' || kq == '\'';
+    if (quoted && !s.flat.allow_quoted_keys) return false;
+    if (quoted) ++pos;
+    const auto start = pos;
+    if (!input.substr(pos).starts_with(key)) return false;
+    pos += key.size();
+    if (quoted && (pos == input.size() || input[pos++] != kq)) return false;
+    pos = advance_horizontal(input, pos);
+    if (pos == input.size() || input[pos++] != '=') return false;
+    pos = advance_horizontal(input, pos);
+    const auto index = s.stream_find_row_key(key);
+    if (pos == input.size() || index >= 64 ||
+        (s.flat.seen_row & (std::uint64_t{1} << index)))
+      return false;
+    out = {start, pos, index};
+    return true;
+  }
+
+  template <StringLiteral Key>
+  auto try_read_const_member(state_type& s) const -> bool {
+    InlineKey key{};
+    if (!inline_key<Key>(s, key)) return false;
+    s.flat.seen_row |= std::uint64_t{1} << key.index;
+    s.flat.phase = FlatPhase::inline_value;
+    s.pos = key.value;
+    s.token = {key.start, Key.view().size(), TokenType::Scalar,
+               static_cast<std::uint8_t>(detail::NativeContext::string)};
+    (void)next_token_impl(s);
+    return true;
+  }
+
+  // Lex, unescape, and construct an exact builtin string field in one pass.
+  // Nonmatches leave the cursor untouched and take the normal decoder path.
+  template <StringLiteral Key, class Store>
+  auto try_read_inline_string(state_type& s, Store&& store) const -> bool {
+    InlineKey key{};
+    if (!inline_key<Key>(s, key)) return false;
+    const auto input = s.input;
+    const auto start = key.value;
+    if (input[start] != '"' && input[start] != '\'') return false;
+    string_codec::Cursor cursor{input, start};
+    std::string decoded;
+    if (!string_codec::try_basic_string(cursor, decoded) &&
+        !string_codec::parse(cursor, &decoded))
+      return false;
+    s.flat.seen_row |= std::uint64_t{1} << key.index;
+    s.flat.value_start = start;
+    s.flat.is_key = false;
+    s.flat.quoted_key = false;
+    s.flat.verbatim_string = cursor.verbatim;
+    s.flat.stream_key_index = 64;
+    s.flat.phase = FlatPhase::inline_member;
+    s.scalar = {};
+    s.pos = cursor.pos;
+    s.token = cursor.token;
+    s.token.context = static_cast<std::uint8_t>(detail::NativeContext::string);
+    std::forward<Store>(store)(std::move(decoded));
+    return true;
+  }
+
   template <class Store>
   auto try_read_flat_plain_string(state_type& s, Store&& store) const -> bool {
     const bool root = s.flat.phase == FlatPhase::root_value;
@@ -2199,6 +2281,18 @@ struct EntryInput<toml::Reader<N>> {
     return selected || (legacy && reader.prepare_flat_document(s, in));
   }
   template <StringLiteral Key, class Value>
+    requires(detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>::value)
+  auto decode(Value& value, Reader& reader, typename Reader::state_type& s) const -> bool {
+    using Info = detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>;
+    if constexpr (Info::is_once)
+      if (value.value().has_value()) return false;
+    return reader.template try_read_inline_string<Key>(s, [&](std::string&& decoded) {
+      if constexpr (Info::is_once) value.value().emplace(std::move(decoded));
+      else value.value() = std::move(decoded);
+    });
+  }
+
+  template <StringLiteral Key, class Value>
   auto decode_matched(Value& value, Reader& reader,
                       typename Reader::state_type& s) const -> bool {
     if constexpr (TomlFlatCollection<typename Value::decoder_type>::value &&
@@ -2225,12 +2319,13 @@ struct EntryInput<toml::Reader<N>> {
     if constexpr (Info::value) {
       if constexpr (Info::is_once)
         if (value.value().has_value()) return false;
-      return reader.try_read_flat_plain_string(s, [&](std::string_view plain) -> void {
-        if constexpr (Info::is_once)
-          value.value().emplace(plain);
-        else
-          value.value().assign(plain);
-      });
+      return reader.try_read_flat_plain_string(
+          s, [&](std::string_view plain) -> void {
+            if constexpr (Info::is_once)
+              value.value().emplace(plain);
+            else
+              value.value().assign(plain);
+          });
     }
     return false;
   }
