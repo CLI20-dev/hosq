@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -68,8 +69,9 @@ inline auto decode_half(std::uint16_t half) noexcept -> double {
   return (half & 0x8000u) ? -val : val;
 }
 
-inline auto read_arg(const unsigned char*& p, const unsigned char* end,
-                     unsigned ai, std::uint64_t& arg) noexcept -> bool {
+HOSQ_ALWAYS_INLINE auto read_arg(const unsigned char*& p,
+                                 const unsigned char* end, unsigned ai,
+                                 std::uint64_t& arg) noexcept -> bool {
   if (ai < 24) {
     arg = ai;
     return true;
@@ -117,8 +119,9 @@ inline auto read_string_span(const unsigned char*& p, const unsigned char* end,
 }
 
 template <class T>
-inline auto read_int_local(const unsigned char*& p, const unsigned char* end,
-                           T& out) noexcept -> bool {
+HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
+                                       const unsigned char* end, T& out) noexcept
+    -> bool {
   if (p >= end) return false;
   const unsigned ib = *p;
   if (ib >= (2u << 5)) return false;
@@ -334,6 +337,29 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
  public:
   using ::hosq::detail::NativeReaderAccess::read_semantic;
 
+  // A definite sequence of records supplies the common map header directly.
+  // All tags, other element types, and exceptional boundaries use
+  // next_token_impl.
+  template <Expect E>
+    requires(E == Expect::next_element_or_end)
+  HOSQ_ALWAYS_INLINE auto next_token_impl(state_type& s) const -> bool {
+    if (!s.failure && !s.frames.empty() && s.frames.size() < MaxDepth &&
+        s.pos < s.input.size()) {
+      const auto ib = static_cast<unsigned char>(s.input[s.pos]);
+      auto& frame = s.frames.back();
+      if (ib >= 0xa0 && ib <= 0xb7 && frame.end == TokenType::ArrayEnd &&
+          frame.remaining && frame.remaining != indefinite_remaining) {
+        --frame.remaining;
+        s.scalar = {};
+        s.started = true;
+        s.token = {s.pos++, 1, TokenType::ObjectBegin, 0};
+        s.frames.emplace_back(::hosq::detail::NativeFrame{TokenType::ObjectEnd,
+                                                          2u * (ib - 0xa0u)});
+        return true;
+      }
+    }
+    return next_token_impl(s);
+  }
   auto next_token_impl(state_type& s) const -> bool {
     using C = ::hosq::detail::NativeContext;
     if (s.failure) return false;
@@ -618,6 +644,16 @@ struct EntryInput<cbor::Reader<N>> {
       if (depth >= N || p >= end) return false;
       const unsigned ib = *p;
       if ((ib >> 5) != 4u) return false;
+      if (ib == 0x80) {
+        if constexpr (ArrayInfo::is_once) {
+          if (value.value().has_value()) return false;
+          value.value().emplace();
+        } else {
+          value.value() = std::vector<ElemT>{};
+        }
+        ++p;
+        return true;
+      }
       const unsigned ai = ib & 31u;
       if (ai == 31u) return false;
       const unsigned char* cur = p + 1;
@@ -861,53 +897,69 @@ struct EntryInput<cbor::Reader<N>> {
     const auto* end = base + s.input.size();
     std::uint64_t rem = s.frames.back().remaining;
     const std::size_t depth = s.frames.size();
-    bool ok = true;
-
-    auto step_entry = [&]<class Entry>(Entry& entry) -> bool {
+    std::size_t consumed = 0;
+    auto take_native = [&]<class Entry>(Entry& entry)
+                           HOSQ_ALWAYS_INLINE_ATTR -> bool {
       using RawEntry = std::remove_cvref_t<Entry>;
       if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
-        if (rem >= 2) {
-          constexpr auto key = RawEntry::key_literal.view();
-          const auto* key_start = p;
-          bool key_matched = false;
-          if constexpr (key.size() <= 23) {
-            if (static_cast<std::size_t>(end - p) >= 1 + key.size() &&
-                p[0] == static_cast<unsigned char>((3u << 5) | key.size()) &&
-                std::memcmp(p + 1, key.data(), key.size()) == 0) {
-              p += 1 + key.size();
-              key_matched = true;
-            }
-          } else {
-            std::string_view ksv;
-            if (cbor::detail::read_string_span(p, end, ksv) && ksv == key) {
-              key_matched = true;
-            }
+        constexpr auto key = RawEntry::key_literal.view();
+        const auto* key_start = p;
+        bool key_matched = false;
+        if constexpr (key.size() <= 23) {
+          // Compare the canonical short-string header and contents together.
+          static constexpr auto wire_key = [] {
+            constexpr auto name = RawEntry::key_literal.view();
+            std::array<unsigned char, name.size() + 1> bytes{};
+            bytes[0] = static_cast<unsigned char>(0x60 + name.size());
+            std::copy(name.begin(), name.end(), bytes.begin() + 1);
+            return bytes;
+          }();
+          if (static_cast<std::size_t>(end - p) >= wire_key.size() &&
+              std::memcmp(p, wire_key.data(), wire_key.size()) == 0) {
+            p += 1 + key.size();
+            key_matched = true;
           }
-          if (key_matched) {
-            auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
-            if (try_decode_local(val, p, end, depth)) {
-              rem -= 2;
-              return true;
-            }
+        } else {
+          std::string_view ksv;
+          if (cbor::detail::read_string_span(p, end, ksv) && ksv == key) {
+            key_matched = true;
           }
-          p = key_start;
         }
+        if (key_matched) {
+          auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
+          if (try_decode_local(val, p, end, depth)) {
+            ++consumed;
+            return true;
+          }
+        }
+        p = key_start;
       }
+      return false;
+    };
+    // Only the verified prefix is committed. After a mismatch the original
+    // decoder resumes at the first unread key, never repeating field effects.
+    bool complete = false;
+    if (rem >= 2 * sizeof...(Entries)) {
+      complete = std::apply(
+          [&](auto&... entry) { return (take_native(entry) && ...); }, entries);
+      rem -= 2 * consumed;
+    }
+    if (!complete) {
       s.pos = static_cast<std::size_t>(p - base);
       s.frames.back().remaining = rem;
-      if (!fallback(entry) || s.failure) {
-        ok = false;
+      const auto resume = [&](auto& entry) {
+        if (consumed) {
+          --consumed;
+          return true;
+        }
+        return fallback(entry) && !s.failure;
+      };
+      if (!std::apply([&](auto&... entry) { return (resume(entry) && ...); },
+                      entries))
         return false;
-      }
-      p = base + s.pos;
       rem = s.frames.back().remaining;
-      return true;
-    };
-
-    (void)std::apply(
-        [&](auto&... entry) -> bool { return (step_entry(entry) && ...); },
-        entries);
-    if (!ok) return false;
+      p = base + s.pos;
+    }
     if (rem == 0) {
       s.pos = static_cast<std::size_t>(p - base);
       s.frames.pop_back();
