@@ -87,6 +87,71 @@ void compare_number(std::string_view input, bool resolve_first) {
   EXPECT_EQ(reader.error(a).code, reader.error(b).code);
 }
 
+TEST(ReaderNumberView, NativeStringMatchesGenericResolution) {
+  struct Row {
+    types::Try<types::Int64<"id">> id;
+    types::Try<types::String<"name">> name;
+  };
+  struct OrderedRow {
+    types::Int64<"id"> id;
+    types::String<"name"> name;
+  };
+  auto check = [](std::string_view input, std::string_view expected,
+                  bool valid) {
+    SCOPED_TRACE(input);
+    Row generic, native;
+    const auto a = decode_document_into<json::SimpleReader>(generic, input);
+    const auto b = decode_document_into<R>(native, input);
+    EXPECT_EQ(a.code, b.code);
+    EXPECT_EQ(a.offset, b.offset);
+    EXPECT_EQ(a.is_ok(), valid);
+    if (input.starts_with(R"({"id":)")) {
+      OrderedRow strict_generic, strict_native;
+      const auto sa = decode_document_into<json::SimpleReader>(strict_generic, input);
+      const auto sb = decode_document_into<R>(strict_native, input);
+      EXPECT_EQ(sa.code, sb.code);
+      EXPECT_EQ(sa.offset, sb.offset);
+      EXPECT_EQ(sa.is_ok(), valid);
+      if (valid) {
+        ASSERT_TRUE((*strict_native.name).has_value());
+        EXPECT_EQ(**strict_native.name, expected);
+      }
+    }
+    if (valid) {
+      ASSERT_TRUE((*native.name).has_value());
+      EXPECT_EQ(**native.name, expected);
+      EXPECT_EQ(*native.name, *generic.name);
+      EXPECT_EQ(*native.id, *generic.id);
+    }
+  };
+  check(R"({"id":17,"name":"plain"})", "plain", true);
+  // FastReader dispatch resolves escaped member keys; SimpleReader currently
+  // matches the raw spelling instead. Check the JSON value directly here.
+  Row escaped_key;
+  ASSERT_TRUE(decode_document_into<R>(
+                  escaped_key, R"({"n\u0061me":"x\ny","id":17})").is_ok());
+  ASSERT_TRUE((*escaped_key.name).has_value());
+  EXPECT_EQ(**escaped_key.name, "x\ny");
+  check(R"({"name":"観測 α \" \\ \/\b\f\n\r\t","id":17})",
+        "観測 α \" \\ /\b\f\n\r\t", true);
+  check(R"({"id":17,"name":"\u0000\u20AC\uD83D\uDE00"})",
+        std::string_view("\0€😀", 8), true);
+  for (const auto body :
+       {R"(bad\x)", R"(\ucafe\u12g4)", R"(\ude00)", R"(\ud83d\u0041)",
+        R"(\ud83d)", "\x01", "\xf4\x90\x80\x80", "\xed\xa0\x80", "\xc0\x80",
+        "\xf0\x80\x80", "\x80"}) {
+    check(std::string(R"({"id":17,"name":")") + body + R"("})", "", false);
+    check(std::string(R"({"name":")") + body + R"(","id":17})", "", false);
+  }
+  check(R"({"id":17,"name":"text\")", "", false);
+  for (std::size_t n = 367; n < 393; ++n) {
+    const auto a = std::string(n, 'x');
+    const auto b = std::string(3 * n, 'y');
+    check(R"({"name":")" + a + R"(\uD83D\uDE00\n)" + b + R"(","id":17})",
+          a + "😀\n" + b, true);
+  }
+}
+
 template <class Reader>
 void json_binary64_literals() {
   namespace v = types::value;
