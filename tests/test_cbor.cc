@@ -34,6 +34,39 @@ struct CborRecord {
       payload;
 };
 
+TEST(CborWriter, CountsOnlyCompletedMapPairsIncludingNestedValues) {
+  for (unsigned pairs : {0u, 1u, 23u, 24u, 255u, 256u}) {
+    std::string out;
+    cbor::Writer<> writer(out);
+    (void)writer.write({0, TokenType::ObjectBegin, 0});
+    for (unsigned i = 0; i < pairs; ++i) {
+      ASSERT_TRUE(writer.write_number(i));
+      (void)writer.write({0, TokenType::ArrayBegin, 0});
+      ASSERT_TRUE(writer.write_boolean(true));
+      (void)writer.write({0, TokenType::ArrayEnd, 0});
+    }
+    (void)writer.write({0, TokenType::ObjectEnd, 0});
+    (void)writer.write({0, TokenType::End, 0});
+    ASSERT_TRUE(writer.error().is_ok());
+    ASSERT_FALSE(out.empty());
+    EXPECT_EQ(static_cast<unsigned char>(out[0]),
+              pairs <= 23 ? 0xa0 + pairs : pairs <= 255 ? 0xb8 : 0xb9);
+    if (pairs >= 24 && pairs <= 255)
+      EXPECT_EQ(static_cast<unsigned char>(out[1]), pairs);
+    if (pairs == 256) {
+      EXPECT_EQ(static_cast<unsigned char>(out[1]), 1u);
+      EXPECT_EQ(static_cast<unsigned char>(out[2]), 0u);
+    }
+  }
+  std::string partial;
+  cbor::Writer<> writer(partial);
+  (void)writer.write({0, TokenType::ObjectBegin, 0});
+  ASSERT_TRUE(writer.write_number(7));
+  (void)writer.write({0, TokenType::ObjectEnd, 0});
+  EXPECT_EQ(writer.error().code, ErrorCode::invalid_state);
+  EXPECT_EQ(partial, std::string("\xa0\x07", 2));
+}
+
 TEST(CborWriter, RoundTripsRecordsLargeArraysAndBoundaries) {
   types::value::Array<
       Elem<scan::object | decode::to<CborRecord> | store::assign, encode::value>>
