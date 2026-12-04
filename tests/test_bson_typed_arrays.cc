@@ -57,7 +57,8 @@ auto int32_array(const std::vector<std::int32_t>& values) -> std::string {
 }
 
 TEST(BsonTypedArrays, WireAndLengthBoundaries) {
-  for (const auto size : {0U, 1U, 9U, 10U, 11U, 99U, 100U, 101U, 210U}) {
+  for (const auto size :
+       {0U, 1U, 9U, 10U, 11U, 99U, 100U, 101U, 210U, 499U, 999U, 1000U, 1001U}) {
     SCOPED_TRACE(size);
     std::vector<std::int32_t> values(size);
     for (std::size_t i = 0; i < size; ++i)
@@ -173,7 +174,8 @@ TEST(BsonTypedArrays, Int64WriterKeepsWireWidthAndBoundaries) {
       23,
   };
   for (const auto padding : {0U, 4000U}) {
-    for (const auto size : {0U, 1U, 9U, 10U, 11U, 99U, 100U, 101U, 210U}) {
+    for (const auto size : {0U, 1U, 9U, 10U, 11U, 99U, 100U, 101U, 210U, 499U,
+                            999U, 1000U, 1001U}) {
       SCOPED_TRACE(padding);
       SCOPED_TRACE(size);
       Record data;
