@@ -87,6 +87,53 @@ void compare_number(std::string_view input, bool resolve_first) {
   EXPECT_EQ(reader.error(a).code, reader.error(b).code);
 }
 
+template <class Reader>
+void json_binary64_literals() {
+  namespace v = types::value;
+  struct Mixed {
+    types::Try<types::Float64<"ratio">> ratio;
+    types::Try<types::Array<"samples", v::Float64>> samples;
+  };
+  for (
+      const auto source :
+      {R"({"ratio":-0,"samples":[1,-2.5,3e2,9007199254740993,18446744073709551616]})",
+       R"({"samples":[1,-2.5,3e2,9007199254740993.0,18446744073709551616],"ratio":-0.0})"}) {
+    Mixed row;
+    const auto err = decode_document_into<Reader>(row, source);
+    ASSERT_TRUE(err.is_ok()) << err.detail;
+    ASSERT_TRUE((*row.ratio).has_value());
+    EXPECT_EQ(**row.ratio, 0.0);
+    EXPECT_TRUE(std::signbit(**row.ratio));
+    ASSERT_TRUE((*row.samples).has_value());
+    EXPECT_EQ(**row.samples,
+              (std::vector<double>{1, -2.5, 300, 9007199254740992.0,
+                                   18446744073709551616.0}));
+  }
+  for (std::string_view invalid :
+       {"01", "-01", "+1", "1.", ".125", "1e", "1e+", "1a", "NaN", "Infinity",
+        "true", "null", R"("1")", "1e309", "1e-999"}) {
+    SCOPED_TRACE(invalid);
+    v::Float64 scalar;
+    EXPECT_FALSE(decode_document_into<Reader>(scalar, invalid).is_ok());
+    Mixed row;
+    EXPECT_FALSE(decode_document_into<Reader>(
+                     row, std::string(R"({"samples":[0,)") +
+                              std::string(invalid) + R"(],"ratio":1})")
+                     .is_ok());
+  }
+  v::Float64 scalar;
+  EXPECT_EQ(decode_document_into<Reader>(scalar, "1e400").code,
+            ErrorCode::out_of_range);
+  v::Float32 narrower;
+  EXPECT_EQ(decode_document_into<Reader>(narrower, "1").code,
+            ErrorCode::type_mismatch);
+}
+
+TEST(ReaderNumberView, JsonFloat64UsesOneNumberGrammar) {
+  json_binary64_literals<json::SimpleReader>();
+  json_binary64_literals<R>();
+}
+
 #if defined(FE_DOWNWARD) && defined(FE_UPWARD) && defined(FE_TOWARDZERO)
 TEST(ReaderNumberView, ShortDecimalUsesBackendRoundingInTypedFields) {
   struct Row {

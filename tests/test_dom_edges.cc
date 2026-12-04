@@ -44,7 +44,8 @@ void explicit_categories() {
   EXPECT_TRUE(dom["/0"].decode_into(integer).is_ok());
   EXPECT_TRUE(dom["/1"].decode_into(floating).is_ok());
   EXPECT_EQ(dom["/1"].decode_into(integer).code, ErrorCode::type_mismatch);
-  EXPECT_EQ(dom["/0"].decode_into(floating).code, ErrorCode::type_mismatch);
+  ASSERT_TRUE(dom["/0"].decode_into(floating).is_ok());
+  EXPECT_EQ(floating.value(), 7.0);
 }
 TEST(OwnedDomEdges, PipelinesDetermineNumericCategory) {
   explicit_categories<json::GenericDom<>>();
