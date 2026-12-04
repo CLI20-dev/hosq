@@ -284,26 +284,32 @@ struct SemanticEncodeStep {
                                               typename StepT::element_type>>;
                   }) {
       using Elem = typename StepT::element_type;
-      if constexpr (::hosq::detail::IsValueEncodePipeline<
-                        typename Elem::encoder_type>::value &&
-                    requires {
+      using Item = typename T::value_type;
+      using Pipe = typename Elem::encoder_type;
+      if constexpr (IsValueEncodePipeline<Pipe>::value && requires {
                       requires std::same_as<
-                          typename ext::InputView<
-                              typename Elem::storage_type>::identity_view,
-                          ext::InputView<typename Elem::storage_type>>;
-                      requires std::same_as<
-                          typename ext::EncodePipeline<
-                              W, typename Elem::encoder_type>::default_pipeline,
-                          ext::EncodePipeline<W, typename Elem::encoder_type>>;
+                          typename ext::InputView<Item>::identity_view,
+                          ext::InputView<Item>>;
+                      requires std::same_as<typename ext::EncodePipeline<
+                                                W, Pipe>::default_pipeline,
+                                            ext::EncodePipeline<W, Pipe>>;
                       requires std::same_as<
                           typename ext::EncodeValue<W>::native_adapter,
                           ext::EncodeValue<W>>;
-                      writer.write_number_array(
-                          std::span<const typename T::value_type>(input));
                     }) {
-        (void)writer.write_number_array(
-            std::span<const typename T::value_type>(input));
-        return;
+        if constexpr (requires {
+                        writer.try_write_real_array(
+                            std::span<const Item>(input));
+                      }) {
+          // A speculative bulk writer may decline before touching the stream.
+          if (writer.try_write_real_array(std::span<const Item>(input))) return;
+        }
+        if constexpr (requires {
+                        writer.write_number_array(std::span<const Item>(input));
+                      }) {
+          (void)writer.write_number_array(std::span<const Item>(input));
+          return;
+        }
       }
     }
     auto& mutable_input = const_cast<T&>(input);  // NOLINT
