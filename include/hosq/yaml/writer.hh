@@ -389,6 +389,61 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     return true;
   }
 
+  auto append_yaml_quoted(std::string_view value) -> bool {
+    if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      // The old escaped body was separately allocated. A short value can
+      // instead be written in one append, even with six bytes per input byte.
+      constexpr std::size_t kCapacity = 384;
+      constexpr std::size_t kMaxEscape = 6;
+      if (value.size() <= (kCapacity - 2) / kMaxEscape) {
+        std::array<char, kCapacity> buffer;
+        char* at = buffer.data();
+        *at++ = '"';
+        for (const unsigned char c : value) {
+          char code;
+          switch (c) {
+            case '"':
+            case '\\':
+              code = static_cast<char>(c);
+              break;
+            case '\b':
+              code = 'b';
+              break;
+            case '\f':
+              code = 'f';
+              break;
+            case '\n':
+              code = 'n';
+              break;
+            case '\r':
+              code = 'r';
+              break;
+            case '\t':
+              code = 't';
+              break;
+            default:
+              if (c < 0x20 || c == 0x7f) {
+                constexpr char kHex[] = "0123456789abcdef";
+                std::memcpy(at, "\\u00", 4);
+                at[4] = kHex[c >> 4];
+                at[5] = kHex[c & 15];
+                at += kMaxEscape;
+              } else {
+                *at++ = static_cast<char>(c);
+              }
+              continue;
+          }
+          *at++ = '\\';
+          *at++ = code;
+        }
+        *at++ = '"';
+        return this->append(
+            {buffer.data(), static_cast<std::size_t>(at - buffer.data())});
+      }
+    }
+    return this->append_quoted_string(value);
+  }
+
   auto write_string_unaliased(std::string_view value) -> bool {
     if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
       auto& f = frames_[depth_ - 1];
@@ -396,14 +451,13 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       if (is_safe_plain_key(value)) {
         if (!this->append(value)) return false;
       } else {
-        if (!this->append_quoted_string(value)) return false;
+        if (!append_yaml_quoted(value)) return false;
       }
       if (!this->byte(':')) return false;
       f.key = false;
       return true;
     }
-    return before_scalar() && this->append_quoted_string(value) &&
-           after_scalar();
+    return before_scalar() && append_yaml_quoted(value) && after_scalar();
   }
 
   auto before_scalar() -> bool {

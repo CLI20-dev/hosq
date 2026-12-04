@@ -975,6 +975,37 @@ TEST(YamlWriter, ShortQuotedStringsMatchBoundedWriter) {
   }
 }
 
+TEST(YamlWriter, ShortEscapesMatchBoundedWriterAtWorstCaseLimit) {
+  std::string controls;
+  for (int i = 0; i <= 31; ++i) controls.push_back(static_cast<char>(i));
+  controls += "\x7f\"\\日本";
+  for (const std::size_t n : {62, 63, 64, 127}) {
+    const std::string value(n, '\x01');
+    std::string fast, reference;
+    yaml::Writer fast_writer(fast);
+    yaml::Writer<64, 4096> reference_writer(reference);
+    const auto map = [&](auto& writer) {
+      writer.write({0, TokenType::ObjectBegin, 0});
+      ASSERT_TRUE(writer.write_string(controls));
+      ASSERT_TRUE(writer.write_string(value));
+      writer.write({0, TokenType::ObjectEnd, 0});
+      writer.write({0, TokenType::End, 0});
+      ASSERT_FALSE(writer.error());
+    };
+    map(fast_writer);
+    map(reference_writer);
+    EXPECT_EQ(fast, reference) << "value bytes=" << n;
+    EXPECT_NE(fast.find("\\u0001"), std::string::npos);
+  }
+
+  std::string out = "quote=\" and slash=\\";
+  out.reserve(256);
+  const std::string_view source(out);
+  yaml::Writer alias_writer(out);
+  ASSERT_TRUE(alias_writer.write_string(source));
+  EXPECT_EQ(out, "quote=\" and slash=\\\"quote=\\\" and slash=\\\\\"");
+}
+
 TEST(YamlWriter, NonFiniteFloatsAndSpecialKeys) {
   struct SpecialDoc {
     types::Float64<"pos_inf"> pos_inf;
