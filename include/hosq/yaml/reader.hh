@@ -15,6 +15,7 @@
 
 #include "hosq/context.hh"
 #include "hosq/detail/native_reader.hh"
+#include "hosq/detail/number_parse.hh"
 #include "hosq/detail/utf8.hh"
 #include "hosq/entry.hh"
 #include "hosq/meta_match.hh"
@@ -744,7 +745,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
 
     auto at_document_boundary() const noexcept -> bool {
-      return at_doc_marker("---") || at_doc_marker("...");
+      const auto first = peek();
+      return (first == '-' && at_doc_marker("---")) ||
+             (first == '.' && at_doc_marker("..."));
     }
 
     void emit_null(std::size_t offset) {
@@ -796,6 +799,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 
     auto valid_plain_start(std::size_t offset, bool flow) -> bool {
       const char first = in[offset];
+      if (static_cast<unsigned>((first | 0x20) - 'a') <= 'z' - 'a' ||
+          static_cast<unsigned>(first - '0') <= 9) return true;
       if (std::string_view(",[]{}#&*!|>'\"%@`").find(first) !=
               std::string_view::npos ||
           is_blank(first) ||
@@ -818,6 +823,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     static auto resolve_scalar(Event& ev, std::string_view text,
                                bool force_float = false) -> C {
       ev.clear_scalar();
+      if (!text.empty()) {
+        const auto lower = static_cast<unsigned char>(text.front()) | 0x20;
+        if (lower >= 'a' && lower <= 'z' &&
+            lower != 'n' && lower != 't' && lower != 'f') return C::string;
+      }
       if (text.empty() || text == "null" || text == "Null" || text == "NULL" ||
           text == "~") {
         return C::null;
@@ -1289,7 +1299,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       Event ev;
       if (next != end && (*next == '.' || *next == 'e' || *next == 'E')) {
         double d{};
-        const auto fr = std::from_chars(first, end, d);
+        const auto fr = ::hosq::detail::number_from_chars(first, end, d);
         if (fr.ec != std::errc{}) return false;
         next = fr.ptr;
         ev.set_scalar(d);
