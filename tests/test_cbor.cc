@@ -143,7 +143,7 @@ TEST(CborWriter, ShortStringsMatchAcrossStagingAndOutputLimits) {
   ASSERT_TRUE(writer.write_string(text));
   ASSERT_TRUE(writer.write({0, TokenType::ArrayEnd, 0}).empty());
   ASSERT_TRUE(writer.write({0, TokenType::End, 0}).empty());
-  EXPECT_EQ(out, std::string{"\x82\x60", 2} + suffix);
+  EXPECT_EQ(out, std::string("\x82\x60", 2) + suffix);
 
   const std::string binary(4091, 'x');
   const BytesView payload{reinterpret_cast<const std::uint8_t*>(binary.data()),
@@ -155,7 +155,7 @@ TEST(CborWriter, ShortStringsMatchAcrossStagingAndOutputLimits) {
   ASSERT_TRUE(crossing_writer.write_string(text));
   ASSERT_TRUE(crossing_writer.write({0, TokenType::ArrayEnd, 0}).empty());
   ASSERT_TRUE(crossing_writer.write({0, TokenType::End, 0}).empty());
-  EXPECT_EQ(crossing, std::string{"\x82\x59\x0f\xfb", 4} + binary + suffix);
+  EXPECT_EQ(crossing, std::string("\x82\x59\x0f\xfb", 4) + binary + suffix);
 
   std::string partial;
   cbor::Writer<64, 4096> limited(partial);
@@ -163,7 +163,7 @@ TEST(CborWriter, ShortStringsMatchAcrossStagingAndOutputLimits) {
   ASSERT_TRUE(limited.write_binary(payload));
   EXPECT_FALSE(limited.write_string(text));
   EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
-  EXPECT_EQ(partial, std::string{"\x80\x59\x0f\xfb", 4} + binary);
+  EXPECT_EQ(partial, std::string("\x80\x59\x0f\xfb", 4) + binary);
 
   std::string alias;
   cbor::Writer alias_writer(alias);
