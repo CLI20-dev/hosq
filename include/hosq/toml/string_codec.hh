@@ -6,6 +6,7 @@
 
 #include "hosq/detail/utf8.hh"
 #include "hosq/error.hh"
+#include "hosq/json/string_codec.hh"
 #include "hosq/reader_base.hh"
 
 namespace hosq::toml::string_codec {
@@ -32,6 +33,45 @@ inline void append_utf8(std::string& text, std::uint32_t code) {
     text += static_cast<char>(0x80 | ((code >> 6) & 63));
     text += static_cast<char>(0x80 | (code & 63));
   }
+}
+
+// Shared JSON/TOML sentinels cover the common one-line basic string. Copy
+// the original span on plain strings; copy contiguous runs between escapes.
+// Other TOML escapes, multiline forms and exact diagnostics stay in parse.
+inline auto try_basic_string(Cursor& cursor, std::string& output) -> bool {
+  const auto start = cursor.pos;
+  const auto input = cursor.input;
+  if (input[start] != '"' || input.substr(start, 3) == "\"\"\"") return false;
+  auto p = start + 1;
+  auto run = p;
+  const auto previous = output.size();
+  bool escaped = false;
+  while (p < input.size()) {
+    const auto count =
+        json::string_codec::copyable_prefix<true>(input.substr(p));
+    p += count;
+    if (p == input.size()) break;
+    if (input[p] == '"') {
+      output.append(input.data() + run, p - run);
+      cursor.token = {start + 1, p - start - 1, TokenType::Scalar, 0};
+      cursor.pos = p + 1;
+      cursor.verbatim = !escaped;
+      return true;
+    }
+    if (input[p] == '\\' && p + 1 < input.size() &&
+        (input[p + 1] == '"' || input[p + 1] == '\\')) {
+      output.append(input.data() + run, p - run);
+      run = ++p;
+      ++p;
+      escaped = true;
+    } else if (input[p] == '\t') {
+      ++p;
+    } else {
+      break;
+    }
+  }
+  output.resize(previous);
+  return false;
 }
 
 // TOML string syntax shared by tokenization and owned string decoding.
