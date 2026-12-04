@@ -365,17 +365,38 @@ class CompactWriter {
       return value && append_record_integers(cur, extra, *value);
     } else {
       constexpr auto width = record_value_bound<typename T::value_type>() + 1;
-      if (value.size() > extra / width) return false;
-      *cur++ = '[';
-      const char* const begin = cur;
-      bool comma = false;
-      for (auto item : value) {
-        if (comma) *cur++ = ',';
-        cur = write_record_integer(cur, item);
-        comma = true;
+      if constexpr (sizeof(typename T::value_type) <= 4) {
+        const auto size = value.size();
+        if (size > extra / width) return false;
+        auto* next = cur;
+        *next++ = '[';
+        const auto* const begin = next;
+        if (size != 0) {
+          const auto* item = value.data();
+          const auto* const end = item + size;
+          do {
+            next = write_record_integer(next, *item++);
+            // The per-element bound also covers this last temporary comma.
+            *next++ = ',';
+          } while (item != end);
+          --next;
+        }
+        extra -= static_cast<std::size_t>(next - begin);
+        *next++ = ']';
+        cur = next;
+      } else {
+        if (value.size() > extra / width) return false;
+        *cur++ = '[';
+        const char* const begin = cur;
+        bool comma = false;
+        for (auto item : value) {
+          if (comma) *cur++ = ',';
+          cur = write_record_integer(cur, item);
+          comma = true;
+        }
+        extra -= static_cast<std::size_t>(cur - begin);
+        *cur++ = ']';
       }
-      extra -= static_cast<std::size_t>(cur - begin);
-      *cur++ = ']';
       return true;
     }
   }
