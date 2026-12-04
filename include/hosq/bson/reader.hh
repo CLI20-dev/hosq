@@ -175,8 +175,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     if (!need(s, static_cast<std::size_t>(n - 4), limit)) return false;
     if (s.frames.size() >= MaxDepth)
       return fail(s, ErrorCode::depth_limit_exceeded, "BSON container depth");
-    s.frames.push_back({array ? TokenType::ArrayEnd : TokenType::ObjectEnd, 0,
-                        start + static_cast<std::size_t>(n)});
+    s.frames.push_back(detail::NativeFrame::bounded(
+        array ? TokenType::ArrayEnd : TokenType::ObjectEnd,
+        start + static_cast<std::size_t>(n)));
     s.token = {start, 4, array ? TokenType::ArrayBegin : TokenType::ObjectBegin,
                0};
     return true;

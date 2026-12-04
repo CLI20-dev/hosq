@@ -102,8 +102,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         s.scalar = {};
         s.started = true;
         s.token = {s.pos++, 1, TokenType::ObjectBegin, 0};
-        s.frames.emplace_back(::hosq::detail::NativeFrame{TokenType::ObjectEnd,
-                                                          2u * (ib - 0x80u)});
+        s.frames.emplace_back(::hosq::detail::NativeFrame::counted(
+            TokenType::ObjectEnd, 2u * (ib - 0x80u)));
         return true;
       }
     }
@@ -149,8 +149,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       if (s.frames.size() >= MaxDepth)
         return fail(s, ErrorCode::depth_limit_exceeded,
                     "MessagePack container depth");
-      s.frames.push_back(
-          {map ? TokenType::ObjectEnd : TokenType::ArrayEnd, map ? n * 2 : n});
+      s.frames.push_back(::hosq::detail::NativeFrame::counted(
+          map ? TokenType::ObjectEnd : TokenType::ArrayEnd, map ? n * 2 : n));
       s.token = {start, s.pos - start,
                  map ? TokenType::ObjectBegin : TokenType::ArrayBegin, 0};
       return true;

@@ -395,4 +395,25 @@ TEST(BsonSemantic, PublicAliasesUseSemanticCodecs) {
       BsonTimestampValue{0x12345678, 0x90abcdef}, 17,
       little(0x90abcdef) + little(0x12345678));
 }
+
+TEST(NativeFrameLayout, CheckpointPreservesFullWireBoundsAndBsonIndex) {
+  using detail::NativeFrame;
+  static_assert(std::is_trivially_copyable_v<NativeFrame>);
+  detail::NativeState s;
+  s.frames.push_back(NativeFrame::counted(TokenType::ArrayEnd, UINT64_MAX));
+  const auto high = std::numeric_limits<std::size_t>::max() - 17;
+  s.frames.push_back(NativeFrame::bounded(TokenType::ObjectEnd, high));
+  s.frames.back().index = INT32_MAX;
+  s.frames.back().key = false;
+  s.frames.back().marker = 17;
+  const auto c = s.checkpoint();
+  s.frames.clear();
+  s.rollback(c);
+  ASSERT_EQ(s.frames.size(), 2u);
+  EXPECT_EQ(s.frames[0].remaining, UINT64_MAX);
+  EXPECT_EQ(s.frames[1].limit, high);
+  EXPECT_EQ(s.frames[1].marker, 17);
+  EXPECT_EQ(s.frames[1].index, INT32_MAX);
+  EXPECT_FALSE(s.frames[1].key);
+}
 }  // namespace

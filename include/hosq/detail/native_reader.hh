@@ -32,11 +32,22 @@ using NativeScalar =
     std::variant<std::monostate, std::int64_t, std::uint64_t, double, bool>;
 struct NativeFrame {
   TokenType end;
-  std::uint64_t remaining = 0;
-  std::size_t limit = 0;
-  std::size_t index = 0;
   bool key = true;
   std::uint8_t marker = 0;
+  // A BSON document is at most INT32_MAX bytes, hence never that many items.
+  std::uint32_t index = 0;
+  // CBOR/MessagePack count remaining items; BSON uses an absolute byte limit.
+  union {
+    std::uint64_t remaining;
+    std::size_t limit;
+  };
+  static constexpr auto counted(TokenType end, std::uint64_t n) -> NativeFrame {
+    return {.end = end, .remaining = n};
+  }
+  static constexpr auto bounded(TokenType end, std::size_t limit)
+      -> NativeFrame {
+    return {.end = end, .limit = limit};
+  }
 };
 struct NativeState {
   std::string_view input;
