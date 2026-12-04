@@ -98,6 +98,35 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     }
     return after_value();
   }
+  template <class T>
+    requires(std::same_as<T, float> || std::same_as<T, double>)
+  auto try_write_real_array(std::span<const T> values) -> bool {
+    // The shortest array header and all IEEE payloads fit in one run.
+    // A limit or unusual container falls through before changing state.
+    if (depth_ >= MaxDepth || values.size() > 15) return false;
+    constexpr auto width = 1 + sizeof(T);
+    const auto bytes = 1 + width * values.size();
+    const auto limit = std::min(MaxOutput, this->output_.max_size());
+    if (bytes > buf_.size() - buf_len_ || logical_size() > limit ||
+        bytes > limit - logical_size())
+      return false;
+    if (!this->ready() || !before_value()) return true;
+    auto* dst = buf_.data() + buf_len_;
+    *dst++ = static_cast<char>(0x90 + values.size());
+    for (T item : values) {
+      if constexpr (std::same_as<T, float>) {
+        *dst++ = static_cast<char>(0xca);
+        store_be32(dst, std::bit_cast<std::uint32_t>(item));
+      } else {
+        *dst++ = static_cast<char>(0xcb);
+        store_be64(dst, std::bit_cast<std::uint64_t>(item));
+      }
+      dst += sizeof(T);
+    }
+    buf_len_ += bytes;
+    (void)after_value();
+    return true;
+  }
   template <std::integral T>
     requires(!std::same_as<T, bool> && sizeof(T) <= 8)
   HOSQ_ALWAYS_INLINE auto write_number_array(std::span<const T> values) -> bool {
