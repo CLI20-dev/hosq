@@ -18,7 +18,7 @@ void check_record_writer() {
   };
   using Pipe = std::remove_cv_t<decltype(encode::value)>;
   static_assert(
-      json::compact_detail::is_record<Writer<64, unlimited>, Row, true>());
+      detail::record_encode::is_record<Writer<64, unlimited>, Row, true>());
   const auto run = []<class W>(auto& rows, std::string& out, bool native) {
     W w(out);
     if (native)

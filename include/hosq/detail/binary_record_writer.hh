@@ -121,7 +121,7 @@ struct Cursor {
   static HOSQ_ALWAYS_INLINE auto append_record_field(char*& out, const char* end,
                                                      unsigned& count,
                                                      const Field& f) -> bool {
-    using F = json::compact_detail::record_field_t<Field>;
+    using F = record_encode::record_field_t<Field>;
     if constexpr (::hosq::detail::IsOmitAbsentField<F>::value)
       if (!(*f).has_value()) return true;
     constexpr auto key = F::key_literal.view();

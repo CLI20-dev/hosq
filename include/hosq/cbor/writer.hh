@@ -42,7 +42,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
   template <class Row>
     requires(MaxOutput == std::numeric_limits<std::size_t>::max() &&
-             json::compact_detail::is_record<Writer, Row, true>())
+             ::hosq::detail::record_encode::is_record<Writer, Row, true>())
   void write_records(std::span<const Row> rows) {
     ::hosq::detail::binary_record::Cursor<Writer>::template write<MaxDepth>(
         *this, rows);
