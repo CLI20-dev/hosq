@@ -51,6 +51,32 @@ TEST(MessagePackReader, FixstrProjectionResumesAtFirstUnconsumedKey) {
   }
 }
 
+TEST(MessagePackReader, OwnedStringValidatesBeforePublishingAndReportsSourceOffset) {
+  struct Doc { types::String<"s"> s; };
+  const auto prefix = msgpack_octets({0x81, 0xa1, 's', 0xd9, 96});
+  std::string text(96, 'x');
+  text.replace(63, 3, "\xe8\xa6\xb3");
+  Doc good;
+  ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(good, prefix + text));
+  EXPECT_EQ(good.s->value(), text);
+
+  // A continuation crossing a SIMD block still reports its input offset.
+  text[64] = '!';
+  Doc bad;
+  const auto err = decode_document_into<msgpack::Reader<>>(bad, prefix + text);
+  EXPECT_EQ(err.code, EC::invalid_utf8);
+  EXPECT_EQ(err.offset, prefix.size() + 64);
+  // Only assert rollback at the native probe: the destination as a whole is
+  // unspecified once the public parse has failed.
+  Doc probe;
+  auto& slot = hosq::detail::EntryAccess::value_elem(probe.s);
+  const auto scalar = prefix.substr(3) + text;
+  const auto* p = reinterpret_cast<const unsigned char*>(scalar.data());
+  EXPECT_FALSE(ext::EntryInput<msgpack::Reader<>>::try_decode_local(
+      slot, p, p + scalar.size(), 1));
+  EXPECT_FALSE(slot.value().has_value());
+}
+
 TEST(MessagePackReader, DoubleArraySpanPreservesWidthsMarkersAndTailBounds) {
   const auto f32 = msgpack_octets({0xca, 0xbf, 0x80, 0, 0});
   const auto f64 = msgpack_octets({0xcb, 0x40, 0, 0, 0, 0, 0, 0, 0});
