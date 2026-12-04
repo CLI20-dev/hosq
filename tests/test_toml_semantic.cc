@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -1082,6 +1083,149 @@ TEST(TomlSemantic, CanonicalStringSpanIsNotOverriddenByPublishedToken) {
     ASSERT_TRUE(reader.read_string_source(state, raw));
     EXPECT_EQ(value, "text");
     EXPECT_EQ(raw, "\"text\"");
+  }
+}
+TEST(TomlSemantic, RequiredTypedRecordsPreserveIndexedResultsAndDiagnostics) {
+  struct Row {
+    types::Int64<"id"> id;
+    types::String<"name"> name;
+  };
+  using Value =
+      Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
+  struct Document {
+    types::Array<"rows", Value> rows;
+  };
+  static_assert(ext::toml_flat_schema<Document>());
+  for (const std::string text : {
+           R"("rows" = [{'id' = -4, "name" = "abc"}])",
+           "rows=[{id=-4,name='α'}]",
+           R"(rows=[{id=-4,name="escaped\n"}, {id=5,name="more"}])",
+           "[[rows]]\nid=-4\nname='ascii'\n",
+           R"(rows=[{id=-4, name="foo", bad=4}])",
+           R"(rows=[{id=-4, name="foo", name='dup'}])",
+           R"(rows=[{id=0},{id=-4,name="foo"}])",
+           R"(rows=[{name="foo", id=-4}])",
+           "rows=[{id=-4, name='ascii'}]\n#\xff",
+           "rows=[{id=-4, name='\xff'}]",
+           "rows=[{id='wrong', name='late'}]\ntail..=1",
+       }) {
+    SCOPED_TRACE(text);
+    Document streaming, indexed;
+    const auto fast = parse<toml::Reader<>>(streaming, text);
+    Decoder<toml::Reader<>> oracle;
+    const auto normal = oracle.decode(indexed, text);
+    EXPECT_EQ(fast.code, normal.code);
+    EXPECT_EQ(fast.offset, normal.offset);
+    EXPECT_EQ(fast.detail, normal.detail);
+    EXPECT_EQ(fast.path, normal.path);
+    if (!normal && !fast) {
+      ASSERT_EQ(streaming.rows->value().size(), indexed.rows->value().size());
+      for (std::size_t k = 0; k < streaming.rows->value().size(); ++k) {
+        EXPECT_EQ(*streaming.rows->value()[k].id, *indexed.rows->value()[k].id);
+        EXPECT_EQ(*streaming.rows->value()[k].name,
+                  *indexed.rows->value()[k].name);
+      }
+    }
+  }
+}
+TEST(TomlSemantic, TypedRowsDoNotReconstructThePrefixDuringColdContinuation) {
+  using E = Elem<scan::object | decode::to<InlineEffectRow> | store::assign,
+                 encode::value>;
+  struct Document {
+    types::Array<"rows", E> rows;
+  };
+  const std::string text = R"("rows" = [{"id"=1},{"i\u0064"=2},{id=3}])";
+  for (const auto prior : {-1, 0, 2}) {
+    auto make_document = [&] {
+      Document d;
+      if (prior >= 0) {
+        auto& rows = (*d.rows).emplace();
+        for (int k = 0; k < prior; ++k) *rows.emplace_back().id = 900 + k;
+      }
+      return d;
+    };
+    auto fast = make_document(), indexed = make_document();
+    InlineEffectRow::constructed = 0;
+    const auto actual = parse<toml::Reader<>>(fast, text);
+    const auto actual_count = InlineEffectRow::constructed;
+    InlineEffectRow::constructed = 0;
+    Decoder<toml::Reader<>> reader;
+    const auto reference = reader.decode(indexed, text);
+    EXPECT_EQ(actual.code, reference.code);
+    EXPECT_EQ(actual.offset, reference.offset);
+    EXPECT_EQ(actual.path, reference.path);
+    EXPECT_EQ(actual_count, InlineEffectRow::constructed);
+    if (prior < 0) {
+      ASSERT_FALSE(actual);
+      EXPECT_GT(actual_count, 0U);  // Compare to the native construction count above.
+    }
+    if (!actual && !reference) {
+      ASSERT_EQ(fast.rows->value().size(), indexed.rows->value().size());
+      for (std::size_t i = 0; i < fast.rows->value().size(); ++i)
+        EXPECT_EQ(*fast.rows->value()[i].id, *indexed.rows->value()[i].id);
+    }
+  }
+}
+TEST(TomlSemantic, StreamQuotedKeySourceMatchesOriginalSpelling) {
+  toml::Reader<> reader;
+  toml::Reader<>::state_type state;
+  struct Row {
+    types::Int64<"id"> id;
+  };
+  using E = Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
+  struct Document {
+    types::Array<"rows", E> rows;
+  };
+  ASSERT_TRUE(ext::EntryInput<toml::Reader<>>{}.prepare_document<Document>(
+      reader, state, R"("rows" = [{'id' = 1}])"));
+  ASSERT_TRUE(reader.next_token(state));
+  ASSERT_TRUE(reader.next_token(state));
+  const auto checkpoint = state.checkpoint();
+  for (int i = 0; i < 2; ++i) {
+    std::string value;
+    std::string_view source;
+    ASSERT_TRUE(reader.read_string(state, value));
+    ASSERT_TRUE(reader.read_string_source(state, source));
+    EXPECT_EQ(value, "rows");
+    EXPECT_EQ(source, R"("rows")");
+    ASSERT_TRUE(reader.next_token(state));
+    state.rollback(checkpoint);
+  }
+}
+TEST(TomlSemantic, StreamedRealArraysPreserveNumericCategoryAndBinary64Bits) {
+  struct Row {
+    types::Array<"samples", types::value::Float64> samples;
+  };
+  using E = Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
+  struct Document {
+    types::Array<"rows", E> rows;
+  };
+  static_assert(ext::toml_flat_schema<Document>());
+  for (const std::string_view payload : {
+           "", "-0.0, +0.0, 1e0, -1E-2", "1_000.00_1, +inf, -nan",
+           "4.9406564584124654e-324, 1.7976931348623157e308",
+           "-0.0, # UTF-8: 星\n 2.0,", "01.0", "1.e2", ".5", "1e", "1e999",
+           "0.0, 2", "0.0, true, 1.0", "1.0__0", "1e-1000",
+       }) {
+    SCOPED_TRACE(payload);
+    const std::string wire = R"("rows" = [{"samples" = [)" +
+                             std::string(payload) + "]}]";
+    Document fast, reference;
+    const auto got = parse<toml::Reader<>>(fast, wire);
+    Decoder<toml::Reader<>> decoder;
+    const auto want = decoder.decode(reference, wire);
+    ASSERT_EQ(got.code, want.code);
+    EXPECT_EQ(got.detail, want.detail);
+    EXPECT_EQ(got.offset, want.offset);
+    EXPECT_EQ(got.path, want.path);
+    if (got) continue;
+    const auto& actual = fast.rows->value().at(0).samples->value();
+    const auto& expected = reference.rows->value().at(0).samples->value();
+    ASSERT_EQ(actual.size(), expected.size());
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(actual[i]),
+                std::bit_cast<std::uint64_t>(expected[i]));
+    }
   }
 }
 }  // namespace
