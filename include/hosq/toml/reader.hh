@@ -626,11 +626,126 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     if (s.failure || s.token.type != TokenType::ArrayBegin ||
         s.flat.phase != FlatPhase::array_first)
       return false;
+    if (s.flat.single_pass && !s.flat.direct_store &&
+        s.flat.after_array == FlatPhase::inline_member &&
+        read_json_pattern_inline_integers(s, out))
+      return true;
     if (s.flat.direct_store) return read_flat_array_impl<true>(s, out);
     return read_flat_array_impl<false>(s, out);
   }
 
  private:
+  struct ArrayInteger {
+    std::size_t end = absent;
+    std::int64_t value = 0;
+  };
+  // These exceptional grammar paths touch only a private cursor. Passing the
+  // active reader state through them would hide the hot loop's scalar state.
+  HOSQ_COLD_NOINLINE static auto local_array_integer_slow(std::string_view input,
+                                                          std::size_t start)
+      -> ArrayInteger {
+    state_type cursor;
+    cursor.input = input;
+    cursor.pos = start;
+    if (!parse_leaf(cursor, start)) return {};
+    const auto* value = std::get_if<std::int64_t>(&cursor.scalar);
+    return value == nullptr ? ArrayInteger{} : ArrayInteger{cursor.pos, *value};
+  }
+  HOSQ_COLD_NOINLINE static auto local_array_whitespace_slow(
+      std::string_view input, std::size_t start) -> std::size_t {
+    state_type cursor;
+    cursor.input = input;
+    cursor.pos = start;
+    whitespace(cursor, true);
+    return cursor.failure ? absent : cursor.pos;
+  }
+  // Match JSON's dynamic typed collect boundary: pointer-local iteration,
+  // lexical output references in a visible/inlined helper, and one token
+  // publication. TOML keeps its lexical delimiters and nondecimal fallback.
+  template <class T>
+  static HOSQ_ALWAYS_INLINE auto try_parse_local_typed_integer(
+      const char* first, const char* end, std::string_view input, T& out,
+      const char*& parsed_end) -> bool {
+    auto p = first;
+    const bool negative = *p == '-';
+    if (negative || *p == '+') ++p;
+    const auto* const digits = p;
+    std::int64_t number = 0;
+    while (p < end && static_cast<unsigned>(*p - '0') <= 9 && p - digits < 9) {
+      number = number * 10 + *p++ - '0';
+    }
+    if (p != digits && (p - digits == 1 || *digits != '0') &&
+        (p == end || scalar_delimiter(*p))) [[likely]] {
+      if (negative) number = -number;
+      if (!std::in_range<T>(number)) return false;
+      out = static_cast<T>(number);
+      parsed_end = p;
+      return true;
+    }
+    const auto item = local_array_integer_slow(
+        input, static_cast<std::size_t>(first - input.data()));
+    if (item.end == absent || !std::in_range<T>(item.value)) return false;
+    out = static_cast<T>(item.value);
+    parsed_end = input.data() + item.end;
+    return true;
+  }
+
+  static HOSQ_ALWAYS_INLINE auto skip_local_typed_array_space(
+      const char*& p, const char* end, std::string_view input) -> bool {
+    while (p < end) {
+      const char ch = *p;
+      if (ch == ' ' || ch == '\t' || ch == '\n') {
+        ++p;
+      } else if (ch == '#' || ch == '\r') [[unlikely]] {
+        const auto pos = local_array_whitespace_slow(
+            input, static_cast<std::size_t>(p - input.data()));
+        if (pos == absent) return false;
+        p = input.data() + pos;
+        break;
+      } else {
+        break;
+      }
+    }
+    return p < end;
+  }
+
+  template <class Result>
+  static HOSQ_ALWAYS_INLINE auto read_json_pattern_inline_integers(
+      state_type& state, Result& out) -> bool {
+    using T = typename Result::value_type;
+    const auto input = state.input;
+    const char* p = input.data() + state.pos;
+    const char* const end = input.data() + input.size();
+    if (!skip_local_typed_array_space(p, end, input)) return false;
+    Result parsed;
+    std::array<T, 64> block{};
+    std::size_t count = 0;
+    const auto flush = [&]() -> void {
+      parsed.insert(parsed.end(), block.data(), block.data() + count);
+      count = 0;
+    };
+    while (*p != ']') {
+      T val{};
+      const char* parsed_end = nullptr;
+      if (!try_parse_local_typed_integer(p, end, input, val, parsed_end))
+        return false;
+      block[count++] = val;
+      if (count == block.size()) flush();
+      p = parsed_end;
+      if (!skip_local_typed_array_space(p, end, input)) return false;
+      if (*p == ']') break;
+      if (*p != ',') return false;
+      if (!skip_local_typed_array_space(++p, end, input)) return false;
+    }
+    if (count != 0) flush();
+    const auto pos = static_cast<std::size_t>(p - input.data());
+    state.pos = pos + 1;
+    state.scalar = {};
+    state.token = {pos, 0, TokenType::ArrayEnd, 0};
+    state.flat.phase = FlatPhase::inline_member;
+    out = std::move(parsed);
+    return true;
+  }
   template <bool Stream, class Result>
   auto read_flat_array_impl(state_type& s, Result& out) const -> bool {
     using T = typename Result::value_type;
