@@ -60,7 +60,7 @@ inline void encode_ryml(const PlainDoc& doc, std::string& out) {
   for (const auto& r : doc.records) {
     ryml::NodeRef elem = records.append_child();
     elem |= ryml::MAP;
-    elem["active"] << r.active;
+    elem["active"] << c4::fmt::boolalpha(r.active);
     elem["count"] << r.count;
     elem["id"] << r.id;
     auto name = elem["name"];
