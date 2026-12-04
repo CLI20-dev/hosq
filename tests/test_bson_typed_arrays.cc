@@ -150,4 +150,66 @@ TEST(BsonTypedArrays, PreservesBoundedPartialWritesAndStagingCrossings) {
                                  little_endian(4001) + data.s->value() + '\0') +
                     bson_element('\x04', "a", int32_array(data.a->value()))));
 }
+
+auto int64_array(const std::vector<std::int64_t>& values) -> std::string {
+  std::string elements;
+  for (std::size_t i = 0; i < values.size(); ++i)
+    elements +=
+        bson_element('\x12', std::to_string(i),
+                     little_endian(static_cast<std::uint64_t>(values[i]), 8));
+  return bson_document(elements);
+}
+
+TEST(BsonTypedArrays, Int64WriterKeepsWireWidthAndBoundaries) {
+  struct Record {
+    types::String<"s"> s;
+    types::Array<"a", types::value::Int64> a;
+  };
+  constexpr std::int64_t extrema[]{
+      std::numeric_limits<std::int64_t>::min(),
+      std::numeric_limits<std::int64_t>::max(),
+      -1,
+      0,
+      23,
+  };
+  for (const auto padding : {0U, 4000U}) {
+    for (const auto size : {0U, 1U, 9U, 10U, 11U, 99U, 100U, 101U, 210U}) {
+      SCOPED_TRACE(padding);
+      SCOPED_TRACE(size);
+      Record data;
+      *data.s = std::string(padding, 'x');
+      std::vector<std::int64_t> values(size);
+      for (std::size_t i = 0; i < size; ++i) values[i] = extrema[i % 5];
+      *data.a = values;
+      std::string out;
+      bson::Writer writer(out);
+      ASSERT_TRUE(encode_into(data, writer));
+      EXPECT_EQ(out,
+                bson_document(bson_element('\x02', "s",
+                                           little_endian(padding + 1) +
+                                               data.s->value() + '\0') +
+                              bson_element('\x04', "a", int64_array(values))));
+      Record decoded;
+      ASSERT_TRUE(decode_document_into<bson::Reader<>>(decoded, out).is_ok());
+      EXPECT_EQ(*decoded.a, values);
+    }
+  }
+}
+
+TEST(BsonTypedArrays, Int64WriterKeepsPartialOutputAtLimit) {
+  struct Record {
+    types::Array<"a", types::value::Int64> a;
+  };
+  Record data;
+  *data.a = std::vector<std::int64_t>{1, 2};
+  std::string out;
+  bson::Writer<64, 25> bounded(out);
+  EXPECT_FALSE(encode_into(data, bounded));
+  EXPECT_EQ(bounded.error().code, ErrorCode::output_too_large);
+  EXPECT_EQ(
+      out, std::string(4, '\0') +
+               bson_element('\x04', "a",
+                            std::string(4, '\0') +
+                                bson_element('\x12', "0", little_endian(1, 8))));
+}
 }  // namespace

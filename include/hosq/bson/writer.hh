@@ -148,10 +148,10 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return fail_flushed(ErrorCode::unsupported_type,
                           "BSON root must be one document");
     if (!prefix(4)) return false;
-    if constexpr (std::signed_integral<T> && sizeof(T) <= 4) {
-      // These values all use int32 on wire. The usual small array fits a
-      // single checked span, and its BSON length is known before encoding.
-      if (try_write_small_int32_array(values)) return after_value();
+    if constexpr (std::signed_integral<T>) {
+      // Signed destinations choose one wire width at compile time. Short
+      // arrays can be staged in place with a single checked span.
+      if (try_write_small_signed_array(values)) return after_value();
     }
     const auto start = logical_size();
     if (!put_le32(0)) return false;
@@ -434,11 +434,13 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     return put_bytes_slow(tmp, bytes);
   }
   template <std::signed_integral T>
-  auto try_write_small_int32_array(std::span<const T> values) -> bool {
+  auto try_write_small_signed_array(std::span<const T> values) -> bool {
     if (values.size() > 100) return false;
+    constexpr std::size_t width = sizeof(T) <= 4 ? 4 : 8;
+    constexpr char marker = width == 4 ? '\x10' : '\x12';
     const std::size_t one_digit = values.size() < 10 ? values.size() : 10;
     const std::size_t bytes =
-        5 + 7 * one_digit + 8 * (values.size() - one_digit);
+        5 + (3 + width) * one_digit + (4 + width) * (values.size() - one_digit);
     const auto size = logical_size();
     const auto limit = MaxOutput < this->output_.max_size()
                            ? MaxOutput
@@ -451,18 +453,24 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     auto* dst = buf_.data() + buf_len_;
     store_le32(dst, static_cast<std::uint32_t>(bytes));
     dst += 4;
+    const auto store_value = [](char* p, T value) {
+      if constexpr (width == 4)
+        store_le32(p, static_cast<std::uint32_t>(value));
+      else
+        store_le64(p, static_cast<std::uint64_t>(value));
+    };
     for (std::size_t i = 0; i < one_digit; ++i) {
-      dst[0] = '\x10';
+      dst[0] = marker;
       dst[1] = static_cast<char>('0' + i);
       dst[2] = '\0';
-      store_le32(dst + 3, static_cast<std::uint32_t>(values[i]));
-      dst += 7;
+      store_value(dst + 3, values[i]);
+      dst += 3 + width;
     }
     for (std::size_t i = one_digit; i < values.size(); ++i) {
-      dst[0] = '\x10';
+      dst[0] = marker;
       std::memcpy(dst + 1, writer_detail::kArrayIndexTable[i].text, 3);
-      store_le32(dst + 4, static_cast<std::uint32_t>(values[i]));
-      dst += 8;
+      store_value(dst + 4, values[i]);
+      dst += 4 + width;
     }
     *dst = '\0';
     buf_len_ += bytes;
