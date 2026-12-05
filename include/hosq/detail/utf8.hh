@@ -67,10 +67,12 @@ inline auto valid_utf8_blocks(std::string_view input,
   auto prev = vdupq_n_u8(0), errors = prev;
   // These bytes require escaping even when the UTF-8 sequence is valid.
   const auto text_special = [](uint8x16_t x) {
-    return vorrq_u8(vcltq_u8(x, vdupq_n_u8(0x20)),
-                    vorrq_u8(vceqq_u8(x, vdupq_n_u8(0x7f)),
-                             vorrq_u8(vceqq_u8(x, vdupq_n_u8('"')),
-                                      vceqq_u8(x, vdupq_n_u8('\\')))));
+    // Quote, backslash and DEL have distinct low nibbles. A zero
+    // sentinel in other lanes is already covered by the control check.
+    constexpr uint8x16_t escapes = {0, 0, '"', 0, 0, 0, 0, 0,
+                                     0, 0, 0,   0, '\\', 0, 0, 0x7f};
+    const auto candidates = vqtbl1q_u8(escapes, vandq_u8(x, vdupq_n_u8(15)));
+    return vorrq_u8(vcltq_u8(x, vdupq_n_u8(0x20)), vceqq_u8(x, candidates));
   };
   const auto check = [&](uint8x16_t x, uint8x16_t p1, uint8x16_t p2,
                          uint8x16_t p3) {

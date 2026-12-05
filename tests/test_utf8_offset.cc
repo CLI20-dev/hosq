@@ -8,6 +8,7 @@
 
 #include "hosq/detail/native_reader.hh"
 #include "hosq/detail/utf8.hh"
+#include "hosq/json/string_codec.hh"
 
 namespace {
 TEST(Utf8Offset, UnicodeRangesAndFirstErrorsAcrossBlockBoundaries) {
@@ -138,4 +139,39 @@ TEST(Utf8Offset, FreshBinaryStringCopiesOnlyValidInput) {
     EXPECT_FALSE(value.has_value());
   }
 }
+
+TEST(Utf8Offset, LongQuotedPrefixStopsAtTheFirstSpecialByte) {
+  using hosq::json::string_codec::copy_record_prefix;
+  for (std::size_t length : {255u, 256u, 257u, 511u, 512u, 513u}) {
+    std::string input(length, 'a'), output(length, 'z');
+    EXPECT_EQ(copy_record_prefix(output.data(), input), length);
+    EXPECT_EQ(output, input);
+    for (std::size_t offset :
+         std::array<std::size_t, 10>{0, 15, 16, 31, 32, 47, 48, 63, 64, length - 1}) {
+      for (char c : {'"', '\\', '\n', '\x7f', '\xc2'}) {
+        input[offset] = c;
+        EXPECT_EQ(copy_record_prefix(output.data(), input), offset);
+        EXPECT_EQ(output.substr(0, offset), input.substr(0, offset));
+        input[offset] = 'a';
+      }
+    }
+  }
+}
+
+#if defined(__aarch64__) && defined(__ARM_NEON)
+TEST(Utf8Offset, FusedPlainTextChecksAllAsciiBytesAtBlockBoundaries) {
+  for (std::size_t offset : {0u, 15u, 16u, 31u, 32u, 255u, 256u, 268u}) {
+    for (unsigned c = 0; c < 128; ++c) {
+      std::string input(269, 'a'), output(input.size(), 'z');
+      input[offset] = static_cast<char>(c);
+      const bool plain =
+          !hosq::json::string_codec::needs_escape_or_validation<true>(c);
+      const bool valid =
+          hosq::detail::valid_utf8_blocks<true, true>(input, output.data());
+      EXPECT_EQ(valid, plain);
+      if (valid) EXPECT_EQ(output, input);
+    }
+  }
+}
+#endif
 }  // namespace
