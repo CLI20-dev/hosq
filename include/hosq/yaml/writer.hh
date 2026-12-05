@@ -440,7 +440,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       auto n = copy_record_prefix(cur, v);
       cur += n;
       if (n != v.size()) {
-        cur = copy_escaped_tail(cur, std::string_view(v).substr(n), room - n);
+        cur = copy_record_escaped_tail(cur, std::string_view(v).substr(n),
+                                       room - n);
         if (!cur) return nullptr;
       }
       *cur++ = '"';
