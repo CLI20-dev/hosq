@@ -426,6 +426,80 @@ inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room
   return out;
 }
 
+// Process a full printable-ASCII span even when escapes are interleaved.
+// A non-ASCII byte stays unconsumed so the ordinary UTF-8 path owns it.
+[[gnu::noinline]] inline auto copy_ascii_escape_blocks(char* out,
+                                                       std::string_view& tail,
+                                                       std::size_t& room)
+    -> char* {
+  const char* p = tail.data();
+  const char* const end = p + tail.size();
+  char* const limit = out + room;
+  constexpr std::size_t kBlock = 16;
+  // A final overlapping store may follow up to 16 six-byte escapes.
+  while (end - p >= 2 * kBlock && limit - out >= 7 * kBlock) {
+    std::array<unsigned char, kBlock> input;
+    std::memcpy(input.data(), p, kBlock);
+    std::array<unsigned char, kBlock> lanes;
+#if defined(__clang__)
+#if !__has_feature(address_sanitizer)
+#pragma clang loop vectorize_width(16) unroll(disable)
+#endif
+#endif
+    for (std::size_t i = 0; i < kBlock; ++i)
+      lanes[i] = static_cast<unsigned char>(
+          -static_cast<int>(needs_escape_or_validation<false>(input[i])));
+    // Compress each byte flag to a four-bit lane so countr_zero also
+    // gives the position. Restrict this mask layout to little endian.
+    const auto pairs =
+        std::bit_cast<std::array<std::uint16_t, kBlock / 2>>(lanes);
+    std::array<unsigned char, kBlock / 2> flags;
+#if defined(__clang__)
+#if !__has_feature(address_sanitizer)
+#pragma clang loop vectorize_width(8) unroll(disable)
+#endif
+#endif
+    for (std::size_t i = 0; i < flags.size(); ++i)
+      flags[i] = static_cast<unsigned char>(pairs[i] >> 4);
+    auto mask = std::bit_cast<std::uint64_t>(flags) & 0x1111111111111111ULL;
+
+    std::memcpy(out, input.data(), kBlock);
+    std::size_t from = 0;
+    while (mask != 0) {
+      const auto i = static_cast<std::size_t>(std::countr_zero(mask)) / 4;
+      if (from != 0) std::memcpy(out, p + from, kBlock);
+      out += i - from;
+      if (input[i] >= 0x80) {
+        room = static_cast<std::size_t>(limit - out);
+        tail.remove_prefix(static_cast<std::size_t>(p - tail.data()) + i);
+        return out;
+      }
+      out += write_escape(out, input[i]);
+      from = i + 1;
+      mask &= mask - 1;
+    }
+    if (from != 0) std::memcpy(out, p + from, kBlock);
+    out += kBlock - from;
+    p += kBlock;
+  }
+  room = static_cast<std::size_t>(limit - out);
+  tail.remove_prefix(static_cast<std::size_t>(p - tail.data()));
+  return out;
+}
+
+// Typed record output is speculative, so a long ASCII span can expand
+// in place before the existing UTF-8 fallback takes over.
+[[gnu::noinline]] inline auto copy_record_escaped_tail(char* out,
+                                                       std::string_view tail,
+                                                       std::size_t room)
+    -> char* {
+  if constexpr (std::endian::native == std::endian::little) {
+    if (tail.size() >= 512 && static_cast<unsigned char>(tail.front()) < 0x80)
+      out = copy_ascii_escape_blocks(out, tail, room);
+  }
+  return copy_escaped_tail(out, tail, room);
+}
+
 inline auto read_hex4(const char*& p, const char* end, std::uint32_t& code)
     -> bool {
   if (end - p < 4) return false;

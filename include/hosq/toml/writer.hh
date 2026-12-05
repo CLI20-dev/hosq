@@ -546,7 +546,7 @@ class Writer
       extra -= plain;
       if (plain != value.size()) {
         const auto remaining = std::string_view(value).substr(plain);
-        auto* next = copy_escaped_tail(cur, remaining, extra);
+        auto* next = copy_record_escaped_tail(cur, remaining, extra);
         if (!next) return nullptr;
         extra -= static_cast<std::size_t>(next - cur);
         cur = next;

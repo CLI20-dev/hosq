@@ -576,7 +576,7 @@ TEST(CompactWriterError, DepthLimitExceeded) {
 }
 
 TEST(CompactWriterValid, RecordStringBlockMatchesScalarAtBoundaries) {
-  using hosq::json::string_codec::copy_escaped_tail;
+  using hosq::json::string_codec::copy_record_escaped_tail;
   auto check = [&](const std::string& input) {
     // The source and destination are distinct, just as for the writer's
     // uncommitted output window; neither allocation supplies trailing padding.
@@ -590,7 +590,7 @@ TEST(CompactWriterValid, RecordStringBlockMatchesScalarAtBoundaries) {
     for (std::size_t room : {std::size_t{0}, std::size_t{47}, std::size_t{48},
                              input.size(), input.size() + 8, max}) {
       auto dest = std::make_unique<char[]>(room);
-      auto* end = copy_escaped_tail(dest.get(), {src.get(), input.size()}, room);
+      auto* end = copy_record_escaped_tail(dest.get(), {src.get(), input.size()}, room);
       if (!end) {
         if (room >= max) EXPECT_FALSE(valid);
         continue;  // A tight window can return to the ordinary writer.
@@ -613,6 +613,14 @@ TEST(CompactWriterValid, RecordStringBlockMatchesScalarAtBoundaries) {
   for (unsigned i = 0; i != 49; ++i) {
     for (const auto& body : bodies) {
       check(std::string(i, 'a') + body + std::string(37, 'b'));
+      // Enter the long ASCII path, then resume the UTF-8 path at every lane.
+      // Keep enough input after the first escape to exercise both paths.
+      std::string long_text{'\\', '"', '\n'};
+      long_text.append(i, 'a');
+      long_text += body;
+      long_text.append(550, 'b');
+      long_text += {'\n', '\\', '"'};
+      check(long_text);
       check(std::string(37, 'a') + std::string(i, '"') + body);
     }
   }

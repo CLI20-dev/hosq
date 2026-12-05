@@ -309,7 +309,7 @@ class CompactWriter {
       extra -= plain;
       if (plain != value.size()) {
         const auto tail = std::string_view(value).substr(plain);
-        char* next = string_codec::copy_escaped_tail(cur, tail, extra);
+        char* next = string_codec::copy_record_escaped_tail(cur, tail, extra);
         if (!next) return nullptr;
         extra -= static_cast<std::size_t>(next - cur);
         cur = next;
