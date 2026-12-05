@@ -10,16 +10,13 @@
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
 #include <arm_neon.h>
+#elif defined(__x86_64__) && defined(__AVX2__)
+#include <immintrin.h>
 #endif
 
 namespace hosq::detail {
-#if defined(__aarch64__) && defined(__ARM_NEON)
-// For each adjacent pair (p,x), intersect masks indexed by p's high and
-// low nibbles and x's high nibble. Each bit describes a disallowed pair,
-// except `both`, which must match the need for a 3rd or 4th continuation.
-template <bool Copy = false>
-inline auto valid_utf8_blocks(std::string_view input,
-                              char* output = nullptr) noexcept -> bool {
+// Three nibble-indexed masks for invalid adjacent byte combinations.
+constexpr auto utf8_pair_tables() noexcept {
   enum : std::uint8_t {
     missing = 1,
     unexpected = 2,
@@ -30,7 +27,7 @@ inline auto valid_utf8_blocks(std::string_view input,
     f0_low = 64,
     both = 128,
   };
-  constexpr auto tables = [] {
+  return [] {
     std::array<std::array<std::uint8_t, 16>, 3> t{};
     for (unsigned n = 0; n < 16; ++n) {
       // Previous high nibble: ASCII, continuation, or a lead.
@@ -55,6 +52,15 @@ inline auto valid_utf8_blocks(std::string_view input,
     }
     return t;
   }();
+}
+#if defined(__aarch64__) && defined(__ARM_NEON)
+// For each adjacent pair (p,x), intersect masks indexed by p's high and
+// low nibbles and x's high nibble. Each bit describes a disallowed pair,
+// except `both`, which must match the need for a 3rd or 4th continuation.
+template <bool Copy = false>
+inline auto valid_utf8_blocks(std::string_view input,
+                              char* output = nullptr) noexcept -> bool {
+  constexpr auto tables = utf8_pair_tables();
   const auto prev_hi = vld1q_u8(tables[0].data());
   const auto prev_lo = vld1q_u8(tables[1].data());
   const auto cur_hi = vld1q_u8(tables[2].data());
@@ -107,10 +113,56 @@ inline auto valid_utf8_blocks(std::string_view input,
   return vmaxvq_u8(errors) == 0;
 }
 #endif
+#if defined(__x86_64__) && defined(__AVX2__)
+// Each window has a 16-byte table and up to three bytes of register history.
+[[gnu::noinline]] inline auto valid_utf8_blocks_x86(
+    std::string_view input) noexcept -> bool {
+  constexpr auto tables = utf8_pair_tables();
+  const auto load = [](const void* ptr) {
+    return _mm_loadu_si128(static_cast<const __m128i_u*>(ptr));
+  };
+  const auto high = _mm_set1_epi8(-128);
+  const auto nibble = _mm_set1_epi8(15);
+  const auto hi = [&](auto x) { return _mm_and_si128(_mm_srli_epi16(x, 4), nibble); };
+  const auto prev_hi = load(tables[0].data());
+  const auto prev_lo = load(tables[1].data());
+  const auto cur_hi = load(tables[2].data());
+  auto prev = _mm_setzero_si128();
+  auto errors = prev;
+  const auto check = [&](__m128i x) {
+    const auto p1 = _mm_alignr_epi8(x, prev, 15);
+    const auto p2 = _mm_alignr_epi8(x, prev, 14);
+    const auto p3 = _mm_alignr_epi8(x, prev, 13);
+    const auto pair = _mm_and_si128(
+        _mm_shuffle_epi8(prev_hi, hi(p1)),
+        _mm_and_si128(_mm_shuffle_epi8(prev_lo, _mm_and_si128(p1, nibble)),
+                      _mm_shuffle_epi8(cur_hi, hi(x))));
+    const auto more = _mm_or_si128(
+        _mm_cmpgt_epi8(_mm_xor_si128(p2, high), _mm_set1_epi8(0x5f)),
+        _mm_cmpgt_epi8(_mm_xor_si128(p3, high), _mm_set1_epi8(0x6f)));
+    errors = _mm_or_si128(
+        errors, _mm_xor_si128(pair, _mm_and_si128(more, high)));
+    prev = x;
+  };
+  const auto* begin = input.data();
+  const auto tail = input.size() % 16;
+  for (std::size_t i = 0; i < input.size() - tail; i += 16)
+    check(load(begin + i));
+  // Read the final 16 bytes in bounds, slide the tail to the front and
+  // zero-pad the remainder, including an ASCII sentinel for truncation.
+  const auto lanes = _mm_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7,
+                                  8, 9, 10, 11, 12, 13, 14, 15);
+  const auto shifted = _mm_add_epi8(lanes, _mm_set1_epi8(
+      static_cast<char>(16 - tail)));
+  const auto mask = _mm_or_si128(shifted, _mm_cmpgt_epi8(shifted, nibble));
+  check(_mm_shuffle_epi8(load(begin + input.size() - 16), mask));
+  return _mm_testz_si128(errors, errors) != 0;
+}
+#endif
 #if defined(__aarch64__) && defined(__ARM_NEON)
 inline auto invalid_utf8_multibyte(std::string_view input) -> std::size_t;
 #endif
-template <bool Vectorize>
+template <bool Vectorize, bool BinaryReader = false>
 constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
   std::size_t i = 0;
   if (!std::is_constant_evaluated()) {
@@ -151,6 +203,15 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
     if constexpr (Vectorize) {
       if (!std::is_constant_evaluated() && input.size() - start >= 64)
         return start + invalid_utf8_multibyte(input.substr(start));
+    }
+#endif
+#if defined(__x86_64__) && defined(__AVX2__)
+    if constexpr (Vectorize && BinaryReader) {
+      if (!std::is_constant_evaluated() && input.size() - start >= 64) {
+        const auto rest = input.substr(start);
+        if (valid_utf8_blocks_x86(rest)) return input.size();
+        return start + invalid_utf8_impl<false>(rest);
+      }
     }
 #endif
     unsigned n = 0, code = 0, minimum = 0;
@@ -206,17 +267,21 @@ constexpr auto invalid_utf8_offset(std::string_view input) -> std::size_t {
 [[gnu::noinline]] inline auto invalid_long_binary_utf8_offset(
     std::string_view input) -> std::size_t {
   const auto i = binary_ascii_prefix(input);
-  return i + invalid_utf8_impl<true>(input.substr(i));
+  return i + invalid_utf8_impl<true, true>(input.substr(i));
 }
 #endif
 
 // Keep short strings on the same validator. Only the binary owned-string
 // reader speculates on long ASCII; the generic parse still owns diagnostics.
+constexpr auto invalid_binary_utf8_offset(std::string_view input) -> std::size_t {
+  return invalid_utf8_impl<true, true>(input);
+}
+
 inline auto valid_binary_owned_utf8(std::string_view input) -> bool {
 #if defined(__x86_64__) && defined(__AVX2__)
   if (input.size() >= 1024) [[unlikely]]
     return invalid_long_binary_utf8_offset(input) == input.size();
 #endif
-  return invalid_utf8_offset(input) == input.size();
+  return invalid_binary_utf8_offset(input) == input.size();
 }
 }  // namespace hosq::detail
