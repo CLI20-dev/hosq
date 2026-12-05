@@ -55,7 +55,7 @@ struct Hosq {
 
   static auto read(std::string_view wire) -> HosqDoc {
     HosqDoc doc;
-    if (auto err = hosq::decode_into<hosq::flexbuffers::Reader<>>(doc, wire)) {
+    if (auto err = hosq::parse<hosq::flexbuffers::Reader<>>(doc, wire)) {
       std::cerr << "HOSQ FlexBuffers decode failed: " << err.detail << '\n';
       std::abort();
     }

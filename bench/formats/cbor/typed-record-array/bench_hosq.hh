@@ -55,7 +55,7 @@ struct Hosq {
 
   static auto read(std::string_view wire) -> HosqDoc {
     HosqDoc doc;
-    if (auto err = hosq::decode_into<hosq::cbor::Reader<>>(doc, wire)) {
+    if (auto err = hosq::parse<hosq::cbor::Reader<>>(doc, wire)) {
       std::cerr << "HOSQ CBOR decode failed: " << err.detail << "\n";
       std::abort();
     }
