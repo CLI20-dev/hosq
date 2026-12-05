@@ -190,4 +190,33 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
 constexpr auto invalid_utf8_offset(std::string_view input) -> std::size_t {
   return invalid_utf8_impl<true>(input);
 }
+#if defined(__x86_64__) && defined(__AVX2__)
+[[gnu::noinline]] inline auto binary_ascii_prefix(std::string_view input)
+    -> std::size_t {
+  std::size_t i = 0;
+  for (; input.size() - i >= 64; i += 64) {
+    std::array<std::uint64_t, 8> words;
+    std::memcpy(words.data(), input.data() + i, 64);
+    std::uint64_t bits = 0;
+    for (auto word : words) bits |= word;
+    if (bits & 0x8080808080808080ULL) break;
+  }
+  return i;
+}
+[[gnu::noinline]] inline auto invalid_long_binary_utf8_offset(
+    std::string_view input) -> std::size_t {
+  const auto i = binary_ascii_prefix(input);
+  return i + invalid_utf8_impl<true>(input.substr(i));
+}
+#endif
+
+// Keep short strings on the same validator. Only the binary owned-string
+// reader speculates on long ASCII; the generic parse still owns diagnostics.
+inline auto valid_binary_owned_utf8(std::string_view input) -> bool {
+#if defined(__x86_64__) && defined(__AVX2__)
+  if (input.size() >= 1024) [[unlikely]]
+    return invalid_long_binary_utf8_offset(input) == input.size();
+#endif
+  return invalid_utf8_offset(input) == input.size();
+}
 }  // namespace hosq::detail
