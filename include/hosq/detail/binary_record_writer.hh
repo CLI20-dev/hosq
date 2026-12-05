@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hosq/detail/semantic_record_writer.hh"
+#include "hosq/detail/utf8.hh"
 #include "hosq/detail/wire_integer.hh"
 
 namespace hosq::detail::binary_record {
@@ -16,6 +17,94 @@ struct Cursor {
     return !less(&w.output_, rows.data()) &&
            less(&w.output_, rows.data() + rows.size());
   }
+
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
+     (defined(__x86_64__) && defined(__AVX2__)))
+  static constexpr std::size_t kDirectTextMin = 3 * 1024;
+  static constexpr std::size_t kDirectTextMax = 8 * 1024;
+  static constexpr std::size_t kDirectRowMax = 32 * 1024;
+
+  // Bound speculative growth using metadata only; never scan text here.
+  template <class T>
+  static auto field_bound(const T& v) noexcept -> std::size_t {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value)
+      return v ? field_bound(*v) : 0;
+    else if constexpr (std::same_as<T, std::string>) {
+      if (v.size() > kDirectTextMax) return kDirectRowMax + 1;
+      return v.size() + 3;
+    } else if constexpr (requires { typename T::value_type; }) {
+      if (v.size() > 2048) return kDirectRowMax + 1;
+      return 3 + 9 * v.size();
+    } else {
+      return 9;
+    }
+  }
+
+  template <class T>
+  static HOSQ_ALWAYS_INLINE auto is_long_text(const T& v) noexcept -> bool {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+      return v && is_long_text(*v);
+    } else if constexpr (std::same_as<T, std::string>) {
+      // Near the 4 KiB staging boundary, a trailing field can force a row
+      // replay even when the string would fit by itself.
+      return v.size() - kDirectTextMin <= kDirectTextMax - kDirectTextMin;
+    } else {
+      return false;
+    }
+  }
+
+  template <class Row>
+  static HOSQ_ALWAYS_INLINE auto has_long_text(const Row& row) noexcept -> bool {
+    return std::apply([](const auto&... f) { return (is_long_text(*f) || ...); },
+                      ::hosq::detail::as_tuple(row));
+  }
+
+  template <class Row>
+  [[gnu::noinline]] static auto direct_row(W& w, const Row& row) -> bool {
+    const auto fields = ::hosq::detail::as_tuple(row);
+    std::size_t bound = 1;
+    std::apply(
+        [&](const auto&... f) {
+          ((bound +=
+            1 +
+            record_encode::record_field_t<decltype(f)>::key_literal.view()
+                .size() +
+            std::max(std::size_t{9}, field_bound(*f))),
+           ...);
+        },
+        fields);
+    if (bound > kDirectRowMax) return false;
+
+    auto& output = w.output_;
+    const auto prior = output.size();
+    const auto staged = w.buf_len_;
+    if (staged + bound > output.max_size() - prior) return false;
+    // Publish only on success. A failed attempt leaves the staged prefix
+    // intact so the original array replay can recover identical diagnostics.
+    bool ok = false;
+#if defined(__cpp_exceptions)
+    try {
+#endif
+      output.resize_and_overwrite(
+          prior + staged + bound, [&](char* p, std::size_t n) noexcept {
+            auto* start = p + prior + staged;
+            auto* head = append_record<true>(start, p + n, row);
+            if (head == nullptr) return prior;
+            if (staged != 0) std::memcpy(p + prior, w.buf_.data(), staged);
+            ok = true;
+            return static_cast<std::size_t>(head - p);
+          });
+#if defined(__cpp_exceptions)
+    } catch (...) {
+      // Let the original path preserve validation-before-allocation ordering.
+      return false;
+    }
+#endif
+    if (ok) w.buf_len_ = 0;
+    return ok;
+  }
+#endif
 
   struct ArrayStart {
     std::size_t output_size;
@@ -50,8 +139,9 @@ struct Cursor {
   }
 
   template <std::size_t MaxDepth, class Row>
-  static HOSQ_COLD_NOINLINE void replay_failed_array(
-      W& w, std::span<const Row> rows, ArrayStart start) {
+  static HOSQ_COLD_NOINLINE void replay_failed_array(W& w,
+                                                     std::span<const Row> rows,
+                                                     ArrayStart start) {
     // Only default native record encoding reaches this path, so replay
     // does not invoke user-defined encoder steps or location callbacks.
     // A flush can move the old buffered prefix to output. Put that prefix
@@ -80,7 +170,13 @@ struct Cursor {
     if (!encode_token(w, TokenType::ArrayBegin)) return;
     const ArrayStart start{w.output_.size(), w.buf_len_, w.depth_};
     const bool known = write_known_header(w, rows.size());
-    if (writer_error(w) || !write_rows<MaxDepth>(w, rows)) {
+    bool allow_direct = false;
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
+     (defined(__x86_64__) && defined(__AVX2__)))
+    allow_direct = known && !contains_output(w, rows);
+#endif
+    if (writer_error(w) || !write_rows<MaxDepth>(w, rows, allow_direct)) {
       if (known) replay_failed_array<MaxDepth>(w, rows, start);
       return;
     }
@@ -93,8 +189,9 @@ struct Cursor {
   }
 
   template <std::size_t MaxDepth, class Row>
-  static HOSQ_ALWAYS_INLINE auto write_rows(W& w, std::span<const Row> rows)
-      -> bool {
+  static HOSQ_ALWAYS_INLINE auto write_rows(
+      W& w, std::span<const Row> rows,
+      [[maybe_unused]] bool allow_direct = false) -> bool {
     for (std::size_t i = 0; i < rows.size(); ++i) {
       auto& parent = w.frames_[w.depth_ - 1];
       auto& count = [&]() -> auto& {
@@ -105,6 +202,16 @@ struct Cursor {
       }();
       if (MaxDepth - w.depth_ >= 2 && (is_cbor || count < 0xffffffffULL) &&
           w.buf_len_ < w.buf_.size()) {
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
+     (defined(__x86_64__) && defined(__AVX2__)))
+        if (allow_direct && has_long_text(rows[i])) [[unlikely]] {
+          if (direct_row(w, rows[i])) {
+            ++count;
+            continue;
+          }
+        }
+#endif
         auto* start = w.buf_.data() + w.buf_len_;
         if (auto* next =
                 append_record(start, w.buf_.data() + w.buf_.size(), rows[i])) {
@@ -121,11 +228,11 @@ struct Cursor {
     return true;
   }
 
-  template <class T>
+  template <bool Direct, class T>
   static HOSQ_ALWAYS_INLINE auto append_record_value(char* out, const char* end,
                                                      const T& v) -> char* {
     if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
-      return v ? append_record_value(out, end, *v) : nullptr;
+      return v ? append_record_value<Direct>(out, end, *v) : nullptr;
     } else if constexpr (std::same_as<T, bool>) {
       *out++ = static_cast<char>((is_cbor ? 0xf4 : 0xc2) + unsigned(v));
     } else if constexpr (std::integral<T> && sizeof(T) <= 8) {
@@ -143,8 +250,7 @@ struct Cursor {
       wire_integer::store_be(out, std::bit_cast<std::uint64_t>(v));
       out += 8;
     } else if constexpr (std::same_as<T, std::string>) {
-      if (v.size() > 65535 ||
-          v.size() + 3 > static_cast<std::size_t>(end - out))
+      if (v.size() > 65535 || v.size() + 3 > static_cast<std::size_t>(end - out))
         return nullptr;
       if constexpr (is_cbor)
         out += W::encode_head(out, 3, v.size());
@@ -170,7 +276,21 @@ struct Cursor {
           return out + v.size();
         }
       }
-      if (::hosq::detail::invalid_utf8_offset(v) != v.size()) return nullptr;
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
+     (defined(__x86_64__) && defined(__AVX2__)))
+      if constexpr (Direct) {
+        if (v.size() >= 1024 && v.size() <= kDirectTextMax)
+          return copy_valid_long_binary_utf8(v, out) ? out + v.size() : nullptr;
+      }
+#endif
+#if defined(__x86_64__) && defined(__AVX2__)
+      // Matching strings still validate on the staging path; reuse the
+      // binary SIMD validator here so medium mixed text stays fast.
+      if (!valid_binary_owned_utf8(v)) return nullptr;
+#else
+      if (invalid_utf8_offset(v) != v.size()) return nullptr;
+#endif
       std::memcpy(out, v.data(), v.size());
       out += v.size();
     } else if constexpr (requires { typename T::value_type; }) {
@@ -187,13 +307,13 @@ struct Cursor {
         wire_integer::store_be(out, static_cast<std::uint16_t>(v.size()));
         out += 2;
       }
-      for (Item x : v) out = append_record_value(out, end, x);
+      for (Item x : v) out = append_record_value<Direct>(out, end, x);
     } else
       return nullptr;
     return out;
   }
 
-  template <class Field>
+  template <bool Direct, class Field>
   static HOSQ_ALWAYS_INLINE auto append_record_field(char*& out, const char* end,
                                                      unsigned& count,
                                                      const Field& f) -> bool {
@@ -208,11 +328,11 @@ struct Cursor {
     *out++ = static_cast<char>((is_cbor ? 0x60 : 0xa0) + key.size());
     std::memcpy(out, key.data(), key.size());
     out += key.size();
-    out = append_record_value(out, end, *f);
+    out = append_record_value<Direct>(out, end, *f);
     ++count;
     return out != nullptr;
   }
-  template <class Row>
+  template <bool Direct = false, class Row>
   static HOSQ_ALWAYS_INLINE auto append_record(char* start, const char* end,
                                                const Row& row) -> char* {
     auto fields = ::hosq::detail::as_tuple(row);
@@ -222,7 +342,7 @@ struct Cursor {
     unsigned count = 0;
     if (!std::apply(
             [&](const auto&... f) {
-              return (append_record_field(out, end, count, f) && ...);
+              return (append_record_field<Direct>(out, end, count, f) && ...);
             },
             fields))
       return nullptr;
