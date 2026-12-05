@@ -170,7 +170,7 @@ inline auto skip_items(const unsigned char*& p, const unsigned char* end,
   stack[0] = {count, indefinite_root, false};
   while (true) {
     auto& top = stack[sp];
-    if (!top.indefinite && top.remaining() == 0) {
+    if (!top.indefinite && top.remaining == 0) {
       if (sp == 0) return true;
       --sp;
       continue;
@@ -185,7 +185,7 @@ inline auto skip_items(const unsigned char*& p, const unsigned char* end,
       --sp;
       continue;
     }
-    if (!top.indefinite) top.consume();
+    if (!top.indefinite) --top.remaining;
 
     const unsigned ib = *p++;
     const unsigned major = ib >> 5;
@@ -261,7 +261,7 @@ inline auto skip_items(const unsigned char*& p, const unsigned char* end,
         return false;
       }
       // Tagged item still consumes the same slot; restore count.
-      if (!top.indefinite) ++top.remaining();
+      if (!top.indefinite) ++top.remaining;
       continue;
     }
     // Major type 7: simple values and floats.
