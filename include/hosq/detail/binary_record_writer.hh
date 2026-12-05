@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/utf8.hh"
 #include "hosq/detail/wire_integer.hh"
@@ -176,6 +177,9 @@ struct Cursor {
      (defined(__x86_64__) && defined(__AVX2__)))
     allow_direct = known && !contains_output(w, rows);
 #endif
+    if (!writer_error(w) && allow_direct &&
+        record_encode::starts_with_long_text(rows))
+      record_encode::reserve_record_hint<true>(w.output_, rows, 2);
     if (writer_error(w) || !write_rows<MaxDepth>(w, rows, allow_direct)) {
       if (known) replay_failed_array<MaxDepth>(w, rows, start);
       return;

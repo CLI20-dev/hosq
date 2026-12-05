@@ -20,6 +20,7 @@
 #include <arm_neon.h>
 #endif
 
+#include "hosq/detail/record_reserve.hh"
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/decimal_digits.hh"
 #include "hosq/detail/semantic_writer.hh"
@@ -129,6 +130,12 @@ class Writer
         return std::size_t{0};
     }(std::type_identity<Fields>{});
     if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
+    if constexpr (fixed != 0 &&
+                  MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      if (::hosq::detail::record_encode::starts_with_long_text(rows))
+        ::hosq::detail::record_encode::reserve_record_hint(this->output_, rows,
+                                                           6);
+    }
     std::size_t index = 0;
     while (!rows.empty()) {
       if constexpr (fixed != 0 &&

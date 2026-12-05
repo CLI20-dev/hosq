@@ -12,6 +12,7 @@
 #include <string_view>
 #include <utility>
 
+#include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/decimal_integer.hh"
 #include "hosq/error.hh"
 #include "hosq/json/detail/compact_encode.hh"
@@ -521,6 +522,8 @@ class CompactWriter {
     }
     (void)write({0, TokenType::ArrayBegin, 0});
     if (error_) return;
+    if (fixed && ::hosq::detail::record_encode::starts_with_long_text(rows))
+      ::hosq::detail::record_encode::reserve_record_hint(output_, rows, 4);
     std::size_t index = 0;
     while (fixed && !rows.empty() && MaxDepth - depth_ > extra_depth) {
       const auto start = output_.size();
