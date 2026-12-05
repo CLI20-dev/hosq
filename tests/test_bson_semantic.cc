@@ -3,8 +3,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "hosq/bson/reader.hh"
@@ -75,6 +77,62 @@ void typed_roundtrip(const Value& original, unsigned marker,
   const auto error = decode_into<bson::Reader<>>(output, encoded);
   ASSERT_TRUE(error.is_ok()) << error.detail;
   EXPECT_EQ(*output.v, original);
+}
+
+TEST(BsonSemantic, ConstantKeyStagingMatchesDynamicAtFlushAndFailure) {
+  // Compare the public output, not just the final bytes: a constant key
+  // has no type marker or committed wire representation until its value.
+  for (std::size_t pad = 4055; pad < 4108; ++pad) {
+    for (unsigned mode = 0; mode < 6; ++mode) {
+      auto run = [&](bool constant) {
+        std::string out = "outside";
+        std::string after_key;
+        Error error;
+        {
+          bson::Writer<64, 4160> w(out);
+          (void)token(w, TT::ObjectBegin);
+          (void)w.write_string("p");
+          (void)w.write_string(std::string(pad, 'a'));
+          if (constant)
+            (void)w.template write_const_key<"amount">();
+          else
+            (void)w.write_string("amount");
+          after_key = std::string(w.output());
+          switch (mode) {
+            case 0:
+              (void)w.write_number(std::int64_t{42});
+              break;
+            case 1:
+              (void)w.write_string(std::string_view(out).substr(0, 7));
+              break;
+            case 2:
+              (void)w.write_string("\xff");
+              break;
+            case 3:
+              (void)w.write_number(std::numeric_limits<std::uint64_t>::max());
+              break;
+            case 4:
+              (void)w.write_string(std::string(80, 'z'));
+              break;
+            case 5: {
+              const auto buf = w.write({3, TT::Scalar, 1});
+              if (buf.size() == 3) {
+                std::memcpy(buf.data(), "abc", 3);
+                (void)w.commit(3);
+              }
+              break;
+            }
+          }
+          (void)token(w, TT::ObjectEnd);
+          (void)token(w, TT::End);
+          error = w.error();
+        }
+        return std::tuple{after_key,    out,          error.code,
+                          error.offset, error.detail, error.path};
+      };
+      EXPECT_EQ(run(true), run(false)) << pad << "/" << mode;
+    }
+  }
 }
 
 TEST(BsonSemantic, InstantSignedMillisecondsAndInt64Extremes) {
@@ -302,6 +360,27 @@ TEST(BsonSemantic, WriterArrayIndexingAndDepthConstraints) {
   EXPECT_EQ(shallow_writer.error().code, EC::depth_limit_exceeded);
 }
 
+TEST(BsonSemantic, WriterPrefixesAcrossBufferBoundary) {
+  std::string encoded;
+  bson::Writer writer(encoded);
+  ASSERT_TRUE(token(writer, TT::ObjectBegin));
+  ASSERT_TRUE(writer.write_string("padding"));
+  const std::string padding(4074, 'x');
+  ASSERT_TRUE(writer.write_string(padding));
+  const std::string short_key(62, 's');
+  const std::string long_key(63, 'l');
+  ASSERT_TRUE(writer.write_string(short_key));
+  ASSERT_TRUE(writer.write_number(std::int32_t{1}));
+  ASSERT_TRUE(writer.write_string(long_key));
+  ASSERT_TRUE(writer.write_number(std::int32_t{2}));
+  ASSERT_TRUE(token(writer, TT::ObjectEnd));
+  ASSERT_TRUE(token(writer, TT::End));
+  EXPECT_EQ(encoded,
+            document(member(2, little(4075) + padding + '\0', "padding") +
+                     member(16, little(1), short_key) +
+                     member(16, little(2), long_key)));
+}
+
 TEST(BsonSemantic, PublicAliasesUseSemanticCodecs) {
   typed_roundtrip<types::value::Instant>(InstantValue{-1, 999000000}, 9,
                                          little(~std::uint64_t{0}, 8));
@@ -315,5 +394,26 @@ TEST(BsonSemantic, PublicAliasesUseSemanticCodecs) {
   typed_roundtrip<types::value::BsonTimestamp>(
       BsonTimestampValue{0x12345678, 0x90abcdef}, 17,
       little(0x90abcdef) + little(0x12345678));
+}
+
+TEST(NativeFrameLayout, CheckpointPreservesFullWireBoundsAndBsonIndex) {
+  using detail::NativeFrame;
+  static_assert(std::is_trivially_copyable_v<NativeFrame>);
+  detail::NativeState s;
+  s.frames.push_back(NativeFrame::counted(TokenType::ArrayEnd, UINT64_MAX));
+  const auto high = std::numeric_limits<std::size_t>::max() - 17;
+  s.frames.push_back(NativeFrame::bounded(TokenType::ObjectEnd, high));
+  s.frames.back().index = INT32_MAX;
+  s.frames.back().key = false;
+  s.frames.back().marker = 17;
+  const auto c = s.checkpoint();
+  s.frames.clear();
+  s.rollback(c);
+  ASSERT_EQ(s.frames.size(), 2u);
+  EXPECT_EQ(s.frames[0].remaining, UINT64_MAX);
+  EXPECT_EQ(s.frames[1].limit, high);
+  EXPECT_EQ(s.frames[1].marker, 17);
+  EXPECT_EQ(s.frames[1].index, INT32_MAX);
+  EXPECT_FALSE(s.frames[1].key);
 }
 }  // namespace

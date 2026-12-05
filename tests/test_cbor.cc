@@ -1,8 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,6 +34,84 @@ struct CborRecord {
                     encode::value>>
       payload;
 };
+
+TEST(CborReader, Binary16WideningMatchesTheReferenceForEveryBitPattern) {
+  for (std::uint32_t bits = 0; bits <= 0xffff; ++bits) {
+    const auto exponent = (bits >> 10) & 31;
+    const auto fraction = bits & 1023;
+    double expected = 0;
+    if (exponent == 0) {
+      expected = std::ldexp(static_cast<double>(fraction), -24);
+    } else if (exponent < 31) {
+      expected = std::ldexp(static_cast<double>(1024 + fraction),
+                            static_cast<int>(exponent) - 25);
+    } else {
+      expected = fraction ? std::numeric_limits<double>::quiet_NaN()
+                          : std::numeric_limits<double>::infinity();
+    }
+    if (bits & 0x8000) expected = -expected;
+    const auto actual = cbor::detail::decode_half(static_cast<std::uint16_t>(bits));
+    ASSERT_EQ(std::bit_cast<std::uint64_t>(actual),
+              std::bit_cast<std::uint64_t>(expected)) << bits;
+  }
+}
+
+TEST(CborReader, SignedAlternativeCanReuseInputAfterUnsignedDeclines) {
+  // Major type 1 encodes -1 - n, including INT64_MIN.
+  const std::array<unsigned char, 9> wire{
+      0x3b, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+  for (std::size_t size = 0; size <= wire.size(); ++size) {
+    const unsigned char* cursor = wire.data();
+    const auto* end = cursor + size;
+    std::uint64_t u = 17;
+    EXPECT_FALSE(cbor::detail::read_int_local(cursor, end, u));
+    EXPECT_EQ(cursor, wire.data());
+    EXPECT_EQ(u, 17u);
+    std::int64_t v = 23;
+    if (size < wire.size()) {
+      EXPECT_FALSE(cbor::detail::read_int_local(cursor, end, v));
+      EXPECT_EQ(cursor, wire.data());
+      EXPECT_EQ(v, 23);
+    } else {
+      ASSERT_TRUE(cbor::detail::read_int_local(cursor, end, v));
+      EXPECT_EQ(cursor, end);
+      EXPECT_EQ(v, std::numeric_limits<std::int64_t>::min());
+    }
+  }
+}
+
+TEST(CborWriter, CountsOnlyCompletedMapPairsIncludingNestedValues) {
+  for (unsigned pairs : {0u, 1u, 23u, 24u, 255u, 256u}) {
+    std::string out;
+    cbor::Writer<> writer(out);
+    (void)writer.write({0, TokenType::ObjectBegin, 0});
+    for (unsigned i = 0; i < pairs; ++i) {
+      ASSERT_TRUE(writer.write_number(i));
+      (void)writer.write({0, TokenType::ArrayBegin, 0});
+      ASSERT_TRUE(writer.write_boolean(true));
+      (void)writer.write({0, TokenType::ArrayEnd, 0});
+    }
+    (void)writer.write({0, TokenType::ObjectEnd, 0});
+    (void)writer.write({0, TokenType::End, 0});
+    ASSERT_TRUE(writer.error().is_ok());
+    ASSERT_FALSE(out.empty());
+    EXPECT_EQ(static_cast<unsigned char>(out[0]),
+              pairs <= 23 ? 0xa0 + pairs : pairs <= 255 ? 0xb8 : 0xb9);
+    if (pairs >= 24 && pairs <= 255)
+      EXPECT_EQ(static_cast<unsigned char>(out[1]), pairs);
+    if (pairs == 256) {
+      EXPECT_EQ(static_cast<unsigned char>(out[1]), 1u);
+      EXPECT_EQ(static_cast<unsigned char>(out[2]), 0u);
+    }
+  }
+  std::string partial;
+  cbor::Writer<> writer(partial);
+  (void)writer.write({0, TokenType::ObjectBegin, 0});
+  ASSERT_TRUE(writer.write_number(7));
+  (void)writer.write({0, TokenType::ObjectEnd, 0});
+  EXPECT_EQ(writer.error().code, ErrorCode::invalid_state);
+  EXPECT_EQ(partial, std::string("\xa0\x07", 2));
+}
 
 TEST(CborWriter, RoundTripsRecordsLargeArraysAndBoundaries) {
   types::value::Array<
@@ -72,6 +153,109 @@ TEST(CborWriter, RoundTripsRecordsLargeArraysAndBoundaries) {
             std::numeric_limits<std::int64_t>::max());
 }
 
+TEST(CborWriter, IntegerHeadAcrossStagingAndOutputLimits) {
+  // The final 9-byte head starts at 4093 and cannot fit in the staging buffer.
+  std::vector<std::uint64_t> values(4091);
+  values.back() = std::numeric_limits<std::uint64_t>::max();
+  std::string prefix{"\x99\x0f\xfb", 3};
+  prefix.append(4090, '\0');
+  const auto expected = prefix + '\x1b' + std::string(8, '\xff');
+
+  std::string out;
+  cbor::Writer writer(out);
+  ASSERT_TRUE(writer.write_number_array(std::span<const std::uint64_t>(values)));
+  EXPECT_EQ(out, expected);
+
+  std::string partial;
+  cbor::Writer<64, 4096> limited(partial);
+  EXPECT_FALSE(
+      limited.write_number_array(std::span<const std::uint64_t>(values)));
+  EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
+  EXPECT_EQ(partial, prefix);
+}
+
+TEST(CborWriter, BatchedIntegralEncodingMatchesScalarAcrossBufferFlushes) {
+  constexpr std::array<std::int64_t, 17> widths = {
+      std::numeric_limits<std::int64_t>::min(),
+      -4294967297,
+      -65537,
+      -257,
+      -25,
+      -24,
+      -1,
+      0,
+      23,
+      24,
+      255,
+      256,
+      65535,
+      65536,
+      4294967295,
+      4294967296,
+      std::numeric_limits<std::int64_t>::max()};
+  std::vector<std::int64_t> values;
+  for (int i = 0; i < 1000; ++i) {
+    for (auto value : widths) values.push_back(value);
+  }
+
+  std::string batch;
+  cbor::Writer<> batched_writer(batch);
+  ASSERT_TRUE(
+      batched_writer.write_number_array(std::span<const std::int64_t>(values)));
+
+  std::string scalar;
+  cbor::Writer<> scalar_writer(scalar);
+  ASSERT_TRUE(scalar_writer.write({0, TokenType::ArrayBegin, 0}).empty());
+  for (auto value : values) ASSERT_TRUE(scalar_writer.write_number(value));
+  ASSERT_TRUE(scalar_writer.write({0, TokenType::ArrayEnd, 0}).empty());
+  ASSERT_TRUE(scalar_writer.write({0, TokenType::End, 0}).empty());
+  EXPECT_EQ(batch, scalar);
+}
+
+TEST(CborWriter, ShortStringsMatchAcrossStagingAndOutputLimits) {
+  const auto text = std::string(22, 'x') + '\0';
+  const auto suffix = '\x77' + text;
+  std::string out;
+  cbor::Writer writer(out);
+  ASSERT_TRUE(writer.write({0, TokenType::ArrayBegin, 0}).empty());
+  ASSERT_TRUE(writer.write_string(""));
+  ASSERT_TRUE(writer.write_string(text));
+  ASSERT_TRUE(writer.write({0, TokenType::ArrayEnd, 0}).empty());
+  ASSERT_TRUE(writer.write({0, TokenType::End, 0}).empty());
+  EXPECT_EQ(out, std::string("\x82\x60", 2) + suffix);
+
+  const std::string binary(4091, 'x');
+  const BytesView payload{reinterpret_cast<const std::uint8_t*>(binary.data()),
+                          binary.size()};
+  std::string crossing;
+  cbor::Writer crossing_writer(crossing);
+  ASSERT_TRUE(crossing_writer.write({0, TokenType::ArrayBegin, 0}).empty());
+  ASSERT_TRUE(crossing_writer.write_binary(payload));
+  ASSERT_TRUE(crossing_writer.write_string(text));
+  ASSERT_TRUE(crossing_writer.write({0, TokenType::ArrayEnd, 0}).empty());
+  ASSERT_TRUE(crossing_writer.write({0, TokenType::End, 0}).empty());
+  EXPECT_EQ(crossing, std::string("\x82\x59\x0f\xfb", 4) + binary + suffix);
+
+  std::string partial;
+  cbor::Writer<64, 4096> limited(partial);
+  ASSERT_TRUE(limited.write({0, TokenType::ArrayBegin, 0}).empty());
+  ASSERT_TRUE(limited.write_binary(payload));
+  EXPECT_FALSE(limited.write_string(text));
+  EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
+  EXPECT_EQ(partial, std::string("\x80\x59\x0f\xfb", 4) + binary);
+
+  std::string alias;
+  cbor::Writer alias_writer(alias);
+  ASSERT_TRUE(alias_writer.write_string("shared"));
+  std::string_view aliased_payload(alias.data() + 1, alias.size() - 1);
+  cbor::Writer alias_array_writer(alias);
+  ASSERT_TRUE(alias_array_writer.write({0, TokenType::ArrayBegin, 0}).empty());
+  ASSERT_TRUE(alias_array_writer.write_string(aliased_payload));
+  ASSERT_TRUE(alias_array_writer.write({0, TokenType::ArrayEnd, 0}).empty());
+  ASSERT_TRUE(alias_array_writer.write({0, TokenType::End, 0}).empty());
+  EXPECT_EQ(alias, std::string{"\x66shared\x81\x66shared"});
+}
+
 TEST(CborReader, DecodesFloat16TagsAndIndefiniteContainers) {
   // Indefinite map: { "h": 1.5 (float16 0x3e00), "t": tag(1) 42, "arr": [_ 1, 2]
   // }
@@ -106,6 +290,127 @@ TEST(CborReader, DecodesFloat16TagsAndIndefiniteContainers) {
   EXPECT_DOUBLE_EQ((*doc.h).value(), 1.5);
   EXPECT_EQ(*doc.t, 42);
   EXPECT_EQ(*doc.arr, (std::vector<std::int64_t>{1, 2}));
+}
+
+TEST(CborReader, OrderedNativePrefixResumesAtFirstUnconsumedKey) {
+  struct Row {
+    types::Int64<"id"> id;
+    types::Array<"xs", types::value::Int64> xs;
+    types::String<"s"> name;
+  };
+  using Rows = types::value::Array<
+      Elem<scan::object | decode::to<Row> | store::assign, encode::value>>;
+  // [ { id:44, xs:[], s:"ok" } ]; the alternatives are non-preferred but valid.
+  const std::string first = "\x81\xa3\x62id\x18\x2c";
+  const std::string last = "\x61s\x62ok";
+  for (const std::string& middle :
+       {std::string("\x62xs\x80"), std::string("\x78\x02xs\x98\x00", 6),
+        std::string("\x62xs\x9f\xff")}) {
+    Rows rows;
+    const auto err =
+        decode_document_into<cbor::Reader<>>(rows, first + middle + last);
+    ASSERT_FALSE(err) << err.detail;
+    ASSERT_EQ(rows.value().size(), 1u);
+    EXPECT_EQ(*rows.value()[0].id, 44);
+    EXPECT_EQ(*rows.value()[0].xs, (std::vector<std::int64_t>{}));
+    EXPECT_EQ(*rows.value()[0].name, "ok");
+  }
+  const auto canonical = first + "\x62xs\x80" + last;
+  Rows shallow;
+  const auto depth = decode_document_into<cbor::Reader<2>>(shallow, canonical);
+  EXPECT_EQ(depth.code, ErrorCode::depth_limit_exceeded);
+  EXPECT_EQ(depth.offset, 11u);
+  Rows invalid;
+  const auto utf8 = decode_document_into<cbor::Reader<>>(
+      invalid, first + "\x62xs\x80\x61s\x61\xff");
+  EXPECT_TRUE(utf8);
+  EXPECT_EQ(utf8.offset, 14u);
+}
+
+TEST(CborReader, TypedSignedArrayChecksBothIntegerLimits) {
+  struct Doc {
+    types::Try<types::Array<"a", types::value::Int32>> values;
+    types::Try<types::Int32<"b">> other;
+  };
+  // Opposite schema order; [INT32_MIN, INT32_MAX, -1] and a separate field.
+  const std::string raw{
+      "\xa2\x61"
+      "b"
+      "\x01\x61"
+      "a"
+      "\x83"
+      "\x3a\x7f\xff\xff\xff\x1a\x7f\xff\xff\xff\x20",
+      18};
+  Doc doc;
+  const auto err = decode_document_into<cbor::Reader<>>(doc, raw);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.other, 1);
+  EXPECT_EQ(*doc.values, (std::vector<std::int32_t>{
+                             std::numeric_limits<std::int32_t>::min(),
+                             std::numeric_limits<std::int32_t>::max(), -1}));
+  auto below = raw;
+  below[8] = static_cast<char>(0x80);
+  auto above = raw;
+  above[13] = static_cast<char>(0x80);
+  for (const auto& invalid : {below, above, raw.substr(0, 10)}) {
+    Doc rejected;
+    EXPECT_TRUE(decode_document_into<cbor::Reader<>>(rejected, invalid));
+  }
+}
+
+TEST(CborReader, DynamicCollectAcceptsCountHintsWithoutChangingFallback) {
+  using Value =
+      Elem<scan::array | decode::collect<scan::scalar | decode::number<int>> |
+               store::assign,
+           noop_encoder>;
+  for (const auto raw : {std::string_view{"\x83\x01\x18\x19\x20", 5},
+                         std::string_view{"\x9f\x01\x18\x19\x20\xff", 6}}) {
+    Value decoded;
+    const auto error = decode_document_into<cbor::Reader<>>(decoded, raw);
+    ASSERT_FALSE(error) << error.detail;
+    EXPECT_EQ(decoded.value(), (std::vector<int>{1, 25, -1}));
+  }
+
+  const std::string_view oversized{"\x9a\xff\xff\xff\xff\x01", 6};
+  cbor::Reader<> reader;
+  cbor::Reader<>::state_type state;
+  reader.reset(state, oversized);
+  ASSERT_TRUE(reader.next_token(state));
+  const auto hint = ext::DecodeArraySizeHint<cbor::Reader<>, int>{}(state);
+  EXPECT_EQ(hint, 0U);
+  EXPECT_EQ(state.pos, 5U);
+  EXPECT_EQ(state.token.type, TokenType::ArrayBegin);
+
+  Value decoded;
+  const auto error = decode_document_into<cbor::Reader<>>(decoded, oversized);
+  EXPECT_EQ(error.code, ErrorCode::unexpected_eof);
+  EXPECT_EQ(error.offset, oversized.size());
+}
+
+TEST(CborReader, ReadsDefiniteTypedFloatArraysIntoShuffledFields) {
+  struct Doc {
+    types::Try<types::Array<"a", types::value::Float64>> values;
+    types::Try<types::Int32<"b">> other;
+  };
+  // Each IEEE width exercises a distinct fast path, followed by a check
+  // that the cursor must still return the full document to the pipeline.
+  const std::string_view raw{
+      "\xa2\x61"
+      "b"
+      "\x18\x19\x61"
+      "a"
+      "\x83\xf9\x3e\x00\xfa\x40\x20\x00\x00"
+      "\xfb\xc0\x08\x00\x00\x00\x00\x00\x00",
+      25};
+  Doc doc;
+  const auto error = decode_document_into<cbor::Reader<>>(doc, raw);
+  ASSERT_FALSE(error) << error.detail;
+  EXPECT_EQ(*doc.other, 25);
+  EXPECT_EQ(*doc.values, (std::vector<double>{1.5, 2.5, -3.0}));
+  Doc truncated;
+  const auto truncated_error =
+      decode_document_into<cbor::Reader<>>(truncated, raw.substr(0, 24));
+  EXPECT_TRUE(truncated_error);
 }
 
 TEST(CborReader, ProjectionSkipsUnknownNestedAndValidatesErrors) {

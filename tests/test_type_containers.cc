@@ -7,8 +7,9 @@
 
 #include "hosq/bson/reader.hh"
 #include "hosq/bson/writer.hh"
+#include "hosq/cbor/reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/compact_writer.hh"
+#include "hosq/json/writer.hh"
 #include "hosq/json/simple_reader.hh"
 #include "hosq/msgpack/reader.hh"
 #include "hosq/msgpack/writer.hh"
@@ -56,6 +57,41 @@ static_assert(std::same_as<typename t::Array<t::Int<int>>::storage_type,
 static_assert(
     std::same_as<typename t::Mapping<t::String, t::Int<int>>::storage_type,
                  MappingValue<std::string, int>>);
+
+TEST(TypeContainers, DefiniteArrayHintsAreBoundedAndDoNotValidateElements) {
+  auto check = []<class R>(std::string definite, std::string oversized,
+                           std::string_view invalid,
+                           std::string_view indefinite) {
+    struct Wide {
+      char bytes[16384];
+    };
+    auto hint = [&](std::string_view wire) {
+      R reader;
+      typename R::state_type state;
+      reader.reset(state, wire);
+      EXPECT_TRUE(reader.next_token(state));
+      return ext::DecodeArraySizeHint<R, Wide>{}(state);
+    };
+    definite.append(255, '\x01');
+    EXPECT_EQ(hint(definite), 64U);  // 1 MiB / sizeof(Wide).
+    EXPECT_EQ(hint(oversized), 0U);
+    t::Array<t::Int32> decoded;
+    ASSERT_TRUE(read<R>(decoded, definite).is_ok());
+    EXPECT_EQ(decoded.value().size(), 255U);
+    EXPECT_EQ(read<R>(decoded, oversized).code, EC::unexpected_eof);
+    EXPECT_EQ(read<R>(decoded, invalid).code, EC::type_mismatch);
+    if (!indefinite.empty()) {
+      EXPECT_EQ(hint(indefinite), 0U);
+      EXPECT_TRUE(read<R>(decoded, indefinite).is_ok());
+      EXPECT_EQ(decoded.value(), (std::vector<std::int32_t>{1}));
+    }
+  };
+  check.template operator()<cbor::Reader<>>(
+      "\x98\xff", "\x9a\xff\xff\xff\xff\x01", "\x82\x01\xf5", "\x9f\x01\xff");
+  check.template operator()<msgpack::Reader<>>(std::string("\xdc\x00\xff", 3),
+                                               "\xdd\xff\xff\xff\xff\x01",
+                                               "\x92\x01\xc3", "");
+}
 
 TEST(TypeContainers, NestedArrayStrictShapeAndReset) {
   t::Array<t::Array<t::Int<int>>> value;

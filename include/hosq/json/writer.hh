@@ -5,12 +5,14 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "hosq/detail/decimal_integer.hh"
 #include "hosq/error.hh"
 #include "hosq/json/detail/compact_encode.hh"
 #include "hosq/json/string_codec.hh"
@@ -281,9 +283,13 @@ class CompactWriter {
 
   template <class Field>
   static consteval std::size_t record_field_bound() {
+    using F = compact_detail::record_field_t<Field>;
     constexpr auto value =
-        record_value_bound<typename Field::value_type::storage_type>();
-    constexpr auto name = Field::key_literal.view();
+        compact_detail::RecordNumbers<
+            CompactWriter, typename F::value_type::encoder_type, true>::value
+            ? 2
+            : record_value_bound<typename F::value_type::storage_type>();
+    constexpr auto name = F::key_literal.view();
     if constexpr (value == 0 ||
                   string_codec::copyable_prefix<false>(name) != name.size())
       return 0;
@@ -291,12 +297,12 @@ class CompactWriter {
   }
 
   template <class T>
-  static bool append_record_value(char*& cur, std::size_t& extra,
-                                  const T& value) {
+  static auto append_record_value(char* cur, std::size_t& extra, const T& value)
+      -> char* {
     if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
-      return value && append_record_value(cur, extra, *value);
+      return value ? append_record_value(cur, extra, *value) : nullptr;
     } else if constexpr (std::same_as<T, std::string>) {
-      if (value.size() > extra) return false;
+      if (value.size() > extra) return nullptr;
       *cur++ = '"';
       const auto plain = string_codec::copy_record_prefix(cur, value);
       cur += plain;
@@ -304,7 +310,7 @@ class CompactWriter {
       if (plain != value.size()) {
         const auto tail = std::string_view(value).substr(plain);
         char* next = string_codec::copy_escaped_tail(cur, tail, extra);
-        if (!next) return false;
+        if (!next) return nullptr;
         extra -= static_cast<std::size_t>(next - cur);
         cur = next;
       }
@@ -313,31 +319,155 @@ class CompactWriter {
       cur = value ? std::copy_n("true", 4, cur) : std::copy_n("false", 5, cur);
     } else if constexpr (compact_detail::CompactNumber<T>) {
       if constexpr (std::floating_point<T>) {
-        if (!std::isfinite(value)) return false;
+        if (!std::isfinite(value)) return nullptr;
         cur = ::hosq::detail::format_json_real(cur, cur + 29, value).ptr;
       } else {
         cur = std::to_chars(cur, cur + record_value_bound<T>(), value).ptr;
       }
     } else {
-      return false;
+      return nullptr;
     }
-    return true;
+    return cur;
+  }
+
+  template <std::integral T>
+  static auto write_record_integer(char* cur, T value) -> char* {
+    using Unsigned = std::make_unsigned_t<T>;
+    bool negative = false;
+    if constexpr (std::signed_integral<T>) negative = value < 0;
+    const auto raw = static_cast<Unsigned>(value);
+    const auto magnitude = negative ? static_cast<Unsigned>(0 - raw) : raw;
+    if (magnitude < 10000) {
+      if (negative) *cur++ = '-';
+      auto digits = static_cast<unsigned>(magnitude);
+      const auto* pairs = compact_detail::digit_table.data();
+      if (digits >= 100) {
+        const auto high = digits / 100;
+        const auto one = static_cast<unsigned>(high < 10);
+        // With a single leading digit the next pair overwrites the spare
+        // byte. The caller has already reserved a full integer-width slot.
+        std::memcpy(cur, pairs + high * 2 + one, 2);
+        cur += 2 - one;
+        digits %= 100;
+      } else if (digits < 10) {
+        *cur++ = static_cast<char>('0' + digits);
+        return cur;
+      }
+      std::memcpy(cur, pairs + digits * 2, 2);
+      return cur + 2;
+    }
+    if constexpr (sizeof(T) == 4 || sizeof(T) == 8)
+      return ::hosq::detail::decimal_integer::write(cur, value);
+    return std::to_chars(cur, cur + record_value_bound<T>(), value).ptr;
+  }
+
+  template <class T>
+  static auto append_record_numbers(char* cur, std::size_t& extra,
+                                    const T& value) -> char* {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+      return value ? append_record_numbers(cur, extra, *value) : nullptr;
+    } else {
+      constexpr auto width = record_value_bound<typename T::value_type>() + 1;
+      using Number = typename T::value_type;
+      if constexpr (std::floating_point<Number>) {
+        if (value.size() > extra / width) return nullptr;
+        *cur++ = '[';
+        const char* const begin = cur;
+        for (const Number item : value) {
+          if (!std::isfinite(item)) [[unlikely]]
+            return nullptr;
+          cur = ::hosq::detail::format_json_real(cur, cur + 29, item).ptr;
+          *cur++ = ',';
+        }
+        if (cur != begin) --cur;
+        extra -= static_cast<std::size_t>(cur - begin);
+        *cur++ = ']';
+      } else if constexpr (sizeof(Number) <= 4) {
+        const auto size = value.size();
+        if (size > extra / width) return nullptr;
+        auto* next = cur;
+        *next++ = '[';
+        const auto* const begin = next;
+        if (size != 0) {
+          const auto* item = value.data();
+          const auto* const end = item + size;
+          do {
+            next = write_record_integer(next, *item++);
+            // The per-element bound also covers this last temporary comma.
+            *next++ = ',';
+          } while (item != end);
+          --next;
+        }
+        extra -= static_cast<std::size_t>(next - begin);
+        *next++ = ']';
+        cur = next;
+      } else {
+        if (value.size() > extra / width) return nullptr;
+        *cur++ = '[';
+        const char* const begin = cur;
+        bool comma = false;
+        for (auto item : value) {
+          if (comma) *cur++ = ',';
+          cur = write_record_integer(cur, item);
+          comma = true;
+        }
+        extra -= static_cast<std::size_t>(cur - begin);
+        *cur++ = ']';
+      }
+      return cur;
+    }
   }
 
   template <class Field>
-  static bool append_record_field(char*& cur, std::size_t& extra,
-                                  const Field& field) {
-    static constexpr auto name = Field::key_literal;
-    if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value) {
-      if (!(*field).has_value()) return true;
+  static auto append_record_field(char* cur, std::size_t& extra,
+                                  const Field& field) -> char* {
+    using F = compact_detail::record_field_t<Field>;
+    static constexpr auto name = F::key_literal;
+    if constexpr (::hosq::detail::IsOmitAbsentField<F>::value) {
+      if (!(*field).has_value()) return cur;
     }
     *cur++ = '"';
     cur = std::copy_n(name.data(), name.size(), cur);
     *cur++ = '"';
     *cur++ = ':';
-    if (!append_record_value(cur, extra, *field)) return false;
+    if constexpr (compact_detail::RecordNumbers<
+                      CompactWriter, typename F::value_type::encoder_type,
+                      true>::value) {
+      cur = append_record_numbers(cur, extra, *field);
+    } else {
+      cur = append_record_value(cur, extra, *field);
+    }
+    if (!cur) return nullptr;
     *cur++ = ',';
-    return true;
+    return cur;
+  }
+
+  template <class Tuple>
+  static auto append_record_members(char* cur, std::size_t& extra,
+                                    const Tuple& members) -> char* {
+    return std::apply(
+        [&](const auto&... field) -> char* {
+          const bool complete =
+              ((cur = append_record_field(cur, extra, field)) && ...);
+          return complete ? cur : nullptr;
+        },
+        members);
+  }
+
+  template <class Row>
+  static auto append_record_row(char* cur, std::size_t extra, const Row& row,
+                                bool comma) -> char* {
+    if (comma) *cur++ = ',';
+    *cur++ = '{';
+    const char* const first_key = cur;
+    const auto members = ::hosq::detail::as_tuple(row);
+    cur = append_record_members(cur, extra, members);
+    if (!cur) return nullptr;
+    if (cur == first_key)
+      *cur++ = '}';
+    else
+      cur[-1] = '}';
+    return cur;
   }
 
   template <class Row>
@@ -350,9 +480,18 @@ class CompactWriter {
       else
         return std::size_t{0};
     }(std::type_identity<Fields>{});
+    constexpr auto extra_depth = []<class... F>(
+                                     std::type_identity<std::tuple<F...>>) {
+      return std::size_t{
+          (compact_detail::RecordNumbers<CompactWriter,
+                                         typename compact_detail::record_field_t<
+                                             F>::value_type::encoder_type,
+                                         true>::value ||
+           ...)};
+    }(std::type_identity<Fields>{});
     if (fixed && !rows.empty() && rows.size() <= 4 && depth_ == 0 &&
         !root_written_ && !finished_ && !pending_.active &&
-        !error_.has_error() && MaxDepth >= 2) {
+        !error_.has_error() && MaxDepth >= 2 + extra_depth) {
       const auto start = output_.size();
       const auto room =
           std::min(rows.size() * (fixed + 64) + 2, output_.max_size() - start);
@@ -366,21 +505,8 @@ class CompactWriter {
           for (const Row& row : rows) {
             const auto available = static_cast<std::size_t>(end - cur);
             if (available < fixed) return start;
-            auto extra = available - fixed;
-            if (count) *cur++ = ',';
-            *cur++ = '{';
-            const auto first_key = cur;
-            const auto members = ::hosq::detail::as_tuple(row);
-            if (!std::apply(
-                    [&](const auto&... field) {
-                      return (append_record_field(cur, extra, field) && ...);
-                    },
-                    members))
-              return start;
-            if (cur == first_key)
-              *cur++ = '}';
-            else
-              cur[-1] = '}';
+            cur = append_record_row(cur, available - fixed, row, count != 0);
+            if (!cur) return start;
             ++count;
           }
           *cur++ = ']';
@@ -395,7 +521,8 @@ class CompactWriter {
     }
     (void)write({0, TokenType::ArrayBegin, 0});
     if (error_) return;
-    while (fixed && !rows.empty() && depth_ < MaxDepth) {
+    std::size_t index = 0;
+    while (fixed && !rows.empty() && MaxDepth - depth_ > extra_depth) {
       const auto start = output_.size();
       const auto room = std::min(std::min(rows.size(), std::size_t{256}) * 128,
                                  output_.max_size() - start);
@@ -407,22 +534,9 @@ class CompactWriter {
         for (const Row& row : rows) {
           const auto available = static_cast<std::size_t>(end - committed);
           if (available < fixed) break;
-          auto extra = available - fixed;
-          char* cur = committed;
-          if (comma || count) *cur++ = ',';
-          *cur++ = '{';
-          const auto first_key = cur;
-          const auto members = ::hosq::detail::as_tuple(row);
-          if (!std::apply(
-                  [&](const auto&... field) {
-                    return (append_record_field(cur, extra, field) && ...);
-                  },
-                  members))
-            break;
-          if (cur == first_key)
-            *cur++ = '}';
-          else
-            cur[-1] = '}';
+          char* cur = append_record_row(committed, available - fixed, row,
+                                        comma || count);
+          if (!cur) break;
           committed = cur;
           ++count;
         }
@@ -431,17 +545,30 @@ class CompactWriter {
       if (count) {
         frame().has_value = true;
         rows = rows.subspan(count);
+        index += count;
       } else {
         // Replay only the uncommitted row, preserving errors and partial
         // output. Later rows can still use the schema-specific writer.
-        if (!::hosq::detail::encode_native_value(rows.front(), *this)) return;
+        if (!hosq::encode_at(
+                *this, [&] { return PathSegment::element(index); },
+                [&] {
+                  return ::hosq::detail::encode_native_value(rows.front(),
+                                                             *this);
+                }))
+          return;
         rows = rows.subspan(1);
+        ++index;
       }
     }
     // Handle unsupported schemas and report nesting errors in the ordinary
     // writer.
-    for (const Row& row : rows)
-      if (!::hosq::detail::encode_native_value(row, *this)) return;
+    for (const Row& row : rows) {
+      if (!hosq::encode_at(
+              *this, [&] { return PathSegment::element(index); },
+              [&] { return ::hosq::detail::encode_native_value(row, *this); }))
+        return;
+      ++index;
+    }
     (void)write({0, TokenType::ArrayEnd, 0});
   }
 
@@ -710,3 +837,9 @@ struct WriterTraits<json::CompactWriter<MaxDepth>> {
 };
 
 }  // namespace hosq
+
+namespace hosq::json {
+// JSON output is compact by default.
+template <std::size_t MaxDepth = 1024>
+using Writer = CompactWriter<MaxDepth>;
+}  // namespace hosq::json

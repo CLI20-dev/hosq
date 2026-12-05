@@ -1,11 +1,13 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 
 #include "hosq/detail/utf8.hh"
 #include "hosq/error.hh"
+#include "hosq/json/string_codec.hh"
 #include "hosq/reader_base.hh"
 
 namespace hosq::toml::string_codec {
@@ -13,6 +15,7 @@ struct Cursor {
   std::string_view input;
   std::size_t pos = 0;
   Token token{};
+  bool verbatim = true;
   detail::ErrorInfo failure = detail::ErrorInfo::ok();
 };
 inline void append_utf8(std::string& text, std::uint32_t code) {
@@ -33,6 +36,60 @@ inline void append_utf8(std::string& text, std::uint32_t code) {
   }
 }
 
+// Shared JSON/TOML sentinels cover the common one-line basic string. Copy
+// the original span on plain strings; copy contiguous runs between escapes.
+// Other TOML escapes, multiline forms and exact diagnostics stay in parse.
+inline auto try_basic_string(Cursor& cursor, std::string& output) -> bool {
+  const auto start = cursor.pos;
+  const auto input = cursor.input;
+  if (input[start] != '"' || input.substr(start, 3) == "\"\"\"") return false;
+  auto p = start + 1;
+  const auto plain = json::string_codec::copyable_prefix<true>(input.substr(p));
+  p += plain;
+  if (p == input.size()) return false;
+  if (input[p] == '"') {
+    output.append(input.data() + start + 1, plain);
+    cursor.token = {start + 1, plain, TokenType::Scalar, 0};
+    cursor.pos = p + 1;
+    cursor.verbatim = true;
+    return true;
+  }
+  const auto previous = output.size();
+  char chunk[256];
+  auto* dst = chunk;
+  bool escaped = false;
+  const auto flush = [&] {
+    output.append(chunk, static_cast<std::size_t>(dst - chunk));
+    dst = chunk;
+  };
+  if (plain > sizeof(chunk)) {
+    output.append(input.data() + start + 1, plain);
+  } else {
+    std::memcpy(dst, input.data() + start + 1, plain);
+    dst += plain;
+  }
+  while (p < input.size()) {
+    const unsigned char c = static_cast<unsigned char>(input[p++]);
+    if (c == '"') {
+      flush();
+      cursor.token = {start + 1, p - start - 2, TokenType::Scalar, 0};
+      cursor.pos = p;
+      cursor.verbatim = !escaped;
+      return true;
+    }
+    if (dst == chunk + sizeof(chunk)) flush();
+    if (c == '\\') {
+      if (p == input.size() || (input[p] != '"' && input[p] != '\\')) break;
+      *dst++ = input[p++];
+      escaped = true;
+    } else if ((c >= 0x20 && c != 0x7f) || c == '\t') {
+      *dst++ = static_cast<char>(c);
+    } else break;
+  }
+  output.resize(previous);
+  return false;
+}
+
 // TOML string syntax shared by tokenization and owned string decoding.
 inline auto parse(Cursor& cursor, std::string* decoded = nullptr,
                   bool is_key = false) -> bool {
@@ -50,6 +107,7 @@ inline auto parse(Cursor& cursor, std::string* decoded = nullptr,
   };
   if (!at('"') && !at('\''))
     return fail(ErrorCode::type_mismatch, "expected TOML string");
+  cursor.verbatim = true;
   const char quote = cursor.input[cursor.pos++];
   const bool multiline =
       cursor.input.substr(cursor.pos, 2) == std::string(2, quote);
@@ -91,6 +149,7 @@ inline auto parse(Cursor& cursor, std::string* decoded = nullptr,
         c == 0x7f)
       return fail(ErrorCode::invalid_token, "control byte in TOML string");
     if (c == '\r') {
+      cursor.verbatim = false;
       if (!at('\n'))
         return fail(ErrorCode::invalid_token, "bare TOML carriage return");
       ++cursor.pos;
@@ -98,6 +157,7 @@ inline auto parse(Cursor& cursor, std::string* decoded = nullptr,
       continue;
     }
     if (quote == '"' && c == '\\') {
+      cursor.verbatim = false;
       if (!need(1)) return false;
       const auto escape_start = cursor.pos;
       if (multiline) {

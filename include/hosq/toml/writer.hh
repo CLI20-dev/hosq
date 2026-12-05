@@ -1,11 +1,32 @@
 #pragma once
 
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <span>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
 #include <unordered_set>
 #include <vector>
 
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/decimal_digits.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/detail/temporal.hh"
+#include "hosq/detail/semantic_record_writer.hh"
+#include "hosq/json/string_codec.hh"
+#include "hosq/string_literal.hh"
 
 namespace hosq::toml {
 // Canonical TOML 1.0: one assignment per root member; nested tables and arrays
@@ -16,21 +37,72 @@ class Writer
     : public detail::SemanticWriter<Writer<MaxDepth, MaxOutput>, MaxOutput> {
   using Base = detail::SemanticWriter<Writer, MaxOutput>;
   struct Frame {
-    bool array;
-    bool root;
+    bool array = false;
+    bool root = false;
     bool key = true;
     std::size_t count = 0;
+    std::array<std::string_view, 16> const_keys{};
+    std::array<std::uint64_t, 16> compact_keys{};
+    std::size_t const_key_count = 0;
     std::vector<std::string> small_keys;
     std::unordered_set<std::string> keys;
+    void reset(bool is_array, bool is_root) noexcept {
+      array = is_array;
+      root = is_root;
+      key = true;
+      count = 0;
+      const_key_count = 0;
+      if (!small_keys.empty()) small_keys.clear();
+      if (!keys.empty()) keys.clear();
+    }
+    template <StringLiteral Name>
+    auto insert_const_key() -> bool {
+      constexpr auto k = Name.view();
+      constexpr auto code = []() -> std::uint64_t {
+        constexpr auto text = Name.view();
+        if (text.size() > 7) return std::uint64_t{0};
+        auto packed = static_cast<std::uint64_t>(text.size() + 1) << 56;
+        for (std::size_t i = 0; i < text.size(); ++i)
+          packed |= std::uint64_t{static_cast<unsigned char>(text[i])}
+                    << (8 * i);
+        return packed;
+      }();
+      if (keys.empty() && small_keys.empty()) [[likely]] {
+        if constexpr (code != 0) {
+          // With the size in the high byte this is an exact identity for
+          // a key of up to seven bytes, not a hash or a sorted-key assumption.
+          for (std::size_t i = 0; i < const_key_count; ++i)
+            if (compact_keys[i] == code) return false;
+        } else {
+          for (std::size_t i = 0; i < const_key_count; ++i)
+            if (const_keys[i] == k) return false;
+        }
+        if (const_key_count < const_keys.size()) [[likely]] {
+          compact_keys[const_key_count] = code;
+          const_keys[const_key_count++] = k;
+          return true;
+        }
+        keys.reserve(32);
+        for (std::size_t i = 0; i < const_key_count; ++i)
+          keys.emplace(const_keys[i]);
+        const_key_count = 0;
+      }
+      return insert_key(k);
+    }
     auto insert_key(std::string_view k) -> bool {
       if (keys.empty()) {
+        for (std::size_t i = 0; i < const_key_count; ++i)
+          if (const_keys[i] == k) return false;
         for (const auto& existing : small_keys)
           if (existing == k) return false;
-        if (small_keys.size() < 16) {
+        if (const_key_count + small_keys.size() < 16) {
           small_keys.emplace_back(k);
           return true;
         }
         keys.reserve(32);
+        for (std::size_t i = 0; i < const_key_count; ++i)
+          keys.emplace(const_keys[i]);
+        const_key_count = 0;
         for (auto& existing : small_keys) keys.emplace(std::move(existing));
         small_keys.clear();
       }
@@ -40,6 +112,93 @@ class Writer
 
  public:
   explicit Writer(std::string& output) : Base(output) {}
+
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+  // Encode only proven native fields into a bounded suffix. A row becomes
+  // visible atomically; the normal writer diagnoses any unsupported row.
+  template <class Row>
+    requires(::hosq::detail::record_encode::is_record<Writer, Row, true>())
+  void write_records(std::span<const Row> rows) {
+    using Fields = decltype(::hosq::detail::as_tuple(rows.front()));
+    constexpr auto fixed = []<class... F>(std::type_identity<std::tuple<F...>>) {
+      if constexpr ((record_field_bound<F>() && ...) &&
+                    unique_record_keys<F...>())
+        return std::size_t{4} + (std::size_t{0} + ... + record_field_bound<F>());
+      else
+        return std::size_t{0};
+    }(std::type_identity<Fields>{});
+    if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
+    std::size_t index = 0;
+    while (!rows.empty()) {
+      if constexpr (fixed != 0 &&
+                    MaxOutput == std::numeric_limits<std::size_t>::max()) {
+        if (MaxDepth - depth_ >= 2) {
+          const auto start = this->output_.size();
+          const auto spare = this->output_.capacity() - start;
+          const auto remaining = this->output_.max_size() - start;
+          const auto goal =
+              std::min(rows.size(), std::size_t{64}) * (fixed + 192);
+          const auto room = std::min(std::max(spare, goal), remaining);
+          std::size_t count = 0;
+          const bool comma = frames_[depth_ - 1].count != 0;
+          if (room >= fixed) {
+            this->output_.resize_and_overwrite(
+                start + room, [&](char* data, std::size_t) noexcept {
+                  char* committed = data + start;
+                  const char* const end = committed + room;
+                  for (const Row& row : rows) {
+                    auto remain = static_cast<std::size_t>(end - committed);
+                    if (remain < fixed) break;
+                    auto extra = remain - fixed;
+                    auto* cur = committed;
+                    if (comma || count) {
+                      std::memcpy(cur, ", ", 2);
+                      cur += 2;
+                    }
+                    *cur++ = '{';
+                    const auto* first_key = cur;
+                    cur = append_record_fields(
+                        cur, extra, row, first_key,
+                        std::make_index_sequence<std::tuple_size_v<Fields>>{});
+                    if (!cur) break;
+                    *cur++ = '}';
+                    committed = cur;
+                    ++count;
+                  }
+                  return static_cast<std::size_t>(committed - data);
+                });
+          }
+          if (count != 0) {
+            frames_[depth_ - 1].count += count;
+            index += count;
+            rows = rows.subspan(count);
+            continue;
+          }
+        }
+      }
+      // Only a committed row updates the frame. The ordinary writer handles
+      // each unsupported row once, with its original offset and path.
+      if (!hosq::encode_at(
+              *this, [&] { return PathSegment::element(index); },
+              [&] {
+                return ::hosq::detail::encode_native_value(rows.front(), *this);
+              }))
+        return;
+      ++index;
+      rows = rows.subspan(1);
+    }
+    (void)::hosq::detail::encode_token(*this, TokenType::ArrayEnd);
+  }
+
+  template <class Row>
+  auto contains_record_output(std::span<const Row> rows) const noexcept -> bool {
+    if (rows.empty()) return false;
+    const auto less = std::less<const void*>{};
+    return !less(&this->output_, rows.data()) &&
+           less(&this->output_, rows.data() + rows.size());
+  }
+#endif
   auto check_string_size(std::size_t n) -> bool {
     if (n > MaxOutput)
       return this->fail(ErrorCode::output_too_large,
@@ -47,17 +206,118 @@ class Writer
     return true;
   }
   auto write_string(std::string_view value) -> bool {
-    if (!this->ready() || !this->valid_string(value)) return false;
+    if (!this->ready()) return false;
+    if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      if (value.size() <= kShortPlainBytes && depth_ != 0 &&
+          (frames_[depth_ - 1].array || !frames_[depth_ - 1].key) &&
+          short_plain_ascii(value)) [[likely]] {
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+        auto& frame = frames_[depth_ - 1];
+        const bool comma = frame.array && frame.count != 0;
+        const auto old_size = this->output_.size();
+        const auto suffix =
+            value.size() + 2 + (comma ? 2U : 0U) + (frame.root ? 1U : 0U);
+        if (suffix <= this->output_.capacity() - old_size &&
+            !this->aliases_output(value)) {
+          this->output_.resize_and_overwrite(
+              old_size + suffix,
+              [&](char* data, std::size_t) noexcept -> std::size_t {
+                auto* p = data + old_size;
+                if (comma) {
+                  *p++ = ',';
+                  *p++ = ' ';
+                }
+                *p++ = '"';
+                if (!value.empty()) {
+                  std::memcpy(p, value.data(), value.size());
+                  p += value.size();
+                }
+                *p++ = '"';
+                if (frame.root) *p++ = '\n';
+                return static_cast<std::size_t>(p - data);
+              });
+          frame.key = true;
+          ++frame.count;
+          return true;
+        }
+#endif
+        // Copy into the final spelling before punctuation can reallocate an
+        // output string overlapped by value. Prove ASCII and no escaping in
+        // one scan, then append the complete string in one operation.
+        // Every byte in the appended range is filled below.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
+        std::array<char, kShortPlainBytes + 2> quoted;
+        quoted[0] = '"';
+        if (!value.empty())
+          std::memcpy(quoted.data() + 1, value.data(), value.size());
+        quoted[value.size() + 1] = '"';
+        return before_value() &&
+               this->append({quoted.data(), value.size() + 2}) && after_value();
+      }
+    }
+    if (!this->valid_string(value)) return false;
     if (this->aliases_output(value)) [[unlikely]] {
       const std::string copy(value);
       return write_string_unaliased(copy);
     }
     return write_string_unaliased(value);
   }
+  template <StringLiteral Name>
+  HOSQ_ALWAYS_INLINE auto write_const_key() -> bool {
+    constexpr auto view = Name.view();
+    if (!this->ready() || !check_string_size(view.size())) [[unlikely]]
+      return false;
+    if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
+      return this->fail(ErrorCode::invalid_utf8,
+                        "writer string must be valid UTF-8");
+    }
+    if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key)
+        [[likely]] {
+      auto& f = frames_[depth_ - 1];
+      if (!f.template insert_const_key<Name>()) [[unlikely]]
+        return this->fail(ErrorCode::duplicate_member,
+                          "duplicate TOML output key");
+      constexpr bool plain = []() {
+        constexpr auto v = Name.view();
+        for (unsigned char c : v)
+          if (c < 0x20 || c == '"' || c == '\\' || c == 0x7f) return false;
+        return true;
+      }();
+      if constexpr (plain) {
+        static constexpr auto kQuotedEq = []() {
+          constexpr auto v = Name.view();
+          std::array<char, v.size() + 7> buf{};
+          buf[0] = ',';
+          buf[1] = ' ';
+          buf[2] = '"';
+          for (std::size_t i = 0; i < v.size(); ++i) buf[3 + i] = v[i];
+          buf[3 + v.size()] = '"';
+          buf[4 + v.size()] = ' ';
+          buf[5 + v.size()] = '=';
+          buf[6 + v.size()] = ' ';
+          return buf;
+        }();
+        if (!f.root && f.count) {
+          if (!append_literal_fragment<0>(kQuotedEq)) return false;
+        } else if (!append_literal_fragment<2>(kQuotedEq)) {
+          return false;
+        }
+      } else {
+        if (!f.root && f.count && !this->append(", ")) return false;
+        if (!this->append_toml_quoted(view) || !this->append(" = "))
+          return false;
+      }
+      f.key = false;
+      return true;
+    }
+    return write_string_unaliased(view);
+  }
   template <std::integral T>
     requires(!std::same_as<T, bool>)
-  auto write_number(T value) -> bool {
-    if (!this->ready()) return false;
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
+    if (!this->ready()) [[unlikely]]
+      return false;
     if constexpr (sizeof(T) > 8)
       return this->fail(ErrorCode::unsupported_type,
                         "TOML integers wider than 64 bits are unsupported");
@@ -67,38 +327,122 @@ class Writer
         return this->fail(ErrorCode::out_of_range,
                           "TOML integers must fit int64");
     }
-    std::array<char, 32> data{};
-    const auto result = std::to_chars(data.data(), data.data() + data.size(),
+    if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      if (depth_ != 0 && frames_[depth_ - 1].array &&
+          this->output_.max_size() - this->output_.size() >= 32) {
+        auto& f = frames_[depth_ - 1];
+        char line[32];
+        char* begin = line;
+        if (f.count != 0) {
+          *begin++ = ',';
+          *begin++ = ' ';
+        }
+        const auto end = std::to_chars(begin, line + sizeof(line),
+                                       static_cast<std::int64_t>(value))
+                             .ptr;
+        this->output_.append(line, static_cast<std::size_t>(end - line));
+        ++f.count;
+        return true;
+      }
+    }
+    char data[32];
+    const auto result = std::to_chars(data, data + sizeof(data),
                                       static_cast<std::int64_t>(value));
     return before_value() &&
-           this->append({data.data(),
-                         static_cast<std::size_t>(result.ptr - data.data())}) &&
+           this->append({data, static_cast<std::size_t>(result.ptr - data)}) &&
            after_value();
   }
+  template <std::signed_integral T>
+    requires(sizeof(T) <= sizeof(std::int64_t) &&
+             MaxOutput == std::numeric_limits<std::size_t>::max())
+  HOSQ_ALWAYS_INLINE auto write_number_array(std::span<const T> values) -> bool {
+    // Leave low headroom and invalid writer states on the regular path, whose
+    // incremental bytes and element error paths are observable.
+    constexpr std::size_t kElementBytes = std::numeric_limits<T>::digits10 + 4;
+    constexpr std::size_t kFramingBytes = 8;
+    const auto room = this->output_.max_size() - this->output_.size();
+    if (depth_ == 0 || depth_ >= MaxDepth || room < kFramingBytes ||
+        values.size() > (room - kFramingBytes) / kElementBytes) [[unlikely]] {
+      if (!hosq::detail::encode_token(*this, TokenType::ArrayBegin))
+        return false;
+      for (std::size_t i = 0; i < values.size(); ++i)
+        if (!hosq::encode_at(
+                *this, [&] { return PathSegment::element(i); },
+                [&] { return write_number(values[i]); }))
+          return false;
+      return hosq::detail::encode_token(*this, TokenType::ArrayEnd);
+    }
+
+    if (!this->ready() || !before_value()) [[unlikely]]
+      return false;
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+    const auto old_size = this->output_.size();
+    const auto spare = this->output_.capacity() - old_size;
+    const auto bound = values.size() * kElementBytes + 2;
+    if (bound <= spare) {
+      // The output buffer is already large enough. Fill one suffix and
+      // commit its actual length: there is no staging memcpy or extra
+      // reservation, and no per-item string size update.
+      this->output_.resize_and_overwrite(
+          old_size + bound,
+          [old_size, values](char* data,
+                             std::size_t capacity) noexcept -> std::size_t {
+            char* p = data + old_size;
+            char* const end = data + capacity;
+            *p++ = '[';
+            if (!values.empty()) {
+              p = write_integer_digits(p, end, values.front());
+              for (const T value : values.subspan(1)) {
+                *p++ = ',';
+                *p++ = ' ';
+                p = write_integer_digits(p, end, value);
+              }
+            }
+            *p++ = ']';
+            return static_cast<std::size_t>(p - data);
+          });
+      return after_value();
+    }
+#endif
+    char buf[768];
+    char* p = buf;
+    *p++ = '[';
+    bool first = true;
+    for (T value : values) {
+      if (p > buf + sizeof(buf) - kElementBytes - 1) {
+        this->output_.append(buf, static_cast<std::size_t>(p - buf));
+        p = buf;
+      }
+      if (!first) {
+        *p++ = ',';
+        *p++ = ' ';
+      }
+      first = false;
+      p = write_integer_digits(p, buf + sizeof(buf), value);
+    }
+    *p++ = ']';
+    this->output_.append(buf, static_cast<std::size_t>(p - buf));
+    return after_value();
+  }
   template <std::floating_point T>
-  auto write_number(T value) -> bool {
-    if (!this->ready()) return false;
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
+    if (!this->ready()) [[unlikely]]
+      return false;
     double converted;
     if (!this->binary_double(value, converted)) return false;
-    std::array<char, 128> data{};
-    const auto result =
-        std::to_chars(data.data(), data.data() + data.size() - 2, converted);
-    if (result.ec != std::errc{})
+    // Both formatters fill the exact prefix that we append.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
+    std::array<char, 128> data;
+    const auto* end = format_real(data.data(), converted);
+    if (!end)
       return this->fail(ErrorCode::conversion_error, "cannot format TOML float");
-    char* end = result.ptr;
-    const std::string_view text(data.data(),
-                                static_cast<std::size_t>(end - data.data()));
-    if (std::isfinite(converted) &&
-        text.find_first_of(".eE") == std::string_view::npos) {
-      *end++ = '.';
-      *end++ = '0';
-    }
     return before_value() &&
            this->append(
                {data.data(), static_cast<std::size_t>(end - data.data())}) &&
            after_value();
   }
-  auto write_boolean(bool value) -> bool {
+  HOSQ_ALWAYS_INLINE auto write_boolean(bool value) -> bool {
     return this->ready() && before_value() &&
            this->append(value ? "true" : "false") && after_value();
   }
@@ -141,19 +485,387 @@ class Writer
   }
 
  private:
+  template <class F>
+  using RecordField = ::hosq::detail::record_encode::record_field_t<F>;
+
+  template <class T>
+  static consteval auto record_scalar_bound() -> std::size_t {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value)
+      return record_scalar_bound<typename T::value_type>();
+    else if constexpr (std::same_as<T, std::string>)
+      return 2;
+    else if constexpr (std::same_as<T, bool>)
+      return 5;
+    else if constexpr (std::integral<T> && sizeof(T) <= 8)
+      return std::numeric_limits<T>::digits10 + 3;
+    else if constexpr (std::same_as<T, float> || std::same_as<T, double>)
+      return 131;
+    else
+      return 0;
+  }
+
+  template <class F>
+  static consteval auto record_field_bound() -> std::size_t {
+    using Field = RecordField<F>;
+    constexpr auto name = Field::key_literal.view();
+    for (const auto c : name)
+      if (c < 0x20 || c >= 0x7f || c == '"' || c == '\\') return 0;
+    constexpr auto bound =
+        ::hosq::detail::record_encode::RecordNumbers<
+            Writer, typename Field::value_type::encoder_type, true>::value
+            ? 2
+            : record_scalar_bound<typename Field::value_type::storage_type>();
+    return bound == 0 ? 0 : bound + name.size() + 7;
+  }
+
+  template <class... F>
+  static consteval auto unique_record_keys() -> bool {
+    constexpr std::array<std::string_view, sizeof...(F)> names{
+        RecordField<F>::key_literal.view()...};
+    for (std::size_t i = 0; i < names.size(); ++i)
+      for (std::size_t j = i + 1; j < names.size(); ++j)
+        if (names[i] == names[j]) return false;
+    return true;
+  }
+
+  template <class T>
+  static HOSQ_ALWAYS_INLINE auto append_record_scalar(char* cur,
+                                                      std::size_t& extra,
+                                                      const T& value) -> char* {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+      return value ? append_record_scalar(cur, extra, *value) : nullptr;
+    } else if constexpr (std::same_as<T, std::string>) {
+      if (value.size() > extra) return nullptr;
+      *cur++ = '"';
+      // TOML basic strings use the same UTF-8 and escape policy as JSON.
+      // A malformed value or a full window leaves the row uncommitted;
+      // the ordinary writer then reports its original error and offset.
+      using namespace ::hosq::json::string_codec;
+      const auto plain = copy_record_prefix(cur, value);
+      cur += plain;
+      extra -= plain;
+      if (plain != value.size()) {
+        const auto remaining = std::string_view(value).substr(plain);
+        auto* next = copy_escaped_tail(cur, remaining, extra);
+        if (!next) return nullptr;
+        extra -= static_cast<std::size_t>(next - cur);
+        cur = next;
+      }
+      *cur++ = '"';
+      return cur;
+    } else if constexpr (std::same_as<T, bool>) {
+      return value ? std::copy_n("true", 4, cur) : std::copy_n("false", 5, cur);
+    } else if constexpr (std::integral<T> && sizeof(T) <= 8) {
+      if constexpr (std::unsigned_integral<T> && sizeof(T) == 8)
+        if (value > std::numeric_limits<std::int64_t>::max()) return nullptr;
+      return write_integer_digits(cur, nullptr, value);
+    } else if constexpr (std::same_as<T, float> || std::same_as<T, double>) {
+      return format_real(cur, static_cast<double>(value));
+    } else {
+      return nullptr;
+    }
+  }
+
+  template <class T>
+  static HOSQ_ALWAYS_INLINE auto append_record_numbers(char* cur,
+                                                        std::size_t& extra,
+                                                        const T& value)
+      -> char* {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+      return value ? append_record_numbers(cur, extra, *value) : nullptr;
+    } else {
+      using I = typename T::value_type;
+      if constexpr (std::floating_point<I>) {
+        constexpr std::size_t width = 130;
+        if (value.size() > extra / width) return nullptr;
+        *cur++ = '[';
+        const char* const begin = cur;
+        for (const auto item : value) {
+          if (cur != begin) {
+            std::memcpy(cur, ", ", 2);
+            cur += 2;
+          }
+          cur = format_real(cur, static_cast<double>(item));
+          if (!cur) return nullptr;
+        }
+        extra -= static_cast<std::size_t>(cur - begin);
+        *cur++ = ']';
+        return cur;
+      } else if constexpr (!std::signed_integral<I>) {
+        return nullptr;
+      } else {
+        constexpr auto width = std::numeric_limits<I>::digits10 + 4;
+        if (value.size() > extra / width) return nullptr;
+        *cur++ = '[';
+        const char* const begin = cur;
+        if (!value.empty()) {
+          cur = write_integer_digits(cur, nullptr, value.front());
+          for (const auto i : std::span(value).subspan(1)) {
+            std::memcpy(cur, ", ", 2);
+            cur = write_integer_digits(cur + 2, nullptr, i);
+          }
+        }
+        extra -= static_cast<std::size_t>(cur - begin);
+        *cur++ = ']';
+        return cur;
+      }
+    }
+  }
+
+  template <class T>
+  static HOSQ_ALWAYS_INLINE auto append_record_field(char* cur,
+                                                     std::size_t& extra,
+                                                     const T& field,
+                                                     const char* first_key)
+      -> char* {
+    using F = RecordField<T>;
+    constexpr auto name = F::key_literal.view();
+    if constexpr (::hosq::detail::IsOmitAbsentField<F>::value)
+      if (!(*field).has_value()) return cur;
+    if (cur != first_key) {
+      std::memcpy(cur, ", ", 2);
+      cur += 2;
+    }
+    *cur++ = '"';
+    cur = std::copy_n(name.data(), name.size(), cur);
+    std::memcpy(cur, "\" = ", 4);
+    cur += 4;
+    if constexpr (::hosq::detail::record_encode::RecordNumbers<
+                      Writer, typename F::value_type::encoder_type, true>::value)
+      return append_record_numbers(cur, extra, *field);
+    else
+      return append_record_scalar(cur, extra, *field);
+  }
+
+  template <class Row, std::size_t... I>
+  static HOSQ_ALWAYS_INLINE auto append_record_fields(char* cur,
+                                                      std::size_t& extra,
+                                                      const Row& row,
+                                                      const char* first_key,
+                                                      std::index_sequence<I...>)
+      -> char* {
+    const auto fields = ::hosq::detail::as_tuple(row);
+    return ((cur = append_record_field(cur, extra, std::get<I>(fields),
+                                       first_key)) &&
+            ...)
+               ? cur
+               : nullptr;
+  }
+  template <std::size_t Skip, std::size_t N>
+  HOSQ_ALWAYS_INLINE auto append_literal_fragment(
+      const std::array<char, N>& literal) -> bool {
+    static_assert(Skip <= N);
+    constexpr auto bytes = N - Skip;
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+    if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      const auto old_size = this->output_.size();
+      if (bytes <= this->output_.capacity() - old_size) {
+        // The source is an independent, fixed-size compile-time key.
+        // This lets the compiler emit fixed-width copies into the suffix.
+        this->output_.resize_and_overwrite(
+            old_size + bytes,
+            [&literal, old_size](char* out,
+                                 std::size_t) noexcept -> std::size_t {
+              std::memcpy(out + old_size, literal.data() + Skip, bytes);
+              return old_size + bytes;
+            });
+        return true;
+      }
+    }
+#endif
+    return this->append({literal.data() + Skip, bytes});
+  }
+
+  static constexpr std::size_t kShortPlainBytes = 64;
+  static HOSQ_ALWAYS_INLINE auto short_plain_ascii(std::string_view value)
+      -> bool {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    while (value.size() >= 16) {
+      uint8x16_t bytes;
+      std::memcpy(&bytes, value.data(), sizeof(bytes));
+      const auto non_printable = vorrq_u8(vcltq_u8(bytes, vdupq_n_u8(0x20)),
+                                          vcgeq_u8(bytes, vdupq_n_u8(0x7f)));
+      const auto escapes = vorrq_u8(vceqq_u8(bytes, vdupq_n_u8('"')),
+                                    vceqq_u8(bytes, vdupq_n_u8('\\')));
+      if (vmaxvq_u8(vorrq_u8(non_printable, escapes)) != 0) return false;
+      value.remove_prefix(16);
+    }
+#endif
+    for (const char byte : value)
+      if (byte < 0x20 || byte >= 0x7f || byte == '"' || byte == '\\')
+        return false;
+    return true;
+  }
+
+  static inline auto format_real(char* out, double value) -> char* {
+    if (auto* end = write_short_eighths(out, value)) return end;
+    const auto result =
+        std::to_chars(out, out + 126, value);
+    if (result.ec != std::errc{})
+      return nullptr;
+    char* end = result.ptr;
+    // A non-integral binary64 value cannot roundtrip from an integer-only
+    // decimal spelling. Only integral, finite values can need '.0'.
+    if (std::isfinite(value) && std::trunc(value) == value &&
+        (std::abs(value) < 10'000 ||
+         std::string_view(out,
+                          static_cast<std::size_t>(end - out))
+                 .find_first_of("eE") == std::string_view::npos)) {
+      *end++ = '.';
+      *end++ = '0';
+    }
+    return end;
+  }
+
+  // In this magnitude range a fixed spelling is no longer than a scientific
+  // spelling. The exact decimal of a multiple of one eighth has at most
+  // three fractional digits, and any shorter unequal decimal is many ULPs
+  // away. The spellings thus match general shortest to_chars plus TOML '.0'.
+  static HOSQ_ALWAYS_INLINE auto write_short_eighths(char* out, double value)
+      -> char* {
+    constexpr double kLimit = 10'000;
+    if (!(value > -kLimit && value < kLimit)) [[unlikely]]
+      return nullptr;
+    const double scaled = value * 8;
+    const auto eighths = static_cast<std::int32_t>(scaled);
+    if (static_cast<double>(eighths) != scaled) [[unlikely]]
+      return nullptr;
+    if (std::signbit(value)) *out++ = '-';
+    const auto magnitude =
+        static_cast<std::uint32_t>(eighths < 0 ? -eighths : eighths);
+    out = write_integer_digits(out, out + 8, magnitude >> 3);
+    constexpr std::array<std::string_view, 8> fractions{
+        ".0", ".125", ".25", ".375", ".5", ".625", ".75", ".875"};
+    const auto fraction = fractions[magnitude & 7];
+    std::memcpy(out, fraction.data(), fraction.size());
+    return out + fraction.size();
+  }
+
+  static HOSQ_ALWAYS_INLINE void decimal_pair(char* out, std::uint32_t v) {
+    std::memcpy(out, ::hosq::detail::decimal_digit_pairs.data() + v * 2, 2);
+  }
+  static HOSQ_ALWAYS_INLINE void decimal_block4(char* out, std::uint32_t v) {
+    const auto high = v / 100;
+    decimal_pair(out, high);
+    decimal_pair(out + 2, v - high * 100);
+  }
+  static HOSQ_ALWAYS_INLINE void decimal_block8(char* out, std::uint32_t v) {
+    const auto high = v / 10'000;
+    decimal_block4(out, high);
+    decimal_block4(out + 4, v - high * 10'000);
+  }
+  static HOSQ_ALWAYS_INLINE auto first_decimal_block(char* out, std::uint32_t v)
+      -> char* {
+    if (v >= 10'000) {
+      const auto high = v / 10'000;
+      out = leading_decimal4(out, high);
+      decimal_block4(out, v - high * 10'000);
+      return out + 4;
+    }
+    return leading_decimal4(out, v);
+  }
+  static HOSQ_ALWAYS_INLINE auto leading_decimal4(char* out, std::uint32_t v)
+      -> char* {
+    if (v >= 100) {
+      const auto high = v / 100;
+      if (high < 10) {
+        *out++ = static_cast<char>('0' + high);
+      } else {
+        decimal_pair(out, high);
+        out += 2;
+      }
+      decimal_pair(out, v - high * 100);
+      return out + 2;
+    }
+    if (v < 10) {
+      *out++ = static_cast<char>('0' + v);
+      return out;
+    }
+    decimal_pair(out, v);
+    return out + 2;
+  }
+  // Separate the non-padded leading group from one or two fixed-width
+  // 10^8 tails. Constant divisors are lowered by the target compiler.
+  // Form the magnitude in unsigned space, including INT64_MIN.
+  template <std::integral T>
+  static HOSQ_ALWAYS_INLINE auto write_integer_digits(char* out, char*, T v)
+      -> char* {
+    using U = std::make_unsigned_t<T>;
+    auto magnitude = static_cast<U>(v);
+    if constexpr (std::signed_integral<T>) {
+      if (v < 0) {
+        *out++ = '-';
+        magnitude = static_cast<U>(U{0} - magnitude);
+      }
+    }
+    if constexpr (sizeof(T) <= 2) {
+      return first_decimal_block(out, static_cast<std::uint32_t>(magnitude));
+    }
+    constexpr auto kBlock =
+        std::conditional_t<(sizeof(U) <= 4), std::uint32_t, std::uint64_t>{
+            100'000'000};
+    if (magnitude < kBlock)
+      return first_decimal_block(out, static_cast<std::uint32_t>(magnitude));
+
+    const auto high = magnitude / kBlock;
+    const auto tail = static_cast<std::uint32_t>(magnitude - high * kBlock);
+    if constexpr (sizeof(T) <= 4) {
+      out = leading_decimal4(out, static_cast<std::uint32_t>(high));
+    } else if (high < kBlock) {
+      out = first_decimal_block(out, static_cast<std::uint32_t>(high));
+    } else {
+      const auto leading = static_cast<std::uint32_t>(high / kBlock);
+      out = leading_decimal4(out, leading);
+      decimal_block8(out, static_cast<std::uint32_t>(high - leading * kBlock));
+      out += 8;
+    }
+    decimal_block8(out, tail);
+    return out + 8;
+  }
+  auto append_toml_escaped(std::string_view value, std::size_t plain)
+      -> bool {
+    constexpr std::size_t kMaxStagedInput = 512;
+    if (value.size() > kMaxStagedInput) return Base::append_quoted_string(value);
+    // The caller has validated UTF-8 and ruled out aliasing. Stage the whole
+    // fragment so an output-limit error leaves the same partial output.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
+    std::array<char, kMaxStagedInput * 6 + 2> scratch;
+    scratch[0] = '"';
+    if (plain != 0) std::memcpy(scratch.data() + 1, value.data(), plain);
+    auto* last = ::hosq::json::string_codec::copy_escaped_tail(
+        scratch.data() + 1 + plain, value.substr(plain),
+        scratch.size() - plain - 2);
+    if (!last) return Base::append_quoted_string(value);
+    *last++ = '"';
+    return this->append(
+        {scratch.data(), static_cast<std::size_t>(last - scratch.data())});
+  }
+  auto append_toml_quoted(std::string_view value) -> bool {
+    for (std::size_t i = 0; i < value.size(); ++i) {
+      const auto c = static_cast<unsigned char>(value[i]);
+      if (c < 0x20 || c == '"' || c == '\\' || c == 0x7f)
+        return append_toml_escaped(value, i);
+    }
+    if (!this->room(value.size() + 2)) return false;
+    this->output_.push_back('"');
+    this->output_.append(value);
+    this->output_.push_back('"');
+    return true;
+  }
   auto write_string_unaliased(std::string_view value) -> bool {
-    if (!frames_.empty() && !frames_.back().array && frames_.back().key) {
-      auto& f = frames_.back();
+    if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
+      auto& f = frames_[depth_ - 1];
       if (!f.insert_key(value))
         return this->fail(ErrorCode::duplicate_member,
                           "duplicate TOML output key");
       if (!f.root && f.count && !this->append(", ")) return false;
-      if (!this->append_quoted_string(value) || !this->append(" = "))
+      if (!this->append_toml_quoted(value) || !this->append(" = "))
         return false;
       f.key = false;
       return true;
     }
-    return before_value() && this->append_quoted_string(value) && after_value();
+    return before_value() && this->append_toml_quoted(value) && after_value();
   }
   auto invalid_temporal() -> bool {
     return this->fail(ErrorCode::out_of_range,
@@ -163,40 +875,41 @@ class Writer
     return before_value() && this->append(text) && after_value();
   }
   friend Base;
-  void write_structure(TokenType type) {
+  HOSQ_ALWAYS_INLINE void write_structure(TokenType type) {
     if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
-      if (frames_.size() >= MaxDepth) {
+      if (depth_ >= MaxDepth) [[unlikely]] {
         this->fail(ErrorCode::depth_limit_exceeded, "TOML writer depth");
         return;
       }
       const bool array = type == TokenType::ArrayBegin;
-      const bool root = frames_.empty();
+      const bool root = depth_ == 0;
       if (root) {
         if (root_ || array) {
           this->fail(ErrorCode::unsupported_type, "TOML root must be one table");
           return;
         }
-      } else if (!before_value() || !this->append(array ? "[" : "{"))
+      } else if (!before_value() || !this->byte(array ? '[' : '{'))
         return;
-      frames_.push_back(Frame{array, root, true, 0, {}, {}});
+      if (depth_ == frames_.size()) frames_.emplace_back();
+      frames_[depth_++].reset(array, root);
       return;
     }
     if (type == TokenType::ObjectEnd || type == TokenType::ArrayEnd) {
       const bool array = type == TokenType::ArrayEnd;
-      if (frames_.empty() || frames_.back().array != array ||
-          (!array && !frames_.back().key)) {
+      if (depth_ == 0 || frames_[depth_ - 1].array != array ||
+          (!array && !frames_[depth_ - 1].key)) [[unlikely]] {
         this->fail(ErrorCode::invalid_state,
                    "mismatched or incomplete TOML container");
         return;
       }
-      const bool root = frames_.back().root;
-      if (!root && !this->append(array ? "]" : "}")) return;
-      frames_.pop_back();
+      const bool root = frames_[depth_ - 1].root;
+      if (!root && !this->byte(array ? ']' : '}')) return;
+      --depth_;
       (void)after_value();
       return;
     }
     if (type == TokenType::End) {
-      if (!root_ || !frames_.empty()) {
+      if (!root_ || depth_ != 0) [[unlikely]] {
         this->fail(ErrorCode::invalid_state, "unfinished TOML document");
         return;
       }
@@ -207,37 +920,55 @@ class Writer
   }
 
  private:
-  auto before_value() -> bool {
-    if (frames_.empty())
+  HOSQ_ALWAYS_INLINE auto before_value() -> bool {
+    if (depth_ == 0) [[unlikely]]
       return this->fail(ErrorCode::unsupported_type,
                         "TOML root must be a table");
-    const auto& f = frames_.back();
-    if (!f.array && f.key)
+    const auto& f = frames_[depth_ - 1];
+    if (!f.array && f.key) [[unlikely]]
       return this->fail(ErrorCode::type_mismatch,
                         "TOML object key must be a string");
     if (f.array && f.count) return this->append(", ");
     return true;
   }
-  auto after_value() -> bool {
-    if (frames_.empty()) {
+  HOSQ_ALWAYS_INLINE auto after_value() -> bool {
+    if (depth_ == 0) {
       root_ = true;
       return true;
     }
-    auto& f = frames_.back();
+    auto& f = frames_[depth_ - 1];
     f.key = true;
     ++f.count;
-    if (f.root) return this->append("\n");
+    if (f.root) return this->byte('\n');
     return true;
   }
   std::vector<Frame> frames_;
+  std::size_t depth_ = 0;
   bool root_ = false;
 };
 }  // namespace hosq::toml
 namespace hosq {
 template <std::size_t D, std::size_t O>
 struct WriterTraits<toml::Writer<D, O>> {
+  using native_record_traits = WriterTraits;
   static constexpr Format format = Format::toml;
   static constexpr bool is_binary_format = false;
+  template <StringLiteral Name>
+  static HOSQ_ALWAYS_INLINE auto write_key(toml::Writer<D, O>& writer) -> bool {
+    return writer.template write_const_key<Name>();
+  }
 };
 static_assert(WriterConcept<toml::Writer<>>);
 }  // namespace hosq
+
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+namespace hosq::ext {
+template <std::size_t D, auto Step>
+  requires ::hosq::detail::semantic_record::RecordStep<std::remove_cvref_t<decltype(Step)>>
+struct EncodePipeline<toml::Writer<D>, Pipeline<Step>>
+    : ::hosq::detail::semantic_record::EncodeStep<toml::Writer<D>, Step> {
+  using default_pipeline = EncodePipeline;
+};
+}  // namespace hosq::ext
+#endif

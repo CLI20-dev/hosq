@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -19,67 +20,60 @@
 #include "hosq/pipeline/typed_decode.hh"
 
 namespace hosq::cbor::detail {
-inline auto load_be(const unsigned char* p, unsigned n) noexcept
-    -> std::uint64_t {
-  if constexpr (std::endian::native == std::endian::little) {
-    if (n == 1) return *p;
-    if (n == 2) {
-      std::uint16_t v;
-      std::memcpy(&v, p, 2);
-      return static_cast<std::uint16_t>((v >> 8) | (v << 8));
-    }
-    if (n == 4) {
-      std::uint32_t v;
-      std::memcpy(&v, p, 4);
-      return ((v & 0x000000ffU) << 24) | ((v & 0x0000ff00U) << 8) |
-             ((v & 0x00ff0000U) >> 8) | ((v & 0xff000000U) >> 24);
-    }
-    if (n == 8) {
-      std::uint64_t v;
-      std::memcpy(&v, p, 8);
-      return ((v & 0x00000000000000ffULL) << 56) |
-             ((v & 0x000000000000ff00ULL) << 40) |
-             ((v & 0x0000000000ff0000ULL) << 24) |
-             ((v & 0x00000000ff000000ULL) << 8) |
-             ((v & 0x000000ff00000000ULL) >> 8) |
-             ((v & 0x0000ff0000000000ULL) >> 24) |
-             ((v & 0x00ff000000000000ULL) >> 40) |
-             ((v & 0xff00000000000000ULL) >> 56);
-    }
-  }
-  std::uint64_t v = 0;
-  for (unsigned i = 0; i < n; ++i) v = (v << 8) | p[i];
-  return v;
-}
+using ::hosq::detail::wire_integer::load_be;
 
 // RFC 8949 Appendix D half-precision IEEE-754 float16 decode.
-inline auto decode_half(std::uint16_t half) noexcept -> double {
-  const int exp = (half >> 10) & 0x1f;
-  const int mant = half & 0x3ff;
-  double val = 0.0;
-  if (exp == 0) {
-    val = std::ldexp(static_cast<double>(mant), -24);
-  } else if (exp != 31) {
-    val = std::ldexp(static_cast<double>(mant + 1024), exp - 25);
-  } else {
-    val = mant == 0 ? std::numeric_limits<double>::infinity()
-                    : std::numeric_limits<double>::quiet_NaN();
+[[gnu::noinline]] inline auto decode_half(std::uint16_t half) noexcept -> double {
+  const unsigned exponent = (half >> 10) & 31;
+  const unsigned fraction = half & 1023;
+  const auto sign = static_cast<std::uint64_t>(half >> 15) << 63;
+  if (exponent == 0) {
+    // The smallest binary16 subnormal is exactly 2^-24.
+    const double value = static_cast<double>(fraction) * 0x1p-24;
+    return sign ? -value : value;
   }
-  return (half & 0x8000u) ? -val : val;
+  // Widen a normal by rebiasing its exponent (1023 - 15). Preserve the
+  // existing canonical quiet NaN and its sign, rather than its payload.
+  const auto magnitude = exponent == 31
+      ? std::bit_cast<std::uint64_t>(fraction == 0
+                                        ? std::numeric_limits<double>::infinity()
+                                        : std::numeric_limits<double>::quiet_NaN())
+      : (static_cast<std::uint64_t>(exponent + 1008) << 52) |
+            (static_cast<std::uint64_t>(fraction) << 42);
+  return std::bit_cast<double>(sign | magnitude);
 }
 
-inline auto read_arg(const unsigned char*& p, const unsigned char* end,
-                     unsigned ai, std::uint64_t& arg) noexcept -> bool {
+HOSQ_ALWAYS_INLINE auto read_arg(const unsigned char*& p,
+                                 const unsigned char* end, unsigned ai,
+                                 std::uint64_t& arg) noexcept -> bool {
   if (ai < 24) {
     arg = ai;
     return true;
   }
-  if (ai > 27) return false;
-  const unsigned w = 1u << (ai - 24);
-  if (static_cast<std::size_t>(end - p) < w) return false;
-  arg = load_be(p, w);
-  p += w;
-  return true;
+  const auto available = end - p;
+  switch (ai) {
+    case 24:
+      if (available < 1) return false;
+      arg = *p++;
+      return true;
+    case 25:
+      if (available < 2) return false;
+      arg = load_be(p, 2);
+      p += 2;
+      return true;
+    case 26:
+      if (available < 4) return false;
+      arg = load_be(p, 4);
+      p += 4;
+      return true;
+    case 27:
+      if (available < 8) return false;
+      arg = load_be(p, 8);
+      p += 8;
+      return true;
+    default:
+      return false;
+  }
 }
 
 inline auto read_string_span(const unsigned char*& p, const unsigned char* end,
@@ -98,33 +92,45 @@ inline auto read_string_span(const unsigned char*& p, const unsigned char* end,
   return true;
 }
 
-template <class T>
-inline auto read_int_local(const unsigned char*& p, const unsigned char* end,
-                           T& out) noexcept -> bool {
+template <std::integral T>
+HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
+                                       const unsigned char* end, T& out) noexcept
+    -> bool {
   if (p >= end) return false;
   const unsigned ib = *p;
+  // Negative integer encodings cannot fit an unsigned destination.
+  constexpr unsigned major_limit = std::signed_integral<T> ? 2u : 1u;
+  if (ib >= (major_limit << 5)) return false;
   const unsigned major = ib >> 5;
   const unsigned ai = ib & 31;
-  if (major != 0 && major != 1) return false;
+  if constexpr (std::signed_integral<T> &&
+                std::numeric_limits<T>::digits >= 16) {
+    // Wider signed destinations can consume a 16-bit CBOR argument directly:
+    // both arg and -1 - arg are representable for any 16-bit argument.
+    if (ai == 25) {
+      if (end - p < 3) return false;
+      const auto arg = static_cast<T>(load_be(p + 1, 2));
+      out = static_cast<T>(major == 0 ? arg : -1 - arg);
+      p += 3;
+      return true;
+    }
+  }
   const unsigned char* q = p + 1;
   std::uint64_t arg = 0;
   if (!read_arg(q, end, ai, arg)) return false;
-  if (major == 0) {
-    if (!std::in_range<T>(arg)) return false;
-    out = static_cast<T>(arg);
-    p = q;
-    return true;
-  }
-  if (arg > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
-    return false;
-  const std::int64_t v = -1 - static_cast<std::int64_t>(arg);
-  if (!std::in_range<T>(v)) return false;
-  out = static_cast<T>(v);
+  // Major type 1 encodes -1 - arg, so signed positive and negative
+  // destinations share the same maximum representable argument.
+  if (!std::in_range<T>(arg)) return false;
+  const auto magnitude = static_cast<T>(arg);
+  if constexpr (std::signed_integral<T>)
+    out = static_cast<T>(major == 0 ? magnitude : -1 - magnitude);
+  else
+    out = magnitude;
   p = q;
   return true;
 }
 
-inline auto read_double_local(const unsigned char*& p, const unsigned char* end,
+HOSQ_ALWAYS_INLINE auto read_double_local(const unsigned char*& p, const unsigned char* end,
                               double& out) noexcept -> bool {
   if (p >= end) return false;
   const unsigned ib = *p;
@@ -295,6 +301,29 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
  public:
   using ::hosq::detail::NativeReaderAccess::read_semantic;
 
+  // A definite sequence of records supplies the common map header directly.
+  // All tags, other element types, and exceptional boundaries use
+  // next_token_impl.
+  template <Expect E>
+    requires(E == Expect::next_element_or_end)
+  HOSQ_ALWAYS_INLINE auto next_token_impl(state_type& s) const -> bool {
+    if (!s.failure && !s.frames.empty() && s.frames.size() < MaxDepth &&
+        s.pos < s.input.size()) {
+      const auto ib = static_cast<unsigned char>(s.input[s.pos]);
+      auto& frame = s.frames.back();
+      if (ib >= 0xa0 && ib <= 0xb7 && frame.end == TokenType::ArrayEnd &&
+          frame.remaining && frame.remaining != indefinite_remaining) {
+        --frame.remaining;
+        s.scalar = {};
+        s.started = true;
+        s.token = {s.pos++, 1, TokenType::ObjectBegin, 0};
+        s.frames.emplace_back(::hosq::detail::NativeFrame::counted(
+            TokenType::ObjectEnd, 2u * (ib - 0xa0u)));
+        return true;
+      }
+    }
+    return next_token_impl(s);
+  }
   auto next_token_impl(state_type& s) const -> bool {
     using C = ::hosq::detail::NativeContext;
     if (s.failure) return false;
@@ -417,8 +446,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           return fail(s, ErrorCode::invalid_length, "CBOR map count overflow");
         rem = map ? n * 2ULL : n;
       }
-      s.frames.push_back(
-          {map ? TokenType::ObjectEnd : TokenType::ArrayEnd, rem});
+      s.frames.push_back(::hosq::detail::NativeFrame::counted(
+          map ? TokenType::ObjectEnd : TokenType::ArrayEnd, rem));
       s.token = {start, s.pos - start,
                  map ? TokenType::ObjectBegin : TokenType::ArrayBegin, 0};
       return true;
@@ -472,6 +501,23 @@ template <std::size_t N>
 struct DecodeNumber<cbor::Reader<N>> : detail::NativeDecodeNumber {};
 template <std::size_t N>
 struct DecodeNumberInto<cbor::Reader<N>> : detail::NativeDecodeNumberInto {};
+template <std::size_t N, class Element>
+struct DecodeArraySizeHint<cbor::Reader<N>, Element> {
+  [[nodiscard]] auto operator()(
+      const typename cbor::Reader<N>::state_type& s) const -> std::size_t {
+    if (s.failure || s.frames.empty() || s.token.type != TokenType::ArrayBegin)
+      return 0;
+    const auto& f = s.frames.back();
+    if (f.end != TokenType::ArrayEnd || f.remaining > s.input.size() - s.pos)
+      return 0;
+    // Never speculatively allocate an arbitrary amount on an unverified count.
+    constexpr auto byte_limit = std::size_t{1024} * 1024;
+    constexpr std::size_t count_limit = byte_limit / sizeof(Element);
+    return f.remaining <= count_limit ? static_cast<std::size_t>(f.remaining)
+                                      : count_limit;
+  }
+};
+
 template <std::size_t N>
 struct DecodeBoolean<cbor::Reader<N>> : detail::NativeDecodeBoolean {};
 template <std::size_t N>
@@ -538,10 +584,70 @@ struct EntryInput<cbor::Reader<N>> {
   using State = typename Reader::state_type;
 
   template <class Value>
-  static auto try_decode_local(Value& value, const unsigned char*& p,
-                               const unsigned char* end) -> bool {
+  static HOSQ_ALWAYS_INLINE auto try_decode_local(Value& value,
+                                                  const unsigned char*& p,
+                                                  const unsigned char* end,
+                                                  std::size_t depth) -> bool {
     using Dec = typename Value::decoder_type;
     using Storage = typename Value::storage_type;
+    if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
+      std::string_view sv;
+      if (!cbor::detail::read_string_span(p, end, sv)) return false;
+      if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
+      if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once) {
+        if (value.value().has_value()) return false;
+        value.value().emplace(sv.data(), sv.size());
+      } else {
+        value.value().assign(sv.data(), sv.size());
+      }
+      return true;
+    } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
+      using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
+      using ElemT = typename ArrayInfo::info::elem_type;
+      constexpr bool is_float = ArrayInfo::info::floating;
+      if (depth >= N || p >= end) return false;
+      const unsigned ib = *p;
+      if ((ib >> 5) != 4u) return false;
+      if (ib == 0x80) {
+        if constexpr (ArrayInfo::is_once) {
+          if (value.value().has_value()) return false;
+          value.value().emplace();
+        } else {
+          value.value() = std::vector<ElemT>{};
+        }
+        ++p;
+        return true;
+      }
+      const unsigned ai = ib & 31u;
+      if (ai == 31u) return false;
+      const unsigned char* cur = p + 1;
+      std::uint64_t len = 0;
+      if (!cbor::detail::read_arg(cur, end, ai, len)) return false;
+      if (len > static_cast<std::uint64_t>(end - cur)) return false;
+      // A definite array has proven capacity: decode into the sized scratch
+      // vector without a push_back capacity branch for every scalar.
+      std::vector<ElemT> vec(static_cast<std::size_t>(len));
+      for (auto& element : vec) {
+        if constexpr (is_float) {
+          if constexpr (std::same_as<ElemT, double>) {
+            if (!cbor::detail::read_double_local(cur, end, element))
+              return false;
+          } else {
+            return false;
+          }
+        } else {
+          if (!cbor::detail::read_int_local(cur, end, element)) return false;
+        }
+      }
+      if constexpr (ArrayInfo::is_once) {
+        if (value.value().has_value()) return false;
+        value.value().emplace(std::move(vec));
+      } else {
+        value.value() = std::move(vec);
+      }
+      p = cur;
+      return true;
+    }
     if constexpr (decode::detail::Number<Storage>) {
       if constexpr (std::same_as<Dec,
                                  Pipeline<scan::detail::ScanScalar{},
@@ -598,17 +704,6 @@ struct EntryInput<cbor::Reader<N>> {
         if (value.value().has_value()) return false;
         value.value().emplace(v);
         return true;
-      } else if constexpr (std::same_as<Dec,
-                                        Pipeline<scan::detail::ScanScalar{},
-                                                 decode::detail::ScalarCodecImpl<
-                                                     std::string>{},
-                                                 store::detail::OnceImpl{}>>) {
-        std::string_view sv;
-        if (!cbor::detail::read_string_span(p, end, sv)) return false;
-        if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
-        if (value.value().has_value()) return false;
-        value.value().emplace(sv.data(), sv.size());
-        return true;
       } else if constexpr (std::same_as<
                                Dec, Pipeline<scan::detail::ScanScalar{},
                                              decode::detail::TypedBooleanImpl{},
@@ -656,7 +751,7 @@ struct EntryInput<cbor::Reader<N>> {
         if constexpr (std::is_void_v<decltype(val.decode(
                           std::declval<Ctx&>()))>) {
           const auto* saved = p;
-          if (try_decode_local(val, p, end)) return;
+          if (try_decode_local(val, p, end, s.frames.size())) return;
           p = saved;
           s.pos = static_cast<std::size_t>(p - base);
           s.frames.back().remaining = rem + 1;
@@ -726,6 +821,97 @@ struct EntryInput<cbor::Reader<N>> {
         s.frames.back().remaining = rem + 2;
         return false;
       }
+    }
+    if (rem == 0) {
+      s.pos = static_cast<std::size_t>(p - base);
+      s.frames.pop_back();
+      s.token = {s.pos, 0, TokenType::ObjectEnd, 0};
+      return true;
+    }
+    s.pos = static_cast<std::size_t>(p - base);
+    s.frames.back().remaining = rem;
+    return false;
+  }
+
+  template <class... Entries, class Fallback>
+  auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
+                              State& s, Fallback& fallback) const -> bool {
+    if (s.failure || s.frames.empty() ||
+        s.frames.back().end != TokenType::ObjectEnd)
+      return false;
+    if (s.frames.back().remaining == std::numeric_limits<std::uint64_t>::max()) {
+      (void)std::apply(
+          [&](auto&... entry) -> bool { return (fallback(entry) && ...); },
+          entries);
+      return false;
+    }
+    const auto* base = reinterpret_cast<const unsigned char*>(s.input.data());
+    const auto* p = base + s.pos;
+    const auto* end = base + s.input.size();
+    std::uint64_t rem = s.frames.back().remaining;
+    const std::size_t depth = s.frames.size();
+    std::size_t consumed = 0;
+    auto take_native = [&]<class Entry>(Entry& entry)
+                           HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      using RawEntry = std::remove_cvref_t<Entry>;
+      if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
+        constexpr auto key = RawEntry::key_literal.view();
+        const auto* key_start = p;
+        bool key_matched = false;
+        if constexpr (key.size() <= 23) {
+          // Compare the canonical short-string header and contents together.
+          static constexpr auto wire_key = [] {
+            constexpr auto name = RawEntry::key_literal.view();
+            std::array<unsigned char, name.size() + 1> bytes{};
+            bytes[0] = static_cast<unsigned char>(0x60 + name.size());
+            std::copy(name.begin(), name.end(), bytes.begin() + 1);
+            return bytes;
+          }();
+          if (static_cast<std::size_t>(end - p) >= wire_key.size() &&
+              std::memcmp(p, wire_key.data(), wire_key.size()) == 0) {
+            p += 1 + key.size();
+            key_matched = true;
+          }
+        } else {
+          std::string_view ksv;
+          if (cbor::detail::read_string_span(p, end, ksv) && ksv == key) {
+            key_matched = true;
+          }
+        }
+        if (key_matched) {
+          auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
+          if (try_decode_local(val, p, end, depth)) {
+            ++consumed;
+            return true;
+          }
+        }
+        p = key_start;
+      }
+      return false;
+    };
+    // Only the verified prefix is committed. After a mismatch the original
+    // decoder resumes at the first unread key, never repeating field effects.
+    bool complete = false;
+    if (rem >= 2 * sizeof...(Entries)) {
+      complete = std::apply(
+          [&](auto&... entry) { return (take_native(entry) && ...); }, entries);
+      rem -= 2 * consumed;
+    }
+    if (!complete) {
+      s.pos = static_cast<std::size_t>(p - base);
+      s.frames.back().remaining = rem;
+      const auto resume = [&](auto& entry) {
+        if (consumed) {
+          --consumed;
+          return true;
+        }
+        return fallback(entry) && !s.failure;
+      };
+      if (!std::apply([&](auto&... entry) { return (resume(entry) && ...); },
+                      entries))
+        return false;
+      rem = s.frames.back().remaining;
+      p = base + s.pos;
     }
     if (rem == 0) {
       s.pos = static_cast<std::size_t>(p - base);

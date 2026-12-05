@@ -145,7 +145,7 @@ inline auto format_json_real(char* first, char* last, double value)
 }
 
 template <class T, class W>
-auto encode_native_value(const T& value, W& writer) -> bool {
+HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
   using V = std::remove_cvref_t<T>;
   if (::hosq::detail::writer_error(writer)) return false;
   if constexpr (IsEncodeOptional<V>::value) {

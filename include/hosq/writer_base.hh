@@ -7,6 +7,7 @@
 #include <string_view>
 #include <type_traits>
 
+#include "hosq/detail/compiler.hh"
 #include "hosq/error.hh"
 #include "hosq/reader_base.hh"
 
@@ -80,16 +81,10 @@ auto mapping_key_segment(const K& key, std::size_t ordinal) -> PathSegment {
   else
     return PathSegment::key_at(ordinal);
 }
-}  // namespace detail
-
-/// Encode one child. A failed operation contributes its location as it
-/// unwinds. Custom writers may opt in with append_error_parent(PathSegment).
-template <class W, class Location, class Operation>
-auto encode_at(W& writer, Location location, Operation encode) -> bool {
-  if (detail::writer_error(writer)) return false;
-  const bool ok = encode();
+template <class W, class Location>
+HOSQ_COLD_NOINLINE auto encode_at_failed(W& writer, Location&& location)
+    -> bool {
   if (!detail::writer_error(writer)) {
-    if (ok) return true;
     std::size_t offset = 0;
     if constexpr (requires { writer.output().size(); })
       offset = writer.output().size();
@@ -100,6 +95,20 @@ auto encode_at(W& writer, Location location, Operation encode) -> bool {
   if constexpr (requires { writer.append_error_parent(location()); })
     writer.append_error_parent(location());
   return false;
+}
+}  // namespace detail
+
+/// Encode one child. A failed operation contributes its location as it
+/// unwinds. Custom writers may opt in with append_error_parent(PathSegment).
+template <class W, class Location, class Operation>
+HOSQ_ALWAYS_INLINE auto encode_at(W& writer, Location location, Operation encode)
+    -> bool {
+  if (detail::writer_error(writer)) [[unlikely]]
+    return false;
+  const bool ok = encode();
+  if (ok && !detail::writer_error(writer)) [[likely]]
+    return true;
+  return detail::encode_at_failed(writer, location);
 }
 
 namespace detail {

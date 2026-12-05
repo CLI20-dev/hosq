@@ -3,10 +3,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 
-#include "hosq/json/compact_writer.hh"
+#include "hosq/json/writer.hh"
 
 using namespace std::string_view_literals;
 
@@ -572,4 +573,48 @@ TEST(CompactWriterError, DepthLimitExceeded) {
   ASSERT_TRUE(w.error().has_error());
   EXPECT_EQ(w.error().code, EC::depth_limit_exceeded);
   EXPECT_EQ(w.error().kind(), hosq::ErrorKind::limit);
+}
+
+TEST(CompactWriterValid, RecordStringBlockMatchesScalarAtBoundaries) {
+  using hosq::json::string_codec::copy_escaped_tail;
+  auto check = [&](const std::string& input) {
+    // The source and destination are distinct, just as for the writer's
+    // uncommitted output window; neither allocation supplies trailing padding.
+    auto src = std::make_unique<char[]>(input.size());
+    std::copy(input.begin(), input.end(), src.get());
+    std::string reference;
+    CW ordinary(reference);
+    const bool valid = hosq::WriterTraits<CW>::write_string(ordinary, input) &&
+                       wr_end(ordinary);
+    const auto max = input.size() * 6;
+    for (std::size_t room : {std::size_t{0}, std::size_t{47}, std::size_t{48},
+                             input.size(), input.size() + 8, max}) {
+      auto dest = std::make_unique<char[]>(room);
+      auto* end = copy_escaped_tail(dest.get(), {src.get(), input.size()}, room);
+      if (!end) {
+        if (room >= max) EXPECT_FALSE(valid);
+        continue;  // A tight window can return to the ordinary writer.
+      }
+      ASSERT_TRUE(valid);
+      ASSERT_LE(static_cast<std::size_t>(end - dest.get()), room);
+      EXPECT_EQ(std::string_view(dest.get(), end - dest.get()),
+                std::string_view(reference).substr(1, reference.size() - 2));
+    }
+  };
+  const std::string bodies[] = {
+      "\"", "\\", "\n", std::string(1, '\0'), std::string(1, '\x7f'), "α", "観",
+      "😀",
+      // The shortest and longest codepoints allowed after each special lead.
+      "\xc2\x80", "\xdf\xbf", "\xe0\xa0\x80", "\xed\x9f\xbf", "\xee\x80\x80",
+      "\xf0\x90\x80\x80", "\xf4\x8f\xbf\xbf",
+      // Each disallowed boundary and incomplete continuations.
+      "\xc0\x80", "\xc1\xbf", "\xe0\x9f\xbf", "\xed\xa0\x80", "\xf0\x8f\xbf\xbf",
+      "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xe2", "\xf0\x9f", "\x80"};
+  for (unsigned i = 0; i != 49; ++i) {
+    for (const auto& body : bodies) {
+      check(std::string(i, 'a') + body + std::string(37, 'b'));
+      check(std::string(37, 'a') + std::string(i, '"') + body);
+    }
+  }
+  check(std::string(96, '"'));
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -7,10 +8,15 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "hosq/bytes_view.hh"
-#include "hosq/detail/semantic_writer.hh"
+#include "hosq/detail/binary_record_writer.hh"
 #include "hosq/string_literal.hh"
+
+namespace hosq::cbor::detail {
+using ::hosq::detail::wire_integer::store_be;
+}
 
 namespace hosq::cbor {
 // RFC 8949 CBOR writer with shortest-form integers, in-place small-container
@@ -22,18 +28,34 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   using Base = ::hosq::detail::SemanticWriter<Writer, MaxOutput>;
   struct Frame {
     bool map = false;
-    bool key = true;
-    std::uint64_t count = 0;
+    // Keys and values both count as one wire item. Only a map's closing
+    // header needs to convert wire items into key/value pairs.
+    std::uint64_t items = 0;
+    auto count() const noexcept -> std::uint64_t { return items >> map; }
     std::size_t header = 0;
   };
 
  public:
   explicit Writer(std::string& output) : Base(output) {}
+  ~Writer() { flush(); }
+
+  template <class Row>
+  auto contains_record_output(std::span<const Row> rows) const noexcept -> bool {
+    return ::hosq::detail::binary_record::Cursor<Writer>::contains_output(*this,
+                                                                          rows);
+  }
+  template <class Row>
+    requires(MaxOutput == std::numeric_limits<std::size_t>::max() &&
+             ::hosq::detail::record_encode::is_record<Writer, Row, true>())
+  void write_records(std::span<const Row> rows) {
+    ::hosq::detail::binary_record::Cursor<Writer>::template write<MaxDepth>(
+        *this, rows);
+  }
 
   auto check_string_size(std::size_t n) -> bool {
     if (n > MaxOutput)
-      return this->fail(ErrorCode::output_too_large,
-                        "CBOR string exceeds output limit");
+      return fail_flushed(ErrorCode::output_too_large,
+                          "CBOR string exceeds output limit");
     return true;
   }
 
@@ -42,36 +64,64 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return false;
     if (this->aliases_output(value)) [[unlikely]] {
       const std::string copy(value);
-      return write_head(3, copy.size()) && this->append(copy) && after_value();
+      return write_head(3, copy.size()) && put_bytes(copy.data(), copy.size()) &&
+             after_value();
     }
-    return write_head(3, value.size()) && this->append(value) && after_value();
+    if (value.size() <= 23) [[likely]] {
+      const auto size = 1 + value.size();
+      const auto head = static_cast<char>((3u << 5) | value.size());
+      if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+        if (buf_.size() - buf_len_ >= size) [[likely]] {
+          auto* dst = buf_.data() + buf_len_;
+          dst[0] = head;
+          if (!value.empty()) std::memcpy(dst + 1, value.data(), value.size());
+          buf_len_ += size;
+          return after_value();
+        }
+      }
+      char tmp[24];
+      tmp[0] = head;
+      if (!value.empty()) std::memcpy(tmp + 1, value.data(), value.size());
+      return put_bytes(tmp, size) && after_value();
+    }
+    return write_head(3, value.size()) &&
+           put_bytes(value.data(), value.size()) && after_value();
   }
 
   template <StringLiteral Name>
-  auto write_const_key() -> bool {
+  HOSQ_ALWAYS_INLINE auto write_const_key() -> bool {
     constexpr auto view = Name.view();
     if (!this->ready() || !check_string_size(view.size()) || !before_value())
+        [[unlikely]]
       return false;
     if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
-      return this->fail(ErrorCode::invalid_utf8,
-                        "writer string must be valid UTF-8");
+      return fail_flushed(ErrorCode::invalid_utf8,
+                          "writer string must be valid UTF-8");
     }
     if constexpr (view.size() <= 23) {
-      if (!this->room(1 + view.size())) return false;
-      this->output_.push_back(static_cast<char>((3u << 5) | view.size()));
-      this->output_.append(view);
+      static constexpr auto kEncoded = []() {
+        constexpr auto v = Name.view();
+        std::array<char, 1 + v.size()> buf{};
+        buf[0] = static_cast<char>((3u << 5) | v.size());
+        for (std::size_t i = 0; i < v.size(); ++i) buf[1 + i] = v[i];
+        return buf;
+      }();
+      if (!put_bytes(kEncoded.data(), kEncoded.size())) [[unlikely]]
+        return false;
       return after_value();
     }
-    return write_head(3, view.size()) && this->append(view) && after_value();
+    return write_head(3, view.size()) && put_bytes(view.data(), view.size()) &&
+           after_value();
   }
 
   template <std::integral T>
     requires(!std::same_as<T, bool>)
-  auto write_number(T value) -> bool {
-    if (!this->ready() || !before_value()) return false;
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
+    if (!this->ready() || !before_value()) [[unlikely]]
+      return false;
     if constexpr (sizeof(T) > 8)
-      return this->fail(ErrorCode::unsupported_type,
-                        "CBOR integers wider than 64 bits are unsupported");
+      return fail_flushed(ErrorCode::unsupported_type,
+                          "CBOR integers wider than 64 bits are unsupported");
     if constexpr (std::is_signed_v<T>) {
       if (value < 0) {
         // Major type 1 encodes -1 - arg.
@@ -83,28 +133,112 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
   template <std::floating_point T>
-  auto write_number(T value) -> bool {
-    if (!this->ready() || !before_value()) return false;
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
+    if (!this->ready() || !before_value()) [[unlikely]]
+      return false;
     if constexpr (std::same_as<T, float>) {
-      return this->byte(0xfa) &&
-             this->integer_bytes(std::bit_cast<std::uint32_t>(value), 4) &&
-             after_value();
+      char buf[5];
+      buf[0] = static_cast<char>(0xfa);
+      detail::store_be(buf + 1, std::bit_cast<std::uint32_t>(value));
+      return put_bytes(buf, 5) && after_value();
     } else {
       double converted = 0.0;
-      if (!this->binary_double(value, converted)) return false;
-      return this->byte(0xfb) &&
-             this->integer_bytes(std::bit_cast<std::uint64_t>(converted), 8) &&
-             after_value();
+      if (!this->binary_double(value, converted)) [[unlikely]] {
+        flush();
+        return false;
+      }
+      char buf[9];
+      buf[0] = static_cast<char>(0xfb);
+      detail::store_be(buf + 1, std::bit_cast<std::uint64_t>(converted));
+      return put_bytes(buf, 9) && after_value();
     }
   }
 
-  auto write_boolean(bool value) -> bool {
-    return this->ready() && before_value() && this->byte(value ? 0xf5 : 0xf4) &&
+  template <class T>
+    requires(std::same_as<T, float> || std::same_as<T, double>)
+  auto try_write_real_array(std::span<const T> values) -> bool {
+    // The shortest array header and all IEEE payloads fit in one run.
+    // A limit or unusual container falls through before changing state.
+    if (depth_ >= MaxDepth || values.size() > 23) return false;
+    constexpr auto width = 1 + sizeof(T);
+    const auto bytes = 1 + width * values.size();
+    const auto limit = std::min(MaxOutput, this->output_.max_size());
+    if (bytes > buf_.size() - buf_len_ || logical_size() > limit ||
+        bytes > limit - logical_size())
+      return false;
+    if (!this->ready() || !before_value()) return true;
+    auto* dst = buf_.data() + buf_len_;
+    *dst++ = static_cast<char>(0x80 + values.size());
+    for (T item : values) {
+      if constexpr (std::same_as<T, float>) {
+        *dst++ = static_cast<char>(0xfa);
+        detail::store_be(dst, std::bit_cast<std::uint32_t>(item));
+      } else {
+        *dst++ = static_cast<char>(0xfb);
+        detail::store_be(dst, std::bit_cast<std::uint64_t>(item));
+      }
+      dst += sizeof(T);
+    }
+    buf_len_ += bytes;
+    (void)after_value();
+    return true;
+  }
+  template <std::integral T>
+    requires(!std::same_as<T, bool> && sizeof(T) <= 8)
+  HOSQ_ALWAYS_INLINE auto write_number_array(std::span<const T> values) -> bool {
+    if (!this->ready() || !before_value()) [[unlikely]]
+      return false;
+    if (depth_ >= MaxDepth) [[unlikely]]
+      return fail_flushed(ErrorCode::depth_limit_exceeded, "CBOR writer depth");
+    if (!write_head(4, values.size())) return false;
+    if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      constexpr std::size_t max_size = 1 + sizeof(T);
+      while (!values.empty()) {
+        // Each item fits in max_size bytes. Write a whole run before updating
+        // writer state; the normal single-item path still handles boundaries.
+        const auto remaining = (buf_.size() - buf_len_) / max_size;
+        if (remaining == 0) {
+          if (!write_integral_item(values.front())) return false;
+          values = values.subspan(1);
+          continue;
+        }
+        const auto count = std::min(remaining, values.size());
+        char* const begin = buf_.data() + buf_len_;
+        char* cursor = begin;
+        for (T value : values.first(count)) {
+          auto [major, arg] = integer_head(value);
+          if constexpr (sizeof(T) >= 2) {
+            // Keep shortest-form encoding: arguments in this interval
+            // occupy exactly two bytes after the head.
+            constexpr std::uint64_t min_arg = 0x100;
+            constexpr std::uint64_t max_arg = 0xffff;
+            if (arg - min_arg <= max_arg - min_arg) {
+              cursor[0] = static_cast<char>((major << 5) | 25u);
+              detail::store_be(cursor + 1, static_cast<std::uint16_t>(arg));
+              cursor += 3;
+              continue;
+            }
+          }
+          cursor += encode_head(cursor, major, arg);
+        }
+        buf_len_ += static_cast<std::size_t>(cursor - begin);
+        values = values.subspan(count);
+      }
+    } else {
+      for (T value : values) {
+        if (!write_integral_item(value)) return false;
+      }
+    }
+    return after_value();
+  }
+
+  HOSQ_ALWAYS_INLINE auto write_boolean(bool value) -> bool {
+    return this->ready() && before_value() && put_byte(value ? 0xf5 : 0xf4) &&
            after_value();
   }
 
   auto write_null() -> bool {
-    return this->ready() && before_value() && this->byte(0xf6) && after_value();
+    return this->ready() && before_value() && put_byte(0xf6) && after_value();
   }
 
   auto write_binary(BytesView value) -> bool {
@@ -113,111 +247,230 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     const auto sv = value.as_string_view();
     if (this->aliases_output(sv)) [[unlikely]] {
       const std::string copy(sv);
-      return write_head(2, copy.size()) && this->append(copy) && after_value();
+      return write_head(2, copy.size()) && put_bytes(copy.data(), copy.size()) &&
+             after_value();
     }
-    return write_head(2, sv.size()) && this->append(sv) && after_value();
+    return write_head(2, sv.size()) && put_bytes(sv.data(), sv.size()) &&
+           after_value();
   }
 
  private:
+  friend struct ::hosq::detail::binary_record::Cursor<Writer>;
   friend Base;
 
-  auto write_head(unsigned major, std::uint64_t arg) -> bool {
-    const unsigned base = major << 5;
-    if (arg <= 23) return this->byte(base | static_cast<unsigned>(arg));
-    if (arg <= 0xffULL)
-      return this->byte(base | 24u) && this->byte(static_cast<unsigned>(arg));
-    if (arg <= 0xffffULL)
-      return this->byte(base | 25u) && this->integer_bytes(arg, 2);
-    if (arg <= 0xffffffffULL)
-      return this->byte(base | 26u) && this->integer_bytes(arg, 4);
-    return this->byte(base | 27u) && this->integer_bytes(arg, 8);
+
+  HOSQ_ALWAYS_INLINE auto logical_size() const noexcept -> std::size_t {
+    return this->output_.size() + buf_len_;
+  }
+  HOSQ_COLD_NOINLINE void flush() {
+    if (buf_len_ != 0) {
+      this->output_.append(buf_.data(), buf_len_);
+      buf_len_ = 0;
+    }
+  }
+  HOSQ_COLD_NOINLINE auto fail_flushed(ErrorCode code, std::string_view why)
+      -> bool {
+    flush();
+    return this->fail(code, why);
+  }
+  HOSQ_ALWAYS_INLINE auto has_room(std::size_t count) -> bool {
+    const auto cur = logical_size();
+    const auto limit = MaxOutput < this->output_.max_size()
+                           ? MaxOutput
+                           : this->output_.max_size();
+    if (cur > limit || count > limit - cur) [[unlikely]]
+      return fail_flushed(ErrorCode::output_too_large, "writer output limit");
+    return true;
+  }
+  HOSQ_COLD_NOINLINE auto put_bytes_slow(const char* data, std::size_t n)
+      -> bool {
+    if (!has_room(n)) return false;
+    flush();
+    if (n <= buf_.size()) {
+      std::memcpy(buf_.data(), data, n);
+      buf_len_ = n;
+    } else {
+      this->output_.append(data, n);
+    }
+    return true;
+  }
+  HOSQ_ALWAYS_INLINE auto put_byte(unsigned value) -> bool {
+    if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max()) {
+      if (!has_room(1)) [[unlikely]]
+        return false;
+    }
+    if (buf_len_ < buf_.size()) [[likely]] {
+      buf_[buf_len_++] = static_cast<char>(value);
+      return true;
+    }
+    const char c = static_cast<char>(value);
+    return put_bytes_slow(&c, 1);
+  }
+  HOSQ_ALWAYS_INLINE auto put_bytes(const char* data, std::size_t n) -> bool {
+    if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max()) {
+      if (!has_room(n)) [[unlikely]]
+        return false;
+    }
+    if (buf_len_ + n <= buf_.size()) [[likely]] {
+      if (n != 0) std::memcpy(buf_.data() + buf_len_, data, n);
+      buf_len_ += n;
+      return true;
+    }
+    return put_bytes_slow(data, n);
   }
 
-  auto before_value() -> bool {
-    if (depth_ == 0 && root_)
-      return this->fail(ErrorCode::invalid_state, "CBOR root already written");
+  HOSQ_ALWAYS_INLINE static auto encode_head(char* buf, unsigned major,
+                                             std::uint64_t arg) -> std::size_t {
+    const unsigned base = major << 5;
+    std::size_t len = 0;
+    if (arg <= 23) {
+      buf[0] = static_cast<char>(base | static_cast<unsigned>(arg));
+      len = 1;
+    } else if (arg <= 0xffULL) {
+      buf[0] = static_cast<char>(base | 24u);
+      buf[1] = static_cast<char>(arg);
+      len = 2;
+    } else if (arg <= 0xffffULL) {
+      buf[0] = static_cast<char>(base | 25u);
+      detail::store_be(buf + 1, static_cast<std::uint16_t>(arg));
+      len = 3;
+    } else if (arg <= 0xffffffffULL) {
+      buf[0] = static_cast<char>(base | 26u);
+      detail::store_be(buf + 1, static_cast<std::uint32_t>(arg));
+      len = 5;
+    } else {
+      buf[0] = static_cast<char>(base | 27u);
+      detail::store_be<std::uint64_t>(buf + 1, arg);
+      len = 9;
+    }
+    return len;
+  }
+
+  template <std::integral T>
+  HOSQ_ALWAYS_INLINE static auto integer_head(T value)
+      -> std::pair<unsigned, std::uint64_t> {
+    if constexpr (std::is_signed_v<T>) {
+      if (value < 0) return {1, static_cast<std::uint64_t>(-(value + 1))};
+    }
+    return {0, static_cast<std::uint64_t>(value)};
+  }
+
+  template <std::integral T>
+  HOSQ_ALWAYS_INLINE auto write_integral_item(T value) -> bool {
+    auto [major, arg] = integer_head(value);
+    return write_head(major, arg);
+  }
+
+  HOSQ_ALWAYS_INLINE auto write_head(unsigned major, std::uint64_t arg) -> bool {
+    if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      if (buf_.size() - buf_len_ >= 9) [[likely]] {
+        buf_len_ += encode_head(buf_.data() + buf_len_, major, arg);
+        return true;
+      }
+    }
+    char tmp[9];
+    const auto size = encode_head(tmp, major, arg);
+    return put_bytes(tmp, size);
+  }
+
+  HOSQ_ALWAYS_INLINE auto before_value() -> bool {
+    if (depth_ == 0 && root_) [[unlikely]]
+      return fail_flushed(ErrorCode::invalid_state, "CBOR root already written");
     return true;
   }
 
-  auto after_value() -> bool {
+  HOSQ_ALWAYS_INLINE auto after_value() -> bool {
     if (depth_ == 0) {
+      flush();
       root_ = true;
       return true;
     }
     auto& f = frames_[depth_ - 1];
-    if (f.map) {
-      f.key = !f.key;
-      if (!f.key) return true;
-    }
-    ++f.count;
+    ++f.items;
     return true;
   }
 
-  void write_structure(TokenType type) {
+  HOSQ_COLD_NOINLINE auto patch_large_header(Frame frame, unsigned base)
+      -> bool {
+    flush();
+    char hdr[9];
+    unsigned n = 0;
+    if (frame.count() <= 0xffULL) {
+      hdr[0] = static_cast<char>(base | 24u);
+      hdr[1] = static_cast<char>(frame.count());
+      n = 1;
+    } else if (frame.count() <= 0xffffULL) {
+      hdr[0] = static_cast<char>(base | 25u);
+      detail::store_be(hdr + 1, static_cast<std::uint16_t>(frame.count()));
+      n = 2;
+    } else if (frame.count() <= 0xffffffffULL) {
+      hdr[0] = static_cast<char>(base | 26u);
+      detail::store_be(hdr + 1, static_cast<std::uint32_t>(frame.count()));
+      n = 4;
+    } else {
+      hdr[0] = static_cast<char>(base | 27u);
+      detail::store_be<std::uint64_t>(hdr + 1, frame.count());
+      n = 8;
+    }
+    if (!this->room(n)) return false;
+    this->output_.replace(frame.header, 1, hdr, 1 + n);
+    return true;
+  }
+
+  HOSQ_ALWAYS_INLINE void write_structure(TokenType type) {
     if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
-      if (depth_ >= MaxDepth) {
-        this->fail(ErrorCode::depth_limit_exceeded, "CBOR writer depth");
+      if (depth_ >= MaxDepth) [[unlikely]] {
+        (void)fail_flushed(ErrorCode::depth_limit_exceeded, "CBOR writer depth");
         return;
       }
-      if (!before_value()) return;
+      if (!before_value()) [[unlikely]]
+        return;
       const bool map = type == TokenType::ObjectBegin;
-      const auto start = this->output_.size();
-      if (!this->byte((map ? 5u : 4u) << 5)) return;
-      frames_[depth_++] = Frame{map, true, 0, start};
+      const auto start = logical_size();
+      if (!put_byte((map ? 5u : 4u) << 5)) [[unlikely]]
+        return;
+      frames_[depth_++] = Frame{map, 0, start};
       return;
     }
     if (type == TokenType::ObjectEnd || type == TokenType::ArrayEnd) {
       const bool map = type == TokenType::ObjectEnd;
       if (depth_ == 0 || frames_[depth_ - 1].map != map ||
-          (map && !frames_[depth_ - 1].key)) {
-        this->fail(ErrorCode::invalid_state,
-                   "mismatched or incomplete CBOR container");
+          (map && (frames_[depth_ - 1].items & 1))) [[unlikely]] {
+        (void)fail_flushed(ErrorCode::invalid_state,
+                           "mismatched or incomplete CBOR container");
         return;
       }
       const auto frame = frames_[--depth_];
       const unsigned base = (map ? 5u : 4u) << 5;
-      if (frame.count <= 23) {
-        this->output_[frame.header] =
-            static_cast<char>(base | static_cast<unsigned>(frame.count));
-      } else {
-        char hdr[9];
-        unsigned n = 0;
-        if (frame.count <= 0xffULL) {
-          hdr[0] = static_cast<char>(base | 24u);
-          hdr[1] = static_cast<char>(frame.count);
-          n = 1;
-        } else if (frame.count <= 0xffffULL) {
-          hdr[0] = static_cast<char>(base | 25u);
-          n = 2;
-        } else if (frame.count <= 0xffffffffULL) {
-          hdr[0] = static_cast<char>(base | 26u);
-          n = 4;
+      if (frame.count() <= 23) [[likely]] {
+        const char marker =
+            static_cast<char>(base | static_cast<unsigned>(frame.count()));
+        if (frame.header >= this->output_.size()) [[likely]] {
+          buf_[frame.header - this->output_.size()] = marker;
         } else {
-          hdr[0] = static_cast<char>(base | 27u);
-          n = 8;
+          this->output_[frame.header] = marker;
         }
-        if (n > 1) {
-          for (unsigned i = 0; i < n; ++i)
-            hdr[1 + i] = static_cast<char>(frame.count >> (8 * (n - i - 1)));
-        }
-        if (!this->room(n)) return;
-        this->output_.replace(frame.header, 1, hdr, 1 + n);
+      } else {
+        if (!patch_large_header(frame, base)) return;
       }
       (void)after_value();
       return;
     }
     if (type == TokenType::End) {
-      if (depth_ != 0 || !root_) {
-        this->fail(ErrorCode::invalid_state, "unfinished CBOR document");
+      if (depth_ != 0 || !root_) [[unlikely]] {
+        (void)fail_flushed(ErrorCode::invalid_state, "unfinished CBOR document");
         return;
       }
+      flush();
       this->finished_ = true;
       return;
     }
-    this->fail(ErrorCode::invalid_token, "unexpected CBOR writer token");
+    (void)fail_flushed(ErrorCode::invalid_token, "unexpected CBOR writer token");
   }
 
-  std::array<Frame, MaxDepth> frames_{};
+  std::array<char, 4096> buf_;
+  std::size_t buf_len_ = 0;
+  std::array<Frame, MaxDepth> frames_;
   std::size_t depth_ = 0;
   bool root_ = false;
 };
@@ -226,12 +479,22 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 namespace hosq {
 template <std::size_t D, std::size_t O>
 struct WriterTraits<cbor::Writer<D, O>> {
+  using native_record_traits = WriterTraits;
   static constexpr Format format = Format::cbor;
   static constexpr bool is_binary_format = true;
   template <StringLiteral Name>
-  static auto write_key(cbor::Writer<D, O>& writer) -> bool {
+  static HOSQ_ALWAYS_INLINE auto write_key(cbor::Writer<D, O>& writer) -> bool {
     return writer.template write_const_key<Name>();
   }
 };
 static_assert(WriterConcept<cbor::Writer<>>);
 }  // namespace hosq
+namespace hosq::ext {
+template <std::size_t D, auto Step>
+  requires ::hosq::detail::semantic_record::RecordStep<
+      std::remove_cvref_t<decltype(Step)>>
+struct EncodePipeline<cbor::Writer<D>, Pipeline<Step>>
+    : ::hosq::detail::semantic_record::EncodeStep<cbor::Writer<D>, Step> {
+  using default_pipeline = EncodePipeline;
+};
+}  // namespace hosq::ext

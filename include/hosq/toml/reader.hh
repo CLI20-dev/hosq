@@ -1,13 +1,20 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <charconv>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "hosq/detail/native_reader.hh"
+#include "hosq/detail/number_parse.hh"
 #include "hosq/detail/temporal.hh"
 #include "hosq/meta_match.hh"
+#include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
+#include "hosq/pipeline/typed_decode.hh"
 #include "hosq/toml/string_codec.hh"
 
 namespace hosq::toml {
@@ -19,49 +26,161 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                public detail::NativeReaderAccess {
   static constexpr std::size_t absent = std::numeric_limits<std::size_t>::max();
   static constexpr std::size_t kIndexThreshold = 32;
+  // Keep the token and wire scalar together across token replay. The payload
+  // points into the container or member arena, or is the scalar source offset.
   struct Node {
     Token token{0, 0, TokenType::End, 0};
     detail::NativeScalar scalar;
-    std::string key;
-    std::vector<std::size_t> children;
-    // Lazily populated open-addressing hash index for wide tables
-    // (children.size() >= kIndexThreshold) so duplicate-key checks stay O(1).
-    std::vector<std::size_t> child_index;
+    std::size_t payload = 0;
+    std::size_t next_sibling = absent;
+    bool is_member = false;
+    // For an owned TOML string, the validated content span can be copied
+    // verbatim unless the lexer encountered an escape or CRLF normalization.
+    bool verbatim_string = false;
+  };
+  struct Container {
+    std::size_t first_child = absent;
+    std::size_t last_child = absent;
+    std::size_t child_count = 0;
+    // A lazily populated open-addressing index for wide tables.
+    std::size_t child_index = absent;
+    std::size_t end = 0;
     bool defined = false;
     bool explicit_header = false;
     bool sealed = false;
     bool array_of_tables = false;
-    std::size_t end = 0;
-    std::size_t source = 0;
+  };
+  struct Member {
+    std::string key;
+    std::size_t source;
+    std::size_t value;
   };
   struct KeyPart {
     Token token;
     std::string name;
     std::size_t source = 0;
   };
+  // Most assignments are a single bare or quoted key. Keep that component
+  // inline; only genuinely dotted paths need storage beyond it.
+  struct KeyPath {
+    KeyPart first{};
+    std::vector<KeyPart> rest;
+    bool has_first = false;
+
+    void push_back(KeyPart part) {
+      if (!has_first) {
+        first = std::move(part);
+        has_first = true;
+      } else {
+        rest.push_back(std::move(part));
+      }
+    }
+    [[nodiscard]] auto size() const -> std::size_t {
+      return has_first ? rest.size() + 1 : 0;
+    }
+    [[nodiscard]] auto operator[](std::size_t i) const -> const KeyPart& {
+      return i == 0 ? first : rest[i - 1];
+    }
+    [[nodiscard]] auto back() const -> const KeyPart& {
+      return rest.empty() ? first : rest.back();
+    }
+  };
   struct Event {
     std::size_t node;
     TokenType type;
   };
 
+  enum class FlatPhase : unsigned char {
+    root_begin,
+    root_key,
+    root_value,
+    group_value,
+    row_begin,
+    row_key,
+    row_value,
+    inline_first,
+    inline_tail,
+    inline_key,
+    inline_member,
+    inline_value,
+    array_first,
+    array_tail,
+    root_end,
+    done,
+  };
+  struct FlatCursor {
+    FlatPhase phase = FlatPhase::root_begin;
+    FlatPhase after_array = FlatPhase::root_key;
+    std::size_t value_start = 0;
+    std::size_t first_header = 0;
+    std::size_t inline_group = absent;
+    std::uint64_t seen_root = 0;
+    std::uint64_t seen_row = 0;
+    bool active = false;
+    bool is_key = false;
+    bool single_pass = false;
+    bool direct_store = false;
+    bool next_is_group = false;
+    bool verbatim_string = false;
+    bool allow_quoted_keys = false;
+    bool quoted_key = false;
+    // The lookup that set the seen bit also identified the tuple handler.
+    // Preserve its original token span independently of the published token.
+    std::uint8_t stream_key_index = 64;
+    std::size_t stream_key_offset = 0;
+    std::size_t stream_key_length = 0;
+  };
+
+  using KeyLookup = auto (*)(std::string_view) noexcept -> std::size_t;
+
  public:
   using detail::NativeReaderAccess::read_semantic;
   struct state_type : detail::NativeState {
     std::vector<Node> nodes;
+    std::vector<Container> containers;
+    std::vector<Member> members;
+
+    auto container(std::size_t node) -> Container& {
+      return containers[nodes[node].payload];
+    }
+    auto container(std::size_t node) const -> const Container& {
+      return containers[nodes[node].payload];
+    }
+    auto member_data(std::size_t node) const -> const Member& {
+      return members[nodes[node].payload];
+    }
+    std::vector<std::vector<std::size_t>> child_indices;
     std::vector<Event> events;
     std::size_t cursor = 0;
     std::size_t current = absent;
+    FlatCursor flat;
+    std::span<const std::string_view> stream_root_keys;
+    std::span<const std::string_view> stream_row_keys;
+    std::string_view stream_collection_key;
+    KeyLookup stream_find_root_key = nullptr;
+    KeyLookup stream_find_row_key = nullptr;
+    std::size_t stream_collection_index = absent;
     struct Checkpoint {
-      std::size_t cursor, current;
-      Token token;
-      detail::NativeScalar scalar;
+      std::size_t cursor = 0;
+      std::size_t current = absent;
+      std::size_t pos = 0;
+      FlatCursor flat{};
+      Token token{};
+      detail::NativeScalar scalar{};
     };
     auto checkpoint() const -> Checkpoint {
-      return {cursor, current, token, scalar};
+      return {.cursor = cursor,
+              .current = current,
+              .pos = pos,
+              .flat = flat,
+              .token = token,
+              .scalar = scalar};
     }
     void rollback(Checkpoint c) {
       cursor = c.cursor;
       current = c.current;
+      pos = c.pos;
+      flat = c.flat;
       token = c.token;
       scalar = c.scalar;
     }
@@ -82,7 +201,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     s.nodes.reserve(in.size() / 16 + 8);
     s.events.reserve(in.size() / 8 + 8);
     make_container(s, TokenType::ObjectBegin, 0);
-    s.nodes[0].defined = true;
+    s.container(0).defined = true;
     std::size_t table = 0;
     while (true) {
       whitespace(s, true);
@@ -91,7 +210,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         const auto start = s.pos++;
         const bool array = at(s, '[');
         if (array) ++s.pos;
-        std::vector<KeyPart> path;
+        KeyPath path;
         if (!key_path(s, path)) return;
         if (!at(s, ']')) {
           fail(s, ErrorCode::unexpected_token, "unclosed TOML table header");
@@ -113,13 +232,37 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         return;
     }
     if (s.failure) return;
-    s.nodes[0].end = in.size();
+    s.container(0).end = in.size();
     if (!index_events(s, 0, 1)) return;
     s.token = {0, 0, TokenType::End, 0};
     s.scalar = {};
   }
+  [[nodiscard]] auto error(const state_type& s) const -> Error {
+    if (!s.flat.single_pass || !s.failure)
+      return detail::NativeReaderAccess::error(s);
+    return native_error_on_failed_stream(s);
+  }
+
+ private:
+  // Preserve TOML syntax error precedence after an early typed error without
+  // validating the whole syntax twice on any successful streamed document.
+  [[nodiscard]] HOSQ_COLD_NOINLINE auto native_error_on_failed_stream(
+      const state_type& s) const -> Error {
+    state_type indexed;
+    reset(indexed, s.input);
+    if (indexed.failure) return detail::NativeReaderAccess::error(indexed);
+    return detail::NativeReaderAccess::error(s);
+  }
+
+ public:
   auto next_token_impl(state_type& s) const -> bool {
     if (s.failure) return false;
+    if (s.flat.active) {
+      if (!s.flat.single_pass) return flat_next(s);
+      const auto last = s.token;
+      if (flat_next(s) && !s.failure) return true;
+      return resume_indexed_after(s, last);
+    }
     if (s.cursor == s.events.size()) {
       s.current = absent;
       s.token = {s.input.size(), 0, TokenType::End, 0};
@@ -132,7 +275,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     s.scalar = node.scalar;
     s.token = node.token;
     if (e.type == TokenType::ObjectEnd || e.type == TokenType::ArrayEnd)
-      s.token = {node.end, 0, e.type, 0};
+      s.token = {s.container(e.node).end, 0, e.type, 0};
     return true;
   }
   // Preserve the quote kind and multiline syntax for an explicit conversion.
@@ -140,7 +283,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       -> bool {
     output = {};
     if (s.failure) return false;
-    if (s.current == absent || s.token.type != TokenType::Scalar ||
+    if ((!s.flat.active && s.current == absent) ||
+        s.token.type != TokenType::Scalar ||
         s.token.context !=
             static_cast<std::uint8_t>(detail::NativeContext::string)) {
       detail::report_reader_error(
@@ -148,11 +292,30 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           {ErrorCode::type_mismatch, s.token.offset, "expected TOML string"});
       return false;
     }
-    const auto& node = s.nodes[s.current];
-    const auto start = node.source;
-    if (!node.children.empty() && s.input[start] != '"' &&
-        s.input[start] != '\'') {
+    if (s.flat.active && s.flat.is_key) {
+      output =
+          s.flat.quoted_key
+              ? s.input.substr(s.flat.value_start, s.flat.stream_key_length + 2)
+              : s.input.substr(s.token.offset, s.token.length);
+      return true;
+    }
+    const auto start = s.flat.active ? s.flat.value_start : [&]() -> std::size_t {
+      return s.nodes[s.current].is_member ? s.member_data(s.current).source
+                                          : s.nodes[s.current].payload;
+    }();
+    if (!s.flat.active && s.nodes[s.current].is_member &&
+        s.input[start] != '"' && s.input[start] != '\'') {
       output = s.input.substr(s.token.offset, s.token.length);
+      return true;
+    }
+    if (!s.flat.active) {
+      // The index owns the canonical span; the published current token can
+      // be modified by other pipeline stages. Extra terminal quotes in a
+      // multiline value are included in its content span.
+      const auto& token = s.nodes[s.current].token;
+      const auto prefix = token.offset - start;
+      const auto closing = prefix >= 3 ? 3U : 1U;
+      output = s.input.substr(start, prefix + token.length + closing);
       return true;
     }
     string_codec::Cursor cursor{s.input, start};
@@ -168,7 +331,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   auto read_string(const state_type& s, std::string& output) const -> bool {
     output.clear();
     if (s.failure) return false;
-    if (s.current == absent || s.token.type != TokenType::Scalar ||
+    if ((!s.flat.active && s.current == absent) ||
+        s.token.type != TokenType::Scalar ||
         s.token.context !=
             static_cast<std::uint8_t>(detail::NativeContext::string)) {
       detail::report_reader_error(
@@ -176,15 +340,27 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           {ErrorCode::type_mismatch, s.token.offset, "expected TOML string"});
       return false;
     }
-    const auto& node = s.nodes[s.current];
-    if (!node.children.empty()) {
-      output = node.key;
+    if (s.flat.active && s.flat.is_key) {
+      output.assign(s.input.substr(s.token.offset, s.token.length));
       return true;
     }
-    state_type cursor;
-    cursor.input = s.input;
-    cursor.pos = node.source;
-    if (!string(cursor, &output)) {
+    if (!s.flat.active && s.nodes[s.current].is_member) {
+      output = s.member_data(s.current).key;
+      return true;
+    }
+    if (s.flat.single_pass && s.flat.verbatim_string) {
+      output.assign(s.input.substr(s.token.offset, s.token.length));
+      return true;
+    }
+    if (!s.flat.active && s.nodes[s.current].verbatim_string) {
+      const auto& token = s.nodes[s.current].token;
+      output.assign(s.input.substr(token.offset, token.length));
+      return true;
+    }
+    const auto start =
+        s.flat.active ? s.flat.value_start : s.nodes[s.current].payload;
+    string_codec::Cursor cursor{s.input, start};
+    if (!string_codec::parse(cursor, &output)) {
       output.clear();
       detail::report_reader_error(*this, s, cursor.failure);
       return false;
@@ -225,20 +401,997 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
   // Constant schema keys compare decoded names. decode::string_view continues
   // to expose borrowed raw key/value bytes, consistent with the JSON API.
-  template <class Handlers, class Scan, class Deferred>
-  auto match_const_key(state_type& s, Handlers& handlers, Scan&&, Deferred) const
-      -> bool {
+  template <class Scan, class Deferred, StringLiteral... Keys, class... Fns>
+  auto match_const_key(state_type& s,
+                       std::tuple<meta::Handler<Keys, Fns>...>& handlers,
+                       Scan&&, Deferred) const -> bool {
+    using Metadata = meta::detail::key_metadata<Keys...>;
+    if (s.flat.active) {
+      if (!s.flat.is_key || s.token.type != TokenType::Scalar) return false;
+      if (s.flat.stream_key_index < sizeof...(Keys) &&
+          s.token.offset == s.flat.stream_key_offset &&
+          s.token.length == s.flat.stream_key_length) {
+        const auto schema = s.flat.phase == FlatPhase::root_value
+                                ? s.stream_root_keys
+                                : s.stream_row_keys;
+        if (schema.size() == sizeof...(Keys) &&
+            schema.data() == Metadata::keys.data()) {
+          meta::detail::no_commit commit;
+          return meta::detail::invoke_index<Metadata>(
+              s.flat.stream_key_index, handlers, commit,
+              std::index_sequence_for<Fns...>{});
+        }
+      }
+      return meta::match(s.input.substr(s.token.offset, s.token.length),
+                         handlers);
+    }
     if (s.current == absent || s.token.type != TokenType::Scalar) return false;
-    return meta::match(std::string_view{s.nodes[s.current].key}, handlers);
+    const auto key = s.nodes[s.current].is_member
+                         ? std::string_view{s.member_data(s.current).key}
+                         : std::string_view{};
+    return meta::match(key, handlers);
+  }
+
+  // Private experiment only. This explicitly constrained grammar never
+  // automatically retries a decoder that has already touched the destination.
+  auto prepare_flat_inline_stream(state_type& s, input_type input,
+                                  std::span<const std::string_view> root_keys,
+                                  std::span<const std::string_view> row_keys,
+                                  std::string_view collection_key,
+                                  bool direct_store = true) const -> bool {
+    if constexpr (MaxDepth < 4) return false;
+    if (root_keys.size() > 64 || row_keys.size() > 64 || collection_key.empty())
+      return false;
+    if (!finish_flat_preflight(s, input)) return false;  // UTF-8, not syntax.
+    s.flat.single_pass = true;
+    s.flat.direct_store = direct_store;
+    s.flat.first_header = absent;
+    s.stream_root_keys = root_keys;
+    s.stream_row_keys = row_keys;
+    s.stream_collection_key = collection_key;
+    return true;
+  }
+
+  // A small prefix discriminator keeps the existing AoT path (its tables
+  // are open to later declarations). Do not scan the named inline array or
+  // pre-validate the rest of a candidate stream.
+  auto prepare_ordinary_stream(state_type& s, input_type input,
+                               std::span<const std::string_view> root_keys,
+                               std::span<const std::string_view> row_keys,
+                               std::string_view collection_key) const -> bool {
+    state_type prefix;
+    prefix.input = input.substr(0, 384);
+    for (unsigned i = 0; i < 4; ++i) {
+      whitespace(prefix, true);
+      if (at(prefix, '[') && !flat_header(prefix).empty()) return false;
+      const auto key = flat_key(prefix);
+      if (key.empty() || key == collection_key) break;
+      whitespace(prefix, false);
+      if (!at(prefix, '=')) break;
+      ++prefix.pos;
+      whitespace(prefix, false);
+      if (!flat_scalar<false>(prefix) || !line_end(prefix)) break;
+    }
+    return prepare_flat_inline_stream(s, input, root_keys, row_keys,
+                                      collection_key, false);
+  }
+
+  template <class RootKeys, class RowKeys, bool AllowQuotedKeys = false>
+  auto prepare_ordinary_stream(state_type& s, input_type input,
+                               std::string_view collection_key) const -> bool {
+    if (!prepare_ordinary_stream(s, input, RootKeys::keys, RowKeys::keys,
+                                 collection_key))
+      return false;
+    s.flat.allow_quoted_keys = AllowQuotedKeys;
+    s.stream_find_root_key = stream_key_lookup<RootKeys>;
+    s.stream_find_row_key = stream_key_lookup<RowKeys>;
+    s.stream_collection_index = stream_key_lookup<RootKeys>(collection_key);
+    return true;
+  }
+
+  // Preflight the full wire before any user type is constructed. This proof
+  // covers flat root assignments and one group of flat tables. No
+  // scalar nodes or event offsets survive this check. Anything else uses the
+  // ordinary parser, even when this is a valid TOML document.
+  auto prepare_flat_document(state_type& s, input_type in) const -> bool {
+    if constexpr (MaxDepth < 3) return false;
+    return prepare_aot_document(s, in) || prepare_inline_document(s, in);
   }
 
  private:
+  static auto finish_flat_preflight(state_type& s, input_type in) -> bool {
+    if (detail::invalid_utf8_offset(in) != in.size()) return false;
+    s = {};
+    s.input = in;
+    s.flat.active = true;
+    return true;
+  }
+
+  static auto prepare_aot_document(state_type& s, input_type in) -> bool {
+    state_type scan;
+    scan.input = in;
+    std::array<std::string_view, 16> keys{};
+    std::size_t count = 0;
+    std::string_view group{};
+    std::size_t first_header = 0;
+    for (;;) {
+      whitespace(scan, true);
+      if (scan.failure) return false;
+      if (scan.pos == in.size()) break;
+      if (at(scan, '[')) {
+        const auto start = scan.pos;
+        const auto name = flat_header(scan);
+        if (name.empty()) return false;
+        if (group.empty()) {
+          for (std::size_t i = 0; i < count; ++i)
+            if (keys[i] == name) return false;
+          group = name;
+          first_header = start;
+        } else if (name != group) {
+          return false;
+        }
+        count = 0;
+        continue;
+      }
+      const auto key = flat_key(scan);
+      if (key.empty() || count == keys.size()) return false;
+      for (std::size_t i = 0; i < count; ++i)
+        if (keys[i] == key) return false;
+      keys[count++] = key;
+      whitespace(scan, false);
+      if (!at(scan, '=')) return false;
+      ++scan.pos;
+      whitespace(scan, false);
+      if (at(scan, '[')) {
+        if (!group.empty() && MaxDepth < 4) return false;
+        ++scan.pos;
+        whitespace(scan, true);
+        while (!at(scan, ']')) {
+          if (!flat_scalar<false>(scan)) return false;
+          whitespace(scan, true);
+          if (at(scan, ']')) break;
+          if (!at(scan, ',')) return false;
+          ++scan.pos;
+          whitespace(scan, true);
+        }
+        ++scan.pos;
+      } else if (!flat_scalar<false>(scan)) {
+        return false;
+      }
+      if (!line_end(scan)) return false;
+    }
+    if (group.empty() || !finish_flat_preflight(s, in)) return false;
+    s.flat.first_header = first_header;
+    return true;
+  }
+
+  static auto preflight_flat_key(state_type& scan, auto& keys,
+                                 std::size_t& count) -> bool {
+    const auto key = flat_key(scan);
+    if (key.empty() || count == keys.size()) return false;
+    for (std::size_t i = 0; i < count; ++i) {
+      if (keys[i] == key) return false;
+    }
+    keys[count++] = key;
+    whitespace(scan, false);
+    if (!at(scan, '=')) return false;
+    ++scan.pos;
+    whitespace(scan, false);
+    return !scan.failure;
+  }
+
+  static auto preflight_flat_array(state_type& scan) -> bool {
+    while (!at(scan, ']')) {
+      if (!flat_scalar<false>(scan)) return false;
+      whitespace(scan, true);
+      if (at(scan, ']')) break;
+      if (!at(scan, ',')) return false;
+      ++scan.pos;
+      whitespace(scan, true);
+    }
+    ++scan.pos;
+    return !scan.failure;
+  }
+
+  static auto preflight_inline_row(state_type& scan) -> bool {
+    if (!at(scan, '{')) return false;
+    ++scan.pos;
+    whitespace(scan, false);
+    std::array<std::string_view, 16> keys{};
+    std::size_t count = 0;
+    while (!at(scan, '}')) {
+      if (!preflight_flat_key(scan, keys, count)) return false;
+      if (at(scan, '[')) {
+        if constexpr (MaxDepth < 4) return false;
+        ++scan.pos;
+        whitespace(scan, true);
+        if (!preflight_flat_array(scan)) return false;
+      } else if (!flat_scalar<false>(scan)) {
+        return false;
+      }
+      whitespace(scan, false);
+      if (at(scan, '}')) break;
+      if (!at(scan, ',')) return false;
+      ++scan.pos;
+      whitespace(scan, false);
+      if (at(scan, '}')) return false;
+    }
+    ++scan.pos;
+    return true;
+  }
+
+  static auto prepare_inline_document(state_type& s, input_type in) -> bool {
+    state_type scan;
+    scan.input = in;
+    std::array<std::string_view, 16> keys{};
+    std::size_t count = 0;
+    std::size_t group = absent;
+    for (;;) {
+      whitespace(scan, true);
+      if (scan.failure) return false;
+      if (scan.pos == in.size()) break;
+      if (!preflight_flat_key(scan, keys, count)) return false;
+      if (at(scan, '[')) {
+        const auto start = scan.pos++;
+        whitespace(scan, true);
+        if (at(scan, '{')) {
+          if (group != absent) return false;
+          group = start;
+          while (!at(scan, ']')) {
+            if (!preflight_inline_row(scan)) return false;
+            whitespace(scan, true);
+            if (at(scan, ']')) break;
+            if (!at(scan, ',')) return false;
+            ++scan.pos;
+            whitespace(scan, true);
+          }
+          ++scan.pos;
+        } else if (!preflight_flat_array(scan)) {
+          return false;
+        }
+      } else if (!flat_scalar<false>(scan)) {
+        return false;
+      }
+      if (!line_end(scan)) return false;
+    }
+    if (group == absent || !finish_flat_preflight(s, in)) return false;
+    s.flat.inline_group = group;
+    s.flat.first_header = absent;
+    return true;
+  }
+
+ public:
+  [[nodiscard]] auto stream_collection_pending(const state_type& s) const
+      -> bool {
+    return s.flat.direct_store && s.flat.next_is_group &&
+           s.flat.phase == FlatPhase::root_value && !s.failure && at(s, '[');
+  }
+
+  template <class Result>
+  auto try_read_flat_array(state_type& s, Result& out) const -> bool {
+    if (s.failure || s.token.type != TokenType::ArrayBegin ||
+        s.flat.phase != FlatPhase::array_first)
+      return false;
+    if (s.flat.single_pass && !s.flat.direct_store &&
+        s.flat.after_array == FlatPhase::inline_member &&
+        read_inline_numbers(s, out))
+      return true;
+    if constexpr (std::integral<typename Result::value_type>) {
+      if (s.flat.direct_store) return read_flat_array_impl<true>(s, out);
+      return read_flat_array_impl<false>(s, out);
+    } else {
+      return false;
+    }
+  }
+
+ private:
+  struct ArrayInteger {
+    std::size_t end = absent;
+    std::int64_t value = 0;
+  };
+  // These exceptional grammar paths touch only a private cursor. Passing the
+  // active reader state through them would hide the hot loop's scalar state.
+  HOSQ_COLD_NOINLINE static auto local_array_integer_slow(std::string_view input,
+                                                          std::size_t start)
+      -> ArrayInteger {
+    state_type cursor;
+    cursor.input = input;
+    cursor.pos = start;
+    if (!parse_leaf(cursor, start)) return {};
+    const auto* value = std::get_if<std::int64_t>(&cursor.scalar);
+    return value == nullptr ? ArrayInteger{} : ArrayInteger{cursor.pos, *value};
+  }
+  HOSQ_COLD_NOINLINE static auto local_array_whitespace_slow(
+      std::string_view input, std::size_t start) -> std::size_t {
+    state_type cursor;
+    cursor.input = input;
+    cursor.pos = start;
+    whitespace(cursor, true);
+    return cursor.failure ? absent : cursor.pos;
+  }
+  // Match JSON's dynamic typed collect boundary: pointer-local iteration,
+  // lexical output references in a visible/inlined helper, and one token
+  // publication. TOML keeps its lexical delimiters and nondecimal fallback.
+  template <class T>
+  static HOSQ_ALWAYS_INLINE auto try_parse_local_typed_integer(
+      const char* first, const char* end, std::string_view input, T& out,
+      const char*& parsed_end) -> bool {
+    auto p = first;
+    const bool negative = *p == '-';
+    if (negative || *p == '+') ++p;
+    const auto* const digits = p;
+    // An int64 accumulator safely covers ten decimal digits. The
+    // destination range check still rejects overflow for 32-bit output.
+    constexpr auto kLocalDigits = sizeof(T) == 4 ? 10 : 9;
+    std::int64_t number = 0;
+    while (p < end && static_cast<unsigned>(*p - '0') <= 9 &&
+           p - digits < kLocalDigits) {
+      number = number * 10 + *p++ - '0';
+    }
+    if (p != digits && (p - digits == 1 || *digits != '0') &&
+        (p == end || scalar_delimiter(*p))) [[likely]] {
+      if (negative) number = -number;
+      if (!std::in_range<T>(number)) return false;
+      out = static_cast<T>(number);
+      parsed_end = p;
+      return true;
+    }
+    const auto item = local_array_integer_slow(
+        input, static_cast<std::size_t>(first - input.data()));
+    if (item.end == absent || !std::in_range<T>(item.value)) return false;
+    out = static_cast<T>(item.value);
+    parsed_end = input.data() + item.end;
+    return true;
+  }
+
+  static HOSQ_ALWAYS_INLINE auto skip_local_typed_array_space(
+      const char*& p, const char* end, std::string_view input) -> bool {
+    while (p < end) {
+      const char ch = *p;
+      if (ch == ' ' || ch == '\t' || ch == '\n') {
+        ++p;
+      } else if (ch == '#' || ch == '\r') [[unlikely]] {
+        const auto pos = local_array_whitespace_slow(
+            input, static_cast<std::size_t>(p - input.data()));
+        if (pos == absent) return false;
+        p = input.data() + pos;
+        break;
+      } else {
+        break;
+      }
+    }
+    return p < end;
+  }
+
+  template <class Result>
+  static HOSQ_ALWAYS_INLINE auto read_inline_numbers(
+      state_type& state, Result& out) -> bool {
+    using T = typename Result::value_type;
+    const auto input = state.input;
+    const char* p = input.data() + state.pos;
+    const char* const end = input.data() + input.size();
+    if (!skip_local_typed_array_space(p, end, input)) return false;
+    Result parsed;
+    std::array<T, 64> block{};
+    std::size_t count = 0;
+    const auto flush = [&]() -> void {
+      parsed.insert(parsed.end(), block.data(), block.data() + count);
+      count = 0;
+    };
+    while (*p != ']') {
+      T val{};
+      const char* parsed_end = nullptr;
+      if constexpr (std::floating_point<T>) {
+        double number;
+        if (!plain_real(p, end, number, parsed_end) ||
+            !decode::detail::lossless_float(number, val)) return false;
+      } else {
+        if (!try_parse_local_typed_integer(p, end, input, val, parsed_end))
+          return false;
+      }
+      block[count++] = val;
+      if (count == block.size()) flush();
+      p = parsed_end;
+      if (!skip_local_typed_array_space(p, end, input)) return false;
+      if (*p == ']') break;
+      if (*p != ',') return false;
+      if (!skip_local_typed_array_space(++p, end, input)) return false;
+    }
+    if (count != 0) flush();
+    const auto pos = static_cast<std::size_t>(p - input.data());
+    state.pos = pos + 1;
+    state.scalar = {};
+    state.token = {pos, 0, TokenType::ArrayEnd, 0};
+    state.flat.phase = FlatPhase::inline_member;
+    out = std::move(parsed);
+    return true;
+  }
+  template <bool Stream, class Result>
+  auto read_flat_array_impl(state_type& s, Result& out) const -> bool {
+    using T = typename Result::value_type;
+    const auto before = s.checkpoint();
+    const auto decline = [&]() -> bool {
+      s.rollback(before);
+      return false;
+    };
+    Result parsed;
+    std::array<T, 64> block{};
+    std::size_t count = 0;
+    const auto flush = [&]() -> void {
+      parsed.insert(parsed.end(), block.data(), block.data() + count);
+      count = 0;
+    };
+    whitespace(s, true);
+    while (!at(s, ']')) {
+      if (s.failure || s.pos == s.input.size()) return decline();
+      std::int64_t value = 0;
+      const bool decimal = Stream ? stream_decimal(s.input, s.pos, value)
+                                  : flat_decimal<true>(s.input, s.pos, value);
+      if (!decimal) {
+        if (!flat_scalar(s)) return decline();
+        const auto* integer = std::get_if<std::int64_t>(&s.scalar);
+        if (integer == nullptr) return decline();
+        value = *integer;
+      }
+      if (!std::in_range<T>(value)) return decline();
+      block[count++] = static_cast<T>(value);
+      if (count == block.size()) flush();
+      whitespace(s, true);
+      if (at(s, ']')) break;
+      if (!at(s, ',')) return decline();
+      ++s.pos;
+      whitespace(s, true);
+    }
+    const auto close = s.pos++;
+    if (s.flat.after_array != FlatPhase::inline_member && !line_end(s))
+      return decline();
+    if (count != 0) flush();
+    s.scalar = {};
+    s.token = {close, 0, TokenType::ArrayEnd, 0};
+    s.flat.phase = s.flat.after_array;
+    out = std::move(parsed);
+    return true;
+  }
+
+ public:
+  struct InlineKey { std::size_t start, value, index; };
+  template <StringLiteral Key>
+  static auto inline_key(state_type& s, InlineKey& out) -> bool {
+    constexpr auto plain = [] {
+      if (Key.view().empty()) return false;
+      for (unsigned char c : Key.view())
+        if (!bare_stream_key_char(c)) return false;
+      return true;
+    }();
+    if constexpr (!plain) return false;
+    if (!s.flat.single_pass || s.failure || !s.stream_find_row_key ||
+        (s.flat.phase != FlatPhase::inline_member &&
+         s.flat.phase != FlatPhase::inline_key))
+      return false;
+    const auto input = s.input;
+    auto pos = advance_horizontal(input, s.pos);
+    if (s.flat.phase == FlatPhase::inline_member) {
+      if (pos == input.size() || input[pos++] != ',') return false;
+      pos = advance_horizontal(input, pos);
+    }
+    constexpr auto key = Key.view();
+    const char kq = pos < input.size() ? input[pos] : 0;
+    const bool quoted = kq == '"' || kq == '\'';
+    if (quoted && !s.flat.allow_quoted_keys) return false;
+    if (quoted) ++pos;
+    const auto start = pos;
+    if (!input.substr(pos).starts_with(key)) return false;
+    pos += key.size();
+    if (quoted && (pos == input.size() || input[pos++] != kq)) return false;
+    pos = advance_horizontal(input, pos);
+    if (pos == input.size() || input[pos++] != '=') return false;
+    pos = advance_horizontal(input, pos);
+    const auto index = s.stream_find_row_key(key);
+    if (pos == input.size() || index >= 64 ||
+        (s.flat.seen_row & (std::uint64_t{1} << index)))
+      return false;
+    out = {start, pos, index};
+    return true;
+  }
+
+  template <StringLiteral Key>
+  auto try_read_const_member(state_type& s) const -> bool {
+    InlineKey key{};
+    if (!inline_key<Key>(s, key)) return false;
+    s.flat.seen_row |= std::uint64_t{1} << key.index;
+    s.flat.phase = FlatPhase::inline_value;
+    s.pos = key.value;
+    s.token = {key.start, Key.view().size(), TokenType::Scalar,
+               static_cast<std::uint8_t>(detail::NativeContext::string)};
+    (void)next_token_impl(s);
+    return true;
+  }
+
+  // Lex, unescape, and construct an exact builtin string field in one pass.
+  // Nonmatches leave the cursor untouched and take the normal decoder path.
+  template <StringLiteral Key, class Store>
+  auto try_read_inline_string(state_type& s, Store&& store) const -> bool {
+    InlineKey key{};
+    if (!inline_key<Key>(s, key)) return false;
+    const auto input = s.input;
+    const auto start = key.value;
+    if (input[start] != '"' && input[start] != '\'') return false;
+    string_codec::Cursor cursor{input, start};
+    std::string decoded;
+    if (!string_codec::try_basic_string(cursor, decoded) &&
+        !string_codec::parse(cursor, &decoded))
+      return false;
+    s.flat.seen_row |= std::uint64_t{1} << key.index;
+    s.flat.value_start = start;
+    s.flat.is_key = false;
+    s.flat.quoted_key = false;
+    s.flat.verbatim_string = cursor.verbatim;
+    s.flat.stream_key_index = 64;
+    s.flat.phase = FlatPhase::inline_member;
+    s.scalar = {};
+    s.pos = cursor.pos;
+    s.token = cursor.token;
+    s.token.context = static_cast<std::uint8_t>(detail::NativeContext::string);
+    std::forward<Store>(store)(std::move(decoded));
+    return true;
+  }
+
+  template <class Store>
+  auto try_read_flat_plain_string(state_type& s, Store&& store) const -> bool {
+    const bool root = s.flat.phase == FlatPhase::root_value;
+    const bool member = s.flat.phase == FlatPhase::inline_value;
+    if (!s.flat.active || s.flat.single_pass ||
+        (!root && !member && s.flat.phase != FlatPhase::row_value) ||
+        s.pos == s.input.size())
+      return false;
+    const auto first = s.pos;
+    const char quote = s.input[first];
+    if (quote != '"' && quote != '\'') return false;
+    if (s.input.size() - first >= 3 && s.input[first + 1] == quote &&
+        s.input[first + 2] == quote)
+      return false;
+    const auto last = s.input.find(quote, first + 1);
+    if (last == std::string_view::npos) return false;
+    const auto plain = s.input.substr(first + 1, last - first - 1);
+    if (quote == '"' && plain.find('\\') != std::string_view::npos) return false;
+
+    // The preflight has already checked lexical string and UTF-8 validity.
+    s.pos = last + 1;
+    s.flat.phase = member ? FlatPhase::inline_member
+                   : root ? FlatPhase::root_key
+                          : FlatPhase::row_key;
+    s.flat.value_start = first;
+    s.flat.is_key = false;
+    s.scalar = {};
+    s.token = {first + 1, plain.size(), TokenType::Scalar,
+               static_cast<std::uint8_t>(detail::NativeContext::string)};
+    const bool complete = member || line_end(s);
+    if (complete) std::forward<Store>(store)(plain);
+    return true;
+  }
+
+ private:
+  static constexpr auto bare_stream_key_char(unsigned char c) -> bool {
+    return ((c | 0x20U) - 'a' <= 'z' - 'a') ||
+           (c - 0U - '0' <= 9) || c == '_' || c == '-';
+  }
+
+  static auto flat_key(state_type& s) -> std::string_view {
+    whitespace(s, false);
+    const auto start = s.pos;
+    while (s.pos < s.input.size()) {
+      if (!bare_stream_key_char(static_cast<unsigned char>(s.input[s.pos])))
+        break;
+      ++s.pos;
+    }
+    s.token = {start, s.pos - start, TokenType::Scalar,
+               static_cast<std::uint8_t>(detail::NativeContext::string)};
+    return s.input.substr(start, s.pos - start);
+  }
+  static auto flat_header(state_type& s) -> std::string_view {
+    if (!at(s, '[')) return {};
+    ++s.pos;
+    if (!at(s, '[')) return {};
+    ++s.pos;
+    const auto key = flat_key(s);
+    whitespace(s, false);
+    if (key.empty() || !at(s, ']')) return {};
+    ++s.pos;
+    if (!at(s, ']')) return {};
+    ++s.pos;
+    if (!line_end(s)) return {};
+    return key;
+  }
+
+  // Combine the scan and conversion for the bounded subset of plain decimal
+  // integers. Unusual integer syntax and all other scalars share parse_leaf.
+  template <bool Decode>
+  static auto flat_decimal(std::string_view in, std::size_t& position,
+                           std::int64_t& out) -> bool {
+    auto p = position;
+    const bool negative{in[p] == '-'};
+    if (negative || in[p] == '+') ++p;
+    if (p == in.size()) return false;
+    const auto start = p;
+    if (in[p] < '0' || in[p] > '9') return false;
+    std::int64_t value = 0;
+    while (p < in.size() && in[p] >= '0' && in[p] <= '9') {
+      if (p - start == 9) return false;
+      if constexpr (Decode) value = value * 10 + in[p] - '0';
+      ++p;
+    }
+    if ((p < in.size() && !scalar_delimiter(in[p])) ||
+        (in[start] == '0' && p - start > 1))
+      return false;
+    position = p;
+    if constexpr (Decode) out = negative ? -value : value;
+    return true;
+  }
+  // Combine the validation and accumulation of common TOML signed decimals
+  // (all 19 significant digits), avoiding the generic scalar classifier for
+  // values above 9 digits. Checked delimiter/leading-zero/overflow conditions
+  // leave the input position untouched on decline.
+  static auto stream_decimal(std::string_view in, std::size_t& pos,
+                             std::int64_t& decoded) -> bool {
+    auto p = pos;
+    const bool negative = in[p] == '-';
+    if (negative || in[p] == '+') ++p;
+    const auto start = p;
+    std::uint64_t number = 0;
+    while (p < in.size() && p - start < 19 &&
+           static_cast<unsigned>(in[p] - '0') <= 9) {
+      number = number * 10 + static_cast<unsigned>(in[p] - '0');
+      ++p;
+    }
+    if (p == start || (p - start > 1 && in[start] == '0') ||
+        (p < in.size() && !scalar_delimiter(in[p])))
+      return false;
+    constexpr auto positive_limit =
+        static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+    if (number > positive_limit + negative) return false;
+    decoded =
+        static_cast<std::int64_t>(negative ? std::uint64_t{} - number : number);
+    pos = p;
+    return true;
+  }
+
+  // TOML's ordinary decimal floats use the JSON number grammar, with an
+  // optional leading '+'. Keep integer tokens distinct, and leave underscores,
+  // non-finite spellings, range failures, and diagnostics to parse_leaf.
+  static auto plain_real(const char* first, const char* end, double& number,
+                         const char*& next) -> bool {
+#if HOSQ_USE_FAST_FLOAT
+    const char* digits = first;
+    if (*digits == '+' || *digits == '-') ++digits;
+    const char* mark = digits;
+    while (mark != end && static_cast<unsigned>(*mark - '0') <= 9) ++mark;
+    if (mark == digits || mark == end ||
+        (*mark != '.' && *mark != 'e' && *mark != 'E')) return false;
+    if (*first == '+') ++first;
+    const auto result = fast_float::from_chars(first, end, number,
+                                               fast_float::chars_format::json);
+    if (result.ec == std::errc{} &&
+        (result.ptr == end || scalar_delimiter(*result.ptr))) {
+      next = result.ptr;
+      return true;
+    }
+#else
+    (void)first; (void)end; (void)number; (void)next;
+#endif
+    return false;
+  }
+
+  template <bool Decode = true>
+  static auto flat_scalar(state_type& s) -> bool {
+    if (s.failure || s.pos == s.input.size() || at(s, '[') || at(s, '{'))
+      return false;
+    s.scalar = {};
+    const auto start = s.pos;
+    s.flat.value_start = start;
+    std::int64_t value = 0;
+    const bool decimal = Decode && s.flat.direct_store
+                             ? stream_decimal(s.input, s.pos, value)
+                             : flat_decimal<Decode>(s.input, s.pos, value);
+    if (decimal) {
+      if constexpr (Decode) {
+        s.scalar = value;
+        scalar_token(s, start, detail::NativeContext::number);
+      }
+      return true;
+    }
+    if constexpr (Decode) {
+      const auto* const data = s.input.data();
+      const char* next{};
+      double number{};
+      if (plain_real(data + start, data + s.input.size(), number, next)) {
+        s.pos = static_cast<std::size_t>(next - data);
+        s.scalar = number;
+        scalar_token(s, start, detail::NativeContext::number);
+        return true;
+      }
+    }
+    return parse_leaf(s, start,
+                      s.flat.single_pass ? &s.flat.verbatim_string : nullptr);
+  }
+
+  // Unsupported syntax after a prefix of sealed lexical members need not
+  // re-run the typed prefix. Keep the last emitted token as a boundary,
+  // build just the ordinary syntax index on the cold path, and continue at
+  // the next event. If indexing reports syntax failure, do not resume.
+  HOSQ_COLD_NOINLINE auto resume_indexed_after(state_type& s, Token last) const
+      -> bool {
+    state_type indexed;
+    reset(indexed, s.input);
+    if (indexed.failure) {
+      s.failure = indexed.failure;
+      return false;
+    }
+    // The root always is the first indexed event. An implicit parent table
+    // can share its synthetic byte offset, so it is not a coordinate search.
+    const bool before_root_fields =
+        last.type == TokenType::ObjectBegin && last.offset == 0;
+    std::size_t boundary = before_root_fields ? 1 : absent;
+    while (!before_root_fields && next_token_impl(indexed)) {
+      const auto token = indexed.token;
+      if (token.type == TokenType::End) break;
+      if (token.offset != last.offset || token.length != last.length ||
+          token.type != last.type || token.context != last.context)
+        continue;
+      if (boundary != absent)
+        return fail(s, ErrorCode::unsupported_feature,
+                    "ambiguous flat inline continuation boundary");
+      boundary = indexed.cursor;
+    }
+    if (boundary == absent)
+      return fail(s, ErrorCode::unsupported_feature,
+                  "flat inline continuation boundary not found");
+    indexed.cursor = boundary;
+    // A previously taken flat checkpoint may be restored after continuation.
+    // The compact grammar metadata belongs to the borrowed input, not to the
+    // current traversal representation.
+    indexed.stream_root_keys = s.stream_root_keys;
+    indexed.stream_row_keys = s.stream_row_keys;
+    indexed.stream_collection_key = s.stream_collection_key;
+    indexed.stream_find_root_key = s.stream_find_root_key;
+    indexed.stream_find_row_key = s.stream_find_row_key;
+    indexed.stream_collection_index = s.stream_collection_index;
+    s = std::move(indexed);
+    return next_token_impl(s);
+  }
+
+  template <class Metadata>
+  static auto stream_key_lookup(std::string_view key) noexcept -> std::size_t {
+    return meta::detail::find_index<-1, Metadata, 0, Metadata::keys.size()>(key);
+  }
+
+  static auto track_stream_key(state_type& s, std::string_view key, bool root)
+      -> bool {
+    const auto lookup = root ? s.stream_find_root_key : s.stream_find_row_key;
+    std::size_t index;
+    if (lookup != nullptr) {
+      index = lookup(key);
+    } else {
+      // The private experiment admits runtime key lists.
+      const auto keys = root ? s.stream_root_keys : s.stream_row_keys;
+      const auto found = std::ranges::find(keys, key);
+      index = found == keys.end() ? absent : found - keys.begin();
+    }
+    if (index == absent)
+      return fail(s, ErrorCode::unknown_member, "unknown TOML stream key");
+    auto& seen = root ? s.flat.seen_root : s.flat.seen_row;
+    const auto bit = std::uint64_t{1} << index;
+    if ((seen & bit) != 0)
+      return fail(s, ErrorCode::duplicate_member, "duplicate TOML key");
+    seen |= bit;
+    if (lookup != nullptr) {
+      s.flat.stream_key_index = static_cast<std::uint8_t>(index);
+      s.flat.stream_key_offset = s.token.offset;
+      s.flat.stream_key_length = s.token.length;
+    }
+    if (root)
+      s.flat.next_is_group = lookup != nullptr
+                                ? index == s.stream_collection_index
+                                : key == s.stream_collection_key;
+    return true;
+  }
+
+  HOSQ_ALWAYS_INLINE static auto advance_horizontal(std::string_view in,
+                                                    std::size_t pos)
+      -> std::size_t {
+    while (pos < in.size() && (in[pos] == ' ' || in[pos] == '\t')) ++pos;
+    return pos;
+  }
+
+  // Scan the bare key and its assignment delimiter without publishing
+  // intermediate cursor positions or crossing the general whitespace scanner.
+  // A nonmatch lets the ordinary reader supply full syntax and diagnostics.
+  HOSQ_ALWAYS_INLINE static auto flat_stream_assignment(state_type& s,
+                                                         std::size_t pos,
+                                                         bool root) -> bool {
+    const auto in = s.input;
+    auto start = advance_horizontal(in, pos);
+    const auto quote = s.flat.allow_quoted_keys && start < in.size() &&
+                               (in[start] == '"' || in[start] == '\'')
+                           ? in[start++]
+                           : '\0';
+    auto end = start;
+    while (end < in.size() &&
+           bare_stream_key_char(static_cast<unsigned char>(in[end])))
+      ++end;
+    if (end == start || (quote && (end == in.size() || in[end] != quote)))
+      return false;
+    pos = advance_horizontal(in, end + (quote != 0));
+    if (pos == in.size() || in[pos] != '=') return false;
+    s.pos = advance_horizontal(in, pos + 1);
+    s.flat.quoted_key = quote != 0;
+    s.flat.value_start = start - (quote != 0);
+    s.flat.stream_key_length = end - start;
+    s.token = {start, end - start, TokenType::Scalar,
+               static_cast<std::uint8_t>(detail::NativeContext::string)};
+    return track_stream_key(s, in.substr(start, end - start), root);
+  }
+
+  static auto flat_next(state_type& s) -> bool {
+    const auto emit = [&](std::size_t offset, TokenType type,
+                          FlatPhase next) -> bool {
+      s.token = {offset, 0, type, 0};
+      s.flat.phase = next;
+      return true;
+    };
+    s.scalar = {};
+    s.flat.is_key = false;
+    s.flat.quoted_key = false;
+    s.flat.verbatim_string = false;
+    s.flat.stream_key_index = 64;
+    switch (s.flat.phase) {
+      case FlatPhase::root_begin:
+        return emit(0, TokenType::ObjectBegin, FlatPhase::root_key);
+      case FlatPhase::root_key:
+      case FlatPhase::row_key: {
+        const bool root = s.flat.phase == FlatPhase::root_key;
+        whitespace(s, true);
+        if (root && (s.flat.single_pass || s.flat.inline_group != absent) &&
+            s.pos == s.input.size())
+          return emit(s.pos, TokenType::ObjectEnd, FlatPhase::done);
+        if (root && s.pos == s.flat.first_header) {
+          const auto before = s.pos;
+          if (flat_header(s).empty()) return false;
+          s.pos = before;
+          s.flat.phase = FlatPhase::group_value;
+        } else if (!root && (at(s, '[') || s.pos == s.input.size())) {
+          return emit(s.input.size(), TokenType::ObjectEnd,
+                      FlatPhase::row_begin);
+        } else {
+          if (s.flat.single_pass) {
+            if (!flat_stream_assignment(s, s.pos, root)) return false;
+          } else {
+            const auto key = flat_key(s);
+            if (key.empty()) return false;
+            whitespace(s, false);
+            if (!at(s, '=')) return false;
+            ++s.pos;
+            whitespace(s, false);
+          }
+          s.flat.phase = root ? FlatPhase::root_value : FlatPhase::row_value;
+        }
+        s.flat.is_key = true;
+        return true;
+      }
+      case FlatPhase::root_value:
+      case FlatPhase::row_value: {
+        const auto next = s.flat.phase == FlatPhase::root_value
+                              ? FlatPhase::root_key
+                              : FlatPhase::row_key;
+        if (at(s, '[')) {
+          if (s.pos == s.flat.inline_group ||
+              (s.flat.single_pass && s.flat.next_is_group))
+            return emit(s.pos++, TokenType::ArrayBegin, FlatPhase::inline_first);
+          s.flat.after_array = next;
+          return emit(s.pos++, TokenType::ArrayBegin, FlatPhase::array_first);
+        }
+        s.flat.phase = next;
+        return flat_scalar(s) && line_end(s);
+      }
+      case FlatPhase::group_value:
+        return emit(s.pos, TokenType::ArrayBegin, FlatPhase::row_begin);
+      case FlatPhase::row_begin: {
+        whitespace(s, true);
+        if (s.pos == s.input.size())
+          return emit(s.pos, TokenType::ArrayEnd, FlatPhase::root_end);
+        const auto start = s.pos;
+        if (flat_header(s).empty()) return false;
+        return emit(start, TokenType::ObjectBegin, FlatPhase::row_key);
+      }
+      case FlatPhase::inline_first:
+      case FlatPhase::inline_tail: {
+        whitespace(s, true);
+        if (s.flat.phase == FlatPhase::inline_tail && !at(s, ']')) {
+          if (!at(s, ',')) return false;
+          ++s.pos;
+          whitespace(s, true);
+        }
+        if (at(s, ']')) {
+          const auto close = s.pos++;
+          return line_end(s) &&
+                 emit(close, TokenType::ArrayEnd, FlatPhase::root_key);
+        }
+        if (!at(s, '{')) return false;
+        s.flat.seen_row = 0;
+        return emit(s.pos++, TokenType::ObjectBegin, FlatPhase::inline_key);
+      }
+      case FlatPhase::inline_key:
+      case FlatPhase::inline_member: {
+        if (s.flat.single_pass) {
+          const auto in = s.input;
+          auto pos = advance_horizontal(in, s.pos);
+          if (pos == in.size()) return false;
+          if (in[pos] == '}') {
+            s.pos = pos + 1;
+            return emit(pos, TokenType::ObjectEnd, FlatPhase::inline_tail);
+          }
+          if (s.flat.phase == FlatPhase::inline_member) {
+            if (in[pos] != ',') return false;
+            ++pos;
+          }
+          if (!flat_stream_assignment(s, pos, false)) return false;
+          s.flat.phase = FlatPhase::inline_value;
+          s.flat.is_key = true;
+          return true;
+        }
+        whitespace(s, false);
+        if (at(s, '}'))
+          return emit(s.pos++, TokenType::ObjectEnd, FlatPhase::inline_tail);
+        if (s.flat.phase == FlatPhase::inline_member) {
+          if (!at(s, ',')) return false;
+          ++s.pos;
+        }
+        const auto key = flat_key(s);
+        if (key.empty()) return false;
+        whitespace(s, false);
+        if (!at(s, '=')) return false;
+        ++s.pos;
+        whitespace(s, false);
+        s.flat.phase = FlatPhase::inline_value;
+        s.flat.is_key = true;
+        return true;
+      }
+      case FlatPhase::inline_value:
+        if (at(s, '[')) {
+          s.flat.after_array = FlatPhase::inline_member;
+          return emit(s.pos++, TokenType::ArrayBegin, FlatPhase::array_first);
+        }
+        s.flat.phase = FlatPhase::inline_member;
+        return flat_scalar(s);
+      case FlatPhase::array_first:
+      case FlatPhase::array_tail:
+        whitespace(s, true);
+        if (s.flat.phase == FlatPhase::array_tail && !at(s, ']')) {
+          if (!at(s, ',')) return false;
+          ++s.pos;
+          whitespace(s, true);
+        }
+        if (at(s, ']')) {
+          const auto close = s.pos++;
+          return (s.flat.after_array == FlatPhase::inline_member ||
+                  line_end(s)) &&
+                 emit(close, TokenType::ArrayEnd, s.flat.after_array);
+        }
+        s.flat.phase = FlatPhase::array_tail;
+        return flat_scalar(s);
+      case FlatPhase::root_end:
+        return emit(s.input.size(), TokenType::ObjectEnd, FlatPhase::done);
+      case FlatPhase::done:
+        return emit(s.input.size(), TokenType::End, FlatPhase::done);
+    }
+    return false;
+  }
   template <class Value, class Parse>
   auto read_temporal(const state_type& s, Value& output,
                      detail::TemporalKind kind, Parse parse) const -> bool {
     output = {};
     if (s.failure) return false;
-    if (s.current == absent || s.token.type != TokenType::Scalar ||
+    if ((!s.flat.active && s.current == absent) ||
+        s.token.type != TokenType::Scalar ||
         s.token.context !=
             static_cast<std::uint8_t>(detail::NativeContext::datetime)) {
       detail::report_reader_error(*this, s,
@@ -246,7 +1399,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                                    "expected native TOML date/time"});
       return false;
     }
-    if (s.current >= s.nodes.size() || s.token.offset > s.input.size() ||
+    if ((!s.flat.active && s.current >= s.nodes.size()) ||
+        s.token.offset > s.input.size() ||
         s.token.length > s.input.size() - s.token.offset) {
       detail::report_reader_error(*this, s,
                                   {ErrorCode::invalid_state, s.token.offset,
@@ -279,9 +1433,20 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       -> std::size_t {
     Node node;
     node.token = {offset, 0, type, 0};
-    node.end = s.input.size();
-    s.nodes.push_back(std::move(node));
+    node.payload = s.containers.size();
+    s.containers.emplace_back().end = s.input.size();
+    s.nodes.push_back(node);
     return s.nodes.size() - 1;
+  }
+  static void append_child(state_type& s, std::size_t parent,
+                           std::size_t child) {
+    auto& p = s.container(parent);
+    if (p.last_child == absent)
+      p.first_child = child;
+    else
+      s.nodes[p.last_child].next_sibling = child;
+    p.last_child = child;
+    ++p.child_count;
   }
   static auto hash_key(std::string_view name) noexcept -> std::size_t {
     std::uint64_t h = 14695981039346656037ULL;
@@ -294,58 +1459,67 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   static void index_insert(const state_type& s, std::vector<std::size_t>& idx,
                            std::size_t id) noexcept {
     const std::size_t mask = idx.size() - 1;
-    std::size_t slot = hash_key(s.nodes[id].key) & mask;
+    std::size_t slot = hash_key(s.member_data(id).key) & mask;
     while (idx[slot] != absent) slot = (slot + 1) & mask;
     idx[slot] = id;
   }
   static void rebuild_index(state_type& s, std::size_t object,
                             std::size_t buckets) {
-    auto& idx = s.nodes[object].child_index;
+    auto& table = s.container(object);
+    if (table.child_index == absent) {
+      table.child_index = s.child_indices.size();
+      s.child_indices.emplace_back();
+    }
+    auto& idx = s.child_indices[table.child_index];
     idx.assign(buckets, absent);
-    for (auto id : s.nodes[object].children) index_insert(s, idx, id);
+    for (auto id = table.first_child; id != absent; id = s.nodes[id].next_sibling)
+      index_insert(s, idx, id);
   }
   static auto member(const state_type& s, std::size_t object,
                      std::string_view name) -> std::size_t {
-    const auto& node = s.nodes[object];
-    if (!node.child_index.empty()) {
-      const std::size_t mask = node.child_index.size() - 1;
+    const auto& node = s.container(object);
+    if (node.child_index != absent) {
+      const auto& idx = s.child_indices[node.child_index];
+      const std::size_t mask = idx.size() - 1;
       std::size_t slot = hash_key(name) & mask;
       while (true) {
-        const auto key = node.child_index[slot];
+        const auto key = idx[slot];
         if (key == absent) return absent;
-        if (s.nodes[key].key == name) return key;
+        if (s.member_data(key).key == name) return key;
         slot = (slot + 1) & mask;
       }
     }
-    for (auto key : node.children)
-      if (s.nodes[key].key == name) return key;
+    for (auto key = node.first_child; key != absent;
+         key = s.nodes[key].next_sibling)
+      if (s.member_data(key).key == name) return key;
     return absent;
   }
   static auto attach(state_type& s, std::size_t object, const KeyPart& key,
                      std::size_t value) -> std::size_t {
     Node node;
     node.token = key.token;
-    node.key = key.name;
-    node.source = key.source;
-    node.children.push_back(value);
+    node.payload = s.members.size();
+    node.is_member = true;
+    s.members.push_back({key.name, key.source, value});
     const auto id = s.nodes.size();
-    s.nodes.push_back(std::move(node));
-    auto& obj = s.nodes[object];
-    obj.children.push_back(id);
-    if (!obj.child_index.empty()) {
-      if (obj.children.size() * 2 > obj.child_index.size()) {
-        rebuild_index(s, object, obj.child_index.size() * 2);
+    s.nodes.push_back(node);
+    append_child(s, object, id);
+    const auto& obj = s.container(object);
+    if (obj.child_index != absent) {
+      auto& idx = s.child_indices[obj.child_index];
+      if (obj.child_count * 2 > idx.size()) {
+        rebuild_index(s, object, idx.size() * 2);
       } else {
-        index_insert(s, obj.child_index, id);
+        index_insert(s, idx, id);
       }
-    } else if (obj.children.size() >= kIndexThreshold) {
+    } else if (obj.child_count >= kIndexThreshold) {
       rebuild_index(s, object, kIndexThreshold * 2);
     }
     return id;
   }
   static auto table_child(state_type& s, std::size_t parent, const KeyPart& key,
                           bool dotted) -> std::size_t {
-    if (s.nodes[parent].sealed) {
+    if (s.container(parent).sealed) {
       fail(s, ErrorCode::duplicate_member, "cannot extend inline TOML table");
       return absent;
     }
@@ -353,35 +1527,36 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     if (k == absent) {
       const auto child =
           make_container(s, TokenType::ObjectBegin, key.token.offset);
-      s.nodes[child].defined = dotted;
+      s.container(child).defined = dotted;
       attach(s, parent, key, child);
       return child;
     }
-    auto child = s.nodes[k].children[0];
-    if (!dotted && s.nodes[child].array_of_tables)
-      child = s.nodes[child].children.back();
+    auto child = s.member_data(k).value;
+    if (!dotted && s.nodes[child].token.type == TokenType::ArrayBegin &&
+        s.container(child).array_of_tables)
+      child = s.container(child).last_child;
     if (s.nodes[child].token.type != TokenType::ObjectBegin ||
-        s.nodes[child].sealed) {
+        s.container(child).sealed) {
       fail(s, ErrorCode::duplicate_member,
            "TOML table conflicts with existing value");
       return absent;
     }
-    if (dotted && s.nodes[child].explicit_header) {
+    if (dotted && s.container(child).explicit_header) {
       fail(s, ErrorCode::duplicate_member,
            "dotted key cannot extend explicitly declared TOML table");
       return absent;
     }
-    if (dotted) s.nodes[child].defined = true;
+    if (dotted) s.container(child).defined = true;
     return child;
   }
-  static auto declare_table(state_type& s, const std::vector<KeyPart>& path,
-                            bool array, std::size_t start) -> std::size_t {
+  static auto declare_table(state_type& s, const KeyPath& path, bool array,
+                            std::size_t start) -> std::size_t {
     std::size_t parent = 0;
     for (std::size_t i = 0; i + 1 < path.size(); ++i) {
       parent = table_child(s, parent, path[i], false);
       if (parent == absent) return absent;
     }
-    if (s.nodes[parent].sealed) {
+    if (s.container(parent).sealed) {
       fail(s, ErrorCode::duplicate_member, "cannot extend inline TOML table");
       return absent;
     }
@@ -392,35 +1567,36 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       value = make_container(
           s, array ? TokenType::ArrayBegin : TokenType::ObjectBegin, start);
       attach(s, parent, last, value);
-      s.nodes[value].array_of_tables = array;
+      s.container(value).array_of_tables = array;
     } else {
-      value = s.nodes[key].children[0];
+      value = s.member_data(key).value;
       if (array) {
-        if (!s.nodes[value].array_of_tables) {
+        if (s.nodes[value].token.type != TokenType::ArrayBegin ||
+            !s.container(value).array_of_tables) {
           fail(s, ErrorCode::duplicate_member,
                "array table conflicts with TOML value");
           return absent;
         }
       } else if (s.nodes[value].token.type != TokenType::ObjectBegin ||
-                 s.nodes[value].defined || s.nodes[value].sealed) {
+                 s.container(value).defined || s.container(value).sealed) {
         fail(s, ErrorCode::duplicate_member, "duplicate TOML table");
         return absent;
       }
     }
     if (array) {
       const auto child = make_container(s, TokenType::ObjectBegin, start);
-      s.nodes[child].defined = true;
-      s.nodes[child].explicit_header = true;
-      s.nodes[value].children.push_back(child);
+      s.container(child).defined = true;
+      s.container(child).explicit_header = true;
+      append_child(s, value, child);
       return child;
     }
-    s.nodes[value].defined = true;
-    s.nodes[value].explicit_header = true;
+    s.container(value).defined = true;
+    s.container(value).explicit_header = true;
     return value;
   }
   static auto assignment(state_type& s, std::size_t object, std::size_t depth)
       -> bool {
-    std::vector<KeyPart> path;
+    KeyPath path;
     if (!key_path(s, path)) return false;
     if (!at(s, '='))
       return fail(s, ErrorCode::unexpected_token, "expected TOML equals");
@@ -432,7 +1608,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       object = table_child(s, object, path[i], true);
       if (object == absent) return false;
     }
-    if (s.nodes[object].sealed || member(s, object, path.back().name) != absent)
+    if (s.container(object).sealed || member(s, object, path.back().name) != absent)
       return fail(s, ErrorCode::duplicate_member, "duplicate TOML key");
     attach(s, object, path.back(), value);
     return true;
@@ -446,10 +1622,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return fail(s, ErrorCode::depth_limit_exceeded, "TOML container depth");
     s.events.push_back({node, type});
     if (!container) return true;
-    for (auto child : s.nodes[node].children) {
+    for (auto child = s.container(node).first_child; child != absent;
+         child = s.nodes[child].next_sibling) {
       if (object) {
         s.events.push_back({child, TokenType::Scalar});
-        if (!index_events(s, s.nodes[child].children[0], depth + 1))
+        if (!index_events(s, s.member_data(child).value, depth + 1))
           return false;
       } else if (!index_events(s, child, depth + 1))
         return false;
@@ -499,16 +1676,17 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     return true;
   }
   static auto string(state_type& s, std::string* decoded = nullptr,
-                     bool is_key = false) -> bool {
+                     bool is_key = false, bool* verbatim = nullptr) -> bool {
     string_codec::Cursor cursor{s.input, s.pos};
     const bool valid = string_codec::parse(cursor, decoded, is_key);
     s.pos = cursor.pos;
     if (!valid) return fail(s, cursor.failure.code, cursor.failure.detail);
+    if (verbatim != nullptr) *verbatim = cursor.verbatim;
     s.token = cursor.token;
     s.token.context = static_cast<std::uint8_t>(detail::NativeContext::string);
     return true;
   }
-  static auto key_path(state_type& s, std::vector<KeyPart>& parts) -> bool {
+  static auto key_path(state_type& s, KeyPath& parts) -> bool {
     do {
       whitespace(s, false);
       if (s.failure) return false;
@@ -644,62 +1822,44 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     return offset_hour >= 0 && offset_hour <= 23 && offset_minute >= 0 &&
            offset_minute <= 59;
   }
-  static auto parse_value(state_type& s, std::size_t depth) -> std::size_t {
+  // Plain decimal integers can use the conversion as their digit check.
+  // Leave leading zeroes, underscores, suffixes, and overflows to the
+  // ordinary grammar so acceptance and error precedence are unchanged.
+  static auto plain_decimal(std::string_view text, std::int64_t& number)
+      -> bool {
+    if (text.empty()) return false;
+    auto digits = text;
+    if (text[0] == '+' || text[0] == '-') digits.remove_prefix(1);
+    if (digits.empty() || digits[0] < '0' || digits[0] > '9' ||
+        (digits[0] == '0' && digits.size() != 1))
+      return false;
+    if (text[0] == '+') text.remove_prefix(1);
+    const auto* end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, number);
+    return result.ec == std::errc{} && result.ptr == end;
+  }
+  static constexpr auto scalar_delimiter(char ch) -> bool {
+    switch (ch) {
+      case ' ':
+      case '\t':
+      case '\r':
+      case '\n':
+      case ',':
+      case '#':
+      case ']':
+      case '}':
+        return true;
+      default:
+        return false;
+    }
+  }
+  static auto parse_leaf(state_type& s, std::size_t start,
+                         bool* verbatim = nullptr) -> bool {
     using C = detail::NativeContext;
-    whitespace(s, false);
-    s.scalar = {};
-    if (s.pos == s.input.size()) {
-      fail(s, ErrorCode::unexpected_eof, "missing TOML value");
-      return absent;
-    }
-    const auto start = s.pos;
-    if (at(s, '[') || at(s, '{')) {
-      if (depth > MaxDepth) {
-        fail(s, ErrorCode::depth_limit_exceeded, "TOML container depth");
-        return absent;
-      }
-      const bool array = at(s, '[');
-      const char close = array ? ']' : '}';
-      ++s.pos;
-      const auto node = make_container(
-          s, array ? TokenType::ArrayBegin : TokenType::ObjectBegin, start);
-      whitespace(s, array);
-      if (s.failure) return absent;
-      while (!at(s, close)) {
-        if (array) {
-          const auto child = parse_value(s, depth + 1);
-          if (child == absent) return absent;
-          s.nodes[node].children.push_back(child);
-        } else if (!assignment(s, node, depth))
-          return absent;
-        whitespace(s, array);
-        if (s.failure) return absent;
-        if (at(s, close)) break;
-        if (!at(s, ',')) {
-          fail(s, ErrorCode::unexpected_token, "expected TOML comma");
-          return absent;
-        }
-        ++s.pos;
-        whitespace(s, array);
-        if (s.failure) return absent;
-        if (!array && at(s, close)) {
-          fail(s, ErrorCode::unexpected_token, "inline table trailing comma");
-          return absent;
-        }
-      }
-      s.nodes[node].end = s.pos++;
-      if (!array)
-        for (std::size_t i = node; i < s.nodes.size(); ++i)
-          if (s.nodes[i].token.type == TokenType::ObjectBegin)
-            s.nodes[i].sealed = true;
-      return node;
-    }
     if (at(s, '"') || at(s, '\'')) {
-      if (!string(s)) return absent;
+      if (!string(s, nullptr, false, verbatim)) return false;
     } else {
-      while (s.pos < s.input.size() &&
-             std::string_view(" \t\r\n,#]}").find(s.input[s.pos]) ==
-                 std::string_view::npos)
+      while (s.pos < s.input.size() && !scalar_delimiter(s.input[s.pos]))
         ++s.pos;
       auto raw = s.input.substr(start, s.pos - start);
       // RFC 3339 permits a single space between a full date and its time.
@@ -707,19 +1867,22 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           s.input.size() - s.pos >= 9 && s.input[s.pos + 3] == ':') {
         ++s.pos;
         while (s.pos < s.input.size() &&
-               std::string_view(" \t\r\n,#]}").find(s.input[s.pos]) ==
-                   std::string_view::npos)
+               !scalar_delimiter(s.input[s.pos]))
           ++s.pos;
         raw = s.input.substr(start, s.pos - start);
       }
-      if (raw == "true" || raw == "false") {
+      std::int64_t decimal = 0;
+      if (plain_decimal(raw, decimal)) {
+        s.scalar = decimal;
+        scalar_token(s, start, C::number);
+      } else if (raw == "true" || raw == "false") {
         s.scalar = raw == "true";
         scalar_token(s, start, C::boolean);
       } else if ((raw.size() >= 10 && raw[4] == '-' && raw[7] == '-') ||
                  raw.find(':') != std::string_view::npos) {
         if (!datetime(raw)) {
           fail(s, ErrorCode::invalid_token, "invalid TOML date/time");
-          return absent;
+          return false;
         }
         scalar_token(s, start, C::datetime);
       } else {
@@ -743,12 +1906,12 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
               digits.data(), digits.data() + digits.size(), number, form);
           if (result.ec == std::errc::result_out_of_range) {
             fail(s, ErrorCode::out_of_range, "TOML integer exceeds int64");
-            return absent;
+            return false;
           }
           if (result.ec != std::errc{} ||
               result.ptr != digits.data() + digits.size()) {
             fail(s, ErrorCode::invalid_number, "invalid TOML integer");
-            return absent;
+            return false;
           }
           s.scalar = number;
         } else if (raw == "inf" || raw == "+inf" || raw == "-inf" ||
@@ -766,25 +1929,79 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
               digits.data(), digits.data() + digits.size(), number);
           if (result.ec == std::errc::result_out_of_range) {
             fail(s, ErrorCode::out_of_range, "TOML float out of range");
-            return absent;
+            return false;
           }
           if (result.ec != std::errc{} ||
               result.ptr != digits.data() + digits.size()) {
             fail(s, ErrorCode::invalid_number, "invalid TOML float");
-            return absent;
+            return false;
           }
           s.scalar = number;
         } else {
           fail(s, ErrorCode::invalid_number, "invalid TOML value");
-          return absent;
+          return false;
         }
         scalar_token(s, start, C::number);
       }
     }
+    return true;
+  }
+  static auto parse_value(state_type& s, std::size_t depth) -> std::size_t {
+    whitespace(s, false);
+    s.scalar = {};
+    if (s.pos == s.input.size()) {
+      fail(s, ErrorCode::unexpected_eof, "missing TOML value");
+      return absent;
+    }
+    const auto start = s.pos;
+    if (at(s, '[') || at(s, '{')) {
+      if (depth > MaxDepth) {
+        fail(s, ErrorCode::depth_limit_exceeded, "TOML container depth");
+        return absent;
+      }
+      const bool array = at(s, '[');
+      const char close = array ? ']' : '}';
+      ++s.pos;
+      const auto node = make_container(
+          s, array ? TokenType::ArrayBegin : TokenType::ObjectBegin, start);
+      whitespace(s, array);
+      if (s.failure) return absent;
+      while (!at(s, close)) {
+        if (array) {
+          const auto child = parse_value(s, depth + 1);
+          if (child == absent) return absent;
+          append_child(s, node, child);
+        } else if (!assignment(s, node, depth))
+          return absent;
+        whitespace(s, array);
+        if (s.failure) return absent;
+        if (at(s, close)) break;
+        if (!at(s, ',')) {
+          fail(s, ErrorCode::unexpected_token, "expected TOML comma");
+          return absent;
+        }
+        ++s.pos;
+        whitespace(s, array);
+        if (s.failure) return absent;
+        if (!array && at(s, close)) {
+          fail(s, ErrorCode::unexpected_token, "inline table trailing comma");
+          return absent;
+        }
+      }
+      s.container(node).end = s.pos++;
+      if (!array)
+        for (std::size_t i = node; i < s.nodes.size(); ++i)
+          if (s.nodes[i].token.type == TokenType::ObjectBegin)
+            s.container(i).sealed = true;
+      return node;
+    }
+    bool verbatim = false;
+    if (!parse_leaf(s, start, &verbatim)) return absent;
     Node node;
+    node.verbatim_string = verbatim;
     node.token = s.token;
     node.scalar = s.scalar;
-    node.source = start;
+    node.payload = start;
     s.nodes.push_back(std::move(node));
     return s.nodes.size() - 1;
   }
@@ -796,6 +2013,20 @@ struct ReaderTraits<toml::Reader<N>> {
   static constexpr Format format = Format::toml;
   static constexpr bool is_binary_format = false;
 };
+namespace detail {
+template <std::size_t N>
+struct ReaderErrorAccess<toml::Reader<N>> {
+  template <class State>
+  static auto get(const toml::Reader<N>&, const State& state) -> ErrorState {
+    return {state.failure.code};
+  }
+  template <class State>
+  static void report(const toml::Reader<N>&, const State& state,
+                     ErrorInfo error) {
+    if (state.failure.is_ok()) state.failure = error;
+  }
+};
+}  // namespace detail
 namespace ext {
 template <std::size_t N>
 struct DecodeNumber<toml::Reader<N>> : detail::NativeDecodeNumber {};
@@ -805,6 +2036,300 @@ template <std::size_t N>
 struct DecodeBoolean<toml::Reader<N>> : detail::NativeDecodeBoolean {};
 template <std::size_t N>
 struct DecodeStringView<toml::Reader<N>> : detail::NativeDecodeStringView {};
+// Use the fully validated structural index to avoid a second scalar pipeline
+// dispatch for every plain typed integer array element. All other pipelines,
+// and input/type/range errors, use the ordinary reader unchanged.
+template <std::size_t N>
+struct DecodeSemanticScalar<toml::Reader<N>> {
+  using Reader = toml::Reader<N>;
+
+  template <class View, class Context, class T>
+  auto operator()(const View&, const Context& ctx, T& output) const -> bool {
+    if constexpr (requires {
+                    ctx.reader().read_semantic(ctx.reader_state(), output);
+                  }) {
+      return ctx.reader().read_semantic(ctx.reader_state(), output);
+    } else if constexpr (std::same_as<T, std::string>) {
+      return ctx.reader().read_string(ctx.reader_state(), output);
+    } else {
+      detail::report_reader_error(
+          ctx.reader(), ctx.reader_state(),
+          {ErrorCode::unsupported_type,
+           ctx.reader().current_token(ctx.reader_state()).offset,
+           "this format has no codec for this scalar type"});
+      return false;
+    }
+  }
+
+  template <class T, bool Floating, class Context>
+  auto decode_typed_number(const ScalarView&, const Context& ctx, T& out) const
+      -> bool {
+    if constexpr (!Floating) {
+      const auto& s = ctx.reader_state();
+      if (s.failure || !s.flat.active || s.token.type != TokenType::Scalar ||
+          s.token.context !=
+              static_cast<std::uint8_t>(detail::NativeContext::number))
+        return false;
+      const auto* value = std::get_if<std::int64_t>(&s.scalar);
+      if (value == nullptr || !std::in_range<T>(*value)) return false;
+      out = static_cast<T>(*value);
+      return true;
+    } else {
+      const auto& s = ctx.reader_state();
+      if (s.failure || !s.flat.active || s.token.type != TokenType::Scalar ||
+          s.token.context !=
+              static_cast<std::uint8_t>(detail::NativeContext::number))
+        return false;
+      const auto* value = std::get_if<double>(&s.scalar);
+      return value && decode::detail::lossless_float(*value, out);
+    }
+  }
+
+  template <class Elem, class Result>
+  static auto try_read_typed_array(Reader& reader,
+                                   typename Reader::state_type& s, Result& out)
+      -> bool {
+    using Info = detail::TypedNumScalarPipeInfo<typename Elem::decoder_type>;
+    if constexpr (Info::value) {
+      using T = typename Info::info::elem_type;
+      if (s.flat.active) return reader.try_read_flat_array(s, out);
+      if constexpr (!Info::info::floating) {
+        if (s.failure || s.current >= s.nodes.size() ||
+            s.token.type != TokenType::ArrayBegin)
+          return false;
+        const auto& node = s.container(s.current);
+        Result parsed;
+        parsed.reserve(node.child_count);
+        constexpr auto end = std::numeric_limits<std::size_t>::max();
+        for (auto id = node.first_child; id != end;
+             id = s.nodes[id].next_sibling) {
+          const auto* number = std::get_if<std::int64_t>(&s.nodes[id].scalar);
+          if (number == nullptr || !std::in_range<T>(*number)) return false;
+          parsed.push_back(static_cast<T>(*number));
+        }
+        // Scalar children occupy exactly one event each. Leave the cursor on
+        // the closing token, as the generic element loop would.
+        s.cursor += node.child_count;
+        (void)reader.next_token(s);
+        out = std::move(parsed);
+        return true;
+      }
+    }
+    return false;
+  }
+};
+// Opt in only constant unordered fields with exact built-in value pipelines.
+// In particular, cursor-observing callbacks never see the replay state.
+template <class T>
+struct TomlFlatCollection : std::false_type {};
+
+template <auto Scan, auto Collect, auto Store>
+struct TomlFlatCollection<Pipeline<Scan, Collect, Store>> {
+  template <class C>
+  struct CollectInfo : std::false_type {};
+  template <auto P>
+  struct CollectInfo<decode::detail::CollectImpl<P>> {
+    using C = decode::detail::CollectImpl<P>;
+    using row = typename C::container_type::value_type;
+    static constexpr bool value = []() -> bool {
+      if constexpr (detail::AsTryEntryTupleT<row>)
+        return std::same_as<
+            typename C::pipeline_type,
+            std::remove_cvref_t<decltype(scan::object | decode::to<row>)>>;
+      return false;
+    }();
+  };
+  using info = CollectInfo<std::remove_cvref_t<decltype(Collect)>>;
+  static constexpr bool value =
+      std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                   scan::detail::ScanArray> &&
+      std::same_as<std::remove_cvref_t<decltype(Store)>,
+                   store::detail::AssignImpl> &&
+      info::value;
+};
+
+// An ordinary types::Array<..., Elem<object|to<Row>|assign>> stores
+// optional<vector<Row>>. Let its own typed step perform the once-store.
+template <auto Array, auto Store>
+struct TomlFlatCollection<Pipeline<Array, Store>> {
+  template <class>
+  struct TypedInfo : std::false_type {};
+  template <class E>
+  struct TypedInfo<decode::detail::TypedArrayImpl<E>> {
+    using row = typename E::storage_type;
+    static constexpr bool value = [] {
+      if constexpr (detail::AsEntryTupleT<row> || detail::AsTryEntryTupleT<row>)
+        return std::same_as<
+            typename E::decoder_type,
+            std::remove_cvref_t<decltype(scan::object | decode::to<row> |
+                                         store::assign)>>;
+      else
+        return false;
+    }();
+  };
+  using info = TypedInfo<std::remove_cvref_t<decltype(Array)>>;
+  static constexpr bool value =
+      info::value && std::same_as<std::remove_cvref_t<decltype(Store)>,
+                                  store::detail::OnceImpl>;
+};
+template <class Pipe>
+inline constexpr bool toml_flat_builtin =
+    detail::IsOwnedTypedStringPipeline<Pipe>::value ||
+    detail::TypedNumArrayPipelineInfo<Pipe>::value ||
+    detail::TypedNumScalarPipeInfo<Pipe>::value ||
+    std::same_as<
+        Pipe, std::remove_cvref_t<decltype(scan::scalar | decode::typed_boolean |
+                                           store::once)>> ||
+    std::same_as<Pipe, std::remove_cvref_t<decltype(scan::scalar |
+                                                    decode::number<double> |
+                                                    store::assign)>>;
+
+template <class Pipe>
+struct TomlFlatOnce : std::false_type {};
+template <auto S, auto N>
+struct TomlFlatOnce<Pipeline<S, N, store::detail::OnceImpl{}>>
+    : std::bool_constant<detail::TypedNumScalarPipeInfo<
+          Pipeline<S, N, store::detail::AssignImpl{}>>::value> {};
+
+template <class Field, bool Root>
+consteval auto toml_flat_field() -> bool {
+  using F = std::remove_cvref_t<Field>;
+  if constexpr (requires { typename detail::TryBase<F>::type; }) {
+    using E = detail::try_base_t<F>;
+    if constexpr (detail::ConstKeyEntryT<E> && !detail::has_field_aliases_v<E>) {
+      using P = typename E::value_type::decoder_type;
+      if constexpr (Root && TomlFlatCollection<P>::value) {
+        using Row = typename TomlFlatCollection<P>::info::row;
+        using Tuple = decltype(detail::as_tuple(std::declval<Row&>()));
+        return []<class... RowField>(std::tuple<RowField...>*) -> bool {
+          return (toml_flat_field<RowField, false>() && ...);
+        }(static_cast<Tuple*>(nullptr));
+      }
+      return toml_flat_builtin<P> || TomlFlatOnce<P>::value;
+    }
+  }
+  return false;
+}
+template <class Field>
+consteval auto toml_flat_collection_field() -> bool {
+  using F = std::remove_cvref_t<Field>;
+  if constexpr (requires { typename detail::TryBase<F>::type; }) {
+    using E = detail::try_base_t<F>;
+    if constexpr (detail::ConstKeyEntryT<E>) {
+      return TomlFlatCollection<typename E::value_type::decoder_type>::value;
+    }
+  }
+  return false;
+}
+
+template <class T>
+consteval auto toml_flat_schema() -> bool {
+  if constexpr (detail::AsTryEntryTupleT<T> || detail::AsEntryTupleT<T>) {
+    using Tuple = decltype(detail::as_tuple(std::declval<T&>()));
+    return []<class... Field>(std::tuple<Field...>*) -> bool {
+      return (toml_flat_collection_field<Field>() || ...) &&
+             (toml_flat_field<Field, true>() && ...);
+    }(static_cast<Tuple*>(nullptr));
+  }
+  return false;
+}
+
+template <std::size_t N>
+struct EntryInput<toml::Reader<N>> {
+  using Reader = toml::Reader<N>;
+  template <class T>
+    requires(toml_flat_schema<T>())
+  auto prepare_document(Reader& reader, typename Reader::state_type& s,
+                        std::string_view in) const -> bool {
+    using Fields = decltype(detail::as_tuple(std::declval<T&>()));
+    const auto selected = [&]<class... Field>(std::tuple<Field...>*) -> bool {
+      constexpr auto group_count =
+          (std::size_t{0} + ... +
+           std::size_t(toml_flat_collection_field<Field>()));
+      if constexpr (group_count == 1 && sizeof...(Field) <= 64) {
+        using RootKeys = meta::detail::key_metadata<
+            detail::try_base_t<std::remove_cvref_t<Field>>::key_literal...>;
+        const auto try_one = [&]<class F>() -> bool {
+          if constexpr (toml_flat_collection_field<F>()) {
+            using E = detail::try_base_t<std::remove_cvref_t<F>>;
+            using P = typename E::value_type::decoder_type;
+            using Row = typename TomlFlatCollection<P>::info::row;
+            using RFields = decltype(detail::as_tuple(std::declval<Row&>()));
+            return [&]<class... RF>(std::tuple<RF...>*) -> bool {
+              if constexpr (sizeof...(RF) <= 64) {
+                using RowKeys = meta::detail::key_metadata<
+                    detail::try_base_t<std::remove_cvref_t<RF>>::key_literal...>;
+                return reader.template prepare_ordinary_stream<
+                    RootKeys, RowKeys,
+                    !::hosq::detail::TryT<std::remove_cvref_t<F>>>(
+                    s, in, E::key_literal.view());
+              }
+              return false;
+            }(static_cast<RFields*>(nullptr));
+          }
+          return false;
+        };
+        return (try_one.template operator()<Field>() || ...);
+      }
+      return false;
+    }(static_cast<Fields*>(nullptr));
+    // An ordinary types::Array goes straight to the native indexed fallback
+    // if streaming declines. Do not add a full syntax preflight for it.
+    constexpr bool legacy = []<class... Field>(std::tuple<Field...>*) {
+      return (::hosq::detail::TryT<std::remove_cvref_t<Field>> && ...);
+    }(static_cast<Fields*>(nullptr));
+    return selected || (legacy && reader.prepare_flat_document(s, in));
+  }
+  template <StringLiteral Key, class Value>
+    requires(detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>::value)
+  auto decode(Value& value, Reader& reader, typename Reader::state_type& s) const -> bool {
+    using Info = detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>;
+    if constexpr (Info::is_once)
+      if (value.value().has_value()) return false;
+    return reader.template try_read_inline_string<Key>(s, [&](std::string&& decoded) {
+      if constexpr (Info::is_once) value.value().emplace(std::move(decoded));
+      else value.value() = std::move(decoded);
+    });
+  }
+
+  template <StringLiteral Key, class Value>
+  auto decode_matched(Value& value, Reader& reader,
+                      typename Reader::state_type& s) const -> bool {
+    if constexpr (TomlFlatCollection<typename Value::decoder_type>::value &&
+                  requires { value.value().clear(); }) {
+      if (reader.stream_collection_pending(s)) {
+        if (!reader.next_token(s)) return true;
+        auto& rows = value.value();
+        rows.clear();
+        while (reader.next_token(s)) {
+          if (s.token.type == TokenType::ArrayEnd) return true;
+          auto& row = rows.emplace_back();
+          const auto error = Decoder<Reader>::decode_nested(
+              row, reader, s, {.error_path = false});
+          if (error) {
+            if (!s.failure) reader.report_error(s, error);
+            return true;
+          }
+        }
+        return true;
+      }
+    }
+    using Info =
+        detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>;
+    if constexpr (Info::value) {
+      if constexpr (Info::is_once)
+        if (value.value().has_value()) return false;
+      return reader.try_read_flat_plain_string(
+          s, [&](std::string_view plain) -> void {
+            if constexpr (Info::is_once)
+              value.value().emplace(plain);
+            else
+              value.value().assign(plain);
+          });
+    }
+    return false;
+  }
+};
 }  // namespace ext
 static_assert(ReaderConcept<toml::Reader<>>);
 }  // namespace hosq

@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -90,6 +92,37 @@ TEST(YamlReader, FlowSyntaxAndQuotedStrings) {
   EXPECT_FALSE((*doc.flag).value());
 }
 
+TEST(YamlReader, ShuffledTypedArraysPreserveNumericFallbacks) {
+  struct Doc {
+    Try<types::String<"label">> label;
+    Try<types::Array<"nums", types::value::Int64>> nums;
+  };
+  const std::string_view input = R"(
+nums: [+01, -0, -999999999999999999, 9223372036854775807,
+       -9223372036854775808, 0o10, !!int 19, &n 20, *n]
+label: row
+)";
+  Doc doc;
+  const auto err = decode_document_into<yaml::Reader<>>(doc, input);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*doc.label, "row");
+  EXPECT_EQ(
+      *doc.nums,
+      (std::vector<std::int64_t>{
+          1, 0, -999999999999999999, std::numeric_limits<std::int64_t>::max(),
+          std::numeric_limits<std::int64_t>::min(), 8, 19, 20, 20}));
+
+  Doc simple, empty, rejected;
+  ASSERT_FALSE(decode_document_into<yaml::Reader<>>(
+      simple, "nums: [1 , +2, -3, 004 ]\nlabel: after\n"));
+  EXPECT_EQ(*simple.label, "after");
+  EXPECT_EQ(*simple.nums, (std::vector<std::int64_t>{1, 2, -3, 4}));
+  ASSERT_FALSE(decode_document_into<yaml::Reader<>>(empty, "nums: []\n"));
+  EXPECT_TRUE(empty.nums->value().empty());
+  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(
+      rejected, "nums: [1, 9223372036854775808]\n"));
+}
+
 TEST(YamlReader, CompactFlowPairsPreserveKeyBindings) {
   using Strings = types::value::String;
   using Pair = types::value::Mapping<Strings, Strings>;
@@ -171,6 +204,47 @@ missing: !!null
   EXPECT_EQ(*doc.count, 42);
   EXPECT_EQ(*doc.ratio, 2.0);
   EXPECT_TRUE(*doc.flag);
+}
+
+TEST(YamlReader, TapePreservesResolvedScalarsAndPooledAliasSpans) {
+  yaml::Reader<> reader;
+  yaml::Reader<>::state_type state;
+  constexpr std::string_view input =
+      R"([&i !!int "\x34\x32", &s "one\ntwo", *i, *s, !!float '-0.0', 0xffffffffffffffff])";
+  reader.reset(state, input);
+  ASSERT_FALSE(state.failure);
+  ASSERT_TRUE(reader.next_token(state));
+  ASSERT_TRUE(reader.next_token(state));
+  SemanticNumber number;
+  ASSERT_TRUE(reader.read_semantic(state, number));
+  EXPECT_EQ(std::get<std::int64_t>(number.value), 42);
+  const Token int_span = state.token;
+  ASSERT_TRUE(reader.next_token(state));
+  std::string decoded;
+  ASSERT_TRUE(reader.read_string(state, decoded));
+  EXPECT_EQ(decoded, "one\ntwo");
+  const Token str_span = state.token;
+  const auto checkpoint = state.checkpoint();
+  for (int i = 0; i < 2; ++i) {
+    ASSERT_TRUE(reader.next_token(state));
+    ASSERT_TRUE(reader.read_semantic(state, number));
+    EXPECT_EQ(std::get<std::int64_t>(number.value), 42);
+    EXPECT_EQ(state.token.offset, int_span.offset);
+    EXPECT_EQ(state.token.length, int_span.length);
+    ASSERT_TRUE(reader.next_token(state));
+    ASSERT_TRUE(reader.read_string(state, decoded));
+    EXPECT_EQ(decoded, "one\ntwo");
+    EXPECT_EQ(state.token.offset, str_span.offset);
+    EXPECT_EQ(state.token.length, str_span.length);
+    if (i == 0) state.rollback(checkpoint);
+  }
+  ASSERT_TRUE(reader.next_token(state));
+  ASSERT_TRUE(reader.read_semantic(state, number));
+  EXPECT_TRUE(std::signbit(std::get<double>(number.value)));
+  ASSERT_TRUE(reader.next_token(state));
+  ASSERT_TRUE(reader.read_semantic(state, number));
+  EXPECT_EQ(std::get<std::uint64_t>(number.value),
+            std::numeric_limits<std::uint64_t>::max());
 }
 
 struct ReadTaggedInteger {
@@ -546,6 +620,29 @@ TEST(YamlReader, BlockScalarsLiteralAndFolded) {
   EXPECT_EQ(*doc.fold, "hello world");
 }
 
+TEST(YamlReader, NumericLinesRespectFoldingAndRoundToEven) {
+  struct Doc {
+    types::Float64<"halfway"> halfway;
+    types::Float64<"negative_zero"> negative_zero;
+    types::Float64<"denormal"> denormal;
+    types::String<"folded"> folded;
+    types::String<"suffix"> suffix;
+  } doc;
+  const auto err = parse<yaml::Reader<>>(
+      doc,
+      "halfway: 1.00000000000000011102230246251565404236316680908203125\n"
+      "negative_zero: -0.0\n"
+      "denormal: 4.9406564584124654e-324 # minimum subnormal\n"
+      "folded: 123\n  units\n"
+      "suffix: 1e+\n");
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ((*doc.halfway).value(), 1.0);
+  EXPECT_TRUE(std::signbit((*doc.negative_zero).value()));
+  EXPECT_EQ((*doc.denormal).value(), std::numeric_limits<double>::denorm_min());
+  EXPECT_EQ(*doc.folded, "123 units");
+  EXPECT_EQ(*doc.suffix, "1e+");
+}
+
 TEST(YamlReader, FoldsScalarContinuationsWithoutConsumingSiblings) {
   struct Doc {
     types::String<"plain"> plain;
@@ -698,6 +795,388 @@ TEST(YamlWriter, RoundTripsStructuredRecordsAndEmptyContainers) {
   EXPECT_EQ(*dst.value()[1].payload->name, "beta");
   EXPECT_FALSE((*dst.value()[1].payload->ok).value());
   EXPECT_TRUE((*dst.value()[1].payload->values)->empty());
+}
+
+TEST(YamlWriter, IntegralSequencesPreserveLayoutAndLimits) {
+  const auto minimum = std::numeric_limits<std::int64_t>::min();
+  types::value::Array<types::value::Int64> values;
+  values.value() = {-33, minimum, 0};
+
+  std::string root;
+  yaml::Writer root_writer(root);
+  ASSERT_TRUE(encode_into(values, root_writer));
+  EXPECT_EQ(root, "- -33\n- -9223372036854775808\n- 0\n");
+
+  struct Nested {
+    types::Array<"values", types::value::Int64> values;
+  } nested;
+  *nested.values = values.value();
+  std::string block;
+  yaml::Writer nested_writer(block);
+  ASSERT_TRUE(encode_into(nested, nested_writer));
+  EXPECT_EQ(block, "values:\n  - -33\n  - -9223372036854775808\n  - 0\n");
+
+  std::string partial;
+  yaml::Writer<64, 6> limited(partial);
+  EXPECT_FALSE(encode_into(values, limited));
+  EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
+  EXPECT_EQ(partial, "- -33\n");
+}
+
+TEST(YamlWriter, FloatingSequencesPreserveScalarSpellings) {
+  types::value::Array<types::value::Float64> values;
+  values.value() = {-0.0,
+                    12.0,
+                    12.5,
+                    1e-7,
+                    1.25e-7,
+                    std::numeric_limits<double>::infinity(),
+                    -std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::quiet_NaN()};
+  for (bool reserved : {false, true}) {
+    std::string out;
+    if (reserved) out.reserve(4096);
+    yaml::Writer writer(out);
+    ASSERT_TRUE(encode_into(values, writer));
+    EXPECT_EQ(out,
+              "- -0.0\n- 12.0\n- 12.5\n- 1.0e-07\n- 1.25e-07\n"
+              "- .inf\n- -.inf\n- .nan\n");
+  }
+}
+
+TEST(YamlWriter, LongEscapedStringsCrossChunkBoundaries) {
+  for (const int n : {63, 64, 378, 379, 384, 820}) {
+    const auto input = std::string(n, '\x01') + "観測\n\"";
+    std::string fast, expected;
+    yaml::Writer writer(fast);
+    yaml::Writer<64, 8192> reference(expected);
+    ASSERT_TRUE(writer.write_string(input));
+    ASSERT_TRUE(reference.write_string(input));
+    EXPECT_EQ(fast, expected);
+  }
+}
+
+TEST(YamlWriter, IntegralSequencesCrossBatchBoundaries) {
+  types::value::Array<types::value::Uint64> values;
+  const auto maximum = std::numeric_limits<std::uint64_t>::max();
+  values.value().resize(256, maximum);
+  std::string expected;
+  for (std::size_t i = 0; i < values.value().size(); ++i)
+    expected += "- 18446744073709551615\n";
+  std::string root;
+  yaml::Writer writer(root);
+  ASSERT_TRUE(encode_into(values, writer));
+  EXPECT_EQ(root, expected);
+
+  std::string empty;
+  yaml::Writer empty_writer(empty);
+  values.value().clear();
+  ASSERT_TRUE(encode_into(values, empty_writer));
+  EXPECT_EQ(empty, "[]\n");
+}
+
+TEST(YamlWriter, BatchedIntegerSequencesKeepDeeperIndentation) {
+  for (const std::size_t depth : {8, 10, 17}) {
+    std::string actual, expected;
+    yaml::Writer writer(actual);
+    for (std::size_t i = 0; i < depth; ++i) {
+      (void)writer.write({0, TokenType::ObjectBegin, 0});
+      ASSERT_TRUE(writer.write_string("item"));
+      if (i != 0) {
+        expected += '\n';
+        expected.append(2 * i, ' ');
+      }
+      expected += "item:";
+    }
+    const std::array<std::int32_t, 2> values{-1, 0};
+    ASSERT_TRUE(
+        writer.write_number_array(std::span<const std::int32_t>(values)));
+    for (const std::string_view number : {"-1", "0"}) {
+      expected += '\n';
+      expected.append(2 * depth, ' ');
+      expected += "- ";
+      expected += number;
+    }
+    for (std::size_t i = 0; i < depth; ++i)
+      (void)writer.write({0, TokenType::ObjectEnd, 0});
+    (void)writer.write({0, TokenType::End, 0});
+    expected += '\n';
+    EXPECT_EQ(actual, expected);
+  }
+}
+
+TEST(YamlWriter, IntegralSequenceReservationsMatchBoundedWriter) {
+  // A one-byte element can be narrower than the fixed prefix store. Cover
+  // tails shorter than that store as well as buffered, chunked emission.
+  std::vector<std::int8_t> data(131);
+  for (std::size_t i = 0; i < data.size(); ++i)
+    data[i] = static_cast<std::int8_t>(static_cast<int>(i) - 128);
+  data.back() = std::numeric_limits<std::int8_t>::max();
+
+  for (const auto size : {1, 2, 13, 129, 131}) {
+    const auto values = std::span{data}.first(static_cast<std::size_t>(size));
+    for (const bool reserved : {false, true}) {
+      for (const auto depth : {0, 1, 6, 7, 8, 16, 17}) {
+        std::string actual, expected;
+        if (reserved) actual.reserve(8192);
+        yaml::Writer direct(actual);
+        yaml::Writer<64, 8192> bounded(expected);
+        auto prefix = [depth](auto& w) {
+          for (int i = 0; i < depth; ++i) {
+            (void)w.write({0, TokenType::ObjectBegin, 0});
+            ASSERT_TRUE(w.template write_const_key<"nested">());
+          }
+        };
+        auto finish = [depth](auto& w) {
+          for (int i = 0; i < depth; ++i)
+            (void)w.write({0, TokenType::ObjectEnd, 0});
+          (void)w.write({0, TokenType::End, 0});
+          ASSERT_FALSE(w.error());
+        };
+        prefix(direct);
+        prefix(bounded);
+        ASSERT_TRUE(
+            direct.write_number_array(std::span<const std::int8_t>(values)));
+        (void)bounded.write({0, TokenType::ArrayBegin, 0});
+        for (const auto n : values) ASSERT_TRUE(bounded.write_number(n));
+        (void)bounded.write({0, TokenType::ArrayEnd, 0});
+        finish(direct);
+        finish(bounded);
+        EXPECT_EQ(actual, expected) << "depth=" << depth << ", size=" << size;
+      }
+    }
+  }
+}
+
+struct ScaleYamlNumber {
+  auto operator()(std::int32_t value) const -> std::int32_t { return 3 * value; }
+};
+
+TEST(YamlWriter, IntegralSequenceSpecializationDoesNotBypassCustomStep) {
+  using Item = Elem<types::value::Int32::decoder_type{},
+                    step<ScaleYamlNumber> | encode::value>;
+  types::value::Array<Item> values;
+  values.value() = {1, -2, 0};
+  std::string actual;
+  actual.reserve(2048);
+  yaml::Writer writer(actual);
+  ASSERT_TRUE(encode_into(values, writer));
+  EXPECT_EQ(actual, "- 3\n- -6\n- 0\n");
+}
+
+struct NativeYamlRow {
+  types::String<"name"> name;
+  types::Uint64<"id"> id;
+  types::Float64<"ratio"> ratio;
+  types::Bool<"flag"> flag;
+  types::Array<"points", types::value::Float64> points;
+  types::Array<"counts", types::value::Int64> counts;
+};
+
+template <class Row>
+using NativeYamlRows = types::value::Array<
+    Elem<scan::object | decode::to<Row> | store::assign, encode::value>>;
+
+template <std::size_t Depth = 64, class Row>
+void check_yaml_rows(const std::vector<Row>& rows, std::size_t reserve = 0,
+                     unsigned nested = 0) {
+  using Pipe = typename NativeYamlRows<Row>::encoder_type;
+  std::string fast, original;
+  fast.reserve(reserve);
+  yaml::Writer<Depth> w(fast);
+  yaml::Writer<Depth> base(original);
+  const auto token = [](auto& writer, TokenType t) {
+    (void)writer.write({0, t, 0});
+  };
+  for (unsigned i = 0; i < nested; ++i) {
+    token(w, TokenType::ArrayBegin);
+    token(base, TokenType::ArrayBegin);
+  }
+  ext::EncodePipeline<decltype(w), Pipe>::encode(rows, w);
+  (void)detail::encode_native_value(rows, base);
+  for (unsigned i = 0; i < nested; ++i) {
+    token(w, TokenType::ArrayEnd);
+    token(base, TokenType::ArrayEnd);
+  }
+  token(w, TokenType::End);
+  token(base, TokenType::End);
+  EXPECT_EQ(w.error().code, base.error().code);
+  EXPECT_EQ(w.error().offset, base.error().offset);
+  EXPECT_EQ(w.error().path, base.error().path);
+  EXPECT_EQ(w.error().detail, base.error().detail);
+  EXPECT_EQ(fast, original);
+}
+
+TEST(YamlWriter, NativeRecordBatchesPreserveBytesAndErrors) {
+  std::vector<NativeYamlRow> rows(73);
+  for (std::size_t i = 0; i < rows.size() - 1; ++i) {
+    auto& row = rows[i];
+    *row.id = std::numeric_limits<std::uint64_t>::max() - i;
+    *row.flag = i % 2 == 0;
+    if (i % 3) *row.ratio = -0.0;
+    *row.name = i % 3 ? "ASCII" : "escaped \"\\\nα観測🛰️";
+    *row.points = std::vector<double>{-0.0, 1.2e210,
+                                      std::numeric_limits<double>::denorm_min(),
+                                      std::numeric_limits<double>::quiet_NaN(),
+                                      -std::numeric_limits<double>::infinity()};
+    *row.counts = std::vector<std::int64_t>{};
+  }
+  *rows[17].counts =
+      std::vector<std::int64_t>(2048, std::numeric_limits<std::int64_t>::min());
+  for (auto room : {0U, 64U, 4096U, 250000U}) {
+    check_yaml_rows(rows, room);
+    check_yaml_rows(rows, room, 2);
+  }
+  check_yaml_rows(rows, 0, 16);
+  check_yaml_rows<2>(rows);
+  check_yaml_rows<3>(rows, 0, 1);
+  check_yaml_rows(std::vector<NativeYamlRow>{});
+  std::string controls;
+  for (unsigned i = 0; i < 32; ++i) controls.push_back(static_cast<char>(i));
+  controls.push_back(127);
+  *rows[0].name = controls;
+  check_yaml_rows(rows);
+  for (auto bad : {"\xc0\x80", "\xf4\x90\x80\x80", "\xe2x\xa1"}) {
+    *rows[4].name = bad;
+    check_yaml_rows(rows);
+  }
+}
+
+TEST(YamlWriter, RecordEligibilityPreservesAliasesCustomStepsAndUnusualKeys) {
+  std::vector<NativeYamlRow> rows(1);
+  *rows[0].name = "start";
+  auto& out = rows[0].name->value();
+  const auto frozen = rows;
+  std::string expected = out;
+  yaml::Writer w(out), oracle(expected);
+  using P = typename NativeYamlRows<NativeYamlRow>::encoder_type;
+  ext::EncodePipeline<decltype(w), P>::encode(rows, w);
+  (void)detail::encode_native_value(frozen, oracle);
+  EXPECT_EQ(out, expected);
+  struct Dup {
+    types::String<"label"> a, b;
+  };
+  Dup dup;
+  *dup.a = "A";
+  *dup.b = "B";
+  check_yaml_rows(std::vector{dup});
+  struct Special {
+    types::String<"yes"> key;
+  };
+  Special special;
+  *special.key = "quoted key";
+  check_yaml_rows(std::vector{special});
+  struct Nested {
+    types::Array<"nested", types::value::Array<types::value::Int64>> nested;
+  };
+  Nested nested;
+  *nested.nested = std::vector<std::vector<std::int64_t>>{{1}, {}};
+  check_yaml_rows(std::vector{nested});
+  using Scaled = Elem<types::value::Int32::decoder_type{},
+                      step<ScaleYamlNumber> | encode::value>;
+  struct Custom {
+    types::Array<"vals", Scaled> vals;
+  };
+  Custom custom;
+  *custom.vals = std::vector<std::int32_t>{-1, 3};
+  check_yaml_rows(std::vector{custom});
+}
+TEST(YamlWriter, ConstMemberPrefixMatchesBoundedWriter) {
+  for (const int depth : {1, 8, 9, 10}) {
+    std::string actual, expected;
+    yaml::Writer direct(actual);
+    yaml::Writer<64, 8192> bounded(expected);
+    const auto record = [depth](auto& w) {
+      for (int i = 0; i < depth; ++i) {
+        (void)w.write({0, TokenType::ObjectBegin, 0});
+        if (i + 1 < depth) ASSERT_TRUE(w.template write_const_key<"nested">());
+      }
+      ASSERT_TRUE(w.template write_const_key<"x">());
+      ASSERT_TRUE(w.write_boolean(true));
+      ASSERT_TRUE(w.template write_const_key<"123">());
+      ASSERT_TRUE(w.write_null());
+      ASSERT_TRUE(
+          w.template write_const_key<"abcdefghijklmnopqrstuvwxyzabcdef">());
+      ASSERT_TRUE(w.write_number(42));
+      ASSERT_TRUE(
+          w.template write_const_key<"abcdefghijklmnopqrstuvwxyzabcdefg">());
+      ASSERT_TRUE(w.write_number(-42));
+      for (int i = 0; i < depth; ++i)
+        (void)w.write({0, TokenType::ObjectEnd, 0});
+      (void)w.write({0, TokenType::End, 0});
+      ASSERT_FALSE(w.error());
+    };
+    record(direct);
+    record(bounded);
+    EXPECT_EQ(actual, expected) << "depth=" << depth;
+  }
+}
+
+TEST(YamlWriter, ShortQuotedStringsMatchBoundedWriter) {
+  const std::vector<std::string> samples{{},
+                                         "ascii",
+                                         "abcdefghijklmnopqrstuvw",
+                                         "abcdefg\"hijklmnop",
+                                         "abcdefgh\\ijklmnop",
+                                         "abcdefg\nijklmnop",
+                                         "abcdefg\x7f"
+                                         "hij",
+                                         "abcdefgh\xe6\x82\x9f"
+                                         "ijklmnop",
+                                         std::string(61, 'a'),
+                                         std::string(62, 'b'),
+                                         std::string(63, 'c')};
+  types::value::Array<types::value::String> values;
+  values.value() = samples;
+  std::string fast, reference;
+  yaml::Writer fast_writer(fast);
+  yaml::Writer<64, 4096> reference_writer(reference);
+  ASSERT_TRUE(encode_into(values, fast_writer));
+  ASSERT_TRUE(encode_into(values, reference_writer));
+  EXPECT_EQ(fast, reference);
+  types::value::Array<types::value::String> decoded;
+  ASSERT_FALSE(decode_document_into<yaml::Reader<>>(decoded, fast));
+  EXPECT_EQ(decoded.value(), samples);
+
+  for (const std::size_t n : {0, 7, 8, 15, 62}) {
+    auto invalid = std::string(n, 'a') + "\xff";
+    std::string actual;
+    yaml::Writer writer(actual);
+    ASSERT_FALSE(writer.write_string(invalid));
+    EXPECT_EQ(writer.error().code, ErrorCode::invalid_utf8);
+    EXPECT_TRUE(actual.empty());
+  }
+}
+
+TEST(YamlWriter, ShortEscapesMatchBoundedWriterAtWorstCaseLimit) {
+  std::string controls;
+  for (int i = 0; i <= 31; ++i) controls.push_back(static_cast<char>(i));
+  controls += "\x7f\"\\日本";
+  for (const std::size_t n : {62, 63, 64, 127}) {
+    const std::string value(n, '\x01');
+    std::string fast, reference;
+    yaml::Writer fast_writer(fast);
+    yaml::Writer<64, 4096> reference_writer(reference);
+    const auto map = [&](auto& writer) {
+      writer.write({0, TokenType::ObjectBegin, 0});
+      ASSERT_TRUE(writer.write_string(controls));
+      ASSERT_TRUE(writer.write_string(value));
+      writer.write({0, TokenType::ObjectEnd, 0});
+      writer.write({0, TokenType::End, 0});
+      ASSERT_FALSE(writer.error());
+    };
+    map(fast_writer);
+    map(reference_writer);
+    EXPECT_EQ(fast, reference) << "value bytes=" << n;
+    EXPECT_NE(fast.find("\\u0001"), std::string::npos);
+  }
+
+  std::string out = "quote=\" and slash=\\";
+  out.reserve(256);
+  const std::string_view source(out);
+  yaml::Writer alias_writer(out);
+  ASSERT_TRUE(alias_writer.write_string(source));
+  EXPECT_EQ(out, "quote=\" and slash=\\\"quote=\\\" and slash=\\\\\"");
 }
 
 TEST(YamlWriter, NonFiniteFloatsAndSpecialKeys) {

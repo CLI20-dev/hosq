@@ -2,7 +2,7 @@
 
 #include <cstring>
 #include <hosq/hosq.hh>
-#include <hosq/json/fast_reader.hh>
+#include <hosq/json/reader.hh>
 #include <string>
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/mman.h>

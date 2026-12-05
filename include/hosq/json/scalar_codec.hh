@@ -41,6 +41,23 @@ inline auto valid_number(std::string_view raw) -> bool {
   return pos == raw.size();
 }
 
+// JSON numbers have one grammar: Float64 consumes the decimal directly,
+// including integer spellings, with binary64 rounding and signed zero.
+inline auto binary64_prefix(const char* first, const char* end, double& out)
+    -> std::from_chars_result {
+#if HOSQ_USE_FAST_FLOAT
+  const auto result =
+      fast_float::from_chars(first, end, out, fast_float::chars_format::json);
+  return {result.ptr, result.ec};
+#else
+  const auto result = std::from_chars(first, end, out);
+  if (result.ec == std::errc{} &&
+      !valid_number({first, static_cast<std::size_t>(result.ptr - first)}))
+    return {first, std::errc::invalid_argument};
+  return result;
+#endif
+}
+
 struct StringSourceCodec {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx,
@@ -82,6 +99,41 @@ struct UnescapeStringCodec {
 
 // JSON owns its literal grammar, escapes, token context and string syntax.
 struct SemanticScalarCodec {
+  template <class T, bool Floating, class Context>
+    requires(Floating && std::same_as<T, double>)
+  auto decode_typed_number(const ScalarView&, const Context& ctx, T& out) const
+      -> bool {
+    const auto& reader = ctx.reader();
+    const auto& st = ctx.reader_state();
+    if (::hosq::detail::reader_error(reader, st)) return true;
+    const auto& token = reader.current_token(st);
+    auto fail = [&](ErrorCode code, std::string_view detail) {
+      ::hosq::detail::report_reader_error(reader, st,
+                                          {code, token.offset, detail});
+      return true;  // This adapter handled the token, including its error.
+    };
+    if (token.type != TokenType::Scalar ||
+        token.context != static_cast<std::uint8_t>(JsonTokenContext::literal))
+      return fail(ErrorCode::type_mismatch, "expected numeric literal");
+    const auto raw =
+        reader.input(st).as_string_view().substr(token.offset, token.length);
+    if (raw.empty() ||
+        !(raw.front() == '-' || (raw.front() >= '0' && raw.front() <= '9')))
+      return fail(ErrorCode::type_mismatch, "expected numeric literal");
+    const char* end = raw.data() + raw.size();
+    const auto result = binary64_prefix(raw.data(), end, out);
+    if (result.ptr == end && result.ec == std::errc{}) return true;
+    if (!valid_number(raw))
+      return fail(ErrorCode::invalid_number, "invalid JSON number grammar");
+    const auto fallback =
+        hosq::detail::number_from_chars<double, true>(raw.data(), end, out);
+    if (fallback.ec == std::errc::result_out_of_range)
+      return fail(ErrorCode::out_of_range, "numeric literal out of range");
+    if (fallback.ec != std::errc{} || fallback.ptr != end)
+      return fail(ErrorCode::invalid_number, "invalid numeric literal");
+    return true;
+  }
+
   template <class View, class Context, class T>
   auto operator()(const View&, const Context& ctx, T& output) const -> bool {
     const auto& reader = ctx.reader();

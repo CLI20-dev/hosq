@@ -11,8 +11,8 @@
 #include <vector>
 
 #include "hosq/hosq.hh"
-#include "hosq/json/compact_writer.hh"
-#include "hosq/json/fast_reader.hh"
+#include "hosq/json/writer.hh"
+#include "hosq/json/reader.hh"
 
 static_assert(YYJSON_VERSION_HEX == 0x000C00);
 

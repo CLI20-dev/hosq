@@ -51,14 +51,7 @@ class Decoder<R> {
   [[nodiscard]]
   auto decode(T& t, input_type input, DecodeOptions options = {}) -> Error {
     reader_.reset(reader_state_, input);
-    if (detail::reader_error(reader_, reader_state_))
-      return reader_.error(reader_state_);
-    if (!hosq::next_token<ReadPosition::value>(reader_, reader_state_))
-        [[unlikely]] {
-      return with_error_path(reader_.error(reader_state_), reader_,
-                             reader_state_, options);
-    }
-    return decode_nested(t, reader_, reader_state_, options);
+    return decode_prepared(t, options);
   }
 
   /// Decode one complete document, including validation of the input suffix.
@@ -68,7 +61,21 @@ class Decoder<R> {
   [[nodiscard]]
   auto decode_document(T& t, input_type input, DecodeOptions options = {})
       -> Error {
-    const auto result = decode(t, input, options);
+    // A backend may prepare a shape-specialized cursor before ordinary
+    // dispatch. Declining the fast path always resets with the normal reader.
+    const auto result = [&]() -> Error {
+      if constexpr (requires {
+                      {
+                        ext::EntryInput<R>{}.template prepare_document<T>(
+                            reader_, reader_state_, input)
+                      } -> std::same_as<bool>;
+                    }) {
+        if (ext::EntryInput<R>{}.template prepare_document<T>(
+                reader_, reader_state_, input))
+          return decode_prepared(t, options);
+      }
+      return decode(t, input, options);
+    }();
     if (result) return result;
     // Nested decoding stops on the decoded value's last token.
     if (!hosq::next_token<Expect::document_end>(reader_, reader_state_))
@@ -104,6 +111,18 @@ class Decoder<R> {
   }
 
  private:
+  template <class T>
+  auto decode_prepared(T& t, DecodeOptions options) -> Error {
+    if (detail::reader_error(reader_, reader_state_))
+      return reader_.error(reader_state_);
+    if (!hosq::next_token<ReadPosition::value>(reader_, reader_state_))
+        [[unlikely]] {
+      return with_error_path(reader_.error(reader_state_), reader_,
+                             reader_state_, options);
+    }
+    return decode_nested(t, reader_, reader_state_, options);
+  }
+
   template <class>
   friend class Decoder;
   template <class T>
@@ -120,7 +139,7 @@ class Decoder<R> {
       -> detail::ErrorState {
     if (const auto error = detail::reader_error(reader, reader_state); error)
       return error;
-    return ext::ReaderDispatch<R>{}(reader, reader_state, [&](auto* active) {
+    return ext::ReaderDispatch<R>{}(reader, reader_state, [&](auto* active) HOSQ_ALWAYS_INLINE_ATTR {
       using Active = std::remove_pointer_t<decltype(active)>;
       if constexpr (std::same_as<Active, R>) {
         return decode_impl(t, *active, reader_state);
