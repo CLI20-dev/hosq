@@ -54,8 +54,13 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
     if constexpr (MaxOutput == 0x7fffffffULL) {
       if (::hosq::detail::record_encode::starts_with_long_text(rows) &&
-          !contains_record_output(rows))
+          !contains_record_output(rows)) {
         reserve_record_bytes(rows);
+        if (write_reserved_records(rows)) {
+          (void)::hosq::detail::encode_token(*this, TokenType::ArrayEnd);
+          return;
+        }
+      }
     }
     std::size_t index = 0;
     for (const auto& row : rows) {
@@ -481,14 +486,22 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
       return v ? append_record_value(marker, cur, end, *v) : nullptr;
     } else if constexpr (std::same_as<T, std::string>) {
-      if (v.size() > static_cast<std::size_t>(end - cur) - 5 ||
-          ::hosq::detail::invalid_utf8_offset(v) != v.size())
-        return nullptr;
+      if (v.size() > static_cast<std::size_t>(end - cur) - 5) return nullptr;
+      auto* const body = cur + 4;
+#if (defined(__aarch64__) && defined(__ARM_NEON)) || \
+    (defined(__x86_64__) && defined(__AVX2__))
+      if (v.size() >= 1024 && v.size() <= 8192) {
+        if (!::hosq::detail::copy_valid_long_binary_utf8(v, body)) return nullptr;
+        body[v.size()] = 0;
+      } else
+#endif
+      {
+        if (::hosq::detail::invalid_utf8_offset(v) != v.size()) return nullptr;
+        std::memcpy(body, v.c_str(), v.size() + 1);
+      }
       *marker = 2;
       store_le32(cur, static_cast<std::uint32_t>(v.size() + 1));
-      cur += 4;
-      std::memcpy(cur, v.c_str(), v.size() + 1);
-      return cur + v.size() + 1;
+      return body + v.size() + 1;
     } else if constexpr (std::same_as<T, bool>) {
       *marker = 8;
       *cur++ = v;
@@ -544,40 +557,85 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     cur[key.size() + 1] = '\0';
     return append_record_value(cur, cur + 2 + key.size(), end, *f);
   }
-  // The staging size is unpublished until every field succeeds. A decline
-  // leaves the parent index and byte cursor untouched, so the normal encoder
-  // can supply its precise partial output and error path.
   template <class Row>
-  auto stage_record(const Row& row) -> bool {
-    if (MaxDepth - depth_ < 2 ||
-        frames_[depth_ - 1].index >= array_index::kTable.size())
-      return false;
-    // Keep the ordinary writer's flush boundaries, including on errors.
-    if (buf_.size() - buf_len_ < 16) return false;
-    const auto& key = array_index::kTable[frames_[depth_ - 1].index];
-    auto* first = buf_.data() + buf_len_;
-    auto* cur = first;
+  static auto append_record(char* cur, const char* end, std::size_t index,
+                            const Row& row) -> char* {
+    if (index >= array_index::kTable.size() || end - cur < 16) return nullptr;
+    const auto& key = array_index::kTable[index];
     *cur++ = 3;
     std::memcpy(cur, key.text, key.len + 1);
     cur += key.len + 1;
     auto* size = cur;
     cur += 4;
-    const char* end = buf_.data() + buf_.size() - 1;
+    --end;  // BSON record terminator.
     const auto fields = ::hosq::detail::as_tuple(row);
     if (!std::apply(
             [&](const auto&... f) {
               return ((cur = append_record_member(cur, end, f)) && ...);
             },
             fields))
-      return false;
+      return nullptr;
     *cur++ = 0;
     store_le32(size, static_cast<std::uint32_t>(cur - size));
-    const auto used = static_cast<std::size_t>(cur - first);
+    return cur;
+  }
+
+  // Publish only complete records. The ordinary writer still owns the
+  // output prefix and diagnostics when any field declines the fast path.
+  template <class Row>
+  auto stage_record(const Row& row) -> bool {
+    if (MaxDepth - depth_ < 2) return false;
+    auto& index = frames_[depth_ - 1].index;
+    auto* first = buf_.data() + buf_len_;
+    const auto* next = append_record(first, buf_.data() + buf_.size(), index, row);
+    if (!next) return false;
+    const auto used = static_cast<std::size_t>(next - first);
     const auto limit = std::min(MaxOutput, this->output_.max_size());
     if (logical_size() > limit || used > limit - logical_size()) return false;
     buf_len_ += used;
-    ++frames_[depth_ - 1].index;
+    ++index;
     return true;
+  }
+
+  template <class Row>
+  [[gnu::noinline]] auto write_reserved_records(std::span<const Row> rows)
+      -> bool {
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+    if (MaxDepth - depth_ < 2) return false;
+    auto& out = this->output_;
+    const auto limit = std::min(MaxOutput, out.capacity());
+    if (logical_size() >= limit || limit - logical_size() < 16) return false;
+    const auto saved_size = out.size();
+    const auto saved_buffered = buf_len_;
+    flush();
+    const auto start = out.size();
+    auto& index = frames_[depth_ - 1].index;
+    bool done = false;
+    out.resize_and_overwrite(limit, [&](char* data, std::size_t) noexcept {
+      auto* next = data + start;
+      const auto* end = data + limit;
+      auto row_index = index;
+      for (const auto& row : rows) {
+        next = append_record(next, end, row_index++, row);
+        if (!next) return start;
+      }
+      done = true;
+      return static_cast<std::size_t>(next - data);
+    });
+    if (!done) {
+      // flush does not erase the staging buffer. Restore its original
+      // boundary so ordinary replay produces exactly the same diagnostic.
+      out.resize(saved_size);
+      buf_len_ = saved_buffered;
+      return false;
+    }
+    index += rows.size();
+    return true;
+#else
+    (void)rows;
+    return false;
+#endif
   }
   HOSQ_ALWAYS_INLINE auto logical_size() const noexcept -> std::size_t {
     return this->output_.size() + buf_len_;
