@@ -114,7 +114,9 @@ inline auto valid_utf8_blocks(std::string_view input,
 }
 #endif
 #if defined(__x86_64__) && defined(__AVX2__)
-// Each window has a 16-byte table and up to three bytes of register history.
+// With at least 64 input bytes, every block after the first can use
+// staggered in-bounds loads for its three preceding bytes. Each AVX2
+// lane uses the same 16-entry table.
 [[gnu::noinline]] inline auto valid_utf8_blocks_x86(
     std::string_view input) noexcept -> bool {
   constexpr auto tables = utf8_pair_tables();
@@ -122,41 +124,55 @@ inline auto valid_utf8_blocks(std::string_view input,
     return _mm_loadu_si128(static_cast<const __m128i_u*>(ptr));
   };
   const auto high = _mm_set1_epi8(-128);
-  const auto nibble = _mm_set1_epi8(15);
-  const auto hi = [&](auto x) { return _mm_and_si128(_mm_srli_epi16(x, 4), nibble); };
-  const auto prev_hi = load(tables[0].data());
-  const auto prev_lo = load(tables[1].data());
-  const auto cur_hi = load(tables[2].data());
-  auto prev = _mm_setzero_si128();
-  auto errors = prev;
-  const auto check = [&](__m128i x) {
-    const auto p1 = _mm_alignr_epi8(x, prev, 15);
-    const auto p2 = _mm_alignr_epi8(x, prev, 14);
-    const auto p3 = _mm_alignr_epi8(x, prev, 13);
-    const auto pair = _mm_and_si128(
-        _mm_shuffle_epi8(prev_hi, hi(p1)),
-        _mm_and_si128(_mm_shuffle_epi8(prev_lo, _mm_and_si128(p1, nibble)),
-                      _mm_shuffle_epi8(cur_hi, hi(x))));
-    const auto more = _mm_or_si128(
-        _mm_cmpgt_epi8(_mm_xor_si128(p2, high), _mm_set1_epi8(0x5f)),
-        _mm_cmpgt_epi8(_mm_xor_si128(p3, high), _mm_set1_epi8(0x6f)));
-    errors = _mm_or_si128(
-        errors, _mm_xor_si128(pair, _mm_and_si128(more, high)));
-    prev = x;
+  const auto load32 = [](const void* ptr) {
+    return _mm256_loadu_si256(static_cast<const __m256i_u*>(ptr));
+  };
+  const auto high32 = _mm256_set1_epi8(-128);
+  const auto nibble32 = _mm256_set1_epi8(15);
+  const auto hi32 = [&](auto x) {
+    return _mm256_and_si256(_mm256_srli_epi16(x, 4), nibble32);
+  };
+  const auto prev_hi32 = _mm256_broadcastsi128_si256(load(tables[0].data()));
+  const auto prev_lo32 = _mm256_broadcastsi128_si256(load(tables[1].data()));
+  const auto cur_hi32 = _mm256_broadcastsi128_si256(load(tables[2].data()));
+  auto errors32 = _mm256_setzero_si256();
+  const auto check = [&](__m256i x, __m256i p1, __m256i p2, __m256i p3) {
+    const auto pair = _mm256_and_si256(
+        _mm256_shuffle_epi8(prev_hi32, hi32(p1)),
+        _mm256_and_si256(
+            _mm256_shuffle_epi8(prev_lo32, _mm256_and_si256(p1, nibble32)),
+            _mm256_shuffle_epi8(cur_hi32, hi32(x))));
+    const auto more = _mm256_or_si256(
+        _mm256_cmpgt_epi8(_mm256_xor_si256(p2, high32), _mm256_set1_epi8(0x5f)),
+        _mm256_cmpgt_epi8(_mm256_xor_si256(p3, high32), _mm256_set1_epi8(0x6f)));
+    errors32 = _mm256_or_si256(
+        errors32, _mm256_xor_si256(pair, _mm256_and_si256(more, high32)));
   };
   const auto* begin = input.data();
-  const auto tail = input.size() % 16;
-  for (std::size_t i = 0; i < input.size() - tail; i += 16)
-    check(load(begin + i));
-  // Read the final 16 bytes in bounds, slide the tail to the front and
-  // zero-pad the remainder, including an ASCII sentinel for truncation.
-  const auto lanes = _mm_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7,
-                                  8, 9, 10, 11, 12, 13, 14, 15);
-  const auto shifted = _mm_add_epi8(lanes, _mm_set1_epi8(
-      static_cast<char>(16 - tail)));
-  const auto mask = _mm_or_si128(shifted, _mm_cmpgt_epi8(shifted, nibble));
-  check(_mm_shuffle_epi8(load(begin + input.size() - 16), mask));
-  return _mm_testz_si128(errors, errors) != 0;
+  const auto* last = begin + input.size() - 32;
+  const auto first = load32(begin);
+  // Feed zero history to lane 0 and the prior 128-bit lane to lane 1.
+  const auto history = _mm256_permute2x128_si256(first, first, 0x08);
+  check(first, _mm256_alignr_epi8(first, history, 15),
+        _mm256_alignr_epi8(first, history, 14),
+        _mm256_alignr_epi8(first, history, 13));
+  const auto check_at = [&](const char* at) {
+    check(load32(at), load32(at - 1), load32(at - 2), load32(at - 3));
+  };
+  for (const auto* at = begin + 32; at < last; at += 32) check_at(at);
+  // The final full load may overlap the previous block, but all lanes
+  // use their original bytes and history.
+  check_at(last);
+  // No following block exists to catch a lead byte cut off by end-of-input.
+  // Unsigned lead thresholds F0, E0 and C0, biased for signed compare.
+  const auto limits = _mm_setr_epi8(
+      127, 127, 127, 127, 127, 127, 127, 127,
+      127, 127, 127, 127, 127, 0x6f, 0x5f, 0x3f);
+  const auto truncated =
+      _mm_cmpgt_epi8(_mm_xor_si128(load(last + 16), high), limits);
+  const auto combined = _mm256_or_si256(
+      errors32, _mm256_zextsi128_si256(truncated));
+  return _mm256_testz_si256(combined, combined) != 0;
 }
 #endif
 #if defined(__aarch64__) && defined(__ARM_NEON)
@@ -181,6 +197,19 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
         i += 64;
       }
       // Revisit only the first mixed block to preserve exact error offsets.
+    }
+#endif
+#if defined(__x86_64__) && defined(__AVX2__)
+    if constexpr (Vectorize && BinaryReader) {
+      if (input.size() >= 64) {
+        const auto first = _mm_loadu_si128(
+            reinterpret_cast<const __m128i_u*>(input.data()));
+        if (_mm_movemask_epi8(first) != 0) {
+          return valid_utf8_blocks_x86(input) ? input.size()
+                                             : invalid_utf8_impl<false>(input);
+        }
+        i = 16;
+      }
     }
 #endif
     while (input.size() - i >= 16) {

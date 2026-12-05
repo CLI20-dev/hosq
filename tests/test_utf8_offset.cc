@@ -90,4 +90,23 @@ TEST(Utf8Offset, BinaryMultibyteValidationPreservesErrorsAcrossLanes) {
     EXPECT_EQ(hosq::detail::invalid_binary_utf8_offset(cut), length - 2);
   }
 }
+TEST(Utf8Offset, BinaryBlockTailChecksEveryAlignment) {
+  constexpr std::string_view scalar = "\xf0\x90\x80\x80";
+  for (std::size_t length = 64; length < 128; ++length) {
+    for (std::size_t bytes = 1; bytes <= scalar.size(); ++bytes) {
+      auto text = std::string("\xc2\xa2") + std::string(length - bytes - 2, 'a');
+      text += scalar.substr(0, bytes);
+      EXPECT_EQ(hosq::detail::invalid_binary_utf8_offset(text),
+                bytes == scalar.size() ? length : length - bytes);
+    }
+    const auto seam = length - 32;
+    for (std::size_t lead = seam - 3; lead < seam; ++lead) {
+      auto text = std::string("\xc2\xa2") + std::string(length - 2, 'a');
+      text.replace(lead, scalar.size(), scalar);
+      EXPECT_EQ(hosq::detail::invalid_binary_utf8_offset(text), length);
+      text[lead + 3] = '!';
+      EXPECT_EQ(hosq::detail::invalid_binary_utf8_offset(text), lead + 3);
+    }
+  }
+}
 }  // namespace
