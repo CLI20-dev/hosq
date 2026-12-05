@@ -88,12 +88,25 @@ inline auto make_values(std::string_view name) -> PlainDoc {
             break;
         }
       }
-    } else if (name == "long-ascii") {
+    } else if (name == "long-ascii" || name == "long-escaped") {
       constexpr std::size_t kTextBytes = 4096;
       const auto stem = " measured flux " + row.name;
       row.name.reserve(kTextBytes + stem.size());
       while (row.name.size() < kTextBytes) row.name += stem;
       row.name.resize(kTextBytes);
+      if (name == "long-escaped") {
+        constexpr char escapes[] = {'"', '\\', '\n'};
+        constexpr std::size_t kStride = 77;
+        for (std::size_t j = 1; j < kTextBytes; j += kStride)
+          row.name[j] = escapes[(i + j / kStride) % 3];
+      }
+    } else if (name == "long-unicode") {
+      constexpr std::string_view kUnit = "観!";
+      constexpr std::size_t kTextBytes = 4096;
+      static_assert(kTextBytes % kUnit.size() == 0);
+      row.name.clear();
+      row.name.reserve(kTextBytes);
+      while (row.name.size() < kTextBytes) row.name += kUnit;
     } else if (name == "escaped-text") {
       const auto stem = row.name;
       for (std::size_t j = 0; j < 4 + i % 7; ++j)
