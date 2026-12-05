@@ -14,6 +14,7 @@
 #include <string_view>
 #include <type_traits>
 
+#include "hosq/detail/record_reserve.hh"
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/decimal_integer.hh"
 #include "hosq/detail/semantic_writer.hh"
@@ -51,6 +52,12 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       return (record_supported<F>() && ...);
     }(std::type_identity<Fields>{});
     if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
+    if constexpr (valid &&
+                  MaxOutput == std::numeric_limits<std::size_t>::max()) {
+      if (::hosq::detail::record_encode::starts_with_long_text(rows))
+        ::hosq::detail::record_encode::reserve_record_hint(
+            this->output_, rows, 6 + frames_[depth_ - 1].indent);
+    }
     std::size_t index = 0;
     while (!rows.empty()) {
       if constexpr (valid &&
