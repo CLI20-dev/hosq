@@ -495,6 +495,22 @@ inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room
                                                        std::string_view tail,
                                                        std::size_t room)
     -> char* {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+  // The record suffix is unpublished. Validate UTF-8 and check for escapes
+  // while copying; if any byte needs attention, retry the ordinary encoder.
+  if (tail.size() >= 1024 && tail.size() <= room &&
+      static_cast<unsigned char>(tail.front()) >= 0x80 &&
+      ::hosq::detail::valid_utf8_blocks<true, true>(tail, out))
+    return out + tail.size();
+#elif defined(__x86_64__) && defined(__AVX2__)
+  if (tail.size() >= 1024 && tail.size() <= room &&
+      static_cast<unsigned char>(tail.front()) >= 0x80 &&
+      copyable_prefix<true>(tail) == tail.size()) {
+    return ::hosq::detail::copy_valid_long_binary_utf8(tail, out)
+               ? out + tail.size()
+               : nullptr;
+  }
+#endif
   if constexpr (std::endian::native == std::endian::little) {
     if (tail.size() >= 512 && static_cast<unsigned char>(tail.front()) < 0x80)
       out = copy_ascii_escape_blocks(out, tail, room);
