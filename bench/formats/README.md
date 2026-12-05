@@ -2,9 +2,11 @@
 
 The primary `mixed-types` input has booleans, strings, signed and unsigned
 scalars, and separate variable-length integer and floating-point arrays.
-Three diagnostic inputs isolate sparse short arrays, long mixed-width arrays,
-and escape-heavy UTF-8 text. Each format directory keeps the fixed input
-and the library adapters together. Open the case’s `main.cc` for the timing
+Diagnostic inputs isolate sparse short arrays, long mixed-width arrays,
+escape-heavy UTF-8, and long unescaped strings. The generated `long-ascii`
+case keeps the mixed schema and gives each of its 512 records a 4 KiB ASCII
+string. Each format directory keeps the fixed input and library adapters
+together. Open the case’s `main.cc` for the timing
 loops and its `input.hh` for the values and diagnostic inputs.
 
 ```sh

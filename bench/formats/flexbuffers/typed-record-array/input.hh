@@ -88,6 +88,12 @@ inline auto make_values(std::string_view name) -> PlainDoc {
             break;
         }
       }
+    } else if (name == "long-ascii") {
+      constexpr std::size_t kTextBytes = 4096;
+      const auto stem = " measured flux " + row.name;
+      row.name.reserve(kTextBytes + stem.size());
+      while (row.name.size() < kTextBytes) row.name += stem;
+      row.name.resize(kTextBytes);
     } else if (name == "escaped-text") {
       const auto stem = row.name;
       for (std::size_t j = 0; j < 4 + i % 7; ++j)
