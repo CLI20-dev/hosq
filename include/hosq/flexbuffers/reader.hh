@@ -539,14 +539,13 @@ struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
       if (!flexbuffers::detail::read_string_at(base, pos, parent_w, child_w,
                                                size, sv))
         return false;
-      if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
       if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once) {
-        if (value.value().has_value()) return false;
-        value.value().emplace(sv.data(), sv.size());
+        return ::hosq::detail::read_new_binary_owned_string(value.value(), sv);
       } else {
+        if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
         value.value().assign(sv.data(), sv.size());
+        return true;
       }
-      return true;
     } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
       using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
       using ElemT = typename ArrayInfo::info::elem_type;
