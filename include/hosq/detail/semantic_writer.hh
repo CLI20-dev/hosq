@@ -233,6 +233,14 @@ struct WriterErrorAccess<W> {
     auto& base = semantic_writer_base(writer);
     if (!base.error_) base.error_ = error;
   }
+
+  // An internal transaction starts with no latched diagnostic. Its failed
+  // attempt must not contribute to the error reported by a replay.
+  static void discard_speculative_error(W& writer) noexcept {
+    auto& base = semantic_writer_base(writer);
+    base.error_ = ErrorInfo::ok();
+    base.path_.reversed.clear();
+  }
 };
 }  // namespace hosq::detail
 

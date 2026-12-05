@@ -103,4 +103,47 @@ TEST(BinaryRecordWriter, MessagePackStagingAndDiagnostics) {
 TEST(BinaryRecordWriter, CborStagingAndDiagnostics) {
   check_record_writer<cbor::Writer>();
 }
+TEST(BinaryRecordWriter, KnownArrayHeaderReplaysFailuresAtTheOriginalOffset) {
+  struct Row {
+    types::String<"text"> text;
+  };
+  using Pipe = std::remove_cv_t<decltype(encode::value)>;
+  const auto check = []<class Writer>() {
+    const auto encode = [](auto& rows, std::size_t prefix, bool specialized) {
+      std::string out = "existing output";
+      Writer writer(out);
+      if (prefix) {
+        (void)writer.write({0, TokenType::ArrayBegin, 0});
+        (void)writer.write_string(std::string(prefix, 'p'));
+      }
+      if (specialized)
+        ext::EncodePipeline<Writer, Pipe>::encode(rows, writer);
+      else
+        (void)detail::encode_native_value(rows, writer);
+      if (!writer.error() && prefix)
+        (void)writer.write({0, TokenType::ArrayEnd, 0});
+      if (!writer.error()) (void)writer.write({0, TokenType::End, 0});
+      return std::pair(out, writer.error());
+    };
+    for (const auto count : {16u, 24u, 256u}) {
+      std::vector<Row> rows(count);
+      for (auto& row : rows) *row.text = std::string(4096, 'x');
+      for (const auto prefix : {0u, 17u, 4092u, 4096u}) {
+        for (const auto index : {0u, count / 2, count - 1, count}) {
+          if (index < count) (**rows[index].text).back() = static_cast<char>(0xff);
+          const auto [fast, failure] = encode(rows, prefix, true);
+          const auto [reference, expected] = encode(rows, prefix, false);
+          EXPECT_EQ(fast, reference);
+          EXPECT_EQ(failure.code, expected.code);
+          EXPECT_EQ(failure.offset, expected.offset);
+          EXPECT_EQ(failure.detail, expected.detail);
+          EXPECT_EQ(failure.path, expected.path);
+          if (index < count) (**rows[index].text).back() = 'x';
+        }
+      }
+    }
+  };
+  check.template operator()<cbor::Writer<>>();
+  check.template operator()<msgpack::Writer<>>();
+}
 }  // namespace
