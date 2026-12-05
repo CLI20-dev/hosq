@@ -19,12 +19,10 @@ namespace hosq::bson {
 template <std::size_t MaxDepth = 64,
           FrameStorage Storage = FrameStorage::dynamic>
 class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
-               public ::hosq::detail::BasicNativeReaderAccess<
-                   ::hosq::detail::BasicNativeState<::hosq::detail::FrameStack<
-                       ::hosq::detail::NativeFrame, MaxDepth, Storage>>> {
-  using Access = ::hosq::detail::BasicNativeReaderAccess<
-      ::hosq::detail::BasicNativeState<::hosq::detail::FrameStack<
-          ::hosq::detail::NativeFrame, MaxDepth, Storage>>>;
+               public ::hosq::detail::NativeFrameReaderAccess<
+                   ::hosq::detail::NativeFrame, MaxDepth, Storage> {
+  using Access = ::hosq::detail::NativeFrameReaderAccess<
+      ::hosq::detail::NativeFrame, MaxDepth, Storage>;
   using Access::fail;
   using Access::need;
   using Access::report_error_info;

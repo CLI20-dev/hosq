@@ -295,15 +295,13 @@ namespace hosq::cbor {
 template <std::size_t MaxDepth = 64,
           FrameStorage Storage = FrameStorage::dynamic>
 class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
-               public ::hosq::detail::BasicNativeReaderAccess<
-                   ::hosq::detail::BasicNativeState<::hosq::detail::FrameStack<
-                       ::hosq::detail::PackedCountedFrame, MaxDepth, Storage>>> {
+               public ::hosq::detail::NativeFrameReaderAccess<
+                   ::hosq::detail::PackedCountedFrame, MaxDepth, Storage> {
   static constexpr std::uint64_t indefinite_remaining =
       std::numeric_limits<std::uint64_t>::max();
 
-  using Access = ::hosq::detail::BasicNativeReaderAccess<
-      ::hosq::detail::BasicNativeState<::hosq::detail::FrameStack<
-          ::hosq::detail::PackedCountedFrame, MaxDepth, Storage>>>;
+  using Access = ::hosq::detail::NativeFrameReaderAccess<
+      ::hosq::detail::PackedCountedFrame, MaxDepth, Storage>;
   using Access::fail;
   using Access::need;
   using Access::report_error_info;

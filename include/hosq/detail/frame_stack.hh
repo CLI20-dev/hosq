@@ -13,12 +13,16 @@ namespace hosq::detail {
 
 template <class Frame, std::size_t Capacity>
 class FixedFrameStack {
+  // Pop and clear only move the logical end; frames cannot own resources.
+  static_assert(std::is_trivially_destructible_v<Frame>);
+
  public:
   FixedFrameStack() = default;
   FixedFrameStack(const FixedFrameStack& other) { *this = other; }
   auto operator=(const FixedFrameStack& other) -> FixedFrameStack& {
     if (this != &other) {
       size_ = other.size_;
+      // Checkpoints copy the live prefix, not the maximum nesting depth.
       std::copy_n(other.frames_.begin(), size_, frames_.begin());
     }
     return *this;

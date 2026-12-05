@@ -126,9 +126,6 @@ struct JsonFastReaderCheckpoint {
       StorageMode == FrameStorage::fixed, FixedSnapshot, NoSnapshot> snapshot{};
 };
 
-// State for FastReader. Uses checkpoint()/rollback() that intentionally exclude
-// `current` so that lazily-resolved string/literal lengths survive rollback and
-// are reused by subsequent Try candidates without re-scanning.
 template <std::size_t MaxDepth, FrameStorage StorageMode>
 struct JsonFastReaderState {
   const char* begin{nullptr};
@@ -176,7 +173,7 @@ struct JsonFastReaderState {
       std::copy_n(cp.snapshot.frames.begin(), ctx_size, ctx_stack.begin());
       current = cp.snapshot.token;
     }
-    // In dynamic mode cached lengths intentionally survive Try rollback.
+    // Dynamic mode intentionally keeps cached token lengths across Try rollback.
   }
 };
 

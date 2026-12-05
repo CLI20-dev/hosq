@@ -141,11 +141,12 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
   };
 
   struct state_type : ::hosq::detail::NativeState {
-    ::hosq::detail::FrameStack<Frame, MaxDepth, Storage> flex_frames;
+    using Frames = ::hosq::detail::FrameStack<Frame, MaxDepth, Storage>;
+    Frames flex_frames;
     struct Checkpoint {
       std::size_t pos;
       bool started;
-      ::hosq::detail::FrameStack<Frame, MaxDepth, Storage> flex_frames;
+      Frames flex_frames;
       Token token;
       ::hosq::detail::NativeScalar scalar;
     };
