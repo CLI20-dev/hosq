@@ -305,7 +305,7 @@ class Writer
         }
       } else {
         if (!f.root && f.count && !this->append(", ")) return false;
-        if (!this->append_quoted_string(view) || !this->append(" = "))
+        if (!this->append_toml_quoted(view) || !this->append(" = "))
           return false;
       }
       f.key = false;
@@ -823,6 +823,36 @@ class Writer
     decimal_block8(out, tail);
     return out + 8;
   }
+  auto append_toml_escaped(std::string_view value, std::size_t plain)
+      -> bool {
+    constexpr std::size_t kMaxStagedInput = 512;
+    if (value.size() > kMaxStagedInput) return Base::append_quoted_string(value);
+    // The caller has validated UTF-8 and ruled out aliasing. Stage the whole
+    // fragment so an output-limit error leaves the same partial output.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
+    std::array<char, kMaxStagedInput * 6 + 2> scratch;
+    scratch[0] = '"';
+    if (plain != 0) std::memcpy(scratch.data() + 1, value.data(), plain);
+    auto* last = ::hosq::json::string_codec::copy_escaped_tail(
+        scratch.data() + 1 + plain, value.substr(plain),
+        scratch.size() - plain - 2);
+    if (!last) return Base::append_quoted_string(value);
+    *last++ = '"';
+    return this->append(
+        {scratch.data(), static_cast<std::size_t>(last - scratch.data())});
+  }
+  auto append_toml_quoted(std::string_view value) -> bool {
+    for (std::size_t i = 0; i < value.size(); ++i) {
+      const auto c = static_cast<unsigned char>(value[i]);
+      if (c < 0x20 || c == '"' || c == '\\' || c == 0x7f)
+        return append_toml_escaped(value, i);
+    }
+    if (!this->room(value.size() + 2)) return false;
+    this->output_.push_back('"');
+    this->output_.append(value);
+    this->output_.push_back('"');
+    return true;
+  }
   auto write_string_unaliased(std::string_view value) -> bool {
     if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
       auto& f = frames_[depth_ - 1];
@@ -830,12 +860,12 @@ class Writer
         return this->fail(ErrorCode::duplicate_member,
                           "duplicate TOML output key");
       if (!f.root && f.count && !this->append(", ")) return false;
-      if (!this->append_quoted_string(value) || !this->append(" = "))
+      if (!this->append_toml_quoted(value) || !this->append(" = "))
         return false;
       f.key = false;
       return true;
     }
-    return before_value() && this->append_quoted_string(value) && after_value();
+    return before_value() && this->append_toml_quoted(value) && after_value();
   }
   auto invalid_temporal() -> bool {
     return this->fail(ErrorCode::out_of_range,
