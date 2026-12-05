@@ -2,9 +2,11 @@
 
 #include <array>
 #include <charconv>
+#include <new>
 
 #include "hosq/bson/detail/array_index.hh"
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/detail/temporal.hh"
@@ -50,6 +52,11 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     requires(::hosq::detail::record_encode::is_record<Writer, Row, true>())
   void write_records(std::span<const Row> rows) {
     if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
+    if constexpr (MaxOutput == 0x7fffffffULL) {
+      if (::hosq::detail::record_encode::starts_with_long_text(rows) &&
+          !contains_record_output(rows))
+        reserve_record_bytes(rows);
+    }
     std::size_t index = 0;
     for (const auto& row : rows) {
       if (!stage_record(row) &&
@@ -372,6 +379,101 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
  private:
+  // Each BSON array element stores a marker, a NUL, and its decimal index.
+  // Account for whole digit bands rather than visiting array elements.
+  static auto add_indices(std::size_t& bytes, std::size_t n,
+                          std::size_t payload) noexcept -> bool {
+    constexpr std::size_t kLimit = 0x7fffffffULL;
+    const auto add_repeated = [&](std::size_t count, std::size_t width) {
+      if (count > (kLimit - bytes) / width) return false;
+      bytes += count * width;
+      return true;
+    };
+    if (!add_repeated(n, 3 + payload)) return false;
+    for (std::size_t threshold = 10; threshold < n;) {
+      if (!add_repeated(n - threshold, 1)) return false;
+      if (threshold > kLimit / 10) break;
+      threshold *= 10;
+    }
+    return true;
+  }
+
+  static auto add_size(std::size_t& bytes, std::size_t amount) noexcept -> bool {
+    if (amount > 0x7fffffffULL - bytes) return false;
+    bytes += amount;
+    return true;
+  }
+
+  template <class T>
+  static auto add_record_value_size(std::size_t& bytes, const T& v) noexcept
+      -> bool {
+    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+      return v && add_record_value_size(bytes, *v);
+    } else if constexpr (std::same_as<T, std::string>) {
+      return add_size(bytes, 5) && add_size(bytes, v.size());
+    } else if constexpr (std::same_as<T, bool>) {
+      return add_size(bytes, 1);
+    } else if constexpr (std::signed_integral<T> ||
+                         (std::unsigned_integral<T> && sizeof(T) != 4)) {
+      return sizeof(T) <= 8 && add_size(bytes, sizeof(T) > 4 ? 8 : 4);
+    } else if constexpr (std::same_as<T, float> || std::same_as<T, double>) {
+      return add_size(bytes, 8);
+    } else if constexpr (requires {
+                           typename T::value_type;
+                           v.size();
+                         }) {
+      using E = typename T::value_type;
+      if constexpr (std::signed_integral<E> && sizeof(E) <= 8)
+        return add_size(bytes, 5) &&
+               add_indices(bytes, v.size(), sizeof(E) > 4 ? 8 : 4);
+      if constexpr (std::same_as<E, float> || std::same_as<E, double>)
+        return add_size(bytes, 5) && add_indices(bytes, v.size(), 8);
+      return false;
+    } else {
+      // E.g. uint32 changes its BSON width depending on its value.
+      return false;
+    }
+  }
+
+  template <class F>
+  static auto add_record_field_size(std::size_t& bytes, const F& f) noexcept
+      -> bool {
+    using Field = ::hosq::detail::record_encode::record_field_t<F>;
+    if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value)
+      if (!(*f).has_value()) return true;
+    return add_size(bytes, 2 + Field::key_literal.view().size()) &&
+           add_record_value_size(bytes, *f);
+  }
+
+  template <class Row>
+  [[gnu::noinline]] void reserve_record_bytes(std::span<const Row> rows) {
+    auto bytes = logical_size();
+    // Include imminent terminators. Other members of enclosing documents
+    // may still grow the output normally.
+    if (!add_size(bytes, depth_) || !add_indices(bytes, rows.size(), 5)) return;
+    for (const auto& row : rows) {
+      const auto fields = ::hosq::detail::as_tuple(row);
+      if (!std::apply(
+              [&](const auto&... f) {
+                return (add_record_field_size(bytes, f) && ...);
+              },
+              fields))
+        return;
+    }
+    if (bytes <= this->output_.capacity() || bytes > this->output_.max_size())
+      return;
+#if defined(__cpp_exceptions)
+    try {
+#endif
+      this->output_.reserve(bytes);
+#if defined(__cpp_exceptions)
+    } catch (const std::bad_alloc&) {
+      // Reservation is optional. Let the ordinary writer preserve error
+      // ordering and succeed when a smaller incremental allocation suffices.
+    }
+#endif
+  }
+
   template <class T>
   static HOSQ_ALWAYS_INLINE char* append_record_value(char* marker, char* cur,
                                                       const char* end,
