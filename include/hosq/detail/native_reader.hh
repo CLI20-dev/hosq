@@ -1,6 +1,7 @@
 #pragma once
 
 #include <bit>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -10,6 +11,7 @@
 #include <variant>
 #include <vector>
 
+#include "hosq/detail/frame_stack.hh"
 #include "hosq/detail/utf8.hh"
 #include "hosq/detail/wire_integer.hh"
 #include "hosq/pipeline/decode.hh"
@@ -50,11 +52,49 @@ struct NativeFrame {
     return {.end = end, .limit = limit};
   }
 };
-struct NativeState {
+// Counted binary formats use the high bits for the map kind and key phase.
+// All-ones in the remaining field denotes an indefinite CBOR container.
+struct PackedCountedFrame {
+  static constexpr auto map_bit = std::uint64_t{1} << 63;
+  static constexpr auto value_bit = std::uint64_t{1} << 62;
+  static constexpr auto count_mask = value_bit - 1;
+  static constexpr auto indefinite = std::numeric_limits<std::uint64_t>::max();
+
+  std::uint64_t bits;
+  static constexpr auto counted(TokenType end, std::uint64_t count)
+      -> PackedCountedFrame {
+    assert(count == indefinite || count < count_mask);
+    return {(end == TokenType::ObjectEnd ? map_bit : 0) |
+            (count == indefinite ? count_mask : count)};
+  }
+  [[nodiscard]] auto end() const noexcept -> TokenType {
+    return (bits & map_bit) ? TokenType::ObjectEnd : TokenType::ArrayEnd;
+  }
+  [[nodiscard]] auto count() const noexcept -> std::uint64_t {
+    return bits & count_mask;
+  }
+  [[nodiscard]] auto remaining() const noexcept -> std::uint64_t {
+    const auto n = count();
+    return n == count_mask ? indefinite : n;
+  }
+  auto set_remaining(std::uint64_t count) noexcept -> void {
+    assert(count < count_mask);
+    bits = (bits & ~count_mask) | count;
+  }
+  auto consume() noexcept -> void { --bits; }
+  [[nodiscard]] auto key() const noexcept -> bool {
+    return (bits & value_bit) == 0;
+  }
+  auto toggle_key() noexcept -> void { bits ^= value_bit; }
+};
+static_assert(sizeof(PackedCountedFrame) == sizeof(std::uint64_t));
+
+template <class Frames>
+struct BasicNativeState {
   std::string_view input;
   std::size_t pos = 0;
   bool started = false;
-  std::vector<NativeFrame> frames;
+  Frames frames;
   Token token{0, 0, TokenType::End, 0};
   NativeScalar scalar;
   std::uint8_t binary_subtype = 0;
@@ -63,7 +103,7 @@ struct NativeState {
   struct Checkpoint {
     std::size_t pos;
     bool started;
-    std::vector<NativeFrame> frames;
+    Frames frames;
     Token token;
     NativeScalar scalar;
     std::uint8_t binary_subtype;
@@ -82,9 +122,13 @@ struct NativeState {
     scalar_marker = c.scalar_marker;
   }
 };
-struct NativeReaderAccess {
+struct NativeState : BasicNativeState<std::vector<NativeFrame>> {};
+
+template <class State>
+struct BasicNativeReaderAccess {
   using input_type = std::string_view;
-  using state_type = NativeState;
+  using state_type = State;
+  using native_reader_access_type = BasicNativeReaderAccess;
   void reset(state_type& s, input_type in) const {
     s = {};
     s.input = in;
@@ -231,14 +275,20 @@ struct NativeReaderAccess {
   }
 };
 
+using NativeReaderAccess = BasicNativeReaderAccess<NativeState>;
+
 // Inherited native protocols keep diagnostics lightweight until the public edge.
 // An override or overload must retain the custom reader compatibility path.
 template <class R>
-  requires std::derived_from<R, NativeReaderAccess> &&
+using NativeAccessFor = typename R::native_reader_access_type;
+
+template <class R>
+  requires requires { typename NativeAccessFor<R>; } &&
+           std::derived_from<R, NativeAccessFor<R>> &&
            std::same_as<decltype(&R::error),
-                        decltype(&NativeReaderAccess::error)> &&
+                        decltype(&NativeAccessFor<R>::error)> &&
            std::same_as<decltype(&R::report_error),
-                        decltype(&NativeReaderAccess::report_error)>
+                        decltype(&NativeAccessFor<R>::report_error)>
 struct ReaderErrorAccess<R> {
   template <class State>
   static auto get(const R&, const State& state) -> ErrorState {

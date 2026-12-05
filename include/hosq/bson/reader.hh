@@ -16,11 +16,27 @@
 #include "hosq/pipeline/typed_decode.hh"
 
 namespace hosq::bson {
-template <std::size_t MaxDepth = 64>
-class Reader : public ReaderBase<Reader<MaxDepth>>,
-               public detail::NativeReaderAccess {
+template <std::size_t MaxDepth = 64,
+          FrameStorage Storage = FrameStorage::dynamic>
+class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
+               public ::hosq::detail::BasicNativeReaderAccess<
+                   ::hosq::detail::BasicNativeState<::hosq::detail::FrameStack<
+                       ::hosq::detail::NativeFrame, MaxDepth, Storage>>> {
+  using Access = ::hosq::detail::BasicNativeReaderAccess<
+      ::hosq::detail::BasicNativeState<::hosq::detail::FrameStack<
+          ::hosq::detail::NativeFrame, MaxDepth, Storage>>>;
+  using Access::fail;
+  using Access::need;
+  using Access::report_error_info;
+  using Access::scalar_token;
+  using Access::signed_bits;
+  using Access::uint_bytes;
+
  public:
-  using detail::NativeReaderAccess::read_semantic;
+  static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
+
+  using typename Access::state_type;
+  using Access::read_semantic;
   auto next_token_impl(state_type& s) const -> bool {
     if (s.failure) return false;
     if (!s.started) {
@@ -352,6 +368,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
   }
 };
+template <std::size_t MaxDepth>
+using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
+
 }  // namespace hosq::bson
 namespace hosq::bson::detail {
 inline auto match_array_index(const char*& p, const char* limit,
@@ -535,24 +554,24 @@ inline auto skip_scalar_local(unsigned marker, const char*& p,
 }  // namespace hosq::bson::detail
 
 namespace hosq {
-template <std::size_t N>
-struct ReaderTraits<bson::Reader<N>> {
+template <std::size_t N, FrameStorage StorageMode>
+struct ReaderTraits<bson::Reader<N, StorageMode>> {
   static constexpr Format format = Format::bson;
   static constexpr bool is_binary_format = true;
 };
 namespace ext {
-template <std::size_t N>
-struct DecodeNumber<bson::Reader<N>> : detail::NativeDecodeNumber {};
-template <std::size_t N>
-struct DecodeNumberInto<bson::Reader<N>> : detail::NativeDecodeNumberInto {};
-template <std::size_t N>
-struct DecodeBoolean<bson::Reader<N>> : detail::NativeDecodeBoolean {};
-template <std::size_t N>
-struct DecodeStringView<bson::Reader<N>> : detail::NativeDecodeStringView {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumber<bson::Reader<N, StorageMode>> : detail::NativeDecodeNumber {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumberInto<bson::Reader<N, StorageMode>> : detail::NativeDecodeNumberInto {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeBoolean<bson::Reader<N, StorageMode>> : detail::NativeDecodeBoolean {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeStringView<bson::Reader<N, StorageMode>> : detail::NativeDecodeStringView {};
 
-template <std::size_t N>
-struct EntryInput<bson::Reader<N>> {
-  using Reader = bson::Reader<N>;
+template <std::size_t N, FrameStorage StorageMode>
+struct EntryInput<bson::Reader<N, StorageMode>> {
+  using Reader = bson::Reader<N, StorageMode>;
   using State = typename Reader::state_type;
 
   template <class Value>
