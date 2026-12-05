@@ -6,6 +6,7 @@
 #include <emmintrin.h>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -437,7 +438,8 @@ inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room
   char* const limit = out + room;
   constexpr std::size_t kBlock = 16;
   // A final overlapping store may follow up to 16 six-byte escapes.
-  while (end - p >= 2 * kBlock && limit - out >= 7 * kBlock) {
+  while (static_cast<std::size_t>(end - p) >= 2 * kBlock &&
+         static_cast<std::size_t>(limit - out) >= 7 * kBlock) {
     std::array<unsigned char, kBlock> input;
     std::memcpy(input.data(), p, kBlock);
     std::array<unsigned char, kBlock> lanes;
@@ -553,15 +555,42 @@ inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
   return {p, dst};
 }
 
+#if (defined(__aarch64__) && defined(__ARM_NEON)) || \
+    (defined(__x86_64__) && defined(__AVX2__))
+// Stay within the staging buffer and stop at the first syntax byte.
+// A chunk boundary can land inside a UTF-8 sequence; leave those bytes
+// to the next iteration. Invalid input falls back to the scalar decoder.
+[[gnu::noinline]] inline auto copy_multibyte_run(const char* first,
+                                               std::size_t room,
+                                               char* dst) -> std::size_t {
+  auto size = copyable_prefix<true>({first, room});
+  if (size == room) {
+    // The caller guarantees one more input byte.
+    while (size != 0 && (static_cast<unsigned char>(first[size]) & 0xc0) == 0x80)
+      --size;
+  }
+  if (size < 16) return 0;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+  if (!::hosq::detail::valid_utf8_blocks<true>({first, size}, dst)) return 0;
+#else
+  if (size < 64 || !::hosq::detail::valid_utf8_blocks_x86({first, size}))
+    return 0;
+  std::memcpy(dst, first, size);
+#endif
+  return size;
+}
+#endif
+
 // Both the resolved scalar pipeline and the native field path use this
 // validated decoder. Only the end condition differs: quote or known length.
 template <bool Quoted, class Output>
 inline auto read_escaped_string(const char* start, const char* p,
                                 const char* end, Output& out) -> const
     char* {
-  // Decode small strings in one buffer and allocate the owned result once.
-  // Long strings flush complete chunks without rescanning the input.
-  char buffer[384];
+  // The quoted path also handles long owned values. The larger staging
+  // window reduces string growth and lets each block copy run longer.
+  // Keep the smaller buffer for already delimited scalar bodies.
+  char buffer[Quoted ? 2048 : 384];
   char* const limit = buffer + sizeof(buffer) - 4;
   char* dst = buffer;
   constexpr auto escapes = [] {
@@ -610,6 +639,21 @@ inline auto read_escaped_string(const char* start, const char* p,
           if (escaped >= escapes.size() || escapes[escaped] == 0) return nullptr;
           *dst++ = escapes[escaped];
         }
+        if constexpr (Quoted) {
+          // Only commit the printable prefix; speculative bytes in the
+          // staging buffer after dst are never flushed.
+          while (end - p >= 16 && limit - dst >= 16) {
+            const auto flags = copy_record_block(dst, p);
+            if (has_special_byte(flags)) {
+              const auto plain = first_special_byte(flags);
+              p += plain;
+              dst += plain;
+              break;
+            }
+            p += 16;
+            dst += 16;
+          }
+        }
       } else if (c < 0x20) {
         return nullptr;
       } else {
@@ -617,6 +661,21 @@ inline auto read_escaped_string(const char* start, const char* p,
       }
     } else {
       const auto n = static_cast<std::size_t>(end - p);
+#if (defined(__aarch64__) && defined(__ARM_NEON)) || \
+    (defined(__x86_64__) && defined(__AVX2__))
+      if constexpr (Quoted) {
+        if (n >= 129 && (static_cast<unsigned char>(p[16]) & 0x80)) {
+          if (limit - dst < 128 && dst != buffer) flush();
+          const auto capacity = static_cast<std::size_t>(limit - dst);
+          if (const auto count =
+                  copy_multibyte_run(p, std::min(n - 1, capacity), dst)) {
+            p += count;
+            dst += count;
+            continue;
+          }
+        }
+      }
+#endif
       if (c < 0xe0) {
         if (!copy_utf8_sequence<2>(dst, p, n)) return nullptr;
         p += 2;
