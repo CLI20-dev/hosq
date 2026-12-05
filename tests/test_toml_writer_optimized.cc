@@ -100,6 +100,40 @@ TEST(TomlWriterOptimized, ShortStringsKeepEscapesLimitsAndAliasing) {
   EXPECT_EQ(alias, "\"value\" = [\"before\", \"value\"]\n");
 }
 
+
+// NOLINTNEXTLINE(modernize-use-trailing-return-type)
+TEST(TomlWriterOptimized, StandardEscapesPreserveSpellingAndOutputLimits) {
+  std::string controls;
+  for (unsigned c = 0; c < 32; ++c) controls.push_back(static_cast<char>(c));
+  controls.push_back(static_cast<char>(127));
+  for (const auto n : {0u, 31u, 32u, 63u, 64u, 511u, 512u, 513u, 1024u}) {
+    for (const auto offset : {0u, n / 2, n}) {
+      const auto value = std::string(offset, 'a') + controls + "α 観測" +
+                         std::string(n - offset, 'x');
+      std::string output;
+      toml::Writer writer(output);
+      begin_value(writer);
+      ASSERT_TRUE(writer.write_string(value));
+      EXPECT_EQ(output, std::string("\"value\" = ") +
+                        detail::quoted_string(value) + "\n");
+    }
+  }
+  std::string bounded;
+  toml::Writer<64, 64> limited(bounded);
+  begin_value(limited);
+  EXPECT_FALSE(limited.write_string(std::string(11, char(1))));
+  EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
+  EXPECT_EQ(limited.error().offset, 10u);
+  EXPECT_EQ(bounded, "\"value\" = ");
+
+  std::string invalid;
+  toml::Writer writer(invalid);
+  begin_value(writer);
+  EXPECT_FALSE(writer.write_string(std::string(40, char(127)) + char(255)));
+  EXPECT_EQ(writer.error().code, ErrorCode::invalid_utf8);
+  EXPECT_EQ(invalid, "\"value\" = ");
+}
+
 // TEST defines its own signature.
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, PackedConstantKeysKeepExactDuplicateChecks) {
