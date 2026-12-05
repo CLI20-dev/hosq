@@ -24,6 +24,7 @@ namespace hosq {
 struct DecodeOptions {
   // Locate the error in the input with a separate Reader traversal. Successful
   // decoding never collects a path; disabling this skips the diagnostic pass.
+  // Readers declaring zero_allocation_reader never build an owning path.
   bool error_path = true;
 };
 
@@ -153,12 +154,17 @@ class Decoder<R> {
   static auto with_error_path(Error error, reader_type& reader,
                               reader_state_type& state, DecodeOptions options)
       -> Error {
-    if (error && options.error_path && error.path.empty()) {
-      if constexpr (std::default_initializable<R> &&
-                    std::constructible_from<input_type, std::string_view>) {
+    constexpr bool builds_path = [] {
+      if constexpr (requires { typename std::bool_constant<R::zero_allocation_reader>; })
+        return !R::zero_allocation_reader;
+      else
+        return true;
+    }();
+    if constexpr (builds_path && std::default_initializable<R> &&
+                  std::constructible_from<input_type, std::string_view>) {
+      if (error && options.error_path && error.path.empty())
         error.path = detail::locate_error_path<R>(
             input_type{reader.input(state).as_string_view()}, error.offset);
-      }
     }
     return error;
   }

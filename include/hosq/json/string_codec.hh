@@ -481,9 +481,9 @@ inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
 
 // Both the resolved scalar pipeline and the native field path use this
 // validated decoder. Only the end condition differs: quote or known length.
-template <bool Quoted>
+template <bool Quoted, class Output>
 inline auto read_escaped_string(const char* start, const char* p,
-                                const char* end, std::string& out) -> const
+                                const char* end, Output& out) -> const
     char* {
   // Decode small strings in one buffer and allocate the owned result once.
   // Long strings flush complete chunks without rescanning the input.
