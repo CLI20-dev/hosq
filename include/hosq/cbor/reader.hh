@@ -612,7 +612,7 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
     if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
       std::string_view sv;
       if (!cbor::detail::read_string_span(p, end, sv)) return false;
-      if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
+      if (!::hosq::detail::valid_binary_owned_utf8(sv)) return false;
       if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once) {
         if (value.value().has_value()) return false;
         value.value().emplace(sv.data(), sv.size());
