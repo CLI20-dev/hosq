@@ -73,4 +73,21 @@ TEST(Utf8Offset, BinaryOwnedStringsAtTheLongAsciiBoundary) {
     EXPECT_FALSE(hosq::detail::valid_binary_owned_utf8(text));
   }
 }
+TEST(Utf8Offset, BinaryMultibyteValidationPreservesErrorsAcrossLanes) {
+  for (std::size_t offset : {13u, 14u, 15u, 16u, 29u, 30u, 31u, 32u,
+                             62u, 63u, 64u, 65u}) {
+    const auto prefix = std::string("\xc2\xa2") + std::string(offset - 2, 'a');
+    for (std::string_view bytes : {"\xf0\x90\x80\x80", "\xf0\x8f\x80\x80",
+                                  "\xed\xa0\x80", "\xe2!", "\x80"}) {
+      const auto text = prefix + std::string(bytes) + std::string(96, 'b');
+      EXPECT_EQ(hosq::detail::invalid_binary_utf8_offset(text),
+                hosq::detail::invalid_utf8_offset(text));
+    }
+  }
+  for (std::size_t length : {63u, 64u, 65u, 79u, 80u, 81u}) {
+    auto cut = std::string("\xc2\xa2") + std::string(length - 4, 'x');
+    cut += "\xf0\x90";
+    EXPECT_EQ(hosq::detail::invalid_binary_utf8_offset(cut), length - 2);
+  }
+}
 }  // namespace
