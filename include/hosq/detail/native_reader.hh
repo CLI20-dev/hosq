@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -20,6 +21,51 @@
 #include "hosq/value_types.hh"
 
 namespace hosq::detail {
+#if ((defined(__x86_64__) && defined(__AVX2__)) ||     \
+     (defined(__aarch64__) && defined(__ARM_NEON))) && \
+    defined(__cpp_lib_string_resize_and_overwrite)
+template <class Slot>
+[[gnu::noinline]] auto copy_new_binary_owned_string(Slot& slot,
+                                                    std::string_view input)
+    -> bool {
+  bool valid = false;
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    slot.emplace().resize_and_overwrite(
+        input.size(), [&](char* out, std::size_t n) {
+          valid = copy_valid_long_binary_utf8(input, out);
+          return n;
+        });
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    // Preserve validation-before-allocation behavior if allocation fails.
+    slot.reset();
+    if (!valid_binary_owned_utf8(input)) return false;
+    throw;
+  }
+#endif
+  if (!valid) slot.reset();
+  return valid;
+}
+#endif
+
+template <class Slot>
+inline auto read_new_binary_owned_string(Slot& slot, std::string_view input)
+    -> bool {
+  if (slot.has_value()) return false;
+#if ((defined(__x86_64__) && defined(__AVX2__)) ||     \
+     (defined(__aarch64__) && defined(__ARM_NEON))) && \
+    defined(__cpp_lib_string_resize_and_overwrite)
+  // Bound the speculative allocation; other sizes validate before copying.
+  if (input.size() >= 1024 && input.size() <= 8192)
+    return copy_new_binary_owned_string(slot, input);
+#endif
+  if (!valid_binary_owned_utf8(input)) return false;
+  slot.emplace(input.data(), input.size());
+  return true;
+}
+
 // Scalar contexts for formats whose numbers are already typed on the wire.
 enum class NativeContext : std::uint8_t {
   none,
