@@ -146,4 +146,42 @@ TEST(BinaryRecordWriter, KnownArrayHeaderReplaysFailuresAtTheOriginalOffset) {
   check.template operator()<cbor::Writer<>>();
   check.template operator()<msgpack::Writer<>>();
 }
+TEST(BinaryRecordWriter, ColdReplayDoesNotReenterTheEnclosingOperation) {
+  struct Row {
+    types::String<"text"> text;
+  };
+  using Pipe = std::remove_cv_t<decltype(encode::value)>;
+  std::vector<Row> rows(32);
+  *rows[0].text = std::string(4096, 'a');
+  *rows[1].text = std::string(4096, 'b') + static_cast<char>(0xff);
+  const auto check = [&]<class Writer>() {
+    std::string out;
+    Writer writer(out);
+    unsigned operations = 0;
+    unsigned locations = 0;
+    const auto location = [&] {
+      ++locations;
+      return PathSegment::field("records");
+    };
+    EXPECT_FALSE(hosq::encode_at(writer, location, [&] {
+      ++operations;
+      ext::EncodePipeline<Writer, Pipe>::encode(rows, writer);
+      return !writer.error();
+    }));
+    EXPECT_FALSE(hosq::encode_at(writer, location, [&] {
+      ++operations;
+      return true;
+    }));
+    EXPECT_EQ(operations, 1u);
+    EXPECT_EQ(locations, 1u);
+    const auto error = writer.error();
+    EXPECT_EQ(error.code, ErrorCode::invalid_utf8);
+    const ErrorPath expected{PathSegment::field("records"),
+                             PathSegment::element(1),
+                             PathSegment::field("text")};
+    EXPECT_EQ(error.path, expected);
+  };
+  check.template operator()<cbor::Writer<>>();
+  check.template operator()<msgpack::Writer<>>();
+}
 }  // namespace

@@ -52,6 +52,8 @@ struct Cursor {
   template <std::size_t MaxDepth, class Row>
   static HOSQ_COLD_NOINLINE void replay_failed_array(
       W& w, std::span<const Row> rows, ArrayStart start) {
+    // Only default native record encoding reaches this path, so replay
+    // does not invoke user-defined encoder steps or location callbacks.
     // A flush can move the old buffered prefix to output. Put that prefix
     // back in staging so error offsets match the original flush boundaries.
     if (w.output_.size() > start.output_size) {
