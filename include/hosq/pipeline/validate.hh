@@ -187,7 +187,15 @@ struct Utf8Impl {
   auto operator()(T&& value, Context& ctx) const -> decltype(auto) {
     if (!::hosq::detail::reader_error(ctx.reader(), ctx.reader_state())) {
       const std::string_view bytes = value;
-      const auto invalid = hosq::detail::invalid_utf8_offset(bytes);
+      using R = typename Context::reader_type;
+      const auto invalid = [&] {
+        if constexpr (ReaderTraits<R>::format == Format::cbor ||
+                      ReaderTraits<R>::format == Format::msgpack) {
+          return hosq::detail::invalid_binary_utf8_offset(bytes);
+        } else {
+          return hosq::detail::invalid_utf8_offset(bytes);
+        }
+      }();
       if (invalid != bytes.size())
         ::hosq::detail::report_reader_error(
             ctx.reader(), ctx.reader_state(),
