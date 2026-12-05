@@ -1,9 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 
+#include "hosq/detail/native_reader.hh"
 #include "hosq/detail/utf8.hh"
 
 namespace {
@@ -107,6 +110,32 @@ TEST(Utf8Offset, BinaryBlockTailChecksEveryAlignment) {
       text[lead + 3] = '!';
       EXPECT_EQ(hosq::detail::invalid_binary_utf8_offset(text), lead + 3);
     }
+  }
+}
+
+TEST(Utf8Offset, FreshBinaryStringCopiesOnlyValidInput) {
+  using hosq::detail::read_new_binary_owned_string;
+  for (std::size_t length :
+       {1023u, 1024u, 1025u, 4095u, 4096u, 4097u, 8192u, 8193u}) {
+    for (std::size_t at :
+         std::array<std::size_t, 7>{14, 15, 30, 31, 62, 63, length - 4}) {
+      std::string bytes(length, 'a');
+      bytes.replace(at, 4, "\xf0\x90\x80\x80");
+      std::optional<std::string> value;
+      ASSERT_TRUE(read_new_binary_owned_string(value, bytes));
+      ASSERT_EQ(value, bytes);
+      EXPECT_FALSE(read_new_binary_owned_string(value, "replacement"));
+      EXPECT_EQ(value, bytes);
+      value.reset();
+      bytes[at + 3] = '!';
+      EXPECT_FALSE(read_new_binary_owned_string(value, bytes));
+      EXPECT_FALSE(value.has_value());
+    }
+    std::string truncated(length - 2, 'a');
+    truncated += "\xf0\x90";
+    std::optional<std::string> value;
+    EXPECT_FALSE(read_new_binary_owned_string(value, truncated));
+    EXPECT_FALSE(value.has_value());
   }
 }
 }  // namespace

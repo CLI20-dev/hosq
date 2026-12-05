@@ -612,14 +612,13 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
     if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
       std::string_view sv;
       if (!cbor::detail::read_string_span(p, end, sv)) return false;
-      if (!::hosq::detail::valid_binary_owned_utf8(sv)) return false;
       if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once) {
-        if (value.value().has_value()) return false;
-        value.value().emplace(sv.data(), sv.size());
+        return ::hosq::detail::read_new_binary_owned_string(value.value(), sv);
       } else {
+        if (!::hosq::detail::valid_binary_owned_utf8(sv)) return false;
         value.value().assign(sv.data(), sv.size());
+        return true;
       }
-      return true;
     } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
       using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
       using ElemT = typename ArrayInfo::info::elem_type;

@@ -90,14 +90,10 @@ inline auto valid_utf8_blocks(std::string_view input,
   // the original span. Staggered loads remove a loop-carried shift chain.
   for (std::size_t i = 16; i < input.size() - input.size() % 16; i += 16) {
     const auto block = vld1q_u8(begin + i);
-    if constexpr (Copy) {
+    if constexpr (Copy)
       vst1q_u8(reinterpret_cast<std::uint8_t*>(output + i), block);
-      // A copy can overlap earlier bytes; retain the original register history.
-      adjacent(block);
-    } else {
-      check(block, vld1q_u8(begin + i - 1), vld1q_u8(begin + i - 2),
-            vld1q_u8(begin + i - 3));
-    }
+    check(block, vld1q_u8(begin + i - 1), vld1q_u8(begin + i - 2),
+          vld1q_u8(begin + i - 3));
     prev = block;
   }
   const auto tail = input.size() % 16;
@@ -111,6 +107,28 @@ inline auto valid_utf8_blocks(std::string_view input,
   adjacent(vqtbl1q_u8(
       last, vaddq_u8(lanes, vdupq_n_u8(static_cast<std::uint8_t>(16 - tail)))));
   return vmaxvq_u8(errors) == 0;
+}
+
+// The destination is freshly allocated and does not overlap the input.
+// A verified ASCII prefix can be copied without carrying UTF-8 state forward.
+inline auto copy_valid_long_binary_utf8(std::string_view input,
+                                        char* output) noexcept -> bool {
+  std::size_t i = 0;
+  // Keep at least a full 16-byte block for the validator below.
+  for (; input.size() - i >= 80; i += 64) {
+    const auto* src = reinterpret_cast<const std::uint8_t*>(input.data() + i);
+    const auto a = vld1q_u8(src);
+    const auto b = vld1q_u8(src + 16);
+    const auto c = vld1q_u8(src + 32);
+    const auto d = vld1q_u8(src + 48);
+    if (vmaxvq_u8(vorrq_u8(vorrq_u8(a, b), vorrq_u8(c, d))) >= 128) break;
+    auto* dst = reinterpret_cast<std::uint8_t*>(output + i);
+    vst1q_u8(dst, a);
+    vst1q_u8(dst + 16, b);
+    vst1q_u8(dst + 32, c);
+    vst1q_u8(dst + 48, d);
+  }
+  return valid_utf8_blocks<true>(input.substr(i), output + i);
 }
 #endif
 #if defined(__x86_64__) && defined(__AVX2__)
@@ -173,6 +191,89 @@ inline auto valid_utf8_blocks(std::string_view input,
   const auto combined = _mm256_or_si256(
       errors32, _mm256_zextsi128_si256(truncated));
   return _mm256_testz_si256(combined, combined) != 0;
+}
+
+// The caller supplies fresh storage and at least 1024 bytes of input.
+inline auto copy_valid_long_binary_utf8(std::string_view input,
+                                        char* output) noexcept -> bool {
+  constexpr auto tables = utf8_pair_tables();
+  const auto load = [](const void* ptr) {
+    return _mm_loadu_si128(static_cast<const __m128i_u*>(ptr));
+  };
+  const auto load32 = [](const void* ptr) {
+    return _mm256_loadu_si256(static_cast<const __m256i_u*>(ptr));
+  };
+  const auto high32 = _mm256_set1_epi8(-128);
+  const auto nibble32 = _mm256_set1_epi8(15);
+  const auto hi32 = [&](auto x) {
+    return _mm256_and_si256(_mm256_srli_epi16(x, 4), nibble32);
+  };
+  const auto prev_hi32 = _mm256_broadcastsi128_si256(load(tables[0].data()));
+  const auto prev_lo32 = _mm256_broadcastsi128_si256(load(tables[1].data()));
+  const auto cur_hi32 = _mm256_broadcastsi128_si256(load(tables[2].data()));
+  auto errors32 = _mm256_setzero_si256();
+  const auto check = [&](__m256i x, __m256i p1, __m256i p2, __m256i p3) {
+    const auto pair = _mm256_and_si256(
+        _mm256_shuffle_epi8(prev_hi32, hi32(p1)),
+        _mm256_and_si256(
+            _mm256_shuffle_epi8(prev_lo32, _mm256_and_si256(p1, nibble32)),
+            _mm256_shuffle_epi8(cur_hi32, hi32(x))));
+    // Each saturating subtraction is nonzero only above its bound.
+    // OR first, then test once for either continuation requirement.
+    const auto v = _mm256_or_si256(_mm256_subs_epu8(p2, _mm256_set1_epi8(-33)),
+                                   _mm256_subs_epu8(p3, _mm256_set1_epi8(-17)));
+    const auto more_bit = _mm256_andnot_si256(
+        _mm256_cmpeq_epi8(v, _mm256_setzero_si256()), high32);
+    errors32 = _mm256_or_si256(errors32, _mm256_xor_si256(pair, more_bit));
+  };
+  auto prev = _mm256_setzero_si256();
+  const auto adjacent = [&](const __m256i x) {
+    const auto history = _mm256_permute2x128_si256(prev, x, 0x21);
+    check(x, _mm256_alignr_epi8(x, history, 15),
+          _mm256_alignr_epi8(x, history, 14),
+          _mm256_alignr_epi8(x, history, 13));
+    prev = x;
+  };
+  std::size_t i = 0;
+  const auto tail = input.size() % 32;
+  // Two loads, two stores and one high-bit test for each ASCII block.
+  // If the prefix ends, the already-loaded bytes enter the checked loop.
+  for (; input.size() - i >= 64; i += 64) {
+    const auto lo = load32(input.data() + i);
+    const auto hi = load32(input.data() + i + 32);
+    _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(output + i), lo);
+    _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(output + i + 32), hi);
+    if (_mm256_movemask_epi8(_mm256_or_si256(lo, hi)) != 0) {
+      adjacent(lo);
+      adjacent(hi);
+      i += 64;
+      break;
+    }
+    prev = hi;
+  }
+  if (i == 0) {
+    const auto x = load32(input.data());
+    _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(output), x);
+    adjacent(x);
+    i = 32;
+  }
+  // Shifted in-bounds loads were faster than building three windows from
+  // the preceding register. Only the final partial block needs that history.
+  for (; i < input.size() - tail; i += 32) {
+    const auto* p = input.data() + i;
+    const auto x = load32(p);
+    _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(output + i), x);
+    check(x, load32(p - 1), load32(p - 2), load32(p - 3));
+    prev = x;
+  }
+  // Pad the final partial block with ASCII to detect a truncated lead.
+  alignas(32) std::array<char, 32> last{};
+  if (tail != 0) {
+    std::memcpy(last.data(), input.data() + i, tail);
+    std::memcpy(output + i, last.data(), tail);
+  }
+  adjacent(load32(last.data()));
+  return _mm256_testz_si256(errors32, errors32) != 0;
 }
 #endif
 #if defined(__aarch64__) && defined(__ARM_NEON)
