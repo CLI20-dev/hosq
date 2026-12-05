@@ -189,7 +189,27 @@ inline auto copy_record_prefix(char* output, std::string_view text)
     -> std::size_t {
   constexpr std::size_t width = 16;
   std::size_t i = 0;
-  if (text.size() >= width && (std::endian::native == std::endian::little ||
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+  // Keep the reduction out of each individual 16-byte copy on long ASCII
+  // runs. On a hit, find the exact first special byte in this block only.
+  if (text.size() >= 256 && !needs_escape_or_validation<false>(text.front())) {
+    while (text.size() - i >= 64) {
+      const auto a = copy_record_block(output + i, text.data() + i);
+      const auto b = copy_record_block(output + i + 16, text.data() + i + 16);
+      const auto c = copy_record_block(output + i + 32, text.data() + i + 32);
+      const auto d = copy_record_block(output + i + 48, text.data() + i + 48);
+      if (has_special_byte(vorrq_u8(vorrq_u8(a, b), vorrq_u8(c, d)))) {
+        if (has_special_byte(a)) return i + first_special_byte(a);
+        if (has_special_byte(b)) return i + 16 + first_special_byte(b);
+        if (has_special_byte(c)) return i + 32 + first_special_byte(c);
+        return i + 48 + first_special_byte(d);
+      }
+      i += 64;
+    }
+    if (i == text.size()) return i;
+  }
+#endif
+  if (text.size() - i >= width && (std::endian::native == std::endian::little ||
                                std::endian::native == std::endian::big)) {
     for (;;) {
       const auto flags = copy_record_block(output + i, text.data() + i);
