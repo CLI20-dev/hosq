@@ -286,7 +286,9 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       -> bool {
     if (!has_room(n)) return false;
     flush();
-    if (n <= buf_.size()) {
+    // A full buffer leaves no space for the next token, so staging it
+    // would only add a second copy before the next write or final flush.
+    if (n < buf_.size()) {
       std::memcpy(buf_.data(), data, n);
       buf_len_ = n;
     } else {
