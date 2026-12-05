@@ -17,7 +17,15 @@ REFERENCES = {
     "yaml": "rapidyaml",
     "flexbuffers": "flatbuffers",
 }
-CASES = ("mixed-types", "sparse-short", "long-mixed64", "escaped-text", "long-ascii")
+CASES = (
+    "mixed-types",
+    "sparse-short",
+    "long-mixed64",
+    "escaped-text",
+    "long-ascii",
+    "long-escaped",
+    "long-unicode",
+)
 MODES = ("read-fresh", "write-fresh")
 UNITS_US = {"ns": 0.001, "us": 1, "ms": 1000, "s": 1000000}
 

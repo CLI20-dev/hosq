@@ -2,12 +2,15 @@
 
 The primary `mixed-types` input has booleans, strings, signed and unsigned
 scalars, and separate variable-length integer and floating-point arrays.
-Diagnostic inputs isolate sparse short arrays, long mixed-width arrays,
-escape-heavy UTF-8, and long unescaped strings. The generated `long-ascii`
-case keeps the mixed schema and gives each of its 512 records a 4 KiB ASCII
-string. Each format directory keeps the fixed input and library adapters
-together. Open the case’s `main.cc` for the timing
-loops and its `input.hh` for the values and diagnostic inputs.
+The seven inputs are `mixed-types`, `sparse-short`, `long-mixed64`,
+`escaped-text`, and three cases with 512 records and a 4 KiB string each:
+
+- `long-ascii`: plain ASCII.
+- `long-escaped`: the same text with a quote, backslash or newline every 77 bytes.
+- `long-unicode`: repeated `観!`, with three of every four bytes non-ASCII.
+
+Each case directory contains the fixture and library adapters. Open
+`main.cc` for the timing loops and `input.hh` for the generated inputs.
 
 ```sh
 bin=$(nix build .#bench-formats --no-link --print-out-paths)
