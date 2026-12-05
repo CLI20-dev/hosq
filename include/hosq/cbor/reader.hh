@@ -170,7 +170,7 @@ inline auto skip_items(const unsigned char*& p, const unsigned char* end,
   stack[0] = {count, indefinite_root, false};
   while (true) {
     auto& top = stack[sp];
-    if (!top.indefinite && top.remaining == 0) {
+    if (!top.indefinite && top.remaining() == 0) {
       if (sp == 0) return true;
       --sp;
       continue;
@@ -185,7 +185,7 @@ inline auto skip_items(const unsigned char*& p, const unsigned char* end,
       --sp;
       continue;
     }
-    if (!top.indefinite) --top.remaining;
+    if (!top.indefinite) top.consume();
 
     const unsigned ib = *p++;
     const unsigned major = ib >> 5;
@@ -261,7 +261,7 @@ inline auto skip_items(const unsigned char*& p, const unsigned char* end,
         return false;
       }
       // Tagged item still consumes the same slot; restore count.
-      if (!top.indefinite) ++top.remaining;
+      if (!top.indefinite) ++top.remaining();
       continue;
     }
     // Major type 7: simple values and floats.
@@ -292,14 +292,30 @@ inline auto skip_items(const unsigned char*& p, const unsigned char* end,
 namespace hosq::cbor {
 // RFC 8949 CBOR reader supporting definite and indefinite arrays/maps,
 // float16/32/64, negative integers, binary payloads, and semantic tag unwrap.
-template <std::size_t MaxDepth = 64>
-class Reader : public ReaderBase<Reader<MaxDepth>>,
-               public ::hosq::detail::NativeReaderAccess {
+template <std::size_t MaxDepth = 64,
+          FrameStorage Storage = FrameStorage::dynamic>
+class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
+               public ::hosq::detail::BasicNativeReaderAccess<
+                   ::hosq::detail::BasicNativeState<::hosq::detail::FrameStack<
+                       ::hosq::detail::PackedCountedFrame, MaxDepth, Storage>>> {
   static constexpr std::uint64_t indefinite_remaining =
       std::numeric_limits<std::uint64_t>::max();
 
+  using Access = ::hosq::detail::BasicNativeReaderAccess<
+      ::hosq::detail::BasicNativeState<::hosq::detail::FrameStack<
+          ::hosq::detail::PackedCountedFrame, MaxDepth, Storage>>>;
+  using Access::fail;
+  using Access::need;
+  using Access::report_error_info;
+  using Access::scalar_token;
+  using Access::signed_bits;
+  using Access::uint_bytes;
+
  public:
-  using ::hosq::detail::NativeReaderAccess::read_semantic;
+  static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
+
+  using typename Access::state_type;
+  using Access::read_semantic;
 
   // A definite sequence of records supplies the common map header directly.
   // All tags, other element types, and exceptional boundaries use
@@ -311,13 +327,13 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         s.pos < s.input.size()) {
       const auto ib = static_cast<unsigned char>(s.input[s.pos]);
       auto& frame = s.frames.back();
-      if (ib >= 0xa0 && ib <= 0xb7 && frame.end == TokenType::ArrayEnd &&
-          frame.remaining && frame.remaining != indefinite_remaining) {
-        --frame.remaining;
+      if (ib >= 0xa0 && ib <= 0xb7 && frame.end() == TokenType::ArrayEnd &&
+          frame.remaining() && frame.remaining() != indefinite_remaining) {
+        frame.consume();
         s.scalar = {};
         s.started = true;
         s.token = {s.pos++, 1, TokenType::ObjectBegin, 0};
-        s.frames.emplace_back(::hosq::detail::NativeFrame::counted(
+        s.frames.emplace_back(::hosq::detail::PackedCountedFrame::counted(
             TokenType::ObjectEnd, 2u * (ib - 0xa0u)));
         return true;
       }
@@ -329,20 +345,20 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     if (s.failure) return false;
     if (!s.frames.empty()) {
       const auto& top = s.frames.back();
-      if (top.remaining == 0) {
-        const auto end = top.end;
+      if (top.remaining() == 0) {
+        const auto end = top.end();
         s.frames.pop_back();
         s.token = {s.pos, 0, end, 0};
         return true;
       }
-      if (top.remaining == indefinite_remaining) {
+      if (top.remaining() == indefinite_remaining) {
         if (!need(s, 1, s.input.size())) return false;
         if (static_cast<unsigned char>(s.input[s.pos]) == 0xff) {
-          if (top.end == TokenType::ObjectEnd && !top.key)
+          if (top.end() == TokenType::ObjectEnd && !top.key())
             return fail(s, ErrorCode::invalid_token,
                         "odd number of items in indefinite CBOR map");
           ++s.pos;
-          const auto end = top.end;
+          const auto end = top.end();
           s.frames.pop_back();
           s.token = {s.pos - 1, 1, end, 0};
           return true;
@@ -379,10 +395,10 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     const unsigned ai = ib & 31;
     if (!s.frames.empty()) {
       auto& top = s.frames.back();
-      if (top.remaining != indefinite_remaining)
-        --top.remaining;
-      else if (top.end == TokenType::ObjectEnd)
-        top.key = !top.key;
+      if (top.remaining() != indefinite_remaining)
+        top.consume();
+      else if (top.end() == TokenType::ObjectEnd)
+        top.toggle_key();
     }
     s.started = true;
     s.scalar = {};
@@ -445,8 +461,10 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         if (map && n > std::numeric_limits<std::uint64_t>::max() / 2)
           return fail(s, ErrorCode::invalid_length, "CBOR map count overflow");
         rem = map ? n * 2ULL : n;
+        if (rem >= ::hosq::detail::PackedCountedFrame::count_mask)
+          return fail(s, ErrorCode::invalid_length, "CBOR container count");
       }
-      s.frames.push_back(::hosq::detail::NativeFrame::counted(
+      s.frames.push_back(::hosq::detail::PackedCountedFrame::counted(
           map ? TokenType::ObjectEnd : TokenType::ArrayEnd, rem));
       s.token = {start, s.pos - start,
                  map ? TokenType::ObjectBegin : TokenType::ArrayBegin, 0};
@@ -487,45 +505,48 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                 "unsupported CBOR simple value or marker");
   }
 };
+template <std::size_t MaxDepth>
+using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
+
 }  // namespace hosq::cbor
 
 namespace hosq {
-template <std::size_t N>
-struct ReaderTraits<cbor::Reader<N>> {
+template <std::size_t N, FrameStorage StorageMode>
+struct ReaderTraits<cbor::Reader<N, StorageMode>> {
   static constexpr Format format = Format::cbor;
   static constexpr bool is_binary_format = true;
 };
 
 namespace ext {
-template <std::size_t N>
-struct DecodeNumber<cbor::Reader<N>> : detail::NativeDecodeNumber {};
-template <std::size_t N>
-struct DecodeNumberInto<cbor::Reader<N>> : detail::NativeDecodeNumberInto {};
-template <std::size_t N, class Element>
-struct DecodeArraySizeHint<cbor::Reader<N>, Element> {
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumber<cbor::Reader<N, StorageMode>> : detail::NativeDecodeNumber {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumberInto<cbor::Reader<N, StorageMode>> : detail::NativeDecodeNumberInto {};
+template <std::size_t N, FrameStorage StorageMode, class Element>
+struct DecodeArraySizeHint<cbor::Reader<N, StorageMode>, Element> {
   [[nodiscard]] auto operator()(
-      const typename cbor::Reader<N>::state_type& s) const -> std::size_t {
+      const typename cbor::Reader<N, StorageMode>::state_type& s) const -> std::size_t {
     if (s.failure || s.frames.empty() || s.token.type != TokenType::ArrayBegin)
       return 0;
     const auto& f = s.frames.back();
-    if (f.end != TokenType::ArrayEnd || f.remaining > s.input.size() - s.pos)
+    if (f.end() != TokenType::ArrayEnd || f.remaining() > s.input.size() - s.pos)
       return 0;
     // Never speculatively allocate an arbitrary amount on an unverified count.
     constexpr auto byte_limit = std::size_t{1024} * 1024;
     constexpr std::size_t count_limit = byte_limit / sizeof(Element);
-    return f.remaining <= count_limit ? static_cast<std::size_t>(f.remaining)
+    return f.remaining() <= count_limit ? static_cast<std::size_t>(f.remaining())
                                       : count_limit;
   }
 };
 
-template <std::size_t N>
-struct DecodeBoolean<cbor::Reader<N>> : detail::NativeDecodeBoolean {};
-template <std::size_t N>
-struct DecodeStringView<cbor::Reader<N>> : detail::NativeDecodeStringView {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeBoolean<cbor::Reader<N, StorageMode>> : detail::NativeDecodeBoolean {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeStringView<cbor::Reader<N, StorageMode>> : detail::NativeDecodeStringView {};
 
-template <std::size_t N>
-struct DecodeSkipValue<cbor::Reader<N>> {
-  using Reader = cbor::Reader<N>;
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeSkipValue<cbor::Reader<N, StorageMode>> {
+  using Reader = cbor::Reader<N, StorageMode>;
   template <class T, TryPhase Phase>
   auto operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
     auto& reader = ctx.reader();
@@ -544,9 +565,9 @@ struct DecodeSkipValue<cbor::Reader<N>> {
       const auto* p = base + s.pos;
       const auto* end = base + s.input.size();
       const bool indef =
-          frame.remaining == std::numeric_limits<std::uint64_t>::max();
+          frame.remaining() == std::numeric_limits<std::uint64_t>::max();
       ErrorCode err = ErrorCode::ok;
-      if (!cbor::detail::skip_items<N>(p, end, indef ? 0 : frame.remaining,
+      if (!cbor::detail::skip_items<N>(p, end, indef ? 0 : frame.remaining(),
                                        indef, s.frames.size() + 1, err)) {
         s.pos = static_cast<std::size_t>(p - base);
         ::hosq::detail::report_reader_error(reader, s,
@@ -555,7 +576,7 @@ struct DecodeSkipValue<cbor::Reader<N>> {
         return;
       }
       s.pos = static_cast<std::size_t>(p - base);
-      s.token = {s.pos, 0, frame.end, 0};
+      s.token = {s.pos, 0, frame.end(), 0};
       return;
     }
     ::hosq::detail::report_reader_error(
@@ -578,9 +599,9 @@ struct DecodeSkipValue<cbor::Reader<N>> {
   }
 };
 
-template <std::size_t N>
-struct EntryInput<cbor::Reader<N>> {
-  using Reader = cbor::Reader<N>;
+template <std::size_t N, FrameStorage StorageMode>
+struct EntryInput<cbor::Reader<N, StorageMode>> {
+  using Reader = cbor::Reader<N, StorageMode>;
   using State = typename Reader::state_type;
 
   template <class Value>
@@ -731,13 +752,13 @@ struct EntryInput<cbor::Reader<N>> {
   auto decode_projection_members(std::tuple<Entries&...>& entries,
                                  Reader& reader, State& s) const -> bool {
     if (s.failure || s.frames.empty() ||
-        s.frames.back().end != TokenType::ObjectEnd ||
-        s.frames.back().remaining == std::numeric_limits<std::uint64_t>::max())
+        s.frames.back().end() != TokenType::ObjectEnd ||
+        s.frames.back().remaining() == std::numeric_limits<std::uint64_t>::max())
       return false;
     const auto* base = reinterpret_cast<const unsigned char*>(s.input.data());
     const auto* p = base + s.pos;
     const auto* end = base + s.input.size();
-    std::uint64_t rem = s.frames.back().remaining;
+    std::uint64_t rem = s.frames.back().remaining();
     bool ok = true;
 
     auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
@@ -754,7 +775,7 @@ struct EntryInput<cbor::Reader<N>> {
           if (try_decode_local(val, p, end, s.frames.size())) return;
           p = saved;
           s.pos = static_cast<std::size_t>(p - base);
-          s.frames.back().remaining = rem + 1;
+          s.frames.back().set_remaining(rem + 1);
           if (!reader.next_token(s)) {
             ok = false;
             return;
@@ -771,7 +792,7 @@ struct EntryInput<cbor::Reader<N>> {
             return;
           }
           p = base + s.pos;
-          rem = s.frames.back().remaining;
+          rem = s.frames.back().remaining();
           return;
         }
         ok = false;
@@ -788,14 +809,14 @@ struct EntryInput<cbor::Reader<N>> {
           if (!cbor::detail::skip_items<N>(p, end, 2, false, s.frames.size(),
                                            err)) {
             s.pos = static_cast<std::size_t>(key_start - base);
-            s.frames.back().remaining = rem;
+            s.frames.back().set_remaining(rem);
             return false;
           }
           rem -= 2;
           continue;
         } else {
           s.pos = static_cast<std::size_t>(key_start - base);
-          s.frames.back().remaining = rem;
+          s.frames.back().set_remaining(rem);
           return false;
         }
       }
@@ -804,7 +825,7 @@ struct EntryInput<cbor::Reader<N>> {
         if (!ok) {
           if (!s.failure) {
             s.pos = static_cast<std::size_t>(key_start - base);
-            s.frames.back().remaining = rem + 2;
+            s.frames.back().set_remaining(rem + 2);
           }
           return false;
         }
@@ -813,12 +834,12 @@ struct EntryInput<cbor::Reader<N>> {
         if (!cbor::detail::skip_items<N>(p, end, 1, false, s.frames.size(),
                                          err)) {
           s.pos = static_cast<std::size_t>(key_start - base);
-          s.frames.back().remaining = rem + 2;
+          s.frames.back().set_remaining(rem + 2);
           return false;
         }
       } else {
         s.pos = static_cast<std::size_t>(key_start - base);
-        s.frames.back().remaining = rem + 2;
+        s.frames.back().set_remaining(rem + 2);
         return false;
       }
     }
@@ -829,7 +850,7 @@ struct EntryInput<cbor::Reader<N>> {
       return true;
     }
     s.pos = static_cast<std::size_t>(p - base);
-    s.frames.back().remaining = rem;
+    s.frames.back().set_remaining(rem);
     return false;
   }
 
@@ -837,9 +858,9 @@ struct EntryInput<cbor::Reader<N>> {
   auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
                               State& s, Fallback& fallback) const -> bool {
     if (s.failure || s.frames.empty() ||
-        s.frames.back().end != TokenType::ObjectEnd)
+        s.frames.back().end() != TokenType::ObjectEnd)
       return false;
-    if (s.frames.back().remaining == std::numeric_limits<std::uint64_t>::max()) {
+    if (s.frames.back().remaining() == std::numeric_limits<std::uint64_t>::max()) {
       (void)std::apply(
           [&](auto&... entry) -> bool { return (fallback(entry) && ...); },
           entries);
@@ -848,7 +869,7 @@ struct EntryInput<cbor::Reader<N>> {
     const auto* base = reinterpret_cast<const unsigned char*>(s.input.data());
     const auto* p = base + s.pos;
     const auto* end = base + s.input.size();
-    std::uint64_t rem = s.frames.back().remaining;
+    std::uint64_t rem = s.frames.back().remaining();
     const std::size_t depth = s.frames.size();
     std::size_t consumed = 0;
     auto take_native = [&]<class Entry>(Entry& entry)
@@ -899,7 +920,7 @@ struct EntryInput<cbor::Reader<N>> {
     }
     if (!complete) {
       s.pos = static_cast<std::size_t>(p - base);
-      s.frames.back().remaining = rem;
+      s.frames.back().set_remaining(rem);
       const auto resume = [&](auto& entry) {
         if (consumed) {
           --consumed;
@@ -910,7 +931,7 @@ struct EntryInput<cbor::Reader<N>> {
       if (!std::apply([&](auto&... entry) { return (resume(entry) && ...); },
                       entries))
         return false;
-      rem = s.frames.back().remaining;
+      rem = s.frames.back().remaining();
       p = base + s.pos;
     }
     if (rem == 0) {
@@ -920,7 +941,7 @@ struct EntryInput<cbor::Reader<N>> {
       return true;
     }
     s.pos = static_cast<std::size_t>(p - base);
-    s.frames.back().remaining = rem;
+    s.frames.back().set_remaining(rem);
     return false;
   }
 };

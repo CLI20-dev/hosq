@@ -17,11 +17,27 @@
 namespace hosq::msgpack {
 // All map key types remain traversable for decode::skip. Constant object
 // schemas require string keys. Binary and extension values are opaque scalars.
-template <std::size_t MaxDepth = 64>
-class Reader : public ReaderBase<Reader<MaxDepth>>,
-               public detail::NativeReaderAccess {
+template <std::size_t MaxDepth = 64,
+          FrameStorage Storage = FrameStorage::dynamic>
+class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
+               public ::hosq::detail::BasicNativeReaderAccess<
+                   ::hosq::detail::BasicNativeState<::hosq::detail::FrameStack<
+                       ::hosq::detail::PackedCountedFrame, MaxDepth, Storage>>> {
+  using Access = ::hosq::detail::BasicNativeReaderAccess<
+      ::hosq::detail::BasicNativeState<::hosq::detail::FrameStack<
+          ::hosq::detail::PackedCountedFrame, MaxDepth, Storage>>>;
+  using Access::fail;
+  using Access::need;
+  using Access::report_error_info;
+  using Access::scalar_token;
+  using Access::signed_bits;
+  using Access::uint_bytes;
+
  public:
-  using detail::NativeReaderAccess::read_semantic;
+  static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
+
+  using typename Access::state_type;
+  using Access::read_semantic;
   auto read_semantic(const state_type& s, InstantValue& output) const -> bool {
     output = {};
     if (!extension_token(s)) return false;
@@ -96,13 +112,13 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         s.pos < s.input.size()) {
       const auto ib = static_cast<unsigned char>(s.input[s.pos]);
       auto& frame = s.frames.back();
-      if (ib >= 0x80 && ib <= 0x8f && frame.end == TokenType::ArrayEnd &&
-          frame.remaining) {
-        --frame.remaining;
+      if (ib >= 0x80 && ib <= 0x8f && frame.end() == TokenType::ArrayEnd &&
+          frame.count()) {
+        frame.consume();
         s.scalar = {};
         s.started = true;
         s.token = {s.pos++, 1, TokenType::ObjectBegin, 0};
-        s.frames.emplace_back(::hosq::detail::NativeFrame::counted(
+        s.frames.emplace_back(::hosq::detail::PackedCountedFrame::counted(
             TokenType::ObjectEnd, 2u * (ib - 0x80u)));
         return true;
       }
@@ -112,8 +128,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   auto next_token_impl(state_type& s) const -> bool {
     using C = detail::NativeContext;
     if (s.failure) return false;
-    if (!s.frames.empty() && s.frames.back().remaining == 0) {
-      const auto end = s.frames.back().end;
+    if (!s.frames.empty() && s.frames.back().count() == 0) {
+      const auto end = s.frames.back().end();
       s.frames.pop_back();
       s.token = {s.pos, 0, end, 0};
       return true;
@@ -127,7 +143,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     if (!need(s, 1, s.input.size())) return false;
     const auto start = s.pos;
     const unsigned m = static_cast<unsigned char>(s.input[s.pos++]);
-    if (!s.frames.empty()) --s.frames.back().remaining;
+    if (!s.frames.empty()) s.frames.back().consume();
     s.started = true;
     s.scalar = {};
     auto count = [&](unsigned n, std::uint64_t& result) {
@@ -149,7 +165,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       if (s.frames.size() >= MaxDepth)
         return fail(s, ErrorCode::depth_limit_exceeded,
                     "MessagePack container depth");
-      s.frames.push_back(::hosq::detail::NativeFrame::counted(
+      s.frames.push_back(::hosq::detail::PackedCountedFrame::counted(
           map ? TokenType::ObjectEnd : TokenType::ArrayEnd, map ? n * 2 : n));
       s.token = {start, s.pos - start,
                  map ? TokenType::ObjectBegin : TokenType::ArrayBegin, 0};
@@ -243,6 +259,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     return true;
   }
 };
+template <std::size_t MaxDepth>
+using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
+
 }  // namespace hosq::msgpack
 
 namespace hosq::msgpack::detail {
@@ -536,19 +555,19 @@ inline auto read_fixed_array_items(const unsigned char* p,
 }  // namespace hosq::msgpack::detail
 
 namespace hosq {
-template <std::size_t N>
-struct ReaderTraits<msgpack::Reader<N>> {
+template <std::size_t N, FrameStorage StorageMode>
+struct ReaderTraits<msgpack::Reader<N, StorageMode>> {
   static constexpr Format format = Format::msgpack;
   static constexpr bool is_binary_format = true;
 };
 namespace ext {
-template <std::size_t N>
-struct DecodeNumber<msgpack::Reader<N>> : detail::NativeDecodeNumber {};
-template <std::size_t N>
-struct DecodeNumberInto<msgpack::Reader<N>> : detail::NativeDecodeNumberInto {};
-template <std::size_t N, class Element>
-struct DecodeArraySizeHint<msgpack::Reader<N>, Element> {
-  auto operator()(const typename msgpack::Reader<N>::state_type& s) const
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumber<msgpack::Reader<N, StorageMode>> : detail::NativeDecodeNumber {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumberInto<msgpack::Reader<N, StorageMode>> : detail::NativeDecodeNumberInto {};
+template <std::size_t N, FrameStorage StorageMode, class Element>
+struct DecodeArraySizeHint<msgpack::Reader<N, StorageMode>, Element> {
+  auto operator()(const typename msgpack::Reader<N, StorageMode>::state_type& s) const
       -> std::size_t {
     if (s.failure || s.frames.empty() || s.token.type != TokenType::ArrayBegin ||
         s.pos > s.input.size())
@@ -556,25 +575,25 @@ struct DecodeArraySizeHint<msgpack::Reader<N>, Element> {
     const auto& frame = s.frames.back();
     // Each element requires at least a marker byte. Keep eager reservation
     // bounded even if a hostile header advertises a plausible count.
-    if (frame.end != TokenType::ArrayEnd ||
-        frame.remaining > s.input.size() - s.pos)
+    if (frame.end() != TokenType::ArrayEnd ||
+        frame.count() > s.input.size() - s.pos)
       return 0;
     constexpr std::size_t byte_limit = 1024 * 1024;
     constexpr auto max_count = byte_limit / sizeof(Element);
-    return frame.remaining <= max_count
-               ? static_cast<std::size_t>(frame.remaining)
+    return frame.count() <= max_count
+               ? static_cast<std::size_t>(frame.count())
                : max_count;
   }
 };
 
-template <std::size_t N>
-struct DecodeBoolean<msgpack::Reader<N>> : detail::NativeDecodeBoolean {};
-template <std::size_t N>
-struct DecodeStringView<msgpack::Reader<N>> : detail::NativeDecodeStringView {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeBoolean<msgpack::Reader<N, StorageMode>> : detail::NativeDecodeBoolean {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeStringView<msgpack::Reader<N, StorageMode>> : detail::NativeDecodeStringView {};
 
-template <std::size_t N>
-struct DecodeSkipValue<msgpack::Reader<N>> {
-  using Reader = msgpack::Reader<N>;
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeSkipValue<msgpack::Reader<N, StorageMode>> {
+  using Reader = msgpack::Reader<N, StorageMode>;
   template <class T, TryPhase Phase>
   auto operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
     auto& reader = ctx.reader();
@@ -593,7 +612,7 @@ struct DecodeSkipValue<msgpack::Reader<N>> {
       const auto* p = base + s.pos;
       const auto* end = base + s.input.size();
       ErrorCode err = ErrorCode::ok;
-      if (!msgpack::detail::skip_items<N>(p, end, frame.remaining,
+      if (!msgpack::detail::skip_items<N>(p, end, frame.count(),
                                           s.frames.size() + 1, err)) {
         s.pos = static_cast<std::size_t>(p - base);
         ::hosq::detail::report_reader_error(
@@ -602,7 +621,7 @@ struct DecodeSkipValue<msgpack::Reader<N>> {
         return;
       }
       s.pos = static_cast<std::size_t>(p - base);
-      s.token = {s.pos, 0, frame.end, 0};
+      s.token = {s.pos, 0, frame.end(), 0};
       return;
     }
     ::hosq::detail::report_reader_error(
@@ -625,9 +644,9 @@ struct DecodeSkipValue<msgpack::Reader<N>> {
   }
 };
 
-template <std::size_t N>
-struct EntryInput<msgpack::Reader<N>> {
-  using Reader = msgpack::Reader<N>;
+template <std::size_t N, FrameStorage StorageMode>
+struct EntryInput<msgpack::Reader<N, StorageMode>> {
+  using Reader = msgpack::Reader<N, StorageMode>;
   using State = typename Reader::state_type;
 
   template <class Store, class Storage, class Value, class V>
@@ -914,12 +933,12 @@ struct EntryInput<msgpack::Reader<N>> {
   auto decode_projection_members(std::tuple<Entries&...>& entries,
                                  Reader& reader, State& s) const -> bool {
     if (s.failure || s.frames.empty() ||
-        s.frames.back().end != TokenType::ObjectEnd)
+        s.frames.back().end() != TokenType::ObjectEnd)
       return false;
     const auto* base = reinterpret_cast<const unsigned char*>(s.input.data());
     const auto* p = base + s.pos;
     const auto* end = base + s.input.size();
-    std::uint64_t rem = s.frames.back().remaining;
+    std::uint64_t rem = s.frames.back().count();
     bool ok = true;
     auto depth = s.frames.size();
 
@@ -936,13 +955,13 @@ struct EntryInput<msgpack::Reader<N>> {
           return;
         }
         s.pos = static_cast<std::size_t>(p - base);
-        s.frames.back().remaining = rem + 1;
+        s.frames.back().set_remaining(rem + 1);
         if (!decode_projected_value<Ctx>(val, reader, s)) {
           ok = false;
           return;
         }
         p = base + s.pos;
-        rem = s.frames.back().remaining;
+        rem = s.frames.back().count();
         depth = s.frames.size();
         return;
       }
@@ -981,14 +1000,14 @@ struct EntryInput<msgpack::Reader<N>> {
           ErrorCode err = ErrorCode::ok;
           if (!msgpack::detail::skip_items<N>(p, end, 2, s.frames.size(), err)) {
             s.pos = static_cast<std::size_t>(key_start - base);
-            s.frames.back().remaining = rem;
+            s.frames.back().set_remaining(rem);
             return false;
           }
           rem -= 2;
           continue;
         } else {
           s.pos = static_cast<std::size_t>(key_start - base);
-          s.frames.back().remaining = rem;
+          s.frames.back().set_remaining(rem);
           return false;
         }
       }
@@ -997,7 +1016,7 @@ struct EntryInput<msgpack::Reader<N>> {
         if (!ok) {
           if (!s.failure) {
             s.pos = static_cast<std::size_t>(key_start - base);
-            s.frames.back().remaining = rem + 2;
+            s.frames.back().set_remaining(rem + 2);
           }
           return false;
         }
@@ -1005,12 +1024,12 @@ struct EntryInput<msgpack::Reader<N>> {
         ErrorCode err = ErrorCode::ok;
         if (!msgpack::detail::skip_items<N>(p, end, 1, s.frames.size(), err)) {
           s.pos = static_cast<std::size_t>(key_start - base);
-          s.frames.back().remaining = rem + 2;
+          s.frames.back().set_remaining(rem + 2);
           return false;
         }
       } else {
         s.pos = static_cast<std::size_t>(key_start - base);
-        s.frames.back().remaining = rem + 2;
+        s.frames.back().set_remaining(rem + 2);
         return false;
       }
     }
@@ -1021,7 +1040,7 @@ struct EntryInput<msgpack::Reader<N>> {
       return true;
     }
     s.pos = static_cast<std::size_t>(p - base);
-    s.frames.back().remaining = rem;
+    s.frames.back().set_remaining(rem);
     return false;
   }
 
@@ -1030,12 +1049,12 @@ struct EntryInput<msgpack::Reader<N>> {
       std::tuple<Entries&...>& entries, Reader&, State& s,
       Fallback& fallback) const -> bool {
     if (s.failure || s.frames.empty() ||
-        s.frames.back().end != TokenType::ObjectEnd)
+        s.frames.back().end() != TokenType::ObjectEnd)
       return false;
     const auto* base = reinterpret_cast<const unsigned char*>(s.input.data());
     const auto* p = base + s.pos;
     const auto* end = base + s.input.size();
-    std::uint64_t rem = s.frames.back().remaining;
+    std::uint64_t rem = s.frames.back().count();
     const std::size_t depth = s.frames.size();
     std::size_t consumed = 0;
     auto take_native = [&]<class Entry>(Entry& entry)
@@ -1086,7 +1105,7 @@ struct EntryInput<msgpack::Reader<N>> {
     }
     if (!complete) {
       s.pos = static_cast<std::size_t>(p - base);
-      s.frames.back().remaining = rem;
+      s.frames.back().set_remaining(rem);
       const auto resume = [&](auto& entry) {
         if (consumed) {
           --consumed;
@@ -1097,7 +1116,7 @@ struct EntryInput<msgpack::Reader<N>> {
       if (!std::apply([&](auto&... entry) { return (resume(entry) && ...); },
                       entries))
         return false;
-      rem = s.frames.back().remaining;
+      rem = s.frames.back().count();
       p = base + s.pos;
     }
     if (rem == 0) {
@@ -1107,7 +1126,7 @@ struct EntryInput<msgpack::Reader<N>> {
       return true;
     }
     s.pos = static_cast<std::size_t>(p - base);
-    s.frames.back().remaining = rem;
+    s.frames.back().set_remaining(rem);
     return false;
   }
 };

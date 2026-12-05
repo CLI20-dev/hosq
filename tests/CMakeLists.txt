@@ -63,3 +63,9 @@ if(HOSQ_TOML_CORPUS)
     ${CMAKE_CURRENT_SOURCE_DIR}/support/check_toml_conformance.py
     $<TARGET_FILE:hosq_toml_conformance> ${HOSQ_TOML_CORPUS})
 endif()
+
+# Standalone so the allocation hook never affects the GoogleTest executable.
+add_executable(hosq_zero_alloc_readers support/zero_alloc_readers.cpp)
+set_target_properties(hosq_zero_alloc_readers PROPERTIES CXX_CLANG_TIDY "")
+target_link_libraries(hosq_zero_alloc_readers PRIVATE hosq)
+add_test(NAME readers/zero-allocation COMMAND hosq_zero_alloc_readers)

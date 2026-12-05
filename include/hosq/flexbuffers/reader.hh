@@ -117,12 +117,15 @@ namespace hosq::flexbuffers {
 // FlatBuffers FlexBuffers wire-compatible reader. Traverses maps, vectors,
 // typed vectors, strings, blobs, and inline/indirect scalars directly from the
 // caller's buffer with O(1) container skipping and fast map projection.
-template <std::size_t MaxDepth = 64>
-class Reader : public ReaderBase<Reader<MaxDepth>>,
+template <std::size_t MaxDepth = 64,
+          FrameStorage Storage = FrameStorage::dynamic>
+class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
                public ::hosq::detail::NativeReaderAccess {
   using C = ::hosq::detail::NativeContext;
 
  public:
+  static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
+
   using ::hosq::detail::NativeReaderAccess::read_semantic;
 
   struct Frame {
@@ -138,11 +141,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   };
 
   struct state_type : ::hosq::detail::NativeState {
-    std::vector<Frame> flex_frames;
+    ::hosq::detail::FrameStack<Frame, MaxDepth, Storage> flex_frames;
     struct Checkpoint {
       std::size_t pos;
       bool started;
-      std::vector<Frame> flex_frames;
+      ::hosq::detail::FrameStack<Frame, MaxDepth, Storage> flex_frames;
       Token token;
       ::hosq::detail::NativeScalar scalar;
     };
@@ -157,6 +160,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       scalar = c.scalar;
     }
   };
+
+  void reset(state_type& s, input_type input) const {
+    ::hosq::detail::NativeReaderAccess::reset(s, input);
+    s.flex_frames.clear();
+  }
 
   auto next_token_impl(state_type& s) const -> bool {
     if (s.failure) return false;
@@ -422,30 +430,33 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
   }
 };
+template <std::size_t MaxDepth>
+using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
+
 }  // namespace hosq::flexbuffers
 
 namespace hosq {
-template <std::size_t N>
-struct ReaderTraits<flexbuffers::Reader<N>> {
+template <std::size_t N, FrameStorage StorageMode>
+struct ReaderTraits<flexbuffers::Reader<N, StorageMode>> {
   static constexpr Format format = Format::flexbuffers;
   static constexpr bool is_binary_format = true;
 };
 
 namespace ext {
-template <std::size_t N>
-struct DecodeNumber<flexbuffers::Reader<N>> : detail::NativeDecodeNumber {};
-template <std::size_t N>
-struct DecodeNumberInto<flexbuffers::Reader<N>>
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumber<flexbuffers::Reader<N, StorageMode>> : detail::NativeDecodeNumber {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumberInto<flexbuffers::Reader<N, StorageMode>>
     : detail::NativeDecodeNumberInto {};
-template <std::size_t N>
-struct DecodeBoolean<flexbuffers::Reader<N>> : detail::NativeDecodeBoolean {};
-template <std::size_t N>
-struct DecodeStringView<flexbuffers::Reader<N>>
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeBoolean<flexbuffers::Reader<N, StorageMode>> : detail::NativeDecodeBoolean {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeStringView<flexbuffers::Reader<N, StorageMode>>
     : detail::NativeDecodeStringView {};
 
-template <std::size_t N>
-struct DecodeSkipValue<flexbuffers::Reader<N>> {
-  using Reader = flexbuffers::Reader<N>;
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeSkipValue<flexbuffers::Reader<N, StorageMode>> {
+  using Reader = flexbuffers::Reader<N, StorageMode>;
   template <class T, TryPhase Phase>
   auto operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
     auto& reader = ctx.reader();
@@ -484,9 +495,9 @@ struct DecodeSkipValue<flexbuffers::Reader<N>> {
   }
 };
 
-template <std::size_t N>
-struct EntryInput<flexbuffers::Reader<N>> {
-  using Reader = flexbuffers::Reader<N>;
+template <std::size_t N, FrameStorage StorageMode>
+struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
+  using Reader = flexbuffers::Reader<N, StorageMode>;
   using State = typename Reader::state_type;
 
   template <class Value>
