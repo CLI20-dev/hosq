@@ -36,6 +36,21 @@ inline void append_utf8(std::string& text, std::uint32_t code) {
   }
 }
 
+// A zero return is a non-short escape. The general parser handles
+// Unicode, multiline continuation and precise diagnostics.
+constexpr auto short_escape(char c) -> char {
+  switch (c) {
+    case 'b': return '\b';
+    case 't': return '\t';
+    case 'n': return '\n';
+    case 'f': return '\f';
+    case 'r': return '\r';
+    case '"': return '"';
+    case '\\': return '\\';
+    default: return 0;
+  }
+}
+
 // Shared JSON/TOML sentinels cover the common one-line basic string. Copy
 // the original span on plain strings; copy contiguous runs between escapes.
 // Other TOML escapes, multiline forms and exact diagnostics stay in parse.
@@ -79,9 +94,20 @@ inline auto try_basic_string(Cursor& cursor, std::string& output) -> bool {
     }
     if (dst == chunk + sizeof(chunk)) flush();
     if (c == '\\') {
-      if (p == input.size() || (input[p] != '"' && input[p] != '\\')) break;
-      *dst++ = input[p++];
+      if (p == input.size()) break;
+      const auto value = short_escape(input[p]);
+      if (!value) break;
+      ++p;
+      *dst++ = value;
       escaped = true;
+      const auto room = static_cast<std::size_t>(chunk + sizeof(chunk) - dst);
+      if (room >= 16 && input.size() - p >= 16) {
+        const auto scan = input.substr(p, room);
+        const auto run = json::string_codec::copyable_prefix<true>(scan);
+        std::memcpy(dst, scan.data(), run);
+        dst += run;
+        p += run;
+      }
     } else if ((c >= 0x20 && c != 0x7f) || c == '\t') {
       *dst++ = static_cast<char>(c);
     } else break;
@@ -210,10 +236,9 @@ inline auto parse(Cursor& cursor, std::string* decoded = nullptr,
           return fail(ErrorCode::invalid_escape, "invalid Unicode scalar");
         if (decoded) append_utf8(*decoded, code);
       } else {
-        const auto index = std::string_view("btnfr\"\\").find(escape);
-        if (index == std::string_view::npos)
-          return fail(ErrorCode::invalid_escape, "invalid TOML escape");
-        if (decoded) *decoded += std::string_view("\b\t\n\f\r\"\\")[index];
+        const auto value = short_escape(escape);
+        if (!value) return fail(ErrorCode::invalid_escape, "invalid TOML escape");
+        if (decoded) *decoded += value;
       }
     } else if (decoded)
       *decoded += static_cast<char>(c);
