@@ -146,6 +146,55 @@ TEST(BinaryRecordWriter, KnownArrayHeaderReplaysFailuresAtTheOriginalOffset) {
   check.template operator()<cbor::Writer<>>();
   check.template operator()<msgpack::Writer<>>();
 }
+TEST(BinaryRecordWriter, LongTextWithTrailingFieldsMatchesScalarAndReplays) {
+  struct Row {
+    types::String<"text"> text;
+    types::Array<"numbers", types::value::Int64> numbers;
+  };
+  using Pipe = std::remove_cv_t<decltype(encode::value)>;
+  const auto check = []<class Writer>() {
+    const auto write = [](const auto& rows, bool specialized) {
+      std::string out = "existing output";
+      Writer writer(out);
+      (void)writer.write({0, TokenType::ArrayBegin, 0});
+      (void)writer.write_string(std::string(4092, 'p'));
+      if (specialized)
+        ext::EncodePipeline<Writer, Pipe>::encode(rows, writer);
+      else
+        (void)detail::encode_native_value(rows, writer);
+      if (!writer.error()) (void)writer.write({0, TokenType::ArrayEnd, 0});
+      if (!writer.error()) (void)writer.write({0, TokenType::End, 0});
+      return std::pair{out, writer.error()};
+    };
+    for (const auto n : {3071u, 3072u, 3968u, 4095u, 4096u, 8192u, 8193u}) {
+      std::vector<Row> rows(32);
+      for (auto& row : rows) {
+        std::string text(n, 'x');
+        text.replace(15, 4, "\xf0\x90\x80\x80");
+        *row.text = std::move(text);
+        *row.numbers = std::vector<std::int64_t>(26, INT64_MAX);
+      }
+      for (const auto bad :
+           {rows.size(), std::size_t{0}, rows.size() / 2, rows.size() - 1}) {
+        SCOPED_TRACE(n);
+        SCOPED_TRACE(bad);
+        if (bad < rows.size()) (**rows[bad].text)[16] = static_cast<char>(0xff);
+        const auto [actual, err] = write(rows, true);
+        const auto [expected, ref] = write(rows, false);
+        EXPECT_EQ(actual, expected);
+        EXPECT_EQ(err.code, ref.code);
+        EXPECT_EQ(err.offset, ref.offset);
+        EXPECT_EQ(err.detail, ref.detail);
+        EXPECT_EQ(err.path, ref.path);
+        EXPECT_EQ(err.code,
+                  bad < rows.size() ? ErrorCode::invalid_utf8 : ErrorCode::ok);
+        if (bad < rows.size()) (**rows[bad].text)[16] = static_cast<char>(0x90);
+      }
+    }
+  };
+  check.template operator()<cbor::Writer<>>();
+  check.template operator()<msgpack::Writer<>>();
+}
 TEST(BinaryRecordWriter, ColdReplayDoesNotReenterTheEnclosingOperation) {
   struct Row {
     types::String<"text"> text;
