@@ -108,7 +108,7 @@ auto make_cases(std::string_view fixed_wire) -> std::vector<BenchmarkCase> {
   std::vector<BenchmarkCase> out;
   out.push_back({"mixed-types", make_plain_doc(), std::string(fixed_wire)});
   for (const std::string_view name :
-       {"sparse-short", "long-mixed64", "escaped-text"}) {
+       {"sparse-short", "long-mixed64", "escaped-text", "long-ascii"}) {
     auto plain = make_values(name);
     const auto model = Source::prepare(plain);
     auto buffer = Source::make_buffer();
