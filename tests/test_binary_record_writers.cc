@@ -29,7 +29,8 @@ void check_record_writer() {
     return w.error();
   };
   for (std::size_t n :
-       {0u, 1u, 15u, 16u, 31u, 32u, 255u, 256u, 4070u, 4096u, 65536u}) {
+       {0u, 1u, 15u, 16u, 31u, 32u, 255u, 256u, 4070u, 4095u, 4096u, 4097u,
+        65536u}) {
     std::vector<Row> rows(4);
     *rows[1].text = std::string(n, 'x');
     *rows[1].flag = false;

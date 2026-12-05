@@ -113,6 +113,21 @@ template <bool Vectorize>
 constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
   std::size_t i = 0;
   if (!std::is_constant_evaluated()) {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    if constexpr (Vectorize) {
+      const auto* bytes =
+          reinterpret_cast<const std::uint8_t*>(input.data());
+      while (input.size() - i >= 64) {
+        const auto lower = vorrq_u8(vld1q_u8(bytes + i),
+                                    vld1q_u8(bytes + i + 16));
+        const auto upper = vorrq_u8(vld1q_u8(bytes + i + 32),
+                                    vld1q_u8(bytes + i + 48));
+        if (vmaxvq_u8(vorrq_u8(lower, upper)) >= 0x80) break;
+        i += 64;
+      }
+      // Revisit only the first mixed block to preserve exact error offsets.
+    }
+#endif
     while (input.size() - i >= 16) {
       std::array<std::uint64_t, 2> words;
       std::memcpy(words.data(), input.data() + i, 16);
