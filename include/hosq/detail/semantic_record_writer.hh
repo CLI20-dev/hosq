@@ -42,10 +42,16 @@ struct EncodeStep : SemanticEncodeStep<W, Step> {
             std::same_as<typename ext::EncodeValue<W>::native_encoder, ext::EncodeValue<W>>
   static void encode(const std::vector<Row>& rows, W& writer) {
     const auto values = std::span<const Row>(rows);
-    if (writer.contains_record_output(values))
-      (void)::hosq::detail::encode_native_value(std::vector<Row>(rows), writer);
-    else
-      writer.write_records(values);
+    if constexpr (requires { writer.reserve_record_output(values); }) {
+      writer.reserve_record_output(values);
+      // Reserving alone must not replace the format's ordinary encoding.
+      SemanticEncodeStep<W, Step>::encode(rows, writer);
+    } else {
+      if (writer.contains_record_output(values))
+        (void)::hosq::detail::encode_native_value(std::vector<Row>(rows), writer);
+      else
+        writer.write_records(values);
+    }
   }
 };
 }  // namespace hosq::detail::semantic_record

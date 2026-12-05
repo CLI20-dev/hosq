@@ -229,4 +229,46 @@ TEST(FlexBuffersWriter, BinaryBlobRoundTrip) {
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ((*dst.bin)->value, (*src.bin)->value);
 }
+TEST(FlexBuffersWriter, ReserveLongTypedRecordsPreservesWireAndErrors) {
+  struct Row {
+    types::String<"name"> name;
+    types::Uint64<"id"> id;
+    types::Array<"values", types::value::Int64> values;
+  };
+  using Rows = types::value::Array<
+      Elem<scan::object | decode::to<Row> | store::assign, encode::value>>;
+  constexpr auto kLimit = std::numeric_limits<std::size_t>::max() - 1;
+  const auto encode = []<class W>(const Rows& src) {
+    std::string out;
+    W writer(out);
+    (void)encode_into(src, writer);
+    return std::pair{out, writer.error()};
+  };
+  for (const std::size_t count : {31u, 32u, 101u}) {
+    Rows src;
+    auto& rows = *src;
+    rows.resize(count);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      *rows[i].name = std::string(4096, 'a') + "日本";
+      *rows[i].id = i;
+      *rows[i].values = std::vector<std::int64_t>(i % 19, INT64_MIN);
+    }
+    for (bool malformed : {false, true}) {
+      SCOPED_TRACE(count);
+      SCOPED_TRACE(malformed);
+      if (malformed) (**rows.back().name).push_back(static_cast<char>(0xff));
+      const auto [actual, actual_error] =
+          encode.template operator()<flexbuffers::Writer<>>(src);
+      const auto [expected, expected_error] =
+          encode.template operator()<flexbuffers::Writer<64, kLimit>>(src);
+      EXPECT_EQ(actual, expected);
+      EXPECT_EQ(actual_error.code, expected_error.code);
+      EXPECT_EQ(actual_error.offset, expected_error.offset);
+      EXPECT_EQ(actual_error.detail, expected_error.detail);
+      EXPECT_EQ(actual_error.path, expected_error.path);
+      EXPECT_EQ(actual_error.code, malformed ? ErrorCode::invalid_utf8
+                                             : ErrorCode::ok);
+    }
+  }
+}
 }  // namespace

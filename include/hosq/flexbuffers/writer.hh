@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/record_reserve.hh"
+#include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/string_literal.hh"
 
@@ -280,6 +282,24 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
  private:
+  template <class W, auto Step>
+  friend struct ::hosq::detail::semantic_record::EncodeStep;
+
+  template <class Row>
+  void reserve_record_output(std::span<const Row> rows) {
+    if (!this->ready() ||
+        !::hosq::detail::record_encode::starts_with_long_text(rows))
+      return;
+    // A field can itself be the destination. Keep the original alias path.
+    const auto less = std::less<const void*>{};
+    if (!less(&this->output_, rows.data()) &&
+        less(&this->output_, rows.data() + rows.size()))
+      return;
+    // Maps store both key and value offsets; leave room for variable
+    // alignment and slot widths. The backing buffer may still grow normally.
+    ::hosq::detail::record_encode::reserve_record_hint<true>(this->output_, rows,
+                                                             14);
+  }
   friend Base;
 
   auto align(BitWidth bw) -> bool {
@@ -615,6 +635,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 namespace hosq {
 template <std::size_t D, std::size_t O>
 struct WriterTraits<flexbuffers::Writer<D, O>> {
+  using native_record_traits = WriterTraits;
   static constexpr Format format = Format::flexbuffers;
   static constexpr bool is_binary_format = true;
   template <StringLiteral Name>
@@ -625,3 +646,13 @@ struct WriterTraits<flexbuffers::Writer<D, O>> {
 };
 static_assert(WriterConcept<flexbuffers::Writer<>>);
 }  // namespace hosq
+
+namespace hosq::ext {
+template <std::size_t D, auto Step>
+  requires ::hosq::detail::semantic_record::RecordStep<
+      std::remove_cvref_t<decltype(Step)>>
+struct EncodePipeline<flexbuffers::Writer<D>, Pipeline<Step>>
+    : ::hosq::detail::semantic_record::EncodeStep<flexbuffers::Writer<D>, Step> {
+  using default_pipeline = EncodePipeline;
+};
+}  // namespace hosq::ext
