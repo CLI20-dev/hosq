@@ -81,6 +81,7 @@ struct PackedCountedFrame {
     assert(count < count_mask);
     bits = (bits & ~count_mask) | count;
   }
+  // Only nonempty definite frames reach here, so no borrow touches the flags.
   auto consume() noexcept -> void { --bits; }
   [[nodiscard]] auto key() const noexcept -> bool {
     return (bits & value_bit) == 0;
@@ -276,6 +277,11 @@ struct BasicNativeReaderAccess {
 };
 
 using NativeReaderAccess = BasicNativeReaderAccess<NativeState>;
+
+template <class Frame, std::size_t MaxDepth, FrameStorage Storage>
+using NativeFrameReaderAccess =
+    BasicNativeReaderAccess<
+        BasicNativeState<FrameStack<Frame, MaxDepth, Storage>>>;
 
 // Inherited native protocols keep diagnostics lightweight until the public edge.
 // An override or overload must retain the custom reader compatibility path.

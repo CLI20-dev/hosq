@@ -361,6 +361,15 @@ custom pipeline may observe or consume only part of the input; successful
 partial decoding does not establish that the entire document is valid. See
 [Advanced: custom pipelines](#advanced-custom-pipelines).
 
+### Fixed-capacity Readers
+
+JSON, MessagePack, CBOR, BSON, and FlexBuffers provide
+`ZeroAllocReader<MaxDepth>`, for example `hosq::msgpack::ZeroAllocReader<16>`.
+Reader frames and checkpoints stay inline, and exceeding the depth returns an
+error without heap fallback. Errors retain their code, byte offset and detail,
+but omit the reconstructed path. Output types and custom pipelines must
+also avoid allocation if the entire decode needs to be allocation-free.
+
 ## Owned arbitrary JSON and pipeline access
 
 Include `hosq/json/dom.hh` for two immutable, owned JSON representations:
