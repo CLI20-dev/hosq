@@ -522,13 +522,19 @@ class CompactWriter {
     }
     (void)write({0, TokenType::ArrayBegin, 0});
     if (error_) return;
-    if (fixed && ::hosq::detail::record_encode::starts_with_long_text(rows))
+    const bool long_text =
+        fixed && ::hosq::detail::record_encode::starts_with_long_text(rows);
+    if (long_text)
       ::hosq::detail::record_encode::reserve_record_hint(output_, rows, 4);
     std::size_t index = 0;
     while (fixed && !rows.empty() && MaxDepth - depth_ > extra_depth) {
       const auto start = output_.size();
-      const auto room = std::min(std::min(rows.size(), std::size_t{256}) * 128,
-                                 output_.max_size() - start);
+      auto goal = std::min(rows.size(), std::size_t{256}) * 128;
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+      if (long_text) goal = std::max(goal, output_.capacity() - start);
+#endif
+      const auto room = std::min(goal, output_.max_size() - start);
       std::size_t count = 0;
       const bool comma = frame().has_value;
       resize_output(start + room, [&](char* data, std::size_t) noexcept {
