@@ -17,9 +17,82 @@ struct Cursor {
            less(&w.output_, rows.data() + rows.size());
   }
 
+  struct ArrayStart {
+    std::size_t output_size;
+    std::size_t buffered;
+    std::size_t depth;
+  };
+
+  static HOSQ_ALWAYS_INLINE auto write_known_header(W& w, std::size_t count)
+      -> bool {
+    if (count <= (is_cbor ? 23u : 15u)) return false;
+    if constexpr (!is_cbor) {
+      if (count > 0xffffffffULL ||
+          (w.depth_ > 1 && w.frames_[w.depth_ - 2].count == 0xffffffffULL))
+        return false;
+    }
+    char header[9];
+    std::size_t size;
+    if constexpr (is_cbor) {
+      size = W::encode_head(header, 4, count);
+    } else if (count <= 0xffffu) {
+      header[0] = static_cast<char>(0xdc);
+      wire_integer::store_be(header + 1, static_cast<std::uint16_t>(count));
+      size = 3;
+    } else {
+      header[0] = static_cast<char>(0xdd);
+      wire_integer::store_be(header + 1, static_cast<std::uint32_t>(count));
+      size = 5;
+    }
+    w.buf_[w.buf_len_ - 1] = header[0];
+    (void)w.put_bytes(header + 1, size - 1);
+    return true;
+  }
+
+  template <std::size_t MaxDepth, class Row>
+  static HOSQ_COLD_NOINLINE void replay_failed_array(
+      W& w, std::span<const Row> rows, ArrayStart start) {
+    // A flush can move the old buffered prefix to output. Put that prefix
+    // back in staging so error offsets match the original flush boundaries.
+    if (w.output_.size() > start.output_size) {
+      std::memcpy(w.buf_.data(), w.output_.data() + start.output_size,
+                  start.buffered - 1);
+      w.output_.resize(start.output_size);
+    }
+    const auto marker = static_cast<char>(is_cbor ? 0x80 : 0x90);
+    w.buf_[start.buffered - 1] = marker;
+    w.buf_len_ = start.buffered;
+    w.depth_ = start.depth;
+    const auto header = start.output_size + start.buffered - 1;
+    if constexpr (is_cbor)
+      w.frames_[start.depth - 1] = {false, 0, header};
+    else
+      w.frames_[start.depth - 1] = {false, true, 0, header};
+    WriterErrorAccess<W>::discard_speculative_error(w);
+    if (write_rows<MaxDepth>(w, rows))
+      (void)encode_token(w, TokenType::ArrayEnd);
+  }
+
   template <std::size_t MaxDepth, class Row>
   static void write(W& w, std::span<const Row> rows) {
     if (!encode_token(w, TokenType::ArrayBegin)) return;
+    const ArrayStart start{w.output_.size(), w.buf_len_, w.depth_};
+    const bool known = write_known_header(w, rows.size());
+    if (writer_error(w) || !write_rows<MaxDepth>(w, rows)) {
+      if (known) replay_failed_array<MaxDepth>(w, rows, start);
+      return;
+    }
+    if (known) {
+      --w.depth_;
+      (void)w.after_value();
+    } else {
+      (void)encode_token(w, TokenType::ArrayEnd);
+    }
+  }
+
+  template <std::size_t MaxDepth, class Row>
+  static HOSQ_ALWAYS_INLINE auto write_rows(W& w, std::span<const Row> rows)
+      -> bool {
     for (std::size_t i = 0; i < rows.size(); ++i) {
       auto& parent = w.frames_[w.depth_ - 1];
       auto& count = [&]() -> auto& {
@@ -41,9 +114,9 @@ struct Cursor {
       if (!hosq::encode_at(
               w, [&] { return PathSegment::element(i); },
               [&] { return encode_native_value(rows[i], w); }))
-        return;
+        return false;
     }
-    (void)encode_token(w, TokenType::ArrayEnd);
+    return true;
   }
 
   template <class T>
