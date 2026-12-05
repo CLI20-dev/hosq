@@ -665,7 +665,7 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
       Slot& slot, const unsigned char*& p, const unsigned char* end) -> bool {
     std::string_view sv;
     if (!msgpack::detail::read_string_span(p, end, sv)) return false;
-    if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
+    if (!::hosq::detail::valid_binary_owned_utf8(sv)) return false;
     if constexpr (Once) {
       if (slot.has_value()) return false;
       slot.emplace(sv.data(), sv.size());

@@ -60,4 +60,17 @@ TEST(Utf8Offset, LongAsciiPrefixPreservesTheFirstMalformedByte) {
     EXPECT_EQ(hosq::detail::invalid_utf8_offset(text), offset + 6);
   }
 }
+TEST(Utf8Offset, BinaryOwnedStringsAtTheLongAsciiBoundary) {
+  for (std::size_t size : {1023u, 1024u, 1025u, 4096u}) {
+    std::string text(size, 'a');
+    EXPECT_TRUE(hosq::detail::valid_binary_owned_utf8(text));
+    text.replace(size - 4, 4, "\xf0\x90\x80\x80");
+    EXPECT_TRUE(hosq::detail::valid_binary_owned_utf8(text));
+    text[size - 1] = '!';
+    EXPECT_FALSE(hosq::detail::valid_binary_owned_utf8(text));
+    text.assign(size, 'a');
+    text[64] = static_cast<char>(0xff);
+    EXPECT_FALSE(hosq::detail::valid_binary_owned_utf8(text));
+  }
+}
 }  // namespace
