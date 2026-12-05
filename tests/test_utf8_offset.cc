@@ -50,7 +50,8 @@ TEST(Utf8Offset, UnicodeRangesAndFirstErrorsAcrossBlockBoundaries) {
   }
 }
 TEST(Utf8Offset, LongAsciiPrefixPreservesTheFirstMalformedByte) {
-  for (std::size_t offset : {63u, 64u, 65u, 4095u, 4096u, 4097u}) {
+  for (std::size_t offset : {63u, 64u, 65u, 95u, 96u, 97u, 255u, 256u, 257u,
+                             4095u, 4096u, 4097u}) {
     std::string text(offset, 'a');
     EXPECT_EQ(hosq::detail::invalid_utf8_offset(text), offset);
     text += "\xf0\x90\x80\x80";

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -115,14 +116,16 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
   if (!std::is_constant_evaluated()) {
 #if defined(__aarch64__) && defined(__ARM_NEON)
     if constexpr (Vectorize) {
-      const auto* bytes =
-          reinterpret_cast<const std::uint8_t*>(input.data());
       while (input.size() - i >= 64) {
-        const auto lower = vorrq_u8(vld1q_u8(bytes + i),
-                                    vld1q_u8(bytes + i + 16));
-        const auto upper = vorrq_u8(vld1q_u8(bytes + i + 32),
-                                    vld1q_u8(bytes + i + 48));
-        if (vmaxvq_u8(vorrq_u8(lower, upper)) >= 0x80) break;
+        const auto* bytes =
+            reinterpret_cast<const unsigned char*>(input.data() + i);
+        unsigned char high = 0;
+        for (std::size_t j = 0; j < 16; ++j) {
+          const auto combined = static_cast<unsigned char>(
+              bytes[j] | bytes[j + 16] | bytes[j + 32] | bytes[j + 48]);
+          high = std::max(high, combined);
+        }
+        if (high >= 0x80) break;
         i += 64;
       }
       // Revisit only the first mixed block to preserve exact error offsets.
