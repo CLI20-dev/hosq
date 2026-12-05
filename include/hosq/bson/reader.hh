@@ -617,10 +617,7 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
         return false;
       const char* body = p + 4;
       if (body[n - 1] != '\0') return false;
-      const std::string_view text(body, n - 1);
-      if (::hosq::detail::invalid_utf8_offset(text) != text.size()) return false;
-      out = text;
-      p = body + n;
+      out = std::string_view(body, n - 1);
       return true;
     };
 
@@ -628,11 +625,13 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
       std::string_view sv;
       if (!read_str(sv)) return false;
       if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once) {
-        if (value.value().has_value()) return false;
-        value.value().emplace(sv.data(), sv.size());
+        if (!::hosq::detail::read_new_binary_owned_string(value.value(), sv))
+          return false;
       } else {
+        if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
         value.value().assign(sv.data(), sv.size());
       }
+      p += 5 + sv.size();
       return true;
     } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
       using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
@@ -725,7 +724,9 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
                                              decode::detail::StringViewImpl{},
                                              store::detail::AssignImpl{}>>) {
       std::string_view sv;
-      if (!read_str(sv)) return false;
+      if (!read_str(sv) || ::hosq::detail::invalid_utf8_offset(sv) != sv.size())
+        return false;
+      p += 5 + sv.size();
       value.value() = sv;
       return true;
     } else if constexpr (std::same_as<Dec,

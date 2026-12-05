@@ -57,7 +57,7 @@ constexpr auto utf8_pair_tables() noexcept {
 // For each adjacent pair (p,x), intersect masks indexed by p's high and
 // low nibbles and x's high nibble. Each bit describes a disallowed pair,
 // except `both`, which must match the need for a 3rd or 4th continuation.
-template <bool Copy = false>
+template <bool Copy = false, bool PlainText = false>
 inline auto valid_utf8_blocks(std::string_view input,
                               char* output = nullptr) noexcept -> bool {
   constexpr auto tables = utf8_pair_tables();
@@ -65,6 +65,13 @@ inline auto valid_utf8_blocks(std::string_view input,
   const auto prev_lo = vld1q_u8(tables[1].data());
   const auto cur_hi = vld1q_u8(tables[2].data());
   auto prev = vdupq_n_u8(0), errors = prev;
+  // These bytes require escaping even when the UTF-8 sequence is valid.
+  const auto text_special = [](uint8x16_t x) {
+    return vorrq_u8(vcltq_u8(x, vdupq_n_u8(0x20)),
+                    vorrq_u8(vceqq_u8(x, vdupq_n_u8(0x7f)),
+                             vorrq_u8(vceqq_u8(x, vdupq_n_u8('"')),
+                                      vceqq_u8(x, vdupq_n_u8('\\')))));
+  };
   const auto check = [&](uint8x16_t x, uint8x16_t p1, uint8x16_t p2,
                          uint8x16_t p3) {
     const auto pair =
@@ -85,6 +92,7 @@ inline auto valid_utf8_blocks(std::string_view input,
   const auto first = vld1q_u8(begin);
   if constexpr (Copy) vst1q_u8(reinterpret_cast<std::uint8_t*>(output), first);
   adjacent(first);
+  if constexpr (PlainText) errors = vorrq_u8(errors, text_special(first));
   prev = first;
   // Each interior window, including its three preceding bytes, lies within
   // the original span. Staggered loads remove a loop-carried shift chain.
@@ -94,6 +102,7 @@ inline auto valid_utf8_blocks(std::string_view input,
       vst1q_u8(reinterpret_cast<std::uint8_t*>(output + i), block);
     check(block, vld1q_u8(begin + i - 1), vld1q_u8(begin + i - 2),
           vld1q_u8(begin + i - 3));
+    if constexpr (PlainText) errors = vorrq_u8(errors, text_special(block));
     prev = block;
   }
   const auto tail = input.size() % 16;
@@ -104,6 +113,7 @@ inline auto valid_utf8_blocks(std::string_view input,
   const auto last = vld1q_u8(begin + input.size() - 16);
   if constexpr (Copy)
     vst1q_u8(reinterpret_cast<uint8_t*>(output + input.size() - 16), last);
+  if constexpr (PlainText) errors = vorrq_u8(errors, text_special(last));
   adjacent(vqtbl1q_u8(
       last, vaddq_u8(lanes, vdupq_n_u8(static_cast<std::uint8_t>(16 - tail)))));
   return vmaxvq_u8(errors) == 0;

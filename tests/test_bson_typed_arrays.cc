@@ -288,7 +288,7 @@ TEST(BsonTypedArrays, NativeRecordsMatchFallbackAfterStagedPrefix) {
                               encode::value>>
         rows;
   };
-  for (unsigned mode = 0; mode < 9; ++mode) {
+  for (unsigned mode = 0; mode < 12; ++mode) {
     Document doc;
     auto& rows = (*doc.rows).emplace(91);
     for (auto& row : rows) {
@@ -300,7 +300,7 @@ TEST(BsonTypedArrays, NativeRecordsMatchFallbackAfterStagedPrefix) {
     if (mode == 2) *rows.back().name = std::string(8192, 'x') + "\xff";
     if (mode == 3) *rows.back().id = std::numeric_limits<std::uint64_t>::max();
     if (mode == 4) *rows.back().values = std::vector<std::int64_t>(1001, -1);
-    if (mode >= 5) {
+    if (mode >= 5 && mode <= 8) {
       // Enter the reservation path and cross multiple decimal index bands.
       *rows.front().name = std::string(4096, 'x');
       *rows.front().values = std::vector<std::int64_t>(1001, -1);
@@ -308,6 +308,16 @@ TEST(BsonTypedArrays, NativeRecordsMatchFallbackAfterStagedPrefix) {
     if (mode == 6) *rows.back().name = std::string("broken") + '\xff';
     if (mode == 7) *rows.back().id = std::numeric_limits<std::uint64_t>::max();
     if (mode == 8) *rows.back().name = std::string(8192, 'y');
+    if (mode >= 9) {
+      // All rows fit the direct output window. Exercise successful direct
+      // writes, then force a late failure and check the original diagnostic.
+      std::string unicode;
+      for (int i = 0; i < 1024; ++i) unicode += "観!";
+      for (auto& row : rows) *row.name = unicode;
+      if (mode == 10) (**rows.back().name).back() = '\xff';
+      if (mode == 11)
+        *rows.back().id = std::numeric_limits<std::uint64_t>::max();
+    }
     SCOPED_TRACE(mode);
     std::string staged, normal;
     Error actual, expected;
