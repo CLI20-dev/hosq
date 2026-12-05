@@ -56,7 +56,7 @@ struct Hosq {
 
   static auto read(std::string_view wire) -> Doc {
     Doc doc;
-    const auto err = hosq::decode_document_into<hosq::json::Reader<>>(doc, wire);
+    const auto err = hosq::parse<hosq::json::Reader<>>(doc, wire);
     if (err) {
       std::cerr << "HOSQ JSON read failed: " << err.detail << '\n';
       std::abort();
