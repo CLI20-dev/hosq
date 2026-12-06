@@ -517,11 +517,15 @@ inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room
     -> char* {
 #if defined(__aarch64__) && defined(__ARM_NEON)
   // The record suffix is unpublished. Validate UTF-8 and check for escapes
-  // while copying; if any byte needs attention, retry the ordinary encoder.
+  // while copying; the ordinary encoder resumes at the first unproven character.
   if (tail.size() >= 1024 && tail.size() <= room &&
-      static_cast<unsigned char>(tail.front()) >= 0x80 &&
-      ::hosq::detail::valid_utf8_blocks<true, true>(tail, out))
-    return out + tail.size();
+      static_cast<unsigned char>(tail.front()) >= 0x80) {
+    const auto done = ::hosq::detail::copy_plain_utf8_prefix(tail, out);
+    out += done;
+    if (done == tail.size()) return out;
+    room -= done;
+    tail.remove_prefix(done);
+  }
 #elif defined(__x86_64__) && defined(__AVX2__)
   if (tail.size() >= 1024 && tail.size() <= room &&
       static_cast<unsigned char>(tail.front()) >= 0x80 &&
