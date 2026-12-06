@@ -144,6 +144,77 @@ inline auto dom_scan_number(const char*& p, const char* end) noexcept -> bool {
   return p == end || dom_is_delim(*p);
 }
 
+// The cursor points at the first byte of a nonempty candidate.
+inline auto dom_keyword_length(const char* p, const char* end) noexcept
+    -> unsigned {
+  if (end - p >= 4 &&
+      ((*p == 't' && std::memcmp(p, "true", 4) == 0) ||
+       (*p == 'n' && std::memcmp(p, "null", 4) == 0)) &&
+      (p + 4 == end || dom_is_delim(p[4])))
+    return 4;
+  if (*p == 'f' && end - p >= 5 && std::memcmp(p, "false", 5) == 0 &&
+      (p + 5 == end || dom_is_delim(p[5])))
+    return 5;
+  return 0;
+}
+
+inline auto dom_scan_literal(const char*& p, const char* end) noexcept
+    -> ErrorCode {
+  if (p == end) return ErrorCode::invalid_token;
+  if (*p == '-' || (*p >= '0' && *p <= '9'))
+    return dom_scan_number(p, end) ? ErrorCode::ok : ErrorCode::invalid_number;
+  const auto length = dom_keyword_length(p, end);
+  p += length;
+  return length ? ErrorCode::ok : ErrorCode::invalid_token;
+}
+
+// Plain keys borrow the input. Unescaped names must survive reuse of the
+// scanner's scratch string and growth of the set.
+class DomObjectKeys {
+  struct WideKeys {
+    std::deque<std::string> escaped_backing;
+    std::unordered_set<std::string_view> wide;
+  };
+
+  std::array<std::string_view, 8> small_{};
+  std::uint8_t size_ = 0;
+  std::unique_ptr<WideKeys> extra_;
+
+ public:
+  auto retain(std::string_view text, bool escaped) -> std::string_view {
+    if (!escaped) return text;
+    if (!extra_) extra_ = std::make_unique<WideKeys>();
+    return extra_->escaped_backing.emplace_back(text);
+  }
+
+  HOSQ_ALWAYS_INLINE auto insert(std::string_view& text, bool escaped) -> bool {
+    if (size_ < small_.size()) {
+      for (std::uint8_t i = 0; i < size_; ++i)
+        if (small_[i] == text) return false;
+      text = retain(text, escaped);
+      small_[size_++] = text;
+      return true;
+    }
+    if (!extra_) extra_ = std::make_unique<WideKeys>();
+    if (extra_->wide.empty()) {
+      extra_->wide.reserve(2 * small_.size());
+      extra_->wide.insert(small_.begin(), small_.end());
+    }
+    if (extra_->wide.contains(text)) return false;
+    text = retain(text, escaped);
+    extra_->wide.insert(text);
+    return true;
+  }
+
+  void reset() noexcept {
+    size_ = 0;
+    if (extra_) {
+      extra_->wide.clear();
+      extra_->escaped_backing.clear();
+    }
+  }
+};
+
 template <bool AllowDuplicateKeys = false, ReaderConcept R, class Visitor>
   requires FastDomReaderState<typename R::state_type>
 auto visit_validated_fast(R& reader, typename R::state_type& state,
@@ -159,17 +230,10 @@ auto visit_validated_fast(R& reader, typename R::state_type& state,
     return false;
   };
 
-  struct WideState {
-    std::deque<std::string> escaped_backing;
-    std::unordered_set<std::string_view> wide;
-  };
-
   struct Frame {
     Token begin{};
     std::size_t index = 0;
-    std::array<std::string_view, 8> small{};
-    std::uint8_t small_size = 0;
-    std::unique_ptr<WideState> extra;
+    DomObjectKeys keys;
     std::string_view name{};
     std::size_t name_offset = 0;
     bool name_escaped = false;
@@ -177,41 +241,10 @@ auto visit_validated_fast(R& reader, typename R::state_type& state,
     auto add_key(std::string_view text, std::size_t raw_offset, bool escaped)
         -> bool {
       if constexpr (AllowDuplicateKeys) {
-        if (escaped) {
-          if (!extra) extra = std::make_unique<WideState>();
-          text = extra->escaped_backing.emplace_back(text);
-        }
-        name = text;
-        name_offset = raw_offset;
-        name_escaped = escaped;
-        return true;
+        text = keys.retain(text, escaped);
+      } else if (!keys.insert(text, escaped)) {
+        return false;
       }
-      constexpr std::uint8_t linear_limit = 8;
-      if (small_size < linear_limit) {
-        for (std::uint8_t i = 0; i < small_size; ++i) {
-          if (small[i] == text) return false;
-        }
-        if (escaped) {
-          if (!extra) extra = std::make_unique<WideState>();
-          text = extra->escaped_backing.emplace_back(text);
-        }
-        small[small_size++] = text;
-        name = text;
-        name_offset = raw_offset;
-        name_escaped = escaped;
-        return true;
-      }
-      if (!extra) extra = std::make_unique<WideState>();
-      if (extra->wide.empty()) {
-        extra->wide.reserve(16);
-        for (std::uint8_t i = 0; i < small_size; ++i)
-          extra->wide.insert(small[i]);
-      }
-      if (extra->wide.find(text) != extra->wide.end()) return false;
-      if (escaped) {
-        text = extra->escaped_backing.emplace_back(text);
-      }
-      extra->wide.insert(text);
       name = text;
       name_offset = raw_offset;
       name_escaped = escaped;
@@ -219,11 +252,7 @@ auto visit_validated_fast(R& reader, typename R::state_type& state,
     }
 
     auto reset() noexcept -> void {
-      small_size = 0;
-      if (extra) {
-        if (!extra->wide.empty()) extra->wide.clear();
-        if (!extra->escaped_backing.empty()) extra->escaped_backing.clear();
-      }
+      keys.reset();
       name = {};
       name_offset = 0;
       name_escaped = false;
@@ -285,28 +314,9 @@ auto visit_validated_fast(R& reader, typename R::state_type& state,
     }
     if (root_tok.context == kLitCtx) {
       p = content;
-      bool ok = false;
-      if (p < end) {
-        if (*p == '-' || (*p >= '0' && *p <= '9')) {
-          ok = dom_scan_number(p, end);
-        } else if (end - p >= 4 && ((*p == 't' && std::memcmp(p, "true", 4) == 0) || (*p == 'n' && std::memcmp(p, "null", 4) == 0)) && (p + 4 == end || dom_is_delim(p[4]))) {
-          p += 4;
-          ok = true;
-        } else if (*p == 'f' && end - p >= 5 &&
-                   std::memcmp(p, "false", 5) == 0 &&
-                   (p + 5 == end || dom_is_delim(p[5]))) {
-          p += 5;
-          ok = true;
-        }
-      }
-      if (!ok) {
-        const bool numeric =
-            content < end &&
-            (*content == '-' || (*content >= '0' && *content <= '9'));
-        return fail(
-            numeric ? ErrorCode::invalid_number : ErrorCode::invalid_token,
-            root_tok.offset, "invalid JSON literal");
-      }
+      const auto error = dom_scan_literal(p, end);
+      if (error != ErrorCode::ok)
+        return fail(error, root_tok.offset, "invalid JSON literal");
       const auto len = static_cast<std::size_t>(p - content);
       state.current = {root_tok.offset, len, TokenType::Scalar, kLitCtx};
       state.pos = p;
@@ -473,16 +483,10 @@ auto visit_validated_fast(R& reader, typename R::state_type& state,
                   kNoneCtx});
       ++p;
       after_value = false;
-    } else if (end - p >= 4 && ((c == 't' && std::memcmp(p, "true", 4) == 0) || (c == 'n' && std::memcmp(p, "null", 4) == 0)) && (p + 4 == end || dom_is_delim(p[4]))) {
-      completed(
-          {static_cast<std::size_t>(p - begin), 4, TokenType::Scalar, kLitCtx});
-      p += 4;
-      after_value = true;
-    } else if (c == 'f' && end - p >= 5 && std::memcmp(p, "false", 5) == 0 &&
-               (p + 5 == end || dom_is_delim(p[5]))) {
-      completed(
-          {static_cast<std::size_t>(p - begin), 5, TokenType::Scalar, kLitCtx});
-      p += 5;
+    } else if (const auto length = dom_keyword_length(p, end)) {
+      completed({static_cast<std::size_t>(p - begin), length, TokenType::Scalar,
+                 kLitCtx});
+      p += length;
       after_value = true;
     } else {
       const auto off = static_cast<std::size_t>(p - begin);

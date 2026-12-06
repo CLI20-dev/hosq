@@ -57,7 +57,7 @@ auto container_equal(const T& a, const T& b) -> bool {
     return container_equal(a.value(), b.value());
   } else if constexpr (EntryT<U>) {
     return container_equal(*a, *b);
-  } else if constexpr (IsEncodeOptional<U>::value) {
+  } else if constexpr (::hosq::detail::is_specialization_v<U, std::optional>) {
     return a.has_value() == b.has_value() && (!a || container_equal(*a, *b));
   } else if constexpr (IsMappingValue<U>::value) {
     if (a.size() != b.size()) return false;
@@ -72,7 +72,7 @@ auto container_equal(const T& a, const T& b) -> bool {
       if (!found) return false;
     }
     return true;
-  } else if constexpr (IsEncodeMap<U>::value) {
+  } else if constexpr (::hosq::detail::is_specialization_v<U, Map>) {
     if (a.keys().size() != a.values().size() ||
         b.keys().size() != b.values().size() ||
         a.keys().size() != b.keys().size() ||

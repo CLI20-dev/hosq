@@ -23,8 +23,8 @@ struct ConstructFn {
   }
 };
 
-template <class In, class Out, auto Fn>
-struct ActionFn {
+template <class In, class Out, auto Fn, template <class> class Qualify>
+struct Action {
   using input_type = std::remove_cvref_t<In>;
   using output_type = std::remove_cvref_t<Out>;
 
@@ -32,11 +32,11 @@ struct ActionFn {
                 "ActionFn<void, Out, Fn> must use the void specialization");
 
   template <class Context>
-    requires requires(input_type in, const Context& ctx) {
+    requires requires(input_type in, Qualify<Context>& ctx) {
       { std::invoke(Fn, std::move(in), ctx) } -> std::same_as<output_type>;
     }
   [[nodiscard]]
-  constexpr auto operator()(input_type input, const Context& ctx) const
+  constexpr auto operator()(input_type input, Qualify<Context>& ctx) const
       -> output_type {
     return std::invoke(Fn, std::move(input), ctx);
   }
@@ -51,17 +51,17 @@ struct ActionFn {
   }
 };
 
-template <class Out, auto Fn>
-struct ActionFn<void, Out, Fn> {
+template <class Out, auto Fn, template <class> class Qualify>
+struct Action<void, Out, Fn, Qualify> {
   using input_type = void;
   using output_type = std::remove_cvref_t<Out>;
 
   template <class Context>
-    requires requires(const Context& ctx) {
+    requires requires(Qualify<Context>& ctx) {
       { std::invoke(Fn, ctx) } -> std::same_as<output_type>;
     }
   [[nodiscard]]
-  constexpr auto operator()(const Context& ctx) const -> output_type {
+  constexpr auto operator()(Qualify<Context>& ctx) const -> output_type {
     return std::invoke(Fn, ctx);
   }
 
@@ -74,59 +74,18 @@ struct ActionFn<void, Out, Fn> {
     return std::invoke(Fn);
   }
 };
+
+template <class T>
+using ReadOnly = const T;
+
+template <class T>
+using Writable = T;
 
 template <class In, class Out, auto Fn>
-struct MutableActionFn {
-  using input_type = std::remove_cvref_t<In>;
-  using output_type = std::remove_cvref_t<Out>;
+struct ActionFn : Action<In, Out, Fn, ReadOnly> {};
 
-  static_assert(
-      !std::same_as<input_type, void>,
-      "MutableActionFn<void, Out, Fn> must use the void specialization");
-
-  template <class Context>
-    requires requires(input_type in, Context& ctx) {
-      { std::invoke(Fn, std::move(in), ctx) } -> std::same_as<output_type>;
-    }
-  [[nodiscard]]
-  constexpr auto operator()(input_type input, Context& ctx) const
-      -> output_type {
-    return std::invoke(Fn, std::move(input), ctx);
-  }
-
-  [[nodiscard]]
-  constexpr auto operator()(input_type input) const -> output_type
-    requires requires(input_type in) {
-      { std::invoke(Fn, std::move(in)) } -> std::same_as<output_type>;
-    }
-  {
-    return std::invoke(Fn, std::move(input));
-  }
-};
-
-template <class Out, auto Fn>
-struct MutableActionFn<void, Out, Fn> {
-  using input_type = void;
-  using output_type = std::remove_cvref_t<Out>;
-
-  template <class Context>
-    requires requires(Context& ctx) {
-      { std::invoke(Fn, ctx) } -> std::same_as<output_type>;
-    }
-  [[nodiscard]]
-  constexpr auto operator()(Context& ctx) const -> output_type {
-    return std::invoke(Fn, ctx);
-  }
-
-  [[nodiscard]]
-  constexpr auto operator()() const -> output_type
-    requires requires {
-      { std::invoke(Fn) } -> std::same_as<output_type>;
-    }
-  {
-    return std::invoke(Fn);
-  }
-};
+template <class In, class Out, auto Fn>
+struct MutableActionFn : Action<In, Out, Fn, Writable> {};
 
 struct NoopDecoder {
   template <class Input>

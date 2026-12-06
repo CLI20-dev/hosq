@@ -461,7 +461,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   static HOSQ_ALWAYS_INLINE auto append_record_value(char* cur, const char* end,
                                                      std::size_t indent,
                                                      const T& v) -> char* {
-    if constexpr (::hosq::detail::IsEncodeOptional<T>::value)
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>)
       return v ? append_record_value(cur, end, indent, *v) : nullptr;
     else if constexpr (std::same_as<T, std::string>) {
       *cur++ = ' ';

@@ -1,11 +1,14 @@
 #pragma once
 
-#include <cstddef>
 #include <array>
 #include <bit>
+#include <charconv>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <string_view>
 
 #include "hosq/detail/decimal_digits.hh"
 
@@ -33,13 +36,14 @@ namespace hosq::json::compact_detail {
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-inline constexpr const auto& digit_table = ::hosq::detail::decimal_digit_pairs;
-
 inline auto write_4_digits(char* out, std::uint32_t group) noexcept -> char* {
   const auto hi = (group * 5243u) >> 19;
   const auto lo = group - hi * 100u;
-  std::memcpy(out, digit_table.data() + hi * std::size_t{2}, 2);
-  std::memcpy(out + 2, digit_table.data() + lo * std::size_t{2}, 2);
+  std::memcpy(
+      out, ::hosq::detail::decimal_digit_pairs.data() + hi * std::size_t{2}, 2);
+  std::memcpy(out + 2,
+              ::hosq::detail::decimal_digit_pairs.data() + lo * std::size_t{2},
+              2);
   return out + 4;
 }
 
@@ -153,6 +157,39 @@ inline auto try_write_fraction(char* first, char* last, Float value) -> char* {
   (void)value;
 #endif
   return nullptr;
+}
+
+// The caller reserves two extra characters after last for the real suffix.
+inline auto format_real(char* first, char* last, double value)
+    -> std::to_chars_result {
+  const bool whole = std::trunc(value) == value;
+  if (whole && std::abs(value) < 0x1p53) {
+    const auto magnitude = static_cast<std::uint64_t>(std::abs(value));
+    // Up to four digits, or with no trailing zero, fixed decimal is always
+    // shorter than scientific notation. Preserve to_chars' choice elsewhere.
+    if (magnitude < 10000 || magnitude % 10 != 0) {
+      if (std::signbit(value)) *first++ = '-';
+      auto result = std::to_chars(first, last, magnitude);
+      if (result.ec == std::errc{}) {
+        *result.ptr++ = '.';
+        *result.ptr++ = '0';
+      }
+      return result;
+    }
+  }
+  if (!whole) {
+    if (char* end = try_write_fraction(first, last, value))
+      return {.ptr = end, .ec = {}};
+  }
+  auto result = std::to_chars(first, last, value);
+  if (result.ec == std::errc{} && whole) {
+    const std::string_view text(first, result.ptr - first);
+    if (text.find_first_of(".eE") == text.npos) {
+      *result.ptr++ = '.';
+      *result.ptr++ = '0';
+    }
+  }
+  return result;
 }
 
 }  // namespace hosq::json::compact_detail

@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/buffered_binary_writer.hh"
 #include "hosq/detail/byte_data.hh"
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
@@ -17,9 +18,21 @@
 namespace hosq::bson {
 
 template <std::size_t MaxDepth = 64, std::size_t MaxOutput = 0x7fffffffULL>
-class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>,
-                                                     MaxOutput> {
-  using Base = ::hosq::detail::SemanticWriter<Writer, MaxOutput>;
+class Writer
+    : public ::hosq::detail::BufferedBinaryWriter<Writer<MaxDepth, MaxOutput>,
+                                                  MaxOutput, true> {
+  using Base = ::hosq::detail::BufferedBinaryWriter<Writer, MaxOutput, true>;
+  using SemanticBase = ::hosq::detail::SemanticWriter<Writer, MaxOutput>;
+  using Base::buf_;
+  using Base::buf_len_;
+  using Base::fail_flushed;
+  using Base::flush;
+  using Base::has_room;
+  using Base::logical_size;
+  using Base::put_byte;
+  using Base::put_bytes;
+  using Base::put_bytes_slow;
+
   enum class FrameState : std::uint8_t {
     array,
     key,
@@ -340,7 +353,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
  private:
-  friend Base;
+  friend SemanticBase;
 
   void write_structure(TokenType type) {
     if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
@@ -438,7 +451,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   template <class T>
   static auto add_record_value_size(std::size_t& bytes, const T& v) noexcept
       -> bool {
-    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
       return v && add_record_value_size(bytes, *v);
     } else if constexpr (std::same_as<T, std::string>) {
       return add_size(bytes, 5) && add_size(bytes, v.size());
@@ -510,7 +523,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   static HOSQ_ALWAYS_INLINE auto append_record_value(char* marker, char* cur,
                                                      const char* end, const T& v)
       -> char* {
-    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
       return v ? append_record_value(marker, cur, end, *v) : nullptr;
     } else if constexpr (std::same_as<T, std::string>) {
       if (v.size() > static_cast<std::size_t>(end - cur) - 5) return nullptr;
@@ -666,69 +679,6 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     (void)rows;
     return false;
 #endif
-  }
-
-  [[nodiscard]] HOSQ_ALWAYS_INLINE auto logical_size() const noexcept
-      -> std::size_t {
-    return this->output_.size() + buf_len_;
-  }
-
-  HOSQ_COLD_NOINLINE void flush() {
-    if (buf_len_ != 0) {
-      this->output_.append(buf_.data(), buf_len_);
-      buf_len_ = 0;
-    }
-  }
-
-  HOSQ_COLD_NOINLINE auto fail_flushed(ErrorCode code, std::string_view why)
-      -> bool {
-    flush();
-    return this->fail(code, why);
-  }
-
-  HOSQ_ALWAYS_INLINE auto has_room(std::size_t count) -> bool {
-    const auto cur = logical_size();
-    const auto limit = MaxOutput < this->output_.max_size()
-                           ? MaxOutput
-                           : this->output_.max_size();
-    if (cur > limit || count > limit - cur) [[unlikely]]
-      return fail_flushed(ErrorCode::output_too_large, "writer output limit");
-    return true;
-  }
-
-  HOSQ_COLD_NOINLINE auto put_bytes_slow(const char* data, std::size_t n)
-      -> bool {
-    if (!has_room(n)) return false;
-    flush();
-    if (n <= buf_.size()) {
-      std::memcpy(buf_.data(), data, n);
-      buf_len_ = n;
-    } else {
-      this->output_.append(data, n);
-    }
-    return true;
-  }
-
-  HOSQ_ALWAYS_INLINE auto put_byte(unsigned value) -> bool {
-    if (!has_room(1)) [[unlikely]]
-      return false;
-    if (buf_len_ < buf_.size()) [[likely]] {
-      buf_[buf_len_++] = static_cast<char>(value);
-      return true;
-    }
-    const char c = static_cast<char>(value);
-    return put_bytes_slow(&c, 1);
-  }
-
-  HOSQ_ALWAYS_INLINE auto put_bytes(const char* data, std::size_t n) -> bool {
-    if (!has_room(n)) [[unlikely]]
-      return false;
-    if (buf_len_ + n <= buf_.size()) [[likely]] {
-      if (n != 0) std::memcpy(buf_.data() + buf_len_, data, n);
-      buf_len_ += n;
-      return true;
-    }
-    return put_bytes_slow(data, n);
   }
 
   static void store_le32(char* dst, std::uint32_t v) noexcept {
@@ -922,8 +872,6 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     return true;
   }
 
-  std::array<char, 4096> buf_{};
-  std::size_t buf_len_ = 0;
   std::array<Frame, MaxDepth> frames_;
   std::size_t depth_ = 0;
   std::string dynamic_key_;

@@ -26,7 +26,7 @@
 #include "hosq/frame_storage.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
-#include "hosq/pipeline/detail/typed_number_pipeline.hh"
+#include "hosq/pipeline/detail/typed_pipeline_traits.hh"
 #include "hosq/pipeline/scan.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
@@ -2353,41 +2353,10 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
                         scan::detail::ScanScalar>;
   }
 
+  // YAML unescaping is an identity on JSON input.
   template <class Pipe>
-  struct IsOwnedJsonStringPipeline : std::false_type {};
-
-  template <auto Scan, auto Src, auto Make, auto JsonUnesc, auto TomlUnesc,
-            auto Utf8, auto Store>
-    requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
-                          scan::detail::ScanScalar> &&
-             std::same_as<std::remove_cvref_t<decltype(Src)>,
-                          decode::detail::StringSourceImpl> &&
-             std::same_as<std::remove_cvref_t<decltype(Make)>,
-                          hosq::detail::ConstructFn<std::string>> &&
-             std::same_as<std::remove_cvref_t<decltype(JsonUnesc)>,
-                          decode::detail::UnescapeStringImpl<Format::json>> &&
-             std::same_as<std::remove_cvref_t<decltype(TomlUnesc)>,
-                          decode::detail::UnescapeStringImpl<Format::toml>> &&
-             std::same_as<std::remove_cvref_t<decltype(Utf8)>,
-                          validate::detail::Utf8Impl> &&
-             (std::same_as<std::remove_cvref_t<decltype(Store)>,
-                           store::detail::OnceImpl> ||
-              std::same_as<std::remove_cvref_t<decltype(Store)>,
-                           store::detail::AssignImpl>))
-  struct IsOwnedJsonStringPipeline<
-      Pipeline<Scan, Src, Make, JsonUnesc, TomlUnesc, Utf8, Store>>
-      : std::true_type {};
-
-  // YAML unescaping is an identity on JSON input. Match today's standard
-  // string pipeline as well as the equivalent pipeline without that step.
-  template <auto Scan, auto Src, auto Make, auto Json, auto Toml, auto Yaml,
-            auto Utf8, auto Store>
-    requires std::same_as<std::remove_cvref_t<decltype(Yaml)>,
-                          decode::detail::UnescapeStringImpl<Format::yaml>>
-  struct IsOwnedJsonStringPipeline<
-      Pipeline<Scan, Src, Make, Json, Toml, Yaml, Utf8, Store>>
-      : IsOwnedJsonStringPipeline<
-            Pipeline<Scan, Src, Make, Json, Toml, Utf8, Store>> {};
+  using IsOwnedJsonStringPipeline =
+      hosq::detail::IsOwnedTypedStringPipeline<Pipe, true>;
 
   template <StringLiteral Key, TryPhase Phase, class Value>
   static consteval auto supports_scalar_fast_path() -> bool {

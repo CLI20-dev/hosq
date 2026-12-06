@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <functional>
 #include <new>
+#include <optional>
 #include <span>
 #include <string>
 #include <tuple>
@@ -34,7 +35,7 @@ inline auto record_batch_room(const std::string& output,
 
 template <class T>
 auto has_long_text(const T& v) noexcept -> bool {
-  if constexpr (IsEncodeOptional<T>::value)
+  if constexpr (::hosq::detail::is_specialization_v<T, std::optional>)
     return v && has_long_text(*v);
   else if constexpr (std::same_as<T, std::string>)
     return v.size() >= 1024;
@@ -66,7 +67,7 @@ struct RecordReserveHint {
 
   template <class T>
   auto value(const T& v, std::size_t separation) noexcept -> bool {
-    if constexpr (IsEncodeOptional<T>::value) {
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
       return !v || value(*v, separation);
     } else if constexpr (std::same_as<T, std::string>) {
       // Reserve modest space for occasional escapes. Dense escapes can

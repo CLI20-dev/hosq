@@ -40,6 +40,8 @@ class SemanticWriter {
 
  private:
   friend Derived;
+  template <class, std::size_t, bool>
+  friend class BufferedBinaryWriter;
   explicit SemanticWriter(std::string& output) : output_(output) {
     (void)room(0);
   }

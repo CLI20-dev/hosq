@@ -11,6 +11,17 @@
 
 namespace hosq::detail {
 
+template <class T, template <class...> class Template>
+inline constexpr bool is_specialization_v = false;
+
+template <template <class...> class Template, class... Args>
+inline constexpr bool is_specialization_v<Template<Args...>, Template> = true;
+
+template <class T>
+concept Number = (std::integral<std::remove_cvref_t<T>> &&
+                  !std::same_as<std::remove_cvref_t<T>, bool>) ||
+                 std::floating_point<std::remove_cvref_t<T>>;
+
 /// Always-false helper for static_assert inside unreachable `constexpr if`
 /// branches.
 template <class Head>

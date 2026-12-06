@@ -532,7 +532,7 @@ class Writer
 
   template <class T>
   static consteval auto record_scalar_bound() -> std::size_t {
-    if constexpr (::hosq::detail::IsEncodeOptional<T>::value)
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>)
       return record_scalar_bound<typename T::value_type>();
     else if constexpr (std::same_as<T, std::string>)
       return 2;
@@ -574,7 +574,7 @@ class Writer
   static HOSQ_ALWAYS_INLINE auto append_record_scalar(char* cur,
                                                       std::size_t& extra,
                                                       const T& value) -> char* {
-    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
       return value ? append_record_scalar(cur, extra, *value) : nullptr;
     } else if constexpr (std::same_as<T, std::string>) {
       if (value.size() > extra) return nullptr;
@@ -613,7 +613,7 @@ class Writer
   static HOSQ_ALWAYS_INLINE auto append_record_numbers(char* cur,
                                                        std::size_t& extra,
                                                        const T& value) -> char* {
-    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
       return value ? append_record_numbers(cur, extra, *value) : nullptr;
     } else {
       using I = typename T::value_type;

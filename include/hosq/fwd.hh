@@ -6,6 +6,13 @@
 
 namespace hosq {
 
+namespace detail {
+
+template <class T>
+struct ConstructFn;
+
+}  // namespace detail
+
 template <std::size_t N>
 struct StringLiteral;
 

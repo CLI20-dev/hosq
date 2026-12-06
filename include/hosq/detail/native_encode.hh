@@ -16,10 +16,10 @@
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/byte_data.hh"
 #include "hosq/detail/compiler.hh"
-#include "hosq/detail/decimal_fraction.hh"
 #include "hosq/detail/type_traits.hh"
 #include "hosq/detail/utf8.hh"
 #include "hosq/extended_value_types.hh"
+#include "hosq/format/json/detail/format_real.hh"
 #include "hosq/fwd.hh"
 #include "hosq/map.hh"
 #include "hosq/mapping_value.hh"
@@ -28,24 +28,6 @@
 #include "hosq/writer_base.hh"
 
 namespace hosq::detail {
-
-template <class T>
-struct IsEncodeOptional : std::false_type {};
-
-template <class T>
-struct IsEncodeOptional<std::optional<T>> : std::true_type {};
-
-template <class T>
-struct IsEncodeVariant : std::false_type {};
-
-template <class... T>
-struct IsEncodeVariant<std::variant<T...>> : std::true_type {};
-
-template <class T>
-struct IsEncodeMap : std::false_type {};
-
-template <class K, class V>
-struct IsEncodeMap<Map<K, V>> : std::true_type {};
 
 template <class W>
 auto encode_error(W& writer, ErrorCode code, std::string_view why) -> bool {
@@ -122,50 +104,17 @@ inline auto escaped_string_body(std::string_view value) -> std::string {
   return out;
 }
 
-// The caller reserves two extra characters after last for the real suffix.
-inline auto format_json_real(char* first, char* last, double value)
-    -> std::to_chars_result {
-  const bool whole = std::trunc(value) == value;
-  if (whole && std::abs(value) < 0x1p53) {
-    const auto magnitude = static_cast<std::uint64_t>(std::abs(value));
-    // Up to four digits, or with no trailing zero, fixed decimal is always
-    // shorter than scientific notation. Preserve to_chars' choice elsewhere.
-    if (magnitude < 10000 || magnitude % 10 != 0) {
-      if (std::signbit(value)) *first++ = '-';
-      auto result = std::to_chars(first, last, magnitude);
-      if (result.ec == std::errc{}) {
-        *result.ptr++ = '.';
-        *result.ptr++ = '0';
-      }
-      return result;
-    }
-  }
-  if (!whole) {
-    if (char* end = json::compact_detail::try_write_fraction(first, last, value))
-      return {.ptr = end, .ec = {}};
-  }
-  auto result = std::to_chars(first, last, value);
-  if (result.ec == std::errc{} && whole) {
-    const std::string_view text(first, result.ptr - first);
-    if (text.find_first_of(".eE") == text.npos) {
-      *result.ptr++ = '.';
-      *result.ptr++ = '0';
-    }
-  }
-  return result;
-}
-
 template <class T, class W>
 HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
   using V = std::remove_cvref_t<T>;
   if (::hosq::detail::writer_error(writer)) return false;
-  if constexpr (IsEncodeOptional<V>::value) {
+  if constexpr (::hosq::detail::is_specialization_v<V, std::optional>) {
     if (!value)
       return encode_error(
           writer, ErrorCode::invalid_object_state,
           "empty optional is not an encoded value; use nullptr for null");
     return encode_native_value(*value, writer);
-  } else if constexpr (IsEncodeVariant<V>::value) {
+  } else if constexpr (::hosq::detail::is_specialization_v<V, std::variant>) {
     if (value.valueless_by_exception())
       return encode_error(writer, ErrorCode::invalid_object_state,
                           "valueless variant cannot be encoded");
@@ -225,9 +174,9 @@ HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
         // Common floating schemas decode JSON's numeric value as binary64.
         // Promote float before formatting to retain its exact value there.
         if constexpr (std::floating_point<V>)
-          return format_json_real(buffer.data(),
-                                  buffer.data() + buffer.size() - 2,
-                                  static_cast<double>(value));
+          return json::compact_detail::format_real(
+              buffer.data(), buffer.data() + buffer.size() - 2,
+              static_cast<double>(value));
         else
           return std::to_chars(buffer.data(), buffer.data() + buffer.size() - 2,
                                value);
@@ -274,7 +223,7 @@ HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
       ++ordinal;
     }
     return encode_token(writer, TokenType::ObjectEnd);
-  } else if constexpr (IsEncodeMap<V>::value) {
+  } else if constexpr (::hosq::detail::is_specialization_v<V, Map>) {
     if constexpr (std::ranges::sized_range<decltype(value.keys())> &&
                   std::ranges::sized_range<decltype(value.values())>) {
       if (std::ranges::size(value.keys()) != std::ranges::size(value.values()))

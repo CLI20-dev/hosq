@@ -12,13 +12,6 @@
 #include "hosq/error.hh"
 #include "hosq/pipeline.hh"
 
-namespace hosq::detail {
-
-template <class T>
-struct ConstructFn;
-
-}  // namespace hosq::detail
-
 namespace hosq::store {
 
 namespace detail {

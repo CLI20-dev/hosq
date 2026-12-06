@@ -12,6 +12,7 @@
 
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/binary_record_writer.hh"
+#include "hosq/detail/buffered_binary_writer.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/string_literal.hh"
 
@@ -27,9 +28,18 @@ namespace hosq::cbor {
 // backpatching, and zero-copy string/binary emission.
 template <std::size_t MaxDepth = 64,
           std::size_t MaxOutput = std::numeric_limits<std::size_t>::max()>
-class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>,
-                                                     MaxOutput> {
-  using Base = ::hosq::detail::SemanticWriter<Writer, MaxOutput>;
+class Writer
+    : public ::hosq::detail::BufferedBinaryWriter<Writer<MaxDepth, MaxOutput>,
+                                                  MaxOutput> {
+  using Base = ::hosq::detail::BufferedBinaryWriter<Writer, MaxOutput>;
+  using SemanticBase = ::hosq::detail::SemanticWriter<Writer, MaxOutput>;
+  using Base::buf_;
+  using Base::buf_len_;
+  using Base::fail_flushed;
+  using Base::flush;
+  using Base::logical_size;
+  using Base::put_byte;
+  using Base::put_bytes;
 
   struct Frame {
     bool map = false;
@@ -263,76 +273,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
  private:
   using Base::output_;
   friend struct ::hosq::detail::binary_record::Cursor<Writer>;
-  friend Base;
-
-  [[nodiscard]] HOSQ_ALWAYS_INLINE auto logical_size() const noexcept
-      -> std::size_t {
-    return this->output_.size() + buf_len_;
-  }
-
-  HOSQ_COLD_NOINLINE void flush() {
-    if (buf_len_ != 0) {
-      this->output_.append(buf_.data(), buf_len_);
-      buf_len_ = 0;
-    }
-  }
-
-  HOSQ_COLD_NOINLINE auto fail_flushed(ErrorCode code, std::string_view why)
-      -> bool {
-    flush();
-    return this->fail(code, why);
-  }
-
-  HOSQ_ALWAYS_INLINE auto has_room(std::size_t count) -> bool {
-    const auto cur = logical_size();
-    const auto limit = MaxOutput < this->output_.max_size()
-                           ? MaxOutput
-                           : this->output_.max_size();
-    if (cur > limit || count > limit - cur) [[unlikely]]
-      return fail_flushed(ErrorCode::output_too_large, "writer output limit");
-    return true;
-  }
-
-  HOSQ_COLD_NOINLINE auto put_bytes_slow(const char* data, std::size_t n)
-      -> bool {
-    if (!has_room(n)) return false;
-    flush();
-    // A full buffer leaves no space for the next token, so staging it
-    // would only add a second copy before the next write or final flush.
-    if (n < buf_.size()) {
-      std::memcpy(buf_.data(), data, n);
-      buf_len_ = n;
-    } else {
-      this->output_.append(data, n);
-    }
-    return true;
-  }
-
-  HOSQ_ALWAYS_INLINE auto put_byte(unsigned value) -> bool {
-    if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max()) {
-      if (!has_room(1)) [[unlikely]]
-        return false;
-    }
-    if (buf_len_ < buf_.size()) [[likely]] {
-      buf_[buf_len_++] = static_cast<char>(value);
-      return true;
-    }
-    const char c = static_cast<char>(value);
-    return put_bytes_slow(&c, 1);
-  }
-
-  HOSQ_ALWAYS_INLINE auto put_bytes(const char* data, std::size_t n) -> bool {
-    if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max()) {
-      if (!has_room(n)) [[unlikely]]
-        return false;
-    }
-    if (buf_len_ + n <= buf_.size()) [[likely]] {
-      if (n != 0) std::memcpy(buf_.data() + buf_len_, data, n);
-      buf_len_ += n;
-      return true;
-    }
-    return put_bytes_slow(data, n);
-  }
+  friend SemanticBase;
 
   HOSQ_ALWAYS_INLINE static auto encode_head(char* buf, unsigned major,
                                              std::uint64_t arg) -> std::size_t {
@@ -511,8 +452,6 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     (void)fail_flushed(ErrorCode::invalid_token, "unexpected CBOR writer token");
   }
 
-  std::array<char, 4096> buf_{};
-  std::size_t buf_len_ = 0;
   std::array<Frame, MaxDepth> frames_;
   std::size_t depth_ = 0;
   bool root_ = false;
