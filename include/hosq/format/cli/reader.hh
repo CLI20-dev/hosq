@@ -54,12 +54,6 @@ struct UnwrapOptional<std::optional<T>> {
   using type = T;
 };
 
-template <class T>
-struct IsStdVector : std::false_type {};
-
-template <class T, class A>
-struct IsStdVector<std::vector<T, A>> : std::true_type {};
-
 template <class Storage>
 constexpr auto classify_storage() noexcept -> ValueKind {
   using T = typename UnwrapOptional<std::remove_cvref_t<Storage>>::type;
@@ -70,7 +64,7 @@ constexpr auto classify_storage() noexcept -> ValueKind {
     return ValueKind::String;
   } else if constexpr (std::integral<T> || std::floating_point<T>) {
     return ValueKind::Number;
-  } else if constexpr (IsStdVector<T>::value) {
+  } else if constexpr (::hosq::detail::is_specialization_v<T, std::vector>) {
     return ValueKind::Array;
   } else if constexpr (::hosq::detail::ObjectSchemaT<T>) {
     return ValueKind::Object;
@@ -82,7 +76,7 @@ constexpr auto classify_storage() noexcept -> ValueKind {
 template <class Storage>
 constexpr auto classify_elem_storage() noexcept -> ValueKind {
   using T = typename UnwrapOptional<std::remove_cvref_t<Storage>>::type;
-  if constexpr (IsStdVector<T>::value) {
+  if constexpr (::hosq::detail::is_specialization_v<T, std::vector>) {
     return classify_storage<typename T::value_type>();
   } else {
     return ValueKind::Auto;

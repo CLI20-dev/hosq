@@ -12,10 +12,12 @@
 #include <string_view>
 #include <utility>
 
+#include "hosq/detail/decimal_digits.hh"
 #include "hosq/detail/decimal_integer.hh"
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/error.hh"
 #include "hosq/format/json/detail/compact_encode.hh"
+#include "hosq/format/json/detail/format_real.hh"
 #include "hosq/format/json/detail/token_writer.hh"
 #include "hosq/format/json/string_codec.hh"
 #include "hosq/reader_base.hh"
@@ -64,7 +66,7 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
   // those once per row. Only variable-length string bodies spend extra room.
   template <class T>
   static consteval auto record_value_bound() -> std::size_t {
-    if constexpr (::hosq::detail::IsEncodeOptional<T>::value)
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>)
       return record_value_bound<typename T::value_type>();
     else if constexpr (std::same_as<T, std::string>)
       return 2;
@@ -96,7 +98,7 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
   template <class T>
   static auto append_record_value(char* cur, std::size_t& extra, const T& value)
       -> char* {
-    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
       return value ? append_record_value(cur, extra, *value) : nullptr;
     } else if constexpr (std::same_as<T, std::string>) {
       if (value.size() > extra) return nullptr;
@@ -118,7 +120,7 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
     } else if constexpr (compact_detail::CompactNumber<T>) {
       if constexpr (std::floating_point<T>) {
         if (!std::isfinite(value)) return nullptr;
-        cur = ::hosq::detail::format_json_real(cur, cur + 29, value).ptr;
+        cur = compact_detail::format_real(cur, cur + 29, value).ptr;
       } else {
         cur = std::to_chars(cur, cur + record_value_bound<T>(), value).ptr;
       }
@@ -138,7 +140,7 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
     if (magnitude < 10000) {
       if (negative) *cur++ = '-';
       auto digits = static_cast<unsigned>(magnitude);
-      const auto* pairs = compact_detail::digit_table.data();
+      const auto* pairs = ::hosq::detail::decimal_digit_pairs.data();
       if (digits >= 100) {
         const auto high = digits / 100;
         const auto one = static_cast<unsigned>(high < 10);
@@ -162,7 +164,7 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
   template <class T>
   static auto append_record_numbers(char* cur, std::size_t& extra,
                                     const T& value) -> char* {
-    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
       return value ? append_record_numbers(cur, extra, *value) : nullptr;
     } else {
       constexpr auto width = record_value_bound<typename T::value_type>() + 1;
@@ -174,7 +176,7 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
         for (const Number item : value) {
           if (!std::isfinite(item)) [[unlikely]]
             return nullptr;
-          cur = ::hosq::detail::format_json_real(cur, cur + 29, item).ptr;
+          cur = compact_detail::format_real(cur, cur + 29, item).ptr;
           *cur++ = ',';
         }
         if (cur != begin) --cur;
@@ -404,8 +406,7 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
           }
           if (comma || i != 0) *cur++ = ',';
           if constexpr (std::floating_point<T>)
-            cur = ::hosq::detail::format_json_real(cur, cur + width - 3, value)
-                      .ptr;
+            cur = compact_detail::format_real(cur, cur + width - 3, value).ptr;
           else
             cur = std::to_chars(cur, cur + width - 1, value).ptr;
         }

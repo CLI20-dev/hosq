@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -221,28 +222,9 @@ struct DeferredDomData : DomData {
       }
       if (root_tok.context == kLitCtx) {
         p = content;
-        bool ok = false;
-        if (p < end) {
-          if (*p == '-' || (*p >= '0' && *p <= '9')) {
-            ok = dom_scan_number(p, end);
-          } else if (end - p >= 4 && ((*p == 't' && std::memcmp(p, "true", 4) == 0) || (*p == 'n' && std::memcmp(p, "null", 4) == 0)) && (p + 4 == end || dom_is_delim(p[4]))) {
-            p += 4;
-            ok = true;
-          } else if (*p == 'f' && end - p >= 5 &&
-                     std::memcmp(p, "false", 5) == 0 &&
-                     (p + 5 == end || dom_is_delim(p[5]))) {
-            p += 5;
-            ok = true;
-          }
-        }
-        if (!ok) {
-          const bool numeric =
-              content < end &&
-              (*content == '-' || (*content >= '0' && *content <= '9'));
-          return fail(
-              numeric ? ErrorCode::invalid_number : ErrorCode::invalid_token,
-              root_tok.offset, "invalid JSON literal");
-        }
+        const auto error = dom_scan_literal(p, end);
+        if (error != ErrorCode::ok)
+          return fail(error, root_tok.offset, "invalid JSON literal");
         const auto len = static_cast<std::size_t>(p - content);
         const CompactRange r{
             .offset = static_cast<std::uint32_t>(root_tok.offset),
@@ -267,58 +249,15 @@ struct DeferredDomData : DomData {
       return fail(ErrorCode::depth_limit_exceeded, root_tok.offset,
                   "JSON subtree container depth limit");
 
-    struct WideKeys {
-      std::deque<std::string> escaped_backing;
-      std::unordered_set<std::string_view> wide;
-    };
-
     struct Frame {
       std::uint32_t begin_offset = 0;
       std::uint32_t tape_slot = 0;
       std::uint32_t index = 0;
       bool is_object = false;
-      std::uint8_t small_size = 0;
-      std::array<std::string_view, 8> small{};
-      std::unique_ptr<WideKeys> extra;
-
-      HOSQ_ALWAYS_INLINE auto add_key(std::string_view text, bool escaped)
-          -> bool {
-        if constexpr (AllowDuplicateKeys) {
-          return true;
-        }
-        if (small_size < 8) {
-          for (std::uint8_t i = 0; i < small_size; ++i) {
-            if (small[i] == text) return false;
-          }
-          if (escaped) {
-            if (!extra) extra = std::make_unique<WideKeys>();
-            text = extra->escaped_backing.emplace_back(text);
-          }
-          small[small_size++] = text;
-          return true;
-        }
-        if (!extra) extra = std::make_unique<WideKeys>();
-        if (extra->wide.empty()) {
-          extra->wide.reserve(16);
-          for (std::uint8_t i = 0; i < small_size; ++i)
-            extra->wide.insert(small[i]);
-        }
-        if (extra->wide.find(text) != extra->wide.end()) return false;
-        if (escaped) {
-          text = extra->escaped_backing.emplace_back(text);
-        }
-        extra->wide.insert(text);
-        return true;
-      }
+      DomObjectKeys keys;
 
       HOSQ_ALWAYS_INLINE auto reset() noexcept -> void {
-        if constexpr (!AllowDuplicateKeys) {
-          small_size = 0;
-          if (extra) {
-            if (!extra->wide.empty()) extra->wide.clear();
-            if (!extra->escaped_backing.empty()) extra->escaped_backing.clear();
-          }
-        }
+        if constexpr (!AllowDuplicateKeys) keys.reset();
         index = 0;
       }
     };
@@ -462,7 +401,7 @@ struct DeferredDomData : DomData {
           key_name = scratch;
         }
         if constexpr (!AllowDuplicateKeys) {
-          if (!parent.add_key(key_name, !plain))
+          if (!parent.keys.insert(key_name, !plain))
             return fail(ErrorCode::duplicate_member, key_off,
                         "duplicate JSON object key");
         }
@@ -526,23 +465,12 @@ struct DeferredDomData : DomData {
         push_container(off, c == '{');
         ++p;
         after_value = false;
-      } else if (end - p >= 4 && ((c == 't' && std::memcmp(p, "true", 4) == 0) || (c == 'n' && std::memcmp(p, "null", 4) == 0)) && (p + 4 == end || dom_is_delim(p[4]))) {
+      } else if (const auto length = dom_keyword_length(p, end)) {
         const auto slot = static_cast<std::uint32_t>(tape.size());
         tape.push_back(
-            {{.offset = static_cast<std::uint32_t>(p - begin), .length = 4u},
+            {{.offset = static_cast<std::uint32_t>(p - begin), .length = length},
              slot + 1u});
-        p += 4;
-        if (!in_obj && parent.index && (parent.index & (stride - 1)) == 0)
-          array_samples[parent.tape_slot].push_back(slot);
-        ++parent.index;
-        after_value = true;
-      } else if (c == 'f' && end - p >= 5 && std::memcmp(p, "false", 5) == 0 &&
-                 (p + 5 == end || dom_is_delim(p[5]))) {
-        const auto slot = static_cast<std::uint32_t>(tape.size());
-        tape.push_back(
-            {{.offset = static_cast<std::uint32_t>(p - begin), .length = 5u},
-             slot + 1u});
-        p += 5;
+        p += length;
         if (!in_obj && parent.index && (parent.index & (stride - 1)) == 0)
           array_samples[parent.tape_slot].push_back(slot);
         ++parent.index;
@@ -616,37 +544,49 @@ using DomStorage = std::conditional_t<Indexed, IndexedDomData, DeferredDomData>;
 
 // RFC 6901 string form, not a URI fragment. Values are selected by decoded
 // object names and canonical zero-based array indices; no Unicode normalization.
-inline auto valid_dom_pointer(std::string_view pointer) -> bool {
-  if (pointer.empty()) return true;
-  if (pointer.front() != '/' ||
-      ::hosq::detail::invalid_utf8_offset(pointer) != pointer.size())
-    return false;
-  for (auto pos = pointer.find('~'); pos != pointer.npos;
-       pos = pointer.find('~', pos + 2)) {
-    if (pos + 1 == pointer.size() ||
-        (pointer[pos + 1] != '0' && pointer[pos + 1] != '1'))
-      return false;
-  }
-  return true;
-}
+class DomPointer {
+ public:
+  explicit DomPointer(std::string_view pointer) : remaining_(pointer) {}
 
-// Consume one component of a validated pointer. Plain names borrow the
-// pointer; only escaped components need scratch storage.
-inline auto take_dom_pointer_token(std::string_view& pointer,
-                                   std::string& scratch) -> std::string_view {
-  pointer.remove_prefix(1);
-  const auto token = pointer.substr(0, pointer.find('/'));
-  pointer.remove_prefix(token.size());
-  if (token.find('~') == token.npos) return token;
-  scratch.clear();
-  for (std::size_t i = 0; i < token.size(); ++i) {
-    if (token[i] == '~')
-      scratch += token[++i] == '0' ? '~' : '/';
-    else
-      scratch += token[i];
+  [[nodiscard]] auto validate() -> bool {
+    if (remaining_.empty()) return true;
+    if (remaining_.front() != '/' ||
+        ::hosq::detail::invalid_utf8_offset(remaining_) != remaining_.size())
+      return false;
+    auto pos = remaining_.find('~');
+    escaped_ = pos != remaining_.npos;
+    for (; pos != remaining_.npos; pos = remaining_.find('~', pos + 2)) {
+      if (pos + 1 == remaining_.size() ||
+          (remaining_[pos + 1] != '0' && remaining_[pos + 1] != '1'))
+        return false;
+    }
+    return true;
   }
-  return scratch;
-}
+
+  [[nodiscard]] auto empty() const noexcept -> bool {
+    return remaining_.empty();
+  }
+
+  auto take() -> std::string_view {
+    remaining_.remove_prefix(1);
+    const auto token = remaining_.substr(0, remaining_.find('/'));
+    remaining_.remove_prefix(token.size());
+    if (!escaped_ || token.find('~') == token.npos) return token;
+    scratch_.clear();
+    for (std::size_t i = 0; i < token.size(); ++i) {
+      if (token[i] == '~')
+        scratch_ += token[++i] == '0' ? '~' : '/';
+      else
+        scratch_ += token[i];
+    }
+    return scratch_;
+  }
+
+ private:
+  std::string_view remaining_;
+  bool escaped_ = false;
+  std::string scratch_;
+};
 
 inline auto dom_array_index(std::string_view part, std::size_t& index) -> bool {
   if (part.empty() || (part.size() > 1 && part.front() == '0')) return false;
@@ -655,13 +595,11 @@ inline auto dom_array_index(std::string_view part, std::size_t& index) -> bool {
   return parsed.ec == std::errc{} && parsed.ptr == part.data() + part.size();
 }
 
-inline auto indexed_dom_lookup(const IndexedDomData& data,
-                               std::string_view pointer, SourceRange& range)
-    -> bool {
+inline auto indexed_dom_lookup(const IndexedDomData& data, DomPointer& pointer,
+                               SourceRange& range) -> bool {
   auto* node = &data.root;
-  std::string scratch;
   while (!pointer.empty()) {
-    const auto part = take_dom_pointer_token(pointer, scratch);
+    const auto part = pointer.take();
     if (!node->count) return false;
     if (data.input[node->range.offset] == '[') {
       std::size_t index{};
@@ -699,14 +637,12 @@ auto resolve_dom_scalar(R& reader, typename R::state_type& state) -> void {
     (void)ext::ScanScalar<R>{}(ctx);
 }
 
-inline auto tape_dom_lookup(const DeferredDomData& data,
-                            std::string_view pointer, SourceRange& range)
-    -> bool {
+inline auto tape_dom_lookup(const DeferredDomData& data, DomPointer& pointer,
+                            SourceRange& range) -> bool {
   std::size_t node = 0;
-  std::string scratch;
   std::string decoded;
   while (!pointer.empty()) {
-    const auto part = take_dom_pointer_token(pointer, scratch);
+    const auto part = pointer.take();
     const auto& parent = data.tape[node];
     auto child = node + 1;
     if (child == parent.next) return false;
@@ -876,14 +812,15 @@ class BasicDom {
       return {data_,
               {data_->root.range.offset, data_->root.range.length},
               Error::ok()};
-    if (!detail::valid_dom_pointer(pointer))
+    detail::DomPointer cursor(pointer);
+    if (!cursor.validate())
       return {data_, {}, {ErrorCode::invalid_token, 0, "invalid JSON Pointer"}};
     detail::SourceRange range{};
     bool found = false;
     if constexpr (Indexed) {
-      found = detail::indexed_dom_lookup(*data_, pointer, range);
+      found = detail::indexed_dom_lookup(*data_, cursor, range);
     } else {
-      found = detail::tape_dom_lookup(*data_, pointer, range);
+      found = detail::tape_dom_lookup(*data_, cursor, range);
     }
     return {data_, range,
             found ? Error::ok()
