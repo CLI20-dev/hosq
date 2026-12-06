@@ -484,6 +484,42 @@ class Decoder<R> {
     }
   }
 
+  template <bool Fixed, class Fields>
+  static HOSQ_ALWAYS_INLINE auto read_named_remainder(Fields& fields,
+                                                      reader_type& reader,
+                                                      reader_state_type& state,
+                                                      std::size_t prefix)
+      -> detail::ErrorState {
+    constexpr auto count = std::tuple_size_v<Fields>;
+    constexpr auto index = std::make_index_sequence<count>{};
+    std::bitset<count> seen;
+    for (std::size_t i = 0; i < prefix; ++i) seen.set(i);
+    auto mark = [&](std::size_t member) { seen.set(member); };
+    if constexpr (!Fixed && !detail::tuple_has_aliases_v<Fields> && requires {
+                    {
+                      ext::EntryInput<R>{}
+                          .template decode_projection_members<false>(
+                              fields, reader, state, mark)
+                    } -> std::same_as<bool>;
+                  }) {
+      if (ext::EntryInput<R>{}.template decode_projection_members<false>(
+              fields, reader, state, mark))
+        return check_required_members<Fields>(seen, reader, state, index);
+      if (const auto error = detail::reader_error(reader, state); error)
+        return error;
+    }
+    return read_named_members<Fixed>(fields, reader, state, seen, index);
+  }
+
+  template <class Fields>
+  [[gnu::noinline]] static auto read_named_suffix(Fields& fields,
+                                                  reader_type& reader,
+                                                  reader_state_type& state,
+                                                  std::size_t prefix)
+      -> detail::ErrorState {
+    return read_named_remainder<false>(fields, reader, state, prefix);
+  }
+
   template <detail::AsNamedEntryTupleT T>
     requires(!detail::fixed_key_order_v<T> || !detail::AsEntryTupleT<T>)
   [[nodiscard]] static HOSQ_ALWAYS_INLINE auto decode_impl(
@@ -498,8 +534,6 @@ class Decoder<R> {
                             .detail = "expected object for named fields"});
     auto fields = detail::as_tuple(object);
     using Fields = decltype(fields);
-    constexpr auto count = std::tuple_size_v<Fields>;
-    constexpr auto index = std::make_index_sequence<count>{};
     // A known ordered prefix is valid even for a schema that permits any
     // order. Process that prefix directly and dispatch only the rest by key.
     std::size_t prefix = 0;
@@ -509,29 +543,15 @@ class Decoder<R> {
                     ext::EntryInput<R>{}.decode_ordered_entries(
                         fields, reader, state, stop_at_miss, &prefix);
                   }) {
-      if (ext::EntryInput<R>{}.decode_ordered_entries(fields, reader, state,
-                                                      stop_at_miss, &prefix))
+      if (ext::EntryInput<R>{}.decode_ordered_entries(
+              fields, reader, state, stop_at_miss, &prefix)) [[likely]]
         return detail::ErrorState::ok();
+      // Keep the unordered matcher out of the ordered object's hot code.
+      return read_named_suffix(fields, reader, state, prefix);
+    } else {
+      return read_named_remainder<detail::fixed_key_order_v<T>>(fields, reader,
+                                                                state, 0);
     }
-    std::bitset<count> seen;
-    for (std::size_t i = 0; i < prefix; ++i) seen.set(i);
-    auto mark = [&](std::size_t member) { seen.set(member); };
-    if constexpr (!detail::fixed_key_order_v<T> &&
-                  !detail::tuple_has_aliases_v<Fields> && requires {
-                    {
-                      ext::EntryInput<R>{}
-                          .template decode_projection_members<false>(
-                              fields, reader, state, mark)
-                    } -> std::same_as<bool>;
-                  }) {
-      if (ext::EntryInput<R>{}.template decode_projection_members<false>(
-              fields, reader, state, mark))
-        return check_required_members<Fields>(seen, reader, state, index);
-      if (const auto error = detail::reader_error(reader, state); error)
-        return error;
-    }
-    return read_named_members<detail::fixed_key_order_v<T>>(fields, reader,
-                                                            state, seen, index);
   }
 
   template <detail::AsTryElemTupleT T>
