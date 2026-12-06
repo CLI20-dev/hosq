@@ -55,7 +55,7 @@ auto container_equal(const T& a, const T& b) -> bool {
   using U = std::remove_cvref_t<T>;
   if constexpr (ElemT<U>) {
     return container_equal(a.value(), b.value());
-  } else if constexpr (EntryT<U> || TryT<U>) {
+  } else if constexpr (EntryT<U>) {
     return container_equal(*a, *b);
   } else if constexpr (IsEncodeOptional<U>::value) {
     return a.has_value() == b.has_value() && (!a || container_equal(*a, *b));
@@ -211,10 +211,10 @@ namespace hosq::decode::detail {
 
 template <hosq::detail::ElemT E>
 struct TypedArrayImpl {
-  using field_container_step = TypedArrayImpl;
-  static_assert(
-      hosq::detail::RequiredElemT<E>,
-      "typed Array elements cannot be matching pipelines; use Try dispatch");
+  using storage_independent_step = TypedArrayImpl;
+  static_assert(hosq::detail::RequiredElemT<E>,
+                "typed Array elements cannot be matching pipelines; use a "
+                "variant candidate");
 
   template <class Context>
     requires(!std::is_const_v<Context>)
@@ -256,12 +256,12 @@ struct TypedArrayImpl {
         if constexpr (E::template decoder_const_invokable<ElemCtx>) {
           using Raw = decltype(Dec::invoke(std::declval<const ElemCtx&>()));
           static_assert(!hosq::detail::MatchResultT<Raw>,
-                        "matching pipeline is only allowed inside Try");
+                        "matching pipeline is requires a variant candidate");
           (void)Dec::invoke(static_cast<const ElemCtx&>(elem_ctx));
         } else {
           using Raw = decltype(Dec::invoke(std::declval<ElemCtx&>()));
           static_assert(!hosq::detail::MatchResultT<Raw>,
-                        "matching pipeline is only allowed inside Try");
+                        "matching pipeline is requires a variant candidate");
           (void)Dec::invoke(elem_ctx);
         }
         if (::hosq::detail::reader_error(reader, state)) {
@@ -280,7 +280,7 @@ struct TypedArrayImpl {
 
 template <hosq::detail::ElemT K, hosq::detail::ElemT V>
 struct TypedMappingImpl {
-  using field_container_step = TypedMappingImpl;
+  using storage_independent_step = TypedMappingImpl;
   static_assert(hosq::detail::RequiredElemT<K> && hosq::detail::RequiredElemT<V>,
                 "typed Mapping keys/values cannot be matching pipelines");
   using result_type =

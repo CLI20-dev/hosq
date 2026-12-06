@@ -79,6 +79,9 @@ concept CanScanScalarCtx = requires(const Ext& ext, Ctx&& ctx) {
 };
 
 struct ScanScalar {
+  using collect_scalar_step = ScanScalar;
+  using storage_independent_step = ScanScalar;
+
   template <class Input, class Context>
     requires requires(const Input& input, Context& ctx) {
       ext::ScanScalar<typename std::remove_cvref_t<Context>::reader_type>{}(

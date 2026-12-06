@@ -6,8 +6,8 @@
 #include <cstring>
 #include <string_view>
 
-#include "hosq/detail/byte_data.hh"
 #include "hosq/context.hh"
+#include "hosq/detail/byte_data.hh"
 #include "hosq/detail/native_reader.hh"
 #include "hosq/entry.hh"
 #include "hosq/meta_match.hh"
@@ -60,7 +60,8 @@ inline auto load_le_i(const unsigned char* p, std::size_t w) noexcept
         return load.template operator()<std::int32_t>();
       case 8:
         return load.template operator()<std::int64_t>();
-      default: break;
+      default:
+        break;
     }
   }
   std::uint64_t u = load_le_u(p, w);
@@ -167,6 +168,7 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
       scalar = c.scalar;
     }
   };
+
   using state_type = ReaderState;
 
   void reset(state_type& s, input_type input) const {
@@ -448,6 +450,7 @@ namespace hosq {
 
 template <std::size_t N, FrameStorage StorageMode>
 struct ReaderTraits<flexbuffers::Reader<N, StorageMode>> {
+  using direct_collect_reader = flexbuffers::Reader<N, StorageMode>;
   static constexpr Format format = Format::flexbuffers;
   static constexpr bool is_binary_format = true;
 };
@@ -567,8 +570,8 @@ struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
       }
     } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
       using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
-      using ElemT = typename ArrayInfo::info::elem_type;
-      constexpr bool is_float = ArrayInfo::info::floating;
+      using ElemT = typename ArrayInfo::elem_type;
+      constexpr bool is_float = ArrayInfo::floating;
       if (depth >= N) return false;
       const bool fixed_length = ftype >= 16 && ftype <= 24;
       const bool is_vec =
@@ -626,7 +629,8 @@ struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
               case 8:
                 convert.template operator()<std::int64_t>();
                 break;
-              default: break;
+              default:
+                break;
             }
             vec.resize(i);
           }
@@ -791,7 +795,7 @@ struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
 
     auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
       return std::tuple{meta::make_handler<
-          ::hosq::detail::entry_base_t<Entries>::key_literal>([&]() -> void {
+          std::remove_cvref_t<Entries>::key_literal>([&]() -> void {
         if (seen[I]) {
           ok = false;
           return;

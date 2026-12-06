@@ -36,18 +36,6 @@ constexpr bool inline_scalar =
 template <class T>
 constexpr bool inline_scalar<std::optional<T>> = inline_scalar<T>;
 
-template <class T>
-struct RecordField {
-  using type = T;
-};
-
-template <hosq::detail::TryT T>
-struct RecordField<T> {
-  using type = hosq::detail::try_base_t<T>;
-};
-template <class T>
-using record_field_t = typename RecordField<std::remove_cvref_t<T>>::type;
-
 // Only standard numeric element encoding can bypass the per-element
 // writer protocol. Never match an overridden pipeline or input view.
 template <class W, class P, bool AllowReal = false>
@@ -85,12 +73,10 @@ concept RecordMember =
 template <class W, class T, bool AllowReal>
 consteval auto is_record() -> bool {
   if constexpr (std::is_aggregate_v<T> && std::is_standard_layout_v<T> &&
-                (hosq::detail::AsEntryTupleT<T> ||
-                 hosq::detail::AsNamedEntryTupleT<T> ||
-                 hosq::detail::AsTryEntryTupleT<T>)) {
+                hosq::detail::ObjectSchemaT<T>) {
     using Fields = decltype(hosq::detail::as_tuple(std::declval<T&>()));
     return []<class... F>(std::type_identity<std::tuple<F...>>) -> auto {
-      return (RecordMember<W, record_field_t<F>, AllowReal> && ...);
+      return (RecordMember<W, std::remove_cvref_t<F>, AllowReal> && ...);
     }(std::type_identity<Fields>{});
   }
   return false;

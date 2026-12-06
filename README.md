@@ -71,7 +71,7 @@ assert(user.id.key() == "id");
 `hosq::field<"key">(schema)` finds an entry by its constant key at compile
 time. It accepts the schema aggregate (or `std::tuple`) and an Elem or Entry
 that holds one, and returns the entry itself, so the stored value is
-`*hosq::field<"id">(user)`. It also finds fields wrapped in `Try` or declared with `hosq::Optional`. A key
+`*hosq::field<"id">(user)`. It also finds fields declared with `hosq::Optional`. A key
 that is missing or appears twice is a compile-time error.
 
 ```cpp
@@ -120,7 +120,7 @@ int main() {
 its members. Existing Elem arguments retain their exact
 types. An array-shaped aggregate schema uses `scan::array` instead. Accepted
 schemas follow the existing Decoder contract: their fields must be Elems or
-Entries, or an aggregate with actual Try dispatch. Plain C++ data structures
+Entries. Plain C++ data structures
 such as `struct { int n; }` do not acquire automatic parsing rules.
 
 For example, `Entry<Address, t::Int64>` uses an object as its key. MessagePack
@@ -186,7 +186,7 @@ Attach a key with `hosq::Field<"key", E>` from `<hosq/field.hh>` or
 
 Low-level `Elem`, `Entry`, and `Key` are available for custom pipelines.
 For custom candidate selection rather than ordinary key lookup, see
-[Try: candidate dispatch](#try-candidate-dispatch).
+[Variant candidates](#variant-candidates).
 
 JSON constant keys and aliases use the decoded member name. For example,
 `hosq::Field<"id", t::Uint64>` matches both `"id"` and `"\u0069d"` on the wire. A literal
@@ -241,11 +241,12 @@ also omit `construct<std::string>`. Storage types themselves do not perform
 these transformations. `encode::value` escapes stored string content once for
 the destination format.
 
-`Mapping` rejects duplicate decoded keys. Its `MappingValue` storage owns an
-ordered `std::vector<std::pair<K, V>>`: use `entries()` to inspect, erase or
-reorder pairs and `emplace_back(key, value)` to append. These operations preserve
-key/value correspondence. The legacy parallel-vector `Map` remains available
-for low-level pipeline scratch storage.
+`t::Mapping<K, V>` rejects duplicate decoded keys. Object
+`decode::collect<KeyPipe, ValuePipe>` keeps every pair in input order, including
+duplicates. Both use `hosq::MappingValue`. Its `entries()` returns a
+`std::vector<std::pair<K, V>>`, or a `std::array<std::pair<K, V>, N>` for
+`decode::collect<KeyPipe, ValuePipe, N>`. Object `decode::each` uses
+`hosq::Map` for the separate storage of its key and value pipelines.
 
 Built-in named fields use `store::once`. A second write to the same field
 within an input object reports `duplicate_member`, including writes through an
@@ -795,80 +796,30 @@ state; invalid new input may produce a new error. `Decoder::decode` and
 `Decoder::decode_document` reset their internal Reader for each new input, as
 do the `decode_into` and `decode_document_into` convenience functions.
 
-### Try: candidate dispatch
+### Variant candidates
 
-Ordinary fields already resolve keys in any order. Use `t::Variant` for
-standard alternatives. Use `hosq::Try<E>` when a custom
-pipeline needs to reject an input so that another candidate can try it.
-For example, an integer can go to different destinations depending on its
-value, even though its wire type is the same.
+`types::Variant<A, B>` tries candidates in declaration order and stores the
+first success in a `std::variant`. For objects with a discriminator such as
+`"type"`, validate the expected tag in each candidate’s field pipeline.
+A plain string field accepts any string.
 
-Matching is a distinct pipeline effect. `match::literal<V>` and
-`match::predicate<F>` produce library-controlled `MatchResult<T>` values;
-users cannot construct these results directly or implicitly convert them to
-bool. `if (result)` and `result.matched()` inspect the status. A predicate must
-return exactly bool; value/context and context-only signatures are supported.
-The input payload continues after a successful match, and the final pipeline
-result retains the matching type even after `store::assign`.
+A custom candidate can use `match::literal<V>` or `match::predicate<F>`.
+Rejection lets the variant restore the reader cursor and try the next
+candidate. Storage outside the candidate and effects of callbacks are not
+rolled back. Ordinary fields require a non-matching pipeline. Use
+`validate::match<V>` to report a validation error on those fields.
 
-```cpp
-using Odd = Elem<scan::scalar | decode::integer<int> |
-                     match::predicate<[](int n) { return n % 2 != 0; }> |
-                     store::assign,
-                 encode::value>;
-struct Choices {
-  Try<Odd> odd;
-  Try<types::Int64> fallback;
-};
-Choices choices;
-auto error = decode_into<json::SimpleReader>(choices, "[1,2]");
-// choices.odd.value() == 1; choices.fallback.value() == 2
-```
-
-All-`Try` array schemas try candidates left to right. A `MatchResult` rejection
-without a reader error restores the reader checkpoint and tries the next
-candidate. A reader error stops immediately, with its original diagnostics.
-A void terminal claims the value; it cannot ask another candidate to try it.
-Checkpoints do not roll back storage or user callbacks. A standalone
-`Try<E>` is not a root schema or a supported element of `t::Array`.
-
-Legacy all-`Try` object schemas still dispatch by key and leave absent
-members unchanged. For ordinary object schemas, use plain fields and specify
-`hosq::Optional` where missing input is allowed.
-
-A matching Elem is rejected at compile time as a direct root, an ordinary
-fixed tuple/member, or the value schema of `decode::array`, `decode::mapping`, or `decode::optional`. Both
-`decode_into` and `decode_document_into` enforce this restriction. Use a
-validation step (for example `validate::match<1>`) for a required value that
-must report a validation error, and Try for candidate selection. Field
-presence alone does not enable candidate selection.
-
-`decode::each` and `decode::collect` preserve matching through array/object
-traversal. If a collect operand returns `MatchResult<T>`, the collected values
-contain `T`, and collect returns a `MatchResult` wrapping the whole collection.
-For object collection, either the key or value pipeline can introduce matching;
-fixed-size collections propagate it too. A mismatch rejects the whole candidate
-so the surrounding Try can retry from its checkpoint. Recorded Reader errors,
-including fixed-size length errors, terminate decoding without rollback.
+`decode::each` and `decode::collect` propagate rejection from their operands.
+For example, the following schema selects a candidate for every input array.
 
 ```cpp
 using Ones = Elem<
-    scan::array
-    | decode::collect<scan::scalar | decode::integer<int> | match::literal<1>>
-    | store::assign,
-    encode::value>;
-using Integers = Elem<
-    scan::array | decode::collect<scan::scalar | decode::integer<int>>
-    | store::assign,
-    encode::value>;
-struct Choices {
-  Try<Ones> ones;
-  Try<Integers> fallback;
-};
-Choices choices;
-auto error = decode_document_into<json::SimpleReader>(choices, "[[1,1],[1,2]]");
-// choices.ones.value() == std::vector<int>{1,1}
-// choices.fallback.value() == std::vector<int>{1,2}
+    scan::array | decode::collect<scan::scalar | decode::integer<int> | match::literal<1>>
+    | store::assign, encode::value>;
+using Integers = types::Array<types::Int32>;
+types::Array<types::Variant<Ones, Integers>> choices;
+auto error = parse<json::SimpleReader>(choices, "[[1,1],[1,2]]");
+// choices->at(0).index() == 0 and choices->at(1).index() == 1
 ```
 
 Ordinary collect operands retain their data types, including bool. A bool
@@ -878,7 +829,7 @@ intended to control candidate selection. Elem decoder terminals must be void
 
 `encode::value` is a terminal encoder for semantic storage values. It uses
 `ext::EncodeValue<W>` and writer-specific scalar operations, while `Encoder`
-traverses `Elem`, `Entry`, `Try`, and aggregate/tuple schemas. Pass numeric
+traverses `Elem`, `Entry`, and aggregate/tuple schemas. Pass numeric
 storage directly: formatting a number into a string first intentionally
 encodes a string value. Existing text adapters (`encode::number`,
 `encode::boolean`, `encode::string_view`) remain available. A decoder-only

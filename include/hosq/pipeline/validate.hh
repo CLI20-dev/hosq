@@ -182,6 +182,9 @@ struct CustomImpl {
 };
 
 struct Utf8Impl {
+  using collect_scalar_step = Utf8Impl;
+  using storage_independent_step = Utf8Impl;
+
   template <class T, class Context>
     requires std::convertible_to<const T&, std::string_view>
   auto operator()(T&& value, Context& ctx) const -> decltype(auto) {

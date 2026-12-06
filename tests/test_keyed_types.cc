@@ -48,7 +48,6 @@ static_assert(
     std::same_as<hosq::Field<"k", t::Array<t::String>>::value_type::decoder_type,
                  std::remove_cvref_t<decltype(hosq::decode::array<t::String> |
                                               hosq::store::once)>>);
-static_assert(!hosq::detail::ElemT<hosq::Try<t::Uint64>>);
 
 template <class S>
 using ObjectValue =
@@ -84,7 +83,6 @@ using OmittedName = hosq::Optional<"nickname", t::String>;
 static_assert(std::same_as<OmittedName::value_type::storage_type,
                            std::optional<std::string>>);
 
-static_assert(!hosq::detail::TryT<Nickname>);
 static_assert(hosq::detail::EntryT<Nickname>);
 static_assert(hosq::detail::IsOptionalField<Nickname>::value);
 static_assert(
@@ -219,9 +217,9 @@ TEST(KeyedTypes, FieldPreservesTheArrayValueCodec) {
 template <class Reader>
 auto check_named_field_defaults() -> void {
   struct Patch {
-    hosq::Try<hosq::Field<"id", t::Uint64>> id;
-    hosq::Try<hosq::Field<"ok", t::Bool>> ok;
-    hosq::Try<hosq::Field<"clear", t::Null>> clear;
+    hosq::Field<"id", t::Uint64> id;
+    hosq::Field<"ok", t::Bool> ok;
+    hosq::Field<"clear", t::Null> clear;
     Nickname nickname;
   } patch;
 
@@ -253,14 +251,33 @@ TEST(KeyedTypes, NamedDefaultsStoreOnceAndOmitAbsent) {
   check_named_field_defaults<hosq::json::FastReader<>>();
 }
 
+TEST(KeyedTypes, OptionalRunsCustomStepsWithTheirOriginalStorage) {
+  constexpr auto read =
+      hosq::scan::scalar | hosq::decode::integer<int> |
+      hosq::action<int, int, [](int input, const auto& ctx) -> int {
+        return 2 * input + ctx.value();
+      }>;
+  using Number = hosq::Elem<read | hosq::store::assign, hosq::encode::value>;
+
+  struct Schema {
+    hosq::Optional<"n", Number> number;
+  } value;
+
+  *value.number = 17;
+  ASSERT_TRUE(
+      hosq::decode_document_into<hosq::json::FastReader<>>(value, R"({"n":3})")
+          .is_ok());
+  EXPECT_EQ(*value.number, 6);
+}
+
 TEST(KeyedTypes, NamedContainersAndOptionalKeepValueEncoders) {
   using NumberText = hosq::Elem<hosq::scan::scalar | hosq::decode::integer<int> |
                                     hosq::store::assign,
                                 hosq::encode::number<int> | hosq::encode::value>;
 
   struct Patch {
-    hosq::Try<hosq::Field<"ids", t::Array<NumberText>>> ids;
-    hosq::Try<hosq::Field<"scores", t::Mapping<t::String, NumberText>>> scores;
+    hosq::Field<"ids", t::Array<NumberText>> ids;
+    hosq::Field<"scores", t::Mapping<t::String, NumberText>> scores;
     hosq::Optional<"n", NumberText> number;
   } patch;
 
@@ -274,7 +291,7 @@ TEST(KeyedTypes, NamedContainersAndOptionalKeepValueEncoders) {
 
 TEST(KeyedTypes, ExplicitEntryKeepsAssignmentPipeline) {
   struct Schema {
-    hosq::Try<hosq::Entry<hosq::Key<"id">, t::Uint64>> id;
+    hosq::Entry<hosq::Key<"id">, t::Uint64> id;
   } value;
 
   ASSERT_TRUE(hosq::decode_document_into<hosq::json::FastReader<>>(
@@ -283,13 +300,13 @@ TEST(KeyedTypes, ExplicitEntryKeepsAssignmentPipeline) {
   EXPECT_EQ(*value.id, 2U);
 }
 
-TEST(KeyedTypes, TryEntryKeepsCustomPipeline) {
+TEST(KeyedTypes, EntryKeepsCustomPipeline) {
   using Legacy = hosq::Elem<hosq::scan::scalar | hosq::decode::number<int> |
                                 hosq::store::once,
                             hosq::encode::value>;
 
   struct Schema {
-    hosq::Try<hosq::Entry<hosq::Key<"n">, Legacy>> n;
+    hosq::Entry<hosq::Key<"n">, Legacy> n;
   } schema;
 
   ASSERT_TRUE(hosq::decode_document_into<hosq::msgpack::Reader<>>(
@@ -320,14 +337,14 @@ TEST(FieldPresence, OptionalPolicyLeavesNullAcceptanceToValueCodec) {
   EXPECT_EQ(encode<hosq::json::CompactWriter<>>(value), R"({"nil":null})");
 }
 
-TEST(FieldPresence, OmissionComposesWithTryAndCustomValueEncoder) {
+TEST(FieldPresence, OmissionComposesWithCustomValueEncoder) {
   using NumberText = hosq::Elem<hosq::scan::scalar | hosq::decode::integer<int> |
                                     hosq::store::once,
                                 hosq::encode::number<int> | hosq::encode::value>;
 
   struct Patch {
-    hosq::Try<hosq::Field<"id", t::Uint64>> id;
-    hosq::Try<hosq::Optional<"n", NumberText>> n;
+    hosq::Default<"id", t::Uint64> id{0};
+    hosq::Optional<"n", NumberText> n;
     hosq::Optional<"note", t::String> note;
   } patch;
 
@@ -359,12 +376,12 @@ struct EncodeNonOptional {
   auto operator()(const NonOptionalStorage&) const -> int { return 42; }
 };
 
-TEST(FieldPresence, LegacyTryDoesNotOmitNonOptionalCustomStorage) {
+TEST(FieldPresence, EntryDoesNotOmitNonOptionalCustomStorage) {
   using Custom = hosq::Elem<hosq::step<ProduceNonOptional> | hosq::store::assign,
                             hosq::step<EncodeNonOptional> | hosq::encode::value>;
 
   struct Schema {
-    hosq::Try<hosq::Entry<hosq::Key<"custom">, Custom>> custom;
+    hosq::Entry<hosq::Key<"custom">, Custom> custom;
   };
 
   Schema value;

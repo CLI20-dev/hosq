@@ -219,8 +219,8 @@ TEST(TomlWriterOptimized, WideIntsKeepEquivalentOutputAtEveryCapacity) {
 }
 
 struct TomlRecord {
-  Try<hosq::Field<"name", types::String>> name;
-  Try<hosq::Field<"items", types::Array<types::Int64>>> items;
+  hosq::Field<"name", types::String> name;
+  hosq::Field<"items", types::Array<types::Int64>> items;
 };
 
 template <class Row>
@@ -384,7 +384,7 @@ TEST(TomlWriterOptimized, RecordsDoNotBypassCustomElementPipeline) {
            step<CountExplicitFieldWrites> | encode::value>;
 
   struct Row {
-    Try<hosq::Field<"items", types::Array<Custom>>> items;
+    hosq::Field<"items", types::Array<Custom>> items;
   };
 
   struct Doc {

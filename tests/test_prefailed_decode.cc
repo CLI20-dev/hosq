@@ -95,14 +95,6 @@ struct ObjectFields {
   Entry<Key<"n">, Observed> n;
 };
 
-struct TryArrayFields {
-  Try<Observed> n;
-};
-
-struct TryObjectFields {
-  Try<Entry<Key<"n">, Observed>> n;
-};
-
 enum class Shape { scalar, array, object };
 enum class Payload { integer, array, string };
 
@@ -240,18 +232,6 @@ TYPED_TEST(PrefailedDecode, OrdinaryArrayAggregatePreservesErrorAndStorage) {
 
 TYPED_TEST(PrefailedDecode, EntryAggregatePreservesErrorAndStorage) {
   ObjectFields value;
-  check_prefailed<TypeParam>(value, Shape::object,
-                             [](auto& item) -> auto& { return *item.n; });
-}
-
-TYPED_TEST(PrefailedDecode, AllTryArrayPreservesErrorAndStorage) {
-  TryArrayFields value;
-  check_prefailed<TypeParam>(value, Shape::array,
-                             [](auto& item) -> auto& { return item.n.value(); });
-}
-
-TYPED_TEST(PrefailedDecode, AllTryObjectPreservesErrorAndStorage) {
-  TryObjectFields value;
   check_prefailed<TypeParam>(value, Shape::object,
                              [](auto& item) -> auto& { return *item.n; });
 }

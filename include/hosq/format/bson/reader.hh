@@ -1,10 +1,10 @@
 #pragma once
 
-#include <utility>
 #include <array>
 #include <charconv>
 #include <cstring>
 #include <string_view>
+#include <utility>
 
 #include "hosq/context.hh"
 #include "hosq/detail/native_reader.hh"
@@ -394,8 +394,7 @@ inline auto match_array_index(const char*& p, const char* limit,
   if (index < array_index::kTable.size()) [[likely]] {
     const auto& e = array_index::kTable[index];
     const std::size_t n = static_cast<std::size_t>(e.len) + 1;
-    if (std::cmp_less(limit - p, n) ||
-        std::memcmp(p, e.text.data(), n) != 0)
+    if (std::cmp_less(limit - p, n) || std::memcmp(p, e.text.data(), n) != 0)
       return false;
     p += n;
     return true;
@@ -405,8 +404,7 @@ inline auto match_array_index(const char*& p, const char* limit,
       std::to_chars(digits.data(), digits.data() + digits.size() - 1, index);
   *res.ptr = '\0';
   const std::size_t n = static_cast<std::size_t>(res.ptr - digits.data()) + 1;
-  if (std::cmp_less(limit - p, n) ||
-      std::memcmp(p, digits.data(), n) != 0)
+  if (std::cmp_less(limit - p, n) || std::memcmp(p, digits.data(), n) != 0)
     return false;
   p += n;
   return true;
@@ -557,8 +555,7 @@ inline auto skip_scalar_local(unsigned marker, const char*& p,
     case 0x0e: {
       if (limit - p < 4) return false;
       const auto n = load_le32(p);
-      if (n == 0 || n > 0x7fffffffU ||
-          std::cmp_less(limit - (p + 4), n))
+      if (n == 0 || n > 0x7fffffffU || std::cmp_less(limit - (p + 4), n))
         return false;
       const char* body = p + 4;
       if (body[n - 1] != '\0') return false;
@@ -578,6 +575,7 @@ namespace hosq {
 
 template <std::size_t N, FrameStorage StorageMode>
 struct ReaderTraits<bson::Reader<N, StorageMode>> {
+  using direct_collect_reader = bson::Reader<N, StorageMode>;
   static constexpr Format format = Format::bson;
   static constexpr bool is_binary_format = true;
 };
@@ -645,8 +643,7 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
     auto read_str = [&](std::string_view& out) -> bool {
       if (marker != 0x02 || limit - p < 4) return false;
       const auto n = bson::detail::load_le32(p);
-      if (n == 0 || n > 0x7fffffffU ||
-          std::cmp_less(limit - (p + 4), n))
+      if (n == 0 || n > 0x7fffffffU || std::cmp_less(limit - (p + 4), n))
         return false;
       const char* body = p + 4;
       if (body[n - 1] != '\0') return false;
@@ -668,13 +665,12 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
       return true;
     } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
       using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
-      using ElemT = typename ArrayInfo::info::elem_type;
-      constexpr bool is_float = ArrayInfo::info::floating;
+      using ElemT = typename ArrayInfo::elem_type;
+      constexpr bool is_float = ArrayInfo::floating;
       if (marker != 0x04 || depth >= N || limit - p < 5) return false;
       const auto doc_len = bson::detail::load_le32(p);
       if (doc_len < 5 || doc_len > 0x7fffffffU ||
-          std::cmp_less(limit - p, doc_len) ||
-          p[doc_len - 1] != '\0')
+          std::cmp_less(limit - p, doc_len) || p[doc_len - 1] != '\0')
         return false;
       const char* cur = p + 4;
       const char* arr_end = p + doc_len - 1;
@@ -830,7 +826,7 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
 
     auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
       return std::tuple{meta::make_handler<
-          ::hosq::detail::entry_base_t<Entries>::key_literal>([&]() -> void {
+          std::remove_cvref_t<Entries>::key_literal>([&]() -> void {
         if (seen[I]) {
           ok = false;
           return;

@@ -14,7 +14,7 @@ namespace {
 using namespace hosq;
 
 // FlexBuffers maps store keys sorted lexicographically; ordered schemas
-// match sorted key order while Try-based schemas accept any key order.
+// match sorted key order while named fields accept any key order.
 struct FlexPayload {
   hosq::Field<"big", types::Uint64> big;
   hosq::Field<"name", types::String> name;
@@ -90,13 +90,11 @@ TEST(FlexBuffersReader, ProjectionSkipsUnknownNestedInConstantTime) {
   }
 
   struct Proj {
-    Try<Entry<Key<"a_id">,
-              Elem<scan::scalar | decode::number<std::uint64_t> | store::assign,
-                   noop_encoder>>>
+    Entry<Key<"a_id">,
+          Elem<scan::scalar | decode::number<std::uint64_t> | store::assign,
+               noop_encoder>>
         id;
-    Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
-              Elem<decode::skip, noop_encoder>>>
-        unknown;
+    Field<"z_extra", Elem<decode::skip, noop_encoder>> z_extra;
   };
 
   Proj proj;
@@ -112,7 +110,7 @@ TEST(FlexBuffersReader, ProjectionSkipsUnknownNestedInConstantTime) {
 
 TEST(FlexBuffersReader, VariableSignedArrayBulkAndMixedFallback) {
   struct Doc {
-    hosq::Try<hosq::Field<"a", types::Array<types::Int32>>> a;
+    hosq::Field<"a", types::Array<types::Int32>> a;
   };
 
   for (const auto low : {std::int32_t{-128}, std::int32_t{-32768},
@@ -148,11 +146,11 @@ TEST(FlexBuffersReader, VariableSignedArrayBulkAndMixedFallback) {
 
 TEST(FlexBuffersReader, ShortAndWideSignedArraysPreserveBounds) {
   struct I64 {
-    hosq::Try<hosq::Field<"a", types::Array<types::Int64>>> a;
+    hosq::Field<"a", types::Array<types::Int64>> a;
   };
 
   struct I32 {
-    hosq::Try<hosq::Field<"a", types::Array<types::Int32>>> a;
+    hosq::Field<"a", types::Array<types::Int32>> a;
   };
 
   using I = std::int64_t;
@@ -189,7 +187,7 @@ TEST(FlexBuffersReader, MixedIntegerTagsContinueAfterSignedQuartet) {
   ASSERT_TRUE(writer.write({0, TokenType::End, 0}).empty());
 
   struct Doc {
-    hosq::Try<hosq::Field<"a", types::Array<types::Int64>>> a;
+    hosq::Field<"a", types::Array<types::Int64>> a;
   } doc;
 
   ASSERT_FALSE(decode_document_into<flexbuffers::Reader<>>(doc, raw));

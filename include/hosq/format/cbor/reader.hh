@@ -1,6 +1,5 @@
 #pragma once
 
-#include <utility>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -9,9 +8,10 @@
 #include <cstring>
 #include <limits>
 #include <string_view>
+#include <utility>
 
-#include "hosq/detail/byte_data.hh"
 #include "hosq/context.hh"
+#include "hosq/detail/byte_data.hh"
 #include "hosq/detail/native_reader.hh"
 #include "hosq/entry.hh"
 #include "hosq/meta_match.hh"
@@ -232,8 +232,7 @@ inline auto skip_items(const unsigned char*& p, const unsigned char* end,
         continue;
       }
       std::uint64_t len = 0;
-      if (!read_arg(p, end, ai, len) ||
-          std::cmp_greater(len, end - p)) {
+      if (!read_arg(p, end, ai, len) || std::cmp_greater(len, end - p)) {
         err =
             ai > 27 ? ErrorCode::invalid_type_marker : ErrorCode::unexpected_eof;
         return false;
@@ -523,6 +522,7 @@ namespace hosq {
 
 template <std::size_t N, FrameStorage StorageMode>
 struct ReaderTraits<cbor::Reader<N, StorageMode>> {
+  using direct_collect_reader = cbor::Reader<N, StorageMode>;
   static constexpr Format format = Format::cbor;
   static constexpr bool is_binary_format = true;
 };
@@ -646,8 +646,8 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
       }
     } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
       using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
-      using ElemT = typename ArrayInfo::info::elem_type;
-      constexpr bool is_float = ArrayInfo::info::floating;
+      using ElemT = typename ArrayInfo::elem_type;
+      constexpr bool is_float = ArrayInfo::floating;
       if (depth >= N || p >= end) return false;
       const unsigned ib = *p;
       if ((ib >> 5) != 4u) return false;
@@ -796,7 +796,7 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
     bool ok = true;
 
     auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
-      return std::tuple{meta::make_handler<::hosq::detail::entry_base_t<
+      return std::tuple{meta::make_handler<std::remove_cvref_t<
           Entries>::key_literal>([&]() HOSQ_ALWAYS_INLINE_ATTR -> void {
         if (seen[I]) {
           ok = false;

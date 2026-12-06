@@ -342,8 +342,8 @@ TEST(CborReader, OrderedNativePrefixResumesAtFirstUnconsumedKey) {
 
 TEST(CborReader, TypedSignedArrayChecksBothIntegerLimits) {
   struct Doc {
-    hosq::Try<hosq::Field<"a", types::Array<types::Int32>>> values;
-    hosq::Try<hosq::Field<"b", types::Int32>> other;
+    hosq::Field<"a", types::Array<types::Int32>> values;
+    hosq::Field<"b", types::Int32> other;
   };
 
   // Opposite schema order; [INT32_MIN, INT32_MAX, -1] and a separate field.
@@ -403,8 +403,8 @@ TEST(CborReader, DynamicCollectAcceptsCountHintsWithoutChangingFallback) {
 
 TEST(CborReader, ReadsDefiniteTypedFloatArraysIntoShuffledFields) {
   struct Doc {
-    hosq::Try<hosq::Field<"a", types::Array<types::Float64>>> values;
-    hosq::Try<hosq::Field<"b", types::Int32>> other;
+    hosq::Field<"a", types::Array<types::Float64>> values;
+    hosq::Field<"b", types::Int32> other;
   };
 
   // Each IEEE width exercises a distinct fast path, followed by a check
@@ -445,13 +445,11 @@ TEST(CborReader, ProjectionSkipsUnknownNestedAndValidatesErrors) {
   }
 
   struct Proj {
-    Try<Entry<Key<"id">,
-              Elem<scan::scalar | decode::number<std::uint64_t> | store::assign,
-                   noop_encoder>>>
+    Entry<Key<"id">,
+          Elem<scan::scalar | decode::number<std::uint64_t> | store::assign,
+               noop_encoder>>
         id;
-    Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
-              Elem<decode::skip, noop_encoder>>>
-        unknown;
+    Field<"extra", Elem<decode::skip, noop_encoder>> extra;
   };
 
   Proj proj;
