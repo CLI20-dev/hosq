@@ -12,6 +12,7 @@ Checks:
 
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*'
+ExcludeHeaderFilterRegex: '(^|/)hosq/third_party/'
 FormatStyle: file
 
 CheckOptions:
