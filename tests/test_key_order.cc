@@ -157,4 +157,35 @@ TEST(KeyOrder, OptionalAndEscapedAliases) {
       hosq::parse<Reader>(unknown, R"({"name":"N","id":5,"extra":0})").code,
       ErrorCode::unknown_member);
 }
+TEST(KeyOrder, TomlInlineRowPrefixKeepsEscapesAndRequiredKeys) {
+  struct Row {
+    t::Int64<"id"> id;
+    t::String<"name"> name;
+    t::Bool<"active"> active;
+  };
+  struct Table {
+    t::Array<"records", hosq::Elem<hosq::scan::object | hosq::decode::to<Row> |
+                                       hosq::store::assign,
+                                   hosq::encode::value>>
+        records;
+  };
+  using Reader = hosq::toml::Reader<>;
+  Table p;
+  const auto error = hosq::parse<Reader>(
+      p, R"(records = [{id = 5, name = "京都\t東京", active = true},
+                        {id = 6, active = false, name = "大阪"}])");
+  ASSERT_FALSE(error) << error.detail;
+  const auto& rows = p.records->value();
+  ASSERT_EQ(rows.size(), 2U);
+  EXPECT_EQ(*rows[0].id, 5);
+  EXPECT_EQ(*rows[0].name, "京都\t東京");
+  EXPECT_EQ(*rows[1].id, 6);
+  EXPECT_EQ(*rows[1].name, "大阪");
+
+  Table missing;
+  EXPECT_EQ(
+      hosq::parse<Reader>(missing, R"(records = [{id = 5, active = true}])")
+          .code,
+      ErrorCode::missing_required);
+}
 }  // namespace
