@@ -486,10 +486,10 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     } else if constexpr (std::same_as<T, std::string>) {
       if (v.size() > static_cast<std::size_t>(end - cur) - 5) return nullptr;
       auto* const body = cur + 4;
-#if (defined(__aarch64__) && defined(__ARM_NEON)) || \
-    (defined(__x86_64__) && defined(__AVX2__))
+#if (defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE
       if (v.size() >= 1024 && v.size() <= 8192) {
-        if (!::hosq::detail::copy_valid_long_binary_utf8(v, body)) return nullptr;
+        if (!::hosq::detail::copy_valid_long_binary_utf8(v, body))
+          return nullptr;
         body[v.size()] = 0;
       } else
 #endif
@@ -585,7 +585,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if (MaxDepth - depth_ < 2) return false;
     auto& index = frames_[depth_ - 1].index;
     auto* first = buf_.data() + buf_len_;
-    const auto* next = append_record(first, buf_.data() + buf_.size(), index, row);
+    const auto* next =
+        append_record(first, buf_.data() + buf_.size(), index, row);
     if (!next) return false;
     const auto used = static_cast<std::size_t>(next - first);
     const auto limit = std::min(MaxOutput, this->output_.max_size());
