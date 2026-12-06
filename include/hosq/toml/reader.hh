@@ -2325,16 +2325,17 @@ struct EntryInput<toml::Reader<N>> {
         });
   }
 
-  // A record that declares name matching can still take the inline-row
-  // path while its input follows the schema. Stop before the first other key
-  // so the generic matcher can resume without replaying any stores.
+  // Try the declaration-order prefix of an inline row. A key mismatch leaves
+  // that member unread so generic key dispatch can resume without replaying
+  // stores.
   template <class... Entries, class Fallback>
     requires((detail::ConstKeyEntryT<Entries> && ...))
   HOSQ_ALWAYS_INLINE auto decode_ordered_entries(
       std::tuple<Entries&...>& entries, Reader& reader,
       typename Reader::state_type& s, Fallback&, std::size_t* prefix) const
       -> bool {
-    auto take = [&]<class Field>(Field& field) HOSQ_ALWAYS_INLINE_ATTR -> bool {
+    auto read_next_declared_member = [&]<class Field>(Field& field)
+                                         HOSQ_ALWAYS_INLINE_ATTR -> bool {
       constexpr auto key = Field::key_literal;
       auto& value = detail::EntryAccess::value_elem(field);
       bool handled = false;
@@ -2352,11 +2353,15 @@ struct EntryInput<toml::Reader<N>> {
       ++*prefix;
       return true;
     };
-    return std::apply([&](auto&... fields) { return (take(fields) && ...); },
-                      entries) &&
+    return std::apply(
+               [&](auto&... fields) {
+                 return (read_next_declared_member(fields) && ...);
+               },
+               entries) &&
            reader.try_end_inline_object(s);
   }
 
+  // Key-based dispatch has already consumed the key; only read its value.
   template <class Value>
     requires(
         detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>::value)

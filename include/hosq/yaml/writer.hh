@@ -49,7 +49,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   void write_records(std::span<const Row> rows) {
     using Fields = decltype(::hosq::detail::as_tuple(rows.front()));
     constexpr auto valid = []<class... F>(std::type_identity<std::tuple<F...>>) {
-      return (record_supported<F>() && ...);
+      return (supports_native_record_field<F>() && ...);
     }(std::type_identity<Fields>{});
     if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
     if constexpr (valid &&
@@ -58,42 +58,14 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
         ::hosq::detail::record_encode::reserve_record_hint(
             this->output_, rows, 6 + frames_[depth_ - 1].indent);
     }
+    constexpr auto field_indices =
+        std::make_index_sequence<std::tuple_size_v<Fields>>{};
     std::size_t index = 0;
     while (!rows.empty()) {
       if constexpr (valid &&
                     MaxOutput == std::numeric_limits<std::size_t>::max()) {
         if (MaxDepth - depth_ >= 2 && frames_[depth_ - 1].indent <= 24) {
-          const auto start = this->output_.size();
-          const auto spare = this->output_.capacity() - start;
-          const auto remaining = this->output_.max_size() - start;
-          const auto goal =
-              std::min(rows.size(), std::size_t{64}) * std::size_t{256};
-          const auto room = std::min(std::max(spare, goal), remaining);
-          std::size_t count = 0;
-          const auto& frame = frames_[depth_ - 1];
-          const bool newline = frame.count != 0 || depth_ > 1;
-          if (room >= 64) {
-            this->output_.resize_and_overwrite(
-                start + room, [&](char* data, std::size_t) noexcept {
-                  char* committed = data + start;
-                  const char* const end = committed + room;
-                  for (const Row& row : rows) {
-                    if (end - committed < 64) break;
-                    auto* cur = committed;
-                    if (newline || count) cur = write_indent(cur, frame.indent);
-                    *cur++ = '-';
-                    const auto* start_fields = cur;
-                    cur = append_record_fields(
-                        cur, end, frame.indent + 2, row,
-                        std::make_index_sequence<std::tuple_size_v<Fields>>{});
-                    if (!cur) break;
-                    if (cur == start_fields) cur = std::copy_n(" {}", 3, cur);
-                    committed = cur;
-                    ++count;
-                  }
-                  return static_cast<std::size_t>(committed - data);
-                });
-          }
+          const auto count = append_record_batch(rows, field_indices);
           if (count != 0) {
             frames_[depth_ - 1].count += count;
             index += count;
@@ -118,10 +90,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 
   template <class Row>
   auto contains_record_output(std::span<const Row> rows) const noexcept -> bool {
-    if (rows.empty()) return false;
-    const auto less = std::less<const void*>{};
-    return !less(&this->output_, rows.data()) &&
-           less(&this->output_, rows.data() + rows.size());
+    return ::hosq::detail::record_encode::rows_contain_output(this->output_,
+                                                              rows);
   }
 #endif
   auto check_string_size(std::size_t n) -> bool {
@@ -403,10 +373,51 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
  private:
   friend Base;
 
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+  // Speculatively write within the reserved suffix. Return the number of
+  // complete rows so the caller can continue at the first uncommitted row.
+  template <class Row, std::size_t... I>
+  HOSQ_ALWAYS_INLINE auto append_record_batch(std::span<const Row> rows,
+                                              std::index_sequence<I...> fields)
+      -> std::size_t {
+    const auto start = this->output_.size();
+    const auto target_bytes =
+        std::min(rows.size(), std::size_t{64}) * std::size_t{256};
+    const auto room = ::hosq::detail::record_encode::record_batch_room(
+        this->output_, target_bytes);
+    std::size_t count = 0;
+    const auto& frame = frames_[depth_ - 1];
+    const bool newline = frame.count != 0 || depth_ > 1;
+    if (room >= 64) {
+      this->output_.resize_and_overwrite(
+          start + room, [&](char* data, std::size_t) noexcept {
+            char* committed = data + start;
+            const char* const end = committed + room;
+            for (const Row& row : rows) {
+              if (end - committed < 64) break;
+              auto* cur = committed;
+              if (newline || count) cur = write_indent(cur, frame.indent);
+              *cur++ = '-';
+              const auto* start_fields = cur;
+              cur =
+                  append_record_fields(cur, end, frame.indent + 2, row, fields);
+              if (!cur) break;
+              if (cur == start_fields) cur = std::copy_n(" {}", 3, cur);
+              committed = cur;
+              ++count;
+            }
+            return static_cast<std::size_t>(committed - data);
+          });
+    }
+    return count;
+  }
+#endif
+
   template <class T>
-  static consteval bool native_record_value() {
+  static consteval bool supports_native_record_value() {
     if constexpr (::hosq::detail::IsEncodeOptional<T>::value)
-      return native_record_value<typename T::value_type>();
+      return supports_native_record_value<typename T::value_type>();
     else if constexpr (std::same_as<T, std::string> || std::same_as<T, bool>)
       return true;
     else if constexpr (std::integral<T>)
@@ -414,15 +425,16 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     else if constexpr (std::floating_point<T>)
       return std::same_as<T, float> || std::same_as<T, double>;
     else if constexpr (requires { typename T::value_type; })
-      return native_record_value<typename T::value_type>();
+      return supports_native_record_value<typename T::value_type>();
     else
       return false;
   }
   template <class F>
-  static consteval bool record_supported() {
+  static consteval bool supports_native_record_field() {
     using Field = ::hosq::detail::record_encode::record_field_t<F>;
     return is_safe_plain_key(Field::key_literal.view()) &&
-           native_record_value<typename Field::value_type::storage_type>();
+           supports_native_record_value<
+               typename Field::value_type::storage_type>();
   }
   // The caller reserves at least 32 bytes. A fixed-width store avoids a
   // variable-length memcpy for each member and sequence item; surplus spaces

@@ -41,8 +41,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 
   template <class Row>
   auto contains_record_output(std::span<const Row> rows) const noexcept -> bool {
-    return ::hosq::detail::binary_record::Cursor<Writer>::contains_output(*this,
-                                                                          rows);
+    return ::hosq::detail::record_encode::rows_contain_output(this->output_,
+                                                              rows);
   }
   template <class Row>
     requires(MaxOutput == std::numeric_limits<std::size_t>::max() &&

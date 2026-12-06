@@ -911,21 +911,6 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
                0;
   }
 
-  template <class Ctx, class Value>
-  static HOSQ_COLD_NOINLINE auto decode_projected_value(Value& val,
-                                                        Reader& reader, State& s)
-      -> bool {
-    if (!reader.next_token(s)) return false;
-    if constexpr (std::is_void_v<typename Value::storage_type>) {
-      Ctx ctx{reader, s};
-      val.decode(ctx);
-    } else {
-      Ctx ctx{val.value(), reader, s};
-      val.decode(ctx);
-    }
-    return !s.failure;
-  }
-
   template <bool SkipUnknown = true, class... Entries,
             class Mark = meta::detail::no_commit>
   auto decode_projection_members(std::tuple<Entries&...>& entries,
@@ -956,7 +941,8 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
         }
         s.pos = static_cast<std::size_t>(p - base);
         s.frames.back().set_remaining(rem + 1);
-        if (!decode_projected_value<Ctx>(val, reader, s)) {
+        if (!::hosq::detail::decode_binary_member_with_token_reader<Ctx>(
+                val, reader, s)) {
           ok = false;
           return;
         }
@@ -1058,8 +1044,8 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
     std::uint64_t rem = s.frames.back().count();
     const std::size_t depth = s.frames.size();
     std::size_t consumed = 0;
-    auto take_native = [&]<class Entry>(Entry& entry)
-                           HOSQ_ALWAYS_INLINE_ATTR -> bool {
+    auto read_next_declared_member = [&]<class Entry>(Entry& entry)
+                                         HOSQ_ALWAYS_INLINE_ATTR -> bool {
       using RawEntry = std::remove_cvref_t<Entry>;
       if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
         constexpr auto key = RawEntry::key_literal.view();
@@ -1101,7 +1087,10 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
     bool complete = false;
     if (rem >= 2 * sizeof...(Entries)) {
       complete = std::apply(
-          [&](auto&... entry) { return (take_native(entry) && ...); }, entries);
+          [&](auto&... entry) {
+            return (read_next_declared_member(entry) && ...);
+          },
+          entries);
       rem -= 2 * consumed;
     }
     if (prefix) *prefix = consumed;
