@@ -40,45 +40,82 @@ inline void append_utf8(std::string& text, std::uint32_t code) {
 // Unicode, multiline continuation and precise diagnostics.
 constexpr auto short_escape(char c) -> char {
   switch (c) {
-    case 'b': return '\b';
-    case 't': return '\t';
-    case 'n': return '\n';
-    case 'f': return '\f';
-    case 'r': return '\r';
-    case '"': return '"';
-    case '\\': return '\\';
-    default: return 0;
+    case 'b':
+      return '\b';
+    case 't':
+      return '\t';
+    case 'n':
+      return '\n';
+    case 'f':
+      return '\f';
+    case 'r':
+      return '\r';
+    case '"':
+      return '"';
+    case '\\':
+      return '\\';
+    default:
+      return 0;
   }
 }
 
 // Shared JSON/TOML sentinels cover the common one-line basic string. Copy
 // the original span on plain strings; copy contiguous runs between escapes.
+// When output is null, validates and advances the cursor without copying.
 // Other TOML escapes, multiline forms and exact diagnostics stay in parse.
-inline auto try_basic_string(Cursor& cursor, std::string& output) -> bool {
+inline auto try_basic_string(Cursor& cursor, std::string* output) -> bool {
   const auto start = cursor.pos;
   const auto input = cursor.input;
-  if (input[start] != '"' || input.substr(start, 3) == "\"\"\"") return false;
+  if (start >= input.size() || input[start] != '"' ||
+      input.substr(start, 3) == "\"\"\"")
+    return false;
   auto p = start + 1;
-  const auto plain = json::string_codec::copyable_prefix<true>(input.substr(p));
+  const auto plain = json::string_codec::find_plain_utf8_prefix_simd(
+      input.data() + p, input.size() - p);
   p += plain;
   if (p == input.size()) return false;
   if (input[p] == '"') {
-    output.append(input.data() + start + 1, plain);
+    if (output) output->append(input.data() + start + 1, plain);
     cursor.token = {start + 1, plain, TokenType::Scalar, 0};
     cursor.pos = p + 1;
     cursor.verbatim = true;
     return true;
   }
-  const auto previous = output.size();
-  char chunk[256];
+  if (!output) {
+    bool escaped = false;
+    while (p < input.size()) {
+      const unsigned char c = static_cast<unsigned char>(input[p++]);
+      if (c == '"') {
+        cursor.token = {start + 1, p - start - 2, TokenType::Scalar, 0};
+        cursor.pos = p;
+        cursor.verbatim = !escaped;
+        return true;
+      }
+      if (c == '\\') {
+        if (p == input.size()) return false;
+        if (!short_escape(input[p])) return false;
+        ++p;
+        escaped = true;
+        p += json::string_codec::find_plain_utf8_prefix_simd(input.data() + p,
+                                                             input.size() - p);
+      } else if (!((c >= 0x20 && c != 0x7f) || c == '\t')) {
+        return false;
+      }
+    }
+    return false;
+  }
+  const auto previous = output->size();
+  // Keep below 4 KiB to avoid stack-probe overhead on Darwin while batching
+  // appends on long escaped strings.
+  char chunk[2048];
   auto* dst = chunk;
   bool escaped = false;
   const auto flush = [&] {
-    output.append(chunk, static_cast<std::size_t>(dst - chunk));
+    output->append(chunk, static_cast<std::size_t>(dst - chunk));
     dst = chunk;
   };
   if (plain > sizeof(chunk)) {
-    output.append(input.data() + start + 1, plain);
+    output->append(input.data() + start + 1, plain);
   } else {
     std::memcpy(dst, input.data() + start + 1, plain);
     dst += plain;
@@ -100,20 +137,30 @@ inline auto try_basic_string(Cursor& cursor, std::string& output) -> bool {
       ++p;
       *dst++ = value;
       escaped = true;
-      const auto room = static_cast<std::size_t>(chunk + sizeof(chunk) - dst);
-      if (room >= 16 && input.size() - p >= 16) {
-        const auto scan = input.substr(p, room);
-        const auto run = json::string_codec::copyable_prefix<true>(scan);
-        std::memcpy(dst, scan.data(), run);
+      auto room = static_cast<std::size_t>(chunk + sizeof(chunk) - dst);
+      if (room < 16) {
+        flush();
+        room = sizeof(chunk);
+      }
+      const auto avail = std::min(room, input.size() - p);
+      if (avail != 0) {
+        const auto run = json::string_codec::find_plain_utf8_prefix_simd(
+            input.data() + p, avail);
+        std::memcpy(dst, input.data() + p, run);
         dst += run;
         p += run;
       }
     } else if ((c >= 0x20 && c != 0x7f) || c == '\t') {
       *dst++ = static_cast<char>(c);
-    } else break;
+    } else
+      break;
   }
-  output.resize(previous);
+  output->resize(previous);
   return false;
+}
+
+inline auto try_basic_string(Cursor& cursor, std::string& output) -> bool {
+  return try_basic_string(cursor, &output);
 }
 
 // TOML string syntax shared by tokenization and owned string decoding.
@@ -237,7 +284,8 @@ inline auto parse(Cursor& cursor, std::string* decoded = nullptr,
         if (decoded) append_utf8(*decoded, code);
       } else {
         const auto value = short_escape(escape);
-        if (!value) return fail(ErrorCode::invalid_escape, "invalid TOML escape");
+        if (!value)
+          return fail(ErrorCode::invalid_escape, "invalid TOML escape");
         if (decoded) *decoded += value;
       }
     } else if (decoded)

@@ -78,6 +78,16 @@ inline auto scan_plain_block(const char* input) {
   return vorrq_u8(outside, quoted);
 }
 
+inline auto scan_plain_utf8_block(const char* input) {
+  const auto bytes = vld1q_u8(reinterpret_cast<const std::uint8_t*>(input));
+  // Quote, backslash and DEL have distinct low nibbles; 0x00 is covered by <
+  // 0x20.
+  constexpr uint8x16_t escapes = {0, 0, '"', 0, 0,    0, 0, 0,
+                                  0, 0, 0,   0, '\\', 0, 0, 0x7f};
+  const auto cand = vqtbl1q_u8(escapes, vandq_u8(bytes, vdupq_n_u8(15)));
+  return vorrq_u8(vcltq_u8(bytes, vdupq_n_u8(0x20)), vceqq_u8(bytes, cand));
+}
+
 inline auto copy_record_block(char* output, const char* input) {
   const auto bytes = vld1q_u8(reinterpret_cast<const std::uint8_t*>(input));
   const auto outside =
@@ -106,6 +116,19 @@ inline auto scan_plain_block(const char* input) -> std::uint32_t {
   const auto slash = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('\\'));
   const auto special = _mm_or_si128(_mm_or_si128(low_or_non_ascii, del),
                                     _mm_or_si128(quote, slash));
+  return static_cast<std::uint32_t>(_mm_movemask_epi8(special));
+}
+
+inline auto scan_plain_utf8_block(const char* input) -> std::uint32_t {
+  const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(input));
+  const auto zero = _mm_setzero_si128();
+  const auto c0 = _mm_andnot_si128(_mm_cmpgt_epi8(zero, bytes),
+                                   _mm_cmplt_epi8(bytes, _mm_set1_epi8(0x20)));
+  const auto del = _mm_cmpeq_epi8(bytes, _mm_set1_epi8(0x7f));
+  const auto quote = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('"'));
+  const auto slash = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('\\'));
+  const auto special =
+      _mm_or_si128(_mm_or_si128(c0, del), _mm_or_si128(quote, slash));
   return static_cast<std::uint32_t>(_mm_movemask_epi8(special));
 }
 
@@ -150,6 +173,43 @@ inline auto first_special_byte(std::array<std::uint64_t, 2> flags)
   return (flags[0] ? 0 : 8) + zeros / 8;
 }
 #endif
+
+// Fast SIMD scan for the first byte requiring escaping in already-validated
+// UTF-8 text (stops at < 0x20, '"', '\\', 0x7f; skips non-ASCII >= 0x80).
+inline auto find_plain_utf8_prefix_simd(const char* data,
+                                        std::size_t size) noexcept
+    -> std::size_t {
+  std::size_t i = 0;
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+  for (; size - i >= 64; i += 64) {
+    const auto f0 = scan_plain_utf8_block(data + i);
+    const auto f1 = scan_plain_utf8_block(data + i + 16);
+    const auto f2 = scan_plain_utf8_block(data + i + 32);
+    const auto f3 = scan_plain_utf8_block(data + i + 48);
+    if (has_special_byte(vorrq_u8(vorrq_u8(f0, f1), vorrq_u8(f2, f3)))) {
+      if (has_special_byte(f0)) return i + first_special_byte(f0);
+      if (has_special_byte(f1)) return i + 16 + first_special_byte(f1);
+      if (has_special_byte(f2)) return i + 32 + first_special_byte(f2);
+      return i + 48 + first_special_byte(f3);
+    }
+  }
+  for (; size - i >= 16; i += 16) {
+    const auto flags = scan_plain_utf8_block(data + i);
+    if (has_special_byte(flags)) return i + first_special_byte(flags);
+  }
+#elif defined(__SSE2__)
+  for (; size - i >= 16; i += 16) {
+    const auto flags = scan_plain_utf8_block(data + i);
+    if (flags != 0) return i + first_special_byte(flags);
+  }
+#else
+  return copyable_prefix<true>({data, size});
+#endif
+  while (i < size &&
+         !needs_escape_or_validation<true>(static_cast<unsigned char>(data[i])))
+    ++i;
+  return i;
+}
 
 // Fast SIMD scan for the first byte requiring escape or UTF-8 validation.
 // When ShortHint is true (e.g. object keys), avoid the horizontal reduction on
@@ -210,7 +270,7 @@ inline auto copy_record_prefix(char* output, std::string_view text)
   }
 #endif
   if (text.size() - i >= width && (std::endian::native == std::endian::little ||
-                               std::endian::native == std::endian::big)) {
+                                   std::endian::native == std::endian::big)) {
     for (;;) {
       const auto flags = copy_record_block(output + i, text.data() + i);
       if (has_special_byte(flags)) return i + first_special_byte(flags);
@@ -607,9 +667,17 @@ inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
 // A chunk boundary can land inside a UTF-8 sequence; leave those bytes
 // to the next iteration. Invalid input falls back to the scalar decoder.
 [[gnu::noinline]] inline auto copy_multibyte_run(const char* first,
-                                               std::size_t room,
-                                               char* dst) -> std::size_t {
-  auto size = copyable_prefix<true>({first, room});
+                                                 std::size_t room, char* dst)
+    -> std::size_t {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+  if (room >= 128) {
+    if (const auto count =
+            ::hosq::detail::copy_utf8_interval_prefix<true>({first, room}, dst))
+      return count;
+    return ::hosq::detail::copy_plain_utf8_prefix({first, room}, dst);
+  }
+#endif
+  auto size = find_plain_utf8_prefix_simd(first, room);
   if (size == room) {
     // The caller guarantees one more input byte.
     while (size != 0 && (static_cast<unsigned char>(first[size]) & 0xc0) == 0x80)
@@ -631,11 +699,8 @@ inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
 // validated decoder. Only the end condition differs: quote or known length.
 template <bool Quoted, class Output>
 inline auto read_escaped_string(const char* start, const char* p,
-                                const char* end, Output& out) -> const
-    char* {
-  // The quoted path also handles long owned values. The larger staging
-  // window reduces string growth and lets each block copy run longer.
-  // Keep the smaller buffer for already delimited scalar bodies.
+                                const char* end, Output& out) -> const char* {
+  // Keep the staging buffer below 4 KiB to avoid stack-probe calls on Darwin.
   char buffer[Quoted ? 2048 : 384];
   char* const limit = buffer + sizeof(buffer) - 4;
   char* dst = buffer;
