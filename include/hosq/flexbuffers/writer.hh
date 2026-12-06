@@ -136,8 +136,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if (!this->ready() || !check_string_size(value.size()) || !before_value())
       return false;
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
-    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
-     (defined(__x86_64__) && defined(__AVX2__)))
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE)
     const bool is_key =
         depth_ != 0 && frames_[depth_ - 1].map && frames_[depth_ - 1].key;
     if (!is_key && !this->aliases_output(value)) [[likely]] {
@@ -412,8 +411,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
-    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
-     (defined(__x86_64__) && defined(__AVX2__)))
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE)
   auto write_string_value_fused(std::string_view sv) -> bool {
     const BitWidth bw = detail::width_u(sv.size());
     const std::size_t w = detail::byte_width(bw);
@@ -432,11 +430,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
           store_le_raw(dst, sv.size(), w);
           dst += w;
           if (!sv.empty()) {
-#if defined(__aarch64__) && defined(__ARM_NEON)
             constexpr std::size_t kFusedMin = 64;
-#else
-            constexpr std::size_t kFusedMin = 1024;
-#endif
             if (sv.size() >= kFusedMin) {
               valid = ::hosq::detail::copy_valid_long_binary_utf8(sv, dst);
             } else {
