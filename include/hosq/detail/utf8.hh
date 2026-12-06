@@ -8,6 +8,8 @@
 #include <string_view>
 #include <type_traits>
 
+#include "hosq/detail/compiler.hh"
+
 #if defined(__aarch64__) && defined(__ARM_NEON)
 #include <arm_neon.h>
 #elif defined(__x86_64__) && defined(__AVX2__)
@@ -121,10 +123,140 @@ inline auto valid_utf8_blocks(std::string_view input,
   return vmaxvq_u8(errors) == 0;
 }
 
+// The leader class fixes the number of following continuation bytes. Some
+// leaders also constrain the first continuation (overlongs, surrogates and
+// U+10FFFF). The Cartesian product of these intervals contains only valid
+// UTF-8.
+template <bool PlainText>
+struct Utf8Intervals {
+  std::array<uint8_t, 16> low{}, span{};
+  size_t stride = 0;
+  explicit Utf8Intervals(const uint8_t* src) noexcept {
+    // Unused overlapping lanes impose no requirement. The next block
+    // overwrites them; callers must publish only the returned prefix.
+    span.fill(255);
+    auto put = [&](unsigned low_byte, unsigned high_byte) {
+      low[stride] = low_byte;
+      span[stride++] = high_byte - low_byte;
+    };
+    while (stride < 16) {
+      const unsigned x = src[stride];
+      if (x < 128) {
+        if constexpr (PlainText) {
+          if (x < 0x20 || x == '"' || x == '\\' || x == 0x7f) {
+            stride = 0;
+            return;
+          }
+          if (x < 0x22)
+            put(0x20, 0x21);
+          else if (x < 0x5c)
+            put(0x23, 0x5b);
+          else
+            put(0x5d, 0x7e);
+        } else {
+          put(0, 127);
+        }
+        continue;
+      }
+      const unsigned n = x < 0xc2    ? 0
+                         : x < 0xe0  ? 2
+                         : x < 0xf0  ? 3
+                         : x <= 0xf4 ? 4
+                                     : 0;
+      if (!n) {
+        stride = 0;
+        return;
+      }
+      if (stride + n > 16) break;
+      unsigned lo2 = 0x80, hi2 = 0xbf;
+      if (n == 2)
+        put(0xc2, 0xdf);
+      else if (x == 0xe0) {
+        put(0xe0, 0xec);
+        lo2 = 0xa0;
+      } else if (x <= 0xec)
+        put(0xe1, 0xec);
+      else if (x == 0xed) {
+        put(0xe1, 0xef);
+        hi2 = 0x9f;
+      } else if (x <= 0xef)
+        put(0xee, 0xef);
+      else if (x == 0xf0) {
+        put(0xf0, 0xf3);
+        lo2 = 0x90;
+      } else if (x <= 0xf3)
+        put(0xf1, 0xf3);
+      else {
+        put(0xf1, 0xf4);
+        hi2 = 0x8f;
+      }
+      put(lo2, hi2);
+      for (unsigned i = 2; i < n; ++i) put(0x80, 0xbf);
+    }
+  }
+};
+
+// Check every byte against locally inferred UTF-8 ranges, never against
+// literal input bytes. A block outside the ranges may still be valid; return
+// the last certified character boundary so the general validator can resume.
+template <bool PlainText = false>
+[[gnu::noinline]] inline auto copy_utf8_interval_prefix(std::string_view in,
+                                                        char* out) noexcept
+    -> std::size_t {
+  const auto* s = reinterpret_cast<const uint8_t*>(in.data());
+  if (in.size() < 128) return 0;
+  uint8_t high = 0;
+  for (unsigned j = 0; j < 16; ++j) high |= s[j];
+  if (high < 128) return 0;
+  // A partial character at lane 16 is excluded; the next block starts
+  // at its lead byte. Avoid constructing bounds for irregular text.
+  size_t guess = 16;
+  while (guess > 12 && (s[guess] & 0xc0) == 0x80) --guess;
+  uint8_t changed = 0;
+  for (unsigned j = 0; j < 16; ++j) changed |= s[j] ^ s[j + guess];
+  if (changed & 0xc0) return 0;
+  const Utf8Intervals<PlainText> desc(s);
+  const auto k = desc.stride;
+  if (!k) return 0;
+  const auto scan =
+      [&]<std::size_t K>(std::size_t step) HOSQ_ALWAYS_INLINE_ATTR {
+        if constexpr (K) step = K;
+        std::size_t i = 0;
+        for (; in.size() - i >= 3 * step + 16; i += 4 * step) {
+          std::array<std::uint8_t, 16> a, b, c, d;
+          std::memcpy(a.data(), s + i, 16);
+          std::memcpy(b.data(), s + i + step, 16);
+          std::memcpy(c.data(), s + i + 2 * step, 16);
+          std::memcpy(d.data(), s + i + 3 * step, 16);
+          std::uint8_t mismatch = 0;
+          for (std::size_t lane = 0; lane < 16; ++lane) {
+            const auto lo = desc.low[lane];
+            const auto delta = [lo](std::uint8_t x) {
+              return static_cast<std::uint8_t>(x - lo);
+            };
+            const auto ab = std::max(delta(a[lane]), delta(b[lane]));
+            const auto cd = std::max(delta(c[lane]), delta(d[lane]));
+            mismatch |=
+                static_cast<std::uint8_t>(std::max(ab, cd) > desc.span[lane]);
+          }
+          if (mismatch) break;
+          auto* dest = out + i;
+          std::memcpy(dest, a.data(), 16);
+          std::memcpy(dest + step, b.data(), 16);
+          std::memcpy(dest + 2 * step, c.data(), 16);
+          std::memcpy(dest + 3 * step, d.data(), 16);
+        }
+        return i;
+      };
+  const auto i = k == 16 ? scan.template operator()<16>(16)
+                         : scan.template operator()<0>(k);
+  return i;
+}
+
 // Copy validated, unescaped text into the writer's unpublished window.
 // Returns a character-aligned prefix on failure. The caller resumes with the
 // ordinary encoder; a late quote does not replay the complete string.
-// Input is at least 1024 bytes and the destination does not overlap it.
+// Input is at least 128 bytes and the destination does not overlap it.
 inline auto copy_plain_utf8_prefix(std::string_view input, char* out) noexcept
     -> std::size_t {
   using V = uint8x16_t;
@@ -269,6 +401,11 @@ inline auto copy_valid_long_binary_utf8(std::string_view input,
     vst1q_u8(dst + 32, c);
     vst1q_u8(dst + 48, d);
   }
+  // Leave a full block for the ordinary validator even if the remainder
+  // after the certified prefix is shorter than its vector width.
+  const auto rest = input.size() - i;
+  if (rest >= 144)
+    i += copy_utf8_interval_prefix(input.substr(i, rest - 16), output + i);
   return valid_utf8_blocks<true>(input.substr(i), output + i);
 }
 #endif

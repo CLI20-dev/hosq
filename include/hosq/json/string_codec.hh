@@ -520,7 +520,13 @@ inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room
   // while copying; the ordinary encoder resumes at the first unproven character.
   if (tail.size() >= 1024 && tail.size() <= room &&
       static_cast<unsigned char>(tail.front()) >= 0x80) {
-    const auto done = ::hosq::detail::copy_plain_utf8_prefix(tail, out);
+    const auto certified =
+        ::hosq::detail::copy_utf8_interval_prefix<true>(tail, out);
+    const auto rest = tail.substr(certified);
+    const auto done =
+        certified + (rest.size() >= 128 ? ::hosq::detail::copy_plain_utf8_prefix(
+                                              rest, out + certified)
+                                        : 0);
     out += done;
     if (done == tail.size()) return out;
     room -= done;
