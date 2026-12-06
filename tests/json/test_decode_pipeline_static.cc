@@ -3,7 +3,7 @@
 #include <vector>
 
 #include "hosq/detail/pipeline_analysis.hh"
-#include "hosq/json/fast_reader.hh"
+#include "hosq/json/reader.hh"
 #include "hosq/json/simple_reader.hh"
 
 namespace {

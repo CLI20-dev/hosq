@@ -15,7 +15,7 @@
 #endif
 
 #include "hosq/hosq.hh"
-#include "hosq/json/fast_reader.hh"
+#include "hosq/json/reader.hh"
 
 namespace array_view_test {
 

@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "hosq/hosq.hh"
-#include "hosq/json/fast_reader.hh"
+#include "hosq/json/reader.hh"
 
 static_assert(YYJSON_VERSION_MAJOR == 0 && YYJSON_VERSION_MINOR == 12 &&
               YYJSON_VERSION_PATCH == 0);

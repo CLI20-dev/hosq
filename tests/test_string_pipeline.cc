@@ -7,7 +7,7 @@
 #include "hosq/bson/reader.hh"
 #include "hosq/bson/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/fast_reader.hh"
+#include "hosq/json/reader.hh"
 #include "hosq/json/simple_reader.hh"
 #include "hosq/msgpack/reader.hh"
 #include "hosq/toml/reader.hh"
@@ -87,6 +87,43 @@ TEST(StringPipeline, TomlConversionPreservesTheSecondInitialMultilineNewline) {
       decode_into<toml::Reader<>>(converted, "value = \"\"\"\n\na\\nb\"\"\"")
           .is_ok());
   EXPECT_EQ(*converted.value, "\na\nb");
+}
+
+TEST(StringPipeline, NativeRecordStringsDecodeLongRunsBetweenEscapes) {
+  struct Row {
+    types::Try<types::String<"name">> name;
+    types::Try<types::Int64<"id">> id;
+  };
+  struct Doc {
+    types::Array<"records", Elem<scan::object | decode::to<Row> | store::assign,
+                                encode::value>> records;
+  };
+
+  std::string body;
+  std::string expected;
+  for (std::size_t i = 0; i < 64; ++i) {
+    const auto plain = std::string(33 + i, 'a');
+    body += plain + R"(\n\"\\\t\b\f\r\u0061)";
+    expected += plain + "\n\"\\\t\b\f\ra";
+  }
+  for (int i = 0; i < 512; ++i) {
+    body += "観!";
+    expected += "観!";
+  }
+
+  const auto json_input = "{\"records\":[{\"name\":\"" + body + "\",\"id\":9}]}";
+  const auto toml_input = "records = [{ name = \"" + body + "\", id = 9 }]\n";
+  Doc json;
+  ASSERT_TRUE(parse<hosq::json::Reader<>>(json, json_input).is_ok());
+  ASSERT_EQ(json.records->value().size(), 1u);
+  EXPECT_EQ(json.records->value().front().name->value(), expected);
+  EXPECT_EQ(json.records->value().front().id->value(), 9);
+
+  Doc toml;
+  ASSERT_TRUE(parse<hosq::toml::Reader<>>(toml, toml_input).is_ok());
+  ASSERT_EQ(toml.records->value().size(), 1u);
+  EXPECT_EQ(toml.records->value().front().name->value(), expected);
+  EXPECT_EQ(toml.records->value().front().id->value(), 9);
 }
 
 TEST(StringPipeline, JsonConversionIsANoopForMessagePackAndBson) {

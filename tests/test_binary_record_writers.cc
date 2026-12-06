@@ -1,0 +1,236 @@
+#include <gtest/gtest.h>
+
+#include "hosq/cbor/writer.hh"
+#include "hosq/hosq.hh"
+#include "hosq/msgpack/writer.hh"
+#include "hosq/types.hh"
+
+namespace {
+using namespace hosq;
+template <template <std::size_t, std::size_t> class Writer>
+void check_record_writer() {
+  constexpr auto unlimited = std::numeric_limits<std::size_t>::max();
+  struct Row {
+    types::String<"s", types::alias<"old">> text;
+    types::Bool<"flag"> flag;
+    types::Array<"v", types::value::Float64> samples;
+    types::Array<"n", types::value::Int64> numbers;
+  };
+  using Pipe = std::remove_cv_t<decltype(encode::value)>;
+  static_assert(
+      detail::record_encode::is_record<Writer<64, unlimited>, Row, true>());
+  const auto run = []<class W>(auto& rows, std::string& out, bool native) {
+    W w(out);
+    if (native)
+      ext::EncodePipeline<W, Pipe>::encode(rows, w);
+    else
+      (void)detail::encode_native_value(rows, w);
+    if (!w.error()) (void)w.write({0, TokenType::End, 0});
+    return w.error();
+  };
+  for (std::size_t n :
+       {0u, 1u, 15u, 16u, 31u, 32u, 255u, 256u, 4070u, 4095u, 4096u, 4097u,
+        65536u}) {
+    std::vector<Row> rows(4);
+    *rows[1].text = std::string(n, 'x');
+    *rows[1].flag = false;
+    (*rows[2].numbers).emplace();
+    *rows[2].samples =
+        std::vector<double>{-0.0, std::numeric_limits<double>::infinity()};
+    *rows[3].numbers =
+        std::vector<std::int64_t>{-129, -33, 128, INT64_MIN, INT64_MAX};
+    *rows[3].text = "end";
+    auto check = [&]<class W>() {
+      std::string fast, ref;
+      auto f = run.template operator()<W>(rows, fast, true);
+      auto r = run.template operator()<W>(rows, ref, false);
+      EXPECT_EQ(fast, ref);
+      EXPECT_EQ(f.code, r.code);
+      EXPECT_EQ(f.offset, r.offset);
+      EXPECT_EQ(f.detail, r.detail);
+      EXPECT_EQ(f.path, r.path);
+    };
+    check.template operator()<Writer<64, unlimited>>();
+    check.template operator()<Writer<2, unlimited>>();
+    check.template operator()<Writer<64, 20>>();
+    *rows[3].text = std::string("bad") + static_cast<char>(0xff);
+    check.template operator()<Writer<64, unlimited>>();
+  }
+  std::vector<Row> rows(2);
+  *rows[0].text = "alias";
+  *rows[1].text = "other";
+  auto original = rows;
+  std::string snapshot = **rows[0].text;
+  auto ref =
+      run.template operator()<Writer<64, unlimited>>(original, snapshot, false);
+  auto result =
+      run.template operator()<Writer<64, unlimited>>(rows, **rows[0].text, true);
+  EXPECT_EQ(result.code, ref.code);
+  EXPECT_EQ(**rows[0].text, snapshot);
+}
+
+TEST(BinaryRecordWriter, SmallTextValidatesEveryByteBeforePublishingTheRow) {
+  struct Row { types::String<"s"> text; };
+  const auto check = []<class W>(const std::string& input) {
+    std::vector<Row> rows(1);
+    *rows[0].text = input;
+    std::string batch, normal;
+    W a(batch), b(normal);
+    ext::EncodePipeline<W, std::remove_cv_t<decltype(encode::value)>>::encode(rows, a);
+    (void)detail::encode_native_value(rows, b);
+    if (!a.error()) (void)a.write({0, TokenType::End, 0});
+    if (!b.error()) (void)b.write({0, TokenType::End, 0});
+    EXPECT_EQ(batch, normal); EXPECT_EQ(a.error().code, b.error().code);
+    EXPECT_EQ(a.error().offset, b.error().offset); EXPECT_EQ(a.error().path, b.error().path);
+  };
+  for (std::size_t n = 0; n <= 33; ++n) {
+    std::string input(n, 'a');
+    for (std::size_t i = 0; i <= n; ++i) {
+      for (auto insertion : {std::string{}, std::string("\xcc\x81"),
+                             std::string("\xf0\x90\x80\x80"), std::string("\xff"),
+                             std::string("\xe2\x80")}) {
+        auto text = input; text.insert(i, insertion);
+        check.template operator()<msgpack::Writer<>>(text);
+        check.template operator()<cbor::Writer<>>(text);
+      }
+    }
+  }
+}
+
+TEST(BinaryRecordWriter, MessagePackStagingAndDiagnostics) {
+  check_record_writer<msgpack::Writer>();
+}
+TEST(BinaryRecordWriter, CborStagingAndDiagnostics) {
+  check_record_writer<cbor::Writer>();
+}
+TEST(BinaryRecordWriter, KnownArrayHeaderReplaysFailuresAtTheOriginalOffset) {
+  struct Row {
+    types::String<"text"> text;
+  };
+  using Pipe = std::remove_cv_t<decltype(encode::value)>;
+  const auto check = []<class Writer>() {
+    const auto encode = [](auto& rows, std::size_t prefix, bool specialized) {
+      std::string out = "existing output";
+      Writer writer(out);
+      if (prefix) {
+        (void)writer.write({0, TokenType::ArrayBegin, 0});
+        (void)writer.write_string(std::string(prefix, 'p'));
+      }
+      if (specialized)
+        ext::EncodePipeline<Writer, Pipe>::encode(rows, writer);
+      else
+        (void)detail::encode_native_value(rows, writer);
+      if (!writer.error() && prefix)
+        (void)writer.write({0, TokenType::ArrayEnd, 0});
+      if (!writer.error()) (void)writer.write({0, TokenType::End, 0});
+      return std::pair(out, writer.error());
+    };
+    for (const auto count : {16u, 24u, 256u}) {
+      std::vector<Row> rows(count);
+      for (auto& row : rows) *row.text = std::string(4096, 'x');
+      for (const auto prefix : {0u, 17u, 4092u, 4096u}) {
+        for (const auto index : {0u, count / 2, count - 1, count}) {
+          if (index < count) (**rows[index].text).back() = static_cast<char>(0xff);
+          const auto [fast, failure] = encode(rows, prefix, true);
+          const auto [reference, expected] = encode(rows, prefix, false);
+          EXPECT_EQ(fast, reference);
+          EXPECT_EQ(failure.code, expected.code);
+          EXPECT_EQ(failure.offset, expected.offset);
+          EXPECT_EQ(failure.detail, expected.detail);
+          EXPECT_EQ(failure.path, expected.path);
+          if (index < count) (**rows[index].text).back() = 'x';
+        }
+      }
+    }
+  };
+  check.template operator()<cbor::Writer<>>();
+  check.template operator()<msgpack::Writer<>>();
+}
+TEST(BinaryRecordWriter, LongTextWithTrailingFieldsMatchesScalarAndReplays) {
+  struct Row {
+    types::String<"text"> text;
+    types::Array<"numbers", types::value::Int64> numbers;
+  };
+  using Pipe = std::remove_cv_t<decltype(encode::value)>;
+  const auto check = []<class Writer>() {
+    const auto write = [](const auto& rows, bool specialized) {
+      std::string out = "existing output";
+      Writer writer(out);
+      (void)writer.write({0, TokenType::ArrayBegin, 0});
+      (void)writer.write_string(std::string(4092, 'p'));
+      if (specialized)
+        ext::EncodePipeline<Writer, Pipe>::encode(rows, writer);
+      else
+        (void)detail::encode_native_value(rows, writer);
+      if (!writer.error()) (void)writer.write({0, TokenType::ArrayEnd, 0});
+      if (!writer.error()) (void)writer.write({0, TokenType::End, 0});
+      return std::pair{out, writer.error()};
+    };
+    for (const auto n : {3071u, 3072u, 3968u, 4095u, 4096u, 8192u, 8193u}) {
+      std::vector<Row> rows(32);
+      for (auto& row : rows) {
+        std::string text(n, 'x');
+        text.replace(15, 4, "\xf0\x90\x80\x80");
+        *row.text = std::move(text);
+        *row.numbers = std::vector<std::int64_t>(26, INT64_MAX);
+      }
+      for (const auto bad :
+           {rows.size(), std::size_t{0}, rows.size() / 2, rows.size() - 1}) {
+        SCOPED_TRACE(n);
+        SCOPED_TRACE(bad);
+        if (bad < rows.size()) (**rows[bad].text)[16] = static_cast<char>(0xff);
+        const auto [actual, err] = write(rows, true);
+        const auto [expected, ref] = write(rows, false);
+        EXPECT_EQ(actual, expected);
+        EXPECT_EQ(err.code, ref.code);
+        EXPECT_EQ(err.offset, ref.offset);
+        EXPECT_EQ(err.detail, ref.detail);
+        EXPECT_EQ(err.path, ref.path);
+        EXPECT_EQ(err.code,
+                  bad < rows.size() ? ErrorCode::invalid_utf8 : ErrorCode::ok);
+        if (bad < rows.size()) (**rows[bad].text)[16] = static_cast<char>(0x90);
+      }
+    }
+  };
+  check.template operator()<cbor::Writer<>>();
+  check.template operator()<msgpack::Writer<>>();
+}
+TEST(BinaryRecordWriter, ColdReplayDoesNotReenterTheEnclosingOperation) {
+  struct Row {
+    types::String<"text"> text;
+  };
+  using Pipe = std::remove_cv_t<decltype(encode::value)>;
+  std::vector<Row> rows(32);
+  *rows[0].text = std::string(4096, 'a');
+  *rows[1].text = std::string(4096, 'b') + static_cast<char>(0xff);
+  const auto check = [&]<class Writer>() {
+    std::string out;
+    Writer writer(out);
+    unsigned operations = 0;
+    unsigned locations = 0;
+    const auto location = [&] {
+      ++locations;
+      return PathSegment::field("records");
+    };
+    EXPECT_FALSE(hosq::encode_at(writer, location, [&] {
+      ++operations;
+      ext::EncodePipeline<Writer, Pipe>::encode(rows, writer);
+      return !writer.error();
+    }));
+    EXPECT_FALSE(hosq::encode_at(writer, location, [&] {
+      ++operations;
+      return true;
+    }));
+    EXPECT_EQ(operations, 1u);
+    EXPECT_EQ(locations, 1u);
+    const auto error = writer.error();
+    EXPECT_EQ(error.code, ErrorCode::invalid_utf8);
+    const ErrorPath expected{PathSegment::field("records"),
+                             PathSegment::element(1),
+                             PathSegment::field("text")};
+    EXPECT_EQ(error.path, expected);
+  };
+  check.template operator()<cbor::Writer<>>();
+  check.template operator()<msgpack::Writer<>>();
+}
+}  // namespace

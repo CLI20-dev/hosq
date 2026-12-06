@@ -14,3 +14,25 @@
 #define HOSQ_ALWAYS_INLINE inline
 #define HOSQ_COLD_NOINLINE
 #endif
+
+#if defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__))
+#define HOSQ_X86_AVX2_AVAILABLE 1
+#if defined(__AVX2__)
+#define HOSQ_TARGET_AVX2
+#else
+#define HOSQ_TARGET_AVX2 __attribute__((target("avx2")))
+#endif
+namespace hosq::detail {
+HOSQ_ALWAYS_INLINE auto cpu_supports_avx2() noexcept -> bool {
+#if defined(__AVX2__)
+  return true;
+#else
+  static const bool supported = __builtin_cpu_supports("avx2");
+  return supported;
+#endif
+}
+}  // namespace hosq::detail
+#else
+#define HOSQ_X86_AVX2_AVAILABLE 0
+#define HOSQ_TARGET_AVX2
+#endif

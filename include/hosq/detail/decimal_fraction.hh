@@ -6,6 +6,8 @@
 #include <cstring>
 #include <limits>
 
+#include "hosq/detail/decimal_digits.hh"
+
 namespace hosq::json::compact_detail {
 
 // Adapted from f64_bin_to_dec and write_u64_len_16_to_17_trim in yyjson
@@ -30,14 +32,8 @@ namespace hosq::json::compact_detail {
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-inline constexpr auto digit_table = [] {
-  std::array<char, 200> digits{};
-  for (unsigned i = 0; i < 100; ++i) {
-    digits[i * 2] = static_cast<char>('0' + i / 10);
-    digits[i * 2 + 1] = static_cast<char>('0' + i % 10);
-  }
-  return digits;
-}();
+inline constexpr const auto& digit_table =
+    ::hosq::detail::decimal_digit_pairs;
 
 inline auto write_4_digits(char* out, std::uint32_t group) noexcept -> char* {
   const auto hi = (group * 5243u) >> 19;

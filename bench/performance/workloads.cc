@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "hosq/hosq.hh"
-#include "hosq/json/fast_reader.hh"
+#include "hosq/json/reader.hh"
 
 // Workload definitions require HOSQ declarations above.
 #include "all_fields.inc"

@@ -14,7 +14,7 @@
 
 #include "hosq/decoder.hh"
 #include "hosq/json/detail/validated_value.hh"
-#include "hosq/json/fast_reader.hh"
+#include "hosq/json/reader.hh"
 #include "hosq/pipeline.hh"
 #include "hosq/writer_base.hh"
 
