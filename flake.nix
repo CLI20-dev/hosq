@@ -3,6 +3,7 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    nixpkgs-tidy.url = "github:NixOS/nixpkgs/nixos-26.11";
     flake-parts.url = "github:hercules-ci/flake-parts";
   };
 
@@ -24,12 +25,27 @@
         let
           version = builtins.replaceStrings [ "\n" ] [ "" ] (builtins.readFile ./VERSION);
           clangTools = pkgs.clang-tools.override { enableLibcxx = true; };
+          # Use the released lint tools independently of the compiler used for benchmarks.
+          lintTools =
+            inputs.nixpkgs-tidy.legacyPackages.${pkgs.stdenv.hostPlatform.system}.llvmPackages_23.clang-tools;
+          clangTidy = pkgs.linkFarm "hosq-clang-tidy" (
+            map
+              (name: {
+                name = "bin/${name}";
+                path = "${lintTools}/bin/${name}";
+              })
+              [
+                "clang-tidy"
+                "run-clang-tidy"
+              ]
+          );
           gtest = pkgs.gtest.override { stdenv = pkgs.libcxxStdenv; };
           googleBenchmark = pkgs.gbenchmark.override {
             stdenv = pkgs.libcxxStdenv;
             inherit gtest;
           };
           developmentTools = [
+            clangTidy
             pkgs.llvmPackages.libcxxClang
             clangTools
             pkgs.cmake
@@ -367,6 +383,32 @@
           packages.bench-json = benchJsonBins;
           packages.bench-formats = benchFormatsBins;
 
+          apps.build = {
+            type = "app";
+            program =
+              let
+                # clangd reads CMake's commands without executing the Nix compiler wrapper.
+                includes = [
+                  "${gtest.dev}/include"
+                  "${pkgs.llvmPackages.libcxx.dev}/include/c++/v1"
+                  "$resource_dir/include"
+                ]
+                ++ pkgs.lib.optional pkgs.stdenv.isDarwin "${pkgs.apple-sdk.sdkroot}/usr/include"
+                ++ [ "${pkgs.lib.getDev pkgs.stdenv.cc.libc}/include" ];
+              in
+              toString (
+                pkgs.writeShellScript "build-hosq" ''
+                  set -euo pipefail
+                  resource_dir=$(${pkgs.llvmPackages.libcxxClang}/bin/clang++ -print-resource-dir)
+                  nix develop --command cmake -S . -B build -G Ninja \
+                    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+                    -DCXX_HOSQ_ENABLE_TEST=ON \
+                    ${pkgs.lib.optionalString pkgs.stdenv.isDarwin "-DCMAKE_OSX_SYSROOT=${pkgs.apple-sdk.sdkroot}"} \
+                    "-DCMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES=${pkgs.lib.concatStringsSep ";" includes}"
+                  nix develop --command cmake --build build "$@"
+                ''
+              );
+          };
           apps.bench-json = {
             type = "app";
             program = "${benchJsonApp}/bin/hosq-bench-json";
@@ -381,6 +423,7 @@
             inherit version;
             src = ./.;
             nativeBuildInputs = [
+              clangTidy
               pkgs.llvmPackages.libcxxClang
               clangTools
               pkgs.cmake
