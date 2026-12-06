@@ -134,6 +134,35 @@ TEST(TomlWriterOptimized, StandardEscapesPreserveSpellingAndOutputLimits) {
   EXPECT_EQ(invalid, "\"value\" = ");
 }
 
+// NOLINTNEXTLINE(modernize-use-trailing-return-type)
+TEST(TomlWriterOptimized, RecordArraySnapshotsAliasedOutputBeforeWriting) {
+  struct Row {
+    types::String<"name"> name;
+    types::Int64<"id"> id;
+  };
+  using Element =
+      Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
+  using Pipeline = typename types::value::Array<Element>::encoder_type;
+  for (const auto size : {std::size_t{5}, std::size_t{4096}}) {
+    std::vector<Row> rows(2);
+    *rows[0].id = 1;
+    *rows[1].name = std::string(size, 'x');
+    *rows[1].id = 2;
+    auto& output = rows[1].name->value();
+    auto expected_rows = rows;
+    auto expected = output;
+    toml::Writer writer(output), oracle(expected);
+    begin_value(writer);
+    begin_value(oracle);
+    // Snapshot at entry to the array encoder (the key was already emitted).
+    *expected_rows[1].name = expected;
+    ext::EncodePipeline<decltype(writer), Pipeline>::encode(rows, writer);
+    ASSERT_TRUE(detail::encode_native_value(expected_rows, oracle));
+    EXPECT_FALSE(writer.error());
+    EXPECT_EQ(output, expected);
+  }
+}
+
 // TEST defines its own signature.
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, PackedConstantKeysKeepExactDuplicateChecks) {

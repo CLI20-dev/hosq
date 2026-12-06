@@ -47,10 +47,14 @@ struct EncodeStep : SemanticEncodeStep<W, Step> {
       // Reserving alone must not replace the format's ordinary encoding.
       SemanticEncodeStep<W, Step>::encode(rows, writer);
     } else {
+      // Take the snapshot before array punctuation can change the source,
+      // even on standard libraries without the bounded batch writer.
       if (writer.contains_record_output(values))
         (void)::hosq::detail::encode_native_value(std::vector<Row>(rows), writer);
-      else
+      else if constexpr (requires { writer.write_records(values); })
         writer.write_records(values);
+      else
+        SemanticEncodeStep<W, Step>::encode(rows, writer);
     }
   }
 };
