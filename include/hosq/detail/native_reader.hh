@@ -20,7 +20,7 @@
 #include "hosq/detail/utf8.hh"
 #include "hosq/detail/wire_integer.hh"
 #include "hosq/pipeline.hh"
-#include "hosq/pipeline/detail/typed_number_pipeline.hh"
+#include "hosq/pipeline/detail/typed_pipeline_traits.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/scalar_codec.hh"
 #include "hosq/value_types.hh"
@@ -485,76 +485,6 @@ struct NativeDecodeStringView {
         {ErrorCode::type_mismatch, s.token.offset, "expected string"});
     return {};
   }
-};
-
-}  // namespace hosq::detail
-
-namespace hosq::decode::detail {
-
-struct StringSourceImpl;
-template <class>
-struct ScalarCodecImpl;
-template <Format>
-struct UnescapeStringImpl;
-
-}  // namespace hosq::decode::detail
-
-namespace hosq::validate::detail {
-
-struct Utf8Impl;
-
-}  // namespace hosq::validate::detail
-
-namespace hosq::detail {
-
-template <class>
-struct ConstructFn;
-
-template <class Pipe>
-struct IsOwnedTypedStringPipeline : std::false_type {};
-
-template <auto Scan, auto Src, auto Make, auto JsonUnesc, auto TomlUnesc,
-          auto YamlUnesc, auto Utf8, auto Store>
-  requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
-                        scan::detail::ScanScalar> &&
-           std::same_as<std::remove_cvref_t<decltype(Src)>,
-                        decode::detail::StringSourceImpl> &&
-           std::same_as<std::remove_cvref_t<decltype(Make)>,
-                        ConstructFn<std::string>> &&
-           std::same_as<std::remove_cvref_t<decltype(JsonUnesc)>,
-                        decode::detail::UnescapeStringImpl<Format::json>> &&
-           std::same_as<std::remove_cvref_t<decltype(TomlUnesc)>,
-                        decode::detail::UnescapeStringImpl<Format::toml>> &&
-           std::same_as<std::remove_cvref_t<decltype(YamlUnesc)>,
-                        decode::detail::UnescapeStringImpl<Format::yaml>> &&
-           std::same_as<std::remove_cvref_t<decltype(Utf8)>,
-                        validate::detail::Utf8Impl> &&
-           (std::same_as<std::remove_cvref_t<decltype(Store)>,
-                         store::detail::OnceImpl> ||
-            std::same_as<std::remove_cvref_t<decltype(Store)>,
-                         store::detail::AssignImpl>))
-struct IsOwnedTypedStringPipeline<
-    Pipeline<Scan, Src, Make, JsonUnesc, TomlUnesc, YamlUnesc, Utf8, Store>>
-    : std::true_type {
-  static constexpr bool is_once =
-      std::same_as<std::remove_cvref_t<decltype(Store)>,
-                   store::detail::OnceImpl>;
-};
-
-// The scalar codec and the composed string pipeline have the same checked
-// native read for binary formats. Text readers retain their own escape rules.
-template <class Pipe>
-struct BinaryOwnedStringPipeline : IsOwnedTypedStringPipeline<Pipe> {};
-
-template <auto Scan, auto Codec, auto Store>
-  requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
-                        scan::detail::ScanScalar> &&
-           std::same_as<std::remove_cvref_t<decltype(Codec)>,
-                        decode::detail::ScalarCodecImpl<std::string>> &&
-           std::same_as<std::remove_cvref_t<decltype(Store)>,
-                        store::detail::OnceImpl>)
-struct BinaryOwnedStringPipeline<Pipeline<Scan, Codec, Store>> : std::true_type {
-  static constexpr bool is_once = true;
 };
 
 }  // namespace hosq::detail

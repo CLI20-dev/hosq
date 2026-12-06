@@ -26,7 +26,7 @@ struct Cursor {
   // Bound speculative growth using metadata only; never scan text here.
   template <class T>
   static auto field_bound(const T& v) noexcept -> std::size_t {
-    if constexpr (::hosq::detail::IsEncodeOptional<T>::value)
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>)
       return v ? field_bound(*v) : 0;
     else if constexpr (std::same_as<T, std::string>) {
       if (v.size() > kDirectTextMax) return kDirectRowMax + 1;
@@ -41,7 +41,7 @@ struct Cursor {
 
   template <class T>
   static HOSQ_ALWAYS_INLINE auto is_long_text(const T& v) noexcept -> bool {
-    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
       return v && is_long_text(*v);
     } else if constexpr (std::same_as<T, std::string>) {
       // Near the 4 KiB staging boundary, a trailing field can force a row
@@ -270,7 +270,7 @@ struct Cursor {
   template <bool Direct, class T>
   static HOSQ_ALWAYS_INLINE auto append_record_value(char* out, const char* end,
                                                      const T& v) -> char* {
-    if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
       return v ? append_record_value<Direct>(out, end, *v) : nullptr;
     } else if constexpr (std::same_as<T, bool>) {
       *out++ = static_cast<char>((is_cbor ? 0xf4 : 0xc2) + unsigned(v));

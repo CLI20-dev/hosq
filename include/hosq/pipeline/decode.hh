@@ -27,13 +27,6 @@
 #include "hosq/pipeline.hh"
 #include "hosq/view.hh"
 
-namespace hosq::detail {
-
-template <class T>
-struct ConstructFn;
-
-}  // namespace hosq::detail
-
 namespace hosq::ext {
 
 template <ReaderConcept R>
@@ -233,10 +226,7 @@ struct SkipImpl {
   }
 };
 
-template <class T>
-concept Number = (std::integral<std::remove_cvref_t<T>> &&
-                  !std::same_as<std::remove_cvref_t<T>, bool>) ||
-                 std::floating_point<std::remove_cvref_t<T>>;
+using ::hosq::detail::Number;
 
 template <Number T>
 struct NumberImpl {

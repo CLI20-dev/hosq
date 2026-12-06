@@ -18,18 +18,10 @@ namespace hosq::encode {
 namespace detail {
 
 template <class T>
-struct IsOptional : std::false_type {};
+concept OptionalT =
+    ::hosq::detail::is_specialization_v<std::remove_cvref_t<T>, std::optional>;
 
-template <class T>
-struct IsOptional<std::optional<T>> : std::true_type {};
-
-template <class T>
-concept OptionalT = IsOptional<std::remove_cvref_t<T>>::value;
-
-template <class T>
-concept Number = (std::integral<std::remove_cvref_t<T>> &&
-                  !std::same_as<std::remove_cvref_t<T>, bool>) ||
-                 std::floating_point<std::remove_cvref_t<T>>;
+using ::hosq::detail::Number;
 
 template <Number T>
 struct NumberImpl {
