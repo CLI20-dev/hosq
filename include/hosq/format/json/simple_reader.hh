@@ -655,6 +655,7 @@ class SimpleReader : public ReaderBase<SimpleReader> {
 
 template <>
 struct ReaderTraits<json::SimpleReader> {
+  using direct_collect_reader = json::SimpleReader;
   static constexpr Format format = Format::json;
   static constexpr bool is_binary_format = false;
 };

@@ -146,7 +146,7 @@ using Boolean =
     Elem<scan::scalar | decode::boolean | store::assign, encode::value>;
 
 struct Child {
-  Try<Entry<Key<"n">, Number<int>>> n;
+  Entry<Key<"n">, Number<int>> n;
 };
 
 using ChildValue =
@@ -157,11 +157,11 @@ using Children =
          encode::value>;
 
 struct Record {
-  Try<Entry<Key<"n">, Number<int>>> n;
-  Try<Entry<Key<"text">, Text>> text;
-  Try<Entry<Key<"ok">, Boolean>> ok;
-  Try<Entry<Key<"items">, Children>> items;
-  Try<Entry<Key<"meta">, ChildValue>> meta;
+  Entry<Key<"n">, Number<int>> n;
+  Entry<Key<"text">, Text> text;
+  Entry<Key<"ok">, Boolean> ok;
+  Entry<Key<"items">, Children> items;
+  Entry<Key<"meta">, ChildValue> meta;
 };
 
 auto sample() -> Record {
@@ -704,7 +704,7 @@ TEST(EncodeFormats, SemanticPipelineWorksWithExistingJsonWriter) {
   EXPECT_EQ(strings, "\"a\\n\\\"\\\\\"");
 }
 
-TEST(EncodeFormats, ElemTupleAndTryElemTupleUseExistingArraySchema) {
+TEST(EncodeFormats, ElemTupleUsesArraySchema) {
   struct Pair {
     Number<int> a;
     Number<int> b;
@@ -717,19 +717,6 @@ TEST(EncodeFormats, ElemTupleAndTryElemTupleUseExistingArraySchema) {
   msgpack::Writer writer(out);
   ASSERT_TRUE(encode_into(pair, writer));
   EXPECT_EQ(out, octets({0x92, 1, 2}));
-
-  struct Tried {
-    Try<Number<int>> a;
-    Try<Number<int>> b;
-  };
-
-  Tried tried;
-  tried.a.value() = 3;
-  tried.b.value() = 4;
-  std::string second;
-  msgpack::Writer tw(second);
-  ASSERT_TRUE(encode_into(tried, tw));
-  EXPECT_EQ(second, octets({0x92, 3, 4}));
 }
 
 TEST(MessagePackWriter, IntegerWidthTransitionsMatchSpecification) {
@@ -1027,7 +1014,7 @@ TEST(EncodeFormats, NonFiniteAndExtremeFloatRoundTrips) {
                        -std::numeric_limits<double>::infinity(),
                        std::numeric_limits<double>::quiet_NaN()}) {
     struct FloatDoc {
-      Try<Entry<Key<"x">, Number<double>>> x;
+      Entry<Key<"x">, Number<double>> x;
     };
 
     FloatDoc doc;
@@ -1246,8 +1233,8 @@ TEST(EncodeFormats, ReaderOnlyNoopFieldsCannotSilentlyShiftMemberValues) {
       Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>;
 
   struct Only {
-    Try<Entry<Key<"a">, ReaderOnly>> a;
-    Try<Entry<Key<"b">, ReaderOnly>> b;
+    Entry<Key<"a">, ReaderOnly> a;
+    Entry<Key<"b">, ReaderOnly> b;
   };
 
   Only value;

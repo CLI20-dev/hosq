@@ -28,8 +28,7 @@ template <class T>
   requires(!ElemT<T> && RequiredDecoderAcceptableT<T>)
 struct EntryCodec<T> {
   static constexpr auto decoder = []() -> auto {
-    if constexpr (AsEntryTupleT<T> || AsNamedEntryTupleT<T> ||
-                  AsTryEntryTupleT<T>)
+    if constexpr (ObjectSchemaT<T>)
       return scan::object | decode::to<T> | store::assign;
     else
       return scan::array | decode::to<T> | store::assign;

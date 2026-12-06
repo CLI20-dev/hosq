@@ -1,16 +1,32 @@
 #pragma once
 
+#include <concepts>
 #include <type_traits>
 
 #include "hosq/context.hh"
 #include "hosq/detail/compiler.hh"
 #include "hosq/detail/pipeline_analysis.hh"
 #include "hosq/detail/pipeline_analysis_io.hh"
+#include "hosq/error.hh"
 #include "hosq/pipeline.hh"
+#include "hosq/reader_base.hh"
 
 namespace hosq {
 
 namespace detail {
+
+/// Ordinary execution cannot erase the matching effect, even when a concrete
+/// reader/context changes a pipeline's terminal from its analysis result.
+template <class Element, class Context>
+auto invoke_required_decode(Element& element, Context& ctx) -> ErrorState {
+  static_assert(std::same_as<decltype(element.decode(ctx)), void>,
+                "matching pipelines require a variant candidate");
+  auto& reader = ctx.reader();
+  auto& state = ctx.reader_state();
+  if (const auto error = reader_error(reader, state); error) return error;
+  element.decode(ctx);
+  return reader_error(reader, state);
+}
 
 template <class Pipeline, class T, class Context>
 HOSQ_ALWAYS_INLINE auto invoke_stored_encoder(const T& input, Context& ctx) {

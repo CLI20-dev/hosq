@@ -9,7 +9,7 @@ namespace hosq::decode::detail {
 
 template <class Value>
 struct ExtendedValueImpl {
-  using field_scalar_step = ExtendedValueImpl;
+  using storage_independent_step = ExtendedValueImpl;
   using view_step = ExtendedValueImpl;
   template <class>
   using input_type = ScalarView;

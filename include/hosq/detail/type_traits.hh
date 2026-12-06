@@ -114,42 +114,6 @@ concept AsEntryTupleT = requires(T t) {
   { hosq::detail::as_tuple(t) } -> EntryTupleT;
 };
 
-template <class T>
-struct IsTry : std::false_type {};
-
-template <class T>
-struct IsTry<::hosq::Try<T>> : std::true_type {};
-
-template <class T>
-concept TryT = IsTry<std::remove_cvref_t<T>>::value;
-
-template <class T>
-struct TryBase {};
-
-template <class U>
-struct TryBase<::hosq::Try<U>> {
-  using type = U;
-};
-
-template <class U>
-struct FieldAliases<::hosq::Try<U>> : FieldAliases<U> {};
-
-template <class T>
-using try_base_t = typename TryBase<std::remove_cvref_t<T>>::type;
-
-template <class T, bool = TryT<T>>
-struct EntryBase {
-  using type = std::remove_cvref_t<T>;
-};
-
-template <class T>
-struct EntryBase<T, true> {
-  using type = try_base_t<T>;
-};
-
-template <class T>
-using entry_base_t = typename EntryBase<T>::type;
-
 // Plain named fields describe an object, independently of key order.
 template <class T>
 struct NamedEntryTuple : std::false_type {};
@@ -165,45 +129,8 @@ concept AsNamedEntryTupleT = requires(T& t) {
       std::remove_cvref_t<decltype(hosq::detail::as_tuple(t))>>::value;
 };
 
-// ----------------------------------------------------------------------
-// TryElemTuple
-// ----------------------------------------------------------------------
-template <class Tuple>
-struct TryElemTuple : std::false_type {};
-
-template <class... Ts>
-  requires(sizeof...(Ts) > 0 && (TryT<Ts> && ...))
-struct TryElemTuple<std::tuple<Ts...>>
-    : std::bool_constant<(ElemT<try_base_t<Ts>> && ...)> {};
-
 template <class T>
-concept TryElemTupleT = TryElemTuple<std::remove_cvref_t<T>>::value;
-
-template <class T>
-concept AsTryElemTupleT = requires(T t) {
-  { hosq::detail::as_tuple(t) } -> TryElemTupleT;
-};
-
-// ----------------------------------------------------------------------
-// TryEntryTuple
-// ----------------------------------------------------------------------
-template <class Tuple>
-struct TryEntryTuple : std::false_type {};
-
-template <class... Ts>
-  requires(
-      sizeof...(Ts) > 0 &&
-      ((TryT<Ts> || IsOptionalField<std::remove_cvref_t<Ts>>::value) && ...))
-struct TryEntryTuple<std::tuple<Ts...>>
-    : std::bool_constant<(EntryT<try_base_t<Ts>> && ...)> {};
-
-template <class T>
-concept TryEntryTupleT = TryEntryTuple<std::remove_cvref_t<T>>::value;
-
-template <class T>
-concept AsTryEntryTupleT = requires(T t) {
-  { hosq::detail::as_tuple(t) } -> TryEntryTupleT;
-};
+concept ObjectSchemaT = AsEntryTupleT<T> || AsNamedEntryTupleT<T>;
 
 // ----------------------------------------------------------------------
 // DecoderAcceptableType
@@ -212,8 +139,7 @@ template <class T>
 struct DecoderAcceptableType : std::false_type {};
 
 template <class T>
-  requires(ElemT<T> || AsElemTupleT<T> || AsEntryTupleT<T> ||
-           AsTryElemTupleT<T> || AsTryEntryTupleT<T> || AsNamedEntryTupleT<T>)
+  requires(ElemT<T> || AsElemTupleT<T> || ObjectSchemaT<T>)
 struct DecoderAcceptableType<T> : std::true_type {};
 
 template <class T>
@@ -233,8 +159,7 @@ struct IsMatchResult<MatchResult<T>> : std::true_type {
 template <class T>
 concept MatchResultT = IsMatchResult<std::remove_cvref_t<T>>::value;
 
-// Ordinary decoding must not discard a candidate-selection result. Try
-// aggregates have their own dispatcher; regular leaves/tuples require values.
+// Ordinary decoding must not discard a candidate-selection result.
 template <class E>
 concept RequiredElemT =
     ElemT<E> &&
@@ -261,26 +186,11 @@ consteval auto required_decoder_acceptable() -> bool {
     return []<std::size_t... I>(std::index_sequence<I...>) -> auto {
       return (RequiredElemT<std::tuple_element_t<I, Tuple>> && ...);
     }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
-  } else if constexpr (AsEntryTupleT<T> || AsNamedEntryTupleT<T>) {
+  } else {
     using Tuple = decltype(as_tuple(std::declval<T&>()));
     return []<std::size_t... I>(std::index_sequence<I...>) -> auto {
       return (required_entry_decoder<std::tuple_element_t<I, Tuple>>() && ...);
     }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
-  } else if constexpr (AsTryEntryTupleT<T>) {
-    using Tuple = decltype(as_tuple(std::declval<T&>()));
-    return []<std::size_t... I>(std::index_sequence<I...>) -> auto {
-      return (([]<class F>() -> auto {
-                if constexpr (TryT<F>)
-                  return true;
-                else
-                  return required_entry_decoder<F>();
-              }
-                                    .template operator()<std::remove_cvref_t<
-                                        std::tuple_element_t<I, Tuple>>>()) &&
-              ...);
-    }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
-  } else {
-    return true;  // Try element aggregates explicitly consume matching results.
   }
 }
 

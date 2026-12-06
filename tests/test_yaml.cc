@@ -35,16 +35,15 @@ struct YamlRecord {
 };
 
 struct ProjectedRecord {
-  Try<Entry<Key<"id">,
-            Elem<scan::scalar | decode::number<std::uint64_t> | store::assign,
-                 noop_encoder>>>
+  Entry<Key<"id">,
+        Elem<scan::scalar | decode::number<std::uint64_t> | store::assign,
+             noop_encoder>>
       id;
-  Try<Entry<Key<"name">, Elem<scan::scalar | decode::string_view | store::assign,
-                              noop_encoder>>>
+  Entry<Key<"name">,
+        Elem<scan::scalar | decode::string_view | store::assign, noop_encoder>>
       name;
-  Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
-            Elem<decode::skip, noop_encoder>>>
-      unknown;
+  Optional<"extra", Elem<decode::skip, noop_encoder>> extra;
+  Optional<"ignored", Elem<decode::skip, noop_encoder>> ignored;
 };
 
 TEST(YamlReader, BlockMappingAndNestedSequence) {
@@ -96,8 +95,8 @@ TEST(YamlReader, FlowSyntaxAndQuotedStrings) {
 
 TEST(YamlReader, ShuffledTypedArraysPreserveNumericFallbacks) {
   struct Doc {
-    Try<hosq::Field<"label", types::String>> label;
-    Try<hosq::Field<"nums", types::Array<types::Int64>>> nums;
+    hosq::Default<"label", types::String> label{""};
+    hosq::Field<"nums", types::Array<types::Int64>> nums;
   };
 
   const std::string_view input = R"(
@@ -476,12 +475,13 @@ TEST(YamlReader, ProjectsAnchoredValuesWithTheirOriginalBindings) {
   };
 
   struct Doc {
-    Try<Entry<Key<"result">, Elem<scan::object | decode::to<Row> | store::assign,
-                                  noop_encoder>>>
+    Entry<Key<"result">,
+          Elem<scan::object | decode::to<Row> | store::assign, noop_encoder>>
         result;
-    Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
-              Elem<decode::skip, noop_encoder>>>
-        unknown;
+    Field<"first", Elem<decode::skip, noop_encoder>> first;
+    Field<"row", Elem<decode::skip, noop_encoder>> row;
+    Field<"ignored", Elem<decode::skip, noop_encoder>> ignored;
+    Field<"replacement", Elem<decode::skip, noop_encoder>> replacement;
   };
 
   Doc doc;
@@ -1149,6 +1149,37 @@ TEST(YamlWriter, ConstMemberPrefixMatchesBoundedWriter) {
   }
 }
 
+TEST(YamlWriter, RuntimeKeysPreserveQuotingAndValidateBeforeWriting) {
+  std::string out;
+  yaml::Writer writer(out);
+  writer.write({.length = 0, .type = TokenType::ObjectBegin, .context = 0});
+  for (const auto* key : {"key10000", "_a-0.Z", "true", "FALSE", "ON", "n", "~",
+                          "", "日本", "falsehood"}) {
+    ASSERT_TRUE(writer.write_string(key));
+    ASSERT_TRUE(writer.write_null());
+  }
+  // The newline before the next key can reallocate the aliased input.
+  const auto alias = std::string_view(out).substr(0, 8);
+  ASSERT_TRUE(writer.write_string(alias));
+  ASSERT_TRUE(writer.write_null());
+  const std::string expected =
+      "key10000: null\n_a-0.Z: null\n\"true\": null\n\"FALSE\": null\n"
+      "\"ON\": null\n\"n\": null\n\"~\": null\n\"\": null\n\"日本\": null\n"
+      "falsehood: null\nkey10000: null";
+  ASSERT_EQ(out, expected);
+  ASSERT_FALSE(writer.write_string("valid_prefix\xff"));
+  EXPECT_EQ(writer.error().code, ErrorCode::invalid_utf8);
+  EXPECT_EQ(writer.error().offset, expected.size());
+  EXPECT_EQ(out, expected);
+
+  std::string limited;
+  yaml::Writer<64, 3> bounded(limited);
+  bounded.write({.length = 0, .type = TokenType::ObjectBegin, .context = 0});
+  ASSERT_FALSE(bounded.write_string("abc\xff"));
+  EXPECT_EQ(bounded.error().code, ErrorCode::output_too_large);
+  EXPECT_TRUE(limited.empty());
+}
+
 TEST(YamlWriter, ShortQuotedStringsMatchBoundedWriter) {
   const std::vector<std::string> samples{{},
                                          "ascii",
@@ -1157,9 +1188,9 @@ TEST(YamlWriter, ShortQuotedStringsMatchBoundedWriter) {
                                          "abcdefgh\\ijklmnop",
                                          "abcdefg\nijklmnop",
                                          ("abcdefg\x7f"
-                                         "hij"),
+                                          "hij"),
                                          ("abcdefgh\xe6\x82\x9f"
-                                         "ijklmnop"),
+                                          "ijklmnop"),
                                          std::string(61, 'a'),
                                          std::string(62, 'b'),
                                          std::string(63, 'c')};

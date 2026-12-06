@@ -182,7 +182,7 @@ TEST(ConstEntryJoinedPrefix, ShortPrefixesAreImmutableAndEscapedKeysFallback) {
   EXPECT_EQ(mismatch_error.code, ErrorCode::unknown_member);
 }
 
-TEST(ConstEntryJoinedPrefix, ResolvesUnicodeEscapesBeforeDispatchOrSkip) {
+TEST(ConstEntryJoinedPrefix, ResolvesUnicodeEscapesBeforeDispatch) {
   struct Ordered {
     hosq::Field<"id", types::Int64> id;
   };
@@ -190,18 +190,6 @@ TEST(ConstEntryJoinedPrefix, ResolvesUnicodeEscapesBeforeDispatchOrSkip) {
   Ordered ordered;
   ASSERT_FALSE(parse<json::FastReader<>>(ordered, R"({"\u0069d":11})"));
   EXPECT_EQ(*ordered.id, 11);
-
-  struct Projected {
-    Try<Entry<Key<"id">, JoinedNumber>> id;
-    Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
-              Elem<decode::skip, noop_encoder>>>
-        unknown;
-  };
-
-  Projected projected;
-  ASSERT_FALSE(parse<json::FastReader<>>(
-      projected, R"({"other":0,"i\u0064":12,"more":1})"));
-  EXPECT_EQ(*projected.id, 12);
 
   struct Aliased {
     hosq::Field<"count", types::Int64, types::alias<"😀">> count;

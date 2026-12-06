@@ -28,8 +28,8 @@ auto msgpack_octets(std::initializer_list<unsigned> bytes) -> std::string {
 
 TEST(MessagePackReader, FixstrProjectionResumesAtFirstUnconsumedKey) {
   struct Doc {
-    hosq::Try<hosq::Field<"a", types::String>> a;
-    hosq::Try<hosq::Field<"key", types::Int<int>>> key;
+    hosq::Field<"a", types::String> a;
+    hosq::Field<"key", types::Int<int>> key;
   };
 
   const auto first = msgpack_octets({0xa1, 'a', 0xa1, 'v'});
@@ -159,8 +159,8 @@ TEST(MessagePackReader, LocalIntegerWidthsAndTruncation) {
 
 TEST(MessagePackReader, ShuffledTypedVectorsPreserveSizesAndBounds) {
   struct Payload {
-    hosq::Try<hosq::Field<"label", types::String>> label;
-    hosq::Try<hosq::Field<"values", types::Array<types::Int32>>> values;
+    hosq::Field<"label", types::String> label;
+    hosq::Field<"values", types::Array<types::Int32>> values;
   };
 
   for (const auto length : {0U, 1U, 15U, 16U, 33U}) {
@@ -193,10 +193,11 @@ TEST(MessagePackReader, ShuffledTypedVectorsPreserveSizesAndBounds) {
 
 TEST(MessagePackReader, LargeTypedArrayHasSameValuesAndTypeErrors) {
   struct Payload {
-    hosq::Try<hosq::Field<"values", types::Array<types::Int32>>> values;
+    hosq::Field<"values", types::Array<types::Int32>> values;
   };
 
-  constexpr std::size_t count = (std::size_t{1024} * 1024 / sizeof(std::int32_t)) + 1;
+  constexpr std::size_t count =
+      (std::size_t{1024} * 1024 / sizeof(std::int32_t)) + 1;
   const auto prefix = msgpack_octets({0x81, 0xa6}) + "values" +
                       msgpack_octets({0xdd, 0, 4, 0, 1});
   auto input = prefix + std::string(count, '\x01');
@@ -223,19 +224,19 @@ struct ObserveMsgpackArrayValue {
 
 TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
   struct Typed {
-    hosq::Try<hosq::Field<"label", types::String>> label;
-    hosq::Try<hosq::Field<"values", types::Array<types::Int32>>> values;
+    hosq::Field<"label", types::String> label;
+    hosq::Field<"values", types::Array<types::Int32>> values;
   };
 
   using ObserveItem = decltype(scan::scalar | decode::integer<int> |
                                step<ObserveMsgpackArrayValue>);
 
   struct Custom {
-    hosq::Try<hosq::Field<"label", types::String>> label;
-    hosq::Try<hosq::Entry<
+    hosq::Field<"label", types::String> label;
+    hosq::Entry<
         hosq::Key<"values">,
         Elem<scan::array | decode::collect<ObserveItem{}> | store::assign,
-             encode::value>>>
+             encode::value>>
         values;
   };
 
@@ -348,7 +349,7 @@ TEST(MessagePackReader, TypedIntArrayDeclineRestoresDestinationAndOffset) {
 
 TEST(MessagePackReader, TypedInt64UsesFullRangeAndReplaysMalformedElements) {
   struct Record {
-    hosq::Try<hosq::Field<"values", types::Array<types::Int64>>> values;
+    hosq::Field<"values", types::Array<types::Int64>> values;
   };
 
   const auto prefix = msgpack_octets({0x81, 0xa6}) + std::string("values");
@@ -379,11 +380,10 @@ TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
   using Item = decltype(scan::scalar | decode::number<int>);
 
   struct Payload {
-    hosq::Try<hosq::Field<"label", types::String>> label;
-    hosq::Try<
-        hosq::Entry<hosq::Key<"values">,
-                    Elem<scan::array | decode::collect<Item{}> | store::assign,
-                         encode::value>>>
+    hosq::Field<"label", types::String> label;
+    hosq::Entry<hosq::Key<"values">,
+                Elem<scan::array | decode::collect<Item{}> | store::assign,
+                     encode::value>>
         values;
   };
 
@@ -701,8 +701,8 @@ TEST(MsgpackSemantic, ShortStringsUseSameBytesAcrossStagingAndOutputLimits) {
 
   // The binary value takes 4094 bytes so the following string spans staging.
   const std::string binary(4091, 'x');
-  const BytesView binary_view{
-      ::hosq::detail::byte_data(binary.data()), binary.size()};
+  const BytesView binary_view{::hosq::detail::byte_data(binary.data()),
+                              binary.size()};
   std::string crossing;
   msgpack::Writer crossing_writer(crossing);
   ASSERT_TRUE(crossing_writer.write({0, TokenType::ArrayBegin, 0}).empty());

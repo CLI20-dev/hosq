@@ -13,8 +13,8 @@
 #include <type_traits>
 #include <variant>
 
-#include "hosq/detail/byte_data.hh"
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/byte_data.hh"
 #include "hosq/detail/compiler.hh"
 #include "hosq/detail/decimal_fraction.hh"
 #include "hosq/detail/type_traits.hh"
@@ -190,9 +190,8 @@ HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
     return encode_error(writer, ErrorCode::unsupported_type,
                         "this format has no codec for this semantic type");
   } else if constexpr (std::same_as<V, BytesValue>) {
-    const BytesView bytes(
-        ::hosq::detail::byte_data(value.value.data()),
-        value.value.size());
+    const BytesView bytes(::hosq::detail::byte_data(value.value.data()),
+                          value.value.size());
     if constexpr (requires { writer.write_binary(bytes, value.subtype); })
       return writer.write_binary(bytes, value.subtype);
     else if constexpr (requires { writer.write_binary(bytes); }) {
@@ -298,9 +297,7 @@ HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
     } else
       return encode_error(writer, ErrorCode::unsupported_type,
                           "map encoding requires range key/value storages");
-  } else if constexpr (ElemT<V> || AsEntryTupleT<V> || AsNamedEntryTupleT<V> ||
-                       AsTryEntryTupleT<V> || AsElemTupleT<V> ||
-                       AsTryElemTupleT<V>) {
+  } else if constexpr (ElemT<V> || ObjectSchemaT<V> || AsElemTupleT<V>) {
     return Encoder<W>::encode_to_writer(value, writer);
   } else if constexpr (std::ranges::input_range<const V>) {
     if (!encode_token(writer, TokenType::ArrayBegin)) return false;

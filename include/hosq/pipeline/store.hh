@@ -27,6 +27,23 @@ struct AssignImpl {
   template <class Input>
   using storage_type = std::remove_cvref_t<Input>;
 
+  template <class Store, auto Producer, class Input, class Context>
+    requires std::same_as<Store, AssignImpl> &&
+             std::same_as<typename std::remove_cvref_t<
+                              decltype(Producer)>::direct_assign_step,
+                          std::remove_cvref_t<decltype(Producer)>> &&
+             requires(Input& input, Context& ctx) {
+               { Producer.try_assign_to(input, ctx) } -> std::same_as<bool>;
+               requires std::same_as<
+                   typename ext::InputView<std::remove_cvref_t<
+                       decltype(ctx.value())>>::identity_view,
+                   ext::InputView<std::remove_cvref_t<decltype(ctx.value())>>>;
+             }
+  HOSQ_ALWAYS_INLINE static auto try_construct(Input& input, Context& ctx)
+      -> bool {
+    return Producer.try_assign_to(input, ctx);
+  }
+
   template <class Input, class Context>
   auto operator()(Input&& value, Context& ctx) const -> void {
     ctx.value() = std::forward<Input>(value);

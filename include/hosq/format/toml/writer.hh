@@ -509,7 +509,7 @@ class Writer
               auto* cur = committed;
               if (comma || count) {
                 cur[0] = ',';
-    cur[1] = ' ';
+                cur[1] = ' ';
                 cur += 2;
               }
               *cur++ = '{';
@@ -528,7 +528,7 @@ class Writer
 #endif
 
   template <class F>
-  using RecordField = ::hosq::detail::record_encode::record_field_t<F>;
+  using RecordField = std::remove_cvref_t<F>;
 
   template <class T>
   static consteval auto record_scalar_bound() -> std::size_t {
@@ -587,7 +587,8 @@ class Writer
       cur += plain;
       extra -= plain;
       if (plain != value.size()) {
-        const auto remaining = std::string_view(value.data() + plain, value.size() - plain);
+        const auto remaining =
+            std::string_view(value.data() + plain, value.size() - plain);
         auto* next = copy_record_escaped_tail(cur, remaining, extra);
         if (!next) return nullptr;
         extra -= static_cast<std::size_t>(next - cur);
@@ -624,7 +625,7 @@ class Writer
         for (const auto item : value) {
           if (cur != begin) {
             cur[0] = ',';
-    cur[1] = ' ';
+            cur[1] = ' ';
             cur += 2;
           }
           cur = format_real(cur, static_cast<double>(item));
@@ -644,7 +645,7 @@ class Writer
           cur = write_integer_digits(cur, nullptr, value.front());
           for (const auto i : std::span(value).subspan(1)) {
             cur[0] = ',';
-    cur[1] = ' ';
+            cur[1] = ' ';
             cur = write_integer_digits(cur + 2, nullptr, i);
           }
         }
@@ -667,7 +668,7 @@ class Writer
       if (!(*field).has_value()) return cur;
     if (cur != first_key) {
       cur[0] = ',';
-    cur[1] = ' ';
+      cur[1] = ' ';
       cur += 2;
     }
     *cur++ = '"';
@@ -786,7 +787,8 @@ class Writer
   }
 
   static HOSQ_ALWAYS_INLINE void decimal_pair(char* out, std::uint32_t v) {
-    std::memcpy(out, ::hosq::detail::decimal_digit_pairs.data() + v * std::size_t{2}, 2);
+    std::memcpy(
+        out, ::hosq::detail::decimal_digit_pairs.data() + v * std::size_t{2}, 2);
   }
 
   static HOSQ_ALWAYS_INLINE void decimal_block4(char* out, std::uint32_t v) {

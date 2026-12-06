@@ -4,7 +4,7 @@
 
 namespace hosq {
 
-/// Per-object/map storage shared by key and value pipelines.
+/// Separate storage for the key and value pipelines of object decode::each.
 ///
 /// This is not a key-value container. `keys` and `values` are the storages
 /// declared by the key pipeline and value pipeline respectively. They may be

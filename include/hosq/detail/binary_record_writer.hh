@@ -67,9 +67,7 @@ struct Cursor {
     std::apply(
         [&](const auto&... f) -> auto {
           ((bound +=
-            1 +
-            record_encode::record_field_t<decltype(f)>::key_literal.view()
-                .size() +
+            1 + std::remove_cvref_t<decltype(f)>::key_literal.view().size() +
             std::max(std::size_t{9}, field_bound(*f))),
            ...);
         },
@@ -353,7 +351,7 @@ struct Cursor {
   static HOSQ_ALWAYS_INLINE auto append_record_field(char*& out, const char* end,
                                                      unsigned& count,
                                                      const Field& f) -> bool {
-    using F = record_encode::record_field_t<Field>;
+    using F = std::remove_cvref_t<Field>;
     if constexpr (::hosq::detail::IsOmitAbsentField<F>::value)
       if (!(*f).has_value()) return true;
     constexpr auto key = F::key_literal.view();

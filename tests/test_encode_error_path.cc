@@ -39,8 +39,7 @@ TYPED_TEST_SUITE(EncodePath, Writers);
 
 TYPED_TEST(EncodePath, NestedFieldsIndicesAndOwnedTextKeys) {
   struct Record {
-    hosq::Try<hosq::Field<"groups", t::Mapping<t::String, t::Array<t::String>>>>
-        groups;
+    hosq::Field<"groups", t::Mapping<t::String, t::Array<t::String>>> groups;
   } record;
 
   auto& groups = *record.groups;

@@ -2,7 +2,6 @@
 
 #include "hosq/bytes_view.hh"
 #include "hosq/context.hh"
-#include "hosq/decode_outcome.hh"
 #include "hosq/decoder.hh"
 #include "hosq/element.hh"
 #include "hosq/encode_error.hh"
@@ -26,7 +25,6 @@
 #include "hosq/pipeline_util.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/string_literal.hh"
-#include "hosq/try.hh"
 #include "hosq/types.hh"
 #include "hosq/view.hh"
 #include "hosq/writer_base.hh"

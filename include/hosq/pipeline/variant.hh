@@ -6,7 +6,6 @@
 #include <utility>
 #include <variant>
 
-#include "hosq/decode_outcome.hh"
 #include "hosq/entry.hh"
 #include "hosq/pipeline/detail/typed_value.hh"
 
@@ -32,7 +31,7 @@ template <class... Candidates>
   requires(sizeof...(Candidates) > 0 &&
            (::hosq::detail::EntryCodecT<Candidates> && ...))
 struct VariantImpl {
-  using field_container_step = VariantImpl;
+  using storage_independent_step = VariantImpl;
   using storage_type = std::variant<
       typename ::hosq::detail::EntryCodec<Candidates>::type::storage_type...>;
 
@@ -65,9 +64,17 @@ struct VariantImpl {
       ElemType elem{};
       DecodeContext<typename ElemType::storage_type, Reader, TryPhase::first>
           sub_ctx{elem.storage(), reader, state};
-      const auto outcome = ::hosq::detail::invoke_decode(elem, sub_ctx);
+      if (::hosq::detail::reader_error(reader, state)) return false;
+      using Terminal = decltype(elem.decode(sub_ctx));
+      bool accepted = true;
+      if constexpr (::hosq::detail::MatchResultT<Terminal>) {
+        accepted = elem.decode(sub_ctx).matched();
+      } else {
+        static_assert(std::same_as<Terminal, void>);
+        elem.decode(sub_ctx);
+      }
       const auto err = reader.error(state);
-      if (outcome.status != DecodeStatus::no_match && err.is_ok()) {
+      if (accepted && err.is_ok()) {
         out.template emplace<I>(std::move(elem.storage()));
         matched = true;
         return true;

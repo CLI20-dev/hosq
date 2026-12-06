@@ -14,8 +14,8 @@
 #include <string_view>
 #include <type_traits>
 
-#include "hosq/detail/byte_data.hh"
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/byte_data.hh"
 #include "hosq/detail/decimal_integer.hh"
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
@@ -109,12 +109,11 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
   auto write_string(std::string_view value) -> bool {
-    if (!this->ready()) return false;
+    if (!this->ready() || !check_string_size(value.size())) return false;
+    const bool key =
+        depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key;
     if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
-      const bool key =
-          depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key;
-      // A bounded printable-ASCII check replaces separate UTF-8 and escaping
-      // passes. Keep the normal path for aliases, mapping keys and escapes.
+      // A bounded printable-ASCII check covers both UTF-8 and escaping.
       constexpr std::size_t kQuotedSize = 64;
       if (!key && value.size() <= kQuotedSize - 2 &&
           !this->aliases_output(value) && ascii_without_escapes(value)) {
@@ -127,12 +126,14 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
                this->append({line.data(), value.size() + 2}) && after_scalar();
       }
     }
-    if (!this->valid_string(value)) return false;
+    // The plain-key grammar accepts only ASCII.
+    const bool plain_key = key && is_safe_plain_key(value);
+    if (!plain_key && !this->valid_string(value)) return false;
     if (this->aliases_output(value)) [[unlikely]] {
       const std::string copy(value);
-      return write_string_unaliased(copy);
+      return write_string_unaliased(copy, plain_key);
     }
-    return write_string_unaliased(value);
+    return write_string_unaliased(value, plain_key);
   }
 
   template <StringLiteral Name>
@@ -179,7 +180,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       f.key = false;
       return true;
     }
-    return write_string_unaliased(view);
+    return write_string_unaliased(view, false);
   }
 
   template <std::integral T>
@@ -319,8 +320,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       // resize_and_overwrite invalidates views into the string. An aliased
       // view stays on the existing buffered path.
       if (values.size() <= ahead / direct_line_bound &&
-          !this->aliases_output(
-              {::hosq::detail::char_data(values.data()), 1})) {
+          !this->aliases_output({::hosq::detail::char_data(values.data()), 1})) {
         const auto offset = this->output_.size();
         this->output_.resize_and_overwrite(
             offset + values.size() * direct_line_bound,
@@ -440,7 +440,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 
   template <class F>
   static consteval auto supports_native_record_field() -> bool {
-    using Field = ::hosq::detail::record_encode::record_field_t<F>;
+    using Field = std::remove_cvref_t<F>;
     return is_safe_plain_key(Field::key_literal.view()) &&
            supports_native_record_value<
                typename Field::value_type::storage_type>();
@@ -472,8 +472,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       auto n = copy_record_prefix(cur, v);
       cur += n;
       if (n != v.size()) {
-        cur = copy_record_escaped_tail(cur, std::string_view(v.data() + n, v.size() - n),
-                                       room - n);
+        cur = copy_record_escaped_tail(
+            cur, std::string_view(v.data() + n, v.size() - n), room - n);
         if (!cur) return nullptr;
       }
       *cur++ = '"';
@@ -507,7 +507,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   static HOSQ_ALWAYS_INLINE auto append_record_member(char* cur, const char* end,
                                                       std::size_t indent,
                                                       const F& f) -> char* {
-    using Field = ::hosq::detail::record_encode::record_field_t<F>;
+    using Field = std::remove_cvref_t<F>;
     if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value)
       if (!(*f).has_value()) return cur;
     constexpr auto key = Field::key_literal.view();
@@ -583,17 +583,19 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 
   static constexpr auto is_safe_plain_key(std::string_view s) noexcept -> bool {
     if (s.empty()) return false;
-    if (s == "true" || s == "false" || s == "null" || s == "True" ||
-        s == "False" || s == "Null" || s == "TRUE" || s == "FALSE" ||
-        s == "NULL" || s == "~" || s == "yes" || s == "no" || s == "Yes" ||
-        s == "No" || s == "YES" || s == "NO" || s == "on" || s == "off" ||
-        s == "On" || s == "Off" || s == "ON" || s == "OFF" || s == "y" ||
-        s == "n" || s == "Y" || s == "N")
+    if (s.size() <= std::string_view("false").size() &&
+        (s == "true" || s == "false" || s == "null" || s == "True" ||
+         s == "False" || s == "Null" || s == "TRUE" || s == "FALSE" ||
+         s == "NULL" || s == "~" || s == "yes" || s == "no" || s == "Yes" ||
+         s == "No" || s == "YES" || s == "NO" || s == "on" || s == "off" ||
+         s == "On" || s == "Off" || s == "ON" || s == "OFF" || s == "y" ||
+         s == "n" || s == "Y" || s == "N"))
       return false;
     const auto first = static_cast<unsigned char>(s.front());
     if (!((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') ||
           first == '_'))
       return false;
+    s.remove_prefix(1);
     for (unsigned char c : s) {
       if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
             (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'))
@@ -610,7 +612,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
   auto prepare_member_prefix(Frame& f) -> bool {
-    return (f.count == 0 && depth_ <= 1) || (this->byte('\n') && append_indent(f.indent));
+    return (f.count == 0 && depth_ <= 1) ||
+           (this->byte('\n') && append_indent(f.indent));
   }
 
   auto append_yaml_quoted(std::string_view value) -> bool {
@@ -680,11 +683,11 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     return this->append_quoted_string(value);
   }
 
-  auto write_string_unaliased(std::string_view value) -> bool {
+  auto write_string_unaliased(std::string_view value, bool plain_key) -> bool {
     if (depth_ != 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key) {
       auto& f = frames_[depth_ - 1];
       if (!prepare_member_prefix(f)) return false;
-      if (is_safe_plain_key(value)) {
+      if (plain_key) {
         if (!this->append(value)) return false;
       } else {
         if (!append_yaml_quoted(value)) return false;

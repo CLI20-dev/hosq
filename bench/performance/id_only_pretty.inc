@@ -36,13 +36,13 @@ using HosqId =
     hosq::Elem<hosq::scan::scalar | hosq::decode::number<std::uint64_t> |
                    hosq::store::assign,
                hosq::noop_encoder>;
-using HosqSkipKey =
-    hosq::Elem<hosq::scan::scalar | hosq::decode::skip, hosq::noop_encoder>;
-using HosqSkipValue = hosq::Elem<hosq::decode::skip, hosq::noop_encoder>;
 
 struct HosqRecord {
-  hosq::Try<hosq::Entry<hosq::Key<"id">, HosqId>> id;
-  hosq::Try<hosq::Entry<HosqSkipKey, HosqSkipValue>> skip;
+  hosq::Entry<hosq::Key<"id">, HosqId> id;
+  hosq::Entry<
+      hosq::Key<"payload">,
+      hosq::Elem<hosq::scan::object | hosq::decode::skip, hosq::noop_encoder>>
+      payload;
 };
 
 using HosqRoot =

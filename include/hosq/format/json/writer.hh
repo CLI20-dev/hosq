@@ -80,7 +80,7 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
 
   template <class Field>
   static consteval auto record_field_bound() -> std::size_t {
-    using F = compact_detail::record_field_t<Field>;
+    using F = std::remove_cvref_t<Field>;
     constexpr auto value =
         compact_detail::RecordNumbers<
             CompactWriter, typename F::value_type::encoder_type, true>::value
@@ -105,7 +105,8 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
       cur += plain;
       extra -= plain;
       if (plain != value.size()) {
-        const auto tail = std::string_view(value.data() + plain, value.size() - plain);
+        const auto tail =
+            std::string_view(value.data() + plain, value.size() - plain);
         char* next = string_codec::copy_record_escaped_tail(cur, tail, extra);
         if (!next) return nullptr;
         extra -= static_cast<std::size_t>(next - cur);
@@ -218,7 +219,7 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
   template <class Field>
   static auto append_record_field(char* cur, std::size_t& extra,
                                   const Field& field) -> char* {
-    using F = compact_detail::record_field_t<Field>;
+    using F = std::remove_cvref_t<Field>;
     static constexpr auto name = F::key_literal;
     if constexpr (::hosq::detail::IsOmitAbsentField<F>::value) {
       if (!(*field).has_value()) return cur;
@@ -272,10 +273,10 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
     constexpr auto extra_depth =
         []<class... F>(std::type_identity<std::tuple<F...>>) -> auto {
       return std::size_t{
-          (compact_detail::RecordNumbers<CompactWriter,
-                                         typename compact_detail::record_field_t<
-                                             F>::value_type::encoder_type,
-                                         true>::value ||
+          (compact_detail::RecordNumbers<
+               CompactWriter,
+               typename std::remove_cvref_t<F>::value_type::encoder_type,
+               true>::value ||
            ...)};
     }(std::type_identity<Fields>{});
     if (fixed && !rows.empty() && rows.size() <= 4 && depth_ == 0 &&

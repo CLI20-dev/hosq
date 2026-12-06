@@ -60,12 +60,10 @@ class Encoder<W> {
   }
 
   template <class T>
-    requires(detail::DecoderAcceptableT<T> || detail::TryT<T>)
+    requires(detail::DecoderAcceptableT<T>)
   [[nodiscard]]
   HOSQ_ALWAYS_INLINE auto encode_value(const T& t) -> bool {
-    if constexpr (detail::TryT<T>) {
-      return encode_value(static_cast<const detail::try_base_t<T>&>(t));
-    } else if constexpr (detail::ElemT<T>) {
+    if constexpr (detail::ElemT<T>) {
       return encode_element(t);
     } else {
       return encode_as_tuple(t);
@@ -91,14 +89,10 @@ class Encoder<W> {
   }
 
   template <class T>
-    requires(detail::AsEntryTupleT<T> || detail::AsNamedEntryTupleT<T> ||
-             detail::AsTryEntryTupleT<T> || detail::AsElemTupleT<T> ||
-             detail::AsTryElemTupleT<T>)
+    requires(detail::ObjectSchemaT<T> || detail::AsElemTupleT<T>)
   [[nodiscard]]
   HOSQ_ALWAYS_INLINE auto encode_as_tuple(const T& t) -> bool {
-    constexpr bool object = detail::AsEntryTupleT<T> ||
-                            detail::AsNamedEntryTupleT<T> ||
-                            detail::AsTryEntryTupleT<T>;
+    constexpr bool object = detail::ObjectSchemaT<T>;
     (void)writer().write(WriteRequest{
         .length = 0,
         .type = object ? TokenType::ObjectBegin : TokenType::ArrayBegin,
@@ -134,32 +128,27 @@ class Encoder<W> {
   }
 
   template <class Entry>
-    requires(detail::EntryT<std::remove_cvref_t<Entry>> || detail::TryT<Entry>)
+    requires(detail::EntryT<std::remove_cvref_t<Entry>>)
   [[nodiscard]]
   HOSQ_ALWAYS_INLINE auto encode_one_member(const Entry& entry,
                                             std::size_t ordinal) -> bool {
-    if constexpr (detail::TryT<Entry>) {
-      return encode_one_member(
-          static_cast<const detail::try_base_t<Entry>&>(entry), ordinal);
+    if constexpr (detail::IsOmitAbsentField<Entry>::value) {
+      if (!(*entry).has_value()) return true;
+    }
+    auto key = [&]() -> auto { return encode_entry_key(entry); };
+    auto value = [&]() -> auto { return encode_entry_value(entry); };
+    if constexpr (detail::ConstKeyEntryT<Entry>) {
+      return hosq::encode_at(
+          writer(), [&]() -> auto { return PathSegment::field(entry.key()); },
+          [&]() -> auto { return key() && value(); });
     } else {
-      if constexpr (detail::IsOmitAbsentField<Entry>::value) {
-        if (!(*entry).has_value()) return true;
-      }
-      auto key = [&]() -> auto { return encode_entry_key(entry); };
-      auto value = [&]() -> auto { return encode_entry_value(entry); };
-      if constexpr (detail::ConstKeyEntryT<Entry>) {
-        return hosq::encode_at(
-            writer(), [&]() -> auto { return PathSegment::field(entry.key()); },
-            [&]() -> auto { return key() && value(); });
-      } else {
-        return detail::encode_mapping_member(
-            writer(), ordinal,
-            [&]() -> auto {
-              return detail::encoded_key_segment<typename Entry::key_type, W>(
-                  entry.key(), ordinal);
-            },
-            key, value);
-      }
+      return detail::encode_mapping_member(
+          writer(), ordinal,
+          [&]() -> auto {
+            return detail::encoded_key_segment<typename Entry::key_type, W>(
+                entry.key(), ordinal);
+          },
+          key, value);
     }
   }
 

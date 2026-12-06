@@ -5,8 +5,8 @@
 #include <new>
 #include <string_view>
 
-#include "hosq/detail/byte_data.hh"
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/byte_data.hh"
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
@@ -185,7 +185,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   auto try_write_real_array(std::span<const T> values) -> bool {
     if (depth_ == 0 || depth_ >= MaxDepth || values.size() > 100) return false;
     const auto& f = frames_[depth_ - 1];
-    if (f.state != FrameState::static_value || f.index_or_length > 62) return false;
+    if (f.state != FrameState::static_value || f.index_or_length > 62)
+      return false;
     const auto body = indexed_bytes<T>(values.size());
     const auto total = body + 2 + f.index_or_length;
     const auto limit = std::min(MaxOutput, this->output_.max_size());
@@ -468,7 +469,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   template <class F>
   static auto add_record_field_size(std::size_t& bytes, const F& f) noexcept
       -> bool {
-    using Field = ::hosq::detail::record_encode::record_field_t<F>;
+    using Field = std::remove_cvref_t<F>;
     if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value)
       if (!(*f).has_value()) return true;
     return add_size(bytes, 2 + Field::key_literal.view().size()) &&
@@ -571,7 +572,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   template <class F>
   static HOSQ_ALWAYS_INLINE auto append_record_member(char* cur, const char* end,
                                                       const F& f) -> char* {
-    using Field = ::hosq::detail::record_encode::record_field_t<F>;
+    using Field = std::remove_cvref_t<F>;
     constexpr auto key = Field::key_literal.view();
     if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value)
       if (!(*f).has_value()) return cur;
@@ -891,15 +892,17 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       }
       std::array<char, 26> digits{};
       digits[0] = static_cast<char>(marker);
-      const auto res = std::to_chars(digits.data() + 1,
-                                     digits.data() + digits.size() - 1, f.index_or_length);
+      const auto res =
+          std::to_chars(digits.data() + 1, digits.data() + digits.size() - 1,
+                        f.index_or_length);
       *res.ptr = '\0';
       return put_bytes(digits.data(),
                        static_cast<std::size_t>(res.ptr - digits.data()) + 1);
     }
-    const std::string_view key = f.state == FrameState::static_value
-                                     ? std::string_view(f.key_data, f.index_or_length)
-                                     : std::string_view(dynamic_key_);
+    const std::string_view key =
+        f.state == FrameState::static_value
+            ? std::string_view(f.key_data, f.index_or_length)
+            : std::string_view(dynamic_key_);
     if (key.size() <= 62) [[likely]]
       return put_short_prefix(marker, key.data(), key.size());
     return put_byte(marker) && put_bytes(key.data(), key.size()) && put_byte(0);

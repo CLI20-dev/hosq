@@ -54,6 +54,9 @@ struct UnescapeString {
 namespace hosq::decode::detail {
 
 struct StringSourceImpl {
+  using collect_scalar_step = StringSourceImpl;
+  using storage_independent_step = StringSourceImpl;
+
   using view_step = StringSourceImpl;
   template <class Context>
   using input_type = hosq::detail::extension_input_t<
@@ -74,6 +77,9 @@ struct StringSourceImpl {
 
 template <Format Source>
 struct UnescapeStringImpl {
+  using collect_scalar_step = UnescapeStringImpl;
+  using storage_independent_step = UnescapeStringImpl;
+
   template <class Context>
   auto operator()(std::string input, const Context& ctx) const -> std::string {
     if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))

@@ -144,9 +144,9 @@ identical to the canonical-order cases.
 Pretty inputs use a four-space indent at every nesting level and otherwise keep
 the same values and ordering contract as their compact counterparts.
 
-The id-only and partial-fields cases intentionally reflect each library's
-normal unknown-member handling: HOSQ performs structural skip, Glaze skips
-unknown keys with its configured options (`error_on_unknown_keys = false`,
-default `validate_skipped = false`), and yyjson materializes the complete DOM.
+The id-only HOSQ schema skips the declared `payload` object. The partial-fields
+schema skips `payload.none` and `payload.values`. Glaze skips unrequested keys
+with `error_on_unknown_keys = false` and the default `validate_skipped = false`.
+yyjson materializes the complete DOM.
 It is an end-to-end application comparison, not a parser-only or conformance
 claim.

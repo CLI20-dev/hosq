@@ -69,9 +69,9 @@ using Boolean =
     Elem<scan::scalar | decode::boolean | store::assign, noop_encoder>;
 
 struct Record {
-  Try<Entry<Key<"n">, Number<int>>> n;
-  Try<Entry<Key<"name">, String>> name;
-  Try<Entry<Key<"ok">, Boolean>> ok;
+  Entry<Key<"n">, Number<int>> n;
+  Entry<Key<"name">, String> name;
+  Entry<Key<"ok">, Boolean> ok;
 };
 
 template <class R>
@@ -277,18 +277,16 @@ using IntArray =
          noop_encoder>;
 
 struct Nested {
-  Try<Entry<Key<"n">, Number<int>>> n;
+  Entry<Key<"n">, Number<int>> n;
 };
 
 using NestedValue =
     Elem<scan::object | decode::to<Nested> | store::assign, noop_encoder>;
 
 struct Collection {
-  Try<Entry<Key<"values">, IntArray>> values;
-  Try<Entry<Key<"meta">, NestedValue>> meta;
-  Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
-            Elem<decode::skip, noop_encoder>>>
-      skip;
+  Entry<Key<"values">, IntArray> values;
+  Entry<Key<"meta">, NestedValue> meta;
+  Optional<"ignored", Elem<decode::skip, noop_encoder>> ignored;
 };
 
 template <class R>
@@ -430,7 +428,7 @@ using TableArray =
          noop_encoder>;
 
 struct TableList {
-  Try<Entry<Key<"items">, TableArray>> items;
+  Entry<Key<"items">, TableArray> items;
 };
 
 TEST(Toml, ArraysOfTablesDecodeAndRejectConflicts) {
@@ -455,7 +453,7 @@ TEST(Toml, ArraysOfTablesDecodeAndRejectConflicts) {
 }
 
 struct Text {
-  Try<Entry<Key<"x">, String>> x;
+  Entry<Key<"x">, String> x;
 };
 
 TEST(Toml, MultilineStringsKeepBorrowedRawSemantics) {
@@ -508,10 +506,9 @@ auto scoped_code(std::string code, std::string scope) -> std::string {
 }
 
 struct SkipRecord {
-  Try<Entry<Key<"n">, Number<int>>> n;
-  Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
-            Elem<decode::skip, noop_encoder>>>
-      skip;
+  Entry<Key<"n">, Number<int>> n;
+  Optional<"code", Elem<decode::skip, noop_encoder>> code;
+  Optional<"ignored", Elem<decode::skip, noop_encoder>> ignored;
 };
 
 TEST(Bson, CodeWithScopeIsValidatedAndSkipped) {
@@ -597,7 +594,7 @@ using ResolvedText =
     Elem<scan::scalar | step<OwnedTomlString> | store::assign, noop_encoder>;
 
 struct OwnedText {
-  Try<Entry<Key<"x">, ResolvedText>> x;
+  Entry<Key<"x">, ResolvedText> x;
 };
 
 TEST(Toml, OwnedStringsResolveEscapesAndMultilineContinuations) {
@@ -628,8 +625,8 @@ TEST(Toml, OwnedDynamicKeysResolveEscapesAndSurviveReaderState) {
   std::string input = "\"\\u006e\"=42\n'raw\\n'=7";
   ASSERT_TRUE(decode_into<toml::Reader<>>(value, input).is_ok());
   input.assign(input.size(), 'x');
-  EXPECT_EQ(value.value().keys(), (std::vector<std::string>{"n", "raw\\n"}));
-  EXPECT_EQ(value.value().values(), (std::vector<int>{42, 7}));
+  EXPECT_EQ(value.value().entries(), (std::vector<std::pair<std::string, int>>{
+                                         {"n", 42}, {"raw\\n", 7}}));
 }
 
 TEST(Toml, TypedMappingOwnsResolvedKeysAndKeepsEntriesPaired) {

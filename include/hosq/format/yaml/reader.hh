@@ -19,8 +19,8 @@
 #include <utility>
 #include <vector>
 
-#include "hosq/detail/byte_data.hh"
 #include "hosq/context.hh"
+#include "hosq/detail/byte_data.hh"
 #include "hosq/detail/native_reader.hh"
 #include "hosq/detail/number_parse.hh"
 #include "hosq/detail/utf8.hh"
@@ -212,6 +212,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       scalar = c.scalar;
     }
   };
+
   using state_type = ReaderState;
 
   // Initialize a stream without selecting a document. The input must outlive
@@ -440,7 +441,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
 
   struct Parser {
-    Parser(state_type& state, std::string_view input, std::size_t position) : s(state), in(input), pos(position) {}
+    Parser(state_type& state, std::string_view input, std::size_t position)
+        : s(state), in(input), pos(position) {}
+
     Parser(const Parser&) = delete;
     Parser(Parser&&) = delete;
     auto operator=(const Parser&) -> Parser& = delete;
@@ -825,13 +828,18 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 
     struct PoolAppend {
       explicit PoolAppend(std::string& out) : buffer(&out), start(out.size()) {}
+
       PoolAppend(const PoolAppend&) = delete;
       PoolAppend(PoolAppend&&) = delete;
       auto operator=(const PoolAppend&) -> PoolAppend& = delete;
       auto operator=(PoolAppend&&) -> PoolAppend& = delete;
+
       ~PoolAppend() {
-        if (!committed) buffer->erase(buffer->begin() + static_cast<std::ptrdiff_t>(start), buffer->end());
+        if (!committed)
+          buffer->erase(buffer->begin() + static_cast<std::ptrdiff_t>(start),
+                        buffer->end());
       }
+
       std::string* buffer;
       std::size_t start;
       bool committed = false;
@@ -1201,7 +1209,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       const auto vcr = _mm_set1_epi8('\r');
       const auto scan16 = [&](const char* p) -> std::uint32_t {
         __m128i x;
-      std::memcpy(&x, p, sizeof(x));
+        std::memcpy(&x, p, sizeof(x));
         const auto m = _mm_or_si128(
             _mm_or_si128(_mm_cmpeq_epi8(x, vq), _mm_cmpeq_epi8(x, vb)),
             _mm_or_si128(_mm_cmpeq_epi8(x, vlf), _mm_cmpeq_epi8(x, vcr)));
@@ -2262,6 +2270,7 @@ namespace hosq {
 
 template <std::size_t N>
 struct ReaderTraits<yaml::Reader<N>> {
+  using direct_collect_reader = yaml::Reader<N>;
   static constexpr Format format = Format::yaml;
   static constexpr bool is_binary_format = false;
 };
@@ -2407,8 +2416,7 @@ struct EntryInput<yaml::Reader<N>> {
                                               std::size_t idx) noexcept
       -> std::string_view {
     const auto& ev = s.events[idx];
-    if (ev.token.from_pool)
-      return {s.pool.data() + ev.link, ev.pool_len};
+    if (ev.token.from_pool) return {s.pool.data() + ev.link, ev.pool_len};
     return {s.input.data() + ev.token.offset, ev.token.length};
   }
 
@@ -2433,8 +2441,8 @@ struct EntryInput<yaml::Reader<N>> {
       return true;
     } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
       using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
-      using ElemT = typename ArrayInfo::info::elem_type;
-      constexpr bool is_float = ArrayInfo::info::floating;
+      using ElemT = typename ArrayInfo::elem_type;
+      constexpr bool is_float = ArrayInfo::floating;
       if (ev.token.type != TokenType::ArrayBegin) return false;
       const std::size_t arr_end = ev.link;
       if (arr_end >= end_limit || arr_end <= cur) return false;
@@ -2511,13 +2519,11 @@ struct EntryInput<yaml::Reader<N>> {
     return false;
   }
 
-  // The decoder has already matched the key name for a Try member. Reuse
-  // the ordered reader's array specialization without requiring key order.
-  template <StringLiteral, class Value>
+  template <class Value>
     requires(::hosq::detail::TypedNumArrayPipelineInfo<
              typename Value::decoder_type>::value)
-  HOSQ_ALWAYS_INLINE auto decode_matched(Value& value, Reader&, State& s) const
-      -> bool {
+  HOSQ_ALWAYS_INLINE auto decode_named_match(Value& value, Reader&,
+                                             State& s) const -> bool {
     if (s.failure || !s.aliases.empty() || s.cursor >= s.events.size())
       return false;
     std::size_t after = s.cursor;

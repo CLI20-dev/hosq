@@ -67,12 +67,8 @@ auto invoke_pipeline(std::string_view input) {
   return std::remove_cvref_t<decltype(Pipeline)>::invoke(ctx);
 }
 
-template <StringLiteral Name>
-using FieldKey = Elem<scan::scalar | decode::string_view | match::literal<Name>,
-                      noop_encoder>;
-
 struct Document {
-  Try<Entry<FieldKey<"ids">, IntArrayValue>> ids;
+  Entry<Key<"ids">, IntArrayValue> ids;
 };
 
 }  // namespace
@@ -119,10 +115,9 @@ TYPED_TEST(DecodeVectorTest, DecodesObjectMemberArrayValues) {
 
 TYPED_TEST(DecodeVectorTest, DecodesObjectMemberArrayValuesWithReorderedKeys) {
   struct WithArrayAndScalar {
-    Try<Entry<FieldKey<"ids">, IntArrayValue>> ids;
-    Try<Entry<
-        FieldKey<"version">,
-        Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>>>
+    Entry<Key<"ids">, IntArrayValue> ids;
+    Entry<Key<"version">,
+          Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>>
         version;
   };
 
@@ -214,14 +209,9 @@ TYPED_TEST(DecodeVectorTest, CollectsKeysAndValues) {
   const auto result = decode_into<TypeParam>(object, R"({"x":1,"y":2,"z":3})"sv);
 
   ASSERT_TRUE(result.is_ok());
-  ASSERT_EQ(object.value().keys().size(), 3U);
-  ASSERT_EQ(object.value().values().size(), 3U);
-  EXPECT_EQ(object.value().keys()[0], "x"sv);
-  EXPECT_EQ(object.value().keys()[1], "y"sv);
-  EXPECT_EQ(object.value().keys()[2], "z"sv);
-  EXPECT_EQ(object.value().values()[0], 1);
-  EXPECT_EQ(object.value().values()[1], 2);
-  EXPECT_EQ(object.value().values()[2], 3);
+  EXPECT_EQ(object.value().entries(),
+            (std::vector<std::pair<std::string_view, int>>{
+                {"x", 1}, {"y", 2}, {"z", 3}}));
 }
 
 TYPED_TEST(DecodeVectorTest, CollectsEmptyObject) {
@@ -230,8 +220,7 @@ TYPED_TEST(DecodeVectorTest, CollectsEmptyObject) {
   const auto result = decode_into<TypeParam>(object, "{}"sv);
 
   ASSERT_TRUE(result.is_ok());
-  EXPECT_TRUE(object.value().keys().empty());
-  EXPECT_TRUE(object.value().values().empty());
+  EXPECT_TRUE(object.value().empty());
 }
 
 TYPED_TEST(DecodeVectorTest, AggregatesMatchResultsAcrossMembers) {
@@ -255,8 +244,8 @@ TYPED_TEST(DecodeVectorTest, AggregatesMatchResultsAcrossMembers) {
 
 TEST(FastJsonTypedVector, DecodesAcrossInlinePrefixAndGrowthBoundaries) {
   struct Document {
-    Try<hosq::Field<"ids", types::Array<types::Int32>>> ids;
-    Try<hosq::Field<"version", types::Int32>> version;
+    hosq::Field<"ids", types::Array<types::Int32>> ids;
+    hosq::Field<"version", types::Int32> version;
   };
 
   for (const int size : {0, 1, 31, 32, 33, 63, 64, 65, 130}) {

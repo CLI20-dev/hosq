@@ -6,16 +6,13 @@
 #include <type_traits>
 #include <utility>
 
-#include "hosq/detail/scalar_value.hh"
 #include "hosq/detail/type_traits.hh"
 #include "hosq/element.hh"
 #include "hosq/entry.hh"
 #include "hosq/pipeline.hh"
 #include "hosq/pipeline/detail/typed_value.hh"
-#include "hosq/pipeline/scan.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/string_literal.hh"
-#include "hosq/types_string.hh"
 
 namespace hosq::types {
 
@@ -104,11 +101,6 @@ struct IsOmitAbsentField<PolicyField<E, FieldKind::optional, Aliases...>>
     : std::true_type {};
 
 template <class E, FieldKind Kind, StringLiteral... Aliases>
-struct TryBase<PolicyField<E, Kind, Aliases...>> {
-  using type = PolicyField<E, Kind, Aliases...>;
-};
-
-template <class E, FieldKind Kind, StringLiteral... Aliases>
 struct FieldAliases<PolicyField<E, Kind, Aliases...>> {
   static constexpr auto literals = std::tuple{Aliases...};
   static constexpr std::size_t count = sizeof...(Aliases);
@@ -126,38 +118,6 @@ template <auto... Tags>
 concept FieldAliasesOnly =
     (IsAliasTag<std::remove_cvref_t<decltype(Tags)>>::value && ...);
 
-template <RequiredElemT E, class Decoder = typename E::decoder_type>
-struct FieldCodec {
-  static constexpr auto decoder = step<decode::detail::TypedValueImpl<E>>;
-};
-
-// Preserve the same contiguous decoder steps for root values and fields.
-template <class E, auto Scan, auto Decode, auto Store>
-  requires(std::same_as<
-               typename std::remove_cvref_t<decltype(Decode)>::field_scalar_step,
-               std::remove_cvref_t<decltype(Decode)>> &&
-           std::same_as<E, types::detail::ScalarValue<Pipeline<Decode>{}>>)
-struct FieldCodec<E, Pipeline<Scan, Decode, Store>> {
-  static constexpr auto decoder = Pipeline<Scan, Decode>{};
-};
-
-template <class E, auto Decode, auto Store>
-  requires(
-      std::same_as<
-          typename std::remove_cvref_t<decltype(Decode)>::field_container_step,
-          std::remove_cvref_t<decltype(Decode)>> &&
-      std::same_as<Pipeline<Store>,
-                   std::remove_cvref_t<decltype(store::assign)>>)
-struct FieldCodec<E, Pipeline<Decode, Store>> {
-  static constexpr auto decoder = Pipeline<Decode>{};
-};
-
-// Keep the string steps in one pipeline so readers can specialize them.
-template <>
-struct FieldCodec<types::String> {
-  static constexpr auto decoder = scan::scalar | types::detail::string_decoder;
-};
-
 template <StringLiteral K, RequiredElemT E, FieldKind Kind, auto... Aliases>
 struct OnceField {
   using Store = std::conditional_t<Kind == FieldKind::optional,
@@ -169,7 +129,10 @@ struct OnceField {
     else
       return typename E::encoder_type{};
   }();
-  using Value = Elem<FieldCodec<E>::decoder | step<Store>, encoder>;
+  using Value =
+      Elem<decode::detail::value_decoder<E>(typename E::decoder_type{}) |
+               step<Store>,
+           encoder>;
   using type =
       typename MakeFieldType<Entry<Key<K>, Value>, Kind,
                              typename ExtractAliases<Aliases...>::type>::type;

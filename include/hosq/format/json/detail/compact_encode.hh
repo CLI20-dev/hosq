@@ -18,7 +18,6 @@ namespace compact_detail {
 using hosq::detail::record_encode::CompactNumber;
 using hosq::detail::record_encode::DefaultPipeline;
 using hosq::detail::record_encode::IdentityInput;
-using hosq::detail::record_encode::record_field_t;
 using hosq::detail::record_encode::RecordNumbers;
 using hosq::detail::record_encode::ValuePipeline;
 

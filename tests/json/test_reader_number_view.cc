@@ -96,8 +96,8 @@ void compare_number(std::string_view input, bool resolve_first) {
 
 TEST(ReaderNumberView, NativeStringMatchesGenericResolution) {
   struct Row {
-    hosq::Try<hosq::Field<"id", types::Int64>> id;
-    hosq::Try<hosq::Field<"name", types::String>> name;
+    hosq::Field<"id", types::Int64> id;
+    hosq::Field<"name", types::String> name;
   };
 
   struct OrderedRow {
@@ -164,8 +164,8 @@ TEST(ReaderNumberView, NativeStringMatchesGenericResolution) {
 template <class Reader>
 void json_binary64_literals() {
   struct Mixed {
-    hosq::Try<hosq::Field<"ratio", types::Float64>> ratio;
-    hosq::Try<hosq::Field<"samples", types::Array<t::Float64>>> samples;
+    hosq::Field<"ratio", types::Float64> ratio;
+    hosq::Field<"samples", types::Array<t::Float64>> samples;
   };
 
   for (
@@ -294,12 +294,10 @@ TEST(ReaderNumberView,
                          store::assign,
                      noop_encoder>;
 
-  struct Values {
-    Try<Value> number;
-  } value;
+  types::Array<types::Variant<Value>> value;
 
   EXPECT_TRUE(decode_into<R>(value, "[123]").is_ok());
-  EXPECT_EQ(value.number.value(), 123);
+  EXPECT_EQ(std::get<0>(value->at(0)), 123);
 }
 
 auto scalar_string_end(const char* p, const char* end) -> const char* {

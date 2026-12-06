@@ -1,7 +1,8 @@
 #pragma once
 
-#include <type_traits>
 #include <cstddef>
+#include <span>
+#include <type_traits>
 
 namespace hosq {
 
@@ -23,9 +24,6 @@ struct Entry;
 template <auto Decoder, auto Encoder>
 struct Elem;
 
-template <class T>
-struct Try;
-
 enum class TryPhase;
 
 template <class T>
@@ -34,7 +32,7 @@ struct MatchResult;
 template <class Keys, class Values>
 struct Map;
 
-template <class Key, class Value>
+template <class Key, class Value, std::size_t Extent = std::dynamic_extent>
 class MappingValue;
 
 template <class T, class R, TryPhase Phase>

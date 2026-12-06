@@ -45,17 +45,17 @@ template <class T>
 using Value = Elem<step<Storage<T>>, encode::value>;
 
 struct Child {
-  Try<Entry<Key<"n">, Value<int>>> n;
+  Entry<Key<"n">, Value<int>> n;
 };
 
 struct Fixture {
-  Try<Entry<Key<"n">, Value<int>>> n;
-  Try<Entry<Key<"text">, Value<std::string>>> text;
-  Try<Entry<Key<"ok">, Value<bool>>> ok;
-  Try<Entry<Key<"items">, Value<std::vector<Child>>>> items;
-  Try<Entry<Key<"meta">, Value<Child>>> meta;
-  Try<Entry<Key<"edge">, Value<std::vector<std::int64_t>>>> edge;
-  Try<Entry<Key<"floats">, Value<std::vector<double>>>> floats;
+  Entry<Key<"n">, Value<int>> n;
+  Entry<Key<"text">, Value<std::string>> text;
+  Entry<Key<"ok">, Value<bool>> ok;
+  Entry<Key<"items">, Value<std::vector<Child>>> items;
+  Entry<Key<"meta">, Value<Child>> meta;
+  Entry<Key<"edge">, Value<std::vector<std::int64_t>>> edge;
+  Entry<Key<"floats">, Value<std::vector<double>>> floats;
 };
 
 template <class W>

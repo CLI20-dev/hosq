@@ -112,12 +112,12 @@ TEST(Ergonomics, DynamicKeyIsReadableAndWritable) {
 }
 
 struct Mixed {
-  hosq::Try<hosq::Field<"id", t::Uint64>> id;
+  hosq::Field<"id", t::Uint64> id;
   hosq::Optional<"nickname", t::String> nickname;
   hosq::Field<"name", t::String> name;
 };
 
-TEST(Ergonomics, FieldLookupFindsTryAndOptionalEntries) {
+TEST(Ergonomics, FieldLookupFindsRequiredAndOptionalEntries) {
   Mixed value;
   *hosq::field<"id">(value) = 5;
   *hosq::field<"nickname">(value) = "g";
@@ -127,7 +127,7 @@ TEST(Ergonomics, FieldLookupFindsTryAndOptionalEntries) {
   EXPECT_EQ(**hosq::field<"nickname">(value), "g");
   EXPECT_EQ(hosq::field<"name">(value).key(), "name");
   static_assert(std::same_as<decltype(hosq::field<"id">(value)),
-                             hosq::Try<hosq::Field<"id", t::Uint64>>&>);
+                             hosq::Field<"id", t::Uint64>&>);
 }
 
 TEST(Ergonomics, FieldLookupOnEntryAndTuple) {

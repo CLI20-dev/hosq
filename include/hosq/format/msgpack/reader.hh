@@ -1,12 +1,12 @@
 #pragma once
 
-#include <utility>
 #include <array>
 #include <cstring>
+#include <utility>
 #include <vector>
 
-#include "hosq/detail/byte_data.hh"
 #include "hosq/context.hh"
+#include "hosq/detail/byte_data.hh"
 #include "hosq/detail/native_reader.hh"
 #include "hosq/entry.hh"
 #include "hosq/extended_value_types.hh"
@@ -416,8 +416,7 @@ HOSQ_ALWAYS_INLINE auto read_string_span(const unsigned char*& p,
     if (std::cmp_less(end - p, 1 + w)) return false;
     const std::uint64_t n = load_be(p + 1, w);
     if (std::cmp_greater(n, end - (p + 1 + w))) return false;
-    out = {::hosq::detail::char_data(p + 1 + w),
-           static_cast<std::size_t>(n)};
+    out = {::hosq::detail::char_data(p + 1 + w), static_cast<std::size_t>(n)};
     p += 1 + w + static_cast<std::size_t>(n);
     return true;
   }
@@ -480,7 +479,8 @@ HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
       return read_fixed.template operator()<std::int32_t>();
     case 0xd3:
       return read_fixed.template operator()<std::int64_t>();
-    default: return false;
+    default:
+      return false;
   }
 }
 
@@ -567,6 +567,7 @@ namespace hosq {
 
 template <std::size_t N, FrameStorage StorageMode>
 struct ReaderTraits<msgpack::Reader<N, StorageMode>> {
+  using direct_collect_reader = msgpack::Reader<N, StorageMode>;
   static constexpr Format format = Format::msgpack;
   static constexpr bool is_binary_format = true;
 };
@@ -700,8 +701,8 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
                                                                    p, end);
     } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
       using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
-      using ElemT = typename ArrayInfo::info::elem_type;
-      constexpr bool is_float = ArrayInfo::info::floating;
+      using ElemT = typename ArrayInfo::elem_type;
+      constexpr bool is_float = ArrayInfo::floating;
       if (depth >= N || p >= end) return false;
       const unsigned m = *p;
       std::uint64_t len = 0;
@@ -882,7 +883,7 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
       return false;
     std::array<bool, 256> seen{};
     constexpr std::array<std::string_view, sizeof...(Entries)> keys{
-        ::hosq::detail::entry_base_t<Entries>::key_literal.view()...};
+        std::remove_cvref_t<Entries>::key_literal.view()...};
     for (const auto key : keys) {
       if (key.empty() || key.size() > 31) return false;
       const auto c = static_cast<unsigned char>(key.front());
@@ -954,19 +955,18 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
         return [&]<std::size_t... I>(
                    std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR -> auto {
           return (
-              (short_key_equal<
-                   ::hosq::detail::entry_base_t<Entries>::key_literal>(key) &&
+              (short_key_equal<std::remove_cvref_t<Entries>::key_literal>(key) &&
                (member.template operator()<I>(), true)) ||
               ...);
         }(std::index_sequence_for<Entries...>{});
       } else {
         auto handlers =
             [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
-          return std::tuple{meta::make_handler<
-              ::hosq::detail::entry_base_t<Entries>::key_literal>(
-              [&]() HOSQ_ALWAYS_INLINE_ATTR -> auto {
-                member.template operator()<I>();
-              })...};
+          return std::tuple{
+              meta::make_handler<std::remove_cvref_t<Entries>::key_literal>(
+                  [&]() HOSQ_ALWAYS_INLINE_ATTR -> auto {
+                    member.template operator()<I>();
+                  })...};
         }(std::index_sequence_for<Entries...>{});
         return meta::match(key, handlers);
       }

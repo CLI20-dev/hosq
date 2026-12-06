@@ -10,10 +10,6 @@ using namespace hosq;
 
 namespace {
 
-template <StringLiteral Name>
-using Key = Elem<scan::scalar | decode::string_view | match::literal<Name>,
-                 noop_encoder>;
-
 using StringValue =
     Elem<scan::scalar | decode::string_view | store::assign, noop_encoder>;
 
@@ -33,41 +29,41 @@ using NumberFirstWinsValue =
     Elem<scan::scalar | decode::number<T> | store::first_wins, noop_encoder>;
 
 struct Person {
-  Try<Entry<Key<"name">, StringValue>> name;
-  Try<Entry<Key<"id">, NumberValue<int>>> id;
+  Entry<Key<"name">, StringValue> name;
+  Entry<Key<"id">, NumberValue<int>> id;
 };
 
 struct PersonWithAge {
-  Try<Entry<Key<"name">, StringValue>> name;
-  Try<Entry<Key<"age">, NumberValue<int>>> age;
+  Entry<Key<"name">, StringValue> name;
+  Entry<Key<"age">, NumberValue<int>> age;
 };
 
 struct OnlyId {
-  Try<Entry<Key<"id">, NumberValue<int>>> id;
+  Entry<Key<"id">, NumberValue<int>> id;
 };
 
 struct OnlyX {
-  Try<Entry<Key<"x">, NumberValue<int>>> x;
+  Entry<Key<"x">, NumberValue<int>> x;
 };
 
 struct OnlyV {
-  Try<Entry<Key<"v">, NumberValue<int>>> v;
+  Entry<Key<"v">, NumberValue<int>> v;
 };
 
 struct OnlyMsg {
-  Try<Entry<Key<"msg">, StringValue>> msg;
+  Entry<Key<"msg">, StringValue> msg;
 };
 
 struct OnlyRatio {
-  Try<Entry<Key<"ratio">, NumberValue<double>>> ratio;
+  Entry<Key<"ratio">, NumberValue<double>> ratio;
 };
 
 struct OnceId {
-  Try<Entry<Key<"id">, NumberOnceValue<int>>> id;
+  Entry<Key<"id">, NumberOnceValue<int>> id;
 };
 
 struct FirstWinsId {
-  Try<Entry<Key<"id">, NumberFirstWinsValue<int>>> id;
+  Entry<Key<"id">, NumberFirstWinsValue<int>> id;
 };
 
 }  // namespace
@@ -108,7 +104,7 @@ TYPED_TEST(DecodeJsonTest, RejectsUnknownFields) {
   ASSERT_FALSE(result.is_ok());
   EXPECT_EQ(result.code, ErrorCode::unknown_member);
   EXPECT_EQ(result.kind(), ErrorKind::schema);
-  EXPECT_EQ(result.detail, "no try entry candidate matched object member"sv);
+  EXPECT_EQ(result.detail, "no declared key matches object member"sv);
 }
 
 TYPED_TEST(DecodeJsonTest, WrongTopLevelTypeErrors) {
@@ -118,7 +114,7 @@ TYPED_TEST(DecodeJsonTest, WrongTopLevelTypeErrors) {
 
   ASSERT_FALSE(result.is_ok());
   EXPECT_EQ(result.code, ErrorCode::type_mismatch);
-  EXPECT_EQ(result.detail, "expected object while decoding try entry tuple"sv);
+  EXPECT_EQ(result.detail, "expected object for named fields"sv);
 }
 
 TYPED_TEST(DecodeJsonTest, SingleStringField) {

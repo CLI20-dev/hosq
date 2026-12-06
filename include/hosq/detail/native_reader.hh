@@ -20,6 +20,7 @@
 #include "hosq/detail/utf8.hh"
 #include "hosq/detail/wire_integer.hh"
 #include "hosq/pipeline.hh"
+#include "hosq/pipeline/detail/typed_number_pipeline.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/scalar_codec.hh"
 #include "hosq/value_types.hh"
@@ -356,8 +357,7 @@ struct BasicNativeReaderAccess {
       -> std::uint64_t {
     const char* p = s.input.data() + s.pos;
     s.pos += n;
-    return wire_integer::load(::hosq::detail::byte_data(p), n,
-                              little);
+    return wire_integer::load(::hosq::detail::byte_data(p), n, little);
   }
 
   static auto signed_bits(std::uint64_t bits, unsigned n) -> std::int64_t {
@@ -496,10 +496,6 @@ template <class>
 struct ScalarCodecImpl;
 template <Format>
 struct UnescapeStringImpl;
-template <class, bool>
-struct TypedNumberImpl;
-template <::hosq::detail::ElemT E>
-struct TypedArrayImpl;
 
 }  // namespace hosq::decode::detail
 
@@ -508,19 +504,6 @@ namespace hosq::validate::detail {
 struct Utf8Impl;
 
 }  // namespace hosq::validate::detail
-
-namespace hosq::store::detail {
-
-struct OnceImpl;
-struct AssignImpl;
-
-}  // namespace hosq::store::detail
-
-namespace hosq::scan::detail {
-
-struct ScanScalar;
-
-}  // namespace hosq::scan::detail
 
 namespace hosq::detail {
 
@@ -572,60 +555,6 @@ template <auto Scan, auto Codec, auto Store>
                         store::detail::OnceImpl>)
 struct BinaryOwnedStringPipeline<Pipeline<Scan, Codec, Store>> : std::true_type {
   static constexpr bool is_once = true;
-};
-
-template <class Pipe>
-struct TypedNumScalarPipeInfo {
-  static constexpr bool value = false;
-};
-
-template <auto Scan, auto Num, auto Store>
-  requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
-                        scan::detail::ScanScalar> &&
-           std::same_as<std::remove_cvref_t<decltype(Store)>,
-                        store::detail::AssignImpl>)
-struct TypedNumScalarPipeInfo<Pipeline<Scan, Num, Store>> {
-  template <class T>
-  struct Extract : std::false_type {};
-
-  template <class T, bool F>
-  struct Extract<decode::detail::TypedNumberImpl<T, F>> : std::true_type {
-    using elem_type = T;
-    static constexpr bool floating = F;
-  };
-
-  using info = Extract<std::remove_cvref_t<decltype(Num)>>;
-  static constexpr bool value = info::value;
-};
-
-template <class Pipe>
-struct TypedNumArrayPipelineInfo {
-  static constexpr bool value = false;
-};
-
-template <auto Arr, auto Store>
-  requires(std::same_as<std::remove_cvref_t<decltype(Store)>,
-                        store::detail::OnceImpl> ||
-           std::same_as<std::remove_cvref_t<decltype(Store)>,
-                        store::detail::AssignImpl>)
-struct TypedNumArrayPipelineInfo<Pipeline<Arr, Store>> {
-  template <class T>
-  struct ExtractArr : std::false_type {};
-
-  template <ElemT E>
-    requires(TypedNumScalarPipeInfo<typename E::decoder_type>::value)
-  struct ExtractArr<decode::detail::TypedArrayImpl<E>> : std::true_type {
-    using scalar_info =
-        typename TypedNumScalarPipeInfo<typename E::decoder_type>::info;
-    using elem_type = typename scalar_info::elem_type;
-    static constexpr bool floating = scalar_info::floating;
-  };
-
-  using info = ExtractArr<std::remove_cvref_t<decltype(Arr)>>;
-  static constexpr bool value = info::value;
-  static constexpr bool is_once =
-      std::same_as<std::remove_cvref_t<decltype(Store)>,
-                   store::detail::OnceImpl>;
 };
 
 }  // namespace hosq::detail

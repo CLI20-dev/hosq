@@ -68,16 +68,20 @@ using HosqString = hosq::Elem<hosq::scan::scalar | hosq::decode::string_view |
 using HosqBool =
     hosq::Elem<hosq::scan::scalar | hosq::decode::boolean | hosq::store::assign,
                hosq::noop_encoder>;
-using HosqSkipKey =
-    hosq::Elem<hosq::scan::scalar | hosq::decode::skip, hosq::noop_encoder>;
-using HosqSkipValue = hosq::Elem<hosq::decode::skip, hosq::noop_encoder>;
 
 struct HosqPayload {
-  hosq::Try<hosq::Entry<hosq::Key<"name">, HosqString>> name;
-  hosq::Try<hosq::Entry<hosq::Key<"count">, HosqNumber<std::uint64_t>>> count;
-  hosq::Try<hosq::Entry<hosq::Key<"ratio">, HosqNumber<double>>> ratio;
-  hosq::Try<hosq::Entry<hosq::Key<"ok">, HosqBool>> ok;
-  hosq::Try<hosq::Entry<HosqSkipKey, HosqSkipValue>> skip;
+  hosq::Entry<hosq::Key<"name">, HosqString> name;
+  hosq::Entry<hosq::Key<"count">, HosqNumber<std::uint64_t>> count;
+  hosq::Entry<hosq::Key<"ratio">, HosqNumber<double>> ratio;
+  hosq::Entry<hosq::Key<"ok">, HosqBool> ok;
+  hosq::Entry<
+      hosq::Key<"none">,
+      hosq::Elem<hosq::scan::scalar | hosq::decode::skip, hosq::noop_encoder>>
+      none;
+  hosq::Entry<
+      hosq::Key<"values">,
+      hosq::Elem<hosq::scan::array | hosq::decode::skip, hosq::noop_encoder>>
+      values;
 };
 
 using HosqPayloadValue =
@@ -86,9 +90,8 @@ using HosqPayloadValue =
                hosq::noop_encoder>;
 
 struct HosqRecord {
-  hosq::Try<hosq::Entry<hosq::Key<"id">, HosqNumber<std::uint64_t>>> id;
-  hosq::Try<hosq::Entry<hosq::Key<"payload">, HosqPayloadValue>> payload;
-  hosq::Try<hosq::Entry<HosqSkipKey, HosqSkipValue>> skip;
+  hosq::Entry<hosq::Key<"id">, HosqNumber<std::uint64_t>> id;
+  hosq::Entry<hosq::Key<"payload">, HosqPayloadValue> payload;
 };
 
 using HosqRoot =

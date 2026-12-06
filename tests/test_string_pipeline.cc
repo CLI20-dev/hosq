@@ -92,8 +92,8 @@ TEST(StringPipeline, TomlConversionPreservesTheSecondInitialMultilineNewline) {
 
 TEST(StringPipeline, NativeRecordStringsDecodeLongRunsBetweenEscapes) {
   struct Row {
-    hosq::Try<hosq::Field<"name", types::String>> name;
-    hosq::Try<hosq::Field<"id", types::Int64>> id;
+    hosq::Field<"name", types::String> name;
+    hosq::Field<"id", types::Int64> id;
   };
 
   struct Doc {

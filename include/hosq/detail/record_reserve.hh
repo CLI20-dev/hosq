@@ -87,7 +87,7 @@ struct RecordReserveHint {
 
   template <class F>
   auto field(const F& f, std::size_t separation) noexcept -> bool {
-    using Field = record_field_t<F>;
+    using Field = std::remove_cvref_t<F>;
     if constexpr (IsOmitAbsentField<Field>::value)
       if (!(*f).has_value()) return true;
     return add(Field::key_literal.view().size(), 2) && add(separation) &&

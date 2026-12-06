@@ -51,12 +51,12 @@ using HosqValues = hosq::Elem<
     hosq::noop_encoder>;
 
 struct HosqPayload {
-  hosq::Try<hosq::Entry<hosq::Key<"name">, HosqString>> name;
-  hosq::Try<hosq::Entry<hosq::Key<"count">, HosqNumber<std::uint64_t>>> count;
-  hosq::Try<hosq::Entry<hosq::Key<"ratio">, HosqNumber<double>>> ratio;
-  hosq::Try<hosq::Entry<hosq::Key<"ok">, HosqBool>> ok;
-  hosq::Try<hosq::Entry<hosq::Key<"none">, HosqNull>> none;
-  hosq::Try<hosq::Entry<hosq::Key<"values">, HosqValues>> values;
+  hosq::Entry<hosq::Key<"name">, HosqString> name;
+  hosq::Entry<hosq::Key<"count">, HosqNumber<std::uint64_t>> count;
+  hosq::Entry<hosq::Key<"ratio">, HosqNumber<double>> ratio;
+  hosq::Entry<hosq::Key<"ok">, HosqBool> ok;
+  hosq::Entry<hosq::Key<"none">, HosqNull> none;
+  hosq::Entry<hosq::Key<"values">, HosqValues> values;
 };
 
 using HosqPayloadValue =
@@ -65,8 +65,8 @@ using HosqPayloadValue =
                hosq::noop_encoder>;
 
 struct HosqRecord {
-  hosq::Try<hosq::Entry<hosq::Key<"id">, HosqNumber<std::uint64_t>>> id;
-  hosq::Try<hosq::Entry<hosq::Key<"payload">, HosqPayloadValue>> payload;
+  hosq::Entry<hosq::Key<"id">, HosqNumber<std::uint64_t>> id;
+  hosq::Entry<hosq::Key<"payload">, HosqPayloadValue> payload;
 };
 
 using HosqRoot =

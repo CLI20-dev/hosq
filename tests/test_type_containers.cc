@@ -319,7 +319,7 @@ TEST(TypeContainers, ValidationFailuresCannotBecomeDefaultValues) {
             EC::invalid_choice);
 
   struct S {
-    Try<Entry<Key<"x">, One>> x;
+    hosq::Optional<"x", One> x;
   };
 
   ObjectValue<S> object;

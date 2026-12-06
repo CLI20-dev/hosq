@@ -10,10 +10,6 @@ using namespace hosq;
 
 namespace {
 
-template <StringLiteral Name>
-using Key = Elem<scan::scalar | decode::string_view | match::literal<Name>,
-                 noop_encoder>;
-
 using StringValue =
     Elem<scan::scalar | decode::string_view | store::assign, noop_encoder>;
 
@@ -22,12 +18,12 @@ using NumberValue =
     Elem<scan::scalar | decode::number<T> | store::assign, noop_encoder>;
 
 struct Address {
-  Try<Entry<Key<"city">, StringValue>> city;
-  Try<Entry<Key<"zip">, NumberValue<int>>> zip;
+  Entry<Key<"city">, StringValue> city;
+  Entry<Key<"zip">, NumberValue<int>> zip;
 };
 
 struct Profile {
-  Try<Entry<Key<"display_name">, StringValue>> display_name;
+  Entry<Key<"display_name">, StringValue> display_name;
 };
 
 using AddressValue =
@@ -37,30 +33,30 @@ using ProfileValue =
     Elem<scan::object | decode::to<Profile> | store::assign, noop_encoder>;
 
 struct User {
-  Try<Entry<Key<"id">, NumberValue<int>>> id;
-  Try<Entry<Key<"name">, StringValue>> name;
-  Try<Entry<Key<"address">, AddressValue>> address;
-  Try<Entry<Key<"profile">, ProfileValue>> profile;
+  Entry<Key<"id">, NumberValue<int>> id;
+  Entry<Key<"name">, StringValue> name;
+  Entry<Key<"address">, AddressValue> address;
+  Entry<Key<"profile">, ProfileValue> profile;
 };
 
 using UserValue =
     Elem<scan::object | decode::to<User> | store::assign, noop_encoder>;
 
 struct Company {
-  Try<Entry<Key<"name">, StringValue>> name;
-  Try<Entry<Key<"owner">, UserValue>> owner;
+  Entry<Key<"name">, StringValue> name;
+  Entry<Key<"owner">, UserValue> owner;
 };
 
 struct AddressEnvelope {
-  Try<Entry<Key<"address">, AddressValue>> address;
+  Entry<Key<"address">, AddressValue> address;
 };
 
 struct UserWithSkip {
-  Try<Entry<Key<"id">, NumberValue<int>>> id;
-  Try<Entry<Key<"name">, StringValue>> name;
-  Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
-            Elem<decode::skip, noop_encoder>>>
-      skip;
+  Entry<Key<"id">, NumberValue<int>> id;
+  Entry<Key<"name">, StringValue> name;
+  Field<"ignored_scalar", Elem<decode::skip, noop_encoder>> ignored_scalar;
+  Field<"ignored_array", Elem<decode::skip, noop_encoder>> ignored_array;
+  Field<"ignored_object", Elem<decode::skip, noop_encoder>> ignored_object;
 };
 
 }  // namespace

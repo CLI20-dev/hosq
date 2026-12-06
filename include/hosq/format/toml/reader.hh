@@ -9,10 +9,10 @@
 #include <utility>
 #include <vector>
 
-#include "hosq/decode_outcome.hh"
 #include "hosq/detail/native_reader.hh"
 #include "hosq/detail/number_parse.hh"
 #include "hosq/detail/temporal.hh"
+#include "hosq/element.hh"
 #include "hosq/entry.hh"
 #include "hosq/format/toml/string_codec.hh"
 #include "hosq/meta_match.hh"
@@ -206,6 +206,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       scalar = c.scalar;
     }
   };
+
   using state_type = ReaderState;
 
   void reset(state_type& s, input_type in) const {
@@ -2123,6 +2124,7 @@ namespace hosq {
 
 template <std::size_t N>
 struct ReaderTraits<toml::Reader<N>> {
+  using direct_collect_reader = toml::Reader<N>;
   static constexpr Format format = Format::toml;
   static constexpr bool is_binary_format = false;
 };
@@ -2214,9 +2216,9 @@ struct DecodeSemanticScalar<toml::Reader<N>> {
       -> bool {
     using Info = detail::TypedNumScalarPipeInfo<typename Elem::decoder_type>;
     if constexpr (Info::value) {
-      using T = typename Info::info::elem_type;
+      using T = typename Info::elem_type;
       if (s.flat.active) return reader.try_read_flat_array(s, out);
-      if constexpr (!Info::info::floating) {
+      if constexpr (!Info::floating) {
         if (s.failure || s.current >= s.nodes.size() ||
             s.token.type != TokenType::ArrayBegin)
           return false;
@@ -2249,6 +2251,8 @@ struct TomlFlatCollection : std::false_type {};
 
 template <auto Scan, auto Collect, auto Store>
 struct TomlFlatCollection<Pipeline<Scan, Collect, Store>> {
+  static constexpr bool preflight_table_arrays = true;
+
   template <class C>
   struct CollectInfo : std::false_type {};
 
@@ -2257,7 +2261,7 @@ struct TomlFlatCollection<Pipeline<Scan, Collect, Store>> {
     using C = decode::detail::CollectImpl<P>;
     using row = typename C::container_type::value_type;
     static constexpr bool value = []() -> bool {
-      if constexpr (detail::AsTryEntryTupleT<row>)
+      if constexpr (detail::AsNamedEntryTupleT<row>)
         return std::same_as<
             typename C::pipeline_type,
             std::remove_cvref_t<decltype(scan::object | decode::to<row>)>>;
@@ -2275,9 +2279,11 @@ struct TomlFlatCollection<Pipeline<Scan, Collect, Store>> {
 };
 
 // A Field containing types::Array<Elem<object|to<Row>|assign>> stores
-// optional<vector<Row>>. Let its own typed step perform the once-store.
+// vector<Row>. Let its own typed step perform the once-store.
 template <auto Array, auto Store>
 struct TomlFlatCollection<Pipeline<Array, Store>> {
+  static constexpr bool preflight_table_arrays = false;
+
   template <class>
   struct TypedInfo : std::false_type {};
 
@@ -2285,8 +2291,7 @@ struct TomlFlatCollection<Pipeline<Array, Store>> {
   struct TypedInfo<decode::detail::TypedArrayImpl<E>> {
     using row = typename E::storage_type;
     static constexpr bool value = []() -> auto {
-      if constexpr (detail::AsNamedEntryTupleT<row> ||
-                    detail::AsEntryTupleT<row> || detail::AsTryEntryTupleT<row>)
+      if constexpr (detail::ObjectSchemaT<row>)
         return std::same_as<
             typename E::decoder_type,
             std::remove_cvref_t<decltype(scan::object | decode::to<row> |
@@ -2323,39 +2328,33 @@ struct TomlFlatOnce<Pipeline<S, N, store::detail::OnceImpl{}>>
 
 template <class Field, bool Root>
 consteval auto toml_flat_field() -> bool {
-  using F = std::remove_cvref_t<Field>;
-  if constexpr (requires { typename detail::TryBase<F>::type; }) {
-    using E = detail::try_base_t<F>;
-    if constexpr (detail::ConstKeyEntryT<E> && !detail::has_field_aliases_v<E>) {
-      using P = typename E::value_type::decoder_type;
-      if constexpr (Root && TomlFlatCollection<P>::value) {
-        using Row = typename TomlFlatCollection<P>::info::row;
-        using Tuple = decltype(detail::as_tuple(std::declval<Row&>()));
-        return []<class... RowField>(std::tuple<RowField...>*) -> bool {
-          return (toml_flat_field<RowField, false>() && ...);
-        }(static_cast<Tuple*>(nullptr));
-      }
-      return toml_flat_builtin<P> || TomlFlatOnce<P>::value;
+  using E = std::remove_cvref_t<Field>;
+  if constexpr (detail::ConstKeyEntryT<E> && !detail::has_field_aliases_v<E>) {
+    using P = typename E::value_type::decoder_type;
+    if constexpr (Root && TomlFlatCollection<P>::value) {
+      using Row = typename TomlFlatCollection<P>::info::row;
+      using Tuple = decltype(detail::as_tuple(std::declval<Row&>()));
+      return []<class... RowField>(std::tuple<RowField...>*) -> bool {
+        return (toml_flat_field<RowField, false>() && ...);
+      }(static_cast<Tuple*>(nullptr));
     }
+    return toml_flat_builtin<P> || TomlFlatOnce<P>::value;
   }
   return false;
 }
 
 template <class Field>
 consteval auto toml_flat_collection_field() -> bool {
-  using F = std::remove_cvref_t<Field>;
-  if constexpr (requires { typename detail::TryBase<F>::type; }) {
-    using E = detail::try_base_t<F>;
-    if constexpr (detail::ConstKeyEntryT<E>) {
-      return TomlFlatCollection<typename E::value_type::decoder_type>::value;
-    }
+  using E = std::remove_cvref_t<Field>;
+  if constexpr (detail::ConstKeyEntryT<E>) {
+    return TomlFlatCollection<typename E::value_type::decoder_type>::value;
   }
   return false;
 }
 
 template <class T>
 consteval auto toml_flat_schema() -> bool {
-  if constexpr (detail::AsTryEntryTupleT<T> || detail::AsEntryTupleT<T>) {
+  if constexpr (detail::ObjectSchemaT<T>) {
     using Tuple = decltype(detail::as_tuple(std::declval<T&>()));
     return []<class... Field>(std::tuple<Field...>*) -> bool {
       return (toml_flat_collection_field<Field>() || ...) &&
@@ -2374,27 +2373,30 @@ struct EntryInput<toml::Reader<N>> {
   auto prepare_document(Reader& reader, typename Reader::state_type& s,
                         std::string_view in) const -> bool {
     using Fields = decltype(detail::as_tuple(std::declval<T&>()));
-    const auto selected = [&]<class... Field>(std::tuple<Field...>*) -> bool {
+    return [&]<class... Field>(std::tuple<Field...>*) -> bool {
       constexpr auto group_count =
           (std::size_t{0} + ... +
            std::size_t(toml_flat_collection_field<Field>()));
       if constexpr (group_count == 1 && sizeof...(Field) <= 64) {
         using RootKeys = meta::detail::KeyMetadata<
-            detail::try_base_t<std::remove_cvref_t<Field>>::key_literal...>;
+            std::remove_cvref_t<Field>::key_literal...>;
         const auto try_one = [&]<class F>() -> bool {
           if constexpr (toml_flat_collection_field<F>()) {
-            using E = detail::try_base_t<std::remove_cvref_t<F>>;
+            using E = std::remove_cvref_t<F>;
             using P = typename E::value_type::decoder_type;
             using Row = typename TomlFlatCollection<P>::info::row;
             using RFields = decltype(detail::as_tuple(std::declval<Row&>()));
             return [&]<class... RF>(std::tuple<RF...>*) -> bool {
               if constexpr (sizeof...(RF) <= 64) {
                 using RowKeys = meta::detail::KeyMetadata<
-                    detail::try_base_t<std::remove_cvref_t<RF>>::key_literal...>;
-                return reader.template prepare_ordinary_stream<
-                    RootKeys, RowKeys,
-                    !::hosq::detail::TryT<std::remove_cvref_t<F>>>(
-                    s, in, E::key_literal.view());
+                    std::remove_cvref_t<RF>::key_literal...>;
+                if (reader.template prepare_ordinary_stream<RootKeys, RowKeys,
+                                                            true>(
+                        s, in, E::key_literal.view()))
+                  return true;
+                if constexpr (TomlFlatCollection<P>::preflight_table_arrays)
+                  return reader.prepare_flat_document(s, in);
+                return false;
               }
               return false;
             }(static_cast<RFields*>(nullptr));
@@ -2405,12 +2407,6 @@ struct EntryInput<toml::Reader<N>> {
       }
       return false;
     }(static_cast<Fields*>(nullptr));
-    // An ordinary types::Array goes straight to the native indexed fallback
-    // if streaming declines. Do not add a full syntax preflight for it.
-    constexpr bool legacy = []<class... Field>(std::tuple<Field...>*) -> auto {
-      return (::hosq::detail::TryT<std::remove_cvref_t<Field>> && ...);
-    }(static_cast<Fields*>(nullptr));
-    return selected || (legacy && reader.prepare_flat_document(s, in));
   }
 
   template <StringLiteral Key, class Value>
@@ -2460,21 +2456,13 @@ struct EntryInput<toml::Reader<N>> {
            reader.try_end_inline_object(s);
   }
 
-  // Key-based dispatch has already consumed the key; only read its value.
+  // The key has already been consumed by the named-member dispatcher.
   template <class Value>
     requires(
+        TomlFlatCollection<typename Value::decoder_type>::value ||
         detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>::value)
   auto decode_named_match(Value& value, Reader& reader,
                           typename Reader::state_type& s) const -> bool {
-    return reader.try_read_matched_inline_string(
-        s, [&](std::string&& decoded) -> auto {
-          value.value() = std::move(decoded);
-        });
-  }
-
-  template <StringLiteral Key, class Value>
-  auto decode_matched(Value& value, Reader& reader,
-                      typename Reader::state_type& s) const -> bool {
     if constexpr (TomlFlatCollection<typename Value::decoder_type>::value &&
                   requires { value.value().clear(); }) {
       if (reader.stream_collection_pending(s)) {
@@ -2494,9 +2482,13 @@ struct EntryInput<toml::Reader<N>> {
         return true;
       }
     }
-    using Info =
-        detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>;
-    if constexpr (Info::value) {
+    if constexpr (detail::IsOwnedTypedStringPipeline<
+                      typename Value::decoder_type>::value) {
+      if (reader.try_read_matched_inline_string(
+              s, [&](std::string&& decoded) -> void {
+                value.value() = std::move(decoded);
+              }))
+        return true;
       return reader.try_read_flat_plain_string(
           s,
           [&](std::string_view plain) -> void { value.value().assign(plain); });

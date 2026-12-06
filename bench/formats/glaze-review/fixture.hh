@@ -33,24 +33,24 @@ struct Plain {
 };
 
 struct HosqRow {
-  hosq::Try<hosq::Field<"id", t::Int<Int>>> id;
-  hosq::Try<hosq::Field<"enabled", t::Bool>> enabled;
+  hosq::Field<"id", t::Int<Int>> id;
+  hosq::Field<"enabled", t::Bool> enabled;
   using Number = hosq::Elem<hosq::scan::scalar | hosq::decode::number<double> |
                                 hosq::store::assign,
                             hosq::encode::value>;
-  hosq::Try<hosq::Entry<hosq::Key<"value">, Number>> value;
-  hosq::Try<hosq::Field<"label", t::String>> label;
-  hosq::Try<hosq::Field<"readings", t::Array<t::Int<Int>>>> readings;
+  hosq::Entry<hosq::Key<"value">, Number> value;
+  hosq::Field<"label", t::String> label;
+  hosq::Field<"readings", t::Array<t::Int<Int>>> readings;
 };
 
 struct HosqDoc {
-  hosq::Try<hosq::Field<"version", t::String>> version;
+  hosq::Field<"version", t::String> version;
   using Items = hosq::Elem<
       hosq::scan::array |
           hosq::decode::collect<hosq::scan::object | hosq::decode::to<HosqRow>> |
           hosq::store::assign,
       hosq::encode::value>;
-  hosq::Try<hosq::Entry<hosq::Key<"rows">, Items>> rows;
+  hosq::Entry<hosq::Key<"rows">, Items> rows;
 };
 
 auto to_hosq(const Plain<>& doc) -> HosqDoc {

@@ -24,16 +24,16 @@ auto wire(const T& value) -> std::string {
   return output;
 }
 
-struct LegacyPresence {
-  hosq::Try<hosq::Optional<"id", t::Uint64>> id;
+struct OptionalFields {
+  hosq::Optional<"id", t::Uint64> id;
   hosq::Optional<"nickname", t::String> nickname;
-  hosq::Try<hosq::Optional<"nil", t::Null>> nil;
+  hosq::Optional<"nil", t::Null> nil;
 };
 
 template <class R, class W>
-void check_legacy_presence() {
+void check_optional_presence() {
   Decoder<R> decoder;
-  LegacyPresence value;
+  OptionalFields value;
   t::Mapping<t::String, t::String> empty;
   const auto missing = wire<W>(empty);
   ASSERT_TRUE(decoder.decode_document(value, missing).is_ok());
@@ -64,7 +64,7 @@ void check_legacy_presence() {
   EXPECT_EQ(wire<json::CompactWriter<>>(value),
             R"({"id":7,"nickname":"a\nb","nil":null})");
 
-  LegacyPresence roundtrip;
+  OptionalFields roundtrip;
   auto encoded = wire<W>(value);
   ASSERT_TRUE(decoder.decode_document(roundtrip, encoded).is_ok());
   EXPECT_EQ(*roundtrip.nickname, *value.nickname);
@@ -79,7 +79,7 @@ void check_legacy_presence() {
   value.nickname->reset();
   EXPECT_EQ(decoder.decode_document(value, null_wire).code,
             ErrorCode::type_mismatch);
-  // A new decode clears the reader failure, but Try does not clear unrelated
+  // A new decode clears the reader failure, and retains unrelated
   // saved fields. Empty text is present, unlike missing optional storage.
   present.nickname->clear();
   present_wire = wire<W>(present);
@@ -92,11 +92,11 @@ void check_legacy_presence() {
             R"({"id":7,"nickname":"","nil":null})");
 }
 
-TEST(TryPresence, LegacyMissingStorageAndExplicitNullRemainDifferent) {
-  check_legacy_presence<json::SimpleReader, json::CompactWriter<>>();
-  check_legacy_presence<json::FastReader<>, json::CompactWriter<>>();
-  check_legacy_presence<msgpack::Reader<>, msgpack::Writer<>>();
-  check_legacy_presence<bson::Reader<>, bson::Writer<>>();
+TEST(OptionalPresence, MissingStorageAndExplicitNullRemainDifferent) {
+  check_optional_presence<json::SimpleReader, json::CompactWriter<>>();
+  check_optional_presence<json::FastReader<>, json::CompactWriter<>>();
+  check_optional_presence<msgpack::Reader<>, msgpack::Writer<>>();
+  check_optional_presence<bson::Reader<>, bson::Writer<>>();
 }
 
 struct Row {
@@ -109,10 +109,11 @@ using RowValue =
     Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
 
 struct NestedRows {
-  hosq::Try<hosq::Optional<"rows", t::Array<RowValue>>> rows;
+  hosq::Optional<"rows", t::Array<RowValue>> rows;
 };
 
-TEST(TryPresence, NestedArrayEncodesAfterMissingAndRecoversAfterRangeFailure) {
+TEST(OptionalPresence,
+     NestedArrayEncodesAfterMissingAndRecoversAfterRangeFailure) {
   Decoder<json::FastReader<>> decoder;
   NestedRows value;
   const auto input =

@@ -221,15 +221,15 @@ TEST(ScalarTypes, Float32JsonRoundTripRetainsItsExactValue) {
 
 TEST(ScalarTypes, TomlNumericalCategoriesStayStrict) {
   struct SignedDocument {
-    Try<Entry<Key<"v">, types::Int<>>> v;
+    Entry<Key<"v">, types::Int<>> v;
   };
 
   struct UnsignedDocument {
-    Try<Entry<Key<"v">, types::Uint<>>> v;
+    Entry<Key<"v">, types::Uint<>> v;
   };
 
   struct FloatDocument {
-    Try<Entry<Key<"v">, types::Float<>>> v;
+    Entry<Key<"v">, types::Float<>> v;
   };
 
   for (auto input : {"v = 1.0", "v = 1e0", "v = inf", "v = nan"}) {
@@ -333,10 +333,10 @@ TEST(ScalarTypes, BytesOwnPayloadAfterInputIsDestroyed) {
 }
 
 struct TypedScalarRecord {
-  Try<Entry<Key<"integer">, types::Int<>>> integer;
-  Try<Entry<Key<"real">, types::Float<>>> real;
-  Try<Entry<Key<"text">, types::String>> text;
-  Try<Entry<Key<"flag">, types::Bool>> flag;
+  Entry<Key<"integer">, types::Int<>> integer;
+  Entry<Key<"real">, types::Float<>> real;
+  Entry<Key<"text">, types::String> text;
+  Entry<Key<"flag">, types::Bool> flag;
 };
 
 template <class Writer, class Reader>

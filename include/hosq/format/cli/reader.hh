@@ -72,9 +72,7 @@ constexpr auto classify_storage() noexcept -> ValueKind {
     return ValueKind::Number;
   } else if constexpr (IsStdVector<T>::value) {
     return ValueKind::Array;
-  } else if constexpr (::hosq::detail::AsEntryTupleT<T> ||
-                       ::hosq::detail::AsNamedEntryTupleT<T> ||
-                       ::hosq::detail::AsTryEntryTupleT<T>) {
+  } else if constexpr (::hosq::detail::ObjectSchemaT<T>) {
     return ValueKind::Object;
   } else {
     return ValueKind::Auto;
@@ -125,9 +123,7 @@ struct SchemaTraits {
 };
 
 template <class Schema>
-  requires(::hosq::detail::AsEntryTupleT<Schema> ||
-           ::hosq::detail::AsNamedEntryTupleT<Schema> ||
-           ::hosq::detail::AsTryEntryTupleT<Schema>)
+  requires(::hosq::detail::ObjectSchemaT<Schema>)
 struct SchemaTraits<Schema> {
   static constexpr auto make_fields() {
     using Tuple = decltype(::hosq::detail::as_tuple(std::declval<Schema&>()));
@@ -136,10 +132,9 @@ struct SchemaTraits<Schema> {
     [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
       ((out[I] = []() -> auto {
          using Raw = std::remove_cvref_t<std::tuple_element_t<I, Tuple>>;
-         using Entry = ::hosq::detail::try_base_t<Raw>;
          FieldMeta m{};
-         if constexpr (::hosq::detail::ConstKeyEntryT<Entry>) {
-           m.key = Entry::key_literal.view();
+         if constexpr (::hosq::detail::ConstKeyEntryT<Raw>) {
+           m.key = Raw::key_literal.view();
          }
          m.short_name = field_short_name<Raw>();
          m.positional = field_is_positional<Raw>();
@@ -161,8 +156,8 @@ struct SchemaTraits<Schema> {
                  ...);
            }(std::make_index_sequence<AC>{});
          }
-         if constexpr (requires { typename Entry::value_type::storage_type; }) {
-           using S = typename Entry::value_type::storage_type;
+         if constexpr (requires { typename Raw::value_type::storage_type; }) {
+           using S = typename Raw::value_type::storage_type;
            m.kind = classify_storage<S>();
            m.elem_kind = classify_elem_storage<S>();
          }
@@ -363,6 +358,7 @@ class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>>,
       scalar = c.scalar;
     }
   };
+
   using state_type = ReaderState;
 
   void reset(state_type& s, input_type in) const {
@@ -880,11 +876,6 @@ template <class E, char S, bool P, StringLiteral D>
 struct IsOmitAbsentField<cli::Field<E, S, P, D>> : IsOmitAbsentField<E> {};
 
 template <class E, char S, bool P, StringLiteral D>
-struct TryBase<cli::Field<E, S, P, D>> {
-  using type = cli::Field<E, S, P, D>;
-};
-
-template <class E, char S, bool P, StringLiteral D>
 struct FieldAliases<cli::Field<E, S, P, D>> : FieldAliases<E> {};
 
 }  // namespace hosq::detail
@@ -893,6 +884,7 @@ namespace hosq {
 
 template <class Schema, std::size_t N>
 struct ReaderTraits<cli::BasicReader<Schema, N>> {
+  using direct_collect_reader = cli::BasicReader<Schema, N>;
   static constexpr Format format = Format::cli;
   static constexpr bool is_binary_format = false;
 };

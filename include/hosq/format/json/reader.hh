@@ -16,8 +16,8 @@
 #include <cstring>
 #include <string_view>
 
-#include "hosq/detail/byte_data.hh"
 #include "hosq/context.hh"
+#include "hosq/detail/byte_data.hh"
 #include "hosq/detail/compiler.hh"
 #include "hosq/entry.hh"
 #include "hosq/error.hh"
@@ -26,19 +26,13 @@
 #include "hosq/frame_storage.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
+#include "hosq/pipeline/detail/typed_number_pipeline.hh"
 #include "hosq/pipeline/scan.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
 #include "hosq/pipeline/typed_decode.hh"
 #include "hosq/pipeline/validate.hh"
 #include "hosq/reader_base.hh"
-
-namespace hosq::decode::detail {
-
-template <hosq::detail::ElemT E>
-struct TypedArrayImpl;
-
-}  // namespace hosq::decode::detail
 
 namespace hosq::json::detail {
 
@@ -186,7 +180,8 @@ struct JsonFastReaderState {
       std::copy_n(cp.snapshot.frames.begin(), ctx_size, ctx_stack.begin());
       current = cp.snapshot.token;
     }
-    // Dynamic mode intentionally keeps cached token lengths across Try rollback.
+    // Dynamic mode intentionally keeps cached token lengths across checkpoint
+    // rollback.
   }
 };
 
@@ -476,7 +471,7 @@ class FastReader
   }
 
   // A hit establishes the pending-member phase encoded by MemberInput.
-  // Projected entries expose the same resolved key as regular Try dispatch.
+  // Projected entries expose the same resolved key as ordinary key lookup.
   template <StringLiteral Key, bool Projected = false, int CommaHint = -1>
   HOSQ_ALWAYS_INLINE auto begin_const_scalar_member(state_type& st) const
       -> bool {
@@ -492,13 +487,6 @@ class FastReader
     }
     st.pos = p;
     return true;
-  }
-
-  HOSQ_ALWAYS_INLINE auto begin_matched_scalar_member(state_type& st) const
-      -> bool {
-    if (st.error_flag || st.expect != JsonFastExpect::colon_delimiter)
-      return false;
-    return begin_projection_scalar_member(st, st.pos);
   }
 
   HOSQ_ALWAYS_INLINE auto begin_projection_scalar_member(state_type& st,
@@ -920,9 +908,8 @@ class FastReader
       // One more digit can still fit. Leave longer runs (including leading
       // zeroes) to the backend without scanning them twice.
       const char* stop =
-          digits + (end - digits < (safe_digits + 1)
-                        ? end - digits
-                        : (safe_digits + 1));
+          digits +
+          (end - digits < (safe_digits + 1) ? end - digits : (safe_digits + 1));
       uint64_t prefix = number;
       while (p != stop) {
         const auto digit = unsigned(static_cast<unsigned char>(*p)) - '0';
@@ -1019,7 +1006,7 @@ class FastReader
   // The adjacent scalar scan + numeric decode can use from_chars' end
   // pointer as the token boundary. No preliminary scalar-length pass is needed.
   // Resolved tokens, invalid prefixes and escapes keep the original path so
-  // error details, partial writes and the cache used by Try remain unchanged.
+  // error details, partial writes and cached token lengths remain unchanged.
   template <class T, bool Into>
   HOSQ_ALWAYS_INLINE auto read_number_impl(const state_type& st, T& value) const
       -> bool {
@@ -1254,7 +1241,8 @@ class FastReader
       if (!is_num_start(*p) && *p != 't' && *p != 'f' && *p != 'n') return false;
       ++p;
       while (p != st.end &&
-               !(detail::fast_byte_classes[static_cast<unsigned char>(*p)] & 2)) ++p;
+             !(detail::fast_byte_classes[static_cast<unsigned char>(*p)] & 2))
+        ++p;
     }
     if (!skip_whitespace(p, st.end) || *p != ',') return false;
     ++p;
@@ -1675,6 +1663,8 @@ class FastReader
 template <std::size_t MaxDepth, json::InputPadding Padding,
           json::WhitespaceMode Mode, FrameStorage StorageMode>
 struct ReaderTraits<json::FastReader<MaxDepth, Padding, Mode, StorageMode>> {
+  using direct_collect_reader =
+      json::FastReader<MaxDepth, Padding, Mode, StorageMode>;
   static constexpr Format format = Format::json;
   static constexpr bool is_binary_format = false;
 };
@@ -1789,8 +1779,8 @@ struct ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>> 
   }
 
  private:
-  static HOSQ_ALWAYS_INLINE auto advance_resolved(const State& st, const Token& tok)
-      -> void {
+  static HOSQ_ALWAYS_INLINE auto advance_resolved(const State& st,
+                                                  const Token& tok) -> void {
     if (tok.context == static_cast<std::uint8_t>(JsonTokenContext::string)) {
       st.pos = st.begin + tok.offset + tok.length + 1;
       return;
@@ -1798,7 +1788,8 @@ struct ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>> 
     st.pos = st.begin + tok.offset + tok.length;
   }
 
-  static HOSQ_ALWAYS_INLINE auto resolve_scalar(const Reader& reader, const State& st,
+  static HOSQ_ALWAYS_INLINE auto resolve_scalar(const Reader& reader,
+                                                const State& st,
                                                 const Token& tok) -> void {
     if (tok.context == static_cast<std::uint8_t>(JsonTokenContext::string)) {
       const char* const content = st.begin + tok.offset;
@@ -2480,7 +2471,7 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
           state.expect = json::JsonFastExpect::comma_delimiter;
           return true;
         }
-        // A well-framed but invalid body is a fatal error, not a Try miss.
+        // A well-framed but invalid body is a fatal error, not a key mismatch.
         if (Reader::string_end(first, state.end) != state.end) {
           reader.report_error(
               state, {ErrorCode::invalid_escape, Reader::off(state, first),
@@ -2504,16 +2495,13 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
     return false;
   }
 
-  template <StringLiteral Key, bool Matched = false, class Value>
+  template <StringLiteral Key, class Value>
   HOSQ_ALWAYS_INLINE auto decode(Value& value, Reader& reader,
                                  typename Reader::state_type& state) const
       -> bool {
-    return decode_scalar<Key, Matched ? TryPhase::first : TryPhase::normal>(
+    return decode_scalar<Key, TryPhase::normal>(
         value, reader, state, [&]() HOSQ_ALWAYS_INLINE_ATTR -> auto {
-          if constexpr (Matched)
-            return reader.begin_matched_scalar_member(state);
-          else
-            return reader.template begin_const_scalar_member<Key>(state);
+          return reader.template begin_const_scalar_member<Key>(state);
         });
   }
 
@@ -2544,7 +2532,7 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
   static HOSQ_ALWAYS_INLINE auto decode_projected_member(
       Item& item, Reader& reader, typename Reader::state_type& state,
       const char* first = nullptr) -> bool {
-    using Entry = ::hosq::detail::entry_base_t<Item>;
+    using Entry = std::remove_cvref_t<Item>;
     constexpr auto key = Entry::key_literal;
     using Value = typename Entry::value_type;
     using Ctx =
@@ -2586,7 +2574,6 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
         return ::hosq::detail::reader_error(reader, state).is_ok();
       }
     } else {
-      // Leave rejecting pipelines to normal Try dispatch and checkpointing.
       return false;
     }
   }
@@ -2638,29 +2625,13 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
     static constexpr int kind = 3;  // decode::boolean
   };
 
-  template <class Step>
-  struct TypedNumInfo {
-    static constexpr bool value = false;
-  };
-
-  template <class T, bool Floating>
-  struct TypedNumInfo<decode::detail::TypedNumberImpl<T, Floating>> {
-    static constexpr bool value = true;
-    using type = T;
-    static constexpr bool floating = Floating;
-  };
-
-  template <auto Scan, auto Dec, auto Store>
-    requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
-                          scan::detail::ScanScalar> &&
-             TypedNumInfo<std::remove_cvref_t<decltype(Dec)>>::value &&
-             IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::value)
-  struct LocalValueTraits<Pipeline<Scan, Dec, Store>> {
-    static constexpr int kind = 4;  // TypedNumberImpl<T, Floating>
+  template <class Pipe>
+    requires hosq::detail::TypedNumScalarPipeInfo<Pipe, true>::value
+  struct LocalValueTraits<Pipe>
+      : hosq::detail::TypedNumScalarPipeInfo<Pipe, true> {
     using value_type =
-        typename TypedNumInfo<std::remove_cvref_t<decltype(Dec)>>::type;
-    static constexpr bool floating =
-        TypedNumInfo<std::remove_cvref_t<decltype(Dec)>>::floating;
+        typename hosq::detail::TypedNumScalarPipeInfo<Pipe, true>::elem_type;
+    static constexpr int kind = 4;
   };
 
   template <auto Scan, auto Dec, auto Store>
@@ -2732,48 +2703,9 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
   };
 
   template <class Pipe>
-  struct TypedNumPipeInfo {
-    static constexpr bool value = false;
-  };
-
-  template <auto Scan, auto Num, auto Store>
-    requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
-                          scan::detail::ScanScalar> &&
-             TypedNumInfo<std::remove_cvref_t<decltype(Num)>>::value &&
-             std::same_as<std::remove_cvref_t<decltype(Store)>,
-                          store::detail::AssignImpl>)
-  struct TypedNumPipeInfo<Pipeline<Scan, Num, Store>> {
-    static constexpr bool value = true;
-    using elem_type =
-        typename TypedNumInfo<std::remove_cvref_t<decltype(Num)>>::type;
-    static constexpr bool floating =
-        TypedNumInfo<std::remove_cvref_t<decltype(Num)>>::floating;
-  };
-
-  template <class Step>
-  struct TypedNumArrayInfo {
-    static constexpr bool value = false;
-  };
-
-  template <hosq::detail::ElemT E>
-    requires(TypedNumPipeInfo<typename E::decoder_type>::value)
-  struct TypedNumArrayInfo<decode::detail::TypedArrayImpl<E>> {
-    static constexpr bool value = true;
-    using elem_type =
-        typename TypedNumPipeInfo<typename E::decoder_type>::elem_type;
-    static constexpr bool floating =
-        TypedNumPipeInfo<typename E::decoder_type>::floating;
-  };
-
-  template <auto Arr, auto Store>
-    requires(TypedNumArrayInfo<std::remove_cvref_t<decltype(Arr)>>::value &&
-             IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::value)
-  struct LocalValueTraits<Pipeline<Arr, Store>> {
-    static constexpr int kind = 8;  // types::Array<numeric>
-    using elem_type = typename TypedNumArrayInfo<
-        std::remove_cvref_t<decltype(Arr)>>::elem_type;
-    static constexpr bool floating =
-        TypedNumArrayInfo<std::remove_cvref_t<decltype(Arr)>>::floating;
+    requires hosq::detail::TypedNumArrayPipelineInfo<Pipe>::value
+  struct LocalValueTraits<Pipe> : hosq::detail::TypedNumArrayPipelineInfo<Pipe> {
+    static constexpr int kind = 8;
   };
 
   template <class Value>
@@ -3019,7 +2951,7 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
   static HOSQ_ALWAYS_INLINE auto decode_ordered_prefix_item(
       Item& item, Reader& reader, typename Reader::state_type& state,
       ProjectionCursor& cur) -> bool {
-    using Entry = ::hosq::detail::entry_base_t<Item>;
+    using Entry = std::remove_cvref_t<Item>;
     constexpr auto Key = Entry::key_literal;
     using Value = typename Entry::value_type;
     using Ctx =
@@ -3090,7 +3022,7 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
   static HOSQ_ALWAYS_INLINE auto make_projection_handler(
       Item& item, Reader& reader, typename Reader::state_type& state,
       ProjectionCursor& cur) {
-    using Entry = ::hosq::detail::entry_base_t<Item>;
+    using Entry = std::remove_cvref_t<Item>;
     constexpr auto Key = Entry::key_literal;
     return meta::make_handler<Key>([&item, &reader, &state,
                                     &cur]() HOSQ_ALWAYS_INLINE_ATTR -> void {
@@ -3160,8 +3092,7 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
       typename Reader::state_type& state,
       ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool {
     if constexpr ((json::detail::plain_member_key(
-                       ::hosq::detail::entry_base_t<Entries>::key_literal
-                           .view()) &&
+                       std::remove_cvref_t<Entries>::key_literal.view()) &&
                    ...)) {
       if (state.error_flag || !reader.in_object(state)) return false;
       if (state.expect == json::JsonFastExpect::comma_delimiter) {
@@ -3205,8 +3136,7 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
           auto& item = std::get<J>(entries);
           auto handler = make_projection_handler(item, reader, state, cur);
           using Item = std::remove_cvref_t<decltype(item)>;
-          return meta::make_handler<
-              ::hosq::detail::entry_base_t<Item>::key_literal>(
+          return meta::make_handler<std::remove_cvref_t<Item>::key_literal>(
               [handler, &cur, &seen]() HOSQ_ALWAYS_INLINE_ATTR mutable -> auto {
                 // Replay repeated members through the pipeline so validation
                 // and custom steps still run before the storage decision.
@@ -3357,13 +3287,6 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
     resume_ordered_entries_cold(entries, done, fallback);
     return false;
   }
-
-  template <StringLiteral Key, class Value>
-  HOSQ_ALWAYS_INLINE auto decode_matched(
-      Value& value, Reader& reader, typename Reader::state_type& state) const
-      -> bool {
-    return decode<Key, true>(value, reader, state);
-  }
 };
 
 }  // namespace hosq::ext
@@ -3405,43 +3328,12 @@ struct DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode>>
   using input_type = json::detail::ScalarInput<Reader>;
   using json::detail::SemanticScalarCodec::operator();
 
-  template <class Step>
-  struct TypedNumberStep {
-    static constexpr bool value = false;
-  };
-
-  template <class T, bool Floating>
-  struct TypedNumberStep<decode::detail::TypedNumberImpl<T, Floating>> {
-    static constexpr bool value = true;
-    using type = T;
-    static constexpr bool floating = Floating;
-  };
-
-  template <class Pipe>
-  struct TypedNumericElement {
-    static constexpr bool value = false;
-  };
-
-  template <auto Scan, auto Num, auto Store>
-    requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
-                          scan::detail::ScanScalar> &&
-             TypedNumberStep<std::remove_cvref_t<decltype(Num)>>::value &&
-             std::same_as<std::remove_cvref_t<decltype(Store)>,
-                          store::detail::AssignImpl>)
-  struct TypedNumericElement<Pipeline<Scan, Num, Store>> {
-    static constexpr bool value = true;
-    using type =
-        typename TypedNumberStep<std::remove_cvref_t<decltype(Num)>>::type;
-    static constexpr bool floating =
-        TypedNumberStep<std::remove_cvref_t<decltype(Num)>>::floating;
-  };
-
   template <class E, class Result>
   static HOSQ_ALWAYS_INLINE auto try_read_typed_array(
       Reader&, typename Reader::state_type& st, Result& out) -> bool {
-    using Info = TypedNumericElement<typename E::decoder_type>;
+    using Info = hosq::detail::TypedNumScalarPipeInfo<typename E::decoder_type>;
     if constexpr (Info::value) {
-      using T = typename Info::type;
+      using T = typename Info::elem_type;
       constexpr bool Floating = Info::floating;
       if (st.error_flag || st.expect != json::JsonFastExpect::value_or_end ||
           st.ctx_size == 0 || st.ctx_stack[st.ctx_size - 1] != 0 ||

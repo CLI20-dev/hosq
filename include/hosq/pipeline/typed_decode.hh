@@ -52,7 +52,8 @@ auto lossless_float(double value, T& out) -> bool {
 
 template <class T, bool Floating>
 struct TypedNumberImpl {
-  using field_scalar_step = TypedNumberImpl;
+  using collect_scalar_step = TypedNumberImpl;
+  using storage_independent_step = TypedNumberImpl;
   using view_step = TypedNumberImpl;
   template <class Context>
   using input_type = hosq::detail::extension_input_t<
@@ -124,7 +125,9 @@ struct TypedNumberImpl {
 
 template <class Value>
 struct ScalarCodecImpl {
-  using field_scalar_step = ScalarCodecImpl;
+  using collect_scalar_step =
+      std::conditional_t<std::is_fundamental_v<Value>, ScalarCodecImpl, void>;
+  using storage_independent_step = ScalarCodecImpl;
   using view_step = ScalarCodecImpl;
   template <class Context>
   using input_type = hosq::detail::extension_input_t<
