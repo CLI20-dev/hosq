@@ -6,18 +6,12 @@
 #include "hosq/detail/wire_integer.hh"
 
 namespace hosq::detail::binary_record {
-// Both encodings can emit a small definite map at a local cursor. A null
-// result discards the entire staging suffix; no writer state has changed.
+// CBOR and MessagePack share the record-array control flow. Both can emit a
+// small definite map at a local cursor; a null cursor discards the unfinished
+// suffix without advancing writer state.
 template <class W>
 struct Cursor {
   static constexpr bool is_cbor = WriterTraits<W>::format == Format::cbor;
-  template <class Row>
-  static bool contains_output(const W& w, std::span<const Row> rows) noexcept {
-    if (rows.empty()) return false;
-    const auto less = std::less<const void*>{};
-    return !less(&w.output_, rows.data()) &&
-           less(&w.output_, rows.data() + rows.size());
-  }
 
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     ((defined(__aarch64__) && defined(__ARM_NEON)) || \
@@ -62,7 +56,8 @@ struct Cursor {
   }
 
   template <class Row>
-  [[gnu::noinline]] static auto direct_row(W& w, const Row& row) -> bool {
+  [[gnu::noinline]] static auto try_append_row_to_output(W& w, const Row& row)
+      -> bool {
     const auto fields = ::hosq::detail::as_tuple(row);
     std::size_t bound = 1;
     std::apply(
@@ -106,7 +101,7 @@ struct Cursor {
     return ok;
   }
   template <class Row>
-  [[gnu::noinline]] static auto direct_rows_in_capacity(
+  [[gnu::noinline]] static auto try_append_rows_in_reserved_output(
       W& w, std::span<const Row> rows) -> bool {
     auto& out = w.output_;
     const auto start = out.size();
@@ -131,14 +126,14 @@ struct Cursor {
   }
 #endif
 
-  struct ArrayStart {
+  struct ArrayCheckpoint {
     std::size_t output_size;
     std::size_t buffered;
     std::size_t depth;
   };
 
-  static HOSQ_ALWAYS_INLINE auto write_known_header(W& w, std::size_t count)
-      -> bool {
+  static HOSQ_ALWAYS_INLINE auto try_write_definite_array_header(
+      W& w, std::size_t count) -> bool {
     if (count <= (is_cbor ? 23u : 15u)) return false;
     if constexpr (!is_cbor) {
       if (count > 0xffffffffULL ||
@@ -164,9 +159,8 @@ struct Cursor {
   }
 
   template <std::size_t MaxDepth, class Row>
-  static HOSQ_COLD_NOINLINE void replay_failed_array(W& w,
-                                                     std::span<const Row> rows,
-                                                     ArrayStart start) {
+  static HOSQ_COLD_NOINLINE void restore_and_replay_array(
+      W& w, std::span<const Row> rows, ArrayCheckpoint start) {
     // Only default native record encoding reaches this path, so replay
     // does not invoke user-defined encoder steps or location callbacks.
     // A flush can move the old buffered prefix to output. Put that prefix
@@ -186,20 +180,22 @@ struct Cursor {
     else
       w.frames_[start.depth - 1] = {false, true, 0, header};
     WriterErrorAccess<W>::discard_speculative_error(w);
-    if (write_rows<MaxDepth>(w, rows))
+    if (write_rows_with_fallback<MaxDepth>(w, rows))
       (void)encode_token(w, TokenType::ArrayEnd);
   }
 
   template <std::size_t MaxDepth, class Row>
   static void write(W& w, std::span<const Row> rows) {
     if (!encode_token(w, TokenType::ArrayBegin)) return;
-    const ArrayStart start{w.output_.size(), w.buf_len_, w.depth_};
-    const bool known = write_known_header(w, rows.size());
+    const ArrayCheckpoint start{w.output_.size(), w.buf_len_, w.depth_};
+    const bool definite_header = try_write_definite_array_header(w, rows.size());
+    // Direct output cannot be replayed safely if one of the rows owns it.
     bool allow_direct = false;
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     ((defined(__aarch64__) && defined(__ARM_NEON)) || \
      (defined(__x86_64__) && defined(__AVX2__)))
-    allow_direct = known && !contains_output(w, rows);
+    allow_direct =
+        definite_header && !record_encode::rows_contain_output(w.output_, rows);
 #endif
     if (!writer_error(w) && allow_direct &&
         record_encode::starts_with_long_text(rows)) {
@@ -207,18 +203,20 @@ struct Cursor {
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     ((defined(__aarch64__) && defined(__ARM_NEON)) || \
      (defined(__x86_64__) && defined(__AVX2__)))
-      if (MaxDepth - w.depth_ >= 2 && direct_rows_in_capacity(w, rows)) {
+      if (MaxDepth - w.depth_ >= 2 &&
+          try_append_rows_in_reserved_output(w, rows)) {
         --w.depth_;
         (void)w.after_value();
         return;
       }
 #endif
     }
-    if (writer_error(w) || !write_rows<MaxDepth>(w, rows, allow_direct)) {
-      if (known) replay_failed_array<MaxDepth>(w, rows, start);
+    if (writer_error(w) ||
+        !write_rows_with_fallback<MaxDepth>(w, rows, allow_direct)) {
+      if (definite_header) restore_and_replay_array<MaxDepth>(w, rows, start);
       return;
     }
-    if (known) {
+    if (definite_header) {
       --w.depth_;
       (void)w.after_value();
     } else {
@@ -227,7 +225,7 @@ struct Cursor {
   }
 
   template <std::size_t MaxDepth, class Row>
-  static HOSQ_ALWAYS_INLINE auto write_rows(
+  static HOSQ_ALWAYS_INLINE auto write_rows_with_fallback(
       W& w, std::span<const Row> rows,
       [[maybe_unused]] bool allow_direct = false) -> bool {
     for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -244,7 +242,7 @@ struct Cursor {
     ((defined(__aarch64__) && defined(__ARM_NEON)) || \
      (defined(__x86_64__) && defined(__AVX2__)))
         if (allow_direct && has_long_text(rows[i])) [[unlikely]] {
-          if (direct_row(w, rows[i])) {
+          if (try_append_row_to_output(w, rows[i])) {
             ++count;
             continue;
           }

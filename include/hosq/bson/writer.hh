@@ -43,10 +43,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   ~Writer() { flush(); }
   template <class Row>
   auto contains_record_output(std::span<const Row> rows) const noexcept -> bool {
-    if (rows.empty()) return false;
-    const auto less = std::less<const void*>{};
-    return !less(&this->output_, rows.data()) &&
-           less(&this->output_, rows.data() + rows.size());
+    return ::hosq::detail::record_encode::rows_contain_output(this->output_,
+                                                              rows);
   }
   template <class Row>
     requires(::hosq::detail::record_encode::is_record<Writer, Row, true>())
@@ -55,8 +53,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if constexpr (MaxOutput == 0x7fffffffULL) {
       if (::hosq::detail::record_encode::starts_with_long_text(rows) &&
           !contains_record_output(rows)) {
-        reserve_record_bytes(rows);
-        if (write_reserved_records(rows)) {
+        reserve_for_record_array(rows);
+        if (try_append_rows_in_reserved_output(rows)) {
           (void)::hosq::detail::encode_token(*this, TokenType::ArrayEnd);
           return;
         }
@@ -64,7 +62,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     }
     std::size_t index = 0;
     for (const auto& row : rows) {
-      if (!stage_record(row) &&
+      if (!try_stage_record(row) &&
           !hosq::encode_at(
               *this, [&] { return PathSegment::element(index); },
               [&] { return ::hosq::detail::encode_native_value(row, *this); }))
@@ -451,7 +449,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
   template <class Row>
-  [[gnu::noinline]] void reserve_record_bytes(std::span<const Row> rows) {
+  [[gnu::noinline]] void reserve_for_record_array(std::span<const Row> rows) {
     auto bytes = logical_size();
     // Include imminent terminators. Other members of enclosing documents
     // may still grow the output normally.
@@ -583,7 +581,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   // Publish only complete records. The ordinary writer still owns the
   // output prefix and diagnostics when any field declines the fast path.
   template <class Row>
-  auto stage_record(const Row& row) -> bool {
+  auto try_stage_record(const Row& row) -> bool {
     if (MaxDepth - depth_ < 2) return false;
     auto& index = frames_[depth_ - 1].index;
     auto* first = buf_.data() + buf_len_;
@@ -598,8 +596,8 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
   template <class Row>
-  [[gnu::noinline]] auto write_reserved_records(std::span<const Row> rows)
-      -> bool {
+  [[gnu::noinline]] auto try_append_rows_in_reserved_output(
+      std::span<const Row> rows) -> bool {
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
     if (MaxDepth - depth_ < 2) return false;
