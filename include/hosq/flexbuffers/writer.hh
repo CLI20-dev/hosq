@@ -291,9 +291,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
         !::hosq::detail::record_encode::starts_with_long_text(rows))
       return;
     // A field can itself be the destination. Keep the original alias path.
-    const auto less = std::less<const void*>{};
-    if (!less(&this->output_, rows.data()) &&
-        less(&this->output_, rows.data() + rows.size()))
+    if (::hosq::detail::record_encode::rows_contain_output(this->output_, rows))
       return;
     // Maps store both key and value offsets; leave room for variable
     // alignment and slot widths. The backing buffer may still grow normally.

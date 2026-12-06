@@ -136,46 +136,14 @@ class Writer
         ::hosq::detail::record_encode::reserve_record_hint(this->output_, rows,
                                                            6);
     }
+    constexpr auto field_indices =
+        std::make_index_sequence<std::tuple_size_v<Fields>>{};
     std::size_t index = 0;
     while (!rows.empty()) {
       if constexpr (fixed != 0 &&
                     MaxOutput == std::numeric_limits<std::size_t>::max()) {
         if (MaxDepth - depth_ >= 2) {
-          const auto start = this->output_.size();
-          const auto spare = this->output_.capacity() - start;
-          const auto remaining = this->output_.max_size() - start;
-          const auto goal =
-              std::min(rows.size(), std::size_t{64}) * (fixed + 192);
-          const auto room = std::min(std::max(spare, goal), remaining);
-          std::size_t count = 0;
-          const bool comma = frames_[depth_ - 1].count != 0;
-          if (room >= fixed) {
-            this->output_.resize_and_overwrite(
-                start + room, [&](char* data, std::size_t) noexcept {
-                  char* committed = data + start;
-                  const char* const end = committed + room;
-                  for (const Row& row : rows) {
-                    auto remain = static_cast<std::size_t>(end - committed);
-                    if (remain < fixed) break;
-                    auto extra = remain - fixed;
-                    auto* cur = committed;
-                    if (comma || count) {
-                      std::memcpy(cur, ", ", 2);
-                      cur += 2;
-                    }
-                    *cur++ = '{';
-                    const auto* first_key = cur;
-                    cur = append_record_fields(
-                        cur, extra, row, first_key,
-                        std::make_index_sequence<std::tuple_size_v<Fields>>{});
-                    if (!cur) break;
-                    *cur++ = '}';
-                    committed = cur;
-                    ++count;
-                  }
-                  return static_cast<std::size_t>(committed - data);
-                });
-          }
+          const auto count = append_record_batch<fixed>(rows, field_indices);
           if (count != 0) {
             frames_[depth_ - 1].count += count;
             index += count;
@@ -200,10 +168,8 @@ class Writer
 
   template <class Row>
   auto contains_record_output(std::span<const Row> rows) const noexcept -> bool {
-    if (rows.empty()) return false;
-    const auto less = std::less<const void*>{};
-    return !less(&this->output_, rows.data()) &&
-           less(&this->output_, rows.data() + rows.size());
+    return ::hosq::detail::record_encode::rows_contain_output(this->output_,
+                                                              rows);
   }
 #endif
   auto check_string_size(std::size_t n) -> bool {
@@ -306,8 +272,8 @@ class Writer
           return buf;
         }();
         if (!f.root && f.count) {
-          if (!append_literal_fragment<0>(kQuotedEq)) return false;
-        } else if (!append_literal_fragment<2>(kQuotedEq)) {
+          if (!append_fixed_bytes<0>(kQuotedEq)) return false;
+        } else if (!append_fixed_bytes<2>(kQuotedEq)) {
           return false;
         }
       } else {
@@ -492,6 +458,50 @@ class Writer
   }
 
  private:
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+  // Speculatively write within the reserved suffix. Return the number of
+  // complete rows so the caller can continue at the first uncommitted row.
+  template <std::size_t FixedBytes, class Row, std::size_t... I>
+  HOSQ_ALWAYS_INLINE auto append_record_batch(std::span<const Row> rows,
+                                              std::index_sequence<I...> fields)
+      -> std::size_t {
+    const auto start = this->output_.size();
+    const auto target_bytes =
+        std::min(rows.size(), std::size_t{64}) * (FixedBytes + 192);
+    const auto room = ::hosq::detail::record_encode::record_batch_room(
+        this->output_, target_bytes);
+    std::size_t count = 0;
+    const bool comma = frames_[depth_ - 1].count != 0;
+    if (room >= FixedBytes) {
+      this->output_.resize_and_overwrite(
+          start + room, [&](char* data, std::size_t) noexcept {
+            char* committed = data + start;
+            const char* const end = committed + room;
+            for (const Row& row : rows) {
+              auto remain = static_cast<std::size_t>(end - committed);
+              if (remain < FixedBytes) break;
+              auto extra = remain - FixedBytes;
+              auto* cur = committed;
+              if (comma || count) {
+                std::memcpy(cur, ", ", 2);
+                cur += 2;
+              }
+              *cur++ = '{';
+              const auto* first_key = cur;
+              cur = append_record_fields(cur, extra, row, first_key, fields);
+              if (!cur) break;
+              *cur++ = '}';
+              committed = cur;
+              ++count;
+            }
+            return static_cast<std::size_t>(committed - data);
+          });
+    }
+    return count;
+  }
+#endif
+
   template <class F>
   using RecordField = ::hosq::detail::record_encode::record_field_t<F>;
 
@@ -659,8 +669,8 @@ class Writer
                : nullptr;
   }
   template <std::size_t Skip, std::size_t N>
-  HOSQ_ALWAYS_INLINE auto append_literal_fragment(
-      const std::array<char, N>& literal) -> bool {
+  HOSQ_ALWAYS_INLINE auto append_fixed_bytes(const std::array<char, N>& literal)
+      -> bool {
     static_assert(Skip <= N);
     constexpr auto bytes = N - Skip;
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
