@@ -27,8 +27,7 @@ compiler's header search path; the examples below use C++20.
 
 Use `hosq::types` for named fields and `hosq::types::value` for unkeyed
 values. Named fields match by key regardless of input order. Every named field
-is required unless it opts into missing input. Declare `static constexpr auto
-key_order = hosq::key_order::fixed;` in a structure to require declaration order.
+is required unless it opts into missing input.
 
 ```cpp
 #include <cassert>
@@ -260,21 +259,14 @@ optional reports `duplicate_member`. Create a fresh schema or call
 Ordinary named fields are required by default. An absent required key reports
 `ErrorCode::missing_required` in key-based decoding, even if the destination
 already contains a value. Use `t::allow_missing` (also included in
-`t::Optional<K, E>`) to leave a missing field unchanged. Fixed order and
-presence are separate: if an optional field is present in a fixed-order schema,
-it must appear in its declared position.
+`t::Optional<K, E>`) to leave a missing field unchanged.
+
 Encoding skips a field whose `t::omit_absent` optional is disengaged. An
 engaged value passes through its encoder, including zero, an empty string,
 `false`, or an explicit null.
 
 ```cpp
 struct Record {
-  t::Int64<"id"> id;
-  t::String<"name", t::allow_missing> name;
-};
-
-struct OrderedRecord {
-  static constexpr auto key_order = hosq::key_order::fixed;
   t::Int64<"id"> id;
   t::String<"name", t::allow_missing> name;
 };
