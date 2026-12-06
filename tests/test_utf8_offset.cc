@@ -158,6 +158,26 @@ TEST(Utf8Offset, LongQuotedPrefixStopsAtTheFirstSpecialByte) {
   }
 }
 
+TEST(Utf8Offset, JsonLongTextResumesAtCharacterBoundaries) {
+  using hosq::json::string_codec::copy_record_escaped_tail;
+  for (std::size_t at : {14u, 15u, 16u, 77u, 78u, 79u, 80u, 1021u, 1022u}) {
+    auto prefix = std::string("é") + std::string(at - 2, 'a');
+    for (std::string_view cp : {"é", "観", "💡"}) {
+      auto input = prefix + std::string(cp) + '"';
+      input.resize(1031, 'z');
+      std::string out(6 * input.size(), 'x');
+      auto* end = copy_record_escaped_tail(out.data(), input, out.size());
+      ASSERT_NE(end, nullptr);
+      auto expected = input;
+      expected.insert(at + cp.size(), 1, '\\');
+      EXPECT_EQ(std::string_view(out.data(), end - out.data()), expected);
+      // A missing continuation before an ASCII byte must not be published.
+      input[at + cp.size() - 1] = '!';
+      EXPECT_EQ(copy_record_escaped_tail(out.data(), input, out.size()), nullptr);
+    }
+  }
+}
+
 #if defined(__aarch64__) && defined(__ARM_NEON)
 TEST(Utf8Offset, FusedPlainTextChecksAllAsciiBytesAtBlockBoundaries) {
   for (std::size_t offset : {0u, 15u, 16u, 31u, 32u, 255u, 256u, 268u}) {

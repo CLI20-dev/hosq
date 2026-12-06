@@ -121,6 +121,135 @@ inline auto valid_utf8_blocks(std::string_view input,
   return vmaxvq_u8(errors) == 0;
 }
 
+// Copy validated, unescaped text into the writer's unpublished window.
+// Returns a character-aligned prefix on failure. The caller resumes with the
+// ordinary encoder; a late quote does not replay the complete string.
+// Input is at least 1024 bytes and the destination does not overlap it.
+inline auto copy_plain_utf8_prefix(std::string_view input, char* out) noexcept
+    -> std::size_t {
+  using V = uint8x16_t;
+  const auto* const d = reinterpret_cast<const std::uint8_t*>(input.data());
+  const auto* p = d;
+  const auto* const end = d + input.size();
+  V error = vdupq_n_u8(0), extra = error;
+  // Select exceptional lead bytes and the three ASCII singleton escapes
+  // from intersecting high/low nibble masks. For F5..FF, the F0 and F4
+  // restrictions together forbid all continuation bytes.
+  enum : std::uint8_t {
+    c01 = 1,
+    e0 = 2,
+    ed = 4,
+    f0 = 8,
+    f4 = 16,
+    quote = 32,
+    slash = 64,
+    del = 128,
+    escape = quote | slash | del
+  };
+  constexpr V hi{0, 0, quote, 0, 0,   slash, 0,       del,
+                 0, 0, 0,     0, c01, 0,     e0 | ed, f0 | f4};
+  constexpr auto table = [] {
+    std::array<std::uint8_t, 16> a{};
+    for (unsigned i = 0; i < 16; ++i) {
+      if (i <= 1) a[i] |= c01;
+      if (i == 0) a[i] |= e0;
+      if (i == 13) a[i] |= ed;
+      if (i == 0 || i >= 5) a[i] |= f0;
+      if (i >= 4) a[i] |= f4;
+      if (i == 2) a[i] |= quote;
+      if (i == 12) a[i] |= slash;
+      if (i == 15) a[i] |= del;
+    }
+    return a;
+  }();
+  constexpr V next{escape,
+                   escape,
+                   escape,
+                   escape,
+                   escape,
+                   escape,
+                   escape,
+                   escape,
+                   escape | c01 | e0 | f0,
+                   escape | c01 | e0 | f4,
+                   escape | c01 | ed | f4,
+                   escape | c01 | ed | f4,
+                   escape,
+                   escape,
+                   escape,
+                   escape};
+  const V lo = vld1q_u8(table.data());
+  auto check_structure = [&](V x, V p1, V p2, V p3) {
+    const auto need = vorrq_u8(
+        vcgeq_u8(p1, vdupq_n_u8(192)),
+        vorrq_u8(vcgeq_u8(p2, vdupq_n_u8(224)), vcgeq_u8(p3, vdupq_n_u8(240))));
+    error = vorrq_u8(error,
+                     veorq_u8(need, vceqq_u8(vshrq_n_u8(x, 6), vdupq_n_u8(2))));
+  };
+  const auto classify = [&](V x) {
+    return vandq_u8(vqtbl1q_u8(hi, vshrq_n_u8(x, 4)),
+                    vqtbl1q_u8(lo, vandq_u8(x, vdupq_n_u8(15))));
+  };
+  const auto test_next = [&](V flags, V nextblock) {
+    extra = vorrq_u8(
+        extra, vandq_u8(flags, vqtbl1q_u8(next, vshrq_n_u8(nextblock, 4))));
+  };
+  auto full = [&](const std::uint8_t* at, V x, V p1, V p2, V p3, V nx) {
+    check_structure(x, p1, p2, p3);
+    error = vorrq_u8(error, vcltq_u8(x, vdupq_n_u8(32)));
+    test_next(classify(x), nx);
+    vst1q_u8(reinterpret_cast<std::uint8_t*>(out + (at - d)), x);
+  };
+  // Even if a malformed lead is followed by ASCII instead of its required
+  // continuation, the replay must include that lead; inspecting only *at
+  // would incorrectly publish a truncated prefix.
+  const auto restart = [&](const std::uint8_t* at) -> std::size_t {
+    if (at == d) return 0;
+    auto lead = at - 1;
+    while (lead != d && at - lead < 4 && (*lead & 0xc0) == 0x80) --lead;
+    auto n = *lead >= 0xf0 ? 4 : *lead >= 0xe0 ? 3 : *lead >= 0xc0 ? 2 : 1;
+    return (at - lead < n ? lead : at) - d;
+  };
+  const auto z = vdupq_n_u8(0), first = vld1q_u8(p);
+  full(p, first, vextq_u8(z, first, 15), vextq_u8(z, first, 14),
+       vextq_u8(z, first, 13), vld1q_u8(p + 1));
+  if (vmaxvq_u8(vorrq_u8(error, extra))) return 0;
+  p += 16;
+  for (; end - p > 64; p += 64) {
+    const V x0 = vld1q_u8(p), x1 = vld1q_u8(p + 16), x2 = vld1q_u8(p + 32),
+            x3 = vld1q_u8(p + 48);
+    const auto take = [&](std::size_t off, V x) {
+      auto at = p + off;
+      check_structure(x, vld1q_u8(at - 1), vld1q_u8(at - 2), vld1q_u8(at - 3));
+      vst1q_u8(reinterpret_cast<std::uint8_t*>(out + (at - d)), x);
+      return classify(x);
+    };
+    V s0 = take(0, x0), s1 = take(16, x1), s2 = take(32, x2), s3 = take(48, x3);
+    auto mn = vminq_u8(vminq_u8(x0, x1), vminq_u8(x2, x3));
+    error = vorrq_u8(error, vcltq_u8(mn, vdupq_n_u8(32)));
+    const auto any = vorrq_u8(vorrq_u8(s0, s1), vorrq_u8(s2, s3));
+    if (vmaxvq_u8(vorrq_u8(any, error))) {
+      test_next(s0, vextq_u8(x0, x1, 1));
+      test_next(s1, vextq_u8(x1, x2, 1));
+      test_next(s2, vextq_u8(x2, x3, 1));
+      test_next(s3, vld1q_u8(p + 49));
+      if (vmaxvq_u8(vorrq_u8(error, extra))) return restart(p);
+    }
+  }
+  for (; end - p > 16; p += 16) {
+    full(p, vld1q_u8(p), vld1q_u8(p - 1), vld1q_u8(p - 2), vld1q_u8(p - 3),
+         vld1q_u8(p + 1));
+    if (vmaxvq_u8(vorrq_u8(error, extra))) return restart(p);
+  }
+  p = end - 16;
+  const auto x = vld1q_u8(p);
+  full(p, x, vld1q_u8(p - 1), vld1q_u8(p - 2), vld1q_u8(p - 3),
+       vextq_u8(x, z, 1));
+  const bool truncated = end[-1] >= 192 || end[-2] >= 224 || end[-3] >= 240;
+  return truncated || vmaxvq_u8(vorrq_u8(error, extra)) ? restart(p)
+                                                        : input.size();
+}
+
 // The destination is freshly allocated and does not overlap the input.
 // A verified ASCII prefix can be copied without carrying UTF-8 state forward.
 inline auto copy_valid_long_binary_utf8(std::string_view input,
