@@ -1,39 +1,41 @@
+#include <array>
 #include <gtest/gtest.h>
 
 #include <cstdint>
 #include <string>
 #include <vector>
 
-#include "hosq/cli/reader.hh"
+#include "hosq/format/cli/reader.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/toml/reader.hh"
+#include "hosq/format/yaml/reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/toml/reader.hh"
-#include "hosq/yaml/reader.hh"
 
 namespace {
+
 using namespace hosq;
 namespace t = hosq::types;
 namespace cli = hosq::cli;
 
 struct SimpleConfig {
-  t::String<"host", t::allow_missing> host;
-  t::Uint16<"port", t::allow_missing> port;
-  t::Bool<"verbose", t::allow_missing> verbose;
-  t::Array<"include", t::value::String, t::allow_missing> include;
+  hosq::Optional<"host", t::String> host;
+  hosq::Optional<"port", t::Uint16> port;
+  hosq::Optional<"verbose", t::Bool> verbose;
+  hosq::Optional<"include", t::Array<t::String>> include;
 };
 
 struct FullApp {
-  cli::Desc<"Bind address", cli::Short<'H', t::String<"host", t::allow_missing>>>
+  cli::Desc<"Bind address", cli::Short<'H', hosq::Optional<"host", t::String>>>
       host;
-  cli::Desc<"Listen port", cli::Short<'p', t::Uint16<"port", t::allow_missing>>>
+  cli::Desc<"Listen port", cli::Short<'p', hosq::Optional<"port", t::Uint16>>>
       port;
   cli::Desc<"Verbose output",
-            cli::Short<'v', t::Bool<"verbose", t::allow_missing>>>
+            cli::Short<'v', hosq::Optional<"verbose", t::Bool>>>
       verbose;
-  cli::Desc<"Worker count", cli::Short<'j', t::Int32<"jobs", t::allow_missing>>>
+  cli::Desc<"Worker count", cli::Short<'j', hosq::Optional<"jobs", t::Int32>>>
       jobs;
-  cli::Positional<t::Array<"files", t::value::String, t::allow_missing>> files;
+  cli::Positional<hosq::Optional<"files", t::Array<t::String>>> files;
 };
 
 TEST(CliReader, ParseSchemalessLongOptionsAndRepeatedArray) {
@@ -43,7 +45,7 @@ TEST(CliReader, ParseSchemalessLongOptionsAndRepeatedArray) {
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*cfg.host, "localhost");
   EXPECT_EQ(*cfg.port, 8080U);
-  EXPECT_TRUE((*cfg.verbose).value());
+  EXPECT_EQ(*cfg.verbose, true);
   EXPECT_EQ(*cfg.include, (std::vector<std::string>{"a", "b"}));
 }
 
@@ -54,19 +56,19 @@ TEST(CliReader, ParseSchemaAwareShortOptionsClustersAndPositionals) {
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*app.host, "0.0.0.0");
   EXPECT_EQ(*app.port, 9000U);
-  EXPECT_TRUE((*app.verbose).value());
+  EXPECT_EQ(*app.verbose, true);
   EXPECT_EQ(*app.jobs, 4);
   EXPECT_EQ(*app.files, (std::vector<std::string>{"a.json", "b.json"}));
 }
 
 TEST(CliReader, HandlesNegatedFlagQuotesDoubleDashAndFromArgv) {
   FullApp app;
-  const char* argv[] = {"mytool", "--no-verbose", "--host", "127.0.0.1",
+  const std::array argv = {"mytool", "--no-verbose", "--host", "127.0.0.1",
                         "--",     "-weird name",  ""};
-  const std::string line = cli::from_argv(7, argv);
+  const std::string line = cli::from_argv(argv.size(), argv.data());
   const auto err = hosq::parse<cli::Reader<FullApp>>(app, line);
   ASSERT_FALSE(err) << err.detail << " line=" << line;
-  EXPECT_FALSE((*app.verbose).value());
+  EXPECT_EQ(*app.verbose, false);
   EXPECT_EQ(*app.host, "127.0.0.1");
   EXPECT_EQ(*app.files, (std::vector<std::string>{"-weird name", ""}));
 }
@@ -91,15 +93,16 @@ TEST(CliReader, SameSchemaDecodesFromTomlAndCli) {
 
 TEST(CliReader, SupportsDottedNestedOptionsAndHelpGeneration) {
   struct Db {
-    t::String<"host", t::allow_missing> host;
-    t::Uint16<"port", t::allow_missing> port;
+    hosq::Optional<"host", t::String> host;
+    hosq::Optional<"port", t::Uint16> port;
   };
+
   struct Nested {
-    t::Field<"db",
-             Elem<scan::object | decode::to<Db> | store::assign, encode::value>,
-             t::allow_missing>
-        db;
+    hosq::Default<
+        "db", Elem<scan::object | decode::to<Db> | store::assign, encode::value>>
+        db{Db{}};
   };
+
   Nested n;
   const auto err =
       hosq::parse<cli::Reader<Nested>>(n, "--db.host db.local --db.port 5432");
@@ -115,10 +118,10 @@ TEST(CliReader, SupportsDottedNestedOptionsAndHelpGeneration) {
 
 TEST(CliReader, PlainRequiredTypesWorkAcrossJsonTomlAndCli) {
   struct PlainConfig {
-    cli::Short<'H', t::String<"host">> host;
-    cli::Short<'p', t::Uint16<"port">> port;
-    cli::Short<'v', t::Bool<"verbose">> verbose;
-    cli::Positional<t::Array<"files", t::value::String>> files;
+    cli::Short<'H', hosq::Field<"host", t::String>> host;
+    cli::Short<'p', hosq::Field<"port", t::Uint16>> port;
+    cli::Short<'v', hosq::Field<"verbose", t::Bool>> verbose;
+    cli::Positional<hosq::Field<"files", t::Array<t::String>>> files;
   };
 
   PlainConfig from_json;
@@ -127,7 +130,7 @@ TEST(CliReader, PlainRequiredTypesWorkAcrossJsonTomlAndCli) {
       R"({"host":"127.0.0.1","port":8080,"verbose":true,"files":["a.txt"]})"));
   EXPECT_EQ(*from_json.host, "127.0.0.1");
   EXPECT_EQ(*from_json.port, 8080U);
-  EXPECT_TRUE((*from_json.verbose).value());
+  EXPECT_TRUE(*from_json.verbose);
   EXPECT_EQ(*from_json.files, (std::vector<std::string>{"a.txt"}));
 
   PlainConfig from_toml;
@@ -145,14 +148,14 @@ TEST(CliReader, PlainRequiredTypesWorkAcrossJsonTomlAndCli) {
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*from_cli.host, "127.0.0.1");
   EXPECT_EQ(*from_cli.port, 8080U);
-  EXPECT_TRUE((*from_cli.verbose).value());
+  EXPECT_TRUE(*from_cli.verbose);
   EXPECT_EQ(*from_cli.files, (std::vector<std::string>{"a.txt"}));
 }
 
 TEST(CliReader, UnifiedFieldAliasWorksAcrossJsonTomlYamlAndCli) {
   struct User {
-    t::Uint64<"id", t::alias<"i", "uid">> id;
-    t::String<"name", t::alias<"n">> name;
+    hosq::Field<"id", t::Uint64, t::alias<"i", "uid">> id;
+    hosq::Field<"name", t::String, t::alias<"n">> name;
   };
 
   // JSON accepts canonical keys or any alias, and always encodes canonical keys.
@@ -198,13 +201,13 @@ TEST(CliReader, UnifiedFieldAliasWorksAcrossJsonTomlYamlAndCli) {
 
 TEST(CliReader, OptionalAliasRejectsDuplicateCanonicalAndAliasKey) {
   struct OptUser {
-    t::Uint64<"id", t::alias<"i">, t::allow_missing> id;
-    t::String<"name", t::allow_missing, t::alias<"n">> name;
+    hosq::Optional<"id", t::Uint64, t::alias<"i">> id;
+    hosq::Optional<"name", t::String, t::alias<"n">> name;
   };
 
   OptUser u;
   ASSERT_FALSE(hosq::parse<json::FastReader<>>(u, R"({"n":"zoe"})"));
-  EXPECT_FALSE((*u.id).has_value());
+  EXPECT_FALSE(u.id->has_value());
   EXPECT_EQ(*u.name, "zoe");
 
   OptUser dup;
@@ -213,7 +216,7 @@ TEST(CliReader, OptionalAliasRejectsDuplicateCanonicalAndAliasKey) {
   OptUser from_cli;
   ASSERT_FALSE(hosq::parse<cli::Reader>(from_cli, "-i 9"));
   EXPECT_EQ(*from_cli.id, 9U);
-  EXPECT_FALSE((*from_cli.name).has_value());
+  EXPECT_FALSE(from_cli.name->has_value());
 }
 
 TEST(CliReader, RejectsMalformedInputs) {
@@ -223,4 +226,5 @@ TEST(CliReader, RejectsMalformedInputs) {
   EXPECT_TRUE(hosq::parse<cli::Reader<FullApp>>(app, "-z"));
   EXPECT_TRUE(hosq::parse<cli::Reader<FullApp>>(app, "--port notanumber"));
 }
+
 }  // namespace

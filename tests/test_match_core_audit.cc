@@ -7,17 +7,19 @@
 #include <variant>
 #include <vector>
 
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
 
 namespace {
+
 using namespace hosq;
 constexpr auto integer = scan::scalar | decode::integer<int>;
 constexpr auto one = integer | match::literal<1>;
 constexpr auto text = scan::scalar | decode::string_view;
 constexpr auto key_a =
-    text | match::predicate<[](std::string_view key) { return key == "a"; }>;
+    text |
+    match::predicate<[](std::string_view key) -> auto { return key == "a"; }>;
 using Plain =
     Elem<scan::array | decode::collect<integer> | store::assign, noop_encoder>;
 using PlainObject =
@@ -59,7 +61,7 @@ void check_fixed_each() {
       Elem<scan::object |
                decode::each<key_a | store::assign, one | store::assign, 1>,
            noop_encoder>;
-  auto check_object = []<class E>() {
+  auto check_object = []<class E>() -> auto {
     Choices<E, PlainObject> object;
     ASSERT_TRUE(decode_document_into<R>(object, R"([{"a":1}])").is_ok());
     ASSERT_EQ(object.candidate.value().keys().size(), 1U);
@@ -106,12 +108,14 @@ TEST(MatchCoreAudit, FixedEachAnalyzesTheElementContextItInvokes) {
 struct ConstMatchingTerminal {
   template <class>
   using storage_type = std::monostate;
+
   template <class C>
     requires(!std::is_const_v<C>)
   void operator()(C&) const {}
+
   template <class C>
   auto operator()(const C& ctx) const {
-    return match::predicate<[] { return false; }>.invoke(ctx);
+    return match::predicate<[]() -> auto { return false; }>.invoke(ctx);
   }
 };
 
@@ -126,7 +130,7 @@ TEST(MatchCoreAudit, SelectedConstOverloadPreservesItsMatchingTerminal) {
   EXPECT_FALSE(value.decode(ctx).matched());
   EXPECT_FALSE(value.decode(std::as_const(ctx)).matched());
 
-  Choices<E, types::value::Int64> choices;
+  Choices<E, types::Int64> choices;
   ASSERT_TRUE(decode_document_into<json::SimpleReader>(choices, "[7]").is_ok());
   EXPECT_EQ(choices.fallback.value(), 7);
 }
@@ -135,15 +139,19 @@ TEST(MatchCoreAudit, CoreInvocationAndAnalysisAgreeForFalseDataAndNoInputMatch) 
   struct Context {
     int calls = 0;
   } ctx;
+
   const Context const_ctx;
-  constexpr auto yes = match::predicate<[] { return true; }>;
-  constexpr auto no = match::predicate<[] { return false; }>;
-  constexpr auto produce_false = action<void, bool, [] { return false; }>;
-  constexpr auto accept_false = match::predicate<[](bool x) { return !x; }>;
-  constexpr auto consume = mutable_action<bool, void, [](bool x, Context& c) {
-    EXPECT_FALSE(x);
-    ++c.calls;
-  }>;
+  constexpr auto yes = match::predicate<[]() -> auto { return true; }>;
+  constexpr auto no = match::predicate<[]() -> auto { return false; }>;
+  constexpr auto produce_false =
+      action<void, bool, []() -> auto { return false; }>;
+  constexpr auto accept_false =
+      match::predicate<[](bool x) -> auto { return !x; }>;
+  constexpr auto consume =
+      mutable_action<bool, void, [](bool x, Context& c) -> auto {
+        EXPECT_FALSE(x);
+        ++c.calls;
+      }>;
   constexpr auto pipeline = produce_false | accept_false | consume;
   using P = decltype(pipeline);
   static_assert(std::same_as<P::final_output_type<void, Context>,
@@ -158,10 +166,12 @@ TEST(MatchCoreAudit, CoreInvocationAndAnalysisAgreeForFalseDataAndNoInputMatch) 
                              MatchResult<bool>>);
   EXPECT_TRUE(false_payload.matched());
   EXPECT_FALSE(false_payload.value());
-  const auto transformed = (match::literal<false> |
-                            action<bool, int, [](bool x) { return x ? 1 : 2; }>)
-                               .invoke(false, const_ctx);
+  const auto transformed =
+      (match::literal<false> |
+       action<bool, int, [](bool x) -> auto { return x ? 1 : 2; }>)
+          .invoke(false, const_ctx);
   EXPECT_TRUE(transformed.matched());
   EXPECT_EQ(transformed.value(), 2);
 }
+
 }  // namespace

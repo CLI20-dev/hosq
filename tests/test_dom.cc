@@ -4,15 +4,16 @@
 #include <string>
 #include <string_view>
 
+#include "hosq/format/json/dom.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/dom.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
 
 namespace {
+
 using namespace hosq;
 
 template <class T>
@@ -22,21 +23,24 @@ using DomString =
     Elem<scan::scalar | decode::string_source | construct<std::string> |
              decode::json_unescape | store::assign,
          noop_encoder>;
+
 struct DomRecord {
   Entry<Key<"n">, DomNumber<int>> n;
 };
+
 struct TimesTwo {
   auto operator()(int value) const -> int { return value * 2; }
 };
 
 template <class Dom>
 class OwnedDomTest : public ::testing::Test {};
+
 using DomImplementations =
     ::testing::Types<json::GenericDom<>, json::DeferredDom<>>;
 TYPED_TEST_SUITE(OwnedDomTest, DomImplementations);
 
 TYPED_TEST(OwnedDomTest, OwnsInputAndSelectionSurvivesOwnerAndReassignment) {
-  auto selected = [] {
+  auto selected = []() -> auto {
     TypeParam dom;
     std::string source = R"({"x":"a\nb"})";
     EXPECT_TRUE(dom.assign(source).is_ok());
@@ -230,9 +234,9 @@ TEST(OwnedDom, EnforcesExactContainerDepthLimit) {
 }
 
 TEST(OwnedDomPipeline, CaptureRespectsTheReaderAndSubtreeDepthLimits) {
-  auto check = []<auto Capture, std::size_t ReaderDepth>() {
+  auto check = []<auto Capture, std::size_t ReaderDepth>() -> auto {
     using Value = Elem<Capture | store::assign, encode::json_dom>;
-    types::value::Array<Value> accepted, rejected;
+    types::Array<Value> accepted, rejected;
     using Reader = json::FastReader<ReaderDepth>;
     ASSERT_TRUE(decode_document_into<Reader>(accepted, "[{},[0],0]").is_ok());
     auto error = decode_document_into<Reader>(rejected, R"([{"x":[]}])");
@@ -248,12 +252,13 @@ TEST(OwnedDomPipeline, CaptureRespectsTheReaderAndSubtreeDepthLimits) {
 template <class Reader, auto Capture>
 void check_typed_dom_containers() {
   using Value = Elem<Capture | store::assign, encode::json_dom>;
+
   struct Document {
-    Entry<Key<"array">, types::value::Array<Value>> array;
-    Entry<Key<"mapping">, types::value::Mapping<types::value::String, Value>>
-        mapping;
-    Entry<Key<"tail">, types::value::Int<int>> tail;
+    Entry<Key<"array">, types::Array<Value>> array;
+    Entry<Key<"mapping">, types::Mapping<types::String, Value>> mapping;
+    Entry<Key<"tail">, types::Int<int>> tail;
   };
+
   constexpr auto source =
       R"({"array":[true,{"n":2},[3]],"mapping":{"x":null,"y":"a\nb"},"tail":9})";
   Document document;
@@ -284,9 +289,11 @@ TEST(OwnedDomPipeline, CapturesWithinTypedContainersAndContinuesReader) {
 TEST(OwnedDomPipeline, DeferredArrayCheckpointsAreLocalToEachCapturedArray) {
   using Deferred =
       Elem<decode::json_deferred<> | store::assign, encode::json_dom>;
+
   struct Document {
     Entry<Key<"rows">, Deferred> rows;
   } document;
+
   std::string input = R"({ "rows" : [)";
   for (int row = 0; row < 68; ++row) {
     if (row) input += ',';
@@ -339,10 +346,12 @@ TEST(OwnedDomPipeline, CapturesAndEncodesBothKindsInsideSchema) {
   using Generic = Elem<decode::json_dom<> | store::assign, encode::json_dom>;
   using Deferred =
       Elem<decode::json_deferred<> | store::assign, encode::json_dom>;
+
   struct Document {
     Entry<Key<"first">, Generic> first;
     Entry<Key<"second">, Deferred> second;
   };
+
   Document document;
   constexpr auto source =
       R"({"first":{"x":[true,null,"a\nb",18446744073709551615]},"second":[{"n":7},false]})";
@@ -372,4 +381,5 @@ TEST(OwnedDomPipeline, RejectsCaptureThroughNonJsonReader) {
   EXPECT_EQ(decode_document_into<msgpack::Reader<>>(value, "\x01").code,
             ErrorCode::unsupported_type);
 }
+
 }  // namespace

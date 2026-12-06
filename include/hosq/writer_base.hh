@@ -14,9 +14,11 @@
 namespace hosq {
 
 namespace ext {
+
 // Optional replacement for a complete encoder pipeline on stored input.
 template <class W, class Pipeline>
 struct EncodePipeline {};
+
 }  // namespace ext
 
 struct WriteRequest {
@@ -38,16 +40,19 @@ concept WriterConcept =
     };
 
 namespace detail {
+
 template <class W>
 struct WriterErrorAccess {
-  static auto get(const W& writer) -> ErrorState {
-    return {const_cast<W&>(writer).error().code};
+  static auto get(W& writer) -> ErrorState {
+    return {writer.error().code};
   }
 };
+
 template <class W>
-HOSQ_ALWAYS_INLINE auto writer_error(const W& writer) -> ErrorState {
+HOSQ_ALWAYS_INLINE auto writer_error(W& writer) -> ErrorState {
   return WriterErrorAccess<std::remove_cvref_t<W>>::get(writer);
 }
+
 template <class W>
 void report_writer_error(W& writer, ErrorInfo error) {
   using Access = WriterErrorAccess<std::remove_cvref_t<W>>;
@@ -60,14 +65,17 @@ void report_writer_error(W& writer, ErrorInfo error) {
   else
     (void)writer.write({0, TokenType::Error, 0});
 }
+
 // Children report before their parents as encoding unwinds. Keep that order
 // internally so adding a parent never shifts the rest of a deep path.
 struct WriterErrorPath {
   ErrorPath reversed;
 
-  auto diagnostic(ErrorInfo info) const -> Error {
-    return {info.code, info.offset, info.detail,
-            ErrorPath(reversed.rbegin(), reversed.rend())};
+  [[nodiscard]] auto diagnostic(ErrorInfo info) const -> Error {
+    return {.code = info.code,
+            .offset = info.offset,
+            .detail = info.detail,
+            .path = ErrorPath(reversed.rbegin(), reversed.rend())};
   }
 };
 
@@ -81,6 +89,7 @@ auto mapping_key_segment(const K& key, std::size_t ordinal) -> PathSegment {
   else
     return PathSegment::key_at(ordinal);
 }
+
 template <class W, class Location>
 HOSQ_COLD_NOINLINE auto encode_at_failed(W& writer, Location&& location)
     -> bool {
@@ -92,10 +101,11 @@ HOSQ_COLD_NOINLINE auto encode_at_failed(W& writer, Location&& location)
         writer, {ErrorCode::write_failed, offset,
                  "encoder returned false without reporting an error"});
   }
-  if constexpr (requires { writer.append_error_parent(location()); })
-    writer.append_error_parent(location());
+  if constexpr (requires { writer.append_error_parent(std::forward<Location>(location)()); })
+    writer.append_error_parent(std::forward<Location>(location)());
   return false;
 }
+
 }  // namespace detail
 
 /// Encode one child. A failed operation contributes its location as it
@@ -112,14 +122,17 @@ HOSQ_ALWAYS_INLINE auto encode_at(W& writer, Location location, Operation encode
 }
 
 namespace detail {
+
 template <class W, class Location, class Key, class Value>
 auto encode_mapping_member(W& writer, std::size_t ordinal,
                            Location value_location, Key encode_key,
                            Value encode_value) -> bool {
   return encode_at(
-             writer, [&] { return PathSegment::key_at(ordinal); }, encode_key) &&
+             writer, [&]() -> auto { return PathSegment::key_at(ordinal); },
+             encode_key) &&
          encode_at(writer, value_location, encode_value);
 }
+
 }  // namespace detail
 
 template <class W>

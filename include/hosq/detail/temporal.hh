@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -19,8 +20,8 @@ inline constexpr auto valid_date(const LocalDateValue& value) -> bool {
   if (value.year < 0 || value.year > 9999 || value.month < 1 ||
       value.month > 12 || value.day < 1)
     return false;
-  constexpr unsigned lengths[] = {31, 28, 31, 30, 31, 30,
-                                  31, 31, 30, 31, 30, 31};
+  constexpr std::array<unsigned, 12> lengths = {31, 28, 31, 30, 31, 30,
+                                                31, 31, 30, 31, 30, 31};
   const bool leap =
       value.year % 4 == 0 && (value.year % 100 != 0 || value.year % 400 == 0);
   return value.day <=
@@ -52,7 +53,8 @@ inline constexpr auto instant_from_milliseconds(std::int64_t value)
     --seconds;
     remainder += 1000;
   }
-  return {seconds, static_cast<std::uint32_t>(remainder * 1'000'000)};
+  return {.seconds = seconds,
+          .nanoseconds = static_cast<std::uint32_t>(remainder * 1'000'000)};
 }
 
 inline constexpr auto instant_to_milliseconds(const InstantValue& value,
@@ -78,6 +80,7 @@ inline constexpr auto instant_to_milliseconds(const InstantValue& value,
 }
 
 namespace temporal_impl {
+
 // Gregorian civil-date algorithms use March as the beginning of the year.
 // All callers supply validated four-digit years; no platform time API is used.
 inline constexpr auto days_from_date(const LocalDateValue& date)
@@ -103,8 +106,9 @@ inline constexpr auto date_from_days(std::int64_t days) -> LocalDateValue {
   const auto day = doy - (153 * mp + 2) / 5 + 1;
   const auto month = mp < 10 ? mp + 3 : mp - 9;
   year += month <= 2 ? 1 : 0;
-  return {year, static_cast<std::uint8_t>(month),
-          static_cast<std::uint8_t>(day)};
+  return {.year = year,
+          .month = static_cast<std::uint8_t>(month),
+          .day = static_cast<std::uint8_t>(day)};
 }
 
 inline constexpr auto digits(std::string_view text, unsigned& result) -> bool {
@@ -125,6 +129,7 @@ inline auto append_digits(std::string& text, unsigned value, unsigned width)
     value /= 10;
   }
 }
+
 }  // namespace temporal_impl
 
 inline constexpr auto offset_to_instant(const OffsetDateTimeValue& value,
@@ -133,18 +138,21 @@ inline constexpr auto offset_to_instant(const OffsetDateTimeValue& value,
       value.negative_zero_offset)
     return false;
   const auto& time = value.local.time;
-  result = {temporal_impl::days_from_date(value.local.date) * 86400 +
-                time.hour * 3600 + time.minute * 60 + time.second -
-                static_cast<std::int64_t>(value.offset_minutes) * 60,
-            time.nanoseconds};
+  result = {.seconds = temporal_impl::days_from_date(value.local.date) * 86400 +
+                       time.hour * std::int64_t{3600} + time.minute * std::int64_t{60} + time.second -
+                       static_cast<std::int64_t>(value.offset_minutes) * 60,
+            .nanoseconds = time.nanoseconds};
   return true;
 }
 
 inline constexpr auto instant_to_offset(const InstantValue& value,
                                         OffsetDateTimeValue& result) -> bool {
-  constexpr auto first_second = temporal_impl::days_from_date({0, 1, 1}) * 86400;
+  constexpr auto first_second =
+      temporal_impl::days_from_date({.year = 0, .month = 1, .day = 1}) * 86400;
   constexpr auto last_second =
-      temporal_impl::days_from_date({9999, 12, 31}) * 86400 + 86399;
+      temporal_impl::days_from_date({.year = 9999, .month = 12, .day = 31}) *
+          86400 +
+      86399;
   if (!valid_instant(value) || value.seconds < first_second ||
       value.seconds > last_second)
     return false;
@@ -154,26 +162,28 @@ inline constexpr auto instant_to_offset(const InstantValue& value,
     --days;
     seconds += 86400;
   }
-  result = {{temporal_impl::date_from_days(days),
-             {static_cast<std::uint8_t>(seconds / 3600),
-              static_cast<std::uint8_t>((seconds / 60) % 60),
-              static_cast<std::uint8_t>(seconds % 60), value.nanoseconds}},
-            0,
-            false};
+  result = {.local = {.date = temporal_impl::date_from_days(days),
+                      .time = {.hour = static_cast<std::uint8_t>(seconds / 3600),
+                               .minute = static_cast<std::uint8_t>(
+                                   (seconds / 60) % 60),
+                               .second = static_cast<std::uint8_t>(seconds % 60),
+                               .nanoseconds = value.nanoseconds}},
+            .offset_minutes = 0,
+            .negative_zero_offset = false};
   return true;
 }
 
 inline auto parse_local_date(std::string_view text, LocalDateValue& result)
     -> bool {
   if (text.size() != 10 || text[4] != '-' || text[7] != '-') return false;
-  unsigned year, month, day;
+  unsigned year{}, month{}, day{};
   if (!temporal_impl::digits(text.substr(0, 4), year) ||
       !temporal_impl::digits(text.substr(5, 2), month) ||
       !temporal_impl::digits(text.substr(8, 2), day))
     return false;
-  const LocalDateValue value{static_cast<std::int32_t>(year),
-                             static_cast<std::uint8_t>(month),
-                             static_cast<std::uint8_t>(day)};
+  const LocalDateValue value{.year = static_cast<std::int32_t>(year),
+                             .month = static_cast<std::uint8_t>(month),
+                             .day = static_cast<std::uint8_t>(day)};
   if (!valid_date(value)) return false;
   result = value;
   return true;
@@ -182,7 +192,7 @@ inline auto parse_local_date(std::string_view text, LocalDateValue& result)
 inline auto parse_local_time_impl(std::string_view text, LocalTimeValue& result,
                                   bool allow_precision_loss) -> bool {
   if (text.size() < 8 || text[2] != ':' || text[5] != ':') return false;
-  unsigned hour, minute, second;
+  unsigned hour{}, minute{}, second{};
   if (!temporal_impl::digits(text.substr(0, 2), hour) ||
       !temporal_impl::digits(text.substr(3, 2), minute) ||
       !temporal_impl::digits(text.substr(6, 2), second))
@@ -199,9 +209,10 @@ inline auto parse_local_time_impl(std::string_view text, LocalTimeValue& result,
     }
     for (auto digits = text.size() - 9; digits < 9; ++digits) fraction *= 10;
   }
-  const LocalTimeValue value{static_cast<std::uint8_t>(hour),
-                             static_cast<std::uint8_t>(minute),
-                             static_cast<std::uint8_t>(second), fraction};
+  const LocalTimeValue value{.hour = static_cast<std::uint8_t>(hour),
+                             .minute = static_cast<std::uint8_t>(minute),
+                             .second = static_cast<std::uint8_t>(second),
+                             .nanoseconds = fraction};
   if (!valid_time(value)) return false;
   result = value;
   return true;
@@ -245,7 +256,7 @@ inline auto parse_offset_datetime_impl(std::string_view text,
     const auto start = text.size() - 6;
     const auto sign = text[start];
     if ((sign != '+' && sign != '-') || text[start + 3] != ':') return false;
-    unsigned hour, minute;
+    unsigned hour{}, minute{};
     if (!temporal_impl::digits(text.substr(start + 1, 2), hour) ||
         !temporal_impl::digits(text.substr(start + 4, 2), minute) || hour > 23 ||
         minute > 59 ||
@@ -253,7 +264,7 @@ inline auto parse_offset_datetime_impl(std::string_view text,
                                    allow_precision_loss))
       return false;
     const auto offset = static_cast<std::int16_t>(hour * 60 + minute);
-    value.offset_minutes = sign == '-' ? -offset : offset;
+    value.offset_minutes = sign == '-' ? static_cast<std::int16_t>(-offset) : offset;
     value.negative_zero_offset = sign == '-' && offset == 0;
   }
   result = value;

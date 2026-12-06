@@ -24,7 +24,9 @@ class Encoder<W> {
   Encoder(Encoder&&) = delete;
   auto operator=(const Encoder&) -> Encoder& = delete;
   auto operator=(Encoder&&) -> Encoder& = delete;
+
   explicit Encoder(W& writer) : writer_ref_(writer) {}
+
   ~Encoder() = default;
 
   template <class T>
@@ -107,18 +109,18 @@ class Encoder<W> {
     }
 
     std::size_t ordinal = 0;
-    auto child = [&](const auto& entry) {
+    auto child = [&](const auto& entry) -> auto {
       const auto index = ordinal++;
       if constexpr (object)
         return encode_one_member(entry, index);
       else
         return hosq::encode_at(
-            writer(), [&] { return PathSegment::element(index); },
-            [&] { return encode_value(entry); });
+            writer(), [&]() -> auto { return PathSegment::element(index); },
+            [&]() -> auto { return encode_value(entry); });
     };
-    const bool ok =
-        std::apply([&](const auto&... entry) { return (child(entry) && ...); },
-                   hosq::detail::as_tuple(t));
+    const bool ok = std::apply(
+        [&](const auto&... entry) -> auto { return (child(entry) && ...); },
+        hosq::detail::as_tuple(t));
     if (!ok) {
       return false;
     }
@@ -143,16 +145,16 @@ class Encoder<W> {
       if constexpr (detail::IsOmitAbsentField<Entry>::value) {
         if (!(*entry).has_value()) return true;
       }
-      auto key = [&] { return encode_entry_key(entry); };
-      auto value = [&] { return encode_entry_value(entry); };
+      auto key = [&]() -> auto { return encode_entry_key(entry); };
+      auto value = [&]() -> auto { return encode_entry_value(entry); };
       if constexpr (detail::ConstKeyEntryT<Entry>) {
         return hosq::encode_at(
-            writer(), [&] { return PathSegment::field(entry.key()); },
-            [&] { return key() && value(); });
+            writer(), [&]() -> auto { return PathSegment::field(entry.key()); },
+            [&]() -> auto { return key() && value(); });
       } else {
         return detail::encode_mapping_member(
             writer(), ordinal,
-            [&] {
+            [&]() -> auto {
               return detail::encoded_key_segment<typename Entry::key_type, W>(
                   entry.key(), ordinal);
             },

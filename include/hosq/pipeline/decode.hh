@@ -1,8 +1,9 @@
 #pragma once
 
-#include <charconv>
+#include <array>
 #include <concepts>
 #include <cstddef>
+#include <optional>
 #include <string_view>
 #include <system_error>
 #include <tuple>
@@ -19,7 +20,6 @@
 #include "hosq/detail/type_traits.hh"
 #include "hosq/error.hh"
 #include "hosq/pipeline.hh"
-#include "hosq/pipeline/scan.hh"
 #include "hosq/view.hh"
 
 namespace hosq::ext {
@@ -168,6 +168,7 @@ struct DecodeNumberIntoDefault {
 
 template <ReaderConcept R>
 struct DecodeNumber : DecodeNumberDefault<R> {};
+
 template <ReaderConcept R>
 struct DecodeNumberInto : DecodeNumberIntoDefault<R> {};
 template <ReaderConcept R>
@@ -254,6 +255,7 @@ struct NumberIntoImpl {
 
   template <class Input>
   using storage_type = T;
+
   template <class Storage, ReaderConcept R, TryPhase Phase, class View>
     requires requires(const View& input, DecodeContext<Storage, R, Phase>& ctx) {
       ext::DecodeNumberInto<R>{}.template operator()<T>(input, ctx);
@@ -791,6 +793,7 @@ template <class T>
 struct CollectPayload {
   using type = T;
 };
+
 template <class T>
 struct CollectPayload<MatchResult<T>> {
   using type = T;
@@ -814,6 +817,7 @@ struct CollectCompletion {
     else
       return value;
   }
+
   static auto reject() -> type
     requires Matching
   {
@@ -828,10 +832,11 @@ auto collect_matched(const T& value) -> bool {
   else
     return true;
 }
+
 template <class T>
-decltype(auto) collect_value(T&& value) {
+auto collect_value(T&& value) -> decltype(auto) {
   if constexpr (hosq::detail::MatchResultT<T>)
-    return std::move(value).value();
+    return std::forward<T>(value).value();
   else
     return std::forward<T>(value);
 }
@@ -890,8 +895,9 @@ struct CollectImpl<Pipeline> {
     auto ret = container_type{};
     using Element = typename container_type::value_type;
     if constexpr (requires {
-                    { ext::DecodeArraySizeHint<R, Element>{}(state) }
-                        -> std::same_as<std::size_t>;
+                    {
+                      ext::DecodeArraySizeHint<R, Element>{}(state)
+                    } -> std::same_as<std::size_t>;
                   }) {
       ret.reserve(ext::DecodeArraySizeHint<R, Element>{}(state));
     }
@@ -1223,6 +1229,7 @@ struct BooleanImpl {
   using input_type = hosq::detail::extension_input_t<
       ext::DecodeBoolean<typename std::remove_cvref_t<Context>::reader_type>,
       ScalarView>;
+
   template <class Storage, ReaderConcept R, TryPhase Phase, class View>
     requires requires(const View& input, DecodeContext<Storage, R, Phase>& ctx) {
       ext::DecodeBoolean<R>{}(input, ctx);
@@ -1240,6 +1247,7 @@ struct StringViewImpl {
   using input_type = hosq::detail::extension_input_t<
       ext::DecodeStringView<typename std::remove_cvref_t<Context>::reader_type>,
       ScalarView>;
+
   template <class Storage, ReaderConcept R, TryPhase Phase, class View>
     requires requires(const View& input,
                       const DecodeContext<Storage, R, Phase>& ctx) {
@@ -1289,6 +1297,7 @@ struct ToImpl {
 
 }  // namespace detail
    //
+
 /// Parses a numeric string_view into arithmetic type T using std::from_chars.
 template <detail::Number T>
 inline constexpr auto number = step<detail::NumberImpl<T>>;
@@ -1324,6 +1333,7 @@ inline constexpr auto to = step<detail::ToImpl<T>>;
 }  // namespace hosq::decode
 
 namespace hosq::ext {
+
 template <ReaderConcept R>
 struct DecodeBooleanDefault {
   template <class Storage, TryPhase Phase>
@@ -1345,8 +1355,10 @@ struct DecodeBooleanDefault {
     return false;
   }
 };
+
 template <ReaderConcept R>
 struct DecodeBoolean : DecodeBooleanDefault<R> {};
+
 template <ReaderConcept R>
 struct DecodeStringViewDefault {
   template <class Storage, TryPhase Phase>
@@ -1360,10 +1372,14 @@ struct DecodeStringViewDefault {
     return sv;
   }
 };
+
 template <ReaderConcept R>
 struct DecodeStringView : DecodeStringViewDefault<R> {};
+
 }  // namespace hosq::ext
+
 namespace hosq::ext {
+
 template <ReaderConcept R, class Pipeline, std::size_t N>
 struct DecodeCollectDefault {
   using pipeline_type = Pipeline;
@@ -1377,6 +1393,7 @@ struct DecodeCollectDefault {
   using completion =
       decode::detail::CollectCompletion<container_type,
                                         detail::MatchResultT<terminal_type>>;
+
   template <TryPhase Phase, class Storage>
   auto operator()(const ArrayView&, DecodeContext<Storage, R, Phase>& ctx) const
       -> typename completion::type {
@@ -1451,6 +1468,8 @@ struct DecodeCollectDefault {
     return completion::finish(std::move(ret));
   }
 };
+
 template <ReaderConcept R, class Pipeline, std::size_t N>
 struct DecodeCollect : DecodeCollectDefault<R, Pipeline, N> {};
+
 }  // namespace hosq::ext

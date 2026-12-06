@@ -5,35 +5,36 @@
 #include <string>
 #include <vector>
 
-#include "hosq/flexbuffers/reader.hh"
-#include "hosq/flexbuffers/writer.hh"
+#include "hosq/format/flexbuffers/reader.hh"
+#include "hosq/format/flexbuffers/writer.hh"
 #include "hosq/hosq.hh"
 
 namespace {
+
 using namespace hosq;
 
 // FlexBuffers maps store keys sorted lexicographically; ordered schemas
 // match sorted key order while Try-based schemas accept any key order.
 struct FlexPayload {
-  types::Uint64<"big"> big;
-  types::String<"name"> name;
-  types::Int64<"neg"> neg;
-  types::Null<"none"> none;
-  types::Bool<"ok"> ok;
-  types::Float64<"ratio"> ratio;
-  types::Array<"values", types::value::Int64> values;
+  hosq::Field<"big", types::Uint64> big;
+  hosq::Field<"name", types::String> name;
+  hosq::Field<"neg", types::Int64> neg;
+  hosq::Field<"none", types::Null> none;
+  hosq::Field<"ok", types::Bool> ok;
+  hosq::Field<"ratio", types::Float64> ratio;
+  hosq::Field<"values", types::Array<types::Int64>> values;
 };
 
 struct FlexRecord {
-  types::Uint64<"id"> id;
-  types::Field<"payload",
-               Elem<scan::object | decode::to<FlexPayload> | store::assign,
-                    encode::value>>
+  hosq::Field<"id", types::Uint64> id;
+  hosq::Entry<hosq::Key<"payload">,
+              Elem<scan::object | decode::to<FlexPayload> | store::assign,
+                   encode::value>>
       payload;
 };
 
 TEST(FlexBuffersWriter, RoundTripsStructuredRecordsAndUnsortedKeys) {
-  types::value::Array<
+  types::Array<
       Elem<scan::object | decode::to<FlexRecord> | store::assign, encode::value>>
       src;
   for (std::size_t i = 0; i < 16; ++i) {
@@ -54,7 +55,7 @@ TEST(FlexBuffersWriter, RoundTripsStructuredRecordsAndUnsortedKeys) {
   flexbuffers::Writer<> writer(out);
   ASSERT_TRUE(encode_into(src, writer));
 
-  types::value::Array<
+  types::Array<
       Elem<scan::object | decode::to<FlexRecord> | store::assign, encode::value>>
       dst;
   const auto err = decode_document_into<flexbuffers::Reader<>>(dst, out);
@@ -65,8 +66,8 @@ TEST(FlexBuffersWriter, RoundTripsStructuredRecordsAndUnsortedKeys) {
   EXPECT_EQ(*dst.value()[15].payload->name, "flex_15");
   EXPECT_EQ(*dst.value()[15].payload->neg, -15007);
   EXPECT_EQ(*dst.value()[15].payload->big, std::uint64_t{1} << 60);
-  EXPECT_DOUBLE_EQ((*dst.value()[15].payload->ratio).value(), 2.375);
-  EXPECT_FALSE((*dst.value()[15].payload->ok).value());
+  EXPECT_DOUBLE_EQ(*dst.value()[15].payload->ratio, 2.375);
+  EXPECT_FALSE(*dst.value()[15].payload->ok);
   EXPECT_EQ(*dst.value()[0].payload->values,
             (std::vector<std::int64_t>{
                 -100000, -1, 0, 42, std::numeric_limits<std::int64_t>::max()}));
@@ -97,6 +98,7 @@ TEST(FlexBuffersReader, ProjectionSkipsUnknownNestedInConstantTime) {
               Elem<decode::skip, noop_encoder>>>
         unknown;
   };
+
   Proj proj;
   const auto err = decode_document_into<flexbuffers::Reader<>>(proj, raw);
   ASSERT_FALSE(err) << err.detail;
@@ -110,8 +112,9 @@ TEST(FlexBuffersReader, ProjectionSkipsUnknownNestedInConstantTime) {
 
 TEST(FlexBuffersReader, VariableSignedArrayBulkAndMixedFallback) {
   struct Doc {
-    types::Try<types::Array<"a", types::value::Int32>> a;
+    hosq::Try<hosq::Field<"a", types::Array<types::Int32>>> a;
   };
+
   for (const auto low : {std::int32_t{-128}, std::int32_t{-32768},
                          std::numeric_limits<std::int32_t>::min()}) {
     const std::vector<std::int32_t> values{low, -3, -2, -1, 0, 1, 2, 7, 8};
@@ -145,11 +148,13 @@ TEST(FlexBuffersReader, VariableSignedArrayBulkAndMixedFallback) {
 
 TEST(FlexBuffersReader, ShortAndWideSignedArraysPreserveBounds) {
   struct I64 {
-    types::Try<types::Array<"a", types::value::Int64>> a;
+    hosq::Try<hosq::Field<"a", types::Array<types::Int64>>> a;
   };
+
   struct I32 {
-    types::Try<types::Array<"a", types::value::Int32>> a;
+    hosq::Try<hosq::Field<"a", types::Array<types::Int32>>> a;
   };
+
   using I = std::int64_t;
   const std::vector<I> values{std::numeric_limits<I>::min(), -1, 0,
                               std::numeric_limits<I>::max()};
@@ -184,10 +189,12 @@ TEST(FlexBuffersReader, MixedIntegerTagsContinueAfterSignedQuartet) {
   ASSERT_TRUE(writer.write({0, TokenType::End, 0}).empty());
 
   struct Doc {
-    types::Try<types::Array<"a", types::value::Int64>> a;
+    hosq::Try<hosq::Field<"a", types::Array<types::Int64>>> a;
   } doc;
+
   ASSERT_FALSE(decode_document_into<flexbuffers::Reader<>>(doc, raw));
-  EXPECT_EQ(*doc.a, (std::vector<std::int64_t>{-4, -3, -2, -1, 11, 12, 13, 14, 15}));
+  EXPECT_EQ(*doc.a,
+            (std::vector<std::int64_t>{-4, -3, -2, -1, 11, 12, 13, 14, 15}));
 }
 
 TEST(FlexBuffersWriter, BulkSignedArrayMatchesElementwiseWireAtAllWidths) {
@@ -214,11 +221,13 @@ TEST(FlexBuffersWriter, BulkSignedArrayMatchesElementwiseWireAtAllWidths) {
 
 TEST(FlexBuffersWriter, BinaryBlobRoundTrip) {
   struct BlobDoc {
-    types::Bytes<"bin"> bin;
+    hosq::Field<"bin", types::Bytes> bin;
   };
+
   BlobDoc src;
-  *src.bin = BytesValue{
-      {std::byte{0xde}, std::byte{0xad}, std::byte{0xbe}, std::byte{0xef}}, 0};
+  *src.bin = BytesValue{.value = {std::byte{0xde}, std::byte{0xad},
+                                  std::byte{0xbe}, std::byte{0xef}},
+                        .subtype = 0};
 
   std::string raw;
   flexbuffers::Writer<> w(raw);
@@ -227,18 +236,20 @@ TEST(FlexBuffersWriter, BinaryBlobRoundTrip) {
   BlobDoc dst;
   const auto err = decode_document_into<flexbuffers::Reader<>>(dst, raw);
   ASSERT_FALSE(err) << err.detail;
-  EXPECT_EQ((*dst.bin)->value, (*src.bin)->value);
+  EXPECT_EQ(dst.bin->value, src.bin->value);
 }
+
 TEST(FlexBuffersWriter, ReserveLongTypedRecordsPreservesWireAndErrors) {
   struct Row {
-    types::String<"name"> name;
-    types::Uint64<"id"> id;
-    types::Array<"values", types::value::Int64> values;
+    hosq::Field<"name", types::String> name;
+    hosq::Field<"id", types::Uint64> id;
+    hosq::Field<"values", types::Array<types::Int64>> values;
   };
-  using Rows = types::value::Array<
+
+  using Rows = types::Array<
       Elem<scan::object | decode::to<Row> | store::assign, encode::value>>;
   constexpr auto kLimit = std::numeric_limits<std::size_t>::max() - 1;
-  const auto encode = []<class W>(const Rows& src) {
+  const auto encode = []<class W>(const Rows& src) -> auto {
     std::string out;
     W writer(out);
     (void)encode_into(src, writer);
@@ -256,7 +267,7 @@ TEST(FlexBuffersWriter, ReserveLongTypedRecordsPreservesWireAndErrors) {
     for (bool malformed : {false, true}) {
       SCOPED_TRACE(count);
       SCOPED_TRACE(malformed);
-      if (malformed) (**rows.back().name).push_back(static_cast<char>(0xff));
+      if (malformed) (*rows.back().name).push_back(static_cast<char>(0xff));
       const auto [actual, actual_error] =
           encode.template operator()<flexbuffers::Writer<>>(src);
       const auto [expected, expected_error] =
@@ -266,9 +277,10 @@ TEST(FlexBuffersWriter, ReserveLongTypedRecordsPreservesWireAndErrors) {
       EXPECT_EQ(actual_error.offset, expected_error.offset);
       EXPECT_EQ(actual_error.detail, expected_error.detail);
       EXPECT_EQ(actual_error.path, expected_error.path);
-      EXPECT_EQ(actual_error.code, malformed ? ErrorCode::invalid_utf8
-                                             : ErrorCode::ok);
+      EXPECT_EQ(actual_error.code,
+                malformed ? ErrorCode::invalid_utf8 : ErrorCode::ok);
     }
   }
 }
+
 }  // namespace

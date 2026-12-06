@@ -1,0 +1,98 @@
+#pragma once
+
+#include <concepts>
+#include <optional>
+#include <type_traits>
+#include <utility>
+
+#include "hosq/context.hh"
+#include "hosq/decode_outcome.hh"
+#include "hosq/detail/native_encode.hh"
+#include "hosq/detail/type_traits.hh"
+#include "hosq/element.hh"
+#include "hosq/error.hh"
+#include "hosq/pipeline_util.hh"
+#include "hosq/reader_base.hh"
+#include "hosq/writer_base.hh"
+
+namespace hosq::detail {
+
+template <ElemT E, ReaderConcept R>
+auto decode_container_into(E& element, R& reader, typename R::state_type& state)
+    -> void {
+  DecodeContext<typename E::storage_type, R, TryPhase::first> ctx{
+      element.storage(), reader, state};
+  (void)invoke_required_decode(element, ctx);
+}
+
+template <ElemT E, ReaderConcept R>
+auto decode_container_element(R& reader, typename R::state_type& state) ->
+    typename E::storage_type {
+  E element;
+  decode_container_into(element, reader, state);
+  return std::move(element.storage());
+}
+
+template <ElemT E, class Value, WriterConcept W>
+auto encode_container_element(const Value& value, W& writer) -> bool {
+  if constexpr (std::same_as<typename E::encoder_type,
+                             std::remove_cvref_t<decltype(noop_encoder)>>) {
+    return encode_error(
+        writer, ErrorCode::unsupported_type,
+        "noop_encoder is reader-only; provide an encoder pipeline");
+  } else if constexpr (!std::same_as<std::remove_cvref_t<Value>,
+                                     typename E::storage_type>) {
+    // vector<bool> exposes proxy references rather than bool references.
+    const typename E::storage_type materialized(value);
+    return encode_container_element<E>(materialized, writer);
+  } else {
+    // Match Encoder's const-facing interface while permitting mutable custom
+    // contexts. Container encoders invoke the Elem pipeline, not storage
+    // guessing.
+    auto& storage = const_cast<typename E::storage_type&>(value);  // NOLINT
+    EncodeContext<typename E::storage_type, W> ctx{storage, writer};
+    invoke_stored_encoder<typename E::encoder_type>(value, ctx);
+    return ::hosq::detail::writer_error(writer).is_ok();
+  }
+}
+
+}  // namespace hosq::detail
+
+namespace hosq::decode::detail {
+
+template <hosq::detail::ElemT E>
+struct TypedValueImpl {
+  static_assert(hosq::detail::RequiredElemT<E>,
+                "optional values cannot be matching pipelines");
+
+  using result_type = typename E::storage_type;
+
+  template <class Context>
+    requires(!std::is_const_v<Context>)
+  auto operator()(Context& ctx) const -> result_type {
+    return hosq::detail::decode_container_element<E>(ctx.reader(),
+                                                     ctx.reader_state());
+  }
+};
+
+}  // namespace hosq::decode::detail
+
+namespace hosq::encode::detail {
+
+template <hosq::detail::ElemT E>
+struct TypedOptionalImpl {
+  template <class Context>
+    requires(!std::is_const_v<Context>)
+  auto operator()(const std::optional<typename E::storage_type>& value,
+                  Context& ctx) const -> void {
+    if (!value) {
+      (void)hosq::detail::encode_error(
+          ctx.writer(), ErrorCode::invalid_object_state,
+          "empty optional is missing and has no value to encode");
+      return;
+    }
+    (void)hosq::detail::encode_container_element<E>(*value, ctx.writer());
+  }
+};
+
+}  // namespace hosq::encode::detail

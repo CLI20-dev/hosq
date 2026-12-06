@@ -118,6 +118,7 @@ inline constexpr auto identity = step<detail::IdentityImpl>;
 }  // namespace hosq::encode
 
 namespace hosq::detail {
+
 // A custom key pipeline can transform private storage before emitting a key.
 // Only the unmodified semantic encoder identifies its text by storage.
 template <class E, class W>
@@ -135,4 +136,5 @@ auto encoded_key_segment(const typename E::storage_type& key,
   else
     return PathSegment::key_at(ordinal);
 }
+
 }  // namespace hosq::detail

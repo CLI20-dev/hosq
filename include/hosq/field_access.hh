@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <string_view>
 #include <tuple>
@@ -8,10 +9,7 @@
 
 #include "hosq/detail/as_tuple.hh"
 #include "hosq/detail/type_traits.hh"
-#include "hosq/element.hh"
-#include "hosq/entry.hh"
 #include "hosq/string_literal.hh"
-#include "hosq/try.hh"
 
 namespace hosq {
 namespace detail {
@@ -28,10 +26,10 @@ constexpr auto key_is(std::string_view want) -> bool {
 
 template <StringLiteral K, class Tuple>
 constexpr auto field_index() -> std::size_t {
-  return []<std::size_t... I>(std::index_sequence<I...>) {
+  return []<std::size_t... I>(std::index_sequence<I...>) -> auto {
     constexpr std::string_view want{K.data(), K.size()};
-    constexpr bool match[] = {key_is<std::tuple_element_t<I, Tuple>>(want)...,
-                              false};
+    constexpr std::array match = {
+        key_is<std::tuple_element_t<I, Tuple>>(want)..., false};
     std::size_t found = sizeof...(I);
     std::size_t hits = 0;
     for (std::size_t i = 0; i < sizeof...(I); ++i) {
@@ -45,7 +43,7 @@ constexpr auto field_index() -> std::size_t {
 }
 
 template <class T>
-decltype(auto) field_schema(T& v) {
+auto field_schema(T& v) -> decltype(auto) {
   if constexpr (ElemT<T> || EntryT<T> || TryT<T>) {
     return (*v);
   } else {
@@ -55,8 +53,8 @@ decltype(auto) field_schema(T& v) {
 
 template <class T>
 auto field_tuple(T& schema) {
-  if constexpr (requires { std::tuple_size<std::remove_cv_t<T>>::value; }) {
-    return std::apply([](auto&... f) { return std::tie(f...); }, schema);
+  if constexpr (requires { std::tuple_size<std::remove_cv_t<T>>{}; }) {
+    return std::apply([](auto&... f) -> auto { return std::tie(f...); }, schema);
   } else {
     return as_tuple(schema);
   }
@@ -69,7 +67,7 @@ auto field_tuple(T& schema) {
 /// Entry holding it, and returns the field's entry, so `*field<"city">(addr)`
 /// is the stored value. A missing or duplicate key is a compile-time error.
 template <StringLiteral K, class T>
-[[nodiscard]] constexpr decltype(auto) field(T& record) {
+[[nodiscard]] constexpr auto field(T& record) -> decltype(auto) {
   auto&& schema = detail::field_schema(record);
   auto fields = detail::field_tuple(schema);
   using Tuple = decltype(fields);

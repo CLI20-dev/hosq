@@ -7,12 +7,13 @@
 #include <string>
 #include <vector>
 
-#include "hosq/bson/writer.hh"
-#include "hosq/cbor/writer.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/cbor/writer.hh"
+#include "hosq/format/msgpack/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/msgpack/writer.hh"
 
 namespace {
+
 using namespace hosq;
 
 // An explicit identity step forces the ordinary per-element pipeline.
@@ -22,18 +23,21 @@ struct ScalarPath {
     return t;
   }
 };
+
 template <class T, auto Encoder>
 struct Document {
-  types::Array<"samples",
-               Elem<scan::scalar | decode::number<T> | store::assign, Encoder>>
+  hosq::Field<"samples",
+              types::Array<Elem<scan::scalar | decode::number<T> | store::assign,
+                                Encoder>>>
       values;
 };
+
 template <class W, class T>
 void check_arrays() {
   for (const unsigned n : {0, 1, 9, 10, 11, 15, 16, 23, 24, 99, 100, 101, 512}) {
     SCOPED_TRACE(n);
     Document<T, encode::value> fast;
-    auto& values = (*fast.values).emplace();
+    auto& values = *fast.values;
     for (unsigned i = 0; i < n; ++i) {
       switch (i % 6) {
         case 0:
@@ -71,15 +75,19 @@ void check_arrays() {
     EXPECT_EQ(a, b);
   }
 }
+
 template <class W>
 class RealArrays : public testing::Test {};
+
 using Writers = testing::Types<bson::Writer<>, msgpack::Writer<>, cbor::Writer<>,
                                bson::Writer<2, 34>, msgpack::Writer<2, 34>,
                                cbor::Writer<2, 34>, bson::Writer<1>,
                                msgpack::Writer<1>, cbor::Writer<1>>;
 TYPED_TEST_SUITE(RealArrays, Writers);
+
 TYPED_TEST(RealArrays, MatchesOrdinaryWireAndErrors) {
   check_arrays<TypeParam, float>();
   check_arrays<TypeParam, double>();
 }
+
 }  // namespace

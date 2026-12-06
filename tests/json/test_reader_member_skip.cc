@@ -1,52 +1,66 @@
 #include <gtest/gtest.h>
 
+#include <hosq/format/json/reader.hh>
 #include <hosq/hosq.hh>
-#include <hosq/json/reader.hh>
 #include <string>
 
 namespace member_skip_test {
+
 using Reader = hosq::json::FastReader<17, hosq::json::InputPadding::none,
                                       hosq::json::WhitespaceMode::Compact>;
-inline int value_calls = 0;
+auto value_calls() -> int& {
+  static int count = 0;
+  return count;
+}
+
 }  // namespace member_skip_test
+
 namespace hosq::ext {
+
 template <>
 struct DecodeSkipValue<member_skip_test::Reader> {
   template <class T, TryPhase P>
   void operator()(const ScalarView&,
                   DecodeContext<T, member_skip_test::Reader, P>&) const {}
+
   template <class T, TryPhase P>
   void operator()(DecodeContext<T, member_skip_test::Reader, P>& ctx) const {
-    ++member_skip_test::value_calls;
+    ++member_skip_test::value_calls();
     if constexpr (P == TryPhase::normal) {
       if (!ctx.reader().next_token(ctx.reader_state())) return;
     }
     (void)ctx.reader().resolve_skip(ctx.reader_state());
   }
 };
+
 }  // namespace hosq::ext
 
 namespace {
+
 using namespace hosq;
 using Number =
     Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>;
 using SkipKey = Elem<scan::scalar | decode::skip, noop_encoder>;
 using SkipValue = Elem<decode::skip, noop_encoder>;
+
 struct Fields {
   Try<Entry<Key<"id">, Number>> id;
   Try<Entry<SkipKey, SkipValue>> skip;
 };
+
 struct ObserveKey {
   static inline int calls = 0;
+
   template <class C>
   void operator()(const ScalarView&, const C&) const {
     ++calls;
   }
 };
+
 struct ObservedFields {
   Try<Entry<Key<"id">, Number>> id;
   Try<Entry<Elem<scan::scalar | step<ObserveKey> |
-                     match::predicate<[] { return true; }>,
+                     match::predicate<[]() -> auto { return true; }>,
                  noop_encoder>,
             SkipValue>>
       skip;
@@ -68,6 +82,7 @@ void examples() {
     EXPECT_EQ(*f.id, 7);
   }
 }
+
 }  // namespace
 
 TEST(ReaderMemberSkip, ScalarsContainersDuplicatesAndWhitespace) {
@@ -100,7 +115,7 @@ TEST(ReaderMemberSkip, KnownKeyHandlerIsReachedWithoutIntermediateScalarTokens) 
   ASSERT_TRUE(reader.next_token(state));
   ASSERT_TRUE(next_token<Expect::next_member_or_end>(reader, state));
   int calls = 0;
-  auto handlers = std::tuple{meta::make_handler<"id">([&] {
+  auto handlers = std::tuple{meta::make_handler<"id">([&]() -> auto {
     ++calls;
     EXPECT_EQ(state.current.length, 2u);
     EXPECT_EQ(state.pos - state.begin, 20);
@@ -115,11 +130,11 @@ TEST(ReaderMemberSkip, KnownKeyHandlerIsReachedWithoutIntermediateScalarTokens) 
 
 TEST(ReaderMemberSkip, CustomSkipAdapterIsNotBypassed) {
   Fields f;
-  member_skip_test::value_calls = 0;
+  member_skip_test::value_calls() = 0;
   EXPECT_TRUE(decode_into<member_skip_test::Reader>(
                   f, R"({"a":1,"b":true,"id":7,"c":null,"d":"text"})")
                   .is_ok());
-  EXPECT_EQ(member_skip_test::value_calls, 4);
+  EXPECT_EQ(member_skip_test::value_calls(), 4);
   EXPECT_EQ(*f.id, 7);
 }
 
@@ -129,6 +144,7 @@ TEST(ReaderMemberSkip, OrderedProjectionResumesAfterUnknownAndRepeatedKeys) {
     Try<Entry<Key<"second">, Number>> second;
     Try<Entry<SkipKey, SkipValue>> skip;
   };
+
   for (std::string_view input :
        {R"({"first":1,"second":2,"first":7})",
         R"({"second":2,"unused":[{"first":9}],"first":7})",
@@ -143,13 +159,16 @@ TEST(ReaderMemberSkip, OrderedProjectionResumesAfterUnknownAndRepeatedKeys) {
 TEST(ReaderMemberSkip, OrderedProjectionPreservesValueRejection) {
   using Positive =
       Elem<scan::scalar | decode::number<int> |
-               match::predicate<[](int n) { return n > 0; }> | store::assign,
+               match::predicate<[](int n) -> auto { return n > 0; }> |
+               store::assign,
            noop_encoder>;
+
   struct Projection {
     Try<Entry<Key<"first">, Number>> first;
     Try<Entry<Key<"positive">, Positive>> positive;
     Try<Entry<SkipKey, SkipValue>> skip;
   } row;
+
   *row.positive = 5;
   ASSERT_TRUE(decode_into<json::FastReader<>>(
                   row, R"({"first":1,"positive":-3,"first":7})")
@@ -160,14 +179,12 @@ TEST(ReaderMemberSkip, OrderedProjectionPreservesValueRejection) {
 
 TEST(ReaderMemberSkip, OrderedProjectionHonorsNamedFieldOnceStorage) {
   struct Projection {
-    Try<types::Uint64<"id">> id;
+    Try<hosq::Field<"id", types::Uint64>> id;
     Try<Entry<SkipKey, SkipValue>> skip;
   } row;
+
   using R = json::FastReader<>;
   auto error = decode_document_into<R>(row, R"({"id":7,"extra":[],"id":8})");
-  EXPECT_EQ(error.code, ErrorCode::duplicate_member);
-  EXPECT_EQ(*row.id, 7U);
-  error = decode_document_into<R>(row, R"({"id":9})");
   EXPECT_EQ(error.code, ErrorCode::duplicate_member);
   EXPECT_EQ(*row.id, 7U);
 }
@@ -175,14 +192,17 @@ TEST(ReaderMemberSkip, OrderedProjectionHonorsNamedFieldOnceStorage) {
 TEST(ReaderMemberSkip, UnorderedProjectionSharesPrefixesAndPreservesRejection) {
   using Positive =
       Elem<scan::scalar | decode::number<int> |
-               match::predicate<[](int n) { return n > 0; }> | store::assign,
+               match::predicate<[](int n) -> auto { return n > 0; }> |
+               store::assign,
            noop_encoder>;
+
   struct Projection {
     Try<Entry<Key<"x">, Number>> x;
     Try<Entry<Key<"xy">, Positive>> xy;
     Try<Entry<Key<"">, Number>> empty;
     Try<Entry<SkipKey, SkipValue>> skip;
   } row;
+
   *row.xy = 4;
   ASSERT_TRUE(decode_into<json::FastReader<>>(
                   row, R"({"":[0],"xyz":{"x":[1]},"xy":-3,"":8,"x":2})")

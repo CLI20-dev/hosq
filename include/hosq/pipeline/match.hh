@@ -43,6 +43,7 @@ struct PredicateImpl {
         { Fn(input) } -> std::same_as<bool>;
       };
   }
+
   template <class Context>
   static consteval auto accepts_context() -> bool {
     if constexpr (requires(Context& ctx) { Fn(ctx); })
@@ -62,7 +63,7 @@ struct PredicateImpl {
     requires(accepts_input<Input, Context>())
   constexpr auto operator()(Input input, Context& ctx) const
       -> MatchResult<std::remove_cvref_t<Input>> {
-    const bool matched = [&] {
+    const bool matched = [&]() -> auto {
       if constexpr (requires { Fn(input, ctx); })
         return Fn(input, ctx);
       else
@@ -70,6 +71,7 @@ struct PredicateImpl {
     }();
     return {matched, std::move(input)};
   }
+
   template <class Context>
     requires(accepts_context<Context>())
   constexpr auto operator()(Context& ctx) const -> MatchResult<void> {

@@ -1,8 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <cstring>
+#include <hosq/format/json/reader.hh>
 #include <hosq/hosq.hh>
-#include <hosq/json/reader.hh>
 #include <string>
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/mman.h>
@@ -10,6 +10,7 @@
 #endif
 
 namespace {
+
 template <hosq::json::InputPadding Padding, std::size_t Depth = 128>
 void check_skip(std::string_view input, hosq::ErrorCode code,
                 std::size_t consumed, std::size_t error_offset = 0) {
@@ -27,6 +28,7 @@ void check_skip(std::string_view input, hosq::ErrorCode code,
   } else
     EXPECT_EQ(state.last_error.offset, error_offset);
 }
+
 template <hosq::json::InputPadding Padding>
 void examples() {
   for (std::string value :
@@ -56,7 +58,9 @@ void examples() {
   check_skip<Padding, 2>({depth.data(), 6},
                          hosq::ErrorCode::depth_limit_exceeded, 0, 2);
 }
+
 }  // namespace
+
 TEST(ReaderSkipTransitions, BoundedAndPaddedContracts) {
   examples<hosq::json::InputPadding::none>();
   examples<hosq::json::InputPadding::zero_padded_4>();
@@ -149,7 +153,7 @@ TEST(ReaderSkipTransitions, QuotedBracketsAndEscapesAcrossClassificationWords) {
       std::string input = "[\"" + std::string(prefix, 'x') + "][{}";
       input.append(slashes, '\\');
       if (slashes % 2) input += "\"}][";
-      input += "\",{\"\":\"\"}]";
+      input += R"(",{"":""}])";
       const auto close = input.size() - 1;
       check_skip<bounded>(input + " trailing", ok, close + 1);
       input[close] = '}';
@@ -165,7 +169,7 @@ TEST(ReaderSkipTransitions, NumericBlocksKeepQuotesAndContainerBoundaries) {
   for (std::size_t size = 15; size <= 48; ++size) {
     const std::string digits(size, '3');
     // The first ']' occurs inside a string after a complete numeric block.
-    const auto input = "[\"" + digits + "]\\\"\" ," + digits + "]";
+    const auto input = "[\"" + digits + R"(]\"" ,)" + digits + "]";
     check_skip<bounded>(input + " tail", hosq::ErrorCode::ok, input.size());
     auto malformed = input;
     malformed.back() = '}';

@@ -14,8 +14,8 @@
 #include <unistd.h>
 #endif
 
+#include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
 
 namespace array_view_test {
 
@@ -37,7 +37,8 @@ struct InstrumentedReader : json::FastReader<128, Padding> {
 
   template <class T, std::size_t N>
     requires(!std::is_same_v<Tag, OrdinaryTag>)
-  bool try_read_number_array(state_type& state, std::array<T, N>& output) const {
+  auto try_read_number_array(state_type& state, std::array<T, N>& output) const
+      -> bool {
     ++array_probe_calls;
     return Base::try_read_number_array(state, output);
   }

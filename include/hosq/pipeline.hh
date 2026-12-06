@@ -229,8 +229,8 @@ struct Pipeline {
   // Input adaptation and signature selection happen before this common
   // continuation. It carries no additional owned input value.
   template <auto... Tail, class Context, class F>
-  HOSQ_ALWAYS_INLINE static constexpr decltype(auto) invoke_next(Context& ctx,
-                                                                 F&& fn) {
+  HOSQ_ALWAYS_INLINE static constexpr auto invoke_next(Context& ctx, F&& fn)
+      -> decltype(auto) {
     using Result = std::invoke_result_t<F>;
     if constexpr (sizeof...(Tail) == 0) {
       if constexpr (detail::MatchResultT<Result>) {

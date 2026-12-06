@@ -17,18 +17,19 @@
 #include <string_view>
 #include <vector>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/cbor/reader.hh"
-#include "hosq/cbor/writer.hh"
-#include "hosq/flexbuffers/reader.hh"
-#include "hosq/flexbuffers/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/cbor/reader.hh"
+#include "hosq/format/cbor/writer.hh"
+#include "hosq/format/flexbuffers/reader.hh"
+#include "hosq/format/flexbuffers/writer.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/yaml/reader.hh"
+#include "hosq/format/yaml/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/yaml/reader.hh"
-#include "hosq/yaml/writer.hh"
 
 namespace {
+
 using namespace hosq;
 
 auto read_stdin() -> std::string {
@@ -362,7 +363,9 @@ auto encode_json_node(json::SimpleReader& r, json::SimpleReader::state_type& s,
       if (r.current_token(s).type == TokenType::ObjectEnd) break;
       std::string key;
       DecodeContext<void, json::SimpleReader> ctx{r, s};
+
       struct ScalarTag {};
+
       if (!ext::DecodeSemanticScalar<json::SimpleReader>{}(ScalarTag{}, ctx,
                                                            key))
         return false;
@@ -388,7 +391,9 @@ auto encode_json_node(json::SimpleReader& r, json::SimpleReader::state_type& s,
     DecodeContext<void, json::SimpleReader> ctx{r, s};
     if (tok.context == static_cast<std::uint8_t>(JsonTokenContext::string)) {
       std::string str;
+
       struct ScalarTag {};
+
       if (!ext::DecodeSemanticScalar<json::SimpleReader>{}(ScalarTag{}, ctx,
                                                            str))
         return false;
@@ -439,6 +444,7 @@ auto run_encode(std::string_view json_in) -> int {
   std::fwrite(out.data(), 1, out.size(), stdout);
   return 0;
 }
+
 }  // namespace
 
 int main(int argc, char** argv) {

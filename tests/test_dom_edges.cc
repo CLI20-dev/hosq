@@ -3,11 +3,12 @@
 #include <string>
 #include <string_view>
 
+#include "hosq/format/json/dom.hh"
+#include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/dom.hh"
-#include "hosq/json/simple_reader.hh"
 
 namespace {
+
 using namespace hosq;
 
 template <class Dom>
@@ -20,7 +21,7 @@ void special_keys() {
   EXPECT_EQ(dom["/𝄞"].source(), "2");
   EXPECT_EQ(dom["/é"].source(), "3");
   EXPECT_EQ(dom["/é"].source(), "4");
-  using Number = types::value::Int<int>;
+  using Number = types::Int<int>;
   Number number;
   EXPECT_EQ(dom[std::string("/\xc0\xaf", 3)].decode_into(number).code,
             ErrorCode::invalid_token);
@@ -30,6 +31,7 @@ void special_keys() {
   EXPECT_EQ(dom.assign(R"({"\u0000":1,"\u0000":2})").code,
             ErrorCode::duplicate_member);
 }
+
 TEST(OwnedDomEdges, NulAndUnicodeKeysAreExact) {
   special_keys<json::GenericDom<>>();
   special_keys<json::DeferredDom<>>();
@@ -39,14 +41,15 @@ template <class Dom>
 void explicit_categories() {
   Dom dom;
   ASSERT_TRUE(dom.assign("[7,7.0]").is_ok());
-  types::value::Int<> integer;
-  types::value::Float<> floating;
+  types::Int<> integer;
+  types::Float<> floating;
   EXPECT_TRUE(dom["/0"].decode_into(integer).is_ok());
   EXPECT_TRUE(dom["/1"].decode_into(floating).is_ok());
   EXPECT_EQ(dom["/1"].decode_into(integer).code, ErrorCode::type_mismatch);
   ASSERT_TRUE(dom["/0"].decode_into(floating).is_ok());
   EXPECT_EQ(floating.value(), 7.0);
 }
+
 TEST(OwnedDomEdges, PipelinesDetermineNumericCategory) {
   explicit_categories<json::GenericDom<>>();
   explicit_categories<json::DeferredDom<>>();
@@ -76,6 +79,7 @@ void prior_error() {
   EXPECT_EQ(after.length, before.length);
   EXPECT_EQ(after.context, before.context);
 }
+
 TEST(OwnedDomEdges, CapturePreservesPriorReaderErrorWithoutTraversal) {
   prior_error<json::FastReader<>>();
   prior_error<json::SimpleReader>();

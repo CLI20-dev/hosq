@@ -2,19 +2,19 @@
 
 #include <string>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
 
 namespace {
+
 using namespace hosq;
 namespace t = hosq::types;
-namespace v = hosq::types::value;
 
 template <class W, class T>
 auto wire(const T& value) -> std::string {
@@ -25,16 +25,16 @@ auto wire(const T& value) -> std::string {
 }
 
 struct LegacyPresence {
-  t::Try<t::Uint64<"id">> id;
-  t::Optional<"nickname", v::String> nickname;
-  t::Try<t::Null<"nil">> nil;
+  hosq::Try<hosq::Optional<"id", t::Uint64>> id;
+  hosq::Optional<"nickname", t::String> nickname;
+  hosq::Try<hosq::Optional<"nil", t::Null>> nil;
 };
 
 template <class R, class W>
 void check_legacy_presence() {
   Decoder<R> decoder;
   LegacyPresence value;
-  v::Mapping<v::String, v::String> empty;
+  t::Mapping<t::String, t::String> empty;
   const auto missing = wire<W>(empty);
   ASSERT_TRUE(decoder.decode_document(value, missing).is_ok());
   EXPECT_FALSE(*value.nickname);
@@ -42,21 +42,24 @@ void check_legacy_presence() {
   EXPECT_EQ(wire<W>(value), missing);
 
   struct Present {
-    t::String<"nickname"> nickname;
+    hosq::Field<"nickname", t::String> nickname;
   } present;
+
   *present.nickname = "a\nb";
   auto present_wire = wire<W>(present);
   ASSERT_TRUE(decoder.decode_document(value, present_wire).is_ok());
   ASSERT_TRUE(*value.nickname);
-  EXPECT_EQ(**value.nickname, "a\nb");
+  EXPECT_EQ(value.nickname->value(), "a\nb");
+
   struct IdOnly {
-    t::Uint64<"id"> id;
+    hosq::Field<"id", t::Uint64> id;
   } id_only;
+
   *id_only.id = 7;
   auto id_wire = wire<W>(id_only);
   ASSERT_TRUE(decoder.decode_document(value, id_wire).is_ok());
   ASSERT_TRUE(*value.nickname);
-  EXPECT_EQ(**value.nickname, "a\nb");
+  EXPECT_EQ(value.nickname->value(), "a\nb");
   *value.nil = nullptr;
   EXPECT_EQ(wire<json::CompactWriter<>>(value),
             R"({"id":7,"nickname":"a\nb","nil":null})");
@@ -68,8 +71,9 @@ void check_legacy_presence() {
   EXPECT_EQ(*roundtrip.nil, nullptr);
 
   struct NullNickname {
-    t::Null<"nickname"> nickname;
+    hosq::Field<"nickname", t::Null> nickname;
   } null_nickname;
+
   *null_nickname.nickname = nullptr;
   auto null_wire = wire<W>(null_nickname);
   value.nickname->reset();
@@ -77,12 +81,12 @@ void check_legacy_presence() {
             ErrorCode::type_mismatch);
   // A new decode clears the reader failure, but Try does not clear unrelated
   // saved fields. Empty text is present, unlike missing optional storage.
-  present.nickname->emplace();
+  present.nickname->clear();
   present_wire = wire<W>(present);
   value.nickname->reset();
   ASSERT_TRUE(decoder.decode_document(value, present_wire).is_ok());
   ASSERT_TRUE(*value.nickname);
-  EXPECT_TRUE((*value.nickname)->empty());
+  EXPECT_TRUE(value.nickname->value().empty());
   EXPECT_EQ(*value.id, 7U);
   EXPECT_EQ(wire<json::CompactWriter<>>(value),
             R"({"id":7,"nickname":"","nil":null})");
@@ -96,14 +100,16 @@ TEST(TryPresence, LegacyMissingStorageAndExplicitNullRemainDifferent) {
 }
 
 struct Row {
-  t::Uint8<"id"> id;
-  t::String<"nickname"> nickname;
-  t::Null<"nil"> nil;
+  hosq::Field<"id", t::Uint8> id;
+  hosq::Field<"nickname", t::String> nickname;
+  hosq::Field<"nil", t::Null> nil;
 };
+
 using RowValue =
     Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
+
 struct NestedRows {
-  t::Try<t::Array<"rows", RowValue>> rows;
+  hosq::Try<hosq::Optional<"rows", t::Array<RowValue>>> rows;
 };
 
 TEST(TryPresence, NestedArrayEncodesAfterMissingAndRecoversAfterRangeFailure) {
@@ -114,7 +120,7 @@ TEST(TryPresence, NestedArrayEncodesAfterMissingAndRecoversAfterRangeFailure) {
   ASSERT_TRUE(decoder.decode_document(value, input).is_ok());
   ASSERT_TRUE(decoder.decode_document(value, "{}").is_ok());
   ASSERT_TRUE(value.rows->has_value());
-  ASSERT_EQ((*value.rows)->size(), 2U);
+  ASSERT_EQ(value.rows->value().size(), 2U);
 
   const auto msgpack = wire<msgpack::Writer<>>(value);
   NestedRows from_msgpack;
@@ -138,7 +144,8 @@ TEST(TryPresence, NestedArrayEncodesAfterMissingAndRecoversAfterRangeFailure) {
   value.rows->reset();
   ASSERT_TRUE(decoder.decode_document(value, R"({"rows":[]})").is_ok());
   ASSERT_TRUE(value.rows->has_value());
-  EXPECT_TRUE((*value.rows)->empty());
+  EXPECT_TRUE(value.rows->value().empty());
   EXPECT_EQ(wire<json::CompactWriter<>>(value), R"({"rows":[]})");
 }
+
 }  // namespace

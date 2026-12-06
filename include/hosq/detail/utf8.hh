@@ -8,6 +8,7 @@
 #include <string_view>
 #include <type_traits>
 
+#include "hosq/detail/byte_data.hh"
 #include "hosq/detail/compiler.hh"
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
@@ -17,19 +18,19 @@
 #endif
 
 namespace hosq::detail {
+
 // Three nibble-indexed masks for invalid adjacent byte combinations.
 constexpr auto utf8_pair_tables() noexcept {
-  enum : std::uint8_t {
-    missing = 1,
-    unexpected = 2,
-    e0_low = 4,
-    surrogate = 8,
-    f4_high = 16,
-    c0_c1 = 32,
-    f0_low = 64,
-    both = 128,
-  };
-  return [] {
+  constexpr std::uint8_t missing = 1;
+  constexpr std::uint8_t unexpected = 2;
+  constexpr std::uint8_t e0_low = 4;
+  constexpr std::uint8_t surrogate = 8;
+  constexpr std::uint8_t f4_high = 16;
+  constexpr std::uint8_t c0_c1 = 32;
+  constexpr std::uint8_t f0_low = 64;
+  constexpr std::uint8_t both = 128;
+
+  return []() -> auto {
     std::array<std::array<std::uint8_t, 16>, 3> t{};
     for (unsigned n = 0; n < 16; ++n) {
       // Previous high nibble: ASCII, continuation, or a lead.
@@ -65,11 +66,12 @@ template <bool PlainText>
 struct Utf8Intervals {
   std::array<std::uint8_t, 16> low{}, span{};
   std::size_t stride = 0;
+
   explicit Utf8Intervals(const std::uint8_t* src) noexcept {
     // Unused overlapping lanes impose no requirement. The next block
     // overwrites them; callers must publish only the returned prefix.
     span.fill(255);
-    auto put = [&](unsigned low_byte, unsigned high_byte) {
+    auto put = [&](unsigned low_byte, unsigned high_byte) -> auto {
       low[stride] = static_cast<std::uint8_t>(low_byte);
       span[stride++] = static_cast<std::uint8_t>(high_byte - low_byte);
     };
@@ -143,7 +145,7 @@ inline auto valid_utf8_blocks(std::string_view input,
   const auto cur_hi = vld1q_u8(tables[2].data());
   auto prev = vdupq_n_u8(0), errors = prev;
   // These bytes require escaping even when the UTF-8 sequence is valid.
-  const auto text_special = [](uint8x16_t x) {
+  const auto text_special = [](uint8x16_t x) -> auto {
     // Quote, backslash and DEL have distinct low nibbles. A zero
     // sentinel in other lanes is already covered by the control check.
     constexpr uint8x16_t escapes = {0, 0, '"', 0, 0,    0, 0, 0,
@@ -152,7 +154,7 @@ inline auto valid_utf8_blocks(std::string_view input,
     return vorrq_u8(vcltq_u8(x, vdupq_n_u8(0x20)), vceqq_u8(x, candidates));
   };
   // YAML forbids C0 control bytes other than TAB, LF, CR, plus DEL (0x7f).
-  const auto yaml_ctrl = [](uint8x16_t x) {
+  const auto yaml_ctrl = [](uint8x16_t x) -> auto {
     constexpr uint8x16_t allowed_ws = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
                                        0xff, 0xff, 0xff, '\t', '\n', 0xff,
                                        0xff, '\r', 0xff, 0xff};
@@ -162,7 +164,7 @@ inline auto valid_utf8_blocks(std::string_view input,
     return vorrq_u8(bad_c0, vceqq_u8(x, vdupq_n_u8(0x7f)));
   };
   const auto check = [&](uint8x16_t x, uint8x16_t p1, uint8x16_t p2,
-                         uint8x16_t p3) {
+                         uint8x16_t p3) -> auto {
     const auto pair =
         vandq_u8(vqtbl1q_u8(prev_hi, vshrq_n_u8(p1, 4)),
                  vandq_u8(vqtbl1q_u8(prev_lo, vandq_u8(p1, vdupq_n_u8(15))),
@@ -172,14 +174,14 @@ inline auto valid_utf8_blocks(std::string_view input,
     errors = vorrq_u8(errors, veorq_u8(pair, vandq_u8(more, vdupq_n_u8(0x80))));
   };
   // The first block and the zero-padded tail use register history.
-  const auto adjacent = [&](uint8x16_t x) {
+  const auto adjacent = [&](uint8x16_t x) -> auto {
     check(x, vextq_u8(prev, x, 15), vextq_u8(prev, x, 14),
           vextq_u8(prev, x, 13));
   };
   // Both source and destination spans cover input.size() bytes (at least 16).
-  const auto* begin = reinterpret_cast<const std::uint8_t*>(input.data());
+  const auto* begin = ::hosq::detail::byte_data(input.data());
   const auto first = vld1q_u8(begin);
-  if constexpr (Copy) vst1q_u8(reinterpret_cast<std::uint8_t*>(output), first);
+  if constexpr (Copy) vst1q_u8(::hosq::detail::byte_data(output), first);
   adjacent(first);
   if constexpr (PlainText) errors = vorrq_u8(errors, text_special(first));
   if constexpr (YamlControl) errors = vorrq_u8(errors, yaml_ctrl(first));
@@ -226,7 +228,7 @@ inline auto valid_utf8_blocks(std::string_view input,
   for (; i < aligned_end; i += 16) {
     const auto block = vld1q_u8(begin + i);
     if constexpr (Copy)
-      vst1q_u8(reinterpret_cast<std::uint8_t*>(output + i), block);
+      vst1q_u8(::hosq::detail::byte_data(output + i), block);
     check(block, vld1q_u8(begin + i - 1), vld1q_u8(begin + i - 2),
           vld1q_u8(begin + i - 3));
     if constexpr (PlainText) errors = vorrq_u8(errors, text_special(block));
@@ -240,7 +242,7 @@ inline auto valid_utf8_blocks(std::string_view input,
                             8, 9, 10, 11, 12, 13, 14, 15};
   const auto last = vld1q_u8(begin + input.size() - 16);
   if constexpr (Copy)
-    vst1q_u8(reinterpret_cast<uint8_t*>(output + input.size() - 16), last);
+    vst1q_u8(::hosq::detail::byte_data(output + input.size() - 16), last);
   if constexpr (PlainText) errors = vorrq_u8(errors, text_special(last));
   if constexpr (YamlControl) errors = vorrq_u8(errors, yaml_ctrl(last));
   adjacent(vqtbl1q_u8(
@@ -259,7 +261,7 @@ template <bool PlainText = false>
 [[gnu::noinline]] inline auto copy_utf8_interval_prefix(std::string_view in,
                                                         char* out) noexcept
     -> std::size_t {
-  const auto* s = reinterpret_cast<const uint8_t*>(in.data());
+  const auto* s = ::hosq::detail::byte_data(in.data());
   if (in.size() < 128) return 0;
   uint8_t high = 0;
   for (unsigned j = 0; j < 16; ++j) high |= s[j];
@@ -274,36 +276,36 @@ template <bool PlainText = false>
   const Utf8Intervals<PlainText> desc(s);
   const auto k = desc.stride;
   if (!k) return 0;
-  const auto scan =
-      [&]<std::size_t K>(std::size_t step) HOSQ_ALWAYS_INLINE_ATTR {
-        if constexpr (K) step = K;
-        std::size_t i = 0;
-        for (; in.size() - i >= 3 * step + 16; i += 4 * step) {
-          std::array<std::uint8_t, 16> a, b, c, d;
-          std::memcpy(a.data(), s + i, 16);
-          std::memcpy(b.data(), s + i + step, 16);
-          std::memcpy(c.data(), s + i + 2 * step, 16);
-          std::memcpy(d.data(), s + i + 3 * step, 16);
-          std::uint8_t mismatch = 0;
-          for (std::size_t lane = 0; lane < 16; ++lane) {
-            const auto lo = desc.low[lane];
-            const auto delta = [lo](std::uint8_t x) {
-              return static_cast<std::uint8_t>(x - lo);
-            };
-            const auto ab = std::max(delta(a[lane]), delta(b[lane]));
-            const auto cd = std::max(delta(c[lane]), delta(d[lane]));
-            mismatch |=
-                static_cast<std::uint8_t>(std::max(ab, cd) > desc.span[lane]);
-          }
-          if (mismatch) break;
-          auto* dest = out + i;
-          std::memcpy(dest, a.data(), 16);
-          std::memcpy(dest + step, b.data(), 16);
-          std::memcpy(dest + 2 * step, c.data(), 16);
-          std::memcpy(dest + 3 * step, d.data(), 16);
-        }
-        return i;
-      };
+  const auto scan = [&]<std::size_t K>(std::size_t step)
+                        HOSQ_ALWAYS_INLINE_ATTR -> auto {
+    if constexpr (K) step = K;
+    std::size_t i = 0;
+    for (; in.size() - i >= 3 * step + 16; i += 4 * step) {
+      std::array<std::uint8_t, 16> a{}, b{}, c{}, d{};
+      std::memcpy(a.data(), s + i, 16);
+      std::memcpy(b.data(), s + i + step, 16);
+      std::memcpy(c.data(), s + i + 2 * step, 16);
+      std::memcpy(d.data(), s + i + 3 * step, 16);
+      std::uint8_t mismatch = 0;
+      for (std::size_t lane = 0; lane < 16; ++lane) {
+        const auto lo = desc.low[lane];
+        const auto delta = [lo](std::uint8_t x) -> auto {
+          return static_cast<std::uint8_t>(x - lo);
+        };
+        const auto ab = std::max(delta(a[lane]), delta(b[lane]));
+        const auto cd = std::max(delta(c[lane]), delta(d[lane]));
+        mismatch |=
+            static_cast<std::uint8_t>(std::max(ab, cd) > desc.span[lane]);
+      }
+      if (mismatch) break;
+      auto* dest = out + i;
+      std::memcpy(dest, a.data(), 16);
+      std::memcpy(dest + step, b.data(), 16);
+      std::memcpy(dest + 2 * step, c.data(), 16);
+      std::memcpy(dest + 3 * step, d.data(), 16);
+    }
+    return i;
+  };
   const auto i = k == 16 ? scan.template operator()<16>(16)
                          : scan.template operator()<0>(k);
   return i;
@@ -316,27 +318,27 @@ template <bool PlainText = false>
 inline auto copy_plain_utf8_prefix(std::string_view input, char* out) noexcept
     -> std::size_t {
   using V = uint8x16_t;
-  const auto* const d = reinterpret_cast<const std::uint8_t*>(input.data());
+  const auto* const d = ::hosq::detail::byte_data(input.data());
   const auto* p = d;
   const auto* const end = d + input.size();
   V error = vdupq_n_u8(0), extra = error;
+
   // Select exceptional lead bytes and the three ASCII singleton escapes
   // from intersecting high/low nibble masks. For F5..FF, the F0 and F4
   // restrictions together forbid all continuation bytes.
-  enum : std::uint8_t {
-    c01 = 1,
-    e0 = 2,
-    ed = 4,
-    f0 = 8,
-    f4 = 16,
-    quote = 32,
-    slash = 64,
-    del = 128,
-    escape = quote | slash | del
-  };
+  constexpr std::uint8_t c01 = 1;
+  constexpr std::uint8_t e0 = 2;
+  constexpr std::uint8_t ed = 4;
+  constexpr std::uint8_t f0 = 8;
+  constexpr std::uint8_t f4 = 16;
+  constexpr std::uint8_t quote = 32;
+  constexpr std::uint8_t slash = 64;
+  constexpr std::uint8_t del = 128;
+  constexpr std::uint8_t escape = quote | slash | del;
+
   constexpr V hi{0, 0, quote, 0, 0,   slash, 0,       del,
                  0, 0, 0,     0, c01, 0,     e0 | ed, f0 | f4};
-  constexpr auto table = [] {
+  constexpr auto table = []() -> auto {
     std::array<std::uint8_t, 16> a{};
     for (unsigned i = 0; i < 16; ++i) {
       if (i <= 1) a[i] |= c01;
@@ -367,26 +369,26 @@ inline auto copy_plain_utf8_prefix(std::string_view input, char* out) noexcept
                    escape,
                    escape};
   const V lo = vld1q_u8(table.data());
-  auto check_structure = [&](V x, V p1, V p2, V p3) {
+  auto check_structure = [&](V x, V p1, V p2, V p3) -> auto {
     const auto need = vorrq_u8(
         vcgeq_u8(p1, vdupq_n_u8(192)),
         vorrq_u8(vcgeq_u8(p2, vdupq_n_u8(224)), vcgeq_u8(p3, vdupq_n_u8(240))));
     error = vorrq_u8(error,
                      veorq_u8(need, vceqq_u8(vshrq_n_u8(x, 6), vdupq_n_u8(2))));
   };
-  const auto classify = [&](V x) {
+  const auto classify = [&](V x) -> auto {
     return vandq_u8(vqtbl1q_u8(hi, vshrq_n_u8(x, 4)),
                     vqtbl1q_u8(lo, vandq_u8(x, vdupq_n_u8(15))));
   };
-  const auto test_next = [&](V flags, V nextblock) {
+  const auto test_next = [&](V flags, V nextblock) -> auto {
     extra = vorrq_u8(
         extra, vandq_u8(flags, vqtbl1q_u8(next, vshrq_n_u8(nextblock, 4))));
   };
-  auto full = [&](const std::uint8_t* at, V x, V p1, V p2, V p3, V nx) {
+  auto full = [&](const std::uint8_t* at, V x, V p1, V p2, V p3, V nx) -> auto {
     check_structure(x, p1, p2, p3);
     error = vorrq_u8(error, vcltq_u8(x, vdupq_n_u8(32)));
     test_next(classify(x), nx);
-    vst1q_u8(reinterpret_cast<std::uint8_t*>(out + (at - d)), x);
+    vst1q_u8(::hosq::detail::byte_data(out + (at - d)), x);
   };
   // Even if a malformed lead is followed by ASCII instead of its required
   // continuation, the replay must include that lead; inspecting only *at
@@ -406,10 +408,10 @@ inline auto copy_plain_utf8_prefix(std::string_view input, char* out) noexcept
   for (; end - p > 64; p += 64) {
     const V x0 = vld1q_u8(p), x1 = vld1q_u8(p + 16), x2 = vld1q_u8(p + 32),
             x3 = vld1q_u8(p + 48);
-    const auto take = [&](std::size_t off, V x) {
+    const auto take = [&](std::size_t off, V x) -> auto {
       auto at = p + off;
       check_structure(x, vld1q_u8(at - 1), vld1q_u8(at - 2), vld1q_u8(at - 3));
-      vst1q_u8(reinterpret_cast<std::uint8_t*>(out + (at - d)), x);
+      vst1q_u8(::hosq::detail::byte_data(out + (at - d)), x);
       return classify(x);
     };
     V s0 = take(0, x0), s1 = take(16, x1), s2 = take(32, x2), s3 = take(48, x3);
@@ -447,21 +449,21 @@ inline auto copy_valid_long_binary_utf8(std::string_view input,
   std::size_t i = 0;
   // Keep at least a full 16-byte block for the validator below.
   for (; input.size() - i >= 80; i += 64) {
-    const auto* src = reinterpret_cast<const std::uint8_t*>(input.data() + i);
+    const auto* src = ::hosq::detail::byte_data(input.data() + i);
     const auto a = vld1q_u8(src);
     const auto b = vld1q_u8(src + 16);
     const auto c = vld1q_u8(src + 32);
     const auto d = vld1q_u8(src + 48);
     if (vmaxvq_u8(vorrq_u8(vorrq_u8(a, b), vorrq_u8(c, d))) >= 128) break;
-    auto* dst = reinterpret_cast<std::uint8_t*>(output + i);
+    auto* dst = ::hosq::detail::byte_data(output + i);
     vst1q_u8(dst, a);
     vst1q_u8(dst + 16, b);
     vst1q_u8(dst + 32, c);
     vst1q_u8(dst + 48, d);
   }
   if (input.size() - i >= 128)
-    i += copy_utf8_interval_prefix(input.substr(i), output + i);
-  const auto tail = input.substr(i);
+    i += copy_utf8_interval_prefix(std::string_view(input.data() + i, input.size() - i), output + i);
+  const auto tail = std::string_view(input.data() + i, input.size() - i);
   if (tail.empty()) return true;
   if (tail.size() < 16) {
     if (!valid_binary_owned_utf8(tail)) return false;
@@ -473,6 +475,7 @@ inline auto copy_valid_long_binary_utf8(std::string_view input,
 #endif
 #if HOSQ_X86_AVX2_AVAILABLE
 namespace x86_avx2 {
+
 // Helper ops with explicit target("avx2") so non-AVX2 translation units
 // can compile AVX2 kernels cleanly for runtime dispatch.
 HOSQ_TARGET_AVX2 HOSQ_ALWAYS_INLINE auto load16(const void* ptr) noexcept
@@ -514,6 +517,7 @@ HOSQ_TARGET_AVX2 HOSQ_ALWAYS_INLINE auto yaml_ctrl_block(
   return _mm256_or_si256(_mm256_andnot_si256(allowed, is_c0),
                          _mm256_cmpeq_epi8(x, v7f));
 }
+
 }  // namespace x86_avx2
 
 // With at least 64 input bytes, every block after the first can use
@@ -673,7 +677,7 @@ inline auto valid_yaml_utf8_simd(std::string_view input) noexcept -> bool {
 template <bool PlainText = false>
 [[gnu::noinline]] HOSQ_TARGET_AVX2 inline auto copy_utf8_interval_prefix_x86(
     std::string_view in, char* out) noexcept -> std::size_t {
-  const auto* s = reinterpret_cast<const std::uint8_t*>(in.data());
+  const auto* s = ::hosq::detail::byte_data(in.data());
   if (in.size() < 128) return 0;
   std::uint8_t high = 0;
   for (unsigned j = 0; j < 16; ++j) high |= s[j];
@@ -699,8 +703,8 @@ template <bool PlainText = false>
       const auto eb = _mm256_subs_epu8(_mm256_sub_epi8(b, low32), span32);
       const auto bad = _mm256_or_si256(ea, eb);
       if (!_mm256_testz_si256(bad, bad)) break;
-      _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(out + i), a);
-      _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(out + i + 32), b);
+      std::memcpy(out + i, &a, sizeof(a));
+      std::memcpy(out + i + 32, &b, sizeof(b));
     }
     return i;
   }
@@ -711,8 +715,8 @@ template <bool PlainText = false>
     const auto eb = _mm_subs_epu8(_mm_sub_epi8(b, low16), span16);
     const auto bad = _mm_or_si128(ea, eb);
     if (!_mm_testz_si128(bad, bad)) break;
-    _mm_storeu_si128(reinterpret_cast<__m128i_u*>(out + i), a);
-    _mm_storeu_si128(reinterpret_cast<__m128i_u*>(out + i + k), b);
+    std::memcpy(out + i, &a, sizeof(a));
+    std::memcpy(out + i + k, &b, sizeof(b));
   }
   return i;
 }
@@ -727,12 +731,12 @@ inline auto valid_binary_owned_utf8(std::string_view input) -> bool;
     const auto lo = x86_avx2::load32(input.data() + i);
     const auto hi = x86_avx2::load32(input.data() + i + 32);
     if (_mm256_movemask_epi8(_mm256_or_si256(lo, hi)) != 0) break;
-    _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(output + i), lo);
-    _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(output + i + 32), hi);
+    std::memcpy(output + i, &lo, sizeof(lo));
+    std::memcpy(output + i + 32, &hi, sizeof(hi));
   }
   if (input.size() - i >= 128)
-    i += copy_utf8_interval_prefix_x86<false>(input.substr(i), output + i);
-  const auto rest = input.substr(i);
+    i += copy_utf8_interval_prefix_x86<false>(std::string_view(input.data() + i, input.size() - i), output + i);
+  const auto rest = std::string_view(input.data() + i, input.size() - i);
   if (rest.empty()) return true;
   if (rest.size() < 64) {
     if (!valid_binary_owned_utf8(rest)) return false;
@@ -754,7 +758,7 @@ inline auto valid_binary_owned_utf8(std::string_view input) -> bool;
   const std::size_t n = rest.size();
   const std::size_t tail = n % 32;
   const auto first = x86_avx2::load32(src);
-  _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(dst), first);
+  std::memcpy(dst, &first, sizeof(first));
   const auto history0 = _mm256_permute2x128_si256(first, first, 0x08);
   errors32 = _mm256_or_si256(
       errors32, x86_avx2::utf8_check_block(
@@ -766,7 +770,7 @@ inline auto valid_binary_owned_utf8(std::string_view input) -> bool;
   for (std::size_t j = 32; j < n - tail; j += 32) {
     const auto* p = src + j;
     const auto x = x86_avx2::load32(p);
-    _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(dst + j), x);
+    std::memcpy(dst + j, &x, sizeof(x));
     errors32 = _mm256_or_si256(
         errors32, x86_avx2::utf8_check_block(
                       x, x86_avx2::load32(p - 1), x86_avx2::load32(p - 2),
@@ -810,7 +814,7 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
     if constexpr (Vectorize) {
       while (input.size() - i >= 64) {
         const auto* bytes =
-            reinterpret_cast<const unsigned char*>(input.data() + i);
+            ::hosq::detail::byte_data(input.data() + i);
         unsigned char high = 0;
         for (std::size_t j = 0; j < 16; ++j) {
           const auto combined = static_cast<unsigned char>(
@@ -826,8 +830,8 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
 #if HOSQ_X86_AVX2_AVAILABLE
     if constexpr (Vectorize && BinaryReader) {
       if (input.size() >= 64 && cpu_supports_avx2()) {
-        const auto first =
-            _mm_loadu_si128(reinterpret_cast<const __m128i_u*>(input.data()));
+        __m128i first;
+      std::memcpy(&first, input.data(), sizeof(first));
         if (_mm_movemask_epi8(first) != 0) {
           return valid_utf8_blocks_x86(input) ? input.size()
                                               : invalid_utf8_impl<false>(input);
@@ -837,13 +841,13 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
     }
 #endif
     while (input.size() - i >= 16) {
-      std::array<std::uint64_t, 2> words;
+      std::array<std::uint64_t, 2> words{};
       std::memcpy(words.data(), input.data() + i, 16);
       if ((words[0] | words[1]) & 0x8080808080808080ULL) break;
       i += 16;
     }
     if (input.size() - i >= 8) {
-      std::uint64_t word;
+      std::uint64_t word{};
       std::memcpy(&word, input.data() + i, 8);
       if ((word & 0x8080808080808080ULL) == 0) i += 8;
     }
@@ -855,14 +859,14 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
 #if defined(__aarch64__) && defined(__ARM_NEON)
     if constexpr (Vectorize) {
       if (!std::is_constant_evaluated() && input.size() - start >= 64)
-        return start + invalid_utf8_multibyte(input.substr(start));
+        return start + invalid_utf8_multibyte(std::string_view(input.data() + start, input.size() - start));
     }
 #endif
 #if HOSQ_X86_AVX2_AVAILABLE
     if constexpr (Vectorize) {
       if (!std::is_constant_evaluated() && input.size() - start >= 64 &&
           cpu_supports_avx2()) {
-        const auto rest = input.substr(start);
+        const auto rest = std::string_view(input.data() + start, input.size() - start);
         if (valid_utf8_blocks_x86(rest)) return input.size();
         return start + invalid_utf8_impl<false>(rest);
       }
@@ -894,6 +898,7 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
   }
   return input.size();
 }
+
 // Called only after the ASCII prefix scan encountered a non-ASCII byte.
 #if defined(__aarch64__) && defined(__ARM_NEON)
 [[gnu::noinline]] inline auto invalid_utf8_multibyte(std::string_view input)
@@ -918,10 +923,11 @@ constexpr auto invalid_utf8_offset(std::string_view input) -> std::size_t {
   }
   return i;
 }
+
 [[gnu::noinline]] inline auto invalid_long_binary_utf8_offset(
     std::string_view input) -> std::size_t {
   const auto i = binary_ascii_prefix(input);
-  return i + invalid_utf8_impl<true, true>(input.substr(i));
+  return i + invalid_utf8_impl<true, true>(std::string_view(input.data() + i, input.size() - i));
 }
 #endif
 
@@ -944,4 +950,5 @@ inline auto valid_yaml_utf8_simd(std::string_view) noexcept -> bool {
   return false;
 }
 #endif
+
 }  // namespace hosq::detail

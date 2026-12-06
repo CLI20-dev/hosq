@@ -4,11 +4,12 @@
 #include <string>
 #include <type_traits>
 
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
 
 namespace {
+
 using hosq::Expect;
 using hosq::JsonTokenContext;
 using hosq::TokenType;
@@ -16,25 +17,28 @@ using hosq::TokenType;
 enum class CustomHint { string, number };
 
 struct FallbackReader : hosq::ReaderBase<FallbackReader> {
-  bool next_token_impl(int& state) noexcept {
+  auto next_token_impl(int& state) noexcept -> bool {
     ++state;
     return true;
   }
 };
+
 struct SpecializedReader : hosq::ReaderBase<SpecializedReader> {
-  bool next_token_impl(int& state) const noexcept {
+  auto next_token_impl(int& state) const noexcept -> bool {
     state = 1;
     return true;
   }
+
   template <auto... Hints>
     requires(sizeof...(Hints) == 2)
-  bool next_token_impl(int& state) const noexcept {
+  auto next_token_impl(int& state) const noexcept -> bool {
     state = 2;
     return true;
   }
 };
+
 struct LegacyReader {
-  bool next_token(int& state) {
+  auto next_token(int& state) -> bool {
     ++state;
     return true;
   }
@@ -79,8 +83,9 @@ TEST(ReaderDispatch, OptionalSpecializationAndCustomVocabulary) {
 }
 
 struct LegacySimpleReader : hosq::json::SimpleReader {
-  bool next_token(state_type& state) { return next_token_impl(state); }
+  auto next_token(state_type& state) -> bool { return next_token_impl(state); }
 };
+
 TEST(ReaderDispatch, DecoderAcceptsLegacyReaderWithoutTemplateAPI) {
   using namespace hosq;
   using Values =
@@ -140,9 +145,9 @@ void compare_hints(std::string_view input) {
 TEST(ReaderDispatch, ValidMalformedAndTruncatedStreamsPreserveBehavior) {
   for (std::string_view input :
        {"", "1", "true", "null", "\"text\"", "[]", "{}",
-        "[1,\"two\",true,null,{},[3]]", "{\"a\":[1,2],\"b\":{\"c\":\"d\"}}",
-        " { \"escaped\\\"key\" : \"a\\nb\", \"x\": 1.2e-3 } ", "[1,]",
-        "{\"a\":1,}", "{\"a\" 1}", "[1}", "{]", "[1 2]", "1 2", "\"\\uZZZZ\"",
+        "[1,\"two\",true,null,{},[3]]", R"({"a":[1,2],"b":{"c":"d"}})",
+        R"( { "escaped\"key" : "a\nb", "x": 1.2e-3 } )", "[1,]", "{\"a\":1,}",
+        "{\"a\" 1}", "[1}", "{]", "[1 2]", "1 2", R"("\uZZZZ")",
         "[[[[[[[[[0]]]]]]]]]"}) {
     compare_hints(input);
     for (std::size_t n = 0; n < input.size(); ++n)
@@ -173,4 +178,5 @@ TEST(ReaderDispatch, LatchedErrorsAndUnsupportedPacksUseSameProtocol) {
   EXPECT_FALSE(reader.next_token<Expect::member_value>(state));
   EXPECT_EQ(reader.error(state).code, hosq::ErrorCode::type_mismatch);
 }
+
 }  // namespace

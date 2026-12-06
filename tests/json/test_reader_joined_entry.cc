@@ -9,8 +9,8 @@
 #include <unistd.h>
 #endif
 
+#include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
 
 namespace {
 
@@ -41,9 +41,9 @@ void expect_joined_state_eq(const State& actual, const State& expected) {
 }
 
 template <class Reader>
-bool ordinary_member_transition(Reader& reader,
+auto ordinary_member_transition(Reader& reader,
                                 typename Reader::state_type& state,
-                                std::string_view& key) {
+                                std::string_view& key) -> bool {
   if (!next_token<Expect::next_member_or_end>(reader, state)) return false;
   DecodeContext<void, Reader> key_context{reader, state};
   key = (scan::scalar | decode::string_view).invoke(key_context);
@@ -143,6 +143,7 @@ TEST(ConstEntryJoinedPrefix, CompactWhitespaceEmptyAndLongKeysMatchOrdinary) {
 
 using JoinedNumber =
     Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>;
+
 struct JoinedEscapedKeyRecord {
   Entry<hosq::Key<R"(a\b)">, JoinedNumber> escaped;
 };
@@ -183,8 +184,9 @@ TEST(ConstEntryJoinedPrefix, ShortPrefixesAreImmutableAndEscapedKeysFallback) {
 
 TEST(ConstEntryJoinedPrefix, ResolvesUnicodeEscapesBeforeDispatchOrSkip) {
   struct Ordered {
-    types::Int64<"id"> id;
+    hosq::Field<"id", types::Int64> id;
   };
+
   Ordered ordered;
   ASSERT_FALSE(parse<json::FastReader<>>(ordered, R"({"\u0069d":11})"));
   EXPECT_EQ(*ordered.id, 11);
@@ -195,14 +197,16 @@ TEST(ConstEntryJoinedPrefix, ResolvesUnicodeEscapesBeforeDispatchOrSkip) {
               Elem<decode::skip, noop_encoder>>>
         unknown;
   };
+
   Projected projected;
   ASSERT_FALSE(parse<json::FastReader<>>(
       projected, R"({"other":0,"i\u0064":12,"more":1})"));
   EXPECT_EQ(*projected.id, 12);
 
   struct Aliased {
-    types::Int64<"count", types::alias<"😀">> count;
+    hosq::Field<"count", types::Int64, types::alias<"😀">> count;
   };
+
   Aliased aliased;
   ASSERT_FALSE(parse<json::FastReader<>>(aliased, R"({"\uD83D\uDE00":13})"));
   EXPECT_EQ(*aliased.count, 13);

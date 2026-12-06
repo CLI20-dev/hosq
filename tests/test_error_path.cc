@@ -5,25 +5,29 @@
 #include <tuple>
 #include <type_traits>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
+#include "hosq/format/toml/reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
-#include "hosq/toml/reader.hh"
 #include "hosq/types.hh"
 
 namespace {
+
 using namespace hosq;
-namespace v = hosq::types::value;
+namespace t = hosq::types;
 using EC = ErrorCode;
 using P = PathSegment;
 
 static_assert(std::is_aggregate_v<Error>);
 static_assert(Error::ok().is_ok());
-static_assert(Error{EC::out_of_range, 7, "old initializer"}.offset == 7);
+static_assert(Error{.code = EC::out_of_range,
+                    .offset = 7,
+                    .detail = "old initializer"}
+                  .offset == 7);
 
 template <class R>
 constexpr bool reader_error_types =
@@ -44,11 +48,13 @@ template <class S>
 using Object = Elem<scan::object | decode::to<S> | store::assign, encode::value>;
 
 struct Leaf {
-  Entry<Key<"count">, v::Int8> count;
+  Entry<Key<"count">, t::Int8> count;
 };
+
 struct Root {
-  Entry<Key<"items">, v::Array<v::Mapping<v::String, Object<Leaf>>>> items;
+  Entry<Key<"items">, t::Array<t::Mapping<t::String, Object<Leaf>>>> items;
 };
+
 using Value = Root;
 
 template <class R>
@@ -94,23 +100,30 @@ class CustomReader {
   static inline int advances = 0;
   using input_type = std::string_view;
   using state_type = json::SimpleReader::state_type;
+
   void reset(state_type& state, input_type input) {
     ++resets;
     reader_.reset(state, input);
   }
+
   auto next_token(state_type& state) -> bool {
     ++advances;
     return reader_.next_token(state);
   }
-  auto error(const state_type& state) const -> Error {
+
+  [[nodiscard]] auto error(const state_type& state) const -> Error {
     return reader_.error(state);
   }
-  auto current_token(const state_type& state) const -> const Token& {
+
+  [[nodiscard]] auto current_token(const state_type& state) const
+      -> const Token& {
     return reader_.current_token(state);
   }
-  auto input(const state_type& state) const -> BytesView {
+
+  [[nodiscard]] auto input(const state_type& state) const -> BytesView {
     return reader_.input(state);
   }
+
   void report_error(const state_type& state, Error error) const {
     reader_.report_error(state, std::move(error));
   }
@@ -118,7 +131,9 @@ class CustomReader {
  private:
   json::SimpleReader reader_;
 };
+
 static_assert(ReaderConcept<CustomReader>);
+
 TEST(ErrorPath, OriginalCustomReaderProtocolNeedsNoChanges) {
   struct CustomLeaf {
     Entry<Key<"count">,
@@ -126,9 +141,11 @@ TEST(ErrorPath, OriginalCustomReaderProtocolNeedsNoChanges) {
                noop_encoder>>
         count;
   };
+
   struct CustomRoot {
-    Entry<Key<"items">, v::Array<Object<CustomLeaf>>> items;
+    Entry<Key<"items">, t::Array<Object<CustomLeaf>>> items;
   } value;
+
   const auto error =
       decode_into<CustomReader>(value, R"({"items":[{"count":128}]})");
   EXPECT_EQ(error.code, EC::out_of_range);
@@ -139,9 +156,12 @@ TEST(ErrorPath, OriginalCustomReaderProtocolNeedsNoChanges) {
 template <class Base>
 struct ReaderWithErrorOverride : Base {
   mutable int error_calls = 0;
+
   auto error(const typename Base::state_type&) const -> Error {
     ++error_calls;
-    return {EC::validation_failed, 23, "custom reader error"};
+    return {.code = EC::validation_failed,
+            .offset = 23,
+            .detail = "custom reader error"};
   }
 };
 
@@ -149,6 +169,7 @@ template <class Base>
 struct ReaderWithReportOverride : Base {
   mutable int report_calls = 0;
   mutable Error reported = Error::ok();
+
   void report_error(const typename Base::state_type&, Error error) const {
     ++report_calls;
     reported = std::move(error);
@@ -183,9 +204,12 @@ TEST(ErrorPath, InheritedReadersHonorIndividualPublicErrorOverrides) {
 struct WriterWithErrorOverride : msgpack::Writer<> {
   using msgpack::Writer<>::Writer;
   mutable int error_calls = 0;
+
   auto error() const -> Error {
     ++error_calls;
-    return {EC::validation_failed, 31, "custom writer error"};
+    return {.code = EC::validation_failed,
+            .offset = 31,
+            .detail = "custom writer error"};
   }
 };
 
@@ -193,6 +217,7 @@ struct WriterWithReportOverride : msgpack::Writer<> {
   using msgpack::Writer<>::Writer;
   int report_calls = 0;
   Error reported = Error::ok();
+
   void report_error(Error error) {
     ++report_calls;
     reported = std::move(error);
@@ -207,8 +232,9 @@ TEST(ErrorPath, InheritedWritersHonorIndividualPublicErrorOverrides) {
   EXPECT_EQ(getter.error_calls, 1);
 
   WriterWithReportOverride reporter(output);
-  detail::report_writer_error(
-      reporter, {EC::validation_failed, 37, "custom writer report"});
+  detail::report_writer_error(reporter, {.code = EC::validation_failed,
+                                         .offset = 37,
+                                         .detail = "custom writer report"});
   EXPECT_EQ(reporter.report_calls, 1);
   EXPECT_EQ(reporter.reported.code, EC::validation_failed);
   EXPECT_EQ(reporter.reported.offset, 37U);
@@ -225,6 +251,7 @@ void check_mapping_duplicate() {
   EXPECT_EQ(error.path,
             (ErrorPath{P::key("items"), P::element(0), P::key("x", 1)}));
 }
+
 TEST(ErrorPath, DuplicateEscapedMappingKeys) {
   check_mapping_duplicate<json::SimpleReader>();
   check_mapping_duplicate<json::FastReader<>>();
@@ -233,11 +260,13 @@ TEST(ErrorPath, DuplicateEscapedMappingKeys) {
 template <class R, class W>
 void check_binary() {
   struct WideLeaf {
-    Entry<Key<"count">, v::Int64> count;
+    Entry<Key<"count">, t::Int64> count;
   };
+
   struct WideRoot {
-    Entry<Key<"items">, v::Array<v::Mapping<v::String, Object<WideLeaf>>>> items;
+    Entry<Key<"items">, t::Array<t::Mapping<t::String, Object<WideLeaf>>>> items;
   };
+
   WideRoot wide;
   wide.items->resize(1);
   auto& map = (*wide.items)[0];
@@ -252,6 +281,7 @@ void check_binary() {
   EXPECT_EQ(error.path, (ErrorPath{P::key("items"), P::element(0),
                                    P::key("binary"), P::key("count")}));
 }
+
 TEST(ErrorPath, BinaryAndTomlReadersKeepLocations) {
   check_binary<msgpack::Reader<>, msgpack::Writer<>>();
   check_binary<bson::Reader<>, bson::Writer<>>();
@@ -264,7 +294,7 @@ TEST(ErrorPath, BinaryAndTomlReadersKeepLocations) {
 }
 
 TEST(ErrorPath, NonTextMappingKeysAreOrdinalsWithoutValues) {
-  v::Mapping<v::Int64, v::Array<v::Int8>> value;
+  t::Mapping<t::Int64, t::Array<t::Int8>> value;
   // {123456: [128]}: numeric key payload must not be copied into diagnostics.
   const std::string bytes("\x81\xce\x00\x01\xe2\x40\x91\xcc\x80", 9);
   auto error = decode_into<msgpack::Reader<>>(value, bytes);
@@ -273,7 +303,7 @@ TEST(ErrorPath, NonTextMappingKeysAreOrdinalsWithoutValues) {
 }
 
 TEST(ErrorPath, CompoundMessagePackKeysUseInputOrdinals) {
-  v::Mapping<v::Array<v::Int64>, v::Array<v::Int8>> value;
+  t::Mapping<t::Array<t::Int64>, t::Array<t::Int8>> value;
   // {[1, 2]: [128]}: the key is a container, not a scalar token.
   const std::string bytes("\x81\x92\x01\x02\x91\xcc\x80", 7);
   const auto error = decode_into<msgpack::Reader<>>(value, bytes);
@@ -283,19 +313,23 @@ TEST(ErrorPath, CompoundMessagePackKeysUseInputOrdinals) {
 
 TEST(ErrorPath, TomlTraversalDoesNotRequireIncreasingSourceOffsets) {
   struct More {
-    Entry<Key<"value">, v::Int8> value;
+    Entry<Key<"value">, t::Int8> value;
   };
+
   struct A {
-    Entry<Key<"first">, v::Int8> first;
+    Entry<Key<"first">, t::Int8> first;
     Entry<Key<"more">, More> more;
   };
+
   struct B {
-    Entry<Key<"count">, v::Int8> count;
+    Entry<Key<"count">, t::Int8> count;
   };
+
   struct Record {
     Entry<Key<"a">, A> a;
     Entry<Key<"b">, B> b;
   } value;
+
   // Traversal finishes a.more, whose source is after b.count, before visiting b.
   const auto error = decode_into<toml::Reader<>>(
       value, "[a]\nfirst=1\n[b]\ncount=128\n[a.more]\nvalue=7\n");
@@ -311,11 +345,14 @@ struct HardFailure {
     return false;
   }
 };
+
 struct SoftFailure {
   auto operator()(int) const -> bool { return false; }
 };
+
 struct Observe {
   static inline int calls = 0;
+
   auto operator()(int value) const -> int {
     ++calls;
     return value;
@@ -337,6 +374,7 @@ void check_try() {
     Try<Entry<Key<"n">, Checked<HardFailure>>> first;
     Try<Entry<AnyKey, Observed>> fallback;
   } hard;
+
   Observe::calls = 0;
   auto error = decode_into<R>(hard, R"({"n":7})");
   EXPECT_EQ(error.code, EC::validation_failed);
@@ -344,15 +382,18 @@ void check_try() {
   EXPECT_EQ(error.detail, "sentinel detail");
   EXPECT_TRUE(error.path.empty());
   EXPECT_EQ(Observe::calls, 0);
+
   struct Soft {
     Try<Entry<Key<"n">, Checked<SoftFailure>>> first;
     Try<Entry<AnyKey, Observed>> fallback;
   } soft;
+
   error = decode_into<R>(soft, R"({"n":7})");
   EXPECT_TRUE(error.is_ok()) << error.detail;
   EXPECT_TRUE(error.path.empty());
   EXPECT_EQ(Observe::calls, 1);
 }
+
 TEST(ErrorPath, HardIdentityAndSoftTryFallbackArePreserved) {
   check_try<json::SimpleReader>();
   check_try<json::FastReader<>>();
@@ -361,22 +402,26 @@ TEST(ErrorPath, HardIdentityAndSoftTryFallbackArePreserved) {
 template <class R>
 void check_legacy() {
   struct Legacy {
-    v::Int8 first;
-    v::Array<v::Int8> second;
+    t::Int8 first;
+    t::Array<t::Int8> second;
   } legacy;
+
   auto error = decode_into<R>(legacy, "[1,[2,128]]");
   EXPECT_EQ(error.path, (ErrorPath{P::element(1), P::element(1)}));
+
   struct Named {
-    Entry<Key<"numbers">, v::Array<v::Int8>> numbers;
+    Entry<Key<"numbers">, t::Array<t::Int8>> numbers;
   } named;
+
   error = decode_into<R>(named, R"({"numbers":[128]})");
   EXPECT_EQ(error.path, (ErrorPath{P::key("numbers"), P::element(0)}));
   using ToLeaf =
       Elem<scan::object | decode::to<Leaf> | store::assign, noop_encoder>;
-  v::Array<ToLeaf> to;
+  t::Array<ToLeaf> to;
   error = decode_into<R>(to, R"([{"count":128}])");
   EXPECT_EQ(error.path, (ErrorPath{P::element(0), P::key("count")}));
 }
+
 TEST(ErrorPath, LegacyTuplesAndDecodeToPreserveNestedLocations) {
   check_legacy<json::SimpleReader>();
   check_legacy<json::FastReader<>>();
@@ -433,6 +478,7 @@ void check_pipelines() {
   error = decode_into<R>(nested_each, R"([{"count":128}])");
   EXPECT_EQ(error.path, (ErrorPath{P::element(0), P::key("count")}));
 }
+
 TEST(ErrorPath, ExistingEachAndCollectPipelinesKeepLocations) {
   check_pipelines<json::SimpleReader>();
   check_pipelines<json::FastReader<>>();
@@ -454,7 +500,7 @@ TEST(ErrorPath, EachInputOrdinalsDoNotDependOnExistingStorage) {
 }
 
 TEST(ErrorPath, EmptyTextKeyIsDistinctFromUnknownOrNonTextKey) {
-  v::Mapping<v::String, v::Int8> value;
+  t::Mapping<t::String, t::Int8> value;
   const auto error = decode_into<json::FastReader<>>(value, R"({"":128})");
   ASSERT_EQ(error.path.size(), 1U);
   EXPECT_EQ(error.path[0], P::key(""));
@@ -467,22 +513,28 @@ void check_unmatched() {
   struct Array {
     Try<Checked<SoftFailure>> rejected;
   } array;
+
   auto error = decode_into<R>(array, "[7]");
   EXPECT_EQ(error.code, EC::unknown_member);
   EXPECT_EQ(error.path, (ErrorPath{P::element(0)}));
+
   struct Object {
-    Try<Entry<Key<"n">, v::Int8>> number;
+    Try<Entry<Key<"n">, t::Int8>> number;
   } object;
+
   error = decode_into<R>(object, R"({"n":1,"unknown":2})");
   EXPECT_EQ(error.code, EC::unknown_member);
   EXPECT_EQ(error.path, (ErrorPath{P::key("unknown", 1)}));
+
   struct Dynamic {
-    Try<Entry<AnyKey, v::Int8>> number;
+    Try<Entry<AnyKey, t::Int8>> number;
   } dynamic;
+
   error = decode_into<R>(dynamic, R"({"a":1,"b":128})");
   EXPECT_EQ(error.code, EC::out_of_range);
   EXPECT_EQ(error.path, (ErrorPath{P::key("b", 1)}));
 }
+
 TEST(ErrorPath, UnmatchedTryAndDynamicMembersUseAccurateOrdinals) {
   check_unmatched<json::SimpleReader>();
   check_unmatched<json::FastReader<>>();
@@ -511,7 +563,7 @@ void check_array_syntax(E& value, std::string_view input) {
 template <class R>
 void check_array_boundaries() {
   constexpr auto number = scan::scalar | decode::number<int>;
-  v::Array<v::Int8> typed;
+  t::Array<t::Int8> typed;
   Elem<scan::array | decode::each<number | store::assign>, noop_encoder> each;
   Elem<scan::array | decode::collect<number> | store::assign, noop_encoder>
       collect;
@@ -519,16 +571,20 @@ void check_array_boundaries() {
     check_array_syntax<R>(typed, input);
     check_array_syntax<R>(each, input);
     check_array_syntax<R>(collect, input);
+
     struct Candidates {
-      Try<v::Int8> number;
+      Try<t::Int8> number;
     } candidates;
+
     const auto error = decode_into<R>(candidates, input);
     EXPECT_TRUE(error.has_error());
     EXPECT_EQ(error.path, (ErrorPath{P::element(1)}));
   }
+
   struct ArrayRecord {
-    Entry<Key<"items">, v::Array<v::Int8>> items;
+    Entry<Key<"items">, t::Array<t::Int8>> items;
   };
+
   ArrayRecord record;
   for (const auto input : {R"({"items":[1,]})", R"({"items":[1,})",
                            R"({"items":[1,)", R"({"items":[1,@]})"}) {
@@ -537,6 +593,7 @@ void check_array_boundaries() {
     EXPECT_EQ(error.path, (ErrorPath{P::key("items"), P::element(1)}));
   }
 }
+
 TEST(ErrorPath, MalformedNextArraySlotKeepsIndexAndOriginalReaderFailure) {
   check_array_boundaries<json::SimpleReader>();
   check_array_boundaries<json::FastReader<>>();
@@ -548,6 +605,7 @@ void check_matching_container(E&) {
     Try<E> candidate;
     Try<E> fallback;
   } choices;
+
   const auto error = decode_into<R>(choices, R"([[1,"bad"]])");
   EXPECT_EQ(error.code, EC::invalid_number);
   EXPECT_EQ(error.path, (ErrorPath{P::element(0), P::element(1)}));
@@ -556,7 +614,7 @@ void check_matching_container(E&) {
 template <class R>
 void check_matching_containers() {
   constexpr auto number = scan::scalar | decode::number<int> |
-                          match::predicate<[](int) { return true; }>;
+                          match::predicate<[](int) -> auto { return true; }>;
   Elem<scan::array | decode::collect<number> | store::assign, noop_encoder> a;
   Elem<scan::array | decode::collect<number, 2> | store::assign, noop_encoder> b;
   Elem<scan::array | decode::each<number | store::assign>, noop_encoder> c;
@@ -568,7 +626,7 @@ void check_matching_containers() {
   constexpr auto key = scan::scalar | decode::string_source |
                        construct<std::string> | decode::json_unescape |
                        decode::toml_unescape | validate::utf8;
-  auto object = [&]<class E>(E&) {
+  auto object = [&]<class E>(E&) -> auto {
     struct Choices {
       Try<E> candidate;
       Try<E> fallback;
@@ -604,14 +662,17 @@ void check_matching_containers() {
       Elem<scan::array | decode::collect<scan::scalar | decode::number<int>> |
                store::assign,
            noop_encoder>;
+
   struct Siblings {
     Try<Rejected> first;
     Try<Accepted> fallback;
   } siblings;
+
   const auto error = decode_into<R>(siblings, R"([[2],["bad"]])");
   EXPECT_EQ(error.code, EC::invalid_number);
   EXPECT_EQ(error.path, (ErrorPath{P::element(1), P::element(0)}));
 }
+
 TEST(ErrorPath, MatchingEachAndCollectKeepHardFailuresAndDiscardSoftPaths) {
   check_matching_containers<json::SimpleReader>();
   check_matching_containers<json::FastReader<>>();
@@ -624,7 +685,8 @@ void check_prefailed_reader() {
   typename R::state_type state;
   reader.reset(state, R"({"items":[]})");
   ASSERT_TRUE(reader.next_token(state));
-  Error original{EC::validation_failed, 17, "already failed"};
+  Error original{
+      .code = EC::validation_failed, .offset = 17, .detail = "already failed"};
   reader.report_error(state, original);
   const auto position = state.pos;
   const auto token = reader.current_token(state);
@@ -639,6 +701,7 @@ void check_prefailed_reader() {
   EXPECT_EQ(reader.current_token(state).offset, token.offset);
   EXPECT_TRUE(value.items->empty());
 }
+
 TEST(ErrorPath, PrefailedReaderPreservesMetadataAndPosition) {
   check_prefailed_reader<json::SimpleReader>();
   check_prefailed_reader<json::FastReader<>>();
@@ -647,6 +710,7 @@ TEST(ErrorPath, PrefailedReaderPreservesMetadataAndPosition) {
 struct SourceFailure {
   static inline int calls = 0;
   static inline bool seed_path = false;
+
   template <class C>
   auto operator()(int, C& ctx) const -> int {
     ++calls;
@@ -662,11 +726,12 @@ struct SourceFailure {
 template <class R>
 void check_callback_and_cursor() {
   struct Record {
-    Entry<Key<"items">, v::Array<Elem<scan::scalar | decode::number<int> |
+    Entry<Key<"items">, t::Array<Elem<scan::scalar | decode::number<int> |
                                           step<SourceFailure> | store::assign,
                                       noop_encoder>>>
         items;
   } value;
+
   constexpr auto input = R"({"items":[7,8]})";
   R reader;
   typename R::state_type state;
@@ -713,7 +778,7 @@ void check_callback_and_cursor() {
   EXPECT_EQ(seeded.detail, error.detail);
   SourceFailure::seed_path = false;
   Decoder<R> decoder;
-  auto check_public = [&](auto invoke) {
+  auto check_public = [&](auto invoke) -> auto {
     SourceFailure::calls = 0;
     const auto wrapped = invoke();
     static_assert(std::is_same_v<std::remove_cv_t<decltype(wrapped)>, Error>);
@@ -723,10 +788,11 @@ void check_callback_and_cursor() {
     EXPECT_EQ(wrapped.detail, error.detail);
     EXPECT_EQ(wrapped.path, error.path);
   };
-  check_public([&] { return decoder.decode(value, input); });
-  check_public([&] { return decoder.decode_document(value, input); });
-  check_public([&] { return decode_document_into<R>(value, input); });
+  check_public([&]() -> auto { return decoder.decode(value, input); });
+  check_public([&]() -> auto { return decoder.decode_document(value, input); });
+  check_public([&]() -> auto { return decode_document_into<R>(value, input); });
 }
+
 TEST(ErrorPath, SourceCallbacksRunOnceAndReaderCursorIsUnchanged) {
   check_callback_and_cursor<json::SimpleReader>();
   check_callback_and_cursor<json::FastReader<>>();
@@ -750,6 +816,7 @@ void check_opt_out() {
     EXPECT_EQ(error.detail, original.detail);
   }
 }
+
 TEST(ErrorPath, OptOutPreservesFailureAcrossPublicEntryPoints) {
   check_opt_out<json::SimpleReader>();
   check_opt_out<json::FastReader<>>();
@@ -762,23 +829,26 @@ struct UppercaseKey {
     return key;
   }
 };
+
 template <class R>
 void check_source_keys() {
   struct Record {
-    Entry<Key<"abc">, v::Int8> abc;
+    Entry<Key<"abc">, t::Int8> abc;
   } record;
-  v::Mapping<v::String, v::Int8> mapping;
+
+  t::Mapping<t::String, t::Int8> mapping;
   using ConvertedKey =
       Elem<scan::scalar | decode::string_source | construct<std::string> |
                decode::json_unescape | step<UppercaseKey> | store::assign,
            noop_encoder>;
-  v::Mapping<ConvertedKey, v::Int8> converted;
+  t::Mapping<ConvertedKey, t::Int8> converted;
   constexpr auto input = R"({"a\u0062c":128})";
   const auto expected = ErrorPath{P::key("abc")};
   EXPECT_EQ(decode_into<R>(record, input).path, expected);
   EXPECT_EQ(decode_into<R>(mapping, input).path, expected);
   EXPECT_EQ(decode_into<R>(converted, input).path, expected);
 }
+
 TEST(ErrorPath, InputKeysDoNotDependOnSchemaOrKeyTransformations) {
   check_source_keys<json::SimpleReader>();
   check_source_keys<json::FastReader<>>();
@@ -786,9 +856,10 @@ TEST(ErrorPath, InputKeysDoNotDependOnSchemaOrKeyTransformations) {
 
 TEST(ErrorPath, TupleFailureStopsBeforeLaterSibling) {
   struct Record {
-    v::Int8 first;
+    t::Int8 first;
     Observed later;
   } value;
+
   Observe::calls = 0;
   const auto error = decode_into<json::SimpleReader>(value, "[128,7]");
   EXPECT_EQ(error.code, EC::out_of_range);
@@ -824,7 +895,7 @@ TEST(ErrorPath, ReplayOccursOnlyForEnabledFailures) {
 }
 
 TEST(ErrorPath, RootErrorsAndOldInitializersHaveEmptyPaths) {
-  Error positional{EC::invalid_token, 4, "old"};
+  Error positional{.code = EC::invalid_token, .offset = 4, .detail = "old"};
   Error designated{.code = EC::invalid_token, .offset = 4, .detail = "old"};
   EXPECT_TRUE(positional.path.empty());
   EXPECT_TRUE(designated.path.empty());
@@ -834,4 +905,5 @@ TEST(ErrorPath, RootErrorsAndOldInitializersHaveEmptyPaths) {
       decode_document_into<json::FastReader<>>(value, R"({"items":[]} false)")
           .path.empty());
 }
+
 }  // namespace

@@ -10,27 +10,31 @@
 #include "hosq/detail/temporal.hh"
 
 namespace {
+
 using namespace hosq;
 using namespace hosq::detail;
 
 TEST(TemporalValues, ValidatesCalendarAndStorageInvariants) {
-  for (auto value :
-       {LocalDateValue{0, 2, 29}, {2000, 2, 29}, {2024, 2, 29}, {9999, 12, 31}})
+  for (auto value : {LocalDateValue{.year = 0, .month = 2, .day = 29},
+                     {.year = 2000, .month = 2, .day = 29},
+                     {.year = 2024, .month = 2, .day = 29},
+                     {.year = 9999, .month = 12, .day = 31}})
     EXPECT_TRUE(valid_date(value));
-  for (auto value : {LocalDateValue{-1, 1, 1},
-                     {10000, 1, 1},
-                     {1900, 2, 29},
-                     {2023, 2, 29},
-                     {2024, 4, 31},
-                     {2024, 0, 1},
-                     {2024, 13, 1},
-                     {2024, 1, 0}})
+  for (auto value : {LocalDateValue{.year = -1, .month = 1, .day = 1},
+                     {.year = 10000, .month = 1, .day = 1},
+                     {.year = 1900, .month = 2, .day = 29},
+                     {.year = 2023, .month = 2, .day = 29},
+                     {.year = 2024, .month = 4, .day = 31},
+                     {.year = 2024, .month = 0, .day = 1},
+                     {.year = 2024, .month = 13, .day = 1},
+                     {.year = 2024, .month = 1, .day = 0}})
     EXPECT_FALSE(valid_date(value));
   EXPECT_TRUE(valid_time({23, 59, 60, 999'999'999}));
-  for (auto value : {LocalTimeValue{24, 0, 0, 0},
-                     {0, 60, 0, 0},
-                     {0, 0, 61, 0},
-                     {0, 0, 0, 1'000'000'000}})
+  for (auto value :
+       {LocalTimeValue{.hour = 24, .minute = 0, .second = 0, .nanoseconds = 0},
+        {.hour = 0, .minute = 60, .second = 0, .nanoseconds = 0},
+        {.hour = 0, .minute = 0, .second = 61, .nanoseconds = 0},
+        {.hour = 0, .minute = 0, .second = 0, .nanoseconds = 1'000'000'000}})
     EXPECT_FALSE(valid_time(value));
   EXPECT_TRUE(valid_instant({std::numeric_limits<std::int64_t>::min(), 0}));
   EXPECT_TRUE(
@@ -68,15 +72,17 @@ TEST(TemporalValues, MillisecondsUseFloorSecondsAndRoundTripSignedBoundaries) {
 }
 
 TEST(TemporalValues, MillisecondsRejectOverflowAndPrecisionLossWithoutMutation) {
-  for (auto value : {InstantValue{-9'223'372'036'854'776, 191'000'000},
-                     {-9'223'372'036'854'777, 999'000'000},
-                     {9'223'372'036'854'775, 808'000'000},
-                     {9'223'372'036'854'776, 0},
-                     {std::numeric_limits<std::int64_t>::min(), 0},
-                     {std::numeric_limits<std::int64_t>::max(), 0},
-                     {0, 1},
-                     {-1, 999'999'999},
-                     {0, 1'000'000'000}}) {
+  for (auto value :
+       {InstantValue{.seconds = -9'223'372'036'854'776,
+                     .nanoseconds = 191'000'000},
+        {.seconds = -9'223'372'036'854'777, .nanoseconds = 999'000'000},
+        {.seconds = 9'223'372'036'854'775, .nanoseconds = 808'000'000},
+        {.seconds = 9'223'372'036'854'776, .nanoseconds = 0},
+        {.seconds = std::numeric_limits<std::int64_t>::min(), .nanoseconds = 0},
+        {.seconds = std::numeric_limits<std::int64_t>::max(), .nanoseconds = 0},
+        {.seconds = 0, .nanoseconds = 1},
+        {.seconds = -1, .nanoseconds = 999'999'999},
+        {.seconds = 0, .nanoseconds = 1'000'000'000}}) {
     std::int64_t output = 42;
     EXPECT_FALSE(instant_to_milliseconds(value, output));
     EXPECT_EQ(output, 42);
@@ -119,7 +125,7 @@ TEST(TemporalValues, ParsesAndCanonicalizesEveryTemporalCategory) {
 }
 
 TEST(TemporalValues, RejectsMalformedAndOutOfRangeTextWithoutMutation) {
-  LocalDateValue date{2024, 2, 29};
+  LocalDateValue date{.year = 2024, .month = 2, .day = 29};
   for (auto input : {"", "2024-2-29", "024-02-29", "10000-01-01", "-001-01-01",
                      "2023-02-29", "1900-02-29", "2024-04-31", "2024-00-01",
                      "2024-13-01", "2024-01-00", "2024-01-32", "2024/01/01",
@@ -127,7 +133,8 @@ TEST(TemporalValues, RejectsMalformedAndOutOfRangeTextWithoutMutation) {
     EXPECT_FALSE(parse_local_date(input, date)) << input;
     EXPECT_EQ(date, (LocalDateValue{2024, 2, 29}));
   }
-  LocalTimeValue time{12, 34, 56, 789};
+  LocalTimeValue time{
+      .hour = 12, .minute = 34, .second = 56, .nanoseconds = 789};
   for (auto input :
        {"", "12:34", "1:34:56", "12:3:56", "12:34:5", "24:00:00", "00:60:00",
         "00:00:61", "12-34-56", "12:34:56.", "12:34:56.1234567891",
@@ -136,7 +143,8 @@ TEST(TemporalValues, RejectsMalformedAndOutOfRangeTextWithoutMutation) {
     EXPECT_FALSE(parse_local_time(input, time)) << input;
     EXPECT_EQ(time, (LocalTimeValue{12, 34, 56, 789}));
   }
-  LocalDateTimeValue local{{2024, 2, 29}, time};
+  LocalDateTimeValue local{.date = {.year = 2024, .month = 2, .day = 29},
+                           .time = time};
   const auto original_local = local;
   for (auto input : {"2024-02-29", "2024-02-29X12:34:56", "2023-02-29T12:34:56",
                      "2024-02-29T24:00:00", "2024-02-29T12:34:56Z",
@@ -144,7 +152,9 @@ TEST(TemporalValues, RejectsMalformedAndOutOfRangeTextWithoutMutation) {
     EXPECT_FALSE(parse_local_datetime(input, local)) << input;
     EXPECT_EQ(local, original_local);
   }
-  OffsetDateTimeValue offset{original_local, -60, false};
+  OffsetDateTimeValue offset{.local = original_local,
+                             .offset_minutes = -60,
+                             .negative_zero_offset = false};
   const auto original_offset = offset;
   for (auto input :
        {"2024-02-29T12:34:56", "2024-02-29T12:34:56+24:00",
@@ -171,13 +181,17 @@ TEST(TemporalValues, ClassificationSeparatesShapeFromStoragePrecision) {
 
 TEST(TemporalValues, OffsetConversionCrossesEpochAndCalendarBoundariesExactly) {
   for (auto [text, expected] :
-       {std::pair{"1970-01-01T00:00:00Z", InstantValue{0, 0}},
-        {"1969-12-31T23:59:59.999999999Z", {-1, 999'999'999}},
-        {"1970-01-01T09:00:00.1+09:00", {0, 100'000'000}},
-        {"1969-12-31T19:00:00-05:00", {0, 0}},
-        {"2000-01-01T00:00:00Z", {946684800, 0}},
-        {"0000-01-01T00:00:00Z", {-62167219200, 0}},
-        {"9999-12-31T23:59:59.999999999Z", {253402300799, 999'999'999}}}) {
+       {std::pair{"1970-01-01T00:00:00Z",
+                  InstantValue{.seconds = 0, .nanoseconds = 0}},
+        {"1969-12-31T23:59:59.999999999Z",
+         {.seconds = -1, .nanoseconds = 999'999'999}},
+        {"1970-01-01T09:00:00.1+09:00",
+         {.seconds = 0, .nanoseconds = 100'000'000}},
+        {"1969-12-31T19:00:00-05:00", {.seconds = 0, .nanoseconds = 0}},
+        {"2000-01-01T00:00:00Z", {.seconds = 946684800, .nanoseconds = 0}},
+        {"0000-01-01T00:00:00Z", {.seconds = -62167219200, .nanoseconds = 0}},
+        {"9999-12-31T23:59:59.999999999Z",
+         {.seconds = 253402300799, .nanoseconds = 999'999'999}}}) {
     OffsetDateTimeValue offset;
     ASSERT_TRUE(parse_offset_datetime(text, offset));
     InstantValue result;
@@ -204,7 +218,7 @@ TEST(TemporalValues, OffsetConversionCrossesEpochAndCalendarBoundariesExactly) {
 }
 
 TEST(TemporalValues, ConversionRejectsUnknownOffsetLeapSecondsAndInvalidValues) {
-  InstantValue result{42, 123};
+  InstantValue result{.seconds = 42, .nanoseconds = 123};
   for (auto text : {"2024-01-01T00:00:00-00:00", "2016-12-31T23:59:60Z"}) {
     OffsetDateTimeValue offset;
     ASSERT_TRUE(parse_offset_datetime(text, offset));
@@ -215,13 +229,18 @@ TEST(TemporalValues, ConversionRejectsUnknownOffsetLeapSecondsAndInvalidValues) 
   EXPECT_FALSE(offset_to_instant({{}, 1440, false}, result));
   EXPECT_FALSE(offset_to_instant({{}, 1, true}, result));
   EXPECT_EQ(result, (InstantValue{42, 123}));
-  OffsetDateTimeValue offset{{{2024, 1, 1}, {}}, 60, false};
+  OffsetDateTimeValue offset{
+      .local = {.date = {.year = 2024, .month = 1, .day = 1}, .time = {}},
+      .offset_minutes = 60,
+      .negative_zero_offset = false};
   const auto original = offset;
-  for (auto instant : {InstantValue{std::numeric_limits<std::int64_t>::min(), 0},
-                       {std::numeric_limits<std::int64_t>::max(), 0},
-                       {-62167219201, 999'999'999},
-                       {253402300800, 0},
-                       {0, 1'000'000'000}}) {
+  for (auto instant :
+       {InstantValue{.seconds = std::numeric_limits<std::int64_t>::min(),
+                     .nanoseconds = 0},
+        {.seconds = std::numeric_limits<std::int64_t>::max(), .nanoseconds = 0},
+        {.seconds = -62167219201, .nanoseconds = 999'999'999},
+        {.seconds = 253402300800, .nanoseconds = 0},
+        {.seconds = 0, .nanoseconds = 1'000'000'000}}) {
     EXPECT_FALSE(instant_to_offset(instant, offset));
     EXPECT_EQ(offset, original);
   }
@@ -235,11 +254,13 @@ TEST(TemporalValues, EverySupportedDateMatchesIndependentChronoCalendar) {
   const auto end = sys_days{year{9999} / December / 31} + days{1};
   for (auto day = first; day < end; day += days{1}) {
     const year_month_day ymd{day};
-    const LocalDateValue date{static_cast<int>(ymd.year()),
-                              static_cast<std::uint8_t>(unsigned(ymd.month())),
-                              static_cast<std::uint8_t>(unsigned(ymd.day()))};
+    const LocalDateValue date{
+        .year = static_cast<int>(ymd.year()),
+        .month = static_cast<std::uint8_t>(unsigned(ymd.month())),
+        .day = static_cast<std::uint8_t>(unsigned(ymd.day()))};
     const InstantValue expected{
-        duration_cast<seconds>(day.time_since_epoch()).count(), 999'999'999};
+        .seconds = duration_cast<seconds>(day.time_since_epoch()).count(),
+        .nanoseconds = 999'999'999};
     InstantValue actual;
     ASSERT_TRUE(
         offset_to_instant({{date, {0, 0, 0, 999'999'999}}, 0, false}, actual));
@@ -250,4 +271,5 @@ TEST(TemporalValues, EverySupportedDateMatchesIndependentChronoCalendar) {
     ASSERT_EQ(roundtrip.local.time, (LocalTimeValue{0, 0, 0, 999'999'999}));
   }
 }
+
 }  // namespace

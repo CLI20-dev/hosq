@@ -189,6 +189,7 @@ consteval auto callable_with_const_context_impl() -> bool {
     return callable_with_const_context_impl<Context, After, FnTail...>();
   }
 }
+
 template <auto... Fns, class Context, class Input>
 struct PipelineCallableWithConstContext<hosq::Pipeline<Fns...>, Context, Input>
     : std::bool_constant<

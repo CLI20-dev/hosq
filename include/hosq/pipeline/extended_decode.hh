@@ -1,13 +1,15 @@
 #pragma once
 
-#include "hosq/context.hh"
+#include "hosq/error.hh"
 #include "hosq/extended_value_types.hh"
 #include "hosq/pipeline.hh"
 #include "hosq/view.hh"
 
 namespace hosq::decode::detail {
+
 template <class Value>
 struct ExtendedValueImpl {
+  using field_scalar_step = ExtendedValueImpl;
   using view_step = ExtendedValueImpl;
   template <class>
   using input_type = ScalarView;
@@ -32,9 +34,11 @@ struct ExtendedValueImpl {
     return output;
   }
 };
+
 }  // namespace hosq::decode::detail
 
 namespace hosq::decode {
+
 inline constexpr auto instant = step<detail::ExtendedValueImpl<InstantValue>>;
 inline constexpr auto offset_date_time =
     step<detail::ExtendedValueImpl<OffsetDateTimeValue>>;
@@ -51,4 +55,5 @@ inline constexpr auto bson_timestamp =
     step<detail::ExtendedValueImpl<BsonTimestampValue>>;
 inline constexpr auto msgpack_extension =
     step<detail::ExtendedValueImpl<ExtensionValue>>;
+
 }  // namespace hosq::decode

@@ -12,6 +12,7 @@
 #include "hosq/meta_match.hh"
 
 namespace {
+
 using hosq::StringLiteral;
 namespace meta = hosq::meta;
 
@@ -54,8 +55,8 @@ void check_keys() {
   const std::vector<std::string_view> keys{Keys.view()...};
   std::size_t selected = none;
   int calls = 0;
-  auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
-    return std::tuple{meta::make_handler<Keys>([&selected, &calls] {
+  auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
+    return std::tuple{meta::make_handler<Keys>([&selected, &calls]() -> auto {
       selected = I;
       ++calls;
     })...};
@@ -73,7 +74,7 @@ void check_keys() {
     // The terminated form must agree when the input is followed by '"'.
     if (input.find('"') != std::string::npos) continue;
     std::size_t committed = none;
-    auto commit = [&](std::size_t n) { committed = n; };
+    auto commit = [&](std::size_t n) -> auto { committed = n; };
     const auto delimited = input + "\":0";
     selected = none;
     EXPECT_EQ(meta::match_terminated<'"'>(delimited, handlers, commit),
@@ -87,6 +88,7 @@ void check_keys() {
     EXPECT_EQ(selected, none);
   }
 }
+
 }  // namespace
 
 TEST(MetaMatch, SmallSparseSchema) {
@@ -126,18 +128,20 @@ TEST(MetaMatch, EmptyHandlerSet) {
   auto handlers = std::tuple{};
   EXPECT_FALSE(meta::match("", handlers));
   EXPECT_FALSE(meta::match("x", handlers));
-  auto commit = [](std::size_t) { ADD_FAILURE() << "empty set committed"; };
+  auto commit = [](std::size_t) -> auto {
+    ADD_FAILURE() << "empty set committed";
+  };
   EXPECT_FALSE(meta::match_terminated<'"'>("", handlers, commit));
   EXPECT_FALSE(meta::match_terminated<'"'>("\"", handlers, commit));
   EXPECT_FALSE(meta::match_terminated<'"'>("x\"", handlers, commit));
 }
 
 TEST(MetaMatch, DifferentCallablesWithTheSameKeys) {
-  auto a =
-      std::tuple{meta::make_handler<"x">([] {}), meta::make_handler<"y">([] {})};
+  auto a = std::tuple{meta::make_handler<"x">([]() -> auto {}),
+                      meta::make_handler<"y">([]() -> auto {})};
   int hits = 0;
-  auto b = std::tuple{meta::make_handler<"x">([&] { ++hits; }),
-                      meta::make_handler<"y">([&] { hits += 2; })};
+  auto b = std::tuple{meta::make_handler<"x">([&]() -> auto { ++hits; }),
+                      meta::make_handler<"y">([&]() -> auto { hits += 2; })};
   EXPECT_TRUE(meta::match("x", a));
   EXPECT_TRUE(meta::match("y", b));
   EXPECT_EQ(hits, 2);
@@ -146,15 +150,15 @@ TEST(MetaMatch, DifferentCallablesWithTheSameKeys) {
 TEST(MetaMatch, TerminatedCommitRunsOnceBeforeHandler) {
   int committed = 0;
   int called = 0;
-  auto handlers = std::tuple{meta::make_handler<"prefix">([&] {
+  auto handlers = std::tuple{meta::make_handler<"prefix">([&]() -> auto {
                                EXPECT_EQ(committed, 6);
                                ++called;
                              }),
-                             meta::make_handler<"prefixLong">([&] {
+                             meta::make_handler<"prefixLong">([&]() -> auto {
                                EXPECT_EQ(committed, 10);
                                ++called;
                              })};
-  auto commit = [&](std::size_t length) {
+  auto commit = [&](std::size_t length) -> auto {
     EXPECT_EQ(committed, 0);
     committed = static_cast<int>(length);
   };
@@ -171,12 +175,13 @@ TEST(MetaMatch, TerminatedCommitRunsOnceBeforeHandler) {
 
 TEST(MetaMatch, NulTerminatedLookupChoosesACompletePrefix) {
   std::size_t selected = none;
-  auto handlers = std::tuple{meta::make_handler<"b">([&] { selected = 0; }),
-                             meta::make_handler<"abc">([&] { selected = 1; }),
-                             meta::make_handler<"a">([&] { selected = 2; }),
-                             meta::make_handler<"a\0b">([&] { selected = 3; })};
+  auto handlers =
+      std::tuple{meta::make_handler<"b">([&]() -> auto { selected = 0; }),
+                 meta::make_handler<"abc">([&]() -> auto { selected = 1; }),
+                 meta::make_handler<"a">([&]() -> auto { selected = 2; }),
+                 meta::make_handler<"a\0b">([&]() -> auto { selected = 3; })};
   std::size_t committed = none;
-  auto commit = [&](std::size_t n) { committed = n; };
+  auto commit = [&](std::size_t n) -> auto { committed = n; };
   const std::string_view tail{"a\0b\0", 4};
   EXPECT_TRUE(meta::match_terminated<'\0'>(tail, handlers, commit));
   EXPECT_EQ(selected, 2u);
@@ -189,8 +194,8 @@ TEST(MetaMatch, NulTerminatedLookupChoosesACompletePrefix) {
 }
 
 TEST(MetaMatch, StatefulMoveOnlyHandlerIsNotCopiedAndExceptionsPropagate) {
-  auto handlers = std::tuple{
-      meta::make_handler<"key">([state = std::make_unique<int>(0)]() mutable {
+  auto handlers = std::tuple{meta::make_handler<"key">(
+      [state = std::make_unique<int>(0)]() mutable -> auto {
         if (++*state == 2) throw std::runtime_error("second call");
       })};
   EXPECT_TRUE(meta::match("key", handlers));

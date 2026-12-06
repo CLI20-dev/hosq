@@ -9,11 +9,13 @@
 #include <tuple>
 #include <utility>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
+#include "hosq/detail/byte_data.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
 #include "hosq/hosq.hh"
 
 namespace {
+
 using namespace hosq;
 using TT = TokenType;
 using EC = ErrorCode;
@@ -24,18 +26,22 @@ auto little(std::uint64_t bits, unsigned width = 4) -> std::string {
     result += static_cast<char>(bits >> (8 * i));
   return result;
 }
+
 auto member(unsigned marker, std::string payload, std::string name = "v")
     -> std::string {
   return static_cast<char>(marker) + name + '\0' + payload;
 }
+
 auto document(std::string body) -> std::string {
   return little(body.size() + 5) + body + '\0';
 }
+
 template <class W>
 auto token(W& writer, TT type) -> bool {
   (void)writer.write({0, type, 0});
   return writer.error().is_ok();
 }
+
 template <class T>
 auto write_value(const T& value, std::string& output) -> Error {
   bson::Writer writer(output);
@@ -44,6 +50,7 @@ auto write_value(const T& value, std::string& output) -> Error {
     (void)token(writer, TT::End);
   return writer.error();
 }
+
 template <class T>
 auto read_value(std::string_view input, T& output) -> Error {
   bson::Reader reader;
@@ -56,14 +63,17 @@ auto read_value(std::string_view input, T& output) -> Error {
   }
   return reader.error(state);
 }
+
 template <class T>
 auto payload(const T& value) -> std::string {
-  return {reinterpret_cast<const char*>(value.bytes.data()), value.bytes.size()};
+  return {::hosq::detail::char_data(value.bytes.data()), value.bytes.size()};
 }
+
 template <class T>
 struct Single {
   Entry<Key<"v">, T> v;
 };
+
 template <class Alias, class Value>
 void typed_roundtrip(const Value& original, unsigned marker,
                      const std::string& bytes) {
@@ -84,7 +94,7 @@ TEST(BsonSemantic, ConstantKeyStagingMatchesDynamicAtFlushAndFailure) {
   // has no type marker or committed wire representation until its value.
   for (std::size_t pad = 4055; pad < 4108; ++pad) {
     for (unsigned mode = 0; mode < 6; ++mode) {
-      auto run = [&](bool constant) {
+      auto run = [&](bool constant) -> auto {
         std::string out = "outside";
         std::string after_key;
         Error error;
@@ -115,13 +125,15 @@ TEST(BsonSemantic, ConstantKeyStagingMatchesDynamicAtFlushAndFailure) {
               (void)w.write_string(std::string(80, 'z'));
               break;
             case 5: {
-              const auto buf = w.write({3, TT::Scalar, 1});
+              const auto buf =
+                  w.write({.length = 3, .type = TT::Scalar, .context = 1});
               if (buf.size() == 3) {
                 std::memcpy(buf.data(), "abc", 3);
                 (void)w.commit(3);
               }
               break;
             }
+            default: ADD_FAILURE() << mode;
           }
           (void)token(w, TT::ObjectEnd);
           (void)token(w, TT::End);
@@ -138,15 +150,15 @@ TEST(BsonSemantic, ConstantKeyStagingMatchesDynamicAtFlushAndFailure) {
 TEST(BsonSemantic, InstantSignedMillisecondsAndInt64Extremes) {
   for (const auto& [millis, expected] :
        std::array<std::pair<std::int64_t, InstantValue>, 7>{{
-           {0, {0, 0}},
-           {1, {0, 1000000}},
-           {-1, {-1, 999000000}},
-           {-1001, {-2, 999000000}},
-           {1234567, {1234, 567000000}},
+           {0, {.seconds = 0, .nanoseconds = 0}},
+           {1, {.seconds = 0, .nanoseconds = 1000000}},
+           {-1, {.seconds = -1, .nanoseconds = 999000000}},
+           {-1001, {.seconds = -2, .nanoseconds = 999000000}},
+           {1234567, {.seconds = 1234, .nanoseconds = 567000000}},
            {std::numeric_limits<std::int64_t>::min(),
-            {-9223372036854776LL, 192000000}},
+            {.seconds = -9223372036854776LL, .nanoseconds = 192000000}},
            {std::numeric_limits<std::int64_t>::max(),
-            {9223372036854775LL, 807000000}},
+            {.seconds = 9223372036854775LL, .nanoseconds = 807000000}},
        }}) {
     const auto input =
         document(member(9, little(static_cast<std::uint64_t>(millis), 8)));
@@ -161,15 +173,18 @@ TEST(BsonSemantic, InstantSignedMillisecondsAndInt64Extremes) {
 
 TEST(BsonSemantic, InstantRejectsPrecisionLossAndOverflowBeforePayload) {
   for (const auto& instant : std::array<InstantValue, 9>{{
-           {0, 1},
-           {0, 1000},
-           {-1, 999999999},
-           {0, 1000000000},
-           {-9223372036854776LL, 191000000},
-           {9223372036854775LL, 808000000},
-           {std::numeric_limits<std::int64_t>::min(), 0},
-           {std::numeric_limits<std::int64_t>::max(), 0},
-           {-1, std::numeric_limits<std::uint32_t>::max()},
+           {.seconds = 0, .nanoseconds = 1},
+           {.seconds = 0, .nanoseconds = 1000},
+           {.seconds = -1, .nanoseconds = 999999999},
+           {.seconds = 0, .nanoseconds = 1000000000},
+           {.seconds = -9223372036854776LL, .nanoseconds = 191000000},
+           {.seconds = 9223372036854775LL, .nanoseconds = 808000000},
+           {.seconds = std::numeric_limits<std::int64_t>::min(),
+            .nanoseconds = 0},
+           {.seconds = std::numeric_limits<std::int64_t>::max(),
+            .nanoseconds = 0},
+           {.seconds = -1,
+            .nanoseconds = std::numeric_limits<std::uint32_t>::max()},
        }}) {
     std::string encoded;
     EXPECT_EQ(write_value(instant, encoded).code, EC::out_of_range);
@@ -211,11 +226,12 @@ TEST(BsonSemantic, OpaqueDecimalAndObjectIdBytesRemainVerbatim) {
 
 TEST(BsonSemantic, TimestampWireOrderAndUnsignedBoundaries) {
   for (auto value : std::array<BsonTimestampValue, 4>{{
-           {0, 0},
-           {0x12345678, 0x90abcdef},
-           {std::numeric_limits<std::uint32_t>::max(), 0},
-           {std::numeric_limits<std::uint32_t>::max(),
-            std::numeric_limits<std::uint32_t>::max()},
+           {.seconds = 0, .increment = 0},
+           {.seconds = 0x12345678, .increment = 0x90abcdef},
+           {.seconds = std::numeric_limits<std::uint32_t>::max(),
+            .increment = 0},
+           {.seconds = std::numeric_limits<std::uint32_t>::max(),
+            .increment = std::numeric_limits<std::uint32_t>::max()},
        }}) {
     std::string encoded;
     ASSERT_TRUE(write_value(value, encoded).is_ok());
@@ -275,16 +291,22 @@ TEST(BsonSemantic, ReadChecksLengthAndBoundsBeforeAccess) {
   bson::Reader reader;
   bson::Reader<>::state_type state;
   reader.reset(state, {});
-  state.token = {0, 7, TT::Scalar,
-                 static_cast<std::uint8_t>(detail::NativeContext::extension)};
+  state.token = {
+      .offset = 0,
+      .length = 7,
+      .type = TT::Scalar,
+      .context = static_cast<std::uint8_t>(detail::NativeContext::extension)};
   state.scalar_marker = 9;
-  InstantValue value{42, 0};
+  InstantValue value{.seconds = 42, .nanoseconds = 0};
   EXPECT_FALSE(reader.read_semantic(state, value));
   EXPECT_EQ(reader.error(state).code, EC::invalid_length);
   EXPECT_EQ(value, InstantValue{});
   reader.reset(state, {});
-  state.token = {std::numeric_limits<std::size_t>::max(), 8, TT::Scalar,
-                 static_cast<std::uint8_t>(detail::NativeContext::extension)};
+  state.token = {
+      .offset = std::numeric_limits<std::size_t>::max(),
+      .length = 8,
+      .type = TT::Scalar,
+      .context = static_cast<std::uint8_t>(detail::NativeContext::extension)};
   state.scalar_marker = 9;
   EXPECT_FALSE(reader.read_semantic(state, value));
   EXPECT_EQ(reader.error(state).code, EC::unexpected_eof);
@@ -311,7 +333,7 @@ TEST(BsonSemantic, MarkerIdentityDoesNotLeakToKeysAndSurvivesRollback) {
 }
 
 TEST(BsonSemantic, WriterAppliesRootKeyOutputAndStateConstraints) {
-  const BsonTimestampValue value{1, 2};
+  const BsonTimestampValue value{.seconds = 1, .increment = 2};
   std::string root;
   bson::Writer root_writer(root);
   EXPECT_FALSE(root_writer.write_semantic(value));
@@ -382,17 +404,18 @@ TEST(BsonSemantic, WriterPrefixesAcrossBufferBoundary) {
 }
 
 TEST(BsonSemantic, PublicAliasesUseSemanticCodecs) {
-  typed_roundtrip<types::value::Instant>(InstantValue{-1, 999000000}, 9,
-                                         little(~std::uint64_t{0}, 8));
+  typed_roundtrip<types::Instant>(
+      InstantValue{.seconds = -1, .nanoseconds = 999000000}, 9,
+      little(~std::uint64_t{0}, 8));
   Decimal128Value decimal;
   decimal.bytes.fill(std::byte{255});
-  typed_roundtrip<types::value::Decimal128>(decimal, 19, payload(decimal));
+  typed_roundtrip<types::Decimal128>(decimal, 19, payload(decimal));
   ObjectIdValue object_id;
   for (std::size_t i = 0; i < object_id.bytes.size(); ++i)
     object_id.bytes[i] = static_cast<std::byte>(i * 23);
-  typed_roundtrip<types::value::ObjectId>(object_id, 7, payload(object_id));
-  typed_roundtrip<types::value::BsonTimestamp>(
-      BsonTimestampValue{0x12345678, 0x90abcdef}, 17,
+  typed_roundtrip<types::ObjectId>(object_id, 7, payload(object_id));
+  typed_roundtrip<types::BsonTimestamp>(
+      BsonTimestampValue{.seconds = 0x12345678, .increment = 0x90abcdef}, 17,
       little(0x90abcdef) + little(0x12345678));
 }
 
@@ -400,7 +423,7 @@ TEST(NativeFrameLayout, CheckpointPreservesFullWireBoundsAndBsonIndex) {
   using detail::NativeFrame;
   static_assert(std::is_trivially_copyable_v<NativeFrame>);
   detail::NativeState s;
-  s.frames.push_back(NativeFrame::counted(TokenType::ArrayEnd, UINT64_MAX));
+  s.frames.push_back(NativeFrame::bounded(TokenType::ArrayEnd, std::numeric_limits<std::size_t>::max()));
   const auto high = std::numeric_limits<std::size_t>::max() - 17;
   s.frames.push_back(NativeFrame::bounded(TokenType::ObjectEnd, high));
   s.frames.back().index = INT32_MAX;
@@ -410,10 +433,11 @@ TEST(NativeFrameLayout, CheckpointPreservesFullWireBoundsAndBsonIndex) {
   s.frames.clear();
   s.rollback(c);
   ASSERT_EQ(s.frames.size(), 2u);
-  EXPECT_EQ(s.frames[0].remaining, UINT64_MAX);
+  EXPECT_EQ(s.frames[0].limit, std::numeric_limits<std::size_t>::max());
   EXPECT_EQ(s.frames[1].limit, high);
   EXPECT_EQ(s.frames[1].marker, 17);
   EXPECT_EQ(s.frames[1].index, INT32_MAX);
   EXPECT_FALSE(s.frames[1].key);
 }
+
 }  // namespace
