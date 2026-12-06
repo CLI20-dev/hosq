@@ -172,7 +172,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
       if (n <= (buf_.size() - buf_len_) / 9) {
         auto* dst = buf_.data() + buf_len_;
-        for (T value : values) dst += encode_integer(dst, value);
+        for (T value : values) dst += encode_int9(dst, value);
         buf_len_ = static_cast<std::size_t>(dst - buf_.data());
         return after_value();
       }
@@ -264,6 +264,50 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
  private:
+  // Branchless multi-byte integer encoding for 64-bit values into a buffer
+  // with >= 9 writable bytes. Narrower types keep the compact branching path.
+  template <std::integral T>
+  HOSQ_ALWAYS_INLINE static auto encode_int9(char* buf, T value) noexcept
+      -> std::size_t {
+    if constexpr (sizeof(T) == 8 && std::endian::native == std::endian::little) {
+      const auto bits = static_cast<std::uint64_t>(value);
+      if constexpr (std::is_signed_v<T>) {
+        if (value >= -32 && value <= 127) {
+          buf[0] = static_cast<char>(static_cast<unsigned char>(value));
+          return 1u;
+        }
+        const bool neg = value < 0;
+        const std::uint64_t mag = neg ? ~bits : bits;
+        const unsigned k =
+            static_cast<unsigned>(mag > (neg ? 0x7fULL : 0xffULL)) +
+            static_cast<unsigned>(mag > (neg ? 0x7fffULL : 0xffffULL)) +
+            static_cast<unsigned>(mag > (neg ? 0x7fffffffULL : 0xffffffffULL));
+        const unsigned n = 1u << k;
+        buf[0] = static_cast<char>((neg ? 0xd0u : 0xccu) + k);
+        const std::uint64_t payload =
+            ::hosq::detail::wire_integer::reverse(bits) >> (64u - 8u * n);
+        std::memcpy(buf + 1, &payload, 8);
+        return 1u + n;
+      } else {
+        if (bits <= 127ULL) {
+          buf[0] = static_cast<char>(bits);
+          return 1u;
+        }
+        const unsigned k = static_cast<unsigned>(bits > 0xffULL) +
+                           static_cast<unsigned>(bits > 0xffffULL) +
+                           static_cast<unsigned>(bits > 0xffffffffULL);
+        const unsigned n = 1u << k;
+        buf[0] = static_cast<char>(0xccu + k);
+        const std::uint64_t payload =
+            ::hosq::detail::wire_integer::reverse(bits) >> (64u - 8u * n);
+        std::memcpy(buf + 1, &payload, 8);
+        return 1u + n;
+      }
+    } else {
+      return encode_integer(buf, value);
+    }
+  }
+
   template <std::integral T>
   HOSQ_ALWAYS_INLINE static auto encode_integer(char* buf, T value)
       -> std::size_t {
@@ -321,12 +365,12 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   HOSQ_ALWAYS_INLINE auto put_integer(T value) -> bool {
     if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
       if (buf_.size() - buf_len_ >= 9) [[likely]] {
-        buf_len_ += encode_integer(buf_.data() + buf_len_, value);
+        buf_len_ += encode_int9(buf_.data() + buf_len_, value);
         return true;
       }
     }
     char tmp[9];
-    const auto size = encode_integer(tmp, value);
+    const auto size = encode_int9(tmp, value);
     return put_bytes(tmp, size);
   }
 
