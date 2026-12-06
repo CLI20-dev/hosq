@@ -109,18 +109,19 @@ struct Cursor {
     const auto capacity = out.capacity();
     if (capacity - start <= staged) return false;
     bool done = false;
-    out.resize_and_overwrite(capacity, [&](char* buffer, std::size_t n) noexcept {
-      auto* next = buffer + start + staged;
-      const auto* end = buffer + n;
-      for (const auto& row : rows) {
-        if (next == end) return start;
-        next = append_record<true>(next, end, row);
-        if (!next) return start;
-      }
-      if (staged != 0) std::memcpy(buffer + start, w.buf_.data(), staged);
-      done = true;
-      return static_cast<std::size_t>(next - buffer);
-    });
+    out.resize_and_overwrite(
+        capacity, [&](char* buffer, std::size_t n) noexcept {
+          auto* next = buffer + start + staged;
+          const auto* end = buffer + n;
+          for (const auto& row : rows) {
+            if (next == end) return start;
+            next = append_record<true>(next, end, row);
+            if (!next) return start;
+          }
+          if (staged != 0) std::memcpy(buffer + start, w.buf_.data(), staged);
+          done = true;
+          return static_cast<std::size_t>(next - buffer);
+        });
     if (done) w.buf_len_ = 0;
     return done;
   }
@@ -272,11 +273,7 @@ struct Cursor {
     } else if constexpr (std::same_as<T, bool>) {
       *out++ = static_cast<char>((is_cbor ? 0xf4 : 0xc2) + unsigned(v));
     } else if constexpr (std::integral<T> && sizeof(T) <= 8) {
-      if constexpr (is_cbor) {
-        const auto [major, arg] = W::integer_head(v);
-        out += W::encode_head(out, major, arg);
-      } else
-        out += W::encode_integer(out, v);
+      out += W::encode_int9(out, v);
     } else if constexpr (std::same_as<T, float>) {
       *out++ = static_cast<char>(is_cbor ? 0xfa : 0xca);
       wire_integer::store_be(out, std::bit_cast<std::uint32_t>(v));
