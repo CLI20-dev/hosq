@@ -1047,8 +1047,8 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
 
   template <class... Entries, class Fallback>
   HOSQ_ALWAYS_INLINE auto decode_ordered_entries(
-      std::tuple<Entries&...>& entries, Reader&, State& s,
-      Fallback& fallback) const -> bool {
+      std::tuple<Entries&...>& entries, Reader&, State& s, Fallback& fallback,
+      std::size_t* prefix = nullptr) const -> bool {
     if (s.failure || s.frames.empty() ||
         s.frames.back().end() != TokenType::ObjectEnd)
       return false;
@@ -1104,9 +1104,11 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
           [&](auto&... entry) { return (take_native(entry) && ...); }, entries);
       rem -= 2 * consumed;
     }
+    if (prefix) *prefix = consumed;
     if (!complete) {
       s.pos = static_cast<std::size_t>(p - base);
       s.frames.back().set_remaining(rem);
+      if (prefix) return false;
       const auto resume = [&](auto& entry) {
         if (consumed) {
           --consumed;

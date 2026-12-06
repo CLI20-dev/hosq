@@ -500,7 +500,21 @@ class Decoder<R> {
     using Fields = decltype(fields);
     constexpr auto count = std::tuple_size_v<Fields>;
     constexpr auto index = std::make_index_sequence<count>{};
+    // A known ordered prefix is valid even for a schema that permits any
+    // order. Process that prefix directly and dispatch only the rest by key.
+    std::size_t prefix = 0;
+    auto stop_at_miss = [](auto&) { return false; };
+    if constexpr (!detail::fixed_key_order_v<T> &&
+                  !detail::tuple_has_aliases_v<Fields> && requires {
+                    ext::EntryInput<R>{}.decode_ordered_entries(
+                        fields, reader, state, stop_at_miss, &prefix);
+                  }) {
+      if (ext::EntryInput<R>{}.decode_ordered_entries(fields, reader, state,
+                                                      stop_at_miss, &prefix))
+        return detail::ErrorState::ok();
+    }
     std::bitset<count> seen;
+    for (std::size_t i = 0; i < prefix; ++i) seen.set(i);
     auto mark = [&](std::size_t member) { seen.set(member); };
     if constexpr (!detail::fixed_key_order_v<T> &&
                   !detail::tuple_has_aliases_v<Fields> && requires {

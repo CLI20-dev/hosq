@@ -896,7 +896,8 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
 
   template <class... Entries, class Fallback>
   auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
-                              State& s, Fallback& fallback) const -> bool {
+                              State& s, Fallback& fallback,
+                              std::size_t* prefix = nullptr) const -> bool {
     if (s.failure || s.frames.empty() ||
         s.frames.back().end != TokenType::ObjectEnd || !s.frames.back().key)
       return false;
@@ -921,6 +922,7 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
               p += key_zlen;
               auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
               if (try_decode_local(val, marker, p, limit, depth)) {
+                if (prefix) ++*prefix;
                 return true;
               }
             }

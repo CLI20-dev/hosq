@@ -65,6 +65,19 @@ void CheckObjectContract() {
   EXPECT_EQ(*unordered.name, "Tokyo");
   EXPECT_FALSE(unordered.note->has_value());
 
+  struct OptionalMiddle {
+    t::Int64<"id"> id;
+    t::String<"note", t::allow_missing> note;
+    t::String<"name"> name;
+  } prefix;
+  // The input matches the initial field, then skips the optional field.
+  // Resuming dispatch must not read id a second time (store::once).
+  const auto prefix_read = hosq::parse<R>(prefix, wire);
+  ASSERT_FALSE(prefix_read) << prefix_read.detail;
+  EXPECT_EQ(*prefix.id, 4);
+  EXPECT_EQ(*prefix.name, "Tokyo");
+  EXPECT_FALSE(prefix.note->has_value());
+
   Fixed fixed;
   const auto read_fixed = hosq::parse<R>(fixed, wire);
   ASSERT_FALSE(read_fixed) << read_fixed.detail;
