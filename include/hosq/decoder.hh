@@ -411,45 +411,66 @@ class Decoder<R> {
                           .detail = missing});
   }
 
-  template <class Field, class Fn, std::size_t... A>
-  static auto handlers_for_field_and_aliases(Fn fn, std::index_sequence<A...>) {
+  template <std::size_t N>
+  struct NamedMemberState {
+    reader_type& reader;
+    reader_state_type& cursor;
+    std::bitset<N>& seen;
+  };
+
+  // Keep the callback's type independent of the other fields in the object.
+  template <class Field, std::size_t I, std::size_t N>
+  struct NamedMemberHandler {
+    Field& field;
+    NamedMemberState<N>& state;
+
+    HOSQ_ALWAYS_INLINE auto operator()() const -> void {
+      auto& value = detail::EntryAccess::value_elem(field);
+      auto& [reader, cursor, seen] = state;
+      if constexpr (requires {
+                      ext::EntryInput<R>{}.decode_named_match(value, reader,
+                                                              cursor);
+                    }) {
+        if (ext::EntryInput<R>{}.decode_named_match(value, reader, cursor)) {
+          if (!detail::reader_error(reader, cursor)) seen.set(I);
+          return;
+        }
+      }
+      if (!hosq::next_token<Expect::member_value>(reader, cursor)) return;
+      auto context = make_decode_context(value, reader, cursor);
+      if (!detail::invoke_required_decode(value, context)) seen.set(I);
+    }
+  };
+
+  struct NamedKeyScan {
+    DecodeContext<void, R> context;
+
+    auto operator()() const -> std::string_view {
+      return (scan::scalar | decode::string_view).invoke(context);
+    }
+  };
+
+  template <std::size_t I, class Field, std::size_t N, std::size_t... A>
+  static auto handlers_for_field_and_aliases(Field& field,
+                                             NamedMemberState<N>& state,
+                                             std::index_sequence<A...>) {
     constexpr auto& aliases = detail::FieldAliases<Field>::literals;
-    return std::tuple{meta::make_handler<Field::key_literal>(fn),
-                      meta::make_handler<std::get<A>(aliases)>(fn)...};
+    const NamedMemberHandler<Field, I, N> handler{field, state};
+    return std::tuple{meta::make_handler<Field::key_literal>(handler),
+                      meta::make_handler<std::get<A>(aliases)>(handler)...};
   }
 
   template <class Tuple, std::size_t... I>
   [[gnu::noinline]] static auto read_members_with_token_reader(
       Tuple& fields, reader_type& reader, reader_state_type& state,
-      std::bitset<sizeof...(I)>& seen, std::index_sequence<I...>)
+      std::bitset<sizeof...(I)>& seen, std::index_sequence<I...> index)
       -> detail::ErrorState {
-    constexpr auto index = std::index_sequence<I...>{};
-    auto read_field = [&]<std::size_t J>() {
-      auto& value = detail::EntryAccess::value_elem(std::get<J>(fields));
-      if constexpr (requires {
-                      ext::EntryInput<R>{}.decode_named_match(value, reader,
-                                                              state);
-                    }) {
-        if (ext::EntryInput<R>{}.decode_named_match(value, reader, state)) {
-          if (!detail::reader_error(reader, state)) seen.set(J);
-          return;
-        }
-      }
-      if (!hosq::next_token<Expect::member_value>(reader, state)) return;
-      auto context = make_decode_context(value, reader, state);
-      if (!detail::invoke_required_decode(value, context)) seen.set(J);
-    };
-    auto make_handlers = [&]<std::size_t J>() {
-      using Field = std::remove_cvref_t<std::tuple_element_t<J, Tuple>>;
-      return handlers_for_field_and_aliases<Field>(
-          [&] { read_field.template operator()<J>(); },
-          std::make_index_sequence<detail::FieldAliases<Field>::count>{});
-    };
-    auto handlers = std::tuple_cat(make_handlers.template operator()<I>()...);
-    const DecodeContext<void, R> context{reader, state};
-    auto scan_key = [&]() -> std::string_view {
-      return (scan::scalar | decode::string_view).invoke(context);
-    };
+    NamedMemberState<sizeof...(I)> member_state{reader, state, seen};
+    auto handlers = std::tuple_cat(handlers_for_field_and_aliases<I>(
+        std::get<I>(fields), member_state,
+        std::make_index_sequence<detail::FieldAliases<
+            std::remove_cvref_t<std::tuple_element_t<I, Tuple>>>::count>{})...);
+    NamedKeyScan scan_key{DecodeContext<void, R>{reader, state}};
     for (;;) {
       if (!hosq::next_token<Expect::next_member_or_end>(reader, state))
         return detail::reader_error(reader, state);
