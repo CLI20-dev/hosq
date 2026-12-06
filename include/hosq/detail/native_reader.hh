@@ -25,6 +25,11 @@ namespace hosq::detail {
      (defined(__aarch64__) && defined(__ARM_NEON))) && \
     defined(__cpp_lib_string_resize_and_overwrite)
 template <class Slot>
+#if defined(__aarch64__) && defined(__ARM_NEON)
+// Expose the freshly constructed string to libc++ so it can omit the
+// reallocation and old-buffer copy from resize_and_overwrite.
+[[gnu::flatten]]
+#endif
 [[gnu::noinline]] auto copy_new_binary_owned_string(Slot& slot,
                                                     std::string_view input)
     -> bool {
