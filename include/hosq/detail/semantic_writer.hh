@@ -49,10 +49,11 @@ class SemanticWriter {
   void report_error(Error error) noexcept {
     if (!error_) error_ = error;
   }
-  auto write(const WriteRequest& request) -> buffer_type {
-    if (!ready()) return {};
-    if (request.type != TokenType::Scalar) {
-      if (request.context || request.length) {
+  HOSQ_ALWAYS_INLINE auto write(const WriteRequest& request) -> buffer_type {
+    if (!ready()) [[unlikely]]
+      return {};
+    if (request.type != TokenType::Scalar) [[likely]] {
+      if (request.context || request.length) [[unlikely]] {
         fail(ErrorCode::invalid_token,
              "structural tokens require zero length/context");
         return {};
@@ -60,6 +61,10 @@ class SemanticWriter {
       static_cast<Derived&>(*this).write_structure(request.type);
       return {};
     }
+    return write_scalar_reservation(request);
+  }
+  HOSQ_COLD_NOINLINE auto write_scalar_reservation(const WriteRequest& request)
+      -> buffer_type {
     if (request.context != 1 || request.length == unresolved_length) {
       fail(ErrorCode::invalid_token,
            "reserve strings with context 1; use typed scalar methods");
@@ -88,13 +93,14 @@ class SemanticWriter {
   }
 
  protected:
-  auto fail(ErrorCode code, std::string_view why) -> bool {
+  HOSQ_COLD_NOINLINE auto fail(ErrorCode code, std::string_view why) -> bool {
     if (!error_) error_ = ErrorInfo{code, output_.size(), why};
     return false;
   }
-  auto ready() -> bool {
-    if (error_) return false;
-    if (finished_ || pending_)
+  HOSQ_ALWAYS_INLINE auto ready() -> bool {
+    if (error_) [[unlikely]]
+      return false;
+    if (finished_ || pending_) [[unlikely]]
       return fail(ErrorCode::invalid_state,
                   "writer has finished or has an uncommitted string");
     return true;
@@ -227,5 +233,107 @@ struct WriterErrorAccess<W> {
     auto& base = semantic_writer_base(writer);
     if (!base.error_) base.error_ = error;
   }
+
+  // An internal transaction starts with no latched diagnostic. Its failed
+  // attempt must not contribute to the error reported by a replay.
+  static void discard_speculative_error(W& writer) noexcept {
+    auto& base = semantic_writer_base(writer);
+    base.error_ = ErrorInfo::ok();
+    base.path_.reversed.clear();
+  }
 };
 }  // namespace hosq::detail
+
+namespace hosq::encode::detail {
+struct ValueImpl;
+template <hosq::detail::ElemT E>
+struct TypedArrayImpl;
+template <hosq::detail::ElemT K, hosq::detail::ElemT V>
+struct TypedMappingImpl;
+template <hosq::detail::ElemT E>
+struct TypedOptionalImpl;
+}  // namespace hosq::encode::detail
+
+namespace hosq::detail {
+template <class Step>
+struct IsReadOnlySemanticEncodeStep : std::false_type {};
+template <>
+struct IsReadOnlySemanticEncodeStep<encode::detail::ValueImpl> : std::true_type {
+};
+template <ElemT E>
+struct IsReadOnlySemanticEncodeStep<encode::detail::TypedArrayImpl<E>>
+    : std::true_type {};
+template <ElemT K, ElemT V>
+struct IsReadOnlySemanticEncodeStep<encode::detail::TypedMappingImpl<K, V>>
+    : std::true_type {};
+template <ElemT E>
+struct IsReadOnlySemanticEncodeStep<encode::detail::TypedOptionalImpl<E>>
+    : std::true_type {};
+template <class Pipe>
+struct IsValueEncodePipeline : std::false_type {};
+template <auto S>
+  requires std::same_as<std::remove_cvref_t<decltype(S)>,
+                        encode::detail::ValueImpl>
+struct IsValueEncodePipeline<Pipeline<S>> : std::true_type {};
+// Reusable native step. Format-specific specializations inherit this overload
+// so unsupported schemas keep the original (const, non-copying) path.
+template <class W, auto Step>
+struct SemanticEncodeStep {
+  template <class T>
+  static HOSQ_ALWAYS_INLINE auto encode(const T& input, W& writer) -> void {
+    using StepT = std::remove_cvref_t<decltype(Step)>;
+    if constexpr (requires {
+                    typename T::value_type;
+                    requires std::same_as<T,
+                                          std::vector<typename T::value_type>>;
+                    typename StepT::element_type;
+                    requires std::same_as<StepT,
+                                          encode::detail::TypedArrayImpl<
+                                              typename StepT::element_type>>;
+                  }) {
+      using Elem = typename StepT::element_type;
+      using Item = typename T::value_type;
+      using Pipe = typename Elem::encoder_type;
+      if constexpr (IsValueEncodePipeline<Pipe>::value && requires {
+                      requires std::same_as<
+                          typename ext::InputView<Item>::identity_view,
+                          ext::InputView<Item>>;
+                      requires std::same_as<typename ext::EncodePipeline<
+                                                W, Pipe>::default_pipeline,
+                                            ext::EncodePipeline<W, Pipe>>;
+                      requires std::same_as<
+                          typename ext::EncodeValue<W>::native_adapter,
+                          ext::EncodeValue<W>>;
+                    }) {
+        if constexpr (requires {
+                        writer.try_write_real_array(
+                            std::span<const Item>(input));
+                      }) {
+          // A speculative bulk writer may decline before touching the stream.
+          if (writer.try_write_real_array(std::span<const Item>(input))) return;
+        }
+        if constexpr (requires {
+                        writer.write_number_array(std::span<const Item>(input));
+                      }) {
+          (void)writer.write_number_array(std::span<const Item>(input));
+          return;
+        }
+      }
+    }
+    auto& mutable_input = const_cast<T&>(input);  // NOLINT
+    EncodeContext<T, W> ctx{mutable_input, writer};
+    Step(input, ctx);
+  }
+};
+}  // namespace hosq::detail
+
+namespace hosq::ext {
+template <class W, auto Step>
+  requires(requires(W& w) { ::hosq::detail::semantic_writer_base(w); } &&
+           ::hosq::detail::IsReadOnlySemanticEncodeStep<
+               std::remove_cvref_t<decltype(Step)>>::value)
+struct EncodePipeline<W, Pipeline<Step>>
+    : ::hosq::detail::SemanticEncodeStep<W, Step> {
+  using default_pipeline = EncodePipeline;
+};
+}  // namespace hosq::ext

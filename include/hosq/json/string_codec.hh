@@ -6,6 +6,7 @@
 #include <emmintrin.h>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -77,6 +78,16 @@ inline auto scan_plain_block(const char* input) {
   return vorrq_u8(outside, quoted);
 }
 
+inline auto scan_plain_utf8_block(const char* input) {
+  const auto bytes = vld1q_u8(reinterpret_cast<const std::uint8_t*>(input));
+  // Quote, backslash and DEL have distinct low nibbles; 0x00 is covered by <
+  // 0x20.
+  constexpr uint8x16_t escapes = {0, 0, '"', 0, 0,    0, 0, 0,
+                                  0, 0, 0,   0, '\\', 0, 0, 0x7f};
+  const auto cand = vqtbl1q_u8(escapes, vandq_u8(bytes, vdupq_n_u8(15)));
+  return vorrq_u8(vcltq_u8(bytes, vdupq_n_u8(0x20)), vceqq_u8(bytes, cand));
+}
+
 inline auto copy_record_block(char* output, const char* input) {
   const auto bytes = vld1q_u8(reinterpret_cast<const std::uint8_t*>(input));
   const auto outside =
@@ -105,6 +116,19 @@ inline auto scan_plain_block(const char* input) -> std::uint32_t {
   const auto slash = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('\\'));
   const auto special = _mm_or_si128(_mm_or_si128(low_or_non_ascii, del),
                                     _mm_or_si128(quote, slash));
+  return static_cast<std::uint32_t>(_mm_movemask_epi8(special));
+}
+
+inline auto scan_plain_utf8_block(const char* input) -> std::uint32_t {
+  const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i*>(input));
+  const auto zero = _mm_setzero_si128();
+  const auto c0 = _mm_andnot_si128(_mm_cmpgt_epi8(zero, bytes),
+                                   _mm_cmplt_epi8(bytes, _mm_set1_epi8(0x20)));
+  const auto del = _mm_cmpeq_epi8(bytes, _mm_set1_epi8(0x7f));
+  const auto quote = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('"'));
+  const auto slash = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('\\'));
+  const auto special =
+      _mm_or_si128(_mm_or_si128(c0, del), _mm_or_si128(quote, slash));
   return static_cast<std::uint32_t>(_mm_movemask_epi8(special));
 }
 
@@ -150,6 +174,51 @@ inline auto first_special_byte(std::array<std::uint64_t, 2> flags)
 }
 #endif
 
+// Fast SIMD scan for the first byte requiring escaping in already-validated
+// UTF-8 text (stops at < 0x20, '"', '\\', 0x7f; skips non-ASCII >= 0x80).
+inline auto find_plain_utf8_prefix_simd(const char* data,
+                                        std::size_t size) noexcept
+    -> std::size_t {
+  std::size_t i = 0;
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+  for (; size - i >= 64; i += 64) {
+    const auto f0 = scan_plain_utf8_block(data + i);
+    const auto f1 = scan_plain_utf8_block(data + i + 16);
+    const auto f2 = scan_plain_utf8_block(data + i + 32);
+    const auto f3 = scan_plain_utf8_block(data + i + 48);
+    if (has_special_byte(vorrq_u8(vorrq_u8(f0, f1), vorrq_u8(f2, f3)))) {
+      if (has_special_byte(f0)) return i + first_special_byte(f0);
+      if (has_special_byte(f1)) return i + 16 + first_special_byte(f1);
+      if (has_special_byte(f2)) return i + 32 + first_special_byte(f2);
+      return i + 48 + first_special_byte(f3);
+    }
+  }
+  for (; size - i >= 16; i += 16) {
+    const auto flags = scan_plain_utf8_block(data + i);
+    if (has_special_byte(flags)) return i + first_special_byte(flags);
+  }
+#elif defined(__SSE2__)
+  for (; size - i >= 32; i += 32) {
+    const auto f0 = scan_plain_utf8_block(data + i);
+    const auto f1 = scan_plain_utf8_block(data + i + 16);
+    if ((f0 | f1) != 0) {
+      if (f0 != 0) return i + first_special_byte(f0);
+      return i + 16 + first_special_byte(f1);
+    }
+  }
+  for (; size - i >= 16; i += 16) {
+    const auto flags = scan_plain_utf8_block(data + i);
+    if (flags != 0) return i + first_special_byte(flags);
+  }
+#else
+  return copyable_prefix<true>({data, size});
+#endif
+  while (i < size &&
+         !needs_escape_or_validation<true>(static_cast<unsigned char>(data[i])))
+    ++i;
+  return i;
+}
+
 // Fast SIMD scan for the first byte requiring escape or UTF-8 validation.
 // When ShortHint is true (e.g. object keys), avoid the horizontal reduction on
 // the first 16-byte block since the closing quote almost always lands there.
@@ -188,8 +257,28 @@ inline auto copy_record_prefix(char* output, std::string_view text)
     -> std::size_t {
   constexpr std::size_t width = 16;
   std::size_t i = 0;
-  if (text.size() >= width && (std::endian::native == std::endian::little ||
-                               std::endian::native == std::endian::big)) {
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+  // Keep the reduction out of each individual 16-byte copy on long ASCII
+  // runs. On a hit, find the exact first special byte in this block only.
+  if (text.size() >= 256 && !needs_escape_or_validation<false>(text.front())) {
+    while (text.size() - i >= 64) {
+      const auto a = copy_record_block(output + i, text.data() + i);
+      const auto b = copy_record_block(output + i + 16, text.data() + i + 16);
+      const auto c = copy_record_block(output + i + 32, text.data() + i + 32);
+      const auto d = copy_record_block(output + i + 48, text.data() + i + 48);
+      if (has_special_byte(vorrq_u8(vorrq_u8(a, b), vorrq_u8(c, d)))) {
+        if (has_special_byte(a)) return i + first_special_byte(a);
+        if (has_special_byte(b)) return i + 16 + first_special_byte(b);
+        if (has_special_byte(c)) return i + 32 + first_special_byte(c);
+        return i + 48 + first_special_byte(d);
+      }
+      i += 64;
+    }
+    if (i == text.size()) return i;
+  }
+#endif
+  if (text.size() - i >= width && (std::endian::native == std::endian::little ||
+                                   std::endian::native == std::endian::big)) {
     for (;;) {
       const auto flags = copy_record_block(output + i, text.data() + i);
       if (has_special_byte(flags)) return i + first_special_byte(flags);
@@ -278,8 +367,122 @@ inline auto copy_utf8_sequence(char* out, const char* src, std::size_t remaining
   return true;
 }
 
+// For spans with ordinary UTF-8 and the two byte-preserving JSON escapes,
+// classify 16 bytes at once. Return at a character boundary; the scalar
+// encoder handles controls, short tails, and exact error reporting.
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+// All comparisons are lane-local except the shifted previous bytes. The
+// mask is nonzero when this block cannot be emitted by the fast encoder.
+inline auto json_block_errors(uint8x16_t v, uint8x16_t preceding) {
+  const auto prev = vextq_u8(preceding, v, 15);
+  const auto prev2 = vextq_u8(preceding, v, 14);
+  const auto prev3 = vextq_u8(preceding, v, 13);
+  auto expect = vorrq_u8(vcgeq_u8(prev, vdupq_n_u8(0xc0)),
+                         vorrq_u8(vcgeq_u8(prev2, vdupq_n_u8(0xe0)),
+                                  vcgeq_u8(prev3, vdupq_n_u8(0xf0))));
+  auto bad = veorq_u8(expect,
+                      vceqq_u8(vandq_u8(v, vdupq_n_u8(0xc0)), vdupq_n_u8(0x80)));
+  // A pair is forbidden exactly when the previous high nibble, previous
+  // low nibble, and current high nibble name the same constraint.
+  enum : unsigned char { e0 = 1, ed = 2, f0 = 4, f4 = 8, c01 = 16, f5ff = 32 };
+  static constexpr uint8x16_t prev_high = {
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, c01, 0, e0 | ed, f0 | f4 | f5ff};
+  static constexpr uint8x16_t prev_low = {
+      e0 | f0 | c01, c01,  0,    0,    f4,   f5ff,      f5ff, f5ff,
+      f5ff,          f5ff, f5ff, f5ff, f5ff, ed | f5ff, f5ff, f5ff};
+  static constexpr uint8x16_t next_high = {0,
+                                           0,
+                                           0,
+                                           0,
+                                           0,
+                                           0,
+                                           0,
+                                           0,
+                                           e0 | f0 | c01 | f5ff,
+                                           e0 | f4 | c01 | f5ff,
+                                           ed | f4 | c01 | f5ff,
+                                           ed | f4 | c01 | f5ff,
+                                           0,
+                                           0,
+                                           0,
+                                           0};
+  const auto constraint =
+      vandq_u8(vqtbl1q_u8(prev_high, vshrq_n_u8(prev, 4)),
+               vqtbl1q_u8(prev_low, vandq_u8(prev, vdupq_n_u8(15))));
+  bad = vorrq_u8(bad,
+                 vandq_u8(constraint, vqtbl1q_u8(next_high, vshrq_n_u8(v, 4))));
+  // Control characters (and DEL, which this writer escapes) are uncommon;
+  // the scalar writer preserves their precise JSON spellings.
+  return vorrq_u8(bad, vorrq_u8(vcltq_u8(v, vdupq_n_u8(0x20)),
+                                vceqq_u8(v, vdupq_n_u8(0x7f))));
+}
+
+inline auto copy_quoted_blocks(char* out, std::string_view& tail,
+                               std::size_t& room) -> char* {
+  const auto* const src = reinterpret_cast<const std::uint8_t*>(tail.data());
+  const auto* p = src;
+  const auto* const end = src + tail.size();
+  char* const limit = out + room;
+  uint8x16_t previous = vdupq_n_u8(0);
+  // For a 16-byte block, the final overlapping 16-byte copy begins at
+  // most 16 bytes into the input and 32 bytes into the output.
+  while (end - p >= 32 && limit - out >= 48) {
+    constexpr unsigned n = 16;
+    const auto v = vld1q_u8(p);
+    if (vmaxvq_u8(json_block_errors(v, previous))) break;
+    const auto esc =
+        vorrq_u8(vceqq_u8(v, vdupq_n_u8('"')), vceqq_u8(v, vdupq_n_u8('\\')));
+    if (!vmaxvq_u8(esc)) {
+      vst1q_u8(reinterpret_cast<uint8_t*>(out), v);
+      out += n;
+    } else {
+      const auto flags = vshrn_n_u16(vreinterpretq_u16_u8(esc), 4);
+      auto mask =
+          vget_lane_u64(vreinterpret_u64_u8(flags), 0) & 0x1111111111111111ULL;
+
+      unsigned from = 0;
+      while (mask) {
+        const auto i = static_cast<unsigned>(std::countr_zero(mask) / 4);
+        const auto len = i - from;
+        // Bytes after the next escape are overwritten by the next store.
+        std::memcpy(out, p + from, 16);
+        out += len;
+        *out++ = '\\';
+        *out++ = static_cast<char>(p[i]);
+        from = i + 1;
+        mask &= mask - 1;
+      }
+      std::memcpy(out, p + from, 16);
+      out += n - from;
+    }
+    previous = v;
+    p += n;
+  }
+  if (p != src) {
+    // If a character straddles the block boundary, give the entire
+    // sequence to the scalar validator. Continuations cannot be escapes.
+    auto* q = p;
+    while (q != src && (q[-1] & 0xc0) == 0x80) --q;
+    if (q != src && q[-1] >= 0xc0) {
+      --q;
+      const auto width = (*q < 0xe0 ? 2 : *q < 0xf0 ? 3 : 4);
+      if (p - q < width) {
+        out -= p - q;
+        p = q;
+      }
+    }
+  }
+  room = static_cast<std::size_t>(limit - out);
+  tail.remove_prefix(static_cast<std::size_t>(p - src));
+  return out;
+}
+#endif
+
 inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room)
     -> char* {
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+  if (tail.size() >= 32) out = copy_quoted_blocks(out, tail, room);
+#endif
   // A JSON escape occupies at most six bytes. A tight window is retried by
   // the caller before the ordinary encoder takes over.
   if (tail.size() > room / 6) return nullptr;
@@ -312,75 +515,331 @@ inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room
   return out;
 }
 
-inline void append_text_utf8(std::string& out, std::uint32_t code) {
-  if (code < 0x80)
-    out += static_cast<char>(code);
-  else if (code < 0x800) {
-    out += static_cast<char>(0xc0 | (code >> 6));
-    out += static_cast<char>(0x80 | (code & 63));
-  } else if (code < 0x10000) {
-    out += static_cast<char>(0xe0 | (code >> 12));
-    out += static_cast<char>(0x80 | ((code >> 6) & 63));
-    out += static_cast<char>(0x80 | (code & 63));
-  } else {
-    out += static_cast<char>(0xf0 | (code >> 18));
-    out += static_cast<char>(0x80 | ((code >> 12) & 63));
-    out += static_cast<char>(0x80 | ((code >> 6) & 63));
-    out += static_cast<char>(0x80 | (code & 63));
+// Process a full printable-ASCII span even when escapes are interleaved.
+// A non-ASCII byte stays unconsumed so the ordinary UTF-8 path owns it.
+[[gnu::noinline]] inline auto copy_ascii_escape_blocks(char* out,
+                                                       std::string_view& tail,
+                                                       std::size_t& room)
+    -> char* {
+  const char* p = tail.data();
+  const char* const end = p + tail.size();
+  char* const limit = out + room;
+  constexpr std::size_t kBlock = 16;
+  // A final overlapping store may follow up to 16 six-byte escapes.
+  while (static_cast<std::size_t>(end - p) >= 2 * kBlock &&
+         static_cast<std::size_t>(limit - out) >= 7 * kBlock) {
+    std::array<unsigned char, kBlock> input;
+    std::memcpy(input.data(), p, kBlock);
+    std::array<unsigned char, kBlock> lanes;
+#if defined(__clang__)
+#if !__has_feature(address_sanitizer)
+#pragma clang loop vectorize_width(16) unroll(disable)
+#endif
+#endif
+    for (std::size_t i = 0; i < kBlock; ++i)
+      lanes[i] = static_cast<unsigned char>(
+          -static_cast<int>(needs_escape_or_validation<false>(input[i])));
+    // Compress each byte flag to a four-bit lane so countr_zero also
+    // gives the position. Restrict this mask layout to little endian.
+    const auto pairs =
+        std::bit_cast<std::array<std::uint16_t, kBlock / 2>>(lanes);
+    std::array<unsigned char, kBlock / 2> flags;
+#if defined(__clang__)
+#if !__has_feature(address_sanitizer)
+#pragma clang loop vectorize_width(8) unroll(disable)
+#endif
+#endif
+    for (std::size_t i = 0; i < flags.size(); ++i)
+      flags[i] = static_cast<unsigned char>(pairs[i] >> 4);
+    auto mask = std::bit_cast<std::uint64_t>(flags) & 0x1111111111111111ULL;
+
+    std::memcpy(out, input.data(), kBlock);
+    std::size_t from = 0;
+    while (mask != 0) {
+      const auto i = static_cast<std::size_t>(std::countr_zero(mask)) / 4;
+      if (from != 0) std::memcpy(out, p + from, kBlock);
+      out += i - from;
+      if (input[i] >= 0x80) {
+        room = static_cast<std::size_t>(limit - out);
+        tail.remove_prefix(static_cast<std::size_t>(p - tail.data()) + i);
+        return out;
+      }
+      out += write_escape(out, input[i]);
+      from = i + 1;
+      mask &= mask - 1;
+    }
+    if (from != 0) std::memcpy(out, p + from, kBlock);
+    out += kBlock - from;
+    p += kBlock;
   }
+  room = static_cast<std::size_t>(limit - out);
+  tail.remove_prefix(static_cast<std::size_t>(p - tail.data()));
+  return out;
+}
+
+// Typed record output is speculative, so a long ASCII span can expand
+// in place before the existing UTF-8 fallback takes over.
+[[gnu::noinline]] inline auto copy_record_escaped_tail(char* out,
+                                                       std::string_view tail,
+                                                       std::size_t room)
+    -> char* {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+  // The record suffix is unpublished. Validate UTF-8 and check for escapes
+  // while copying; the ordinary encoder resumes at the first unproven character.
+  if (tail.size() >= 1024 && tail.size() <= room &&
+      static_cast<unsigned char>(tail.front()) >= 0x80) {
+    const auto certified =
+        ::hosq::detail::copy_utf8_interval_prefix<true>(tail, out);
+    const auto rest = tail.substr(certified);
+    const auto done =
+        certified + (rest.size() >= 128 ? ::hosq::detail::copy_plain_utf8_prefix(
+                                              rest, out + certified)
+                                        : 0);
+    out += done;
+    if (done == tail.size()) return out;
+    room -= done;
+    tail.remove_prefix(done);
+  }
+#elif HOSQ_X86_AVX2_AVAILABLE
+  if (tail.size() >= 128 && tail.size() <= room &&
+      static_cast<unsigned char>(tail.front()) >= 0x80 &&
+      ::hosq::detail::cpu_supports_avx2()) {
+    const auto certified =
+        ::hosq::detail::copy_utf8_interval_prefix_x86<true>(tail, out);
+    if (certified == tail.size()) return out + certified;
+    if (certified != 0) {
+      out += certified;
+      room -= certified;
+      tail.remove_prefix(certified);
+    }
+    if (tail.size() >= 64 &&
+        find_plain_utf8_prefix_simd(tail.data(), tail.size()) == tail.size()) {
+      return ::hosq::detail::copy_valid_long_binary_utf8(tail, out)
+                 ? out + tail.size()
+                 : nullptr;
+    }
+  }
+#endif
+  if constexpr (std::endian::native == std::endian::little) {
+    if (tail.size() >= 512 && static_cast<unsigned char>(tail.front()) < 0x80)
+      out = copy_ascii_escape_blocks(out, tail, room);
+  }
+  return copy_escaped_tail(out, tail, room);
+}
+
+inline auto read_hex4(const char*& p, const char* end, std::uint32_t& code)
+    -> bool {
+  if (end - p < 4) return false;
+  code = 0;
+  for (unsigned i = 0; i < 4; ++i) {
+    const char c = *p++;
+    const unsigned digit = c >= '0' && c <= '9'   ? c - '0'
+                           : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                           : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                                  : 16;
+    if (digit == 16) return false;
+    code = (code << 4) | digit;
+  }
+  return true;
+}
+
+struct DecodedEscape {
+  const char* next;
+  char* dst;
+};
+
+inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
+    -> DecodedEscape {
+  std::uint32_t code;
+  if (!read_hex4(p, end, code)) return {};
+  if (code >= 0xd800 && code <= 0xdbff) {
+    if (end - p < 6 || p[0] != '\\' || p[1] != 'u') return {};
+    p += 2;
+    std::uint32_t low;
+    if (!read_hex4(p, end, low) || low < 0xdc00 || low > 0xdfff) return {};
+    code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
+  } else if (code >= 0xdc00 && code <= 0xdfff) {
+    return {};
+  }
+  if (code < 0x80) {
+    *dst++ = static_cast<char>(code);
+  } else {
+    if (code < 0x800) {
+      *dst++ = static_cast<char>(0xc0 | (code >> 6));
+    } else {
+      if (code < 0x10000) {
+        *dst++ = static_cast<char>(0xe0 | (code >> 12));
+      } else {
+        *dst++ = static_cast<char>(0xf0 | (code >> 18));
+        *dst++ = static_cast<char>(0x80 | ((code >> 12) & 63));
+      }
+      *dst++ = static_cast<char>(0x80 | ((code >> 6) & 63));
+    }
+    *dst++ = static_cast<char>(0x80 | (code & 63));
+  }
+  return {p, dst};
+}
+
+#if (defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE
+// Stay within the staging buffer and stop at the first syntax byte.
+// A chunk boundary can land inside a UTF-8 sequence; leave those bytes
+// to the next iteration. Invalid input falls back to the scalar decoder.
+[[gnu::noinline]] inline auto copy_multibyte_run(const char* first,
+                                                 std::size_t room, char* dst)
+    -> std::size_t {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+  if (room >= 128) {
+    if (const auto count =
+            ::hosq::detail::copy_utf8_interval_prefix<true>({first, room}, dst))
+      return count;
+    return ::hosq::detail::copy_plain_utf8_prefix({first, room}, dst);
+  }
+#elif HOSQ_X86_AVX2_AVAILABLE
+  if (!::hosq::detail::cpu_supports_avx2()) return 0;
+  if (room >= 128) {
+    if (const auto count = ::hosq::detail::copy_utf8_interval_prefix_x86<true>(
+            {first, room}, dst))
+      return count;
+  }
+#endif
+  auto size = find_plain_utf8_prefix_simd(first, room);
+  if (size == room) {
+    // The caller guarantees one more input byte.
+    while (size != 0 && (static_cast<unsigned char>(first[size]) & 0xc0) == 0x80)
+      --size;
+  }
+  if (size < 16) return 0;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+  if (!::hosq::detail::valid_utf8_blocks<true>({first, size}, dst)) return 0;
+#else
+  if (size < 64 || !::hosq::detail::valid_utf8_blocks_x86({first, size}))
+    return 0;
+  std::memcpy(dst, first, size);
+#endif
+  return size;
+}
+#endif
+
+// Both the resolved scalar pipeline and the native field path use this
+// validated decoder. Only the end condition differs: quote or known length.
+template <bool Quoted, class Output>
+inline auto read_escaped_string(const char* start, const char* p,
+                                const char* end, Output& out) -> const char* {
+  // Keep the staging buffer below 4 KiB to avoid stack-probe calls on Darwin.
+  char buffer[Quoted ? 2048 : 384];
+  char* const limit = buffer + sizeof(buffer) - 4;
+  char* dst = buffer;
+  constexpr auto escapes = [] {
+    std::array<char, 128> codes{};
+    codes['"'] = '"';
+    codes['\\'] = '\\';
+    codes['/'] = '/';
+    codes['b'] = '\b';
+    codes['f'] = '\f';
+    codes['n'] = '\n';
+    codes['r'] = '\r';
+    codes['t'] = '\t';
+    return codes;
+  }();
+  auto flush = [&] {
+    out.append(buffer, static_cast<std::size_t>(dst - buffer));
+    dst = buffer;
+  };
+  const auto prefix = static_cast<std::size_t>(p - start);
+  if (prefix < static_cast<std::size_t>(limit - buffer)) {
+    std::memcpy(buffer, start, prefix);
+    dst += prefix;
+  } else {
+    out.append(start, prefix);
+  }
+  while (p != end) {
+    if (dst >= limit) [[unlikely]]
+      flush();
+    const auto c = static_cast<unsigned char>(*p);
+    if (c < 0x80) {
+      ++p;
+      if (c == '"') {
+        if constexpr (!Quoted) return nullptr;
+        flush();
+        return p;
+      }
+      if (c == '\\') {
+        if (p == end) return nullptr;
+        const auto escaped = static_cast<unsigned char>(*p++);
+        if (escaped == 'u') {
+          const auto decoded = decode_unicode_escape(p, end, dst);
+          if (!decoded.next) return nullptr;
+          p = decoded.next;
+          dst = decoded.dst;
+        } else {
+          if (escaped >= escapes.size() || escapes[escaped] == 0) return nullptr;
+          *dst++ = escapes[escaped];
+        }
+        if constexpr (Quoted) {
+          // Only commit the printable prefix; speculative bytes in the
+          // staging buffer after dst are never flushed.
+          while (end - p >= 16 && limit - dst >= 16) {
+            const auto flags = copy_record_block(dst, p);
+            if (has_special_byte(flags)) {
+              const auto plain = first_special_byte(flags);
+              p += plain;
+              dst += plain;
+              break;
+            }
+            p += 16;
+            dst += 16;
+          }
+        }
+      } else if (c < 0x20) {
+        return nullptr;
+      } else {
+        *dst++ = static_cast<char>(c);
+      }
+    } else {
+      const auto n = static_cast<std::size_t>(end - p);
+#if (defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE
+      if constexpr (Quoted) {
+        if (n >= 129 && (static_cast<unsigned char>(p[16]) & 0x80)) {
+          if (limit - dst < 128 && dst != buffer) flush();
+          const auto capacity = static_cast<std::size_t>(limit - dst);
+          if (const auto count =
+                  copy_multibyte_run(p, std::min(n - 1, capacity), dst)) {
+            p += count;
+            dst += count;
+            continue;
+          }
+        }
+      }
+#endif
+      if (c < 0xe0) {
+        if (!copy_utf8_sequence<2>(dst, p, n)) return nullptr;
+        p += 2;
+        dst += 2;
+      } else if (c < 0xf0) {
+        if (!copy_utf8_sequence<3>(dst, p, n)) return nullptr;
+        p += 3;
+        dst += 3;
+      } else {
+        if (!copy_utf8_sequence<4>(dst, p, n)) return nullptr;
+        p += 4;
+        dst += 4;
+      }
+    }
+  }
+  if constexpr (Quoted) return nullptr;
+  flush();
+  return end;
 }
 
 /// Strictly resolves one JSON string body, including UTF-16 surrogate pairs.
 inline auto unescape_json_string(std::string_view body, std::string& out)
     -> bool {
   out.clear();
-  auto fail = [&]() {
-    out.clear();
-    return false;
-  };
-  auto hex4 = [&](std::size_t& pos, std::uint32_t& code) {
-    if (body.size() - pos < 4) return false;
-    code = 0;
-    for (unsigned j = 0; j < 4; ++j) {
-      const char c = body[pos++];
-      const unsigned digit = c >= '0' && c <= '9'   ? c - '0'
-                             : c >= 'a' && c <= 'f' ? c - 'a' + 10
-                             : c >= 'A' && c <= 'F' ? c - 'A' + 10
-                                                    : 16;
-      if (digit == 16) return false;
-      code = (code << 4) | digit;
-    }
+  if (body.empty()) return true;
+  if (read_escaped_string<false>(body.data(), body.data(),
+                                 body.data() + body.size(), out))
     return true;
-  };
-  for (std::size_t i = 0; i < body.size();) {
-    const unsigned char c = static_cast<unsigned char>(body[i++]);
-    if (c < 0x20 || c == '"') return fail();
-    if (c != '\\') {
-      out += static_cast<char>(c);
-      continue;
-    }
-    if (i == body.size()) return fail();
-    const char escape = body[i++];
-    if (escape != 'u') {
-      const auto index = std::string_view("\"\\/bfnrt").find(escape);
-      if (index == std::string_view::npos) return fail();
-      out += std::string_view("\"\\/\b\f\n\r\t")[index];
-      continue;
-    }
-    std::uint32_t code;
-    if (!hex4(i, code)) return fail();
-    if (code >= 0xd800 && code <= 0xdbff) {
-      if (body.size() - i < 6 || body[i] != '\\' || body[i + 1] != 'u')
-        return fail();
-      i += 2;
-      std::uint32_t low;
-      if (!hex4(i, low) || low < 0xdc00 || low > 0xdfff) return fail();
-      code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
-    } else if (code >= 0xdc00 && code <= 0xdfff)
-      return fail();
-    append_text_utf8(out, code);
-  }
-  if (hosq::detail::invalid_utf8_offset(out) != out.size()) return fail();
-  return true;
+  out.clear();
+  return false;
 }
 }  // namespace hosq::json::string_codec
