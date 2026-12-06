@@ -89,12 +89,14 @@ class Encoder<W> {
   }
 
   template <class T>
-    requires(detail::AsEntryTupleT<T> || detail::AsTryEntryTupleT<T> ||
-             detail::AsElemTupleT<T> || detail::AsTryElemTupleT<T>)
+    requires(detail::AsEntryTupleT<T> || detail::AsNamedEntryTupleT<T> ||
+             detail::AsTryEntryTupleT<T> || detail::AsElemTupleT<T> ||
+             detail::AsTryElemTupleT<T>)
   [[nodiscard]]
   HOSQ_ALWAYS_INLINE auto encode_as_tuple(const T& t) -> bool {
-    constexpr bool object =
-        detail::AsEntryTupleT<T> || detail::AsTryEntryTupleT<T>;
+    constexpr bool object = detail::AsEntryTupleT<T> ||
+                            detail::AsNamedEntryTupleT<T> ||
+                            detail::AsTryEntryTupleT<T>;
     (void)writer().write(WriteRequest{
         .length = 0,
         .type = object ? TokenType::ObjectBegin : TokenType::ArrayBegin,

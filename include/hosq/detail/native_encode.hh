@@ -284,8 +284,9 @@ HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
     } else
       return encode_error(writer, ErrorCode::unsupported_type,
                           "map encoding requires range key/value storages");
-  } else if constexpr (ElemT<V> || AsEntryTupleT<V> || AsTryEntryTupleT<V> ||
-                       AsElemTupleT<V> || AsTryElemTupleT<V>) {
+  } else if constexpr (ElemT<V> || AsEntryTupleT<V> || AsNamedEntryTupleT<V> ||
+                       AsTryEntryTupleT<V> || AsElemTupleT<V> ||
+                       AsTryElemTupleT<V>) {
     return Encoder<W>::encode_to_writer(value, writer);
   } else if constexpr (std::ranges::input_range<const V>) {
     if (!encode_token(writer, TokenType::ArrayBegin)) return false;

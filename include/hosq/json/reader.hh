@@ -2484,20 +2484,11 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
     return ::hosq::detail::reader_error(reader, state).is_ok();
   }
 
-  template <class T>
-  struct UnwrapEntry {
-    using type = std::remove_cvref_t<T>;
-  };
-  template <hosq::detail::TryT T>
-  struct UnwrapEntry<T> {
-    using type = ::hosq::detail::try_base_t<T>;
-  };
-
   template <bool Matched, int CommaHint = -1, class Item>
   static HOSQ_ALWAYS_INLINE auto decode_projected_member(
       Item& item, Reader& reader, typename Reader::state_type& state,
       const char* first = nullptr) -> bool {
-    using Entry = typename UnwrapEntry<Item>::type;
+    using Entry = ::hosq::detail::entry_base_t<Item>;
     constexpr auto key = Entry::key_literal;
     using Value = typename Entry::value_type;
     using Ctx =
@@ -2997,7 +2988,7 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
   static HOSQ_ALWAYS_INLINE auto decode_ordered_prefix_item(
       Item& item, Reader& reader, typename Reader::state_type& state,
       ProjectionCursor& cur) -> bool {
-    using Entry = typename UnwrapEntry<Item>::type;
+    using Entry = ::hosq::detail::entry_base_t<Item>;
     constexpr auto Key = Entry::key_literal;
     using Value = typename Entry::value_type;
     using Ctx =
@@ -3068,7 +3059,7 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
   static HOSQ_ALWAYS_INLINE auto make_projection_handler(
       Item& item, Reader& reader, typename Reader::state_type& state,
       ProjectionCursor& cur) {
-    using Entry = ::hosq::detail::try_base_t<Item>;
+    using Entry = ::hosq::detail::entry_base_t<Item>;
     constexpr auto Key = Entry::key_literal;
     return meta::make_handler<Key>([&item, &reader, &state,
                                     &cur]() HOSQ_ALWAYS_INLINE_ATTR -> void {
@@ -3132,13 +3123,14 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
     return q + 1;
   }
 
-  template <bool SkipUnknown = true, class... Entries>
+  template <bool SkipUnknown = true, class... Entries,
+            class Mark = ProjectionNoCommit>
   auto decode_projection_members(std::tuple<Entries&...>& entries,
                                  Reader& reader,
-                                 typename Reader::state_type& state) const
-      -> bool {
+                                 typename Reader::state_type& state,
+                                 Mark mark = {}) const -> bool {
     if constexpr ((json::detail::plain_member_key(
-                       ::hosq::detail::try_base_t<Entries>::key_literal
+                       ::hosq::detail::entry_base_t<Entries>::key_literal
                            .view()) &&
                    ...)) {
       if (state.error_flag || !reader.in_object(state)) return false;
@@ -3165,17 +3157,36 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
         }
         [&]<std::size_t... I>(std::index_sequence<I...>)
             HOSQ_ALWAYS_INLINE_ATTR {
-              (void)(decode_ordered_prefix_item<I>(std::get<I>(entries), reader,
-                                                   state, cur) &&
+              (void)((decode_ordered_prefix_item<I>(std::get<I>(entries), reader,
+                                                    state, cur) &&
+                      (mark(I), true)) &&
                      ...);
             }(std::index_sequence_for<Entries...>{});
+        // A matched value can fail during its actual decode. That is not a
+        // miss in the ordered prefix and must not reach the closing brace.
+        if (state.error_flag) [[unlikely]]
+          return false;
       }
 
       // After the ordered prefix, dispatch directly from the source key.
       // A rejected candidate or custom skip stays at the original cursor.
       auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
-        return std::tuple{make_projection_handler(std::get<I>(entries), reader,
-                                                  state, cur)...};
+        auto make = [&]<std::size_t J>() {
+          auto& item = std::get<J>(entries);
+          auto handler = make_projection_handler(item, reader, state, cur);
+          if constexpr (std::same_as<Mark, ProjectionNoCommit>) {
+            return handler;
+          } else {
+            using Item = std::remove_cvref_t<decltype(item)>;
+            return meta::make_handler<
+                ::hosq::detail::entry_base_t<Item>::key_literal>(
+                [handler, &cur, &mark]() HOSQ_ALWAYS_INLINE_ATTR mutable {
+                  handler();
+                  if (cur.consumed) mark(J);
+                });
+          }
+        };
+        return std::tuple{make.template operator()<I>()...};
       }(std::index_sequence_for<Entries...>{});
       while ((cur.key = next_projection_key(cur))) {
         if (meta::match_terminated<'"'>(
