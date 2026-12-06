@@ -6,31 +6,31 @@
 #include <string>
 #include <string_view>
 
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/writer.hh"
 #include "input.hh"
 
 namespace hosq_bench::json_case {
 
 namespace t = hosq::types;
-namespace v = t::value;
 
 struct JsonRecord {
-  t::Try<t::Bool<"active">> active;
-  t::Try<t::Int64<"count">> count;
-  t::Try<t::Uint64<"id">> id;
-  t::Try<t::String<"name">> name;
-  t::Try<t::Float64<"ratio">> ratio;
-  t::Try<t::Array<"samples", v::Float64>> samples;
-  t::Try<t::Array<"scores", v::Int64>> scores;
+  hosq::Try<hosq::Field<"active", t::Bool>> active;
+  hosq::Try<hosq::Field<"count", t::Int64>> count;
+  hosq::Try<hosq::Field<"id", t::Uint64>> id;
+  hosq::Try<hosq::Field<"name", t::String>> name;
+  hosq::Try<hosq::Field<"ratio", t::Float64>> ratio;
+  hosq::Try<hosq::Field<"samples", t::Array<t::Float64>>> samples;
+  hosq::Try<hosq::Field<"scores", t::Array<t::Int64>>> scores;
 };
 
 struct JsonDoc {
-  t::Array<"records",
-           hosq::Elem<hosq::scan::object | hosq::decode::to<JsonRecord> |
-                          hosq::store::assign,
-                      hosq::encode::value>>
+  hosq::Field<
+      "records",
+      t::Array<hosq::Elem<hosq::scan::object | hosq::decode::to<JsonRecord> |
+                              hosq::store::assign,
+                          hosq::encode::value>>>
       records;
 };
 
@@ -39,7 +39,7 @@ struct Hosq {
 
   static auto prepare(const PlainDoc& plain) -> Doc {
     Doc doc;
-    auto& rows = (*doc.records).emplace();
+    auto& rows = *doc.records;
     rows.reserve(plain.records.size());
     for (const auto& source : plain.records) {
       auto& row = rows.emplace_back();

@@ -10,16 +10,18 @@
 #include <variant>
 #include <vector>
 
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
 
 using namespace hosq;
-namespace v = hosq::types::value;
+namespace t = hosq::types;
 using Reader = json::SimpleReader;
+
 struct FalsePayload {
   auto operator()(int) const -> bool { return false; }
 };
+
 struct RawBoolSource {
   auto operator()() const -> bool { return false; }
 };
@@ -27,6 +29,7 @@ template <class R>
 inline constexpr bool is_fast_reader = false;
 template <std::size_t D, json::InputPadding P, json::WhitespaceMode M>
 inline constexpr bool is_fast_reader<json::FastReader<D, P, M>> = true;
+
 struct ReaderSpecificMatcher {
   template <class Context>
   auto operator()(int input, const Context& ctx) const {
@@ -36,6 +39,7 @@ struct ReaderSpecificMatcher {
       return input;
   }
 };
+
 using ReaderSpecificValue = Elem<scan::scalar | decode::integer<int> |
                                      step<ReaderSpecificMatcher> | store::assign,
                                  encode::value>;
@@ -54,25 +58,31 @@ using EachCandidate =
 struct ConstBoolTerminal {
   template <class>
   using storage_type = std::monostate;
+
   template <class C>
     requires(!std::is_const_v<C>)
   void operator()(C&) const {}
+
   template <class C>
   bool operator()(const C&) const {
     return false;
   }
 };
+
 struct ConstMatchingTerminal {
   template <class>
   using storage_type = std::monostate;
+
   template <class C>
     requires(!std::is_const_v<C>)
   void operator()(C&) const {}
+
   template <class C>
   auto operator()(const C& ctx) const {
     return match::predicate<[] { return false; }>.invoke(ctx);
   }
 };
+
 struct ElementContextTerminal {
   template <class C>
   auto operator()(C& ctx) const {
@@ -109,28 +119,31 @@ int main() {
   struct Fixed {
     Candidate value;
   } value;
+
   (void)decode_into<Reader>(value, "[1]");
 #elif HOSQ_MATCH_CASE == 7
   struct Fixed {
     Entry<Key<"n">, Candidate> value;
   } value;
+
   (void)decode_into<Reader>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 8
   struct Fixed {
-    Entry<KeyCandidate, v::Int64> value;
+    Entry<KeyCandidate, t::Int64> value;
   } value;
+
   (void)decode_into<Reader>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 9
-  v::Array<Candidate> value;
+  t::Array<Candidate> value;
   (void)decode_into<Reader>(value, "[1]");
 #elif HOSQ_MATCH_CASE == 10
-  v::Mapping<KeyCandidate, v::Int64> value;
+  t::Mapping<KeyCandidate, t::Int64> value;
   (void)decode_into<Reader>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 11
-  v::Mapping<v::String, Candidate> value;
+  t::Mapping<t::String, Candidate> value;
   (void)decode_into<Reader>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 13
-  v::Optional<Candidate> value;
+  Elem<decode::optional<Candidate> | store::assign, encode::value> value;
   (void)decode_into<Reader>(value, "1");
 #elif HOSQ_MATCH_CASE == 14
   using E = Elem<scan::array | decode::collect<integer_match> | store::assign,
@@ -189,6 +202,7 @@ int main() {
 #elif HOSQ_MATCH_CASE == 22
   struct Context {
   } ctx;
+
   const auto result = decltype(match::literal<1>)::invoke(1, ctx);
   bool discarded_status = result;
   (void)discarded_status;
@@ -225,6 +239,7 @@ int main() {
   struct Schema {
     EachCandidate value;
   } value;
+
   (void)decode_document_into<Reader>(value, "[[1]]");
 #elif HOSQ_MATCH_CASE == 31
   using E =
@@ -252,9 +267,10 @@ int main() {
   struct Fixed {
     Entry<Key<"n">, ReaderSpecificValue> value;
   } value;
+
   (void)decode_into<json::FastReader<>>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 35
-  v::Array<ReaderSpecificValue> value;
+  t::Array<ReaderSpecificValue> value;
   (void)decode_into<json::FastReader<>>(value, "[1]");
 #elif HOSQ_MATCH_CASE == 36
   using E = Elem<scan::array |
@@ -272,16 +288,20 @@ int main() {
   (void)result;
 #elif HOSQ_MATCH_CASE == 39
   using OptionalCandidate = Elem<integer_match | store::once, encode::value>;
+
   struct Schema {
-    types::Field<"n", OptionalCandidate, types::allow_missing> value;
+    hosq::Optional<"n", OptionalCandidate> value;
   } value;
+
   (void)decode_into<Reader>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 40
   using OptionalCandidate = Elem<integer_match | store::once, encode::value>;
+
   struct Schema {
-    types::Field<"n", OptionalCandidate, types::allow_missing> value;
-    Try<Entry<Key<"m">, v::Int64>> other;
+    hosq::Optional<"n", OptionalCandidate> value;
+    Try<Entry<Key<"m">, t::Int64>> other;
   } value;
+
   (void)decode_into<Reader>(value, R"({"n":1,"m":2})");
 #elif HOSQ_MATCH_CASE == 41
   using RawBool = Elem<scan::scalar | decode::integer<int> | store::assign |
@@ -294,57 +314,71 @@ int main() {
       Elem<scan::scalar | decode::integer<int> | step<ReaderSpecificMatcher> |
                store::once,
            encode::value>;
+
   struct Schema {
-    types::Field<"n", OptionalReaderSpecific, types::allow_missing> value;
+    hosq::Optional<"n", OptionalReaderSpecific> value;
   } value;
+
   (void)decode_into<json::FastReader<>>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 43
   struct Nested {
     Entry<Key<"n">, Candidate> n;
   };
+
   struct Schema {
     Entry<Key<"nested">, Nested> nested;
   } value;
+
   (void)decode_into<Reader>(value, R"({"nested":{"n":1}})");
 #elif HOSQ_MATCH_CASE == 44
   struct Nested {
     Entry<Key<"n">, Candidate> n;
   };
+
   struct Schema {
-    Entry<Nested, v::Int64> entry;
+    Entry<Nested, t::Int64> entry;
   } value;
+
   (void)value;
 #elif HOSQ_MATCH_CASE == 45
   struct Nested {
     Candidate n;
   };
+
   struct Schema {
     Entry<Key<"nested">, Nested> nested;
   } value;
+
   (void)decode_into<Reader>(value, R"({"nested":[1]})");
 #elif HOSQ_MATCH_CASE == 46
   struct Nested {
     Entry<Key<"n">, ReaderSpecificValue> n;
   };
+
   struct Schema {
     Entry<Key<"nested">, Nested> nested;
   } value;
+
   (void)decode_into<json::FastReader<>>(value, R"({"nested":{"n":1}})");
 #elif HOSQ_MATCH_CASE == 47
   struct Nested {
     Entry<Key<"n">, Candidate> n;
   };
+
   struct Schema {
     Try<Entry<Key<"nested">, Nested>> nested;
   } value;
+
   (void)decode_into<Reader>(value, R"({"nested":{"n":1}})");
 #elif HOSQ_MATCH_CASE == 48
   struct NotSchema {
     int n;
   };
+
   struct Schema {
     Entry<Key<"nested">, NotSchema> nested;
   } value;
+
   (void)value;
 #elif HOSQ_MATCH_CASE == 49 || HOSQ_MATCH_CASE == 50
   using E = Elem<step<ConstBoolTerminal>, noop_encoder>;
@@ -364,8 +398,9 @@ int main() {
 #elif HOSQ_MATCH_CASE == 100
   struct Choices {
     Try<Candidate> one;
-    Try<v::Int64> fallback;
+    Try<t::Int64> fallback;
   } value;
+
   const auto error = decode_document_into<Reader>(value, "[1,2]");
   return !error.is_ok() || value.one.value() != 1 || value.fallback.value() != 2;
 #elif HOSQ_MATCH_CASE == 101
@@ -389,6 +424,7 @@ int main() {
   struct Choices {
     Try<EachCandidate> one;
   } value;
+
   const auto error = decode_document_into<Reader>(value, "[[1,1]]");
   return !error.is_ok() || value.one.value() != std::vector<int>{1, 1};
 #elif HOSQ_MATCH_CASE == 104
@@ -396,15 +432,18 @@ int main() {
   if (!decode_document_into<Reader>(ordinary, "1").is_ok() ||
       ordinary.value() != 1)
     return 1;
+
   struct Fixed {
-    Entry<Key<"n">, v::Int64> value;
+    Entry<Key<"n">, t::Int64> value;
   } fast;
+
   const auto error =
       decode_document_into<json::FastReader<>>(fast, R"({"n":2})");
   return !error.is_ok() || *fast.value != 2;
 #elif HOSQ_MATCH_CASE == 105
   struct Context {
   } ctx;
+
   const auto result =
       decltype(match::literal<1> | step<FalsePayload>)::invoke(1, ctx);
   static_assert(
@@ -417,8 +456,9 @@ int main() {
   return !error.is_ok() || value.value();
 #elif HOSQ_MATCH_CASE == 107
   struct Schema {
-    types::Optional<"n", v::Int64> value;
+    hosq::Optional<"n", t::Int64> value;
   } value;
+
   if (!decode_document_into<Reader>(value, "{}").is_ok()) return 1;
   const auto error =
       decode_document_into<json::FastReader<>>(value, R"({"n":2})");
@@ -427,15 +467,18 @@ int main() {
   struct Schema {
     Try<Entry<Key<"n">, Candidate>> value;
   } value;
+
   const auto error = decode_document_into<Reader>(value, R"({"n":1})");
   return !error.is_ok() || *value.value != 1;
 #elif HOSQ_MATCH_CASE == 109
   struct Nested {
-    Entry<Key<"n">, v::Int64> n;
+    Entry<Key<"n">, t::Int64> n;
   };
+
   struct Schema {
     Entry<Key<"nested">, Nested> nested;
   } value;
+
   const auto error =
       decode_document_into<json::FastReader<>>(value, R"({"nested":{"n":2}})");
   return !error.is_ok() || *value.nested->n != 2;
@@ -443,28 +486,34 @@ int main() {
   struct Nested {
     Try<Entry<Key<"n">, Candidate>> n;
   };
+
   struct Schema {
     Entry<Key<"nested">, Nested> nested;
   } value;
+
   const auto error =
       decode_document_into<json::FastReader<>>(value, R"({"nested":{"n":1}})");
   return !error.is_ok() || *value.nested->n != 1;
 #elif HOSQ_MATCH_CASE == 111
   struct Nested {
-    v::Int64 n;
+    t::Int64 n;
   };
+
   struct Schema {
     Entry<Key<"nested">, Nested> nested;
   } value;
+
   const auto error = decode_document_into<Reader>(value, R"({"nested":[2]})");
   return !error.is_ok() || value.nested->n.value() != 2;
 #elif HOSQ_MATCH_CASE == 112
   struct Nested {
     Entry<Key<"n">, ReaderSpecificValue> n;
   };
+
   struct Schema {
     Entry<Key<"nested">, Nested> nested;
   } value;
+
   const auto error =
       decode_document_into<Reader>(value, R"({"nested":{"n":2}})");
   return !error.is_ok() || *value.nested->n != 2;
@@ -475,10 +524,12 @@ int main() {
       Elem<scan::array | decode::collect<scan::scalar | decode::integer<int>> |
                store::assign,
            noop_encoder>;
+
   struct Choices {
     Try<Ones> ones;
     Try<Any> fallback;
   } value;
+
   const auto error = decode_document_into<Reader>(value, "[[1,1],[1,2]]");
   return !error.is_ok() || value.ones.value() != std::vector<int>{1, 1} ||
          value.fallback.value() != std::vector<int>{1, 2};
@@ -490,10 +541,12 @@ int main() {
                        decode::collect<scan::scalar | decode::integer<int>, 2> |
                        store::assign,
                    noop_encoder>;
+
   struct Choices {
     Try<Ones> ones;
     Try<Any> fallback;
   } value;
+
   const auto error =
       decode_document_into<json::FastReader<>>(value, "[[1,1],[1,2]]");
   return !error.is_ok() || value.ones.value()[1] != 1 ||
@@ -506,10 +559,12 @@ int main() {
            noop_encoder>;
   using Any = Elem<scan::object | decode::collect<text, number> | store::assign,
                    noop_encoder>;
+
   struct Choices {
     Try<Matched> matched;
     Try<Any> fallback;
   } value;
+
   const auto error =
       decode_document_into<Reader>(value, R"([{"n":1},{"other":2}])");
   return !error.is_ok() || value.matched.value().keys().front() != "n" ||
@@ -524,10 +579,12 @@ int main() {
   using Any =
       Elem<scan::object | decode::collect<text, number, 1> | store::assign,
            noop_encoder>;
+
   struct Choices {
     Try<Matched> matched;
     Try<Any> fallback;
   } value;
+
   const auto error = decode_document_into<json::FastReader<>>(
       value, R"([{"n":1},{"other":2},{"n":2}])");
   return !error.is_ok() || value.matched.value().values()[0] != 1 ||
@@ -541,10 +598,12 @@ int main() {
       Elem<scan::array | decode::collect<inner> | store::assign, noop_encoder>;
   using Any =
       Elem<scan::array | decode::collect<plain> | store::assign, noop_encoder>;
+
   struct Choices {
     Try<Matched> matched;
     Try<Any> fallback;
   } value;
+
   const auto error =
       decode_document_into<Reader>(value, "[[[1],[1]],[[1],[2]]]");
   return !error.is_ok() || value.matched.value()[1][0] != 1 ||
@@ -554,9 +613,11 @@ int main() {
       Elem<scan::array | decode::collect<integer_match | step<FalsePayload>> |
                store::assign,
            noop_encoder>;
+
   struct Choices {
     Try<Matched> matched;
   } value;
+
   const auto error = decode_document_into<Reader>(value, "[[1,1]]");
   return !error.is_ok() ||
          value.matched.value() != std::vector<bool>{false, false};
@@ -568,10 +629,12 @@ int main() {
       Elem<scan::array | decode::collect<scan::scalar | decode::integer<int>> |
                store::assign,
            noop_encoder>;
+
   struct Choices {
     Try<Fixed> ones;
     Try<Any> fallback;
   } value;
+
   const auto error =
       decode_document_into<json::FastReader<>>(value, "[[1,1],[1,2]]");
   return !error.is_ok() || value.ones.value()[1] != 1 ||
@@ -594,10 +657,12 @@ int main() {
   return !error.is_ok() || value.value()[0] != 1;
 #elif HOSQ_MATCH_CASE == 122
   using E = Elem<step<ConstMatchingTerminal>, noop_encoder>;
+
   struct Choices {
     Try<E> reject;
-    Try<v::Int64> fallback;
+    Try<t::Int64> fallback;
   } value;
+
   const auto error = decode_document_into<json::FastReader<>>(value, "[1]");
   return !error.is_ok() || value.fallback.value() != 1;
 #else

@@ -3,46 +3,46 @@
 #include <string>
 #include <string_view>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
-#include "hosq/cbor/reader.hh"
-#include "hosq/cbor/writer.hh"
-#include "hosq/flexbuffers/reader.hh"
-#include "hosq/flexbuffers/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/cbor/reader.hh"
+#include "hosq/format/cbor/writer.hh"
+#include "hosq/format/flexbuffers/reader.hh"
+#include "hosq/format/flexbuffers/writer.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
+#include "hosq/format/toml/reader.hh"
+#include "hosq/format/toml/writer.hh"
+#include "hosq/format/yaml/reader.hh"
+#include "hosq/format/yaml/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
-#include "hosq/toml/reader.hh"
-#include "hosq/toml/writer.hh"
-#include "hosq/yaml/reader.hh"
-#include "hosq/yaml/writer.hh"
 
 namespace {
 namespace t = hosq::types;
 using hosq::ErrorCode;
 
 struct Record {
-  t::String<"name"> name;
-  t::Int64<"id"> id;
-  t::String<"note", t::allow_missing> note;
+  hosq::Field<"name", t::String> name;
+  hosq::Field<"id", t::Int64> id;
+  hosq::Default<"note", t::String> note{""};
 };
 
 struct IdThenName {
-  t::Int64<"id"> id;
-  t::String<"name"> name;
+  hosq::Field<"id", t::Int64> id;
+  hosq::Field<"name", t::String> name;
 };
 
 struct OptionalMiddle {
-  t::Int64<"id"> id;
-  t::String<"note", t::allow_missing> note;
-  t::String<"name"> name;
+  hosq::Field<"id", t::Int64> id;
+  hosq::Default<"note", t::String> note{""};
+  hosq::Field<"name", t::String> name;
 };
 
 template <class R, class W>
-void CheckObjectContract() {
+void check_object_contract() {
   IdThenName source;
   *source.id = 4;
   *source.name = "Tokyo";
@@ -55,7 +55,7 @@ void CheckObjectContract() {
   ASSERT_FALSE(read) << read.detail;
   EXPECT_EQ(*unordered.id, 4);
   EXPECT_EQ(*unordered.name, "Tokyo");
-  EXPECT_FALSE(unordered.note->has_value());
+  EXPECT_TRUE(unordered.note->empty());
 
   OptionalMiddle prefix;
   // The input matches the initial field, then skips the optional field.
@@ -64,7 +64,7 @@ void CheckObjectContract() {
   ASSERT_FALSE(prefix_read) << prefix_read.detail;
   EXPECT_EQ(*prefix.id, 4);
   EXPECT_EQ(*prefix.name, "Tokyo");
-  EXPECT_FALSE(prefix.note->has_value());
+  EXPECT_TRUE(prefix.note->empty());
 
   IdThenName same_schema;
   const auto read_same = hosq::parse<R>(same_schema, wire);
@@ -73,8 +73,9 @@ void CheckObjectContract() {
   EXPECT_EQ(*same_schema.name, "Tokyo");
 
   struct Partial {
-    t::String<"name"> name;
+    hosq::Field<"name", t::String> name;
   } partial;
+
   *partial.name = "Kyoto";
   std::string partial_wire;
   W partial_writer(partial_wire);
@@ -87,43 +88,50 @@ void CheckObjectContract() {
   EXPECT_EQ(missing.detail, "missing required object member: id");
 
   struct Legacy {
-    t::Try<t::Int64<"id">> id;
-    t::Try<t::String<"name">> name;
+    hosq::Try<hosq::Field<"id", t::Int64>> id;
+    hosq::Try<hosq::Field<"name", t::String>> name;
   } legacy;
+
   const auto legacy_read = hosq::parse<R>(legacy, partial_wire);
   EXPECT_FALSE(legacy_read) << legacy_read.detail;
-  EXPECT_FALSE(legacy.id->has_value());
+  EXPECT_EQ(*legacy.id, 0);
 }
 
 TEST(KeyOrder, Json) {
-  CheckObjectContract<hosq::json::Reader<>, hosq::json::Writer<>>();
-  CheckObjectContract<hosq::json::SimpleReader, hosq::json::Writer<>>();
+  check_object_contract<hosq::json::Reader<>, hosq::json::Writer<>>();
+  check_object_contract<hosq::json::SimpleReader, hosq::json::Writer<>>();
 }
+
 TEST(KeyOrder, Bson) {
-  CheckObjectContract<hosq::bson::Reader<>, hosq::bson::Writer<>>();
+  check_object_contract<hosq::bson::Reader<>, hosq::bson::Writer<>>();
 }
+
 TEST(KeyOrder, Cbor) {
-  CheckObjectContract<hosq::cbor::Reader<>, hosq::cbor::Writer<>>();
+  check_object_contract<hosq::cbor::Reader<>, hosq::cbor::Writer<>>();
 }
+
 TEST(KeyOrder, MessagePack) {
-  CheckObjectContract<hosq::msgpack::Reader<>, hosq::msgpack::Writer<>>();
+  check_object_contract<hosq::msgpack::Reader<>, hosq::msgpack::Writer<>>();
 }
+
 TEST(KeyOrder, FlexBuffers) {
-  CheckObjectContract<hosq::flexbuffers::Reader<>,
+  check_object_contract<hosq::flexbuffers::Reader<>,
                       hosq::flexbuffers::Writer<>>();
 }
+
 TEST(KeyOrder, Toml) {
-  CheckObjectContract<hosq::toml::Reader<>, hosq::toml::Writer<>>();
+  check_object_contract<hosq::toml::Reader<>, hosq::toml::Writer<>>();
 }
+
 TEST(KeyOrder, Yaml) {
-  CheckObjectContract<hosq::yaml::Reader<>, hosq::yaml::Writer<>>();
+  check_object_contract<hosq::yaml::Reader<>, hosq::yaml::Writer<>>();
 }
 
 TEST(KeyOrder, OptionalAndEscapedAliases) {
   using Reader = hosq::json::Reader<>;
   OptionalMiddle absent;
   ASSERT_FALSE(hosq::parse<Reader>(absent, R"({"id":5,"name":"N"})"));
-  EXPECT_FALSE(absent.note->has_value());
+  EXPECT_TRUE(absent.note->empty());
   for (const auto wire : {R"({"id":5,"note":"detail","name":"N"})",
                           R"({"id":5,"name":"N","note":"detail"})"}) {
     OptionalMiddle present;
@@ -134,10 +142,11 @@ TEST(KeyOrder, OptionalAndEscapedAliases) {
   }
 
   struct Aliased {
-    t::Int64<"id", t::alias<"i">> id;
-    t::String<"name"> name;
-    t::Bool<"quiet", t::allow_missing> quiet;
+    hosq::Field<"id", t::Int64, t::alias<"i">> id;
+    hosq::Field<"name", t::String> name;
+    hosq::Optional<"quiet", t::Bool> quiet;
   } aliased;
+
   EXPECT_FALSE(hosq::parse<Reader>(aliased, R"({"name":"N","\u0069":5})"));
   EXPECT_EQ(*aliased.id, 5);
   Record fallback;
@@ -148,25 +157,29 @@ TEST(KeyOrder, OptionalAndEscapedAliases) {
       hosq::parse<Reader>(unknown, R"({"name":"N","id":5,"extra":0})").code,
       ErrorCode::unknown_member);
 }
+
 TEST(KeyOrder, TomlInlineRowPrefixKeepsEscapesAndRequiredKeys) {
   struct Row {
-    t::Int64<"id"> id;
-    t::String<"name"> name;
-    t::Bool<"active"> active;
+    hosq::Field<"id", t::Int64> id;
+    hosq::Field<"name", t::String> name;
+    hosq::Field<"active", t::Bool> active;
   };
+
   struct Table {
-    t::Array<"records", hosq::Elem<hosq::scan::object | hosq::decode::to<Row> |
-                                       hosq::store::assign,
-                                   hosq::encode::value>>
+    hosq::Field<"records",
+                t::Array<hosq::Elem<hosq::scan::object | hosq::decode::to<Row> |
+                                        hosq::store::assign,
+                                    hosq::encode::value>>>
         records;
   };
+
   using Reader = hosq::toml::Reader<>;
   Table p;
   const auto error = hosq::parse<Reader>(
       p, R"(records = [{id = 5, name = "京都\t東京", active = true},
                         {id = 6, active = false, name = "大阪"}])");
   ASSERT_FALSE(error) << error.detail;
-  const auto& rows = p.records->value();
+  const auto& rows = *p.records;
   ASSERT_EQ(rows.size(), 2U);
   EXPECT_EQ(*rows[0].id, 5);
   EXPECT_EQ(*rows[0].name, "京都\t東京");
@@ -179,4 +192,5 @@ TEST(KeyOrder, TomlInlineRowPrefixKeepsEscapesAndRequiredKeys) {
           .code,
       ErrorCode::missing_required);
 }
+
 }  // namespace

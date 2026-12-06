@@ -65,13 +65,17 @@ inline auto encode_tomlpp(const PlainDoc& doc) -> std::string {
 struct TomlPlusPlus {
   // The formatter writes to an ostream, not a caller-owned reserved string.
   static auto prepare(const PlainDoc& doc) -> PlainDoc { return doc; }
+
   static auto read(std::string_view input) -> PlainDoc {
     return decode_tomlpp(input);
   }
+
   static auto make_buffer() -> std::string { return {}; }
+
   static void write(const PlainDoc& doc, std::string& output) {
     output = encode_tomlpp(doc);
   }
+
   static auto bytes(const std::string& output) -> std::string_view {
     return output;
   }

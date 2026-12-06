@@ -7,50 +7,48 @@
 #include <type_traits>
 #include <vector>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
 
 namespace {
 namespace t = hosq::types;
-namespace v = hosq::types::value;
 
-using Named =
-    std::tuple<t::Int8<"k">, t::Int16<"k">, t::Int32<"k">, t::Int64<"k">,
-               t::Uint8<"k">, t::Uint16<"k">, t::Uint32<"k">, t::Uint64<"k">,
-               t::Float32<"k">, t::Float64<"k">, t::Bool<"k">, t::Null<"k">,
-               t::String<"k">, t::Bytes<"k">, t::Instant<"k">,
-               t::OffsetDateTime<"k">, t::LocalDateTime<"k">, t::LocalDate<"k">,
-               t::LocalTime<"k">, t::Decimal128<"k">, t::ObjectId<"k">,
-               t::BsonTimestamp<"k">, t::Extension<"k">>;
 using Values =
-    std::tuple<v::Int8, v::Int16, v::Int32, v::Int64, v::Uint8, v::Uint16,
-               v::Uint32, v::Uint64, v::Float32, v::Float64, v::Bool, v::Null,
-               v::String, v::Bytes, v::Instant, v::OffsetDateTime,
-               v::LocalDateTime, v::LocalDate, v::LocalTime, v::Decimal128,
-               v::ObjectId, v::BsonTimestamp, v::Extension>;
-static_assert([]<std::size_t... I>(std::index_sequence<I...>) {
-  return (
-      (std::same_as<
-           typename std::tuple_element_t<I, Named>::value_type::storage_type,
-           std::optional<
-               typename std::tuple_element_t<I, Values>::storage_type>> &&
-       hosq::detail::IsOmitAbsentField<std::tuple_element_t<I, Named>>::value) &&
-      ...);
-}(std::make_index_sequence<std::tuple_size_v<Named>>{}));
-static_assert(std::same_as<t::Int<"k">, t::Int64<"k">>);
-static_assert(std::same_as<t::Uint<"k">, t::Uint64<"k">>);
-static_assert(std::same_as<t::Float<"k">, t::Float64<"k">>);
-static_assert(std::same_as<t::Int<"k", std::int16_t>, t::Int16<"k">>);
-static_assert(std::same_as<t::Uint<"k", std::uint16_t>, t::Uint16<"k">>);
-static_assert(std::same_as<t::Float<"k", float>, t::Float32<"k">>);
-static_assert(std::same_as<t::Try<t::Uint64<"id">>, hosq::Try<t::Uint64<"id">>>);
-static_assert(!hosq::detail::ElemT<t::Try<v::Uint64>>);
+    std::tuple<t::Int8, t::Int16, t::Int32, t::Int64, t::Uint8, t::Uint16,
+               t::Uint32, t::Uint64, t::Float32, t::Float64, t::Bool, t::Null,
+               t::String, t::Bytes, t::Instant, t::OffsetDateTime,
+               t::LocalDateTime, t::LocalDate, t::LocalTime, t::Decimal128,
+               t::ObjectId, t::BsonTimestamp, t::Extension>;
+static_assert([]<class... E>(std::type_identity<std::tuple<E...>>) -> auto {
+  return ((std::same_as<typename hosq::Field<"k", E>::value_type::storage_type,
+                        typename E::storage_type> &&
+           !hosq::detail::IsOmitAbsentField<hosq::Field<"k", E>>::value) &&
+          ...);
+}(std::type_identity<Values>{}));
+static_assert(std::same_as<t::Int<>, t::Int64>);
+static_assert(std::same_as<t::Uint<>, t::Uint64>);
+static_assert(std::same_as<t::Float<>, t::Float64>);
+static_assert(std::same_as<t::Int<std::int16_t>, t::Int16>);
+static_assert(std::same_as<t::Uint<std::uint16_t>, t::Uint16>);
+static_assert(std::same_as<t::Float<float>, t::Float32>);
+// Keep built-in decoder steps visible to backend specializations.
+static_assert(
+    std::same_as<hosq::Field<"k", t::Uint64>::value_type::decoder_type,
+                 std::remove_cvref_t<
+                     decltype(hosq::scan::scalar |
+                              hosq::decode::unsigned_integer<std::uint64_t> |
+                              hosq::store::once)>>);
+static_assert(
+    std::same_as<hosq::Field<"k", t::Array<t::String>>::value_type::decoder_type,
+                 std::remove_cvref_t<decltype(hosq::decode::array<t::String> |
+                                              hosq::store::once)>>);
+static_assert(!hosq::detail::ElemT<hosq::Try<t::Uint64>>);
 
 template <class S>
 using ObjectValue =
@@ -58,32 +56,78 @@ using ObjectValue =
                hosq::encode::value>;
 
 struct Address {
-  t::String<"city"> city;
+  hosq::Field<"city", t::String> city;
 };
+
 struct User {
-  hosq::types::Uint64<"id"> id;
-  t::Array<"ids", v::Uint64> ids;
-  t::Field<"address", ObjectValue<Address>> address;
-  t::Mapping<"scores", v::String, v::Int64> scores;
+  hosq::Field<"id", hosq::types::Uint64> id;
+  hosq::Field<"ids", t::Array<t::Uint64>> ids;
+  hosq::Entry<hosq::Key<"address">, ObjectValue<Address>> address;
+  hosq::Field<"scores", t::Mapping<t::String, t::Int64>> scores;
 };
-using Nickname = t::Optional<"nickname", v::String>;
+
+using Nickname = hosq::Optional<"nickname", t::String>;
 static_assert(std::same_as<Nickname::value_type::storage_type,
                            std::optional<std::string>>);
-static_assert(
-    std::same_as<Nickname, t::Optional<"nickname", v::String, t::omit_absent>>);
+using RequiredName = hosq::Field<"name", t::String>;
+using DefaultName = hosq::Default<"name", t::String>;
+static_assert(std::is_default_constructible_v<RequiredName>);
+static_assert(!std::is_default_constructible_v<DefaultName>);
+static_assert(!std::is_constructible_v<RequiredName, const char*>);
+static_assert(requires { hosq::Default<"count", t::Int64>{0}; });
+static_assert(std::is_constructible_v<DefaultName, const char*>);
+static_assert(std::is_default_constructible_v<Nickname>);
+static_assert(sizeof(RequiredName) == sizeof(std::string));
+static_assert(sizeof(DefaultName) == sizeof(std::string));
+static_assert(std::same_as<DefaultName::value_type::storage_type, std::string>);
+using OmittedName = hosq::Optional<"nickname", t::String>;
+static_assert(std::same_as<OmittedName::value_type::storage_type,
+                           std::optional<std::string>>);
 
 static_assert(!hosq::detail::TryT<Nickname>);
 static_assert(hosq::detail::EntryT<Nickname>);
 static_assert(hosq::detail::IsOptionalField<Nickname>::value);
-static_assert(!hosq::detail::IsOptionalField<
-              t::Field<"nickname", v::Optional<v::String>>>::value);
+static_assert(
+    !hosq::detail::IsOptionalField<hosq::Field<"nickname", t::String>>::value);
 
 template <class Writer, class E>
-std::string encode(const E& value) {
+auto encode(const E& value) -> std::string {
   std::string out;
   Writer writer(out);
   EXPECT_TRUE(hosq::encode_into(value, writer)) << writer.error().detail;
   return out;
+}
+
+TEST(FieldPresence, RequiredDefaultedAndOptionalFields) {
+  using Writer = hosq::json::CompactWriter<>;
+  auto check = []<class Reader>() -> auto {
+    struct Defaults {
+      DefaultName name{"guest"};
+      hosq::Default<"empty", t::String> empty{""};
+      hosq::Default<"n", t::Int64, t::alias<"number">> n{7};
+      OmittedName nickname;
+    };
+    struct Required {
+      RequiredName name;
+    };
+    Required required;
+    EXPECT_EQ(hosq::parse<Reader>(required, "{}").code,
+              hosq::ErrorCode::missing_required);
+    Defaults defaults;
+    ASSERT_FALSE(hosq::parse<Reader>(defaults, "{}"));
+    EXPECT_EQ(encode<Writer>(defaults), R"({"name":"guest","empty":"","n":7})");
+    Defaults present;
+    ASSERT_FALSE(
+        hosq::parse<Reader>(present, R"({"name":"","number":0,"nickname":""})"));
+    EXPECT_EQ(*present.name, "");
+    EXPECT_EQ(*present.n, 0);
+    EXPECT_EQ(*present.nickname, "");
+    Defaults duplicate;
+    EXPECT_EQ(hosq::parse<Reader>(duplicate, R"({"number":1,"n":2})").code,
+              hosq::ErrorCode::duplicate_member);
+  };
+  check.template operator()<hosq::json::SimpleReader>();
+  check.template operator()<hosq::json::Reader<>>();
 }
 
 TEST(KeyedTypes, NestedSchemaCrossesJsonMessagePackAndBson) {
@@ -110,43 +154,89 @@ TEST(KeyedTypes, NestedSchemaCrossesJsonMessagePackAndBson) {
 
 TEST(KeyedTypes, EmptyKeyIsNamedAndRootArrayUsesValueTypes) {
   struct Schema {
-    t::Uint64<""> empty;
+    hosq::Field<"", t::Uint64> empty;
   };
-  v::Array<ObjectValue<Schema>> root;
+
+  t::Array<ObjectValue<Schema>> root;
   ASSERT_TRUE(hosq::decode_document_into<hosq::json::FastReader<>>(
                   root, R"([{"":7},{"":9}])")
                   .is_ok());
   EXPECT_EQ(encode<hosq::json::CompactWriter<>>(root), R"([{"":7},{"":9}])");
-  v::Uint64 scalar;
+  t::Uint64 scalar;
   ASSERT_TRUE(hosq::decode_document_into<hosq::json::FastReader<>>(scalar, "42")
                   .is_ok());
   EXPECT_EQ(scalar.value(), 42U);
 }
 
+TEST(KeyedTypes, ArrayRowsTrackCanonicalAndAliasWritesIndependently) {
+  struct Row {
+    hosq::Field<"name", t::String, t::alias<"label">> name;
+  };
+  auto check = []<class Reader>() -> auto {
+    t::Array<ObjectValue<Row>> rows;
+    ASSERT_FALSE(
+        hosq::parse<Reader>(rows, R"([{"name":""},{"label":"second"}])"));
+    ASSERT_EQ(rows->size(), 2U);
+    EXPECT_EQ(*rows->back().name, "second");
+    t::Array<ObjectValue<Row>> duplicate;
+    EXPECT_EQ(hosq::parse<Reader>(duplicate,
+                                  R"([{"name":""},{"label":"","name":"again"}])")
+                  .code,
+              hosq::ErrorCode::duplicate_member);
+  };
+  check.template operator()<hosq::json::SimpleReader>();
+  check.template operator()<hosq::json::Reader<>>();
+}
+
+TEST(KeyedTypes, StringSchemaAtRootAndInArray) {
+  using R = hosq::json::Reader<>;
+  using W = hosq::json::CompactWriter<>;
+  t::String root;
+  ASSERT_FALSE(hosq::parse<R>(root, R"("a\nb")"));
+  EXPECT_EQ(*root, "a\nb");
+  EXPECT_EQ(encode<W>(root), R"("a\nb")");
+  t::Array<t::String> array;
+  ASSERT_FALSE(hosq::parse<R>(array, R"(["","text"])"));
+  EXPECT_EQ(encode<W>(array), R"(["","text"])");
+}
+
+TEST(KeyedTypes, FieldPreservesTheArrayValueCodec) {
+  using R = hosq::json::Reader<>;
+  using W = hosq::json::CompactWriter<>;
+
+  struct Row {
+    hosq::Field<"items", t::Array<t::String>> items;
+  } row;
+
+  EXPECT_EQ(encode<W>(row), R"({"items":[]})");
+  EXPECT_EQ(hosq::parse<R>(row, "{}").code, hosq::ErrorCode::missing_required);
+  ASSERT_FALSE(hosq::parse<R>(row, R"({"items":["x"]})"));
+  EXPECT_EQ(encode<W>(row), R"({"items":["x"]})");
+  EXPECT_EQ(hosq::parse<R>(row, R"({"items":[],"items":[]})").code,
+            hosq::ErrorCode::duplicate_member);
+}
+
 template <class Reader>
 auto check_named_field_defaults() -> void {
   struct Patch {
-    t::Try<t::Uint64<"id">> id;
-    t::Try<t::Bool<"ok">> ok;
-    t::Try<t::Null<"clear">> clear;
+    hosq::Try<hosq::Field<"id", t::Uint64>> id;
+    hosq::Try<hosq::Field<"ok", t::Bool>> ok;
+    hosq::Try<hosq::Field<"clear", t::Null>> clear;
     Nickname nickname;
   } patch;
+
   using W = hosq::json::CompactWriter<>;
   hosq::Decoder<Reader> decoder;
-  EXPECT_EQ(encode<W>(patch), "{}");
+  EXPECT_EQ(encode<W>(patch), R"({"id":0,"ok":false,"clear":null})");
   ASSERT_TRUE(decoder
                   .decode_document(
                       patch, R"({"ok":false,"clear":null,"id":0,"nickname":""})")
                   .is_ok());
-  ASSERT_TRUE(patch.id->has_value());
-  EXPECT_EQ(**patch.id, 0U);
+  EXPECT_EQ(*patch.id, 0U);
   EXPECT_EQ(encode<W>(patch),
             R"({"id":0,"ok":false,"clear":null,"nickname":""})");
 
-  ASSERT_TRUE(decoder.decode_document(patch, "{}").is_ok());
-  EXPECT_EQ(decoder.decode_document(patch, R"({"id":7})").code,
-            hosq::ErrorCode::duplicate_member);
-  patch.id->reset();
+  patch = {};
   EXPECT_EQ(decoder.decode_document(patch, R"({"id":1,"id":2})").code,
             hosq::ErrorCode::duplicate_member);
   EXPECT_EQ(*patch.id, 1U);
@@ -167,56 +257,59 @@ TEST(KeyedTypes, NamedContainersAndOptionalKeepValueEncoders) {
   using NumberText = hosq::Elem<hosq::scan::scalar | hosq::decode::integer<int> |
                                     hosq::store::assign,
                                 hosq::encode::number<int> | hosq::encode::value>;
+
   struct Patch {
-    t::Try<t::Array<"ids", NumberText>> ids;
-    t::Try<t::Mapping<"scores", v::String, NumberText>> scores;
-    t::Optional<"n", NumberText> number;
+    hosq::Try<hosq::Field<"ids", t::Array<NumberText>>> ids;
+    hosq::Try<hosq::Field<"scores", t::Mapping<t::String, NumberText>>> scores;
+    hosq::Optional<"n", NumberText> number;
   } patch;
+
   using W = hosq::json::CompactWriter<>;
-  EXPECT_EQ(encode<W>(patch), "{}");
+  EXPECT_EQ(encode<W>(patch), R"({"ids":[],"scores":{}})");
   ASSERT_TRUE(hosq::decode_document_into<hosq::json::FastReader<>>(
                   patch, R"({"ids":[1],"scores":{"a":2},"n":3})")
                   .is_ok());
   EXPECT_EQ(encode<W>(patch), R"({"ids":["1"],"scores":{"a":"2"},"n":"3"})");
 }
 
-TEST(KeyedTypes, ExplicitFieldKeepsAssignmentPipeline) {
+TEST(KeyedTypes, ExplicitEntryKeepsAssignmentPipeline) {
   struct Schema {
-    t::Try<t::Field<"id", v::Uint64>> id;
+    hosq::Try<hosq::Entry<hosq::Key<"id">, t::Uint64>> id;
   } value;
+
   ASSERT_TRUE(hosq::decode_document_into<hosq::json::FastReader<>>(
                   value, R"({"id":1,"id":2})")
                   .is_ok());
   EXPECT_EQ(*value.id, 2U);
 }
 
-TEST(KeyedTypes, FieldKeepsCustomPipelineAndTryIdentity) {
+TEST(KeyedTypes, TryEntryKeepsCustomPipeline) {
   using Legacy = hosq::Elem<hosq::scan::scalar | hosq::decode::number<int> |
                                 hosq::store::once,
                             hosq::encode::value>;
-  using Before = hosq::Try<hosq::Entry<hosq::Key<"n">, Legacy>>;
-  using After = t::Try<t::Field<"n", Legacy>>;
-  static_assert(std::same_as<Before, After>);
+
   struct Schema {
-    After n;
+    hosq::Try<hosq::Entry<hosq::Key<"n">, Legacy>> n;
   } schema;
+
   ASSERT_TRUE(hosq::decode_document_into<hosq::msgpack::Reader<>>(
                   schema, std::string("\x81\xa1n\xcb\x40\x45\0\0\0\0\0\0", 12))
                   .is_ok());
-  ASSERT_TRUE(*schema.n);
-  EXPECT_EQ(**schema.n, 42);
+  EXPECT_EQ(*schema.n, 42);
   EXPECT_EQ(encode<hosq::json::CompactWriter<>>(schema), R"({"n":42})");
-  EXPECT_EQ(
-      hosq::decode_document_into<hosq::json::FastReader<>>(schema, R"({"n":1})")
-          .code,
-      hosq::ErrorCode::duplicate_member);
+  EXPECT_EQ(hosq::decode_document_into<hosq::json::FastReader<>>(
+                schema, R"({"n":1,"n":2})")
+                .code,
+            hosq::ErrorCode::duplicate_member);
 }
+
 }  // namespace
 
 TEST(FieldPresence, OptionalPolicyLeavesNullAcceptanceToValueCodec) {
   struct Schema {
-    t::Field<"nil", v::Optional<v::Null>, t::allow_missing> nil;
+    hosq::Optional<"nil", t::Null> nil;
   };
+
   Schema value;
   ASSERT_TRUE(
       hosq::decode_document_into<hosq::json::FastReader<>>(value, "{}").is_ok());
@@ -231,11 +324,13 @@ TEST(FieldPresence, OmissionComposesWithTryAndCustomValueEncoder) {
   using NumberText = hosq::Elem<hosq::scan::scalar | hosq::decode::integer<int> |
                                     hosq::store::once,
                                 hosq::encode::number<int> | hosq::encode::value>;
+
   struct Patch {
-    t::Try<t::Uint64<"id">> id;
-    t::Try<t::Field<"n", NumberText, t::omit_absent>> n;
-    t::Optional<"note", v::String, t::omit_absent> note;
+    hosq::Try<hosq::Field<"id", t::Uint64>> id;
+    hosq::Try<hosq::Optional<"n", NumberText>> n;
+    hosq::Optional<"note", t::String> note;
   } patch;
+
   using W = hosq::json::CompactWriter<>;
   ASSERT_TRUE(hosq::decode_document_into<hosq::json::FastReader<>>(
                   patch, R"({"note":"","id":7})")
@@ -248,25 +343,32 @@ TEST(FieldPresence, OmissionComposesWithTryAndCustomValueEncoder) {
 }
 
 namespace {
+
 struct NonOptionalStorage {
-  auto has_value() const -> bool { return false; }
+  [[nodiscard]] auto has_value() const -> bool { return false; }
 };
+
 struct ProduceNonOptional {
   template <class Context>
   auto operator()(const Context&) const -> NonOptionalStorage {
     return {};
   }
 };
+
 struct EncodeNonOptional {
   auto operator()(const NonOptionalStorage&) const -> int { return 42; }
 };
+
 TEST(FieldPresence, LegacyTryDoesNotOmitNonOptionalCustomStorage) {
   using Custom = hosq::Elem<hosq::step<ProduceNonOptional> | hosq::store::assign,
                             hosq::step<EncodeNonOptional> | hosq::encode::value>;
+
   struct Schema {
-    hosq::Try<t::Field<"custom", Custom>> custom;
+    hosq::Try<hosq::Entry<hosq::Key<"custom">, Custom>> custom;
   };
+
   Schema value;
   EXPECT_EQ(encode<hosq::json::CompactWriter<>>(value), R"({"custom":42})");
 }
+
 }  // namespace

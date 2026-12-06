@@ -25,15 +25,29 @@ class MappingValue {
   using const_iterator = typename storage_type::const_iterator;
 
   auto entries() noexcept -> storage_type& { return entries_; }
-  auto entries() const noexcept -> const storage_type& { return entries_; }
+
+  [[nodiscard]] auto entries() const noexcept -> const storage_type& {
+    return entries_;
+  }
 
   auto begin() noexcept -> iterator { return entries_.begin(); }
-  auto begin() const noexcept -> const_iterator { return entries_.begin(); }
-  auto end() noexcept -> iterator { return entries_.end(); }
-  auto end() const noexcept -> const_iterator { return entries_.end(); }
 
-  auto size() const noexcept -> std::size_t { return entries_.size(); }
-  auto empty() const noexcept -> bool { return entries_.empty(); }
+  [[nodiscard]] auto begin() const noexcept -> const_iterator {
+    return entries_.begin();
+  }
+
+  auto end() noexcept -> iterator { return entries_.end(); }
+
+  [[nodiscard]] auto end() const noexcept -> const_iterator {
+    return entries_.end();
+  }
+
+  [[nodiscard]] auto size() const noexcept -> std::size_t {
+    return entries_.size();
+  }
+
+  [[nodiscard]] auto empty() const noexcept -> bool { return entries_.empty(); }
+
   auto clear() noexcept -> void { entries_.clear(); }
 
   template <class... Args>
@@ -46,10 +60,13 @@ class MappingValue {
 };
 
 namespace detail {
+
 template <class T>
 struct IsMappingValue : std::false_type {};
+
 template <class K, class V>
 struct IsMappingValue<MappingValue<K, V>> : std::true_type {};
+
 }  // namespace detail
 
 }  // namespace hosq

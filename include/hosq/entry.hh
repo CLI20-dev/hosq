@@ -8,6 +8,7 @@
 #include "hosq/element.hh"
 #include "hosq/pipeline/decode.hh"
 #include "hosq/pipeline/encode.hh"
+#include "hosq/pipeline/scan.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/string_literal.hh"
 
@@ -26,7 +27,7 @@ struct EntryCodec<T> {
 template <class T>
   requires(!ElemT<T> && RequiredDecoderAcceptableT<T>)
 struct EntryCodec<T> {
-  static constexpr auto decoder = [] {
+  static constexpr auto decoder = []() -> auto {
     if constexpr (AsEntryTupleT<T> || AsNamedEntryTupleT<T> ||
                   AsTryEntryTupleT<T>)
       return scan::object | decode::to<T> | store::assign;
@@ -47,9 +48,11 @@ template <class Key, class Value>
 struct Entry;
 
 namespace detail {
+
 /// Library-internal access to an Entry's key and value Elems. Users read the
 /// stored value with `*entry` / `entry->` and the key with `entry.key()`.
 struct EntryAccess;
+
 }  // namespace detail
 
 /// A key–value pair whose Key and Value are Elems or aggregate schemas.
@@ -93,11 +96,13 @@ struct Entry<Key, Value> {
   [[nodiscard]] auto key() const -> const typename key_type::storage_type& {
     return *key_;
   }
+
   [[nodiscard]] auto key() -> typename key_type::storage_type& { return *key_; }
 
   [[nodiscard]] auto operator*() -> typename value_type::storage_type& {
     return *value_;
   }
+
   [[nodiscard]] auto operator*() const -> const
       typename value_type::storage_type& {
     return *value_;
@@ -106,6 +111,7 @@ struct Entry<Key, Value> {
   [[nodiscard]] auto operator->() -> typename value_type::storage_type* {
     return &*value_;
   }
+
   [[nodiscard]] auto operator->() const -> const
       typename value_type::storage_type* {
     return &*value_;
@@ -152,6 +158,7 @@ struct Entry<std::integral_constant<decltype(Key), Key>, Value> {
   [[nodiscard]] auto operator*() -> typename value_type::storage_type& {
     return *value_;
   }
+
   [[nodiscard]] auto operator*() const -> const
       typename value_type::storage_type& {
     return *value_;
@@ -160,6 +167,7 @@ struct Entry<std::integral_constant<decltype(Key), Key>, Value> {
   [[nodiscard]] auto operator->() -> typename value_type::storage_type* {
     return &*value_;
   }
+
   [[nodiscard]] auto operator->() const -> const
       typename value_type::storage_type* {
     return &*value_;
@@ -171,26 +179,31 @@ struct Entry<std::integral_constant<decltype(Key), Key>, Value> {
 };
 
 namespace detail {
+
 struct EntryAccess {
   template <class K, class V>
   [[nodiscard]] static auto value_elem(Entry<K, V>& e) -> auto& {
     return e.value_;
   }
+
   template <class K, class V>
   [[nodiscard]] static auto value_elem(const Entry<K, V>& e) -> const auto& {
     return e.value_;
   }
+
   template <class K, class V>
     requires(!Entry<K, V>::is_const_key)
   [[nodiscard]] static auto key_elem(Entry<K, V>& e) -> auto& {
     return e.key_;
   }
+
   template <class K, class V>
     requires(!Entry<K, V>::is_const_key)
   [[nodiscard]] static auto key_elem(const Entry<K, V>& e) -> const auto& {
     return e.key_;
   }
 };
+
 }  // namespace detail
 
 /**

@@ -7,31 +7,37 @@
 #include <utility>
 #include <vector>
 
-#include "hosq/bson/reader.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/toml/reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/toml/reader.hh"
 
 namespace {
+
 using namespace hosq;
 using TT = TokenType;
 using EC = ErrorCode;
-std::string bytes(std::initializer_list<unsigned> values) {
+
+auto bytes(std::initializer_list<unsigned> values) -> std::string {
   std::string out;
   for (auto v : values) out += static_cast<char>(v);
   return out;
 }
-std::string le(std::uint64_t n, unsigned width = 4) {
+
+auto le(std::uint64_t n, unsigned width = 4) -> std::string {
   std::string out;
   for (unsigned i = 0; i < width; ++i) out += static_cast<char>(n >> (8 * i));
   return out;
 }
-std::string doc(std::string elements) {
+
+auto doc(std::string elements) -> std::string {
   return le(elements.size() + 5) + elements + '\0';
 }
-std::string element(unsigned type, std::string key, std::string value) {
+
+auto element(unsigned type, std::string key, std::string value) -> std::string {
   return static_cast<char>(type) + key + '\0' + value;
 }
+
 template <class R>
 auto read(std::string_view input, std::vector<TT>* tokens = nullptr) -> Error {
   R r;
@@ -43,8 +49,9 @@ auto read(std::string_view input, std::vector<TT>* tokens = nullptr) -> Error {
     if (r.current_token(s).type == TT::End) return r.error(s);
   }
   ADD_FAILURE() << "reader did not terminate";
-  return {EC::invalid_state, 0, {}};
+  return {.code = EC::invalid_state, .offset = 0, .detail = {}};
 }
+
 template <class R, class T>
 auto scalar(std::string_view input, T& output) -> Error {
   Elem<scan::scalar | decode::number<T> | store::assign, noop_encoder> value;
@@ -60,11 +67,13 @@ using String = Elem<scan::scalar | decode::string_view | construct<std::string> 
                     noop_encoder>;
 using Boolean =
     Elem<scan::scalar | decode::boolean | store::assign, noop_encoder>;
+
 struct Record {
   Try<Entry<Key<"n">, Number<int>>> n;
   Try<Entry<Key<"name">, String>> name;
   Try<Entry<Key<"ok">, Boolean>> ok;
 };
+
 template <class R>
 void record(std::string_view input) {
   Record value;
@@ -75,6 +84,7 @@ void record(std::string_view input) {
   EXPECT_EQ(*value.name, "hello");
   EXPECT_TRUE(*value.ok);
 }
+
 TEST(Formats, ExistingSchemaDecodesAllReaders) {
   record<msgpack::Reader<>>(bytes({0x83, 0xa2}) + "ok" + bytes({0xc3, 0xa1}) +
                             "n" + bytes({42, 0xa4}) + "name" + bytes({0xa5}) +
@@ -84,6 +94,7 @@ TEST(Formats, ExistingSchemaDecodesAllReaders) {
                              element(2, "name", le(6) + "hello" + '\0')));
   record<toml::Reader<>>("ok = true\nn = 42\nname = 'hello'\n");
 }
+
 TEST(MessagePack, ScalarsWidthsBoundariesAndTypeChecks) {
   std::uint64_t u = 0;
   EXPECT_TRUE((scalar<msgpack::Reader<>>(
@@ -114,6 +125,7 @@ TEST(MessagePack, ScalarsWidthsBoundariesAndTypeChecks) {
   EXPECT_EQ((scalar<msgpack::Reader<>>(bytes({0xc3}), i).code),
             EC::type_mismatch);
 }
+
 TEST(MessagePack, NestingOpaqueValuesAndInvalidInput) {
   std::vector<TT> seq;
   EXPECT_TRUE(read<msgpack::Reader<>>(
@@ -138,6 +150,7 @@ TEST(MessagePack, NestingOpaqueValuesAndInvalidInput) {
                   bytes({0xc7, 2, 1}), bytes({0xdf, 255, 255, 255, 255})})
     EXPECT_EQ(read<msgpack::Reader<>>(in).code, EC::unexpected_eof);
 }
+
 TEST(Bson, NestedArraysAndOpaqueTypes) {
   auto arr = doc(element(16, "0", le(1)) + element(3, "1", doc("")));
   std::vector<TT> seq;
@@ -164,6 +177,7 @@ TEST(Bson, NestedArraysAndOpaqueTypes) {
     EXPECT_TRUE(read<bson::Reader<>>(doc(element(type, "x", payload))).is_ok())
         << type;
 }
+
 TEST(Bson, RejectsBadLengthsMarkersAndArrayKeys) {
   EXPECT_EQ(read<bson::Reader<>>(le(4)).code, EC::invalid_length);
   EXPECT_EQ(read<bson::Reader<>>(le(0xffffffff)).code, EC::invalid_length);
@@ -190,6 +204,7 @@ TEST(Bson, RejectsBadLengthsMarkersAndArrayKeys) {
         read<bson::Reader<>>(std::string_view(input).substr(0, n)).is_ok())
         << n;
 }
+
 TEST(Toml, NestedArraysInlineTablesAndHeaders) {
   std::vector<TT> seq;
   EXPECT_TRUE(
@@ -207,6 +222,7 @@ TEST(Toml, NestedArraysInlineTablesAndHeaders) {
     EXPECT_TRUE(read<toml::Reader<>>(std::string("x=") + v).is_ok()) << v;
   EXPECT_TRUE(read<toml::Reader<>>(R"(x="a\n\u0061")").is_ok());
 }
+
 TEST(Toml, InvalidSyntaxAndPreviouslyUnsupportedForms) {
   for (auto v : {"01", "1_", "_1", "0x_1", "1.", ".1", "1e", "null"})
     EXPECT_EQ(read<toml::Reader<>>(std::string("x=") + v).code,
@@ -221,11 +237,12 @@ TEST(Toml, InvalidSyntaxAndPreviouslyUnsupportedForms) {
   EXPECT_EQ(read<toml::Reader<>>("[x]\n[x]").code, EC::duplicate_member);
   EXPECT_EQ(read<toml::Reader<>>(R"(x="\q")").code, EC::invalid_escape);
   EXPECT_EQ(read<toml::Reader<>>(R"(x="\uD800")").code, EC::invalid_escape);
-  for (auto in : {"a.b=1", "[[x]]", "x=1979-05-27", "x=\"\"\"long\"\"\"",
+  for (auto in : {"a.b=1", "[[x]]", "x=1979-05-27", R"(x="""long""")",
                   "[a.b]\nx=1\n[c]\nx=2\n[a.d]\nx=3"})
     EXPECT_TRUE(read<toml::Reader<>>(in).is_ok()) << in;
   EXPECT_EQ(read<toml::Reader<1>>("x=[]").code, EC::depth_limit_exceeded);
 }
+
 template <class R>
 void checkpoint(std::string_view input) {
   R r;
@@ -248,19 +265,24 @@ void checkpoint(std::string_view input) {
   EXPECT_TRUE(r.error(s).is_ok());
   EXPECT_TRUE(r.next_token(s));
 }
+
 TEST(Formats, CheckpointFirstErrorAndReset) {
   checkpoint<msgpack::Reader<>>(bytes({0x91, 42}));
   checkpoint<bson::Reader<>>(doc(element(16, "n", le(42))));
   checkpoint<toml::Reader<>>("[meta]\nn=42");
 }
+
 using IntArray =
     Elem<scan::array | decode::each<scan::scalar | decode::number_into<int>>,
          noop_encoder>;
+
 struct Nested {
   Try<Entry<Key<"n">, Number<int>>> n;
 };
+
 using NestedValue =
     Elem<scan::object | decode::to<Nested> | store::assign, noop_encoder>;
+
 struct Collection {
   Try<Entry<Key<"values">, IntArray>> values;
   Try<Entry<Key<"meta">, NestedValue>> meta;
@@ -268,6 +290,7 @@ struct Collection {
             Elem<decode::skip, noop_encoder>>>
       skip;
 };
+
 template <class R>
 void collection(std::string_view input) {
   Collection value;
@@ -277,6 +300,7 @@ void collection(std::string_view input) {
   EXPECT_EQ(*value.values, (std::vector<int>{1, 2, 3}));
   EXPECT_EQ(*value.meta->n, 42);
 }
+
 TEST(Formats, NestedDecodeEachNumberIntoAndUnknownMemberSkip) {
   collection<msgpack::Reader<>>(bytes({0x83, 0xa7}) + "ignored" +
                                 bytes({0x92, 0x80, 0xc0, 0xa6}) + "values" +
@@ -291,8 +315,9 @@ TEST(Formats, NestedDecodeEachNumberIntoAndUnknownMemberSkip) {
   collection<toml::Reader<>>(
       "ignored = [{x = true}, []]\nvalues = [1,2,3]\n[meta]\nn=42\n");
 }
+
 TEST(Formats, StringAndBooleanRejectOtherScalarTypes) {
-  auto verify = []<class R>(std::string_view input) {
+  auto verify = []<class R>(std::string_view input) -> auto {
     String string;
     Boolean boolean;
     EXPECT_EQ(decode_into<R>(string, input).code, EC::type_mismatch);
@@ -300,7 +325,7 @@ TEST(Formats, StringAndBooleanRejectOtherScalarTypes) {
   };
   verify.template operator()<msgpack::Reader<>>(bytes({42}));
   // BSON and TOML roots are objects, so verify the scalar adapters directly.
-  auto member = []<class R>(std::string_view input) {
+  auto member = []<class R>(std::string_view input) -> auto {
     R reader;
     typename R::state_type state;
     reader.reset(state, input);
@@ -314,6 +339,7 @@ TEST(Formats, StringAndBooleanRejectOtherScalarTypes) {
   member.template operator()<bson::Reader<>>(doc(element(16, "x", le(42))));
   member.template operator()<toml::Reader<>>("x=42");
 }
+
 TEST(Formats, Utf8AndDistinctQuotedTablePaths) {
   EXPECT_EQ(
       read<toml::Reader<>>(std::string("x='") + bytes({0xc0, 0xaf}) + "'").code,
@@ -331,6 +357,7 @@ TEST(Formats, Utf8AndDistinctQuotedTablePaths) {
             EC::invalid_utf8);
   EXPECT_EQ(read<toml::Reader<0>>("").code, EC::depth_limit_exceeded);
 }
+
 TEST(MessagePack, AllTruncatedPrefixesAndFloatIntegerLimits) {
   for (const auto& input :
        {bytes({0x81, 0xa1}) + "x" +
@@ -367,6 +394,7 @@ TEST(Toml, LongNumbersAndCommentControls) {
   EXPECT_EQ(read<toml::Reader<>>("x=1 #" + bytes({1})).code, EC::invalid_token);
   EXPECT_EQ(read<toml::Reader<>>("#" + bytes({127})).code, EC::invalid_token);
 }
+
 TEST(Formats, DeterministicMalformedByteCorpusTerminates) {
   std::uint32_t seed = 0x31415926;
   for (unsigned i = 0; i < 2000; ++i) {
@@ -380,6 +408,7 @@ TEST(Formats, DeterministicMalformedByteCorpusTerminates) {
     (void)read<toml::Reader<8>>(input);
   }
 }
+
 TEST(Toml, DottedAssignmentsAndEscapedConstantKeysDecode) {
   collection<toml::Reader<>>(
       "ignored.date = 1979-05-27T07:32:00Z\nvalues = [1,2,3]\nmeta . "
@@ -394,13 +423,16 @@ TEST(Toml, DottedAssignmentsAndEscapedConstantKeysDecode) {
             EC::duplicate_member);
   EXPECT_EQ(read<toml::Reader<>>("a={b=1}\na.c=2").code, EC::duplicate_member);
 }
+
 using TableArray =
     Elem<scan::array | decode::collect<scan::object | decode::to<Nested>> |
              store::assign,
          noop_encoder>;
+
 struct TableList {
   Try<Entry<Key<"items">, TableArray>> items;
 };
+
 TEST(Toml, ArraysOfTablesDecodeAndRejectConflicts) {
   TableList value;
   ASSERT_TRUE(
@@ -421,9 +453,11 @@ TEST(Toml, ArraysOfTablesDecodeAndRejectConflicts) {
   EXPECT_EQ(read<toml::Reader<>>("[items]\n[[items]]").code,
             EC::duplicate_member);
 }
+
 struct Text {
   Try<Entry<Key<"x">, String>> x;
 };
+
 TEST(Toml, MultilineStringsKeepBorrowedRawSemantics) {
   for (auto input : {std::string("x=\"\"\"\nhello\nworld\"\"\""),
                      std::string("x='''\nhello\nworld'''")}) {
@@ -438,10 +472,11 @@ TEST(Toml, MultilineStringsKeepBorrowedRawSemantics) {
   ASSERT_TRUE(
       decode_into<toml::Reader<>>(quotes, "x=\"\"\"\"quoted\"\"\"\"").is_ok());
   EXPECT_EQ(*quotes.x, "\"quoted\"");
-  for (auto input : {"x=\"\"\"unterminated", "x=\"\"\"bad\\q\"\"\"",
-                     "\"\"\"key\"\"\"=1", "x=\"\"\"bad\"\"\"\"\"\""})
+  for (auto input : {R"(x="""unterminated)", R"(x="""bad\q""")",
+                     R"("""key"""=1)", R"(x="""bad"""""")"})
     EXPECT_FALSE(read<toml::Reader<>>(input).is_ok());
 }
+
 TEST(Toml, DatesTimesAreValidatedOpaqueScalarsAndSkipped) {
   for (auto input :
        {"x=1979-05-27", "x=07:32:00", "x=1979-05-27 07:32:00.123-07:00",
@@ -466,16 +501,19 @@ TEST(Toml, DatesTimesAreValidatedOpaqueScalarsAndSkipped) {
         "x=00:00:61", "x=1979-05-27T00:00:00+24:00", "x=00:00:00."})
     EXPECT_FALSE(read<toml::Reader<>>(input).is_ok()) << input;
 }
-std::string scoped_code(std::string code, std::string scope) {
+
+auto scoped_code(std::string code, std::string scope) -> std::string {
   const auto payload = le(code.size() + 1) + code + '\0' + scope;
   return le(payload.size() + 4) + payload;
 }
+
 struct SkipRecord {
   Try<Entry<Key<"n">, Number<int>>> n;
   Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
             Elem<decode::skip, noop_encoder>>>
       skip;
 };
+
 TEST(Bson, CodeWithScopeIsValidatedAndSkipped) {
   const auto scope = doc(element(3, "inner", doc(element(16, "x", le(42)))));
   const auto code = scoped_code("return x", scope);
@@ -535,6 +573,7 @@ TEST(MessagePack, NonStringKeysRemainTraversableAndSkippable) {
   EXPECT_EQ(read<msgpack::Reader<>>(bytes({0x81, 0x91})).code,
             EC::unexpected_eof);
 }
+
 TEST(Toml, SkipArrayTablesDatesAndRevisitedSubtables) {
   collection<toml::Reader<>>(
       "values=[1,2,3]\n[[ignored]]\ndate=1979-05-27\n[[ignored]]\n[ignored."
@@ -553,21 +592,24 @@ struct OwnedTomlString {
     return value;
   }
 };
+
 using ResolvedText =
     Elem<scan::scalar | step<OwnedTomlString> | store::assign, noop_encoder>;
+
 struct OwnedText {
   Try<Entry<Key<"x">, ResolvedText>> x;
 };
+
 TEST(Toml, OwnedStringsResolveEscapesAndMultilineContinuations) {
   for (const auto& [input, expected] :
        std::vector<std::pair<std::string, std::string>>{
-           {"x=\"tab\\t\\u0061\\U0001F600\"", "tab\ta😀"},
+           {R"(x="tab\t\u0061\U0001F600")", "tab\ta😀"},
            {"x='literal\\n'", "literal\\n"},
            {"x=\"\"\"\nThe quick brown \\\n  fox jumps \\\n over\"\"\"",
             "The quick brown fox jumps over"},
            {"x='''\nline1\r\nline2'''", "line1\nline2"},
-           {"x=\"\\r\\n\"", "\r\n"},
-           {"x=\"\"\"one \"\" two\"\"\"\"\"", "one \"\" two\"\""}}) {
+           {R"(x="\r\n")", "\r\n"},
+           {R"(x="""one "" two""""")", R"(one "" two"")"}}) {
     OwnedText value;
     ASSERT_TRUE(decode_into<toml::Reader<>>(value, input).is_ok()) << input;
     EXPECT_EQ(*value.x, expected) << input;
@@ -575,6 +617,7 @@ TEST(Toml, OwnedStringsResolveEscapesAndMultilineContinuations) {
   OwnedText bad;
   EXPECT_EQ(decode_into<toml::Reader<>>(bad, "x=42").code, EC::type_mismatch);
 }
+
 TEST(Toml, OwnedDynamicKeysResolveEscapesAndSurviveReaderState) {
   using Mapping = Elem<scan::object |
                            decode::collect<scan::scalar | step<OwnedTomlString>,
@@ -590,8 +633,7 @@ TEST(Toml, OwnedDynamicKeysResolveEscapesAndSurviveReaderState) {
 }
 
 TEST(Toml, TypedMappingOwnsResolvedKeysAndKeepsEntriesPaired) {
-  using Mapping =
-      types::value::Mapping<types::value::String, types::value::Int<int>>;
+  using Mapping = types::Mapping<types::String, types::Int<int>>;
   Mapping value;
   std::string input = "\"\\u006e\"=42\n'raw\\n'=7";
   ASSERT_TRUE(decode_into<toml::Reader<>>(value, input).is_ok());
@@ -620,4 +662,5 @@ TEST(Bson, ReservedBinarySubtypesAndRegexOptionOrderAreRejected) {
       read<bson::Reader<>>(doc(element(11, "x", std::string("x\0q\0", 4)))).code,
       EC::invalid_token);
 }
+
 }  // namespace

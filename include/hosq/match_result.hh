@@ -6,16 +6,23 @@
 
 namespace hosq {
 namespace match::detail {
+
 template <auto>
 struct LiteralMatchImpl;
+
 template <auto>
 struct PredicateImpl;
+
 }  // namespace match::detail
+
 namespace decode::detail {
+
 template <class, bool>
 struct CollectCompletion;
+
 template <auto...>
 struct EachImpl;
+
 }  // namespace decode::detail
 
 /// Candidate control result produced only by library matching operations.
@@ -27,17 +34,23 @@ struct MatchResult {
   [[nodiscard]] constexpr auto matched() const -> bool {
     return value_.has_value();
   }
-  [[nodiscard]] constexpr auto value() & -> value_type& { return *value_; }
+
+  [[nodiscard]] constexpr auto value() & -> value_type& { return value_.value(); }
+
   [[nodiscard]] constexpr auto value() const& -> const value_type& {
-    return *value_;
+    return value_.value();
   }
+
   [[nodiscard]] constexpr auto value() && -> value_type&& {
-    return *std::move(value_);
+    return std::move(value_).value();
   }
 
   explicit constexpr operator bool() const { return matched(); }
+
   constexpr auto operator*() & -> value_type& { return value(); }
+
   constexpr auto operator*() const& -> const value_type& { return value(); }
+
   constexpr auto operator*() && -> value_type&& {
     return std::move(*this).value();
   }
@@ -46,6 +59,7 @@ struct MatchResult {
   constexpr MatchResult(bool matched, value_type value) {
     if (matched) value_.emplace(std::move(value));
   }
+
   explicit constexpr MatchResult(std::nullopt_t) : value_(std::nullopt) {}
 
   template <auto... Fns>
@@ -69,10 +83,12 @@ struct MatchResult<void> {
   using value_type = void;
 
   [[nodiscard]] constexpr auto matched() const -> bool { return matched_; }
+
   explicit constexpr operator bool() const { return matched_; }
 
  private:
   explicit constexpr MatchResult(bool matched) : matched_(matched) {}
+
   explicit constexpr MatchResult(std::nullopt_t) : matched_(false) {}
 
   template <auto... Fns>

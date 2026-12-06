@@ -5,10 +5,11 @@
 #include <string_view>
 
 #include "../fixture.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/reader.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/writer.hh"
 
 namespace review {
+
 struct JsonReadOpts : glz::opts {
   bool validate_trailing_whitespace = true;
 };

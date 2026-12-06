@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -11,28 +13,26 @@
 #include <utility>
 #include <vector>
 
-#include "hosq/decode_outcome.hh"
-#include "hosq/element.hh"
-#include "hosq/entry.hh"
-#include "hosq/map.hh"
+#include "hosq/detail/type_traits.hh"
 #include "hosq/mapping_value.hh"
+#include "hosq/pipeline/decode.hh"
+#include "hosq/pipeline/detail/typed_value.hh"
 #include "hosq/pipeline/encode.hh"
-#include "hosq/pipeline/store.hh"
-#include "hosq/pipeline/typed_decode.hh"
-#include "hosq/pipeline_util.hh"
-#include "hosq/try.hh"
+#include "hosq/scalar_codec.hh"
 
 namespace hosq::detail {
 
 template <class T>
 struct IsContainerTuple : std::false_type {};
+
 template <class... T>
 struct IsContainerTuple<std::tuple<T...>> : std::true_type {};
 
 template <class T>
 auto container_tuple(T& value) {
   if constexpr (IsContainerTuple<std::remove_cvref_t<T>>::value)
-    return std::apply([](auto&... field) { return std::tie(field...); }, value);
+    return std::apply([](auto&... field) -> auto { return std::tie(field...); },
+                      value);
   else
     return as_tuple(value);
 }
@@ -45,45 +45,6 @@ auto container_error(Context& ctx, ErrorCode code, std::string_view detail)
       ::hosq::detail::ErrorInfo{
           code, ctx.reader().current_token(ctx.reader_state()).offset, detail});
   return T{};
-}
-
-template <ElemT E, ReaderConcept R>
-auto decode_container_into(E& element, R& reader, typename R::state_type& state)
-    -> void {
-  DecodeContext<typename E::storage_type, R, TryPhase::first> ctx{
-      element.storage(), reader, state};
-  (void)invoke_required_decode(element, ctx);
-}
-
-template <ElemT E, ReaderConcept R>
-auto decode_container_element(R& reader, typename R::state_type& state) ->
-    typename E::storage_type {
-  E element;
-  decode_container_into(element, reader, state);
-  return std::move(element.storage());
-}
-
-template <ElemT E, class Value, WriterConcept W>
-auto encode_container_element(const Value& value, W& writer) -> bool {
-  if constexpr (std::same_as<typename E::encoder_type,
-                             std::remove_cvref_t<decltype(noop_encoder)>>) {
-    return encode_error(
-        writer, ErrorCode::unsupported_type,
-        "noop_encoder is reader-only; provide an encoder pipeline");
-  } else if constexpr (!std::same_as<std::remove_cvref_t<Value>,
-                                     typename E::storage_type>) {
-    // vector<bool> exposes proxy references rather than bool references.
-    const typename E::storage_type materialized(value);
-    return encode_container_element<E>(materialized, writer);
-  } else {
-    // Match Encoder's const-facing interface while permitting mutable custom
-    // contexts. Container encoders invoke the Elem pipeline, not storage
-    // guessing.
-    auto& storage = const_cast<typename E::storage_type&>(value);  // NOLINT
-    EncodeContext<typename E::storage_type, W> ctx{storage, writer};
-    invoke_stored_encoder<typename E::encoder_type>(value, ctx);
-    return ::hosq::detail::writer_error(writer).is_ok();
-  }
 }
 
 // Semantic equality for typed mapping keys. Objects compare by member rather
@@ -130,7 +91,7 @@ auto container_equal(const T& a, const T& b) -> bool {
     return true;
   } else if constexpr (std::ranges::range<const U> &&
                        !std::convertible_to<const U&, std::string_view>) {
-    return std::ranges::equal(a, b, [](const auto& x, const auto& y) {
+    return std::ranges::equal(a, b, [](const auto& x, const auto& y) -> auto {
       return container_equal(x, y);
     });
   } else if constexpr (requires {
@@ -140,7 +101,7 @@ auto container_equal(const T& a, const T& b) -> bool {
   } else {
     const auto at = container_tuple(a);
     const auto bt = container_tuple(b);
-    return [&]<std::size_t... I>(std::index_sequence<I...>) {
+    return [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
       return (container_equal(std::get<I>(at), std::get<I>(bt)) && ...);
     }(std::make_index_sequence<std::tuple_size_v<decltype(at)>>{});
   }
@@ -164,7 +125,7 @@ auto hash_scalar_key(const Key& key) noexcept -> std::size_t {
     }
     return static_cast<std::size_t>(h);
   } else {
-    std::uint64_t x = static_cast<std::uint64_t>(key);
+    auto x = static_cast<std::uint64_t>(key);
     x += 0x9e3779b97f4a7c15ULL;
     x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
     x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
@@ -178,7 +139,7 @@ struct LazyScalarKeyIndex {
   std::vector<std::size_t> buckets;
 
   template <class Key, class GetKey>
-  auto contains(const Key& key, std::size_t count, GetKey&& get_key) const
+  auto contains(const Key& key, std::size_t count, GetKey& get_key) const
       -> bool {
     if (buckets.empty()) {
       for (std::size_t i = 0; i < count; ++i) {
@@ -197,7 +158,7 @@ struct LazyScalarKeyIndex {
   }
 
   template <class GetKey>
-  void rebuild(std::size_t count, std::size_t new_size, GetKey&& get_key) {
+  void rebuild(std::size_t count, std::size_t new_size, GetKey& get_key) {
     buckets.assign(new_size, kAbsent);
     const std::size_t mask = new_size - 1;
     for (std::size_t i = 0; i < count; ++i) {
@@ -208,7 +169,7 @@ struct LazyScalarKeyIndex {
   }
 
   template <class GetKey>
-  void on_insert(std::size_t new_idx, GetKey&& get_key) {
+  void on_insert(std::size_t new_idx, GetKey& get_key) {
     const std::size_t new_count = new_idx + 1;
     if (!buckets.empty()) {
       if (new_count * 2 > buckets.size()) {
@@ -250,9 +211,11 @@ namespace hosq::decode::detail {
 
 template <hosq::detail::ElemT E>
 struct TypedArrayImpl {
+  using field_container_step = TypedArrayImpl;
   static_assert(
       hosq::detail::RequiredElemT<E>,
       "typed Array elements cannot be matching pipelines; use Try dispatch");
+
   template <class Context>
     requires(!std::is_const_v<Context>)
   auto operator()(Context& ctx) const -> std::vector<typename E::storage_type> {
@@ -275,8 +238,9 @@ struct TypedArrayImpl {
     using Reader = typename Context::reader_type;
     using Item = typename E::storage_type;
     if constexpr (requires {
-                    { ext::DecodeArraySizeHint<Reader, Item>{}(state) }
-                        -> std::same_as<std::size_t>;
+                    {
+                      ext::DecodeArraySizeHint<Reader, Item>{}(state)
+                    } -> std::same_as<std::size_t>;
                   }) {
       result.reserve(ext::DecodeArraySizeHint<Reader, Item>{}(state));
     }
@@ -316,10 +280,12 @@ struct TypedArrayImpl {
 
 template <hosq::detail::ElemT K, hosq::detail::ElemT V>
 struct TypedMappingImpl {
+  using field_container_step = TypedMappingImpl;
   static_assert(hosq::detail::RequiredElemT<K> && hosq::detail::RequiredElemT<V>,
                 "typed Mapping keys/values cannot be matching pipelines");
   using result_type =
       MappingValue<typename K::storage_type, typename V::storage_type>;
+
   template <class Context>
     requires(!std::is_const_v<Context>)
   auto operator()(Context& ctx) const -> result_type {
@@ -365,21 +331,6 @@ struct TypedMappingImpl {
 };
 
 template <hosq::detail::ElemT E>
-struct TypedValueImpl {
-  static_assert(hosq::detail::RequiredElemT<E>,
-                "optional values cannot be matching pipelines");
-
-  using result_type = typename E::storage_type;
-
-  template <class Context>
-    requires(!std::is_const_v<Context>)
-  auto operator()(Context& ctx) const -> result_type {
-    return hosq::detail::decode_container_element<E>(ctx.reader(),
-                                                     ctx.reader_state());
-  }
-};
-
-template <hosq::detail::ElemT E>
 struct TypedOptionalImpl {
   using result_type = std::optional<typename TypedValueImpl<E>::result_type>;
 
@@ -396,6 +347,7 @@ struct TypedOptionalImpl {
 }  // namespace hosq::decode::detail
 
 namespace hosq::decode {
+
 /// Value-returning strict container pipelines; append store::assign/once as
 /// needed.
 template <hosq::detail::ElemT E>
@@ -404,6 +356,7 @@ template <hosq::detail::ElemT K, hosq::detail::ElemT V>
 inline constexpr auto mapping = step<detail::TypedMappingImpl<K, V>>;
 template <hosq::detail::ElemT E>
 inline constexpr auto optional = step<detail::TypedOptionalImpl<E>>;
+
 }  // namespace hosq::decode
 
 namespace hosq::encode::detail {
@@ -411,6 +364,7 @@ namespace hosq::encode::detail {
 template <hosq::detail::ElemT E>
 struct TypedArrayImpl {
   using element_type = E;
+
   template <class Context>
     requires(!std::is_const_v<Context>)
   auto operator()(const std::vector<typename E::storage_type>& value,
@@ -419,8 +373,8 @@ struct TypedArrayImpl {
     if (!hosq::detail::encode_token(writer, TokenType::ArrayBegin)) return;
     for (std::size_t i = 0; i < value.size(); ++i)
       if (!hosq::encode_at(
-              writer, [&] { return PathSegment::element(i); },
-              [&] {
+              writer, [&]() -> auto { return PathSegment::element(i); },
+              [&]() -> auto {
                 return hosq::detail::encode_container_element<E>(value[i],
                                                                  writer);
               }))
@@ -433,6 +387,7 @@ template <hosq::detail::ElemT K, hosq::detail::ElemT V>
 struct TypedMappingImpl {
   using value_type =
       MappingValue<typename K::storage_type, typename V::storage_type>;
+
   template <class Context>
     requires(!std::is_const_v<Context>)
   auto operator()(const value_type& value, Context& ctx) const -> void {
@@ -440,8 +395,8 @@ struct TypedMappingImpl {
     if (const auto index = hosq::detail::duplicate_key_index(value.entries() |
                                                              std::views::keys)) {
       (void)hosq::encode_at(
-          writer, [&] { return PathSegment::key_at(*index); },
-          [&] {
+          writer, [&]() -> auto { return PathSegment::key_at(*index); },
+          [&]() -> auto {
             return hosq::detail::encode_error(writer,
                                               ErrorCode::duplicate_member,
                                               "typed mapping has duplicate key");
@@ -453,35 +408,19 @@ struct TypedMappingImpl {
       const auto& [key, item] = value.entries()[i];
       if (!hosq::detail::encode_mapping_member(
               writer, i,
-              [&] {
+              [&]() -> auto {
                 return hosq::detail::encoded_key_segment<
                     K, std::remove_cvref_t<decltype(writer)>>(key, i);
               },
-              [&] {
+              [&]() -> auto {
                 return hosq::detail::encode_container_element<K>(key, writer);
               },
-              [&] {
+              [&]() -> auto {
                 return hosq::detail::encode_container_element<V>(item, writer);
               }))
         return;
     }
     (void)hosq::detail::encode_token(writer, TokenType::ObjectEnd);
-  }
-};
-
-template <hosq::detail::ElemT E>
-struct TypedOptionalImpl {
-  template <class Context>
-    requires(!std::is_const_v<Context>)
-  auto operator()(const std::optional<typename E::storage_type>& value,
-                  Context& ctx) const -> void {
-    if (!value) {
-      (void)hosq::detail::encode_error(
-          ctx.writer(), ErrorCode::invalid_object_state,
-          "empty optional is missing and has no value to encode");
-      return;
-    }
-    (void)hosq::detail::encode_container_element<E>(*value, ctx.writer());
   }
 };
 

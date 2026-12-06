@@ -8,24 +8,26 @@
 #include <type_traits>
 #include <vector>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
+#include "hosq/format/toml/reader.hh"
+#include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
-#include "hosq/toml/reader.hh"
-#include "hosq/toml/writer.hh"
 
 namespace {
+
 using namespace hosq;
 constexpr auto integer = scan::scalar | decode::integer<int>;
 constexpr auto one = integer | match::literal<1>;
 constexpr auto key = scan::scalar | decode::string_view;
 constexpr auto key_a =
-    key | match::predicate<[](std::string_view text) { return text == "a"; }>;
+    key |
+    match::predicate<[](std::string_view text) -> auto { return text == "a"; }>;
 template <auto P>
 using Value = Elem<P | store::assign, encode::value>;
 using Plain = Value<scan::array | decode::collect<integer>>;
@@ -80,6 +82,7 @@ struct Choices {
 struct FalsePayload {
   auto operator()(int) const -> bool { return false; }
 };
+
 struct RejectWithError {
   template <class C>
   auto operator()(int, C& ctx) const -> bool {
@@ -95,6 +98,7 @@ struct OwnedPayload {
     return std::make_unique<int>(n);
   }
 };
+
 struct FalseKey {
   auto operator()(std::string_view) const -> bool { return false; }
 };
@@ -124,6 +128,7 @@ void payload_cases() {
   EXPECT_FALSE(bool_values.first.value().values()[0]);
   EXPECT_TRUE(bool_values.fallback.value().values().empty());
 }
+
 TEST(CollectMatching, MoveOnlyPayloadsAndMixedBoolObjectOperands) {
   payload_cases<json::SimpleReader>();
   payload_cases<json::FastReader<>>();
@@ -141,6 +146,7 @@ void arrays() {
   ASSERT_TRUE(rejected_error.is_ok()) << rejected_error.detail;
   EXPECT_EQ(rejected.fallback.value(), (std::vector<int>{1, 2}));
 }
+
 template <class R>
 void json_cases() {
   SCOPED_TRACE(
@@ -199,6 +205,7 @@ void json_cases() {
   ASSERT_TRUE(decode_document_into<R>(booleans, "[false,true]").is_ok());
   EXPECT_EQ(booleans.value(), (std::vector<bool>{false, true}));
 }
+
 TEST(CollectMatching, JsonArraysAndNestedEffects) {
   json_cases<json::SimpleReader>();
   json_cases<json::FastReader<>>();
@@ -218,17 +225,18 @@ void objects(std::string_view input, bool match) {
     EXPECT_EQ(value.fallback.value().values(), (std::vector<int>{1, 2}));
   }
 }
+
 template <class R>
 void object_cases() {
   SCOPED_TRACE(
       (std::same_as<R, json::SimpleReader> ? "SimpleReader" : "FastReader"));
-  objects<R, Object>("[{\"a\":1,\"b\":1}]", true);
-  objects<R, Object>("[{\"a\":1,\"b\":2}]", false);
-  objects<R, FixedObject>("[{\"a\":1,\"a\":1}]", true);
-  objects<R, FixedObject>("[{\"a\":1,\"b\":2}]", false);
-  objects<R, BothObject>("[{\"a\":1,\"a\":1}]", true);
-  objects<R, BothObject>("[{\"a\":1,\"a\":2}]", false);
-  for (const auto input : {"[{\"a\":1}]", "[{\"a\":1,\"a\":1,\"a\":1}]"}) {
+  objects<R, Object>(R"([{"a":1,"b":1}])", true);
+  objects<R, Object>(R"([{"a":1,"b":2}])", false);
+  objects<R, FixedObject>(R"([{"a":1,"a":1}])", true);
+  objects<R, FixedObject>(R"([{"a":1,"b":2}])", false);
+  objects<R, BothObject>(R"([{"a":1,"a":1}])", true);
+  objects<R, BothObject>(R"([{"a":1,"a":2}])", false);
+  for (const auto input : {"[{\"a\":1}]", R"([{"a":1,"a":1,"a":1}])"}) {
     Choices<FixedObject, PlainObject> value;
     EXPECT_EQ(decode_document_into<R>(value, input).code,
               ErrorCode::invalid_length);
@@ -240,6 +248,7 @@ void object_cases() {
   EXPECT_EQ(decode_document_into<R>(empty, "[{\"a\":1}]").code,
             ErrorCode::invalid_length);
 }
+
 TEST(CollectMatching, JsonObjectsMatchKeysValuesAndBoth) {
   object_cases<json::SimpleReader>();
   object_cases<json::FastReader<>>();
@@ -250,14 +259,16 @@ void roundtrip() {
   struct Input {
     Entry<Key<"items">, Plain> items;
   } input;
+
   struct Output {
-    Try<Entry<Value<key | match::predicate<[](std::string_view text) {
+    Try<Entry<Value<key | match::predicate<[](std::string_view text) -> auto {
                       return text == "items";
                     }>>,
               Dynamic>>
         first;
     Try<Entry<Value<key>, Plain>> fallback;
   };
+
   for (const auto& values : {std::vector<int>{1, 1}, std::vector<int>{1, 2}}) {
     *input.items = values;
     std::string encoded;
@@ -271,6 +282,7 @@ void roundtrip() {
       EXPECT_EQ(*output.fallback, values);
   }
 }
+
 TEST(CollectMatching, ObjectRootRoundtripsAcrossFormats) {
   roundtrip<json::SimpleReader, json::CompactWriter<>>();
   roundtrip<json::FastReader<>, json::CompactWriter<>>();
@@ -278,4 +290,5 @@ TEST(CollectMatching, ObjectRootRoundtripsAcrossFormats) {
   roundtrip<bson::Reader<>, bson::Writer<>>();
   roundtrip<toml::Reader<>, toml::Writer<>>();
 }
+
 }  // namespace

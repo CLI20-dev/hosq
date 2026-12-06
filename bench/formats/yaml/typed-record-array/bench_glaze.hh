@@ -22,12 +22,18 @@ inline void encode_glaze(const PlainDoc& doc, std::string& output) {
 
 struct Glaze {
   static auto prepare(const PlainDoc& doc) -> PlainDoc { return doc; }
-  static auto read(std::string_view input) -> PlainDoc { return decode_glaze(input); }
+
+  static auto read(std::string_view input) -> PlainDoc {
+    return decode_glaze(input);
+  }
+
   static auto make_buffer() -> std::string { return {}; }
+
   static void write(const PlainDoc& doc, std::string& output) {
     output.clear();
     encode_glaze(doc, output);
   }
+
   static auto bytes(const std::string& output) -> std::string_view {
     return output;
   }

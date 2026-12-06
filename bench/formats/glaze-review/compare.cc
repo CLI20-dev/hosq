@@ -7,12 +7,14 @@
 #include "formats/yaml.hh"
 
 namespace review {
+
 template <class... Formats, class Run>
 bool Dispatch(std::string_view name, Run&& run) {
   return (
       (name == Formats::kName && (run.template operator()<Formats>(), true)) ||
       ...);
 }
+
 }  // namespace review
 
 int main(int argc, char** argv) {

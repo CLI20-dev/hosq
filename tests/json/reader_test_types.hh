@@ -2,8 +2,8 @@
 
 #include <gtest/gtest.h>
 
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
 
 namespace hosq::test {
 

@@ -16,7 +16,13 @@
 #include <vector>
 
 #include "hosq/hosq.hh"
+
+// This workload also builds against revisions predating the format directory.
+#if __has_include("hosq/format/json/reader.hh")
+#include "hosq/format/json/reader.hh"
+#else
 #include "hosq/json/reader.hh"
+#endif
 
 // Workload definitions require HOSQ declarations above.
 #include "all_fields.inc"
@@ -36,6 +42,7 @@ void print_checksum(const T& value) {
     for (auto v : value) std::cout << v << ',';
   }
 }
+
 std::uint64_t input_hash(std::string_view s) {
   std::uint64_t h = 14695981039346656037ULL;
   for (unsigned char c : s) {
@@ -44,6 +51,7 @@ std::uint64_t input_hash(std::string_view s) {
   }
   return h;
 }
+
 int main(int argc, char** argv) {
   bool verify = argc == 2 && std::string_view(argv[1]) == "--verify-only";
   std::cout << "id_only bytes=" << id_only::input.size()

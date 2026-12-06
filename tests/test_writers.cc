@@ -14,25 +14,28 @@
 #include <variant>
 #include <vector>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
+#include "hosq/format/toml/reader.hh"
+#include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
-#include "hosq/toml/reader.hh"
-#include "hosq/toml/writer.hh"
 
 namespace {
+
 struct CountingJsonWriter : hosq::json::CompactWriter<> {
   using CompactWriter::CompactWriter;
   std::size_t scalar_writes = 0;
+
   auto write(const hosq::WriteRequest& request) -> buffer_type {
     if (request.type == hosq::TokenType::Scalar) ++scalar_writes;
     return CompactWriter::write(request);
   }
 };
+
 }  // namespace
 
 template <>
@@ -40,6 +43,7 @@ struct hosq::WriterTraits<CountingJsonWriter>
     : hosq::WriterTraits<hosq::json::CompactWriter<>> {};
 
 namespace hosq::ext {
+
 template <>
 struct EncodePipeline<json::CompactWriter<73>,
                       std::remove_cv_t<decltype(encode::value)>>
@@ -61,35 +65,43 @@ struct EncodeValue<msgpack::Writer<7, 4096>> {
     return false;
   }
 };
+
 }  // namespace hosq::ext
 
 namespace {
+
 using namespace hosq;
 using EC = ErrorCode;
 using TT = TokenType;
-std::string octets(std::initializer_list<unsigned> list) {
+
+auto octets(std::initializer_list<unsigned> list) -> std::string {
   std::string out;
   for (auto v : list) out += static_cast<char>(v);
   return out;
 }
-std::string little(std::uint64_t value, unsigned n = 4) {
+
+auto little(std::uint64_t value, unsigned n = 4) -> std::string {
   std::string out;
   for (unsigned i = 0; i < n; ++i) out += static_cast<char>(value >> (8 * i));
   return out;
 }
-std::string document(std::string body) {
+
+auto document(std::string body) -> std::string {
   return little(body.size() + 5) + body + '\0';
 }
-std::string member(unsigned type, std::string key, std::string payload) {
+
+auto member(unsigned type, std::string key, std::string payload) -> std::string {
   return static_cast<char>(type) + key + '\0' + payload;
 }
+
 template <class W>
-bool token(W& writer, TT type) {
+auto token(W& writer, TT type) -> bool {
   (void)writer.write({0, type, 0});
   return writer.error().is_ok();
 }
+
 template <class R>
-Error valid(std::string_view bytes) {
+auto valid(std::string_view bytes) -> Error {
   R r;
   typename R::state_type s;
   r.reset(s, bytes);
@@ -97,10 +109,12 @@ Error valid(std::string_view bytes) {
     if (s.token.type == TT::End) break;
   return r.error(s);
 }
+
 template <class T>
 struct Slot {
   template <class Input>
   using storage_type = T;
+
   template <class Context>
   void operator()(Context&) const {}
 };
@@ -109,6 +123,7 @@ using Leaf = Elem<step<Slot<T>>, encode::value>;
 template <class T>
 using Number =
     Elem<scan::scalar | decode::number<T> | store::assign, encode::value>;
+
 struct ReadOwned {
   template <class Context>
   auto operator()(const ScalarView& view, const Context& ctx) const
@@ -125,18 +140,22 @@ struct ReadOwned {
     return text;
   }
 };
+
 using Text = Elem<scan::scalar | step<ReadOwned> | store::assign, encode::value>;
 using Boolean =
     Elem<scan::scalar | decode::boolean | store::assign, encode::value>;
+
 struct Child {
   Try<Entry<Key<"n">, Number<int>>> n;
 };
+
 using ChildValue =
     Elem<scan::object | decode::to<Child> | store::assign, encode::value>;
 using Children =
     Elem<scan::array | decode::collect<scan::object | decode::to<Child>> |
              store::assign,
          encode::value>;
+
 struct Record {
   Try<Entry<Key<"n">, Number<int>>> n;
   Try<Entry<Key<"text">, Text>> text;
@@ -144,10 +163,12 @@ struct Record {
   Try<Entry<Key<"items">, Children>> items;
   Try<Entry<Key<"meta">, ChildValue>> meta;
 };
-Record sample() {
+
+auto sample() -> Record {
   Record r;
   *r.n = 42;
-  *r.text = std::string("a\n\"\\😀\0z", 11);
+  using namespace std::string_literals;
+  *r.text = "a\n\"\\😀\0z\0"s;
   *r.ok = true;
   r.items->resize(2);
   *(*r.items)[0].n = 1;
@@ -155,6 +176,7 @@ Record sample() {
   *r.meta->n = -7;
   return r;
 }
+
 template <class W, class R>
 void roundtrip(const Record& original = sample()) {
   std::string output;
@@ -170,11 +192,13 @@ void roundtrip(const Record& original = sample()) {
   EXPECT_EQ(*(*decoded.items)[1].n, 2);
   EXPECT_EQ(*decoded.meta->n, -7);
 }
+
 TEST(EncodeFormats, SameSchemaRoundTripsAllNewWriters) {
   roundtrip<msgpack::Writer<>, msgpack::Reader<>>();
   roundtrip<bson::Writer<>, bson::Reader<>>();
   roundtrip<toml::Writer<>, toml::Reader<>>();
 }
+
 TEST(EncodeFormats, JsonSchemaRoundTrip) {
   auto original = sample();
   *original.text = "日本語";
@@ -191,8 +215,9 @@ auto expect_wire(const T& value, const std::string& expected) -> void {
 
 TEST(EncodeFormats, DerivedJsonWriterReceivesConstantKeyAndStringValue) {
   struct Fields {
-    types::String<"name"> name;
+    hosq::Field<"name", types::String> name;
   } fields;
+
   *fields.name = "value";
   std::string output;
   CountingJsonWriter writer(output);
@@ -202,7 +227,7 @@ TEST(EncodeFormats, DerivedJsonWriterReceivesConstantKeyAndStringValue) {
 }
 
 TEST(EncodeFormats, CompactWriterBorrowsOwnedStringEvenWhenItIsTheOutput) {
-  types::value::String field;
+  types::String field;
   field.value() = std::string(120, 'a') + "\n";
   const auto original = field.value();
   json::CompactWriter writer(field.value());
@@ -212,9 +237,10 @@ TEST(EncodeFormats, CompactWriterBorrowsOwnedStringEvenWhenItIsTheOutput) {
 
 TEST(EncodeFormats, DerivedJsonWriterReceivesFormattedLiterals) {
   struct Row {
-    types::Int64<"n"> n;
-    types::Bool<"b"> b;
+    hosq::Field<"n", types::Int64> n;
+    hosq::Field<"b", types::Bool> b;
   } row;
+
   *row.n = -42;
   *row.b = true;
   std::string output;
@@ -229,20 +255,20 @@ TEST(EncodeFormats, JsonRealPreservesShortestNotationAndTheRealTag) {
                              1000000.5, 0x1p53 - 1.0, 0x1p53, 0x1p53 + 2.0, 1e23,
                              1e-6, std::numeric_limits<double>::denorm_min(),
                              std::numeric_limits<double>::max()}) {
-    std::array<char, 128> digits;
+    std::array<char, 128> digits{};
     const auto result =
         std::to_chars(digits.data(), digits.data() + digits.size(), value);
     ASSERT_EQ(result.ec, std::errc{});
     std::string expected(digits.data(), result.ptr);
     if (expected.find_first_of(".eE") == expected.npos) expected += ".0";
-    types::value::Float64 field;
+    types::Float64 field;
     field.value() = value;
     expect_wire<json::CompactWriter<>>(field, expected);
   }
 }
 
 TEST(EncodeFormats, NumericArraysWriteDecimalNumbersAndArraySeparators) {
-  using namespace types::value;
+  using namespace types;
   Array<Int64> signed_values;
   signed_values.value() = {INT64_MIN, 0, INT64_MAX};
   expect_wire<json::CompactWriter<>>(
@@ -282,13 +308,13 @@ TEST(EncodeFormats, NumericArraysWriteDecimalNumbersAndArraySeparators) {
 }
 
 TEST(EncodeFormats, FractionArraysPreserveShortestBytesAtRoundingBoundaries) {
-  types::value::Array<types::value::Float64> numbers;
+  types::Array<types::Float64> numbers;
   std::string expected = "[";
-  auto append_neighborhood = [&](double center) {
+  auto append_neighborhood = [&](double center) -> auto {
     for (double value : {std::nextafter(center, 0.0), center,
                          std::nextafter(center, INFINITY)}) {
       for (double number : {value, -value}) {
-        std::array<char, 64> buffer;
+        std::array<char, 64> buffer{};
         const auto result =
             std::to_chars(buffer.data(), buffer.data() + buffer.size(), number);
         ASSERT_EQ(result.ec, std::errc{});
@@ -318,7 +344,7 @@ TEST(EncodeFormats, NonfiniteArrayElementsPreserveTheWrittenPrefix) {
                      -std::numeric_limits<double>::infinity(),
                      std::numeric_limits<double>::quiet_NaN()}) {
     for (std::size_t valid_count : {0u, 1u, 2048u}) {
-      types::value::Array<types::value::Float64> values;
+      types::Array<types::Float64> values;
       values.value().assign(valid_count, 0.5);
       values.value().push_back(bad);
       values.value().push_back(1.0);
@@ -340,11 +366,11 @@ TEST(EncodeFormats, NonfiniteArrayElementsPreserveTheWrittenPrefix) {
 TEST(EncodeFormats, NumericArraysHonorElementPipelinesAndDerivedWriters) {
   using Adjusted =
       Elem<step<Slot<int>>,
-           Pipeline<[](int n) { return n + 10; }>{} | encode::value>;
-  types::value::Array<Adjusted> adjusted;
+           Pipeline<[](int n) -> auto { return n + 10; }>{} | encode::value>;
+  types::Array<Adjusted> adjusted;
   adjusted.value() = {-4, 2};
   expect_wire<json::CompactWriter<>>(adjusted, "[6,12]");
-  types::value::Array<types::value::Uint32> plain;
+  types::Array<types::Uint32> plain;
   plain.value() = {4, 2};
   std::string output;
   CountingJsonWriter writer(output);
@@ -352,16 +378,17 @@ TEST(EncodeFormats, NumericArraysHonorElementPipelinesAndDerivedWriters) {
   EXPECT_EQ(output, "[4,2]");
   EXPECT_EQ(writer.scalar_writes, 2u);
 
-  types::value::Array<types::value::Float64> reals;
+  types::Array<types::Float64> reals;
   reals.value() = {-1.0, 2.5};
   expect_wire<json::CompactWriter<73>>(reals, "[0.0,3.5]");
 }
 
 TEST(EncodeFormats, MixedRealRecordArraysPreserveBytesAndErrors) {
   struct Row {
-    types::Array<"samples", types::value::Float64> samples;
-    types::Array<"small", types::value::Float32> small;
+    hosq::Optional<"samples", types::Array<types::Float64>> samples;
+    hosq::Optional<"small", types::Array<types::Float32>> small;
   };
+
   static_assert(json::compact_detail::is_record<json::CompactWriter<>, Row>());
   static_assert(!json::compact_detail::is_record<toml::Writer<>, Row>());
   Leaf<std::vector<Row>> rows;
@@ -371,7 +398,7 @@ TEST(EncodeFormats, MixedRealRecordArraysPreserveBytesAndErrors) {
                     std::numeric_limits<double>::denorm_min()};
     *row.small = {0.0f, -2.5f, 0.1f};
   }
-  auto compare = [&](EC expected) {
+  auto compare = [&](EC expected) -> auto {
     std::string ordinary = "prefix", batch = ordinary;
     json::CompactWriter ref(ordinary), actual(batch);
     ASSERT_TRUE(token(ref, TT::ArrayBegin));
@@ -403,13 +430,14 @@ TEST(EncodeFormats, MixedRealRecordArraysPreserveBytesAndErrors) {
 
 TEST(EncodeFormats, RecordArrayCanAppendToAStringInALaterRow) {
   struct Row {
-    types::String<"name"> name;
+    hosq::Field<"name", types::String> name;
   };
+
   Leaf<std::vector<Row>> rows;
   rows.value().resize(2);
   *rows.value()[0].name = std::string(150, 'x');
   *rows.value()[1].name = "tail";
-  auto& output = **rows.value()[1].name;
+  auto& output = *rows.value()[1].name;
   json::CompactWriter writer(output);
   ASSERT_TRUE(encode_into(rows, writer));
   EXPECT_EQ(output, R"(tail[{"name":")" + std::string(150, 'x') +
@@ -418,11 +446,12 @@ TEST(EncodeFormats, RecordArrayCanAppendToAStringInALaterRow) {
 
 TEST(EncodeFormats, PlainRecordArraysMatchTokenWritesAcrossFallbacks) {
   struct Row {
-    types::Uint64<"id"> id;
-    types::String<"name"> name;
-    types::Float64<"score"> score;
-    types::Bool<"ok"> ok;
+    hosq::Field<"id", types::Uint64> id;
+    hosq::Optional<"name", types::String> name;
+    hosq::Field<"score", types::Float64> score;
+    hosq::Field<"ok", types::Bool> ok;
   };
+
   Leaf<std::vector<Row>> rows;
   rows.value().resize(130);
   for (std::size_t i = 0; i < rows.value().size(); ++i) {
@@ -432,7 +461,7 @@ TEST(EncodeFormats, PlainRecordArraysMatchTokenWritesAcrossFallbacks) {
     *row.score = 0.125;
     *row.ok = false;
   }
-  auto compare = [&](EC expected) {
+  auto compare = [&](EC expected) -> auto {
     std::string tokens = "prefix", output = "prefix";
     json::CompactWriter reference(tokens), writer(output);
     ASSERT_TRUE(token(reference, TT::ArrayBegin));
@@ -481,9 +510,11 @@ struct IncrementStoredField {
 TEST(EncodeFormats, RecordArraySnapshotsRowsWithMutableCustomFieldPipelines) {
   using Field =
       Elem<step<Slot<int>>, step<IncrementStoredField> | encode::value>;
+
   struct Row {
     Entry<Key<"n">, Field> n;
   };
+
   Leaf<std::vector<Row>> rows;
   rows.value().resize(1);
   *rows.value()[0].n = 41;
@@ -494,7 +525,7 @@ TEST(EncodeFormats, RecordArraySnapshotsRowsWithMutableCustomFieldPipelines) {
 TEST(EncodeFormats, CompactWriterEscapesAtBlockBoundaries) {
   for (std::size_t i = 0; i < 40; ++i) {
     const std::string prefix(i, 'a');
-    types::value::String field;
+    types::String field;
     field.value() = prefix + "日\n" + prefix + "\x7f" + prefix + "\"" + prefix;
     expect_wire<json::CompactWriter<>>(field, '"' + prefix + R"(日\n)" + prefix +
                                                   R"(\u007f)" + prefix +
@@ -503,15 +534,15 @@ TEST(EncodeFormats, CompactWriterEscapesAtBlockBoundaries) {
 }
 
 struct StringRow {
-  types::String<"a"> a;
-  types::String<"b"> b;
+  hosq::Field<"a", types::String> a;
+  hosq::Field<"b", types::String> b;
 };
 
 TEST(EncodeFormats, RecordStringsKeepEveryByteAcrossBlockBoundaries) {
   Leaf<std::vector<StringRow>> rows;
   std::string expected = "[";
   auto add = [&](std::string a, std::string b, const std::string& escaped_a,
-                 const std::string& escaped_b) {
+                 const std::string& escaped_b) -> auto {
     if (!rows.value().empty()) expected += ',';
     expected += R"({"a":")" + escaped_a + R"(","b":")" + escaped_b + R"("})";
     auto& row = rows.value().emplace_back();
@@ -593,10 +624,11 @@ TEST(EncodeFormats, InvalidUtf8InEitherRecordStringPreservesTheTokenPrefix) {
 
 TEST(EncodeFormats, CompactWriterPreservesEscapesInConstantKeysAndValues) {
   struct Fields {
-    types::String<""> empty;
-    types::String<"a\0b"> nul;
-    types::String<"\x7f日本語\n\"\\"> escaped;
+    hosq::Field<"", types::String> empty;
+    hosq::Field<"a\0b", types::String> nul;
+    hosq::Field<"\x7f日本語\n\"\\", types::String> escaped;
   } fields;
+
   *fields.empty = "";
   *fields.nul = std::string("\x01\b\t\n\f\r\0", 7);
   *fields.escaped = "日本語/\x7f";
@@ -631,10 +663,9 @@ TEST(EncodeFormats, InvalidUtf8AfterEscapeWritesNoKeyOrValuePrefix) {
 
 TEST(EncodeFormats, OmitAbsentDistinguishesMissingNullAndFalse) {
   using Nullable = Leaf<std::variant<std::nullptr_t, bool>>;
+
   struct Patch {
-    types::Field<"x", types::value::Optional<Nullable>,
-                 types::allow_missing | types::omit_absent>
-        x;
+    hosq::Optional<"x", Nullable> x;
   } patch;
 
   expect_wire<json::CompactWriter<>>(patch, "{}");
@@ -672,11 +703,13 @@ TEST(EncodeFormats, SemanticPipelineWorksWithExistingJsonWriter) {
   ASSERT_TRUE(encode_into(text, sw));
   EXPECT_EQ(strings, "\"a\\n\\\"\\\\\"");
 }
+
 TEST(EncodeFormats, ElemTupleAndTryElemTupleUseExistingArraySchema) {
   struct Pair {
     Number<int> a;
     Number<int> b;
   };
+
   Pair pair;
   pair.a.value() = 1;
   pair.b.value() = 2;
@@ -684,10 +717,12 @@ TEST(EncodeFormats, ElemTupleAndTryElemTupleUseExistingArraySchema) {
   msgpack::Writer writer(out);
   ASSERT_TRUE(encode_into(pair, writer));
   EXPECT_EQ(out, octets({0x92, 1, 2}));
+
   struct Tried {
     Try<Number<int>> a;
     Try<Number<int>> b;
   };
+
   Tried tried;
   tried.a.value() = 3;
   tried.b.value() = 4;
@@ -696,6 +731,7 @@ TEST(EncodeFormats, ElemTupleAndTryElemTupleUseExistingArraySchema) {
   ASSERT_TRUE(encode_into(tried, tw));
   EXPECT_EQ(second, octets({0x92, 3, 4}));
 }
+
 TEST(MessagePackWriter, IntegerWidthTransitionsMatchSpecification) {
   const std::vector<std::pair<std::uint64_t, std::string>> unsigned_cases{
       {0, octets({0})},
@@ -736,6 +772,7 @@ TEST(MessagePackWriter, IntegerWidthTransitionsMatchSpecification) {
     EXPECT_EQ(out, expected);
   }
 }
+
 TEST(MessagePackWriter, FloatBooleanNilAndBinaryHaveDistinctWireTypes) {
   std::string out;
   msgpack::Writer w(out);
@@ -754,6 +791,7 @@ TEST(MessagePackWriter, FloatBooleanNilAndBinaryHaveDistinctWireTypes) {
                          0xc2, 0xc0, 0xc4, 2,    0, 255}));
   EXPECT_TRUE(valid<msgpack::Reader<>>(out).is_ok());
 }
+
 TEST(MessagePackWriter, StringLengthTransitionsMatchSpecification) {
   for (auto n : {0u, 31u, 32u, 255u, 256u, 65535u, 65536u}) {
     std::string out;
@@ -773,6 +811,7 @@ TEST(MessagePackWriter, StringLengthTransitionsMatchSpecification) {
     EXPECT_TRUE(valid<msgpack::Reader<>>(out).is_ok());
   }
 }
+
 TEST(MessagePackWriter, ArrayCountTransitionsAndNestedBackpatching) {
   for (auto n : {0u, 15u, 16u, 65535u, 65536u}) {
     std::string out;
@@ -802,6 +841,7 @@ TEST(MessagePackWriter, ArrayCountTransitionsAndNestedBackpatching) {
                      octets({0xdc, 0, 16, 0,  1,  2,  3,  4,  5,  6,
                              7,    8, 9,  10, 11, 12, 13, 14, 15, 42}));
 }
+
 TEST(MessagePackWriter, MapCountsContainerKeysAndExtensions) {
   for (auto n : {0u, 15u, 16u}) {
     std::string out;
@@ -837,6 +877,7 @@ TEST(MessagePackWriter, MapCountsContainerKeysAndExtensions) {
     if (n == 4) EXPECT_EQ(encoded, octets({0xd6, 7}) + payload);
   }
 }
+
 TEST(BsonWriter, KnownHelloWorldEncodingAndIntegerTypes) {
   std::string out;
   bson::Writer w(out);
@@ -862,6 +903,7 @@ TEST(BsonWriter, KnownHelloWorldEncodingAndIntegerTypes) {
                               member(18, "l", little(42, 8)) +
                               member(18, "u", little(0xffffffff, 8))));
 }
+
 TEST(BsonWriter, NestedArrayIndexesAndScalarPayloadSizes) {
   std::string out;
   bson::Writer w(out);
@@ -890,6 +932,7 @@ TEST(BsonWriter, NestedArrayIndexesAndScalarPayloadSizes) {
                           member(5, "bin", little(2) + octets({0, 0, 255}))));
   EXPECT_TRUE(valid<bson::Reader<>>(out).is_ok());
 }
+
 TEST(BsonWriter, RootKeyAndUint64ConstraintsAreErrors) {
   std::string out;
   bson::Writer w(out);
@@ -911,6 +954,7 @@ TEST(BsonWriter, RootKeyAndUint64ConstraintsAreErrors) {
   EXPECT_FALSE(rw.write_number(std::numeric_limits<std::uint64_t>::max()));
   EXPECT_EQ(rw.error().code, EC::out_of_range);
 }
+
 TEST(TomlWriter, QuotesKeysStringsAndPreservesFloatType) {
   std::string out;
   toml::Writer w(out);
@@ -927,6 +971,7 @@ TEST(TomlWriter, QuotesKeysStringsAndPreservesFloatType) {
             "\"a.b\\n\\\"\" = \"x\\n\\\"\\\\\"\n\"f\" = 1.0\n\"z\" = -0.0\n");
   EXPECT_TRUE(valid<toml::Reader<>>(out).is_ok());
 }
+
 TEST(TomlWriter, InlineTablesAndArraysOfTablesAreEquivalentValues) {
   Record data = sample();
   *data.text = "plain";
@@ -946,6 +991,7 @@ TEST(TomlWriter, InlineTablesAndArraysOfTablesAreEquivalentValues) {
   EXPECT_NE(second.find("\"items\" = [{\"n\" = 1}, {\"n\" = 2}]"),
             std::string::npos);
 }
+
 TEST(TomlWriter, DuplicateKeysNullBinaryAndRootArraysAreRejected) {
   std::string out;
   toml::Writer w(out);
@@ -973,6 +1019,7 @@ TEST(TomlWriter, DuplicateKeysNullBinaryAndRootArraysAreRejected) {
   EXPECT_FALSE(rw.write_number(std::numeric_limits<std::uint64_t>::max()));
   EXPECT_EQ(rw.error().code, EC::out_of_range);
 }
+
 TEST(EncodeFormats, NonFiniteAndExtremeFloatRoundTrips) {
   for (double value : {0.1, -0.0, std::numeric_limits<double>::denorm_min(),
                        std::numeric_limits<double>::max(),
@@ -982,9 +1029,10 @@ TEST(EncodeFormats, NonFiniteAndExtremeFloatRoundTrips) {
     struct FloatDoc {
       Try<Entry<Key<"x">, Number<double>>> x;
     };
+
     FloatDoc doc;
     *doc.x = value;
-    auto verify = [&]<class W, class R>() {
+    auto verify = [&]<class W, class R>() -> auto {
       std::string out;
       W writer(out);
       ASSERT_TRUE(encode_into(doc, writer));
@@ -1002,6 +1050,7 @@ TEST(EncodeFormats, NonFiniteAndExtremeFloatRoundTrips) {
     verify.template operator()<toml::Writer<>, toml::Reader<>>();
   }
 }
+
 TEST(EncodeFormats, OptionalVariantAndMapStorageAreExplicit) {
   Leaf<std::optional<int>> value;
   std::string out;
@@ -1039,6 +1088,7 @@ TEST(EncodeFormats, OptionalVariantAndMapStorageAreExplicit) {
   EXPECT_FALSE(ext::EncodeValue<decltype(uw)>{}(scratch, uw));
   EXPECT_EQ(uw.error().code, EC::unsupported_type);
 }
+
 template <class W>
 void state_checks() {
   std::string out;
@@ -1065,15 +1115,17 @@ void state_checks() {
   EXPECT_FALSE(fw.write_string("later"));
   EXPECT_EQ(fw.error().code, EC::invalid_state);
 }
+
 TEST(EncodeFormats, WriterStateAndFirstErrorAreRetained) {
   state_checks<msgpack::Writer<>>();
   state_checks<bson::Writer<>>();
   state_checks<toml::Writer<>>();
 }
+
 TEST(EncodeFormats, StringReservationLengthAndCommitAreChecked) {
   std::string out;
   msgpack::Writer w(out);
-  auto buffer = w.write({3, TT::Scalar, 1});
+  auto buffer = w.write({.length = 3, .type = TT::Scalar, .context = 1});
   ASSERT_EQ(buffer.size(), 3u);
   buffer[0] = 'a';
   buffer[1] = 'b';
@@ -1082,22 +1134,23 @@ TEST(EncodeFormats, StringReservationLengthAndCommitAreChecked) {
   EXPECT_EQ(out, octets({0xa2}) + "ab");
   std::string bad;
   msgpack::Writer bw(bad);
-  (void)bw.write({2, TT::Scalar, 1});
+  (void)bw.write({.length = 2, .type = TT::Scalar, .context = 1});
   EXPECT_FALSE(bw.commit(3));
   EXPECT_EQ(bw.error().code, EC::invalid_state);
   std::string number;
   msgpack::Writer nw(number);
-  (void)nw.write({2, TT::Scalar, 2});
+  (void)nw.write({.length = 2, .type = TT::Scalar, .context = 2});
   EXPECT_EQ(nw.error().code, EC::invalid_token);
   std::string huge;
   bson::Writer hw(huge);
-  (void)hw.write({0x7fffffffULL, TT::Scalar, 1});
+  (void)hw.write({.length = 0x7fffffffULL, .type = TT::Scalar, .context = 1});
   EXPECT_EQ(hw.error().code, EC::output_too_large);
   std::string larger;
   msgpack::Writer lw(larger);
-  (void)lw.write({0x100000000ULL, TT::Scalar, 1});
+  (void)lw.write({.length = 0x100000000ULL, .type = TT::Scalar, .context = 1});
   EXPECT_EQ(lw.error().code, EC::output_too_large);
 }
+
 TEST(EncodeFormats, DepthOutputAndUtf8LimitsAreChecked) {
   std::string out;
   msgpack::Writer<1> w(out);
@@ -1133,7 +1186,7 @@ TEST(EncodeFormats, DepthOutputAndUtf8LimitsAreChecked) {
   EXPECT_FALSE(textlimit.write_string("long key"));
   EXPECT_EQ(textlimit.error().code, EC::output_too_large);
   const auto invalid = octets({0xc0, 0xaf});
-  auto check = [&]<class W>() {
+  auto check = [&]<class W>() -> auto {
     std::string bytes;
     W writer(bytes);
     ASSERT_TRUE(token(writer, TT::ObjectBegin));
@@ -1144,6 +1197,7 @@ TEST(EncodeFormats, DepthOutputAndUtf8LimitsAreChecked) {
   check.template operator()<bson::Writer<>>();
   check.template operator()<toml::Writer<>>();
 }
+
 TEST(EncodeFormats, AliasedStringInputsRemainSafeDuringOutputGrowth) {
   std::string out = std::string(100, 'a');
   msgpack::Writer w(out);
@@ -1160,10 +1214,12 @@ TEST(EncodeFormats, AliasedStringInputsRemainSafeDuringOutputGrowth) {
   ASSERT_TRUE(token(bw, TT::End));
   EXPECT_EQ(body, document(member(2, "x", little(old.size() + 1) + old + '\0')));
 }
+
 TEST(EncodeFormats, UnsupportedValuesAndPrecisionLossAreErrors) {
   struct Unknown {
     int n = 1;
   };
+
   Leaf<Unknown> value;
   std::string out;
   msgpack::Writer w(out);
@@ -1184,15 +1240,18 @@ TEST(EncodeFormats, UnsupportedValuesAndPrecisionLossAreErrors) {
     EXPECT_EQ(lw.error().code, EC::out_of_range);
   }
 }
+
 TEST(EncodeFormats, ReaderOnlyNoopFieldsCannotSilentlyShiftMemberValues) {
   using ReaderOnly =
       Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>;
+
   struct Only {
     Try<Entry<Key<"a">, ReaderOnly>> a;
     Try<Entry<Key<"b">, ReaderOnly>> b;
   };
+
   Only value;
-  auto verify = [&]<class W>() {
+  auto verify = [&]<class W>() -> auto {
     std::string out;
     W writer(out);
     EXPECT_FALSE(encode_into(value, writer));
@@ -1202,6 +1261,7 @@ TEST(EncodeFormats, ReaderOnlyNoopFieldsCannotSilentlyShiftMemberValues) {
   verify.template operator()<bson::Writer<>>();
   verify.template operator()<toml::Writer<>>();
 }
+
 TEST(EncodeFormats, EmptyBinaryAndInitialOutputLimitsAreChecked) {
   std::string out;
   msgpack::Writer writer(out);
@@ -1213,9 +1273,10 @@ TEST(EncodeFormats, EmptyBinaryAndInitialOutputLimitsAreChecked) {
   EXPECT_EQ(limited.error().code, EC::output_too_large);
   std::string data;
   bson::Writer bw(data);
-  (void)bw.write({0x7ffffffeULL, TT::Scalar, 1});
+  (void)bw.write({.length = 0x7ffffffeULL, .type = TT::Scalar, .context = 1});
   EXPECT_EQ(bw.error().code, EC::unsupported_type);
 }
+
 TEST(EncodeFormats, FailedWriterExtensionCannotReportEncodeSuccess) {
   Leaf<int> value;
   value.value() = 42;
@@ -1225,16 +1286,19 @@ TEST(EncodeFormats, FailedWriterExtensionCannotReportEncodeSuccess) {
   EXPECT_EQ(writer.error().code, EC::write_failed);
   EXPECT_TRUE(output.empty());
 }
+
 }  // namespace
 
 namespace {
-std::string fixture(std::string_view name) {
+
+auto fixture(std::string_view name) -> std::string {
   std::ifstream input(std::string(HOSQ_FIXTURE_DIR) + "/" + std::string(name),
                       std::ios::binary);
   if (!input)
     throw std::runtime_error("cannot open fixture: " + std::string(name));
   return {std::istreambuf_iterator<char>(input), {}};
 }
+
 void expect_fixture(const Record& value) {
   EXPECT_EQ(*value.n, 42);
   EXPECT_EQ(*value.text, "日本語");
@@ -1244,6 +1308,7 @@ void expect_fixture(const Record& value) {
   EXPECT_EQ(*(*value.items)[1].n, 2);
   EXPECT_EQ(*value.meta->n, -7);
 }
+
 template <class R, class W>
 void fixture_roundtrip(std::string_view name, std::string_view invalid) {
   const auto input = fixture(name);
@@ -1260,20 +1325,25 @@ void fixture_roundtrip(std::string_view name, std::string_view invalid) {
   const auto bad = fixture(invalid);
   EXPECT_FALSE(decode_into<R>(rejected, bad).is_ok());
 }
+
 TEST(FileSmoke, JsonDecodeEncodeDecode) {
   fixture_roundtrip<json::SimpleReader, json::CompactWriter<>>("record.json",
                                                                "invalid.json");
 }
+
 TEST(FileSmoke, MessagePackDecodeEncodeDecode) {
   fixture_roundtrip<msgpack::Reader<>, msgpack::Writer<>>("record.msgpack",
                                                           "invalid.msgpack");
 }
+
 TEST(FileSmoke, BsonDecodeEncodeDecode) {
   fixture_roundtrip<bson::Reader<>, bson::Writer<>>("record.bson",
                                                     "invalid.bson");
 }
+
 TEST(FileSmoke, TomlDecodeEncodeDecode) {
   fixture_roundtrip<toml::Reader<>, toml::Writer<>>("record.toml",
                                                     "invalid.toml");
 }
+
 }  // namespace

@@ -10,19 +10,25 @@
 #include "hosq/pipeline/store.hh"
 
 namespace input_view_test {
+
 // No JSON Reader or token type participates in this customization.
 struct BinaryWord {};
+
 using Bytes = std::span<const std::byte, 4>;
+
 struct Context {
   std::array<std::byte, 4> bytes{std::byte{0x12}, std::byte{0x34},
                                  std::byte{0x56}, std::byte{0x78}};
   unsigned materializations = 0;
   std::uint32_t output = 0;
+
   auto value() -> std::uint32_t& { return output; }
 };
+
 struct ScanWord {
   auto operator()(Context&) const -> BinaryWord { return {}; }
 };
+
 struct ReadBigEndian {
   auto operator()(BinaryWord, Context& ctx) const -> std::uint32_t {
     std::uint32_t result = 0;
@@ -31,6 +37,7 @@ struct ReadBigEndian {
     return result;
   }
 };
+
 struct OrdinaryConsumer {
   template <class Input>
   auto operator()(Input bytes, Context&) const -> std::uint32_t {
@@ -38,9 +45,11 @@ struct OrdinaryConsumer {
     return std::to_integer<std::uint32_t>(bytes[0]);
   }
 };
+
 }  // namespace input_view_test
 
 namespace hosq::ext {
+
 template <>
 struct InputView<input_view_test::BinaryWord> {
   template <class Step, class Context>
@@ -59,9 +68,11 @@ struct InputView<input_view_test::BinaryWord> {
     }
   }
 };
+
 }  // namespace hosq::ext
 
 namespace {
+
 using namespace input_view_test;
 
 TEST(InputView, BinaryConsumerUsesTagAndAgreesWithStorageAnalysis) {
@@ -97,4 +108,5 @@ TEST(InputView, TerminalScanReturnsOrdinaryViewWithMatchingAnalysis) {
   EXPECT_EQ(bytes.size(), 4u);
   EXPECT_EQ(ctx.materializations, 1u);
 }
+
 }  // namespace

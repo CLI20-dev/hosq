@@ -5,20 +5,20 @@
 #include <variant>
 #include <vector>
 
-#include "hosq/bson/writer.hh"
-#include "hosq/cbor/writer.hh"
-#include "hosq/flexbuffers/writer.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/cbor/writer.hh"
+#include "hosq/format/flexbuffers/writer.hh"
+#include "hosq/format/json/dom.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/writer.hh"
+#include "hosq/format/toml/writer.hh"
+#include "hosq/format/yaml/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/dom.hh"
-#include "hosq/msgpack/writer.hh"
-#include "hosq/toml/writer.hh"
-#include "hosq/yaml/writer.hh"
 
 namespace {
+
 using namespace hosq;
 namespace t = hosq::types;
-namespace v = t::value;
 using P = PathSegment;
 
 template <class W, class S>
@@ -31,6 +31,7 @@ auto failure(const S& schema) -> Error {
 
 template <class W>
 class EncodePath : public testing::Test {};
+
 using Writers = testing::Types<json::CompactWriter<>, bson::Writer<>,
                                msgpack::Writer<>, toml::Writer<>, cbor::Writer<>,
                                flexbuffers::Writer<>, yaml::Writer<>>;
@@ -38,9 +39,11 @@ TYPED_TEST_SUITE(EncodePath, Writers);
 
 TYPED_TEST(EncodePath, NestedFieldsIndicesAndOwnedTextKeys) {
   struct Record {
-    t::Try<t::Mapping<"groups", v::String, v::Array<v::String>>> groups;
+    hosq::Try<hosq::Field<"groups", t::Mapping<t::String, t::Array<t::String>>>>
+        groups;
   } record;
-  auto& groups = (*record.groups).emplace();
+
+  auto& groups = *record.groups;
   groups.emplace_back("first", std::vector<std::string>{});
   groups.emplace_back(
       "private\n\"key",
@@ -57,7 +60,7 @@ TYPED_TEST(EncodePath, NestedFieldsIndicesAndOwnedTextKeys) {
 }
 
 TYPED_TEST(EncodePath, InvalidAndDuplicateKeysUseTheFailingOrdinal) {
-  v::Mapping<v::String, v::Int64> mapping;
+  t::Mapping<t::String, t::Int64> mapping;
   mapping->emplace_back("first", 10);
   mapping->emplace_back("secret\xff", 20);
   auto error = failure<TypeParam>(mapping);
@@ -72,13 +75,15 @@ TYPED_TEST(EncodePath, InvalidAndDuplicateKeysUseTheFailingOrdinal) {
 
 TYPED_TEST(EncodePath, DynamicEntriesTuplesAndStickyFirstFailure) {
   struct Pair {
-    v::Bool first;
-    v::Optional<v::String> second;
+    t::Bool first;
+    Elem<decode::optional<t::String> | store::assign, encode::value> second;
   };
+
   struct Record {
-    t::Int64<"id"> id;
-    Entry<v::String, Pair> entry;
+    hosq::Field<"id", t::Int64> id;
+    Entry<t::String, Pair> entry;
   } record;
+
   record.entry.key() = "";
   std::string output;
   TypeParam writer(output);
@@ -93,13 +98,14 @@ TYPED_TEST(EncodePath, DynamicEntriesTuplesAndStickyFirstFailure) {
 }
 
 using Value = std::variant<int, std::optional<int>>;
+
 TYPED_TEST(EncodePath, NativeContainersShareTheTypedTraversalLocations) {
   MappingValue<std::string, std::vector<Value>> paired;
   paired.emplace_back("name", std::vector<Value>{1, std::optional<int>{}});
   Map<std::vector<std::string>, std::vector<std::vector<Value>>> parallel;
   parallel.keys().emplace_back("name");
   parallel.values().push_back(paired.entries().front().second);
-  auto check = [](const auto& storage) {
+  auto check = [](const auto& storage) -> auto {
     std::string output;
     TypeParam writer(output);
     EXPECT_FALSE(ext::EncodeValue<TypeParam>{}(storage, writer));
@@ -114,21 +120,27 @@ struct MaskKey {
     return "public";
   }
 };
-using MaskedKey = Elem<v::String::decoder_type{}, step<MaskKey> | encode::value>;
+
+using MaskedKey = Elem<t::String::decoder_type{}, step<MaskKey> | encode::value>;
+
 TYPED_TEST(EncodePath, CustomKeyEncoderDoesNotExposeItsInput) {
-  v::Mapping<MaskedKey, v::Optional<v::String>> mapping;
+  t::Mapping<MaskedKey,
+             Elem<decode::optional<t::String> | store::assign, encode::value>>
+      mapping;
   mapping->emplace_back("private source", std::nullopt);
   EXPECT_EQ(failure<TypeParam>(mapping).path, (ErrorPath{P::key_at(0)}));
 }
 
 TEST(EncodeErrorPath, MessagePackCompoundKeyLocatesItsFailedElement) {
   struct Pair {
-    v::Int8 first;
-    v::Optional<v::Int8> second;
+    t::Int8 first;
+    Elem<decode::optional<t::Int8> | store::assign, encode::value> second;
   };
+
   struct Record {
-    Entry<Pair, v::Int8> entry;
+    Entry<Pair, t::Int8> entry;
   } record;
+
   auto error = failure<msgpack::Writer<>>(record);
   EXPECT_EQ(error.path, (ErrorPath{P::key_at(0), P::element(1)}));
   record.entry.key().second.value() = 2;
@@ -142,9 +154,11 @@ TEST(EncodeErrorPath, MessagePackCompoundKeyLocatesItsFailedElement) {
 
 TEST(EncodeErrorPath, JsonDomReplayComposesWithSchemaTraversal) {
   using Dom = Elem<decode::json_dom<> | store::assign, encode::json_dom>;
+
   struct Wrapper {
-    t::Field<"payload", Dom> payload;
+    hosq::Entry<hosq::Key<"payload">, Dom> payload;
   } wrapper;
+
   ASSERT_TRUE(
       wrapper.payload->assign(R"({"a":[0,{"secret":"unused"}]})").is_ok());
   auto error = failure<json::CompactWriter<3>>(wrapper);
@@ -154,29 +168,30 @@ TEST(EncodeErrorPath, JsonDomReplayComposesWithSchemaTraversal) {
 }
 
 TEST(EncodeErrorPath, FormattingOmitsFreeFormDetailAndEscapesArbitraryBytes) {
-  Error error{
-      ErrorCode::write_failed,
-      123,
-      "secret\r\ndetail",
-      {P::field(std::string_view{"x\\\0\x7f", 4}), P::key("\xff\xe2\x80\xa8")}};
+  Error error{.code = ErrorCode::write_failed,
+              .offset = 123,
+              .detail = "secret\r\ndetail",
+              .path = {P::field(std::string_view{"x\\\0\x7f", 4}),
+                       P::key("\xff\xe2\x80\xa8")}};
   EXPECT_EQ(format_encode_error(error, MappingKeyDisplay::name),
             R"($["x\\\x00\x7f"]["\xff\xe2\x80\xa8"]: write failed)");
 }
 
 TEST(EncodeErrorPath, RootErrorsHaveNoSegmentsAndSuccessSkipsLocationFactory) {
-  v::Optional<v::Int64> empty;
+  Elem<decode::optional<t::Int64> | store::assign, encode::value> empty;
   EXPECT_TRUE(failure<json::CompactWriter<>>(empty).path.empty());
   std::string output;
   msgpack::Writer writer(output);
   int calls = 0;
   ASSERT_TRUE(encode_at(
       writer,
-      [&] {
+      [&]() -> auto {
         ++calls;
         return P::element(0);
       },
-      [&] { return writer.write_number(1); }));
+      [&]() -> auto { return writer.write_number(1); }));
   EXPECT_EQ(calls, 0);
   EXPECT_TRUE(writer.error().path.empty());
 }
+
 }  // namespace

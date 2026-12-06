@@ -6,14 +6,16 @@
 #include <string>
 #include <vector>
 
-#include "hosq/bson/writer.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/writer.hh"
+#include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/msgpack/writer.hh"
-#include "hosq/toml/writer.hh"
 
 namespace {
+
 using namespace hosq;
+
 void result(std::string_view format, std::string_view name,
             std::string_view output) {
   constexpr char hex[] = "0123456789abcdef";
@@ -21,6 +23,7 @@ void result(std::string_view format, std::string_view name,
   for (unsigned char c : output) std::cout << hex[c >> 4] << hex[c & 15];
   std::cout << '\n';
 }
+
 template <class W>
 void token(W& writer, TokenType type) {
   (void)writer.write({0, type, 0});
@@ -29,18 +32,22 @@ void token(W& writer, TokenType type) {
     std::exit(2);
   }
 }
+
 template <class T>
 struct Storage {
   template <class Input>
   using storage_type = T;
+
   template <class Context>
   void operator()(Context&) const {}
 };
 template <class T>
 using Value = Elem<step<Storage<T>>, encode::value>;
+
 struct Child {
   Try<Entry<Key<"n">, Value<int>>> n;
 };
+
 struct Fixture {
   Try<Entry<Key<"n">, Value<int>>> n;
   Try<Entry<Key<"text">, Value<std::string>>> text;
@@ -50,6 +57,7 @@ struct Fixture {
   Try<Entry<Key<"edge">, Value<std::vector<std::int64_t>>>> edge;
   Try<Entry<Key<"floats">, Value<std::vector<double>>>> floats;
 };
+
 template <class W>
 void nested(std::string_view format) {
   Fixture value;
@@ -71,6 +79,7 @@ void nested(std::string_view format) {
   }
   result(format, "nested", output);
 }
+
 template <class W, class T>
 void number(std::string_view format, std::string name, T value,
             bool root = false) {
@@ -88,12 +97,14 @@ void number(std::string_view format, std::string name, T value,
   token(writer, TokenType::End);
   result(format, name, output);
 }
+
 std::string controls() {
   std::string out;
   for (int i = 0; i < 32; ++i) out += static_cast<char>(i);
   out += static_cast<char>(127);
   return out;
 }
+
 template <class W>
 void strings(std::string_view format) {
   for (const auto& [name, text] :
@@ -119,6 +130,7 @@ void strings(std::string_view format) {
   token(writer, TokenType::End);
   result(format, "weird-key", output);
 }
+
 template <class W>
 void document_numbers(std::string_view format) {
   number<W>(format, "i32:42", 42);
@@ -137,7 +149,9 @@ void document_numbers(std::string_view format) {
   number<W>(format, "f64:denorm", std::numeric_limits<double>::denorm_min());
   number<W>(format, "f64:max", std::numeric_limits<double>::max());
 }
+
 }  // namespace
+
 int main() {
   nested<msgpack::Writer<>>("msgpack");
   nested<bson::Writer<>>("bson");

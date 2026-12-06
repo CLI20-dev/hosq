@@ -14,6 +14,7 @@
 #endif
 
 namespace {
+
 #ifndef HOSQ_TEST_NO_STD_FLOAT_FROM_CHARS
 template <class T, bool Json = false>
 void compare(const std::string& text) {
@@ -31,6 +32,7 @@ void compare(const std::string& text) {
     EXPECT_EQ(std::signbit(expected), std::signbit(actual)) << text;
   }
 }
+
 TEST(NumberBackend, FromCharsContract) {
   for (const auto* text : {"",
                            "-",
@@ -105,7 +107,7 @@ void compare_integer(std::string_view text) {
 }
 
 TEST(NumberBackend, IntegerPrefixAndOverflowContract) {
-  auto check = [](std::string_view text) {
+  auto check = [](std::string_view text) -> auto {
     compare_integer<int8_t>(text);
     compare_integer<uint8_t>(text);
     compare_integer<int16_t>(text);
@@ -154,4 +156,5 @@ TEST(NumberBackend, IntegerPrefixAndOverflowContract) {
     check(text);
   }
 }
+
 }  // namespace

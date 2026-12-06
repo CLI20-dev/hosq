@@ -13,14 +13,17 @@
 #include <variant>
 #include <vector>
 
+#include "hosq/detail/byte_data.hh"
 #include "hosq/detail/compiler.hh"
 #include "hosq/detail/frame_stack.hh"
+#include "hosq/detail/type_traits.hh"
 #include "hosq/detail/utf8.hh"
 #include "hosq/detail/wire_integer.hh"
-#include "hosq/pipeline/decode.hh"
+#include "hosq/pipeline.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/scalar_codec.hh"
 #include "hosq/value_types.hh"
+#include "hosq/view.hh"
 
 namespace hosq::detail {
 
@@ -43,41 +46,37 @@ HOSQ_COLD_NOINLINE auto decode_binary_member_with_token_reader(
 #if (HOSQ_X86_AVX2_AVAILABLE ||                        \
      (defined(__aarch64__) && defined(__ARM_NEON))) && \
     defined(__cpp_lib_string_resize_and_overwrite)
-template <class Slot>
 #if defined(__aarch64__) && defined(__ARM_NEON)
 // Expose the freshly constructed string to libc++ so it can omit the
 // reallocation and old-buffer copy from resize_and_overwrite.
 [[gnu::flatten]]
 #endif
-[[gnu::noinline]] auto copy_new_binary_owned_string(Slot& slot,
-                                                    std::string_view input)
-    -> bool {
+[[gnu::noinline]] inline auto copy_new_binary_owned_string(
+    std::string& slot, std::string_view input) -> bool {
+  std::string decoded;
   bool valid = false;
 #if defined(__cpp_exceptions)
   try {
 #endif
-    slot.emplace().resize_and_overwrite(
-        input.size(), [&](char* out, std::size_t n) {
+    decoded.resize_and_overwrite(
+        input.size(), [&](char* out, std::size_t n) -> auto {
           valid = copy_valid_long_binary_utf8(input, out);
           return n;
         });
 #if defined(__cpp_exceptions)
   } catch (...) {
     // Preserve validation-before-allocation behavior if allocation fails.
-    slot.reset();
     if (!valid_binary_owned_utf8(input)) return false;
     throw;
   }
 #endif
-  if (!valid) slot.reset();
+  if (valid) slot = std::move(decoded);
   return valid;
 }
 #endif
 
-template <class Slot>
-inline auto read_new_binary_owned_string(Slot& slot, std::string_view input)
-    -> bool {
-  if (slot.has_value()) return false;
+inline auto read_new_binary_owned_string(std::string& slot,
+                                         std::string_view input) -> bool {
 #if (HOSQ_X86_AVX2_AVAILABLE ||                        \
      (defined(__aarch64__) && defined(__ARM_NEON))) && \
     defined(__cpp_lib_string_resize_and_overwrite)
@@ -86,7 +85,7 @@ inline auto read_new_binary_owned_string(Slot& slot, std::string_view input)
     return copy_new_binary_owned_string(slot, input);
 #endif
   if (!valid_binary_owned_utf8(input)) return false;
-  slot.emplace(input.data(), input.size());
+  slot.assign(input.data(), input.size());
   return true;
 }
 
@@ -103,25 +102,23 @@ enum class NativeContext : std::uint8_t {
 };
 using NativeScalar =
     std::variant<std::monostate, std::int64_t, std::uint64_t, double, bool>;
+
 struct NativeFrame {
-  TokenType end;
+  TokenType end{};
   bool key = true;
   std::uint8_t marker = 0;
   // A BSON document is at most INT32_MAX bytes, hence never that many items.
   std::uint32_t index = 0;
-  // CBOR/MessagePack count remaining items; BSON uses an absolute byte limit.
-  union {
-    std::uint64_t remaining;
-    std::size_t limit;
-  };
-  static constexpr auto counted(TokenType end, std::uint64_t n) -> NativeFrame {
-    return {.end = end, .remaining = n};
-  }
+
+  // Exclusive end of the current BSON document in the input.
+  std::size_t limit{};
+
   static constexpr auto bounded(TokenType end, std::size_t limit)
       -> NativeFrame {
     return {.end = end, .limit = limit};
   }
 };
+
 // Counted binary formats use the high bits for the map kind and key phase.
 // All-ones in the remaining field denotes an indefinite CBOR container.
 struct PackedCountedFrame {
@@ -131,33 +128,42 @@ struct PackedCountedFrame {
   static constexpr auto indefinite = std::numeric_limits<std::uint64_t>::max();
 
   std::uint64_t bits;
+
   static constexpr auto counted(TokenType end, std::uint64_t count)
       -> PackedCountedFrame {
     assert(count == indefinite || count < count_mask);
     return {(end == TokenType::ObjectEnd ? map_bit : 0) |
             (count == indefinite ? count_mask : count)};
   }
+
   [[nodiscard]] auto end() const noexcept -> TokenType {
     return (bits & map_bit) ? TokenType::ObjectEnd : TokenType::ArrayEnd;
   }
+
   [[nodiscard]] auto count() const noexcept -> std::uint64_t {
     return bits & count_mask;
   }
+
   [[nodiscard]] auto remaining() const noexcept -> std::uint64_t {
     const auto n = count();
     return n == count_mask ? indefinite : n;
   }
+
   auto set_remaining(std::uint64_t count) noexcept -> void {
     assert(count < count_mask);
     bits = (bits & ~count_mask) | count;
   }
+
   // Only nonempty definite frames reach here, so no borrow touches the flags.
   auto consume() noexcept -> void { --bits; }
+
   [[nodiscard]] auto key() const noexcept -> bool {
     return (bits & value_bit) == 0;
   }
+
   auto toggle_key() noexcept -> void { bits ^= value_bit; }
 };
+
 static_assert(sizeof(PackedCountedFrame) == sizeof(std::uint64_t));
 
 template <class Frames>
@@ -166,23 +172,26 @@ struct BasicNativeState {
   std::size_t pos = 0;
   bool started = false;
   Frames frames;
-  Token token{0, 0, TokenType::End, 0};
+  Token token{.offset = 0, .length = 0, .type = TokenType::End, .context = 0};
   NativeScalar scalar;
   std::uint8_t binary_subtype = 0;
   std::uint8_t scalar_marker = 0;
   mutable ErrorInfo failure = ErrorInfo::ok();
+
   struct Checkpoint {
-    std::size_t pos;
-    bool started;
+    std::size_t pos{};
+    bool started{};
     Frames frames;
-    Token token;
+    Token token{};
     NativeScalar scalar;
-    std::uint8_t binary_subtype;
-    std::uint8_t scalar_marker;
+    std::uint8_t binary_subtype{};
+    std::uint8_t scalar_marker{};
   };
+
   auto checkpoint() const -> Checkpoint {
     return {pos, started, frames, token, scalar, binary_subtype, scalar_marker};
   }
+
   void rollback(Checkpoint c) {
     pos = c.pos;
     started = c.started;
@@ -193,6 +202,7 @@ struct BasicNativeState {
     scalar_marker = c.scalar_marker;
   }
 };
+
 struct NativeState : BasicNativeState<std::vector<NativeFrame>> {};
 
 template <class State>
@@ -200,32 +210,39 @@ struct BasicNativeReaderAccess {
   using input_type = std::string_view;
   using state_type = State;
   using native_reader_access_type = BasicNativeReaderAccess;
+
   void reset(state_type& s, input_type in) const {
     s = {};
     s.input = in;
   }
-  auto current_token(const state_type& s) const -> const Token& {
+
+  [[nodiscard]] auto current_token(const state_type& s) const -> const Token& {
     return s.token;
   }
-  auto input(const state_type& s) const -> BytesView {
+
+  [[nodiscard]] auto input(const state_type& s) const -> BytesView {
     return BytesView::from_string_view(s.input);
   }
+
   void report_error(const state_type& s, Error e) const {
     if (s.failure.is_ok()) s.failure = e;
   }
+
   void clear_error(const state_type& s) const noexcept {
     s.failure = ErrorInfo::ok();
   }
-  auto error(const state_type& s) const -> Error {
+
+  [[nodiscard]] auto error(const state_type& s) const -> Error {
     return static_cast<Error>(s.failure);
   }
+
   auto read_semantic(const state_type& s, SemanticNumber& output) const -> bool {
     if (s.failure) return false;
     bool numeric = false;
     if (s.token.type == TokenType::Scalar &&
         s.token.context == static_cast<std::uint8_t>(NativeContext::number)) {
       std::visit(
-          [&](auto value) {
+          [&](auto value) -> auto {
             using V = decltype(value);
             if constexpr (std::same_as<V, std::int64_t> ||
                           std::same_as<V, std::uint64_t> ||
@@ -242,6 +259,7 @@ struct BasicNativeReaderAccess {
                             "expected numeric scalar"});
     return numeric;
   }
+
   auto read_semantic(const state_type& s, bool& output) const -> bool {
     if (s.failure) return false;
     if (s.token.type == TokenType::Scalar &&
@@ -255,6 +273,7 @@ struct BasicNativeReaderAccess {
                           "expected boolean scalar"});
     return false;
   }
+
   auto read_semantic(const state_type& s, std::nullptr_t&) const -> bool {
     if (s.failure) return false;
     if (s.token.type == TokenType::Scalar &&
@@ -264,6 +283,7 @@ struct BasicNativeReaderAccess {
         s, {ErrorCode::type_mismatch, s.token.offset, "expected null"});
     return false;
   }
+
   auto read_string_source(const state_type& s, std::string_view& output) const
       -> bool {
     output = {};
@@ -277,6 +297,7 @@ struct BasicNativeReaderAccess {
     output = s.input.substr(s.token.offset, s.token.length);
     return true;
   }
+
   auto read_string(const state_type& s, std::string& output) const -> bool {
     output.clear();
     if (s.failure) return false;
@@ -296,6 +317,7 @@ struct BasicNativeReaderAccess {
     output = text;
     return true;
   }
+
   auto read_bytes(const state_type& s, BytesValue& output) const -> bool {
     output = {};
     if (s.failure) return false;
@@ -317,28 +339,33 @@ struct BasicNativeReaderAccess {
   static void report_error_info(const state_type& s, ErrorInfo error) {
     if (s.failure.is_ok()) s.failure = error;
   }
+
   static auto fail(state_type& s, ErrorCode code, std::string_view why) -> bool {
     if (s.failure.is_ok()) s.failure = ErrorInfo{code, s.pos, why};
     s.token = {s.pos, 0, TokenType::Error, 0};
     return false;
   }
+
   static auto need(state_type& s, std::size_t count, std::size_t limit) -> bool {
     if (s.pos > limit || count > limit - s.pos)
       return fail(s, ErrorCode::unexpected_eof, "truncated value");
     return true;
   }
+
   static auto uint_bytes(state_type& s, unsigned n, bool little = false)
       -> std::uint64_t {
     const char* p = s.input.data() + s.pos;
     s.pos += n;
-    return wire_integer::load(reinterpret_cast<const unsigned char*>(p), n,
+    return wire_integer::load(::hosq::detail::byte_data(p), n,
                               little);
   }
+
   static auto signed_bits(std::uint64_t bits, unsigned n) -> std::int64_t {
     if (n < 8 && (bits & (std::uint64_t{1} << (n * 8 - 1))))
       bits |= ~std::uint64_t{0} << (n * 8);
     return std::bit_cast<std::int64_t>(bits);
   }
+
   static void scalar_token(state_type& s, std::size_t start,
                            NativeContext context) {
     s.token = {start, s.pos - start, TokenType::Scalar,
@@ -369,6 +396,7 @@ struct ReaderErrorAccess<R> {
   static auto get(const R&, const State& state) -> ErrorState {
     return {state.failure.code};
   }
+
   template <class State>
   static void report(const R&, const State& state, ErrorInfo error) {
     if (state.failure.is_ok()) state.failure = error;
@@ -386,7 +414,7 @@ struct NativeDecodeNumber {
     bool fits = false;
     if (s.token.context == static_cast<std::uint8_t>(NativeContext::number)) {
       std::visit(
-          [&](auto v) {
+          [&](auto v) -> auto {
             using V = decltype(v);
             if constexpr (std::same_as<V, std::int64_t> ||
                           std::same_as<V, std::uint64_t> ||
@@ -422,6 +450,7 @@ struct NativeDecodeNumber {
     return out;
   }
 };
+
 struct NativeDecodeNumberInto {
   template <class T, class Context>
   void operator()(const ScalarView& view, const Context& ctx) const {
@@ -430,6 +459,7 @@ struct NativeDecodeNumberInto {
       ctx.value() = value;
   }
 };
+
 struct NativeDecodeBoolean {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> bool {
@@ -442,6 +472,7 @@ struct NativeDecodeBoolean {
     return false;
   }
 };
+
 struct NativeDecodeStringView {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const
@@ -455,9 +486,11 @@ struct NativeDecodeStringView {
     return {};
   }
 };
+
 }  // namespace hosq::detail
 
 namespace hosq::decode::detail {
+
 struct StringSourceImpl;
 template <class>
 struct ScalarCodecImpl;
@@ -467,22 +500,30 @@ template <class, bool>
 struct TypedNumberImpl;
 template <::hosq::detail::ElemT E>
 struct TypedArrayImpl;
+
 }  // namespace hosq::decode::detail
 
 namespace hosq::validate::detail {
+
 struct Utf8Impl;
+
 }  // namespace hosq::validate::detail
 
 namespace hosq::store::detail {
+
 struct OnceImpl;
 struct AssignImpl;
+
 }  // namespace hosq::store::detail
 
 namespace hosq::scan::detail {
+
 struct ScanScalar;
+
 }  // namespace hosq::scan::detail
 
 namespace hosq::detail {
+
 template <class>
 struct ConstructFn;
 
@@ -546,11 +587,13 @@ template <auto Scan, auto Num, auto Store>
 struct TypedNumScalarPipeInfo<Pipeline<Scan, Num, Store>> {
   template <class T>
   struct Extract : std::false_type {};
+
   template <class T, bool F>
   struct Extract<decode::detail::TypedNumberImpl<T, F>> : std::true_type {
     using elem_type = T;
     static constexpr bool floating = F;
   };
+
   using info = Extract<std::remove_cvref_t<decltype(Num)>>;
   static constexpr bool value = info::value;
 };
@@ -568,6 +611,7 @@ template <auto Arr, auto Store>
 struct TypedNumArrayPipelineInfo<Pipeline<Arr, Store>> {
   template <class T>
   struct ExtractArr : std::false_type {};
+
   template <ElemT E>
     requires(TypedNumScalarPipeInfo<typename E::decoder_type>::value)
   struct ExtractArr<decode::detail::TypedArrayImpl<E>> : std::true_type {
@@ -576,10 +620,12 @@ struct TypedNumArrayPipelineInfo<Pipeline<Arr, Store>> {
     using elem_type = typename scalar_info::elem_type;
     static constexpr bool floating = scalar_info::floating;
   };
+
   using info = ExtractArr<std::remove_cvref_t<decltype(Arr)>>;
   static constexpr bool value = info::value;
   static constexpr bool is_once =
       std::same_as<std::remove_cvref_t<decltype(Store)>,
                    store::detail::OnceImpl>;
 };
+
 }  // namespace hosq::detail

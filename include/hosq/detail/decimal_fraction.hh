@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <array>
 #include <bit>
 #include <cstdint>
@@ -32,21 +33,22 @@ namespace hosq::json::compact_detail {
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-inline constexpr const auto& digit_table =
-    ::hosq::detail::decimal_digit_pairs;
+inline constexpr const auto& digit_table = ::hosq::detail::decimal_digit_pairs;
 
 inline auto write_4_digits(char* out, std::uint32_t group) noexcept -> char* {
   const auto hi = (group * 5243u) >> 19;
   const auto lo = group - hi * 100u;
-  std::memcpy(out, digit_table.data() + hi * 2, 2);
-  std::memcpy(out + 2, digit_table.data() + lo * 2, 2);
+  std::memcpy(out, digit_table.data() + hi * std::size_t{2}, 2);
+  std::memcpy(out + 2, digit_table.data() + lo * std::size_t{2}, 2);
   return out + 4;
 }
 
 // The candidate has 16 or 17 digits. Emit four at a time and skip
 // low groups of zeros. Only the last emitted group needs trimming.
 inline auto write_significand(char* out, std::uint64_t value) -> char* {
-  auto four = [&](std::uint32_t group) { out = write_4_digits(out, group); };
+  auto four = [&](std::uint32_t group) -> auto {
+    out = write_4_digits(out, group);
+  };
   const auto high = static_cast<std::uint32_t>(value / 100000000);
   const auto low = static_cast<std::uint32_t>(value % 100000000);
   const auto leading = high / 100000000;
@@ -85,7 +87,7 @@ inline auto try_write_fraction(char* first, char* last, Float value) -> char* {
     const int exponent = static_cast<int>(magnitude >> 52) - 1023 - 52;
     const int k = (exponent * 315653) >> 20;  // floor(log10(2^exponent))
     const int shift = exponent + ((-k * 217707) >> 16);
-    static constexpr auto powers = [] {
+    static constexpr auto powers = []() -> auto {
       std::array<std::uint64_t, 20> table{};
       std::uint64_t five = 1;
       for (auto& scale : table) {
@@ -152,4 +154,5 @@ inline auto try_write_fraction(char* first, char* last, Float value) -> char* {
 #endif
   return nullptr;
 }
+
 }  // namespace hosq::json::compact_detail

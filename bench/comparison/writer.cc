@@ -2,6 +2,7 @@
 #include <yyjson.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -11,17 +12,38 @@
 #include <vector>
 
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
+
+// This workload also builds against revisions predating the format directory.
+#if __has_include("hosq/format/json/reader.hh")
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/writer.hh"
+#else
 #include "hosq/json/reader.hh"
+#include "hosq/json/writer.hh"
+#endif
 
 static_assert(YYJSON_VERSION_HEX == 0x000C00);
 
 namespace {
+
+// Use the same schema on both sides of a benchmark across API revisions.
+namespace t = hosq::types;
+#if __has_include("hosq/field.hh")
+namespace v = t;
+#else
+namespace v = t::value;
+#endif
+template <auto Decode>
+using Scalar = hosq::Elem<hosq::scan::scalar | Decode | hosq::store::once,
+                          hosq::encode::value>;
+
 struct Row {
-  hosq::types::Uint64<"id"> id;
-  hosq::types::String<"name"> name;
-  hosq::types::Float64<"score"> score;
-  hosq::types::Bool<"ok"> ok;
+  hosq::Entry<hosq::Key<"id">,
+              Scalar<hosq::decode::unsigned_integer<std::uint64_t>>>
+      id;
+  hosq::Entry<hosq::Key<"name">, Scalar<t::detail::string_decoder>> name;
+  hosq::Entry<hosq::Key<"score">, Scalar<hosq::decode::floating<double>>> score;
+  hosq::Entry<hosq::Key<"ok">, Scalar<hosq::decode::typed_boolean>> ok;
 };
 
 using Records = hosq::Elem<
@@ -129,11 +151,12 @@ auto register_case(std::string_view label, const std::string& input) -> bool {
       });
   return true;
 }
+
 }  // namespace
 
 auto main(int argc, char** argv) -> int {
-  using UIntArray = hosq::types::value::Array<hosq::types::value::Uint64>;
-  using RealArray = hosq::types::value::Array<hosq::types::value::Float64>;
+  using UIntArray = v::Array<v::Uint64>;
+  using RealArray = v::Array<v::Float64>;
   if (!register_case<Records>("single", make_input(1, Names::plain)) ||
       !register_case<Records>("records", make_input(2048, Names::plain)) ||
       !register_case<Records>("escaped_records",
@@ -142,7 +165,7 @@ auto main(int argc, char** argv) -> int {
       !register_case<UIntArray>("uint_array", make_uint_array()) ||
       !register_case<RealArray>("whole_reals", make_real_array(true)) ||
       !register_case<RealArray>("decimal_reals", make_real_array(false)) ||
-      !register_case<hosq::types::value::String>(
+      !register_case<v::String>(
           "long_text", R"("head\n)" + std::string(16384, 'x') + R"(日本語")")) {
     std::cerr << "JSON writer outputs differ from fixture\n";
     return 1;

@@ -9,16 +9,21 @@
 #include "reader_test_types.hh"
 
 namespace {
+
 using namespace hosq;
 using Number =
     Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>;
+
 struct Named {
   Entry<hosq::Key<"id">, Number> id;
   Entry<hosq::Key<"count">, Number> count;
 };
+
 template <class R>
 class ConstEntryTest : public test::RuntimeReaderTest<R> {};
+
 TYPED_TEST_SUITE(ConstEntryTest, test::RuntimeReaderTypes);
+
 TYPED_TEST(ConstEntryTest, NamedConstantsAndQuotedNumbers) {
   for (auto input :
        {R"({"id":12,"count":34})", R"({ "id" : "12", "count" : 34 })",
@@ -29,6 +34,7 @@ TYPED_TEST(ConstEntryTest, NamedConstantsAndQuotedNumbers) {
     EXPECT_EQ(*out.count, 34);
   }
 }
+
 TYPED_TEST(ConstEntryTest, RejectsWrongKeysMissingValuesAndTruncation) {
   for (auto input :
        {R"({"idx":12,"count":34})", R"({"id":12})", R"({"id":12,"count":})",
@@ -44,6 +50,7 @@ TYPED_TEST(ConstEntryTest, RejectsWrongKeysMissingValuesAndTruncation) {
         << n;
   }
 }
+
 TEST(ConstEntryProbe, SuccessMatchesOrdinaryTransitionAndMissDoesNotMutate) {
   using R = json::FastReader<>;
   for (auto value :
@@ -102,4 +109,5 @@ TEST(ConstEntryProbe, BoundedInputAtGuardPage) {
   EXPECT_EQ(munmap(memory, 2 * page), 0);
 }
 #endif
+
 }  // namespace

@@ -20,7 +20,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 function(add_hosq_tests suffix cxx_std)
   set(target_name hosq_tests${suffix})
   add_executable(${target_name} ${TEST_SOURCES})
-  set_target_properties(${target_name} PROPERTIES CXX_CLANG_TIDY "")
   target_compile_definitions(${target_name} PRIVATE HOSQ_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
   target_link_libraries(${target_name} PRIVATE hosq GTest::gtest GTest::gtest_main)
   string(REGEX REPLACE "cxx_std_" "" cxx_std_num ${cxx_std})
@@ -66,6 +65,5 @@ endif()
 
 # Standalone so the allocation hook never affects the GoogleTest executable.
 add_executable(hosq_zero_alloc_readers support/zero_alloc_readers.cpp)
-set_target_properties(hosq_zero_alloc_readers PROPERTIES CXX_CLANG_TIDY "")
 target_link_libraries(hosq_zero_alloc_readers PRIVATE hosq)
 add_test(NAME readers/zero-allocation COMMAND hosq_zero_alloc_readers)

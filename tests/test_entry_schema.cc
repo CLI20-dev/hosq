@@ -4,41 +4,47 @@
 #include <type_traits>
 #include <utility>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
+#include "hosq/format/toml/reader.hh"
+#include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
-#include "hosq/toml/reader.hh"
-#include "hosq/toml/writer.hh"
 
 namespace {
+
 using namespace hosq;
-namespace v = hosq::types::value;
+namespace t = hosq::types;
 template <class S>
 using Object = Elem<scan::object | decode::to<S> | store::assign, encode::value>;
 template <class S>
 using Array = Elem<scan::array | decode::to<S> | store::assign, encode::value>;
+
 struct User {
-  Entry<Key<"id">, v::Int64> id;
+  Entry<Key<"id">, t::Int64> id;
 };
+
 struct Group {
   Entry<Key<"user">, User> user;
 };
+
 struct Root {
   Entry<Key<"group">, Group> group;
 };
+
 struct Coordinates {
-  v::Int64 x;
-  v::Int64 y;
+  t::Int64 x;
+  t::Int64 y;
 };
+
 using UserField = Entry<Key<"user">, User>;
 static_assert(std::same_as<UserField::value_type, Object<User>>);
-static_assert(std::same_as<Entry<v::String, User>::key_type, v::String>);
-static_assert(std::same_as<Entry<User, v::Int64>::value_type, v::Int64>);
+static_assert(std::same_as<Entry<t::String, User>::key_type, t::String>);
+static_assert(std::same_as<Entry<User, t::Int64>::value_type, t::Int64>);
 static_assert(std::same_as<Entry<User, User>::key_type, Object<User>>);
 static_assert(std::same_as<Entry<User, User>::value_type, Object<User>>);
 static_assert(
@@ -54,10 +60,12 @@ auto wire(const T& value) -> std::string {
   EXPECT_TRUE(encode_into(value, writer)) << writer.error().detail;
   return output;
 }
+
 template <class R, class T>
 auto read(T& value, std::string_view input) -> Error {
   return decode_document_into<R>(value, input);
 }
+
 template <class W, class R>
 void check_nested_roundtrip(const Root& source) {
   Root decoded;
@@ -69,6 +77,7 @@ void check_nested_roundtrip(const Root& source) {
   ASSERT_TRUE(read<json::SimpleReader>(converted, json).is_ok());
   EXPECT_EQ(wire<W>(converted), wire<W>(source));
 }
+
 TEST(EntrySchema, ObjectStorageAndConstSameAndCrossFormatEncoding) {
   Root source;
   *source.group->user->id = 42;
@@ -83,18 +92,23 @@ TEST(EntrySchema, ObjectStorageAndConstSameAndCrossFormatEncoding) {
   EXPECT_EQ(&*std::as_const(direct), std::as_const(direct).operator->());
   *direct->id = 7;
   *explicit_pipeline->id = 7;
+
   struct Direct {
     UserField user;
   } a{direct};
+
   struct Explicit {
     Entry<Key<"user">, Object<User>> user;
   } b{explicit_pipeline};
+
   EXPECT_EQ(wire<json::CompactWriter<>>(a), wire<json::CompactWriter<>>(b));
 }
+
 TEST(EntrySchema, TupleShapedAggregateUsesArrayAdapter) {
   struct Document {
     Entry<Key<"xy">, Coordinates> xy;
   } document;
+
   ASSERT_TRUE(read<json::SimpleReader>(document, R"({"xy":[3,4]})").is_ok());
   EXPECT_EQ(document.xy->x.value(), 3);
   EXPECT_EQ(document.xy->y.value(), 4);
@@ -105,24 +119,28 @@ TEST(EntrySchema, TupleShapedAggregateUsesArrayAdapter) {
   EXPECT_EQ(read<json::SimpleReader>(document, R"({"xy":{}})").code,
             ErrorCode::type_mismatch);
 }
+
 TEST(EntrySchema, MessagePackAggregateKeysAndValues) {
   struct Both {
     Entry<User, User> item;
   } both;
+
   const std::string input("\x81\x81\xa2id\x01\x81\xa2id\x02", 11);
   ASSERT_TRUE(read<msgpack::Reader<>>(both, input).is_ok());
   EXPECT_EQ(*both.item.key().id, 1);
   EXPECT_EQ(*both.item->id, 2);
   EXPECT_EQ(wire<msgpack::Writer<>>(std::as_const(both)), input);
+
   struct KeyOnly {
-    Entry<User, v::Int64> item;
+    Entry<User, t::Int64> item;
   } key_only;
+
   const std::string key_input("\x81\x81\xa2id\x01\x03", 7);
   ASSERT_TRUE(read<msgpack::Reader<>>(key_only, key_input).is_ok());
   EXPECT_EQ(*key_only.item.key().id, 1);
   EXPECT_EQ(*key_only.item, 3);
   EXPECT_EQ(wire<msgpack::Writer<>>(key_only), key_input);
-  auto rejects_object_key = [&]<class W>() {
+  auto rejects_object_key = [&]<class W>() -> auto {
     std::string output;
     W writer(output);
     EXPECT_FALSE(encode_into(key_only, writer));
@@ -132,13 +150,16 @@ TEST(EntrySchema, MessagePackAggregateKeysAndValues) {
   rejects_object_key.template operator()<bson::Writer<>>();
   rejects_object_key.template operator()<toml::Writer<>>();
 }
+
 TEST(EntrySchema, PreservesExplicitPipelineObjectPolicies) {
   struct Direct {
     Entry<Key<"user">, User> user;
   };
+
   struct Explicit {
     Entry<Key<"user">, Object<User>> user;
   };
+
   for (auto input :
        {R"({"user":{"id":7}})", R"({"user":{}})", R"({"user":{"other":7}})",
         R"({"user":{"id":7,"id":8}})", R"({"user":{"id":7,"other":8}})"}) {
@@ -154,10 +175,12 @@ TEST(EntrySchema, PreservesExplicitPipelineObjectPolicies) {
     EXPECT_EQ(*direct.user->id, *explicit_pipeline.user->id) << input;
   }
 }
+
 TEST(EntrySchema, NestedShapeAndValidationFailuresPropagate) {
   struct Document {
     UserField user;
   } document;
+
   for (auto input :
        {R"({"user":[]})", R"({"user":1})", R"({"user":{"id":"x"}})"})
     EXPECT_EQ(read<json::SimpleReader>(document, input).code,
@@ -165,28 +188,35 @@ TEST(EntrySchema, NestedShapeAndValidationFailuresPropagate) {
   using One = Elem<scan::scalar | decode::integer<int> | validate::match<1> |
                        store::assign,
                    encode::value>;
+
   struct Checked {
     Entry<Key<"n">, One> n;
   };
+
   struct CheckedRoot {
     Entry<Key<"checked">, Checked> checked;
   } checked;
+
   EXPECT_EQ(read<json::SimpleReader>(checked, R"({"checked":{"n":2}})").code,
             ErrorCode::invalid_choice);
   ASSERT_TRUE(
       read<json::SimpleReader>(checked, R"({"checked":{"n":1}})").is_ok());
 }
+
 template <class R>
 void check_prefailed() {
   struct Document {
     UserField user;
   } document;
+
   *document.user->id = 91;
   R reader;
   typename R::state_type state;
   reader.reset(state, R"({"user":{"id":7}})");
   ASSERT_TRUE(reader.next_token(state));
-  const Error original{ErrorCode::validation_failed, 17, "already failed"};
+  const Error original{.code = ErrorCode::validation_failed,
+                       .offset = 17,
+                       .detail = "already failed"};
   reader.report_error(state, original);
   const auto position = state.pos;
   const auto token = reader.current_token(state);
@@ -199,10 +229,12 @@ void check_prefailed() {
   EXPECT_EQ(reader.current_token(state).offset, token.offset);
   EXPECT_EQ(*document.user->id, 91);
 }
+
 TEST(EntrySchema, PrefailedNestedDecodePreservesStorageAndReader) {
   check_prefailed<json::SimpleReader>();
   check_prefailed<json::FastReader<>>();
 }
+
 template <class R>
 void check_try() {
   using AKey = Elem<scan::scalar | decode::string_view |
@@ -211,11 +243,13 @@ void check_try() {
   using BKey = Elem<scan::scalar | decode::string_view |
                         match::literal<StringLiteral{"b"}> | store::assign,
                     encode::value>;
+
   struct Document {
     Try<Entry<Key<"fixed">, User>> fixed;
     Try<Entry<AKey, User>> a;
     Try<Entry<BKey, User>> b;
   } document;
+
   ASSERT_TRUE(
       read<R>(document, R"({"b":{"id":3},"fixed":{"id":1},"a":{"id":2}})")
           .is_ok());
@@ -226,23 +260,28 @@ void check_try() {
   EXPECT_EQ(*document.b->id, 3);
   EXPECT_EQ(read<R>(document, R"({"fixed":[]})").code, ErrorCode::type_mismatch);
 }
+
 TEST(EntrySchema, TryConstantAndMatchingDynamicKeyDecodeNestedValues) {
   check_try<json::SimpleReader>();
   check_try<json::FastReader<>>();
 }
+
 template <class R>
 void check_matching_values() {
   using DynamicKey =
       Elem<scan::scalar | decode::string_view | store::assign, encode::value>;
-  using OneUser =
-      Elem<scan::object | decode::to<User> |
-               match::predicate<[](const User& user) { return *user.id == 1; }> |
-               store::assign,
-           encode::value>;
+  using OneUser = Elem<scan::object | decode::to<User> |
+                           match::predicate<[](const User& user) -> auto {
+                             return *user.id == 1;
+                           }> |
+                           store::assign,
+                       encode::value>;
+
   struct Document {
     Try<Entry<DynamicKey, OneUser>> one;
     Try<Entry<DynamicKey, User>> fallback;
   } document;
+
   ASSERT_TRUE(
       read<R>(document, R"({"other":{"id":2},"first":{"id":1}})").is_ok());
   EXPECT_EQ(document.one.key(), "first");
@@ -250,10 +289,12 @@ void check_matching_values() {
   EXPECT_EQ(document.fallback.key(), "other");
   EXPECT_EQ(*document.fallback->id, 2);
 }
+
 TEST(EntrySchema, DynamicMatchingValueFallsBackToDirectSchema) {
   check_matching_values<json::SimpleReader>();
   check_matching_values<json::FastReader<>>();
 }
+
 template <class R>
 void check_nested_try() {
   using One = Elem<scan::scalar | decode::integer<int> | match::literal<1> |
@@ -262,21 +303,26 @@ void check_nested_try() {
   using Two = Elem<scan::scalar | decode::integer<int> | match::literal<2> |
                        store::assign,
                    encode::value>;
+
   struct Choices {
     Try<One> one;
     Try<Two> two;
   };
+
   struct Document {
     Entry<Key<"choices">, Choices> choices;
   } document;
+
   ASSERT_TRUE(read<R>(document, R"({"choices":[2,1]})").is_ok());
   EXPECT_EQ(document.choices->one.value(), 1);
   EXPECT_EQ(document.choices->two.value(), 2);
   EXPECT_EQ(wire<json::CompactWriter<>>(std::as_const(document)),
             R"({"choices":[1,2]})");
 }
+
 TEST(EntrySchema, NestedTrySchemaRetainsMatchingDispatch) {
   check_nested_try<json::SimpleReader>();
   check_nested_try<json::FastReader<>>();
 }
+
 }  // namespace

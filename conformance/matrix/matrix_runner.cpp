@@ -9,27 +9,27 @@
 #include <string_view>
 #include <tuple>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
-#include "hosq/cbor/reader.hh"
-#include "hosq/cbor/writer.hh"
-#include "hosq/flexbuffers/reader.hh"
-#include "hosq/flexbuffers/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/cbor/reader.hh"
+#include "hosq/format/cbor/writer.hh"
+#include "hosq/format/flexbuffers/reader.hh"
+#include "hosq/format/flexbuffers/writer.hh"
+#include "hosq/format/json/detail/validated_value.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
+#include "hosq/format/toml/reader.hh"
+#include "hosq/format/toml/writer.hh"
+#include "hosq/format/yaml/reader.hh"
+#include "hosq/format/yaml/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/detail/validated_value.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
-#include "hosq/toml/reader.hh"
-#include "hosq/toml/writer.hh"
-#include "hosq/yaml/reader.hh"
-#include "hosq/yaml/writer.hh"
 
 namespace {
+
 using namespace hosq;
 namespace t = hosq::types;
-namespace v = hosq::types::value;
 
 template <class Reader, class Writer, class Schema>
 auto run_roundtrip(std::string_view input) -> int {
@@ -132,381 +132,378 @@ auto dispatch_format(std::string_view fmt, std::string_view input) -> int {
 }
 
 struct Case_CoreFlatPrimitives_1 {
-  t::String<"name", t::allow_missing> name_0;
-  t::Int64<"signed_val", t::allow_missing> signed_val_1;
-  t::Uint64<"unsigned_val", t::allow_missing> unsigned_val_2;
-  t::Float64<"ratio", t::allow_missing> ratio_3;
-  t::Bool<"active", t::allow_missing> active_4;
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<"signed_val", t::Int64> signed_val_1;
+  hosq::Optional<"unsigned_val", t::Uint64> unsigned_val_2;
+  hosq::Optional<"ratio", t::Float64> ratio_3;
+  hosq::Optional<"active", t::Bool> active_4;
 };
 
 struct Case_CoreDeepNestedStruct_2_cluster_1_3_primary_1_4_limits_2_5 {
-  t::Int64<"max_conn", t::allow_missing> max_conn_0;
-  t::Bool<"tls", t::allow_missing> tls_1;
+  hosq::Optional<"max_conn", t::Int64> max_conn_0;
+  hosq::Optional<"tls", t::Bool> tls_1;
 };
 
 struct Case_CoreDeepNestedStruct_2_cluster_1_3_primary_1_4 {
-  t::String<"host", t::allow_missing> host_0;
-  t::Uint64<"port", t::allow_missing> port_1;
-  t::Field<
+  hosq::Optional<"host", t::String> host_0;
+  hosq::Optional<"port", t::Uint64> port_1;
+  hosq::Optional<
       "limits",
       Elem<
           scan::object |
               decode::to<
                   Case_CoreDeepNestedStruct_2_cluster_1_3_primary_1_4_limits_2_5> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       limits_2;
 };
 
 struct Case_CoreDeepNestedStruct_2_cluster_1_3 {
-  t::String<"region", t::allow_missing> region_0;
-  t::Field<
+  hosq::Optional<"region", t::String> region_0;
+  hosq::Optional<
       "primary",
       Elem<scan::object |
                decode::to<Case_CoreDeepNestedStruct_2_cluster_1_3_primary_1_4> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       primary_1;
-  t::Array<"tags", v::String, t::allow_missing> tags_2;
+  hosq::Optional<"tags", t::Array<t::String>> tags_2;
 };
 
 struct Case_CoreDeepNestedStruct_2 {
-  t::String<"service", t::allow_missing> service_0;
-  t::Field<
+  hosq::Optional<"service", t::String> service_0;
+  hosq::Optional<
       "cluster",
       Elem<scan::object | decode::to<Case_CoreDeepNestedStruct_2_cluster_1_3> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       cluster_1;
 };
 
 struct Case_CoreArrayOfStructs_6_users_0_Elem_7 {
-  t::Uint64<"id", t::allow_missing> id_0;
-  t::String<"name", t::allow_missing> name_1;
-  t::Array<"scores", v::Int64, t::allow_missing> scores_2;
+  hosq::Optional<"id", t::Uint64> id_0;
+  hosq::Optional<"name", t::String> name_1;
+  hosq::Optional<"scores", t::Array<t::Int64>> scores_2;
 };
 
 struct Case_CoreArrayOfStructs_6 {
-  t::Array<
+  hosq::Optional<
       "users",
-      Elem<scan::object | decode::to<Case_CoreArrayOfStructs_6_users_0_Elem_7> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+      t::Array<Elem<scan::object |
+                        decode::to<Case_CoreArrayOfStructs_6_users_0_Elem_7> |
+                        store::assign,
+                    encode::value>>>
       users_0;
-  t::Array<"matrix", v::Array<v::Int64>, t::allow_missing> matrix_1;
+  hosq::Optional<"matrix", t::Array<t::Array<t::Int64>>> matrix_1;
 };
 
 struct Case_CoreEmptyContainers_8 {
-  t::String<"empty_str", t::allow_missing> empty_str_0;
-  t::Array<"empty_ints", v::Int64, t::allow_missing> empty_ints_1;
-  t::Mapping<"empty_map", v::String, v::Int64, t::allow_missing> empty_map_2;
+  hosq::Optional<"empty_str", t::String> empty_str_0;
+  hosq::Optional<"empty_ints", t::Array<t::Int64>> empty_ints_1;
+  hosq::Optional<"empty_map", t::Mapping<t::String, t::Int64>> empty_map_2;
 };
 
 struct Case_CoreStringMapping_9_endpoints_0_Val_10 {
-  t::Uint64<"port", t::allow_missing> port_0;
-  t::Bool<"secure", t::allow_missing> secure_1;
+  hosq::Optional<"port", t::Uint64> port_0;
+  hosq::Optional<"secure", t::Bool> secure_1;
 };
 
 struct Case_CoreStringMapping_9 {
-  t::Mapping<"endpoints", v::String,
-             Elem<scan::object |
-                      decode::to<Case_CoreStringMapping_9_endpoints_0_Val_10> |
-                      store::assign,
-                  encode::value>,
-             t::allow_missing>
+  hosq::Optional<
+      "endpoints",
+      t::Mapping<
+          t::String,
+          Elem<scan::object |
+                   decode::to<Case_CoreStringMapping_9_endpoints_0_Val_10> |
+                   store::assign,
+               encode::value>>>
       endpoints_0;
 };
 
 struct Case_CoreFieldAliases_11 {
-  t::Uint64<"id", t::allow_missing, t::alias<"i", "uid">> id_0;
-  t::String<"name", t::allow_missing, t::alias<"n">> name_1;
+  hosq::Optional<"id", t::Uint64, t::alias<"i", "uid">> id_0;
+  hosq::Optional<"name", t::String, t::alias<"n">> name_1;
 };
 
 struct Case_JsonUnicodeAndEscapes_12 {
-  t::String<"japanese", t::allow_missing> japanese_0;
-  t::String<"emoji", t::allow_missing> emoji_1;
-  t::String<"escaped", t::allow_missing> escaped_2;
-  t::String<"tabs_and_lines", t::allow_missing> tabs_and_lines_3;
+  hosq::Optional<"japanese", t::String> japanese_0;
+  hosq::Optional<"emoji", t::String> emoji_1;
+  hosq::Optional<"escaped", t::String> escaped_2;
+  hosq::Optional<"tabs_and_lines", t::String> tabs_and_lines_3;
 };
 
 struct Case_JsonNullAndBooleans_13 {
-  t::Null<"nothing", t::allow_missing> nothing_0;
-  t::Bool<"yes", t::allow_missing> yes_1;
-  t::Bool<"no", t::allow_missing> no_2;
-  t::Array<"nulls", v::Null, t::allow_missing> nulls_3;
+  hosq::Optional<"nothing", t::Null> nothing_0;
+  hosq::Optional<"yes", t::Bool> yes_1;
+  hosq::Optional<"no", t::Bool> no_2;
+  hosq::Optional<"nulls", t::Array<t::Null>> nulls_3;
 };
 
 struct Case_JsonRootArrayOfObjects_Elem_14 {
-  t::String<"k", t::allow_missing> k_0;
-  t::Int64<"v", t::allow_missing> v_1;
+  hosq::Optional<"k", t::String> k_0;
+  hosq::Optional<"v", t::Int64> v_1;
 };
 
 struct Case_TomlSpecialKeysAndTables_15_nested_3_16 {
-  t::String<"\346\227\245\346\234\254\350\252\236\343\202\255\343\203\274A",
-            t::allow_missing>
+  hosq::Optional<"\346\227\245\346\234\254\350\252\236\343\202\255\343\203\274A",
+                 t::String>
       _____A_0;
-  t::Int64<"count", t::allow_missing> count_1;
+  hosq::Optional<"count", t::Int64> count_1;
 };
 
 struct Case_TomlSpecialKeysAndTables_15 {
-  t::String<"simple-key", t::allow_missing> simple_key_0;
-  t::Int64<"key with spaces", t::allow_missing> key_with_spaces_1;
-  t::Bool<"dotted.key", t::allow_missing> dotted_key_2;
-  t::Field<"nested",
-           Elem<scan::object |
-                    decode::to<Case_TomlSpecialKeysAndTables_15_nested_3_16> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"simple-key", t::String> simple_key_0;
+  hosq::Optional<"key with spaces", t::Int64> key_with_spaces_1;
+  hosq::Optional<"dotted.key", t::Bool> dotted_key_2;
+  hosq::Optional<
+      "nested",
+      Elem<scan::object |
+               decode::to<Case_TomlSpecialKeysAndTables_15_nested_3_16> |
+               store::assign,
+           encode::value>>
       nested_3;
 };
 
 struct Case_TomlArrayOfTables_17_products_0_Elem_18_dim_2_19 {
-  t::Float64<"w", t::allow_missing> w_0;
-  t::Float64<"h", t::allow_missing> h_1;
+  hosq::Optional<"w", t::Float64> w_0;
+  hosq::Optional<"h", t::Float64> h_1;
 };
 
 struct Case_TomlArrayOfTables_17_products_0_Elem_18 {
-  t::String<"name", t::allow_missing> name_0;
-  t::Int64<"sku", t::allow_missing> sku_1;
-  t::Field<"dim",
-           Elem<scan::object |
-                    decode::to<
-                        Case_TomlArrayOfTables_17_products_0_Elem_18_dim_2_19> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<"sku", t::Int64> sku_1;
+  hosq::Optional<
+      "dim",
+      Elem<
+          scan::object |
+              decode::to<Case_TomlArrayOfTables_17_products_0_Elem_18_dim_2_19> |
+              store::assign,
+          encode::value>>
       dim_2;
 };
 
 struct Case_TomlArrayOfTables_17 {
-  t::Array<"products",
-           Elem<scan::object |
-                    decode::to<Case_TomlArrayOfTables_17_products_0_Elem_18> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "products",
+      t::Array<
+          Elem<scan::object |
+                   decode::to<Case_TomlArrayOfTables_17_products_0_Elem_18> |
+                   store::assign,
+               encode::value>>>
       products_0;
 };
 
 struct Case_CborUint64AboveI64_20 {
-  t::Uint64<"max_u64", t::allow_missing> max_u64_0;
-  t::Uint64<"above_i64", t::allow_missing> above_i64_1;
-  t::Uint64<"zero", t::allow_missing> zero_2;
+  hosq::Optional<"max_u64", t::Uint64> max_u64_0;
+  hosq::Optional<"above_i64", t::Uint64> above_i64_1;
+  hosq::Optional<"zero", t::Uint64> zero_2;
 };
 
 struct Case_CborBytesAndNested_21 {
-  t::Bytes<"payload", t::allow_missing> payload_0;
-  t::Bytes<"empty_bin", t::allow_missing> empty_bin_1;
-  t::String<"label", t::allow_missing> label_2;
+  hosq::Optional<"payload", t::Bytes> payload_0;
+  hosq::Optional<"empty_bin", t::Bytes> empty_bin_1;
+  hosq::Optional<"label", t::String> label_2;
 };
 
 struct Case_CborIntKeyedMapping_22 {
-  t::Mapping<"codes", v::Int64, v::String, t::allow_missing> codes_0;
+  hosq::Optional<"codes", t::Mapping<t::Int64, t::String>> codes_0;
 };
 
 struct Case_MsgpackIntBoundaries_23 {
-  t::Array<"values", v::Int64, t::allow_missing> values_0;
+  hosq::Optional<"values", t::Array<t::Int64>> values_0;
 };
 
 struct Case_BsonDocumentWithBinaryAndNull_24_meta_3_25 {
-  t::Float64<"score", t::allow_missing> score_0;
-  t::Bool<"ok", t::allow_missing> ok_1;
+  hosq::Optional<"score", t::Float64> score_0;
+  hosq::Optional<"ok", t::Bool> ok_1;
 };
 
 struct Case_BsonDocumentWithBinaryAndNull_24 {
-  t::Int64<"id", t::allow_missing> id_0;
-  t::Bytes<"raw", t::allow_missing> raw_1;
-  t::Null<"deleted_at", t::allow_missing> deleted_at_2;
-  t::Field<"meta",
-           Elem<scan::object |
-                    decode::to<Case_BsonDocumentWithBinaryAndNull_24_meta_3_25> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"id", t::Int64> id_0;
+  hosq::Optional<"raw", t::Bytes> raw_1;
+  hosq::Optional<"deleted_at", t::Null> deleted_at_2;
+  hosq::Optional<
+      "meta",
+      Elem<scan::object |
+               decode::to<Case_BsonDocumentWithBinaryAndNull_24_meta_3_25> |
+               store::assign,
+           encode::value>>
       meta_3;
 };
 
 struct Case_YamlNonFiniteFloats_26 {
-  t::Float64<"pos_inf", t::allow_missing> pos_inf_0;
-  t::Float64<"neg_inf", t::allow_missing> neg_inf_1;
-  t::Float64<"finite", t::allow_missing> finite_2;
+  hosq::Optional<"pos_inf", t::Float64> pos_inf_0;
+  hosq::Optional<"neg_inf", t::Float64> neg_inf_1;
+  hosq::Optional<"finite", t::Float64> finite_2;
 };
 
 struct Case_FlexbuffersTypedVectors_27 {
-  t::Array<"ints", v::Int64, t::allow_missing> ints_0;
-  t::Array<"floats", v::Float64, t::allow_missing> floats_1;
-  t::Array<"bools", v::Bool, t::allow_missing> bools_2;
-  t::Array<"strings", v::String, t::allow_missing> strings_3;
+  hosq::Optional<"ints", t::Array<t::Int64>> ints_0;
+  hosq::Optional<"floats", t::Array<t::Float64>> floats_1;
+  hosq::Optional<"bools", t::Array<t::Bool>> bools_2;
+  hosq::Optional<"strings", t::Array<t::String>> strings_3;
 };
 
 struct Case_ImpJsonYArrayHeterogeneous_28 {
-  v::Null e_0;
-  v::Int64 e_1;
-  v::String e_2;
-  v::Mapping<v::String, v::Int64> e_3;
+  t::Null e_0;
+  t::Int64 e_1;
+  t::String e_2;
+  t::Mapping<t::String, t::Int64> e_3;
 };
 
 struct Case_ImpJsonYArrayWithSeveralNull_29 {
-  v::Int64 e_0;
-  v::Null e_1;
-  v::Null e_2;
-  v::Null e_3;
-  v::Int64 e_4;
+  t::Int64 e_0;
+  t::Null e_1;
+  t::Null e_2;
+  t::Null e_3;
+  t::Int64 e_4;
 };
 
 struct Case_ImpJsonYObject_30 {
-  t::String<"asd", t::allow_missing> asd_0;
-  t::String<"dfg", t::allow_missing> dfg_1;
+  hosq::Optional<"asd", t::String> asd_0;
+  hosq::Optional<"dfg", t::String> dfg_1;
 };
 
 struct Case_ImpJsonYObjectBasic_31 {
-  t::String<"asd", t::allow_missing> asd_0;
+  hosq::Optional<"asd", t::String> asd_0;
 };
 
 struct Case_ImpJsonYObjectEmptyKey_32 {
-  t::Int64<"", t::allow_missing> f__0;
+  hosq::Optional<"", t::Int64> f__0;
 };
 
 struct Case_ImpJsonYObjectExtremeNumbers_33 {
-  t::Float64<"min", t::allow_missing> min_0;
-  t::Float64<"max", t::allow_missing> max_1;
+  hosq::Optional<"min", t::Float64> min_0;
+  hosq::Optional<"max", t::Float64> max_1;
 };
 
 struct Case_ImpJsonYObjectLongStrings_34_x_0_Elem_35 {
-  t::String<"id", t::allow_missing> id_0;
+  hosq::Optional<"id", t::String> id_0;
 };
 
 struct Case_ImpJsonYObjectLongStrings_34 {
-  t::Array<"x",
-           Elem<scan::object |
-                    decode::to<Case_ImpJsonYObjectLongStrings_34_x_0_Elem_35> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "x", t::Array<Elem<
+               scan::object |
+                   decode::to<Case_ImpJsonYObjectLongStrings_34_x_0_Elem_35> |
+                   store::assign,
+               encode::value>>>
       x_0;
-  t::String<"id", t::allow_missing> id_1;
+  hosq::Optional<"id", t::String> id_1;
 };
 
 struct Case_ImpJsonYObjectSimple_36 {
-  t::Array<"a", v::Int64, t::allow_missing> a_0;
+  hosq::Optional<"a", t::Array<t::Int64>> a_0;
 };
 
 struct Case_ImpTomlArrayArraySubtables_37_arr_0_Elem_38_subtab_0_39 {
-  t::Int64<"val", t::allow_missing> val_0;
+  hosq::Optional<"val", t::Int64> val_0;
 };
 
 struct Case_ImpTomlArrayArraySubtables_37_arr_0_Elem_38 {
-  t::Field<
+  hosq::Optional<
       "subtab",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlArrayArraySubtables_37_arr_0_Elem_38_subtab_0_39> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       subtab_0;
 };
 
 struct Case_ImpTomlArrayArraySubtables_37 {
-  t::Array<
+  hosq::Optional<
       "arr",
-      Elem<scan::object |
-               decode::to<Case_ImpTomlArrayArraySubtables_37_arr_0_Elem_38> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+      t::Array<
+          Elem<scan::object |
+                   decode::to<Case_ImpTomlArrayArraySubtables_37_arr_0_Elem_38> |
+                   store::assign,
+               encode::value>>>
       arr_0;
 };
 
 struct Case_ImpTomlArrayBool_40 {
-  t::Array<"a", v::Bool, t::allow_missing> a_0;
+  hosq::Optional<"a", t::Array<t::Bool>> a_0;
 };
 
 struct Case_ImpTomlArrayEmpty_41 {
-  t::Array<"thevoid", v::Array<v::Array<v::Array<v::Array<v::Int64>>>>,
-           t::allow_missing>
+  hosq::Optional<"thevoid",
+                 t::Array<t::Array<t::Array<t::Array<t::Array<t::Int64>>>>>>
       thevoid_0;
 };
 
 struct Case_ImpTomlArrayHetergeneous_42_mixed_0_43 {
-  v::Array<v::Int64> e_0;
-  v::Array<v::String> e_1;
-  v::Array<v::Float64> e_2;
+  t::Array<t::Int64> e_0;
+  t::Array<t::String> e_1;
+  t::Array<t::Float64> e_2;
 };
 
 struct Case_ImpTomlArrayHetergeneous_42 {
-  t::Field<"mixed",
-           Elem<scan::array |
-                    decode::to<Case_ImpTomlArrayHetergeneous_42_mixed_0_43> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "mixed", Elem<scan::array |
+                        decode::to<Case_ImpTomlArrayHetergeneous_42_mixed_0_43> |
+                        store::assign,
+                    encode::value>>
       mixed_0;
 };
 
 struct Case_ImpTomlArrayMixedIntArray_44_arrays_and_ints_0_45 {
-  v::Int64 e_0;
-  v::Array<v::String> e_1;
+  t::Int64 e_0;
+  t::Array<t::String> e_1;
 };
 
 struct Case_ImpTomlArrayMixedIntArray_44 {
-  t::Field<"arrays-and-ints",
-           Elem<scan::array |
-                    decode::to<
-                        Case_ImpTomlArrayMixedIntArray_44_arrays_and_ints_0_45> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "arrays-and-ints",
+      Elem<scan::array |
+               decode::to<
+                   Case_ImpTomlArrayMixedIntArray_44_arrays_and_ints_0_45> |
+               store::assign,
+           encode::value>>
       arrays_and_ints_0;
 };
 
 struct Case_ImpTomlArrayMixedIntFloat_46_ints_and_floats_0_47 {
-  v::Int64 e_0;
-  v::Float64 e_1;
+  t::Int64 e_0;
+  t::Float64 e_1;
 };
 
 struct Case_ImpTomlArrayMixedIntFloat_46 {
-  t::Field<"ints-and-floats",
-           Elem<scan::array |
-                    decode::to<
-                        Case_ImpTomlArrayMixedIntFloat_46_ints_and_floats_0_47> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "ints-and-floats",
+      Elem<scan::array |
+               decode::to<
+                   Case_ImpTomlArrayMixedIntFloat_46_ints_and_floats_0_47> |
+               store::assign,
+           encode::value>>
       ints_and_floats_0;
 };
 
 struct Case_ImpTomlArrayMixedIntString_48_strings_and_ints_0_49 {
-  v::String e_0;
-  v::Int64 e_1;
+  t::String e_0;
+  t::Int64 e_1;
 };
 
 struct Case_ImpTomlArrayMixedIntString_48 {
-  t::Field<
+  hosq::Optional<
       "strings-and-ints",
       Elem<scan::array |
                decode::to<
                    Case_ImpTomlArrayMixedIntString_48_strings_and_ints_0_49> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       strings_and_ints_0;
 };
 
 struct Case_ImpTomlArrayMixedStringTable_50_contributors_0_51_E1_52 {
-  t::String<"name", t::allow_missing> name_0;
-  t::String<"email", t::allow_missing> email_1;
-  t::String<"url", t::allow_missing> url_2;
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<"email", t::String> email_1;
+  hosq::Optional<"url", t::String> url_2;
 };
 
 struct Case_ImpTomlArrayMixedStringTable_50_contributors_0_51 {
-  v::String e_0;
+  t::String e_0;
   Elem<scan::object |
            decode::to<
                Case_ImpTomlArrayMixedStringTable_50_contributors_0_51_E1_52> |
@@ -516,7 +513,7 @@ struct Case_ImpTomlArrayMixedStringTable_50_contributors_0_51 {
 };
 
 struct Case_ImpTomlArrayMixedStringTable_50_mixed_1_53_E0_54 {
-  t::String<"k", t::allow_missing> k_0;
+  hosq::Optional<"k", t::String> k_0;
 };
 
 struct Case_ImpTomlArrayMixedStringTable_50_mixed_1_53 {
@@ -525,36 +522,36 @@ struct Case_ImpTomlArrayMixedStringTable_50_mixed_1_53 {
            store::assign,
        encode::value>
       e_0;
-  v::String e_1;
-  v::Int64 e_2;
+  t::String e_1;
+  t::Int64 e_2;
 };
 
 struct Case_ImpTomlArrayMixedStringTable_50 {
-  t::Field<"contributors",
-           Elem<scan::array |
-                    decode::to<
-                        Case_ImpTomlArrayMixedStringTable_50_contributors_0_51> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "contributors",
+      Elem<scan::array |
+               decode::to<
+                   Case_ImpTomlArrayMixedStringTable_50_contributors_0_51> |
+               store::assign,
+           encode::value>>
       contributors_0;
-  t::Field<"mixed",
-           Elem<scan::array |
-                    decode::to<Case_ImpTomlArrayMixedStringTable_50_mixed_1_53> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "mixed",
+      Elem<scan::array |
+               decode::to<Case_ImpTomlArrayMixedStringTable_50_mixed_1_53> |
+               store::assign,
+           encode::value>>
       mixed_1;
 };
 
 struct Case_ImpTomlArrayNestedDouble_55_nest_0_Elem_56_E1_57 {
-  v::Int64 e_0;
-  v::Int64 e_1;
-  v::Array<v::Int64> e_2;
+  t::Int64 e_0;
+  t::Int64 e_1;
+  t::Array<t::Int64> e_2;
 };
 
 struct Case_ImpTomlArrayNestedDouble_55_nest_0_Elem_56 {
-  v::Array<v::String> e_0;
+  t::Array<t::String> e_0;
   Elem<scan::array |
            decode::to<Case_ImpTomlArrayNestedDouble_55_nest_0_Elem_56_E1_57> |
            store::assign,
@@ -563,282 +560,275 @@ struct Case_ImpTomlArrayNestedDouble_55_nest_0_Elem_56 {
 };
 
 struct Case_ImpTomlArrayNestedDouble_55 {
-  t::Array<"nest",
-           Elem<scan::array |
-                    decode::to<Case_ImpTomlArrayNestedDouble_55_nest_0_Elem_56> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "nest",
+      t::Array<
+          Elem<scan::array |
+                   decode::to<Case_ImpTomlArrayNestedDouble_55_nest_0_Elem_56> |
+                   store::assign,
+               encode::value>>>
       nest_0;
 };
 
 struct Case_ImpTomlArrayNestedInlineTable_58_a_0_Elem_59 {
-  t::Mapping<"b", v::String, v::Int64, t::allow_missing> b_0;
+  hosq::Optional<"b", t::Mapping<t::String, t::Int64>> b_0;
 };
 
 struct Case_ImpTomlArrayNestedInlineTable_58 {
-  t::Array<
+  hosq::Optional<
       "a",
-      Elem<scan::object |
-               decode::to<Case_ImpTomlArrayNestedInlineTable_58_a_0_Elem_59> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+      t::Array<Elem<
+          scan::object |
+              decode::to<Case_ImpTomlArrayNestedInlineTable_58_a_0_Elem_59> |
+              store::assign,
+          encode::value>>>
       a_0;
 };
 
 struct Case_ImpTomlArrayNested_60 {
-  t::Array<"nest", v::Array<v::String>, t::allow_missing> nest_0;
+  hosq::Optional<"nest", t::Array<t::Array<t::String>>> nest_0;
 };
 
 struct Case_ImpTomlArrayNospaces_61 {
-  t::Array<"ints", v::Int64, t::allow_missing> ints_0;
+  hosq::Optional<"ints", t::Array<t::Int64>> ints_0;
 };
 
 struct Case_ImpTomlArrayOpenParentTable_62_parent_table_0_63 {
-  t::Array<"arr", v::Mapping<v::String, v::Int64>, t::allow_missing> arr_0;
-  t::Int64<"not-arr", t::allow_missing> not_arr_1;
+  hosq::Optional<"arr", t::Array<t::Mapping<t::String, t::Int64>>> arr_0;
+  hosq::Optional<"not-arr", t::Int64> not_arr_1;
 };
 
 struct Case_ImpTomlArrayOpenParentTable_62 {
-  t::Field<"parent-table",
-           Elem<scan::object |
-                    decode::to<
-                        Case_ImpTomlArrayOpenParentTable_62_parent_table_0_63> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "parent-table",
+      Elem<
+          scan::object |
+              decode::to<Case_ImpTomlArrayOpenParentTable_62_parent_table_0_63> |
+              store::assign,
+          encode::value>>
       parent_table_0;
 };
 
 struct Case_ImpTomlArrayStringQuoteComma01_64 {
-  t::Array<"title", v::String, t::allow_missing> title_0;
+  hosq::Optional<"title", t::Array<t::String>> title_0;
 };
 
 struct Case_ImpTomlArrayTableArrayStringBackslash_65_foo_0_Elem_66 {
-  t::String<"bar", t::allow_missing> bar_0;
+  hosq::Optional<"bar", t::String> bar_0;
 };
 
 struct Case_ImpTomlArrayTableArrayStringBackslash_65 {
-  t::Array<
+  hosq::Optional<
       "foo",
-      Elem<scan::object |
-               decode::to<
-                   Case_ImpTomlArrayTableArrayStringBackslash_65_foo_0_Elem_66> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+      t::Array<Elem<
+          scan::object |
+              decode::to<
+                  Case_ImpTomlArrayTableArrayStringBackslash_65_foo_0_Elem_66> |
+              store::assign,
+          encode::value>>>
       foo_0;
 };
 
 struct Case_ImpTomlArrayTrailingComma_67 {
-  t::Array<"arr-1", v::Int64, t::allow_missing> arr_1_0;
-  t::Array<"arr-2", v::Int64, t::allow_missing> arr_2_1;
-  t::Array<"arr-3", v::Int64, t::allow_missing> arr_3_2;
-  t::Array<"arr-4", v::Int64, t::allow_missing> arr_4_3;
+  hosq::Optional<"arr-1", t::Array<t::Int64>> arr_1_0;
+  hosq::Optional<"arr-2", t::Array<t::Int64>> arr_2_1;
+  hosq::Optional<"arr-3", t::Array<t::Int64>> arr_3_2;
+  hosq::Optional<"arr-4", t::Array<t::Int64>> arr_4_3;
 };
 
 struct Case_ImpTomlBoolBool_68 {
-  t::Bool<"t", t::allow_missing> t_0;
-  t::Bool<"f", t::allow_missing> f_1;
+  hosq::Optional<"t", t::Bool> t_0;
+  hosq::Optional<"f", t::Bool> f_1;
 };
 
 struct Case_ImpTomlCommentAtEof_69 {
-  t::String<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::String> key_0;
 };
 
 struct Case_ImpTomlFloatExponentUpper_70 {
-  t::Float64<"exp", t::allow_missing> exp_0;
-  t::Float64<"pos-exp", t::allow_missing> pos_exp_1;
-  t::Float64<"neg-exp", t::allow_missing> neg_exp_2;
-  t::Float64<"zero-exp", t::allow_missing> zero_exp_3;
-  t::Float64<"frac", t::allow_missing> frac_4;
-  t::Float64<"neg", t::allow_missing> neg_5;
-  t::Float64<"zero", t::allow_missing> zero_6;
-  t::Float64<"zero-plus", t::allow_missing> zero_plus_7;
+  hosq::Optional<"exp", t::Float64> exp_0;
+  hosq::Optional<"pos-exp", t::Float64> pos_exp_1;
+  hosq::Optional<"neg-exp", t::Float64> neg_exp_2;
+  hosq::Optional<"zero-exp", t::Float64> zero_exp_3;
+  hosq::Optional<"frac", t::Float64> frac_4;
+  hosq::Optional<"neg", t::Float64> neg_5;
+  hosq::Optional<"zero", t::Float64> zero_6;
+  hosq::Optional<"zero-plus", t::Float64> zero_plus_7;
 };
 
 struct Case_ImpTomlFloatFloat_71 {
-  t::Float64<"pi", t::allow_missing> pi_0;
-  t::Float64<"pospi", t::allow_missing> pospi_1;
-  t::Float64<"negpi", t::allow_missing> negpi_2;
-  t::Float64<"zero-intpart", t::allow_missing> zero_intpart_3;
-  t::Float64<"leading-zero-fractional", t::allow_missing>
+  hosq::Optional<"pi", t::Float64> pi_0;
+  hosq::Optional<"pospi", t::Float64> pospi_1;
+  hosq::Optional<"negpi", t::Float64> negpi_2;
+  hosq::Optional<"zero-intpart", t::Float64> zero_intpart_3;
+  hosq::Optional<"leading-zero-fractional", t::Float64>
       leading_zero_fractional_4;
 };
 
 struct Case_ImpTomlFloatLong_72 {
-  t::Float64<"longpi", t::allow_missing> longpi_0;
-  t::Float64<"neglongpi", t::allow_missing> neglongpi_1;
+  hosq::Optional<"longpi", t::Float64> longpi_0;
+  hosq::Optional<"neglongpi", t::Float64> neglongpi_1;
 };
 
 struct Case_ImpTomlFloatUnderscore_73 {
-  t::Float64<"before", t::allow_missing> before_0;
-  t::Float64<"after", t::allow_missing> after_1;
-  t::Float64<"exponent", t::allow_missing> exponent_2;
+  hosq::Optional<"before", t::Float64> before_0;
+  hosq::Optional<"after", t::Float64> after_1;
+  hosq::Optional<"exponent", t::Float64> exponent_2;
 };
 
 struct Case_ImpTomlFloatZero_74 {
-  t::Float64<"zero", t::allow_missing> zero_0;
-  t::Float64<"signed-pos", t::allow_missing> signed_pos_1;
-  t::Float64<"signed-neg", t::allow_missing> signed_neg_2;
-  t::Float64<"exponent", t::allow_missing> exponent_3;
-  t::Float64<"exponent-two-0", t::allow_missing> exponent_two_0_4;
-  t::Float64<"exponent-signed-pos", t::allow_missing> exponent_signed_pos_5;
-  t::Float64<"exponent-signed-neg", t::allow_missing> exponent_signed_neg_6;
+  hosq::Optional<"zero", t::Float64> zero_0;
+  hosq::Optional<"signed-pos", t::Float64> signed_pos_1;
+  hosq::Optional<"signed-neg", t::Float64> signed_neg_2;
+  hosq::Optional<"exponent", t::Float64> exponent_3;
+  hosq::Optional<"exponent-two-0", t::Float64> exponent_two_0_4;
+  hosq::Optional<"exponent-signed-pos", t::Float64> exponent_signed_pos_5;
+  hosq::Optional<"exponent-signed-neg", t::Float64> exponent_signed_neg_6;
 };
 
 struct Case_ImpTomlValidImplicitAndExplicitAfter_75_a_0_76_b_0_77_c_0_78 {
-  t::Int64<"answer", t::allow_missing> answer_0;
+  hosq::Optional<"answer", t::Int64> answer_0;
 };
 
 struct Case_ImpTomlValidImplicitAndExplicitAfter_75_a_0_76_b_0_77 {
-  t::Field<
+  hosq::Optional<
       "c",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlValidImplicitAndExplicitAfter_75_a_0_76_b_0_77_c_0_78> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       c_0;
 };
 
 struct Case_ImpTomlValidImplicitAndExplicitAfter_75_a_0_76 {
-  t::Field<
+  hosq::Optional<
       "b",
       Elem<scan::object |
                decode::to<
                    Case_ImpTomlValidImplicitAndExplicitAfter_75_a_0_76_b_0_77> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       b_0;
-  t::Int64<"better", t::allow_missing> better_1;
+  hosq::Optional<"better", t::Int64> better_1;
 };
 
 struct Case_ImpTomlValidImplicitAndExplicitAfter_75 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<scan::object |
                decode::to<Case_ImpTomlValidImplicitAndExplicitAfter_75_a_0_76> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlValidImplicitGroups_79_a_0_80_b_0_81_c_0_82 {
-  t::Int64<"answer", t::allow_missing> answer_0;
+  hosq::Optional<"answer", t::Int64> answer_0;
 };
 
 struct Case_ImpTomlValidImplicitGroups_79_a_0_80_b_0_81 {
-  t::Field<
+  hosq::Optional<
       "c",
       Elem<scan::object |
                decode::to<
                    Case_ImpTomlValidImplicitGroups_79_a_0_80_b_0_81_c_0_82> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       c_0;
 };
 
 struct Case_ImpTomlValidImplicitGroups_79_a_0_80 {
-  t::Field<
+  hosq::Optional<
       "b",
       Elem<scan::object |
                decode::to<Case_ImpTomlValidImplicitGroups_79_a_0_80_b_0_81> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       b_0;
 };
 
 struct Case_ImpTomlValidImplicitGroups_79 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<scan::object | decode::to<Case_ImpTomlValidImplicitGroups_79_a_0_80> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableArray01_83_arr_0_Elem_84 {
-  t::Int64<"a", t::allow_missing> a_0;
+  hosq::Optional<"a", t::Int64> a_0;
 };
 
 struct Case_ImpTomlInlineTableArray01_83_people_1_Elem_85 {
-  t::String<"first_name", t::allow_missing> first_name_0;
-  t::String<"last_name", t::allow_missing> last_name_1;
+  hosq::Optional<"first_name", t::String> first_name_0;
+  hosq::Optional<"last_name", t::String> last_name_1;
 };
 
 struct Case_ImpTomlInlineTableArray01_83 {
-  t::Array<"arr",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlInlineTableArray01_83_arr_0_Elem_84> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "arr",
+      t::Array<
+          Elem<scan::object |
+                   decode::to<Case_ImpTomlInlineTableArray01_83_arr_0_Elem_84> |
+                   store::assign,
+               encode::value>>>
       arr_0;
-  t::Array<
+  hosq::Optional<
       "people",
-      Elem<scan::object |
-               decode::to<Case_ImpTomlInlineTableArray01_83_people_1_Elem_85> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+      t::Array<Elem<
+          scan::object |
+              decode::to<Case_ImpTomlInlineTableArray01_83_people_1_Elem_85> |
+              store::assign,
+          encode::value>>>
       people_1;
 };
 
 struct Case_ImpTomlInlineTableArray02_86_a_0_87 {
-  t::Array<"a", v::Int64, t::allow_missing> a_0;
+  hosq::Optional<"a", t::Array<t::Int64>> a_0;
 };
 
 struct Case_ImpTomlInlineTableArray02_86 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<scan::object | decode::to<Case_ImpTomlInlineTableArray02_86_a_0_87> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableArray03_88_b_0_89 {
-  t::Array<"a", v::Int64, t::allow_missing> a_0;
-  t::Array<"b", v::Int64, t::allow_missing> b_1;
+  hosq::Optional<"a", t::Array<t::Int64>> a_0;
+  hosq::Optional<"b", t::Array<t::Int64>> b_1;
 };
 
 struct Case_ImpTomlInlineTableArray03_88 {
-  t::Field<
+  hosq::Optional<
       "b",
       Elem<scan::object | decode::to<Case_ImpTomlInlineTableArray03_88_b_0_89> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       b_0;
 };
 
 struct Case_ImpTomlInlineTableBool_90_a_0_91 {
-  t::Bool<"a", t::allow_missing> a_0;
-  t::Bool<"b", t::allow_missing> b_1;
+  hosq::Optional<"a", t::Bool> a_0;
+  hosq::Optional<"b", t::Bool> b_1;
 };
 
 struct Case_ImpTomlInlineTableBool_90 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<scan::object | decode::to<Case_ImpTomlInlineTableBool_90_a_0_91> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableEmpty_92_empty_in_array_2_93_E0_94 {
-  t::Int64<"not_empty", t::allow_missing> not_empty_0;
+  hosq::Optional<"not_empty", t::Int64> not_empty_0;
 };
 
 struct Case_ImpTomlInlineTableEmpty_92_empty_in_array_2_93 {
@@ -848,15 +838,15 @@ struct Case_ImpTomlInlineTableEmpty_92_empty_in_array_2_93 {
           store::assign,
       encode::value>
       e_0;
-  v::Mapping<v::String, v::Int64> e_1;
+  t::Mapping<t::String, t::Int64> e_1;
 };
 
 struct Case_ImpTomlInlineTableEmpty_92_empty_in_array2_3_95_E1_96 {
-  t::Int64<"not_empty", t::allow_missing> not_empty_0;
+  hosq::Optional<"not_empty", t::Int64> not_empty_0;
 };
 
 struct Case_ImpTomlInlineTableEmpty_92_empty_in_array2_3_95 {
-  v::Mapping<v::String, v::Int64> e_0;
+  t::Mapping<t::String, t::Int64> e_0;
   Elem<scan::object |
            decode::to<
                Case_ImpTomlInlineTableEmpty_92_empty_in_array2_3_95_E1_96> |
@@ -866,81 +856,78 @@ struct Case_ImpTomlInlineTableEmpty_92_empty_in_array2_3_95 {
 };
 
 struct Case_ImpTomlInlineTableEmpty_92_nested_empty_5_97 {
-  t::Mapping<"empty", v::String, v::Int64, t::allow_missing> empty_0;
+  hosq::Optional<"empty", t::Mapping<t::String, t::Int64>> empty_0;
 };
 
 struct Case_ImpTomlInlineTableEmpty_92 {
-  t::Mapping<"empty1", v::String, v::Int64, t::allow_missing> empty1_0;
-  t::Mapping<"empty2", v::String, v::Int64, t::allow_missing> empty2_1;
-  t::Field<
+  hosq::Optional<"empty1", t::Mapping<t::String, t::Int64>> empty1_0;
+  hosq::Optional<"empty2", t::Mapping<t::String, t::Int64>> empty2_1;
+  hosq::Optional<
       "empty_in_array",
       Elem<scan::array |
                decode::to<Case_ImpTomlInlineTableEmpty_92_empty_in_array_2_93> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       empty_in_array_2;
-  t::Field<
+  hosq::Optional<
       "empty_in_array2",
       Elem<scan::array |
                decode::to<Case_ImpTomlInlineTableEmpty_92_empty_in_array2_3_95> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       empty_in_array2_3;
-  t::Array<"many_empty", v::Mapping<v::String, v::Int64>, t::allow_missing>
+  hosq::Optional<"many_empty", t::Array<t::Mapping<t::String, t::Int64>>>
       many_empty_4;
-  t::Field<
+  hosq::Optional<
       "nested_empty",
       Elem<scan::object |
                decode::to<Case_ImpTomlInlineTableEmpty_92_nested_empty_5_97> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       nested_empty_5;
-  t::Mapping<"with_cmt", v::String, v::Int64, t::allow_missing> with_cmt_6;
+  hosq::Optional<"with_cmt", t::Mapping<t::String, t::Int64>> with_cmt_6;
 };
 
 struct Case_ImpTomlInlineTableEndInBool_98_black_0_99 {
-  t::String<"python", t::allow_missing> python_0;
-  t::String<"version", t::allow_missing> version_1;
-  t::Bool<"allow_prereleases", t::allow_missing> allow_prereleases_2;
+  hosq::Optional<"python", t::String> python_0;
+  hosq::Optional<"version", t::String> version_1;
+  hosq::Optional<"allow_prereleases", t::Bool> allow_prereleases_2;
 };
 
 struct Case_ImpTomlInlineTableEndInBool_98 {
-  t::Field<"black",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlInlineTableEndInBool_98_black_0_99> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "black",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlInlineTableEndInBool_98_black_0_99> |
+               store::assign,
+           encode::value>>
       black_0;
 };
 
 struct Case_ImpTomlInlineTableInlineTable_100_name_0_101 {
-  t::String<"first", t::allow_missing> first_0;
-  t::String<"last", t::allow_missing> last_1;
+  hosq::Optional<"first", t::String> first_0;
+  hosq::Optional<"last", t::String> last_1;
 };
 
 struct Case_ImpTomlInlineTableInlineTable_100_point_1_102 {
-  t::Int64<"x", t::allow_missing> x_0;
-  t::Int64<"y", t::allow_missing> y_1;
+  hosq::Optional<"x", t::Int64> x_0;
+  hosq::Optional<"y", t::Int64> y_1;
 };
 
 struct Case_ImpTomlInlineTableInlineTable_100_simple_2_103 {
-  t::Int64<"a", t::allow_missing> a_0;
+  hosq::Optional<"a", t::Int64> a_0;
 };
 
 struct Case_ImpTomlInlineTableInlineTable_100_str_key_3_104 {
-  t::Int64<"a", t::allow_missing> a_0;
+  hosq::Optional<"a", t::Int64> a_0;
 };
 
 struct Case_ImpTomlInlineTableInlineTable_100_table_array_4_105_E0_106 {
-  t::Int64<"a", t::allow_missing> a_0;
+  hosq::Optional<"a", t::Int64> a_0;
 };
 
 struct Case_ImpTomlInlineTableInlineTable_100_table_array_4_105_E1_107 {
-  t::Int64<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Int64> b_0;
 };
 
 struct Case_ImpTomlInlineTableInlineTable_100_table_array_4_105 {
@@ -959,266 +946,245 @@ struct Case_ImpTomlInlineTableInlineTable_100_table_array_4_105 {
 };
 
 struct Case_ImpTomlInlineTableInlineTable_100 {
-  t::Field<
+  hosq::Optional<
       "name",
       Elem<scan::object |
                decode::to<Case_ImpTomlInlineTableInlineTable_100_name_0_101> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       name_0;
-  t::Field<
+  hosq::Optional<
       "point",
       Elem<scan::object |
                decode::to<Case_ImpTomlInlineTableInlineTable_100_point_1_102> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       point_1;
-  t::Field<
+  hosq::Optional<
       "simple",
       Elem<scan::object |
                decode::to<Case_ImpTomlInlineTableInlineTable_100_simple_2_103> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       simple_2;
-  t::Field<
+  hosq::Optional<
       "str-key",
       Elem<scan::object |
                decode::to<Case_ImpTomlInlineTableInlineTable_100_str_key_3_104> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       str_key_3;
-  t::Field<
+  hosq::Optional<
       "table-array",
       Elem<scan::array |
                decode::to<
                    Case_ImpTomlInlineTableInlineTable_100_table_array_4_105> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       table_array_4;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted01_108_a_0_109_a_0_110 {
-  t::Int64<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Int64> b_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted01_108_a_0_109 {
-  t::Field<"a",
-           Elem<scan::object |
+  hosq::Optional<
+      "a", Elem<scan::object |
                     decode::to<
                         Case_ImpTomlInlineTableKeyDotted01_108_a_0_109_a_0_110> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted01_108_b_1_111_a_0_112 {
-  t::Int64<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Int64> b_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted01_108_b_1_111 {
-  t::Field<"a",
-           Elem<scan::object |
+  hosq::Optional<
+      "a", Elem<scan::object |
                     decode::to<
                         Case_ImpTomlInlineTableKeyDotted01_108_b_1_111_a_0_112> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted01_108_c_2_113_a_0_114 {
-  t::Int64<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Int64> b_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted01_108_c_2_113 {
-  t::Field<"a",
-           Elem<scan::object |
+  hosq::Optional<
+      "a", Elem<scan::object |
                     decode::to<
                         Case_ImpTomlInlineTableKeyDotted01_108_c_2_113_a_0_114> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted01_108_d_3_115_a_0_116 {
-  t::Int64<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Int64> b_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted01_108_d_3_115 {
-  t::Field<"a",
-           Elem<scan::object |
+  hosq::Optional<
+      "a", Elem<scan::object |
                     decode::to<
                         Case_ImpTomlInlineTableKeyDotted01_108_d_3_115_a_0_116> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted01_108_e_4_117_a_0_118 {
-  t::Int64<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Int64> b_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted01_108_e_4_117 {
-  t::Field<"a",
-           Elem<scan::object |
+  hosq::Optional<
+      "a", Elem<scan::object |
                     decode::to<
                         Case_ImpTomlInlineTableKeyDotted01_108_e_4_117_a_0_118> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted01_108 {
-  t::Field<"a",
-           Elem<scan::object |
+  hosq::Optional<
+      "a", Elem<scan::object |
                     decode::to<Case_ImpTomlInlineTableKeyDotted01_108_a_0_109> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_0;
-  t::Field<"b",
-           Elem<scan::object |
+  hosq::Optional<
+      "b", Elem<scan::object |
                     decode::to<Case_ImpTomlInlineTableKeyDotted01_108_b_1_111> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       b_1;
-  t::Field<"c",
-           Elem<scan::object |
+  hosq::Optional<
+      "c", Elem<scan::object |
                     decode::to<Case_ImpTomlInlineTableKeyDotted01_108_c_2_113> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       c_2;
-  t::Field<"d",
-           Elem<scan::object |
+  hosq::Optional<
+      "d", Elem<scan::object |
                     decode::to<Case_ImpTomlInlineTableKeyDotted01_108_d_3_115> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       d_3;
-  t::Field<"e",
-           Elem<scan::object |
+  hosq::Optional<
+      "e", Elem<scan::object |
                     decode::to<Case_ImpTomlInlineTableKeyDotted01_108_e_4_117> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       e_4;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted04_119_arr_0_Elem_120_t_0_121_a_0_122 {
-  t::Int64<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Int64> b_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted04_119_arr_0_Elem_120_t_0_121 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlInlineTableKeyDotted04_119_arr_0_Elem_120_t_0_121_a_0_122> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted04_119_arr_0_Elem_120_T_1_123_a_0_124 {
-  t::Int64<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Int64> b_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted04_119_arr_0_Elem_120_T_1_123 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlInlineTableKeyDotted04_119_arr_0_Elem_120_T_1_123_a_0_124> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted04_119_arr_0_Elem_120 {
-  t::Field<
+  hosq::Optional<
       "t",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlInlineTableKeyDotted04_119_arr_0_Elem_120_t_0_121> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       t_0;
-  t::Field<
+  hosq::Optional<
       "T",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlInlineTableKeyDotted04_119_arr_0_Elem_120_T_1_123> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       T_1;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted04_119 {
-  t::Array<"arr",
-           Elem<scan::object |
-                    decode::to<
-                        Case_ImpTomlInlineTableKeyDotted04_119_arr_0_Elem_120> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "arr",
+      t::Array<Elem<
+          scan::object |
+              decode::to<Case_ImpTomlInlineTableKeyDotted04_119_arr_0_Elem_120> |
+              store::assign,
+          encode::value>>>
       arr_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted05_125_arr_1_0_Elem_126_a_0_127 {
-  t::Int64<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Int64> b_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted05_125_arr_1_0_Elem_126 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlInlineTableKeyDotted05_125_arr_1_0_Elem_126_a_0_127> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted05_125_arr_2_1_128_E1_129_a_0_130 {
-  t::Int64<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Int64> b_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted05_125_arr_2_1_128_E1_129 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlInlineTableKeyDotted05_125_arr_2_1_128_E1_129_a_0_130> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted05_125_arr_2_1_128 {
-  v::String e_0;
+  t::String e_0;
   Elem<
       scan::object |
           decode::to<Case_ImpTomlInlineTableKeyDotted05_125_arr_2_1_128_E1_129> |
@@ -1228,58 +1194,55 @@ struct Case_ImpTomlInlineTableKeyDotted05_125_arr_2_1_128 {
 };
 
 struct Case_ImpTomlInlineTableKeyDotted05_125_arr_3_2_Elem_131_a_0_132 {
-  t::Int64<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Int64> b_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted05_125_arr_3_2_Elem_131 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlInlineTableKeyDotted05_125_arr_3_2_Elem_131_a_0_132> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted05_125_arr_4_3_133_E1_134_a_0_135 {
-  t::Int64<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Int64> b_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted05_125_arr_4_3_133_E1_134 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlInlineTableKeyDotted05_125_arr_4_3_133_E1_134_a_0_135> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted05_125_arr_4_3_133_E2_136_a_0_137 {
-  t::Int64<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Int64> b_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted05_125_arr_4_3_133_E2_136 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlInlineTableKeyDotted05_125_arr_4_3_133_E2_136_a_0_137> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlInlineTableKeyDotted05_125_arr_4_3_133 {
-  v::String e_0;
+  t::String e_0;
   Elem<
       scan::object |
           decode::to<Case_ImpTomlInlineTableKeyDotted05_125_arr_4_3_133_E1_134> |
@@ -1295,126 +1258,120 @@ struct Case_ImpTomlInlineTableKeyDotted05_125_arr_4_3_133 {
 };
 
 struct Case_ImpTomlInlineTableKeyDotted05_125 {
-  t::Array<
+  hosq::Optional<
       "arr-1",
-      Elem<scan::object |
-               decode::to<
-                   Case_ImpTomlInlineTableKeyDotted05_125_arr_1_0_Elem_126> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+      t::Array<
+          Elem<scan::object |
+                   decode::to<
+                       Case_ImpTomlInlineTableKeyDotted05_125_arr_1_0_Elem_126> |
+                   store::assign,
+               encode::value>>>
       arr_1_0;
-  t::Field<
+  hosq::Optional<
       "arr-2",
       Elem<scan::array |
                decode::to<Case_ImpTomlInlineTableKeyDotted05_125_arr_2_1_128> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       arr_2_1;
-  t::Array<
+  hosq::Optional<
       "arr-3",
-      Elem<scan::object |
-               decode::to<
-                   Case_ImpTomlInlineTableKeyDotted05_125_arr_3_2_Elem_131> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+      t::Array<
+          Elem<scan::object |
+                   decode::to<
+                       Case_ImpTomlInlineTableKeyDotted05_125_arr_3_2_Elem_131> |
+                   store::assign,
+               encode::value>>>
       arr_3_2;
-  t::Field<
+  hosq::Optional<
       "arr-4",
       Elem<scan::array |
                decode::to<Case_ImpTomlInlineTableKeyDotted05_125_arr_4_3_133> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       arr_4_3;
 };
 
 struct Case_ImpTomlInlineTableMultiline_138_tbl_multiline_0_139 {
-  t::Int64<"a", t::allow_missing> a_0;
-  t::String<"b", t::allow_missing> b_1;
-  t::String<"c", t::allow_missing> c_2;
-  t::Int64<"d", t::allow_missing> d_3;
+  hosq::Optional<"a", t::Int64> a_0;
+  hosq::Optional<"b", t::String> b_1;
+  hosq::Optional<"c", t::String> c_2;
+  hosq::Optional<"d", t::Int64> d_3;
 };
 
 struct Case_ImpTomlInlineTableMultiline_138 {
-  t::Field<
+  hosq::Optional<
       "tbl_multiline",
       Elem<scan::object |
                decode::to<
                    Case_ImpTomlInlineTableMultiline_138_tbl_multiline_0_139> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       tbl_multiline_0;
 };
 
 struct Case_ImpTomlInlineTableNest_140_tbl_tbl_empty_0_141 {
-  t::Mapping<"tbl_0", v::String, v::Int64, t::allow_missing> tbl_0_0;
+  hosq::Optional<"tbl_0", t::Mapping<t::String, t::Int64>> tbl_0_0;
 };
 
 struct Case_ImpTomlInlineTableNest_140_tbl_tbl_val_1_142_tbl_1_0_143 {
-  t::Int64<"one", t::allow_missing> one_0;
+  hosq::Optional<"one", t::Int64> one_0;
 };
 
 struct Case_ImpTomlInlineTableNest_140_tbl_tbl_val_1_142 {
-  t::Field<
+  hosq::Optional<
       "tbl_1",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlInlineTableNest_140_tbl_tbl_val_1_142_tbl_1_0_143> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       tbl_1_0;
 };
 
 struct Case_ImpTomlInlineTableNest_140_tbl_arr_tbl_2_144_arr_tbl_0_Elem_145 {
-  t::Int64<"one", t::allow_missing> one_0;
+  hosq::Optional<"one", t::Int64> one_0;
 };
 
 struct Case_ImpTomlInlineTableNest_140_tbl_arr_tbl_2_144 {
-  t::Array<
+  hosq::Optional<
       "arr_tbl",
-      Elem<
+      t::Array<Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlInlineTableNest_140_tbl_arr_tbl_2_144_arr_tbl_0_Elem_145> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>>
       arr_tbl_0;
 };
 
 struct Case_ImpTomlInlineTableNest_140_arr_tbl_tbl_3_Elem_146_tbl_0_147 {
-  t::Int64<"one", t::allow_missing> one_0;
+  hosq::Optional<"one", t::Int64> one_0;
 };
 
 struct Case_ImpTomlInlineTableNest_140_arr_tbl_tbl_3_Elem_146 {
-  t::Field<
+  hosq::Optional<
       "tbl",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlInlineTableNest_140_arr_tbl_tbl_3_Elem_146_tbl_0_147> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       tbl_0;
 };
 
 struct Case_ImpTomlInlineTableNest_140_arr_arr_tbl_val_5_Elem_Elem_148 {
-  t::Int64<"one", t::allow_missing> one_0;
+  hosq::Optional<"one", t::Int64> one_0;
 };
 
 struct Case_ImpTomlInlineTableNest_140_arr_arr_tbls_6_Elem_149_E0_150 {
-  t::Int64<"one", t::allow_missing> one_0;
+  hosq::Optional<"one", t::Int64> one_0;
 };
 
 struct Case_ImpTomlInlineTableNest_140_arr_arr_tbls_6_Elem_149_E1_151 {
-  t::Int64<"two", t::allow_missing> two_0;
+  hosq::Optional<"two", t::Int64> two_0;
 };
 
 struct Case_ImpTomlInlineTableNest_140_arr_arr_tbls_6_Elem_149 {
@@ -1433,943 +1390,897 @@ struct Case_ImpTomlInlineTableNest_140_arr_arr_tbls_6_Elem_149 {
 };
 
 struct Case_ImpTomlInlineTableNest_140 {
-  t::Field<
+  hosq::Optional<
       "tbl_tbl_empty",
       Elem<scan::object |
                decode::to<Case_ImpTomlInlineTableNest_140_tbl_tbl_empty_0_141> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       tbl_tbl_empty_0;
-  t::Field<
+  hosq::Optional<
       "tbl_tbl_val",
       Elem<scan::object |
                decode::to<Case_ImpTomlInlineTableNest_140_tbl_tbl_val_1_142> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       tbl_tbl_val_1;
-  t::Field<
+  hosq::Optional<
       "tbl_arr_tbl",
       Elem<scan::object |
                decode::to<Case_ImpTomlInlineTableNest_140_tbl_arr_tbl_2_144> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       tbl_arr_tbl_2;
-  t::Array<"arr_tbl_tbl",
-           Elem<scan::object |
-                    decode::to<
-                        Case_ImpTomlInlineTableNest_140_arr_tbl_tbl_3_Elem_146> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "arr_tbl_tbl",
+      t::Array<
+          Elem<scan::object |
+                   decode::to<
+                       Case_ImpTomlInlineTableNest_140_arr_tbl_tbl_3_Elem_146> |
+                   store::assign,
+               encode::value>>>
       arr_tbl_tbl_3;
-  t::Array<"arr_arr_tbl_empty", v::Array<v::Mapping<v::String, v::Int64>>,
-           t::allow_missing>
+  hosq::Optional<"arr_arr_tbl_empty",
+                 t::Array<t::Array<t::Mapping<t::String, t::Int64>>>>
       arr_arr_tbl_empty_4;
-  t::Array<
+  hosq::Optional<
       "arr_arr_tbl_val",
-      v::Array<Elem<
+      t::Array<t::Array<Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlInlineTableNest_140_arr_arr_tbl_val_5_Elem_Elem_148> |
               store::assign,
-          encode::value>>,
-      t::allow_missing>
+          encode::value>>>>
       arr_arr_tbl_val_5;
-  t::Array<
+  hosq::Optional<
       "arr_arr_tbls",
-      Elem<scan::array |
-               decode::to<
-                   Case_ImpTomlInlineTableNest_140_arr_arr_tbls_6_Elem_149> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+      t::Array<
+          Elem<scan::array |
+                   decode::to<
+                       Case_ImpTomlInlineTableNest_140_arr_arr_tbls_6_Elem_149> |
+                   store::assign,
+               encode::value>>>
       arr_arr_tbls_6;
 };
 
 struct Case_ImpTomlInlineTableSpaces_152_clap_1_0_153 {
-  t::String<"version", t::allow_missing> version_0;
-  t::Array<"features", v::String, t::allow_missing> features_1;
+  hosq::Optional<"version", t::String> version_0;
+  hosq::Optional<"features", t::Array<t::String>> features_1;
 };
 
 struct Case_ImpTomlInlineTableSpaces_152_clap_2_1_154_nest_2_155 {
-  t::String<"a", t::allow_missing> a_0;
-  t::Array<"b", v::Float64, t::allow_missing> b_1;
+  hosq::Optional<"a", t::String> a_0;
+  hosq::Optional<"b", t::Array<t::Float64>> b_1;
 };
 
 struct Case_ImpTomlInlineTableSpaces_152_clap_2_1_154 {
-  t::String<"version", t::allow_missing> version_0;
-  t::Array<"features", v::String, t::allow_missing> features_1;
-  t::Field<
+  hosq::Optional<"version", t::String> version_0;
+  hosq::Optional<"features", t::Array<t::String>> features_1;
+  hosq::Optional<
       "nest",
       Elem<scan::object |
                decode::to<
                    Case_ImpTomlInlineTableSpaces_152_clap_2_1_154_nest_2_155> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       nest_2;
 };
 
 struct Case_ImpTomlInlineTableSpaces_152 {
-  t::Field<"clap-1",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlInlineTableSpaces_152_clap_1_0_153> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "clap-1",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlInlineTableSpaces_152_clap_1_0_153> |
+               store::assign,
+           encode::value>>
       clap_1_0;
-  t::Field<"clap-2",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlInlineTableSpaces_152_clap_2_1_154> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "clap-2",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlInlineTableSpaces_152_clap_2_1_154> |
+               store::assign,
+           encode::value>>
       clap_2_1;
 };
 
 struct Case_ImpTomlIntegerFloat64Max_156 {
-  t::Int64<"max_int", t::allow_missing> max_int_0;
-  t::Int64<"min_int", t::allow_missing> min_int_1;
+  hosq::Optional<"max_int", t::Int64> max_int_0;
+  hosq::Optional<"min_int", t::Int64> min_int_1;
 };
 
 struct Case_ImpTomlIntegerInteger_157 {
-  t::Int64<"answer", t::allow_missing> answer_0;
-  t::Int64<"posanswer", t::allow_missing> posanswer_1;
-  t::Int64<"neganswer", t::allow_missing> neganswer_2;
-  t::Int64<"zero", t::allow_missing> zero_3;
+  hosq::Optional<"answer", t::Int64> answer_0;
+  hosq::Optional<"posanswer", t::Int64> posanswer_1;
+  hosq::Optional<"neganswer", t::Int64> neganswer_2;
+  hosq::Optional<"zero", t::Int64> zero_3;
 };
 
 struct Case_ImpTomlIntegerLiterals_158 {
-  t::Int64<"bin1", t::allow_missing> bin1_0;
-  t::Int64<"bin2", t::allow_missing> bin2_1;
-  t::Int64<"oct1", t::allow_missing> oct1_2;
-  t::Int64<"oct2", t::allow_missing> oct2_3;
-  t::Int64<"oct3", t::allow_missing> oct3_4;
-  t::Int64<"hex1", t::allow_missing> hex1_5;
-  t::Int64<"hex2", t::allow_missing> hex2_6;
-  t::Int64<"hex3", t::allow_missing> hex3_7;
-  t::Int64<"hex4", t::allow_missing> hex4_8;
+  hosq::Optional<"bin1", t::Int64> bin1_0;
+  hosq::Optional<"bin2", t::Int64> bin2_1;
+  hosq::Optional<"oct1", t::Int64> oct1_2;
+  hosq::Optional<"oct2", t::Int64> oct2_3;
+  hosq::Optional<"oct3", t::Int64> oct3_4;
+  hosq::Optional<"hex1", t::Int64> hex1_5;
+  hosq::Optional<"hex2", t::Int64> hex2_6;
+  hosq::Optional<"hex3", t::Int64> hex3_7;
+  hosq::Optional<"hex4", t::Int64> hex4_8;
 };
 
 struct Case_ImpTomlIntegerZero_159 {
-  t::Int64<"d1", t::allow_missing> d1_0;
-  t::Int64<"d2", t::allow_missing> d2_1;
-  t::Int64<"d3", t::allow_missing> d3_2;
-  t::Int64<"h1", t::allow_missing> h1_3;
-  t::Int64<"h2", t::allow_missing> h2_4;
-  t::Int64<"h3", t::allow_missing> h3_5;
-  t::Int64<"o1", t::allow_missing> o1_6;
-  t::Int64<"a2", t::allow_missing> a2_7;
-  t::Int64<"a3", t::allow_missing> a3_8;
-  t::Int64<"b1", t::allow_missing> b1_9;
-  t::Int64<"b2", t::allow_missing> b2_10;
-  t::Int64<"b3", t::allow_missing> b3_11;
+  hosq::Optional<"d1", t::Int64> d1_0;
+  hosq::Optional<"d2", t::Int64> d2_1;
+  hosq::Optional<"d3", t::Int64> d3_2;
+  hosq::Optional<"h1", t::Int64> h1_3;
+  hosq::Optional<"h2", t::Int64> h2_4;
+  hosq::Optional<"h3", t::Int64> h3_5;
+  hosq::Optional<"o1", t::Int64> o1_6;
+  hosq::Optional<"a2", t::Int64> a2_7;
+  hosq::Optional<"a3", t::Int64> a3_8;
+  hosq::Optional<"b1", t::Int64> b1_9;
+  hosq::Optional<"b2", t::Int64> b2_10;
+  hosq::Optional<"b3", t::Int64> b3_11;
 };
 
 struct Case_ImpTomlKeyAlphanum_160_f_2018_10_8_161 {
-  t::Int64<"001", t::allow_missing> f_001_0;
+  hosq::Optional<"001", t::Int64> f_001_0;
 };
 
 struct Case_ImpTomlKeyAlphanum_160_a_a_a_9_162 {
-  t::Bool<"_", t::allow_missing> __0;
+  hosq::Optional<"_", t::Bool> __0;
 };
 
 struct Case_ImpTomlKeyAlphanum_160 {
-  t::String<"alpha", t::allow_missing> alpha_0;
-  t::String<"123", t::allow_missing> f_123_1;
-  t::String<"000111", t::allow_missing> f_000111_2;
-  t::String<"10e3", t::allow_missing> f_10e3_3;
-  t::String<"one1two2", t::allow_missing> one1two2_4;
-  t::String<"with-dash", t::allow_missing> with_dash_5;
-  t::String<"under_score", t::allow_missing> under_score_6;
-  t::Int64<"34-11", t::allow_missing> f_34_11_7;
-  t::Field<"2018_10",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlKeyAlphanum_160_f_2018_10_8_161> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"alpha", t::String> alpha_0;
+  hosq::Optional<"123", t::String> f_123_1;
+  hosq::Optional<"000111", t::String> f_000111_2;
+  hosq::Optional<"10e3", t::String> f_10e3_3;
+  hosq::Optional<"one1two2", t::String> one1two2_4;
+  hosq::Optional<"with-dash", t::String> with_dash_5;
+  hosq::Optional<"under_score", t::String> under_score_6;
+  hosq::Optional<"34-11", t::Int64> f_34_11_7;
+  hosq::Optional<
+      "2018_10",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlKeyAlphanum_160_f_2018_10_8_161> |
+               store::assign,
+           encode::value>>
       f_2018_10_8;
-  t::Field<
+  hosq::Optional<
       "a-a-a",
       Elem<scan::object | decode::to<Case_ImpTomlKeyAlphanum_160_a_a_a_9_162> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       a_a_a_9;
 };
 
 struct Case_ImpTomlKeyCaseSensitive_163_section_1_164 {
-  t::String<"name", t::allow_missing> name_0;
-  t::String<"NAME", t::allow_missing> NAME_1;
-  t::String<"Name", t::allow_missing> Name_2;
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<"NAME", t::String> NAME_1;
+  hosq::Optional<"Name", t::String> Name_2;
 };
 
 struct Case_ImpTomlKeyCaseSensitive_163_Section_2_165 {
-  t::String<"name", t::allow_missing> name_0;
-  t::String<"\316\274", t::allow_missing> __1;
-  t::String<"\316\234", t::allow_missing> __2;
-  t::String<"M", t::allow_missing> M_3;
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<"\316\274", t::String> __1;
+  hosq::Optional<"\316\234", t::String> __2;
+  hosq::Optional<"M", t::String> M_3;
 };
 
 struct Case_ImpTomlKeyCaseSensitive_163 {
-  t::String<"sectioN", t::allow_missing> sectioN_0;
-  t::Field<"section",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlKeyCaseSensitive_163_section_1_164> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"sectioN", t::String> sectioN_0;
+  hosq::Optional<
+      "section",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlKeyCaseSensitive_163_section_1_164> |
+               store::assign,
+           encode::value>>
       section_1;
-  t::Field<"Section",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlKeyCaseSensitive_163_Section_2_165> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "Section",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlKeyCaseSensitive_163_Section_2_165> |
+               store::assign,
+           encode::value>>
       Section_2;
 };
 
 struct Case_ImpTomlKeyDotted01_166_name_0_167 {
-  t::String<"first", t::allow_missing> first_0;
-  t::String<"last", t::allow_missing> last_1;
+  hosq::Optional<"first", t::String> first_0;
+  hosq::Optional<"last", t::String> last_1;
 };
 
 struct Case_ImpTomlKeyDotted01_166_many_1_168_dots_0_169_dot_0_170_dot_0_171 {
-  t::Int64<"dot", t::allow_missing> dot_0;
+  hosq::Optional<"dot", t::Int64> dot_0;
 };
 
 struct Case_ImpTomlKeyDotted01_166_many_1_168_dots_0_169_dot_0_170 {
-  t::Field<
+  hosq::Optional<
       "dot",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlKeyDotted01_166_many_1_168_dots_0_169_dot_0_170_dot_0_171> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       dot_0;
 };
 
 struct Case_ImpTomlKeyDotted01_166_many_1_168_dots_0_169 {
-  t::Field<
+  hosq::Optional<
       "dot",
       Elem<scan::object |
                decode::to<
                    Case_ImpTomlKeyDotted01_166_many_1_168_dots_0_169_dot_0_170> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       dot_0;
 };
 
 struct Case_ImpTomlKeyDotted01_166_many_1_168 {
-  t::Field<
+  hosq::Optional<
       "dots",
       Elem<scan::object |
                decode::to<Case_ImpTomlKeyDotted01_166_many_1_168_dots_0_169> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       dots_0;
 };
 
 struct Case_ImpTomlKeyDotted01_166 {
-  t::Field<
+  hosq::Optional<
       "name",
       Elem<scan::object | decode::to<Case_ImpTomlKeyDotted01_166_name_0_167> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       name_0;
-  t::Field<
+  hosq::Optional<
       "many",
       Elem<scan::object | decode::to<Case_ImpTomlKeyDotted01_166_many_1_168> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       many_1;
 };
 
 struct Case_ImpTomlKeyDotted02_172_count_0_173 {
-  t::Int64<"a", t::allow_missing> a_0;
-  t::Int64<"b", t::allow_missing> b_1;
-  t::Int64<"c", t::allow_missing> c_2;
-  t::Int64<"d", t::allow_missing> d_3;
-  t::Int64<"e", t::allow_missing> e_4;
-  t::Int64<"f", t::allow_missing> f_5;
-  t::Int64<"g", t::allow_missing> g_6;
-  t::Int64<"h", t::allow_missing> h_7;
-  t::Int64<"i", t::allow_missing> i_8;
-  t::Int64<"j", t::allow_missing> j_9;
-  t::Int64<"k", t::allow_missing> k_10;
-  t::Int64<"l", t::allow_missing> l_11;
+  hosq::Optional<"a", t::Int64> a_0;
+  hosq::Optional<"b", t::Int64> b_1;
+  hosq::Optional<"c", t::Int64> c_2;
+  hosq::Optional<"d", t::Int64> d_3;
+  hosq::Optional<"e", t::Int64> e_4;
+  hosq::Optional<"f", t::Int64> f_5;
+  hosq::Optional<"g", t::Int64> g_6;
+  hosq::Optional<"h", t::Int64> h_7;
+  hosq::Optional<"i", t::Int64> i_8;
+  hosq::Optional<"j", t::Int64> j_9;
+  hosq::Optional<"k", t::Int64> k_10;
+  hosq::Optional<"l", t::Int64> l_11;
 };
 
 struct Case_ImpTomlKeyDotted02_172 {
-  t::Field<
+  hosq::Optional<
       "count",
       Elem<scan::object | decode::to<Case_ImpTomlKeyDotted02_172_count_0_173> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       count_0;
 };
 
 struct Case_ImpTomlKeyDotted03_174_top_0_175 {
-  t::Int64<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::Int64> key_0;
 };
 
 struct Case_ImpTomlKeyDotted03_174_tbl_1_176_a_0_177_b_0_178 {
-  t::Float64<"c", t::allow_missing> c_0;
+  hosq::Optional<"c", t::Float64> c_0;
 };
 
 struct Case_ImpTomlKeyDotted03_174_tbl_1_176_a_0_177 {
-  t::Field<"b",
-           Elem<scan::object |
+  hosq::Optional<
+      "b", Elem<scan::object |
                     decode::to<
                         Case_ImpTomlKeyDotted03_174_tbl_1_176_a_0_177_b_0_178> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       b_0;
 };
 
 struct Case_ImpTomlKeyDotted03_174_tbl_1_176 {
-  t::Field<"a",
-           Elem<scan::object |
+  hosq::Optional<
+      "a", Elem<scan::object |
                     decode::to<Case_ImpTomlKeyDotted03_174_tbl_1_176_a_0_177> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlKeyDotted03_174_a_2_179_few_0_180_dots_0_181_polka_0_182 {
-  t::String<"dot", t::allow_missing> dot_0;
-  t::String<"dance-with", t::allow_missing> dance_with_1;
+  hosq::Optional<"dot", t::String> dot_0;
+  hosq::Optional<"dance-with", t::String> dance_with_1;
 };
 
 struct Case_ImpTomlKeyDotted03_174_a_2_179_few_0_180_dots_0_181 {
-  t::Field<
+  hosq::Optional<
       "polka",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlKeyDotted03_174_a_2_179_few_0_180_dots_0_181_polka_0_182> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       polka_0;
 };
 
 struct Case_ImpTomlKeyDotted03_174_a_2_179_few_0_180 {
-  t::Field<
+  hosq::Optional<
       "dots",
       Elem<scan::object |
                decode::to<
                    Case_ImpTomlKeyDotted03_174_a_2_179_few_0_180_dots_0_181> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       dots_0;
 };
 
 struct Case_ImpTomlKeyDotted03_174_a_2_179 {
-  t::Field<"few",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlKeyDotted03_174_a_2_179_few_0_180> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "few", Elem<scan::object |
+                      decode::to<Case_ImpTomlKeyDotted03_174_a_2_179_few_0_180> |
+                      store::assign,
+                  encode::value>>
       few_0;
 };
 
 struct Case_ImpTomlKeyDotted03_174 {
-  t::Field<
+  hosq::Optional<
       "top",
       Elem<scan::object | decode::to<Case_ImpTomlKeyDotted03_174_top_0_175> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       top_0;
-  t::Field<
+  hosq::Optional<
       "tbl",
       Elem<scan::object | decode::to<Case_ImpTomlKeyDotted03_174_tbl_1_176> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       tbl_1;
-  t::Field<"a",
-           Elem<scan::object | decode::to<Case_ImpTomlKeyDotted03_174_a_2_179> |
+  hosq::Optional<
+      "a", Elem<scan::object | decode::to<Case_ImpTomlKeyDotted03_174_a_2_179> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_2;
 };
 
 struct Case_ImpTomlKeyDotted04_183_top_0_184 {
-  t::Int64<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::Int64> key_0;
 };
 
 struct Case_ImpTomlKeyDotted04_183_arr_1_Elem_185_a_0_186_b_0_187 {
-  t::Int64<"c", t::allow_missing> c_0;
-  t::Int64<"d", t::allow_missing> d_1;
+  hosq::Optional<"c", t::Int64> c_0;
+  hosq::Optional<"d", t::Int64> d_1;
 };
 
 struct Case_ImpTomlKeyDotted04_183_arr_1_Elem_185_a_0_186 {
-  t::Field<
+  hosq::Optional<
       "b",
       Elem<scan::object |
                decode::to<
                    Case_ImpTomlKeyDotted04_183_arr_1_Elem_185_a_0_186_b_0_187> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       b_0;
 };
 
 struct Case_ImpTomlKeyDotted04_183_arr_1_Elem_185 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<scan::object |
                decode::to<Case_ImpTomlKeyDotted04_183_arr_1_Elem_185_a_0_186> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlKeyDotted04_183 {
-  t::Field<
+  hosq::Optional<
       "top",
       Elem<scan::object | decode::to<Case_ImpTomlKeyDotted04_183_top_0_184> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       top_0;
-  t::Array<"arr",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlKeyDotted04_183_arr_1_Elem_185> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "arr",
+      t::Array<Elem<scan::object |
+                        decode::to<Case_ImpTomlKeyDotted04_183_arr_1_Elem_185> |
+                        store::assign,
+                    encode::value>>>
       arr_1;
 };
 
 struct Case_ImpTomlKeyDottedEmpty_188_f__0_189 {
-  t::String<"x", t::allow_missing> x_0;
+  hosq::Optional<"x", t::String> x_0;
 };
 
 struct Case_ImpTomlKeyDottedEmpty_188_x_1_190 {
-  t::String<"", t::allow_missing> f__0;
+  hosq::Optional<"", t::String> f__0;
 };
 
 struct Case_ImpTomlKeyDottedEmpty_188_a_2_191_f__0_192 {
-  t::String<"", t::allow_missing> f__0;
+  hosq::Optional<"", t::String> f__0;
 };
 
 struct Case_ImpTomlKeyDottedEmpty_188_a_2_191 {
-  t::Field<"",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlKeyDottedEmpty_188_a_2_191_f__0_192> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "", Elem<scan::object |
+                   decode::to<Case_ImpTomlKeyDottedEmpty_188_a_2_191_f__0_192> |
+                   store::assign,
+               encode::value>>
       f__0;
 };
 
 struct Case_ImpTomlKeyDottedEmpty_188 {
-  t::Field<
+  hosq::Optional<
       "",
       Elem<scan::object | decode::to<Case_ImpTomlKeyDottedEmpty_188_f__0_189> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       f__0;
-  t::Field<
+  hosq::Optional<
       "x",
       Elem<scan::object | decode::to<Case_ImpTomlKeyDottedEmpty_188_x_1_190> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       x_1;
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<scan::object | decode::to<Case_ImpTomlKeyDottedEmpty_188_a_2_191> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       a_2;
 };
 
 struct Case_ImpTomlKeyEmpty03_193 {
-  t::Int64<"", t::allow_missing> f__0;
+  hosq::Optional<"", t::Int64> f__0;
 };
 
 struct Case_ImpTomlKeyEmpty04_194_tbl_1_0_195 {
-  t::Int64<"", t::allow_missing> f__0;
+  hosq::Optional<"", t::Int64> f__0;
 };
 
 struct Case_ImpTomlKeyEmpty04_194_tbl_2_1_196_f__0_197 {
-  t::Int64<"", t::allow_missing> f__0;
+  hosq::Optional<"", t::Int64> f__0;
 };
 
 struct Case_ImpTomlKeyEmpty04_194_tbl_2_1_196 {
-  t::Field<"",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlKeyEmpty04_194_tbl_2_1_196_f__0_197> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "", Elem<scan::object |
+                   decode::to<Case_ImpTomlKeyEmpty04_194_tbl_2_1_196_f__0_197> |
+                   store::assign,
+               encode::value>>
       f__0;
 };
 
 struct Case_ImpTomlKeyEmpty04_194_arr_tbl_1_2_Elem_198 {
-  t::Int64<"", t::allow_missing> f__0;
+  hosq::Optional<"", t::Int64> f__0;
 };
 
 struct Case_ImpTomlKeyEmpty04_194_arr_tbl_2_3_Elem_Elem_199 {
-  t::Int64<"", t::allow_missing> f__0;
+  hosq::Optional<"", t::Int64> f__0;
 };
 
 struct Case_ImpTomlKeyEmpty04_194 {
-  t::Field<
+  hosq::Optional<
       "tbl-1",
       Elem<scan::object | decode::to<Case_ImpTomlKeyEmpty04_194_tbl_1_0_195> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       tbl_1_0;
-  t::Field<
+  hosq::Optional<
       "tbl-2",
       Elem<scan::object | decode::to<Case_ImpTomlKeyEmpty04_194_tbl_2_1_196> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       tbl_2_1;
-  t::Array<"arr-tbl-1",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlKeyEmpty04_194_arr_tbl_1_2_Elem_198> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "arr-tbl-1",
+      t::Array<
+          Elem<scan::object |
+                   decode::to<Case_ImpTomlKeyEmpty04_194_arr_tbl_1_2_Elem_198> |
+                   store::assign,
+               encode::value>>>
       arr_tbl_1_2;
-  t::Array<
+  hosq::Optional<
       "arr-tbl-2",
-      v::Array<Elem<
+      t::Array<t::Array<Elem<
           scan::object |
               decode::to<Case_ImpTomlKeyEmpty04_194_arr_tbl_2_3_Elem_Elem_199> |
               store::assign,
-          encode::value>>,
-      t::allow_missing>
+          encode::value>>>>
       arr_tbl_2_3;
 };
 
 struct Case_ImpTomlKeyEscapes_200__quoted__5_201 {
-  t::Bool<"quote", t::allow_missing> quote_0;
+  hosq::Optional<"quote", t::Bool> quote_0;
 };
 
 struct Case_ImpTomlKeyEscapes_200_a_b_6_202 {
-  t::Mapping<"\303\200", v::String, v::Int64, t::allow_missing> __0;
+  hosq::Optional<"\303\200", t::Mapping<t::String, t::Int64>> __0;
 };
 
 struct Case_ImpTomlKeyEscapes_200 {
-  t::String<"\n", t::allow_missing> __0;
-  t::String<"\010", t::allow_missing> __1;
-  t::String<"\303\200", t::allow_missing> __2;
-  t::String<"\"", t::allow_missing> __3;
-  t::Mapping<"backsp\010\010", v::String, v::Int64, t::allow_missing> backsp___4;
-  t::Field<
+  hosq::Optional<"\n", t::String> __0;
+  hosq::Optional<"\010", t::String> __1;
+  hosq::Optional<"\303\200", t::String> __2;
+  hosq::Optional<"\"", t::String> __3;
+  hosq::Optional<"backsp\010\010", t::Mapping<t::String, t::Int64>> backsp___4;
+  hosq::Optional<
       "\"quoted\"",
       Elem<scan::object | decode::to<Case_ImpTomlKeyEscapes_200__quoted__5_201> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       _quoted__5;
-  t::Field<"a.b",
-           Elem<scan::object | decode::to<Case_ImpTomlKeyEscapes_200_a_b_6_202> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "a.b",
+      Elem<scan::object | decode::to<Case_ImpTomlKeyEscapes_200_a_b_6_202> |
+               store::assign,
+           encode::value>>
       a_b_6;
 };
 
 struct Case_ImpTomlKeyLikeDate_203_a_6_204_f_2001_02_09_1_205 {
-  t::Int64<"2001-02-10", t::allow_missing> f_2001_02_10_0;
+  hosq::Optional<"2001-02-10", t::Int64> f_2001_02_10_0;
 };
 
 struct Case_ImpTomlKeyLikeDate_203_a_6_204 {
-  t::Int64<"2001-02-08", t::allow_missing> f_2001_02_08_0;
-  t::Field<"2001-02-09",
-           Elem<scan::object |
-                    decode::to<
-                        Case_ImpTomlKeyLikeDate_203_a_6_204_f_2001_02_09_1_205> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"2001-02-08", t::Int64> f_2001_02_08_0;
+  hosq::Optional<
+      "2001-02-09",
+      Elem<scan::object |
+               decode::to<
+                   Case_ImpTomlKeyLikeDate_203_a_6_204_f_2001_02_09_1_205> |
+               store::assign,
+           encode::value>>
       f_2001_02_09_1;
 };
 
 struct Case_ImpTomlKeyLikeDate_203_f_2001_02_11_7_206_a_0_207 {
-  t::Int64<"2001-02-12", t::allow_missing> f_2001_02_12_0;
+  hosq::Optional<"2001-02-12", t::Int64> f_2001_02_12_0;
 };
 
 struct Case_ImpTomlKeyLikeDate_203_f_2001_02_11_7_206 {
-  t::Field<"a",
-           Elem<scan::object |
+  hosq::Optional<
+      "a", Elem<scan::object |
                     decode::to<
                         Case_ImpTomlKeyLikeDate_203_f_2001_02_11_7_206_a_0_207> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlKeyLikeDate_203_f_2002_01_02_8_208_f_2024_01_03_1_209 {
-  t::Int64<"k", t::allow_missing> k_0;
+  hosq::Optional<"k", t::Int64> k_0;
 };
 
 struct Case_ImpTomlKeyLikeDate_203_f_2002_01_02_8_208 {
-  t::Int64<"k", t::allow_missing> k_0;
-  t::Field<
+  hosq::Optional<"k", t::Int64> k_0;
+  hosq::Optional<
       "2024-01-03",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlKeyLikeDate_203_f_2002_01_02_8_208_f_2024_01_03_1_209> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       f_2024_01_03_1;
 };
 
 struct Case_ImpTomlKeyLikeDate_203_f_2002_01_04_9_Elem_210 {
-  t::Int64<"k", t::allow_missing> k_0;
+  hosq::Optional<"k", t::Int64> k_0;
 };
 
 struct Case_ImpTomlKeyLikeDate_203 {
-  t::Int64<"2001-02-03", t::allow_missing> f_2001_02_03_0;
-  t::Int64<"2001-02-04", t::allow_missing> f_2001_02_04_1;
-  t::Int64<"2001-02-05", t::allow_missing> f_2001_02_05_2;
-  t::Int64<"2001-02-06T15:16:17+01:00", t::allow_missing>
+  hosq::Optional<"2001-02-03", t::Int64> f_2001_02_03_0;
+  hosq::Optional<"2001-02-04", t::Int64> f_2001_02_04_1;
+  hosq::Optional<"2001-02-05", t::Int64> f_2001_02_05_2;
+  hosq::Optional<"2001-02-06T15:16:17+01:00", t::Int64>
       f_2001_02_06T15_16_17_01_00_3;
-  t::Int64<"2001-02-07T15:16:17", t::allow_missing> f_2001_02_07T15_16_17_4;
-  t::Int64<"15:16:17", t::allow_missing> f_15_16_17_5;
-  t::Field<"a",
-           Elem<scan::object | decode::to<Case_ImpTomlKeyLikeDate_203_a_6_204> |
+  hosq::Optional<"2001-02-07T15:16:17", t::Int64> f_2001_02_07T15_16_17_4;
+  hosq::Optional<"15:16:17", t::Int64> f_15_16_17_5;
+  hosq::Optional<
+      "a", Elem<scan::object | decode::to<Case_ImpTomlKeyLikeDate_203_a_6_204> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_6;
-  t::Field<"2001-02-11",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlKeyLikeDate_203_f_2001_02_11_7_206> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
-      f_2001_02_11_7;
-  t::Field<"2002-01-02",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlKeyLikeDate_203_f_2002_01_02_8_208> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
-      f_2002_01_02_8;
-  t::Array<
-      "2002-01-04",
+  hosq::Optional<
+      "2001-02-11",
       Elem<scan::object |
-               decode::to<Case_ImpTomlKeyLikeDate_203_f_2002_01_04_9_Elem_210> |
+               decode::to<Case_ImpTomlKeyLikeDate_203_f_2001_02_11_7_206> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
+      f_2001_02_11_7;
+  hosq::Optional<
+      "2002-01-02",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlKeyLikeDate_203_f_2002_01_02_8_208> |
+               store::assign,
+           encode::value>>
+      f_2002_01_02_8;
+  hosq::Optional<
+      "2002-01-04",
+      t::Array<Elem<
+          scan::object |
+              decode::to<Case_ImpTomlKeyLikeDate_203_f_2002_01_04_9_Elem_210> |
+              store::assign,
+          encode::value>>>
       f_2002_01_04_9;
 };
 
 struct Case_ImpTomlKeyNumeric01_211 {
-  t::Bool<"1", t::allow_missing> f_1_0;
+  hosq::Optional<"1", t::Bool> f_1_0;
 };
 
 struct Case_ImpTomlKeyNumeric02_212_f_1_0_213 {
-  t::Bool<"2", t::allow_missing> f_2_0;
+  hosq::Optional<"2", t::Bool> f_2_0;
 };
 
 struct Case_ImpTomlKeyNumeric02_212 {
-  t::Field<
+  hosq::Optional<
       "1",
       Elem<scan::object | decode::to<Case_ImpTomlKeyNumeric02_212_f_1_0_213> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       f_1_0;
 };
 
 struct Case_ImpTomlKeyNumeric08_214 {
-  t::String<"1", t::allow_missing> f_1_0;
-  t::String<"01", t::allow_missing> f_01_1;
+  hosq::Optional<"1", t::String> f_1_0;
+  hosq::Optional<"01", t::String> f_01_1;
 };
 
 struct Case_ImpTomlKeyQuotedDots_215_plain_table_2_216 {
-  t::Int64<"plain", t::allow_missing> plain_0;
-  t::Int64<"with.dot", t::allow_missing> with_dot_1;
+  hosq::Optional<"plain", t::Int64> plain_0;
+  hosq::Optional<"with.dot", t::Int64> with_dot_1;
 };
 
 struct Case_ImpTomlKeyQuotedDots_215_table_3_217_withdot_0_218 {
-  t::Int64<"plain", t::allow_missing> plain_0;
-  t::Int64<"key.with.dots", t::allow_missing> key_with_dots_1;
-  t::Int64<"escaped.dot", t::allow_missing> escaped_dot_2;
+  hosq::Optional<"plain", t::Int64> plain_0;
+  hosq::Optional<"key.with.dots", t::Int64> key_with_dots_1;
+  hosq::Optional<"escaped.dot", t::Int64> escaped_dot_2;
 };
 
 struct Case_ImpTomlKeyQuotedDots_215_table_3_217 {
-  t::Field<
+  hosq::Optional<
       "withdot",
       Elem<scan::object |
                decode::to<
                    Case_ImpTomlKeyQuotedDots_215_table_3_217_withdot_0_218> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       withdot_0;
 };
 
 struct Case_ImpTomlKeyQuotedDots_215 {
-  t::Int64<"plain", t::allow_missing> plain_0;
-  t::Int64<"with.dot", t::allow_missing> with_dot_1;
-  t::Field<"plain_table",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlKeyQuotedDots_215_plain_table_2_216> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"plain", t::Int64> plain_0;
+  hosq::Optional<"with.dot", t::Int64> with_dot_1;
+  hosq::Optional<
+      "plain_table",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlKeyQuotedDots_215_plain_table_2_216> |
+               store::assign,
+           encode::value>>
       plain_table_2;
-  t::Field<
+  hosq::Optional<
       "table",
       Elem<scan::object | decode::to<Case_ImpTomlKeyQuotedDots_215_table_3_217> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       table_3;
 };
 
 struct Case_ImpTomlKeySpace_219__tbl__3_220 {
-  t::String<"\ttab\ttab\t", t::allow_missing> _tab_tab__0;
+  hosq::Optional<"\ttab\ttab\t", t::String> _tab_tab__0;
 };
 
 struct Case_ImpTomlKeySpace_219 {
-  t::Int64<"a b", t::allow_missing> a_b_0;
-  t::Int64<" c d ", t::allow_missing> _c_d__1;
-  t::Int64<"  much \t\t  whitespace  \t\n  \r\n  ", t::allow_missing>
+  hosq::Optional<"a b", t::Int64> a_b_0;
+  hosq::Optional<" c d ", t::Int64> _c_d__1;
+  hosq::Optional<"  much \t\t  whitespace  \t\n  \r\n  ", t::Int64>
       __much_____whitespace___________2;
-  t::Field<" tbl ",
-           Elem<scan::object | decode::to<Case_ImpTomlKeySpace_219__tbl__3_220> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      " tbl ",
+      Elem<scan::object | decode::to<Case_ImpTomlKeySpace_219__tbl__3_220> |
+               store::assign,
+           encode::value>>
       _tbl__3;
 };
 
 struct Case_ImpTomlKeySpecialWord_221 {
-  t::Bool<"false", t::allow_missing> false_0;
-  t::Int64<"true", t::allow_missing> true_1;
-  t::Int64<"inf", t::allow_missing> inf_2;
-  t::String<"nan", t::allow_missing> nan_3;
+  hosq::Optional<"false", t::Bool> false_0;
+  hosq::Optional<"true", t::Int64> true_1;
+  hosq::Optional<"inf", t::Int64> inf_2;
+  hosq::Optional<"nan", t::String> nan_3;
 };
 
 struct Case_ImpTomlKeyStart_222__key_0_223 {
-  t::Int64<"-key", t::allow_missing> _key_0;
+  hosq::Optional<"-key", t::Int64> _key_0;
 };
 
 struct Case_ImpTomlKeyStart_222__key_1_224 {
-  t::Int64<"_key", t::allow_missing> _key_0;
+  hosq::Optional<"_key", t::Int64> _key_0;
 };
 
 struct Case_ImpTomlKeyStart_222_f_1key_2_225 {
-  t::Int64<"1key", t::allow_missing> f_1key_0;
+  hosq::Optional<"1key", t::Int64> f_1key_0;
 };
 
 struct Case_ImpTomlKeyStart_222___3_226 {
-  t::Int64<"-", t::allow_missing> __0;
+  hosq::Optional<"-", t::Int64> __0;
 };
 
 struct Case_ImpTomlKeyStart_222___4_227 {
-  t::Int64<"_", t::allow_missing> __0;
+  hosq::Optional<"_", t::Int64> __0;
 };
 
 struct Case_ImpTomlKeyStart_222_f_1_5_228 {
-  t::Int64<"1", t::allow_missing> f_1_0;
+  hosq::Optional<"1", t::Int64> f_1_0;
 };
 
 struct Case_ImpTomlKeyStart_222_____6_229 {
-  t::Int64<"---", t::allow_missing> ____0;
+  hosq::Optional<"---", t::Int64> ____0;
 };
 
 struct Case_ImpTomlKeyStart_222_____7_230 {
-  t::Int64<"___", t::allow_missing> ____0;
+  hosq::Optional<"___", t::Int64> ____0;
 };
 
 struct Case_ImpTomlKeyStart_222_f_111_8_231 {
-  t::Int64<"111", t::allow_missing> f_111_0;
+  hosq::Optional<"111", t::Int64> f_111_0;
 };
 
 struct Case_ImpTomlKeyStart_222_inline_9_232_____0_233 {
-  t::Int64<"---", t::allow_missing> ____0;
-  t::Int64<"___", t::allow_missing> ____1;
-  t::Int64<"111", t::allow_missing> f_111_2;
+  hosq::Optional<"---", t::Int64> ____0;
+  hosq::Optional<"___", t::Int64> ____1;
+  hosq::Optional<"111", t::Int64> f_111_2;
 };
 
 struct Case_ImpTomlKeyStart_222_inline_9_232 {
-  t::Field<"---",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlKeyStart_222_inline_9_232_____0_233> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "---",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlKeyStart_222_inline_9_232_____0_233> |
+               store::assign,
+           encode::value>>
       ____0;
 };
 
 struct Case_ImpTomlKeyStart_222 {
-  t::Field<"-key",
-           Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222__key_0_223> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "-key",
+      Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222__key_0_223> |
+               store::assign,
+           encode::value>>
       _key_0;
-  t::Field<"_key",
-           Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222__key_1_224> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "_key",
+      Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222__key_1_224> |
+               store::assign,
+           encode::value>>
       _key_1;
-  t::Field<
+  hosq::Optional<
       "1key",
       Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222_f_1key_2_225> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       f_1key_2;
-  t::Field<"-",
-           Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222___3_226> |
+  hosq::Optional<
+      "-", Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222___3_226> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       __3;
-  t::Field<"_",
-           Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222___4_227> |
+  hosq::Optional<
+      "_", Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222___4_227> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       __4;
-  t::Field<"1",
-           Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222_f_1_5_228> |
+  hosq::Optional<
+      "1", Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222_f_1_5_228> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       f_1_5;
-  t::Field<"---",
-           Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222_____6_229> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "---", Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222_____6_229> |
+                      store::assign,
+                  encode::value>>
       ____6;
-  t::Field<"___",
-           Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222_____7_230> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "___", Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222_____7_230> |
+                      store::assign,
+                  encode::value>>
       ____7;
-  t::Field<"111",
-           Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222_f_111_8_231> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "111",
+      Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222_f_111_8_231> |
+               store::assign,
+           encode::value>>
       f_111_8;
-  t::Field<
+  hosq::Optional<
       "inline",
       Elem<scan::object | decode::to<Case_ImpTomlKeyStart_222_inline_9_232> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       inline_9;
 };
 
 struct Case_ImpTomlValidMultibyte_234_____0_235_sub_1_236______4_237 {
-  t::String<"\317\211\316\273\303\241\306\255?", t::allow_missing> ______0;
-  t::Array<"multi_line_array", v::String, t::allow_missing> multi_line_array_1;
+  hosq::Optional<"\317\211\316\273\303\241\306\255?", t::String> ______0;
+  hosq::Optional<"multi_line_array", t::Array<t::String>> multi_line_array_1;
 };
 
 struct Case_ImpTomlValidMultibyte_234_____0_235_sub_1_236 {
-  t::Array<
+  hosq::Optional<
       "\360\235\225\222\360\235\225\243\360\235\225\243\360\235\225\222\360\235"
       "\225\252",
-      v::String, t::allow_missing>
+      t::Array<t::String>>
       ______0;
-  t::Array<
+  hosq::Optional<
       "\360\235\225\222\360\235\225\243\360\235\225\243\360\235\225\222\360\235"
       "\225\252\360\235\237\232",
-      v::String, t::allow_missing>
+      t::Array<t::String>>
       _______1;
-  t::String<"another_test_string", t::allow_missing> another_test_string_2;
-  t::String<"escapes", t::allow_missing> escapes_3;
-  t::Field<
+  hosq::Optional<"another_test_string", t::String> another_test_string_2;
+  hosq::Optional<"escapes", t::String> escapes_3;
+  hosq::Optional<
       "\316\262\303\257\306\255#",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlValidMultibyte_234_____0_235_sub_1_236______4_237> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       _____4;
 };
 
 struct Case_ImpTomlValidMultibyte_234_____0_235 {
-  t::String<"string", t::allow_missing> string_0;
-  t::Field<
+  hosq::Optional<"string", t::String> string_0;
+  hosq::Optional<
       "sub",
       Elem<scan::object |
                decode::to<Case_ImpTomlValidMultibyte_234_____0_235_sub_1_236> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       sub_1;
 };
 
 struct Case_ImpTomlValidMultibyte_234 {
-  t::Field<
+  hosq::Optional<
       "\360\235\220\255\360\235\220\233\360\235\220\245",
       Elem<scan::object | decode::to<Case_ImpTomlValidMultibyte_234_____0_235> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       ____0;
 };
 
 struct Case_ImpTomlSpec100Array0_238_nested_mixed_array_3_239 {
-  v::Array<v::Int64> e_0;
-  v::Array<v::String> e_1;
+  t::Array<t::Int64> e_0;
+  t::Array<t::String> e_1;
 };
 
 struct Case_ImpTomlSpec100Array0_238_numbers_5_240 {
-  v::Float64 e_0;
-  v::Float64 e_1;
-  v::Float64 e_2;
-  v::Int64 e_3;
-  v::Int64 e_4;
-  v::Int64 e_5;
+  t::Float64 e_0;
+  t::Float64 e_1;
+  t::Float64 e_2;
+  t::Int64 e_3;
+  t::Int64 e_4;
+  t::Int64 e_5;
 };
 
 struct Case_ImpTomlSpec100Array0_238_contributors_6_241_E1_242 {
-  t::String<"name", t::allow_missing> name_0;
-  t::String<"email", t::allow_missing> email_1;
-  t::String<"url", t::allow_missing> url_2;
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<"email", t::String> email_1;
+  hosq::Optional<"url", t::String> url_2;
 };
 
 struct Case_ImpTomlSpec100Array0_238_contributors_6_241 {
-  v::String e_0;
+  t::String e_0;
   Elem<scan::object |
            decode::to<Case_ImpTomlSpec100Array0_238_contributors_6_241_E1_242> |
            store::assign,
@@ -2378,50 +2289,49 @@ struct Case_ImpTomlSpec100Array0_238_contributors_6_241 {
 };
 
 struct Case_ImpTomlSpec100Array0_238 {
-  t::Array<"integers", v::Int64, t::allow_missing> integers_0;
-  t::Array<"colors", v::String, t::allow_missing> colors_1;
-  t::Array<"nested_arrays_of_ints", v::Array<v::Int64>, t::allow_missing>
+  hosq::Optional<"integers", t::Array<t::Int64>> integers_0;
+  hosq::Optional<"colors", t::Array<t::String>> colors_1;
+  hosq::Optional<"nested_arrays_of_ints", t::Array<t::Array<t::Int64>>>
       nested_arrays_of_ints_2;
-  t::Field<"nested_mixed_array",
-           Elem<scan::array |
-                    decode::to<
-                        Case_ImpTomlSpec100Array0_238_nested_mixed_array_3_239> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "nested_mixed_array",
+      Elem<scan::array |
+               decode::to<
+                   Case_ImpTomlSpec100Array0_238_nested_mixed_array_3_239> |
+               store::assign,
+           encode::value>>
       nested_mixed_array_3;
-  t::Array<"string_array", v::String, t::allow_missing> string_array_4;
-  t::Field<"numbers",
-           Elem<scan::array |
-                    decode::to<Case_ImpTomlSpec100Array0_238_numbers_5_240> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"string_array", t::Array<t::String>> string_array_4;
+  hosq::Optional<
+      "numbers",
+      Elem<scan::array |
+               decode::to<Case_ImpTomlSpec100Array0_238_numbers_5_240> |
+               store::assign,
+           encode::value>>
       numbers_5;
-  t::Field<
+  hosq::Optional<
       "contributors",
       Elem<scan::array |
                decode::to<Case_ImpTomlSpec100Array0_238_contributors_6_241> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       contributors_6;
 };
 
 struct Case_ImpTomlSpec100Array1_243 {
-  t::Array<"integers2", v::Int64, t::allow_missing> integers2_0;
-  t::Array<"integers3", v::Int64, t::allow_missing> integers3_1;
+  hosq::Optional<"integers2", t::Array<t::Int64>> integers2_0;
+  hosq::Optional<"integers3", t::Array<t::Int64>> integers3_1;
 };
 
 struct Case_ImpTomlSpec100ArrayOfTables0_244_products_0_245_E0_246 {
-  t::String<"name", t::allow_missing> name_0;
-  t::Int64<"sku", t::allow_missing> sku_1;
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<"sku", t::Int64> sku_1;
 };
 
 struct Case_ImpTomlSpec100ArrayOfTables0_244_products_0_245_E2_247 {
-  t::String<"name", t::allow_missing> name_0;
-  t::Int64<"sku", t::allow_missing> sku_1;
-  t::String<"color", t::allow_missing> color_2;
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<"sku", t::Int64> sku_1;
+  hosq::Optional<"color", t::String> color_2;
 };
 
 struct Case_ImpTomlSpec100ArrayOfTables0_244_products_0_245 {
@@ -2431,7 +2341,7 @@ struct Case_ImpTomlSpec100ArrayOfTables0_244_products_0_245 {
            store::assign,
        encode::value>
       e_0;
-  v::Mapping<v::String, v::Int64> e_1;
+  t::Mapping<t::String, t::Int64> e_1;
   Elem<scan::object |
            decode::to<
                Case_ImpTomlSpec100ArrayOfTables0_244_products_0_245_E2_247> |
@@ -2441,66 +2351,62 @@ struct Case_ImpTomlSpec100ArrayOfTables0_244_products_0_245 {
 };
 
 struct Case_ImpTomlSpec100ArrayOfTables0_244 {
-  t::Field<
+  hosq::Optional<
       "products",
       Elem<scan::array |
                decode::to<Case_ImpTomlSpec100ArrayOfTables0_244_products_0_245> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       products_0;
 };
 
 struct Case_ImpTomlSpec100ArrayOfTables1_248_fruits_0_249_E0_250_physical_1_251 {
-  t::String<"color", t::allow_missing> color_0;
-  t::String<"shape", t::allow_missing> shape_1;
+  hosq::Optional<"color", t::String> color_0;
+  hosq::Optional<"shape", t::String> shape_1;
 };
 
 struct
     Case_ImpTomlSpec100ArrayOfTables1_248_fruits_0_249_E0_250_varieties_2_Elem_252 {
-  t::String<"name", t::allow_missing> name_0;
+  hosq::Optional<"name", t::String> name_0;
 };
 
 struct Case_ImpTomlSpec100ArrayOfTables1_248_fruits_0_249_E0_250 {
-  t::String<"name", t::allow_missing> name_0;
-  t::Field<
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<
       "physical",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlSpec100ArrayOfTables1_248_fruits_0_249_E0_250_physical_1_251> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       physical_1;
-  t::Array<
+  hosq::Optional<
       "varieties",
-      Elem<
+      t::Array<Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlSpec100ArrayOfTables1_248_fruits_0_249_E0_250_varieties_2_Elem_252> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>>
       varieties_2;
 };
 
 struct
     Case_ImpTomlSpec100ArrayOfTables1_248_fruits_0_249_E1_253_varieties_1_Elem_254 {
-  t::String<"name", t::allow_missing> name_0;
+  hosq::Optional<"name", t::String> name_0;
 };
 
 struct Case_ImpTomlSpec100ArrayOfTables1_248_fruits_0_249_E1_253 {
-  t::String<"name", t::allow_missing> name_0;
-  t::Array<
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<
       "varieties",
-      Elem<
+      t::Array<Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlSpec100ArrayOfTables1_248_fruits_0_249_E1_253_varieties_1_Elem_254> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>>
       varieties_1;
 };
 
@@ -2520,1606 +2426,1520 @@ struct Case_ImpTomlSpec100ArrayOfTables1_248_fruits_0_249 {
 };
 
 struct Case_ImpTomlSpec100ArrayOfTables1_248 {
-  t::Field<
+  hosq::Optional<
       "fruits",
       Elem<scan::array |
                decode::to<Case_ImpTomlSpec100ArrayOfTables1_248_fruits_0_249> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       fruits_0;
 };
 
 struct Case_ImpTomlSpec100ArrayOfTables2_255_points_0_Elem_256 {
-  t::Int64<"x", t::allow_missing> x_0;
-  t::Int64<"y", t::allow_missing> y_1;
-  t::Int64<"z", t::allow_missing> z_2;
+  hosq::Optional<"x", t::Int64> x_0;
+  hosq::Optional<"y", t::Int64> y_1;
+  hosq::Optional<"z", t::Int64> z_2;
 };
 
 struct Case_ImpTomlSpec100ArrayOfTables2_255 {
-  t::Array<
+  hosq::Optional<
       "points",
-      Elem<scan::object |
-               decode::to<
-                   Case_ImpTomlSpec100ArrayOfTables2_255_points_0_Elem_256> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+      t::Array<
+          Elem<scan::object |
+                   decode::to<
+                       Case_ImpTomlSpec100ArrayOfTables2_255_points_0_Elem_256> |
+                   store::assign,
+               encode::value>>>
       points_0;
 };
 
 struct Case_ImpTomlSpec100Float1_257 {
-  t::Float64<"flt8", t::allow_missing> flt8_0;
+  hosq::Optional<"flt8", t::Float64> flt8_0;
 };
 
 struct Case_ImpTomlSpec100InlineTable0_258_name_0_259 {
-  t::String<"first", t::allow_missing> first_0;
-  t::String<"last", t::allow_missing> last_1;
+  hosq::Optional<"first", t::String> first_0;
+  hosq::Optional<"last", t::String> last_1;
 };
 
 struct Case_ImpTomlSpec100InlineTable0_258_point_1_260 {
-  t::Int64<"x", t::allow_missing> x_0;
-  t::Int64<"y", t::allow_missing> y_1;
+  hosq::Optional<"x", t::Int64> x_0;
+  hosq::Optional<"y", t::Int64> y_1;
 };
 
 struct Case_ImpTomlSpec100InlineTable0_258_animal_2_261_type_0_262 {
-  t::String<"name", t::allow_missing> name_0;
+  hosq::Optional<"name", t::String> name_0;
 };
 
 struct Case_ImpTomlSpec100InlineTable0_258_animal_2_261 {
-  t::Field<
+  hosq::Optional<
       "type",
       Elem<scan::object |
                decode::to<
                    Case_ImpTomlSpec100InlineTable0_258_animal_2_261_type_0_262> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       type_0;
 };
 
 struct Case_ImpTomlSpec100InlineTable0_258 {
-  t::Field<"name",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlSpec100InlineTable0_258_name_0_259> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "name",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlSpec100InlineTable0_258_name_0_259> |
+               store::assign,
+           encode::value>>
       name_0;
-  t::Field<"point",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlSpec100InlineTable0_258_point_1_260> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "point",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlSpec100InlineTable0_258_point_1_260> |
+               store::assign,
+           encode::value>>
       point_1;
-  t::Field<
+  hosq::Optional<
       "animal",
       Elem<scan::object |
                decode::to<Case_ImpTomlSpec100InlineTable0_258_animal_2_261> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       animal_2;
 };
 
 struct Case_ImpTomlSpec100InlineTable2_263_product_0_264_type_0_265 {
-  t::String<"name", t::allow_missing> name_0;
+  hosq::Optional<"name", t::String> name_0;
 };
 
 struct Case_ImpTomlSpec100InlineTable2_263_product_0_264 {
-  t::Field<
+  hosq::Optional<
       "type",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlSpec100InlineTable2_263_product_0_264_type_0_265> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       type_0;
 };
 
 struct Case_ImpTomlSpec100InlineTable2_263 {
-  t::Field<
+  hosq::Optional<
       "product",
       Elem<scan::object |
                decode::to<Case_ImpTomlSpec100InlineTable2_263_product_0_264> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       product_0;
 };
 
 struct Case_ImpTomlSpec100Integer2_266 {
-  t::Int64<"hex1", t::allow_missing> hex1_0;
-  t::Int64<"hex2", t::allow_missing> hex2_1;
-  t::Int64<"hex3", t::allow_missing> hex3_2;
-  t::Int64<"oct1", t::allow_missing> oct1_3;
-  t::Int64<"oct2", t::allow_missing> oct2_4;
-  t::Int64<"bin1", t::allow_missing> bin1_5;
+  hosq::Optional<"hex1", t::Int64> hex1_0;
+  hosq::Optional<"hex2", t::Int64> hex2_1;
+  hosq::Optional<"hex3", t::Int64> hex3_2;
+  hosq::Optional<"oct1", t::Int64> oct1_3;
+  hosq::Optional<"oct2", t::Int64> oct2_4;
+  hosq::Optional<"bin1", t::Int64> bin1_5;
 };
 
 struct Case_ImpTomlSpec100Keys0_267 {
-  t::String<"key", t::allow_missing> key_0;
-  t::String<"bare_key", t::allow_missing> bare_key_1;
-  t::String<"bare-key", t::allow_missing> bare_key_2;
-  t::String<"1234", t::allow_missing> f_1234_3;
+  hosq::Optional<"key", t::String> key_0;
+  hosq::Optional<"bare_key", t::String> bare_key_1;
+  hosq::Optional<"bare-key", t::String> bare_key_2;
+  hosq::Optional<"1234", t::String> f_1234_3;
 };
 
 struct Case_ImpTomlSpec100Keys1_268 {
-  t::String<"127.0.0.1", t::allow_missing> f_127_0_0_1_0;
-  t::String<"character encoding", t::allow_missing> character_encoding_1;
-  t::String<"\312\216\307\235\312\236", t::allow_missing> ____2;
-  t::String<"key2", t::allow_missing> key2_3;
-  t::String<"quoted \"value\"", t::allow_missing> quoted__value__4;
+  hosq::Optional<"127.0.0.1", t::String> f_127_0_0_1_0;
+  hosq::Optional<"character encoding", t::String> character_encoding_1;
+  hosq::Optional<"\312\216\307\235\312\236", t::String> ____2;
+  hosq::Optional<"key2", t::String> key2_3;
+  hosq::Optional<"quoted \"value\"", t::String> quoted__value__4;
 };
 
 struct Case_ImpTomlSpec100Keys3_269_physical_1_270 {
-  t::String<"color", t::allow_missing> color_0;
-  t::String<"shape", t::allow_missing> shape_1;
+  hosq::Optional<"color", t::String> color_0;
+  hosq::Optional<"shape", t::String> shape_1;
 };
 
 struct Case_ImpTomlSpec100Keys3_269_site_2_271 {
-  t::Bool<"google.com", t::allow_missing> google_com_0;
+  hosq::Optional<"google.com", t::Bool> google_com_0;
 };
 
 struct Case_ImpTomlSpec100Keys3_269 {
-  t::String<"name", t::allow_missing> name_0;
-  t::Field<"physical",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlSpec100Keys3_269_physical_1_270> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<
+      "physical",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlSpec100Keys3_269_physical_1_270> |
+               store::assign,
+           encode::value>>
       physical_1;
-  t::Field<
+  hosq::Optional<
       "site",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Keys3_269_site_2_271> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       site_2;
 };
 
 struct Case_ImpTomlSpec100Keys4_272_fruit_0_273 {
-  t::String<"name", t::allow_missing> name_0;
-  t::String<"color", t::allow_missing> color_1;
-  t::String<"flavor", t::allow_missing> flavor_2;
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<"color", t::String> color_1;
+  hosq::Optional<"flavor", t::String> flavor_2;
 };
 
 struct Case_ImpTomlSpec100Keys4_272 {
-  t::Field<
+  hosq::Optional<
       "fruit",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Keys4_272_fruit_0_273> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       fruit_0;
 };
 
 struct Case_ImpTomlSpec100Keys5_274_apple_0_275 {
-  t::String<"type", t::allow_missing> type_0;
-  t::String<"skin", t::allow_missing> skin_1;
-  t::String<"color", t::allow_missing> color_2;
+  hosq::Optional<"type", t::String> type_0;
+  hosq::Optional<"skin", t::String> skin_1;
+  hosq::Optional<"color", t::String> color_2;
 };
 
 struct Case_ImpTomlSpec100Keys5_274_orange_1_276 {
-  t::String<"type", t::allow_missing> type_0;
-  t::String<"skin", t::allow_missing> skin_1;
-  t::String<"color", t::allow_missing> color_2;
+  hosq::Optional<"type", t::String> type_0;
+  hosq::Optional<"skin", t::String> skin_1;
+  hosq::Optional<"color", t::String> color_2;
 };
 
 struct Case_ImpTomlSpec100Keys5_274 {
-  t::Field<
+  hosq::Optional<
       "apple",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Keys5_274_apple_0_275> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       apple_0;
-  t::Field<
+  hosq::Optional<
       "orange",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Keys5_274_orange_1_276> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       orange_1;
 };
 
 struct Case_ImpTomlSpec100Keys7_277_f_3_0_278 {
-  t::String<"14159", t::allow_missing> f_14159_0;
+  hosq::Optional<"14159", t::String> f_14159_0;
 };
 
 struct Case_ImpTomlSpec100Keys7_277 {
-  t::Field<
+  hosq::Optional<
       "3",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Keys7_277_f_3_0_278> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       f_3_0;
 };
 
 struct Case_ImpTomlSpec100String3_279 {
-  t::String<"str1", t::allow_missing> str1_0;
-  t::String<"str2", t::allow_missing> str2_1;
-  t::String<"str3", t::allow_missing> str3_2;
+  hosq::Optional<"str1", t::String> str1_0;
+  hosq::Optional<"str2", t::String> str2_1;
+  hosq::Optional<"str3", t::String> str3_2;
 };
 
 struct Case_ImpTomlSpec100Table0_280 {
-  t::Mapping<"table", v::String, v::Int64, t::allow_missing> table_0;
+  hosq::Optional<"table", t::Mapping<t::String, t::Int64>> table_0;
 };
 
 struct Case_ImpTomlSpec100Table1_281_table_1_0_282 {
-  t::String<"key1", t::allow_missing> key1_0;
-  t::Int64<"key2", t::allow_missing> key2_1;
+  hosq::Optional<"key1", t::String> key1_0;
+  hosq::Optional<"key2", t::Int64> key2_1;
 };
 
 struct Case_ImpTomlSpec100Table1_281_table_2_1_283 {
-  t::String<"key1", t::allow_missing> key1_0;
-  t::Int64<"key2", t::allow_missing> key2_1;
+  hosq::Optional<"key1", t::String> key1_0;
+  hosq::Optional<"key2", t::Int64> key2_1;
 };
 
 struct Case_ImpTomlSpec100Table1_281 {
-  t::Field<"table-1",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlSpec100Table1_281_table_1_0_282> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "table-1",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlSpec100Table1_281_table_1_0_282> |
+               store::assign,
+           encode::value>>
       table_1_0;
-  t::Field<"table-2",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlSpec100Table1_281_table_2_1_283> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "table-2",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlSpec100Table1_281_table_2_1_283> |
+               store::assign,
+           encode::value>>
       table_2_1;
 };
 
 struct Case_ImpTomlSpec100Table2_284_dog_0_285_tater_man_0_286_type_0_287 {
-  t::String<"name", t::allow_missing> name_0;
+  hosq::Optional<"name", t::String> name_0;
 };
 
 struct Case_ImpTomlSpec100Table2_284_dog_0_285_tater_man_0_286 {
-  t::Field<
+  hosq::Optional<
       "type",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlSpec100Table2_284_dog_0_285_tater_man_0_286_type_0_287> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       type_0;
 };
 
 struct Case_ImpTomlSpec100Table2_284_dog_0_285 {
-  t::Field<
+  hosq::Optional<
       "tater.man",
       Elem<scan::object |
                decode::to<
                    Case_ImpTomlSpec100Table2_284_dog_0_285_tater_man_0_286> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       tater_man_0;
 };
 
 struct Case_ImpTomlSpec100Table2_284 {
-  t::Field<
+  hosq::Optional<
       "dog",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Table2_284_dog_0_285> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       dog_0;
 };
 
 struct Case_ImpTomlSpec100Table3_288_a_0_289_b_0_290 {
-  t::Mapping<"c", v::String, v::Int64, t::allow_missing> c_0;
+  hosq::Optional<"c", t::Mapping<t::String, t::Int64>> c_0;
 };
 
 struct Case_ImpTomlSpec100Table3_288_a_0_289 {
-  t::Field<"b",
-           Elem<scan::object |
+  hosq::Optional<
+      "b", Elem<scan::object |
                     decode::to<Case_ImpTomlSpec100Table3_288_a_0_289_b_0_290> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       b_0;
 };
 
 struct Case_ImpTomlSpec100Table3_288_d_1_291_e_0_292 {
-  t::Mapping<"f", v::String, v::Int64, t::allow_missing> f_0;
+  hosq::Optional<"f", t::Mapping<t::String, t::Int64>> f_0;
 };
 
 struct Case_ImpTomlSpec100Table3_288_d_1_291 {
-  t::Field<"e",
-           Elem<scan::object |
+  hosq::Optional<
+      "e", Elem<scan::object |
                     decode::to<Case_ImpTomlSpec100Table3_288_d_1_291_e_0_292> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       e_0;
 };
 
 struct Case_ImpTomlSpec100Table3_288_g_2_293_h_0_294 {
-  t::Mapping<"i", v::String, v::Int64, t::allow_missing> i_0;
+  hosq::Optional<"i", t::Mapping<t::String, t::Int64>> i_0;
 };
 
 struct Case_ImpTomlSpec100Table3_288_g_2_293 {
-  t::Field<"h",
-           Elem<scan::object |
+  hosq::Optional<
+      "h", Elem<scan::object |
                     decode::to<Case_ImpTomlSpec100Table3_288_g_2_293_h_0_294> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       h_0;
 };
 
 struct Case_ImpTomlSpec100Table3_288_j_3_295___0_296 {
-  t::Mapping<"l", v::String, v::Int64, t::allow_missing> l_0;
+  hosq::Optional<"l", t::Mapping<t::String, t::Int64>> l_0;
 };
 
 struct Case_ImpTomlSpec100Table3_288_j_3_295 {
-  t::Field<"\312\236",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlSpec100Table3_288_j_3_295___0_296> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "\312\236",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlSpec100Table3_288_j_3_295___0_296> |
+               store::assign,
+           encode::value>>
       __0;
 };
 
 struct Case_ImpTomlSpec100Table3_288 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Table3_288_a_0_289> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       a_0;
-  t::Field<
+  hosq::Optional<
       "d",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Table3_288_d_1_291> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       d_1;
-  t::Field<
+  hosq::Optional<
       "g",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Table3_288_g_2_293> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       g_2;
-  t::Field<
+  hosq::Optional<
       "j",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Table3_288_j_3_295> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       j_3;
 };
 
 struct Case_ImpTomlSpec100Table4_297_x_0_298_y_0_299_z_0_300 {
-  t::Mapping<"w", v::String, v::Int64, t::allow_missing> w_0;
+  hosq::Optional<"w", t::Mapping<t::String, t::Int64>> w_0;
 };
 
 struct Case_ImpTomlSpec100Table4_297_x_0_298_y_0_299 {
-  t::Field<"z",
-           Elem<scan::object |
+  hosq::Optional<
+      "z", Elem<scan::object |
                     decode::to<
                         Case_ImpTomlSpec100Table4_297_x_0_298_y_0_299_z_0_300> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       z_0;
 };
 
 struct Case_ImpTomlSpec100Table4_297_x_0_298 {
-  t::Field<"y",
-           Elem<scan::object |
+  hosq::Optional<
+      "y", Elem<scan::object |
                     decode::to<Case_ImpTomlSpec100Table4_297_x_0_298_y_0_299> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       y_0;
 };
 
 struct Case_ImpTomlSpec100Table4_297 {
-  t::Field<
+  hosq::Optional<
       "x",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Table4_297_x_0_298> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       x_0;
 };
 
 struct Case_ImpTomlSpec100Table5_301_fruit_0_302 {
-  t::Mapping<"apple", v::String, v::Int64, t::allow_missing> apple_0;
-  t::Mapping<"orange", v::String, v::Int64, t::allow_missing> orange_1;
+  hosq::Optional<"apple", t::Mapping<t::String, t::Int64>> apple_0;
+  hosq::Optional<"orange", t::Mapping<t::String, t::Int64>> orange_1;
 };
 
 struct Case_ImpTomlSpec100Table5_301 {
-  t::Field<
+  hosq::Optional<
       "fruit",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Table5_301_fruit_0_302> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       fruit_0;
-  t::Mapping<"animal", v::String, v::Int64, t::allow_missing> animal_1;
+  hosq::Optional<"animal", t::Mapping<t::String, t::Int64>> animal_1;
 };
 
 struct Case_ImpTomlSpec100Table8_303_fruit_0_304_apple_0_305_taste_1_306 {
-  t::Bool<"sweet", t::allow_missing> sweet_0;
+  hosq::Optional<"sweet", t::Bool> sweet_0;
 };
 
 struct Case_ImpTomlSpec100Table8_303_fruit_0_304_apple_0_305 {
-  t::String<"color", t::allow_missing> color_0;
-  t::Field<
+  hosq::Optional<"color", t::String> color_0;
+  hosq::Optional<
       "taste",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlSpec100Table8_303_fruit_0_304_apple_0_305_taste_1_306> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       taste_1;
 };
 
 struct Case_ImpTomlSpec100Table8_303_fruit_0_304 {
-  t::Field<"apple",
-           Elem<scan::object |
-                    decode::to<
-                        Case_ImpTomlSpec100Table8_303_fruit_0_304_apple_0_305> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "apple",
+      Elem<
+          scan::object |
+              decode::to<Case_ImpTomlSpec100Table8_303_fruit_0_304_apple_0_305> |
+              store::assign,
+          encode::value>>
       apple_0;
 };
 
 struct Case_ImpTomlSpec100Table8_303 {
-  t::Field<
+  hosq::Optional<
       "fruit",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Table8_303_fruit_0_304> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       fruit_0;
 };
 
 struct Case_ImpTomlSpec100Table9_307_fruit_0_308_apple_0_309_taste_1_310 {
-  t::Bool<"sweet", t::allow_missing> sweet_0;
+  hosq::Optional<"sweet", t::Bool> sweet_0;
 };
 
 struct Case_ImpTomlSpec100Table9_307_fruit_0_308_apple_0_309_texture_2_311 {
-  t::Bool<"smooth", t::allow_missing> smooth_0;
+  hosq::Optional<"smooth", t::Bool> smooth_0;
 };
 
 struct Case_ImpTomlSpec100Table9_307_fruit_0_308_apple_0_309 {
-  t::String<"color", t::allow_missing> color_0;
-  t::Field<
+  hosq::Optional<"color", t::String> color_0;
+  hosq::Optional<
       "taste",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlSpec100Table9_307_fruit_0_308_apple_0_309_taste_1_310> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       taste_1;
-  t::Field<
+  hosq::Optional<
       "texture",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlSpec100Table9_307_fruit_0_308_apple_0_309_texture_2_311> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       texture_2;
 };
 
 struct Case_ImpTomlSpec100Table9_307_fruit_0_308 {
-  t::Field<"apple",
-           Elem<scan::object |
-                    decode::to<
-                        Case_ImpTomlSpec100Table9_307_fruit_0_308_apple_0_309> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "apple",
+      Elem<
+          scan::object |
+              decode::to<Case_ImpTomlSpec100Table9_307_fruit_0_308_apple_0_309> |
+              store::assign,
+          encode::value>>
       apple_0;
 };
 
 struct Case_ImpTomlSpec100Table9_307 {
-  t::Field<
+  hosq::Optional<
       "fruit",
       Elem<scan::object | decode::to<Case_ImpTomlSpec100Table9_307_fruit_0_308> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       fruit_0;
 };
 
 struct Case_ImpTomlStringEscapeTricky_312 {
-  t::String<"end_esc", t::allow_missing> end_esc_0;
-  t::String<"lit_end_esc", t::allow_missing> lit_end_esc_1;
-  t::String<"multiline_unicode", t::allow_missing> multiline_unicode_2;
-  t::String<"multiline_not_unicode", t::allow_missing> multiline_not_unicode_3;
-  t::String<"multiline_end_esc", t::allow_missing> multiline_end_esc_4;
-  t::String<"lit_multiline_not_unicode", t::allow_missing>
+  hosq::Optional<"end_esc", t::String> end_esc_0;
+  hosq::Optional<"lit_end_esc", t::String> lit_end_esc_1;
+  hosq::Optional<"multiline_unicode", t::String> multiline_unicode_2;
+  hosq::Optional<"multiline_not_unicode", t::String> multiline_not_unicode_3;
+  hosq::Optional<"multiline_end_esc", t::String> multiline_end_esc_4;
+  hosq::Optional<"lit_multiline_not_unicode", t::String>
       lit_multiline_not_unicode_5;
-  t::String<"lit_multiline_end", t::allow_missing> lit_multiline_end_6;
+  hosq::Optional<"lit_multiline_end", t::String> lit_multiline_end_6;
 };
 
 struct Case_ImpTomlStringEscapes_313 {
-  t::String<"backspace", t::allow_missing> backspace_0;
-  t::String<"tab", t::allow_missing> tab_1;
-  t::String<"newline", t::allow_missing> newline_2;
-  t::String<"formfeed", t::allow_missing> formfeed_3;
-  t::String<"carriage", t::allow_missing> carriage_4;
-  t::String<"quote", t::allow_missing> quote_5;
-  t::String<"backslash", t::allow_missing> backslash_6;
-  t::String<"delete", t::allow_missing> delete_7;
-  t::String<"unitseparator", t::allow_missing> unitseparator_8;
-  t::String<"notunicode1", t::allow_missing> notunicode1_9;
-  t::String<"notunicode2", t::allow_missing> notunicode2_10;
-  t::String<"notunicode3", t::allow_missing> notunicode3_11;
-  t::String<"notunicode4", t::allow_missing> notunicode4_12;
+  hosq::Optional<"backspace", t::String> backspace_0;
+  hosq::Optional<"tab", t::String> tab_1;
+  hosq::Optional<"newline", t::String> newline_2;
+  hosq::Optional<"formfeed", t::String> formfeed_3;
+  hosq::Optional<"carriage", t::String> carriage_4;
+  hosq::Optional<"quote", t::String> quote_5;
+  hosq::Optional<"backslash", t::String> backslash_6;
+  hosq::Optional<"delete", t::String> delete_7;
+  hosq::Optional<"unitseparator", t::String> unitseparator_8;
+  hosq::Optional<"notunicode1", t::String> notunicode1_9;
+  hosq::Optional<"notunicode2", t::String> notunicode2_10;
+  hosq::Optional<"notunicode3", t::String> notunicode3_11;
+  hosq::Optional<"notunicode4", t::String> notunicode4_12;
 };
 
 struct Case_ImpTomlStringMultiline_314 {
-  t::String<"equivalent_one", t::allow_missing> equivalent_one_0;
-  t::String<"equivalent_two", t::allow_missing> equivalent_two_1;
-  t::String<"equivalent_three", t::allow_missing> equivalent_three_2;
-  t::String<"whitespace-after-bs", t::allow_missing> whitespace_after_bs_3;
-  t::String<"no-space", t::allow_missing> no_space_4;
-  t::String<"keep-ws-before", t::allow_missing> keep_ws_before_5;
-  t::String<"escape-bs-1", t::allow_missing> escape_bs_1_6;
-  t::String<"escape-bs-2", t::allow_missing> escape_bs_2_7;
-  t::String<"escape-bs-3", t::allow_missing> escape_bs_3_8;
+  hosq::Optional<"equivalent_one", t::String> equivalent_one_0;
+  hosq::Optional<"equivalent_two", t::String> equivalent_two_1;
+  hosq::Optional<"equivalent_three", t::String> equivalent_three_2;
+  hosq::Optional<"whitespace-after-bs", t::String> whitespace_after_bs_3;
+  hosq::Optional<"no-space", t::String> no_space_4;
+  hosq::Optional<"keep-ws-before", t::String> keep_ws_before_5;
+  hosq::Optional<"escape-bs-1", t::String> escape_bs_1_6;
+  hosq::Optional<"escape-bs-2", t::String> escape_bs_2_7;
+  hosq::Optional<"escape-bs-3", t::String> escape_bs_3_8;
 };
 
 struct Case_ImpTomlStringRaw_315 {
-  t::String<"backspace", t::allow_missing> backspace_0;
-  t::String<"tab", t::allow_missing> tab_1;
-  t::String<"unescaped_tab", t::allow_missing> unescaped_tab_2;
-  t::String<"newline", t::allow_missing> newline_3;
-  t::String<"formfeed", t::allow_missing> formfeed_4;
-  t::String<"carriage", t::allow_missing> carriage_5;
-  t::String<"slash", t::allow_missing> slash_6;
-  t::String<"backslash", t::allow_missing> backslash_7;
+  hosq::Optional<"backspace", t::String> backspace_0;
+  hosq::Optional<"tab", t::String> tab_1;
+  hosq::Optional<"unescaped_tab", t::String> unescaped_tab_2;
+  hosq::Optional<"newline", t::String> newline_3;
+  hosq::Optional<"formfeed", t::String> formfeed_4;
+  hosq::Optional<"carriage", t::String> carriage_5;
+  hosq::Optional<"slash", t::String> slash_6;
+  hosq::Optional<"backslash", t::String> backslash_7;
 };
 
 struct Case_ImpTomlStringUnicodeEscape_316 {
-  t::String<"delta-1", t::allow_missing> delta_1_0;
-  t::String<"delta-2", t::allow_missing> delta_2_1;
-  t::String<"a", t::allow_missing> a_2;
-  t::String<"b", t::allow_missing> b_3;
-  t::String<"c", t::allow_missing> c_4;
-  t::String<"null-1", t::allow_missing> null_1_5;
-  t::String<"null-2", t::allow_missing> null_2_6;
-  t::String<"ml-delta-1", t::allow_missing> ml_delta_1_7;
-  t::String<"ml-delta-2", t::allow_missing> ml_delta_2_8;
-  t::String<"ml-a", t::allow_missing> ml_a_9;
-  t::String<"ml-b", t::allow_missing> ml_b_10;
-  t::String<"ml-c", t::allow_missing> ml_c_11;
-  t::String<"ml-null-1", t::allow_missing> ml_null_1_12;
-  t::String<"ml-null-2", t::allow_missing> ml_null_2_13;
+  hosq::Optional<"delta-1", t::String> delta_1_0;
+  hosq::Optional<"delta-2", t::String> delta_2_1;
+  hosq::Optional<"a", t::String> a_2;
+  hosq::Optional<"b", t::String> b_3;
+  hosq::Optional<"c", t::String> c_4;
+  hosq::Optional<"null-1", t::String> null_1_5;
+  hosq::Optional<"null-2", t::String> null_2_6;
+  hosq::Optional<"ml-delta-1", t::String> ml_delta_1_7;
+  hosq::Optional<"ml-delta-2", t::String> ml_delta_2_8;
+  hosq::Optional<"ml-a", t::String> ml_a_9;
+  hosq::Optional<"ml-b", t::String> ml_b_10;
+  hosq::Optional<"ml-c", t::String> ml_c_11;
+  hosq::Optional<"ml-null-1", t::String> ml_null_1_12;
+  hosq::Optional<"ml-null-2", t::String> ml_null_2_13;
 };
 
 struct Case_ImpTomlTableArrayEmptyName_317_f__0_Elem_318 {
-  t::Int64<"a", t::allow_missing> a_0;
+  hosq::Optional<"a", t::Int64> a_0;
 };
 
 struct Case_ImpTomlTableArrayEmptyName_317 {
-  t::Array<
-      "",
-      Elem<scan::object |
-               decode::to<Case_ImpTomlTableArrayEmptyName_317_f__0_Elem_318> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+  hosq::Optional<
+      "", t::Array<Elem<
+              scan::object |
+                  decode::to<Case_ImpTomlTableArrayEmptyName_317_f__0_Elem_318> |
+                  store::assign,
+              encode::value>>>
       f__0;
 };
 
 struct Case_ImpTomlTableArrayEmpty_319 {
-  t::Array<"a", v::Mapping<v::String, v::Int64>, t::allow_missing> a_0;
+  hosq::Optional<"a", t::Array<t::Mapping<t::String, t::Int64>>> a_0;
 };
 
 struct Case_ImpTomlTableArrayImplicitAndExplicitAfter_320_a_0_321_b_0_Elem_322 {
-  t::Int64<"x", t::allow_missing> x_0;
+  hosq::Optional<"x", t::Int64> x_0;
 };
 
 struct Case_ImpTomlTableArrayImplicitAndExplicitAfter_320_a_0_321 {
-  t::Array<
+  hosq::Optional<
       "b",
-      Elem<
+      t::Array<Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableArrayImplicitAndExplicitAfter_320_a_0_321_b_0_Elem_322> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>>
       b_0;
-  t::Int64<"y", t::allow_missing> y_1;
+  hosq::Optional<"y", t::Int64> y_1;
 };
 
 struct Case_ImpTomlTableArrayImplicitAndExplicitAfter_320 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<scan::object |
                decode::to<
                    Case_ImpTomlTableArrayImplicitAndExplicitAfter_320_a_0_321> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlTableArrayImplicit_323_albums_0_324_songs_0_Elem_325 {
-  t::String<"name", t::allow_missing> name_0;
+  hosq::Optional<"name", t::String> name_0;
 };
 
 struct Case_ImpTomlTableArrayImplicit_323_albums_0_324 {
-  t::Array<
+  hosq::Optional<
       "songs",
-      Elem<
+      t::Array<Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableArrayImplicit_323_albums_0_324_songs_0_Elem_325> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>>
       songs_0;
 };
 
 struct Case_ImpTomlTableArrayImplicit_323 {
-  t::Field<"albums",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlTableArrayImplicit_323_albums_0_324> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "albums",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlTableArrayImplicit_323_albums_0_324> |
+               store::assign,
+           encode::value>>
       albums_0;
 };
 
 struct Case_ImpTomlTableArrayMany_326_people_0_Elem_327 {
-  t::String<"first_name", t::allow_missing> first_name_0;
-  t::String<"last_name", t::allow_missing> last_name_1;
+  hosq::Optional<"first_name", t::String> first_name_0;
+  hosq::Optional<"last_name", t::String> last_name_1;
 };
 
 struct Case_ImpTomlTableArrayMany_326 {
-  t::Array<
+  hosq::Optional<
       "people",
-      Elem<scan::object |
-               decode::to<Case_ImpTomlTableArrayMany_326_people_0_Elem_327> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+      t::Array<
+          Elem<scan::object |
+                   decode::to<Case_ImpTomlTableArrayMany_326_people_0_Elem_327> |
+                   store::assign,
+               encode::value>>>
       people_0;
 };
 
 struct Case_ImpTomlTableArrayNest_328_albums_0_Elem_329_songs_1_Elem_330 {
-  t::String<"name", t::allow_missing> name_0;
+  hosq::Optional<"name", t::String> name_0;
 };
 
 struct Case_ImpTomlTableArrayNest_328_albums_0_Elem_329 {
-  t::String<"name", t::allow_missing> name_0;
-  t::Array<
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<
       "songs",
-      Elem<
+      t::Array<Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableArrayNest_328_albums_0_Elem_329_songs_1_Elem_330> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>>
       songs_1;
 };
 
 struct Case_ImpTomlTableArrayNest_328 {
-  t::Array<
+  hosq::Optional<
       "albums",
-      Elem<scan::object |
-               decode::to<Case_ImpTomlTableArrayNest_328_albums_0_Elem_329> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+      t::Array<
+          Elem<scan::object |
+                   decode::to<Case_ImpTomlTableArrayNest_328_albums_0_Elem_329> |
+                   store::assign,
+               encode::value>>>
       albums_0;
 };
 
 struct Case_ImpTomlTableArrayTableArray_331_a_0_Elem_332_b_0_Elem_333_c_0_334 {
-  t::String<"d", t::allow_missing> d_0;
+  hosq::Optional<"d", t::String> d_0;
 };
 
 struct Case_ImpTomlTableArrayTableArray_331_a_0_Elem_332_b_0_Elem_333 {
-  t::Field<
+  hosq::Optional<
       "c",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableArrayTableArray_331_a_0_Elem_332_b_0_Elem_333_c_0_334> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       c_0;
 };
 
 struct Case_ImpTomlTableArrayTableArray_331_a_0_Elem_332 {
-  t::Array<
+  hosq::Optional<
       "b",
-      Elem<
+      t::Array<Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableArrayTableArray_331_a_0_Elem_332_b_0_Elem_333> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>>
       b_0;
 };
 
 struct Case_ImpTomlTableArrayTableArray_331 {
-  t::Array<
+  hosq::Optional<
       "a",
-      Elem<scan::object |
-               decode::to<Case_ImpTomlTableArrayTableArray_331_a_0_Elem_332> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+      t::Array<Elem<
+          scan::object |
+              decode::to<Case_ImpTomlTableArrayTableArray_331_a_0_Elem_332> |
+              store::assign,
+          encode::value>>>
       a_0;
 };
 
 struct
     Case_ImpTomlTableArrayWithinDotted_335_fruit_0_336_apple_0_337_seeds_1_Elem_338 {
-  t::Int64<"size", t::allow_missing> size_0;
+  hosq::Optional<"size", t::Int64> size_0;
 };
 
 struct Case_ImpTomlTableArrayWithinDotted_335_fruit_0_336_apple_0_337 {
-  t::String<"color", t::allow_missing> color_0;
-  t::Array<
+  hosq::Optional<"color", t::String> color_0;
+  hosq::Optional<
       "seeds",
-      Elem<
+      t::Array<Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableArrayWithinDotted_335_fruit_0_336_apple_0_337_seeds_1_Elem_338> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>>
       seeds_1;
 };
 
 struct Case_ImpTomlTableArrayWithinDotted_335_fruit_0_336 {
-  t::Field<
+  hosq::Optional<
       "apple",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableArrayWithinDotted_335_fruit_0_336_apple_0_337> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       apple_0;
 };
 
 struct Case_ImpTomlTableArrayWithinDotted_335 {
-  t::Field<
+  hosq::Optional<
       "fruit",
       Elem<scan::object |
                decode::to<Case_ImpTomlTableArrayWithinDotted_335_fruit_0_336> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       fruit_0;
 };
 
 struct Case_ImpTomlTableEmptyName_339_f__0_340_a_1_341 {
-  t::Int64<"x", t::allow_missing> x_0;
+  hosq::Optional<"x", t::Int64> x_0;
 };
 
 struct Case_ImpTomlTableEmptyName_339_f__0_340 {
-  t::Int64<"x", t::allow_missing> x_0;
-  t::Field<"a",
-           Elem<scan::object |
+  hosq::Optional<"x", t::Int64> x_0;
+  hosq::Optional<
+      "a", Elem<scan::object |
                     decode::to<Case_ImpTomlTableEmptyName_339_f__0_340_a_1_341> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_1;
 };
 
 struct Case_ImpTomlTableEmptyName_339_a_1_342_f__0_343 {
-  t::Int64<"x", t::allow_missing> x_0;
+  hosq::Optional<"x", t::Int64> x_0;
 };
 
 struct Case_ImpTomlTableEmptyName_339_a_1_342 {
-  t::Field<"",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlTableEmptyName_339_a_1_342_f__0_343> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "", Elem<scan::object |
+                   decode::to<Case_ImpTomlTableEmptyName_339_a_1_342_f__0_343> |
+                   store::assign,
+               encode::value>>
       f__0;
 };
 
 struct Case_ImpTomlTableEmptyName_339 {
-  t::Field<
+  hosq::Optional<
       "",
       Elem<scan::object | decode::to<Case_ImpTomlTableEmptyName_339_f__0_340> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       f__0;
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<scan::object | decode::to<Case_ImpTomlTableEmptyName_339_a_1_342> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       a_1;
 };
 
 struct Case_ImpTomlTableKeywordWithValues_344_true_0_345 {
-  t::Int64<"k", t::allow_missing> k_0;
+  hosq::Optional<"k", t::Int64> k_0;
 };
 
 struct Case_ImpTomlTableKeywordWithValues_344_false_1_346 {
-  t::Int64<"k", t::allow_missing> k_0;
+  hosq::Optional<"k", t::Int64> k_0;
 };
 
 struct Case_ImpTomlTableKeywordWithValues_344_inf_2_347 {
-  t::Int64<"k", t::allow_missing> k_0;
+  hosq::Optional<"k", t::Int64> k_0;
 };
 
 struct Case_ImpTomlTableKeywordWithValues_344_nan_3_348 {
-  t::Int64<"k", t::allow_missing> k_0;
+  hosq::Optional<"k", t::Int64> k_0;
 };
 
 struct Case_ImpTomlTableKeywordWithValues_344 {
-  t::Field<
+  hosq::Optional<
       "true",
       Elem<scan::object |
                decode::to<Case_ImpTomlTableKeywordWithValues_344_true_0_345> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       true_0;
-  t::Field<
+  hosq::Optional<
       "false",
       Elem<scan::object |
                decode::to<Case_ImpTomlTableKeywordWithValues_344_false_1_346> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       false_1;
-  t::Field<
+  hosq::Optional<
       "inf",
       Elem<scan::object |
                decode::to<Case_ImpTomlTableKeywordWithValues_344_inf_2_347> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       inf_2;
-  t::Field<
+  hosq::Optional<
       "nan",
       Elem<scan::object |
                decode::to<Case_ImpTomlTableKeywordWithValues_344_nan_3_348> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       nan_3;
 };
 
 struct Case_ImpTomlTableKeyword_349 {
-  t::Mapping<"true", v::String, v::Int64, t::allow_missing> true_0;
-  t::Mapping<"false", v::String, v::Int64, t::allow_missing> false_1;
-  t::Mapping<"inf", v::String, v::Int64, t::allow_missing> inf_2;
-  t::Mapping<"nan", v::String, v::Int64, t::allow_missing> nan_3;
+  hosq::Optional<"true", t::Mapping<t::String, t::Int64>> true_0;
+  hosq::Optional<"false", t::Mapping<t::String, t::Int64>> false_1;
+  hosq::Optional<"inf", t::Mapping<t::String, t::Int64>> inf_2;
+  hosq::Optional<"nan", t::Mapping<t::String, t::Int64>> nan_3;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_a_0_351_b_0_352_c_0_353 {
-  t::Int64<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::Int64> key_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_a_0_351_b_0_352 {
-  t::Field<
+  hosq::Optional<
       "c",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableNamesWithValues_350_a_0_351_b_0_352_c_0_353> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       c_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_a_0_351_b_c_1_354 {
-  t::Int64<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::Int64> key_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_a_0_351_d_e_2_355 {
-  t::Int64<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::Int64> key_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_a_0_351__x__3_356 {
-  t::Int64<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::Int64> key_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_a_0_351 {
-  t::Field<
+  hosq::Optional<
       "b",
       Elem<scan::object |
                decode::to<Case_ImpTomlTableNamesWithValues_350_a_0_351_b_0_352> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       b_0;
-  t::Field<"b.c",
-           Elem<scan::object |
-                    decode::to<
-                        Case_ImpTomlTableNamesWithValues_350_a_0_351_b_c_1_354> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "b.c",
+      Elem<scan::object |
+               decode::to<
+                   Case_ImpTomlTableNamesWithValues_350_a_0_351_b_c_1_354> |
+               store::assign,
+           encode::value>>
       b_c_1;
-  t::Field<"d.e",
-           Elem<scan::object |
-                    decode::to<
-                        Case_ImpTomlTableNamesWithValues_350_a_0_351_d_e_2_355> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "d.e",
+      Elem<scan::object |
+               decode::to<
+                   Case_ImpTomlTableNamesWithValues_350_a_0_351_d_e_2_355> |
+               store::assign,
+           encode::value>>
       d_e_2;
-  t::Field<" x ",
-           Elem<scan::object |
-                    decode::to<
-                        Case_ImpTomlTableNamesWithValues_350_a_0_351__x__3_356> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      " x ",
+      Elem<scan::object |
+               decode::to<
+                   Case_ImpTomlTableNamesWithValues_350_a_0_351__x__3_356> |
+               store::assign,
+           encode::value>>
       _x__3;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_d_1_357_e_0_358_f_0_359 {
-  t::Int64<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::Int64> key_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_d_1_357_e_0_358 {
-  t::Field<
+  hosq::Optional<
       "f",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableNamesWithValues_350_d_1_357_e_0_358_f_0_359> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       f_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_d_1_357 {
-  t::Field<
+  hosq::Optional<
       "e",
       Elem<scan::object |
                decode::to<Case_ImpTomlTableNamesWithValues_350_d_1_357_e_0_358> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       e_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_g_2_360_h_0_361_i_0_362 {
-  t::Int64<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::Int64> key_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_g_2_360_h_0_361 {
-  t::Field<
+  hosq::Optional<
       "i",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableNamesWithValues_350_g_2_360_h_0_361_i_0_362> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       i_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_g_2_360 {
-  t::Field<
+  hosq::Optional<
       "h",
       Elem<scan::object |
                decode::to<Case_ImpTomlTableNamesWithValues_350_g_2_360_h_0_361> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       h_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_j_3_363___0_364_l_0_365 {
-  t::Int64<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::Int64> key_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_j_3_363___0_364 {
-  t::Field<
+  hosq::Optional<
       "l",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableNamesWithValues_350_j_3_363___0_364_l_0_365> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       l_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_j_3_363 {
-  t::Field<
+  hosq::Optional<
       "\312\236",
       Elem<scan::object |
                decode::to<Case_ImpTomlTableNamesWithValues_350_j_3_363___0_364> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       __0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_x_4_366_f_1_0_367_f_2_0_368 {
-  t::Int64<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::Int64> key_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_x_4_366_f_1_0_367 {
-  t::Field<
+  hosq::Optional<
       "2",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableNamesWithValues_350_x_4_366_f_1_0_367_f_2_0_368> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       f_2_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350_x_4_366 {
-  t::Field<"1",
-           Elem<scan::object |
+  hosq::Optional<
+      "1", Elem<scan::object |
                     decode::to<
                         Case_ImpTomlTableNamesWithValues_350_x_4_366_f_1_0_367> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       f_1_0;
 };
 
 struct Case_ImpTomlTableNamesWithValues_350 {
-  t::Field<"a",
-           Elem<scan::object |
+  hosq::Optional<
+      "a", Elem<scan::object |
                     decode::to<Case_ImpTomlTableNamesWithValues_350_a_0_351> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_0;
-  t::Field<"d",
-           Elem<scan::object |
+  hosq::Optional<
+      "d", Elem<scan::object |
                     decode::to<Case_ImpTomlTableNamesWithValues_350_d_1_357> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       d_1;
-  t::Field<"g",
-           Elem<scan::object |
+  hosq::Optional<
+      "g", Elem<scan::object |
                     decode::to<Case_ImpTomlTableNamesWithValues_350_g_2_360> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       g_2;
-  t::Field<"j",
-           Elem<scan::object |
+  hosq::Optional<
+      "j", Elem<scan::object |
                     decode::to<Case_ImpTomlTableNamesWithValues_350_j_3_363> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       j_3;
-  t::Field<"x",
-           Elem<scan::object |
+  hosq::Optional<
+      "x", Elem<scan::object |
                     decode::to<Case_ImpTomlTableNamesWithValues_350_x_4_366> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       x_4;
 };
 
 struct Case_ImpTomlTableNames_369_a_0_370_b_0_371 {
-  t::Mapping<"c", v::String, v::Int64, t::allow_missing> c_0;
+  hosq::Optional<"c", t::Mapping<t::String, t::Int64>> c_0;
 };
 
 struct Case_ImpTomlTableNames_369_a_0_370 {
-  t::Field<"b",
-           Elem<scan::object |
+  hosq::Optional<
+      "b", Elem<scan::object |
                     decode::to<Case_ImpTomlTableNames_369_a_0_370_b_0_371> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       b_0;
-  t::Mapping<"b.c", v::String, v::Int64, t::allow_missing> b_c_1;
-  t::Mapping<"d.e", v::String, v::Int64, t::allow_missing> d_e_2;
-  t::Mapping<" x ", v::String, v::Int64, t::allow_missing> _x__3;
+  hosq::Optional<"b.c", t::Mapping<t::String, t::Int64>> b_c_1;
+  hosq::Optional<"d.e", t::Mapping<t::String, t::Int64>> d_e_2;
+  hosq::Optional<" x ", t::Mapping<t::String, t::Int64>> _x__3;
 };
 
 struct Case_ImpTomlTableNames_369_d_1_372_e_0_373 {
-  t::Mapping<"f", v::String, v::Int64, t::allow_missing> f_0;
+  hosq::Optional<"f", t::Mapping<t::String, t::Int64>> f_0;
 };
 
 struct Case_ImpTomlTableNames_369_d_1_372 {
-  t::Field<"e",
-           Elem<scan::object |
+  hosq::Optional<
+      "e", Elem<scan::object |
                     decode::to<Case_ImpTomlTableNames_369_d_1_372_e_0_373> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       e_0;
 };
 
 struct Case_ImpTomlTableNames_369_g_2_374_h_0_375 {
-  t::Mapping<"i", v::String, v::Int64, t::allow_missing> i_0;
+  hosq::Optional<"i", t::Mapping<t::String, t::Int64>> i_0;
 };
 
 struct Case_ImpTomlTableNames_369_g_2_374 {
-  t::Field<"h",
-           Elem<scan::object |
+  hosq::Optional<
+      "h", Elem<scan::object |
                     decode::to<Case_ImpTomlTableNames_369_g_2_374_h_0_375> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       h_0;
 };
 
 struct Case_ImpTomlTableNames_369_j_3_376___0_377 {
-  t::Mapping<"l", v::String, v::Int64, t::allow_missing> l_0;
+  hosq::Optional<"l", t::Mapping<t::String, t::Int64>> l_0;
 };
 
 struct Case_ImpTomlTableNames_369_j_3_376 {
-  t::Field<"\312\236",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlTableNames_369_j_3_376___0_377> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "\312\236",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlTableNames_369_j_3_376___0_377> |
+               store::assign,
+           encode::value>>
       __0;
 };
 
 struct Case_ImpTomlTableNames_369_x_4_378_f_1_0_379 {
-  t::Mapping<"2", v::String, v::Int64, t::allow_missing> f_2_0;
+  hosq::Optional<"2", t::Mapping<t::String, t::Int64>> f_2_0;
 };
 
 struct Case_ImpTomlTableNames_369_x_4_378 {
-  t::Field<"1",
-           Elem<scan::object |
+  hosq::Optional<
+      "1", Elem<scan::object |
                     decode::to<Case_ImpTomlTableNames_369_x_4_378_f_1_0_379> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       f_1_0;
 };
 
 struct Case_ImpTomlTableNames_369 {
-  t::Field<"a",
-           Elem<scan::object | decode::to<Case_ImpTomlTableNames_369_a_0_370> |
+  hosq::Optional<
+      "a", Elem<scan::object | decode::to<Case_ImpTomlTableNames_369_a_0_370> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_0;
-  t::Field<"d",
-           Elem<scan::object | decode::to<Case_ImpTomlTableNames_369_d_1_372> |
+  hosq::Optional<
+      "d", Elem<scan::object | decode::to<Case_ImpTomlTableNames_369_d_1_372> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       d_1;
-  t::Field<"g",
-           Elem<scan::object | decode::to<Case_ImpTomlTableNames_369_g_2_374> |
+  hosq::Optional<
+      "g", Elem<scan::object | decode::to<Case_ImpTomlTableNames_369_g_2_374> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       g_2;
-  t::Field<"j",
-           Elem<scan::object | decode::to<Case_ImpTomlTableNames_369_j_3_376> |
+  hosq::Optional<
+      "j", Elem<scan::object | decode::to<Case_ImpTomlTableNames_369_j_3_376> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       j_3;
-  t::Field<"x",
-           Elem<scan::object | decode::to<Case_ImpTomlTableNames_369_x_4_378> |
+  hosq::Optional<
+      "x", Elem<scan::object | decode::to<Case_ImpTomlTableNames_369_x_4_378> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       x_4;
 };
 
 struct Case_ImpTomlTableNoEol02_380_table_0_381 {
-  t::Int64<"a", t::allow_missing> a_0;
+  hosq::Optional<"a", t::Int64> a_0;
 };
 
 struct Case_ImpTomlTableNoEol02_380 {
-  t::Field<
+  hosq::Optional<
       "table",
       Elem<scan::object | decode::to<Case_ImpTomlTableNoEol02_380_table_0_381> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       table_0;
 };
 
 struct Case_ImpTomlTableSubEmpty_382_a_0_383 {
-  t::Mapping<"b", v::String, v::Int64, t::allow_missing> b_0;
+  hosq::Optional<"b", t::Mapping<t::String, t::Int64>> b_0;
 };
 
 struct Case_ImpTomlTableSubEmpty_382 {
-  t::Field<
+  hosq::Optional<
       "a",
       Elem<scan::object | decode::to<Case_ImpTomlTableSubEmpty_382_a_0_383> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       a_0;
 };
 
 struct Case_ImpTomlTableSub_384_a_0_385_extend_1_386_more_1_387 {
-  t::Int64<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::Int64> key_0;
 };
 
 struct Case_ImpTomlTableSub_384_a_0_385_extend_1_386 {
-  t::Int64<"key", t::allow_missing> key_0;
-  t::Field<
+  hosq::Optional<"key", t::Int64> key_0;
+  hosq::Optional<
       "more",
       Elem<scan::object |
                decode::to<
                    Case_ImpTomlTableSub_384_a_0_385_extend_1_386_more_1_387> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       more_1;
 };
 
 struct Case_ImpTomlTableSub_384_a_0_385 {
-  t::Int64<"key", t::allow_missing> key_0;
-  t::Field<"extend",
-           Elem<scan::object |
-                    decode::to<Case_ImpTomlTableSub_384_a_0_385_extend_1_386> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"key", t::Int64> key_0;
+  hosq::Optional<
+      "extend",
+      Elem<scan::object |
+               decode::to<Case_ImpTomlTableSub_384_a_0_385_extend_1_386> |
+               store::assign,
+           encode::value>>
       extend_1;
 };
 
 struct Case_ImpTomlTableSub_384 {
-  t::Field<"a",
-           Elem<scan::object | decode::to<Case_ImpTomlTableSub_384_a_0_385> |
+  hosq::Optional<
+      "a", Elem<scan::object | decode::to<Case_ImpTomlTableSub_384_a_0_385> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       a_0;
 };
 
 struct
     Case_ImpTomlTableWithoutSuperWithValues_388_x_0_389_y_0_390_z_0_391_w_0_392 {
-  t::Int64<"a", t::allow_missing> a_0;
-  t::Int64<"b", t::allow_missing> b_1;
+  hosq::Optional<"a", t::Int64> a_0;
+  hosq::Optional<"b", t::Int64> b_1;
 };
 
 struct Case_ImpTomlTableWithoutSuperWithValues_388_x_0_389_y_0_390_z_0_391 {
-  t::Field<
+  hosq::Optional<
       "w",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableWithoutSuperWithValues_388_x_0_389_y_0_390_z_0_391_w_0_392> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       w_0;
 };
 
 struct Case_ImpTomlTableWithoutSuperWithValues_388_x_0_389_y_0_390 {
-  t::Field<
+  hosq::Optional<
       "z",
       Elem<
           scan::object |
               decode::to<
                   Case_ImpTomlTableWithoutSuperWithValues_388_x_0_389_y_0_390_z_0_391> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       z_0;
 };
 
 struct Case_ImpTomlTableWithoutSuperWithValues_388_x_0_389 {
-  t::Field<
+  hosq::Optional<
       "y",
       Elem<scan::object |
                decode::to<
                    Case_ImpTomlTableWithoutSuperWithValues_388_x_0_389_y_0_390> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       y_0;
-  t::Int64<"c", t::allow_missing> c_1;
-  t::Int64<"d", t::allow_missing> d_2;
+  hosq::Optional<"c", t::Int64> c_1;
+  hosq::Optional<"d", t::Int64> d_2;
 };
 
 struct Case_ImpTomlTableWithoutSuperWithValues_388 {
-  t::Field<
+  hosq::Optional<
       "x",
       Elem<scan::object |
                decode::to<Case_ImpTomlTableWithoutSuperWithValues_388_x_0_389> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       x_0;
 };
 
 struct Case_ImpCborVec64_393 {
-  v::Int64 e_0;
-  v::Array<v::Int64> e_1;
-  v::Array<v::Int64> e_2;
+  t::Int64 e_0;
+  t::Array<t::Int64> e_1;
+  t::Array<t::Int64> e_2;
 };
 
 struct Case_ImpCborVec68_394 {
-  t::Int64<"a", t::allow_missing> a_0;
-  t::Array<"b", v::Int64, t::allow_missing> b_1;
+  hosq::Optional<"a", t::Int64> a_0;
+  hosq::Optional<"b", t::Array<t::Int64>> b_1;
 };
 
 struct Case_ImpCborVec69_395_E1_396 {
-  t::String<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::String> b_0;
 };
 
 struct Case_ImpCborVec69_395 {
-  v::String e_0;
+  t::String e_0;
   Elem<scan::object | decode::to<Case_ImpCborVec69_395_E1_396> | store::assign,
        encode::value>
       e_1;
 };
 
 struct Case_ImpCborVec70_397 {
-  t::String<"a", t::allow_missing> a_0;
-  t::String<"b", t::allow_missing> b_1;
-  t::String<"c", t::allow_missing> c_2;
-  t::String<"d", t::allow_missing> d_3;
-  t::String<"e", t::allow_missing> e_4;
+  hosq::Optional<"a", t::String> a_0;
+  hosq::Optional<"b", t::String> b_1;
+  hosq::Optional<"c", t::String> c_2;
+  hosq::Optional<"d", t::String> d_3;
+  hosq::Optional<"e", t::String> e_4;
 };
 
 struct Case_ImpCborVec81_398 {
-  t::Bool<"Fun", t::allow_missing> Fun_0;
-  t::Int64<"Amt", t::allow_missing> Amt_1;
+  hosq::Optional<"Fun", t::Bool> Fun_0;
+  hosq::Optional<"Amt", t::Int64> Amt_1;
 };
 
 struct Case_ImpMsgpack41Map1_399 {
-  t::Int64<"a", t::allow_missing> a_0;
+  hosq::Optional<"a", t::Int64> a_0;
 };
 
 struct Case_ImpMsgpack41Map2_400 {
-  t::String<"a", t::allow_missing> a_0;
+  hosq::Optional<"a", t::String> a_0;
 };
 
 struct Case_ImpMsgpack42Nested2_401 {
-  t::Mapping<"a", v::String, v::Int64, t::allow_missing> a_0;
+  hosq::Optional<"a", t::Mapping<t::String, t::Int64>> a_0;
 };
 
 struct Case_ImpMsgpack42Nested3_402 {
-  t::Array<"a", v::Int64, t::allow_missing> a_0;
+  hosq::Optional<"a", t::Array<t::Int64>> a_0;
 };
 
 struct Case_ImpBsonDocument0_403 {
-  t::Mapping<"x", v::String, v::Int64, t::allow_missing> x_0;
+  hosq::Optional<"x", t::Mapping<t::String, t::Int64>> x_0;
 };
 
 struct Case_ImpBsonDocument1_404_x_0_405 {
-  t::String<"", t::allow_missing> f__0;
+  hosq::Optional<"", t::String> f__0;
 };
 
 struct Case_ImpBsonDocument1_404 {
-  t::Field<"x",
-           Elem<scan::object | decode::to<Case_ImpBsonDocument1_404_x_0_405> |
+  hosq::Optional<
+      "x", Elem<scan::object | decode::to<Case_ImpBsonDocument1_404_x_0_405> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       x_0;
 };
 
 struct Case_ImpBsonArray0_406 {
-  t::Array<"a", v::Int64, t::allow_missing> a_0;
+  hosq::Optional<"a", t::Array<t::Int64>> a_0;
 };
 
 struct Case_ImpBsonBoolean0_407 {
-  t::Bool<"b", t::allow_missing> b_0;
+  hosq::Optional<"b", t::Bool> b_0;
 };
 
 struct Case_ImpBsonInt640_408 {
-  t::Int64<"a", t::allow_missing> a_0;
+  hosq::Optional<"a", t::Int64> a_0;
 };
 
 struct Case_ImpBsonDouble0_409 {
-  t::Float64<"d", t::allow_missing> d_0;
+  hosq::Optional<"d", t::Float64> d_0;
 };
 
 struct Case_ImpBsonString0_410 {
-  t::String<"a", t::allow_missing> a_0;
+  hosq::Optional<"a", t::String> a_0;
 };
 
 struct Case_ImpBsonNull0_411 {
-  t::Null<"a", t::allow_missing> a_0;
+  hosq::Optional<"a", t::Null> a_0;
 };
 
 struct Case_ImpBsonBinary0_412 {
-  t::Bytes<"x", t::allow_missing> x_0;
+  hosq::Optional<"x", t::Bytes> x_0;
 };
 
 struct Case_ImpBsonBinary13_413_x_0_414 {
-  t::Int64<"$type", t::allow_missing> _type_0;
+  hosq::Optional<"$type", t::Int64> _type_0;
 };
 
 struct Case_ImpBsonBinary13_413 {
-  t::Field<"x",
-           Elem<scan::object | decode::to<Case_ImpBsonBinary13_413_x_0_414> |
+  hosq::Optional<
+      "x", Elem<scan::object | decode::to<Case_ImpBsonBinary13_413_x_0_414> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       x_0;
 };
 
 struct Case_ImpYaml229q_Elem_415 {
-  t::String<"name", t::allow_missing> name_0;
-  t::Int64<"hr", t::allow_missing> hr_1;
-  t::Float64<"avg", t::allow_missing> avg_2;
+  hosq::Optional<"name", t::String> name_0;
+  hosq::Optional<"hr", t::Int64> hr_1;
+  hosq::Optional<"avg", t::Float64> avg_2;
 };
 
 struct Case_ImpYaml26dv_416_top1_0_417 {
-  t::String<"key1", t::allow_missing> key1_0;
+  hosq::Optional<"key1", t::String> key1_0;
 };
 
 struct Case_ImpYaml26dv_416_top2_1_418 {
-  t::String<"key2", t::allow_missing> key2_0;
+  hosq::Optional<"key2", t::String> key2_0;
 };
 
 struct Case_ImpYaml26dv_416_top3_2_419 {
-  t::String<"scalar1", t::allow_missing> scalar1_0;
+  hosq::Optional<"scalar1", t::String> scalar1_0;
 };
 
 struct Case_ImpYaml26dv_416_top4_3_420 {
-  t::String<"scalar2", t::allow_missing> scalar2_0;
+  hosq::Optional<"scalar2", t::String> scalar2_0;
 };
 
 struct Case_ImpYaml26dv_416_top6_5_421 {
-  t::String<"key6", t::allow_missing> key6_0;
+  hosq::Optional<"key6", t::String> key6_0;
 };
 
 struct Case_ImpYaml26dv_416 {
-  t::Field<"top1",
-           Elem<scan::object | decode::to<Case_ImpYaml26dv_416_top1_0_417> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "top1", Elem<scan::object | decode::to<Case_ImpYaml26dv_416_top1_0_417> |
+                       store::assign,
+                   encode::value>>
       top1_0;
-  t::Field<"top2",
-           Elem<scan::object | decode::to<Case_ImpYaml26dv_416_top2_1_418> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "top2", Elem<scan::object | decode::to<Case_ImpYaml26dv_416_top2_1_418> |
+                       store::assign,
+                   encode::value>>
       top2_1;
-  t::Field<"top3",
-           Elem<scan::object | decode::to<Case_ImpYaml26dv_416_top3_2_419> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "top3", Elem<scan::object | decode::to<Case_ImpYaml26dv_416_top3_2_419> |
+                       store::assign,
+                   encode::value>>
       top3_2;
-  t::Field<"top4",
-           Elem<scan::object | decode::to<Case_ImpYaml26dv_416_top4_3_420> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "top4", Elem<scan::object | decode::to<Case_ImpYaml26dv_416_top4_3_420> |
+                       store::assign,
+                   encode::value>>
       top4_3;
-  t::String<"top5", t::allow_missing> top5_4;
-  t::Field<"top6",
-           Elem<scan::object | decode::to<Case_ImpYaml26dv_416_top6_5_421> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"top5", t::String> top5_4;
+  hosq::Optional<
+      "top6", Elem<scan::object | decode::to<Case_ImpYaml26dv_416_top6_5_421> |
+                       store::assign,
+                   encode::value>>
       top6_5;
 };
 
 struct Case_ImpYaml2auy_422 {
-  v::String e_0;
-  v::String e_1;
-  v::Int64 e_2;
-  v::String e_3;
+  t::String e_0;
+  t::String e_1;
+  t::Int64 e_2;
+  t::String e_3;
 };
 
 struct Case_ImpYaml2ebw_423 {
-  t::String<"a!\"#$%&'()*+,-./09:;<=>?@AZ[\\]^_`az{|}~", t::allow_missing>
+  hosq::Optional<"a!\"#$%&'()*+,-./09:;<=>?@AZ[\\]^_`az{|}~", t::String>
       a_______________09_______AZ______az_____0;
-  t::String<"?foo", t::allow_missing> _foo_1;
-  t::String<":foo", t::allow_missing> _foo_2;
-  t::String<"-foo", t::allow_missing> _foo_3;
-  t::String<"this is#not", t::allow_missing> this_is_not_4;
+  hosq::Optional<"?foo", t::String> _foo_1;
+  hosq::Optional<":foo", t::String> _foo_2;
+  hosq::Optional<"-foo", t::String> _foo_3;
+  hosq::Optional<"this is#not", t::String> this_is_not_4;
 };
 
 struct Case_ImpYaml2sxe_424 {
-  t::String<"key", t::allow_missing> key_0;
-  t::String<"foo", t::allow_missing> foo_1;
+  hosq::Optional<"key", t::String> key_0;
+  hosq::Optional<"foo", t::String> foo_1;
 };
 
 struct Case_ImpYaml2xxw_425 {
-  t::Null<"Mark McGwire", t::allow_missing> Mark_McGwire_0;
-  t::Null<"Sammy Sosa", t::allow_missing> Sammy_Sosa_1;
-  t::Null<"Ken Griff", t::allow_missing> Ken_Griff_2;
+  hosq::Optional<"Mark McGwire", t::Null> Mark_McGwire_0;
+  hosq::Optional<"Sammy Sosa", t::Null> Sammy_Sosa_1;
+  hosq::Optional<"Ken Griff", t::Null> Ken_Griff_2;
 };
 
 struct Case_ImpYaml36f6_426 {
-  t::String<"plain", t::allow_missing> plain_0;
+  hosq::Optional<"plain", t::String> plain_0;
 };
 
 struct Case_ImpYaml3alj_427 {
-  v::Array<v::String> e_0;
-  v::String e_1;
+  t::Array<t::String> e_0;
+  t::String e_1;
 };
 
 struct Case_ImpYaml3gzx_428 {
-  t::String<"First occurrence", t::allow_missing> First_occurrence_0;
-  t::String<"Second occurrence", t::allow_missing> Second_occurrence_1;
-  t::String<"Override anchor", t::allow_missing> Override_anchor_2;
-  t::String<"Reuse anchor", t::allow_missing> Reuse_anchor_3;
+  hosq::Optional<"First occurrence", t::String> First_occurrence_0;
+  hosq::Optional<"Second occurrence", t::String> Second_occurrence_1;
+  hosq::Optional<"Override anchor", t::String> Override_anchor_2;
+  hosq::Optional<"Reuse anchor", t::String> Reuse_anchor_3;
 };
 
 struct Case_ImpYaml4wa9_Elem_429 {
-  t::String<"aaa", t::allow_missing> aaa_0;
-  t::String<"bbb", t::allow_missing> bbb_1;
+  hosq::Optional<"aaa", t::String> aaa_0;
+  hosq::Optional<"bbb", t::String> bbb_1;
 };
 
 struct Case_ImpYaml4zym_430 {
-  t::String<"plain", t::allow_missing> plain_0;
-  t::String<"quoted", t::allow_missing> quoted_1;
-  t::String<"block", t::allow_missing> block_2;
+  hosq::Optional<"plain", t::String> plain_0;
+  hosq::Optional<"quoted", t::String> quoted_1;
+  hosq::Optional<"block", t::String> block_2;
 };
 
 struct Case_ImpYaml57h4_431_sequence_0_432 {
-  v::String e_0;
-  v::Array<v::String> e_1;
+  t::String e_0;
+  t::Array<t::String> e_1;
 };
 
 struct Case_ImpYaml57h4_431_mapping_1_433 {
-  t::String<"foo", t::allow_missing> foo_0;
+  hosq::Optional<"foo", t::String> foo_0;
 };
 
 struct Case_ImpYaml57h4_431 {
-  t::Field<"sequence",
-           Elem<scan::array | decode::to<Case_ImpYaml57h4_431_sequence_0_432> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "sequence",
+      Elem<scan::array | decode::to<Case_ImpYaml57h4_431_sequence_0_432> |
+               store::assign,
+           encode::value>>
       sequence_0;
-  t::Field<"mapping",
-           Elem<scan::object | decode::to<Case_ImpYaml57h4_431_mapping_1_433> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "mapping",
+      Elem<scan::object | decode::to<Case_ImpYaml57h4_431_mapping_1_433> |
+               store::assign,
+           encode::value>>
       mapping_1;
 };
 
 struct Case_ImpYaml5c5m_434_E0_435 {
-  t::String<"one", t::allow_missing> one_0;
-  t::String<"three", t::allow_missing> three_1;
+  hosq::Optional<"one", t::String> one_0;
+  hosq::Optional<"three", t::String> three_1;
 };
 
 struct Case_ImpYaml5c5m_434_E1_436 {
-  t::String<"five", t::allow_missing> five_0;
-  t::String<"seven", t::allow_missing> seven_1;
+  hosq::Optional<"five", t::String> five_0;
+  hosq::Optional<"seven", t::String> seven_1;
 };
 
 struct Case_ImpYaml5c5m_434 {
@@ -4132,51 +3952,50 @@ struct Case_ImpYaml5c5m_434 {
 };
 
 struct Case_ImpYaml5t43_Elem_437 {
-  t::String<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::String> key_0;
 };
 
 struct Case_ImpYaml5we3_438 {
-  t::Null<"explicit key", t::allow_missing> explicit_key_0;
-  t::Array<"block key\n", v::String, t::allow_missing> block_key__1;
+  hosq::Optional<"explicit key", t::Null> explicit_key_0;
+  hosq::Optional<"block key\n", t::Array<t::String>> block_key__1;
 };
 
 struct Case_ImpYaml652z_439 {
-  t::String<"?foo", t::allow_missing> _foo_0;
-  t::Int64<"bar", t::allow_missing> bar_1;
+  hosq::Optional<"?foo", t::String> _foo_0;
+  hosq::Optional<"bar", t::Int64> bar_1;
 };
 
 struct Case_ImpYaml6bct_440_E0_441 {
-  t::String<"foo", t::allow_missing> foo_0;
+  hosq::Optional<"foo", t::String> foo_0;
 };
 
 struct Case_ImpYaml6bct_440 {
   Elem<scan::object | decode::to<Case_ImpYaml6bct_440_E0_441> | store::assign,
        encode::value>
       e_0;
-  v::Array<v::String> e_1;
+  t::Array<t::String> e_1;
 };
 
 struct Case_ImpYaml6hb6_442_Not_indented_0_443 {
-  t::String<"By one space", t::allow_missing> By_one_space_0;
-  t::Array<"Flow style", v::String, t::allow_missing> Flow_style_1;
+  hosq::Optional<"By one space", t::String> By_one_space_0;
+  hosq::Optional<"Flow style", t::Array<t::String>> Flow_style_1;
 };
 
 struct Case_ImpYaml6hb6_442 {
-  t::Field<
+  hosq::Optional<
       "Not indented",
       Elem<scan::object | decode::to<Case_ImpYaml6hb6_442_Not_indented_0_443> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       Not_indented_0;
 };
 
 struct Case_ImpYaml6jwb_444_foo_0_445_E1_446 {
-  t::String<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::String> key_0;
 };
 
 struct Case_ImpYaml6jwb_444_foo_0_445 {
-  v::String e_0;
+  t::String e_0;
   Elem<scan::object | decode::to<Case_ImpYaml6jwb_444_foo_0_445_E1_446> |
            store::assign,
        encode::value>
@@ -4184,145 +4003,139 @@ struct Case_ImpYaml6jwb_444_foo_0_445 {
 };
 
 struct Case_ImpYaml6jwb_444 {
-  t::Field<"foo",
-           Elem<scan::array | decode::to<Case_ImpYaml6jwb_444_foo_0_445> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"foo",
+                 Elem<scan::array | decode::to<Case_ImpYaml6jwb_444_foo_0_445> |
+                          store::assign,
+                      encode::value>>
       foo_0;
 };
 
 struct Case_ImpYaml6kgn_447 {
-  t::Null<"a", t::allow_missing> a_0;
-  t::Null<"b", t::allow_missing> b_1;
+  hosq::Optional<"a", t::Null> a_0;
+  hosq::Optional<"b", t::Null> b_1;
 };
 
 struct Case_ImpYaml6sla_448 {
-  t::Int64<"foo\nbar:baz\tx \\$%^&*()x", t::allow_missing>
+  hosq::Optional<"foo\nbar:baz\tx \\$%^&*()x", t::Int64>
       foo_bar_baz_x_________x_0;
-  t::Int64<"x\\ny:z\\tx $%^&*()x", t::allow_missing> x_ny_z_tx________x_1;
+  hosq::Optional<"x\\ny:z\\tx $%^&*()x", t::Int64> x_ny_z_tx________x_1;
 };
 
 struct Case_ImpYaml735y_449_E2_450 {
-  t::String<"foo", t::allow_missing> foo_0;
+  hosq::Optional<"foo", t::String> foo_0;
 };
 
 struct Case_ImpYaml735y_449 {
-  v::String e_0;
-  v::String e_1;
+  t::String e_0;
+  t::String e_1;
   Elem<scan::object | decode::to<Case_ImpYaml735y_449_E2_450> | store::assign,
        encode::value>
       e_2;
 };
 
 struct Case_ImpYaml74h7_451 {
-  t::String<"a", t::allow_missing> a_0;
-  t::Int64<"c", t::allow_missing> c_1;
-  t::String<"e", t::allow_missing> e_2;
-  t::String<"g", t::allow_missing> g_3;
-  t::Bool<"23", t::allow_missing> f_23_4;
+  hosq::Optional<"a", t::String> a_0;
+  hosq::Optional<"c", t::Int64> c_1;
+  hosq::Optional<"e", t::String> e_2;
+  hosq::Optional<"g", t::String> g_3;
+  hosq::Optional<"23", t::Bool> f_23_4;
 };
 
 struct Case_ImpYaml7bmt_452_top1_0_453 {
-  t::String<"key1", t::allow_missing> key1_0;
+  hosq::Optional<"key1", t::String> key1_0;
 };
 
 struct Case_ImpYaml7bmt_452_top2_1_454 {
-  t::String<"key2", t::allow_missing> key2_0;
+  hosq::Optional<"key2", t::String> key2_0;
 };
 
 struct Case_ImpYaml7bmt_452_top3_2_455 {
-  t::String<"key3", t::allow_missing> key3_0;
+  hosq::Optional<"key3", t::String> key3_0;
 };
 
 struct Case_ImpYaml7bmt_452_top4_3_456 {
-  t::String<"key4", t::allow_missing> key4_0;
+  hosq::Optional<"key4", t::String> key4_0;
 };
 
 struct Case_ImpYaml7bmt_452_top5_4_457 {
-  t::String<"key5", t::allow_missing> key5_0;
+  hosq::Optional<"key5", t::String> key5_0;
 };
 
 struct Case_ImpYaml7bmt_452 {
-  t::Field<"top1",
-           Elem<scan::object | decode::to<Case_ImpYaml7bmt_452_top1_0_453> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "top1", Elem<scan::object | decode::to<Case_ImpYaml7bmt_452_top1_0_453> |
+                       store::assign,
+                   encode::value>>
       top1_0;
-  t::Field<"top2",
-           Elem<scan::object | decode::to<Case_ImpYaml7bmt_452_top2_1_454> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "top2", Elem<scan::object | decode::to<Case_ImpYaml7bmt_452_top2_1_454> |
+                       store::assign,
+                   encode::value>>
       top2_1;
-  t::Field<"top3",
-           Elem<scan::object | decode::to<Case_ImpYaml7bmt_452_top3_2_455> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "top3", Elem<scan::object | decode::to<Case_ImpYaml7bmt_452_top3_2_455> |
+                       store::assign,
+                   encode::value>>
       top3_2;
-  t::Field<"top4",
-           Elem<scan::object | decode::to<Case_ImpYaml7bmt_452_top4_3_456> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "top4", Elem<scan::object | decode::to<Case_ImpYaml7bmt_452_top4_3_456> |
+                       store::assign,
+                   encode::value>>
       top4_3;
-  t::Field<"top5",
-           Elem<scan::object | decode::to<Case_ImpYaml7bmt_452_top5_4_457> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "top5", Elem<scan::object | decode::to<Case_ImpYaml7bmt_452_top5_4_457> |
+                       store::assign,
+                   encode::value>>
       top5_4;
-  t::String<"top6", t::allow_missing> top6_5;
-  t::String<"top7", t::allow_missing> top7_6;
+  hosq::Optional<"top6", t::String> top6_5;
+  hosq::Optional<"top7", t::String> top7_6;
 };
 
 struct Case_ImpYaml7bub_458 {
-  t::Array<"hr", v::String, t::allow_missing> hr_0;
-  t::Array<"rbi", v::String, t::allow_missing> rbi_1;
+  hosq::Optional<"hr", t::Array<t::String>> hr_0;
+  hosq::Optional<"rbi", t::Array<t::String>> rbi_1;
 };
 
 struct Case_ImpYaml7zz5_459_nested_sequences_0_460 {
-  v::Array<v::Array<v::Array<v::Int64>>> e_0;
-  v::Array<v::Array<v::Mapping<v::String, v::Int64>>> e_1;
+  t::Array<t::Array<t::Array<t::Int64>>> e_0;
+  t::Array<t::Array<t::Mapping<t::String, t::Int64>>> e_1;
 };
 
 struct Case_ImpYaml7zz5_459 {
-  t::Field<"nested sequences",
-           Elem<scan::array |
-                    decode::to<Case_ImpYaml7zz5_459_nested_sequences_0_460> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "nested sequences",
+      Elem<scan::array |
+               decode::to<Case_ImpYaml7zz5_459_nested_sequences_0_460> |
+               store::assign,
+           encode::value>>
       nested_sequences_0;
-  t::Array<"key1", v::Int64, t::allow_missing> key1_1;
-  t::Mapping<"key2", v::String, v::Int64, t::allow_missing> key2_2;
+  hosq::Optional<"key1", t::Array<t::Int64>> key1_1;
+  hosq::Optional<"key2", t::Mapping<t::String, t::Int64>> key2_2;
 };
 
 struct Case_ImpYaml87e4_461_implicit_block_key_0_Elem_462 {
-  t::String<"implicit flow key", t::allow_missing> implicit_flow_key_0;
+  hosq::Optional<"implicit flow key", t::String> implicit_flow_key_0;
 };
 
 struct Case_ImpYaml87e4_461 {
-  t::Array<
+  hosq::Optional<
       "implicit block key",
-      Elem<scan::object |
-               decode::to<Case_ImpYaml87e4_461_implicit_block_key_0_Elem_462> |
-               store::assign,
-           encode::value>,
-      t::allow_missing>
+      t::Array<Elem<
+          scan::object |
+              decode::to<Case_ImpYaml87e4_461_implicit_block_key_0_Elem_462> |
+              store::assign,
+          encode::value>>>
       implicit_block_key_0;
 };
 
 struct Case_ImpYaml8kb6_463_E0_464 {
-  t::Null<"single line", t::allow_missing> single_line_0;
-  t::String<"a", t::allow_missing> a_1;
+  hosq::Optional<"single line", t::Null> single_line_0;
+  hosq::Optional<"a", t::String> a_1;
 };
 
 struct Case_ImpYaml8kb6_463_E1_465 {
-  t::Null<"multi line", t::allow_missing> multi_line_0;
-  t::String<"a", t::allow_missing> a_1;
+  hosq::Optional<"multi line", t::Null> multi_line_0;
+  hosq::Optional<"a", t::String> a_1;
 };
 
 struct Case_ImpYaml8kb6_463 {
@@ -4335,30 +4148,30 @@ struct Case_ImpYaml8kb6_463 {
 };
 
 struct Case_ImpYaml8qbe_466 {
-  t::Array<"key", v::String, t::allow_missing> key_0;
+  hosq::Optional<"key", t::Array<t::String>> key_0;
 };
 
 struct Case_ImpYaml8udb_467_E4_468 {
-  t::String<"single", t::allow_missing> single_0;
+  hosq::Optional<"single", t::String> single_0;
 };
 
 struct Case_ImpYaml8udb_467 {
-  v::String e_0;
-  v::String e_1;
-  v::String e_2;
-  v::Array<v::String> e_3;
+  t::String e_0;
+  t::String e_1;
+  t::String e_2;
+  t::Array<t::String> e_3;
   Elem<scan::object | decode::to<Case_ImpYaml8udb_467_E4_468> | store::assign,
        encode::value>
       e_4;
 };
 
 struct Case_ImpYaml93jh_469_E0_470 {
-  t::String<"key", t::allow_missing> key_0;
-  t::String<"key2", t::allow_missing> key2_1;
+  hosq::Optional<"key", t::String> key_0;
+  hosq::Optional<"key2", t::String> key2_1;
 };
 
 struct Case_ImpYaml93jh_469_E1_471 {
-  t::String<"key3", t::allow_missing> key3_0;
+  hosq::Optional<"key3", t::String> key3_0;
 };
 
 struct Case_ImpYaml93jh_469 {
@@ -4371,57 +4184,53 @@ struct Case_ImpYaml93jh_469 {
 };
 
 struct Case_ImpYaml9fmg_472_a_0_473_b_0_474 {
-  t::String<"c", t::allow_missing> c_0;
+  hosq::Optional<"c", t::String> c_0;
 };
 
 struct Case_ImpYaml9fmg_472_a_0_473_e_1_475 {
-  t::String<"f", t::allow_missing> f_0;
+  hosq::Optional<"f", t::String> f_0;
 };
 
 struct Case_ImpYaml9fmg_472_a_0_473 {
-  t::Field<"b",
-           Elem<scan::object | decode::to<Case_ImpYaml9fmg_472_a_0_473_b_0_474> |
+  hosq::Optional<
+      "b", Elem<scan::object | decode::to<Case_ImpYaml9fmg_472_a_0_473_b_0_474> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       b_0;
-  t::Field<"e",
-           Elem<scan::object | decode::to<Case_ImpYaml9fmg_472_a_0_473_e_1_475> |
+  hosq::Optional<
+      "e", Elem<scan::object | decode::to<Case_ImpYaml9fmg_472_a_0_473_e_1_475> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       e_1;
 };
 
 struct Case_ImpYaml9fmg_472 {
-  t::Field<"a",
-           Elem<scan::object | decode::to<Case_ImpYaml9fmg_472_a_0_473> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"a",
+                 Elem<scan::object | decode::to<Case_ImpYaml9fmg_472_a_0_473> |
+                          store::assign,
+                      encode::value>>
       a_0;
-  t::String<"h", t::allow_missing> h_1;
+  hosq::Optional<"h", t::String> h_1;
 };
 
 struct Case_ImpYaml9j7a_476_foo_0_477 {
-  t::String<"bar", t::allow_missing> bar_0;
+  hosq::Optional<"bar", t::String> bar_0;
 };
 
 struct Case_ImpYaml9j7a_476 {
-  t::Field<"foo",
-           Elem<scan::object | decode::to<Case_ImpYaml9j7a_476_foo_0_477> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"foo",
+                 Elem<scan::object | decode::to<Case_ImpYaml9j7a_476_foo_0_477> |
+                          store::assign,
+                      encode::value>>
       foo_0;
 };
 
 struct Case_ImpYaml9sa2_478_E0_479 {
-  t::String<"single line", t::allow_missing> single_line_0;
+  hosq::Optional<"single line", t::String> single_line_0;
 };
 
 struct Case_ImpYaml9sa2_478_E1_480 {
-  t::String<"multi line", t::allow_missing> multi_line_0;
+  hosq::Optional<"multi line", t::String> multi_line_0;
 };
 
 struct Case_ImpYaml9sa2_478 {
@@ -4434,93 +4243,88 @@ struct Case_ImpYaml9sa2_478 {
 };
 
 struct Case_ImpYaml9u5k_Elem_481 {
-  t::String<"item", t::allow_missing> item_0;
-  t::Int64<"quantity", t::allow_missing> quantity_1;
+  hosq::Optional<"item", t::String> item_0;
+  hosq::Optional<"quantity", t::Int64> quantity_1;
 };
 
 struct Case_ImpYamlA2m4_482_a_0_483 {
-  v::String e_0;
-  v::Array<v::String> e_1;
+  t::String e_0;
+  t::Array<t::String> e_1;
 };
 
 struct Case_ImpYamlA2m4_482 {
-  t::Field<"a",
-           Elem<scan::array | decode::to<Case_ImpYamlA2m4_482_a_0_483> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"a",
+                 Elem<scan::array | decode::to<Case_ImpYamlA2m4_482_a_0_483> |
+                          store::assign,
+                      encode::value>>
       a_0;
 };
 
 struct Case_ImpYamlAz63_484 {
-  t::Array<"one", v::Int64, t::allow_missing> one_0;
-  t::Int64<"four", t::allow_missing> four_1;
+  hosq::Optional<"one", t::Array<t::Int64>> one_0;
+  hosq::Optional<"four", t::Int64> four_1;
 };
 
 struct Case_ImpYamlC2dt_485 {
-  t::String<"adjacent", t::allow_missing> adjacent_0;
-  t::String<"readable", t::allow_missing> readable_1;
-  t::Null<"empty", t::allow_missing> empty_2;
+  hosq::Optional<"adjacent", t::String> adjacent_0;
+  hosq::Optional<"readable", t::String> readable_1;
+  hosq::Optional<"empty", t::Null> empty_2;
 };
 
 struct Case_ImpYamlC4hz_486_E0_487_center_0_488 {
-  t::Int64<"x", t::allow_missing> x_0;
-  t::Int64<"y", t::allow_missing> y_1;
+  hosq::Optional<"x", t::Int64> x_0;
+  hosq::Optional<"y", t::Int64> y_1;
 };
 
 struct Case_ImpYamlC4hz_486_E0_487 {
-  t::Field<
+  hosq::Optional<
       "center",
       Elem<scan::object | decode::to<Case_ImpYamlC4hz_486_E0_487_center_0_488> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       center_0;
-  t::Int64<"radius", t::allow_missing> radius_1;
+  hosq::Optional<"radius", t::Int64> radius_1;
 };
 
 struct Case_ImpYamlC4hz_486_E1_489_start_0_490 {
-  t::Int64<"x", t::allow_missing> x_0;
-  t::Int64<"y", t::allow_missing> y_1;
+  hosq::Optional<"x", t::Int64> x_0;
+  hosq::Optional<"y", t::Int64> y_1;
 };
 
 struct Case_ImpYamlC4hz_486_E1_489_finish_1_491 {
-  t::Int64<"x", t::allow_missing> x_0;
-  t::Int64<"y", t::allow_missing> y_1;
+  hosq::Optional<"x", t::Int64> x_0;
+  hosq::Optional<"y", t::Int64> y_1;
 };
 
 struct Case_ImpYamlC4hz_486_E1_489 {
-  t::Field<
+  hosq::Optional<
       "start",
       Elem<scan::object | decode::to<Case_ImpYamlC4hz_486_E1_489_start_0_490> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       start_0;
-  t::Field<
+  hosq::Optional<
       "finish",
       Elem<scan::object | decode::to<Case_ImpYamlC4hz_486_E1_489_finish_1_491> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       finish_1;
 };
 
 struct Case_ImpYamlC4hz_486_E2_492_start_0_493 {
-  t::Int64<"x", t::allow_missing> x_0;
-  t::Int64<"y", t::allow_missing> y_1;
+  hosq::Optional<"x", t::Int64> x_0;
+  hosq::Optional<"y", t::Int64> y_1;
 };
 
 struct Case_ImpYamlC4hz_486_E2_492 {
-  t::Field<
+  hosq::Optional<
       "start",
       Elem<scan::object | decode::to<Case_ImpYamlC4hz_486_E2_492_start_0_493> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       start_0;
-  t::Int64<"color", t::allow_missing> color_1;
-  t::String<"text", t::allow_missing> text_2;
+  hosq::Optional<"color", t::Int64> color_1;
+  hosq::Optional<"text", t::String> text_2;
 };
 
 struct Case_ImpYamlC4hz_486 {
@@ -4536,19 +4340,19 @@ struct Case_ImpYamlC4hz_486 {
 };
 
 struct Case_ImpYamlCn3r_494_E0_495 {
-  t::String<"a", t::allow_missing> a_0;
+  hosq::Optional<"a", t::String> a_0;
 };
 
 struct Case_ImpYamlCn3r_494_E1_496 {
-  t::String<"c", t::allow_missing> c_0;
+  hosq::Optional<"c", t::String> c_0;
 };
 
 struct Case_ImpYamlCn3r_494_E2_497 {
-  t::String<"e", t::allow_missing> e_0;
+  hosq::Optional<"e", t::String> e_0;
 };
 
 struct Case_ImpYamlCn3r_494_E3_498 {
-  t::String<"g", t::allow_missing> g_0;
+  hosq::Optional<"g", t::String> g_0;
 };
 
 struct Case_ImpYamlCn3r_494 {
@@ -4567,54 +4371,54 @@ struct Case_ImpYamlCn3r_494 {
 };
 
 struct Case_ImpYamlDbg4_499_E5_500 {
-  v::String e_0;
-  v::String e_1;
-  v::String e_2;
-  v::Int64 e_3;
-  v::String e_4;
+  t::String e_0;
+  t::String e_1;
+  t::String e_2;
+  t::Int64 e_3;
+  t::String e_4;
 };
 
 struct Case_ImpYamlDbg4_499 {
-  v::String e_0;
-  v::String e_1;
-  v::String e_2;
-  v::Int64 e_3;
-  v::String e_4;
+  t::String e_0;
+  t::String e_1;
+  t::String e_2;
+  t::Int64 e_3;
+  t::String e_4;
   Elem<scan::array | decode::to<Case_ImpYamlDbg4_499_E5_500> | store::assign,
        encode::value>
       e_5;
 };
 
 struct Case_ImpYamlDc7x_501 {
-  t::String<"a", t::allow_missing> a_0;
-  t::Array<"seq", v::String, t::allow_missing> seq_1;
-  t::String<"c", t::allow_missing> c_2;
+  hosq::Optional<"a", t::String> a_0;
+  hosq::Optional<"seq", t::Array<t::String>> seq_1;
+  hosq::Optional<"c", t::String> c_2;
 };
 
 struct Case_ImpYamlDhp8_502 {
-  v::String e_0;
-  v::String e_1;
-  v::Int64 e_2;
+  t::String e_0;
+  t::String e_1;
+  t::Int64 e_2;
 };
 
 struct Case_ImpYamlDk9503_503 {
-  t::Int64<"foo", t::allow_missing> foo_0;
+  hosq::Optional<"foo", t::Int64> foo_0;
 };
 
 struct Case_ImpYamlF2c7_504 {
-  v::String e_0;
-  v::Int64 e_1;
-  v::Int64 e_2;
-  v::String e_3;
+  t::String e_0;
+  t::Int64 e_1;
+  t::Int64 e_2;
+  t::String e_3;
 };
 
 struct Case_ImpYamlF3cp_505_a_0_506_E2_507 {
-  t::Array<"d", v::String, t::allow_missing> d_0;
+  hosq::Optional<"d", t::Array<t::String>> d_0;
 };
 
 struct Case_ImpYamlF3cp_505_a_0_506 {
-  v::String e_0;
-  v::String e_1;
+  t::String e_0;
+  t::String e_1;
   Elem<scan::object | decode::to<Case_ImpYamlF3cp_505_a_0_506_E2_507> |
            store::assign,
        encode::value>
@@ -4622,49 +4426,48 @@ struct Case_ImpYamlF3cp_505_a_0_506 {
 };
 
 struct Case_ImpYamlF3cp_505 {
-  t::Field<"a",
-           Elem<scan::array | decode::to<Case_ImpYamlF3cp_505_a_0_506> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"a",
+                 Elem<scan::array | decode::to<Case_ImpYamlF3cp_505_a_0_506> |
+                          store::assign,
+                      encode::value>>
       a_0;
 };
 
 struct Case_ImpYamlFup4_508 {
-  v::String e_0;
-  v::Array<v::String> e_1;
+  t::String e_0;
+  t::Array<t::String> e_1;
 };
 
 struct Case_ImpYamlG4rs_509 {
-  t::String<"unicode", t::allow_missing> unicode_0;
-  t::String<"control", t::allow_missing> control_1;
-  t::String<"hex esc", t::allow_missing> hex_esc_2;
-  t::String<"single", t::allow_missing> single_3;
-  t::String<"quoted", t::allow_missing> quoted_4;
-  t::String<"tie-fighter", t::allow_missing> tie_fighter_5;
+  hosq::Optional<"unicode", t::String> unicode_0;
+  hosq::Optional<"control", t::String> control_1;
+  hosq::Optional<"hex esc", t::String> hex_esc_2;
+  hosq::Optional<"single", t::String> single_3;
+  hosq::Optional<"quoted", t::String> quoted_4;
+  hosq::Optional<"tie-fighter", t::String> tie_fighter_5;
 };
 
 struct Case_ImpYamlGh63_510 {
-  t::Float64<"a", t::allow_missing> a_0;
-  t::String<"fifteen", t::allow_missing> fifteen_1;
+  hosq::Optional<"a", t::Float64> a_0;
+  hosq::Optional<"fifteen", t::String> fifteen_1;
 };
 
 struct Case_ImpYamlH2rw_511 {
-  t::Int64<"foo", t::allow_missing> foo_0;
-  t::Int64<"bar", t::allow_missing> bar_1;
-  t::String<"text", t::allow_missing> text_2;
+  hosq::Optional<"foo", t::Int64> foo_0;
+  hosq::Optional<"bar", t::Int64> bar_1;
+  hosq::Optional<"text", t::String> text_2;
 };
 
 struct Case_ImpYamlJ7pz_512_E0_513 {
-  t::Int64<"Mark McGwire", t::allow_missing> Mark_McGwire_0;
+  hosq::Optional<"Mark McGwire", t::Int64> Mark_McGwire_0;
 };
 
 struct Case_ImpYamlJ7pz_512_E1_514 {
-  t::Int64<"Sammy Sosa", t::allow_missing> Sammy_Sosa_0;
+  hosq::Optional<"Sammy Sosa", t::Int64> Sammy_Sosa_0;
 };
 
 struct Case_ImpYamlJ7pz_512_E2_515 {
-  t::Int64<"Ken Griffy", t::allow_missing> Ken_Griffy_0;
+  hosq::Optional<"Ken Griffy", t::Int64> Ken_Griffy_0;
 };
 
 struct Case_ImpYamlJ7pz_512 {
@@ -4680,29 +4483,29 @@ struct Case_ImpYamlJ7pz_512 {
 };
 
 struct Case_ImpYamlJr7v_516_E2_517 {
-  t::String<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::String> key_0;
 };
 
 struct Case_ImpYamlJr7v_516_E5_518 {
-  t::String<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::String> key_0;
 };
 
 struct Case_ImpYamlJr7v_516_E6_519 {
-  t::String<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::String> key_0;
 };
 
 struct Case_ImpYamlJr7v_516_E7_520 {
-  t::String<"key?", t::allow_missing> key__0;
+  hosq::Optional<"key?", t::String> key__0;
 };
 
 struct Case_ImpYamlJr7v_516 {
-  v::String e_0;
-  v::String e_1;
+  t::String e_0;
+  t::String e_1;
   Elem<scan::object | decode::to<Case_ImpYamlJr7v_516_E2_517> | store::assign,
        encode::value>
       e_2;
-  v::Array<v::String> e_3;
-  v::Array<v::String> e_4;
+  t::Array<t::String> e_3;
+  t::Array<t::String> e_4;
   Elem<scan::object | decode::to<Case_ImpYamlJr7v_516_E5_518> | store::assign,
        encode::value>
       e_5;
@@ -4715,240 +4518,236 @@ struct Case_ImpYamlJr7v_516 {
 };
 
 struct Case_ImpYamlJtv5_521 {
-  t::String<"a true", t::allow_missing> a_true_0;
-  t::Null<"e 42", t::allow_missing> e_42_1;
+  hosq::Optional<"a true", t::String> a_true_0;
+  hosq::Optional<"e 42", t::Null> e_42_1;
 };
 
 struct Case_ImpYamlKmk3_522_foo_0_523 {
-  t::Int64<"bar", t::allow_missing> bar_0;
+  hosq::Optional<"bar", t::Int64> bar_0;
 };
 
 struct Case_ImpYamlKmk3_522 {
-  t::Field<"foo",
-           Elem<scan::object | decode::to<Case_ImpYamlKmk3_522_foo_0_523> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"foo",
+                 Elem<scan::object | decode::to<Case_ImpYamlKmk3_522_foo_0_523> |
+                          store::assign,
+                      encode::value>>
       foo_0;
-  t::Int64<"baz", t::allow_missing> baz_1;
+  hosq::Optional<"baz", t::Int64> baz_1;
 };
 
 struct Case_ImpYamlLp6e_524_E1_525 {
-  t::String<"a", t::allow_missing> a_0;
-  t::String<"c", t::allow_missing> c_1;
-  t::String<"e", t::allow_missing> e_2;
+  hosq::Optional<"a", t::String> a_0;
+  hosq::Optional<"c", t::String> c_1;
+  hosq::Optional<"e", t::String> e_2;
 };
 
 struct Case_ImpYamlLp6e_524 {
-  v::Array<v::String> e_0;
+  t::Array<t::String> e_0;
   Elem<scan::object | decode::to<Case_ImpYamlLp6e_524_E1_525> | store::assign,
        encode::value>
       e_1;
-  v::Array<v::Int64> e_2;
+  t::Array<t::Int64> e_2;
 };
 
 struct Case_ImpYamlM6yh_526_E1_527 {
-  t::String<"foo", t::allow_missing> foo_0;
+  hosq::Optional<"foo", t::String> foo_0;
 };
 
 struct Case_ImpYamlM6yh_526 {
-  v::String e_0;
+  t::String e_0;
   Elem<scan::object | decode::to<Case_ImpYamlM6yh_526_E1_527> | store::assign,
        encode::value>
       e_1;
-  v::Array<v::Int64> e_2;
+  t::Array<t::Int64> e_2;
 };
 
 struct Case_ImpYamlNat4_528 {
-  t::String<"a", t::allow_missing> a_0;
-  t::String<"b", t::allow_missing> b_1;
-  t::String<"c", t::allow_missing> c_2;
-  t::String<"d", t::allow_missing> d_3;
-  t::String<"e", t::allow_missing> e_4;
-  t::String<"f", t::allow_missing> f_5;
-  t::String<"g", t::allow_missing> g_6;
-  t::String<"h", t::allow_missing> h_7;
+  hosq::Optional<"a", t::String> a_0;
+  hosq::Optional<"b", t::String> b_1;
+  hosq::Optional<"c", t::String> c_2;
+  hosq::Optional<"d", t::String> d_3;
+  hosq::Optional<"e", t::String> e_4;
+  hosq::Optional<"f", t::String> f_5;
+  hosq::Optional<"g", t::String> g_6;
+  hosq::Optional<"h", t::String> h_7;
 };
 
 struct Case_ImpYamlQ88a_529_E1_530 {
-  t::String<"a", t::allow_missing> a_0;
+  hosq::Optional<"a", t::String> a_0;
 };
 
 struct Case_ImpYamlQ88a_529 {
-  v::Array<v::String> e_0;
+  t::Array<t::String> e_0;
   Elem<scan::object | decode::to<Case_ImpYamlQ88a_529_E1_530> | store::assign,
        encode::value>
       e_1;
-  v::String e_2;
-  v::String e_3;
-  v::String e_4;
+  t::String e_2;
+  t::String e_3;
+  t::String e_4;
 };
 
 struct Case_ImpYamlR52l_531_top1_0_532_E1_533 {
-  t::String<"key2", t::allow_missing> key2_0;
+  hosq::Optional<"key2", t::String> key2_0;
 };
 
 struct Case_ImpYamlR52l_531_top1_0_532 {
-  v::String e_0;
+  t::String e_0;
   Elem<scan::object | decode::to<Case_ImpYamlR52l_531_top1_0_532_E1_533> |
            store::assign,
        encode::value>
       e_1;
-  v::String e_2;
+  t::String e_2;
 };
 
 struct Case_ImpYamlR52l_531 {
-  t::Field<"top1",
-           Elem<scan::array | decode::to<Case_ImpYamlR52l_531_top1_0_532> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"top1",
+                 Elem<scan::array | decode::to<Case_ImpYamlR52l_531_top1_0_532> |
+                          store::assign,
+                      encode::value>>
       top1_0;
-  t::String<"top2", t::allow_missing> top2_1;
+  hosq::Optional<"top2", t::String> top2_1;
 };
 
 struct Case_ImpYamlRlu9_534 {
-  t::Array<"foo", v::Int64, t::allow_missing> foo_0;
-  t::Array<"bar", v::Int64, t::allow_missing> bar_1;
+  hosq::Optional<"foo", t::Array<t::Int64>> foo_0;
+  hosq::Optional<"bar", t::Array<t::Int64>> bar_1;
 };
 
 struct Case_ImpYamlRr7f_535 {
-  t::Int64<"d", t::allow_missing> d_0;
-  t::Float64<"a", t::allow_missing> a_1;
+  hosq::Optional<"d", t::Int64> d_0;
+  hosq::Optional<"a", t::Float64> a_1;
 };
 
 struct Case_ImpYamlS4jq_536 {
-  v::String e_0;
-  v::Int64 e_1;
-  v::String e_2;
+  t::String e_0;
+  t::Int64 e_1;
+  t::String e_2;
 };
 
 struct Case_ImpYamlS9e8_537_mapping_1_538 {
-  t::String<"sky", t::allow_missing> sky_0;
-  t::String<"sea", t::allow_missing> sea_1;
+  hosq::Optional<"sky", t::String> sky_0;
+  hosq::Optional<"sea", t::String> sea_1;
 };
 
 struct Case_ImpYamlS9e8_537 {
-  t::Array<"sequence", v::String, t::allow_missing> sequence_0;
-  t::Field<"mapping",
-           Elem<scan::object | decode::to<Case_ImpYamlS9e8_537_mapping_1_538> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"sequence", t::Array<t::String>> sequence_0;
+  hosq::Optional<
+      "mapping",
+      Elem<scan::object | decode::to<Case_ImpYamlS9e8_537_mapping_1_538> |
+               store::assign,
+           encode::value>>
       mapping_1;
 };
 
 struct Case_ImpYamlSyw4_539 {
-  t::Int64<"hr", t::allow_missing> hr_0;
-  t::Float64<"avg", t::allow_missing> avg_1;
-  t::Int64<"rbi", t::allow_missing> rbi_2;
+  hosq::Optional<"hr", t::Int64> hr_0;
+  hosq::Optional<"avg", t::Float64> avg_1;
+  hosq::Optional<"rbi", t::Int64> rbi_2;
 };
 
 struct Case_ImpYamlUgm3_540_bill_to_2_541_address_2_542 {
-  t::String<"lines", t::allow_missing> lines_0;
-  t::String<"city", t::allow_missing> city_1;
-  t::String<"state", t::allow_missing> state_2;
-  t::Int64<"postal", t::allow_missing> postal_3;
+  hosq::Optional<"lines", t::String> lines_0;
+  hosq::Optional<"city", t::String> city_1;
+  hosq::Optional<"state", t::String> state_2;
+  hosq::Optional<"postal", t::Int64> postal_3;
 };
 
 struct Case_ImpYamlUgm3_540_bill_to_2_541 {
-  t::String<"given", t::allow_missing> given_0;
-  t::String<"family", t::allow_missing> family_1;
-  t::Field<
+  hosq::Optional<"given", t::String> given_0;
+  hosq::Optional<"family", t::String> family_1;
+  hosq::Optional<
       "address",
       Elem<scan::object |
                decode::to<Case_ImpYamlUgm3_540_bill_to_2_541_address_2_542> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       address_2;
 };
 
 struct Case_ImpYamlUgm3_540_ship_to_3_543_address_2_544 {
-  t::String<"lines", t::allow_missing> lines_0;
-  t::String<"city", t::allow_missing> city_1;
-  t::String<"state", t::allow_missing> state_2;
-  t::Int64<"postal", t::allow_missing> postal_3;
+  hosq::Optional<"lines", t::String> lines_0;
+  hosq::Optional<"city", t::String> city_1;
+  hosq::Optional<"state", t::String> state_2;
+  hosq::Optional<"postal", t::Int64> postal_3;
 };
 
 struct Case_ImpYamlUgm3_540_ship_to_3_543 {
-  t::String<"given", t::allow_missing> given_0;
-  t::String<"family", t::allow_missing> family_1;
-  t::Field<
+  hosq::Optional<"given", t::String> given_0;
+  hosq::Optional<"family", t::String> family_1;
+  hosq::Optional<
       "address",
       Elem<scan::object |
                decode::to<Case_ImpYamlUgm3_540_ship_to_3_543_address_2_544> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       address_2;
 };
 
 struct Case_ImpYamlUgm3_540_product_4_Elem_545 {
-  t::String<"sku", t::allow_missing> sku_0;
-  t::Int64<"quantity", t::allow_missing> quantity_1;
-  t::String<"description", t::allow_missing> description_2;
-  t::Int64<"price", t::allow_missing> price_3;
+  hosq::Optional<"sku", t::String> sku_0;
+  hosq::Optional<"quantity", t::Int64> quantity_1;
+  hosq::Optional<"description", t::String> description_2;
+  hosq::Optional<"price", t::Int64> price_3;
 };
 
 struct Case_ImpYamlUgm3_540 {
-  t::Int64<"invoice", t::allow_missing> invoice_0;
-  t::String<"date", t::allow_missing> date_1;
-  t::Field<"bill-to",
-           Elem<scan::object | decode::to<Case_ImpYamlUgm3_540_bill_to_2_541> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
-      bill_to_2;
-  t::Field<"ship-to",
-           Elem<scan::object | decode::to<Case_ImpYamlUgm3_540_ship_to_3_543> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
-      ship_to_3;
-  t::Array<
-      "product",
-      Elem<scan::object | decode::to<Case_ImpYamlUgm3_540_product_4_Elem_545> |
+  hosq::Optional<"invoice", t::Int64> invoice_0;
+  hosq::Optional<"date", t::String> date_1;
+  hosq::Optional<
+      "bill-to",
+      Elem<scan::object | decode::to<Case_ImpYamlUgm3_540_bill_to_2_541> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
+      bill_to_2;
+  hosq::Optional<
+      "ship-to",
+      Elem<scan::object | decode::to<Case_ImpYamlUgm3_540_ship_to_3_543> |
+               store::assign,
+           encode::value>>
+      ship_to_3;
+  hosq::Optional<
+      "product",
+      t::Array<Elem<scan::object |
+                        decode::to<Case_ImpYamlUgm3_540_product_4_Elem_545> |
+                        store::assign,
+                    encode::value>>>
       product_4;
-  t::Float64<"tax", t::allow_missing> tax_5;
-  t::Float64<"total", t::allow_missing> total_6;
-  t::String<"comments", t::allow_missing> comments_7;
+  hosq::Optional<"tax", t::Float64> tax_5;
+  hosq::Optional<"total", t::Float64> total_6;
+  hosq::Optional<"comments", t::String> comments_7;
 };
 
 struct Case_ImpYamlUkk601_546 {
-  t::Null<":", t::allow_missing> __0;
+  hosq::Optional<":", t::Null> __0;
 };
 
 struct Case_ImpYamlW42u_547_E3_548 {
-  t::String<"one", t::allow_missing> one_0;
+  hosq::Optional<"one", t::String> one_0;
 };
 
 struct Case_ImpYamlW42u_547 {
-  v::Null e_0;
-  v::String e_1;
-  v::Array<v::String> e_2;
+  t::Null e_0;
+  t::String e_1;
+  t::Array<t::String> e_2;
   Elem<scan::object | decode::to<Case_ImpYamlW42u_547_E3_548> | store::assign,
        encode::value>
       e_3;
 };
 
 struct Case_ImpYamlYd5x_549_E1_550 {
-  v::String e_0;
-  v::Int64 e_1;
-  v::Float64 e_2;
+  t::String e_0;
+  t::Int64 e_1;
+  t::Float64 e_2;
 };
 
 struct Case_ImpYamlYd5x_549_E2_551 {
-  v::String e_0;
-  v::Int64 e_1;
-  v::Float64 e_2;
+  t::String e_0;
+  t::Int64 e_1;
+  t::Float64 e_2;
 };
 
 struct Case_ImpYamlYd5x_549 {
-  v::Array<v::String> e_0;
+  t::Array<t::String> e_0;
   Elem<scan::array | decode::to<Case_ImpYamlYd5x_549_E1_550> | store::assign,
        encode::value>
       e_1;
@@ -4958,212 +4757,205 @@ struct Case_ImpYamlYd5x_549 {
 };
 
 struct Case_ImpYamlZf4x_552_Mark_McGwire_0_553 {
-  t::Int64<"hr", t::allow_missing> hr_0;
-  t::Float64<"avg", t::allow_missing> avg_1;
+  hosq::Optional<"hr", t::Int64> hr_0;
+  hosq::Optional<"avg", t::Float64> avg_1;
 };
 
 struct Case_ImpYamlZf4x_552_Sammy_Sosa_1_554 {
-  t::Int64<"hr", t::allow_missing> hr_0;
-  t::Float64<"avg", t::allow_missing> avg_1;
+  hosq::Optional<"hr", t::Int64> hr_0;
+  hosq::Optional<"avg", t::Float64> avg_1;
 };
 
 struct Case_ImpYamlZf4x_552 {
-  t::Field<
+  hosq::Optional<
       "Mark McGwire",
       Elem<scan::object | decode::to<Case_ImpYamlZf4x_552_Mark_McGwire_0_553> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       Mark_McGwire_0;
-  t::Field<
+  hosq::Optional<
       "Sammy Sosa",
       Elem<scan::object | decode::to<Case_ImpYamlZf4x_552_Sammy_Sosa_1_554> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       Sammy_Sosa_1;
 };
 
 struct Case_ImpYamlZk9h_555 {
-  t::Array<"key", v::Array<v::Array<v::String>>, t::allow_missing> key_0;
+  hosq::Optional<"key", t::Array<t::Array<t::Array<t::String>>>> key_0;
 };
 
 struct Case_ImpYamlZwk4_556 {
-  t::Int64<"a", t::allow_missing> a_0;
-  t::Null<"b", t::allow_missing> b_1;
-  t::Int64<"c", t::allow_missing> c_2;
+  hosq::Optional<"a", t::Int64> a_0;
+  hosq::Optional<"b", t::Null> b_1;
+  hosq::Optional<"c", t::Int64> c_2;
 };
 
 struct Case_ImpFlexbuffersUintMinMaxValues_557 {
-  v::Int64 e_0;
-  v::Int64 e_1;
-  v::Int64 e_2;
-  v::Int64 e_3;
-  v::Uint64 e_4;
+  t::Int64 e_0;
+  t::Int64 e_1;
+  t::Int64 e_2;
+  t::Int64 e_3;
+  t::Uint64 e_4;
 };
 
 struct Case_ImpFlexbuffers2e4a3a75bc46_558 {
-  v::String e_0;
-  v::Int64 e_1;
+  t::String e_0;
+  t::Int64 e_1;
 };
 
 struct Case_ImpFlexbuffersAa25a7f3f492_559 {
-  t::Int64<"bar", t::allow_missing> bar_0;
-  t::Int64<"foo", t::allow_missing> foo_1;
+  hosq::Optional<"bar", t::Int64> bar_0;
+  hosq::Optional<"foo", t::Int64> foo_1;
 };
 
 struct Case_ImpFlexbuffers3b09b814917d_560 {
-  v::Int64 e_0;
-  v::String e_1;
-  v::Bool e_2;
+  t::Int64 e_0;
+  t::String e_1;
+  t::Bool e_2;
 };
 
 struct Case_ImpFlexbuffersD619351b340d_561_mymap_5_562 {
-  t::String<"foo", t::allow_missing> foo_0;
+  hosq::Optional<"foo", t::String> foo_0;
 };
 
 struct Case_ImpFlexbuffersD619351b340d_561_vec_6_563 {
-  v::Int64 e_0;
-  v::String e_1;
-  v::Float64 e_2;
-  v::Bytes e_3;
-  v::Bool e_4;
-  v::Float64 e_5;
+  t::Int64 e_0;
+  t::String e_1;
+  t::Float64 e_2;
+  t::Bytes e_3;
+  t::Bool e_4;
+  t::Float64 e_5;
 };
 
 struct Case_ImpFlexbuffersD619351b340d_561 {
-  t::Array<"bar", v::Int64, t::allow_missing> bar_0;
-  t::Array<"bar3", v::Int64, t::allow_missing> bar3_1;
-  t::Bool<"bool", t::allow_missing> bool_2;
-  t::Array<"bools", v::Bool, t::allow_missing> bools_3;
-  t::Float64<"foo", t::allow_missing> foo_4;
-  t::Field<"mymap",
-           Elem<scan::object |
-                    decode::to<Case_ImpFlexbuffersD619351b340d_561_mymap_5_562> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"bar", t::Array<t::Int64>> bar_0;
+  hosq::Optional<"bar3", t::Array<t::Int64>> bar3_1;
+  hosq::Optional<"bool", t::Bool> bool_2;
+  hosq::Optional<"bools", t::Array<t::Bool>> bools_3;
+  hosq::Optional<"foo", t::Float64> foo_4;
+  hosq::Optional<
+      "mymap",
+      Elem<scan::object |
+               decode::to<Case_ImpFlexbuffersD619351b340d_561_mymap_5_562> |
+               store::assign,
+           encode::value>>
       mymap_5;
-  t::Field<"vec",
-           Elem<scan::array |
-                    decode::to<Case_ImpFlexbuffersD619351b340d_561_vec_6_563> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<
+      "vec", Elem<scan::array |
+                      decode::to<Case_ImpFlexbuffersD619351b340d_561_vec_6_563> |
+                      store::assign,
+                  encode::value>>
       vec_6;
 };
 
 struct Case_ImpFlexbuffersB6bfbcd1821f_564 {
-  t::Array<"ftv", v::Float64, t::allow_missing> ftv_0;
-  t::Array<"tv", v::Int64, t::allow_missing> tv_1;
-  t::Array<"v", v::Int64, t::allow_missing> v_2;
+  hosq::Optional<"ftv", t::Array<t::Float64>> ftv_0;
+  hosq::Optional<"tv", t::Array<t::Int64>> tv_1;
+  hosq::Optional<"v", t::Array<t::Int64>> v_2;
 };
 
 struct Case_ImpFlexbuffersCe37fa28289c_565_v_12_566 {
-  v::Int64 e_0;
-  v::Int64 e_1;
-  v::Float64 e_2;
+  t::Int64 e_0;
+  t::Int64 e_1;
+  t::Float64 e_2;
 };
 
 struct Case_ImpFlexbuffersCe37fa28289c_565 {
-  t::Bool<"b", t::allow_missing> b_0;
-  t::Bytes<"bb", t::allow_missing> bb_1;
-  t::Float64<"f", t::allow_missing> f_2;
-  t::Array<"ftv", v::Float64, t::allow_missing> ftv_3;
-  t::Int64<"i", t::allow_missing> i_4;
-  t::Float64<"if", t::allow_missing> if_5;
-  t::Int64<"ii", t::allow_missing> ii_6;
-  t::Int64<"iu", t::allow_missing> iu_7;
-  t::Null<"n", t::allow_missing> n_8;
-  t::String<"s", t::allow_missing> s_9;
-  t::Array<"tv", v::Int64, t::allow_missing> tv_10;
-  t::Int64<"u", t::allow_missing> u_11;
-  t::Field<"v",
-           Elem<scan::array |
+  hosq::Optional<"b", t::Bool> b_0;
+  hosq::Optional<"bb", t::Bytes> bb_1;
+  hosq::Optional<"f", t::Float64> f_2;
+  hosq::Optional<"ftv", t::Array<t::Float64>> ftv_3;
+  hosq::Optional<"i", t::Int64> i_4;
+  hosq::Optional<"if", t::Float64> if_5;
+  hosq::Optional<"ii", t::Int64> ii_6;
+  hosq::Optional<"iu", t::Int64> iu_7;
+  hosq::Optional<"n", t::Null> n_8;
+  hosq::Optional<"s", t::String> s_9;
+  hosq::Optional<"tv", t::Array<t::Int64>> tv_10;
+  hosq::Optional<"u", t::Int64> u_11;
+  hosq::Optional<
+      "v", Elem<scan::array |
                     decode::to<Case_ImpFlexbuffersCe37fa28289c_565_v_12_566> |
                     store::assign,
-                encode::value>,
-           t::allow_missing>
+                encode::value>>
       v_12;
 };
 
 struct Case_ImpFlexbuffersFa788167f8d1_567 {
-  t::String<"key", t::allow_missing> key_0;
+  hosq::Optional<"key", t::String> key_0;
 };
 
 struct Case_ImpFlexbuffers0533f10fe369_568 {
-  t::Null<"x", t::allow_missing> x_0;
-  t::Int64<"y", t::allow_missing> y_1;
-  t::Int64<"z", t::allow_missing> z_2;
+  hosq::Optional<"x", t::Null> x_0;
+  hosq::Optional<"y", t::Int64> y_1;
+  hosq::Optional<"z", t::Int64> z_2;
 };
 
 struct Case_ImpFlexbuffers7cfbffceefe2_569_ccc_1_570 {
-  v::String e_0;
-  v::Int64 e_1;
-  v::Bool e_2;
-  v::Null e_3;
-  v::Bool e_4;
+  t::String e_0;
+  t::Int64 e_1;
+  t::Bool e_2;
+  t::Null e_3;
+  t::Bool e_4;
 };
 
 struct Case_ImpFlexbuffers7cfbffceefe2_569 {
-  t::Float64<"aaa", t::allow_missing> aaa_0;
-  t::Field<"ccc",
-           Elem<scan::array |
-                    decode::to<Case_ImpFlexbuffers7cfbffceefe2_569_ccc_1_570> |
-                    store::assign,
-                encode::value>,
-           t::allow_missing>
+  hosq::Optional<"aaa", t::Float64> aaa_0;
+  hosq::Optional<
+      "ccc", Elem<scan::array |
+                      decode::to<Case_ImpFlexbuffers7cfbffceefe2_569_ccc_1_570> |
+                      store::assign,
+                  encode::value>>
       ccc_1;
-  t::Int64<"zzz", t::allow_missing> zzz_2;
+  hosq::Optional<"zzz", t::Int64> zzz_2;
 };
 
 struct Case_ImpFlexbuffers8ba1438724bc_571_address_0_572_lines_1_573 {
-  v::Int64 e_0;
-  v::String e_1;
+  t::Int64 e_0;
+  t::String e_1;
 };
 
 struct Case_ImpFlexbuffers8ba1438724bc_571_address_0_572 {
-  t::String<"city", t::allow_missing> city_0;
-  t::Field<
+  hosq::Optional<"city", t::String> city_0;
+  hosq::Optional<
       "lines",
       Elem<
           scan::array |
               decode::to<
                   Case_ImpFlexbuffers8ba1438724bc_571_address_0_572_lines_1_573> |
               store::assign,
-          encode::value>,
-      t::allow_missing>
+          encode::value>>
       lines_1;
-  t::Int64<"zip", t::allow_missing> zip_2;
+  hosq::Optional<"zip", t::Int64> zip_2;
 };
 
 struct Case_ImpFlexbuffers8ba1438724bc_571 {
-  t::Field<
+  hosq::Optional<
       "address",
       Elem<scan::object |
                decode::to<Case_ImpFlexbuffers8ba1438724bc_571_address_0_572> |
                store::assign,
-           encode::value>,
-      t::allow_missing>
+           encode::value>>
       address_0;
-  t::Array<"name", v::String, t::allow_missing> name_1;
-  t::Null<"note", t::allow_missing> note_2;
-  t::Bool<"valid", t::allow_missing> valid_3;
+  hosq::Optional<"name", t::Array<t::String>> name_1;
+  hosq::Optional<"note", t::Null> note_2;
+  hosq::Optional<"valid", t::Bool> valid_3;
 };
 
 struct Case_ImpFlexbuffers8829b55aad01_574 {
-  v::String e_0;
-  v::Int64 e_1;
-  v::Array<v::Int64> e_2;
-  v::String e_3;
+  t::String e_0;
+  t::Int64 e_1;
+  t::Array<t::Int64> e_2;
+  t::String e_3;
 };
 
 struct Case_ImpFlexbuffers1b8420c45c8b_575 {
-  v::Float64 e_0;
-  v::String e_1;
-  v::Int64 e_2;
-  v::Bool e_3;
-  v::Int64 e_4;
+  t::Float64 e_0;
+  t::String e_1;
+  t::Int64 e_2;
+  t::Bool e_3;
+  t::Int64 e_4;
 };
 
 }  // namespace
@@ -5195,7 +4987,7 @@ auto main(int argc, char** argv) -> int {
   if (case_id == "json_null_and_booleans")
     return dispatch_format<Case_JsonNullAndBooleans_13>(fmt, input);
   if (case_id == "json_root_array_of_objects")
-    return dispatch_format<v::Array<
+    return dispatch_format<t::Array<
         Elem<scan::object | decode::to<Case_JsonRootArrayOfObjects_Elem_14> |
                  store::assign,
              encode::value>>>(fmt, input);
@@ -5218,33 +5010,33 @@ auto main(int argc, char** argv) -> int {
   if (case_id == "flexbuffers_typed_vectors")
     return dispatch_format<Case_FlexbuffersTypedVectors_27>(fmt, input);
   if (case_id == "imp_json_y_array_arrayswithspaces")
-    return dispatch_format<v::Array<v::Array<v::Int64>>>(fmt, input);
+    return dispatch_format<t::Array<t::Array<t::Int64>>>(fmt, input);
   if (case_id == "imp_json_y_array_empty_string")
-    return dispatch_format<v::Array<v::String>>(fmt, input);
+    return dispatch_format<t::Array<t::String>>(fmt, input);
   if (case_id == "imp_json_y_array_empty")
-    return dispatch_format<v::Array<v::Int64>>(fmt, input);
+    return dispatch_format<t::Array<t::Int64>>(fmt, input);
   if (case_id == "imp_json_y_array_false")
-    return dispatch_format<v::Array<v::Bool>>(fmt, input);
+    return dispatch_format<t::Array<t::Bool>>(fmt, input);
   if (case_id == "imp_json_y_array_heterogeneous")
     return dispatch_format<
         Elem<scan::array | decode::to<Case_ImpJsonYArrayHeterogeneous_28> |
                  store::assign,
              encode::value>>(fmt, input);
   if (case_id == "imp_json_y_array_null")
-    return dispatch_format<v::Array<v::Null>>(fmt, input);
+    return dispatch_format<t::Array<t::Null>>(fmt, input);
   if (case_id == "imp_json_y_array_with_several_null")
     return dispatch_format<
         Elem<scan::array | decode::to<Case_ImpJsonYArrayWithSeveralNull_29> |
                  store::assign,
              encode::value>>(fmt, input);
   if (case_id == "imp_json_y_number")
-    return dispatch_format<v::Array<v::Float64>>(fmt, input);
+    return dispatch_format<t::Array<t::Float64>>(fmt, input);
   if (case_id == "imp_json_y_object")
     return dispatch_format<Case_ImpJsonYObject_30>(fmt, input);
   if (case_id == "imp_json_y_object_basic")
     return dispatch_format<Case_ImpJsonYObjectBasic_31>(fmt, input);
   if (case_id == "imp_json_y_object_empty")
-    return dispatch_format<v::Mapping<v::String, v::Int64>>(fmt, input);
+    return dispatch_format<t::Mapping<t::String, t::Int64>>(fmt, input);
   if (case_id == "imp_json_y_object_empty_key")
     return dispatch_format<Case_ImpJsonYObjectEmptyKey_32>(fmt, input);
   if (case_id == "imp_json_y_object_extreme_numbers")
@@ -5254,15 +5046,15 @@ auto main(int argc, char** argv) -> int {
   if (case_id == "imp_json_y_object_simple")
     return dispatch_format<Case_ImpJsonYObjectSimple_36>(fmt, input);
   if (case_id == "imp_json_y_string_space")
-    return dispatch_format<v::String>(fmt, input);
+    return dispatch_format<t::String>(fmt, input);
   if (case_id == "imp_json_y_structure_lonely_false")
-    return dispatch_format<v::Bool>(fmt, input);
+    return dispatch_format<t::Bool>(fmt, input);
   if (case_id == "imp_json_y_structure_lonely_int")
-    return dispatch_format<v::Int64>(fmt, input);
+    return dispatch_format<t::Int64>(fmt, input);
   if (case_id == "imp_json_y_structure_lonely_negative_real")
-    return dispatch_format<v::Float64>(fmt, input);
+    return dispatch_format<t::Float64>(fmt, input);
   if (case_id == "imp_json_y_structure_lonely_null")
-    return dispatch_format<v::Null>(fmt, input);
+    return dispatch_format<t::Null>(fmt, input);
   if (case_id == "imp_toml_array_array_subtables")
     return dispatch_format<Case_ImpTomlArrayArraySubtables_37>(fmt, input);
   if (case_id == "imp_toml_array_bool")
@@ -5301,7 +5093,7 @@ auto main(int argc, char** argv) -> int {
   if (case_id == "imp_toml_comment_at_eof")
     return dispatch_format<Case_ImpTomlCommentAtEof_69>(fmt, input);
   if (case_id == "imp_toml_comment_noeol")
-    return dispatch_format<v::Mapping<v::String, v::Int64>>(fmt, input);
+    return dispatch_format<t::Mapping<t::String, t::Int64>>(fmt, input);
   if (case_id == "imp_toml_float_exponent_upper")
     return dispatch_format<Case_ImpTomlFloatExponentUpper_70>(fmt, input);
   if (case_id == "imp_toml_float_float")
@@ -5483,17 +5275,17 @@ auto main(int argc, char** argv) -> int {
   if (case_id == "imp_toml_table_without_super_with_values")
     return dispatch_format<Case_ImpTomlTableWithoutSuperWithValues_388>(fmt,
                                                                         input);
-  if (case_id == "imp_cbor_vec_53") return dispatch_format<v::Bytes>(fmt, input);
+  if (case_id == "imp_cbor_vec_53") return dispatch_format<t::Bytes>(fmt, input);
   if (case_id == "imp_cbor_vec_62")
-    return dispatch_format<v::Array<v::Int64>>(fmt, input);
+    return dispatch_format<t::Array<t::Int64>>(fmt, input);
   if (case_id == "imp_cbor_vec_64")
     return dispatch_format<
         Elem<scan::array | decode::to<Case_ImpCborVec64_393> | store::assign,
              encode::value>>(fmt, input);
   if (case_id == "imp_cbor_vec_66")
-    return dispatch_format<v::Mapping<v::String, v::Int64>>(fmt, input);
+    return dispatch_format<t::Mapping<t::String, t::Int64>>(fmt, input);
   if (case_id == "imp_cbor_vec_67")
-    return dispatch_format<v::Mapping<v::Int64, v::Int64>>(fmt, input);
+    return dispatch_format<t::Mapping<t::Int64, t::Int64>>(fmt, input);
   if (case_id == "imp_cbor_vec_68")
     return dispatch_format<Case_ImpCborVec68_394>(fmt, input);
   if (case_id == "imp_cbor_vec_69")
@@ -5505,21 +5297,21 @@ auto main(int argc, char** argv) -> int {
   if (case_id == "imp_cbor_vec_81")
     return dispatch_format<Case_ImpCborVec81_398>(fmt, input);
   if (case_id == "imp_msgpack_12_binary_0")
-    return dispatch_format<v::Bytes>(fmt, input);
+    return dispatch_format<t::Bytes>(fmt, input);
   if (case_id == "imp_msgpack_40_array_0")
-    return dispatch_format<v::Array<v::Int64>>(fmt, input);
+    return dispatch_format<t::Array<t::Int64>>(fmt, input);
   if (case_id == "imp_msgpack_40_array_4")
-    return dispatch_format<v::Array<v::String>>(fmt, input);
+    return dispatch_format<t::Array<t::String>>(fmt, input);
   if (case_id == "imp_msgpack_41_map_0")
-    return dispatch_format<v::Mapping<v::String, v::Int64>>(fmt, input);
+    return dispatch_format<t::Mapping<t::String, t::Int64>>(fmt, input);
   if (case_id == "imp_msgpack_41_map_1")
     return dispatch_format<Case_ImpMsgpack41Map1_399>(fmt, input);
   if (case_id == "imp_msgpack_41_map_2")
     return dispatch_format<Case_ImpMsgpack41Map2_400>(fmt, input);
   if (case_id == "imp_msgpack_42_nested_0")
-    return dispatch_format<v::Array<v::Array<v::Int64>>>(fmt, input);
+    return dispatch_format<t::Array<t::Array<t::Int64>>>(fmt, input);
   if (case_id == "imp_msgpack_42_nested_1")
-    return dispatch_format<v::Array<v::Mapping<v::String, v::Int64>>>(fmt,
+    return dispatch_format<t::Array<t::Mapping<t::String, t::Int64>>>(fmt,
                                                                       input);
   if (case_id == "imp_msgpack_42_nested_2")
     return dispatch_format<Case_ImpMsgpack42Nested2_401>(fmt, input);
@@ -5546,7 +5338,7 @@ auto main(int argc, char** argv) -> int {
   if (case_id == "imp_bson_binary_13")
     return dispatch_format<Case_ImpBsonBinary13_413>(fmt, input);
   if (case_id == "imp_yaml_229q")
-    return dispatch_format<v::Array<Elem<
+    return dispatch_format<t::Array<Elem<
         scan::object | decode::to<Case_ImpYaml229q_Elem_415> | store::assign,
         encode::value>>>(fmt, input);
   if (case_id == "imp_yaml_26dv")
@@ -5562,7 +5354,7 @@ auto main(int argc, char** argv) -> int {
   if (case_id == "imp_yaml_2xxw")
     return dispatch_format<Case_ImpYaml2xxw_425>(fmt, input);
   if (case_id == "imp_yaml_33x3")
-    return dispatch_format<v::Array<v::Int64>>(fmt, input);
+    return dispatch_format<t::Array<t::Int64>>(fmt, input);
   if (case_id == "imp_yaml_36f6")
     return dispatch_format<Case_ImpYaml36f6_426>(fmt, input);
   if (case_id == "imp_yaml_3alj")
@@ -5572,9 +5364,9 @@ auto main(int argc, char** argv) -> int {
   if (case_id == "imp_yaml_3gzx")
     return dispatch_format<Case_ImpYaml3gzx_428>(fmt, input);
   if (case_id == "imp_yaml_3r3p")
-    return dispatch_format<v::Array<v::String>>(fmt, input);
+    return dispatch_format<t::Array<t::String>>(fmt, input);
   if (case_id == "imp_yaml_4wa9")
-    return dispatch_format<v::Array<Elem<
+    return dispatch_format<t::Array<Elem<
         scan::object | decode::to<Case_ImpYaml4wa9_Elem_429> | store::assign,
         encode::value>>>(fmt, input);
   if (case_id == "imp_yaml_4zym")
@@ -5586,9 +5378,9 @@ auto main(int argc, char** argv) -> int {
         Elem<scan::array | decode::to<Case_ImpYaml5c5m_434> | store::assign,
              encode::value>>(fmt, input);
   if (case_id == "imp_yaml_5kje")
-    return dispatch_format<v::Array<v::Array<v::String>>>(fmt, input);
+    return dispatch_format<t::Array<t::Array<t::String>>>(fmt, input);
   if (case_id == "imp_yaml_5t43")
-    return dispatch_format<v::Array<Elem<
+    return dispatch_format<t::Array<Elem<
         scan::object | decode::to<Case_ImpYaml5t43_Elem_437> | store::assign,
         encode::value>>>(fmt, input);
   if (case_id == "imp_yaml_5we3")
@@ -5644,7 +5436,7 @@ auto main(int argc, char** argv) -> int {
         Elem<scan::array | decode::to<Case_ImpYaml9sa2_478> | store::assign,
              encode::value>>(fmt, input);
   if (case_id == "imp_yaml_9u5k")
-    return dispatch_format<v::Array<Elem<
+    return dispatch_format<t::Array<Elem<
         scan::object | decode::to<Case_ImpYaml9u5k_Elem_481> | store::assign,
         encode::value>>>(fmt, input);
   if (case_id == "imp_yaml_a2m4")
@@ -5712,7 +5504,7 @@ auto main(int argc, char** argv) -> int {
   if (case_id == "imp_yaml_nat4")
     return dispatch_format<Case_ImpYamlNat4_528>(fmt, input);
   if (case_id == "imp_yaml_q5mg")
-    return dispatch_format<v::Mapping<v::String, v::Int64>>(fmt, input);
+    return dispatch_format<t::Mapping<t::String, t::Int64>>(fmt, input);
   if (case_id == "imp_yaml_q88a")
     return dispatch_format<
         Elem<scan::array | decode::to<Case_ImpYamlQ88a_529> | store::assign,
@@ -5730,7 +5522,7 @@ auto main(int argc, char** argv) -> int {
   if (case_id == "imp_yaml_s9e8")
     return dispatch_format<Case_ImpYamlS9e8_537>(fmt, input);
   if (case_id == "imp_yaml_sm9w_00")
-    return dispatch_format<v::Array<v::Null>>(fmt, input);
+    return dispatch_format<t::Array<t::Null>>(fmt, input);
   if (case_id == "imp_yaml_syw4")
     return dispatch_format<Case_ImpYamlSyw4_539>(fmt, input);
   if (case_id == "imp_yaml_ugm3")
@@ -5752,7 +5544,7 @@ auto main(int argc, char** argv) -> int {
   if (case_id == "imp_yaml_zwk4")
     return dispatch_format<Case_ImpYamlZwk4_556>(fmt, input);
   if (case_id == "imp_flexbuffers_int_min_max_values")
-    return dispatch_format<v::Array<v::Int64>>(fmt, input);
+    return dispatch_format<t::Array<t::Int64>>(fmt, input);
   if (case_id == "imp_flexbuffers_uint_min_max_values")
     return dispatch_format<
         Elem<scan::array | decode::to<Case_ImpFlexbuffersUintMinMaxValues_557> |
@@ -5764,29 +5556,29 @@ auto main(int argc, char** argv) -> int {
                  store::assign,
              encode::value>>(fmt, input);
   if (case_id == "imp_flexbuffers_ccbd2757808f")
-    return dispatch_format<v::Bytes>(fmt, input);
+    return dispatch_format<t::Bytes>(fmt, input);
   if (case_id == "imp_flexbuffers_c9476110e470")
-    return dispatch_format<v::Bool>(fmt, input);
+    return dispatch_format<t::Bool>(fmt, input);
   if (case_id == "imp_flexbuffers_563b153ae658")
-    return dispatch_format<v::Mapping<v::String, v::Int64>>(fmt, input);
+    return dispatch_format<t::Mapping<t::String, t::Int64>>(fmt, input);
   if (case_id == "imp_flexbuffers_2adc830335e9")
-    return dispatch_format<v::Array<v::Float64>>(fmt, input);
+    return dispatch_format<t::Array<t::Float64>>(fmt, input);
   if (case_id == "imp_flexbuffers_f0a1060f8b34")
-    return dispatch_format<v::Float64>(fmt, input);
+    return dispatch_format<t::Float64>(fmt, input);
   if (case_id == "imp_flexbuffers_2d0c2328a243")
-    return dispatch_format<v::Int64>(fmt, input);
+    return dispatch_format<t::Int64>(fmt, input);
   if (case_id == "imp_flexbuffers_8d31c9901470")
-    return dispatch_format<v::Uint64>(fmt, input);
+    return dispatch_format<t::Uint64>(fmt, input);
   if (case_id == "imp_flexbuffers_d1675e3db997")
-    return dispatch_format<v::String>(fmt, input);
+    return dispatch_format<t::String>(fmt, input);
   if (case_id == "imp_flexbuffers_aa25a7f3f492")
     return dispatch_format<Case_ImpFlexbuffersAa25a7f3f492_559>(fmt, input);
   if (case_id == "imp_flexbuffers_cf7605ed1bc7")
-    return dispatch_format<v::Null>(fmt, input);
+    return dispatch_format<t::Null>(fmt, input);
   if (case_id == "imp_flexbuffers_eb20bb4b2941")
-    return dispatch_format<v::Array<v::Bool>>(fmt, input);
+    return dispatch_format<t::Array<t::Bool>>(fmt, input);
   if (case_id == "imp_flexbuffers_96514bc1486a")
-    return dispatch_format<v::Array<v::String>>(fmt, input);
+    return dispatch_format<t::Array<t::String>>(fmt, input);
   if (case_id == "imp_flexbuffers_3b09b814917d")
     return dispatch_format<
         Elem<scan::array | decode::to<Case_ImpFlexbuffers3b09b814917d_560> |

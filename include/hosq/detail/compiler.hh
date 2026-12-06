@@ -16,6 +16,8 @@
 #endif
 
 #if defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__))
+// Required in #if expressions that guard x86 intrinsics.
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define HOSQ_X86_AVX2_AVAILABLE 1
 #if defined(__AVX2__)
 #define HOSQ_TARGET_AVX2
@@ -23,6 +25,7 @@
 #define HOSQ_TARGET_AVX2 __attribute__((target("avx2")))
 #endif
 namespace hosq::detail {
+
 HOSQ_ALWAYS_INLINE auto cpu_supports_avx2() noexcept -> bool {
 #if defined(__AVX2__)
   return true;
@@ -31,8 +34,11 @@ HOSQ_ALWAYS_INLINE auto cpu_supports_avx2() noexcept -> bool {
   return supported;
 #endif
 }
+
 }  // namespace hosq::detail
 #else
+// Required in #if expressions that guard x86 intrinsics.
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define HOSQ_X86_AVX2_AVAILABLE 0
 #define HOSQ_TARGET_AVX2
 #endif

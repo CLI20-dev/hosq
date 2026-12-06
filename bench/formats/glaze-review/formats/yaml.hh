@@ -5,10 +5,11 @@
 #include <string_view>
 
 #include "../fixture.hh"
-#include "hosq/yaml/reader.hh"
-#include "hosq/yaml/writer.hh"
+#include "hosq/format/yaml/reader.hh"
+#include "hosq/format/yaml/writer.hh"
 
 namespace review {
+
 struct Yaml {
   static constexpr std::string_view kName = "yaml";
   static constexpr std::string_view kExtension = "yaml";

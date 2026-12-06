@@ -3,18 +3,20 @@
 #include <tuple>
 #include <type_traits>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
+#include "hosq/format/toml/reader.hh"
+#include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
-#include "hosq/toml/reader.hh"
-#include "hosq/toml/writer.hh"
 
 namespace {
+
 using namespace hosq;
+
 template <class Field>
 struct Document {
   Entry<Key<"v">, Field> v;
@@ -41,33 +43,34 @@ void json_rejects_semantic_type() {
 }
 
 TEST(SemanticFormats, JsonDoesNotInventStringsOrExtendedJson) {
-  []<class... Field>(std::tuple<Field...>*) {
+  []<class... Field>(std::tuple<Field...>*)
+      -> auto {
     (json_rejects_semantic_type<Field>(), ...);
-  }(static_cast<std::tuple<types::value::Instant, types::value::OffsetDateTime,
-                           types::value::LocalDateTime, types::value::LocalDate,
-                           types::value::LocalTime, types::value::Decimal128,
-                           types::value::ObjectId, types::value::BsonTimestamp,
-                           types::value::Extension>*>(nullptr));
+  }(static_cast<
+          std::tuple<types::Instant, types::OffsetDateTime, types::LocalDateTime,
+                     types::LocalDate, types::LocalTime, types::Decimal128,
+                     types::ObjectId, types::BsonTimestamp, types::Extension>*>(
+          nullptr));
 }
 
 TEST(SemanticFormats, UnsupportedBinaryAndTomlTypesFailExplicitly) {
-  []<class... Field>(std::tuple<Field...>*) {
+  []<class... Field>(
+      std::tuple<Field...>*) -> auto {
     (unsupported_encoding<Field, bson::Writer<>>(), ...);
     (unsupported_encoding<Field, msgpack::Writer<>>(), ...);
-  }(static_cast<
-      std::tuple<types::value::OffsetDateTime, types::value::LocalDateTime,
-                 types::value::LocalDate, types::value::LocalTime>*>(nullptr));
-  []<class... Field>(std::tuple<Field...>*) {
+  }(static_cast<std::tuple<types::OffsetDateTime, types::LocalDateTime,
+                             types::LocalDate, types::LocalTime>*>(nullptr));
+  []<class... Field>(std::tuple<Field...>*) -> auto {
     (unsupported_encoding<Field, msgpack::Writer<>>(), ...);
     (unsupported_encoding<Field, toml::Writer<>>(), ...);
-  }(static_cast<std::tuple<types::value::Decimal128, types::value::ObjectId,
-                           types::value::BsonTimestamp>*>(nullptr));
-  unsupported_encoding<types::value::Extension, bson::Writer<>>();
-  unsupported_encoding<types::value::Extension, toml::Writer<>>();
-  Document<types::value::Decimal128> decimal;
+  }(static_cast<std::tuple<types::Decimal128, types::ObjectId,
+                                            types::BsonTimestamp>*>(nullptr));
+  unsupported_encoding<types::Extension, bson::Writer<>>();
+  unsupported_encoding<types::Extension, toml::Writer<>>();
+  Document<types::Decimal128> decimal;
   EXPECT_EQ(decode_document_into<toml::Reader<>>(decimal, "v = 1.0").code,
             ErrorCode::unsupported_type);
-  types::value::ObjectId object_id;
+  types::ObjectId object_id;
   EXPECT_EQ(
       decode_document_into<msgpack::Reader<>>(object_id, std::string("\xc0", 1))
           .code,
@@ -76,19 +79,21 @@ TEST(SemanticFormats, UnsupportedBinaryAndTomlTypesFailExplicitly) {
 
 template <class W, class R>
 auto instant_roundtrip(const InstantValue& value) -> InstantValue {
-  Document<types::value::Instant> source;
+  Document<types::Instant> source;
   *source.v = value;
   std::string output;
   W writer(output);
   EXPECT_TRUE(encode_into(source, writer)) << writer.error().detail;
-  Document<types::value::Instant> decoded;
+  Document<types::Instant> decoded;
   EXPECT_TRUE(decode_document_into<R>(decoded, output).is_ok());
   return *decoded.v;
 }
 
 TEST(SemanticFormats, InstantCrossesBsonMessagePackAndTomlWithoutLoss) {
-  for (InstantValue value : {InstantValue{-1, 999000000}, InstantValue{0, 0},
-                             InstantValue{1700000000, 123000000}}) {
+  for (InstantValue value :
+       {InstantValue{.seconds = -1, .nanoseconds = 999000000},
+        InstantValue{.seconds = 0, .nanoseconds = 0},
+        InstantValue{.seconds = 1700000000, .nanoseconds = 123000000}}) {
     const auto bson_value =
         instant_roundtrip<bson::Writer<>, bson::Reader<>>(value);
     const auto msgpack_value =
@@ -100,7 +105,7 @@ TEST(SemanticFormats, InstantCrossesBsonMessagePackAndTomlWithoutLoss) {
 }
 
 TEST(SemanticFormats, ExplicitOffsetTargetConversionNeverUsesLocalTimezone) {
-  Document<types::value::Instant> instant;
+  Document<types::Instant> instant;
   ASSERT_TRUE(decode_document_into<toml::Reader<>>(instant,
                                                    "v=1970-01-01T01:00:00+01:00")
                   .is_ok());
@@ -108,15 +113,15 @@ TEST(SemanticFormats, ExplicitOffsetTargetConversionNeverUsesLocalTimezone) {
   EXPECT_FALSE(
       decode_document_into<toml::Reader<>>(instant, "v=1970-01-01T01:00:00")
           .is_ok());
-  Document<types::value::OffsetDateTime> offset;
+  Document<types::OffsetDateTime> offset;
   ASSERT_TRUE(
       decode_document_into<toml::Reader<>>(offset, "v=1970-01-01T01:00:00+01:00")
           .is_ok());
   EXPECT_EQ(offset.v->offset_minutes, 60);
 }
 
-static_assert(std::same_as<types::value::Instant::storage_type, InstantValue>);
-static_assert(
-    std::same_as<types::value::Decimal128::storage_type, Decimal128Value>);
+static_assert(std::same_as<types::Instant::storage_type, InstantValue>);
+static_assert(std::same_as<types::Decimal128::storage_type, Decimal128Value>);
 static_assert(!std::same_as<InstantValue, BsonTimestampValue>);
+
 }  // namespace

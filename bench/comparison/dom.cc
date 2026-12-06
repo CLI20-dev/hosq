@@ -1,4 +1,4 @@
-#include "hosq/json/dom.hh"
+#include "hosq/format/json/dom.hh"
 
 #include <benchmark/benchmark.h>
 #include <yyjson.h>
@@ -21,6 +21,7 @@
 static_assert(YYJSON_VERSION_HEX == 0x000C00);
 
 namespace {
+
 constexpr std::size_t rows = 2048;
 const auto input = comparison::make_compact_input(rows);
 
@@ -38,14 +39,17 @@ const auto queries = [] {
 template <class Dom>
 struct HosqDom {
   Dom dom;
+
   HosqDom() {
     if (dom.assign(input)) std::abort();
   }
+
   auto contains(std::string_view path) const -> bool {
     return dom[path].exists();
   }
+
   auto read_count(std::string_view path) const -> std::uint64_t {
-    hosq::types::value::Uint64 value;
+    hosq::types::Uint64 value;
     if (dom[path].decode_into(value)) std::abort();
     return value.value();
   }
@@ -59,16 +63,20 @@ auto checked_uint(yyjson_val* value) -> std::uint64_t {
 struct YyDom {
   std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> doc{
       yyjson_read(input.data(), input.size(), 0), yyjson_doc_free};
+
   YyDom() {
     if (!doc) std::abort();
   }
+
   auto lookup(std::string_view path) const -> yyjson_val* {
     return yyjson_ptr_getn(yyjson_doc_get_root(doc.get()), path.data(),
                            path.size());
   }
+
   auto contains(std::string_view path) const -> bool {
     return lookup(path) != nullptr;
   }
+
   auto read_count(std::string_view path) const -> std::uint64_t {
     return checked_uint(lookup(path));
   }
@@ -204,6 +212,7 @@ auto register_cases(const std::string& name) -> void {
                                  }
                                });
 }
+
 }  // namespace
 
 int main(int argc, char** argv) {

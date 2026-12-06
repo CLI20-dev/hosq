@@ -1,31 +1,36 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
-#include "hosq/cbor/reader.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/cbor/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
+#include "hosq/format/toml/reader.hh"
+#include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
-#include "hosq/toml/reader.hh"
-#include "hosq/toml/writer.hh"
 #include "hosq/types.hh"
 
 namespace {
+
 using namespace hosq;
-namespace t = hosq::types::value;
+namespace t = hosq::types;
 using EC = ErrorCode;
+
 template <class R, class E>
 auto read(E& value, std::string_view input) -> Error {
   Decoder<R> decoder;
   return decoder.decode(value, input);
 }
+
 template <class W, class E>
 auto write(const E& value, Error* error = nullptr) -> std::string {
   std::string output;
@@ -44,12 +49,14 @@ using ObjectValue =
 struct Child {
   Entry<Key<"n">, t::Int<int>> n;
 };
+
 struct Schema {
   Entry<Key<"title">, t::String> title;
   Entry<Key<"matrix">, t::Array<t::Array<t::Int<int>>>> matrix;
-  Entry<Key<"note">, t::Optional<t::String>> note;
+  hosq::Field<"note", t::String> note;
   Entry<Key<"child">, ObjectValue<Child>> child;
 };
+
 using Document = ObjectValue<Schema>;
 static_assert(detail::ElemT<t::Array<t::Int<int>>>);
 static_assert(std::same_as<typename t::Array<t::Int<int>>::storage_type,
@@ -61,11 +68,11 @@ static_assert(
 TEST(TypeContainers, DefiniteArrayHintsAreBoundedAndDoNotValidateElements) {
   auto check = []<class R>(std::string definite, std::string oversized,
                            std::string_view invalid,
-                           std::string_view indefinite) {
+                           std::string_view indefinite) -> auto {
     struct Wide {
-      char bytes[16384];
+      std::array<char, 16384> bytes;
     };
-    auto hint = [&](std::string_view wire) {
+    auto hint = [&](std::string_view wire) -> auto {
       R reader;
       typename R::state_type state;
       reader.reset(state, wire);
@@ -104,8 +111,9 @@ TEST(TypeContainers, NestedArrayStrictShapeAndReset) {
   t::Mapping<t::String, t::Int<int>> map;
   EXPECT_EQ(read<json::SimpleReader>(map, "[]").code, EC::type_mismatch);
 }
+
 TEST(TypeContainers, OptionalDistinguishesEmptyStringNullAndMissingStorage) {
-  t::Optional<t::String> value;
+  Elem<decode::optional<t::String> | store::assign, encode::value> value;
   EXPECT_FALSE(value.value().has_value());
   Error error;
   (void)write<msgpack::Writer<>>(value, &error);
@@ -116,11 +124,12 @@ TEST(TypeContainers, OptionalDistinguishesEmptyStringNullAndMissingStorage) {
   EXPECT_EQ(write<json::CompactWriter<>>(value), R"("")");
   EXPECT_EQ(read<json::SimpleReader>(value, "null").code, EC::type_mismatch);
 
-  t::Optional<t::Null> null;
+  Elem<decode::optional<t::Null> | store::assign, encode::value> null;
   ASSERT_TRUE(read<json::SimpleReader>(null, "null").is_ok());
   EXPECT_TRUE(null.value().has_value());
   EXPECT_EQ(write<json::CompactWriter<>>(null), "null");
 }
+
 TEST(TypeContainers, MappingDuplicatesAndPairedMutations) {
   t::Mapping<t::String, t::Int<int>> value;
   ASSERT_TRUE(read<json::SimpleReader>(value, R"({"x":1,"y":2})").is_ok());
@@ -150,6 +159,7 @@ TEST(TypeContainers, MappingDuplicatesAndPairedMutations) {
                 .code,
             EC::duplicate_member);
 }
+
 TEST(TypeContainers, MessagePackComplexKeysCompareSemanticValues) {
   t::Mapping<t::Array<t::Int<int>>, t::String> arrays;
   auto input = std::string("\x82\x91\x01\xa1", 4) + "a" +
@@ -165,6 +175,7 @@ TEST(TypeContainers, MessagePackComplexKeysCompareSemanticValues) {
           std::string("\x01\x02\x81\xa1", 4) + "n" + std::string("\x01\x03", 2);
   EXPECT_EQ(read<msgpack::Reader<>>(records, input).code, EC::duplicate_member);
 }
+
 TEST(TypeContainers, MappingKeysEncodeWithSemanticEquality) {
   t::Mapping<t::Mapping<t::String, t::Int<int>>, t::Int<int>> objects;
   MappingValue<std::string, int> key;
@@ -186,6 +197,7 @@ TEST(TypeContainers, MappingKeysEncodeWithSemanticEquality) {
   EXPECT_EQ(decoded.value().entries()[1].first.entries(),
             objects.value().entries()[1].first.entries());
 }
+
 template <class W, class R>
 void roundtrip(const Document& original) {
   const auto encoded = write<W>(original);
@@ -196,13 +208,13 @@ void roundtrip(const Document& original) {
   EXPECT_EQ(*decoded.value().matrix,
             (std::vector<std::vector<int>>{{1, 2}, {}, {3}}));
   EXPECT_EQ(*decoded.value().child->n, 7);
-  ASSERT_TRUE(*decoded.value().note);
-  EXPECT_EQ(**decoded.value().note, "note");
+  EXPECT_EQ(*decoded.value().note, "note");
   const auto json = write<json::CompactWriter<>>(decoded);
   Document converted;
   ASSERT_TRUE(read<json::SimpleReader>(converted, json).is_ok());
   EXPECT_EQ(*converted.value().title, "hello\nworld");
 }
+
 TEST(TypeContainers, SameAndCrossFormatNestedRoundTrips) {
   Document original;
   *original.value().title = "hello\nworld";
@@ -214,15 +226,18 @@ TEST(TypeContainers, SameAndCrossFormatNestedRoundTrips) {
   roundtrip<msgpack::Writer<>, msgpack::Reader<>>(original);
   roundtrip<toml::Writer<>, toml::Reader<>>(original);
 }
+
 TEST(TypeContainers, OrdinarySchemaResolvesEscapedTomlKeys) {
   struct S {
     Entry<Key<"x">, t::Int<int>> x;
   };
+
   ObjectValue<S> value;
   ASSERT_TRUE(read<toml::Reader<>>(value, "\"\\u0078\"=42").is_ok());
   EXPECT_EQ(*value.value().x, 42);
   EXPECT_EQ(write<json::CompactWriter<>>(value), R"({"x":42})");
 }
+
 TEST(TypeContainers, CodecRootAndKeyRestrictionsApply) {
   t::Array<t::Int<int>> array;
   array.value() = {1, 2};
@@ -244,6 +259,7 @@ TEST(TypeContainers, CodecRootAndKeyRestrictionsApply) {
   ASSERT_TRUE(read<msgpack::Reader<>>(decoded, encoded).is_ok());
   EXPECT_EQ(decoded.value().entries(), map.value().entries());
 }
+
 TEST(TypeContainers, BoolVectorProxiesEncodeAndCompare) {
   t::Array<t::Bool> array;
   array.value() = {true, false, true};
@@ -266,6 +282,7 @@ TEST(TypeContainers, BoolVectorProxiesEncodeAndCompare) {
   (void)write<msgpack::Writer<>>(map, &error);
   EXPECT_EQ(error.code, EC::duplicate_member);
 }
+
 TEST(TypeContainers, ReaderOnlyNestedElementsCannotDisappearDuringEncoding) {
   using ReaderOnly =
       Elem<scan::scalar | decode::integer<int> | store::assign, noop_encoder>;
@@ -278,14 +295,17 @@ TEST(TypeContainers, ReaderOnlyNestedElementsCannotDisappearDuringEncoding) {
   map.value().entries() = {{"x", 42}};
   (void)write<msgpack::Writer<>>(map, &error);
   EXPECT_EQ(error.code, EC::unsupported_type);
+
   struct S {
     Entry<Key<"x">, ReaderOnly> x;
   };
+
   ObjectValue<S> object;
   *object.value().x = 42;
   (void)write<msgpack::Writer<>>(object, &error);
   EXPECT_EQ(error.code, EC::unsupported_type);
 }
+
 TEST(TypeContainers, ValidationFailuresCannotBecomeDefaultValues) {
   using One = Elem<scan::scalar | decode::integer<int> | validate::match<1> |
                        store::assign,
@@ -297,14 +317,17 @@ TEST(TypeContainers, ValidationFailuresCannotBecomeDefaultValues) {
   t::Mapping<t::String, One> map;
   EXPECT_EQ(read<json::SimpleReader>(map, R"({"x":2})").code,
             EC::invalid_choice);
+
   struct S {
     Try<Entry<Key<"x">, One>> x;
   };
+
   ObjectValue<S> object;
   EXPECT_TRUE(read<json::SimpleReader>(object, "{}").is_ok());
   EXPECT_EQ(read<json::SimpleReader>(object, R"({"x":2})").code,
             EC::invalid_choice);
 }
+
 TEST(TypeContainers, MappingStorageSupportsValueEncoderAcrossFormats) {
   using Custom =
       Elem<decode::mapping<t::String, t::Int64> | store::assign, encode::value>;

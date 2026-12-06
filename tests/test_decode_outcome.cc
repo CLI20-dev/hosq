@@ -1,11 +1,12 @@
 #include <gtest/gtest.h>
 
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/msgpack/reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
 
 namespace {
+
 using namespace hosq;
 
 static_assert(sizeof(detail::ErrorState) == sizeof(ErrorCode));
@@ -37,7 +38,7 @@ void check_outcomes() {
   static_assert(std::is_same_v<decltype(reader.error(state)), Error>);
   One one;
   one.value() = 99;
-  auto invoke = [&](std::string_view input, auto& element) {
+  auto invoke = [&](std::string_view input, auto& element) -> auto {
     reader.reset(state, input);
     EXPECT_TRUE(next_token<ReadPosition::value>(reader, state));
     DecodeContext<
@@ -79,7 +80,7 @@ TEST(DecodeOutcome, MatchRejectionAndValidationErrorAreDistinct) {
 }
 
 TEST(DecodeOutcome, FastReaderClearsRawFailureAfterCheckpointRecovery) {
-  auto check = [](auto advance) {
+  auto check = [](auto advance) -> auto {
     json::FastReader<> reader;
     json::FastReader<>::state_type state;
     reader.reset(state, "[1,]");
@@ -99,14 +100,17 @@ TEST(DecodeOutcome, FastReaderClearsRawFailureAfterCheckpointRecovery) {
     EXPECT_TRUE(error.detail.empty());
     EXPECT_EQ(reader.current_token(state).type, TokenType::Scalar);
   };
-  check([](auto& reader, auto& state) { return reader.next_token(state); });
-  check([](auto& reader, auto& state) {
+  check([](auto& reader, auto& state) -> auto {
+    return reader.next_token(state);
+  });
+  check([](auto& reader, auto& state) -> auto {
     return next_token<Expect::next_element_or_end>(reader, state);
   });
 }
 
 struct HardReject {
   inline static int calls = 0;
+
   template <class Context>
   auto operator()(Context& ctx) const -> bool {
     ++calls;
@@ -146,6 +150,7 @@ struct ConsumeAndFail {
     return false;
   }
 };
+
 using ConsumingCandidate =
     Elem<scan::scalar | decode::integer<int> | store::assign |
              match::predicate<ConsumeAndFail{}>,
@@ -177,17 +182,23 @@ TEST(DecodeOutcome, HardErrorsDoNotRestoreCandidateCursor) {
   struct Array {
     Try<ConsumingCandidate> value;
   } array;
+
   check_consumed_error(array, std::string("\x92\x01\x02", 3), TokenType::Scalar,
                        2);
+
   struct Named {
     Try<Entry<Key<"n">, ConsumingCandidate>> value;
   } named;
+
   check_consumed_error(named, std::string("\x81\xa1n\x01", 4),
                        TokenType::ObjectEnd, 4);
+
   struct Dynamic {
     Try<Entry<DynamicKey, ConsumingCandidate>> value;
   } dynamic;
+
   check_consumed_error(dynamic, std::string("\x81\xa1n\x01", 4),
                        TokenType::ObjectEnd, 4);
 }
+
 }  // namespace

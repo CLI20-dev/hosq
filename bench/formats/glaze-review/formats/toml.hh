@@ -5,10 +5,11 @@
 #include <string_view>
 
 #include "../fixture.hh"
-#include "hosq/toml/reader.hh"
-#include "hosq/toml/writer.hh"
+#include "hosq/format/toml/reader.hh"
+#include "hosq/format/toml/writer.hh"
 
 namespace review {
+
 struct Toml {
   static constexpr std::string_view kName = "toml";
   static constexpr std::string_view kExtension = "toml";

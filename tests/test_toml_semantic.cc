@@ -8,12 +8,12 @@
 #include <string_view>
 #include <vector>
 
+#include "hosq/format/toml/reader.hh"
+#include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/toml/detail/single_pass_experiment.hh"
-#include "hosq/toml/reader.hh"
-#include "hosq/toml/writer.hh"
 
 namespace {
+
 using namespace hosq;
 
 template <class Value>
@@ -46,7 +46,7 @@ TEST(TomlSemantic, InlineBasicStringFlushAndFallbackKeepCallerState) {
   // An escaped quote followed by a long run crosses the local output chunk.
   const std::string body = R"(a\"b)" + std::string(512, 'x');
   const std::string text = "key = \"" + body + R"(\\z")";
-  strings::Cursor cursor{text, 6};
+  strings::Cursor cursor{.input = text, .pos = 6};
   std::string out = "prior:";
   ASSERT_TRUE(strings::try_basic_string(cursor, out));
   EXPECT_EQ(out, "prior:a\"b" + std::string(512, 'x') + "\\z");
@@ -56,7 +56,7 @@ TEST(TomlSemantic, InlineBasicStringFlushAndFallbackKeepCallerState) {
   // A later escape is valid TOML but outside the fast subset. A prior
   // flush must not leak partial data or advance the cursor before fallback.
   const std::string unicode = "key = \"" + body + R"(\u0041")";
-  strings::Cursor retry{unicode, 6};
+  strings::Cursor retry{.input = unicode, .pos = 6};
   out = "prior:";
   EXPECT_FALSE(strings::try_basic_string(retry, out));
   EXPECT_EQ(out, "prior:");
@@ -67,22 +67,22 @@ TEST(TomlSemantic, InlineBasicStringFlushAndFallbackKeepCallerState) {
 }
 
 TEST(TomlSemantic, FourNativeDateTimeCategoriesRoundTrip) {
-  expect_round_trip<types::value::LocalDate>("2000-02-29", "2000-02-29");
-  expect_round_trip<types::value::LocalTime>("07:32:00.123456789",
-                                             "07:32:00.123456789");
-  expect_round_trip<types::value::LocalDateTime>("1979-05-27 07:32:00.123400",
-                                                 "1979-05-27T07:32:00.1234");
-  expect_round_trip<types::value::OffsetDateTime>("1979-05-27t07:32:00z",
-                                                  "1979-05-27T07:32:00Z");
+  expect_round_trip<types::LocalDate>("2000-02-29", "2000-02-29");
+  expect_round_trip<types::LocalTime>("07:32:00.123456789",
+                                      "07:32:00.123456789");
+  expect_round_trip<types::LocalDateTime>("1979-05-27 07:32:00.123400",
+                                          "1979-05-27T07:32:00.1234");
+  expect_round_trip<types::OffsetDateTime>("1979-05-27t07:32:00z",
+                                           "1979-05-27T07:32:00Z");
 }
 
 TEST(TomlSemantic, OffsetAndUnknownZeroArePreserved) {
   for (const std::string_view offset :
        {"+05:45", "-07:00", "+23:59", "-23:59", "-00:00"}) {
     const std::string text = "1979-05-27T07:32:00" + std::string(offset);
-    expect_round_trip<types::value::OffsetDateTime>(text, text);
+    expect_round_trip<types::OffsetDateTime>(text, text);
   }
-  TemporalDocument<types::value::OffsetDateTime> document;
+  TemporalDocument<types::OffsetDateTime> document;
   ASSERT_TRUE(decode_temporal(document, "1979-05-27T07:32:00-00:00").is_ok());
   EXPECT_EQ(document.value->offset_minutes, 0);
   EXPECT_TRUE(document.value->negative_zero_offset);
@@ -92,12 +92,12 @@ TEST(TomlSemantic, OffsetAndUnknownZeroArePreserved) {
 }
 
 TEST(TomlSemantic, LeapSecondIsRetainedWithoutCoercingToInstant) {
-  expect_round_trip<types::value::LocalTime>("23:59:60.5", "23:59:60.5");
-  expect_round_trip<types::value::LocalDateTime>("2016-12-31T23:59:60",
-                                                 "2016-12-31T23:59:60");
-  expect_round_trip<types::value::OffsetDateTime>("2016-12-31T23:59:60Z",
-                                                  "2016-12-31T23:59:60Z");
-  TemporalDocument<types::value::Instant> instant;
+  expect_round_trip<types::LocalTime>("23:59:60.5", "23:59:60.5");
+  expect_round_trip<types::LocalDateTime>("2016-12-31T23:59:60",
+                                          "2016-12-31T23:59:60");
+  expect_round_trip<types::OffsetDateTime>("2016-12-31T23:59:60Z",
+                                           "2016-12-31T23:59:60Z");
+  TemporalDocument<types::Instant> instant;
   EXPECT_EQ(decode_temporal(instant, "2016-12-31T23:59:60Z").code,
             ErrorCode::conversion_error);
   EXPECT_EQ(decode_temporal(instant, "2016-12-31T23:59:59-00:00").code,
@@ -105,30 +105,30 @@ TEST(TomlSemantic, LeapSecondIsRetainedWithoutCoercingToInstant) {
 }
 
 TEST(TomlSemantic, NativeCategoriesDoNotImplicitlyConvert) {
-  const std::string_view forms[] = {
+  const std::array<std::string_view, 4> forms = {
       "1979-05-27", "07:32:00", "1979-05-27T07:32:00", "1979-05-27T07:32:00Z"};
   for (unsigned i = 0; i < 4; ++i) {
-    TemporalDocument<types::value::LocalDate> date;
-    TemporalDocument<types::value::LocalTime> time;
-    TemporalDocument<types::value::LocalDateTime> local;
-    TemporalDocument<types::value::OffsetDateTime> offset;
+    TemporalDocument<types::LocalDate> date;
+    TemporalDocument<types::LocalTime> time;
+    TemporalDocument<types::LocalDateTime> local;
+    TemporalDocument<types::OffsetDateTime> offset;
     EXPECT_EQ(decode_temporal(date, forms[i]).is_ok(), i == 0);
     EXPECT_EQ(decode_temporal(time, forms[i]).is_ok(), i == 1);
     EXPECT_EQ(decode_temporal(local, forms[i]).is_ok(), i == 2);
     EXPECT_EQ(decode_temporal(offset, forms[i]).is_ok(), i == 3);
-    TemporalDocument<types::value::Instant> instant;
+    TemporalDocument<types::Instant> instant;
     EXPECT_EQ(decode_temporal(instant, forms[i]).is_ok(), i == 3);
-    TemporalDocument<types::value::String> text;
+    TemporalDocument<types::String> text;
     EXPECT_EQ(decode_temporal(text, forms[i]).code, ErrorCode::type_mismatch);
   }
 }
 
 TEST(TomlSemantic, QuotedDateTimesRemainText) {
-  TemporalDocument<types::value::LocalDate> date;
-  TemporalDocument<types::value::LocalTime> time;
-  TemporalDocument<types::value::LocalDateTime> local;
-  TemporalDocument<types::value::OffsetDateTime> offset;
-  TemporalDocument<types::value::Instant> instant;
+  TemporalDocument<types::LocalDate> date;
+  TemporalDocument<types::LocalTime> time;
+  TemporalDocument<types::LocalDateTime> local;
+  TemporalDocument<types::OffsetDateTime> offset;
+  TemporalDocument<types::Instant> instant;
   EXPECT_EQ(decode_temporal(date, "\"1979-05-27\"").code,
             ErrorCode::type_mismatch);
   EXPECT_EQ(decode_temporal(time, "'07:32:00'").code, ErrorCode::type_mismatch);
@@ -138,24 +138,24 @@ TEST(TomlSemantic, QuotedDateTimesRemainText) {
             ErrorCode::type_mismatch);
   EXPECT_EQ(decode_temporal(instant, "\"1979-05-27T07:32:00Z\"").code,
             ErrorCode::type_mismatch);
-  TemporalDocument<types::value::String> text;
+  TemporalDocument<types::String> text;
   ASSERT_TRUE(decode_temporal(text, "\"1979-05-27T07:32:00Z\"").is_ok());
   EXPECT_EQ(*text.value, "1979-05-27T07:32:00Z");
 }
 
 TEST(TomlSemantic, NanosecondPrecisionNeverSilentlyTruncates) {
-  expect_round_trip<types::value::LocalTime>("00:00:00.000000001000",
-                                             "00:00:00.000000001");
-  expect_round_trip<types::value::LocalTime>("00:00:00.999999999",
-                                             "00:00:00.999999999");
-  expect_round_trip<types::value::LocalDateTime>(
-      "1970-01-01T00:00:00.123456789000", "1970-01-01T00:00:00.123456789");
-  expect_round_trip<types::value::OffsetDateTime>(
-      "1970-01-01T00:00:00.123456789000Z", "1970-01-01T00:00:00.123456789Z");
-  TemporalDocument<types::value::LocalTime> time;
-  TemporalDocument<types::value::LocalDateTime> local;
-  TemporalDocument<types::value::OffsetDateTime> offset;
-  TemporalDocument<types::value::Instant> instant;
+  expect_round_trip<types::LocalTime>("00:00:00.000000001000",
+                                      "00:00:00.000000001");
+  expect_round_trip<types::LocalTime>("00:00:00.999999999",
+                                      "00:00:00.999999999");
+  expect_round_trip<types::LocalDateTime>("1970-01-01T00:00:00.123456789000",
+                                          "1970-01-01T00:00:00.123456789");
+  expect_round_trip<types::OffsetDateTime>("1970-01-01T00:00:00.123456789000Z",
+                                           "1970-01-01T00:00:00.123456789Z");
+  TemporalDocument<types::LocalTime> time;
+  TemporalDocument<types::LocalDateTime> local;
+  TemporalDocument<types::OffsetDateTime> offset;
+  TemporalDocument<types::Instant> instant;
   EXPECT_EQ(decode_temporal(time, "00:00:00.1234567891").code,
             ErrorCode::conversion_error);
   EXPECT_EQ(decode_temporal(local, "1970-01-01T00:00:00.1234567891").code,
@@ -187,33 +187,33 @@ TEST(TomlSemantic, InvalidDatesAndBrokenInputAreRejected) {
                                       "2000-01-01T00:00:00+0000",
                                       "2000-01-01TT00:00:00Z",
                                       "2000-01-01T00:00:00Zjunk"}) {
-    TemporalDocument<types::value::OffsetDateTime> document;
+    TemporalDocument<types::OffsetDateTime> document;
     EXPECT_FALSE(decode_temporal(document, text).is_ok()) << text;
   }
-  expect_round_trip<types::value::LocalDate>("0000-02-29", "0000-02-29");
-  expect_round_trip<types::value::LocalDate>("9999-12-31", "9999-12-31");
+  expect_round_trip<types::LocalDate>("0000-02-29", "0000-02-29");
+  expect_round_trip<types::LocalDate>("9999-12-31", "9999-12-31");
 }
 
 TEST(TomlSemantic, InstantRequiresExplicitOffsetAndWritesUtc) {
-  TemporalDocument<types::value::Instant> document;
+  TemporalDocument<types::Instant> document;
   ASSERT_TRUE(
       decode_temporal(document, "1970-01-01T01:30:00.000000001+01:30").is_ok());
   EXPECT_EQ(*document.value, (InstantValue{0, 1}));
-  expect_round_trip<types::value::Instant>("1970-01-01T01:30:00.000000001+01:30",
-                                           "1970-01-01T00:00:00.000000001Z");
-  expect_round_trip<types::value::Instant>("1969-12-31T23:59:59.999999999Z",
-                                           "1969-12-31T23:59:59.999999999Z");
-  expect_round_trip<types::value::Instant>("0000-01-01T00:00:00Z",
-                                           "0000-01-01T00:00:00Z");
-  expect_round_trip<types::value::Instant>("9999-12-31T23:59:59Z",
-                                           "9999-12-31T23:59:59Z");
+  expect_round_trip<types::Instant>("1970-01-01T01:30:00.000000001+01:30",
+                                    "1970-01-01T00:00:00.000000001Z");
+  expect_round_trip<types::Instant>("1969-12-31T23:59:59.999999999Z",
+                                    "1969-12-31T23:59:59.999999999Z");
+  expect_round_trip<types::Instant>("0000-01-01T00:00:00Z",
+                                    "0000-01-01T00:00:00Z");
+  expect_round_trip<types::Instant>("9999-12-31T23:59:59Z",
+                                    "9999-12-31T23:59:59Z");
 }
 
 template <class Value>
 void expect_invalid_write(const Value& value) {
   std::string output;
   toml::Writer writer(output);
-  writer.write({0, TokenType::ObjectBegin, 0});
+  writer.write({.length = 0, .type = TokenType::ObjectBegin, .context = 0});
   ASSERT_TRUE(writer.write_string("value"));
   const auto prefix = output;
   EXPECT_FALSE(writer.write_semantic(value));
@@ -222,24 +222,35 @@ void expect_invalid_write(const Value& value) {
 }
 
 TEST(TomlSemantic, WriterValidatesTemporalFieldsBeforeAppending) {
-  expect_invalid_write(LocalDateValue{2001, 2, 29});
-  expect_invalid_write(LocalDateValue{-1, 1, 1});
-  expect_invalid_write(LocalDateValue{10000, 1, 1});
-  expect_invalid_write(LocalTimeValue{24, 0, 0, 0});
-  expect_invalid_write(LocalTimeValue{0, 60, 0, 0});
-  expect_invalid_write(LocalTimeValue{0, 0, 61, 0});
-  expect_invalid_write(LocalTimeValue{0, 0, 0, 1'000'000'000});
-  expect_invalid_write(LocalDateTimeValue{{2000, 1, 1}, {0, 0, 61, 0}});
-  expect_invalid_write(OffsetDateTimeValue{{}, 1440, false});
-  expect_invalid_write(OffsetDateTimeValue{{}, -1440, false});
-  expect_invalid_write(OffsetDateTimeValue{{}, 1, true});
-  expect_invalid_write(InstantValue{0, 1'000'000'000});
+  expect_invalid_write(LocalDateValue{.year = 2001, .month = 2, .day = 29});
+  expect_invalid_write(LocalDateValue{.year = -1, .month = 1, .day = 1});
+  expect_invalid_write(LocalDateValue{.year = 10000, .month = 1, .day = 1});
   expect_invalid_write(
-      InstantValue{std::numeric_limits<std::int64_t>::min(), 0});
+      LocalTimeValue{.hour = 24, .minute = 0, .second = 0, .nanoseconds = 0});
   expect_invalid_write(
-      InstantValue{std::numeric_limits<std::int64_t>::max(), 0});
-  expect_invalid_write(InstantValue{-62167219201LL, 0});
-  expect_invalid_write(InstantValue{253402300800LL, 0});
+      LocalTimeValue{.hour = 0, .minute = 60, .second = 0, .nanoseconds = 0});
+  expect_invalid_write(
+      LocalTimeValue{.hour = 0, .minute = 0, .second = 61, .nanoseconds = 0});
+  expect_invalid_write(LocalTimeValue{
+      .hour = 0, .minute = 0, .second = 0, .nanoseconds = 1'000'000'000});
+  expect_invalid_write(LocalDateTimeValue{
+      .date = {.year = 2000, .month = 1, .day = 1},
+      .time = {.hour = 0, .minute = 0, .second = 61, .nanoseconds = 0}});
+  expect_invalid_write(OffsetDateTimeValue{
+      .local = {}, .offset_minutes = 1440, .negative_zero_offset = false});
+  expect_invalid_write(OffsetDateTimeValue{
+      .local = {}, .offset_minutes = -1440, .negative_zero_offset = false});
+  expect_invalid_write(OffsetDateTimeValue{
+      .local = {}, .offset_minutes = 1, .negative_zero_offset = true});
+  expect_invalid_write(InstantValue{.seconds = 0, .nanoseconds = 1'000'000'000});
+  expect_invalid_write(InstantValue{
+      .seconds = std::numeric_limits<std::int64_t>::min(), .nanoseconds = 0});
+  expect_invalid_write(InstantValue{
+      .seconds = std::numeric_limits<std::int64_t>::max(), .nanoseconds = 0});
+  expect_invalid_write(
+      InstantValue{.seconds = -62167219201LL, .nanoseconds = 0});
+  expect_invalid_write(
+      InstantValue{.seconds = 253402300800LL, .nanoseconds = 0});
 }
 
 TEST(TomlSemantic, TemporalValuesRespectRootKeyAndOutputLimits) {
@@ -250,11 +261,11 @@ TEST(TomlSemantic, TemporalValuesRespectRootKeyAndOutputLimits) {
 
   std::string key;
   toml::Writer key_writer(key);
-  key_writer.write({0, TokenType::ObjectBegin, 0});
+  key_writer.write({.length = 0, .type = TokenType::ObjectBegin, .context = 0});
   EXPECT_FALSE(key_writer.write_semantic(LocalDateValue{}));
   EXPECT_EQ(key_writer.error().code, ErrorCode::type_mismatch);
 
-  TemporalDocument<types::value::LocalDate> document;
+  TemporalDocument<types::LocalDate> document;
   std::string limited;
   toml::Writer<64, 15> limited_writer(limited);
   EXPECT_FALSE(encode_into(document, limited_writer));
@@ -264,21 +275,21 @@ TEST(TomlSemantic, TemporalValuesRespectRootKeyAndOutputLimits) {
 
 TEST(TomlSemantic, TypedIntegerArrayKeepsShuffledKeysAndNextToken) {
   struct Doc {
-    types::Try<types::Array<"array", types::value::Int32>> array;
-    types::Try<types::Bool<"enabled">> enabled;
-    types::Try<types::String<"label">> label;
+    hosq::Try<hosq::Field<"array", types::Array<types::Int32>>> array;
+    hosq::Try<hosq::Field<"enabled", types::Bool>> enabled;
+    hosq::Try<hosq::Field<"label", types::String>> label;
   };
+
   Doc doc;
   ASSERT_TRUE(decode_document_into<toml::Reader<>>(
                   doc,
                   "enabled = true\narray = [ -2147483648, # min\n"
                   "0x12, 1_000, +4, 2147483647, ]\nlabel = 'ok'")
                   .is_ok());
-  ASSERT_TRUE((*doc.array).has_value());
-  EXPECT_EQ(doc.array->value(),
-            (std::vector<std::int32_t>{
-                std::numeric_limits<std::int32_t>::min(), 18, 1000, 4,
-                std::numeric_limits<std::int32_t>::max()}));
+
+  EXPECT_EQ((*doc.array), (std::vector<std::int32_t>{
+                              std::numeric_limits<std::int32_t>::min(), 18, 1000,
+                              4, std::numeric_limits<std::int32_t>::max()}));
   EXPECT_TRUE(*doc.enabled);
   EXPECT_EQ(*doc.label, "ok");
 
@@ -286,25 +297,25 @@ TEST(TomlSemantic, TypedIntegerArrayKeepsShuffledKeysAndNextToken) {
   ASSERT_TRUE(decode_document_into<toml::Reader<>>(
                   empty, "enabled = false\narray = []\nlabel = 'empty'")
                   .is_ok());
-  ASSERT_TRUE((*empty.array).has_value());
-  EXPECT_TRUE(empty.array->value().empty());
+
+  EXPECT_TRUE(empty.array->empty());
   EXPECT_EQ(*empty.label, "empty");
 }
 
 TEST(TomlSemantic, TypedIntegerArrayFallbackKeepsExactErrors) {
-  TemporalDocument<types::value::Array<types::value::Int32>> range;
+  TemporalDocument<types::Array<types::Int32>> range;
   const auto overflow = decode_temporal(range, "[1, 2147483648]");
   EXPECT_EQ(overflow.code, ErrorCode::out_of_range);
   EXPECT_EQ(overflow.offset, 12U);
   EXPECT_EQ(overflow.detail, "numeric conversion would lose range or precision");
 
-  TemporalDocument<types::value::Array<types::value::Int32>> category;
+  TemporalDocument<types::Array<types::Int32>> category;
   const auto floating = decode_temporal(category, "[1, 2.0]");
   EXPECT_EQ(floating.code, ErrorCode::type_mismatch);
   EXPECT_EQ(floating.offset, 12U);
   EXPECT_EQ(floating.detail, "expected integer category");
 
-  TemporalDocument<types::value::Array<types::value::Uint32>> unsigned_integer;
+  TemporalDocument<types::Array<types::Uint32>> unsigned_integer;
   const auto negative = decode_temporal(unsigned_integer, "[1, -2]");
   EXPECT_EQ(negative.code, ErrorCode::out_of_range);
   EXPECT_EQ(negative.offset, 12U);
@@ -313,14 +324,14 @@ TEST(TomlSemantic, TypedIntegerArrayFallbackKeepsExactErrors) {
 template <class Id>
 struct FlatRow {
   Id id;
-  types::Try<types::String<"label">> label;
-  types::Try<types::Array<"values", types::value::Int32>> values;
+  hosq::Try<hosq::Field<"label", types::String>> label;
+  hosq::Try<hosq::Field<"values", types::Array<types::Int32>>> values;
 };
 
 template <class Row>
 struct FlatDocument {
-  types::Try<types::String<"version">> version;
-  types::Try<
+  hosq::Try<hosq::Field<"version", types::String>> version;
+  hosq::Try<
       Entry<Key<"rows">,
             Elem<scan::array | decode::collect<scan::object | decode::to<Row>> |
                      store::assign,
@@ -328,7 +339,8 @@ struct FlatDocument {
       rows;
 };
 
-using PlainRows = FlatDocument<FlatRow<types::Try<types::Int32<"id">>>>;
+using PlainRows =
+    FlatDocument<FlatRow<hosq::Try<hosq::Field<"id", types::Int32>>>>;
 using FlatReader = toml::Reader<>;
 
 template <class T>
@@ -340,10 +352,11 @@ concept CanPrepareToml =
 struct ObserveInt {
   auto operator()(int value) const -> int { return value; }
 };
-using CustomId =
-    types::Try<types::Field<"id", Elem<scan::scalar | decode::number<int> |
-                                           step<ObserveInt> | store::assign,
-                                       encode::value>>>;
+
+using CustomId = hosq::Try<hosq::Entry<
+    hosq::Key<"id">,
+    Elem<scan::scalar | decode::number<int> | step<ObserveInt> | store::assign,
+         encode::value>>>;
 static_assert(CanPrepareToml<PlainRows>);
 static_assert(!CanPrepareToml<FlatDocument<FlatRow<CustomId>>>);
 
@@ -379,7 +392,7 @@ TEST(TomlSemantic, FlatTableArrayStreamsWithoutIndexedEvents) {
     EXPECT_EQ(*a.label, *b.label);
     EXPECT_EQ(*a.values, *b.values);
   }
-  EXPECT_EQ((*fast.rows)[1].label->value_or(""), "a\tb");
+  EXPECT_EQ(*(*fast.rows)[1].label, "a\tb");
 }
 
 TEST(TomlSemantic, FlatTableArrayFallsBackWithoutChangingErrorPrecedence) {
@@ -455,12 +468,14 @@ TEST(TomlSemantic, InlineRowsKeepExactIndexedTokenSpansAndRollback) {
 
 struct InlineEffectRow {
   static inline std::size_t constructed = 0;
-  types::Try<types::Int32<"id">> id = []()->types::Try<types::Int32<"id">> {
+  hosq::Try<hosq::Field<"id", types::Int32>> id =
+      []()->hosq::Try<hosq::Field<"id", types::Int32>> {
     ++constructed;
-    return types::Try<types::Int32<"id">>{};
+    return hosq::Try<hosq::Field<"id", types::Int32>>{};
   }
   ();
 };
+
 static_assert(CanPrepareToml<FlatDocument<InlineEffectRow>>);
 
 TEST(TomlSemantic, MalformedInlineRowsReportSyntaxAndDocumentRemainsValid) {
@@ -498,65 +513,36 @@ TEST(TomlSemantic, MalformedInlineRowsReportSyntaxAndDocumentRemainsValid) {
   EXPECT_EQ(InlineEffectRow::constructed, 2U);
 }
 
-TEST(TomlSemantic, ExplicitInlineStreamNeverRetriesUserConstruction) {
-  constexpr std::array<std::string_view, 2> root = {"version", "rows"};
-  constexpr std::array<std::string_view, 1> row = {"id"};
-  auto decode = [&](auto& out, std::string_view input) -> Error {
-    return toml::experiment::decode_inline_stream(out, input, root, row, "rows");
-  };
+TEST(TomlSemantic, InlineRowsConstructEachValidRowOnce) {
   InlineEffectRow::constructed = 0;
   FlatDocument<InlineEffectRow> good;
-  ASSERT_TRUE(decode(good, "version='v1'\nrows=[{id=7},{id=-2},]").is_ok());
+  ASSERT_TRUE(decode_document_into<FlatReader>(
+                  good, "version='v1'\nrows=[{id=7},{id=-2},]")
+                  .is_ok());
   EXPECT_EQ(InlineEffectRow::constructed, 2U);
   ASSERT_EQ(good.rows->size(), 2U);
-  EXPECT_EQ((*good.rows)[0].id->value_or(0), 7);
-  EXPECT_EQ((*good.rows)[1].id->value_or(0), -2);
-
-  for (const std::string_view bad :
-       {"version='new'\nrows=[{id=1},{id=2,}]",
-        "version='new'\nrows=[{id=1},{id=2,id=3}]",
-        "version='new'\nrows=[{id=1}]\ntrailing="}) {
-    SCOPED_TRACE(bad);
-    InlineEffectRow::constructed = 0;
-    FlatDocument<InlineEffectRow> partial;
-    const auto actual = decode(partial, bad);
-    EXPECT_LE(InlineEffectRow::constructed, 2U);
-    EXPECT_FALSE(actual.is_ok());
-    FlatReader ordinary;
-    FlatReader::state_type state;
-    ordinary.reset(state, bad);
-    const auto reference = ordinary.error(state);
-    EXPECT_EQ(actual.code, reference.code);
-    EXPECT_EQ(actual.detail, reference.detail);
-    EXPECT_EQ(actual.offset, reference.offset);
-    partial = {};
-  }
+  EXPECT_EQ(*(*good.rows)[0].id, 7);
+  EXPECT_EQ(*(*good.rows)[1].id, -2);
 }
 
-TEST(TomlSemantic, ExplicitInlineStreamFusesFullRangeAndRejectsOverflow) {
-  using Wide = FlatDocument<FlatRow<types::Try<types::Int64<"id">>>>;
-  constexpr std::array<std::string_view, 2> root = {"version", "rows"};
-  constexpr std::array<std::string_view, 3> row = {"id", "label", "values"};
+TEST(TomlSemantic, InlineRowsReadFullRangeAndRejectOverflow) {
+  using Wide = FlatDocument<FlatRow<hosq::Try<hosq::Field<"id", types::Int64>>>>;
   Wide result;
-  ASSERT_TRUE(toml::experiment::decode_inline_stream(
+  ASSERT_TRUE(decode_document_into<FlatReader>(
                   result,
                   "version='v1'\nrows=[{id=-9223372036854775808},"
-                  "{id=+9223372036854775807}, {id=0x7f}]",
-                  root, row, "rows")
+                  "{id=+9223372036854775807}, {id=0x7f}]")
                   .is_ok());
   ASSERT_EQ(result.rows->size(), 3U);
-  EXPECT_EQ(result.rows->at(0).id->value_or(0),
-            std::numeric_limits<std::int64_t>::min());
-  EXPECT_EQ(result.rows->at(1).id->value_or(0),
-            std::numeric_limits<std::int64_t>::max());
-  EXPECT_EQ(result.rows->at(2).id->value_or(0), 127);
+  EXPECT_EQ(*result.rows->at(0).id, std::numeric_limits<std::int64_t>::min());
+  EXPECT_EQ(*result.rows->at(1).id, std::numeric_limits<std::int64_t>::max());
+  EXPECT_EQ(*result.rows->at(2).id, 127);
   for (const std::string_view bad :
        {"rows=[{id=9223372036854775808}]", "rows=[{id=-9223372036854775809}]",
         "rows=[{id=01}]"}) {
     SCOPED_TRACE(bad);
     Wide destination;
-    const auto error = toml::experiment::decode_inline_stream(destination, bad,
-                                                              root, row, "rows");
+    const auto error = decode_document_into<FlatReader>(destination, bad);
     EXPECT_FALSE(error.is_ok());
     FlatReader reader;
     FlatReader::state_type state;
@@ -568,26 +554,26 @@ TEST(TomlSemantic, ExplicitInlineStreamFusesFullRangeAndRejectsOverflow) {
 
 TEST(TomlSemantic, ColdContinuationEntersQuotedRowsAndDottedTableSuffix) {
   struct Stats {
-    types::Try<types::Int32<"level">> level;
+    hosq::Try<hosq::Field<"level", types::Int32>> level;
   };
+
   struct Extra {
-    types::Try<types::String<"tag">> tag;
+    hosq::Try<hosq::Field<"tag", types::String>> tag;
   };
+
   struct Doc {
-    types::Try<types::String<"version">> version;
+    hosq::Try<hosq::Field<"version", types::String>> version;
     decltype(FlatDocument<InlineEffectRow>::rows) rows;
-    types::Try<Entry<
+    hosq::Try<Entry<
         Key<"stats">,
         Elem<scan::object | decode::to<Stats> | store::assign, encode::value>>>
         stats;
-    types::Try<Entry<
+    hosq::Try<Entry<
         Key<"extra">,
         Elem<scan::object | decode::to<Extra> | store::assign, encode::value>>>
         extra;
   };
-  constexpr std::array<std::string_view, 4> root = {"version", "rows", "stats",
-                                                    "extra"};
-  constexpr std::array<std::string_view, 1> row = {"id"};
+
   for (const std::string_view input :
        {"version='v1'\nrows=[{id=1},{'id'=2}]\nstats.level=7\n[extra]\ntag='x'",
         "version='v1'\nrows=[{id=1},{id=2}]\nstats.level=7\n[extra]\ntag='x'",
@@ -596,24 +582,24 @@ TEST(TomlSemantic, ColdContinuationEntersQuotedRowsAndDottedTableSuffix) {
     SCOPED_TRACE(input);
     InlineEffectRow::constructed = 0;
     Doc candidate;
-    const auto actual = toml::experiment::decode_inline_stream(
-        candidate, input, root, row, "rows");
+    const auto actual = decode_document_into<FlatReader>(candidate, input);
     ASSERT_TRUE(actual.is_ok()) << actual.detail;
     EXPECT_EQ(InlineEffectRow::constructed, 2U);
     Doc reference;
-    ASSERT_TRUE(decode_document_into<FlatReader>(reference, input).is_ok());
+    ASSERT_TRUE(decode_into<FlatReader>(reference, input).is_ok());
     EXPECT_EQ(InlineEffectRow::constructed, 4U);
     EXPECT_EQ(*candidate.version, *reference.version);
     ASSERT_EQ(candidate.rows->size(), 2U);
-    EXPECT_EQ(candidate.rows->at(0).id->value_or(0), 1);
-    EXPECT_EQ(candidate.rows->at(1).id->value_or(0), 2);
-    EXPECT_EQ(candidate.stats->level->value_or(0), 7);
-    EXPECT_EQ(candidate.extra->tag->value_or(""), "x");
+    EXPECT_EQ(*candidate.rows->at(0).id, 1);
+    EXPECT_EQ(*candidate.rows->at(1).id, 2);
+    EXPECT_EQ(*candidate.stats->level, 7);
+    EXPECT_EQ(*candidate.extra->tag, "x");
   }
 }
 
 struct StreamObserveOnce {
   static inline std::size_t calls = 0;
+
   auto operator()(int value) const -> int {
     ++calls;
     return value;
@@ -621,25 +607,23 @@ struct StreamObserveOnce {
 };
 
 TEST(TomlSemantic, ColdInlineContinuationDoesNotRepeatTypedMemberCallbacks) {
-  using Id = types::Try<
-      types::Field<"id", Elem<scan::scalar | decode::number<int> |
-                                  step<StreamObserveOnce> | store::assign,
-                              encode::value>>>;
+  using Id =
+      hosq::Try<hosq::Entry<hosq::Key<"id">,
+                            Elem<scan::scalar | decode::number<int> |
+                                     step<StreamObserveOnce> | store::assign,
+                                 encode::value>>>;
   using Row = FlatRow<Id>;
   FlatDocument<Row> doc;
-  constexpr std::array<std::string_view, 2> root = {"version", "rows"};
-  constexpr std::array<std::string_view, 3> row = {"id", "label", "values"};
   constexpr std::string_view in =
       "version = 'v1'\nrows=[{id=3, label='normal'},"
       "{id=4, 'label'='tail'}]";
   StreamObserveOnce::calls = 0;
-  ASSERT_TRUE(toml::experiment::decode_inline_stream(doc, in, root, row, "rows")
-                  .is_ok());
+  ASSERT_TRUE(decode_document_into<FlatReader>(doc, in).is_ok());
   EXPECT_EQ(StreamObserveOnce::calls, 2U);
   ASSERT_EQ(doc.rows->size(), 2U);
   EXPECT_EQ(*doc.rows->at(0).id, 3);
   EXPECT_EQ(*doc.rows->at(1).id, 4);
-  EXPECT_EQ(doc.rows->at(1).label->value_or(""), "tail");
+  EXPECT_EQ(*doc.rows->at(1).label, "tail");
 }
 
 TEST(TomlSemantic, ColdContinuationCanRestoreEarlierCompactCheckpoint) {
@@ -683,8 +667,8 @@ TEST(TomlSemantic, OrdinaryApiStreamsOnlyMechanicallyEligibleSchemas) {
   ASSERT_TRUE(decode_document_into<FlatReader>(actual, mixed).is_ok());
   ASSERT_TRUE(decode_into<FlatReader>(reference, mixed).is_ok());
   ASSERT_EQ(actual.rows->size(), 2U);
-  EXPECT_EQ(actual.rows->at(0).id->value_or(0), 1);
-  EXPECT_EQ(actual.rows->at(1).label->value_or(""), "tail");
+  EXPECT_EQ(*actual.rows->at(0).id, 1);
+  EXPECT_EQ(*actual.rows->at(1).label, "tail");
   EXPECT_EQ(*actual.rows->at(1).values, *reference.rows->at(1).values);
 
   constexpr std::string_view aot = "version='v1'\n[[rows]]\nid=3";
@@ -701,19 +685,20 @@ TEST(TomlSemantic, OrdinaryStreamKeyWitnessRejectsChangedSpanAndHandlerOrder) {
   FlatReader::state_type state;
   ASSERT_TRUE(ext::EntryInput<FlatReader>{}.prepare_document<PlainRows>(
       reader, state, input));
-  do {
+  for (;;) {
     ASSERT_TRUE(reader.next_token(state));
     ASSERT_NE(state.token.type, TokenType::End);
-  } while (state.token.offset != input.find("label"));
+    if (state.token.offset == input.find("label")) break;
+  }
   const auto checkpoint = state.checkpoint();
 
   int selected = 0;
-  auto id = meta::make_handler<"id">([&] { selected = 1; });
-  auto label = meta::make_handler<"label">([&] { selected = 2; });
-  auto values = meta::make_handler<"values">([&] { selected = 3; });
+  auto id = meta::make_handler<"id">([&]() -> auto { selected = 1; });
+  auto label = meta::make_handler<"label">([&]() -> auto { selected = 2; });
+  auto values = meta::make_handler<"values">([&]() -> auto { selected = 3; });
   auto exact = std::tuple{id, label, values};
   auto permuted = std::tuple{id, values, label};
-  const auto unused = [] {};
+  const auto unused = []() -> auto {};
   ASSERT_TRUE(reader.match_const_key(state, exact, unused, std::false_type{}));
   EXPECT_EQ(selected, 2);
   selected = 0;
@@ -731,12 +716,11 @@ TEST(TomlSemantic, OrdinaryStreamKeyWitnessRejectsChangedSpanAndHandlerOrder) {
 }
 
 TEST(TomlSemantic, OrdinaryStreamKeyLookupKeepsExactIdentityAndDuplicates) {
-  using Row = FlatRow<types::Try<types::Int32<"id">>>;
+  using Row = FlatRow<hosq::Try<hosq::Field<"id", types::Int32>>>;
   for (const std::string_view input :
        {"rows=[{values=[9,4],label='ok',id=17}]\nversion='v1'",
-        "rows=[{label='one','label'='two'}]",
-        "rows=[{id=3,unknown=1}]", "rows=[{id=3,id=4}]",
-        "rows=[{id=3}]\nrows=[]",
+        "rows=[{label='one','label'='two'}]", "rows=[{id=3,unknown=1}]",
+        "rows=[{id=3,id=4}]", "rows=[{id=3}]\nrows=[]",
         "version='foo'\nrows=[{id=1}]\n[version]\nextra=0"}) {
     SCOPED_TRACE(input);
     FlatDocument<Row> actual, reference;
@@ -872,8 +856,9 @@ TEST(TomlSemantic, FlatTableArraySemanticFailureRetainsExactDiagnostics) {
 
 TEST(TomlSemantic, IntegralArrayWriterPreservesSeparatorsAndLimits) {
   struct Document {
-    types::Array<"values", types::value::Int64> values;
+    hosq::Field<"values", types::Array<types::Int64>> values;
   } source;
+
   *source.values = std::vector<std::int64_t>{
       -33, std::numeric_limits<std::int64_t>::min(), 0};
 
@@ -891,9 +876,10 @@ TEST(TomlSemantic, IntegralArrayWriterPreservesSeparatorsAndLimits) {
 
 TEST(TomlSemantic, SignedArrayWriterKeepsBytesAcrossStagingBoundaries) {
   struct Document {
-    types::Array<"values", types::value::Int64> values;
-    types::LocalDate<"date"> date;
+    hosq::Field<"values", types::Array<types::Int64>> values;
+    hosq::Field<"date", types::LocalDate> date;
   } source;
+
   const std::vector<std::int64_t> edges{
       std::numeric_limits<std::int64_t>::min(),
       -10001,
@@ -918,7 +904,7 @@ TEST(TomlSemantic, SignedArrayWriterKeepsBytesAcrossStagingBoundaries) {
   for (int i = 0; i < 13; ++i)
     values.insert(values.end(), edges.begin(), edges.end());
   *source.values = values;
-  *source.date = LocalDateValue{2000, 2, 29};
+  *source.date = LocalDateValue{.year = 2000, .month = 2, .day = 29};
   std::string expected = "\"values\" = [";
   for (std::size_t i = 0; i < values.size(); ++i) {
     if (i != 0) expected += ", ";
@@ -944,13 +930,15 @@ TEST(TomlSemantic, SignedArrayWriterKeepsBytesAcrossStagingBoundaries) {
 
 TEST(TomlSemantic, TemporalArraysAndInlineTablesKeepWriterStructure) {
   using Nested =
-      Elem<scan::object | decode::to<TemporalDocument<types::value::LocalTime>> |
+      Elem<scan::object | decode::to<TemporalDocument<types::LocalTime>> |
                store::assign,
            encode::value>;
+
   struct Document {
-    Entry<Key<"dates">, types::value::Array<types::value::LocalDate>> dates;
+    Entry<Key<"dates">, types::Array<types::LocalDate>> dates;
     Entry<Key<"nested">, Nested> nested;
   } document;
+
   ASSERT_TRUE(
       decode_document_into<toml::Reader<>>(document,
                                            "dates = [2000-01-01, 2001-01-01]\n"
@@ -1008,7 +996,7 @@ TEST(TomlSemantic, WideTablePreservesOrderAndRejectsDuplicates) {
   for (int i = 0; i < 512; ++i) {
     input += "k" + std::to_string(i) + " = " + std::to_string(i) + "\n";
   }
-  types::value::Mapping<types::value::String, types::value::Int64> doc;
+  types::Mapping<types::String, types::Int64> doc;
   const auto err = decode_document_into<toml::Reader<>>(doc, input);
   ASSERT_FALSE(err) << err.detail;
   ASSERT_EQ(doc.value().size(), 512U);
@@ -1018,10 +1006,11 @@ TEST(TomlSemantic, WideTablePreservesOrderAndRejectsDuplicates) {
   EXPECT_EQ(doc.value().entries().back().second, 511);
 
   const std::string dup_input = input + "k0 = 999\n";
-  types::value::Mapping<types::value::String, types::value::Int64> dup;
+  types::Mapping<types::String, types::Int64> dup;
   const auto dup_err = decode_document_into<toml::Reader<>>(dup, dup_input);
   EXPECT_EQ(dup_err.code, ErrorCode::duplicate_member);
 }
+
 TEST(TomlSemantic, PreservesOriginalSourceAndRestoresTokenClassification) {
   const std::array<std::pair<std::string, std::string>, 9> examples{{
       {"\"simpleあ\"", "simpleあ"},
@@ -1070,6 +1059,7 @@ TEST(TomlSemantic, PreservesOriginalSourceAndRestoresTokenClassification) {
     }
   }
 }
+
 TEST(TomlSemantic, QuotedKeysRetainSpellingWithoutDecodingTwice) {
   const std::string in = "\"a\\u0062\" = 'x'\n";
   toml::Reader<> reader;
@@ -1084,6 +1074,7 @@ TEST(TomlSemantic, QuotedKeysRetainSpellingWithoutDecodingTwice) {
   ASSERT_TRUE(reader.read_string_source(state, source));
   EXPECT_EQ(source, "\"a\\u0062\"");
 }
+
 TEST(TomlSemantic, CanonicalStringSpanIsNotOverriddenByPublishedToken) {
   for (const bool flat : {false, true}) {
     const std::string input = "[[rows]]\nlabel = \"text\"\n";
@@ -1110,16 +1101,20 @@ TEST(TomlSemantic, CanonicalStringSpanIsNotOverriddenByPublishedToken) {
     EXPECT_EQ(raw, "\"text\"");
   }
 }
+
 TEST(TomlSemantic, RequiredTypedRecordsPreserveIndexedResultsAndDiagnostics) {
   struct Row {
-    types::Int64<"id"> id;
-    types::String<"name"> name;
+    hosq::Field<"id", types::Int64> id;
+    hosq::Field<"name", types::String> name;
   };
+
   using Value =
       Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
+
   struct Document {
-    types::Array<"rows", Value> rows;
+    hosq::Field<"rows", types::Array<Value>> rows;
   };
+
   static_assert(ext::toml_flat_schema<Document>());
   for (const std::string text : {
            R"(rows=[{id=7,name="a\"b\\c\u03b1"}, {id=8,name="next"}])",
@@ -1150,27 +1145,29 @@ line'''}])",
     EXPECT_EQ(fast.detail, normal.detail);
     EXPECT_EQ(fast.path, normal.path);
     if (!normal && !fast) {
-      ASSERT_EQ(streaming.rows->value().size(), indexed.rows->value().size());
-      for (std::size_t k = 0; k < streaming.rows->value().size(); ++k) {
-        EXPECT_EQ(*streaming.rows->value()[k].id, *indexed.rows->value()[k].id);
-        EXPECT_EQ(*streaming.rows->value()[k].name,
-                  *indexed.rows->value()[k].name);
+      ASSERT_EQ(streaming.rows->size(), indexed.rows->size());
+      for (std::size_t k = 0; k < streaming.rows->size(); ++k) {
+        EXPECT_EQ(*(*streaming.rows)[k].id, *(*indexed.rows)[k].id);
+        EXPECT_EQ(*(*streaming.rows)[k].name, *(*indexed.rows)[k].name);
       }
     }
   }
 }
+
 TEST(TomlSemantic, TypedRowsDoNotReconstructThePrefixDuringColdContinuation) {
   using E = Elem<scan::object | decode::to<InlineEffectRow> | store::assign,
                  encode::value>;
+
   struct Document {
-    types::Array<"rows", E> rows;
+    hosq::Field<"rows", types::Array<E>> rows;
   };
+
   const std::string text = R"("rows" = [{"id"=1},{"i\u0064"=2},{id=3}])";
   for (const auto prior : {-1, 0, 2}) {
-    auto make_document = [&] {
+    auto make_document = [&]() -> auto {
       Document d;
       if (prior >= 0) {
-        auto& rows = (*d.rows).emplace();
+        auto& rows = *d.rows;
         for (int k = 0; k < prior; ++k) *rows.emplace_back().id = 900 + k;
       }
       return d;
@@ -1188,25 +1185,31 @@ TEST(TomlSemantic, TypedRowsDoNotReconstructThePrefixDuringColdContinuation) {
     EXPECT_EQ(actual_count, InlineEffectRow::constructed);
     if (prior < 0) {
       ASSERT_FALSE(actual);
-      EXPECT_GT(actual_count, 0U);  // Compare to the native construction count above.
+      EXPECT_GT(actual_count,
+                0U);  // Compare to the native construction count above.
     }
     if (!actual && !reference) {
-      ASSERT_EQ(fast.rows->value().size(), indexed.rows->value().size());
-      for (std::size_t i = 0; i < fast.rows->value().size(); ++i)
-        EXPECT_EQ(*fast.rows->value()[i].id, *indexed.rows->value()[i].id);
+      ASSERT_EQ(fast.rows->size(), indexed.rows->size());
+      for (std::size_t i = 0; i < fast.rows->size(); ++i)
+        EXPECT_EQ(*(*fast.rows)[i].id, *(*indexed.rows)[i].id);
     }
   }
 }
+
 TEST(TomlSemantic, StreamQuotedKeySourceMatchesOriginalSpelling) {
   toml::Reader<> reader;
   toml::Reader<>::state_type state;
+
   struct Row {
-    types::Int64<"id"> id;
+    hosq::Field<"id", types::Int64> id;
   };
+
   using E = Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
+
   struct Document {
-    types::Array<"rows", E> rows;
+    hosq::Field<"rows", types::Array<E>> rows;
   };
+
   ASSERT_TRUE(ext::EntryInput<toml::Reader<>>{}.prepare_document<Document>(
       reader, state, R"("rows" = [{'id' = 1}])"));
   ASSERT_TRUE(reader.next_token(state));
@@ -1223,24 +1226,38 @@ TEST(TomlSemantic, StreamQuotedKeySourceMatchesOriginalSpelling) {
     state.rollback(checkpoint);
   }
 }
+
 TEST(TomlSemantic, StreamedRealArraysPreserveNumericCategoryAndBinary64Bits) {
   struct Row {
-    types::Array<"samples", types::value::Float64> samples;
+    hosq::Field<"samples", types::Array<types::Float64>> samples;
   };
+
   using E = Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
+
   struct Document {
-    types::Array<"rows", E> rows;
+    hosq::Field<"rows", types::Array<E>> rows;
   };
+
   static_assert(ext::toml_flat_schema<Document>());
   for (const std::string_view payload : {
-           "", "-0.0, +0.0, 1e0, -1E-2", "1_000.00_1, +inf, -nan",
+           "",
+           "-0.0, +0.0, 1e0, -1E-2",
+           "1_000.00_1, +inf, -nan",
            "4.9406564584124654e-324, 1.7976931348623157e308",
-           "-0.0, # UTF-8: 星\n 2.0,", "01.0", "1.e2", ".5", "1e", "1e999",
-           "0.0, 2", "0.0, true, 1.0", "1.0__0", "1e-1000",
+           "-0.0, # UTF-8: 星\n 2.0,",
+           "01.0",
+           "1.e2",
+           ".5",
+           "1e",
+           "1e999",
+           "0.0, 2",
+           "0.0, true, 1.0",
+           "1.0__0",
+           "1e-1000",
        }) {
     SCOPED_TRACE(payload);
-    const std::string wire = R"("rows" = [{"samples" = [)" +
-                             std::string(payload) + "]}]";
+    const std::string wire =
+        R"("rows" = [{"samples" = [)" + std::string(payload) + "]}]";
     Document fast, reference;
     const auto got = parse<toml::Reader<>>(fast, wire);
     Decoder<toml::Reader<>> decoder;
@@ -1250,8 +1267,8 @@ TEST(TomlSemantic, StreamedRealArraysPreserveNumericCategoryAndBinary64Bits) {
     EXPECT_EQ(got.offset, want.offset);
     EXPECT_EQ(got.path, want.path);
     if (got) continue;
-    const auto& actual = fast.rows->value().at(0).samples->value();
-    const auto& expected = reference.rows->value().at(0).samples->value();
+    const auto& actual = (*fast.rows->at(0).samples);
+    const auto& expected = (*reference.rows->at(0).samples);
     ASSERT_EQ(actual.size(), expected.size());
     for (std::size_t i = 0; i < actual.size(); ++i) {
       EXPECT_EQ(std::bit_cast<std::uint64_t>(actual[i]),
@@ -1259,4 +1276,5 @@ TEST(TomlSemantic, StreamedRealArraysPreserveNumericCategoryAndBinary64Bits) {
     }
   }
 }
+
 }  // namespace

@@ -7,9 +7,13 @@
 #include <type_traits>
 #include <utility>
 
-#include "hosq/pipeline/typed_containers.hh"
+#include "hosq/detail/encode_fwd.hh"
+#include "hosq/detail/input_view.hh"
+#include "hosq/detail/type_traits.hh"
+#include "hosq/pipeline/encode.hh"
 
 namespace hosq::detail::record_encode {
+
 using ValuePipeline = std::remove_cv_t<decltype(encode::value)>;
 
 template <class T>
@@ -36,6 +40,7 @@ template <class T>
 struct RecordField {
   using type = T;
 };
+
 template <hosq::detail::TryT T>
 struct RecordField<T> {
   using type = hosq::detail::try_base_t<T>;
@@ -75,8 +80,7 @@ concept RecordMember =
     IdentityInput<typename F::value_type::storage_type> &&
     ((std::same_as<typename F::value_type::encoder_type, ValuePipeline> &&
       inline_scalar<typename F::value_type::storage_type>) ||
-     RecordNumbers<W, typename F::value_type::encoder_type,
-                   AllowReal>::value);
+     RecordNumbers<W, typename F::value_type::encoder_type, AllowReal>::value);
 
 template <class W, class T, bool AllowReal>
 consteval auto is_record() -> bool {
@@ -85,10 +89,11 @@ consteval auto is_record() -> bool {
                  hosq::detail::AsNamedEntryTupleT<T> ||
                  hosq::detail::AsTryEntryTupleT<T>)) {
     using Fields = decltype(hosq::detail::as_tuple(std::declval<T&>()));
-    return []<class... F>(std::type_identity<std::tuple<F...>>) {
+    return []<class... F>(std::type_identity<std::tuple<F...>>) -> auto {
       return (RecordMember<W, record_field_t<F>, AllowReal> && ...);
     }(std::type_identity<Fields>{});
   }
   return false;
 }
+
 }  // namespace hosq::detail::record_encode

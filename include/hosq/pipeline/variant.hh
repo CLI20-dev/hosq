@@ -8,8 +8,7 @@
 
 #include "hosq/decode_outcome.hh"
 #include "hosq/entry.hh"
-#include "hosq/pipeline/typed_containers.hh"
-#include "hosq/pipeline_util.hh"
+#include "hosq/pipeline/detail/typed_value.hh"
 
 namespace hosq::decode::detail {
 
@@ -33,6 +32,7 @@ template <class... Candidates>
   requires(sizeof...(Candidates) > 0 &&
            (::hosq::detail::EntryCodecT<Candidates> && ...))
 struct VariantImpl {
+  using field_container_step = VariantImpl;
   using storage_type = std::variant<
       typename ::hosq::detail::EntryCodec<Candidates>::type::storage_type...>;
 
@@ -94,7 +94,7 @@ struct VariantImpl {
       return false;
     };
 
-    [&]<std::size_t... I>(std::index_sequence<I...>) {
+    [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
       (void)(try_one.template operator()<I, Candidates>() || ...);
     }(std::index_sequence_for<Candidates...>{});
 
@@ -103,9 +103,9 @@ struct VariantImpl {
     if (best_syntax_error) {
       ::hosq::detail::report_reader_error(
           reader, state,
-          ::hosq::detail::ErrorInfo{best_syntax_error->code,
-                                    best_syntax_error->offset,
-                                    best_syntax_error->detail});
+          ::hosq::detail::ErrorInfo{.code = best_syntax_error->code,
+                                    .offset = best_syntax_error->offset,
+                                    .detail = best_syntax_error->detail});
     } else {
       ::hosq::detail::report_reader_error(
           reader, state,
@@ -136,9 +136,6 @@ template <class... Candidates>
   requires(sizeof...(Candidates) > 0 &&
            (::hosq::detail::EntryCodecT<Candidates> && ...))
 struct VariantEncodeImpl {
-  using variant_type = std::variant<
-      typename ::hosq::detail::EntryCodec<Candidates>::type::storage_type...>;
-
   template <class Value, class Context>
   auto operator()(const Value& value, Context& ctx) const -> void {
     auto& writer = ctx.writer();
@@ -148,7 +145,7 @@ struct VariantEncodeImpl {
       return;
     }
     const std::size_t active = value.index();
-    [&]<std::size_t... I>(std::index_sequence<I...>) {
+    [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
       (void)((active == I
                   ? (::hosq::detail::encode_container_element<
                          typename ::hosq::detail::EntryCodec<Candidates>::type>(

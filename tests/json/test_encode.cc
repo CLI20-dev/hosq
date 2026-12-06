@@ -8,8 +8,8 @@
 #include <variant>
 #include <vector>
 
+#include "hosq/format/json/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
 
 using namespace std::string_view_literals;
 using namespace hosq;
@@ -123,8 +123,8 @@ TEST(EncodeJson, CanEncodeIntoExistingWriterStream) {
 namespace {
 
 struct IntegerArrayRecord {
-  Try<types::String<"name">> name;
-  Try<types::Array<"ints", types::value::Int32>> ints;
+  Try<hosq::Field<"name", types::String>> name;
+  Try<hosq::Field<"ints", types::Array<types::Int32>>> ints;
 };
 
 template <class Row>
@@ -148,7 +148,7 @@ TEST(EncodeJson, RecordCursorMatchesTokenWriterWithRaggedIntegerArrays) {
     *row.name = length == 75 ? "escape\n and \"quote\"" : "short";
     *row.ints = std::vector<std::int32_t>(length, -10000);
     if (length == 23)
-      row.ints->value().back() = std::numeric_limits<std::int32_t>::min();
+      row.ints->back() = std::numeric_limits<std::int32_t>::min();
     rows.value().push_back(std::move(row));
   }
   std::string specialized;
@@ -201,9 +201,11 @@ TEST(EncodeJson, RecordArrayStillRunsCustomIntegerElementEncoder) {
   using Custom =
       Elem<scan::scalar | decode::number<std::int32_t> | store::assign,
            step<EncodeFortyTwo>>;
+
   struct Record {
-    Try<types::Array<"ints", Custom>> ints;
+    Try<hosq::Field<"ints", types::Array<Custom>>> ints;
   };
+
   Rows<Record> rows;
   rows.value().resize(1);
   *rows.value()[0].ints = std::vector<std::int32_t>{1, 2};
@@ -218,7 +220,7 @@ TEST(EncodeJson, RecordArraySnapshotsStringAliasedWithOutput) {
   rows.value().resize(1);
   *rows.value()[0].name = "start";
   *rows.value()[0].ints = std::vector<std::int32_t>{-1, 2};
-  std::string& output = rows.value()[0].name->value();
+  std::string& output = (*rows.value()[0].name);
   json::CompactWriter writer{output};
   ASSERT_TRUE(encode_into(rows, writer));
   EXPECT_EQ(output, R"(start[{"name":"start","ints":[-1,2]}])");
@@ -226,9 +228,10 @@ TEST(EncodeJson, RecordArraySnapshotsStringAliasedWithOutput) {
 
 TEST(EncodeJson, RecordWriterIntegerPairsKeepSignsAndDecimalWidths) {
   struct Record {
-    Try<types::Array<"signed", types::value::Int32>> signed_values;
-    Try<types::Array<"unsigned", types::value::Uint64>> unsigned_values;
+    Try<hosq::Field<"signed", types::Array<types::Int32>>> signed_values;
+    Try<hosq::Field<"unsigned", types::Array<types::Uint64>>> unsigned_values;
   };
+
   Rows<Record> rows;
   for (int repeat = 0; repeat < 20; ++repeat) {
     auto& row = rows.value().emplace_back();

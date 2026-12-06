@@ -5,28 +5,39 @@
 #include <string_view>
 
 #include "../fixture.hh"
-#include "hosq/cbor/reader.hh"
-#include "hosq/cbor/writer.hh"
+#include "hosq/format/cbor/reader.hh"
+#include "hosq/format/cbor/writer.hh"
 
 namespace review {
+
 // Keeps the same owned vector representation. Hiding data() is necessary
 // for Glaze's writer to emit ordinary CBOR arrays instead of RFC 8746 tags.
 class OrdinaryCborArray {
  public:
   using value_type = Int;
+
   auto begin() { return items_.begin(); }
+
   auto end() { return items_.end(); }
+
   auto begin() const { return items_.begin(); }
+
   auto end() const { return items_.end(); }
+
   auto size() const { return items_.size(); }
+
   auto operator[](std::size_t i) -> Int& { return items_[i]; }
+
   void resize(std::size_t n) { items_.resize(n); }
+
   void push_back(Int x) { items_.push_back(x); }
+
   void assign(const Integers& a) { items_ = a; }
 
  private:
   Integers items_;
 };
+
 struct Cbor {
   static constexpr std::string_view kName = "cbor";
   static constexpr std::string_view kExtension = "cbor";

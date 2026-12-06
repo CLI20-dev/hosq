@@ -147,8 +147,8 @@ TYPED_TEST(DecodeJsonTest, OnceRejectsDuplicateMembers) {
   ASSERT_FALSE(result.is_ok());
   EXPECT_EQ(result.code, ErrorCode::duplicate_member);
   EXPECT_EQ(result.detail, "store::once already has a value"sv);
-  ASSERT_TRUE(json.id->has_value());
-  EXPECT_EQ(**json.id, 1);
+
+  EXPECT_EQ(*json.id, 1);
 }
 
 TYPED_TEST(DecodeJsonTest, FirstWinsKeepsFirstDuplicateMember) {

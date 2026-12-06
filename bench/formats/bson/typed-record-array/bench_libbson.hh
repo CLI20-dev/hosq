@@ -146,6 +146,7 @@ class LibbsonBuffer {
   }
 
   auto doc() -> bson_t& { return *doc_; }
+
   auto bytes() const -> std::string_view {
     return {reinterpret_cast<const char*>(bson_get_data(doc_)), doc_->len};
   }
@@ -159,13 +160,17 @@ class LibbsonBuffer {
 
 struct Libbson {
   static auto prepare(const PlainDoc& doc) -> PlainDoc { return doc; }
+
   static auto read(std::string_view wire) -> PlainDoc {
     return decode_libbson(wire);
   }
+
   static auto make_buffer() -> LibbsonBuffer { return LibbsonBuffer(0); }
+
   static void write(const PlainDoc& doc, LibbsonBuffer& out) {
     encode_libbson(doc, out.doc());
   }
+
   static auto bytes(const LibbsonBuffer& out) -> std::string_view {
     return out.bytes();
   }

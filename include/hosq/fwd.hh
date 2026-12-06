@@ -1,5 +1,6 @@
 #pragma once
 
+#include <type_traits>
 #include <cstddef>
 
 namespace hosq {
@@ -29,12 +30,6 @@ enum class TryPhase;
 
 template <class T>
 struct MatchResult;
-
-struct PipelineAnalysisStorage;
-
-struct PipelineAnalysisReader;
-
-struct PipelineAnalysisReaderState;
 
 template <class Keys, class Values>
 struct Map;

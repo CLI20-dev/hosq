@@ -7,13 +7,18 @@
 #include "hosq/value_types.hh"
 
 namespace hosq::toml {
+
 template <std::size_t>
 class Reader;
+
 }
+
 namespace hosq::detail {
+
 struct NativeState;
 template <class T>
 concept CompleteTypeForHeaderTest = requires { sizeof(T); };
 static_assert(!CompleteTypeForHeaderTest<toml::Reader<64>>);
 static_assert(!CompleteTypeForHeaderTest<NativeState>);
+
 }  // namespace hosq::detail

@@ -40,16 +40,19 @@ struct Token {
 };
 
 namespace ext {
+
 // Execute a decoding scope with a concrete Reader. A specialization may select
 // another Reader sharing the same state; selection happens outside its pipeline.
 template <class R>
 struct ReaderDispatch {
   template <class State, class Function>
-  HOSQ_ALWAYS_INLINE decltype(auto) operator()(R& reader, State&,
-                                               Function&& function) const {
+  HOSQ_ALWAYS_INLINE auto operator()(R& reader, State&,
+                                     Function&& function) const
+      -> decltype(auto) {
     return std::forward<Function>(function)(&reader);
   }
 };
+
 }  // namespace ext
 
 template <class T>
@@ -80,6 +83,7 @@ concept ReaderConcept = requires(      //
 };
 
 namespace detail {
+
 // Built-in readers specialize this internal access. Original custom Reader
 // protocols remain accepted and use the public error as a compatibility path.
 template <class R>
@@ -88,6 +92,7 @@ struct ReaderErrorAccess {
   static auto get(const R& reader, const State& state) -> ErrorState {
     return {reader.error(state).code};
   }
+
   template <class State>
   static void report(const R& reader, const State& state, ErrorInfo error) {
     reader.report_error(state, static_cast<hosq::Error>(error));
@@ -113,6 +118,7 @@ auto fail_reader(const R& reader, const State& state, ErrorInfo error)
   report_reader_error(reader, state, error);
   return reader_error(reader, state);
 }
+
 }  // namespace detail
 
 // Static traversal hints. They describe the caller's operation, not a promise
@@ -130,6 +136,7 @@ enum class Expect : std::uint8_t {
 enum class ReadPosition : std::uint8_t { value, member_value };
 
 namespace detail {
+
 template <auto... Hints, class R, class State>
   requires((sizeof...(Hints) != 0 &&
             requires(R& r, State& s) {
@@ -138,8 +145,8 @@ template <auto... Hints, class R, class State>
            requires(R& r, State& s) {
              { r.next_token_impl(s) } -> std::same_as<bool>;
            })
-HOSQ_ALWAYS_INLINE constexpr auto reader_next_impl(R& reader,
-                                                   State& state) noexcept([] {
+HOSQ_ALWAYS_INLINE constexpr auto reader_next_impl(
+    R& reader, State& state) noexcept([]() -> auto {
   if constexpr (sizeof...(Hints) != 0 && requires(R & r, State & s) {
                   {
                     r.template next_token_impl<Hints...>(s)
@@ -161,12 +168,16 @@ HOSQ_ALWAYS_INLINE constexpr auto reader_next_impl(R& reader,
     return reader.next_token_impl(state);
   }
 }
+
 }  // namespace detail
 
 // Optional adapter: a Reader only needs next_token_impl(state). Specializations
 // can accept their own static hint vocabulary; unsupported packs fall back.
 // No state, virtual dispatch, or mandatory change to ReaderConcept is involved.
+// Readers can be user-defined aggregates initialized with {}. Their empty CRTP
+// base must support aggregate initialization by their callers.
 template <class Derived>
+// NOLINTNEXTLINE(bugprone-crtp-constructor-accessibility)
 struct ReaderBase {
   // Available only when the derived Reader supports the fused operation.
   template <class T, bool Into = false, class State>
@@ -206,17 +217,19 @@ struct ReaderBase {
 
 // Keep readers implementing the original protocol usable without inheritance.
 template <auto... Hints, class R, class State>
-HOSQ_ALWAYS_INLINE constexpr auto next_token(R& reader,
-                                             State& state) noexcept([] {
-  if constexpr (requires(R& r, State& s) {
-                  { r.template next_token<Hints...>(s) } -> std::same_as<bool>;
-                }) {
-    return noexcept(std::declval<R&>().template next_token<Hints...>(
-        std::declval<State&>()));
-  } else {
-    return noexcept(std::declval<R&>().next_token(std::declval<State&>()));
-  }
-}()) -> bool {
+HOSQ_ALWAYS_INLINE constexpr auto next_token(R& reader, State& state) noexcept(
+    []() -> auto {
+      if constexpr (requires(R& r, State& s) {
+                      {
+                        r.template next_token<Hints...>(s)
+                      } -> std::same_as<bool>;
+                    }) {
+        return noexcept(std::declval<R&>().template next_token<Hints...>(
+            std::declval<State&>()));
+      } else {
+        return noexcept(std::declval<R&>().next_token(std::declval<State&>()));
+      }
+    }()) -> bool {
   if constexpr (requires {
                   {
                     reader.template next_token<Hints...>(state)
@@ -250,14 +263,20 @@ template <class R>
 using reader_traits_t = ReaderTraits<std::remove_cvref_t<R>>;
 
 namespace detail {
+
 template <class R>
 struct DiagnosticReplayReader {
   using type = R;
+
+  static auto next_token(R& reader, typename R::state_type& state) -> bool {
+    return reader.next_token(state);
+  }
 };
 
 template <class R>
 using diagnostic_replay_reader_t =
     typename DiagnosticReplayReader<std::remove_cvref_t<R>>::type;
+
 }  // namespace detail
 
 }  // namespace hosq

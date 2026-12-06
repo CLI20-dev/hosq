@@ -59,8 +59,8 @@ using extension_input_t = typename ExtensionInput<Ext, Default>::type;
 
 // A terminal scan keeps its public ordinary View and resolved-state contract.
 template <class Context, class F>
-HOSQ_ALWAYS_INLINE constexpr decltype(auto) invoke_terminal(Context& ctx,
-                                                            F&& fn) {
+HOSQ_ALWAYS_INLINE constexpr auto invoke_terminal(Context& ctx, F&& fn)
+    -> decltype(auto) {
   using Result = std::invoke_result_t<F>;
   using Ordinary = step_input_t<Result, void, Context>;
   if constexpr (std::is_same_v<std::remove_cvref_t<Result>, Ordinary>) {

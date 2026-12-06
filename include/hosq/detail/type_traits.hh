@@ -1,7 +1,10 @@
 #pragma once
 
+#include <concepts>
+#include <cstddef>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
 #include "hosq/detail/as_tuple.hh"
 #include "hosq/fwd.hh"
@@ -255,26 +258,26 @@ consteval auto required_decoder_acceptable() -> bool {
     return RequiredElemT<T>;
   } else if constexpr (AsElemTupleT<T>) {
     using Tuple = decltype(as_tuple(std::declval<T&>()));
-    return []<std::size_t... I>(std::index_sequence<I...>) {
+    return []<std::size_t... I>(std::index_sequence<I...>) -> auto {
       return (RequiredElemT<std::tuple_element_t<I, Tuple>> && ...);
     }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
   } else if constexpr (AsEntryTupleT<T> || AsNamedEntryTupleT<T>) {
     using Tuple = decltype(as_tuple(std::declval<T&>()));
-    return []<std::size_t... I>(std::index_sequence<I...>) {
+    return []<std::size_t... I>(std::index_sequence<I...>) -> auto {
       return (required_entry_decoder<std::tuple_element_t<I, Tuple>>() && ...);
     }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
   } else if constexpr (AsTryEntryTupleT<T>) {
     using Tuple = decltype(as_tuple(std::declval<T&>()));
-    return []<std::size_t... I>(std::index_sequence<I...>) {
-      return (
-          ([]<class F>() {
-            if constexpr (TryT<F>)
-              return true;
-            else
-              return required_entry_decoder<F>();
-          }.template
-           operator()<std::remove_cvref_t<std::tuple_element_t<I, Tuple>>>()) &&
-          ...);
+    return []<std::size_t... I>(std::index_sequence<I...>) -> auto {
+      return (([]<class F>() -> auto {
+                if constexpr (TryT<F>)
+                  return true;
+                else
+                  return required_entry_decoder<F>();
+              }
+                                    .template operator()<std::remove_cvref_t<
+                                        std::tuple_element_t<I, Tuple>>>()) &&
+              ...);
     }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
   } else {
     return true;  // Try element aggregates explicitly consume matching results.

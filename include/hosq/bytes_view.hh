@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include "hosq/detail/byte_data.hh"
 
 namespace hosq {
 
@@ -30,7 +31,7 @@ struct BytesView {
 
   [[nodiscard]] auto as_string_view() const noexcept -> std::string_view {
     return {
-        reinterpret_cast<const char*>(data_),  // NOLINT
+        ::hosq::detail::char_data(data_),
         size_,
     };
   }
@@ -38,7 +39,7 @@ struct BytesView {
   [[nodiscard]] static auto from_string_view(std::string_view view) noexcept
       -> BytesView {
     return {
-        reinterpret_cast<const std::uint8_t*>(view.data()),  // NOLINT
+        ::hosq::detail::byte_data(view.data()),
         view.size(),
     };
   }

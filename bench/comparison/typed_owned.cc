@@ -11,8 +11,8 @@
 #include <vector>
 
 #include "compact_input.hh"
+#include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
 
 static_assert(YYJSON_VERSION_MAJOR == 0 && YYJSON_VERSION_MINOR == 12 &&
               YYJSON_VERSION_PATCH == 0);
@@ -22,12 +22,12 @@ namespace typed_owned {
 const std::string input = comparison::make_compact_input(2048);
 
 struct HighPayload {
-  hosq::types::String<"name"> name;
-  hosq::types::Uint64<"count"> count;
-  hosq::types::Float64<"ratio"> ratio;
-  hosq::types::Bool<"ok"> ok;
-  hosq::types::Null<"none"> none;
-  hosq::types::Array<"values", hosq::types::value::Uint64> values;
+  hosq::Field<"name", hosq::types::String> name;
+  hosq::Field<"count", hosq::types::Uint64> count;
+  hosq::Field<"ratio", hosq::types::Float64> ratio;
+  hosq::Field<"ok", hosq::types::Bool> ok;
+  hosq::Field<"none", hosq::types::Null> none;
+  hosq::Field<"values", hosq::types::Array<hosq::types::Uint64>> values;
 };
 
 using HighPayloadElem =
@@ -36,8 +36,8 @@ using HighPayloadElem =
                hosq::encode::value>;
 
 struct HighRecord {
-  hosq::types::Uint64<"id"> id;
-  hosq::types::Field<"payload", HighPayloadElem> payload;
+  hosq::Field<"id", hosq::types::Uint64> id;
+  hosq::Entry<hosq::Key<"payload">, HighPayloadElem> payload;
 };
 
 using HighRecordElem =
@@ -45,17 +45,17 @@ using HighRecordElem =
                    hosq::store::assign,
                hosq::encode::value>;
 
-using HighRoot = hosq::types::value::Array<HighRecordElem>;
+using HighRoot = hosq::types::Array<HighRecordElem>;
 
 auto checksum_root(const HighRoot& root) -> std::array<std::uint64_t, 4> {
   std::array<std::uint64_t, 4> checksum{};
   for (const auto& row : root.value()) {
     const auto& payload = *row.payload;
-    checksum[0] += **row.id + **payload.count;
-    for (const auto value : **payload.values) checksum[0] += value;
-    checksum[1] += std::bit_cast<std::uint64_t>(**payload.ratio);
-    checksum[2] += (**payload.name).size();
-    checksum[3] += **payload.ok;
+    checksum[0] += *row.id + *payload.count;
+    for (const auto value : *payload.values) checksum[0] += value;
+    checksum[1] += std::bit_cast<std::uint64_t>(*payload.ratio);
+    checksum[2] += (*payload.name).size();
+    checksum[3] += *payload.ok;
   }
   return checksum;
 }
@@ -105,7 +105,7 @@ auto run_yyjson() -> std::array<std::uint64_t, 4> {
     *hp.ratio = yyjson_get_real(ratio);
     *hp.ok = yyjson_get_bool(ok);
     *hp.none = nullptr;
-    auto& dst_values = (*hp.values).emplace();
+    auto& dst_values = *hp.values;
     dst_values.reserve(yyjson_arr_size(values));
     std::size_t vi, vn;
     yyjson_val* elem;

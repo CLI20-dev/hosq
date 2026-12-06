@@ -9,9 +9,10 @@
 #include <string>
 #include <type_traits>
 
-#include "hosq/toml/reader.hh"
+#include "hosq/format/toml/reader.hh"
 
 namespace {
+
 void write_json_string(std::string_view text) {
   std::cout << '"';
   constexpr char hex[] = "0123456789abcdef";
@@ -25,6 +26,7 @@ void write_json_string(std::string_view text) {
   }
   std::cout << '"';
 }
+
 template <class State>
 void tree(State& state, std::size_t id) {
   const auto& node = state.nodes[id];
@@ -117,7 +119,9 @@ void tree(State& state, std::size_t id) {
     std::cout << '}';
   }
 }
+
 }  // namespace
+
 int main(int argc, char** argv) {
   if (argc != 2) return 2;
   std::string path;

@@ -3,11 +3,11 @@
 #include <concepts>
 #include <cstddef>
 #include <string>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "hosq/context.hh"
+#include "hosq/error.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/scalar_codec.hh"
 
@@ -31,17 +31,18 @@ auto locate_error_path(typename R::input_type input, std::size_t offset)
     if (reader.error(state) || offset > reader.input(state).size()) return {};
 
     struct Frame {
-      bool object;
+      bool object{};
       std::size_t ordinal = 0;
       bool key = true;
       PathSegment member;
-      std::size_t path_size;
+      std::size_t path_size{};
     };
+
     std::vector<Frame> frames;
     ErrorPath path;
     bool root_complete = false;
 
-    auto position = [&] {
+    auto position = [&]() -> auto {
       auto result = path;
       if (!frames.empty()) {
         const auto& frame = frames.back();
@@ -50,7 +51,7 @@ auto locate_error_path(typename R::input_type input, std::size_t offset)
       }
       return result;
     };
-    auto complete = [&] {
+    auto complete = [&]() -> auto {
       if (frames.empty()) {
         root_complete = true;
       } else {
@@ -66,7 +67,7 @@ auto locate_error_path(typename R::input_type input, std::size_t offset)
     };
 
     while (!root_complete) {
-      const bool ok = reader.next_token(state);
+      const bool ok = DiagnosticReplayReader<R>::next_token(reader, state);
       const auto token = reader.current_token(state);
       const bool closing = token.type == TokenType::ObjectEnd ||
                            token.type == TokenType::ArrayEnd;
@@ -86,7 +87,9 @@ auto locate_error_path(typename R::input_type input, std::size_t offset)
           auto saved = state.checkpoint();
           DecodeContext<void, Replay> ctx{reader, state};
           std::string name;
+
           struct ScalarProbe {};
+
           if (ext::DecodeSemanticScalar<Replay>{}(ScalarProbe{}, ctx, name) &&
               !reader.error(state)) {
             frames.back().member = PathSegment::key(name, frames.back().ordinal);
@@ -99,7 +102,9 @@ auto locate_error_path(typename R::input_type input, std::size_t offset)
           auto probe = state;
           DecodeContext<void, Replay> ctx{reader, probe};
           std::string name;
+
           struct ScalarProbe {};
+
           if (ext::DecodeSemanticScalar<Replay>{}(ScalarProbe{}, ctx, name) &&
               !reader.error(probe)) {
             frames.back().member = PathSegment::key(name, frames.back().ordinal);

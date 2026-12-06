@@ -185,18 +185,34 @@ struct PathSegment {
   bool has_name{false};
 
   [[nodiscard]] static auto field(std::string_view name) -> PathSegment {
-    return {PathSegmentKind::field, std::string(name), 0, true};
+    return {.kind = PathSegmentKind::field,
+            .name = std::string(name),
+            .index = 0,
+            .has_name = true};
   }
+
   [[nodiscard]] static auto element(std::size_t index) -> PathSegment {
-    return {PathSegmentKind::index, {}, index, false};
+    return {.kind = PathSegmentKind::index,
+            .name = {},
+            .index = index,
+            .has_name = false};
   }
+
   [[nodiscard]] static auto key(std::string_view name, std::size_t ordinal = 0)
       -> PathSegment {
-    return {PathSegmentKind::key, std::string(name), ordinal, true};
+    return {.kind = PathSegmentKind::key,
+            .name = std::string(name),
+            .index = ordinal,
+            .has_name = true};
   }
+
   [[nodiscard]] static auto key_at(std::size_t ordinal) -> PathSegment {
-    return {PathSegmentKind::key, {}, ordinal, false};
+    return {.kind = PathSegmentKind::key,
+            .name = {},
+            .index = ordinal,
+            .has_name = false};
   }
+
   auto operator==(const PathSegment&) const -> bool = default;
 };
 
@@ -235,22 +251,28 @@ namespace detail {
 // reader or writer's diagnostic state; no path travels with this status.
 struct ErrorState {
   ErrorCode code{ErrorCode::unknown_error};
+
   [[nodiscard]] static constexpr auto ok() noexcept -> ErrorState {
     return {ErrorCode::ok};
   }
+
   [[nodiscard]] constexpr auto is_ok() const noexcept -> bool {
     return code == ErrorCode::ok;
   }
+
   [[nodiscard]] constexpr auto has_error() const noexcept -> bool {
     return !is_ok();
   }
+
   [[nodiscard]] constexpr explicit operator bool() const noexcept {
     return has_error();
   }
+
   [[nodiscard]] constexpr auto kind() const noexcept -> ErrorKind {
     return kind_of(code);
   }
 };
+
 static_assert(sizeof(ErrorState) == sizeof(ErrorCode));
 
 // Latched Reader/Writer diagnostics, never used as the propagated status.
@@ -259,22 +281,31 @@ struct ErrorInfo {
   ErrorCode code{ErrorCode::unknown_error};
   std::size_t offset{0};
   std::string_view detail{};
+
   [[nodiscard]] static constexpr auto ok() noexcept -> ErrorInfo {
-    return {ErrorCode::ok, 0, ""};
+    return {.code = ErrorCode::ok, .offset = 0, .detail = ""};
   }
+
   [[nodiscard]] constexpr auto is_ok() const noexcept -> bool {
     return code == ErrorCode::ok;
   }
+
   [[nodiscard]] constexpr auto has_error() const noexcept -> bool {
     return !is_ok();
   }
+
   [[nodiscard]] constexpr explicit operator bool() const noexcept {
     return has_error();
   }
+
   [[nodiscard]] constexpr auto kind() const noexcept -> ErrorKind {
     return kind_of(code);
   }
-  [[nodiscard]] operator hosq::Error() const { return {code, offset, detail}; }
+
+  [[nodiscard]] operator hosq::Error() const {
+    return {.code = code, .offset = offset, .detail = detail};
+  }
+
   auto operator=(const hosq::Error& error) noexcept -> ErrorInfo& {
     code = error.code;
     offset = error.offset;

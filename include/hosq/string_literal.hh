@@ -28,7 +28,7 @@ struct StringLiteral {
    */
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays, modernize-avoid-c-arrays)
   consteval StringLiteral(const char (&str)[N]) noexcept {
-    std::char_traits<char>::copy(value.data(), str, N);
+    value = std::to_array(str);
   }
 
   /**

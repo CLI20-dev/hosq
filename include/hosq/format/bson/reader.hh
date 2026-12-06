@@ -1,0 +1,993 @@
+#pragma once
+
+#include <utility>
+#include <array>
+#include <charconv>
+#include <cstring>
+#include <string_view>
+
+#include "hosq/context.hh"
+#include "hosq/detail/native_reader.hh"
+#include "hosq/detail/temporal.hh"
+#include "hosq/entry.hh"
+#include "hosq/format/bson/detail/array_index.hh"
+#include "hosq/meta_match.hh"
+#include "hosq/pipeline/decode.hh"
+#include "hosq/pipeline/scan.hh"
+#include "hosq/pipeline/store.hh"
+#include "hosq/pipeline/typed_decode.hh"
+
+namespace hosq::bson {
+
+template <std::size_t MaxDepth = 64,
+          FrameStorage Storage = FrameStorage::dynamic>
+class Reader
+    : public ReaderBase<Reader<MaxDepth, Storage>>,
+      public ::hosq::detail::NativeFrameReaderAccess<::hosq::detail::NativeFrame,
+                                                     MaxDepth, Storage> {
+  using Access =
+      ::hosq::detail::NativeFrameReaderAccess<::hosq::detail::NativeFrame,
+                                              MaxDepth, Storage>;
+  using Access::fail;
+  using Access::need;
+  using Access::report_error_info;
+  using Access::scalar_token;
+  using Access::signed_bits;
+  using Access::uint_bytes;
+
+ public:
+  static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
+
+  using Access::read_semantic;
+  using typename Access::state_type;
+
+  auto next_token_impl(state_type& s) const -> bool {
+    if (s.failure) return false;
+    if (!s.started) {
+      s.started = true;
+      return document(s, false, s.input.size());
+    }
+    if (s.frames.empty()) {
+      if (s.pos != s.input.size())
+        return fail(s, ErrorCode::trailing_data, "data after BSON document");
+      s.token = {s.pos, 0, TokenType::End, 0};
+      return true;
+    }
+    auto& f = s.frames.back();
+    if (!f.key) {
+      f.key = true;
+      return value(s, f.marker, f.limit - 1);
+    }
+    if (!need(s, 1, f.limit)) return false;
+    if (s.pos == f.limit - 1) {
+      if (s.input[s.pos++] != '\0')
+        return fail(s, ErrorCode::invalid_length,
+                    "missing BSON document terminator");
+      const auto end = f.end;
+      s.frames.pop_back();
+      s.token = {s.pos - 1, 1, end, 0};
+      return true;
+    }
+    const auto marker = static_cast<unsigned char>(s.input[s.pos++]);
+    if (marker == 0)
+      return fail(s, ErrorCode::invalid_length, "early BSON terminator");
+    const auto start = s.pos;
+    if (!cstring(s, f.limit - 1)) return false;
+    f.marker = marker;
+    if (f.end == TokenType::ObjectEnd) {
+      f.key = false;
+      s.token = {start, s.pos - start - 1, TokenType::Scalar,
+                 static_cast<std::uint8_t>(detail::NativeContext::string)};
+      s.scalar = {};
+      s.scalar_marker = 0;
+      return true;
+    }
+    std::array<char, 32> digits{};
+    const auto result =
+        std::to_chars(digits.data(), digits.data() + digits.size(), f.index++);
+    if (s.input.substr(start, s.pos - start - 1) !=
+        std::string_view(digits.data(),
+                         static_cast<std::size_t>(result.ptr - digits.data())))
+      return fail(s, ErrorCode::invalid_token,
+                  "BSON array keys must be sequential indices");
+    return value(s, marker, f.limit - 1);
+  }
+
+  auto read_semantic(const state_type& s, InstantValue& output) const -> bool {
+    output = {};
+    if (!semantic_payload(s, 0x09, 8)) return false;
+    output = detail::instant_from_milliseconds(
+        std::bit_cast<std::int64_t>(semantic_uint(s, 0, 8)));
+    return true;
+  }
+
+  auto read_semantic(const state_type& s, Decimal128Value& output) const
+      -> bool {
+    output = {};
+    if (!semantic_payload(s, 0x13, output.bytes.size())) return false;
+    for (std::size_t i = 0; i < output.bytes.size(); ++i)
+      output.bytes[i] = static_cast<std::byte>(
+          static_cast<unsigned char>(s.input[s.token.offset + i]));
+    return true;
+  }
+
+  auto read_semantic(const state_type& s, ObjectIdValue& output) const -> bool {
+    output = {};
+    if (!semantic_payload(s, 0x07, output.bytes.size())) return false;
+    for (std::size_t i = 0; i < output.bytes.size(); ++i)
+      output.bytes[i] = static_cast<std::byte>(
+          static_cast<unsigned char>(s.input[s.token.offset + i]));
+    return true;
+  }
+
+  auto read_semantic(const state_type& s, BsonTimestampValue& output) const
+      -> bool {
+    output = {};
+    if (!semantic_payload(s, 0x11, 8)) return false;
+    output.increment = static_cast<std::uint32_t>(semantic_uint(s, 0, 4));
+    output.seconds = static_cast<std::uint32_t>(semantic_uint(s, 4, 4));
+    return true;
+  }
+
+ private:
+  [[nodiscard]] auto semantic_payload(const state_type& s, unsigned marker,
+                                      std::size_t width) const -> bool {
+    if (s.failure) return false;
+    if (s.token.type != TokenType::Scalar ||
+        s.token.context !=
+            static_cast<std::uint8_t>(detail::NativeContext::extension) ||
+        s.scalar_marker != marker) {
+      detail::report_reader_error(*this, s,
+                                  {ErrorCode::type_mismatch, s.token.offset,
+                                   "expected matching BSON semantic type"});
+      return false;
+    }
+    if (s.token.length != width) {
+      detail::report_reader_error(*this, s,
+                                  {ErrorCode::invalid_length, s.token.offset,
+                                   "invalid BSON semantic payload length"});
+      return false;
+    }
+    if (s.token.offset > s.input.size() ||
+        width > s.input.size() - s.token.offset) {
+      detail::report_reader_error(*this, s,
+                                  {ErrorCode::unexpected_eof, s.token.offset,
+                                   "truncated BSON semantic payload"});
+      return false;
+    }
+    return true;
+  }
+
+  static auto semantic_uint(const state_type& s, std::size_t offset,
+                            unsigned width) -> std::uint64_t {
+    std::uint64_t result = 0;
+    for (unsigned i = 0; i < width; ++i)
+      result |= std::uint64_t(static_cast<unsigned char>(
+                    s.input[s.token.offset + offset + i]))
+                << (8 * i);
+    return result;
+  }
+
+  static auto cstring(state_type& s, std::size_t limit) -> bool {
+    const auto start = s.pos;
+    if (start >= limit)
+      return fail(s, ErrorCode::unexpected_eof, "unterminated BSON cstring");
+    const auto* nul = static_cast<const char*>(
+        std::memchr(s.input.data() + start, '\0', limit - start));
+    if (!nul)
+      return fail(s, ErrorCode::unexpected_eof, "unterminated BSON cstring");
+    const auto len = static_cast<std::size_t>(nul - (s.input.data() + start));
+    s.pos = start + len + 1;
+    const auto text = s.input.substr(start, len);
+    if (detail::invalid_utf8_offset(text) != text.size())
+      return fail(s, ErrorCode::invalid_utf8, "invalid BSON cstring UTF-8");
+    return true;
+  }
+
+  static auto length(state_type& s, std::size_t limit, std::uint64_t& n)
+      -> bool {
+    if (!need(s, 4, limit)) return false;
+    n = uint_bytes(s, 4, true);
+    if (n > 0x7fffffff)
+      return fail(s, ErrorCode::invalid_length, "negative BSON length");
+    return true;
+  }
+
+  static auto document(state_type& s, bool array, std::size_t limit) -> bool {
+    const auto start = s.pos;
+    std::uint64_t n = 0;
+    if (!length(s, limit, n)) return false;
+    if (n < 5)
+      return fail(s, ErrorCode::invalid_length,
+                  "BSON document shorter than five bytes");
+    if (!need(s, static_cast<std::size_t>(n - 4), limit)) return false;
+    if (s.frames.size() >= MaxDepth)
+      return fail(s, ErrorCode::depth_limit_exceeded, "BSON container depth");
+    s.frames.push_back(detail::NativeFrame::bounded(
+        array ? TokenType::ArrayEnd : TokenType::ObjectEnd,
+        start + static_cast<std::size_t>(n)));
+    s.token = {start, 4, array ? TokenType::ArrayBegin : TokenType::ObjectBegin,
+               0};
+    return true;
+  }
+
+  static auto value(state_type& s, unsigned m, std::size_t limit) -> bool {
+    using C = detail::NativeContext;
+    s.scalar = {};
+    s.binary_subtype = 0;
+    s.scalar_marker = static_cast<std::uint8_t>(m);
+    const auto start = s.pos;
+    auto bytes = [&](std::size_t n, C context) -> auto {
+      if (!need(s, n, limit)) return false;
+      s.pos += n;
+      scalar_token(s, start, context);
+      return true;
+    };
+    auto string = [&](C context) -> auto {
+      std::uint64_t n = 0;
+      if (!length(s, limit, n)) return false;
+      if (n == 0)
+        return fail(s, ErrorCode::invalid_length, "zero BSON string length");
+      if (!need(s, static_cast<std::size_t>(n), limit)) return false;
+      const auto offset = s.pos;
+      s.pos += static_cast<std::size_t>(n);
+      if (s.input[s.pos - 1] != '\0')
+        return fail(s, ErrorCode::invalid_token,
+                    "missing BSON string terminator");
+      const auto text = s.input.substr(offset, static_cast<std::size_t>(n - 1));
+      if (detail::invalid_utf8_offset(text) != text.size())
+        return fail(s, ErrorCode::invalid_utf8, "invalid BSON string UTF-8");
+      s.token = {offset, static_cast<std::size_t>(n - 1), TokenType::Scalar,
+                 static_cast<std::uint8_t>(context)};
+      return true;
+    };
+    switch (m) {
+      case 0x01: {
+        if (!need(s, 8, limit)) return false;
+        s.scalar = std::bit_cast<double>(uint_bytes(s, 8, true));
+        scalar_token(s, start, C::number);
+        return true;
+      }
+      case 0x02:
+        return string(C::string);
+      case 0x03:
+        return document(s, false, limit);
+      case 0x04:
+        return document(s, true, limit);
+      case 0x05: {
+        std::uint64_t n = 0;
+        if (!length(s, limit, n) || !need(s, 1, limit)) return false;
+        const unsigned subtype = static_cast<unsigned char>(s.input[s.pos++]);
+        if (subtype > 9 && subtype < 128)
+          return fail(s, ErrorCode::invalid_type_marker,
+                      "reserved BSON binary subtype");
+        if (!need(s, static_cast<std::size_t>(n), limit)) return false;
+        if (subtype == 2) {
+          if (n < 4)
+            return fail(s, ErrorCode::invalid_length, "short old BSON binary");
+          const auto old = uint_bytes(s, 4, true);
+          if (old != n - 4)
+            return fail(s, ErrorCode::invalid_length,
+                        "old BSON binary length mismatch");
+          n -= 4;
+        }
+        const auto offset = s.pos;
+        s.pos += static_cast<std::size_t>(n);
+        s.binary_subtype = static_cast<std::uint8_t>(subtype);
+        scalar_token(s, offset, C::binary);
+        return true;
+      }
+      case 0x08:
+        if (!need(s, 1, limit)) return false;
+        if (static_cast<unsigned char>(s.input[s.pos]) > 1)
+          return fail(s, ErrorCode::invalid_token, "invalid BSON boolean");
+        s.scalar = s.input[s.pos++] != 0;
+        scalar_token(s, start, C::boolean);
+        return true;
+      case 0x10:
+      case 0x12: {
+        const unsigned n = m == 0x10 ? 4 : 8;
+        if (!need(s, n, limit)) return false;
+        s.scalar = signed_bits(uint_bytes(s, n, true), n);
+        scalar_token(s, start, C::number);
+        return true;
+      }
+      case 0x0a:
+        return bytes(0, C::null);
+      case 0x06:
+      case 0x7f:
+      case 0xff:
+        return bytes(0, C::extension);
+      case 0x07:
+        return bytes(12, C::extension);
+      case 0x09:
+      case 0x11:
+        return bytes(8, C::extension);
+      case 0x13:
+        return bytes(16, C::extension);
+      case 0x0b: {
+        if (!cstring(s, limit)) return false;
+        const auto options = s.pos;
+        if (!cstring(s, limit)) return false;
+        char previous = 0;
+        for (char option : s.input.substr(options, s.pos - options - 1)) {
+          if (std::string_view("imsux").find(option) == std::string_view::npos ||
+              option < previous)
+            return fail(s, ErrorCode::invalid_token,
+                        "invalid or unsorted BSON regex options");
+          previous = option;
+        }
+        scalar_token(s, start, C::extension);
+        return true;
+      }
+      case 0x0c:
+        if (!string(C::extension) || !need(s, 12, limit)) return false;
+        s.pos += 12;
+        scalar_token(s, start, C::extension);
+        return true;
+      case 0x0d:
+      case 0x0e:
+        return string(C::extension);
+      case 0x0f: {
+        std::uint64_t total = 0;
+        if (!length(s, limit, total)) return false;
+        if (total < 14)
+          return fail(s, ErrorCode::invalid_length,
+                      "BSON code-with-scope shorter than fourteen bytes");
+        if (!need(s, static_cast<std::size_t>(total - 4), limit)) return false;
+        const auto end = start + static_cast<std::size_t>(total);
+        std::uint64_t code_length = 0;
+        if (!length(s, end, code_length)) return false;
+        if (code_length == 0)
+          return fail(s, ErrorCode::invalid_length,
+                      "zero BSON code string length");
+        if (!need(s, static_cast<std::size_t>(code_length), end)) return false;
+        const auto text =
+            s.input.substr(s.pos, static_cast<std::size_t>(code_length - 1));
+        s.pos += static_cast<std::size_t>(code_length);
+        if (s.input[s.pos - 1] != '\0')
+          return fail(s, ErrorCode::invalid_token,
+                      "missing BSON code terminator");
+        if (detail::invalid_utf8_offset(text) != text.size())
+          return fail(s, ErrorCode::invalid_utf8, "invalid BSON code UTF-8");
+        // Validate the scope with the same traversal and enclosing depth limit.
+        // It remains an opaque scalar to application schemas and decode::skip.
+        state_type scope;
+        scope.input = s.input;
+        scope.pos = s.pos;
+        scope.started = true;
+        scope.frames = s.frames;
+        const auto enclosing_depth = scope.frames.size();
+        if (!document(scope, false, end)) {
+          s.pos = scope.pos;
+          return fail(s, scope.failure.code, scope.failure.detail);
+        }
+        while (scope.frames.size() > enclosing_depth) {
+          if (!Reader{}.next_token_impl(scope)) {
+            s.pos = scope.pos;
+            return fail(s, scope.failure.code, scope.failure.detail);
+          }
+        }
+        s.pos = scope.pos;
+        if (s.pos != end)
+          return fail(s, ErrorCode::invalid_length,
+                      "BSON code-with-scope size mismatch");
+        scalar_token(s, start, C::extension);
+        return true;
+      }
+      default:
+        return fail(s, ErrorCode::invalid_type_marker,
+                    "unknown BSON element marker");
+    }
+  }
+};
+
+template <std::size_t MaxDepth>
+using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
+
+}  // namespace hosq::bson
+
+namespace hosq::bson::detail {
+
+inline auto match_array_index(const char*& p, const char* limit,
+                              std::size_t index) noexcept -> bool {
+  if (index < array_index::kTable.size()) [[likely]] {
+    const auto& e = array_index::kTable[index];
+    const std::size_t n = static_cast<std::size_t>(e.len) + 1;
+    if (std::cmp_less(limit - p, n) ||
+        std::memcmp(p, e.text.data(), n) != 0)
+      return false;
+    p += n;
+    return true;
+  }
+  std::array<char, 32> digits{};
+  const auto res =
+      std::to_chars(digits.data(), digits.data() + digits.size() - 1, index);
+  *res.ptr = '\0';
+  const std::size_t n = static_cast<std::size_t>(res.ptr - digits.data()) + 1;
+  if (std::cmp_less(limit - p, n) ||
+      std::memcmp(p, digits.data(), n) != 0)
+    return false;
+  p += n;
+  return true;
+}
+
+inline auto load_le32(const char* p) noexcept -> std::uint32_t {
+  if constexpr (std::endian::native == std::endian::little) {
+    std::uint32_t v{};
+    std::memcpy(&v, p, 4);
+    return v;
+  }
+  return static_cast<std::uint32_t>(static_cast<unsigned char>(p[0])) |
+         (static_cast<std::uint32_t>(static_cast<unsigned char>(p[1])) << 8) |
+         (static_cast<std::uint32_t>(static_cast<unsigned char>(p[2])) << 16) |
+         (static_cast<std::uint32_t>(static_cast<unsigned char>(p[3])) << 24);
+}
+
+inline auto load_le64(const char* p) noexcept -> std::uint64_t {
+  if constexpr (std::endian::native == std::endian::little) {
+    std::uint64_t v{};
+    std::memcpy(&v, p, 8);
+    return v;
+  }
+  return static_cast<std::uint64_t>(load_le32(p)) |
+         (static_cast<std::uint64_t>(load_le32(p + 4)) << 32);
+}
+
+// For a fixed-width numeric BSON array both the byte stride and the
+// canonical index spelling are known in each decimal digit range.
+template <class T>
+  requires(std::same_as<T, std::int32_t> || std::same_as<T, std::int64_t> ||
+           std::same_as<T, double>)
+inline auto read_fixed_number_array(const char* p, const char* end,
+                                    std::vector<T>& out) -> bool {
+  constexpr unsigned marker = std::same_as<T, double> ? 0x01U
+                              : sizeof(T) == 4        ? 0x10U
+                                                      : 0x12U;
+  constexpr auto width = sizeof(T);
+  const auto bytes = static_cast<std::size_t>(end - p);
+  if (bytes == 0) return true;
+  if (static_cast<unsigned char>(*p) != marker) return false;
+  constexpr std::size_t first = 10 * (width + 3);
+  constexpr std::size_t second = first + 90 * (width + 4);
+  const std::size_t one = std::min(bytes, first) / (width + 3);
+  const std::size_t two =
+      bytes <= first ? 0 : (std::min(bytes, second) - first) / (width + 4);
+  const std::size_t three = bytes <= second ? 0 : (bytes - second) / (width + 5);
+  if (three > 900 ||
+      one * (width + 3) + two * (width + 4) + three * (width + 5) != bytes)
+    return false;
+
+  out.resize(one + two + three);
+  const auto load_value = [](const char* v) -> T {
+    if constexpr (sizeof(T) == 4)
+      return std::bit_cast<T>(load_le32(v));
+    else
+      return std::bit_cast<T>(load_le64(v));
+  };
+  for (std::size_t i = 0; i < one; ++i, p += width + 3) {
+    const auto header = marker | (static_cast<unsigned>('0' + i) << 8);
+    if ((load_le32(p) & 0xffffffU) != header) return false;
+    out[i] = load_value(p + 3);
+  }
+  for (std::size_t i = one; i < one + two; ++i, p += width + 4) {
+    const auto header =
+        marker | (load_le32(array_index::kTable[i].text.data()) << 8);
+    if (load_le32(p) != header) return false;
+    out[i] = load_value(p + 4);
+  }
+  for (std::size_t i = one + two; i < out.size(); ++i, p += width + 5) {
+    if (static_cast<unsigned char>(*p) != marker ||
+        load_le32(p + 1) != load_le32(array_index::kTable[i].text.data()))
+      return false;
+    out[i] = load_value(p + 5);
+  }
+  return true;
+}
+
+// BSON supplies a byte length, not an element count. A small mixed-width
+// array can be collected in local storage and copied to exact-sized output
+// once, rather than making a series of growing vector allocations.
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((noinline))
+#elif defined(_MSC_VER)
+__declspec(noinline)
+#endif
+inline auto read_small_int64_array(const char* p, const char* end,
+                                   std::vector<std::int64_t>& out) -> bool {
+  constexpr auto capacity = std::size_t{48};
+  // Each valid int32 element needs at least 7/8 bytes (through index 48).
+  // A complete 49-element array cannot fit a smaller span.
+  constexpr auto too_large = 10 * std::size_t{7} + (capacity + 1 - 10) * 8;
+  if (std::cmp_greater_equal(end - p, too_large)) return false;
+  std::array<std::int64_t, capacity> values{};
+  std::size_t n = 0;
+  while (p < end) {
+    const auto marker = static_cast<unsigned char>(*p++);
+    if (!match_array_index(p, end, n)) return false;
+    if (marker == 0x10) {
+      if (end - p < 4) return false;
+      values[n++] = std::bit_cast<std::int32_t>(load_le32(p));
+      p += 4;
+    } else if (marker == 0x12) {
+      if (end - p < 8) return false;
+      values[n++] = std::bit_cast<std::int64_t>(load_le64(p));
+      p += 8;
+    } else {
+      return false;
+    }
+  }
+  out.assign(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(n));
+  return true;
+}
+
+inline auto skip_scalar_local(unsigned marker, const char*& p,
+                              const char* limit) noexcept -> bool {
+  switch (marker) {
+    case 0x01:
+    case 0x09:
+    case 0x11:
+    case 0x12:
+      if (limit - p < 8) return false;
+      p += 8;
+      return true;
+    case 0x10:
+      if (limit - p < 4) return false;
+      p += 4;
+      return true;
+    case 0x08:
+      if (limit - p < 1 || static_cast<unsigned char>(*p) > 1) return false;
+      ++p;
+      return true;
+    case 0x0a:
+    case 0x06:
+    case 0x7f:
+    case 0xff:
+      return true;
+    case 0x07:
+      if (limit - p < 12) return false;
+      p += 12;
+      return true;
+    case 0x13:
+      if (limit - p < 16) return false;
+      p += 16;
+      return true;
+    case 0x02:
+    case 0x0d:
+    case 0x0e: {
+      if (limit - p < 4) return false;
+      const auto n = load_le32(p);
+      if (n == 0 || n > 0x7fffffffU ||
+          std::cmp_less(limit - (p + 4), n))
+        return false;
+      const char* body = p + 4;
+      if (body[n - 1] != '\0') return false;
+      const std::string_view text(body, n - 1);
+      if (::hosq::detail::invalid_utf8_offset(text) != text.size()) return false;
+      p = body + n;
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
+}  // namespace hosq::bson::detail
+
+namespace hosq {
+
+template <std::size_t N, FrameStorage StorageMode>
+struct ReaderTraits<bson::Reader<N, StorageMode>> {
+  static constexpr Format format = Format::bson;
+  static constexpr bool is_binary_format = true;
+};
+
+namespace ext {
+
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumber<bson::Reader<N, StorageMode>> : detail::NativeDecodeNumber {
+};
+
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumberInto<bson::Reader<N, StorageMode>>
+    : detail::NativeDecodeNumberInto {};
+
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeBoolean<bson::Reader<N, StorageMode>>
+    : detail::NativeDecodeBoolean {};
+
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeStringView<bson::Reader<N, StorageMode>>
+    : detail::NativeDecodeStringView {};
+
+template <std::size_t N, FrameStorage StorageMode>
+struct EntryInput<bson::Reader<N, StorageMode>> {
+  using Reader = bson::Reader<N, StorageMode>;
+  using State = typename Reader::state_type;
+
+  template <class Value>
+  static HOSQ_ALWAYS_INLINE auto try_decode_local(Value& value, unsigned marker,
+                                                  const char*& p,
+                                                  const char* limit,
+                                                  std::size_t depth) -> bool {
+    using Dec = typename Value::decoder_type;
+    using Storage = typename Value::storage_type;
+    auto read_int = [&](auto& out) -> bool {
+      using IntT = std::remove_cvref_t<decltype(out)>;
+      if (marker == 0x10) {
+        if (limit - p < 4) return false;
+        const auto v = static_cast<std::int64_t>(
+            std::bit_cast<std::int32_t>(bson::detail::load_le32(p)));
+        if (!std::in_range<IntT>(v)) return false;
+        out = static_cast<IntT>(v);
+        p += 4;
+        return true;
+      }
+      if (marker == 0x12) {
+        if (limit - p < 8) return false;
+        const auto v = std::bit_cast<std::int64_t>(bson::detail::load_le64(p));
+        if (!std::in_range<IntT>(v)) return false;
+        out = static_cast<IntT>(v);
+        p += 8;
+        return true;
+      }
+      return false;
+    };
+    auto read_double = [&](double& out) -> bool {
+      if (marker == 0x01) {
+        if (limit - p < 8) return false;
+        out = std::bit_cast<double>(bson::detail::load_le64(p));
+        p += 8;
+        return true;
+      }
+      return false;
+    };
+    auto read_str = [&](std::string_view& out) -> bool {
+      if (marker != 0x02 || limit - p < 4) return false;
+      const auto n = bson::detail::load_le32(p);
+      if (n == 0 || n > 0x7fffffffU ||
+          std::cmp_less(limit - (p + 4), n))
+        return false;
+      const char* body = p + 4;
+      if (body[n - 1] != '\0') return false;
+      out = std::string_view(body, n - 1);
+      return true;
+    };
+
+    if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
+      std::string_view sv;
+      if (!read_str(sv)) return false;
+      if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once) {
+        if (!::hosq::detail::read_new_binary_owned_string(value.value(), sv))
+          return false;
+      } else {
+        if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
+        value.value().assign(sv.data(), sv.size());
+      }
+      p += 5 + sv.size();
+      return true;
+    } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
+      using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
+      using ElemT = typename ArrayInfo::info::elem_type;
+      constexpr bool is_float = ArrayInfo::info::floating;
+      if (marker != 0x04 || depth >= N || limit - p < 5) return false;
+      const auto doc_len = bson::detail::load_le32(p);
+      if (doc_len < 5 || doc_len > 0x7fffffffU ||
+          std::cmp_less(limit - p, doc_len) ||
+          p[doc_len - 1] != '\0')
+        return false;
+      const char* cur = p + 4;
+      const char* arr_end = p + doc_len - 1;
+      std::vector<ElemT> vec;
+      if constexpr ((is_float && std::same_as<ElemT, double>) ||
+                    (!is_float && (std::same_as<ElemT, std::int32_t> ||
+                                   std::same_as<ElemT, std::int64_t>))) {
+        if (bson::detail::read_fixed_number_array(cur, arr_end, vec)) {
+          cur = arr_end;
+        } else {
+          vec.clear();
+          if constexpr (std::same_as<ElemT, std::int64_t>) {
+            if (bson::detail::read_small_int64_array(cur, arr_end, vec))
+              cur = arr_end;
+          }
+        }
+      }
+      std::size_t idx = 0;
+      while (cur < arr_end) {
+        const unsigned em = static_cast<unsigned char>(*cur++);
+        if (!bson::detail::match_array_index(cur, arr_end, idx++)) return false;
+        if constexpr (is_float) {
+          if constexpr (std::same_as<ElemT, double>) {
+            if (em != 0x01 || arr_end - cur < 8) return false;
+            vec.push_back(std::bit_cast<double>(bson::detail::load_le64(cur)));
+            cur += 8;
+          } else {
+            return false;
+          }
+        } else {
+          if (em == 0x10) {
+            if (arr_end - cur < 4) return false;
+            const auto v = static_cast<std::int64_t>(
+                std::bit_cast<std::int32_t>(bson::detail::load_le32(cur)));
+            if (!std::in_range<ElemT>(v)) return false;
+            vec.push_back(static_cast<ElemT>(v));
+            cur += 4;
+          } else if (em == 0x12) {
+            if (arr_end - cur < 8) return false;
+            const auto v =
+                std::bit_cast<std::int64_t>(bson::detail::load_le64(cur));
+            if (!std::in_range<ElemT>(v)) return false;
+            vec.push_back(static_cast<ElemT>(v));
+            cur += 8;
+          } else {
+            return false;
+          }
+        }
+      }
+      if (cur != arr_end) return false;
+      value.value() = std::move(vec);
+      p += doc_len;
+      return true;
+    }
+
+    if constexpr (decode::detail::Number<Storage>) {
+      if constexpr (std::same_as<Dec,
+                                 Pipeline<scan::detail::ScanScalar{},
+                                          decode::detail::NumberImpl<Storage>{},
+                                          store::detail::AssignImpl{}>>) {
+        if constexpr (std::integral<Storage> && !std::same_as<Storage, bool>) {
+          Storage v{};
+          if (!read_int(v)) return false;
+          value.value() = v;
+          return true;
+        } else if constexpr (std::same_as<Storage, double>) {
+          double v{};
+          if (!read_double(v)) return false;
+          value.value() = v;
+          return true;
+        }
+      }
+    }
+    if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
+                                             decode::detail::StringViewImpl{},
+                                             store::detail::AssignImpl{}>>) {
+      std::string_view sv;
+      if (!read_str(sv) || ::hosq::detail::invalid_utf8_offset(sv) != sv.size())
+        return false;
+      p += 5 + sv.size();
+      value.value() = sv;
+      return true;
+    } else if constexpr (std::same_as<Dec,
+                                      Pipeline<scan::detail::ScanScalar{},
+                                               decode::detail::BooleanImpl{},
+                                               store::detail::AssignImpl{}>>) {
+      if (marker != 0x08 || limit - p < 1 || static_cast<unsigned char>(*p) > 1)
+        return false;
+      value.value() = (*p++ != 0);
+      return true;
+    } else {
+      using Inner = Storage;
+      if constexpr (std::integral<Inner> && !std::same_as<Inner, bool>) {
+        if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
+                                                 decode::detail::TypedNumberImpl<
+                                                     Inner, false>{},
+                                                 store::detail::OnceImpl{}>>) {
+          Inner v{};
+          if (!read_int(v)) return false;
+
+          value.value() = v;
+          return true;
+        }
+      }
+      if constexpr (std::same_as<
+                        Dec,
+                        Pipeline<scan::detail::ScanScalar{},
+                                 decode::detail::TypedNumberImpl<double, true>{},
+                                 store::detail::OnceImpl{}>>) {
+        double v{};
+        if (!read_double(v)) return false;
+
+        value.value() = v;
+        return true;
+      } else if constexpr (std::same_as<
+                               Dec, Pipeline<scan::detail::ScanScalar{},
+                                             decode::detail::TypedBooleanImpl{},
+                                             store::detail::OnceImpl{}>>) {
+        if (marker != 0x08 || limit - p < 1 ||
+            static_cast<unsigned char>(*p) > 1)
+          return false;
+
+        value.value() = *p++ != 0;
+        return true;
+      } else if constexpr (std::same_as<Dec,
+                                        Pipeline<scan::detail::ScanScalar{},
+                                                 decode::detail::ScalarCodecImpl<
+                                                     std::nullptr_t>{},
+                                                 store::detail::OnceImpl{}>>) {
+        if (marker != 0x0a) return false;
+
+        value.value() = nullptr;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  template <bool SkipUnknown = true, class... Entries>
+  auto decode_projection_members(
+      std::tuple<Entries&...>& entries, Reader& reader, State& s,
+      ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool {
+    if (s.failure || s.frames.empty() ||
+        s.frames.back().end != TokenType::ObjectEnd || !s.frames.back().key)
+      return false;
+    const char* base = s.input.data();
+    const char* p = base + s.pos;
+    const std::size_t frame_limit = s.frames.back().limit;
+    const char* limit = base + frame_limit - 1;
+    unsigned marker = 0;
+    const char* elem_start = p;
+    bool ok = true;
+
+    auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
+      return std::tuple{meta::make_handler<
+          ::hosq::detail::entry_base_t<Entries>::key_literal>([&]() -> void {
+        if (seen[I]) {
+          ok = false;
+          return;
+        }
+        auto& item = std::get<I>(entries);
+        auto& val = ::hosq::detail::EntryAccess::value_elem(item);
+        using Value = std::remove_cvref_t<decltype(val)>;
+        using Ctx =
+            DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
+        if constexpr (std::is_void_v<decltype(val.decode(
+                          std::declval<Ctx&>()))>) {
+          const char* saved = p;
+          if (try_decode_local(val, marker, p, limit, s.frames.size())) {
+            seen.set(I);
+            return;
+          }
+          p = saved;
+          s.pos = static_cast<std::size_t>(p - base);
+          s.frames.back().marker = static_cast<std::uint8_t>(marker);
+          s.frames.back().key = false;
+          if (!reader.next_token(s)) {
+            ok = false;
+            return;
+          }
+          if constexpr (std::is_void_v<typename Value::storage_type>) {
+            Ctx ctx{reader, s};
+            val.decode(ctx);
+          } else {
+            Ctx ctx{val.value(), reader, s};
+            val.decode(ctx);
+          }
+          if (s.failure) {
+            ok = false;
+            return;
+          }
+          p = base + s.pos;
+          seen.set(I);
+          return;
+        }
+        ok = false;
+      })...};
+    }(std::index_sequence_for<Entries...>{});
+
+    auto commit_key = [&](std::size_t len) noexcept -> auto { p += len + 1; };
+
+    while (p < limit) {
+      elem_start = p;
+      marker = static_cast<unsigned char>(*p++);
+      if (marker == 0) {
+        s.pos = static_cast<std::size_t>(elem_start - base);
+        return false;
+      }
+      if (meta::match_terminated<'\0'>(
+              std::string_view(p, static_cast<std::size_t>(limit - p)), handlers,
+              commit_key)) {
+        if (!ok) {
+          if (!s.failure) {
+            s.pos = static_cast<std::size_t>(elem_start - base);
+            s.frames.back().key = true;
+          }
+          return false;
+        }
+      } else if constexpr (SkipUnknown) {
+        const auto* nul = static_cast<const char*>(
+            std::memchr(p, '\0', static_cast<std::size_t>(limit - p)));
+        if (!nul) {
+          s.pos = static_cast<std::size_t>(elem_start - base);
+          return false;
+        }
+        const std::string_view ktext(p, static_cast<std::size_t>(nul - p));
+        if (::hosq::detail::invalid_utf8_offset(ktext) != ktext.size()) {
+          s.pos = static_cast<std::size_t>(elem_start - base);
+          return false;
+        }
+        p = nul + 1;
+        if (!bson::detail::skip_scalar_local(marker, p, limit)) {
+          s.pos = static_cast<std::size_t>(elem_start - base);
+          return false;
+        }
+      } else {
+        s.pos = static_cast<std::size_t>(elem_start - base);
+        return false;
+      }
+    }
+    if (p == limit && *p == '\0') {
+      s.pos = frame_limit;
+      s.frames.pop_back();
+      s.token = {frame_limit - 1, 1, TokenType::ObjectEnd, 0};
+      return true;
+    }
+    s.pos = static_cast<std::size_t>(p - base);
+    return false;
+  }
+
+  template <class... Entries, class Fallback>
+  auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
+                              State& s, Fallback& fallback,
+                              std::size_t* prefix = nullptr) const -> bool {
+    if (s.failure || s.frames.empty() ||
+        s.frames.back().end != TokenType::ObjectEnd || !s.frames.back().key)
+      return false;
+    const char* base = s.input.data();
+    const char* p = base + s.pos;
+    const std::size_t frame_limit = s.frames.back().limit;
+    const char* limit = base + frame_limit - 1;
+    const std::size_t depth = s.frames.size();
+    bool ok = true;
+
+    auto step_entry = [&]<class Entry>(Entry& entry) -> bool {
+      using RawEntry = std::remove_cvref_t<Entry>;
+      if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
+        constexpr auto key = RawEntry::key_literal.view();
+        if constexpr (::hosq::detail::invalid_utf8_offset(key) == key.size()) {
+          constexpr std::size_t key_zlen = key.size() + 1;
+          if (p < limit) {
+            const char* elem_start = p;
+            const unsigned marker = static_cast<unsigned char>(*p++);
+            if (marker != 0 && std::cmp_greater_equal(limit - p, key_zlen) &&
+                std::memcmp(p, RawEntry::key_literal.data(), key_zlen) == 0) {
+              p += key_zlen;
+              auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
+              if (try_decode_local(val, marker, p, limit, depth)) {
+                if (prefix) ++*prefix;
+                return true;
+              }
+            }
+            p = elem_start;
+          }
+        }
+      }
+      s.pos = static_cast<std::size_t>(p - base);
+      s.frames.back().key = true;
+      if (!fallback(entry) || s.failure) {
+        ok = false;
+        return false;
+      }
+      p = base + s.pos;
+      return true;
+    };
+
+    (void)std::apply(
+        [&](auto&... entry) -> bool { return (step_entry(entry) && ...); },
+        entries);
+    if (!ok) return false;
+    if (p == limit && *p == '\0') {
+      s.pos = frame_limit;
+      s.frames.pop_back();
+      s.token = {frame_limit - 1, 1, TokenType::ObjectEnd, 0};
+      return true;
+    }
+    s.pos = static_cast<std::size_t>(p - base);
+    return false;
+  }
+};
+
+}  // namespace ext
+
+static_assert(ReaderConcept<bson::Reader<>>);
+
+}  // namespace hosq

@@ -12,6 +12,7 @@
 #include "hosq/mapping_value.hh"
 
 namespace {
+
 using hosq::MappingValue;
 using TextMapping = MappingValue<std::string, int>;
 static_assert(hosq::detail::IsMappingValue<TextMapping>::value);
@@ -58,7 +59,7 @@ TEST(MappingValue, PreservesInsertionOrderAndDuplicateEntries) {
 TEST(MappingValue, VectorMutationsKeepEntriesPaired) {
   TextMapping value;
   value.entries() = {{"c", 3}, {"a", 1}, {"b", 2}};
-  std::sort(value.begin(), value.end());
+  std::ranges::sort(value);
   EXPECT_EQ(value.entries(),
             (TextMapping::storage_type{{"a", 1}, {"b", 2}, {"c", 3}}));
   value.entries().erase(value.begin() + 1);
@@ -99,6 +100,7 @@ TEST(MappingValue, SupportsNonhashableNoncomparableKeysAndMoveOnlyValues) {
 
 struct NonDefaultValue {
   explicit NonDefaultValue(int v) : value(v) {}
+
   int value;
 };
 
@@ -121,4 +123,5 @@ TEST(MappingValue, CopiesIndependentEntriesAndSupportsMoveAssignment) {
   assigned = std::move(copy);
   EXPECT_EQ(assigned.entries(), (TextMapping::storage_type{{"x", 2}}));
 }
+
 }  // namespace
