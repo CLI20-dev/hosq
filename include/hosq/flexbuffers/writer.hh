@@ -15,6 +15,7 @@
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
+#include "hosq/detail/utf8.hh"
 #include "hosq/string_literal.hh"
 
 namespace hosq::flexbuffers {
@@ -132,8 +133,20 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
   }
 
   auto write_string(std::string_view value) -> bool {
-    if (!this->ready() || !this->valid_string(value) || !before_value())
+    if (!this->ready() || !check_string_size(value.size()) || !before_value())
       return false;
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
+     (defined(__x86_64__) && defined(__AVX2__)))
+    const bool is_key =
+        depth_ != 0 && frames_[depth_ - 1].map && frames_[depth_ - 1].key;
+    if (!is_key && !this->aliases_output(value)) [[likely]] {
+      return write_string_value_fused(value);
+    }
+#endif
+    if (::hosq::detail::invalid_utf8_offset(value) != value.size())
+      return this->fail(ErrorCode::invalid_utf8,
+                        "writer string must be valid UTF-8");
     if (this->aliases_output(value)) [[unlikely]] {
       const std::string copy(value);
       return write_string_unaliased(copy);
@@ -236,25 +249,25 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     const std::size_t pad = (~base_size + 1) & (w - 1);
     const std::size_t total = pad + (1 + len) * w + len;
     if (!this->room(total)) return false;
-    this->output_.resize(base_size + total);
-    char* dst = this->output_.data() + base_size;
-    if (pad != 0) {
-      std::memset(dst, 0, pad);
-      dst += pad;
-    }
-    store_le_raw(dst, len, w);
-    dst += w;
-    const std::size_t vloc = base_size + pad + w;
-    with_bit_width(bw, [&]<BitWidth Width> {
-      constexpr auto w = detail::byte_width(Width);
-      for (T value : values) {
-        store_le_raw(dst, static_cast<std::uint64_t>(value), w);
-        dst += w;
+    append_raw(total, [&](char* dst) noexcept {
+      if (pad != 0) {
+        std::memset(dst, 0, pad);
+        dst += pad;
       }
+      store_le_raw(dst, len, w);
+      dst += w;
+      with_bit_width(bw, [&]<BitWidth Width> {
+        constexpr auto ew = detail::byte_width(Width);
+        for (T value : values) {
+          store_le_raw(dst, static_cast<std::uint64_t>(value), ew);
+          dst += ew;
+        }
+      });
+      const char elem_packed = static_cast<char>(
+          detail::pack_type(std::is_signed_v<T> ? FType::Int : FType::UInt, bw));
+      if (len != 0) std::memset(dst, elem_packed, len);
     });
-    const char elem_packed = static_cast<char>(
-        detail::pack_type(std::is_signed_v<T> ? FType::Int : FType::UInt, bw));
-    if (len != 0) std::memset(dst, elem_packed, len);
+    const std::size_t vloc = base_size + pad + w;
     push_value(Value{vloc, FType::Vector, bw});
     return after_value();
   }
@@ -383,6 +396,67 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     store_le_raw(dst, cur_offset - val.u, w);
   }
 
+  template <class Fn>
+  HOSQ_ALWAYS_INLINE void append_raw(std::size_t total, Fn&& fn) {
+    const std::size_t old_size = this->output_.size();
+#if defined(__cpp_lib_string_resize_and_overwrite)
+    this->output_.resize_and_overwrite(old_size + total,
+                                       [&](char* p, std::size_t n) noexcept {
+                                         std::forward<Fn>(fn)(p + old_size);
+                                         return n;
+                                       });
+#else
+    this->output_.resize(old_size + total);
+    std::forward<Fn>(fn)(this->output_.data() + old_size);
+#endif
+  }
+
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
+     (defined(__x86_64__) && defined(__AVX2__)))
+  auto write_string_value_fused(std::string_view sv) -> bool {
+    const BitWidth bw = detail::width_u(sv.size());
+    const std::size_t w = detail::byte_width(bw);
+    const std::size_t old_size = this->output_.size();
+    const std::size_t pad = (~old_size + 1) & (w - 1);
+    const std::size_t total = pad + w + sv.size() + 1;
+    if (!this->room(total)) return false;
+    bool valid = true;
+    this->output_.resize_and_overwrite(
+        old_size + total, [&](char* p, std::size_t n) noexcept {
+          char* dst = p + old_size;
+          if (pad != 0) {
+            std::memset(dst, 0, pad);
+            dst += pad;
+          }
+          store_le_raw(dst, sv.size(), w);
+          dst += w;
+          if (!sv.empty()) {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+            constexpr std::size_t kFusedMin = 64;
+#else
+            constexpr std::size_t kFusedMin = 1024;
+#endif
+            if (sv.size() >= kFusedMin) {
+              valid = ::hosq::detail::copy_valid_long_binary_utf8(sv, dst);
+            } else {
+              valid = ::hosq::detail::valid_binary_owned_utf8(sv);
+              if (valid) std::memcpy(dst, sv.data(), sv.size());
+            }
+            if (!valid) return old_size;
+          }
+          dst[sv.size()] = '\0';
+          return n;
+        });
+    if (!valid) [[unlikely]]
+      return this->fail(ErrorCode::invalid_utf8,
+                        "writer string must be valid UTF-8");
+    const std::size_t start = old_size + pad + w;
+    push_value(Value{start, FType::String, bw});
+    return after_value();
+  }
+#endif
+
   auto write_string_unaliased(std::string_view sv) -> bool {
     if (depth_ != 0 && frames_[depth_ - 1].map && frames_[depth_ - 1].key) {
       if (sv.find('\0') != std::string_view::npos)
@@ -414,15 +488,15 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     const std::size_t total = pad + w + sv.size() + 1;
     if (!this->room(total)) return false;
     const std::size_t old_size = this->output_.size();
-    this->output_.resize(old_size + total);
-    char* dst = this->output_.data() + old_size;
-    if (pad != 0) std::memset(dst, 0, pad);
-    dst += pad;
-    store_le_raw(dst, sv.size(), w);
-    dst += w;
+    append_raw(total, [&](char* dst) noexcept {
+      if (pad != 0) std::memset(dst, 0, pad);
+      dst += pad;
+      store_le_raw(dst, sv.size(), w);
+      dst += w;
+      if (!sv.empty()) std::memcpy(dst, sv.data(), sv.size());
+      dst[sv.size()] = '\0';
+    });
     const std::size_t start = old_size + pad + w;
-    if (!sv.empty()) std::memcpy(dst, sv.data(), sv.size());
-    dst[sv.size()] = '\0';
     push_value(Value{start, FType::String, bw});
     return after_value();
   }
@@ -482,41 +556,42 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
     const std::size_t pad = (~base_size + 1) & (w - 1);
     const std::size_t total = pad + (prefix_elems + len) * w + (typed ? 0 : len);
     if (!this->room(total)) return false;
-    this->output_.resize(base_size + total);
-    char* dst = this->output_.data() + base_size;
-    std::size_t cur = base_size;
-    if (pad != 0) {
-      std::memset(dst, 0, pad);
-      dst += pad;
-      cur += pad;
-    }
-    if (keys) {
-      write_any_raw(dst, cur, *keys, bw, w);
-      dst += w;
-      cur += w;
-      store_le_raw(dst, detail::byte_width(keys->min_bit_width), w);
-      dst += w;
-      cur += w;
-    }
-    if (!fixed) {
-      store_le_raw(dst, len, w);
-      dst += w;
-      cur += w;
-    }
-    const std::size_t vloc = cur;
-    with_bit_width(bw, [&]<BitWidth Width> {
-      constexpr auto w = detail::byte_width(Width);
-      for (std::size_t i = 0; i < len; ++i) {
-        write_any_raw(dst, cur, stack_[start + i * step], Width, w);
+    std::size_t vloc = 0;
+    append_raw(total, [&](char* dst) noexcept {
+      std::size_t cur = base_size;
+      if (pad != 0) {
+        std::memset(dst, 0, pad);
+        dst += pad;
+        cur += pad;
+      }
+      if (keys) {
+        write_any_raw(dst, cur, *keys, bw, w);
+        dst += w;
+        cur += w;
+        store_le_raw(dst, detail::byte_width(keys->min_bit_width), w);
         dst += w;
         cur += w;
       }
-    });
-    if (!typed) {
-      for (std::size_t i = 0; i < len; ++i) {
-        *dst++ = static_cast<char>(stack_[start + i * step].packed_type(bw));
+      if (!fixed) {
+        store_le_raw(dst, len, w);
+        dst += w;
+        cur += w;
       }
-    }
+      vloc = cur;
+      with_bit_width(bw, [&]<BitWidth Width> {
+        constexpr auto ew = detail::byte_width(Width);
+        for (std::size_t i = 0; i < len; ++i) {
+          write_any_raw(dst, cur, stack_[start + i * step], Width, ew);
+          dst += ew;
+          cur += ew;
+        }
+      });
+      if (!typed) {
+        for (std::size_t i = 0; i < len; ++i) {
+          *dst++ = static_cast<char>(stack_[start + i * step].packed_type(bw));
+        }
+      }
+    });
     const FType vtype = keys    ? FType::Map
                         : typed ? FType::VectorKey
                                 : FType::Vector;
