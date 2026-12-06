@@ -12,33 +12,33 @@ namespace {
 using namespace hosq;
 using Number =
     Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>;
-struct Ordered {
-  static constexpr auto key_order = hosq::key_order::fixed;
+struct Named {
   Entry<hosq::Key<"id">, Number> id;
   Entry<hosq::Key<"count">, Number> count;
 };
 template <class R>
 class ConstEntryTest : public test::RuntimeReaderTest<R> {};
 TYPED_TEST_SUITE(ConstEntryTest, test::RuntimeReaderTypes);
-TYPED_TEST(ConstEntryTest, OrderedConstantsAndQuotedNumbers) {
+TYPED_TEST(ConstEntryTest, NamedConstantsAndQuotedNumbers) {
   for (auto input :
-       {R"({"id":12,"count":34})", R"({ "id" : "12", "count" : 34 })"}) {
-    Ordered out;
+       {R"({"id":12,"count":34})", R"({ "id" : "12", "count" : 34 })",
+        R"({"count":34,"id":12})"}) {
+    Named out;
     ASSERT_TRUE(decode_into<TypeParam>(out, input).is_ok());
     EXPECT_EQ(*out.id, 12);
     EXPECT_EQ(*out.count, 34);
   }
 }
 TYPED_TEST(ConstEntryTest, RejectsWrongKeysMissingValuesAndTruncation) {
-  for (auto input : {R"({"idx":12,"count":34})", R"({"count":12,"id":34})",
-                     R"({"id":12})", R"({"id":12,"count":})",
-                     R"({"id" 12,"count":34})", R"({"id":12 "count":34})"}) {
-    Ordered out;
+  for (auto input :
+       {R"({"idx":12,"count":34})", R"({"id":12})", R"({"id":12,"count":})",
+        R"({"id" 12,"count":34})", R"({"id":12 "count":34})"}) {
+    Named out;
     EXPECT_FALSE(decode_into<TypeParam>(out, input).is_ok()) << input;
   }
   const std::string input = R"({"id":12,"count":34})";
   for (std::size_t n = 0; n < input.size(); ++n) {
-    Ordered out;
+    Named out;
     EXPECT_FALSE(
         decode_into<TypeParam>(out, std::string_view(input.data(), n)).is_ok())
         << n;
@@ -94,7 +94,7 @@ TEST(ConstEntryProbe, BoundedInputAtGuardPage) {
   for (std::size_t n = 0; n <= input.size(); ++n) {
     char* begin = memory + page - n;
     std::memcpy(begin, input.data(), n);
-    Ordered out;
+    Named out;
     EXPECT_EQ(
         decode_into<json::FastReader<>>(out, std::string_view(begin, n)).is_ok(),
         n == input.size());

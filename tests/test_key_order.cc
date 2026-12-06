@@ -30,20 +30,12 @@ struct Record {
   t::String<"note", t::allow_missing> note;
 };
 
-struct Fixed {
-  static constexpr auto key_order = hosq::key_order::fixed;
+struct IdThenName {
   t::Int64<"id"> id;
   t::String<"name"> name;
 };
 
-struct ReverseFixed {
-  static constexpr auto key_order = hosq::key_order::fixed;
-  t::String<"name"> name;
-  t::Int64<"id"> id;
-};
-
-struct FixedWithOptional {
-  static constexpr auto key_order = hosq::key_order::fixed;
+struct OptionalMiddle {
   t::Int64<"id"> id;
   t::String<"note", t::allow_missing> note;
   t::String<"name"> name;
@@ -51,7 +43,7 @@ struct FixedWithOptional {
 
 template <class R, class W>
 void CheckObjectContract() {
-  Fixed source;
+  IdThenName source;
   *source.id = 4;
   *source.name = "Tokyo";
   std::string wire;
@@ -65,11 +57,7 @@ void CheckObjectContract() {
   EXPECT_EQ(*unordered.name, "Tokyo");
   EXPECT_FALSE(unordered.note->has_value());
 
-  struct OptionalMiddle {
-    t::Int64<"id"> id;
-    t::String<"note", t::allow_missing> note;
-    t::String<"name"> name;
-  } prefix;
+  OptionalMiddle prefix;
   // The input matches the initial field, then skips the optional field.
   // Resuming dispatch must not read id a second time (store::once).
   const auto prefix_read = hosq::parse<R>(prefix, wire);
@@ -78,11 +66,11 @@ void CheckObjectContract() {
   EXPECT_EQ(*prefix.name, "Tokyo");
   EXPECT_FALSE(prefix.note->has_value());
 
-  Fixed fixed;
-  const auto read_fixed = hosq::parse<R>(fixed, wire);
-  ASSERT_FALSE(read_fixed) << read_fixed.detail;
-  ReverseFixed wrong_order;
-  EXPECT_TRUE(hosq::parse<R>(wrong_order, wire));
+  IdThenName same_schema;
+  const auto read_same = hosq::parse<R>(same_schema, wire);
+  ASSERT_FALSE(read_same) << read_same.detail;
+  EXPECT_EQ(*same_schema.id, 4);
+  EXPECT_EQ(*same_schema.name, "Tokyo");
 
   struct Partial {
     t::String<"name"> name;
@@ -133,14 +121,17 @@ TEST(KeyOrder, Yaml) {
 
 TEST(KeyOrder, OptionalAndEscapedAliases) {
   using Reader = hosq::json::Reader<>;
-  FixedWithOptional absent;
-  EXPECT_FALSE(hosq::parse<Reader>(absent, R"({"id":5,"name":"N"})"));
-  FixedWithOptional present;
-  EXPECT_FALSE(
-      hosq::parse<Reader>(present, R"({"id":5,"note":"detail","name":"N"})"));
-  FixedWithOptional misplaced;
-  EXPECT_TRUE(
-      hosq::parse<Reader>(misplaced, R"({"id":5,"name":"N","note":"detail"})"));
+  OptionalMiddle absent;
+  ASSERT_FALSE(hosq::parse<Reader>(absent, R"({"id":5,"name":"N"})"));
+  EXPECT_FALSE(absent.note->has_value());
+  for (const auto wire : {R"({"id":5,"note":"detail","name":"N"})",
+                          R"({"id":5,"name":"N","note":"detail"})"}) {
+    OptionalMiddle present;
+    ASSERT_FALSE(hosq::parse<Reader>(present, wire));
+    EXPECT_EQ(*present.id, 5);
+    EXPECT_EQ(*present.name, "N");
+    EXPECT_EQ(*present.note, "detail");
+  }
 
   struct Aliased {
     t::Int64<"id", t::alias<"i">> id;

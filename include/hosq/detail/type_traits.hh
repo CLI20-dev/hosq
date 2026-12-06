@@ -6,10 +6,6 @@
 #include "hosq/detail/as_tuple.hh"
 #include "hosq/fwd.hh"
 
-namespace hosq {
-enum class key_order { any, fixed };
-}
-
 namespace hosq::detail {
 
 /// Always-false helper for static_assert inside unreachable `constexpr if`
@@ -165,15 +161,6 @@ concept AsNamedEntryTupleT = requires(T& t) {
   requires NamedEntryTuple<
       std::remove_cvref_t<decltype(hosq::detail::as_tuple(t))>>::value;
 };
-
-template <class T>
-inline constexpr bool fixed_key_order_v = [] {
-  if constexpr (requires {
-                  std::bool_constant<(T::key_order == key_order::fixed)>{};
-                })
-    return T::key_order == key_order::fixed;
-  return false;
-}();
 
 // ----------------------------------------------------------------------
 // TryElemTuple

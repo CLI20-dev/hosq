@@ -324,7 +324,7 @@ class Decoder<R> {
   }
 
   template <detail::AsEntryTupleT T>
-    requires(!detail::AsNamedEntryTupleT<T> || detail::fixed_key_order_v<T>)
+    requires(!detail::AsNamedEntryTupleT<T>)
   [[nodiscard]]
   static HOSQ_ALWAYS_INLINE auto decode_impl(T& t, reader_type& reader,
                                              reader_state_type& reader_state)
@@ -418,28 +418,13 @@ class Decoder<R> {
                       meta::make_handler<std::get<A>(aliases)>(fn)...};
   }
 
-  template <bool Fixed, class Tuple, std::size_t... I>
+  template <class Tuple, std::size_t... I>
   [[gnu::noinline]] static auto read_named_members(
       Tuple& fields, reader_type& reader, reader_state_type& state,
       std::bitset<sizeof...(I)>& seen, std::index_sequence<I...>)
       -> detail::ErrorState {
     constexpr auto index = std::index_sequence<I...>{};
-    [[maybe_unused]] std::size_t next_index = 0;
     auto read_field = [&]<std::size_t J>() {
-      if constexpr (Fixed) {
-        // Optional members can be skipped, but present members must still
-        // be in declaration order.
-        if (J < next_index) {
-          detail::report_reader_error(
-              reader, state,
-              detail::ErrorInfo{
-                  .code = ErrorCode::unknown_member,
-                  .offset = reader.current_token(state).offset,
-                  .detail = "object member is out of declaration order"});
-          return;
-        }
-        next_index = J + 1;
-      }
       auto& value = detail::EntryAccess::value_elem(std::get<J>(fields));
       if constexpr (requires {
                       ext::EntryInput<R>{}.decode_named_match(value, reader,
@@ -493,7 +478,7 @@ class Decoder<R> {
     }
   }
 
-  template <bool Fixed, class Fields>
+  template <class Fields>
   static HOSQ_ALWAYS_INLINE auto read_named_remainder(Fields& fields,
                                                       reader_type& reader,
                                                       reader_state_type& state,
@@ -504,7 +489,7 @@ class Decoder<R> {
     std::bitset<count> seen;
     for (std::size_t i = 0; i < prefix; ++i) seen.set(i);
     auto mark = [&](std::size_t member) { seen.set(member); };
-    if constexpr (!Fixed && !detail::tuple_has_aliases_v<Fields> && requires {
+    if constexpr (!detail::tuple_has_aliases_v<Fields> && requires {
                     {
                       ext::EntryInput<R>{}
                           .template decode_projection_members<false>(
@@ -517,7 +502,7 @@ class Decoder<R> {
       if (const auto error = detail::reader_error(reader, state); error)
         return error;
     }
-    return read_named_members<Fixed>(fields, reader, state, seen, index);
+    return read_named_members(fields, reader, state, seen, index);
   }
 
   template <class Fields>
@@ -526,11 +511,10 @@ class Decoder<R> {
                                                   reader_state_type& state,
                                                   std::size_t prefix)
       -> detail::ErrorState {
-    return read_named_remainder<false>(fields, reader, state, prefix);
+    return read_named_remainder(fields, reader, state, prefix);
   }
 
   template <detail::AsNamedEntryTupleT T>
-    requires(!detail::fixed_key_order_v<T> || !detail::AsEntryTupleT<T>)
   [[nodiscard]] static HOSQ_ALWAYS_INLINE auto decode_impl(
       T& object, reader_type& reader, reader_state_type& state)
       -> detail::ErrorState {
@@ -543,12 +527,11 @@ class Decoder<R> {
                             .detail = "expected object for named fields"});
     auto fields = detail::as_tuple(object);
     using Fields = decltype(fields);
-    // A known ordered prefix is valid even for a schema that permits any
-    // order. Process that prefix directly and dispatch only the rest by key.
+    // Read the declaration-order prefix directly. Dispatch the remaining
+    // fields by key on the first mismatch, without revisiting decoded values.
     std::size_t prefix = 0;
     auto stop_at_miss = [](auto&) { return false; };
-    if constexpr (!detail::fixed_key_order_v<T> &&
-                  !detail::tuple_has_aliases_v<Fields> && requires {
+    if constexpr (!detail::tuple_has_aliases_v<Fields> && requires {
                     ext::EntryInput<R>{}.decode_ordered_entries(
                         fields, reader, state, stop_at_miss, &prefix);
                   }) {
@@ -558,8 +541,7 @@ class Decoder<R> {
       // Keep the unordered matcher out of the ordered object's hot code.
       return read_named_suffix(fields, reader, state, prefix);
     } else {
-      return read_named_remainder<detail::fixed_key_order_v<T>>(fields, reader,
-                                                                state, 0);
+      return read_named_remainder(fields, reader, state, 0);
     }
   }
 
