@@ -9,11 +9,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(CXX_HOSQ_ENABLE_TEST "Enable building tests" OFF)
 
-option(CXX_HOSQ_ENABLE_CLANG_TIDY "Enable clang-tidy checks" OFF)
-if(CXX_HOSQ_ENABLE_CLANG_TIDY)
-  find_program(CLANG_TIDY_EXE REQUIRED NAMES "clang-tidy")
-  set(CMAKE_CXX_CLANG_TIDY "${CLANG_TIDY_EXE}")
-endif()
+option(CXX_HOSQ_ENABLE_CLANG_TIDY "Run the required clang-tidy checks in the default build" OFF)
 
 option(CXX_HOSQ_ENABLE_SANITIZERS "Enable address and undefined behavior sanitizers" OFF)
 if(CXX_HOSQ_ENABLE_SANITIZERS)
@@ -108,4 +104,28 @@ install(
 if(CXX_HOSQ_ENABLE_TEST)
   enable_testing()
   add_subdirectory(tests)
+endif()
+
+if(CXX_HOSQ_ENABLE_TEST OR CXX_HOSQ_ENABLE_CLANG_TIDY)
+  # Include headers even when no test has instantiated their backend yet.
+  set(tidy_includes "")
+  foreach(header IN LISTS HOSQ_PUBLIC_HEADERS)
+    file(RELATIVE_PATH path "${PROJECT_SOURCE_DIR}/include" "${header}")
+    if(NOT path MATCHES "^hosq/third_party/")
+      string(APPEND tidy_includes "#include <${path}>\n")
+    endif()
+  endforeach()
+  set(tidy_source "${PROJECT_BINARY_DIR}/hosq_tidy_headers.cc")
+  file(GENERATE OUTPUT "${tidy_source}" CONTENT "${tidy_includes}")
+  add_library(hosq_tidy_headers OBJECT EXCLUDE_FROM_ALL "${tidy_source}")
+  target_link_libraries(hosq_tidy_headers PRIVATE hosq)
+
+  if(CXX_HOSQ_ENABLE_CLANG_TIDY)
+    set(tidy_default ALL)
+  endif()
+  add_custom_target(clang-tidy ${tidy_default}
+    COMMAND run-clang-tidy -p "${PROJECT_BINARY_DIR}"
+      "-config-file=${PROJECT_SOURCE_DIR}/.clang-tidy"
+      "/hosq_tidy_headers[.]cc$" "${PROJECT_SOURCE_DIR}/tests/"
+    VERBATIM USES_TERMINAL)
 endif()

@@ -20,6 +20,8 @@ jobs:
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
       - name: Check formatting
         run: nix fmt -- --ci
+      - name: Run clang-tidy
+        run: nix run .#build -- --target clang-tidy
       - name: Run pinned format corpora and interoperability checks
         run: nix build --no-link -L .#checks.x86_64-linux.format-conformance
 
