@@ -602,7 +602,7 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
   using Reader = cbor::Reader<N, StorageMode>;
   using State = typename Reader::state_type;
 
-  template <class Value>
+  template <bool ShortArrayScratch = false, class Value>
   static HOSQ_ALWAYS_INLINE auto try_decode_local(Value& value,
                                                   const unsigned char*& p,
                                                   const unsigned char* end,
@@ -642,6 +642,31 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
       std::uint64_t len = 0;
       if (!cbor::detail::read_arg(cur, end, ai, len)) return false;
       if (len > static_cast<std::uint64_t>(end - cur)) return false;
+      // Inline-length arrays fit in bounded stack storage. Validate before
+      // constructing the vector so no element is initialized and overwritten.
+      if constexpr (ShortArrayScratch &&
+                    ((is_float && std::same_as<ElemT, double>) ||
+                     (!is_float && std::integral<ElemT>))) {
+        if (ai < 24u) {
+          std::array<ElemT, 23> decoded;
+          auto* const stop = decoded.data() + static_cast<std::size_t>(len);
+          for (auto* out = decoded.data(); out != stop; ++out) {
+            if constexpr (is_float) {
+              if (!cbor::detail::read_double_local(cur, end, *out)) return false;
+            } else {
+              if (!cbor::detail::read_int_local(cur, end, *out)) return false;
+            }
+          }
+          if constexpr (ArrayInfo::is_once) {
+            if (value.value().has_value()) return false;
+            value.value().emplace(decoded.data(), stop);
+          } else {
+            value.value() = std::vector<ElemT>(decoded.data(), stop);
+          }
+          p = cur;
+          return true;
+        }
+      }
       // A definite array has proven capacity: decode into the sized scratch
       // vector without a push_back capacity branch for every scalar.
       std::vector<ElemT> vec(static_cast<std::size_t>(len));
@@ -745,6 +770,21 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
     return false;
   }
 
+  template <class Ctx, class Value>
+  static HOSQ_COLD_NOINLINE auto decode_projected_value(Value& val,
+                                                        Reader& reader, State& s)
+      -> bool {
+    if (!reader.next_token(s)) return false;
+    if constexpr (std::is_void_v<typename Value::storage_type>) {
+      Ctx ctx{reader, s};
+      val.decode(ctx);
+    } else {
+      Ctx ctx{val.value(), reader, s};
+      val.decode(ctx);
+    }
+    return !s.failure;
+  }
+
   template <bool SkipUnknown = true, class... Entries,
             class Mark = meta::detail::no_commit>
   auto decode_projection_members(std::tuple<Entries&...>& entries,
@@ -762,7 +802,8 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
 
     auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
       return std::tuple{meta::make_handler<
-          ::hosq::detail::entry_base_t<Entries>::key_literal>([&]() -> void {
+          ::hosq::detail::entry_base_t<Entries>::key_literal>(
+          [&]() HOSQ_ALWAYS_INLINE_ATTR -> void {
         auto& item = std::get<I>(entries);
         auto& val = ::hosq::detail::EntryAccess::value_elem(item);
         using Value = std::remove_cvref_t<decltype(val)>;
@@ -771,25 +812,14 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
         if constexpr (std::is_void_v<decltype(val.decode(
                           std::declval<Ctx&>()))>) {
           const auto* saved = p;
-          if (try_decode_local(val, p, end, s.frames.size())) {
+          if (try_decode_local<true>(val, p, end, s.frames.size())) {
             mark(I);
             return;
           }
           p = saved;
           s.pos = static_cast<std::size_t>(p - base);
           s.frames.back().set_remaining(rem + 1);
-          if (!reader.next_token(s)) {
-            ok = false;
-            return;
-          }
-          if constexpr (std::is_void_v<typename Value::storage_type>) {
-            Ctx ctx{reader, s};
-            val.decode(ctx);
-          } else {
-            Ctx ctx{val.value(), reader, s};
-            val.decode(ctx);
-          }
-          if (s.failure) {
+          if (!decode_projected_value<Ctx>(val, reader, s)) {
             ok = false;
             return;
           }
