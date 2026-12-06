@@ -440,8 +440,17 @@ class Decoder<R> {
         }
         next_index = J + 1;
       }
-      if (!hosq::next_token<Expect::member_value>(reader, state)) return;
       auto& value = detail::EntryAccess::value_elem(std::get<J>(fields));
+      if constexpr (requires {
+                      ext::EntryInput<R>{}.decode_named_match(value, reader,
+                                                              state);
+                    }) {
+        if (ext::EntryInput<R>{}.decode_named_match(value, reader, state)) {
+          if (!detail::reader_error(reader, state)) seen.set(J);
+          return;
+        }
+      }
+      if (!hosq::next_token<Expect::member_value>(reader, state)) return;
       auto context = make_decode_context(value, reader, state);
       if (!detail::invoke_required_decode(value, context)) seen.set(J);
     };

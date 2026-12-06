@@ -2410,7 +2410,8 @@ struct EntryInput<yaml::Reader<N>> {
 
   template <class... Entries, class Fallback>
   auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
-                              State& s, Fallback& fallback) const -> bool {
+                              State& s, Fallback& fallback,
+                              std::size_t* prefix = nullptr) const -> bool {
     if (s.failure || !s.aliases.empty() || s.current >= s.events.size() ||
         s.events[s.current].token.type != TokenType::ObjectBegin) {
       (void)std::apply(
@@ -2442,6 +2443,7 @@ struct EntryInput<yaml::Reader<N>> {
               auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
               if (try_decode_local(val, s, val_cur, obj_end)) {
                 cur = val_cur;
+                if (prefix) ++*prefix;
                 return true;
               }
             }
