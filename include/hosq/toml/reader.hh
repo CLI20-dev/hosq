@@ -8,9 +8,11 @@
 #include <utility>
 #include <vector>
 
+#include "hosq/decode_outcome.hh"
 #include "hosq/detail/native_reader.hh"
 #include "hosq/detail/number_parse.hh"
 #include "hosq/detail/temporal.hh"
+#include "hosq/entry.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
@@ -299,7 +301,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
               : s.input.substr(s.token.offset, s.token.length);
       return true;
     }
-    const auto start = s.flat.active ? s.flat.value_start : [&]() -> std::size_t {
+    const auto start =
+        s.flat.active ? s.flat.value_start : [&]() -> std::size_t {
       return s.nodes[s.current].is_member ? s.member_data(s.current).source
                                           : s.nodes[s.current].payload;
     }();
@@ -360,7 +363,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     const auto start =
         s.flat.active ? s.flat.value_start : s.nodes[s.current].payload;
     string_codec::Cursor cursor{s.input, start};
-    if (!string_codec::parse(cursor, &output)) {
+    if (!string_codec::try_basic_string(cursor, &output) &&
+        !string_codec::parse(cursor, &output)) {
       output.clear();
       detail::report_reader_error(*this, s, cursor.failure);
       return false;
@@ -403,8 +407,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   // to expose borrowed raw key/value bytes, consistent with the JSON API.
   template <class Scan, class Deferred, StringLiteral... Keys, class... Fns>
   auto match_const_key(state_type& s,
-                       std::tuple<meta::Handler<Keys, Fns>...>& handlers,
-                       Scan&&, Deferred) const -> bool {
+                       std::tuple<meta::Handler<Keys, Fns>...>& handlers, Scan&&,
+                       Deferred) const -> bool {
     using Metadata = meta::detail::key_metadata<Keys...>;
     if (s.flat.active) {
       if (!s.flat.is_key || s.token.type != TokenType::Scalar) return false;
@@ -764,8 +768,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
 
   template <class Result>
-  static HOSQ_ALWAYS_INLINE auto read_inline_numbers(
-      state_type& state, Result& out) -> bool {
+  static HOSQ_ALWAYS_INLINE auto read_inline_numbers(state_type& state,
+                                                     Result& out) -> bool {
     using T = typename Result::value_type;
     const auto input = state.input;
     const char* p = input.data() + state.pos;
@@ -784,7 +788,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       if constexpr (std::floating_point<T>) {
         double number;
         if (!plain_real(p, end, number, parsed_end) ||
-            !decode::detail::lossless_float(number, val)) return false;
+            !decode::detail::lossless_float(number, val))
+          return false;
       } else {
         if (!try_parse_local_typed_integer(p, end, input, val, parsed_end))
           return false;
@@ -854,7 +859,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   }
 
  public:
-  struct InlineKey { std::size_t start, value, index; };
+  struct InlineKey {
+    std::size_t start, value, index;
+  };
   template <StringLiteral Key>
   static auto inline_key(state_type& s, InlineKey& out) -> bool {
     constexpr auto plain = [] {
@@ -1000,8 +1007,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 
  private:
   static constexpr auto bare_stream_key_char(unsigned char c) -> bool {
-    return ((c | 0x20U) - 'a' <= 'z' - 'a') ||
-           (c - 0U - '0' <= 9) || c == '_' || c == '-';
+    return ((c | 0x20U) - 'a' <= 'z' - 'a') || (c - 0U - '0' <= 9) || c == '_' ||
+           c == '-';
   }
 
   static auto flat_key(state_type& s) -> std::string_view {
@@ -1094,7 +1101,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     const char* mark = digits;
     while (mark != end && static_cast<unsigned>(*mark - '0') <= 9) ++mark;
     if (mark == digits || mark == end ||
-        (*mark != '.' && *mark != 'e' && *mark != 'E')) return false;
+        (*mark != '.' && *mark != 'e' && *mark != 'E'))
+      return false;
     if (*first == '+') ++first;
     const auto result = fast_float::from_chars(first, end, number,
                                                fast_float::chars_format::json);
@@ -1104,7 +1112,10 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       return true;
     }
 #else
-    (void)first; (void)end; (void)number; (void)next;
+    (void)first;
+    (void)end;
+    (void)number;
+    (void)next;
 #endif
     return false;
   }
@@ -1218,8 +1229,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
     if (root)
       s.flat.next_is_group = lookup != nullptr
-                                ? index == s.stream_collection_index
-                                : key == s.stream_collection_key;
+                                 ? index == s.stream_collection_index
+                                 : key == s.stream_collection_key;
     return true;
   }
 
@@ -1234,8 +1245,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   // intermediate cursor positions or crossing the general whitespace scanner.
   // A nonmatch lets the ordinary reader supply full syntax and diagnostics.
   HOSQ_ALWAYS_INLINE static auto flat_stream_assignment(state_type& s,
-                                                         std::size_t pos,
-                                                         bool root) -> bool {
+                                                        std::size_t pos,
+                                                        bool root) -> bool {
     const auto in = s.input;
     auto start = advance_horizontal(in, pos);
     const auto quote = s.flat.allow_quoted_keys && start < in.size() &&
@@ -1500,7 +1511,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
     auto& idx = s.child_indices[table.child_index];
     idx.assign(buckets, absent);
-    for (auto id = table.first_child; id != absent; id = s.nodes[id].next_sibling)
+    for (auto id = table.first_child; id != absent;
+         id = s.nodes[id].next_sibling)
       index_insert(s, idx, id);
   }
   static auto member(const state_type& s, std::size_t object,
@@ -1636,7 +1648,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       object = table_child(s, object, path[i], true);
       if (object == absent) return false;
     }
-    if (s.container(object).sealed || member(s, object, path.back().name) != absent)
+    if (s.container(object).sealed ||
+        member(s, object, path.back().name) != absent)
       return fail(s, ErrorCode::duplicate_member, "duplicate TOML key");
     attach(s, object, path.back(), value);
     return true;
@@ -1706,7 +1719,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   static auto string(state_type& s, std::string* decoded = nullptr,
                      bool is_key = false, bool* verbatim = nullptr) -> bool {
     string_codec::Cursor cursor{s.input, s.pos};
-    const bool valid = string_codec::parse(cursor, decoded, is_key);
+    const bool valid = string_codec::try_basic_string(cursor, decoded) ||
+                       string_codec::parse(cursor, decoded, is_key);
     s.pos = cursor.pos;
     if (!valid) return fail(s, cursor.failure.code, cursor.failure.detail);
     if (verbatim != nullptr) *verbatim = cursor.verbatim;
@@ -1894,8 +1908,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       if (raw.size() == 10 && raw[4] == '-' && raw[7] == '-' && at(s, ' ') &&
           s.input.size() - s.pos >= 9 && s.input[s.pos + 3] == ':') {
         ++s.pos;
-        while (s.pos < s.input.size() &&
-               !scalar_delimiter(s.input[s.pos]))
+        while (s.pos < s.input.size() && !scalar_delimiter(s.input[s.pos]))
           ++s.pos;
         raw = s.input.substr(start, s.pos - start);
       }
@@ -2310,8 +2323,10 @@ struct EntryInput<toml::Reader<N>> {
     return selected || (legacy && reader.prepare_flat_document(s, in));
   }
   template <StringLiteral Key, class Value>
-    requires(detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>::value)
-  auto decode(Value& value, Reader& reader, typename Reader::state_type& s) const -> bool {
+    requires(
+        detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>::value)
+  auto decode(Value& value, Reader& reader, typename Reader::state_type& s) const
+      -> bool {
     using Info =
         detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>;
     if constexpr (Info::is_once)
