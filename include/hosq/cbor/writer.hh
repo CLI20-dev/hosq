@@ -206,20 +206,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
         char* const begin = buf_.data() + buf_len_;
         char* cursor = begin;
         for (T value : values.first(count)) {
-          auto [major, arg] = integer_head(value);
-          if constexpr (sizeof(T) >= 2) {
-            // Keep shortest-form encoding: arguments in this interval
-            // occupy exactly two bytes after the head.
-            constexpr std::uint64_t min_arg = 0x100;
-            constexpr std::uint64_t max_arg = 0xffff;
-            if (arg - min_arg <= max_arg - min_arg) {
-              cursor[0] = static_cast<char>((major << 5) | 25u);
-              detail::store_be(cursor + 1, static_cast<std::uint16_t>(arg));
-              cursor += 3;
-              continue;
-            }
-          }
-          cursor += encode_head(cursor, major, arg);
+          cursor += encode_int9(cursor, value);
         }
         buf_len_ += static_cast<std::size_t>(cursor - begin);
         values = values.subspan(count);
@@ -257,7 +244,6 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
  private:
   friend struct ::hosq::detail::binary_record::Cursor<Writer>;
   friend Base;
-
 
   HOSQ_ALWAYS_INLINE auto logical_size() const noexcept -> std::size_t {
     return this->output_.size() + buf_len_;
@@ -346,6 +332,32 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
       len = 9;
     }
     return len;
+  }
+
+  // Branchless multi-byte integer encoding for 64-bit values into a buffer
+  // with >= 9 writable bytes. Narrower types keep the compact branching path.
+  template <std::integral T>
+  HOSQ_ALWAYS_INLINE static auto encode_int9(char* buf, T value) noexcept
+      -> std::size_t {
+    const auto [major, arg] = integer_head(value);
+    if constexpr (sizeof(T) == 8 && std::endian::native == std::endian::little) {
+      const unsigned base = major << 5;
+      if (arg <= 23ULL) {
+        buf[0] = static_cast<char>(base | static_cast<unsigned>(arg));
+        return 1u;
+      }
+      const unsigned k = static_cast<unsigned>(arg > 0xffULL) +
+                         static_cast<unsigned>(arg > 0xffffULL) +
+                         static_cast<unsigned>(arg > 0xffffffffULL);
+      const unsigned n = 1u << k;
+      buf[0] = static_cast<char>(base | (24u + k));
+      const std::uint64_t payload =
+          ::hosq::detail::wire_integer::reverse(arg) >> (64u - 8u * n);
+      std::memcpy(buf + 1, &payload, 8);
+      return 1u + n;
+    } else {
+      return encode_head(buf, major, arg);
+    }
   }
 
   template <std::integral T>
