@@ -846,7 +846,8 @@ struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
 
   template <class... Entries, class Fallback>
   auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
-                              State& s, Fallback& fallback) const -> bool {
+                              State& s, Fallback& fallback,
+                              std::size_t* prefix = nullptr) const -> bool {
     if (s.failure || s.flex_frames.empty() ||
         s.flex_frames.back().end != TokenType::ObjectEnd ||
         !s.flex_frames.back().key_phase)
@@ -878,6 +879,7 @@ struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
             if (try_decode_local(val, base, size, elem_pos, frame.elem_width,
                                  packed, depth)) {
               ++idx;
+              if (prefix) ++*prefix;
               return true;
             }
           }
