@@ -1,5 +1,11 @@
 #pragma once
 
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+#include <arm_neon.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
+#endif
+
 #include <algorithm>
 #include <bit>
 #include <charconv>
@@ -201,6 +207,21 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     s.input = in;
     const std::size_t n = in.size();
     const char* data = in.data();
+    if (!::hosq::detail::valid_yaml_utf8_simd(in)) {
+      if (!validate_stream_scalar(s, in)) return;
+    }
+    if (n >= 3 && static_cast<unsigned char>(data[0]) == 0xEF &&
+        static_cast<unsigned char>(data[1]) == 0xBB &&
+        static_cast<unsigned char>(data[2]) == 0xBF) {
+      s.pos = 3;
+    }
+  }
+
+ private:
+  HOSQ_COLD_NOINLINE static auto validate_stream_scalar(state_type& s,
+                                                        input_type in) -> bool {
+    const std::size_t n = in.size();
+    const char* data = in.data();
     std::size_t i = 0;
     std::size_t first_ctrl = n;
     while (i < n) {
@@ -243,19 +264,19 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       } else {
         s.failure = ::hosq::detail::ErrorInfo{ErrorCode::invalid_utf8, start,
                                               "invalid YAML UTF-8"};
-        return;
+        return false;
       }
       if (need_bytes > n - i) {
         s.failure = ::hosq::detail::ErrorInfo{ErrorCode::invalid_utf8, start,
                                               "invalid YAML UTF-8"};
-        return;
+        return false;
       }
       for (unsigned j = 0; j < need_bytes; ++j) {
         const unsigned b = static_cast<unsigned char>(data[i++]);
         if ((b & 0xc0u) != 0x80u) {
           s.failure = ::hosq::detail::ErrorInfo{ErrorCode::invalid_utf8, i - 1,
                                                 "invalid YAML UTF-8"};
-          return;
+          return false;
         }
         code = (code << 6) | (b & 63u);
       }
@@ -263,22 +284,19 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
           (code >= 0xd800u && code <= 0xdfffu)) {
         s.failure = ::hosq::detail::ErrorInfo{ErrorCode::invalid_utf8, start,
                                               "invalid YAML UTF-8"};
-        return;
+        return false;
       }
     }
     if (first_ctrl != n) [[unlikely]] {
       s.failure = ::hosq::detail::ErrorInfo{
           ErrorCode::invalid_token, first_ctrl,
           "non-printable control character in YAML input"};
-      return;
+      return false;
     }
-    if (n >= 3 && static_cast<unsigned char>(data[0]) == 0xEF &&
-        static_cast<unsigned char>(data[1]) == 0xBB &&
-        static_cast<unsigned char>(data[2]) == 0xBF) {
-      s.pos = 3;
-    }
+    return true;
   }
 
+ public:
   // A successful call positions the reader before the first token of a fresh
   // document. False means end of stream or an error reported by error(state).
   auto next_document(state_type& s) const -> bool {
@@ -800,7 +818,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     auto valid_plain_start(std::size_t offset, bool flow) -> bool {
       const char first = in[offset];
       if (static_cast<unsigned>((first | 0x20) - 'a') <= 'z' - 'a' ||
-          static_cast<unsigned>(first - '0') <= 9) return true;
+          static_cast<unsigned>(first - '0') <= 9)
+        return true;
       if (std::string_view(",[]{}#&*!|>'\"%@`").find(first) !=
               std::string_view::npos ||
           is_blank(first) ||
@@ -825,8 +844,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       ev.clear_scalar();
       if (!text.empty()) {
         const auto lower = static_cast<unsigned char>(text.front()) | 0x20;
-        if (lower >= 'a' && lower <= 'z' &&
-            lower != 'n' && lower != 't' && lower != 'f') return C::string;
+        if (lower >= 'a' && lower <= 'z' && lower != 'n' && lower != 't' &&
+            lower != 'f')
+          return C::string;
       }
       if (text.empty() || text == "null" || text == "Null" || text == "NULL" ||
           text == "~") {
@@ -1005,7 +1025,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     auto parse_double_escape(std::string& out, std::size_t min_indent) -> bool {
       if (pos >= in.size())
         return fail(ErrorCode::invalid_escape, "truncated YAML escape");
-      if (is_break(peek())) return fold_quoted(out, min_indent, out.size(), true);
+      if (is_break(peek()))
+        return fold_quoted(out, min_indent, out.size(), true);
       const char esc = in[pos++];
       if (esc == '"' || esc == '\\') {
         out.push_back(esc);
@@ -1103,6 +1124,56 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     // breaks can end an ordinary run in a double-quoted YAML scalar.
     static auto double_quoted_prefix(std::string_view text) noexcept
         -> std::size_t {
+      std::size_t i = 0;
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+      // Quote (0x22), backslash (0x5c), LF (0x0a), and CR (0x0d) all have
+      // distinct low nibbles (2, 12, 10, 13). 0xff never occurs in valid UTF-8.
+      constexpr uint8x16_t lut = {0xff, 0xff, '"',  0xff, 0xff, 0xff,
+                                  0xff, 0xff, 0xff, 0xff, '\n', 0xff,
+                                  '\\', '\r', 0xff, 0xff};
+      const auto mask_lo = vdupq_n_u8(15);
+      const auto match = [&](uint8x16_t x) {
+        return vceqq_u8(x, vqtbl1q_u8(lut, vandq_u8(x, mask_lo)));
+      };
+      const auto first_hit = [](uint8x16_t m) -> std::size_t {
+        const auto nibbles = vshrn_n_u16(vreinterpretq_u16_u8(m), 4);
+        return static_cast<std::size_t>(
+            std::countr_zero(vget_lane_u64(vreinterpret_u64_u8(nibbles), 0)) /
+            4);
+      };
+      const auto* data = reinterpret_cast<const std::uint8_t*>(text.data());
+      for (; text.size() - i >= 64; i += 64) {
+        const auto m0 = match(vld1q_u8(data + i));
+        const auto m1 = match(vld1q_u8(data + i + 16));
+        const auto m2 = match(vld1q_u8(data + i + 32));
+        const auto m3 = match(vld1q_u8(data + i + 48));
+        if (vmaxvq_u8(vorrq_u8(vorrq_u8(m0, m1), vorrq_u8(m2, m3))) != 0) {
+          if (vmaxvq_u8(m0) != 0) return i + first_hit(m0);
+          if (vmaxvq_u8(m1) != 0) return i + 16 + first_hit(m1);
+          if (vmaxvq_u8(m2) != 0) return i + 32 + first_hit(m2);
+          return i + 48 + first_hit(m3);
+        }
+      }
+      for (; text.size() - i >= 16; i += 16) {
+        const auto m = match(vld1q_u8(data + i));
+        if (vmaxvq_u8(m) != 0) return i + first_hit(m);
+      }
+#elif defined(__SSE2__)
+      const auto vq = _mm_set1_epi8('"');
+      const auto vb = _mm_set1_epi8('\\');
+      const auto vlf = _mm_set1_epi8('\n');
+      const auto vcr = _mm_set1_epi8('\r');
+      for (; text.size() - i >= 16; i += 16) {
+        const auto x =
+            _mm_loadu_si128(reinterpret_cast<const __m128i*>(text.data() + i));
+        const auto m = _mm_or_si128(
+            _mm_or_si128(_mm_cmpeq_epi8(x, vq), _mm_cmpeq_epi8(x, vb)),
+            _mm_or_si128(_mm_cmpeq_epi8(x, vlf), _mm_cmpeq_epi8(x, vcr)));
+        const auto bits = static_cast<std::uint32_t>(_mm_movemask_epi8(m));
+        if (bits != 0)
+          return i + static_cast<std::size_t>(std::countr_zero(bits));
+      }
+#else
       constexpr std::uint64_t kHigh = 0x8080808080808080ULL;
       constexpr std::uint64_t kLow = 0x7f7f7f7f7f7f7f7fULL;
       constexpr std::uint64_t kOnes = 0x0101010101010101ULL;
@@ -1112,7 +1183,6 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         const auto x = word ^ (c * kOnes);
         return ~(((x & kLow) + kLow) | x) & kHigh;
       };
-      std::size_t i = 0;
       for (; text.size() - i >= 8; i += 8) {
         std::uint64_t word;
         std::memcpy(&word, text.data() + i, 8);
@@ -1127,6 +1197,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
             break;
         }
       }
+#endif
       for (; i < text.size(); ++i) {
         const auto c = static_cast<unsigned char>(text[i]);
         if (c == '"' || c == '\\') break;
@@ -1349,8 +1420,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
         resume = next + 1;
         const char* look = resume;
         while (look != end && *look == ' ') ++look;
-        if (look != end && (static_cast<std::size_t>(look - resume) >= min_indent ||
-            *look == '\t' || *look == '\r' || *look == '\n' || *look == '#'))
+        if (look != end &&
+            (static_cast<std::size_t>(look - resume) >= min_indent ||
+             *look == '\t' || *look == '\r' || *look == '\n' || *look == '#'))
           return false;
       }
       ev.token.set({pos, static_cast<std::size_t>(next - first),
@@ -1803,7 +1875,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       if (c == '\'')
         return parse_single_quoted(min_flow_indent) && finish_line();
       if (c == '|' || c == '>') return parse_block_scalar(min_flow_indent);
-      return try_emit_line_number(min_flow_indent) || parse_plain(min_flow_indent, false);
+      return try_emit_line_number(min_flow_indent) ||
+             parse_plain(min_flow_indent, false);
     }
 
     auto parse_block_seq(std::size_t seq_indent, std::size_t depth) -> bool {
@@ -1944,7 +2017,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
                         "expected ':' after YAML collection key");
           if (!valid_block_collection_key(start)) return false;
         } else {
-          const auto colon = cached_colon == in.npos ? find_mapping_colon() : cached_colon;
+          const auto colon =
+              cached_colon == in.npos ? find_mapping_colon() : cached_colon;
           if (colon == std::numeric_limits<std::size_t>::max())
             return fail(ErrorCode::unexpected_token, "expected ':' in YAML map");
           while (at_property()) {
