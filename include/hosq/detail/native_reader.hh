@@ -40,7 +40,7 @@ HOSQ_COLD_NOINLINE auto decode_binary_member_with_token_reader(
   return !state.failure;
 }
 
-#if ((defined(__x86_64__) && defined(__AVX2__)) ||     \
+#if (HOSQ_X86_AVX2_AVAILABLE ||                        \
      (defined(__aarch64__) && defined(__ARM_NEON))) && \
     defined(__cpp_lib_string_resize_and_overwrite)
 template <class Slot>
@@ -78,7 +78,7 @@ template <class Slot>
 inline auto read_new_binary_owned_string(Slot& slot, std::string_view input)
     -> bool {
   if (slot.has_value()) return false;
-#if ((defined(__x86_64__) && defined(__AVX2__)) ||     \
+#if (HOSQ_X86_AVX2_AVAILABLE ||                        \
      (defined(__aarch64__) && defined(__ARM_NEON))) && \
     defined(__cpp_lib_string_resize_and_overwrite)
   // Bound the speculative allocation; other sizes validate before copying.
@@ -349,9 +349,8 @@ struct BasicNativeReaderAccess {
 using NativeReaderAccess = BasicNativeReaderAccess<NativeState>;
 
 template <class Frame, std::size_t MaxDepth, FrameStorage Storage>
-using NativeFrameReaderAccess =
-    BasicNativeReaderAccess<
-        BasicNativeState<FrameStack<Frame, MaxDepth, Storage>>>;
+using NativeFrameReaderAccess = BasicNativeReaderAccess<
+    BasicNativeState<FrameStack<Frame, MaxDepth, Storage>>>;
 
 // Inherited native protocols keep diagnostics lightweight until the public edge.
 // An override or overload must retain the custom reader compatibility path.
