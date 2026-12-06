@@ -745,9 +745,11 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
     return false;
   }
 
-  template <bool SkipUnknown = true, class... Entries>
+  template <bool SkipUnknown = true, class... Entries,
+            class Mark = meta::detail::no_commit>
   auto decode_projection_members(std::tuple<Entries&...>& entries,
-                                 Reader& reader, State& s) const -> bool {
+                                 Reader& reader, State& s, Mark mark = {}) const
+      -> bool {
     if (s.failure || s.frames.empty() ||
         s.frames.back().end() != TokenType::ObjectEnd ||
         s.frames.back().remaining() == std::numeric_limits<std::uint64_t>::max())
@@ -760,7 +762,7 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
 
     auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
       return std::tuple{meta::make_handler<
-          ::hosq::detail::try_base_t<Entries>::key_literal>([&]() -> void {
+          ::hosq::detail::entry_base_t<Entries>::key_literal>([&]() -> void {
         auto& item = std::get<I>(entries);
         auto& val = ::hosq::detail::EntryAccess::value_elem(item);
         using Value = std::remove_cvref_t<decltype(val)>;
@@ -769,7 +771,10 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
         if constexpr (std::is_void_v<decltype(val.decode(
                           std::declval<Ctx&>()))>) {
           const auto* saved = p;
-          if (try_decode_local(val, p, end, s.frames.size())) return;
+          if (try_decode_local(val, p, end, s.frames.size())) {
+            mark(I);
+            return;
+          }
           p = saved;
           s.pos = static_cast<std::size_t>(p - base);
           s.frames.back().set_remaining(rem + 1);
@@ -790,6 +795,7 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
           }
           p = base + s.pos;
           rem = s.frames.back().remaining();
+          mark(I);
           return;
         }
         ok = false;

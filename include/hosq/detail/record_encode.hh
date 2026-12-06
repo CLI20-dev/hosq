@@ -82,6 +82,7 @@ template <class W, class T, bool AllowReal>
 consteval auto is_record() -> bool {
   if constexpr (std::is_aggregate_v<T> && std::is_standard_layout_v<T> &&
                 (hosq::detail::AsEntryTupleT<T> ||
+                 hosq::detail::AsNamedEntryTupleT<T> ||
                  hosq::detail::AsTryEntryTupleT<T>)) {
     using Fields = decltype(hosq::detail::as_tuple(std::declval<T&>()));
     return []<class... F>(std::type_identity<std::tuple<F...>>) {

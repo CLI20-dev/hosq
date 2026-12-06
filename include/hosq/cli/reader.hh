@@ -71,6 +71,7 @@ constexpr auto classify_storage() noexcept -> ValueKind {
   } else if constexpr (IsStdVector<T>::value) {
     return ValueKind::Array;
   } else if constexpr (::hosq::detail::AsEntryTupleT<T> ||
+                       ::hosq::detail::AsNamedEntryTupleT<T> ||
                        ::hosq::detail::AsTryEntryTupleT<T>) {
     return ValueKind::Object;
   } else {
@@ -123,6 +124,7 @@ struct SchemaTraits {
 
 template <class Schema>
   requires(::hosq::detail::AsEntryTupleT<Schema> ||
+           ::hosq::detail::AsNamedEntryTupleT<Schema> ||
            ::hosq::detail::AsTryEntryTupleT<Schema>)
 struct SchemaTraits<Schema> {
   static constexpr auto make_fields() {

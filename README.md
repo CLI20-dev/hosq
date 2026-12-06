@@ -26,9 +26,9 @@ compiler's header search path; the examples below use C++20.
 ## Quick start
 
 Use `hosq::types` for named fields and `hosq::types::value` for unkeyed
-values. A structure of ordinary entries can be decoded directly. This traversal
-reads members in declaration order; see [Advanced: custom pipelines](#advanced-custom-pipelines)
-for key-based Try dispatch and its missing-member behavior.
+values. Named fields match by key regardless of input order. Every named field
+is required unless it opts into missing input. Declare `static constexpr auto
+key_order = hosq::key_order::fixed;` in a structure to require declaration order.
 
 ```cpp
 #include <cassert>
@@ -258,17 +258,30 @@ optional reports `duplicate_member`. Create a fresh schema or call
 `field->reset()` before decoding another value into the same field. Writing
 `*field = value` directly assigns the optional from C++.
 
-Declaration-order decoding requires every key. Key-based aggregate traversal
-accepts Try candidates and fields with `t::allow_missing`, which is included
-in `t::Optional<K, E>`. A missing key preserves its existing storage.
+Ordinary named fields are required by default. An absent required key reports
+`ErrorCode::missing_required` in key-based decoding, even if the destination
+already contains a value. Use `t::allow_missing` (also included in
+`t::Optional<K, E>`) to leave a missing field unchanged. Fixed order and
+presence are separate: if an optional field is present in a fixed-order schema,
+it must appear in its declared position.
 Encoding skips a field whose `t::omit_absent` optional is disengaged. An
 engaged value passes through its encoder, including zero, an empty string,
 `false`, or an explicit null.
 
 ```cpp
+struct Record {
+  t::Int64<"id"> id;
+  t::String<"name", t::allow_missing> name;
+};
+
+struct OrderedRecord {
+  static constexpr auto key_order = hosq::key_order::fixed;
+  t::Int64<"id"> id;
+  t::String<"name", t::allow_missing> name;
+};
+
 struct Patch {
-  t::Field<"name", v::Optional<v::String>, t::allow_missing | t::omit_absent>
-      name;
+  t::Optional<"name", v::String> name;
   t::Optional<"error", v::Null> error;
 };
 Patch patch;                     // JSON: {}
@@ -792,8 +805,9 @@ int main() {
 }
 ```
 
-`Try<E>` participates in dispatch when every field in an aggregate or tuple
-is a `Try` wrapper. All-`Try` entry tuples dispatch object members by key;
+Plain named fields do not need `Try` to match a key. Use `Try<E>` for
+candidate dispatch: an aggregate or tuple can wrap its entries or elements
+in `Try`. For compatibility, all-`Try` entry tuples dispatch object members by key;
 missing members preserve their existing storage. Unknown members fail unless
 a pipeline explicitly handles them. Duplicate handling depends on the
 pipelines: for example, `store::assign` overwrites while `store::once` can reject
