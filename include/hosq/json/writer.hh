@@ -443,27 +443,18 @@ class CompactWriter {
     return cur;
   }
 
-  template <class Tuple>
-  static auto append_record_members(char* cur, std::size_t& extra,
-                                    const Tuple& members) -> char* {
-    return std::apply(
-        [&](const auto&... field) -> char* {
-          const bool complete =
-              ((cur = append_record_field(cur, extra, field)) && ...);
-          return complete ? cur : nullptr;
-        },
-        members);
-  }
-
   template <class Row>
   static auto append_record_row(char* cur, std::size_t extra, const Row& row,
                                 bool comma) -> char* {
     if (comma) *cur++ = ',';
     *cur++ = '{';
     const char* const first_key = cur;
-    const auto members = ::hosq::detail::as_tuple(row);
-    cur = append_record_members(cur, extra, members);
-    if (!cur) return nullptr;
+    if (!std::apply(
+            [&](const auto&... field) {
+              return ((cur = append_record_field(cur, extra, field)) && ...);
+            },
+            ::hosq::detail::as_tuple(row)))
+      return nullptr;
     if (cur == first_key)
       *cur++ = '}';
     else
@@ -811,10 +802,7 @@ struct WriterTraits<json::CompactWriter<MaxDepth>> {
   template <class Row>
   static auto contains_output(const json::CompactWriter<MaxDepth>& writer,
                               std::span<const Row> rows) -> bool {
-    if (rows.empty()) return false;
-    const auto less = std::less<const void*>{};
-    return !less(&writer.output_, rows.data()) &&
-           less(&writer.output_, rows.data() + rows.size());
+    return detail::record_encode::rows_contain_output(writer.output_, rows);
   }
 
   template <class Row>

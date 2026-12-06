@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <new>
 #include <span>
 #include <string>
@@ -10,6 +12,25 @@
 #include "hosq/detail/record_encode.hh"
 
 namespace hosq::detail::record_encode {
+// In-place patterns can use a string object that is itself a row field as
+// the destination. Check the row objects, not their strings' character data.
+template <class Row>
+inline auto rows_contain_output(const std::string& output,
+                                std::span<const Row> rows) noexcept -> bool {
+  if (rows.empty()) return false;
+  const auto less = std::less<const void*>{};
+  return !less(&output, rows.data()) && less(&output, rows.data() + rows.size());
+}
+
+// Reuse already-reserved slack, with room to try at least a typical batch
+// when the destination can grow. Only a writer's committed prefix is kept.
+inline auto record_batch_room(const std::string& output,
+                              std::size_t target_bytes) noexcept -> std::size_t {
+  const auto spare = output.capacity() - output.size();
+  const auto remaining = output.max_size() - output.size();
+  return std::min(std::max(spare, target_bytes), remaining);
+}
+
 template <class T>
 auto has_long_text(const T& v) noexcept -> bool {
   if constexpr (IsEncodeOptional<T>::value)

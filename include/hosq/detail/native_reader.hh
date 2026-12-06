@@ -8,10 +8,12 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "hosq/detail/compiler.hh"
 #include "hosq/detail/frame_stack.hh"
 #include "hosq/detail/utf8.hh"
 #include "hosq/detail/wire_integer.hh"
@@ -21,6 +23,23 @@
 #include "hosq/value_types.hh"
 
 namespace hosq::detail {
+
+// A specialized binary member decoder has already consumed the key and
+// restored the cursor. Use the normal token reader for the value only.
+template <class Ctx, class Value, class Reader>
+HOSQ_COLD_NOINLINE auto decode_binary_member_with_token_reader(
+    Value& val, Reader& reader, typename Reader::state_type& state) -> bool {
+  if (!reader.next_token(state)) return false;
+  if constexpr (std::is_void_v<typename Value::storage_type>) {
+    Ctx ctx{reader, state};
+    val.decode(ctx);
+  } else {
+    Ctx ctx{val.value(), reader, state};
+    val.decode(ctx);
+  }
+  return !state.failure;
+}
+
 #if ((defined(__x86_64__) && defined(__AVX2__)) ||     \
      (defined(__aarch64__) && defined(__ARM_NEON))) && \
     defined(__cpp_lib_string_resize_and_overwrite)
