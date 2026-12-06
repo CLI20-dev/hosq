@@ -105,6 +105,30 @@ struct Cursor {
     if (ok) w.buf_len_ = 0;
     return ok;
   }
+  template <class Row>
+  [[gnu::noinline]] static auto direct_rows_in_capacity(
+      W& w, std::span<const Row> rows) -> bool {
+    auto& out = w.output_;
+    const auto start = out.size();
+    const auto staged = w.buf_len_;
+    const auto capacity = out.capacity();
+    if (capacity - start <= staged) return false;
+    bool done = false;
+    out.resize_and_overwrite(capacity, [&](char* buffer, std::size_t n) noexcept {
+      auto* next = buffer + start + staged;
+      const auto* end = buffer + n;
+      for (const auto& row : rows) {
+        if (next == end) return start;
+        next = append_record<true>(next, end, row);
+        if (!next) return start;
+      }
+      if (staged != 0) std::memcpy(buffer + start, w.buf_.data(), staged);
+      done = true;
+      return static_cast<std::size_t>(next - buffer);
+    });
+    if (done) w.buf_len_ = 0;
+    return done;
+  }
 #endif
 
   struct ArrayStart {
@@ -178,8 +202,18 @@ struct Cursor {
     allow_direct = known && !contains_output(w, rows);
 #endif
     if (!writer_error(w) && allow_direct &&
-        record_encode::starts_with_long_text(rows))
+        record_encode::starts_with_long_text(rows)) {
       record_encode::reserve_record_hint<true>(w.output_, rows, 2);
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
+     (defined(__x86_64__) && defined(__AVX2__)))
+      if (MaxDepth - w.depth_ >= 2 && direct_rows_in_capacity(w, rows)) {
+        --w.depth_;
+        (void)w.after_value();
+        return;
+      }
+#endif
+    }
     if (writer_error(w) || !write_rows<MaxDepth>(w, rows, allow_direct)) {
       if (known) replay_failed_array<MaxDepth>(w, rows, start);
       return;

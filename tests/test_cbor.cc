@@ -13,6 +13,7 @@
 #include "hosq/cbor/reader.hh"
 #include "hosq/cbor/writer.hh"
 #include "hosq/hosq.hh"
+#include "hosq/msgpack/writer.hh"
 
 namespace {
 using namespace hosq;
@@ -446,5 +447,54 @@ TEST(CborReader, ProjectionSkipsUnknownNestedAndValidatesErrors) {
   EXPECT_TRUE(decode_document_into<cbor::Reader<>>(proj, raw.substr(0, 3)));
   EXPECT_TRUE(
       decode_document_into<cbor::Reader<>>(proj, raw + std::string(1, '\0')));
+}
+
+template <class Native, class Bounded>
+void check_reserved_binary_rows() {
+  struct Row {
+    types::String<"name"> name;
+    types::Array<"values", types::value::Int64> values;
+  };
+  struct Document {
+    types::Array<"rows", Elem<scan::object | decode::to<Row> | store::assign,
+                              encode::value>> rows;
+  };
+  Document doc;
+  auto& rows = (*doc.rows).emplace(40);
+  std::string text;
+  for (int i = 0; i < 1024; ++i) text += "観!";
+  for (auto& row : rows) {
+    *row.name = text;
+    *row.values = std::vector<std::int64_t>{1, -10000, 3};
+  }
+  for (bool invalid : {false, true}) {
+    if (invalid) (**rows.back().name).back() = '\xff';
+    std::string actual, expected;
+    Error a, b;
+    {
+      Native writer(actual);
+      EXPECT_EQ(bool(encode_into(doc, writer)), !invalid);
+      a = writer.error();
+    }
+    {
+      Bounded writer(expected);
+      EXPECT_EQ(bool(encode_into(doc, writer)), !invalid);
+      b = writer.error();
+    }
+    EXPECT_EQ(actual, expected);
+    EXPECT_EQ(a.code, b.code);
+    EXPECT_EQ(a.offset, b.offset);
+    EXPECT_EQ(a.detail, b.detail);
+    EXPECT_EQ(a.path, b.path);
+  }
+}
+
+TEST(CountedBinaryWriter, ReservedCborBatchPreservesBytesAndErrors) {
+  check_reserved_binary_rows<cbor::Writer<>, cbor::Writer<64, (1u << 24)>>();
+}
+
+TEST(CountedBinaryWriter, ReservedMessagePackBatchPreservesBytesAndErrors) {
+  check_reserved_binary_rows<msgpack::Writer<>,
+                             msgpack::Writer<64, (1u << 24)>>();
 }
 }  // namespace
