@@ -382,6 +382,8 @@ inline auto copy_plain_utf8_prefix(std::string_view input, char* out) noexcept
                                                         : input.size();
 }
 
+inline auto valid_binary_owned_utf8(std::string_view input) -> bool;
+
 // The destination is freshly allocated and does not overlap the input.
 // A verified ASCII prefix can be copied without carrying UTF-8 state forward.
 inline auto copy_valid_long_binary_utf8(std::string_view input,
@@ -401,12 +403,16 @@ inline auto copy_valid_long_binary_utf8(std::string_view input,
     vst1q_u8(dst + 32, c);
     vst1q_u8(dst + 48, d);
   }
-  // Leave a full block for the ordinary validator even if the remainder
-  // after the certified prefix is shorter than its vector width.
-  const auto rest = input.size() - i;
-  if (rest >= 144)
-    i += copy_utf8_interval_prefix(input.substr(i, rest - 16), output + i);
-  return valid_utf8_blocks<true>(input.substr(i), output + i);
+  if (input.size() - i >= 128)
+    i += copy_utf8_interval_prefix(input.substr(i), output + i);
+  const auto tail = input.substr(i);
+  if (tail.empty()) return true;
+  if (tail.size() < 16) {
+    if (!valid_binary_owned_utf8(tail)) return false;
+    std::memcpy(output + i, tail.data(), tail.size());
+    return true;
+  }
+  return valid_utf8_blocks<true>(tail, output + i);
 }
 #endif
 #if defined(__x86_64__) && defined(__AVX2__)
