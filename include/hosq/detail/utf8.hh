@@ -12,7 +12,7 @@
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
 #include <arm_neon.h>
-#elif defined(__x86_64__) && defined(__AVX2__)
+#elif HOSQ_X86_AVX2_AVAILABLE
 #include <immintrin.h>
 #endif
 
@@ -55,6 +55,81 @@ constexpr auto utf8_pair_tables() noexcept {
     return t;
   }();
 }
+
+#if (defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE
+// The leader class fixes the number of following continuation bytes. Some
+// leaders also constrain the first continuation (overlongs, surrogates and
+// U+10FFFF). The Cartesian product of these intervals contains only valid
+// UTF-8.
+template <bool PlainText>
+struct Utf8Intervals {
+  std::array<std::uint8_t, 16> low{}, span{};
+  std::size_t stride = 0;
+  explicit Utf8Intervals(const std::uint8_t* src) noexcept {
+    // Unused overlapping lanes impose no requirement. The next block
+    // overwrites them; callers must publish only the returned prefix.
+    span.fill(255);
+    auto put = [&](unsigned low_byte, unsigned high_byte) {
+      low[stride] = static_cast<std::uint8_t>(low_byte);
+      span[stride++] = static_cast<std::uint8_t>(high_byte - low_byte);
+    };
+    while (stride < 16) {
+      const unsigned x = src[stride];
+      if (x < 128) {
+        if constexpr (PlainText) {
+          if (x < 0x20 || x == '"' || x == '\\' || x == 0x7f) {
+            stride = 0;
+            return;
+          }
+          if (x < 0x22)
+            put(0x20, 0x21);
+          else if (x < 0x5c)
+            put(0x23, 0x5b);
+          else
+            put(0x5d, 0x7e);
+        } else {
+          put(0, 127);
+        }
+        continue;
+      }
+      const unsigned n = x < 0xc2    ? 0
+                         : x < 0xe0  ? 2
+                         : x < 0xf0  ? 3
+                         : x <= 0xf4 ? 4
+                                     : 0;
+      if (!n) {
+        stride = 0;
+        return;
+      }
+      if (stride + n > 16) break;
+      unsigned lo2 = 0x80, hi2 = 0xbf;
+      if (n == 2)
+        put(0xc2, 0xdf);
+      else if (x == 0xe0) {
+        put(0xe0, 0xec);
+        lo2 = 0xa0;
+      } else if (x <= 0xec)
+        put(0xe1, 0xec);
+      else if (x == 0xed) {
+        put(0xe1, 0xef);
+        hi2 = 0x9f;
+      } else if (x <= 0xef)
+        put(0xee, 0xef);
+      else if (x == 0xf0) {
+        put(0xf0, 0xf3);
+        lo2 = 0x90;
+      } else if (x <= 0xf3)
+        put(0xf1, 0xf3);
+      else {
+        put(0xf1, 0xf4);
+        hi2 = 0x8f;
+      }
+      put(lo2, hi2);
+      for (unsigned i = 2; i < n; ++i) put(0x80, 0xbf);
+    }
+  }
+};
+#endif
 #if defined(__aarch64__) && defined(__ARM_NEON)
 // For each adjacent pair (p,x), intersect masks indexed by p's high and
 // low nibbles and x's high nibble. Each bit describes a disallowed pair,
@@ -176,79 +251,6 @@ inline auto valid_utf8_blocks(std::string_view input,
 inline auto valid_yaml_utf8_simd(std::string_view input) noexcept -> bool {
   return input.size() >= 16 && valid_utf8_blocks<false, false, true>(input);
 }
-
-// The leader class fixes the number of following continuation bytes. Some
-// leaders also constrain the first continuation (overlongs, surrogates and
-// U+10FFFF). The Cartesian product of these intervals contains only valid
-// UTF-8.
-template <bool PlainText>
-struct Utf8Intervals {
-  std::array<uint8_t, 16> low{}, span{};
-  size_t stride = 0;
-  explicit Utf8Intervals(const uint8_t* src) noexcept {
-    // Unused overlapping lanes impose no requirement. The next block
-    // overwrites them; callers must publish only the returned prefix.
-    span.fill(255);
-    auto put = [&](unsigned low_byte, unsigned high_byte) {
-      low[stride] = low_byte;
-      span[stride++] = high_byte - low_byte;
-    };
-    while (stride < 16) {
-      const unsigned x = src[stride];
-      if (x < 128) {
-        if constexpr (PlainText) {
-          if (x < 0x20 || x == '"' || x == '\\' || x == 0x7f) {
-            stride = 0;
-            return;
-          }
-          if (x < 0x22)
-            put(0x20, 0x21);
-          else if (x < 0x5c)
-            put(0x23, 0x5b);
-          else
-            put(0x5d, 0x7e);
-        } else {
-          put(0, 127);
-        }
-        continue;
-      }
-      const unsigned n = x < 0xc2    ? 0
-                         : x < 0xe0  ? 2
-                         : x < 0xf0  ? 3
-                         : x <= 0xf4 ? 4
-                                     : 0;
-      if (!n) {
-        stride = 0;
-        return;
-      }
-      if (stride + n > 16) break;
-      unsigned lo2 = 0x80, hi2 = 0xbf;
-      if (n == 2)
-        put(0xc2, 0xdf);
-      else if (x == 0xe0) {
-        put(0xe0, 0xec);
-        lo2 = 0xa0;
-      } else if (x <= 0xec)
-        put(0xe1, 0xec);
-      else if (x == 0xed) {
-        put(0xe1, 0xef);
-        hi2 = 0x9f;
-      } else if (x <= 0xef)
-        put(0xee, 0xef);
-      else if (x == 0xf0) {
-        put(0xf0, 0xf3);
-        lo2 = 0x90;
-      } else if (x <= 0xf3)
-        put(0xf1, 0xf3);
-      else {
-        put(0xf1, 0xf4);
-        hi2 = 0x8f;
-      }
-      put(lo2, hi2);
-      for (unsigned i = 2; i < n; ++i) put(0x80, 0xbf);
-    }
-  }
-};
 
 // Check every byte against locally inferred UTF-8 ranges, never against
 // literal input bytes. A block outside the ranges may still be valid; return
@@ -469,177 +471,332 @@ inline auto copy_valid_long_binary_utf8(std::string_view input,
   return valid_utf8_blocks<true>(tail, output + i);
 }
 #endif
-#if defined(__x86_64__) && defined(__AVX2__)
+#if HOSQ_X86_AVX2_AVAILABLE
+namespace x86_avx2 {
+// Helper ops with explicit target("avx2") so non-AVX2 translation units
+// can compile AVX2 kernels cleanly for runtime dispatch.
+HOSQ_TARGET_AVX2 HOSQ_ALWAYS_INLINE auto load16(const void* ptr) noexcept
+    -> __m128i {
+  return _mm_loadu_si128(static_cast<const __m128i_u*>(ptr));
+}
+
+HOSQ_TARGET_AVX2 HOSQ_ALWAYS_INLINE auto load32(const void* ptr) noexcept
+    -> __m256i {
+  return _mm256_loadu_si256(static_cast<const __m256i_u*>(ptr));
+}
+
+HOSQ_TARGET_AVX2 HOSQ_ALWAYS_INLINE auto utf8_check_block(
+    __m256i x, __m256i p1, __m256i p2, __m256i p3, __m256i prev_hi32,
+    __m256i prev_lo32, __m256i cur_hi32, __m256i nibble32,
+    __m256i high32) noexcept -> __m256i {
+  const auto p1_hi = _mm256_and_si256(_mm256_srli_epi16(p1, 4), nibble32);
+  const auto x_hi = _mm256_and_si256(_mm256_srli_epi16(x, 4), nibble32);
+  const auto pair = _mm256_and_si256(
+      _mm256_shuffle_epi8(prev_hi32, p1_hi),
+      _mm256_and_si256(
+          _mm256_shuffle_epi8(prev_lo32, _mm256_and_si256(p1, nibble32)),
+          _mm256_shuffle_epi8(cur_hi32, x_hi)));
+  const auto v = _mm256_or_si256(_mm256_subs_epu8(p2, _mm256_set1_epi8(-33)),
+                                 _mm256_subs_epu8(p3, _mm256_set1_epi8(-17)));
+  const auto more_bit =
+      _mm256_andnot_si256(_mm256_cmpeq_epi8(v, _mm256_setzero_si256()), high32);
+  return _mm256_xor_si256(pair, more_bit);
+}
+
+HOSQ_TARGET_AVX2 HOSQ_ALWAYS_INLINE auto yaml_ctrl_block(
+    __m256i x, __m256i zero, __m256i v20, __m256i v7f, __m256i vtab, __m256i vlf,
+    __m256i vcr) noexcept -> __m256i {
+  const auto is_c0 =
+      _mm256_andnot_si256(_mm256_cmpgt_epi8(zero, x), _mm256_cmpgt_epi8(v20, x));
+  const auto allowed = _mm256_or_si256(
+      _mm256_cmpeq_epi8(x, vlf),
+      _mm256_or_si256(_mm256_cmpeq_epi8(x, vcr), _mm256_cmpeq_epi8(x, vtab)));
+  return _mm256_or_si256(_mm256_andnot_si256(allowed, is_c0),
+                         _mm256_cmpeq_epi8(x, v7f));
+}
+}  // namespace x86_avx2
+
 // With at least 64 input bytes, every block after the first can use
 // staggered in-bounds loads for its three preceding bytes. Each AVX2
 // lane uses the same 16-entry table.
-[[gnu::noinline]] inline auto valid_utf8_blocks_x86(
+[[gnu::noinline]] HOSQ_TARGET_AVX2 inline auto valid_utf8_blocks_x86(
     std::string_view input) noexcept -> bool {
   constexpr auto tables = utf8_pair_tables();
-  const auto load = [](const void* ptr) {
-    return _mm_loadu_si128(static_cast<const __m128i_u*>(ptr));
-  };
   const auto high = _mm_set1_epi8(-128);
-  const auto load32 = [](const void* ptr) {
-    return _mm256_loadu_si256(static_cast<const __m256i_u*>(ptr));
-  };
   const auto high32 = _mm256_set1_epi8(-128);
   const auto nibble32 = _mm256_set1_epi8(15);
-  const auto hi32 = [&](auto x) {
-    return _mm256_and_si256(_mm256_srli_epi16(x, 4), nibble32);
-  };
-  const auto prev_hi32 = _mm256_broadcastsi128_si256(load(tables[0].data()));
-  const auto prev_lo32 = _mm256_broadcastsi128_si256(load(tables[1].data()));
-  const auto cur_hi32 = _mm256_broadcastsi128_si256(load(tables[2].data()));
+  const auto prev_hi32 =
+      _mm256_broadcastsi128_si256(x86_avx2::load16(tables[0].data()));
+  const auto prev_lo32 =
+      _mm256_broadcastsi128_si256(x86_avx2::load16(tables[1].data()));
+  const auto cur_hi32 =
+      _mm256_broadcastsi128_si256(x86_avx2::load16(tables[2].data()));
   auto errors32 = _mm256_setzero_si256();
-  const auto check = [&](__m256i x, __m256i p1, __m256i p2, __m256i p3) {
-    const auto pair = _mm256_and_si256(
-        _mm256_shuffle_epi8(prev_hi32, hi32(p1)),
-        _mm256_and_si256(
-            _mm256_shuffle_epi8(prev_lo32, _mm256_and_si256(p1, nibble32)),
-            _mm256_shuffle_epi8(cur_hi32, hi32(x))));
-    const auto more = _mm256_or_si256(
-        _mm256_cmpgt_epi8(_mm256_xor_si256(p2, high32), _mm256_set1_epi8(0x5f)),
-        _mm256_cmpgt_epi8(_mm256_xor_si256(p3, high32), _mm256_set1_epi8(0x6f)));
-    errors32 = _mm256_or_si256(
-        errors32, _mm256_xor_si256(pair, _mm256_and_si256(more, high32)));
-  };
   const auto* begin = input.data();
   const auto* last = begin + input.size() - 32;
-  const auto first = load32(begin);
-  // Feed zero history to lane 0 and the prior 128-bit lane to lane 1.
+  const auto first = x86_avx2::load32(begin);
   const auto history = _mm256_permute2x128_si256(first, first, 0x08);
-  check(first, _mm256_alignr_epi8(first, history, 15),
-        _mm256_alignr_epi8(first, history, 14),
-        _mm256_alignr_epi8(first, history, 13));
-  const auto check_at = [&](const char* at) {
-    check(load32(at), load32(at - 1), load32(at - 2), load32(at - 3));
-  };
-  for (const auto* at = begin + 32; at < last; at += 32) check_at(at);
-  // The final full load may overlap the previous block, but all lanes
-  // use their original bytes and history.
-  check_at(last);
-  // No following block exists to catch a lead byte cut off by end-of-input.
-  // Unsigned lead thresholds F0, E0 and C0, biased for signed compare.
+  errors32 = _mm256_or_si256(
+      errors32, x86_avx2::utf8_check_block(
+                    first, _mm256_alignr_epi8(first, history, 15),
+                    _mm256_alignr_epi8(first, history, 14),
+                    _mm256_alignr_epi8(first, history, 13), prev_hi32, prev_lo32,
+                    cur_hi32, nibble32, high32));
+  for (const auto* at = begin + 32; at < last; at += 32) {
+    errors32 = _mm256_or_si256(
+        errors32, x86_avx2::utf8_check_block(
+                      x86_avx2::load32(at), x86_avx2::load32(at - 1),
+                      x86_avx2::load32(at - 2), x86_avx2::load32(at - 3),
+                      prev_hi32, prev_lo32, cur_hi32, nibble32, high32));
+  }
+  errors32 = _mm256_or_si256(
+      errors32, x86_avx2::utf8_check_block(
+                    x86_avx2::load32(last), x86_avx2::load32(last - 1),
+                    x86_avx2::load32(last - 2), x86_avx2::load32(last - 3),
+                    prev_hi32, prev_lo32, cur_hi32, nibble32, high32));
   const auto limits = _mm_setr_epi8(127, 127, 127, 127, 127, 127, 127, 127, 127,
                                     127, 127, 127, 127, 0x6f, 0x5f, 0x3f);
   const auto truncated =
-      _mm_cmpgt_epi8(_mm_xor_si128(load(last + 16), high), limits);
+      _mm_cmpgt_epi8(_mm_xor_si128(x86_avx2::load16(last + 16), high), limits);
+  const auto combined =
+      _mm256_or_si256(errors32, _mm256_zextsi128_si256(truncated));
+  return _mm256_testz_si256(combined, combined) != 0;
+}
+
+// Single-pass AVX2 YAML UTF-8 + control-byte validator with 64-byte ASCII fast
+// skip. Falls back to the scalar validator on error or short inputs.
+[[gnu::noinline]] HOSQ_TARGET_AVX2 inline auto valid_yaml_utf8_x86(
+    std::string_view input) noexcept -> bool {
+  constexpr auto tables = utf8_pair_tables();
+  const auto high = _mm_set1_epi8(-128);
+  const auto high32 = _mm256_set1_epi8(-128);
+  const auto nibble32 = _mm256_set1_epi8(15);
+  const auto zero = _mm256_setzero_si256();
+  const auto v20 = _mm256_set1_epi8(0x20);
+  const auto v5e = _mm256_set1_epi8(0x5e);
+  const auto v7f = _mm256_set1_epi8(0x7f);
+  const auto vtab = _mm256_set1_epi8('\t');
+  const auto vlf = _mm256_set1_epi8('\n');
+  const auto vcr = _mm256_set1_epi8('\r');
+  const auto prev_hi32 =
+      _mm256_broadcastsi128_si256(x86_avx2::load16(tables[0].data()));
+  const auto prev_lo32 =
+      _mm256_broadcastsi128_si256(x86_avx2::load16(tables[1].data()));
+  const auto cur_hi32 =
+      _mm256_broadcastsi128_si256(x86_avx2::load16(tables[2].data()));
+  auto errors32 = zero;
+  const auto* begin = input.data();
+  const auto* last = begin + input.size() - 32;
+  const auto first = x86_avx2::load32(begin);
+  const auto history = _mm256_permute2x128_si256(first, first, 0x08);
+  errors32 = _mm256_or_si256(
+      errors32, x86_avx2::utf8_check_block(
+                    first, _mm256_alignr_epi8(first, history, 15),
+                    _mm256_alignr_epi8(first, history, 14),
+                    _mm256_alignr_epi8(first, history, 13), prev_hi32, prev_lo32,
+                    cur_hi32, nibble32, high32));
+  errors32 = _mm256_or_si256(
+      errors32,
+      x86_avx2::yaml_ctrl_block(first, zero, v20, v7f, vtab, vlf, vcr));
+  auto prev = first;
+  const auto* at = begin + 32;
+  for (; at + 64 <= last; at += 64) {
+    const auto a = x86_avx2::load32(at);
+    const auto b = x86_avx2::load32(at + 32);
+    const auto all_or = _mm256_or_si256(_mm256_or_si256(a, b), prev);
+    if (_mm256_movemask_epi8(all_or) == 0) {
+      const auto p0 = _mm256_subs_epu8(_mm256_sub_epi8(a, v20), v5e);
+      const auto p1 = _mm256_subs_epu8(_mm256_sub_epi8(b, v20), v5e);
+      const auto non_print = _mm256_or_si256(p0, p1);
+      if (!_mm256_testz_si256(non_print, non_print)) {
+        errors32 = _mm256_or_si256(
+            errors32,
+            _mm256_or_si256(
+                x86_avx2::yaml_ctrl_block(a, zero, v20, v7f, vtab, vlf, vcr),
+                x86_avx2::yaml_ctrl_block(b, zero, v20, v7f, vtab, vlf, vcr)));
+      }
+      prev = b;
+      continue;
+    }
+    errors32 = _mm256_or_si256(
+        errors32, x86_avx2::utf8_check_block(
+                      a, x86_avx2::load32(at - 1), x86_avx2::load32(at - 2),
+                      x86_avx2::load32(at - 3), prev_hi32, prev_lo32, cur_hi32,
+                      nibble32, high32));
+    errors32 = _mm256_or_si256(
+        errors32, x86_avx2::utf8_check_block(
+                      b, x86_avx2::load32(at + 31), x86_avx2::load32(at + 30),
+                      x86_avx2::load32(at + 29), prev_hi32, prev_lo32, cur_hi32,
+                      nibble32, high32));
+    errors32 = _mm256_or_si256(
+        errors32,
+        _mm256_or_si256(
+            x86_avx2::yaml_ctrl_block(a, zero, v20, v7f, vtab, vlf, vcr),
+            x86_avx2::yaml_ctrl_block(b, zero, v20, v7f, vtab, vlf, vcr)));
+    prev = b;
+  }
+  for (; at < last; at += 32) {
+    const auto x = x86_avx2::load32(at);
+    errors32 = _mm256_or_si256(
+        errors32, x86_avx2::utf8_check_block(
+                      x, x86_avx2::load32(at - 1), x86_avx2::load32(at - 2),
+                      x86_avx2::load32(at - 3), prev_hi32, prev_lo32, cur_hi32,
+                      nibble32, high32));
+    errors32 = _mm256_or_si256(
+        errors32, x86_avx2::yaml_ctrl_block(x, zero, v20, v7f, vtab, vlf, vcr));
+  }
+  const auto last_v = x86_avx2::load32(last);
+  errors32 = _mm256_or_si256(
+      errors32, x86_avx2::utf8_check_block(
+                    last_v, x86_avx2::load32(last - 1),
+                    x86_avx2::load32(last - 2), x86_avx2::load32(last - 3),
+                    prev_hi32, prev_lo32, cur_hi32, nibble32, high32));
+  errors32 = _mm256_or_si256(
+      errors32,
+      x86_avx2::yaml_ctrl_block(last_v, zero, v20, v7f, vtab, vlf, vcr));
+  const auto limits = _mm_setr_epi8(127, 127, 127, 127, 127, 127, 127, 127, 127,
+                                    127, 127, 127, 127, 0x6f, 0x5f, 0x3f);
+  const auto truncated =
+      _mm_cmpgt_epi8(_mm_xor_si128(x86_avx2::load16(last + 16), high), limits);
   const auto combined =
       _mm256_or_si256(errors32, _mm256_zextsi128_si256(truncated));
   return _mm256_testz_si256(combined, combined) != 0;
 }
 
 inline auto valid_yaml_utf8_simd(std::string_view input) noexcept -> bool {
-  if (input.size() < 64) return false;
-  if (!valid_utf8_blocks_x86(input)) return false;
-  const auto v20 = _mm256_set1_epi8(0x20);
-  const auto v7f = _mm256_set1_epi8(0x7f);
-  const auto vtab = _mm256_set1_epi8('\t');
-  const auto vlf = _mm256_set1_epi8('\n');
-  const auto vcr = _mm256_set1_epi8('\r');
-  const auto zero = _mm256_setzero_si256();
-  auto bad = zero;
-  const auto check_ctrl = [&](const char* p) {
-    const auto x = _mm256_loadu_si256(reinterpret_cast<const __m256i_u*>(p));
-    // Signed compare: bytes in [0x00, 0x1f] are >= 0 and < 0x20.
-    const auto is_c0 = _mm256_andnot_si256(_mm256_cmpgt_epi8(zero, x),
-                                           _mm256_cmpgt_epi8(v20, x));
-    const auto allowed = _mm256_or_si256(
-        _mm256_cmpeq_epi8(x, vlf),
-        _mm256_or_si256(_mm256_cmpeq_epi8(x, vcr), _mm256_cmpeq_epi8(x, vtab)));
-    bad =
-        _mm256_or_si256(bad, _mm256_or_si256(_mm256_andnot_si256(allowed, is_c0),
-                                             _mm256_cmpeq_epi8(x, v7f)));
-  };
-  const auto* begin = input.data();
-  const auto* last = begin + input.size() - 32;
-  for (const auto* p = begin; p < last; p += 32) check_ctrl(p);
-  check_ctrl(last);
-  return _mm256_testz_si256(bad, bad) != 0;
+  return input.size() >= 64 && cpu_supports_avx2() && valid_yaml_utf8_x86(input);
 }
 
-// The caller supplies fresh storage and at least 1024 bytes of input.
-inline auto copy_valid_long_binary_utf8(std::string_view input,
-                                        char* output) noexcept -> bool {
-  constexpr auto tables = utf8_pair_tables();
-  const auto load = [](const void* ptr) {
-    return _mm_loadu_si128(static_cast<const __m128i_u*>(ptr));
-  };
-  const auto load32 = [](const void* ptr) {
-    return _mm256_loadu_si256(static_cast<const __m256i_u*>(ptr));
-  };
-  const auto high32 = _mm256_set1_epi8(-128);
-  const auto nibble32 = _mm256_set1_epi8(15);
-  const auto hi32 = [&](auto x) {
-    return _mm256_and_si256(_mm256_srli_epi16(x, 4), nibble32);
-  };
-  const auto prev_hi32 = _mm256_broadcastsi128_si256(load(tables[0].data()));
-  const auto prev_lo32 = _mm256_broadcastsi128_si256(load(tables[1].data()));
-  const auto cur_hi32 = _mm256_broadcastsi128_si256(load(tables[2].data()));
-  auto errors32 = _mm256_setzero_si256();
-  const auto check = [&](__m256i x, __m256i p1, __m256i p2, __m256i p3) {
-    const auto pair = _mm256_and_si256(
-        _mm256_shuffle_epi8(prev_hi32, hi32(p1)),
-        _mm256_and_si256(
-            _mm256_shuffle_epi8(prev_lo32, _mm256_and_si256(p1, nibble32)),
-            _mm256_shuffle_epi8(cur_hi32, hi32(x))));
-    // Each saturating subtraction is nonzero only above its bound.
-    // OR first, then test once for either continuation requirement.
-    const auto v = _mm256_or_si256(_mm256_subs_epu8(p2, _mm256_set1_epi8(-33)),
-                                   _mm256_subs_epu8(p3, _mm256_set1_epi8(-17)));
-    const auto more_bit = _mm256_andnot_si256(
-        _mm256_cmpeq_epi8(v, _mm256_setzero_si256()), high32);
-    errors32 = _mm256_or_si256(errors32, _mm256_xor_si256(pair, more_bit));
-  };
-  auto prev = _mm256_setzero_si256();
-  const auto adjacent = [&](const __m256i x) {
-    const auto history = _mm256_permute2x128_si256(prev, x, 0x21);
-    check(x, _mm256_alignr_epi8(x, history, 15),
-          _mm256_alignr_epi8(x, history, 14),
-          _mm256_alignr_epi8(x, history, 13));
-    prev = x;
-  };
+// Check every byte against locally inferred UTF-8 ranges using AVX2.
+// Returns the last certified character boundary so the general validator can
+// resume on irregular text.
+template <bool PlainText = false>
+[[gnu::noinline]] HOSQ_TARGET_AVX2 inline auto copy_utf8_interval_prefix_x86(
+    std::string_view in, char* out) noexcept -> std::size_t {
+  const auto* s = reinterpret_cast<const std::uint8_t*>(in.data());
+  if (in.size() < 128) return 0;
+  std::uint8_t high = 0;
+  for (unsigned j = 0; j < 16; ++j) high |= s[j];
+  if (high < 128) return 0;
+  std::size_t guess = 16;
+  while (guess > 12 && (s[guess] & 0xc0) == 0x80) --guess;
+  std::uint8_t changed = 0;
+  for (unsigned j = 0; j < 16; ++j) changed |= s[j] ^ s[j + guess];
+  if (changed & 0xc0) return 0;
+  const Utf8Intervals<PlainText> desc(s);
+  const auto k = desc.stride;
+  if (!k) return 0;
+  const auto low16 = x86_avx2::load16(desc.low.data());
+  const auto span16 = x86_avx2::load16(desc.span.data());
   std::size_t i = 0;
-  const auto tail = input.size() % 32;
-  // Two loads, two stores and one high-bit test for each ASCII block.
-  // If the prefix ends, the already-loaded bytes enter the checked loop.
+  if (k == 16) {
+    const auto low32 = _mm256_broadcastsi128_si256(low16);
+    const auto span32 = _mm256_broadcastsi128_si256(span16);
+    for (; in.size() - i >= 64; i += 64) {
+      const auto a = x86_avx2::load32(s + i);
+      const auto b = x86_avx2::load32(s + i + 32);
+      const auto ea = _mm256_subs_epu8(_mm256_sub_epi8(a, low32), span32);
+      const auto eb = _mm256_subs_epu8(_mm256_sub_epi8(b, low32), span32);
+      const auto bad = _mm256_or_si256(ea, eb);
+      if (!_mm256_testz_si256(bad, bad)) break;
+      _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(out + i), a);
+      _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(out + i + 32), b);
+    }
+    return i;
+  }
+  for (; in.size() - i >= k + 16; i += 2 * k) {
+    const auto a = x86_avx2::load16(s + i);
+    const auto b = x86_avx2::load16(s + i + k);
+    const auto ea = _mm_subs_epu8(_mm_sub_epi8(a, low16), span16);
+    const auto eb = _mm_subs_epu8(_mm_sub_epi8(b, low16), span16);
+    const auto bad = _mm_or_si128(ea, eb);
+    if (!_mm_testz_si128(bad, bad)) break;
+    _mm_storeu_si128(reinterpret_cast<__m128i_u*>(out + i), a);
+    _mm_storeu_si128(reinterpret_cast<__m128i_u*>(out + i + k), b);
+  }
+  return i;
+}
+
+inline auto valid_binary_owned_utf8(std::string_view input) -> bool;
+
+// The caller supplies fresh storage and at least 64 bytes of input.
+[[gnu::noinline]] HOSQ_TARGET_AVX2 inline auto copy_valid_long_binary_utf8_x86(
+    std::string_view input, char* output) noexcept -> bool {
+  std::size_t i = 0;
   for (; input.size() - i >= 64; i += 64) {
-    const auto lo = load32(input.data() + i);
-    const auto hi = load32(input.data() + i + 32);
+    const auto lo = x86_avx2::load32(input.data() + i);
+    const auto hi = x86_avx2::load32(input.data() + i + 32);
+    if (_mm256_movemask_epi8(_mm256_or_si256(lo, hi)) != 0) break;
     _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(output + i), lo);
     _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(output + i + 32), hi);
-    if (_mm256_movemask_epi8(_mm256_or_si256(lo, hi)) != 0) {
-      adjacent(lo);
-      adjacent(hi);
-      i += 64;
-      break;
-    }
-    prev = hi;
   }
-  if (i == 0) {
-    const auto x = load32(input.data());
-    _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(output), x);
-    adjacent(x);
-    i = 32;
+  if (input.size() - i >= 128)
+    i += copy_utf8_interval_prefix_x86<false>(input.substr(i), output + i);
+  const auto rest = input.substr(i);
+  if (rest.empty()) return true;
+  if (rest.size() < 64) {
+    if (!valid_binary_owned_utf8(rest)) return false;
+    std::memcpy(output + i, rest.data(), rest.size());
+    return true;
   }
-  // Shifted in-bounds loads were faster than building three windows from
-  // the preceding register. Only the final partial block needs that history.
-  for (; i < input.size() - tail; i += 32) {
-    const auto* p = input.data() + i;
-    const auto x = load32(p);
-    _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(output + i), x);
-    check(x, load32(p - 1), load32(p - 2), load32(p - 3));
+  constexpr auto tables = utf8_pair_tables();
+  const auto high32 = _mm256_set1_epi8(-128);
+  const auto nibble32 = _mm256_set1_epi8(15);
+  const auto prev_hi32 =
+      _mm256_broadcastsi128_si256(x86_avx2::load16(tables[0].data()));
+  const auto prev_lo32 =
+      _mm256_broadcastsi128_si256(x86_avx2::load16(tables[1].data()));
+  const auto cur_hi32 =
+      _mm256_broadcastsi128_si256(x86_avx2::load16(tables[2].data()));
+  auto errors32 = _mm256_setzero_si256();
+  const auto* src = rest.data();
+  char* dst = output + i;
+  const std::size_t n = rest.size();
+  const std::size_t tail = n % 32;
+  const auto first = x86_avx2::load32(src);
+  _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(dst), first);
+  const auto history0 = _mm256_permute2x128_si256(first, first, 0x08);
+  errors32 = _mm256_or_si256(
+      errors32, x86_avx2::utf8_check_block(
+                    first, _mm256_alignr_epi8(first, history0, 15),
+                    _mm256_alignr_epi8(first, history0, 14),
+                    _mm256_alignr_epi8(first, history0, 13), prev_hi32,
+                    prev_lo32, cur_hi32, nibble32, high32));
+  auto prev = first;
+  for (std::size_t j = 32; j < n - tail; j += 32) {
+    const auto* p = src + j;
+    const auto x = x86_avx2::load32(p);
+    _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(dst + j), x);
+    errors32 = _mm256_or_si256(
+        errors32, x86_avx2::utf8_check_block(
+                      x, x86_avx2::load32(p - 1), x86_avx2::load32(p - 2),
+                      x86_avx2::load32(p - 3), prev_hi32, prev_lo32, cur_hi32,
+                      nibble32, high32));
     prev = x;
   }
-  // Pad the final partial block with ASCII to detect a truncated lead.
   alignas(32) std::array<char, 32> last{};
   if (tail != 0) {
-    std::memcpy(last.data(), input.data() + i, tail);
-    std::memcpy(output + i, last.data(), tail);
+    std::memcpy(last.data(), src + (n - tail), tail);
+    std::memcpy(dst + (n - tail), last.data(), tail);
   }
-  adjacent(load32(last.data()));
+  const auto last_v = x86_avx2::load32(last.data());
+  const auto history_last = _mm256_permute2x128_si256(prev, last_v, 0x21);
+  errors32 = _mm256_or_si256(
+      errors32, x86_avx2::utf8_check_block(
+                    last_v, _mm256_alignr_epi8(last_v, history_last, 15),
+                    _mm256_alignr_epi8(last_v, history_last, 14),
+                    _mm256_alignr_epi8(last_v, history_last, 13), prev_hi32,
+                    prev_lo32, cur_hi32, nibble32, high32));
   return _mm256_testz_si256(errors32, errors32) != 0;
+}
+
+inline auto copy_valid_long_binary_utf8(std::string_view input,
+                                        char* output) noexcept -> bool {
+  if (cpu_supports_avx2() && input.size() >= 64)
+    return copy_valid_long_binary_utf8_x86(input, output);
+  if (!valid_binary_owned_utf8(input)) return false;
+  if (!input.empty()) std::memcpy(output, input.data(), input.size());
+  return true;
 }
 #endif
 #if defined(__aarch64__) && defined(__ARM_NEON)
@@ -666,9 +823,9 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
       // Revisit only the first mixed block to preserve exact error offsets.
     }
 #endif
-#if defined(__x86_64__) && defined(__AVX2__)
+#if HOSQ_X86_AVX2_AVAILABLE
     if constexpr (Vectorize && BinaryReader) {
-      if (input.size() >= 64) {
+      if (input.size() >= 64 && cpu_supports_avx2()) {
         const auto first =
             _mm_loadu_si128(reinterpret_cast<const __m128i_u*>(input.data()));
         if (_mm_movemask_epi8(first) != 0) {
@@ -701,9 +858,10 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
         return start + invalid_utf8_multibyte(input.substr(start));
     }
 #endif
-#if defined(__x86_64__) && defined(__AVX2__)
-    if constexpr (Vectorize && BinaryReader) {
-      if (!std::is_constant_evaluated() && input.size() - start >= 64) {
+#if HOSQ_X86_AVX2_AVAILABLE
+    if constexpr (Vectorize) {
+      if (!std::is_constant_evaluated() && input.size() - start >= 64 &&
+          cpu_supports_avx2()) {
         const auto rest = input.substr(start);
         if (valid_utf8_blocks_x86(rest)) return input.size();
         return start + invalid_utf8_impl<false>(rest);
@@ -747,7 +905,7 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
 constexpr auto invalid_utf8_offset(std::string_view input) -> std::size_t {
   return invalid_utf8_impl<true>(input);
 }
-#if defined(__x86_64__) && defined(__AVX2__)
+#if HOSQ_X86_AVX2_AVAILABLE
 [[gnu::noinline]] inline auto binary_ascii_prefix(std::string_view input)
     -> std::size_t {
   std::size_t i = 0;
@@ -775,14 +933,13 @@ constexpr auto invalid_binary_utf8_offset(std::string_view input)
 }
 
 inline auto valid_binary_owned_utf8(std::string_view input) -> bool {
-#if defined(__x86_64__) && defined(__AVX2__)
+#if HOSQ_X86_AVX2_AVAILABLE
   if (input.size() >= 1024) [[unlikely]]
     return invalid_long_binary_utf8_offset(input) == input.size();
 #endif
   return invalid_binary_utf8_offset(input) == input.size();
 }
-#if !(defined(__aarch64__) && defined(__ARM_NEON)) && \
-    !(defined(__x86_64__) && defined(__AVX2__))
+#if !(defined(__aarch64__) && defined(__ARM_NEON)) && !HOSQ_X86_AVX2_AVAILABLE
 inline auto valid_yaml_utf8_simd(std::string_view) noexcept -> bool {
   return false;
 }
