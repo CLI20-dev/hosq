@@ -11,6 +11,7 @@
 namespace hosq {
 
 namespace detail {
+
 template <class Pipeline, class T, class Context>
 HOSQ_ALWAYS_INLINE auto invoke_stored_encoder(const T& input, Context& ctx) {
   using W = std::remove_cvref_t<decltype(ctx.writer())>;
@@ -25,6 +26,7 @@ HOSQ_ALWAYS_INLINE auto invoke_stored_encoder(const T& input, Context& ctx) {
   else
     return Pipeline::invoke(input, ctx);
 }
+
 }  // namespace detail
 
 template <auto Decoder, auto Encoder>
@@ -98,6 +100,7 @@ struct Elem<Decoder, Encoder> {
                   "Elem without storage cannot be dereferenced");
     return value_;
   }
+
   [[nodiscard]] auto value() -> storage_type& {
     static_assert(!std::same_as<storage_type, detail::NoStorage>,
                   "Elem without storage cannot be dereferenced");
@@ -109,6 +112,7 @@ struct Elem<Decoder, Encoder> {
                   "Elem without storage cannot be dereferenced");
     return value_;
   }
+
   [[nodiscard]] auto operator*() const -> const storage_type& {
     static_assert(!std::same_as<storage_type, detail::NoStorage>,
                   "Elem without storage cannot be dereferenced");
@@ -120,6 +124,7 @@ struct Elem<Decoder, Encoder> {
                   "Elem without storage cannot be dereferenced");
     return &value_;
   }
+
   [[nodiscard]] auto operator->() const -> const storage_type* {
     static_assert(!std::same_as<storage_type, detail::NoStorage>,
                   "Elem without storage cannot be dereferenced");
@@ -129,6 +134,7 @@ struct Elem<Decoder, Encoder> {
   // Internal storage access used by Decoder to build a context even for
   // no-storage elements such as object keys.
   [[nodiscard]] auto storage() noexcept -> storage_type& { return value_; }
+
   [[nodiscard]] auto storage() const noexcept -> const storage_type& {
     return value_;
   }

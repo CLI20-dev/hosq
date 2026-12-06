@@ -2,11 +2,12 @@
 
 #include <string_view>
 
+#include "hosq/format/json/dom.hh"
+#include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/dom.hh"
-#include "hosq/json/simple_reader.hh"
 
 namespace {
+
 using namespace hosq;
 
 TEST(SimpleReaderRootDelimiters, RootScalarLeavesSuffixForNextToken) {
@@ -23,20 +24,20 @@ TEST(SimpleReaderRootDelimiters, RootScalarLeavesSuffixForNextToken) {
 
 TEST(SimpleReaderRootDelimiters, PrefixDecodingAndStrictDocuments) {
   for (auto text : {"1]", "1}", "1,", "1 ]", "1\t}", "1\n,"}) {
-    types::value::Int<> value;
+    types::Int<> value;
     EXPECT_TRUE(decode_into<json::SimpleReader>(value, text).is_ok()) << text;
     EXPECT_EQ(value.value(), 1);
     EXPECT_FALSE(decode_document_into<json::SimpleReader>(value, text).is_ok())
         << text;
   }
   for (auto text : {"null}", "null }"}) {
-    types::value::Null value;
+    types::Null value;
     EXPECT_TRUE(decode_into<json::SimpleReader>(value, text).is_ok()) << text;
     EXPECT_FALSE(decode_document_into<json::SimpleReader>(value, text).is_ok())
         << text;
   }
   for (auto text : {"true,", "true ,"}) {
-    types::value::Bool value;
+    types::Bool value;
     EXPECT_TRUE(decode_into<json::SimpleReader>(value, text).is_ok()) << text;
     EXPECT_TRUE(value.value());
     EXPECT_FALSE(decode_document_into<json::SimpleReader>(value, text).is_ok())
@@ -45,17 +46,19 @@ TEST(SimpleReaderRootDelimiters, PrefixDecodingAndStrictDocuments) {
 }
 
 TEST(SimpleReaderRootDelimiters, NestedAndCompleteDocumentsRemainValid) {
-  types::value::Array<types::value::Int<>> array;
+  types::Array<types::Int<>> array;
   EXPECT_TRUE(
       decode_document_into<json::SimpleReader>(array, "[1,2,3]").is_ok());
   EXPECT_EQ(array.value().size(), 3u);
+
   struct Record {
-    types::Int<"x"> x;
+    hosq::Field<"x", types::Int<>> x;
   } record;
+
   EXPECT_TRUE(
       decode_document_into<json::SimpleReader>(record, "{\"x\":1}").is_ok());
   EXPECT_EQ(*record.x, 1);
-  types::value::Int<> integer;
+  types::Int<> integer;
   EXPECT_TRUE(decode_document_into<json::SimpleReader>(integer, "1 \n").is_ok());
 }
 
@@ -67,4 +70,5 @@ TEST(SimpleReaderRootDelimiters, DomAssignmentDiagnosticReplayIsSafe) {
     EXPECT_FALSE(deferred.assign(text).is_ok()) << text;
   }
 }
+
 }  // namespace

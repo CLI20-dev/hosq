@@ -1,3 +1,4 @@
+#include <array>
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -6,27 +7,30 @@
 #include <type_traits>
 #include <vector>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
 #include "hosq/types.hh"
 
 namespace {
+
 using namespace hosq;
-namespace v = hosq::types::value;
+namespace t = hosq::types;
 using EC = ErrorCode;
 
 struct Odd {
   auto operator()(int value) const -> bool { return value % 2 != 0; }
 };
+
 struct Even {
   auto operator()(int value) const -> bool { return value % 2 == 0; }
 };
+
 struct Accept {
   auto operator()(int) const -> bool { return true; }
 };
@@ -46,9 +50,10 @@ auto write_try(const T& value) -> std::string {
 template <class R>
 void check_bool_dispatch() {
   struct Split {
-    types::Try<Candidate<Odd>> odd;
-    types::Try<Candidate<Even>> even;
+    hosq::Try<Candidate<Odd>> odd;
+    hosq::Try<Candidate<Even>> even;
   } value;
+
   const auto error = decode_into<R>(value, "[1,2,3]");
   ASSERT_TRUE(error.is_ok()) << error.detail;
   EXPECT_EQ(value.odd.value(), 3);
@@ -64,9 +69,10 @@ TEST(TrySemantics, BoolCandidatesDispatchAndAssignWithoutFilteringEncoding) {
 
 TEST(TrySemantics, FirstSuccessfulCandidateWinsInDeclarationOrder) {
   struct Overlap {
-    types::Try<Candidate<Accept>> first;
-    types::Try<Candidate<Accept>> second;
+    hosq::Try<Candidate<Accept>> first;
+    hosq::Try<Candidate<Accept>> second;
   } value;
+
   ASSERT_TRUE(decode_into<json::FastReader<>>(value, "[1,2,3]").is_ok());
   EXPECT_EQ(value.first.value(), 3);
   EXPECT_EQ(value.second.value(), 0);
@@ -76,9 +82,10 @@ TEST(TrySemantics, FirstSuccessfulCandidateWinsInDeclarationOrder) {
 template <class R>
 void check_typed_int_claims() {
   struct Values {
-    types::Try<v::Int64> number;
-    types::Try<v::String> text;
+    hosq::Try<t::Int64> number;
+    hosq::Try<t::String> text;
   } value;
+
   value.text.value() = "unchanged";
   ASSERT_TRUE(decode_into<R>(value, "[1,2]").is_ok());
   EXPECT_EQ(value.number.value(), 2);
@@ -101,9 +108,10 @@ TEST(TrySemantics, TypedVoidIntegerClaimsElementAndStopsOnFailure) {
 template <class R>
 void check_typed_text_claims() {
   struct Values {
-    types::Try<v::String> text;
-    types::Try<v::Int64> number;
+    hosq::Try<t::String> text;
+    hosq::Try<t::Int64> number;
   } value;
+
   value.number.value() = 17;
   ASSERT_TRUE(decode_into<R>(value, R"(["a","b"])").is_ok());
   EXPECT_EQ(value.text.value(), "b");
@@ -118,9 +126,10 @@ TEST(TrySemantics, TypedVoidTextClaimsElementAndStopsOnFailure) {
 
 TEST(TrySemantics, TypedContainerClaimsNestedArrayAndRetainsItsError) {
   struct Values {
-    types::Try<v::Array<v::Int64>> numbers;
-    types::Try<v::Array<v::String>> fallback;
+    hosq::Try<t::Array<t::Int64>> numbers;
+    hosq::Try<t::Array<t::String>> fallback;
   } value;
+
   value.fallback.value() = {"unchanged"};
   ASSERT_TRUE(decode_into<json::SimpleReader>(value, "[[1,2],[3]]").is_ok());
   EXPECT_EQ(value.numbers.value(), (std::vector<std::int64_t>{3}));
@@ -143,6 +152,7 @@ struct RejectAfterStore {
     return false;
   }
 };
+
 template <bool Hard, bool Consume = true>
 using Rejecting = Elem<scan::scalar | decode::number<int> | store::assign |
                            match::predicate<RejectAfterStore<Hard, Consume>{}>,
@@ -150,9 +160,10 @@ using Rejecting = Elem<scan::scalar | decode::number<int> | store::assign |
 
 TEST(TrySemantics, FailedMutableBoolCandidatePreservesStorageButRestoresCursor) {
   struct Values {
-    types::Try<Rejecting<false>> failed;
-    types::Try<Candidate<Accept>> fallback;
+    hosq::Try<Rejecting<false>> failed;
+    hosq::Try<Candidate<Accept>> fallback;
   } value;
+
   const auto input = std::string("\x92\x01\x02", 3);
   ASSERT_TRUE(decode_into<msgpack::Reader<>>(value, input).is_ok());
   EXPECT_EQ(value.failed.value(), 99);
@@ -162,9 +173,10 @@ TEST(TrySemantics, FailedMutableBoolCandidatePreservesStorageButRestoresCursor) 
 
 TEST(TrySemantics, FailedMutableBoolCandidatePreservesStickyReaderError) {
   struct Values {
-    types::Try<Rejecting<true>> failed;
-    types::Try<Candidate<Accept>> fallback;
+    hosq::Try<Rejecting<true>> failed;
+    hosq::Try<Candidate<Accept>> fallback;
   } value;
+
   msgpack::Reader<> reader;
   msgpack::Reader<>::state_type state;
   const auto input = std::string("\x92\x01\x02", 3);
@@ -179,8 +191,8 @@ TEST(TrySemantics, FailedMutableBoolCandidatePreservesStickyReaderError) {
 }
 
 struct NamedValues {
-  types::Try<types::Int64<"id">> id;
-  types::Try<types::String<"name">> name;
+  hosq::Try<hosq::Field<"id", types::Int64>> id;
+  hosq::Try<hosq::Field<"name", types::String>> name;
 };
 
 template <class W, class R>
@@ -196,11 +208,12 @@ void check_named_try() {
   EXPECT_EQ(*decoded.name, "value");
 
   struct WrongType {
-    types::String<"id"> id;
+    hosq::Field<"id", types::String> id;
   } wrong;
+
   *wrong.id = "wrong";
   const auto invalid = write_try<W>(wrong);
-  decoded.id->reset();
+  decoded = {};
   EXPECT_EQ(decode_into<R>(decoded, invalid).code, EC::type_mismatch);
 }
 
@@ -215,10 +228,11 @@ using DynamicKey =
     Elem<scan::scalar | decode::string_view | store::assign, encode::value>;
 using LegacyNumber =
     Elem<scan::scalar | decode::number<int> | store::assign, encode::value>;
+
 template <bool Hard>
 struct NamedRejecting {
-  types::Try<Entry<Key<"n">, Rejecting<Hard, false>>> failed;
-  types::Try<Entry<DynamicKey, LegacyNumber>> fallback;
+  hosq::Try<Entry<Key<"n">, Rejecting<Hard, false>>> failed;
+  hosq::Try<Entry<DynamicKey, LegacyNumber>> fallback;
 };
 
 template <class R>
@@ -251,14 +265,15 @@ TEST(TrySemantics, NamedBoolRollbackKeepsStorageAndOriginalHardError) {
   check_named_checkpoint<json::SimpleReader>(R"({"n":7})");
   check_named_checkpoint<json::FastReader<>>(R"({"n":7})");
   check_named_checkpoint<msgpack::Reader<>>(std::string("\x81\xa1n\x07", 4));
-  const char bson[] = {12, 0, 0, 0, 16, 'n', 0, 7, 0, 0, 0, 0};
-  check_named_checkpoint<bson::Reader<>>(std::string(bson, sizeof(bson)));
+  const std::array<char, 12> bson = {12, 0, 0, 0, 16, 'n', 0, 7, 0, 0, 0, 0};
+  check_named_checkpoint<bson::Reader<>>(std::string(bson.data(), bson.size()));
 }
 
 TEST(TrySemantics, UnmatchedBoolCandidateReturnsOriginalStickyError) {
   struct Values {
-    types::Try<Rejecting<true, false>> failed;
+    hosq::Try<Rejecting<true, false>> failed;
   } value;
+
   json::FastReader<> reader;
   json::FastReader<>::state_type state;
   reader.reset(state, "[7]");
@@ -297,6 +312,7 @@ struct ConstHardTerminal {
 };
 
 int later_calls = 0;
+
 struct LaterTerminal {
   template <class C>
     requires(!std::is_const_v<C>)
@@ -324,9 +340,10 @@ void expect_original_terminal_error(const Error& error) {
 template <class R, class Terminal>
 void check_array_hard_terminal() {
   struct Values {
-    types::Try<ObservedNumber<Terminal>> first;
-    types::Try<LaterNumber> later;
+    hosq::Try<ObservedNumber<Terminal>> first;
+    hosq::Try<LaterNumber> later;
   } value;
+
   value.later.value() = 17;
   later_calls = 0;
   expect_original_terminal_error(decode_into<R>(value, "[7,8]"));
@@ -352,10 +369,12 @@ void check_const_array_hard_terminal() {
       Elem<match::predicate<ConstHardTerminal<Matched>{}>, noop_encoder>;
   static_assert(ConstCandidate::template decoder_const_invokable<DecodeContext<
                     typename ConstCandidate::storage_type, R, TryPhase::first>>);
+
   struct Values {
-    types::Try<ConstCandidate> first;
-    types::Try<LaterNumber> later;
+    hosq::Try<ConstCandidate> first;
+    hosq::Try<LaterNumber> later;
   } value;
+
   value.later.value() = 17;
   later_calls = 0;
   expect_original_terminal_error(decode_into<R>(value, "[7]"));
@@ -373,9 +392,10 @@ TEST(TrySemantics, ConstArrayHardFalseAndTrueStopAllLaterCandidates) {
 template <class R, bool Matched>
 void check_named_hard_terminal() {
   struct Values {
-    types::Try<Entry<Key<"n">, ObservedNumber<HardTerminal<Matched>>>> named;
-    types::Try<Entry<DynamicKey, LaterNumber>> fallback;
+    hosq::Try<Entry<Key<"n">, ObservedNumber<HardTerminal<Matched>>>> named;
+    hosq::Try<Entry<DynamicKey, LaterNumber>> fallback;
   } value;
+
   *value.fallback = 17;
   later_calls = 0;
   expect_original_terminal_error(decode_into<R>(value, R"({"n":7,"m":8})"));
@@ -400,10 +420,12 @@ void check_dynamic_hard_terminal() {
   using FirstKey = std::conditional_t<KeyError, HardKey, DynamicKey>;
   using FirstValue = std::conditional_t<KeyError, LaterNumber,
                                         ObservedNumber<HardTerminal<Matched>>>;
+
   struct Values {
-    types::Try<Entry<FirstKey, FirstValue>> first;
-    types::Try<Entry<DynamicKey, LaterNumber>> later;
+    hosq::Try<Entry<FirstKey, FirstValue>> first;
+    hosq::Try<Entry<DynamicKey, LaterNumber>> later;
   } value;
+
   *value.first = 19;
   *value.later = 17;
   later_calls = 0;
@@ -429,17 +451,22 @@ TEST(TrySemantics, DynamicKeyAndValueHardErrorsStopLaterCandidates) {
 template <bool Matched>
 void check_final_hard_terminals() {
   struct Array {
-    types::Try<ObservedNumber<HardTerminal<Matched>>> last;
+    hosq::Try<ObservedNumber<HardTerminal<Matched>>> last;
   } array;
+
   expect_original_terminal_error(decode_into<json::FastReader<>>(array, "[7]"));
+
   struct Named {
-    types::Try<Entry<Key<"n">, ObservedNumber<HardTerminal<Matched>>>> last;
+    hosq::Try<Entry<Key<"n">, ObservedNumber<HardTerminal<Matched>>>> last;
   } named;
+
   expect_original_terminal_error(
       decode_into<json::FastReader<>>(named, R"({"n":7})"));
+
   struct Dynamic {
-    types::Try<Entry<DynamicKey, ObservedNumber<HardTerminal<Matched>>>> last;
+    hosq::Try<Entry<DynamicKey, ObservedNumber<HardTerminal<Matched>>>> last;
   } dynamic;
+
   expect_original_terminal_error(
       decode_into<json::FastReader<>>(dynamic, R"({"n":7})"));
 }
@@ -451,18 +478,23 @@ TEST(TrySemantics, FinalHardFalseAndTrueCandidatesReturnOriginalError) {
 
 TEST(TrySemantics, SoftNoMatchStillReturnsUnknownMember) {
   struct Array {
-    types::Try<Candidate<Even>> even;
+    hosq::Try<Candidate<Even>> even;
   } array;
+
   EXPECT_EQ(decode_into<json::FastReader<>>(array, "[7]").code,
             EC::unknown_member);
+
   struct Named {
-    types::Try<Entry<Key<"n">, Candidate<Even>>> even;
+    hosq::Try<Entry<Key<"n">, Candidate<Even>>> even;
   } named;
+
   EXPECT_EQ(decode_into<json::FastReader<>>(named, R"({"n":7})").code,
             EC::unknown_member);
+
   struct Dynamic {
-    types::Try<Entry<DynamicKey, Candidate<Even>>> even;
+    hosq::Try<Entry<DynamicKey, Candidate<Even>>> even;
   } dynamic;
+
   EXPECT_EQ(decode_into<json::FastReader<>>(dynamic, R"({"n":7})").code,
             EC::unknown_member);
 }
@@ -483,10 +515,12 @@ void check_dynamic_soft_fallback() {
   using FirstKey = std::conditional_t<RejectKey, SoftKey, DynamicKey>;
   using FirstValue =
       std::conditional_t<RejectKey, LegacyNumber, Rejecting<false, false>>;
+
   struct Values {
-    types::Try<Entry<FirstKey, FirstValue>> rejected;
-    types::Try<Entry<DynamicKey, LegacyNumber>> fallback;
+    hosq::Try<Entry<FirstKey, FirstValue>> rejected;
+    hosq::Try<Entry<DynamicKey, LegacyNumber>> fallback;
   } value;
+
   *value.rejected = 19;
   const auto error = decode_into<R>(value, R"({"n":7,"m":8})");
   ASSERT_TRUE(error.is_ok()) << error.detail;
@@ -515,10 +549,12 @@ void check_string_soft_fallback() {
                decode::json_unescape | decode::toml_unescape | validate::utf8 |
                store::assign,
            encode::value>;
+
   struct Values {
-    types::Try<Entry<Key<"n">, RejectedText>> rejected;
-    types::Try<Entry<DynamicKey, AcceptedText>> fallback;
+    hosq::Try<Entry<Key<"n">, RejectedText>> rejected;
+    hosq::Try<Entry<DynamicKey, AcceptedText>> fallback;
   } value;
+
   // Key and value have the same Scalar/string kind. Their offsets, rather than
   // just token categories or cached lengths, distinguish the rollback target.
   ASSERT_TRUE(decode_document_into<R>(value, R"({"n":"","n":"a\nb"})").is_ok());
@@ -547,14 +583,17 @@ void check_prefailed_try(T& value, std::string_view input) {
 
 TEST(TrySemantics, PrefailedReadersKeepOriginalErrorBeforeTryShapeValidation) {
   struct Array {
-    types::Try<LaterNumber> candidate;
+    hosq::Try<LaterNumber> candidate;
   } array;
+
   struct Named {
-    types::Try<Entry<Key<"n">, LaterNumber>> candidate;
+    hosq::Try<Entry<Key<"n">, LaterNumber>> candidate;
   } named;
+
   struct Dynamic {
-    types::Try<Entry<DynamicKey, LaterNumber>> candidate;
+    hosq::Try<Entry<DynamicKey, LaterNumber>> candidate;
   } dynamic;
+
   check_prefailed_try<json::SimpleReader>(array, "[7]");
   check_prefailed_try<json::FastReader<>>(array, "[7]");
   check_prefailed_try<json::SimpleReader>(named, R"({"n":7})");
@@ -566,4 +605,5 @@ TEST(TrySemantics, PrefailedReadersKeepOriginalErrorBeforeTryShapeValidation) {
   EXPECT_TRUE(dynamic.candidate.key().empty());
   EXPECT_EQ(*dynamic.candidate, 0);
 }
+
 }  // namespace

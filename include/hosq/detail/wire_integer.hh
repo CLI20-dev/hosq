@@ -8,6 +8,7 @@
 #include "hosq/detail/compiler.hh"
 
 namespace hosq::detail::wire_integer {
+
 // Fixed-width memcpy supports unaligned input; the byte reversal folds to a
 // native instruction without relying on C++23 std::byteswap.
 template <std::unsigned_integral UInt>
@@ -68,4 +69,5 @@ HOSQ_ALWAYS_INLINE void store_be(char* p, UInt value) noexcept {
     }
   }
 }
+
 }  // namespace hosq::detail::wire_integer

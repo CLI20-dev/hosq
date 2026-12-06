@@ -8,8 +8,8 @@
 #include <utility>
 #include <vector>
 
-#include "bench_hosq.hh"
 #include "bench_glaze.hh"
+#include "bench_hosq.hh"
 #include "bench_nlohmann.hh"
 #include "fixture.hh"
 #include "input.hh"
@@ -23,6 +23,7 @@ struct BenchmarkCase {
 };
 
 namespace benchmark_detail {
+
 template <class Field>
 auto field_value(const Field& field) -> decltype(auto) {
   const auto& value = *field;
@@ -43,8 +44,10 @@ inline auto matches_row(const PlainRecord& a, const PlainRecord& b) -> bool {
 template <class Doc>
 auto matches(const Doc& actual, const PlainDoc& expected) -> bool {
   const auto& values = [&]() -> decltype(auto) {
-    if constexpr (std::same_as<Doc, PlainDoc>) return (actual.records);
-    else return field_value(actual.records);
+    if constexpr (std::same_as<Doc, PlainDoc>)
+      return (actual.records);
+    else
+      return field_value(actual.records);
   }();
   if (values.size() != expected.records.size()) return false;
   for (std::size_t i = 0; i < values.size(); ++i) {
@@ -55,7 +58,8 @@ auto matches(const Doc& actual, const PlainDoc& expected) -> bool {
     } else {
       if (field_value(a.id) != b.id || field_value(a.name) != b.name ||
           field_value(a.count) != b.count || field_value(a.ratio) != b.ratio ||
-          field_value(a.active) != b.active || field_value(a.scores) != b.scores ||
+          field_value(a.active) != b.active ||
+          field_value(a.scores) != b.scores ||
           field_value(a.samples) != b.samples)
         return false;
     }
@@ -101,6 +105,7 @@ void write_fresh(benchmark::State& state, const BenchmarkCase& input,
   state.SetBytesProcessed(state.iterations() *
                           static_cast<std::int64_t>(wire.size()));
 }
+
 }  // namespace benchmark_detail
 
 template <class Source>
@@ -121,23 +126,25 @@ auto make_cases(std::string_view fixed_wire) -> std::vector<BenchmarkCase> {
 }
 
 template <class Codec>
-void register_cases(const std::vector<BenchmarkCase>& cases, std::string_view name) {
+void register_cases(const std::vector<BenchmarkCase>& cases,
+                    std::string_view name) {
   for (const auto& input : cases) {
     const auto register_mode = [&](std::string_view mode, auto run) {
-      auto label = input.name + "/" + std::string(mode) + "/" + std::string(name);
+      auto label =
+          input.name + "/" + std::string(mode) + "/" + std::string(name);
       benchmark::RegisterBenchmark(label.c_str(), run, &input, name)
           ->Unit(benchmark::kMicrosecond);
     };
-    register_mode("read-fresh", [](benchmark::State& state,
-                                   const BenchmarkCase* input,
-                                   std::string_view lib) {
-      benchmark_detail::read_fresh<Codec>(state, *input, lib);
-    });
-    register_mode("write-fresh", [](benchmark::State& state,
-                                    const BenchmarkCase* input,
-                                    std::string_view lib) {
-      benchmark_detail::write_fresh<Codec>(state, *input, lib);
-    });
+    register_mode("read-fresh",
+                  [](benchmark::State& state, const BenchmarkCase* input,
+                     std::string_view lib) {
+                    benchmark_detail::read_fresh<Codec>(state, *input, lib);
+                  });
+    register_mode("write-fresh",
+                  [](benchmark::State& state, const BenchmarkCase* input,
+                     std::string_view lib) {
+                    benchmark_detail::write_fresh<Codec>(state, *input, lib);
+                  });
   }
 }
 

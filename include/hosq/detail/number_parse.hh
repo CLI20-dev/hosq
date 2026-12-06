@@ -10,6 +10,7 @@
 #endif
 
 namespace hosq::detail {
+
 #if HOSQ_USE_FAST_FLOAT
 // Floating-point std::from_chars is only available from macOS/iOS 26 in
 // libc++, and the deployment target decides at compile time. When it is
@@ -61,4 +62,5 @@ inline auto number_from_chars(const char* first, const char* last, T& value)
     return std::from_chars(first, last, value);
   }
 }
+
 }  // namespace hosq::detail

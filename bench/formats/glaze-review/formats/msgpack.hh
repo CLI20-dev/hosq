@@ -5,10 +5,11 @@
 #include <string_view>
 
 #include "../fixture.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
 
 namespace review {
+
 struct Msgpack {
   static constexpr std::string_view kName = "msgpack";
   static constexpr std::string_view kExtension = "msgpack";

@@ -5,10 +5,11 @@
 #include <string_view>
 
 #include "../fixture.hh"
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
 
 namespace review {
+
 struct Bson {
   static constexpr std::string_view kName = "bson";
   static constexpr std::string_view kExtension = "bson";

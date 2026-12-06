@@ -14,6 +14,7 @@ namespace hosq_bench::json_case {
 
 struct Nlohmann {
   using Doc = nlohmann::json;
+
   static auto prepare(const PlainDoc& plain) -> PlainDoc { return plain; }
 
   static auto make_dom(const PlainDoc& plain) -> Doc {

@@ -17,6 +17,7 @@ struct GlazeReadOptions : glz::opts {
 
 struct Glaze {
   using Doc = PlainDoc;
+
   static auto prepare(const PlainDoc& plain) -> Doc { return plain; }
 
   static auto read(std::string_view wire) -> Doc {

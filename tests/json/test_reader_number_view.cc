@@ -11,32 +11,39 @@
 #include <unistd.h>
 #endif
 
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
 
 namespace {
+
 using R = hosq::json::FastReader<>;
 using namespace hosq;
+namespace t = hosq::types;
 
 // A custom reader keeps its own extension despite exposing a number operation.
 struct CustomReader : json::SimpleReader {
   template <class T, bool Into = false>
-  bool read_number(state_type&, T& value) const {
+  auto read_number(state_type&, T& value) const -> bool {
     value = 999;
     return true;
   }
 };
+
 }  // namespace
+
 namespace hosq::ext {
+
 template <>
 struct DecodeNumber<CustomReader> {
   template <class T, class Ctx>
-  T operator()(const ScalarView&, const Ctx&) const {
+  auto operator()(const ScalarView&, const Ctx&) const -> T {
     return 77;
   }
 };
+
 }  // namespace hosq::ext
+
 namespace {
 
 template <class T>
@@ -89,15 +96,17 @@ void compare_number(std::string_view input, bool resolve_first) {
 
 TEST(ReaderNumberView, NativeStringMatchesGenericResolution) {
   struct Row {
-    types::Try<types::Int64<"id">> id;
-    types::Try<types::String<"name">> name;
+    hosq::Try<hosq::Field<"id", types::Int64>> id;
+    hosq::Try<hosq::Field<"name", types::String>> name;
   };
+
   struct OrderedRow {
-    types::Int64<"id"> id;
-    types::String<"name"> name;
+    hosq::Field<"id", types::Int64> id;
+    hosq::Field<"name", types::String> name;
   };
+
   auto check = [](std::string_view input, std::string_view expected,
-                  bool valid) {
+                  bool valid) -> auto {
     SCOPED_TRACE(input);
     Row generic, native;
     const auto a = decode_document_into<json::SimpleReader>(generic, input);
@@ -107,19 +116,18 @@ TEST(ReaderNumberView, NativeStringMatchesGenericResolution) {
     EXPECT_EQ(a.is_ok(), valid);
     if (input.starts_with(R"({"id":)")) {
       OrderedRow strict_generic, strict_native;
-      const auto sa = decode_document_into<json::SimpleReader>(strict_generic, input);
+      const auto sa =
+          decode_document_into<json::SimpleReader>(strict_generic, input);
       const auto sb = decode_document_into<R>(strict_native, input);
       EXPECT_EQ(sa.code, sb.code);
       EXPECT_EQ(sa.offset, sb.offset);
       EXPECT_EQ(sa.is_ok(), valid);
       if (valid) {
-        ASSERT_TRUE((*strict_native.name).has_value());
-        EXPECT_EQ(**strict_native.name, expected);
+        EXPECT_EQ(*strict_native.name, expected);
       }
     }
     if (valid) {
-      ASSERT_TRUE((*native.name).has_value());
-      EXPECT_EQ(**native.name, expected);
+      EXPECT_EQ(*native.name, expected);
       EXPECT_EQ(*native.name, *generic.name);
       EXPECT_EQ(*native.id, *generic.id);
     }
@@ -128,10 +136,11 @@ TEST(ReaderNumberView, NativeStringMatchesGenericResolution) {
   // FastReader dispatch resolves escaped member keys; SimpleReader currently
   // matches the raw spelling instead. Check the JSON value directly here.
   Row escaped_key;
-  ASSERT_TRUE(decode_document_into<R>(
-                  escaped_key, R"({"n\u0061me":"x\ny","id":17})").is_ok());
-  ASSERT_TRUE((*escaped_key.name).has_value());
-  EXPECT_EQ(**escaped_key.name, "x\ny");
+  ASSERT_TRUE(
+      decode_document_into<R>(escaped_key, R"({"n\u0061me":"x\ny","id":17})")
+          .is_ok());
+
+  EXPECT_EQ(*escaped_key.name, "x\ny");
   check(R"({"name":"観測 α \" \\ \/\b\f\n\r\t","id":17})",
         "観測 α \" \\ /\b\f\n\r\t", true);
   check(R"({"id":17,"name":"\u0000\u20AC\uD83D\uDE00"})",
@@ -154,11 +163,11 @@ TEST(ReaderNumberView, NativeStringMatchesGenericResolution) {
 
 template <class Reader>
 void json_binary64_literals() {
-  namespace v = types::value;
   struct Mixed {
-    types::Try<types::Float64<"ratio">> ratio;
-    types::Try<types::Array<"samples", v::Float64>> samples;
+    hosq::Try<hosq::Field<"ratio", types::Float64>> ratio;
+    hosq::Try<hosq::Field<"samples", types::Array<t::Float64>>> samples;
   };
+
   for (
       const auto source :
       {R"({"ratio":-0,"samples":[1,-2.5,3e2,9007199254740993,18446744073709551616]})",
@@ -166,11 +175,11 @@ void json_binary64_literals() {
     Mixed row;
     const auto err = decode_document_into<Reader>(row, source);
     ASSERT_TRUE(err.is_ok()) << err.detail;
-    ASSERT_TRUE((*row.ratio).has_value());
-    EXPECT_EQ(**row.ratio, 0.0);
-    EXPECT_TRUE(std::signbit(**row.ratio));
-    ASSERT_TRUE((*row.samples).has_value());
-    EXPECT_EQ(**row.samples,
+
+    EXPECT_EQ(*row.ratio, 0.0);
+    EXPECT_TRUE(std::signbit(*row.ratio));
+
+    EXPECT_EQ(*row.samples,
               (std::vector<double>{1, -2.5, 300, 9007199254740992.0,
                                    18446744073709551616.0}));
   }
@@ -178,7 +187,7 @@ void json_binary64_literals() {
        {"01", "-01", "+1", "1.", ".125", "1e", "1e+", "1a", "NaN", "Infinity",
         "true", "null", R"("1")", "1e309", "1e-999"}) {
     SCOPED_TRACE(invalid);
-    v::Float64 scalar;
+    t::Float64 scalar;
     EXPECT_FALSE(decode_document_into<Reader>(scalar, invalid).is_ok());
     Mixed row;
     EXPECT_FALSE(decode_document_into<Reader>(
@@ -186,10 +195,10 @@ void json_binary64_literals() {
                               std::string(invalid) + R"(],"ratio":1})")
                      .is_ok());
   }
-  v::Float64 scalar;
+  t::Float64 scalar;
   EXPECT_EQ(decode_document_into<Reader>(scalar, "1e400").code,
             ErrorCode::out_of_range);
-  v::Float32 narrower;
+  t::Float32 narrower;
   EXPECT_EQ(decode_document_into<Reader>(narrower, "1").code,
             ErrorCode::type_mismatch);
 }
@@ -202,8 +211,9 @@ TEST(ReaderNumberView, JsonFloat64UsesOneNumberGrammar) {
 #if defined(FE_DOWNWARD) && defined(FE_UPWARD) && defined(FE_TOWARDZERO)
 TEST(ReaderNumberView, ShortDecimalUsesBackendRoundingInTypedFields) {
   struct Row {
-    types::Float64<"x"> x;
+    hosq::Field<"x", types::Float64> x;
   };
+
   std::fenv_t saved;
   ASSERT_EQ(std::fegetenv(&saved), 0);
   for (int mode : {FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO}) {
@@ -217,7 +227,7 @@ TEST(ReaderNumberView, ShortDecimalUsesBackendRoundingInTypedFields) {
     ASSERT_EQ(std::fesetenv(&saved), 0);
     ASSERT_TRUE(error.is_ok());
     ASSERT_EQ(result.ec, std::errc{});
-    EXPECT_EQ(**row.x, expected);
+    EXPECT_EQ(*row.x, expected);
   }
 }
 #endif
@@ -250,8 +260,8 @@ TEST(ReaderNumberView, PreservesValuesErrorsCacheAndPartialWrites) {
                                  "\"1.25\"",
                                  "\"\"",
                                  "\"123",
-                                 "\"123\\\"\"",
-                                 "\"1\\u0032\"",
+                                 R"("123\"")",
+                                 R"("1\u0032")",
                                  "123,",
                                  "123:",
                                  "123 "}) {
@@ -279,18 +289,20 @@ TEST(ReaderNumberView, KeepsCustomNumberExtension) {
 
 TEST(ReaderNumberView,
      SpecializedExecutionRetainsFollowingMismatchAndStorageSteps) {
-  using Value =
-      Elem<scan::scalar | decode::number<int> |
-               match::predicate<[](int) { return true; }> | store::assign,
-           noop_encoder>;
+  using Value = Elem<scan::scalar | decode::number<int> |
+                         match::predicate<[](int) -> auto { return true; }> |
+                         store::assign,
+                     noop_encoder>;
+
   struct Values {
     Try<Value> number;
   } value;
+
   EXPECT_TRUE(decode_into<R>(value, "[123]").is_ok());
   EXPECT_EQ(value.number.value(), 123);
 }
 
-const char* scalar_string_end(const char* p, const char* end) {
+auto scalar_string_end(const char* p, const char* end) -> const char* {
   while (p < end) {
     if (*p == '"') return p;
     if (*p == '\\') {
@@ -318,11 +330,12 @@ TEST(ReaderNumberView, BlockStringScanMatchesScalarAtEveryBoundary) {
   }
   for (int length = 0; length < 256; ++length) {
     std::string text(length, 'a');
-    text += "\\\"tail\"";
+    text += R"(\"tail")";
     EXPECT_EQ(R::string_end(text.data(), text.data() + text.size()),
               text.data() + text.size() - 1);
   }
 }
+
 template <class T>
 void compare_integer_parser(std::string_view input) {
   T actual = 77, expected = 77;
@@ -392,16 +405,16 @@ TEST(ReaderNumberView, ScannersDoNotReadIntoGuardPage) {
 
 TEST(ReaderNumberView, SkippingTruncatedStringsIsBounded) {
   using Value = Elem<scan::object | decode::skip, noop_encoder>;
-  for (std::string_view input :
-       {"{\"a\":\"", "{\"a\":\"abc", "{\"a\":\"abc\\"}) {
+  for (std::string_view input : {R"({"a":")", R"({"a":"abc)", R"({"a":"abc\)"}) {
     Value value;
     EXPECT_EQ(decode_into<R>(value, input).code, ErrorCode::unexpected_eof);
   }
 }
+
 TEST(ReaderNumberView, ProvenPositionsRetainSyntaxErrors) {
   R reader;
   for (std::string_view input :
-       {"", "1", "[]", "{}", "{\"a\":1}", "{\"a\":[]}", "{\"a\":\"text\"}",
+       {"", "1", "[]", "{}", "{\"a\":1}", "{\"a\":[]}", R"({"a":"text"})",
         "{\"a\" 1}", "{\"a\":", "{\"a\""}) {
     SCOPED_TRACE(std::string(input));
     R::state_type a, b;
@@ -426,9 +439,9 @@ TEST(ReaderNumberView, ProvenPositionsRetainSyntaxErrors) {
 }
 
 TEST(ReaderNumberView, FollowingMismatchLeavesStorageUntouched) {
-  constexpr auto pipeline = scan::scalar | decode::number<int> |
-                            match::predicate<[](int x) { return x == 123; }> |
-                            store::assign;
+  constexpr auto pipeline =
+      scan::scalar | decode::number<int> |
+      match::predicate<[](int x) -> auto { return x == 123; }> | store::assign;
   R reader;
   R::state_type state;
   int value = 77;
@@ -443,9 +456,9 @@ TEST(ReaderNumberView, FollowingMismatchLeavesStorageUntouched) {
   EXPECT_TRUE(pipeline.invoke(ctx).matched());
   EXPECT_EQ(value, 123);
 }
+
 TEST(ReaderNumberView, SkippedScalarCachesLengthForNextToken) {
-  for (std::string_view input :
-       {"[12345,7]", "[\"abc\\\"def\",7]", "[\"\",7]"}) {
+  for (std::string_view input : {"[12345,7]", R"(["abc\"def",7])", "[\"\",7]"}) {
     R reader;
     R::state_type state;
     reader.reset(state, input);
@@ -460,4 +473,5 @@ TEST(ReaderNumberView, SkippedScalarCachesLengthForNextToken) {
     EXPECT_EQ(input[state.current.offset], '7');
   }
 }
+
 }  // namespace

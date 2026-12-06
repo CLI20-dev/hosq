@@ -6,6 +6,8 @@
 #include <type_traits>
 #include <vector>
 
+#include "hosq/field.hh"
+#include "hosq/format/json/simple_reader.hh"
 #include "reader_test_types.hh"
 
 using namespace std::string_view_literals;
@@ -253,9 +255,10 @@ TYPED_TEST(DecodeVectorTest, AggregatesMatchResultsAcrossMembers) {
 
 TEST(FastJsonTypedVector, DecodesAcrossInlinePrefixAndGrowthBoundaries) {
   struct Document {
-    Try<types::Array<"ids", types::value::Int32>> ids;
-    Try<types::Int32<"version">> version;
+    Try<hosq::Field<"ids", types::Array<types::Int32>>> ids;
+    Try<hosq::Field<"version", types::Int32>> version;
   };
+
   for (const int size : {0, 1, 31, 32, 33, 63, 64, 65, 130}) {
     SCOPED_TRACE(size);
     std::string raw = R"({"version":2,"ids":[)";

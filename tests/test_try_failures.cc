@@ -5,19 +5,20 @@
 #include <string_view>
 #include <type_traits>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
 #include "hosq/types.hh"
 
 namespace {
+
 using namespace hosq;
-namespace v = hosq::types::value;
+namespace t = hosq::types;
 using EC = ErrorCode;
 using AnyKey =
     Elem<scan::scalar | decode::string_view | store::assign, noop_encoder>;
@@ -33,18 +34,21 @@ auto wire(const T& value) -> std::string {
 template <class Scalar>
 struct ArrayCandidates {
   Try<Scalar> narrow;
-  Try<v::Int64> fallback;
+  Try<t::Int64> fallback;
 };
+
 template <class Scalar>
 struct NamedCandidates {
   Try<Entry<Key<"n">, Scalar>> narrow;
-  Try<Entry<AnyKey, v::Int64>> fallback;
+  Try<Entry<AnyKey, t::Int64>> fallback;
 };
+
 struct ArrayInput {
-  v::Int64 number;
+  t::Int64 number;
 };
+
 struct NamedInput {
-  types::Int64<"n"> number;
+  hosq::Field<"n", types::Int64> number;
 };
 
 template <class R, class W, class Scalar>
@@ -80,8 +84,8 @@ void check_bounds(std::int64_t low, std::int64_t high) {
 
 template <class R, class W>
 void check_integer_boundaries() {
-  check_bounds<R, W, v::Int8>(-128, 127);
-  check_bounds<R, W, v::Uint8>(0, 255);
+  check_bounds<R, W, t::Int8>(-128, 127);
+  check_bounds<R, W, t::Uint8>(0, 255);
 }
 
 TEST(TryFailures, TypedIntegerBoundariesRetainConversionErrorsAcrossFormats) {
@@ -94,12 +98,14 @@ TEST(TryFailures, TypedIntegerBoundariesRetainConversionErrorsAcrossFormats) {
 template <class R, class W>
 void check_float_narrowing() {
   struct Input {
-    v::Float64 number;
+    t::Float64 number;
   } input;
+
   struct Value {
-    Try<v::Float32> narrow;
-    Try<v::Float64> fallback;
+    Try<t::Float32> narrow;
+    Try<t::Float64> fallback;
   } value;
+
   value.fallback.value() = 47.0;
   input.number.value() = 1.5;
   ASSERT_TRUE(decode_into<R>(value, wire<W>(input)).is_ok());
@@ -119,13 +125,16 @@ TEST(TryFailures, LossyFloatNarrowingDoesNotFallThroughToFloat64) {
 template <class R, class W>
 void check_text_is_not_numeric_fallback() {
   struct Input {
-    types::String<"n"> text;
+    hosq::Field<"n", types::String> text;
   } input;
+
   *input.text = "42";
+
   struct Value {
-    Try<types::Int8<"n">> integer;
-    Try<Entry<AnyKey, v::String>> text;
+    Try<hosq::Field<"n", types::Int8>> integer;
+    Try<Entry<AnyKey, t::String>> text;
   } value;
+
   *value.text = "unchanged";
   const auto error = decode_into<R>(value, wire<W>(input));
   EXPECT_EQ(error.code, EC::type_mismatch) << error.detail;
@@ -144,6 +153,7 @@ TEST(TryFailures, NamedTypedMismatchDoesNotTryAnotherValueSchemaForTheKey) {
 struct RejectValue {
   auto operator()(int) const -> bool { return false; }
 };
+
 struct RejectWithError {
   template <class C>
     requires(!std::is_const_v<C>)
@@ -153,8 +163,10 @@ struct RejectWithError {
     return false;
   }
 };
+
 struct ObserveAccepted {
   static inline int calls = 0;
+
   auto operator()(int) const -> bool {
     ++calls;
     return true;
@@ -164,11 +176,13 @@ template <class Predicate>
 using CheckedNumber = Elem<scan::scalar | decode::number<int> |
                                match::predicate<Predicate{}> | store::assign,
                            encode::value>;
+
 template <class Predicate>
 struct CheckedArray {
   Try<CheckedNumber<Predicate>> rejected;
   Try<CheckedNumber<ObserveAccepted>> fallback;
 };
+
 template <class Predicate>
 struct CheckedObject {
   Try<Entry<Key<"n">, CheckedNumber<Predicate>>> rejected;
@@ -224,10 +238,12 @@ TEST(TryFailures, SoftValidationAllowsFallbackButReportedErrorAbortsDispatch) {
 
 using SkipKey = Elem<scan::scalar | decode::skip, noop_encoder>;
 using SkipValue = Elem<decode::skip, noop_encoder>;
+
 struct NestedValues {
-  Try<types::Array<"n", v::Int8>> numbers;
+  Try<hosq::Field<"n", types::Array<t::Int8>>> numbers;
   Try<Entry<SkipKey, SkipValue>> skip;
 };
+
 template <class R>
 void check_malformed_nested(std::string_view matched, std::string_view skipped,
                             EC expected) {
@@ -243,11 +259,13 @@ auto octets(std::initializer_list<unsigned> values) -> std::string {
   for (auto value : values) output += static_cast<char>(value);
   return output;
 }
+
 auto little_endian(std::uint32_t value) -> std::string {
   std::string output;
   for (unsigned i = 0; i < 4; ++i) output += static_cast<char>(value >> (i * 8));
   return output;
 }
+
 auto bson_document(std::string elements) -> std::string {
   return little_endian(static_cast<std::uint32_t>(elements.size() + 5)) +
          elements + '\0';
@@ -288,19 +306,20 @@ TEST(TryFailures, MissingMatchedMemberValueIsFatalBeforeFallback) {
 template <class R, class W>
 void check_decoder_reuse() {
   struct Value {
-    Try<types::Uint8<"n">> number;
+    Try<hosq::Field<"n", types::Uint8>> number;
   } value;
+
   Decoder<R> decoder;
-  auto decode_number = [&](std::int64_t number) {
+  auto decode_number = [&](std::int64_t number) -> auto {
     NamedInput input;
     *input.number = number;
     return decoder.decode(value, wire<W>(input));
   };
   ASSERT_TRUE(decode_number(255).is_ok());
   EXPECT_EQ(*value.number, 255);
-  value.number->reset();
+  value = {};
   EXPECT_EQ(decode_number(256).code, EC::out_of_range);
-  value.number->reset();
+  value = {};
   ASSERT_TRUE(decode_number(9).is_ok());
   EXPECT_EQ(*value.number, 9);
   // Empty input objects reset reader state, but do not clear legacy storage.
@@ -319,4 +338,5 @@ TEST(TryFailures, ReusedDecoderClearsStickyErrorsWithoutClearingMissingStorage) 
   check_decoder_reuse<msgpack::Reader<>, msgpack::Writer<>>();
   check_decoder_reuse<bson::Reader<>, bson::Writer<>>();
 }
+
 }  // namespace

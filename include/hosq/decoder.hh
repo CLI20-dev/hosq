@@ -1,8 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <algorithm>
 #include <array>
-#include <bitset>
 #include <concepts>
 #include <cstddef>
 #include <tuple>
@@ -93,9 +93,10 @@ class Decoder<R> {
 
   template <detail::ElemT T, TryPhase Phase = TryPhase::normal>
   [[nodiscard]]
-  static auto make_decode_context(T& t, R& reader, reader_state_type& state) {
+  static auto make_decode_context(T& t, R& reader, reader_state_type& state,
+                                  detail::WriteFlag flag = {}) {
     return DecodeContext<typename T::storage_type, R, Phase>{t.storage(), reader,
-                                                             state};
+                                                             state, flag};
   }
 
   template <class T>
@@ -142,22 +143,25 @@ class Decoder<R> {
       -> detail::ErrorState {
     if (const auto error = detail::reader_error(reader, reader_state); error)
       return error;
-    return ext::ReaderDispatch<R>{}(reader, reader_state, [&](auto* active) HOSQ_ALWAYS_INLINE_ATTR {
-      using Active = std::remove_pointer_t<decltype(active)>;
-      if constexpr (std::same_as<Active, R>) {
-        return decode_impl(t, *active, reader_state);
-      } else {
-        return Decoder<Active>::decode_value(t, *active, reader_state);
-      }
-    });
+    return ext::ReaderDispatch<R>{}(
+        reader, reader_state, [&](auto* active) HOSQ_ALWAYS_INLINE_ATTR -> auto {
+          using Active = std::remove_pointer_t<decltype(active)>;
+          if constexpr (std::same_as<Active, R>) {
+            return decode_impl(t, *active, reader_state);
+          } else {
+            return Decoder<Active>::decode_value(t, *active, reader_state);
+          }
+        });
   }
 
  private:
   static auto with_error_path(Error error, reader_type& reader,
                               reader_state_type& state, DecodeOptions options)
       -> Error {
-    constexpr bool builds_path = [] {
-      if constexpr (requires { typename std::bool_constant<R::zero_allocation_reader>; })
+    constexpr bool builds_path = []() -> auto {
+      if constexpr (requires {
+                      typename std::bool_constant<R::zero_allocation_reader>;
+                    })
         return !R::zero_allocation_reader;
       else
         return true;
@@ -240,20 +244,20 @@ class Decoder<R> {
       auto scan_key = [&]() -> std::string_view {
         return (scan::scalar | decode::string_view).invoke(key_ctx);
       };
-      auto handlers = [] {
+      auto handlers = []() -> auto {
         if constexpr (detail::has_field_aliases_v<T>) {
           using RawT = std::remove_cvref_t<T>;
           constexpr auto& aliases = detail::FieldAliases<RawT>::literals;
-          return [&]<std::size_t... A>(std::index_sequence<A...>) {
+          return [&]<std::size_t... A>(std::index_sequence<A...>) -> auto {
             return std::tuple{
-                meta::make_handler<T::key_literal>([] {}),
-                meta::make_handler<std::get<A>(aliases)>([] {})...};
+                meta::make_handler<T::key_literal>([]() -> auto {}),
+                meta::make_handler<std::get<A>(aliases)>([]() -> auto {})...};
           }(std::make_index_sequence<detail::FieldAliases<RawT>::count>{});
         } else {
-          return std::tuple{meta::make_handler<T::key_literal>([] {})};
+          return std::tuple{meta::make_handler<T::key_literal>([]() -> auto {})};
         }
       }();
-      bool matched;
+      bool matched{};
       if constexpr (requires {
                       reader.match_const_key(reader_state, handlers, scan_key,
                                              std::false_type{});
@@ -379,7 +383,7 @@ class Decoder<R> {
   }
 
   template <StringLiteral Key>
-  static constexpr auto missing_key_message = [] {
+  static constexpr auto missing_key_message = []() -> auto {
     constexpr std::string_view text = "missing required object member: ";
     std::array<char, text.size() + Key.size()> result{};
     auto pos = std::copy(text.begin(), text.end(), result.begin());
@@ -388,21 +392,21 @@ class Decoder<R> {
   }();
 
   template <class Tuple, std::size_t N, std::size_t... I>
-  static auto check_required_members(const std::bitset<N>& seen,
+  static auto check_required_members(const detail::MemberBits<N>& seen,
                                      reader_type& reader,
                                      reader_state_type& state,
                                      std::index_sequence<I...>)
       -> detail::ErrorState {
     std::string_view missing;
-    const bool all = ((detail::IsOptionalField<std::remove_cvref_t<
-                           std::tuple_element_t<I, Tuple>>>::value ||
-                       seen[I] ||
-                       ([&] {
-                          constexpr auto& message = missing_key_message<
-                              std::remove_cvref_t<std::tuple_element_t<I, Tuple>>::key_literal>;
-                          missing = {message.data(), message.size()};
-                       }(), false)) &&
-                      ...);
+    auto present = [&]<std::size_t J>() -> auto {
+      using Field = std::remove_cvref_t<std::tuple_element_t<J, Tuple>>;
+      if constexpr (detail::IsOptionalField<Field>::value) return true;
+      if (seen[J]) return true;
+      constexpr auto& message = missing_key_message<Field::key_literal>;
+      missing = {message.data(), message.size()};
+      return false;
+    };
+    const bool all = (present.template operator()<I>() && ...);
     if (all) return detail::ErrorState::ok();
     return detail::fail_reader(
         reader, state,
@@ -413,16 +417,16 @@ class Decoder<R> {
 
   template <std::size_t N>
   struct NamedMemberState {
-    reader_type& reader;
-    reader_state_type& cursor;
-    std::bitset<N>& seen;
+    std::reference_wrapper<reader_type> reader;
+    std::reference_wrapper<reader_state_type> cursor;
+    std::reference_wrapper<detail::MemberBits<N>> seen;
   };
 
   // Keep the callback's type independent of the other fields in the object.
   template <class Field, std::size_t I, std::size_t N>
   struct NamedMemberHandler {
-    Field& field;
-    NamedMemberState<N>& state;
+    std::reference_wrapper<Field> field;
+    std::reference_wrapper<NamedMemberState<N>> state;
 
     // Keep JSON's container decoder out of the key-dispatch loop when the
     // compiler deems it too large to inline.
@@ -440,19 +444,22 @@ class Decoder<R> {
 
    private:
     HOSQ_ALWAYS_INLINE void decode_member() const {
-      auto& value = detail::EntryAccess::value_elem(field);
-      auto& [reader, cursor, seen] = state;
+      auto& value = detail::EntryAccess::value_elem(field.get());
+      auto& reader = state.get().reader.get();
+      auto& cursor = state.get().cursor.get();
+      auto& seen = state.get().seen.get();
       if constexpr (requires {
                       ext::EntryInput<R>{}.decode_named_match(value, reader,
                                                               cursor);
                     }) {
-        if (ext::EntryInput<R>{}.decode_named_match(value, reader, cursor)) {
+        if (!seen[I] &&
+            ext::EntryInput<R>{}.decode_named_match(value, reader, cursor)) {
           if (!detail::reader_error(reader, cursor)) seen.set(I);
           return;
         }
       }
       if (!hosq::next_token<Expect::member_value>(reader, cursor)) return;
-      auto context = make_decode_context(value, reader, cursor);
+      auto context = make_decode_context(value, reader, cursor, seen.flag(I));
       if (!detail::invoke_required_decode(value, context)) seen.set(I);
     }
   };
@@ -478,7 +485,7 @@ class Decoder<R> {
   template <class Tuple, std::size_t... I>
   [[gnu::noinline]] static auto read_members_with_token_reader(
       Tuple& fields, reader_type& reader, reader_state_type& state,
-      std::bitset<sizeof...(I)>& seen, std::index_sequence<I...> index)
+      detail::MemberBits<sizeof...(I)>& seen, std::index_sequence<I...> index)
       -> detail::ErrorState {
     NamedMemberState<sizeof...(I)> member_state{reader, state, seen};
     auto handlers = std::tuple_cat(handlers_for_field_and_aliases<I>(
@@ -492,7 +499,7 @@ class Decoder<R> {
       const auto& tok = reader.current_token(state);
       if (tok.type == TokenType::ObjectEnd)
         return check_required_members<Tuple>(seen, reader, state, index);
-      const bool matched = [&] {
+      const bool matched = [&]() -> auto {
         if constexpr (requires {
                         reader.match_const_key(state, handlers, scan_key,
                                                std::false_type{});
@@ -522,18 +529,17 @@ class Decoder<R> {
       -> detail::ErrorState {
     constexpr auto count = std::tuple_size_v<Fields>;
     constexpr auto index = std::make_index_sequence<count>{};
-    std::bitset<count> seen;
+    detail::MemberBits<count> seen;
     for (std::size_t i = 0; i < prefix; ++i) seen.set(i);
-    auto mark = [&](std::size_t member) { seen.set(member); };
     if constexpr (!detail::tuple_has_aliases_v<Fields> && requires {
                     {
                       ext::EntryInput<R>{}
                           .template decode_projection_members<false>(
-                              fields, reader, state, mark)
+                              fields, reader, state, seen)
                     } -> std::same_as<bool>;
                   }) {
       if (ext::EntryInput<R>{}.template decode_projection_members<false>(
-              fields, reader, state, mark))
+              fields, reader, state, seen))
         return check_required_members<Fields>(seen, reader, state, index);
       if (const auto error = detail::reader_error(reader, state); error)
         return error;
@@ -564,7 +570,7 @@ class Decoder<R> {
     // Read the declaration-order prefix directly. Dispatch the remaining
     // fields by key on the first mismatch, without revisiting decoded values.
     std::size_t prefix = 0;
-    auto stop_at_miss = [](auto&) { return false; };
+    auto stop_at_miss = [](auto&) -> auto { return false; };
     if constexpr (!detail::tuple_has_aliases_v<Fields> && requires {
                     ext::EntryInput<R>{}.decode_ordered_entries(
                         fields, reader, state, stop_at_miss, &prefix);
@@ -599,6 +605,7 @@ class Decoder<R> {
     auto tuple = detail::as_tuple(t);
     constexpr auto tuple_size =
         std::tuple_size_v<std::remove_cvref_t<decltype(tuple)>>;
+    detail::MemberBits<tuple_size> written;
     bool matched = true;
     while (matched) [[likely]] {
       if (!hosq::next_token<Expect::next_element_or_end>(reader, reader_state))
@@ -620,7 +627,7 @@ class Decoder<R> {
               auto ctx =
                   make_decode_context<base_type, I == 0 ? TryPhase::first
                                                         : TryPhase::normal>(
-                      elem, reader, reader_state);
+                      elem, reader, reader_state, written.flag(I));
               using context_type = decltype(ctx);
               constexpr bool const_decodable =
                   elem_type::template decoder_const_invokable<context_type>;
@@ -710,17 +717,17 @@ class Decoder<R> {
       constexpr std::array<bool, sizeof...(U)> is_other_entry{
           (detail::EntryT<detail::try_base_t<U>> &&
            !detail::ConstKeyEntryT<detail::try_base_t<U>>)...};
-      constexpr std::size_t const_count = [&] {
+      constexpr std::size_t const_count = [&]() -> auto {
         std::size_t n = 0;
         for (bool b : is_const_key) n += b;
         return n;
       }();
-      constexpr std::size_t other_count = [&] {
+      constexpr std::size_t other_count = [&]() -> auto {
         std::size_t n = 0;
         for (bool b : is_other_entry) n += b;
         return n;
       }();
-      constexpr auto const_indices = [&] {
+      constexpr auto const_indices = [&]() -> auto {
         std::array<std::size_t, const_count> idx{};
         std::size_t out = 0;
         for (std::size_t i = 0; i < sizeof...(U); ++i) {
@@ -728,7 +735,7 @@ class Decoder<R> {
         }
         return idx;
       }();
-      constexpr auto other_indices = [&] {
+      constexpr auto other_indices = [&]() -> auto {
         std::array<std::size_t, other_count> idx{};
         std::size_t out = 0;
         for (std::size_t i = 0; i < sizeof...(U); ++i) {
@@ -736,10 +743,11 @@ class Decoder<R> {
         }
         return idx;
       }();
-      auto const_key_entries = [&]<std::size_t... I>(std::index_sequence<I...>) {
+      auto const_key_entries =
+          [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
         return std::forward_as_tuple(std::get<const_indices[I]>(tuple)...);
       }(std::make_index_sequence<const_count>{});
-      auto entries = [&]<std::size_t... I>(std::index_sequence<I...>) {
+      auto entries = [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
         return std::forward_as_tuple(std::get<other_indices[I]>(tuple)...);
       }(std::make_index_sequence<other_count>{});
       return std::pair{const_key_entries, entries};
@@ -749,7 +757,7 @@ class Decoder<R> {
   template <bool IsTry, class Value>
   static HOSQ_COLD_NOINLINE auto decode_constkey_value_cold(
       Value& value, reader_type& reader, reader_state_type& reader_state,
-      bool& decoded) -> void {
+      bool& decoded, detail::WriteFlag flag) -> void {
     using value_storage_type = typename Value::storage_type;
     using value_context_type =
         DecodeContext<value_storage_type, R, TryPhase::first>;
@@ -772,8 +780,8 @@ class Decoder<R> {
         return;
       }
 
-      auto value_ctx = make_decode_context<Value, TryPhase::first>(value, reader,
-                                                                   reader_state);
+      auto value_ctx = make_decode_context<Value, TryPhase::first>(
+          value, reader, reader_state, flag);
 
       const auto outcome = detail::invoke_decode(value, value_ctx);
       if (outcome.status == DecodeStatus::no_match) {
@@ -792,8 +800,8 @@ class Decoder<R> {
         return;
       }
 
-      auto value_ctx = make_decode_context<Value, TryPhase::first>(value, reader,
-                                                                   reader_state);
+      auto value_ctx = make_decode_context<Value, TryPhase::first>(
+          value, reader, reader_state, flag);
 
       (void)detail::invoke_decode(value, value_ctx);
 
@@ -808,18 +816,19 @@ class Decoder<R> {
   template <auto KeyLiteral, bool ColdFallback = false, class TryEntry>
   static auto make_constkey_entry_handler(TryEntry& entry, reader_type& reader,
                                           reader_state_type& reader_state,
-                                          bool& decoded) {
+                                          bool& decoded,
+                                          detail::WriteFlag flag) {
     if constexpr (ColdFallback) {
       return hosq::meta::make_handler<KeyLiteral>(
-          [&entry, &reader, &reader_state, &decoded]() -> void {
+          [&entry, &reader, &reader_state, &decoded, flag]() -> void {
             decode_constkey_value_cold<detail::TryT<TryEntry>>(
                 ::hosq::detail::EntryAccess::value_elem(entry), reader,
-                reader_state, decoded);
+                reader_state, decoded, flag);
           });
     } else {
       return hosq::meta::make_handler<KeyLiteral>(
-          [&entry, &reader, &reader_state,
-           &decoded]() HOSQ_ALWAYS_INLINE_ATTR -> void {
+          [&entry, &reader, &reader_state, &decoded,
+           flag]() HOSQ_ALWAYS_INLINE_ATTR -> void {
             using try_entry_type = TryEntry;
             using entry_type = detail::try_base_t<try_entry_type>;
             using value_type = typename entry_type::value_type;
@@ -850,7 +859,7 @@ class Decoder<R> {
 
               auto& value = ::hosq::detail::EntryAccess::value_elem(entry);
               auto value_ctx = make_decode_context<value_type, TryPhase::first>(
-                  value, reader, reader_state);
+                  value, reader, reader_state, flag);
 
               const auto outcome = detail::invoke_decode(value, value_ctx);
               if (outcome.status == DecodeStatus::no_match) {
@@ -870,9 +879,11 @@ class Decoder<R> {
                                           entry),
                                       reader, reader_state);
                             }) {
-                if (ext::EntryInput<R>{}.template decode_matched<KeyLiteral>(
+                if (!flag.test() &&
+                    ext::EntryInput<R>{}.template decode_matched<KeyLiteral>(
                         ::hosq::detail::EntryAccess::value_elem(entry), reader,
                         reader_state)) {
+                  flag.set();
                   decoded = true;
                   return;
                 }
@@ -885,7 +896,7 @@ class Decoder<R> {
 
               auto& value = ::hosq::detail::EntryAccess::value_elem(entry);
               auto value_ctx = make_decode_context<value_type, TryPhase::first>(
-                  value, reader, reader_state);
+                  value, reader, reader_state, flag);
 
               (void)detail::invoke_decode(value, value_ctx);
 
@@ -899,16 +910,17 @@ class Decoder<R> {
   template <bool ColdFallback = false, class TryEntry>
   static auto make_constkey_entry_handlers(TryEntry& entry, reader_type& reader,
                                            reader_state_type& reader_state,
-                                           bool& decoded) {
+                                           bool& decoded,
+                                           detail::WriteFlag flag) {
     using RawTry = std::remove_cvref_t<TryEntry>;
     using Entry = detail::try_base_t<RawTry>;
     constexpr auto& aliases = detail::FieldAliases<RawTry>::literals;
-    return [&]<std::size_t... A>(std::index_sequence<A...>) {
+    return [&]<std::size_t... A>(std::index_sequence<A...>) -> auto {
       return std::tuple{
           make_constkey_entry_handler<Entry::key_literal, ColdFallback>(
-              entry, reader, reader_state, decoded),
+              entry, reader, reader_state, decoded, flag),
           make_constkey_entry_handler<std::get<A>(aliases), ColdFallback>(
-              entry, reader, reader_state, decoded)...};
+              entry, reader, reader_state, decoded, flag)...};
     }(std::make_index_sequence<detail::FieldAliases<RawTry>::count>{});
   }
 
@@ -916,6 +928,7 @@ class Decoder<R> {
             std::size_t... I>
   static auto match_try_constkey_entry_tuple(auto& tuple, reader_type& reader,
                                              reader_state_type& reader_state,
+                                             auto& written,
                                              std::index_sequence<I...>) -> bool {
     const auto key_ctx =
         DecodeContext<void, reader_type, TryPhase::first>{reader, reader_state};
@@ -926,20 +939,22 @@ class Decoder<R> {
     };
 
     bool decoded = false;
-    auto make_all_handlers = [&]() {
+    auto make_all_handlers = [&]() -> auto {
       if constexpr (detail::tuple_has_aliases_v<decltype(tuple)>) {
         return std::tuple_cat(make_constkey_entry_handlers<ColdFallback>(
-            std::get<I>(tuple), reader, reader_state, decoded)...);
+            std::get<I>(tuple), reader, reader_state, decoded,
+            written.flag(I))...);
       } else {
         return std::tuple{make_constkey_entry_handler<
             detail::try_base_t<
                 std::remove_cvref_t<decltype(std::get<I>(tuple))>>::key_literal,
-            ColdFallback>(std::get<I>(tuple), reader, reader_state, decoded)...};
+            ColdFallback>(std::get<I>(tuple), reader, reader_state, decoded,
+                          written.flag(I))...};
       }
     };
     auto handlers = make_all_handlers();
 
-    bool matched;
+    bool matched{};
     if constexpr (requires {
                     reader.match_const_key(reader_state, handlers, scan_key,
                                            std::bool_constant<DeferredKey>{});
@@ -956,8 +971,9 @@ class Decoder<R> {
 
   template <size_t... I>
   static auto match_try_entry_tuple(auto& tuple, reader_type& reader,
-                                    reader_state_type& reader_state,
-                                    std::index_sequence<I...>) -> bool {
+                                    reader_state_type& reader_state, auto& keys,
+                                    auto& values, std::index_sequence<I...>)
+      -> bool {
     return (
         ([&]() HOSQ_ALWAYS_INLINE_ATTR -> bool {
           auto& entry = std::get<I>(tuple);
@@ -990,7 +1006,7 @@ class Decoder<R> {
 
           auto& key_elem = ::hosq::detail::EntryAccess::key_elem(entry);
           auto key_ctx = make_decode_context<key_elem_type, phase>(
-              key_elem, reader, reader_state);
+              key_elem, reader, reader_state, keys.flag(I));
           if constexpr (key_is_const_decodable) {
             if constexpr (detail::MatchResultT<key_elem_raw_result_type>) {
               const auto& const_key_ctx = key_ctx;
@@ -1014,7 +1030,7 @@ class Decoder<R> {
               auto& value_elem = ::hosq::detail::EntryAccess::value_elem(entry);
               auto value_ctx =
                   make_decode_context<value_elem_type, TryPhase::first>(
-                      value_elem, reader, reader_state);
+                      value_elem, reader, reader_state, values.flag(I));
               const auto outcome = detail::invoke_decode(value_elem, value_ctx);
               if (outcome.status == DecodeStatus::no_match) {
                 rollback_try_candidate(reader, reader_state,
@@ -1030,7 +1046,7 @@ class Decoder<R> {
               auto& value_elem = ::hosq::detail::EntryAccess::value_elem(entry);
               auto value_ctx =
                   make_decode_context<value_elem_type, TryPhase::first>(
-                      value_elem, reader, reader_state);
+                      value_elem, reader, reader_state, values.flag(I));
               (void)detail::invoke_decode(value_elem, value_ctx);
               return true;
             }
@@ -1060,7 +1076,7 @@ class Decoder<R> {
             auto& value_elem = ::hosq::detail::EntryAccess::value_elem(entry);
             auto value_ctx =
                 make_decode_context<value_elem_type, TryPhase::first>(
-                    value_elem, reader, reader_state);
+                    value_elem, reader, reader_state, values.flag(I));
             {
               if constexpr (detail::MatchResultT<value_elem_raw_result_type>) {
                 const auto outcome =
@@ -1085,11 +1101,12 @@ class Decoder<R> {
   [[nodiscard]]
   static HOSQ_ALWAYS_INLINE auto read_try_members(
       ConstKeyTuple& const_key_entries, EntryTuple& entries, reader_type& reader,
-      reader_state_type& reader_state) -> detail::ErrorState {
+      reader_state_type& reader_state, auto& written) -> detail::ErrorState {
     constexpr auto const_key_tuple_size =
         std::tuple_size_v<std::remove_cvref_t<ConstKeyTuple>>;
     constexpr auto entry_tuple_size =
         std::tuple_size_v<std::remove_cvref_t<EntryTuple>>;
+    detail::MemberBits<entry_tuple_size> keys, values;
     bool matched = true;
     while (matched) [[likely]] {
       if (!hosq::next_token<Expect::next_member_or_end>(reader, reader_state))
@@ -1106,7 +1123,7 @@ class Decoder<R> {
 
       if constexpr (const_key_tuple_size > 0) {
         matched = match_try_constkey_entry_tuple<DeferredKey, AfterProjection>(
-            const_key_entries, reader, reader_state,
+            const_key_entries, reader, reader_state, written,
             std::make_index_sequence<const_key_tuple_size>{});
       }
       if (detail::reader_error(reader, reader_state))
@@ -1115,7 +1132,7 @@ class Decoder<R> {
       if (!matched) {
         if constexpr (entry_tuple_size > 0) {
           matched = match_try_entry_tuple(
-              entries, reader, reader_state,
+              entries, reader, reader_state, keys, values,
               std::make_index_sequence<entry_tuple_size>{});
         }
       }
@@ -1136,9 +1153,9 @@ class Decoder<R> {
   [[nodiscard]]
   static HOSQ_COLD_NOINLINE auto resume_try_members_after_projection(
       ConstKeyTuple& const_key_entries, EntryTuple& entries, reader_type& reader,
-      reader_state_type& reader_state) -> detail::ErrorState {
+      reader_state_type& reader_state, auto& written) -> detail::ErrorState {
     return read_try_members<DeferredKey, true>(const_key_entries, entries,
-                                               reader, reader_state);
+                                               reader, reader_state, written);
   }
 
   template <detail::AsTryEntryTupleT T>
@@ -1173,7 +1190,7 @@ class Decoder<R> {
 
     // Only the standard skip pair has no observable work before resolving
     // its key. Custom key pipelines keep the original resolved-key contract.
-    constexpr bool deferred_key = [] {
+    constexpr bool deferred_key = []() -> auto {
       if constexpr (entry_tuple_size == 1) {
         using Entry = std::remove_cvref_t<
             std::tuple_element_t<0, std::remove_cvref_t<decltype(entries)>>>;
@@ -1193,34 +1210,24 @@ class Decoder<R> {
     // The reader can consume projected members while the standard skip pair
     // is active, or when all entries have constant keys. Resume normal
     // dispatch at the first unhandled member.
+    detail::MemberBits<const_key_tuple_size> written;
     constexpr bool has_projection =
         const_key_tuple_size > 0 && (deferred_key || entry_tuple_size == 0) &&
         !detail::tuple_has_aliases_v<decltype(const_key_entries)> && requires {
           ext::EntryInput<R>{}.template decode_projection_members<deferred_key>(
-              const_key_entries, reader, reader_state);
+              const_key_entries, reader, reader_state, written);
         };
     if constexpr (has_projection) {
-      if constexpr (std::same_as<
-                        decltype(ext::EntryInput<R>{}
-                                     .template decode_projection_members<
-                                         deferred_key>(const_key_entries, reader,
-                                                       reader_state)),
-                        bool>) {
-        if (ext::EntryInput<R>{}
-                .template decode_projection_members<deferred_key>(
-                    const_key_entries, reader, reader_state)) [[likely]]
-          return detail::reader_error(reader, reader_state);
-      } else {
-        ext::EntryInput<R>{}.template decode_projection_members<deferred_key>(
-            const_key_entries, reader, reader_state);
-      }
+      if (ext::EntryInput<R>{}.template decode_projection_members<deferred_key>(
+              const_key_entries, reader, reader_state, written)) [[likely]]
+        return detail::reader_error(reader, reader_state);
       if (detail::reader_error(reader, reader_state))
         return detail::reader_error(reader, reader_state);
       return resume_try_members_after_projection<deferred_key>(
-          const_key_entries, entries, reader, reader_state);
+          const_key_entries, entries, reader, reader_state, written);
     } else {
-      return read_try_members<deferred_key, false>(const_key_entries, entries,
-                                                   reader, reader_state);
+      return read_try_members<deferred_key, false>(
+          const_key_entries, entries, reader, reader_state, written);
     }
   }
 

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 
 #include "hosq/reader_base.hh"
@@ -8,6 +11,34 @@
 namespace hosq {
 
 namespace detail {
+
+struct WriteFlag {
+  std::uint64_t* word{};
+  std::uint64_t mask{};
+
+  [[nodiscard]] auto test() const noexcept -> bool {
+    return word && (*word & mask);
+  }
+
+  auto set() const noexcept -> void {
+    if (word) *word |= mask;
+  }
+};
+
+template <std::size_t N>
+struct MemberBits {
+  std::array<std::uint64_t, (N + 63) / 64> words{};
+
+  auto flag(std::size_t i) noexcept -> WriteFlag {
+    return {.word = &words[i / 64], .mask = std::uint64_t{1} << (i % 64)};
+  }
+
+  auto operator[](std::size_t i) const noexcept -> bool {
+    return (words[i / 64] >> (i % 64)) & 1;
+  }
+
+  auto set(std::size_t i) noexcept -> void { flag(i).set(); }
+};
 
 template <ReaderConcept R>
 struct DecodeContextBase {
@@ -76,8 +107,9 @@ struct DecodeContext<T, R, Phase> : private detail::DecodeContextBase<R> {
   using base_type::reader;
   using base_type::reader_state;
 
-  explicit DecodeContext(T& value, R& reader, reader_state_type& state) noexcept
-      : base_type(reader, state), elem_(value) {}
+  explicit DecodeContext(T& value, R& reader, reader_state_type& state,
+                         detail::WriteFlag flag = {}) noexcept
+      : base_type(reader, state), elem_(value), flag_(flag) {}
 
   template <TryPhase OtherPhase>
     requires(Phase == OtherPhase)
@@ -88,7 +120,9 @@ struct DecodeContext<T, R, Phase> : private detail::DecodeContextBase<R> {
   template <TryPhase OtherPhase>
     requires(Phase == TryPhase::normal && OtherPhase == TryPhase::first)
   /* implicit */ DecodeContext(DecodeContext<T, R, OtherPhase>& other) noexcept
-      : base_type(other.reader(), other.reader_state()), elem_(other.elem()) {}
+      : base_type(other.reader(), other.reader_state()),
+        elem_(other.value()),
+        flag_(other.write_flag()) {}
 
   [[nodiscard]]
   auto value() noexcept -> T& {
@@ -100,8 +134,16 @@ struct DecodeContext<T, R, Phase> : private detail::DecodeContextBase<R> {
     return elem_.get();
   }
 
+  auto write_flag() const noexcept -> detail::WriteFlag {
+    // Standalone elements use the inline word. Members borrow their object's
+    // bit.
+    return flag_.word ? flag_
+                      : detail::WriteFlag{.word = &flag_.mask, .mask = 1};
+  }
+
  private:
   std::reference_wrapper<T> elem_;
+  mutable detail::WriteFlag flag_;
 };
 
 template <ReaderConcept R, TryPhase Phase>

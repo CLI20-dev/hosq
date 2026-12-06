@@ -16,21 +16,26 @@
 #include "fixture.hh"
 
 namespace review {
+
 using Clock = std::chrono::steady_clock;
+
 [[noreturn]] void fail(std::string_view message) {
   std::cerr << message << '\n';
   std::exit(2);
 }
+
 auto read_file(const std::filesystem::path& p) -> std::string {
   std::ifstream in(p, std::ios::binary);
   if (!in) fail("Cannot read " + p.string());
   return {std::istreambuf_iterator<char>(in), {}};
 }
+
 void write_file(const std::filesystem::path& p, const std::string& bytes) {
   std::ofstream out(p, std::ios::binary);
   out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
   if (!out) fail("Cannot write " + p.string());
 }
+
 template <class F>
 auto time_us(F&& run, int iters) -> double {
   const auto start = Clock::now();
@@ -39,6 +44,7 @@ auto time_us(F&& run, int iters) -> double {
              .count() /
          iters;
 }
+
 template <class Left, class Right>
 void measure(std::string_view format, std::string_view mode, std::size_t hb,
              std::size_t gb, int rounds, std::uint32_t seed, Left&& left,
@@ -70,6 +76,7 @@ void measure(std::string_view format, std::string_view mode, std::size_t hb,
               << gb << ',' << h << ',' << g << '\n';
   }
 }
+
 template <class Format>
 void compare(const std::string& input, const Plain<>& oracle,
              const std::filesystem::path& dest, int rounds, unsigned seed) {
@@ -145,8 +152,7 @@ void compare(const std::string& input, const Plain<>& oracle,
   h_buffer.reserve(capacity);
   g_buffer.reserve(capacity);
   measure(
-      format, "write-reserved", h_bytes.size(), g_bytes.size(), rounds,
-      seed + 2,
+      format, "write-reserved", h_bytes.size(), g_bytes.size(), rounds, seed + 2,
       [&] {
         h_buffer.clear();
         if (!hwrite(h_buffer)) std::abort();
@@ -159,6 +165,7 @@ void compare(const std::string& input, const Plain<>& oracle,
       });
   if (h_buffer != h_bytes || g_buffer != g_bytes) fail("unstable writer bytes");
 }
+
 template <class Format>
 void probe(const std::string& input) {
   HosqDoc h;
@@ -172,4 +179,5 @@ void probe(const std::string& input) {
                 (!Format::kRequireCompleteFrame || ge.count == input.size()))
             << '\n';
 }
+
 }  // namespace review

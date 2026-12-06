@@ -4,22 +4,28 @@
 #include <concepts>
 #include <cstdint>
 #include <limits>
-#include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
 
 #include "hosq/detail/compiler.hh"
-#include "hosq/pipeline/decode.hh"
+#include "hosq/detail/input_view.hh"
+#include "hosq/error.hh"
+#include "hosq/pipeline.hh"
 #include "hosq/scalar_codec.hh"
+#include "hosq/value_types.hh"
+#include "hosq/view.hh"
 
 namespace hosq::decode::detail {
+
 template <class Context>
 void typed_error(const Context& ctx, ErrorCode code, std::string_view why) {
   ::hosq::detail::report_reader_error(
       ctx.reader(), ctx.reader_state(),
       {code, ctx.reader().current_token(ctx.reader_state()).offset, why});
 }
+
 template <class T>
 auto lossless_float(double value, T& out) -> bool {
   if (std::isnan(value)) {
@@ -46,6 +52,7 @@ auto lossless_float(double value, T& out) -> bool {
 
 template <class T, bool Floating>
 struct TypedNumberImpl {
+  using field_scalar_step = TypedNumberImpl;
   using view_step = TypedNumberImpl;
   template <class Context>
   using input_type = hosq::detail::extension_input_t<
@@ -54,10 +61,11 @@ struct TypedNumberImpl {
       ScalarView>;
 
   template <class View, class Context>
-  HOSQ_COLD_NOINLINE auto decode_fallback(const View& view,
-                                          const Context& ctx) const -> T {
+  [[nodiscard]] HOSQ_COLD_NOINLINE auto decode_fallback(const View& view,
+                                                        const Context& ctx) const
+      -> T {
     if constexpr (!std::same_as<View, ScalarView>) {
-      return decode_fallback(view.materialize(const_cast<Context&>(ctx)), ctx);
+      return decode_fallback(view.materialize(ctx), ctx);
     } else {
       T out{};
       if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
@@ -70,7 +78,7 @@ struct TypedNumberImpl {
         return out;
       bool category = false, fits = false;
       std::visit(
-          [&](auto value) {
+          [&](auto value) -> auto {
             using V = decltype(value);
             if constexpr (Floating && std::same_as<V, double>) {
               category = true;
@@ -116,12 +124,14 @@ struct TypedNumberImpl {
 
 template <class Value>
 struct ScalarCodecImpl {
+  using field_scalar_step = ScalarCodecImpl;
   using view_step = ScalarCodecImpl;
   template <class Context>
   using input_type = hosq::detail::extension_input_t<
       ext::DecodeSemanticScalar<
           typename std::remove_cvref_t<Context>::reader_type>,
       ScalarView>;
+
   template <class View, class Context>
   auto operator()(const View& view, const Context& ctx) const -> Value {
     Value output{};
@@ -131,12 +141,15 @@ struct ScalarCodecImpl {
     return output;
   }
 };
+
 using NullImpl = ScalarCodecImpl<std::nullptr_t>;
 using BytesImpl = ScalarCodecImpl<BytesValue>;
 using TypedBooleanImpl = ScalarCodecImpl<bool>;
+
 }  // namespace hosq::decode::detail
 
 namespace hosq::decode {
+
 template <std::signed_integral T = std::int64_t>
 inline constexpr auto integer = step<detail::TypedNumberImpl<T, false>>;
 template <std::unsigned_integral T = std::uint64_t>
@@ -149,4 +162,5 @@ inline constexpr auto floating = step<detail::TypedNumberImpl<T, true>>;
 inline constexpr auto null = step<detail::NullImpl>;
 inline constexpr auto bytes = step<detail::BytesImpl>;
 inline constexpr auto typed_boolean = step<detail::TypedBooleanImpl>;
+
 }  // namespace hosq::decode

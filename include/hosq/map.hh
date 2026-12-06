@@ -15,10 +15,12 @@ struct Map {
   using values_type = Values;
 
   auto keys() noexcept -> Keys& { return keys_; }
-  auto keys() const noexcept -> const Keys& { return keys_; }
+
+  [[nodiscard]] auto keys() const noexcept -> const Keys& { return keys_; }
 
   auto values() noexcept -> Values& { return values_; }
-  auto values() const noexcept -> const Values& { return values_; }
+
+  [[nodiscard]] auto values() const noexcept -> const Values& { return values_; }
 
   auto clear() noexcept -> void {
     if constexpr (requires(Keys& k) { k.clear(); }) {

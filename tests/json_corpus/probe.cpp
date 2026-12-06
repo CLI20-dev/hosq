@@ -7,16 +7,16 @@
 #include <string>
 #include <string_view>
 
+#include "hosq/format/json/dom.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/dom.hh"
-#include "hosq/json/reader.hh"
 
 namespace {
 
 template <class Element>
 auto encode_array(std::string_view input) -> std::optional<std::string> {
-  hosq::types::value::Array<Element> array;
+  hosq::types::Array<Element> array;
   if (hosq::decode_document_into<hosq::json::FastReader<>>(array, input))
     return std::nullopt;
   std::string output;
@@ -48,8 +48,8 @@ auto main(int argc, char** argv) -> int {
     const auto name = path.filename().string();
     std::cout << name << '\t' << hosq::to_string(a.code) << '\t';
     if (a.is_ok() && name.starts_with("y_")) {
-      auto output = encode_array<hosq::types::value::Int64>(input);
-      if (!output) output = encode_array<hosq::types::value::Float64>(input);
+      auto output = encode_array<hosq::types::Int64>(input);
+      if (!output) output = encode_array<hosq::types::Float64>(input);
       if (output) std::cout << *output;
     }
     std::cout << '\n';

@@ -1,14 +1,15 @@
 #pragma once
 
+#include <concepts>
 #include <cstdint>
 #include <string>
-#include <type_traits>
 #include <variant>
 
 #include "hosq/reader_base.hh"
 #include "hosq/value_types.hh"
 
 namespace hosq {
+
 /// A codec converts its wire representation to these lossless numeric values.
 /// The requested category lets textual codecs reject a category mismatch before
 /// interpreting the literal. Common decoding still checks the returned category.
@@ -19,9 +20,11 @@ struct SemanticNumber {
   // Preserve a textual minus on integer zero for strict unsigned JSON schemas.
   bool negative_integer = false;
 };
+
 }  // namespace hosq
 
 namespace hosq::ext {
+
 /// Optional scalar codec boundary. Readers can provide read_semantic(state, T&)
 /// or specialize this adapter without exposing their state representation.
 /// Existing dedicated string/binary reader hooks remain supported.
@@ -49,4 +52,5 @@ struct DecodeSemanticScalar {
     }
   }
 };
+
 }  // namespace hosq::ext

@@ -9,6 +9,7 @@
 #include "hosq/view.hh"
 
 namespace hosq::ext {
+
 /// Read a borrowed source representation after checking the string category.
 /// JSON returns its escaped body, TOML its complete quoted literal (or bare
 /// key), and binary formats their string payload. The input owns these bytes.
@@ -47,9 +48,11 @@ struct UnescapeString {
     return input;
   }
 };
+
 }  // namespace hosq::ext
 
 namespace hosq::decode::detail {
+
 struct StringSourceImpl {
   using view_step = StringSourceImpl;
   template <class Context>
@@ -57,6 +60,7 @@ struct StringSourceImpl {
       ext::DecodeStringSource<
           typename std::remove_cvref_t<Context>::reader_type>,
       ScalarView>;
+
   template <class View, class Context>
   auto operator()(const View& view, const Context& ctx) const
       -> std::string_view {
@@ -67,6 +71,7 @@ struct StringSourceImpl {
     return output;
   }
 };
+
 template <Format Source>
 struct UnescapeStringImpl {
   template <class Context>
@@ -77,9 +82,11 @@ struct UnescapeStringImpl {
         std::move(input), ctx);
   }
 };
+
 }  // namespace hosq::decode::detail
 
 namespace hosq::decode {
+
 /// Borrow the original string representation; its input must remain alive.
 /// No escape conversion or ownership transfer happens at this step.
 inline constexpr auto string_source = step<detail::StringSourceImpl>;
@@ -95,4 +102,5 @@ inline constexpr auto toml_unescape =
 /// formats pass through.
 inline constexpr auto yaml_unescape =
     step<detail::UnescapeStringImpl<Format::yaml>>;
+
 }  // namespace hosq::decode

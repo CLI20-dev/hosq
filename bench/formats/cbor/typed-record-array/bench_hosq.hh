@@ -6,38 +6,38 @@
 #include <string_view>
 #include <utility>
 
-#include "hosq/cbor/reader.hh"
-#include "hosq/cbor/writer.hh"
+#include "hosq/format/cbor/reader.hh"
+#include "hosq/format/cbor/writer.hh"
 #include "hosq/hosq.hh"
 #include "input.hh"
 
 namespace hosq_bench::typed_record_array {
 
 namespace t = hosq::types;
-namespace v = hosq::types::value;
 
 struct HosqRecord {
-  t::Bool<"active"> active;
-  t::Int64<"count"> count;
-  t::Uint64<"id"> id;
-  t::String<"name"> name;
-  t::Float64<"ratio"> ratio;
-  t::Array<"samples", v::Float64> samples;
-  t::Array<"scores", v::Int64> scores;
+  hosq::Field<"active", t::Bool> active;
+  hosq::Field<"count", t::Int64> count;
+  hosq::Field<"id", t::Uint64> id;
+  hosq::Field<"name", t::String> name;
+  hosq::Field<"ratio", t::Float64> ratio;
+  hosq::Field<"samples", t::Array<t::Float64>> samples;
+  hosq::Field<"scores", t::Array<t::Int64>> scores;
 };
 
 struct HosqDoc {
-  t::Array<"records",
-           hosq::Elem<hosq::scan::object | hosq::decode::to<HosqRecord> |
-                          hosq::store::assign,
-                      hosq::encode::value>>
+  hosq::Field<
+      "records",
+      t::Array<hosq::Elem<hosq::scan::object | hosq::decode::to<HosqRecord> |
+                              hosq::store::assign,
+                          hosq::encode::value>>>
       records;
 };
 
 struct Hosq {
   static auto prepare(const PlainDoc& plain) -> HosqDoc {
     HosqDoc doc;
-    auto& out = (*doc.records).emplace();
+    auto& out = *doc.records;
     out.reserve(plain.records.size());
     for (const auto& r : plain.records) {
       HosqRecord row;

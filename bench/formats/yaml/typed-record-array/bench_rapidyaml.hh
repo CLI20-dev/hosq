@@ -80,13 +80,17 @@ inline void encode_ryml(const PlainDoc& doc, std::string& out) {
 
 struct RapidYaml {
   static auto prepare(const PlainDoc& doc) -> PlainDoc { return doc; }
+
   static auto read(std::string_view input) -> PlainDoc {
     return decode_ryml(input);
   }
+
   static auto make_buffer() -> std::string { return {}; }
+
   static void write(const PlainDoc& doc, std::string& output) {
     encode_ryml(doc, output);
   }
+
   static auto bytes(const std::string& output) -> std::string_view {
     return output;
   }

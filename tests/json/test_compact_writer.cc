@@ -7,7 +7,7 @@
 #include <string>
 #include <string_view>
 
-#include "hosq/json/writer.hh"
+#include "hosq/format/json/writer.hh"
 
 using namespace std::string_view_literals;
 
@@ -25,13 +25,14 @@ static auto wr_scalar(CW& w, std::string_view content, JTC ctx) -> bool {
                       .type = TT::Scalar,
                       .context = static_cast<uint8_t>(ctx)});
   if (w.error().has_error()) return false;
-  std::copy(content.begin(), content.end(), buf.data());
+  std::ranges::copy(content, buf.data());
   return w.commit(content.size());
 }
 
 static auto wr_str(CW& w, std::string_view s) -> bool {
   return wr_scalar(w, s, JTC::string);
 }
+
 static auto wr_lit(CW& w, std::string_view s) -> bool {
   return wr_scalar(w, s, JTC::literal);
 }
@@ -40,18 +41,22 @@ static auto wr_ob(CW& w) -> bool {
   (void)w.write({.length = 0, .type = TT::ObjectBegin, .context = 0});
   return !w.error().has_error();
 }
+
 static auto wr_oe(CW& w) -> bool {
   (void)w.write({.length = 0, .type = TT::ObjectEnd, .context = 0});
   return !w.error().has_error();
 }
+
 static auto wr_ab(CW& w) -> bool {
   (void)w.write({.length = 0, .type = TT::ArrayBegin, .context = 0});
   return !w.error().has_error();
 }
+
 static auto wr_ae(CW& w) -> bool {
   (void)w.write({.length = 0, .type = TT::ArrayEnd, .context = 0});
   return !w.error().has_error();
 }
+
 static auto wr_end(CW& w) -> bool {
   (void)w.write({.length = 0, .type = TT::End, .context = 0});
   return !w.error().has_error();
@@ -286,7 +291,7 @@ TEST(CompactWriterValid, CommitLessThanCapacity) {
                       .context = static_cast<uint8_t>(JTC::string)});
   ASSERT_FALSE(w.error().has_error());
   const std::string_view src = "hello";
-  std::copy(src.begin(), src.end(), buf.data());
+  std::ranges::copy(src, buf.data());
   ASSERT_TRUE(w.commit(3));  // commit only 3 of 5
   ASSERT_TRUE(wr_end(w));
   EXPECT_EQ(out, R"("hel")");
@@ -577,11 +582,11 @@ TEST(CompactWriterError, DepthLimitExceeded) {
 
 TEST(CompactWriterValid, RecordStringBlockMatchesScalarAtBoundaries) {
   using hosq::json::string_codec::copy_record_escaped_tail;
-  auto check = [&](const std::string& input) {
+  auto check = [&](const std::string& input) -> auto {
     // The source and destination are distinct, just as for the writer's
     // uncommitted output window; neither allocation supplies trailing padding.
-    auto src = std::make_unique<char[]>(input.size());
-    std::copy(input.begin(), input.end(), src.get());
+    auto src = std::vector<char>(input.size());
+    std::ranges::copy(input, src.data());
     std::string reference;
     CW ordinary(reference);
     const bool valid = hosq::WriterTraits<CW>::write_string(ordinary, input) &&
@@ -589,15 +594,16 @@ TEST(CompactWriterValid, RecordStringBlockMatchesScalarAtBoundaries) {
     const auto max = input.size() * 6;
     for (std::size_t room : {std::size_t{0}, std::size_t{47}, std::size_t{48},
                              input.size(), input.size() + 8, max}) {
-      auto dest = std::make_unique<char[]>(room);
-      auto* end = copy_record_escaped_tail(dest.get(), {src.get(), input.size()}, room);
+      auto dest = std::vector<char>(room);
+      auto* end =
+          copy_record_escaped_tail(dest.data(), {src.data(), input.size()}, room);
       if (!end) {
         if (room >= max) EXPECT_FALSE(valid);
         continue;  // A tight window can return to the ordinary writer.
       }
       ASSERT_TRUE(valid);
-      ASSERT_LE(static_cast<std::size_t>(end - dest.get()), room);
-      EXPECT_EQ(std::string_view(dest.get(), end - dest.get()),
+      ASSERT_LE(static_cast<std::size_t>(end - dest.data()), room);
+      EXPECT_EQ(std::string_view(dest.data(), end - dest.data()),
                 std::string_view(reference).substr(1, reference.size() - 2));
     }
   };

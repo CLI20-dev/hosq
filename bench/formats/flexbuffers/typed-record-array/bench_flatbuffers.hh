@@ -83,7 +83,9 @@ struct FlatBuffers {
     return decode_flatbuffers(wire);
   }
 
-  static auto make_buffer() -> flexbuffers::Builder { return flexbuffers::Builder(0); }
+  static auto make_buffer() -> flexbuffers::Builder {
+    return flexbuffers::Builder(0);
+  }
 
   static auto bytes(const flexbuffers::Builder& output) -> std::string_view {
     const auto& buffer = output.GetBuffer();

@@ -13,8 +13,10 @@
 #include "hosq/pipeline.hh"
 
 namespace hosq::detail {
+
 template <class T>
 struct ConstructFn;
+
 }  // namespace hosq::detail
 
 namespace hosq::store {
@@ -59,7 +61,7 @@ struct OnceImpl {
              std::same_as<Input, std::string_view> &&
              std::same_as<
                  std::remove_cv_t<Context>,
-                 DecodeContext<std::optional<std::string>,
+                 DecodeContext<std::string,
                                typename std::remove_cv_t<Context>::reader_type,
                                std::remove_cv_t<Context>::scan_phase>> &&
              std::same_as<
@@ -69,17 +71,18 @@ struct OnceImpl {
   HOSQ_ALWAYS_INLINE static constexpr auto try_construct(Input& input,
                                                          Context& ctx) -> bool {
     // Preserve ordinary construction before duplicate reporting.
-    if (ctx.value().has_value()) return false;
-    ctx.value().emplace(input);
+    if (ctx.write_flag().test()) return false;
+    ctx.value().assign(input);
+    ctx.write_flag().set();
     return true;
   }
 
   template <class Input>
-  using storage_type = std::optional<std::remove_cvref_t<Input>>;
+  using storage_type = std::remove_cvref_t<Input>;
 
   template <class Input, class Context>
   auto operator()(Input&& value, Context& ctx) const -> void {
-    if (ctx.value().has_value()) [[unlikely]] {
+    if (ctx.write_flag().test()) [[unlikely]] {
       ::hosq::detail::report_reader_error(
           ctx.reader(), ctx.reader_state(),
           ::hosq::detail::ErrorInfo{
@@ -90,7 +93,13 @@ struct OnceImpl {
       return;
     }
     ctx.value() = std::forward<Input>(value);
+    ctx.write_flag().set();
   }
+};
+
+struct OptionalOnceImpl : OnceImpl {
+  template <class Input>
+  using storage_type = std::optional<std::remove_cvref_t<Input>>;
 };
 
 struct FirstWinsImpl {

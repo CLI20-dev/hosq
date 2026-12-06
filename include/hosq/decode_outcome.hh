@@ -41,8 +41,8 @@ auto invoke_decode(Element& element, Context& ctx) -> DecodeOutcome {
     element.decode(ctx);
   if (const auto error = reader_error(reader, state); error)
     return {DecodeStatus::error, error};
-  return {matched ? DecodeStatus::matched : DecodeStatus::no_match,
-          ErrorState::ok()};
+  return {.status = matched ? DecodeStatus::matched : DecodeStatus::no_match,
+          .error = ErrorState::ok()};
 }
 
 /// Ordinary execution cannot erase the matching effect, even when a concrete

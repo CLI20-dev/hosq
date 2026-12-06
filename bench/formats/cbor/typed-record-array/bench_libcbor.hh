@@ -177,10 +177,13 @@ struct LibcborBuffer {
 
 struct Libcbor {
   static auto prepare(const PlainDoc& doc) -> PlainDoc { return doc; }
+
   static auto read(std::string_view wire) -> PlainDoc {
     return decode_libcbor(wire);
   }
+
   static auto make_buffer() -> LibcborBuffer { return {}; }
+
   static void write(const PlainDoc& doc, LibcborBuffer& out) {
     auto* root = build_cbor_doc(doc);
     out.size = out.data ? cbor_serialize(root, out.data.get(), out.capacity) : 0;
@@ -192,6 +195,7 @@ struct Libcbor {
     }
     cbor_decref(&root);
   }
+
   static auto bytes(const LibcborBuffer& out) -> std::string_view {
     return {reinterpret_cast<const char*>(out.data.get()), out.size};
   }

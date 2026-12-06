@@ -1,8 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <array>
 #include <bit>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -13,12 +13,16 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
+#include "hosq/detail/encode_fwd.hh"
+#include "hosq/detail/input_view.hh"
 #include "hosq/detail/native_encode.hh"
 #include "hosq/detail/utf8.hh"
 #include "hosq/writer_base.hh"
 
 namespace hosq::detail {
+
 // JSON and TOML basic strings share these escapes. Escaping DEL also keeps
 // the result valid in TOML 1.0, which forbids a literal U+007F.
 inline auto quoted_string(std::string_view input) -> std::string {
@@ -33,22 +37,32 @@ class SemanticWriter {
  public:
   using output_type = std::string_view;
   using buffer_type = std::span<char>;
+
+ private:
+  friend Derived;
   explicit SemanticWriter(std::string& output) : output_(output) {
     (void)room(0);
   }
+
+ public:
+  ~SemanticWriter() = default;
   SemanticWriter(const SemanticWriter&) = delete;
   auto operator=(const SemanticWriter&) -> SemanticWriter& = delete;
   SemanticWriter(SemanticWriter&&) = delete;
   auto operator=(SemanticWriter&&) -> SemanticWriter& = delete;
-  auto output() const noexcept -> output_type { return output_; }
-  auto error() const -> Error { return path_.diagnostic(error_); }
+
+  [[nodiscard]] auto output() const noexcept -> output_type { return output_; }
+
+  [[nodiscard]] auto error() const -> Error { return path_.diagnostic(error_); }
 
   auto append_error_parent(PathSegment segment) -> void {
     path_.reversed.push_back(std::move(segment));
   }
+
   void report_error(Error error) noexcept {
     if (!error_) error_ = error;
   }
+
   HOSQ_ALWAYS_INLINE auto write(const WriteRequest& request) -> buffer_type {
     if (!ready()) [[unlikely]]
       return {};
@@ -63,6 +77,7 @@ class SemanticWriter {
     }
     return write_scalar_reservation(request);
   }
+
   HOSQ_COLD_NOINLINE auto write_scalar_reservation(const WriteRequest& request)
       -> buffer_type {
     if (request.context != 1 || request.length == unresolved_length) {
@@ -82,6 +97,7 @@ class SemanticWriter {
     pending_ = true;
     return {scratch_.data(), scratch_.size()};
   }
+
   auto commit(std::size_t written) -> bool {
     if (error_) return false;
     if (!pending_ || written > scratch_.size())
@@ -94,9 +110,11 @@ class SemanticWriter {
 
  protected:
   HOSQ_COLD_NOINLINE auto fail(ErrorCode code, std::string_view why) -> bool {
-    if (!error_) error_ = ErrorInfo{code, output_.size(), why};
+    if (!error_)
+      error_ = ErrorInfo{.code = code, .offset = output_.size(), .detail = why};
     return false;
   }
+
   HOSQ_ALWAYS_INLINE auto ready() -> bool {
     if (error_) [[unlikely]]
       return false;
@@ -105,6 +123,7 @@ class SemanticWriter {
                   "writer has finished or has an uncommitted string");
     return true;
   }
+
   auto room(std::size_t count) -> bool {
     const auto limit =
         MaxOutput < output_.max_size() ? MaxOutput : output_.max_size();
@@ -112,23 +131,27 @@ class SemanticWriter {
       return fail(ErrorCode::output_too_large, "writer output limit");
     return true;
   }
-  auto aliases_output(std::string_view value) const noexcept -> bool {
+
+  [[nodiscard]] auto aliases_output(std::string_view value) const noexcept
+      -> bool {
     if (value.empty() || output_.empty()) return false;
-    const auto base = reinterpret_cast<std::uintptr_t>(output_.data());
-    const auto end = base + output_.size();
-    const auto ptr = reinterpret_cast<std::uintptr_t>(value.data());
-    return ptr >= base && ptr < end;
+    const auto* base = output_.data();
+    const std::less<const void*> before;
+    return !before(value.data(), base) && before(value.data(), base + output_.size());
   }
+
   auto append(std::string_view bytes) -> bool {
     if (!room(bytes.size())) return false;
     output_.append(bytes);
     return true;
   }
+
   auto byte(unsigned value) -> bool {
     if (!room(1)) return false;
     output_.push_back(static_cast<char>(value));
     return true;
   }
+
   auto append_quoted_string(std::string_view value) -> bool {
     bool plain = true;
     for (unsigned char c : value) {
@@ -147,14 +170,15 @@ class SemanticWriter {
     const auto escaped = quoted_string(value);
     return append(escaped);
   }
+
   auto integer_bytes(std::uint64_t value, unsigned n, bool little = false)
       -> bool {
     if (!room(n)) return false;
     if constexpr (std::endian::native == std::endian::little) {
       if (little) {
-        char data[8];
-        std::memcpy(data, &value, 8);
-        output_.append(data, n);
+        std::array<char, 8> data{};
+        std::memcpy(data.data(), &value, 8);
+        output_.append(data.data(), n);
         return true;
       }
     }
@@ -164,6 +188,7 @@ class SemanticWriter {
     output_.append(data.data(), n);
     return true;
   }
+
   auto valid_string(std::string_view text) -> bool {
     if (!static_cast<Derived&>(*this).check_string_size(text.size()))
       return false;
@@ -171,6 +196,7 @@ class SemanticWriter {
       return fail(ErrorCode::invalid_utf8, "writer string must be valid UTF-8");
     return true;
   }
+
   template <class T>
   auto binary_double(T value, double& out) -> bool {
     if (std::isfinite(value) && (value < -std::numeric_limits<double>::max() ||
@@ -185,10 +211,11 @@ class SemanticWriter {
     }
     return true;
   }
+
+ private:
   std::string& output_;
   bool finished_ = false;
 
- private:
   template <class>
   friend struct WriterErrorAccess;
 
@@ -202,7 +229,7 @@ class SemanticWriter {
 // their diagnostic access internal without adding a public accessor.
 template <class Derived, std::size_t MaxOutput>
 auto semantic_writer_base(
-    const SemanticWriter<Derived, MaxOutput>& writer) noexcept
+    const SemanticWriter<Derived, MaxOutput>& writer [[clang::lifetimebound]]) noexcept
     -> const SemanticWriter<Derived, MaxOutput>& {
   return writer;
 }
@@ -229,6 +256,7 @@ struct WriterErrorAccess<W> {
   static auto get(const W& writer) noexcept -> ErrorState {
     return {semantic_writer_base(writer).error_.code};
   }
+
   static void report(W& writer, ErrorInfo error) noexcept {
     auto& base = semantic_writer_base(writer);
     if (!base.error_) base.error_ = error;
@@ -242,39 +270,38 @@ struct WriterErrorAccess<W> {
     base.path_.reversed.clear();
   }
 };
+
 }  // namespace hosq::detail
 
-namespace hosq::encode::detail {
-struct ValueImpl;
-template <hosq::detail::ElemT E>
-struct TypedArrayImpl;
-template <hosq::detail::ElemT K, hosq::detail::ElemT V>
-struct TypedMappingImpl;
-template <hosq::detail::ElemT E>
-struct TypedOptionalImpl;
-}  // namespace hosq::encode::detail
-
 namespace hosq::detail {
+
 template <class Step>
 struct IsReadOnlySemanticEncodeStep : std::false_type {};
+
 template <>
 struct IsReadOnlySemanticEncodeStep<encode::detail::ValueImpl> : std::true_type {
 };
+
 template <ElemT E>
 struct IsReadOnlySemanticEncodeStep<encode::detail::TypedArrayImpl<E>>
     : std::true_type {};
+
 template <ElemT K, ElemT V>
 struct IsReadOnlySemanticEncodeStep<encode::detail::TypedMappingImpl<K, V>>
     : std::true_type {};
+
 template <ElemT E>
 struct IsReadOnlySemanticEncodeStep<encode::detail::TypedOptionalImpl<E>>
     : std::true_type {};
+
 template <class Pipe>
 struct IsValueEncodePipeline : std::false_type {};
+
 template <auto S>
   requires std::same_as<std::remove_cvref_t<decltype(S)>,
                         encode::detail::ValueImpl>
 struct IsValueEncodePipeline<Pipeline<S>> : std::true_type {};
+
 // Reusable native step. Format-specific specializations inherit this overload
 // so unsupported schemas keep the original (const, non-copying) path.
 template <class W, auto Step>
@@ -325,9 +352,11 @@ struct SemanticEncodeStep {
     Step(input, ctx);
   }
 };
+
 }  // namespace hosq::detail
 
 namespace hosq::ext {
+
 template <class W, auto Step>
   requires(requires(W& w) { ::hosq::detail::semantic_writer_base(w); } &&
            ::hosq::detail::IsReadOnlySemanticEncodeStep<
@@ -336,4 +365,5 @@ struct EncodePipeline<W, Pipeline<Step>>
     : ::hosq::detail::SemanticEncodeStep<W, Step> {
   using default_pipeline = EncodePipeline;
 };
+
 }  // namespace hosq::ext

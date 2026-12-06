@@ -25,31 +25,34 @@ struct PlainRow {
   std::string label;
   A readings;
 };
+
 template <class A = Integers>
 struct Plain {
   std::string version;
   std::vector<PlainRow<A>> rows;
 };
+
 struct HosqRow {
-  t::Try<t::Int<"id", Int>> id;
-  t::Try<t::Bool<"enabled">> enabled;
+  hosq::Try<hosq::Field<"id", t::Int<Int>>> id;
+  hosq::Try<hosq::Field<"enabled", t::Bool>> enabled;
   using Number = hosq::Elem<hosq::scan::scalar | hosq::decode::number<double> |
                                 hosq::store::assign,
                             hosq::encode::value>;
-  t::Try<t::Field<"value", Number>> value;
-  t::Try<t::String<"label">> label;
-  t::Try<t::Array<"readings", t::value::Int<Int>>> readings;
+  hosq::Try<hosq::Entry<hosq::Key<"value">, Number>> value;
+  hosq::Try<hosq::Field<"label", t::String>> label;
+  hosq::Try<hosq::Field<"readings", t::Array<t::Int<Int>>>> readings;
 };
+
 struct HosqDoc {
-  t::Try<t::String<"version">> version;
-  using Items =
-      hosq::Elem<hosq::scan::array |
-                     hosq::decode::collect<hosq::scan::object |
-                                           hosq::decode::to<HosqRow>> |
-                     hosq::store::assign,
-                 hosq::encode::value>;
-  t::Try<hosq::Entry<hosq::Key<"rows">, Items>> rows;
+  hosq::Try<hosq::Field<"version", t::String>> version;
+  using Items = hosq::Elem<
+      hosq::scan::array |
+          hosq::decode::collect<hosq::scan::object | hosq::decode::to<HosqRow>> |
+          hosq::store::assign,
+      hosq::encode::value>;
+  hosq::Try<hosq::Entry<hosq::Key<"rows">, Items>> rows;
 };
+
 auto to_hosq(const Plain<>& doc) -> HosqDoc {
   HosqDoc out;
   *out.version = doc.version;
@@ -65,6 +68,7 @@ auto to_hosq(const Plain<>& doc) -> HosqDoc {
   }
   return out;
 }
+
 template <class A>
 auto to_glaze(const Plain<>& doc) -> Plain<A> {
   if constexpr (std::same_as<A, Integers>) {
@@ -80,6 +84,7 @@ auto to_glaze(const Plain<>& doc) -> Plain<A> {
     return out;
   }
 }
+
 template <class A>
 auto matches(const Plain<A>& actual, const Plain<>& expected) -> bool {
   if (actual.version != expected.version ||
@@ -96,6 +101,7 @@ auto matches(const Plain<A>& actual, const Plain<>& expected) -> bool {
   }
   return true;
 }
+
 auto matches(const HosqDoc& actual, const Plain<>& expected) -> bool {
   if (*actual.version != expected.version ||
       actual.rows->size() != expected.rows.size())
@@ -104,10 +110,10 @@ auto matches(const HosqDoc& actual, const Plain<>& expected) -> bool {
     const auto& a = (*actual.rows)[i];
     const auto& e = expected.rows[i];
     if (*a.id != e.id || *a.enabled != e.enabled || *a.value != e.value ||
-        *a.label != e.label || !*a.readings ||
-        a.readings->value() != e.readings)
+        *a.label != e.label || *a.readings != e.readings)
       return false;
   }
   return true;
 }
+
 }  // namespace review

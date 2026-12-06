@@ -20,9 +20,13 @@ template <class T>
 class OrdinaryCborArray {
  public:
   using value_type = T;
+
   auto begin() const { return values_.begin(); }
+
   auto end() const { return values_.end(); }
+
   auto size() const { return values_.size(); }
+
   void assign(const std::vector<value_type>& values) { values_ = values; }
 
  private:

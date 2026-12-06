@@ -12,7 +12,7 @@ import subprocess
 from typing import Any
 
 
-PRIMITIVE_FIELD_MAP = {
+PRIMITIVE_VALUE_MAP = {
     "string": "t::String",
     "int64": "t::Int64",
     "uint64": "t::Uint64",
@@ -20,16 +20,6 @@ PRIMITIVE_FIELD_MAP = {
     "bool": "t::Bool",
     "null": "t::Null",
     "bytes": "t::Bytes",
-}
-
-PRIMITIVE_VALUE_MAP = {
-    "string": "v::String",
-    "int64": "v::Int64",
-    "uint64": "v::Uint64",
-    "float64": "v::Float64",
-    "bool": "v::Bool",
-    "null": "v::Null",
-    "bytes": "v::Bytes",
 }
 
 
@@ -78,14 +68,14 @@ class CodeGen:
             return PRIMITIVE_VALUE_MAP[kind]
         if kind == "array":
             elem_ty = self.value_type_for(schema["elem"], f"{prefix}_Elem")
-            return f"v::Array<{elem_ty}>"
+            return f"t::Array<{elem_ty}>"
         if kind == "tuple":
             sname = self.emit_tuple_struct(schema, prefix)
             return f"Elem<scan::array | decode::to<{sname}> | store::assign, encode::value>"
         if kind == "mapping":
             k_ty = self.value_type_for(schema["key"], f"{prefix}_Key")
             v_ty = self.value_type_for(schema["value"], f"{prefix}_Val")
-            return f"v::Mapping<{k_ty}, {v_ty}>"
+            return f"t::Mapping<{k_ty}, {v_ty}>"
         if kind == "object":
             sname = self.emit_object_struct(schema, prefix)
             return f"Elem<scan::object | decode::to<{sname}> | store::assign, encode::value>"
@@ -96,40 +86,16 @@ class CodeGen:
     ) -> str:
         key_lit = cpp_str_literal(field["key"])
         schema = field["schema"]
-        kind = schema["type"]
         member_name = sanitize_ident(field["key"], idx)
 
-        opts: list[str] = ["t::allow_missing"]
         aliases = field.get("aliases", [])
+        opt_suffix = ""
         if aliases:
             alias_args = ", ".join(cpp_str_literal(a) for a in aliases)
-            opts.append(f"t::alias<{alias_args}>")
-        opt_suffix = ", " + ", ".join(opts)
+            opt_suffix = f", t::alias<{alias_args}>"
 
-        if kind in PRIMITIVE_FIELD_MAP:
-            return f"  {PRIMITIVE_FIELD_MAP[kind]}<{key_lit}{opt_suffix}> {member_name};"
-        if kind == "array":
-            elem_ty = self.value_type_for(schema["elem"], f"{prefix}_{member_name}_Elem")
-            return f"  t::Array<{key_lit}, {elem_ty}{opt_suffix}> {member_name};"
-        if kind == "tuple":
-            sname = self.emit_tuple_struct(schema, f"{prefix}_{member_name}")
-            return (
-                f"  t::Field<{key_lit}, "
-                f"Elem<scan::array | decode::to<{sname}> | store::assign, encode::value>"
-                f"{opt_suffix}> {member_name};"
-            )
-        if kind == "mapping":
-            k_ty = self.value_type_for(schema["key"], f"{prefix}_{member_name}_Key")
-            v_ty = self.value_type_for(schema["value"], f"{prefix}_{member_name}_Val")
-            return f"  t::Mapping<{key_lit}, {k_ty}, {v_ty}{opt_suffix}> {member_name};"
-        if kind == "object":
-            sname = self.emit_object_struct(schema, f"{prefix}_{member_name}")
-            return (
-                f"  t::Field<{key_lit}, "
-                f"Elem<scan::object | decode::to<{sname}> | store::assign, encode::value>"
-                f"{opt_suffix}> {member_name};"
-            )
-        raise ValueError(f"Unsupported field schema type: {kind}")
+        value = self.value_type_for(schema, f"{prefix}_{member_name}")
+        return f"  hosq::Optional<{key_lit}, {value}{opt_suffix}> {member_name};"
 
     def emit_tuple_struct(self, schema: dict[str, Any], prefix: str) -> str:
         sname = self.next_struct_name(prefix)
@@ -196,27 +162,26 @@ def generate(cases_path: pathlib.Path, out_path: pathlib.Path) -> None:
         "#include <string_view>",
         "#include <tuple>",
         "",
-        '#include "hosq/bson/reader.hh"',
-        '#include "hosq/bson/writer.hh"',
-        '#include "hosq/cbor/reader.hh"',
-        '#include "hosq/cbor/writer.hh"',
-        '#include "hosq/flexbuffers/reader.hh"',
-        '#include "hosq/flexbuffers/writer.hh"',
+        '#include "hosq/format/bson/reader.hh"',
+        '#include "hosq/format/bson/writer.hh"',
+        '#include "hosq/format/cbor/reader.hh"',
+        '#include "hosq/format/cbor/writer.hh"',
+        '#include "hosq/format/flexbuffers/reader.hh"',
+        '#include "hosq/format/flexbuffers/writer.hh"',
+        '#include "hosq/format/json/detail/validated_value.hh"',
+        '#include "hosq/format/json/reader.hh"',
+        '#include "hosq/format/json/writer.hh"',
+        '#include "hosq/format/msgpack/reader.hh"',
+        '#include "hosq/format/msgpack/writer.hh"',
+        '#include "hosq/format/toml/reader.hh"',
+        '#include "hosq/format/toml/writer.hh"',
+        '#include "hosq/format/yaml/reader.hh"',
+        '#include "hosq/format/yaml/writer.hh"',
         '#include "hosq/hosq.hh"',
-        '#include "hosq/json/writer.hh"',
-        '#include "hosq/json/reader.hh"',
-        '#include "hosq/json/detail/validated_value.hh"',
-        '#include "hosq/msgpack/reader.hh"',
-        '#include "hosq/msgpack/writer.hh"',
-        '#include "hosq/toml/reader.hh"',
-        '#include "hosq/toml/writer.hh"',
-        '#include "hosq/yaml/reader.hh"',
-        '#include "hosq/yaml/writer.hh"',
         "",
         "namespace {",
         "using namespace hosq;",
         "namespace t = hosq::types;",
-        "namespace v = hosq::types::value;",
         "",
         "template <class Reader, class Writer, class Schema>",
         "auto run_roundtrip(std::string_view input) -> int {",

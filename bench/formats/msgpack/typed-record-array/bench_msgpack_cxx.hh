@@ -93,13 +93,17 @@ inline auto encode_msgpack_cxx(const PlainDoc& doc, msgpack::sbuffer& buf)
 
 struct MsgpackCxx {
   static auto prepare(const PlainDoc& doc) -> PlainDoc { return doc; }
+
   static auto read(std::string_view wire) -> PlainDoc {
     return decode_msgpack_cxx(wire);
   }
+
   static auto make_buffer() -> msgpack::sbuffer { return msgpack::sbuffer(0); }
+
   static void write(const PlainDoc& doc, msgpack::sbuffer& out) {
     encode_msgpack_cxx(doc, out);
   }
+
   static auto bytes(const msgpack::sbuffer& out) -> std::string_view {
     return {out.data(), out.size()};
   }
