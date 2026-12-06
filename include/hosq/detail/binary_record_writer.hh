@@ -14,8 +14,7 @@ struct Cursor {
   static constexpr bool is_cbor = WriterTraits<W>::format == Format::cbor;
 
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
-    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
-     (defined(__x86_64__) && defined(__AVX2__)))
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE)
   static constexpr std::size_t kDirectTextMin = 3 * 1024;
   static constexpr std::size_t kDirectTextMax = 8 * 1024;
   static constexpr std::size_t kDirectRowMax = 32 * 1024;
@@ -193,8 +192,7 @@ struct Cursor {
     // Direct output cannot be replayed safely if one of the rows owns it.
     bool allow_direct = false;
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
-    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
-     (defined(__x86_64__) && defined(__AVX2__)))
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE)
     allow_direct =
         definite_header && !record_encode::rows_contain_output(w.output_, rows);
 #endif
@@ -202,8 +200,7 @@ struct Cursor {
         record_encode::starts_with_long_text(rows)) {
       record_encode::reserve_record_hint<true>(w.output_, rows, 2);
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
-    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
-     (defined(__x86_64__) && defined(__AVX2__)))
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE)
       if (MaxDepth - w.depth_ >= 2 &&
           try_append_rows_in_reserved_output(w, rows)) {
         --w.depth_;
@@ -240,8 +237,7 @@ struct Cursor {
       if (MaxDepth - w.depth_ >= 2 && (is_cbor || count < 0xffffffffULL) &&
           w.buf_len_ < w.buf_.size()) {
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
-    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
-     (defined(__x86_64__) && defined(__AVX2__)))
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE)
         if (allow_direct && has_long_text(rows[i])) [[unlikely]] {
           if (try_append_row_to_output(w, rows[i])) {
             ++count;
@@ -310,14 +306,13 @@ struct Cursor {
         }
       }
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
-    ((defined(__aarch64__) && defined(__ARM_NEON)) || \
-     (defined(__x86_64__) && defined(__AVX2__)))
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE)
       if constexpr (Direct) {
         if (v.size() >= 1024 && v.size() <= kDirectTextMax)
           return copy_valid_long_binary_utf8(v, out) ? out + v.size() : nullptr;
       }
 #endif
-#if defined(__x86_64__) && defined(__AVX2__)
+#if HOSQ_X86_AVX2_AVAILABLE
       // Matching strings still validate on the staging path; reuse the
       // binary SIMD validator here so medium mixed text stays fast.
       if (!valid_binary_owned_utf8(v)) return nullptr;

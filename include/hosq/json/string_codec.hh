@@ -198,6 +198,14 @@ inline auto find_plain_utf8_prefix_simd(const char* data,
     if (has_special_byte(flags)) return i + first_special_byte(flags);
   }
 #elif defined(__SSE2__)
+  for (; size - i >= 32; i += 32) {
+    const auto f0 = scan_plain_utf8_block(data + i);
+    const auto f1 = scan_plain_utf8_block(data + i + 16);
+    if ((f0 | f1) != 0) {
+      if (f0 != 0) return i + first_special_byte(f0);
+      return i + 16 + first_special_byte(f1);
+    }
+  }
   for (; size - i >= 16; i += 16) {
     const auto flags = scan_plain_utf8_block(data + i);
     if (flags != 0) return i + first_special_byte(flags);
@@ -592,13 +600,24 @@ inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room
     room -= done;
     tail.remove_prefix(done);
   }
-#elif defined(__x86_64__) && defined(__AVX2__)
-  if (tail.size() >= 1024 && tail.size() <= room &&
+#elif HOSQ_X86_AVX2_AVAILABLE
+  if (tail.size() >= 128 && tail.size() <= room &&
       static_cast<unsigned char>(tail.front()) >= 0x80 &&
-      copyable_prefix<true>(tail) == tail.size()) {
-    return ::hosq::detail::copy_valid_long_binary_utf8(tail, out)
-               ? out + tail.size()
-               : nullptr;
+      ::hosq::detail::cpu_supports_avx2()) {
+    const auto certified =
+        ::hosq::detail::copy_utf8_interval_prefix_x86<true>(tail, out);
+    if (certified == tail.size()) return out + certified;
+    if (certified != 0) {
+      out += certified;
+      room -= certified;
+      tail.remove_prefix(certified);
+    }
+    if (tail.size() >= 64 &&
+        find_plain_utf8_prefix_simd(tail.data(), tail.size()) == tail.size()) {
+      return ::hosq::detail::copy_valid_long_binary_utf8(tail, out)
+                 ? out + tail.size()
+                 : nullptr;
+    }
   }
 #endif
   if constexpr (std::endian::native == std::endian::little) {
@@ -661,8 +680,7 @@ inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
   return {p, dst};
 }
 
-#if (defined(__aarch64__) && defined(__ARM_NEON)) || \
-    (defined(__x86_64__) && defined(__AVX2__))
+#if (defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE
 // Stay within the staging buffer and stop at the first syntax byte.
 // A chunk boundary can land inside a UTF-8 sequence; leave those bytes
 // to the next iteration. Invalid input falls back to the scalar decoder.
@@ -675,6 +693,13 @@ inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
             ::hosq::detail::copy_utf8_interval_prefix<true>({first, room}, dst))
       return count;
     return ::hosq::detail::copy_plain_utf8_prefix({first, room}, dst);
+  }
+#elif HOSQ_X86_AVX2_AVAILABLE
+  if (!::hosq::detail::cpu_supports_avx2()) return 0;
+  if (room >= 128) {
+    if (const auto count = ::hosq::detail::copy_utf8_interval_prefix_x86<true>(
+            {first, room}, dst))
+      return count;
   }
 #endif
   auto size = find_plain_utf8_prefix_simd(first, room);
@@ -772,8 +797,7 @@ inline auto read_escaped_string(const char* start, const char* p,
       }
     } else {
       const auto n = static_cast<std::size_t>(end - p);
-#if (defined(__aarch64__) && defined(__ARM_NEON)) || \
-    (defined(__x86_64__) && defined(__AVX2__))
+#if (defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE
       if constexpr (Quoted) {
         if (n >= 129 && (static_cast<unsigned char>(p[16]) & 0x80)) {
           if (limit - dst < 128 && dst != buffer) flush();

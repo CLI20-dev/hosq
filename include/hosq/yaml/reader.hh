@@ -1163,13 +1163,23 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       const auto vb = _mm_set1_epi8('\\');
       const auto vlf = _mm_set1_epi8('\n');
       const auto vcr = _mm_set1_epi8('\r');
-      for (; text.size() - i >= 16; i += 16) {
-        const auto x =
-            _mm_loadu_si128(reinterpret_cast<const __m128i*>(text.data() + i));
+      const auto scan16 = [&](const char* p) -> std::uint32_t {
+        const auto x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
         const auto m = _mm_or_si128(
             _mm_or_si128(_mm_cmpeq_epi8(x, vq), _mm_cmpeq_epi8(x, vb)),
             _mm_or_si128(_mm_cmpeq_epi8(x, vlf), _mm_cmpeq_epi8(x, vcr)));
-        const auto bits = static_cast<std::uint32_t>(_mm_movemask_epi8(m));
+        return static_cast<std::uint32_t>(_mm_movemask_epi8(m));
+      };
+      for (; text.size() - i >= 32; i += 32) {
+        const auto b0 = scan16(text.data() + i);
+        const auto b1 = scan16(text.data() + i + 16);
+        if ((b0 | b1) != 0) {
+          if (b0 != 0) return i + static_cast<std::size_t>(std::countr_zero(b0));
+          return i + 16 + static_cast<std::size_t>(std::countr_zero(b1));
+        }
+      }
+      for (; text.size() - i >= 16; i += 16) {
+        const auto bits = scan16(text.data() + i);
         if (bits != 0)
           return i + static_cast<std::size_t>(std::countr_zero(bits));
       }
