@@ -893,7 +893,7 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
       return false;
     std::array<bool, 256> seen{};
     constexpr std::array<std::string_view, sizeof...(Entries)> keys{
-        ::hosq::detail::try_base_t<Entries>::key_literal.view()...};
+        ::hosq::detail::entry_base_t<Entries>::key_literal.view()...};
     for (const auto key : keys) {
       if (key.empty() || key.size() > 31) return false;
       const auto c = static_cast<unsigned char>(key.front());
@@ -926,9 +926,11 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
     return !s.failure;
   }
 
-  template <bool SkipUnknown = true, class... Entries>
+  template <bool SkipUnknown = true, class... Entries,
+            class Mark = meta::detail::no_commit>
   auto decode_projection_members(std::tuple<Entries&...>& entries,
-                                 Reader& reader, State& s) const -> bool {
+                                 Reader& reader, State& s, Mark mark = {}) const
+      -> bool {
     if (s.failure || s.frames.empty() ||
         s.frames.back().end() != TokenType::ObjectEnd)
       return false;
@@ -949,6 +951,7 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
         const auto* cur = p;
         if (try_decode_local(val, cur, end, depth)) {
           p = cur;
+          mark(I);
           return;
         }
         s.pos = static_cast<std::size_t>(p - base);
@@ -960,6 +963,7 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
         p = base + s.pos;
         rem = s.frames.back().count();
         depth = s.frames.size();
+        mark(I);
         return;
       }
       ok = false;
@@ -972,15 +976,15 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
         return [&]<std::size_t... I>(
                    std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR {
           return (
-              (short_key_equal<::hosq::detail::try_base_t<Entries>::key_literal>(
-                   key) &&
+              (short_key_equal<
+                   ::hosq::detail::entry_base_t<Entries>::key_literal>(key) &&
                (member.template operator()<I>(), true)) ||
               ...);
         }(std::index_sequence_for<Entries...>{});
       } else {
         auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
           return std::tuple{meta::make_handler<
-              ::hosq::detail::try_base_t<Entries>::key_literal>(
+              ::hosq::detail::entry_base_t<Entries>::key_literal>(
               [&]() HOSQ_ALWAYS_INLINE_ATTR {
                 member.template operator()<I>();
               })...};

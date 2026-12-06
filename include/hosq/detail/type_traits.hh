@@ -6,6 +6,10 @@
 #include "hosq/detail/as_tuple.hh"
 #include "hosq/fwd.hh"
 
+namespace hosq {
+enum class key_order { any, fixed };
+}
+
 namespace hosq::detail {
 
 /// Always-false helper for static_assert inside unreachable `constexpr if`
@@ -134,6 +138,43 @@ struct FieldAliases<::hosq::Try<U>> : FieldAliases<U> {};
 template <class T>
 using try_base_t = typename TryBase<std::remove_cvref_t<T>>::type;
 
+template <class T, bool = TryT<T>>
+struct EntryBase {
+  using type = std::remove_cvref_t<T>;
+};
+
+template <class T>
+struct EntryBase<T, true> {
+  using type = try_base_t<T>;
+};
+
+template <class T>
+using entry_base_t = typename EntryBase<T>::type;
+
+// Plain named fields describe an object, independently of key order.
+template <class T>
+struct NamedEntryTuple : std::false_type {};
+
+template <class... Fields>
+struct NamedEntryTuple<std::tuple<Fields...>>
+    : std::bool_constant<sizeof...(Fields) != 0 &&
+                         (ConstKeyEntryT<Fields> && ...)> {};
+
+template <class T>
+concept AsNamedEntryTupleT = requires(T& t) {
+  requires NamedEntryTuple<
+      std::remove_cvref_t<decltype(hosq::detail::as_tuple(t))>>::value;
+};
+
+template <class T>
+inline constexpr bool fixed_key_order_v = [] {
+  if constexpr (requires {
+                  std::bool_constant<(T::key_order == key_order::fixed)>{};
+                })
+    return T::key_order == key_order::fixed;
+  return false;
+}();
+
 // ----------------------------------------------------------------------
 // TryElemTuple
 // ----------------------------------------------------------------------
@@ -182,7 +223,7 @@ struct DecoderAcceptableType : std::false_type {};
 
 template <class T>
   requires(ElemT<T> || AsElemTupleT<T> || AsEntryTupleT<T> ||
-           AsTryElemTupleT<T> || AsTryEntryTupleT<T>)
+           AsTryElemTupleT<T> || AsTryEntryTupleT<T> || AsNamedEntryTupleT<T>)
 struct DecoderAcceptableType<T> : std::true_type {};
 
 template <class T>
@@ -230,7 +271,7 @@ consteval auto required_decoder_acceptable() -> bool {
     return []<std::size_t... I>(std::index_sequence<I...>) {
       return (RequiredElemT<std::tuple_element_t<I, Tuple>> && ...);
     }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
-  } else if constexpr (AsEntryTupleT<T>) {
+  } else if constexpr (AsEntryTupleT<T> || AsNamedEntryTupleT<T>) {
     using Tuple = decltype(as_tuple(std::declval<T&>()));
     return []<std::size_t... I>(std::index_sequence<I...>) {
       return (required_entry_decoder<std::tuple_element_t<I, Tuple>>() && ...);

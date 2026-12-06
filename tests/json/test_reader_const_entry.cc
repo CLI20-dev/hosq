@@ -13,6 +13,7 @@ using namespace hosq;
 using Number =
     Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>;
 struct Ordered {
+  static constexpr auto key_order = hosq::key_order::fixed;
   Entry<hosq::Key<"id">, Number> id;
   Entry<hosq::Key<"count">, Number> count;
 };
