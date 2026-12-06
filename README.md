@@ -188,10 +188,9 @@ key-first counterpart, such as `t::Uint64<"id">`, `t::String<"name">`, and
 | `t::Optional<"nickname", v::String>` | A named field of `v::String` that may be absent on input |
 | `t::Field<"n", E>` | Exactly `hosq::Entry<hosq::Key<"n">, E>` |
 
-`t::Try` is a using declaration for the existing `hosq::Try` dispatch marker;
-it adds no new matching or rollback policy. Low-level `Elem`, `Entry`, and
-`Key` remain available unchanged. See [Advanced: custom pipelines](#advanced-custom-pipelines)
-for the all-`Try` aggregate dispatch contract.
+Low-level `Elem`, `Entry`, and `Key` are available for custom pipelines.
+For custom candidate selection rather than ordinary key lookup, see
+[Try: candidate dispatch](#try-candidate-dispatch).
 
 JSON constant keys and aliases use the decoded member name. For example,
 `t::Uint64<"id">` matches both `"id"` and `"\u0069d"` on the wire. A literal
@@ -786,9 +785,9 @@ using Boolean = Elem<scan::scalar | decode::boolean | store::assign,
                      encode::value>;
 
 struct CustomRecord {
-  t::Try<t::Field<"n", Number<int>>> n;
-  t::Try<t::Field<"name", String>> name;
-  t::Try<t::Field<"ok", Boolean>> ok;
+  t::Field<"n", Number<int>> n;
+  t::Field<"name", String> name;
+  t::Field<"ok", Boolean> ok;
 };
 
 int main() {
@@ -805,26 +804,6 @@ int main() {
 }
 ```
 
-Plain named fields do not need `Try` to match a key. Use `Try<E>` for
-candidate dispatch: an aggregate or tuple can wrap its entries or elements
-in `Try`. For compatibility, all-`Try` entry tuples dispatch object members by key;
-missing members preserve their existing storage. Unknown members fail unless
-a pipeline explicitly handles them. Duplicate handling depends on the
-pipelines: for example, `store::assign` overwrites while `store::once` can reject
-a repeat.
-
-All-`Try` element tuples dispatch array elements. Matching candidates
-are tried left to right; an unmatched `MatchResult` without a reader error
-restores the captured reader position before trying the next candidate. A
-reported reader error stops dispatch without rollback and is returned with its
-original code, offset, and detail. A void-returning
-typed decoder claims the element and reports failures through the reader's
-sticky error, so it does not provide semantic-alternative fallback. On an
-error-free rejection, reader checkpoints restore only the parsing state they
-capture. Storage and callback side effects are never rolled back by `Try`.
-`Try` is not a standalone root schema, and this dispatch contract does not make
-`v::Array<Try<E>>` supported.
-
 `Decoder<R>::decode_nested(value, reader, state)` returns an existing Reader
 error immediately, before dispatching or decoding any schema. It preserves
 the error's code, offset and detail, the Reader position, and the destination
@@ -837,9 +816,13 @@ state; invalid new input may produce a new error. `Decoder::decode` and
 `Decoder::decode_document` reset their internal Reader for each new input, as
 do the `decode_into` and `decode_document_into` convenience functions.
 
-Encoding an all-`Try` aggregate follows each wrapped field's options. A field
-with `t::omit_absent` skips an empty optional before writing its key. Encoding
-an empty optional as a value reports an error.
+### Try: candidate dispatch
+
+Ordinary fields already resolve keys in any order. Use `t::Variant` for
+standard alternatives. Use `hosq::Try<E>` (also `t::Try<E>`) when a custom
+pipeline needs to reject an input so that another candidate can try it.
+For example, an integer can go to different destinations depending on its
+value, even though its wire type is the same.
 
 Matching is a distinct pipeline effect. `match::literal<V>` and
 `match::predicate<F>` produce library-controlled `MatchResult<T>` values;
@@ -862,6 +845,17 @@ Choices choices;
 auto error = decode_into<json::SimpleReader>(choices, "[1,2]");
 // choices.odd.value() == 1; choices.fallback.value() == 2
 ```
+
+All-`Try` array schemas try candidates left to right. A `MatchResult` rejection
+without a reader error restores the reader checkpoint and tries the next
+candidate. A reader error stops immediately, with its original diagnostics.
+A void terminal claims the value; it cannot ask another candidate to try it.
+Checkpoints do not roll back storage or user callbacks. A standalone
+`Try<E>` is not a root schema or a supported element of `v::Array`.
+
+Legacy all-`Try` object schemas still dispatch by key and leave absent
+members unchanged. For ordinary object schemas, use plain fields and specify
+`t::allow_missing` only where intended.
 
 A matching Elem is rejected at compile time as a direct root, an ordinary
 fixed tuple/member, or a typed Array/Mapping/Optional value. Both
