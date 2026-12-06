@@ -907,21 +907,48 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     return true;
   }
 
+  auto try_end_inline_object(state_type& s) const -> bool {
+    if (s.failure || !s.flat.single_pass ||
+        s.flat.phase != FlatPhase::inline_member)
+      return false;
+    const auto pos = advance_horizontal(s.input, s.pos);
+    return pos < s.input.size() && s.input[pos] == '}' && next_token_impl(s);
+  }
+
   // Lex, unescape, and construct an exact builtin string field in one pass.
   // Nonmatches leave the cursor untouched and take the normal decoder path.
   template <StringLiteral Key, class Store>
   auto try_read_inline_string(state_type& s, Store&& store) const -> bool {
     InlineKey key{};
     if (!inline_key<Key>(s, key)) return false;
+    return try_read_inline_string_value(
+        s, key.value, [&](std::string&& decoded) {
+          s.flat.seen_row |= std::uint64_t{1} << key.index;
+          std::forward<Store>(store)(std::move(decoded));
+        });
+  }
+
+  template <class Store>
+  auto try_read_matched_inline_string(state_type& s, Store&& store) const
+      -> bool {
+    // Key dispatch has already consumed and checked the member name.
+    if (s.failure || !s.flat.single_pass || !s.flat.is_key ||
+        s.flat.phase != FlatPhase::inline_value || s.pos >= s.input.size())
+      return false;
+    return try_read_inline_string_value(s, s.pos, std::forward<Store>(store));
+  }
+
+ private:
+  template <class Store>
+  static auto try_read_inline_string_value(state_type& s, std::size_t start,
+                                           Store&& store) -> bool {
     const auto input = s.input;
-    const auto start = key.value;
     if (input[start] != '"' && input[start] != '\'') return false;
     string_codec::Cursor cursor{input, start};
     std::string decoded;
     if (!string_codec::try_basic_string(cursor, decoded) &&
         !string_codec::parse(cursor, &decoded))
       return false;
-    s.flat.seen_row |= std::uint64_t{1} << key.index;
     s.flat.value_start = start;
     s.flat.is_key = false;
     s.flat.quoted_key = false;
@@ -936,6 +963,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     return true;
   }
 
+ public:
   template <class Store>
   auto try_read_flat_plain_string(state_type& s, Store&& store) const -> bool {
     const bool root = s.flat.phase == FlatPhase::root_value;
@@ -2284,12 +2312,65 @@ struct EntryInput<toml::Reader<N>> {
   template <StringLiteral Key, class Value>
     requires(detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>::value)
   auto decode(Value& value, Reader& reader, typename Reader::state_type& s) const -> bool {
-    using Info = detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>;
+    using Info =
+        detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>;
     if constexpr (Info::is_once)
       if (value.value().has_value()) return false;
-    return reader.template try_read_inline_string<Key>(s, [&](std::string&& decoded) {
-      if constexpr (Info::is_once) value.value().emplace(std::move(decoded));
-      else value.value() = std::move(decoded);
+    return reader.template try_read_inline_string<Key>(
+        s, [&](std::string&& decoded) {
+          if constexpr (Info::is_once)
+            value.value().emplace(std::move(decoded));
+          else
+            value.value() = std::move(decoded);
+        });
+  }
+
+  // A record that declares name matching can still take the inline-row
+  // path while its input follows the schema. Stop before the first other key
+  // so the generic matcher can resume without replaying any stores.
+  template <class... Entries, class Fallback>
+    requires((detail::ConstKeyEntryT<Entries> && ...))
+  HOSQ_ALWAYS_INLINE auto decode_ordered_entries(
+      std::tuple<Entries&...>& entries, Reader& reader,
+      typename Reader::state_type& s, Fallback&, std::size_t* prefix) const
+      -> bool {
+    auto take = [&]<class Field>(Field& field) HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      constexpr auto key = Field::key_literal;
+      auto& value = detail::EntryAccess::value_elem(field);
+      bool handled = false;
+      if constexpr (requires {
+                      this->template decode<Field::key_literal>(value, reader,
+                                                                s);
+                    })
+        handled = this->template decode<Field::key_literal>(value, reader, s);
+      if (!handled) {
+        if (!reader.template try_read_const_member<key>(s)) return false;
+        auto ctx = Decoder<Reader>::make_decode_context(value, reader, s);
+        (void)detail::invoke_required_decode(value, ctx);
+      }
+      if (s.failure) return false;
+      ++*prefix;
+      return true;
+    };
+    return std::apply([&](auto&... fields) { return (take(fields) && ...); },
+                      entries) &&
+           reader.try_end_inline_object(s);
+  }
+
+  template <class Value>
+    requires(
+        detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>::value)
+  auto decode_named_match(Value& value, Reader& reader,
+                          typename Reader::state_type& s) const -> bool {
+    using Info =
+        detail::IsOwnedTypedStringPipeline<typename Value::decoder_type>;
+    if constexpr (Info::is_once)
+      if (value.value().has_value()) return false;
+    return reader.try_read_matched_inline_string(s, [&](std::string&& decoded) {
+      if constexpr (Info::is_once)
+        value.value().emplace(std::move(decoded));
+      else
+        value.value() = std::move(decoded);
     });
   }
 
