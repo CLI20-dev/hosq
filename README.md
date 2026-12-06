@@ -26,14 +26,13 @@ compiler's header search path; the examples below use C++20.
 ## Quick start
 
 Use `hosq::types` for named fields and `hosq::types::value` for unkeyed
-values. A structure of ordinary entries can be decoded directly. This traversal
-reads members in declaration order; see [Advanced: custom pipelines](#advanced-custom-pipelines)
-for key-based Try dispatch and its missing-member behavior.
+values. Named fields match by key regardless of input order. Every named field
+is required unless it opts into missing input.
 
 ```cpp
 #include <cassert>
 #include <hosq/hosq.hh>
-#include <hosq/json/fast_reader.hh>
+#include <hosq/json/reader.hh>
 
 namespace t = hosq::types;
 
@@ -44,7 +43,7 @@ struct User {
 
 int main() {
   User user;
-  const auto error = hosq::decode_document_into<hosq::json::FastReader<>>(
+  const auto error = hosq::decode_document_into<hosq::json::Reader<>>(
       user, R"({"id":42,"name":"a\nb"})");
   if (error) return 1;  // Inspect error.code, offset, detail, and path.
   assert(user.id->value() == 42);
@@ -90,7 +89,7 @@ value. For nested objects, it connects that schema to the ordinary
 ```cpp
 #include <cassert>
 #include <hosq/hosq.hh>
-#include <hosq/json/fast_reader.hh>
+#include <hosq/json/reader.hh>
 
 namespace t = hosq::types;
 namespace v = hosq::types::value;
@@ -106,7 +105,7 @@ struct Profile {
 
 int main() {
   Profile profile;
-  const auto error = hosq::decode_document_into<hosq::json::FastReader<>>(
+  const auto error = hosq::decode_document_into<hosq::json::Reader<>>(
       profile, R"({"address":{"city":"Kyoto"},
                    "tags":["cpp"],"scores":{"tests":3}})");
   if (error) return 1;
@@ -188,10 +187,9 @@ key-first counterpart, such as `t::Uint64<"id">`, `t::String<"name">`, and
 | `t::Optional<"nickname", v::String>` | A named field of `v::String` that may be absent on input |
 | `t::Field<"n", E>` | Exactly `hosq::Entry<hosq::Key<"n">, E>` |
 
-`t::Try` is a using declaration for the existing `hosq::Try` dispatch marker;
-it adds no new matching or rollback policy. Low-level `Elem`, `Entry`, and
-`Key` remain available unchanged. See [Advanced: custom pipelines](#advanced-custom-pipelines)
-for the all-`Try` aggregate dispatch contract.
+Low-level `Elem`, `Entry`, and `Key` are available for custom pipelines.
+For custom candidate selection rather than ordinary key lookup, see
+[Try: candidate dispatch](#try-candidate-dispatch).
 
 JSON constant keys and aliases use the decoded member name. For example,
 `t::Uint64<"id">` matches both `"id"` and `"\u0069d"` on the wire. A literal
@@ -204,9 +202,12 @@ behavior: in particular, native
 `number<int>` may accept an integral floating-point value and must not be used
 as a strict integer category check.
 
-`Float` accepts floating-point wire values only (JSON literals containing a
-decimal point or exponent). The decoder interprets floating input as binary64;
-conversion to a narrower type must preserve that binary value and signed zero.
+`Float` accepts floating-point wire values only, except that JSON `Float64`
+(the default `Float<>`) accepts any JSON number. For example, `1` and `1.0`
+both decode to binary64 `1.0`, and `-0` preserves its sign. JSON integer
+fields still reject decimal and exponent spellings. The decoder interprets
+floating input as binary64; conversion to a narrower type must preserve that
+binary value and signed zero.
 For example, `Float32` accepts `1.5` but rejects binary64 `0.1` rather than
 silently rounding it. NaN payload bits are not preserved. Decimal text is
 rounded to binary64 during parsing, so this is not an arbitrary precision
@@ -255,17 +256,23 @@ optional reports `duplicate_member`. Create a fresh schema or call
 `field->reset()` before decoding another value into the same field. Writing
 `*field = value` directly assigns the optional from C++.
 
-Declaration-order decoding requires every key. Key-based aggregate traversal
-accepts Try candidates and fields with `t::allow_missing`, which is included
-in `t::Optional<K, E>`. A missing key preserves its existing storage.
+Ordinary named fields are required by default. An absent required key reports
+`ErrorCode::missing_required` in key-based decoding, even if the destination
+already contains a value. Use `t::allow_missing` (also included in
+`t::Optional<K, E>`) to leave a missing field unchanged.
+
 Encoding skips a field whose `t::omit_absent` optional is disengaged. An
 engaged value passes through its encoder, including zero, an empty string,
 `false`, or an explicit null.
 
 ```cpp
+struct Record {
+  t::Int64<"id"> id;
+  t::String<"name", t::allow_missing> name;
+};
+
 struct Patch {
-  t::Field<"name", v::Optional<v::String>, t::allow_missing | t::omit_absent>
-      name;
+  t::Optional<"name", v::String> name;
   t::Optional<"error", v::Null> error;
 };
 Patch patch;                     // JSON: {}
@@ -344,11 +351,11 @@ partially updated storage; only use the result after checking
 With the `User` schema and `user` variable from the quick start:
 
 ```cpp
-const auto trailing = hosq::decode_document_into<hosq::json::FastReader<>>(
+const auto trailing = hosq::decode_document_into<hosq::json::Reader<>>(
     user, R"({"id":42,"name":"Ada"} true)");
 assert(trailing.code == hosq::ErrorCode::trailing_data);
 
-const auto wrong_type = hosq::decode_document_into<hosq::json::FastReader<>>(
+const auto wrong_type = hosq::decode_document_into<hosq::json::Reader<>>(
     user, R"({"id":42.0,"name":"Ada"})");
 assert(wrong_type.code == hosq::ErrorCode::type_mismatch);
 ```
@@ -357,6 +364,15 @@ assert(wrong_type.code == hosq::ErrorCode::type_mismatch);
 custom pipeline may observe or consume only part of the input; successful
 partial decoding does not establish that the entire document is valid. See
 [Advanced: custom pipelines](#advanced-custom-pipelines).
+
+### Fixed-capacity Readers
+
+JSON, MessagePack, CBOR, BSON, and FlexBuffers provide
+`ZeroAllocReader<MaxDepth>`, for example `hosq::msgpack::ZeroAllocReader<16>`.
+Reader frames and checkpoints stay inline, and exceeding the depth returns an
+error without heap fallback. Errors retain their code, byte offset and detail,
+but omit the reconstructed path. Output types and custom pipelines must
+also avoid allocation if the entire decode needs to be allocation-free.
 
 ## Owned arbitrary JSON and pipeline access
 
@@ -438,7 +454,7 @@ the subtree is not encoded as a quoted string. This API supports JSON Readers
 and Writers only; other formats report `unsupported_type` rather than coercing
 JSON numbers or inventing representations for format-specific values.
 
-The default maximum container depth is 128, matching `json::FastReader<>`.
+The default maximum container depth is 128, matching `json::Reader<>`.
 Specify `GenericDom<N>`, `DeferredDom<N>`, or the capture step's `<N>` to change
 it; an enclosing Reader may impose a stricter depth limit. Validation and lookup
 use iterative traversal. Both DOMs retain the input bytes. GenericDom also
@@ -469,12 +485,12 @@ an input reconstructible from the Reader's byte view. No Reader protocol
 methods are added.
 
 ```cpp
-const auto error = hosq::decode_document_into<hosq::json::FastReader<>>(
+const auto error = hosq::decode_document_into<hosq::json::Reader<>>(
     user, R"({"id":42.0,"name":"Ada"})");
 assert(error.path[0] == hosq::PathSegment::key("id"));
 
 // Skip the diagnostic traversal even when decoding fails.
-const auto plain = hosq::decode_document_into<hosq::json::FastReader<>>(
+const auto plain = hosq::decode_document_into<hosq::json::Reader<>>(
     user, R"({"id":42.0,"name":"Ada"})",
     hosq::DecodeOptions{.error_path = false});
 assert(plain.path.empty());
@@ -552,8 +568,8 @@ int main() {
 ```
 
 Replace the writer with `bson::Writer`, `toml::Writer`, or
-`json::CompactWriter` for the same schema. The writer headers are
-`hosq/{msgpack,bson,toml}/writer.hh` and `hosq/json/compact_writer.hh`. Each
+`json::Writer` for the same schema. The writer headers are
+`hosq/{msgpack,bson,toml,json}/writer.hh`. Each
 writer takes a `std::string&`, returns `std::string_view` from `output()`, and
 implements `WriterConcept`. For BSON, MessagePack, and TOML,
 `Writer<MaxDepth, MaxOutputBytes>` bounds depth and output size. Their default
@@ -561,6 +577,7 @@ depth is 64; BSON's default output limit is INT32_MAX, while MessagePack/TOML
 default to the string's addressable size. Output limits include any bytes
 already in the supplied string. JSON's `CompactWriter<MaxDepth>` has a default
 depth of 1024 and no separate output-size template argument.
+The older `FastReader` / `CompactWriter` type names still work with the new headers.
 
 On an encoding failure, `writer.error().path` locates the child that failed.
 Constant schema keys contribute `PathSegment::field(name)`. Tuples and ranges
@@ -670,7 +687,7 @@ API as the JSON readers:
 | TOML 1.0 | `hosq/toml/reader.hh` (`hosq::toml::Reader<>`) | `hosq/toml/writer.hh` (`hosq::toml::Writer<>`) | UTF-8 `std::string_view` |
 | YAML 1.2 | `hosq/yaml/reader.hh` (`hosq::yaml::Reader<>`) | `hosq/yaml/writer.hh` (`hosq::yaml::Writer<>`) | UTF-8 `std::string_view` |
 
-For example, replace `json::FastReader<>` in `decode_document_into` with
+For example, replace `json::Reader<>` in `decode_document_into` with
 `msgpack::Reader<>` to decode a MessagePack object into the same schema.
 The optional template argument limits container depth (default: 64).
 `v::String` and `v::Bytes` own their data. Borrowed `string_view` values require
@@ -734,7 +751,7 @@ where needed.
 
 The following hand-written pipelines preserve the legacy `decode::number<T>`,
 `decode::string_view`, and `decode::boolean` behavior. Native `Number<int>` may
-accept an integral floating-point value; JSON `FastReader` rejects a floating
+accept an integral floating-point value; JSON `Reader` rejects a floating
 literal for it. Strict `v::Int<int>` is therefore not a drop-in replacement.
 The legacy `String` copies raw string bytes without resolving escapes.
 `decode_into` here uses the partial cursor API.
@@ -743,7 +760,7 @@ The legacy `String` copies raw string bytes without resolving escapes.
 #include <cassert>
 #include <string>
 #include <hosq/hosq.hh>
-#include <hosq/json/fast_reader.hh>
+#include <hosq/json/reader.hh>
 #include <hosq/json/simple_reader.hh>
 #include <hosq/msgpack/writer.hh>
 
@@ -760,14 +777,14 @@ using Boolean = Elem<scan::scalar | decode::boolean | store::assign,
                      encode::value>;
 
 struct CustomRecord {
-  t::Try<t::Field<"n", Number<int>>> n;
-  t::Try<t::Field<"name", String>> name;
-  t::Try<t::Field<"ok", Boolean>> ok;
+  t::Field<"n", Number<int>> n;
+  t::Field<"name", String> name;
+  t::Field<"ok", Boolean> ok;
 };
 
 int main() {
   CustomRecord record;
-  const auto error = decode_into<json::FastReader<>>(
+  const auto error = decode_into<json::Reader<>>(
       record, R"({"ok":true,"name":"Ada","n":42})");
   if (error) return 1;
   assert(*record.n == 42);
@@ -778,25 +795,6 @@ int main() {
   if (!encode_into(record, writer)) return 1;
 }
 ```
-
-`Try<E>` participates in dispatch when every field in an aggregate or tuple
-is a `Try` wrapper. All-`Try` entry tuples dispatch object members by key;
-missing members preserve their existing storage. Unknown members fail unless
-a pipeline explicitly handles them. Duplicate handling depends on the
-pipelines: for example, `store::assign` overwrites while `store::once` can reject
-a repeat.
-
-All-`Try` element tuples dispatch array elements. Matching candidates
-are tried left to right; an unmatched `MatchResult` without a reader error
-restores the captured reader position before trying the next candidate. A
-reported reader error stops dispatch without rollback and is returned with its
-original code, offset, and detail. A void-returning
-typed decoder claims the element and reports failures through the reader's
-sticky error, so it does not provide semantic-alternative fallback. On an
-error-free rejection, reader checkpoints restore only the parsing state they
-capture. Storage and callback side effects are never rolled back by `Try`.
-`Try` is not a standalone root schema, and this dispatch contract does not make
-`v::Array<Try<E>>` supported.
 
 `Decoder<R>::decode_nested(value, reader, state)` returns an existing Reader
 error immediately, before dispatching or decoding any schema. It preserves
@@ -810,9 +808,13 @@ state; invalid new input may produce a new error. `Decoder::decode` and
 `Decoder::decode_document` reset their internal Reader for each new input, as
 do the `decode_into` and `decode_document_into` convenience functions.
 
-Encoding an all-`Try` aggregate follows each wrapped field's options. A field
-with `t::omit_absent` skips an empty optional before writing its key. Encoding
-an empty optional as a value reports an error.
+### Try: candidate dispatch
+
+Ordinary fields already resolve keys in any order. Use `t::Variant` for
+standard alternatives. Use `hosq::Try<E>` (also `t::Try<E>`) when a custom
+pipeline needs to reject an input so that another candidate can try it.
+For example, an integer can go to different destinations depending on its
+value, even though its wire type is the same.
 
 Matching is a distinct pipeline effect. `match::literal<V>` and
 `match::predicate<F>` produce library-controlled `MatchResult<T>` values;
@@ -835,6 +837,17 @@ Choices choices;
 auto error = decode_into<json::SimpleReader>(choices, "[1,2]");
 // choices.odd.value() == 1; choices.fallback.value() == 2
 ```
+
+All-`Try` array schemas try candidates left to right. A `MatchResult` rejection
+without a reader error restores the reader checkpoint and tries the next
+candidate. A reader error stops immediately, with its original diagnostics.
+A void terminal claims the value; it cannot ask another candidate to try it.
+Checkpoints do not roll back storage or user callbacks. A standalone
+`Try<E>` is not a root schema or a supported element of `v::Array`.
+
+Legacy all-`Try` object schemas still dispatch by key and leave absent
+members unchanged. For ordinary object schemas, use plain fields and specify
+`t::allow_missing` only where intended.
 
 A matching Elem is rejected at compile time as a direct root, an ordinary
 fixed tuple/member, or a typed Array/Mapping/Optional value. Both
@@ -897,7 +910,7 @@ storage when the input view is the identity. Element and container-element
 encoding use the same dispatch. An unsupported pipeline or storage type runs
 the ordinary pipeline with its usual input snapshot.
 
-`CompactWriter` uses this hook to write standard integer, float and double
+`json::Writer` uses this hook to write standard integer, float and double
 arrays in blocks. The element type selects the number formatter at compile
 time. Standard vectors of flat records with constant keys and built-in scalar
 fields can also be read by reference. If a record field owns the writer's

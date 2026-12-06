@@ -2,7 +2,7 @@
 
 #include <cstring>
 #include <hosq/hosq.hh>
-#include <hosq/json/fast_reader.hh>
+#include <hosq/json/reader.hh>
 #include <random>
 #include <string>
 #include <type_traits>

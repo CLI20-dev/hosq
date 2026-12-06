@@ -95,6 +95,12 @@
             rev = "v8.3.0";
             hash = "sha256-fP68d+m8xsZpH9Alku/MGBKHu9gKNGowsW7mw3nMzgU=";
           };
+          glazeFormatsSrc = pkgs.fetchFromGitHub {
+            owner = "stephenberry";
+            repo = "glaze";
+            rev = "v9.1.0";
+            hash = "sha256-eL6Y2frjqttrGQuRbovrQumZ1nvzHyOtBFZDy6Grcz8=";
+          };
           benchJsonBins = pkgs.stdenvNoCC.mkDerivation {
             pname = "hosq-bench-json";
             inherit version;
@@ -167,6 +173,92 @@
                 if [ ! -x "$exe" ]; then
                   echo "Unknown benchmark case: $name" >&2
                   echo "Available: ''${all_cases[*]}" >&2
+                  exit 2
+                fi
+                echo "=== $name ==="
+                "$exe" "''${gbench_args[@]}"
+              done
+            '';
+          };
+          benchRapidyaml = pkgs.rapidyaml.override { stdenv = pkgs.libcxxStdenv; };
+          benchFlatbuffers = pkgs.flatbuffers.override { stdenv = pkgs.libcxxStdenv; };
+          benchFormatsBins = pkgs.stdenvNoCC.mkDerivation {
+            pname = "hosq-bench-formats";
+            inherit version;
+            src = ./.;
+            nativeBuildInputs = [
+              pkgs.llvmPackages.libcxxClang
+              pkgs.cmake
+              pkgs.ninja
+              pkgs.pkg-config
+            ];
+            buildInputs = [
+              googleBenchmark
+              pkgs.tomlplusplus
+              benchRapidyaml
+              pkgs.msgpack-cxx
+              pkgs.libcbor
+              pkgs.nlohmann_json
+              pkgs.mongoc
+              benchFlatbuffers
+            ];
+            configurePhase = ''
+              runHook preConfigure
+              cmake -S bench/formats -B build -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DHOSQ_BENCH_GLAZE_INCLUDE=${glazeFormatsSrc}/include
+              runHook postConfigure
+            '';
+            buildPhase = ''
+              runHook preBuild
+              cmake --build build -j"$NIX_BUILD_CORES"
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              mkdir -p "$out/bin"
+              cp build/hosq_bench_* "$out/bin/"
+              runHook postInstall
+            '';
+          };
+          benchFormatsApp = pkgs.writeShellApplication {
+            name = "hosq-bench-formats";
+            text = ''
+              bin_dir="${benchFormatsBins}/bin"
+              all_formats=(
+                json
+                toml
+                yaml
+                msgpack
+                cbor
+                bson
+                flexbuffers
+              )
+              formats=()
+              gbench_args=()
+              parsing_flags=0
+              for arg in "$@"; do
+                if [ "$parsing_flags" -eq 1 ]; then
+                  gbench_args+=("$arg")
+                elif [ "$arg" = "--" ]; then
+                  parsing_flags=1
+                elif [ "$arg" = "--list" ] || [ "$arg" = "-l" ]; then
+                  printf '%s\n' "''${all_formats[@]}"
+                  exit 0
+                elif [[ "$arg" == --* ]]; then
+                  gbench_args+=("$arg")
+                else
+                  formats+=("$arg")
+                fi
+              done
+              if [ "''${#formats[@]}" -eq 0 ]; then
+                formats=("''${all_formats[@]}")
+              fi
+              for name in "''${formats[@]}"; do
+                exe="$bin_dir/hosq_bench_$name"
+                if [ ! -x "$exe" ]; then
+                  echo "Unknown format benchmark: $name" >&2
+                  echo "Available: ''${all_formats[*]}" >&2
                   exit 2
                 fi
                 echo "=== $name ==="
@@ -273,10 +365,15 @@
               '';
 
           packages.bench-json = benchJsonBins;
+          packages.bench-formats = benchFormatsBins;
 
           apps.bench-json = {
             type = "app";
             program = "${benchJsonApp}/bin/hosq-bench-json";
+          };
+          apps.bench-formats = {
+            type = "app";
+            program = "${benchFormatsApp}/bin/hosq-bench-formats";
           };
 
           packages.default = pkgs.stdenvNoCC.mkDerivation {

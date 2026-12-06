@@ -174,6 +174,13 @@ template <ReaderConcept R>
 struct DecodeBoolean;
 template <ReaderConcept R>
 struct DecodeStringView;
+// Optional, non-consuming allocation hint for a collection whose wire format
+// can announce the number of remaining elements at the current array token.
+// The backend owns structural bounds and should conservatively bound any
+// speculative allocation. Returning zero or omitting the hook is always valid.
+template <ReaderConcept R, class Element>
+struct DecodeArraySizeHint;
+
 template <ReaderConcept R, class Pipeline, std::size_t N>
 struct DecodeCollect;
 template <ReaderConcept R, class Pipeline, std::size_t N>
@@ -881,6 +888,13 @@ struct CollectImpl<Pipeline> {
     auto& state = ctx.reader_state();
 
     auto ret = container_type{};
+    using Element = typename container_type::value_type;
+    if constexpr (requires {
+                    { ext::DecodeArraySizeHint<R, Element>{}(state) }
+                        -> std::same_as<std::size_t>;
+                  }) {
+      ret.reserve(ext::DecodeArraySizeHint<R, Element>{}(state));
+    }
 
     while (true) {
       if (!hosq::next_token<Expect::next_element_or_end>(reader, state))

@@ -108,6 +108,110 @@ TEST(FlexBuffersReader, ProjectionSkipsUnknownNestedInConstantTime) {
   EXPECT_TRUE(decode_document_into<flexbuffers::Reader<>>(proj, ""));
 }
 
+TEST(FlexBuffersReader, VariableSignedArrayBulkAndMixedFallback) {
+  struct Doc {
+    types::Try<types::Array<"a", types::value::Int32>> a;
+  };
+  for (const auto low : {std::int32_t{-128}, std::int32_t{-32768},
+                         std::numeric_limits<std::int32_t>::min()}) {
+    const std::vector<std::int32_t> values{low, -3, -2, -1, 0, 1, 2, 7, 8};
+    Doc src;
+    *src.a = values;
+    std::string raw;
+    flexbuffers::Writer<> writer(raw);
+    ASSERT_TRUE(encode_into(src, writer));
+    Doc dst;
+    const auto err = decode_document_into<flexbuffers::Reader<>>(dst, raw);
+    ASSERT_FALSE(err) << err.detail;
+    EXPECT_EQ(*dst.a, values);
+  }
+
+  std::string raw;
+  flexbuffers::Writer<> writer(raw);
+  ASSERT_TRUE(writer.write({0, TokenType::ObjectBegin, 0}).empty());
+  ASSERT_TRUE(writer.write_string("a"));
+  ASSERT_TRUE(writer.write({0, TokenType::ArrayBegin, 0}).empty());
+  for (int i = -4; i < 4; ++i) ASSERT_TRUE(writer.write_number(i));
+  ASSERT_TRUE(writer.write_number(std::uint32_t{99}));
+  ASSERT_TRUE(writer.write({0, TokenType::ArrayEnd, 0}).empty());
+  ASSERT_TRUE(writer.write({0, TokenType::ObjectEnd, 0}).empty());
+  ASSERT_TRUE(writer.write({0, TokenType::End, 0}).empty());
+  Doc mixed;
+  const auto err = decode_document_into<flexbuffers::Reader<>>(mixed, raw);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*mixed.a,
+            (std::vector<std::int32_t>{-4, -3, -2, -1, 0, 1, 2, 3, 99}));
+}
+
+TEST(FlexBuffersReader, ShortAndWideSignedArraysPreserveBounds) {
+  struct I64 {
+    types::Try<types::Array<"a", types::value::Int64>> a;
+  };
+  struct I32 {
+    types::Try<types::Array<"a", types::value::Int32>> a;
+  };
+  using I = std::int64_t;
+  const std::vector<I> values{std::numeric_limits<I>::min(), -1, 0,
+                              std::numeric_limits<I>::max()};
+  for (unsigned repeat : {1U, 8U}) {
+    std::vector<I> wide;
+    for (unsigned j = 0; j < repeat; ++j)
+      wide.insert(wide.end(), values.begin(), values.end());
+    I64 src;
+    *src.a = wide;
+    std::string raw;
+    flexbuffers::Writer<> wr(raw);
+    ASSERT_TRUE(encode_into(src, wr));
+    I64 dst;
+    EXPECT_FALSE(decode_document_into<flexbuffers::Reader<>>(dst, raw));
+    EXPECT_EQ(*dst.a, wide);
+    I32 narrow;
+    EXPECT_TRUE(decode_document_into<flexbuffers::Reader<>>(narrow, raw));
+  }
+}
+
+TEST(FlexBuffersReader, MixedIntegerTagsContinueAfterSignedQuartet) {
+  std::string raw;
+  flexbuffers::Writer<> writer(raw);
+  ASSERT_TRUE(writer.write({0, TokenType::ObjectBegin, 0}).empty());
+  ASSERT_TRUE(writer.write_string("a"));
+  ASSERT_TRUE(writer.write({0, TokenType::ArrayBegin, 0}).empty());
+  for (int v : {-4, -3, -2, -1}) ASSERT_TRUE(writer.write_number(v));
+  ASSERT_TRUE(writer.write_number(std::uint64_t{11}));
+  for (int v : {12, 13, 14, 15}) ASSERT_TRUE(writer.write_number(v));
+  ASSERT_TRUE(writer.write({0, TokenType::ArrayEnd, 0}).empty());
+  ASSERT_TRUE(writer.write({0, TokenType::ObjectEnd, 0}).empty());
+  ASSERT_TRUE(writer.write({0, TokenType::End, 0}).empty());
+
+  struct Doc {
+    types::Try<types::Array<"a", types::value::Int64>> a;
+  } doc;
+  ASSERT_FALSE(decode_document_into<flexbuffers::Reader<>>(doc, raw));
+  EXPECT_EQ(*doc.a, (std::vector<std::int64_t>{-4, -3, -2, -1, 11, 12, 13, 14, 15}));
+}
+
+TEST(FlexBuffersWriter, BulkSignedArrayMatchesElementwiseWireAtAllWidths) {
+  using I = std::int64_t;
+  const std::vector<std::vector<I>> cases{
+      {},
+      {0, -128, 127},
+      {-129, 128},
+      {-32769, 32768},
+      {std::numeric_limits<I>::min(), std::numeric_limits<I>::max()},
+      std::vector<I>(256, 1)};
+  for (const auto& values : cases) {
+    std::string bulk, scalar;
+    flexbuffers::Writer<> a(bulk), b(scalar);
+    ASSERT_TRUE(a.write_number_array(std::span<const I>(values)));
+    ASSERT_TRUE(a.write({0, TokenType::End, 0}).empty());
+    ASSERT_TRUE(b.write({0, TokenType::ArrayBegin, 0}).empty());
+    for (I v : values) ASSERT_TRUE(b.write_number(v));
+    ASSERT_TRUE(b.write({0, TokenType::ArrayEnd, 0}).empty());
+    ASSERT_TRUE(b.write({0, TokenType::End, 0}).empty());
+    EXPECT_EQ(bulk, scalar);
+  }
+}
+
 TEST(FlexBuffersWriter, BinaryBlobRoundTrip) {
   struct BlobDoc {
     types::Bytes<"bin"> bin;
@@ -124,5 +228,47 @@ TEST(FlexBuffersWriter, BinaryBlobRoundTrip) {
   const auto err = decode_document_into<flexbuffers::Reader<>>(dst, raw);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ((*dst.bin)->value, (*src.bin)->value);
+}
+TEST(FlexBuffersWriter, ReserveLongTypedRecordsPreservesWireAndErrors) {
+  struct Row {
+    types::String<"name"> name;
+    types::Uint64<"id"> id;
+    types::Array<"values", types::value::Int64> values;
+  };
+  using Rows = types::value::Array<
+      Elem<scan::object | decode::to<Row> | store::assign, encode::value>>;
+  constexpr auto kLimit = std::numeric_limits<std::size_t>::max() - 1;
+  const auto encode = []<class W>(const Rows& src) {
+    std::string out;
+    W writer(out);
+    (void)encode_into(src, writer);
+    return std::pair{out, writer.error()};
+  };
+  for (const std::size_t count : {31u, 32u, 101u}) {
+    Rows src;
+    auto& rows = *src;
+    rows.resize(count);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      *rows[i].name = std::string(4096, 'a') + "日本";
+      *rows[i].id = i;
+      *rows[i].values = std::vector<std::int64_t>(i % 19, INT64_MIN);
+    }
+    for (bool malformed : {false, true}) {
+      SCOPED_TRACE(count);
+      SCOPED_TRACE(malformed);
+      if (malformed) (**rows.back().name).push_back(static_cast<char>(0xff));
+      const auto [actual, actual_error] =
+          encode.template operator()<flexbuffers::Writer<>>(src);
+      const auto [expected, expected_error] =
+          encode.template operator()<flexbuffers::Writer<64, kLimit>>(src);
+      EXPECT_EQ(actual, expected);
+      EXPECT_EQ(actual_error.code, expected_error.code);
+      EXPECT_EQ(actual_error.offset, expected_error.offset);
+      EXPECT_EQ(actual_error.detail, expected_error.detail);
+      EXPECT_EQ(actual_error.path, expected_error.path);
+      EXPECT_EQ(actual_error.code, malformed ? ErrorCode::invalid_utf8
+                                             : ErrorCode::ok);
+    }
+  }
 }
 }  // namespace

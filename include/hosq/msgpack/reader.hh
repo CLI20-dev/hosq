@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstring>
+#include <vector>
 
 #include "hosq/context.hh"
 #include "hosq/detail/native_reader.hh"
@@ -16,11 +17,25 @@
 namespace hosq::msgpack {
 // All map key types remain traversable for decode::skip. Constant object
 // schemas require string keys. Binary and extension values are opaque scalars.
-template <std::size_t MaxDepth = 64>
-class Reader : public ReaderBase<Reader<MaxDepth>>,
-               public detail::NativeReaderAccess {
+template <std::size_t MaxDepth = 64,
+          FrameStorage Storage = FrameStorage::dynamic>
+class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
+               public ::hosq::detail::NativeFrameReaderAccess<
+                   ::hosq::detail::PackedCountedFrame, MaxDepth, Storage> {
+  using Access = ::hosq::detail::NativeFrameReaderAccess<
+      ::hosq::detail::PackedCountedFrame, MaxDepth, Storage>;
+  using Access::fail;
+  using Access::need;
+  using Access::report_error_info;
+  using Access::scalar_token;
+  using Access::signed_bits;
+  using Access::uint_bytes;
+
  public:
-  using detail::NativeReaderAccess::read_semantic;
+  static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
+
+  using typename Access::state_type;
+  using Access::read_semantic;
   auto read_semantic(const state_type& s, InstantValue& output) const -> bool {
     output = {};
     if (!extension_token(s)) return false;
@@ -85,11 +100,34 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       output.payload.push_back(static_cast<std::byte>(byte));
     return true;
   }
+  // A definite sequence of records supplies the common map header directly.
+  // All other element types and exceptional boundaries use
+  // next_token_impl.
+  template <Expect E>
+    requires(E == Expect::next_element_or_end)
+  HOSQ_ALWAYS_INLINE auto next_token_impl(state_type& s) const -> bool {
+    if (!s.failure && !s.frames.empty() && s.frames.size() < MaxDepth &&
+        s.pos < s.input.size()) {
+      const auto ib = static_cast<unsigned char>(s.input[s.pos]);
+      auto& frame = s.frames.back();
+      if (ib >= 0x80 && ib <= 0x8f && frame.end() == TokenType::ArrayEnd &&
+          frame.count()) {
+        frame.consume();
+        s.scalar = {};
+        s.started = true;
+        s.token = {s.pos++, 1, TokenType::ObjectBegin, 0};
+        s.frames.emplace_back(::hosq::detail::PackedCountedFrame::counted(
+            TokenType::ObjectEnd, 2u * (ib - 0x80u)));
+        return true;
+      }
+    }
+    return next_token_impl(s);
+  }
   auto next_token_impl(state_type& s) const -> bool {
     using C = detail::NativeContext;
     if (s.failure) return false;
-    if (!s.frames.empty() && s.frames.back().remaining == 0) {
-      const auto end = s.frames.back().end;
+    if (!s.frames.empty() && s.frames.back().count() == 0) {
+      const auto end = s.frames.back().end();
       s.frames.pop_back();
       s.token = {s.pos, 0, end, 0};
       return true;
@@ -103,7 +141,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     if (!need(s, 1, s.input.size())) return false;
     const auto start = s.pos;
     const unsigned m = static_cast<unsigned char>(s.input[s.pos++]);
-    if (!s.frames.empty()) --s.frames.back().remaining;
+    if (!s.frames.empty()) s.frames.back().consume();
     s.started = true;
     s.scalar = {};
     auto count = [&](unsigned n, std::uint64_t& result) {
@@ -125,8 +163,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       if (s.frames.size() >= MaxDepth)
         return fail(s, ErrorCode::depth_limit_exceeded,
                     "MessagePack container depth");
-      s.frames.push_back(
-          {map ? TokenType::ObjectEnd : TokenType::ArrayEnd, map ? n * 2 : n});
+      s.frames.push_back(::hosq::detail::PackedCountedFrame::counted(
+          map ? TokenType::ObjectEnd : TokenType::ArrayEnd, map ? n * 2 : n));
       s.token = {start, s.pos - start,
                  map ? TokenType::ObjectBegin : TokenType::ArrayBegin, 0};
       return true;
@@ -219,41 +257,13 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     return true;
   }
 };
+template <std::size_t MaxDepth>
+using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
+
 }  // namespace hosq::msgpack
 
 namespace hosq::msgpack::detail {
-inline auto load_be(const unsigned char* p, unsigned n) noexcept
-    -> std::uint64_t {
-  if constexpr (std::endian::native == std::endian::little) {
-    if (n == 1) return *p;
-    if (n == 2) {
-      std::uint16_t v;
-      std::memcpy(&v, p, 2);
-      return static_cast<std::uint16_t>((v >> 8) | (v << 8));
-    }
-    if (n == 4) {
-      std::uint32_t v;
-      std::memcpy(&v, p, 4);
-      return ((v & 0x000000ffU) << 24) | ((v & 0x0000ff00U) << 8) |
-             ((v & 0x00ff0000U) >> 8) | ((v & 0xff000000U) >> 24);
-    }
-    if (n == 8) {
-      std::uint64_t v;
-      std::memcpy(&v, p, 8);
-      return ((v & 0x00000000000000ffULL) << 56) |
-             ((v & 0x000000000000ff00ULL) << 40) |
-             ((v & 0x0000000000ff0000ULL) << 24) |
-             ((v & 0x00000000ff000000ULL) << 8) |
-             ((v & 0x000000ff00000000ULL) >> 8) |
-             ((v & 0x0000ff0000000000ULL) >> 24) |
-             ((v & 0x00ff000000000000ULL) >> 40) |
-             ((v & 0xff00000000000000ULL) >> 56);
-    }
-  }
-  std::uint64_t v = 0;
-  for (unsigned i = 0; i < n; ++i) v = (v << 8) | p[i];
-  return v;
-}
+using ::hosq::detail::wire_integer::load_be;
 
 template <std::size_t MaxDepth>
 inline auto skip_items(const unsigned char*& p, const unsigned char* end,
@@ -378,8 +388,10 @@ inline auto skip_items(const unsigned char*& p, const unsigned char* end,
   }
 }
 
-inline auto read_string_span(const unsigned char*& p, const unsigned char* end,
-                             std::string_view& out) noexcept -> bool {
+HOSQ_ALWAYS_INLINE auto read_string_span(const unsigned char*& p,
+                                         const unsigned char* end,
+                                         std::string_view& out) noexcept
+    -> bool {
   if (p >= end) return false;
   const unsigned m = *p;
   if (m >= 0xa0 && m <= 0xbf) {
@@ -402,10 +414,16 @@ inline auto read_string_span(const unsigned char*& p, const unsigned char* end,
   return false;
 }
 
-template <class T>
-inline auto read_int_local(const unsigned char*& p, const unsigned char* end,
-                           T& out) noexcept -> bool {
-  if (p >= end) return false;
+// When CheckBounds is false the caller must guarantee room for the full
+// nine-byte integer form. Tag and target range validation still apply.
+inline constexpr std::size_t kMaxIntegerWireSize = 1 + sizeof(std::uint64_t);
+template <class T, bool CheckBounds = true>
+HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
+                                       const unsigned char* end, T& out) noexcept
+    -> bool {
+  if constexpr (CheckBounds) {
+    if (p >= end) return false;
+  }
   const unsigned m = *p;
   if (m <= 0x7f) {
     if (!std::in_range<T>(static_cast<std::uint64_t>(m))) return false;
@@ -420,42 +438,70 @@ inline auto read_int_local(const unsigned char*& p, const unsigned char* end,
     ++p;
     return true;
   }
-  if (m >= 0xcc && m <= 0xcf) {
-    const unsigned w = 1u << (m - 0xcc);
-    if (static_cast<std::size_t>(end - p) < 1 + w) return false;
-    const std::uint64_t v = load_be(p + 1, w);
+  // Select the wire type before loading to make each width a compile-time
+  // constant and let the cast do the sign extension.
+  auto read_fixed = [&]<class Wire>() {
+    if constexpr (CheckBounds) {
+      if (end - p < 1 + static_cast<std::ptrdiff_t>(sizeof(Wire))) return false;
+    }
+    const auto bits =
+        static_cast<std::make_unsigned_t<Wire>>(load_be(p + 1, sizeof(Wire)));
+    const auto v = std::bit_cast<Wire>(bits);
     if (!std::in_range<T>(v)) return false;
     out = static_cast<T>(v);
-    p += 1 + w;
+    p += 1 + sizeof(Wire);
     return true;
-  }
-  if (m >= 0xd0 && m <= 0xd3) {
-    const unsigned w = 1u << (m - 0xd0);
-    if (static_cast<std::size_t>(end - p) < 1 + w) return false;
-    std::uint64_t bits = load_be(p + 1, w);
-    if (w < 8 && (bits & (std::uint64_t{1} << (w * 8 - 1))))
-      bits |= ~std::uint64_t{0} << (w * 8);
-    const auto v = std::bit_cast<std::int64_t>(bits);
-    if (!std::in_range<T>(v)) return false;
-    out = static_cast<T>(v);
-    p += 1 + w;
-    return true;
+  };
+  switch (m) {
+    case 0xcc:
+      return read_fixed.template operator()<std::uint8_t>();
+    case 0xcd:
+      return read_fixed.template operator()<std::uint16_t>();
+    case 0xce:
+      return read_fixed.template operator()<std::uint32_t>();
+    case 0xcf:
+      return read_fixed.template operator()<std::uint64_t>();
+    case 0xd0:
+      return read_fixed.template operator()<std::int8_t>();
+    case 0xd1:
+      return read_fixed.template operator()<std::int16_t>();
+    case 0xd2:
+      return read_fixed.template operator()<std::int32_t>();
+    case 0xd3:
+      return read_fixed.template operator()<std::int64_t>();
   }
   return false;
 }
 
-inline auto read_double_local(const unsigned char*& p, const unsigned char* end,
-                              double& out) noexcept -> bool {
-  if (p >= end) return false;
+// Prove the byte bound once before unchecked loads. Tag and range checks
+// still apply, and the caller commits the cursor only after all values pass.
+inline auto read_int32_vector(const unsigned char* p, const unsigned char* end,
+                              std::vector<std::int32_t>& dst) noexcept -> const
+    unsigned char* {
+  if (dst.size() <= static_cast<std::size_t>(end - p) / kMaxIntegerWireSize) {
+    for (auto& v : dst)
+      if (!read_int_local<std::int32_t, false>(p, end, v)) return nullptr;
+  } else {
+    for (auto& v : dst)
+      if (!read_int_local(p, end, v)) return nullptr;
+  }
+  return p;
+}
+
+template <bool Checked = true>
+HOSQ_ALWAYS_INLINE auto read_double_local(const unsigned char*& p,
+                                          const unsigned char* end,
+                                          double& out) noexcept -> bool {
+  if (Checked && p >= end) return false;
   const unsigned m = *p;
   if (m == 0xcb) {
-    if (end - p < 9) return false;
+    if (Checked && end - p < 9) return false;
     out = std::bit_cast<double>(load_be(p + 1, 8));
     p += 9;
     return true;
   }
   if (m == 0xca) {
-    if (end - p < 5) return false;
+    if (Checked && end - p < 5) return false;
     out = static_cast<double>(
         std::bit_cast<float>(static_cast<std::uint32_t>(load_be(p + 1, 4))));
     p += 5;
@@ -463,27 +509,89 @@ inline auto read_double_local(const unsigned char*& p, const unsigned char* end,
   }
   return false;
 }
+
+inline auto read_double_vector(const unsigned char*& p, const unsigned char* end,
+                               std::vector<double>& out) noexcept -> bool {
+  // Binary64 is the longest accepted representation (one marker + 8 bytes).
+  // Only omit repeated bounds checks after proving the bound for every item.
+  if (out.size() <= static_cast<std::size_t>(end - p) / 9) {
+    for (auto& v : out)
+      if (!read_double_local<false>(p, end, v)) return false;
+  } else {
+    for (auto& v : out)
+      if (!read_double_local(p, end, v)) return false;
+  }
+  return true;
+}
+
+template <bool Floating, bool Checked = true, class T>
+HOSQ_ALWAYS_INLINE auto read_typed_array_element(const unsigned char*& p,
+                                                 const unsigned char* end,
+                                                 T& value) noexcept -> bool {
+  if constexpr (!Floating) {
+    return read_int_local<T, Checked>(p, end, value);
+  } else if constexpr (std::same_as<T, double>) {
+    return read_double_local<Checked>(p, end, value);
+  } else {
+    return false;
+  }
+}
+
+// Return the first unconsumed byte, or nullptr without publishing a partial
+// cursor. The caller owns the destination and the single bounds proof.
+template <bool Floating, bool Checked, class T>
+inline auto read_fixed_array_items(const unsigned char* p,
+                                   const unsigned char* end, T* dest,
+                                   T* last) noexcept -> const unsigned char* {
+  for (; dest != last; ++dest) {
+    if (!read_typed_array_element<Floating, Checked>(p, end, *dest))
+      return nullptr;
+  }
+  return p;
+}
+
 }  // namespace hosq::msgpack::detail
 
 namespace hosq {
-template <std::size_t N>
-struct ReaderTraits<msgpack::Reader<N>> {
+template <std::size_t N, FrameStorage StorageMode>
+struct ReaderTraits<msgpack::Reader<N, StorageMode>> {
   static constexpr Format format = Format::msgpack;
   static constexpr bool is_binary_format = true;
 };
 namespace ext {
-template <std::size_t N>
-struct DecodeNumber<msgpack::Reader<N>> : detail::NativeDecodeNumber {};
-template <std::size_t N>
-struct DecodeNumberInto<msgpack::Reader<N>> : detail::NativeDecodeNumberInto {};
-template <std::size_t N>
-struct DecodeBoolean<msgpack::Reader<N>> : detail::NativeDecodeBoolean {};
-template <std::size_t N>
-struct DecodeStringView<msgpack::Reader<N>> : detail::NativeDecodeStringView {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumber<msgpack::Reader<N, StorageMode>> : detail::NativeDecodeNumber {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumberInto<msgpack::Reader<N, StorageMode>> : detail::NativeDecodeNumberInto {};
+template <std::size_t N, FrameStorage StorageMode, class Element>
+struct DecodeArraySizeHint<msgpack::Reader<N, StorageMode>, Element> {
+  auto operator()(const typename msgpack::Reader<N, StorageMode>::state_type& s) const
+      -> std::size_t {
+    if (s.failure || s.frames.empty() || s.token.type != TokenType::ArrayBegin ||
+        s.pos > s.input.size())
+      return 0;
+    const auto& frame = s.frames.back();
+    // Each element requires at least a marker byte. Keep eager reservation
+    // bounded even if a hostile header advertises a plausible count.
+    if (frame.end() != TokenType::ArrayEnd ||
+        frame.count() > s.input.size() - s.pos)
+      return 0;
+    constexpr std::size_t byte_limit = 1024 * 1024;
+    constexpr auto max_count = byte_limit / sizeof(Element);
+    return frame.count() <= max_count
+               ? static_cast<std::size_t>(frame.count())
+               : max_count;
+  }
+};
 
-template <std::size_t N>
-struct DecodeSkipValue<msgpack::Reader<N>> {
-  using Reader = msgpack::Reader<N>;
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeBoolean<msgpack::Reader<N, StorageMode>> : detail::NativeDecodeBoolean {};
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeStringView<msgpack::Reader<N, StorageMode>> : detail::NativeDecodeStringView {};
+
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeSkipValue<msgpack::Reader<N, StorageMode>> {
+  using Reader = msgpack::Reader<N, StorageMode>;
   template <class T, TryPhase Phase>
   auto operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
     auto& reader = ctx.reader();
@@ -502,7 +610,7 @@ struct DecodeSkipValue<msgpack::Reader<N>> {
       const auto* p = base + s.pos;
       const auto* end = base + s.input.size();
       ErrorCode err = ErrorCode::ok;
-      if (!msgpack::detail::skip_items<N>(p, end, frame.remaining,
+      if (!msgpack::detail::skip_items<N>(p, end, frame.count(),
                                           s.frames.size() + 1, err)) {
         s.pos = static_cast<std::size_t>(p - base);
         ::hosq::detail::report_reader_error(
@@ -511,7 +619,7 @@ struct DecodeSkipValue<msgpack::Reader<N>> {
         return;
       }
       s.pos = static_cast<std::size_t>(p - base);
-      s.token = {s.pos, 0, frame.end, 0};
+      s.token = {s.pos, 0, frame.end(), 0};
       return;
     }
     ::hosq::detail::report_reader_error(
@@ -534,9 +642,9 @@ struct DecodeSkipValue<msgpack::Reader<N>> {
   }
 };
 
-template <std::size_t N>
-struct EntryInput<msgpack::Reader<N>> {
-  using Reader = msgpack::Reader<N>;
+template <std::size_t N, FrameStorage StorageMode>
+struct EntryInput<msgpack::Reader<N, StorageMode>> {
+  using Reader = msgpack::Reader<N, StorageMode>;
   using State = typename Reader::state_type;
 
   template <class Store, class Storage, class Value, class V>
@@ -552,11 +660,159 @@ struct EntryInput<msgpack::Reader<N>> {
     return false;
   }
 
+  template <bool Once, class Slot>
+  static HOSQ_ALWAYS_INLINE auto read_owned_string(
+      Slot& slot, const unsigned char*& p, const unsigned char* end) -> bool {
+    std::string_view sv;
+    if (!msgpack::detail::read_string_span(p, end, sv)) return false;
+    if constexpr (Once) {
+      return ::hosq::detail::read_new_binary_owned_string(slot, sv);
+    } else {
+      if (!::hosq::detail::valid_binary_owned_utf8(sv)) return false;
+      slot.assign(sv.data(), sv.size());
+      return true;
+    }
+  }
+
   template <class Value>
-  static auto try_decode_local(Value& value, const unsigned char*& p,
-                               const unsigned char* end) -> bool {
+  static HOSQ_ALWAYS_INLINE auto try_decode_local(Value& value,
+                                                  const unsigned char*& p,
+                                                  const unsigned char* end,
+                                                  std::size_t depth) -> bool {
     using Dec = typename Value::decoder_type;
     using Storage = typename Value::storage_type;
+    if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
+      return read_owned_string<
+          ::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once>(
+          value.value(), p, end);
+    } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
+      using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
+      using ElemT = typename ArrayInfo::info::elem_type;
+      constexpr bool is_float = ArrayInfo::info::floating;
+      if (depth >= N || p >= end) return false;
+      const unsigned m = *p;
+      std::uint64_t len = 0;
+      const unsigned char* cur = p;
+      if (m >= 0x90 && m <= 0x9f) {
+        len = m & 15;
+        ++cur;
+      } else if (m == 0xdc) {
+        if (end - cur < 3) return false;
+        len = msgpack::detail::load_be(cur + 1, 2);
+        cur += 3;
+      } else if (m == 0xdd) {
+        if (end - cur < 5) return false;
+        len = msgpack::detail::load_be(cur + 1, 4);
+        cur += 5;
+      } else {
+        return false;
+      }
+      if (len > static_cast<std::uint64_t>(end - cur)) return false;
+      if (len == 0) {
+        if constexpr (ArrayInfo::is_once) {
+          if (value.value().has_value()) return false;
+          value.value().emplace();
+        } else {
+          value.value() = std::vector<ElemT>{};
+        }
+        p = cur;
+        return true;
+      }
+      // A fixarray carries at most fifteen values. Decode into uninitialized
+      // local storage before constructing one exact allocation: vector::resize
+      // would zero every slot, only for the parser to overwrite it.
+      if constexpr ((is_float && std::same_as<ElemT, double>) ||
+                    (!is_float && std::integral<ElemT> &&
+                     !std::same_as<ElemT, bool>)) {
+        if (m >= 0x90 && m <= 0x9f) {
+          std::array<ElemT, 15> decoded;
+          const auto n = static_cast<std::size_t>(len);
+          if (n <= static_cast<std::size_t>(end - cur) / 9) {
+            cur = msgpack::detail::read_fixed_array_items<is_float, false>(
+                cur, end, decoded.data(), decoded.data() + n);
+          } else {
+            cur = msgpack::detail::read_fixed_array_items<is_float, true>(
+                cur, end, decoded.data(), decoded.data() + n);
+          }
+          if (!cur) return false;
+          if constexpr (ArrayInfo::is_once) {
+            if (value.value().has_value()) return false;
+            value.value().emplace(decoded.data(), decoded.data() + n);
+          } else
+            value.value() =
+                std::vector<ElemT>(decoded.data(), decoded.data() + n);
+          p = cur;
+          return true;
+        }
+      }
+      constexpr std::size_t eager_byte_limit = std::size_t{1024} * 1024;
+      if constexpr (!is_float && std::same_as<ElemT, std::int32_t>) {
+        if (len <= eager_byte_limit / sizeof(ElemT)) {
+          const auto count = static_cast<std::size_t>(len);
+          if constexpr (ArrayInfo::is_once) {
+            auto& slot = value.value();
+            // Replay an occupied field so integer errors still take precedence
+            // over duplicate-member errors.
+            if (slot.has_value()) return false;
+            auto& vec = slot.emplace(count);
+            cur = msgpack::detail::read_int32_vector(cur, end, vec);
+            if (cur == nullptr) {
+              slot.reset();
+              return false;
+            }
+            p = cur;
+            return true;
+          } else {
+            auto& vec = value.value();
+            // Rollback can discard a new allocation only when there was no
+            // prior capacity or data pointer to preserve.
+            if (vec.capacity() == 0 && vec.data() == nullptr) {
+              vec.resize(count);
+              cur = msgpack::detail::read_int32_vector(cur, end, vec);
+              if (cur == nullptr) {
+                std::vector<ElemT>{}.swap(vec);
+                return false;
+              }
+              p = cur;
+              return true;
+            }
+          }
+        }
+      }
+      std::vector<ElemT> vec;
+      if (len <= eager_byte_limit / sizeof(ElemT)) {
+        if constexpr (!is_float && std::same_as<ElemT, std::int32_t>) {
+          vec.resize(static_cast<std::size_t>(len));
+          cur = msgpack::detail::read_int32_vector(cur, end, vec);
+          if (cur == nullptr) return false;
+        } else if constexpr (is_float && std::same_as<ElemT, double>) {
+          vec.resize(static_cast<std::size_t>(len));
+          if (!msgpack::detail::read_double_vector(cur, end, vec)) return false;
+        } else {
+          vec.resize(static_cast<std::size_t>(len));
+          for (auto& v : vec)
+            if (!msgpack::detail::read_typed_array_element<is_float>(cur, end,
+                                                                     v))
+              return false;
+        }
+      } else {
+        vec.reserve(static_cast<std::size_t>(len));
+        for (std::uint64_t i = 0; i < len; ++i) {
+          ElemT v{};
+          if (!msgpack::detail::read_typed_array_element<is_float>(cur, end, v))
+            return false;
+          vec.push_back(v);
+        }
+      }
+      if constexpr (ArrayInfo::is_once) {
+        if (value.value().has_value()) return false;
+        value.value().emplace(std::move(vec));
+      } else {
+        value.value() = std::move(vec);
+      }
+      p = cur;
+      return true;
+    }
     if constexpr (decode::detail::Number<Storage>) {
       if constexpr (std::same_as<Dec,
                                  Pipeline<scan::detail::ScanScalar{},
@@ -609,17 +865,6 @@ struct EntryInput<msgpack::Reader<N>> {
         double v{};
         if (!msgpack::detail::read_double_local(p, end, v)) return false;
         return store_local<store::detail::OnceImpl, Storage>(value, v);
-      } else if constexpr (std::same_as<Dec,
-                                        Pipeline<scan::detail::ScanScalar{},
-                                                 decode::detail::ScalarCodecImpl<
-                                                     std::string>{},
-                                                 store::detail::OnceImpl{}>>) {
-        std::string_view sv;
-        if (!msgpack::detail::read_string_span(p, end, sv)) return false;
-        if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
-        if (value.value().has_value()) return false;
-        value.value().emplace(sv.data(), sv.size());
-        return true;
       } else if constexpr (std::same_as<
                                Dec, Pipeline<scan::detail::ScanScalar{},
                                              decode::detail::TypedBooleanImpl{},
@@ -640,58 +885,99 @@ struct EntryInput<msgpack::Reader<N>> {
     return false;
   }
 
-  template <bool SkipUnknown = true, class... Entries>
+  // Small schemas with distinct initial bytes need no index table or second
+  // dispatch. Full comparison still verifies every byte of the key.
+  template <class... Entries>
+  static consteval auto distinct_short_keys() -> bool {
+    if constexpr (sizeof...(Entries) == 0 || sizeof...(Entries) > 12)
+      return false;
+    std::array<bool, 256> seen{};
+    constexpr std::array<std::string_view, sizeof...(Entries)> keys{
+        ::hosq::detail::entry_base_t<Entries>::key_literal.view()...};
+    for (const auto key : keys) {
+      if (key.empty() || key.size() > 31) return false;
+      const auto c = static_cast<unsigned char>(key.front());
+      if (seen[c]) return false;
+      seen[c] = true;
+    }
+    return true;
+  }
+
+  template <StringLiteral Key>
+  static HOSQ_ALWAYS_INLINE auto short_key_equal(std::string_view key) -> bool {
+    constexpr auto target = Key.view();
+    return key.front() == target.front() && key.size() == target.size() &&
+           std::memcmp(key.data() + 1, target.data() + 1, target.size() - 1) ==
+               0;
+  }
+
+  template <bool SkipUnknown = true, class... Entries,
+            class Mark = meta::detail::no_commit>
   auto decode_projection_members(std::tuple<Entries&...>& entries,
-                                 Reader& reader, State& s) const -> bool {
+                                 Reader& reader, State& s, Mark mark = {}) const
+      -> bool {
     if (s.failure || s.frames.empty() ||
-        s.frames.back().end != TokenType::ObjectEnd)
+        s.frames.back().end() != TokenType::ObjectEnd)
       return false;
     const auto* base = reinterpret_cast<const unsigned char*>(s.input.data());
     const auto* p = base + s.pos;
     const auto* end = base + s.input.size();
-    std::uint64_t rem = s.frames.back().remaining;
+    std::uint64_t rem = s.frames.back().count();
     bool ok = true;
+    auto depth = s.frames.size();
 
-    auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
-      return std::tuple{meta::make_handler<
-          ::hosq::detail::try_base_t<Entries>::key_literal>([&]() -> void {
-        auto& item = std::get<I>(entries);
-        auto& val = ::hosq::detail::EntryAccess::value_elem(item);
-        using Value = std::remove_cvref_t<decltype(val)>;
-        using Ctx =
-            DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
-        if constexpr (std::is_void_v<decltype(val.decode(
-                          std::declval<Ctx&>()))>) {
-          const auto* saved = p;
-          if (try_decode_local(val, p, end)) {
-            return;
-          }
-          p = saved;
-          s.pos = static_cast<std::size_t>(p - base);
-          s.frames.back().remaining = rem + 1;
-          if (!reader.next_token(s)) {
-            ok = false;
-            return;
-          }
-          if constexpr (std::is_void_v<typename Value::storage_type>) {
-            Ctx ctx{reader, s};
-            val.decode(ctx);
-          } else {
-            Ctx ctx{val.value(), reader, s};
-            val.decode(ctx);
-          }
-          if (s.failure) {
-            ok = false;
-            return;
-          }
-          p = base + s.pos;
-          rem = s.frames.back().remaining;
+    auto member = [&]<std::size_t I>() HOSQ_ALWAYS_INLINE_ATTR {
+      auto& item = std::get<I>(entries);
+      auto& val = ::hosq::detail::EntryAccess::value_elem(item);
+      using Value = std::remove_cvref_t<decltype(val)>;
+      using Ctx =
+          DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
+      if constexpr (std::is_void_v<decltype(val.decode(std::declval<Ctx&>()))>) {
+        const auto* cur = p;
+        if (try_decode_local(val, cur, end, depth)) {
+          p = cur;
+          mark(I);
           return;
         }
-        ok = false;
-      })...};
-    }(std::index_sequence_for<Entries...>{});
+        s.pos = static_cast<std::size_t>(p - base);
+        s.frames.back().set_remaining(rem + 1);
+        if (!::hosq::detail::decode_binary_member_with_token_reader<Ctx>(
+                val, reader, s)) {
+          ok = false;
+          return;
+        }
+        p = base + s.pos;
+        rem = s.frames.back().count();
+        depth = s.frames.size();
+        mark(I);
+        return;
+      }
+      ok = false;
+    };
 
+    auto match_member = [&](std::string_view key)
+                            HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      if constexpr (distinct_short_keys<Entries...>()) {
+        if (key.empty()) return false;
+        return [&]<std::size_t... I>(
+                   std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR {
+          return (
+              (short_key_equal<
+                   ::hosq::detail::entry_base_t<Entries>::key_literal>(key) &&
+               (member.template operator()<I>(), true)) ||
+              ...);
+        }(std::index_sequence_for<Entries...>{});
+      } else {
+        auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
+          return std::tuple{meta::make_handler<
+              ::hosq::detail::entry_base_t<Entries>::key_literal>(
+              [&]() HOSQ_ALWAYS_INLINE_ATTR {
+                member.template operator()<I>();
+              })...};
+        }(std::index_sequence_for<Entries...>{});
+        return meta::match(key, handlers);
+      }
+    };
     while (rem >= 2) {
       const auto* key_start = p;
       std::string_view key;
@@ -701,23 +987,23 @@ struct EntryInput<msgpack::Reader<N>> {
           ErrorCode err = ErrorCode::ok;
           if (!msgpack::detail::skip_items<N>(p, end, 2, s.frames.size(), err)) {
             s.pos = static_cast<std::size_t>(key_start - base);
-            s.frames.back().remaining = rem;
+            s.frames.back().set_remaining(rem);
             return false;
           }
           rem -= 2;
           continue;
         } else {
           s.pos = static_cast<std::size_t>(key_start - base);
-          s.frames.back().remaining = rem;
+          s.frames.back().set_remaining(rem);
           return false;
         }
       }
       rem -= 2;
-      if (meta::match(key, handlers)) {
+      if (match_member(key)) {
         if (!ok) {
           if (!s.failure) {
             s.pos = static_cast<std::size_t>(key_start - base);
-            s.frames.back().remaining = rem + 2;
+            s.frames.back().set_remaining(rem + 2);
           }
           return false;
         }
@@ -725,12 +1011,12 @@ struct EntryInput<msgpack::Reader<N>> {
         ErrorCode err = ErrorCode::ok;
         if (!msgpack::detail::skip_items<N>(p, end, 1, s.frames.size(), err)) {
           s.pos = static_cast<std::size_t>(key_start - base);
-          s.frames.back().remaining = rem + 2;
+          s.frames.back().set_remaining(rem + 2);
           return false;
         }
       } else {
         s.pos = static_cast<std::size_t>(key_start - base);
-        s.frames.back().remaining = rem + 2;
+        s.frames.back().set_remaining(rem + 2);
         return false;
       }
     }
@@ -741,7 +1027,98 @@ struct EntryInput<msgpack::Reader<N>> {
       return true;
     }
     s.pos = static_cast<std::size_t>(p - base);
-    s.frames.back().remaining = rem;
+    s.frames.back().set_remaining(rem);
+    return false;
+  }
+
+  template <class... Entries, class Fallback>
+  HOSQ_ALWAYS_INLINE auto decode_ordered_entries(
+      std::tuple<Entries&...>& entries, Reader&, State& s, Fallback& fallback,
+      std::size_t* prefix = nullptr) const -> bool {
+    if (s.failure || s.frames.empty() ||
+        s.frames.back().end() != TokenType::ObjectEnd)
+      return false;
+    const auto* base = reinterpret_cast<const unsigned char*>(s.input.data());
+    const auto* p = base + s.pos;
+    const auto* end = base + s.input.size();
+    std::uint64_t rem = s.frames.back().count();
+    const std::size_t depth = s.frames.size();
+    std::size_t consumed = 0;
+    auto read_next_declared_member = [&]<class Entry>(Entry& entry)
+                                         HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      using RawEntry = std::remove_cvref_t<Entry>;
+      if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
+        constexpr auto key = RawEntry::key_literal.view();
+        const auto* key_start = p;
+        bool key_matched = false;
+        if constexpr (key.size() <= 31) {
+          // Compare the canonical short-string header and contents together.
+          static constexpr auto wire_key = [] {
+            constexpr auto name = RawEntry::key_literal.view();
+            std::array<unsigned char, name.size() + 1> bytes{};
+            bytes[0] = static_cast<unsigned char>(0xa0 + name.size());
+            std::copy(name.begin(), name.end(), bytes.begin() + 1);
+            return bytes;
+          }();
+          if (static_cast<std::size_t>(end - p) >= wire_key.size() &&
+              std::memcmp(p, wire_key.data(), wire_key.size()) == 0) {
+            p += 1 + key.size();
+            key_matched = true;
+          }
+        } else {
+          std::string_view ksv;
+          if (msgpack::detail::read_string_span(p, end, ksv) && ksv == key) {
+            key_matched = true;
+          }
+        }
+        if (key_matched) {
+          auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
+          if (try_decode_local(val, p, end, depth)) {
+            ++consumed;
+            return true;
+          }
+        }
+        p = key_start;
+      }
+      return false;
+    };
+    // Only the verified prefix is committed. After a mismatch the original
+    // decoder resumes at the first unread key, never repeating field effects.
+    bool complete = false;
+    if (rem >= 2 * sizeof...(Entries)) {
+      complete = std::apply(
+          [&](auto&... entry) {
+            return (read_next_declared_member(entry) && ...);
+          },
+          entries);
+      rem -= 2 * consumed;
+    }
+    if (prefix) *prefix = consumed;
+    if (!complete) {
+      s.pos = static_cast<std::size_t>(p - base);
+      s.frames.back().set_remaining(rem);
+      if (prefix) return false;
+      const auto resume = [&](auto& entry) {
+        if (consumed) {
+          --consumed;
+          return true;
+        }
+        return fallback(entry) && !s.failure;
+      };
+      if (!std::apply([&](auto&... entry) { return (resume(entry) && ...); },
+                      entries))
+        return false;
+      rem = s.frames.back().count();
+      p = base + s.pos;
+    }
+    if (rem == 0) {
+      s.pos = static_cast<std::size_t>(p - base);
+      s.frames.pop_back();
+      s.token = {s.pos, 0, TokenType::ObjectEnd, 0};
+      return true;
+    }
+    s.pos = static_cast<std::size_t>(p - base);
+    s.frames.back().set_remaining(rem);
     return false;
   }
 };

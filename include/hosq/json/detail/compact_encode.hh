@@ -7,23 +7,19 @@
 #include <type_traits>
 #include <vector>
 
-#include "hosq/pipeline/typed_containers.hh"
+#include "hosq/detail/record_encode.hh"
 
 namespace hosq::json {
 template <std::size_t MaxDepth>
 class CompactWriter;
 
 namespace compact_detail {
-using ValuePipeline = std::remove_cv_t<decltype(encode::value)>;
-
-template <class T>
-concept IdentityInput =
-    std::same_as<typename ext::InputView<T>::identity_view, ext::InputView<T>>;
-
-template <class W, class P>
-concept DefaultPipeline =
-    std::same_as<typename ext::EncodePipeline<W, P>::default_pipeline,
-                 ext::EncodePipeline<W, P>>;
+using hosq::detail::record_encode::CompactNumber;
+using hosq::detail::record_encode::DefaultPipeline;
+using hosq::detail::record_encode::IdentityInput;
+using hosq::detail::record_encode::record_field_t;
+using hosq::detail::record_encode::RecordNumbers;
+using hosq::detail::record_encode::ValuePipeline;
 
 template <class W>
 concept NativeAdapter =
@@ -32,35 +28,9 @@ concept NativeAdapter =
     std::same_as<typename ext::EncodeValue<W>::native_adapter,
                  ext::EncodeValue<W>>;
 
-template <class T>
-concept CompactNumber =
-    (std::integral<T> && !std::same_as<T, bool> && sizeof(T) <= 8) ||
-    std::same_as<T, float> || std::same_as<T, double>;
-
-template <class T>
-constexpr bool inline_scalar =
-    std::is_arithmetic_v<T> || std::same_as<T, std::string>;
-template <class T>
-constexpr bool inline_scalar<std::optional<T>> = inline_scalar<T>;
-
-template <class F>
-concept ScalarMember =
-    hosq::detail::ConstKeyEntryT<F> &&
-    std::same_as<typename F::value_type::encoder_type, ValuePipeline> &&
-    inline_scalar<typename F::value_type::storage_type> &&
-    IdentityInput<typename F::value_type::storage_type>;
-
-template <class T>
-consteval auto is_scalar_record() -> bool {
-  if constexpr (std::is_aggregate_v<T> && std::is_standard_layout_v<T> &&
-                (hosq::detail::AsEntryTupleT<T> ||
-                 hosq::detail::AsTryEntryTupleT<T>)) {
-    using Fields = decltype(hosq::detail::as_tuple(std::declval<T&>()));
-    return []<class... F>(std::type_identity<std::tuple<F...>>) {
-      return (ScalarMember<std::remove_cvref_t<F>> && ...);
-    }(std::type_identity<Fields>{});
-  }
-  return false;
+template <class W, class Row>
+consteval auto is_record() -> bool {
+  return hosq::detail::record_encode::is_record<W, Row, NativeAdapter<W>>();
 }
 
 // Only exact, single-step standard pipelines specialize stored input.
@@ -82,7 +52,7 @@ struct CompactEncodeStep<encode::detail::ValueImpl> {
   }
 
   template <class Row, NativeAdapter W>
-    requires(is_scalar_record<Row>())
+    requires(is_record<W, Row>())
   static auto encode(const std::vector<Row>& rows, W& writer) -> void {
     // A member may itself own the output string. Snapshot before punctuation
     // changes that member, just as by-value pipeline invocation would.
@@ -95,12 +65,12 @@ struct CompactEncodeStep<encode::detail::ValueImpl> {
 
 template <class E>
   requires std::same_as<typename E::encoder_type, ValuePipeline> &&
-           IdentityInput<typename E::storage_type> &&
-           (CompactNumber<typename E::storage_type> ||
-            is_scalar_record<typename E::storage_type>())
+           IdentityInput<typename E::storage_type>
 struct CompactEncodeStep<encode::detail::TypedArrayImpl<E>> {
   template <class T, NativeAdapter W>
-    requires std::same_as<T, std::vector<typename E::storage_type>>
+    requires std::same_as<T, std::vector<typename E::storage_type>> &&
+             (CompactNumber<typename E::storage_type> ||
+              is_record<W, typename E::storage_type>())
   static auto encode(const T& values, W& writer) -> void {
     CompactEncodeStep<encode::detail::ValueImpl>::encode(values, writer);
   }
