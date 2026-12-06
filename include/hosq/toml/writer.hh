@@ -166,12 +166,14 @@ class Writer
     (void)::hosq::detail::encode_token(*this, TokenType::ArrayEnd);
   }
 
+#endif
+
   template <class Row>
   auto contains_record_output(std::span<const Row> rows) const noexcept -> bool {
     return ::hosq::detail::record_encode::rows_contain_output(this->output_,
                                                               rows);
   }
-#endif
+
   auto check_string_size(std::size_t n) -> bool {
     if (n > MaxOutput)
       return this->fail(ErrorCode::output_too_large,
@@ -978,8 +980,6 @@ struct WriterTraits<toml::Writer<D, O>> {
 static_assert(WriterConcept<toml::Writer<>>);
 }  // namespace hosq
 
-#if defined(__cpp_lib_string_resize_and_overwrite) && \
-    __cpp_lib_string_resize_and_overwrite >= 202110L
 namespace hosq::ext {
 template <std::size_t D, auto Step>
   requires ::hosq::detail::semantic_record::RecordStep<std::remove_cvref_t<decltype(Step)>>
@@ -988,4 +988,3 @@ struct EncodePipeline<toml::Writer<D>, Pipeline<Step>>
   using default_pipeline = EncodePipeline;
 };
 }  // namespace hosq::ext
-#endif
