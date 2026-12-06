@@ -59,7 +59,7 @@ constexpr auto utf8_pair_tables() noexcept {
 // For each adjacent pair (p,x), intersect masks indexed by p's high and
 // low nibbles and x's high nibble. Each bit describes a disallowed pair,
 // except `both`, which must match the need for a 3rd or 4th continuation.
-template <bool Copy = false, bool PlainText = false>
+template <bool Copy = false, bool PlainText = false, bool YamlControl = false>
 inline auto valid_utf8_blocks(std::string_view input,
                               char* output = nullptr) noexcept -> bool {
   constexpr auto tables = utf8_pair_tables();
@@ -71,10 +71,20 @@ inline auto valid_utf8_blocks(std::string_view input,
   const auto text_special = [](uint8x16_t x) {
     // Quote, backslash and DEL have distinct low nibbles. A zero
     // sentinel in other lanes is already covered by the control check.
-    constexpr uint8x16_t escapes = {0, 0, '"', 0, 0, 0, 0, 0,
-                                     0, 0, 0,   0, '\\', 0, 0, 0x7f};
+    constexpr uint8x16_t escapes = {0, 0, '"', 0, 0,    0, 0, 0,
+                                    0, 0, 0,   0, '\\', 0, 0, 0x7f};
     const auto candidates = vqtbl1q_u8(escapes, vandq_u8(x, vdupq_n_u8(15)));
     return vorrq_u8(vcltq_u8(x, vdupq_n_u8(0x20)), vceqq_u8(x, candidates));
+  };
+  // YAML forbids C0 control bytes other than TAB, LF, CR, plus DEL (0x7f).
+  const auto yaml_ctrl = [](uint8x16_t x) {
+    constexpr uint8x16_t allowed_ws = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                                       0xff, 0xff, 0xff, '\t', '\n', 0xff,
+                                       0xff, '\r', 0xff, 0xff};
+    const auto ws =
+        vceqq_u8(x, vqtbl1q_u8(allowed_ws, vandq_u8(x, vdupq_n_u8(15))));
+    const auto bad_c0 = vbicq_u8(vcltq_u8(x, vdupq_n_u8(0x20)), ws);
+    return vorrq_u8(bad_c0, vceqq_u8(x, vdupq_n_u8(0x7f)));
   };
   const auto check = [&](uint8x16_t x, uint8x16_t p1, uint8x16_t p2,
                          uint8x16_t p3) {
@@ -97,16 +107,55 @@ inline auto valid_utf8_blocks(std::string_view input,
   if constexpr (Copy) vst1q_u8(reinterpret_cast<std::uint8_t*>(output), first);
   adjacent(first);
   if constexpr (PlainText) errors = vorrq_u8(errors, text_special(first));
+  if constexpr (YamlControl) errors = vorrq_u8(errors, yaml_ctrl(first));
   prev = first;
+  const std::size_t aligned_end = input.size() - input.size() % 16;
+  std::size_t i = 16;
+  if constexpr (!Copy && YamlControl) {
+    // Fast-skip 64-byte ASCII windows without running UTF-8 table lookups.
+    const auto v20 = vdupq_n_u8(0x20);
+    while (i + 64 <= aligned_end) {
+      const auto a = vld1q_u8(begin + i);
+      const auto b = vld1q_u8(begin + i + 16);
+      const auto c = vld1q_u8(begin + i + 32);
+      const auto d = vld1q_u8(begin + i + 48);
+      const auto all_or = vorrq_u8(vorrq_u8(a, b), vorrq_u8(c, d));
+      if (vmaxvq_u8(vorrq_u8(all_or, prev)) < 0x80) {
+        const auto m0 = vmaxq_u8(vsubq_u8(a, v20), vsubq_u8(b, v20));
+        const auto m1 = vmaxq_u8(vsubq_u8(c, v20), vsubq_u8(d, v20));
+        if (vmaxvq_u8(vmaxq_u8(m0, m1)) > 0x5e) {
+          errors =
+              vorrq_u8(errors, vorrq_u8(vorrq_u8(yaml_ctrl(a), yaml_ctrl(b)),
+                                        vorrq_u8(yaml_ctrl(c), yaml_ctrl(d))));
+        }
+        prev = d;
+        i += 64;
+        continue;
+      }
+      check(a, vld1q_u8(begin + i - 1), vld1q_u8(begin + i - 2),
+            vld1q_u8(begin + i - 3));
+      check(b, vld1q_u8(begin + i + 15), vld1q_u8(begin + i + 14),
+            vld1q_u8(begin + i + 13));
+      check(c, vld1q_u8(begin + i + 31), vld1q_u8(begin + i + 30),
+            vld1q_u8(begin + i + 29));
+      check(d, vld1q_u8(begin + i + 47), vld1q_u8(begin + i + 46),
+            vld1q_u8(begin + i + 45));
+      errors = vorrq_u8(errors, vorrq_u8(vorrq_u8(yaml_ctrl(a), yaml_ctrl(b)),
+                                         vorrq_u8(yaml_ctrl(c), yaml_ctrl(d))));
+      prev = d;
+      i += 64;
+    }
+  }
   // Each interior window, including its three preceding bytes, lies within
   // the original span. Staggered loads remove a loop-carried shift chain.
-  for (std::size_t i = 16; i < input.size() - input.size() % 16; i += 16) {
+  for (; i < aligned_end; i += 16) {
     const auto block = vld1q_u8(begin + i);
     if constexpr (Copy)
       vst1q_u8(reinterpret_cast<std::uint8_t*>(output + i), block);
     check(block, vld1q_u8(begin + i - 1), vld1q_u8(begin + i - 2),
           vld1q_u8(begin + i - 3));
     if constexpr (PlainText) errors = vorrq_u8(errors, text_special(block));
+    if constexpr (YamlControl) errors = vorrq_u8(errors, yaml_ctrl(block));
     prev = block;
   }
   const auto tail = input.size() % 16;
@@ -118,9 +167,14 @@ inline auto valid_utf8_blocks(std::string_view input,
   if constexpr (Copy)
     vst1q_u8(reinterpret_cast<uint8_t*>(output + input.size() - 16), last);
   if constexpr (PlainText) errors = vorrq_u8(errors, text_special(last));
+  if constexpr (YamlControl) errors = vorrq_u8(errors, yaml_ctrl(last));
   adjacent(vqtbl1q_u8(
       last, vaddq_u8(lanes, vdupq_n_u8(static_cast<std::uint8_t>(16 - tail)))));
   return vmaxvq_u8(errors) == 0;
+}
+
+inline auto valid_yaml_utf8_simd(std::string_view input) noexcept -> bool {
+  return input.size() >= 16 && valid_utf8_blocks<false, false, true>(input);
 }
 
 // The leader class fixes the number of following continuation bytes. Some
@@ -467,14 +521,42 @@ inline auto copy_valid_long_binary_utf8(std::string_view input,
   check_at(last);
   // No following block exists to catch a lead byte cut off by end-of-input.
   // Unsigned lead thresholds F0, E0 and C0, biased for signed compare.
-  const auto limits = _mm_setr_epi8(
-      127, 127, 127, 127, 127, 127, 127, 127,
-      127, 127, 127, 127, 127, 0x6f, 0x5f, 0x3f);
+  const auto limits = _mm_setr_epi8(127, 127, 127, 127, 127, 127, 127, 127, 127,
+                                    127, 127, 127, 127, 0x6f, 0x5f, 0x3f);
   const auto truncated =
       _mm_cmpgt_epi8(_mm_xor_si128(load(last + 16), high), limits);
-  const auto combined = _mm256_or_si256(
-      errors32, _mm256_zextsi128_si256(truncated));
+  const auto combined =
+      _mm256_or_si256(errors32, _mm256_zextsi128_si256(truncated));
   return _mm256_testz_si256(combined, combined) != 0;
+}
+
+inline auto valid_yaml_utf8_simd(std::string_view input) noexcept -> bool {
+  if (input.size() < 64) return false;
+  if (!valid_utf8_blocks_x86(input)) return false;
+  const auto v20 = _mm256_set1_epi8(0x20);
+  const auto v7f = _mm256_set1_epi8(0x7f);
+  const auto vtab = _mm256_set1_epi8('\t');
+  const auto vlf = _mm256_set1_epi8('\n');
+  const auto vcr = _mm256_set1_epi8('\r');
+  const auto zero = _mm256_setzero_si256();
+  auto bad = zero;
+  const auto check_ctrl = [&](const char* p) {
+    const auto x = _mm256_loadu_si256(reinterpret_cast<const __m256i_u*>(p));
+    // Signed compare: bytes in [0x00, 0x1f] are >= 0 and < 0x20.
+    const auto is_c0 = _mm256_andnot_si256(_mm256_cmpgt_epi8(zero, x),
+                                           _mm256_cmpgt_epi8(v20, x));
+    const auto allowed = _mm256_or_si256(
+        _mm256_cmpeq_epi8(x, vlf),
+        _mm256_or_si256(_mm256_cmpeq_epi8(x, vcr), _mm256_cmpeq_epi8(x, vtab)));
+    bad =
+        _mm256_or_si256(bad, _mm256_or_si256(_mm256_andnot_si256(allowed, is_c0),
+                                             _mm256_cmpeq_epi8(x, v7f)));
+  };
+  const auto* begin = input.data();
+  const auto* last = begin + input.size() - 32;
+  for (const auto* p = begin; p < last; p += 32) check_ctrl(p);
+  check_ctrl(last);
+  return _mm256_testz_si256(bad, bad) != 0;
 }
 
 // The caller supplies fresh storage and at least 1024 bytes of input.
@@ -587,11 +669,11 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
 #if defined(__x86_64__) && defined(__AVX2__)
     if constexpr (Vectorize && BinaryReader) {
       if (input.size() >= 64) {
-        const auto first = _mm_loadu_si128(
-            reinterpret_cast<const __m128i_u*>(input.data()));
+        const auto first =
+            _mm_loadu_si128(reinterpret_cast<const __m128i_u*>(input.data()));
         if (_mm_movemask_epi8(first) != 0) {
           return valid_utf8_blocks_x86(input) ? input.size()
-                                             : invalid_utf8_impl<false>(input);
+                                              : invalid_utf8_impl<false>(input);
         }
         i = 16;
       }
@@ -687,7 +769,8 @@ constexpr auto invalid_utf8_offset(std::string_view input) -> std::size_t {
 
 // Keep short strings on the same validator. Only the binary owned-string
 // reader speculates on long ASCII; the generic parse still owns diagnostics.
-constexpr auto invalid_binary_utf8_offset(std::string_view input) -> std::size_t {
+constexpr auto invalid_binary_utf8_offset(std::string_view input)
+    -> std::size_t {
   return invalid_utf8_impl<true, true>(input);
 }
 
@@ -698,4 +781,10 @@ inline auto valid_binary_owned_utf8(std::string_view input) -> bool {
 #endif
   return invalid_binary_utf8_offset(input) == input.size();
 }
+#if !(defined(__aarch64__) && defined(__ARM_NEON)) && \
+    !(defined(__x86_64__) && defined(__AVX2__))
+inline auto valid_yaml_utf8_simd(std::string_view) noexcept -> bool {
+  return false;
+}
+#endif
 }  // namespace hosq::detail
