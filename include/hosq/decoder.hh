@@ -424,7 +424,22 @@ class Decoder<R> {
     Field& field;
     NamedMemberState<N>& state;
 
-    HOSQ_ALWAYS_INLINE auto operator()() const -> void {
+    // Keep JSON's container decoder out of the key-dispatch loop when the
+    // compiler deems it too large to inline.
+    auto operator()() const -> void
+      requires(ReaderTraits<R>::format == Format::json)
+    {
+      decode_member();
+    }
+
+    HOSQ_ALWAYS_INLINE auto operator()() const -> void
+      requires(ReaderTraits<R>::format != Format::json)
+    {
+      decode_member();
+    }
+
+   private:
+    HOSQ_ALWAYS_INLINE void decode_member() const {
       auto& value = detail::EntryAccess::value_elem(field);
       auto& [reader, cursor, seen] = state;
       if constexpr (requires {
