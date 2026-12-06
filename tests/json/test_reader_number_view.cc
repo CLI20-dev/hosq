@@ -107,7 +107,8 @@ TEST(ReaderNumberView, NativeStringMatchesGenericResolution) {
     EXPECT_EQ(a.is_ok(), valid);
     if (input.starts_with(R"({"id":)")) {
       OrderedRow strict_generic, strict_native;
-      const auto sa = decode_document_into<json::SimpleReader>(strict_generic, input);
+      const auto sa =
+          decode_document_into<json::SimpleReader>(strict_generic, input);
       const auto sb = decode_document_into<R>(strict_native, input);
       EXPECT_EQ(sa.code, sb.code);
       EXPECT_EQ(sa.offset, sb.offset);
@@ -128,8 +129,9 @@ TEST(ReaderNumberView, NativeStringMatchesGenericResolution) {
   // FastReader dispatch resolves escaped member keys; SimpleReader currently
   // matches the raw spelling instead. Check the JSON value directly here.
   Row escaped_key;
-  ASSERT_TRUE(decode_document_into<R>(
-                  escaped_key, R"({"n\u0061me":"x\ny","id":17})").is_ok());
+  ASSERT_TRUE(
+      decode_document_into<R>(escaped_key, R"({"n\u0061me":"x\ny","id":17})")
+          .is_ok());
   ASSERT_TRUE((*escaped_key.name).has_value());
   EXPECT_EQ(**escaped_key.name, "x\ny");
   check(R"({"name":"観測 α \" \\ \/\b\f\n\r\t","id":17})",

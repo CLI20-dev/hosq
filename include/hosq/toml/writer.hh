@@ -20,12 +20,12 @@
 #include <arm_neon.h>
 #endif
 
-#include "hosq/detail/record_reserve.hh"
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/decimal_digits.hh"
+#include "hosq/detail/record_reserve.hh"
+#include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/detail/temporal.hh"
-#include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/json/string_codec.hh"
 #include "hosq/string_literal.hh"
 
@@ -587,9 +587,8 @@ class Writer
 
   template <class T>
   static HOSQ_ALWAYS_INLINE auto append_record_numbers(char* cur,
-                                                        std::size_t& extra,
-                                                        const T& value)
-      -> char* {
+                                                       std::size_t& extra,
+                                                       const T& value) -> char* {
     if constexpr (::hosq::detail::IsEncodeOptional<T>::value) {
       return value ? append_record_numbers(cur, extra, *value) : nullptr;
     } else {
@@ -719,17 +718,14 @@ class Writer
 
   static inline auto format_real(char* out, double value) -> char* {
     if (auto* end = write_short_eighths(out, value)) return end;
-    const auto result =
-        std::to_chars(out, out + 126, value);
-    if (result.ec != std::errc{})
-      return nullptr;
+    const auto result = std::to_chars(out, out + 126, value);
+    if (result.ec != std::errc{}) return nullptr;
     char* end = result.ptr;
     // A non-integral binary64 value cannot roundtrip from an integer-only
     // decimal spelling. Only integral, finite values can need '.0'.
     if (std::isfinite(value) && std::trunc(value) == value &&
         (std::abs(value) < 10'000 ||
-         std::string_view(out,
-                          static_cast<std::size_t>(end - out))
+         std::string_view(out, static_cast<std::size_t>(end - out))
                  .find_first_of("eE") == std::string_view::npos)) {
       *end++ = '.';
       *end++ = '0';
@@ -842,8 +838,7 @@ class Writer
     decimal_block8(out, tail);
     return out + 8;
   }
-  auto append_toml_escaped(std::string_view value, std::size_t plain)
-      -> bool {
+  auto append_toml_escaped(std::string_view value, std::size_t plain) -> bool {
     constexpr std::size_t kMaxStagedInput = 512;
     if (value.size() > kMaxStagedInput) return Base::append_quoted_string(value);
     // The caller has validated UTF-8 and ruled out aliasing. Stage the whole
@@ -879,8 +874,7 @@ class Writer
         return this->fail(ErrorCode::duplicate_member,
                           "duplicate TOML output key");
       if (!f.root && f.count && !this->append(", ")) return false;
-      if (!this->append_toml_quoted(value) || !this->append(" = "))
-        return false;
+      if (!this->append_toml_quoted(value) || !this->append(" = ")) return false;
       f.key = false;
       return true;
     }
@@ -982,7 +976,8 @@ static_assert(WriterConcept<toml::Writer<>>);
 
 namespace hosq::ext {
 template <std::size_t D, auto Step>
-  requires ::hosq::detail::semantic_record::RecordStep<std::remove_cvref_t<decltype(Step)>>
+  requires ::hosq::detail::semantic_record::RecordStep<
+      std::remove_cvref_t<decltype(Step)>>
 struct EncodePipeline<toml::Writer<D>, Pipeline<Step>>
     : ::hosq::detail::semantic_record::EncodeStep<toml::Writer<D>, Step> {
   using default_pipeline = EncodePipeline;

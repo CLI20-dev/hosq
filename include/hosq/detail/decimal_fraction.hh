@@ -32,8 +32,7 @@ namespace hosq::json::compact_detail {
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-inline constexpr const auto& digit_table =
-    ::hosq::detail::decimal_digit_pairs;
+inline constexpr const auto& digit_table = ::hosq::detail::decimal_digit_pairs;
 
 inline auto write_4_digits(char* out, std::uint32_t group) noexcept -> char* {
   const auto hi = (group * 5243u) >> 19;

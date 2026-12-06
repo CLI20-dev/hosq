@@ -145,8 +145,7 @@ void compare(const std::string& input, const Plain<>& oracle,
   h_buffer.reserve(capacity);
   g_buffer.reserve(capacity);
   measure(
-      format, "write-reserved", h_bytes.size(), g_bytes.size(), rounds,
-      seed + 2,
+      format, "write-reserved", h_bytes.size(), g_bytes.size(), rounds, seed + 2,
       [&] {
         h_buffer.clear();
         if (!hwrite(h_buffer)) std::abort();

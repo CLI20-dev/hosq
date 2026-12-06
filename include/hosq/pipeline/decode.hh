@@ -890,8 +890,9 @@ struct CollectImpl<Pipeline> {
     auto ret = container_type{};
     using Element = typename container_type::value_type;
     if constexpr (requires {
-                    { ext::DecodeArraySizeHint<R, Element>{}(state) }
-                        -> std::same_as<std::size_t>;
+                    {
+                      ext::DecodeArraySizeHint<R, Element>{}(state)
+                    } -> std::same_as<std::size_t>;
                   }) {
       ret.reserve(ext::DecodeArraySizeHint<R, Element>{}(state));
     }

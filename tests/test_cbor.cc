@@ -51,16 +51,18 @@ TEST(CborReader, Binary16WideningMatchesTheReferenceForEveryBitPattern) {
                           : std::numeric_limits<double>::infinity();
     }
     if (bits & 0x8000) expected = -expected;
-    const auto actual = cbor::detail::decode_half(static_cast<std::uint16_t>(bits));
+    const auto actual =
+        cbor::detail::decode_half(static_cast<std::uint16_t>(bits));
     ASSERT_EQ(std::bit_cast<std::uint64_t>(actual),
-              std::bit_cast<std::uint64_t>(expected)) << bits;
+              std::bit_cast<std::uint64_t>(expected))
+        << bits;
   }
 }
 
 TEST(CborReader, SignedAlternativeCanReuseInputAfterUnsignedDeclines) {
   // Major type 1 encodes -1 - n, including INT64_MIN.
-  const std::array<unsigned char, 9> wire{
-      0x3b, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+  const std::array<unsigned char, 9> wire{0x3b, 0x7f, 0xff, 0xff, 0xff,
+                                          0xff, 0xff, 0xff, 0xff};
   for (std::size_t size = 0; size <= wire.size(); ++size) {
     const unsigned char* cursor = wire.data();
     const auto* end = cursor + size;
@@ -96,8 +98,9 @@ TEST(CborWriter, CountsOnlyCompletedMapPairsIncludingNestedValues) {
     (void)writer.write({0, TokenType::End, 0});
     ASSERT_TRUE(writer.error().is_ok());
     ASSERT_FALSE(out.empty());
-    EXPECT_EQ(static_cast<unsigned char>(out[0]),
-              pairs <= 23 ? 0xa0 + pairs : pairs <= 255 ? 0xb8 : 0xb9);
+    EXPECT_EQ(static_cast<unsigned char>(out[0]), pairs <= 23    ? 0xa0 + pairs
+                                                  : pairs <= 255 ? 0xb8
+                                                                 : 0xb9);
     if (pairs >= 24 && pairs <= 255)
       EXPECT_EQ(static_cast<unsigned char>(out[1]), pairs);
     if (pairs == 256) {
@@ -457,7 +460,8 @@ void check_reserved_binary_rows() {
   };
   struct Document {
     types::Array<"rows", Elem<scan::object | decode::to<Row> | store::assign,
-                              encode::value>> rows;
+                              encode::value>>
+        rows;
   };
   Document doc;
   auto& rows = (*doc.rows).emplace(40);

@@ -55,8 +55,8 @@ class FixedFrameStack {
 };
 
 template <class Frame, std::size_t Depth, FrameStorage Storage>
-using FrameStack = std::conditional_t<Storage == FrameStorage::fixed,
-                                      FixedFrameStack<Frame, Depth>,
-                                      std::vector<Frame>>;
+using FrameStack =
+    std::conditional_t<Storage == FrameStorage::fixed,
+                       FixedFrameStack<Frame, Depth>, std::vector<Frame>>;
 
 }  // namespace hosq::detail

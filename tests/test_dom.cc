@@ -5,10 +5,10 @@
 #include <string_view>
 
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
 #include "hosq/json/dom.hh"
 #include "hosq/json/reader.hh"
 #include "hosq/json/simple_reader.hh"
+#include "hosq/json/writer.hh"
 #include "hosq/msgpack/reader.hh"
 #include "hosq/msgpack/writer.hh"
 

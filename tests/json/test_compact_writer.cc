@@ -590,7 +590,8 @@ TEST(CompactWriterValid, RecordStringBlockMatchesScalarAtBoundaries) {
     for (std::size_t room : {std::size_t{0}, std::size_t{47}, std::size_t{48},
                              input.size(), input.size() + 8, max}) {
       auto dest = std::make_unique<char[]>(room);
-      auto* end = copy_record_escaped_tail(dest.get(), {src.get(), input.size()}, room);
+      auto* end =
+          copy_record_escaped_tail(dest.get(), {src.get(), input.size()}, room);
       if (!end) {
         if (room >= max) EXPECT_FALSE(valid);
         continue;  // A tight window can return to the ordinary writer.

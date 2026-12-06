@@ -51,8 +51,11 @@ TEST(MessagePackReader, FixstrProjectionResumesAtFirstUnconsumedKey) {
   }
 }
 
-TEST(MessagePackReader, OwnedStringValidatesBeforePublishingAndReportsSourceOffset) {
-  struct Doc { types::String<"s"> s; };
+TEST(MessagePackReader,
+     OwnedStringValidatesBeforePublishingAndReportsSourceOffset) {
+  struct Doc {
+    types::String<"s"> s;
+  };
   const auto prefix = msgpack_octets({0x81, 0xa1, 's', 0xd9, 96});
   std::string text(96, 'x');
   text.replace(63, 3, "\xe8\xa6\xb3");

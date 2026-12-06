@@ -12,8 +12,8 @@
 #include <string_view>
 #include <utility>
 
-#include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/decimal_integer.hh"
+#include "hosq/detail/record_reserve.hh"
 #include "hosq/error.hh"
 #include "hosq/json/detail/compact_encode.hh"
 #include "hosq/json/string_codec.hh"

@@ -42,12 +42,11 @@ struct HosqRow {
 };
 struct HosqDoc {
   t::Try<t::String<"version">> version;
-  using Items =
-      hosq::Elem<hosq::scan::array |
-                     hosq::decode::collect<hosq::scan::object |
-                                           hosq::decode::to<HosqRow>> |
-                     hosq::store::assign,
-                 hosq::encode::value>;
+  using Items = hosq::Elem<
+      hosq::scan::array |
+          hosq::decode::collect<hosq::scan::object | hosq::decode::to<HosqRow>> |
+          hosq::store::assign,
+      hosq::encode::value>;
   t::Try<hosq::Entry<hosq::Key<"rows">, Items>> rows;
 };
 auto to_hosq(const Plain<>& doc) -> HosqDoc {
@@ -104,8 +103,7 @@ auto matches(const HosqDoc& actual, const Plain<>& expected) -> bool {
     const auto& a = (*actual.rows)[i];
     const auto& e = expected.rows[i];
     if (*a.id != e.id || *a.enabled != e.enabled || *a.value != e.value ||
-        *a.label != e.label || !*a.readings ||
-        a.readings->value() != e.readings)
+        *a.label != e.label || !*a.readings || a.readings->value() != e.readings)
       return false;
   }
   return true;

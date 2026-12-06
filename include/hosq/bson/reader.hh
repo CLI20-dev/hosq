@@ -18,11 +18,13 @@
 namespace hosq::bson {
 template <std::size_t MaxDepth = 64,
           FrameStorage Storage = FrameStorage::dynamic>
-class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
-               public ::hosq::detail::NativeFrameReaderAccess<
-                   ::hosq::detail::NativeFrame, MaxDepth, Storage> {
-  using Access = ::hosq::detail::NativeFrameReaderAccess<
-      ::hosq::detail::NativeFrame, MaxDepth, Storage>;
+class Reader
+    : public ReaderBase<Reader<MaxDepth, Storage>>,
+      public ::hosq::detail::NativeFrameReaderAccess<::hosq::detail::NativeFrame,
+                                                     MaxDepth, Storage> {
+  using Access =
+      ::hosq::detail::NativeFrameReaderAccess<::hosq::detail::NativeFrame,
+                                              MaxDepth, Storage>;
   using Access::fail;
   using Access::need;
   using Access::report_error_info;
@@ -33,8 +35,8 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
  public:
   static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
 
-  using typename Access::state_type;
   using Access::read_semantic;
+  using typename Access::state_type;
   auto next_token_impl(state_type& s) const -> bool {
     if (s.failure) return false;
     if (!s.started) {
@@ -559,13 +561,17 @@ struct ReaderTraits<bson::Reader<N, StorageMode>> {
 };
 namespace ext {
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumber<bson::Reader<N, StorageMode>> : detail::NativeDecodeNumber {};
+struct DecodeNumber<bson::Reader<N, StorageMode>> : detail::NativeDecodeNumber {
+};
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumberInto<bson::Reader<N, StorageMode>> : detail::NativeDecodeNumberInto {};
+struct DecodeNumberInto<bson::Reader<N, StorageMode>>
+    : detail::NativeDecodeNumberInto {};
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeBoolean<bson::Reader<N, StorageMode>> : detail::NativeDecodeBoolean {};
+struct DecodeBoolean<bson::Reader<N, StorageMode>>
+    : detail::NativeDecodeBoolean {};
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeStringView<bson::Reader<N, StorageMode>> : detail::NativeDecodeStringView {};
+struct DecodeStringView<bson::Reader<N, StorageMode>>
+    : detail::NativeDecodeStringView {};
 
 template <std::size_t N, FrameStorage StorageMode>
 struct EntryInput<bson::Reader<N, StorageMode>> {

@@ -122,8 +122,8 @@ struct JsonFastReaderCheckpoint {
     Token token;
   };
   struct NoSnapshot {};
-  [[no_unique_address]] std::conditional_t<
-      StorageMode == FrameStorage::fixed, FixedSnapshot, NoSnapshot> snapshot{};
+  [[no_unique_address]] std::conditional_t<StorageMode == FrameStorage::fixed,
+                                           FixedSnapshot, NoSnapshot> snapshot{};
 };
 
 template <std::size_t MaxDepth, FrameStorage StorageMode>
@@ -164,8 +164,9 @@ struct JsonFastReaderState {
     return saved;
   }
 
-  auto rollback(const JsonFastReaderCheckpoint<MaxDepth, StorageMode>& cp)
-      noexcept -> void {
+  auto rollback(
+      const JsonFastReaderCheckpoint<MaxDepth, StorageMode>& cp) noexcept
+      -> void {
     pos = cp.pos;
     ctx_size = cp.ctx_size;
     expect = cp.expect;
@@ -180,9 +181,11 @@ struct JsonFastReaderState {
 template <std::size_t MaxDepth = 128, InputPadding Padding = InputPadding::none,
           WhitespaceMode Mode = WhitespaceMode::Auto,
           FrameStorage StorageMode = FrameStorage::dynamic>
-class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode, StorageMode>> {
+class FastReader
+    : public ReaderBase<FastReader<MaxDepth, Padding, Mode, StorageMode>> {
  public:
-  static constexpr bool zero_allocation_reader = StorageMode == FrameStorage::fixed;
+  static constexpr bool zero_allocation_reader =
+      StorageMode == FrameStorage::fixed;
   static constexpr auto input_padding = Padding;
   static constexpr auto whitespace_mode = Mode;
   static constexpr std::size_t padding_bytes = static_cast<std::size_t>(Padding);
@@ -776,8 +779,9 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode, Storage
         return false;
       }
       return !unescaped.overflow &&
-             meta::match(std::string_view(unescaped.bytes.data(), unescaped.size),
-                         handlers);
+             meta::match(
+                 std::string_view(unescaped.bytes.data(), unescaped.size),
+                 handlers);
     } else {
       std::string unescaped;
       if (!string_codec::unescape_json_string(raw, unescaped)) {
@@ -964,8 +968,9 @@ class FastReader : public ReaderBase<FastReader<MaxDepth, Padding, Mode, Storage
   }
 
   template <class T, bool Floating>
-  static HOSQ_ALWAYS_INLINE auto try_parse_typed_number(
-      const char* first, const char* end, T& out, const char*& parsed_end)
+  static HOSQ_ALWAYS_INLINE auto try_parse_typed_number(const char* first,
+                                                        const char* end, T& out,
+                                                        const char*& parsed_end)
       -> bool {
     if constexpr (!Floating) {
       if (first >= end) return false;
@@ -1667,7 +1672,8 @@ struct ReaderTraits<json::FastReader<MaxDepth, Padding, Mode, StorageMode>> {
 namespace detail {
 template <std::size_t MaxDepth, json::InputPadding Padding,
           json::WhitespaceMode Mode, FrameStorage StorageMode>
-struct ReaderErrorAccess<json::FastReader<MaxDepth, Padding, Mode, StorageMode>> {
+struct ReaderErrorAccess<
+    json::FastReader<MaxDepth, Padding, Mode, StorageMode>> {
   using Reader = json::FastReader<MaxDepth, Padding, Mode, StorageMode>;
   static auto get(const Reader&, const typename Reader::state_type& state)
       -> ErrorState {
@@ -1691,13 +1697,16 @@ static_assert(ReaderConcept<json::FastReader<>>);
 
 namespace hosq::ext {
 
-template <std::size_t Depth, json::InputPadding Padding, FrameStorage StorageMode>
+template <std::size_t Depth, json::InputPadding Padding,
+          FrameStorage StorageMode>
 struct ReaderDispatch<
     json::FastReader<Depth, Padding, json::WhitespaceMode::Auto, StorageMode>> {
   template <class Function>
   HOSQ_ALWAYS_INLINE decltype(auto) operator()(
-      json::FastReader<Depth, Padding, json::WhitespaceMode::Auto, StorageMode>& reader,
-      json::JsonFastReaderState<Depth, StorageMode>& state, Function&& function) const {
+      json::FastReader<Depth, Padding, json::WhitespaceMode::Auto, StorageMode>&
+          reader,
+      json::JsonFastReaderState<Depth, StorageMode>& state,
+      Function&& function) const {
     return reader.with_reader(state, std::forward<Function>(function));
   }
 };
@@ -1804,7 +1813,8 @@ struct ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>> 
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode>
-struct DecodeSkipValue<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>> {
+struct DecodeSkipValue<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>> {
   using Reader = hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>;
   using State = typename Reader::state_type;
   using member_skip_reader = Reader;  // Opt in only the builtin adapter.
@@ -2098,7 +2108,8 @@ struct DecodeNumber<json::FastReader<Depth, Padding, Mode, StorageMode>>
 template <std::size_t Depth, json::InputPadding Padding,
           json::WhitespaceMode Mode, FrameStorage StorageMode>
 struct DecodeNumberInto<json::FastReader<Depth, Padding, Mode, StorageMode>>
-    : DecodeNumberIntoDefault<json::FastReader<Depth, Padding, Mode, StorageMode>> {
+    : DecodeNumberIntoDefault<
+          json::FastReader<Depth, Padding, Mode, StorageMode>> {
   using Reader = json::FastReader<Depth, Padding, Mode, StorageMode>;
   using input_type = json::detail::ScalarInput<Reader>;
   using DecodeNumberIntoDefault<Reader>::operator();
@@ -2131,7 +2142,8 @@ struct DecodeNumberInto<json::FastReader<Depth, Padding, Mode, StorageMode>>
 template <std::size_t Depth, json::InputPadding Padding,
           json::WhitespaceMode Mode, FrameStorage StorageMode>
 struct DecodeStringView<json::FastReader<Depth, Padding, Mode, StorageMode>>
-    : DecodeStringViewDefault<json::FastReader<Depth, Padding, Mode, StorageMode>> {
+    : DecodeStringViewDefault<
+          json::FastReader<Depth, Padding, Mode, StorageMode>> {
   using Reader = json::FastReader<Depth, Padding, Mode, StorageMode>;
   using input_type = json::detail::ScalarInput<Reader>;
   using DecodeStringViewDefault<Reader>::operator();
@@ -2247,7 +2259,8 @@ struct ScanArray<json::FastReader<Depth, Padding, Mode, StorageMode>> {
 };
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, auto Scan, auto Number, std::size_t N>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, auto Scan,
+          auto Number, std::size_t N>
   requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
                         scan::detail::ScanScalar> &&
            requires {
@@ -2804,8 +2817,8 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
       if (p >= end || *p == '"') return false;
       T parsed{};
       const char* parsed_end = nullptr;
-      if (!Reader::template try_parse_typed_number<T, Floating>(
-              p, end, parsed, parsed_end))
+      if (!Reader::template try_parse_typed_number<T, Floating>(p, end, parsed,
+                                                                parsed_end))
         return false;
       if (!store_local<LocalValueTraits<Pipe>::is_once>(value.storage(), parsed))
         return false;
@@ -2872,8 +2885,8 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
         for (;;) {
           T val{};
           const char* parsed_end = nullptr;
-          if (!Reader::template try_parse_typed_number<T, Floating>(
-                  q, end, val, parsed_end))
+          if (!Reader::template try_parse_typed_number<T, Floating>(q, end, val,
+                                                                    parsed_end))
             return false;
           if (prefix_size < prefix.size()) {
             prefix[prefix_size++] = val;
@@ -3421,8 +3434,8 @@ struct DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode>>
       for (;;) {
         T val{};
         const char* parsed_end = nullptr;
-        if (!Reader::template try_parse_typed_number<T, Floating>(
-                p, st.end, val, parsed_end)) {
+        if (!Reader::template try_parse_typed_number<T, Floating>(p, st.end, val,
+                                                                  parsed_end)) {
           out.clear();
           return false;
         }
@@ -3467,8 +3480,8 @@ struct DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode>>
     const char* p = st.pos;
     if (*p == '"') return false;
     const char* parsed_end = nullptr;
-    if (!Reader::template try_parse_typed_number<T, Floating>(
-            p, st.end, out, parsed_end)) {
+    if (!Reader::template try_parse_typed_number<T, Floating>(p, st.end, out,
+                                                              parsed_end)) {
       if constexpr (Floating && std::same_as<T, double>)
         return json::detail::SemanticScalarCodec::decode_typed_number<T,
                                                                       Floating>(
@@ -3659,8 +3672,8 @@ struct DecodeStringSource<json::FastReader<Depth, Padding, Mode, StorageMode>>
 };
 template <std::size_t Depth, json::InputPadding Padding,
           json::WhitespaceMode Mode, FrameStorage StorageMode>
-struct UnescapeString<json::FastReader<Depth, Padding, Mode, StorageMode>, Format::json>
-    : json::detail::UnescapeStringCodec {};
+struct UnescapeString<json::FastReader<Depth, Padding, Mode, StorageMode>,
+                      Format::json> : json::detail::UnescapeStringCodec {};
 }  // namespace hosq::ext
 
 namespace hosq::json {

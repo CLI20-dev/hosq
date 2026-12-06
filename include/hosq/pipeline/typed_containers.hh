@@ -275,8 +275,9 @@ struct TypedArrayImpl {
     using Reader = typename Context::reader_type;
     using Item = typename E::storage_type;
     if constexpr (requires {
-                    { ext::DecodeArraySizeHint<Reader, Item>{}(state) }
-                        -> std::same_as<std::size_t>;
+                    {
+                      ext::DecodeArraySizeHint<Reader, Item>{}(state)
+                    } -> std::same_as<std::size_t>;
                   }) {
       result.reserve(ext::DecodeArraySizeHint<Reader, Item>{}(state));
     }

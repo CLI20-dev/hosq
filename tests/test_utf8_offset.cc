@@ -37,12 +37,13 @@ TEST(Utf8Offset, UnicodeRangesAndFirstErrorsAcrossBlockBoundaries) {
                            {"\xe0\x80!", 2},
                            {"\xf4\xa0\x80!", 3}};
   for (std::size_t offset = 48; offset < 112; ++offset) {
-    for (const auto& e : examples) for (const auto suffix : {41, 97}) {
-      const auto text =
-          std::string(offset, 'a') + std::string(e.bytes) + std::string(suffix, 'b');
-      EXPECT_EQ(hosq::detail::invalid_utf8_offset(text),
-                e.first_error == ok ? text.size() : offset + e.first_error);
-    }
+    for (const auto& e : examples)
+      for (const auto suffix : {41, 97}) {
+        const auto text = std::string(offset, 'a') + std::string(e.bytes) +
+                          std::string(suffix, 'b');
+        EXPECT_EQ(hosq::detail::invalid_utf8_offset(text),
+                  e.first_error == ok ? text.size() : offset + e.first_error);
+      }
     for (const auto bytes : {"\xc2", "\xe1", "\xe1\x80", "\xf0", "\xf0\x90",
                              "\xf0\x90\x80", "\xf0!"}) {
       const auto text = std::string(offset, 'a') + bytes;
@@ -54,8 +55,8 @@ TEST(Utf8Offset, UnicodeRangesAndFirstErrorsAcrossBlockBoundaries) {
   }
 }
 TEST(Utf8Offset, LongAsciiPrefixPreservesTheFirstMalformedByte) {
-  for (std::size_t offset : {63u, 64u, 65u, 95u, 96u, 97u, 255u, 256u, 257u,
-                             4095u, 4096u, 4097u}) {
+  for (std::size_t offset :
+       {63u, 64u, 65u, 95u, 96u, 97u, 255u, 256u, 257u, 4095u, 4096u, 4097u}) {
     std::string text(offset, 'a');
     EXPECT_EQ(hosq::detail::invalid_utf8_offset(text), offset);
     text += "\xf0\x90\x80\x80";
@@ -78,11 +79,11 @@ TEST(Utf8Offset, BinaryOwnedStringsAtTheLongAsciiBoundary) {
   }
 }
 TEST(Utf8Offset, BinaryMultibyteValidationPreservesErrorsAcrossLanes) {
-  for (std::size_t offset : {13u, 14u, 15u, 16u, 29u, 30u, 31u, 32u,
-                             62u, 63u, 64u, 65u}) {
+  for (std::size_t offset :
+       {13u, 14u, 15u, 16u, 29u, 30u, 31u, 32u, 62u, 63u, 64u, 65u}) {
     const auto prefix = std::string("\xc2\xa2") + std::string(offset - 2, 'a');
     for (std::string_view bytes : {"\xf0\x90\x80\x80", "\xf0\x8f\x80\x80",
-                                  "\xed\xa0\x80", "\xe2!", "\x80"}) {
+                                   "\xed\xa0\x80", "\xe2!", "\x80"}) {
       const auto text = prefix + std::string(bytes) + std::string(96, 'b');
       EXPECT_EQ(hosq::detail::invalid_binary_utf8_offset(text),
                 hosq::detail::invalid_utf8_offset(text));
@@ -146,8 +147,8 @@ TEST(Utf8Offset, LongQuotedPrefixStopsAtTheFirstSpecialByte) {
     std::string input(length, 'a'), output(length, 'z');
     EXPECT_EQ(copy_record_prefix(output.data(), input), length);
     EXPECT_EQ(output, input);
-    for (std::size_t offset :
-         std::array<std::size_t, 10>{0, 15, 16, 31, 32, 47, 48, 63, 64, length - 1}) {
+    for (std::size_t offset : std::array<std::size_t, 10>{
+             0, 15, 16, 31, 32, 47, 48, 63, 64, length - 1}) {
       for (char c : {'"', '\\', '\n', '\x7f', '\xc2'}) {
         input[offset] = c;
         EXPECT_EQ(copy_record_prefix(output.data(), input), offset);
@@ -173,7 +174,8 @@ TEST(Utf8Offset, JsonLongTextResumesAtCharacterBoundaries) {
       EXPECT_EQ(std::string_view(out.data(), end - out.data()), expected);
       // A missing continuation before an ASCII byte must not be published.
       input[at + cp.size() - 1] = '!';
-      EXPECT_EQ(copy_record_escaped_tail(out.data(), input, out.size()), nullptr);
+      EXPECT_EQ(copy_record_escaped_tail(out.data(), input, out.size()),
+                nullptr);
     }
   }
 }

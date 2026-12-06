@@ -23,7 +23,8 @@ namespace hosq::cbor::detail {
 using ::hosq::detail::wire_integer::load_be;
 
 // RFC 8949 Appendix D half-precision IEEE-754 float16 decode.
-[[gnu::noinline]] inline auto decode_half(std::uint16_t half) noexcept -> double {
+[[gnu::noinline]] inline auto decode_half(std::uint16_t half) noexcept
+    -> double {
   const unsigned exponent = (half >> 10) & 31;
   const unsigned fraction = half & 1023;
   const auto sign = static_cast<std::uint64_t>(half >> 15) << 63;
@@ -34,12 +35,13 @@ using ::hosq::detail::wire_integer::load_be;
   }
   // Widen a normal by rebiasing its exponent (1023 - 15). Preserve the
   // existing canonical quiet NaN and its sign, rather than its payload.
-  const auto magnitude = exponent == 31
-      ? std::bit_cast<std::uint64_t>(fraction == 0
-                                        ? std::numeric_limits<double>::infinity()
-                                        : std::numeric_limits<double>::quiet_NaN())
-      : (static_cast<std::uint64_t>(exponent + 1008) << 52) |
-            (static_cast<std::uint64_t>(fraction) << 42);
+  const auto magnitude =
+      exponent == 31
+          ? std::bit_cast<std::uint64_t>(
+                fraction == 0 ? std::numeric_limits<double>::infinity()
+                              : std::numeric_limits<double>::quiet_NaN())
+          : (static_cast<std::uint64_t>(exponent + 1008) << 52) |
+                (static_cast<std::uint64_t>(fraction) << 42);
   return std::bit_cast<double>(sign | magnitude);
 }
 
@@ -130,8 +132,9 @@ HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
   return true;
 }
 
-HOSQ_ALWAYS_INLINE auto read_double_local(const unsigned char*& p, const unsigned char* end,
-                              double& out) noexcept -> bool {
+HOSQ_ALWAYS_INLINE auto read_double_local(const unsigned char*& p,
+                                          const unsigned char* end,
+                                          double& out) noexcept -> bool {
   if (p >= end) return false;
   const unsigned ib = *p;
   if (ib == 0xfb) {
@@ -300,8 +303,9 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
   static constexpr std::uint64_t indefinite_remaining =
       std::numeric_limits<std::uint64_t>::max();
 
-  using Access = ::hosq::detail::NativeFrameReaderAccess<
-      ::hosq::detail::PackedCountedFrame, MaxDepth, Storage>;
+  using Access =
+      ::hosq::detail::NativeFrameReaderAccess<::hosq::detail::PackedCountedFrame,
+                                              MaxDepth, Storage>;
   using Access::fail;
   using Access::need;
   using Access::report_error_info;
@@ -312,8 +316,8 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
  public:
   static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
 
-  using typename Access::state_type;
   using Access::read_semantic;
+  using typename Access::state_type;
 
   // A definite sequence of records supplies the common map header directly.
   // All tags, other element types, and exceptional boundaries use
@@ -517,13 +521,16 @@ struct ReaderTraits<cbor::Reader<N, StorageMode>> {
 
 namespace ext {
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumber<cbor::Reader<N, StorageMode>> : detail::NativeDecodeNumber {};
+struct DecodeNumber<cbor::Reader<N, StorageMode>> : detail::NativeDecodeNumber {
+};
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumberInto<cbor::Reader<N, StorageMode>> : detail::NativeDecodeNumberInto {};
+struct DecodeNumberInto<cbor::Reader<N, StorageMode>>
+    : detail::NativeDecodeNumberInto {};
 template <std::size_t N, FrameStorage StorageMode, class Element>
 struct DecodeArraySizeHint<cbor::Reader<N, StorageMode>, Element> {
   [[nodiscard]] auto operator()(
-      const typename cbor::Reader<N, StorageMode>::state_type& s) const -> std::size_t {
+      const typename cbor::Reader<N, StorageMode>::state_type& s) const
+      -> std::size_t {
     if (s.failure || s.frames.empty() || s.token.type != TokenType::ArrayBegin)
       return 0;
     const auto& f = s.frames.back();
@@ -533,14 +540,16 @@ struct DecodeArraySizeHint<cbor::Reader<N, StorageMode>, Element> {
     constexpr auto byte_limit = std::size_t{1024} * 1024;
     constexpr std::size_t count_limit = byte_limit / sizeof(Element);
     return f.remaining() <= count_limit ? static_cast<std::size_t>(f.remaining())
-                                      : count_limit;
+                                        : count_limit;
   }
 };
 
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeBoolean<cbor::Reader<N, StorageMode>> : detail::NativeDecodeBoolean {};
+struct DecodeBoolean<cbor::Reader<N, StorageMode>>
+    : detail::NativeDecodeBoolean {};
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeStringView<cbor::Reader<N, StorageMode>> : detail::NativeDecodeStringView {};
+struct DecodeStringView<cbor::Reader<N, StorageMode>>
+    : detail::NativeDecodeStringView {};
 
 template <std::size_t N, FrameStorage StorageMode>
 struct DecodeSkipValue<cbor::Reader<N, StorageMode>> {
@@ -787,9 +796,8 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
     bool ok = true;
 
     auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
-      return std::tuple{meta::make_handler<
-          ::hosq::detail::entry_base_t<Entries>::key_literal>(
-          [&]() HOSQ_ALWAYS_INLINE_ATTR -> void {
+      return std::tuple{meta::make_handler<::hosq::detail::entry_base_t<
+          Entries>::key_literal>([&]() HOSQ_ALWAYS_INLINE_ATTR -> void {
         auto& item = std::get<I>(entries);
         auto& val = ::hosq::detail::EntryAccess::value_elem(item);
         using Value = std::remove_cvref_t<decltype(val)>;
@@ -881,7 +889,8 @@ struct EntryInput<cbor::Reader<N, StorageMode>> {
     if (s.failure || s.frames.empty() ||
         s.frames.back().end() != TokenType::ObjectEnd)
       return false;
-    if (s.frames.back().remaining() == std::numeric_limits<std::uint64_t>::max()) {
+    if (s.frames.back().remaining() ==
+        std::numeric_limits<std::uint64_t>::max()) {
       (void)std::apply(
           [&](auto&... entry) -> bool { return (fallback(entry) && ...); },
           entries);

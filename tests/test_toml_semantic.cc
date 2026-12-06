@@ -734,9 +734,8 @@ TEST(TomlSemantic, OrdinaryStreamKeyLookupKeepsExactIdentityAndDuplicates) {
   using Row = FlatRow<types::Try<types::Int32<"id">>>;
   for (const std::string_view input :
        {"rows=[{values=[9,4],label='ok',id=17}]\nversion='v1'",
-        "rows=[{label='one','label'='two'}]",
-        "rows=[{id=3,unknown=1}]", "rows=[{id=3,id=4}]",
-        "rows=[{id=3}]\nrows=[]",
+        "rows=[{label='one','label'='two'}]", "rows=[{id=3,unknown=1}]",
+        "rows=[{id=3,id=4}]", "rows=[{id=3}]\nrows=[]",
         "version='foo'\nrows=[{id=1}]\n[version]\nextra=0"}) {
     SCOPED_TRACE(input);
     FlatDocument<Row> actual, reference;
@@ -1188,7 +1187,8 @@ TEST(TomlSemantic, TypedRowsDoNotReconstructThePrefixDuringColdContinuation) {
     EXPECT_EQ(actual_count, InlineEffectRow::constructed);
     if (prior < 0) {
       ASSERT_FALSE(actual);
-      EXPECT_GT(actual_count, 0U);  // Compare to the native construction count above.
+      EXPECT_GT(actual_count,
+                0U);  // Compare to the native construction count above.
     }
     if (!actual && !reference) {
       ASSERT_EQ(fast.rows->value().size(), indexed.rows->value().size());
@@ -1233,14 +1233,24 @@ TEST(TomlSemantic, StreamedRealArraysPreserveNumericCategoryAndBinary64Bits) {
   };
   static_assert(ext::toml_flat_schema<Document>());
   for (const std::string_view payload : {
-           "", "-0.0, +0.0, 1e0, -1E-2", "1_000.00_1, +inf, -nan",
+           "",
+           "-0.0, +0.0, 1e0, -1E-2",
+           "1_000.00_1, +inf, -nan",
            "4.9406564584124654e-324, 1.7976931348623157e308",
-           "-0.0, # UTF-8: 星\n 2.0,", "01.0", "1.e2", ".5", "1e", "1e999",
-           "0.0, 2", "0.0, true, 1.0", "1.0__0", "1e-1000",
+           "-0.0, # UTF-8: 星\n 2.0,",
+           "01.0",
+           "1.e2",
+           ".5",
+           "1e",
+           "1e999",
+           "0.0, 2",
+           "0.0, true, 1.0",
+           "1.0__0",
+           "1e-1000",
        }) {
     SCOPED_TRACE(payload);
-    const std::string wire = R"("rows" = [{"samples" = [)" +
-                             std::string(payload) + "]}]";
+    const std::string wire =
+        R"("rows" = [{"samples" = [)" + std::string(payload) + "]}]";
     Document fast, reference;
     const auto got = parse<toml::Reader<>>(fast, wire);
     Decoder<toml::Reader<>> decoder;

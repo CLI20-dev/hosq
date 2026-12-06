@@ -1,7 +1,7 @@
 #pragma once
 
-#include "hosq/detail/semantic_writer.hh"
 #include "hosq/detail/record_encode.hh"
+#include "hosq/detail/semantic_writer.hh"
 
 namespace hosq::detail::semantic_record {
 template <class S>
@@ -21,8 +21,7 @@ consteval bool default_record_element() {
            std::same_as<typename E::encoder_type,
                         record_encode::ValuePipeline> &&
            record_encode::IdentityInput<Row> &&
-           record_encode::DefaultPipeline<
-               W, record_encode::ValuePipeline>;
+           record_encode::DefaultPipeline<W, record_encode::ValuePipeline>;
   }
 }
 
@@ -39,7 +38,8 @@ struct EncodeStep : SemanticEncodeStep<W, Step> {
                          WriterTraits<W>> &&
             std::same_as<typename ext::EncodeValue<W>::native_adapter,
                          ext::EncodeValue<W>> &&
-            std::same_as<typename ext::EncodeValue<W>::native_encoder, ext::EncodeValue<W>>
+            std::same_as<typename ext::EncodeValue<W>::native_encoder,
+                         ext::EncodeValue<W>>
   static void encode(const std::vector<Row>& rows, W& writer) {
     const auto values = std::span<const Row>(rows);
     if constexpr (requires { writer.reserve_record_output(values); }) {
@@ -50,7 +50,8 @@ struct EncodeStep : SemanticEncodeStep<W, Step> {
       // Take the snapshot before array punctuation can change the source,
       // even on standard libraries without the bounded batch writer.
       if (writer.contains_record_output(values))
-        (void)::hosq::detail::encode_native_value(std::vector<Row>(rows), writer);
+        (void)::hosq::detail::encode_native_value(std::vector<Row>(rows),
+                                                  writer);
       else if constexpr (requires { writer.write_records(values); })
         writer.write_records(values);
       else

@@ -96,7 +96,8 @@ TEST(StringPipeline, NativeRecordStringsDecodeLongRunsBetweenEscapes) {
   };
   struct Doc {
     types::Array<"records", Elem<scan::object | decode::to<Row> | store::assign,
-                                encode::value>> records;
+                                 encode::value>>
+        records;
   };
 
   std::string body;

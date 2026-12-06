@@ -14,13 +14,13 @@
 #include <string_view>
 #include <type_traits>
 
-#include "hosq/detail/record_reserve.hh"
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/decimal_integer.hh"
-#include "hosq/detail/semantic_writer.hh"
-#include "hosq/string_literal.hh"
+#include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
+#include "hosq/detail/semantic_writer.hh"
 #include "hosq/json/string_codec.hh"
+#include "hosq/string_literal.hh"
 
 namespace hosq::yaml {
 // YAML 1.2 block writer. Emits clean block mappings/sequences with 2-space
@@ -809,7 +809,8 @@ static_assert(WriterConcept<yaml::Writer<>>);
 
 namespace hosq::ext {
 template <std::size_t D, auto Step>
-  requires ::hosq::detail::semantic_record::RecordStep<std::remove_cvref_t<decltype(Step)>>
+  requires ::hosq::detail::semantic_record::RecordStep<
+      std::remove_cvref_t<decltype(Step)>>
 struct EncodePipeline<yaml::Writer<D>, Pipeline<Step>>
     : ::hosq::detail::semantic_record::EncodeStep<yaml::Writer<D>, Step> {
   using default_pipeline = EncodePipeline;

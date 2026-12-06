@@ -5,9 +5,9 @@
 #include <string_view>
 #include <utility>
 
+#include "hosq/hosq.hh"
 #include "hosq/yaml/reader.hh"
 #include "hosq/yaml/writer.hh"
-#include "hosq/hosq.hh"
 #include "input.hh"
 
 namespace hosq_bench::yaml_typed_record_array {

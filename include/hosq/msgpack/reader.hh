@@ -22,8 +22,9 @@ template <std::size_t MaxDepth = 64,
 class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
                public ::hosq::detail::NativeFrameReaderAccess<
                    ::hosq::detail::PackedCountedFrame, MaxDepth, Storage> {
-  using Access = ::hosq::detail::NativeFrameReaderAccess<
-      ::hosq::detail::PackedCountedFrame, MaxDepth, Storage>;
+  using Access =
+      ::hosq::detail::NativeFrameReaderAccess<::hosq::detail::PackedCountedFrame,
+                                              MaxDepth, Storage>;
   using Access::fail;
   using Access::need;
   using Access::report_error_info;
@@ -34,8 +35,8 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
  public:
   static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
 
-  using typename Access::state_type;
   using Access::read_semantic;
+  using typename Access::state_type;
   auto read_semantic(const state_type& s, InstantValue& output) const -> bool {
     output = {};
     if (!extension_token(s)) return false;
@@ -560,13 +561,15 @@ struct ReaderTraits<msgpack::Reader<N, StorageMode>> {
 };
 namespace ext {
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumber<msgpack::Reader<N, StorageMode>> : detail::NativeDecodeNumber {};
+struct DecodeNumber<msgpack::Reader<N, StorageMode>>
+    : detail::NativeDecodeNumber {};
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumberInto<msgpack::Reader<N, StorageMode>> : detail::NativeDecodeNumberInto {};
+struct DecodeNumberInto<msgpack::Reader<N, StorageMode>>
+    : detail::NativeDecodeNumberInto {};
 template <std::size_t N, FrameStorage StorageMode, class Element>
 struct DecodeArraySizeHint<msgpack::Reader<N, StorageMode>, Element> {
-  auto operator()(const typename msgpack::Reader<N, StorageMode>::state_type& s) const
-      -> std::size_t {
+  auto operator()(const typename msgpack::Reader<N, StorageMode>::state_type& s)
+      const -> std::size_t {
     if (s.failure || s.frames.empty() || s.token.type != TokenType::ArrayBegin ||
         s.pos > s.input.size())
       return 0;
@@ -578,16 +581,17 @@ struct DecodeArraySizeHint<msgpack::Reader<N, StorageMode>, Element> {
       return 0;
     constexpr std::size_t byte_limit = 1024 * 1024;
     constexpr auto max_count = byte_limit / sizeof(Element);
-    return frame.count() <= max_count
-               ? static_cast<std::size_t>(frame.count())
-               : max_count;
+    return frame.count() <= max_count ? static_cast<std::size_t>(frame.count())
+                                      : max_count;
   }
 };
 
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeBoolean<msgpack::Reader<N, StorageMode>> : detail::NativeDecodeBoolean {};
+struct DecodeBoolean<msgpack::Reader<N, StorageMode>>
+    : detail::NativeDecodeBoolean {};
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeStringView<msgpack::Reader<N, StorageMode>> : detail::NativeDecodeStringView {};
+struct DecodeStringView<msgpack::Reader<N, StorageMode>>
+    : detail::NativeDecodeStringView {};
 
 template <std::size_t N, FrameStorage StorageMode>
 struct DecodeSkipValue<msgpack::Reader<N, StorageMode>> {
@@ -661,8 +665,10 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
   }
 
   template <bool Once, class Slot>
-  static HOSQ_ALWAYS_INLINE auto read_owned_string(
-      Slot& slot, const unsigned char*& p, const unsigned char* end) -> bool {
+  static HOSQ_ALWAYS_INLINE auto read_owned_string(Slot& slot,
+                                                   const unsigned char*& p,
+                                                   const unsigned char* end)
+      -> bool {
     std::string_view sv;
     if (!msgpack::detail::read_string_span(p, end, sv)) return false;
     if constexpr (Once) {
@@ -683,8 +689,8 @@ struct EntryInput<msgpack::Reader<N, StorageMode>> {
     using Storage = typename Value::storage_type;
     if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
       return read_owned_string<
-          ::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once>(
-          value.value(), p, end);
+          ::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once>(value.value(),
+                                                                   p, end);
     } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
       using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
       using ElemT = typename ArrayInfo::info::elem_type;

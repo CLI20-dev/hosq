@@ -445,12 +445,14 @@ struct ReaderTraits<flexbuffers::Reader<N, StorageMode>> {
 
 namespace ext {
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumber<flexbuffers::Reader<N, StorageMode>> : detail::NativeDecodeNumber {};
+struct DecodeNumber<flexbuffers::Reader<N, StorageMode>>
+    : detail::NativeDecodeNumber {};
 template <std::size_t N, FrameStorage StorageMode>
 struct DecodeNumberInto<flexbuffers::Reader<N, StorageMode>>
     : detail::NativeDecodeNumberInto {};
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeBoolean<flexbuffers::Reader<N, StorageMode>> : detail::NativeDecodeBoolean {};
+struct DecodeBoolean<flexbuffers::Reader<N, StorageMode>>
+    : detail::NativeDecodeBoolean {};
 template <std::size_t N, FrameStorage StorageMode>
 struct DecodeStringView<flexbuffers::Reader<N, StorageMode>>
     : detail::NativeDecodeStringView {};

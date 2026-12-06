@@ -100,7 +100,6 @@ TEST(TomlWriterOptimized, ShortStringsKeepEscapesLimitsAndAliasing) {
   EXPECT_EQ(alias, "\"value\" = [\"before\", \"value\"]\n");
 }
 
-
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, StandardEscapesPreserveSpellingAndOutputLimits) {
   std::string controls;
@@ -115,7 +114,7 @@ TEST(TomlWriterOptimized, StandardEscapesPreserveSpellingAndOutputLimits) {
       begin_value(writer);
       ASSERT_TRUE(writer.write_string(value));
       EXPECT_EQ(output, std::string("\"value\" = ") +
-                        detail::quoted_string(value) + "\n");
+                            detail::quoted_string(value) + "\n");
     }
   }
   std::string bounded;
@@ -295,7 +294,8 @@ TEST(TomlWriterOptimized, RealRecordArraysRetainNativeSpellingAndErrors) {
     *row.points = std::vector<double>(length, 1.0 / 17.0);
     if (length > 1) {
       (*row.points)->front() = std::numeric_limits<double>::infinity();
-      (*row.points)->back() = length == 2 ? -0.0 : std::numeric_limits<double>::quiet_NaN();
+      (*row.points)->back() =
+          length == 2 ? -0.0 : std::numeric_limits<double>::quiet_NaN();
     }
   }
   using E = Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
@@ -328,11 +328,21 @@ TEST(TomlWriterOptimized, RealRecordArraysRetainNativeSpellingAndErrors) {
 
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, RecordStringsMatchNativeUtf8EscapingAndErrors) {
-  std::vector<std::string> cases{
-      "", "printable ASCII", "α 観測 🛰️", std::string(1800, '\\'),
-      "quote: \"", "\xc2", "\x80", "\xc0\x80", "\xed\xa0\x80",
-      "\xf4\x90\x80\x80", "\xe0\x80\x80", "\xf0\x80\x80\x80",
-      "\xf5\x80\x80\x80", "\xe2x\xa1", "\xf0\x90x\x80"};
+  std::vector<std::string> cases{"",
+                                 "printable ASCII",
+                                 "α 観測 🛰️",
+                                 std::string(1800, '\\'),
+                                 "quote: \"",
+                                 "\xc2",
+                                 "\x80",
+                                 "\xc0\x80",
+                                 "\xed\xa0\x80",
+                                 "\xf4\x90\x80\x80",
+                                 "\xe0\x80\x80",
+                                 "\xf0\x80\x80\x80",
+                                 "\xf5\x80\x80\x80",
+                                 "\xe2x\xa1",
+                                 "\xf0\x90x\x80"};
   std::string controls;
   for (unsigned byte = 0; byte < 32; ++byte)
     controls.push_back(static_cast<char>(byte));
@@ -340,11 +350,11 @@ TEST(TomlWriterOptimized, RecordStringsMatchNativeUtf8EscapingAndErrors) {
   cases.push_back(controls);
   cases.push_back(std::string(200, 'a') + '\\' + controls + "星");
   for (std::size_t i = 0; i < 33; ++i)
-    cases.push_back(std::string(i, 'x') + "α\\\"🛰️" +
-                    std::string(34 - i, 'y'));
+    cases.push_back(std::string(i, 'x') + "α\\\"🛰️" + std::string(34 - i, 'y'));
   for (const auto& input : cases) {
     RecordRows<TomlRecord> rows;
-    for (const auto& value : {std::string("prefix"), input, std::string("tail")}) {
+    for (const auto& value :
+         {std::string("prefix"), input, std::string("tail")}) {
       auto& row = rows.value().emplace_back();
       *row.name = value;
       *row.items = std::vector<std::int64_t>{1, -12345};
@@ -352,7 +362,6 @@ TEST(TomlWriterOptimized, RecordStringsMatchNativeUtf8EscapingAndErrors) {
     check_record_rows<64>(rows);
   }
 }
-
 
 struct CountExplicitFieldWrites {
   static inline int calls = 0;

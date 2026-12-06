@@ -46,8 +46,8 @@ inline auto make_plain_doc(std::size_t count = kRecordCount) -> PlainDoc {
     };
     r.samples.reserve(5);
     for (std::size_t j = 0; j < 3 + i % 3; ++j) {
-      const auto mantissa = (static_cast<double>((i * 17 + j * 49) % 997) -
-                             498.5) / 17.0;
+      const auto mantissa =
+          (static_cast<double>((i * 17 + j * 49) % 997) - 498.5) / 17.0;
       const auto exponent = static_cast<int>((i + j * 5) % 33) - 16;
       r.samples.push_back(std::ldexp(mantissa, exponent));
     }
@@ -82,9 +82,8 @@ inline auto make_values(std::string_view name) -> PlainDoc {
             v = low - 2147483648LL;
             break;
           case 3:
-            v = i % 2 == 0
-                    ? std::numeric_limits<std::int64_t>::min() + low
-                    : std::numeric_limits<std::int64_t>::max() - low;
+            v = i % 2 == 0 ? std::numeric_limits<std::int64_t>::min() + low
+                           : std::numeric_limits<std::int64_t>::max() - low;
             break;
         }
       }

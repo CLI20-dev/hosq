@@ -12,10 +12,10 @@
 #include "hosq/cbor/writer.hh"
 #include "hosq/flexbuffers/reader.hh"
 #include "hosq/flexbuffers/writer.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
 #include "hosq/hosq.hh"
 #include "hosq/json/reader.hh"
+#include "hosq/msgpack/reader.hh"
+#include "hosq/msgpack/writer.hh"
 
 namespace {
 bool counting = false;
@@ -58,7 +58,8 @@ auto count_allocations(Run run) -> std::size_t {
 struct Leaf {
   types::Int64<"number"> number;
 };
-using Child = Elem<scan::object | decode::to<Leaf> | store::assign, encode::value>;
+using Child =
+    Elem<scan::object | decode::to<Leaf> | store::assign, encode::value>;
 struct Document {
   types::Field<"child", Child> child;
 };
@@ -93,10 +94,12 @@ void checkpoint(std::string_view input) {
   check(next_token(r, state), "outer close");
   state.rollback(nested);
   check(next_token(r, state), "replayed inner value");
-  check(r.current_token(state).offset == scalar.offset, "nested rollback offset");
+  check(r.current_token(state).offset == scalar.offset,
+        "nested rollback offset");
   state.rollback(parent);
   check(next_token(r, state), "replayed inner object");
-  check(r.current_token(state).type == TokenType::ObjectBegin, "parent rollback");
+  check(r.current_token(state).type == TokenType::ObjectBegin,
+        "parent rollback");
   // Reset while a container is still open, rather than after all frames popped.
   r.reset(state, input);
   check(next_token(r, state), "root after resetting active nested state");
@@ -138,33 +141,37 @@ void test_json() {
   check(count_allocations([&] { checkpoint<Fixed>(valid); }) == 0,
         "JSON checkpoint allocated");
   Document partial;
-  check(count_allocations([&] { error = parse<Fixed>(partial, malformed); }) ==
-            0,
-        "JSON malformed input allocated");
+  check(
+      count_allocations([&] { error = parse<Fixed>(partial, malformed); }) == 0,
+      "JSON malformed input allocated");
   check(bool(error) && error.path.empty(), "JSON malformed input result");
   check(count_allocations([&] {
-    error = parse<json::ZeroAllocReader<1>>(partial, valid);
-  }) == 0, "JSON depth error allocated");
+          error = parse<json::ZeroAllocReader<1>>(partial, valid);
+        }) == 0,
+        "JSON depth error allocated");
   check(error.code == ErrorCode::depth_limit_exceeded, "JSON depth error");
 }
 
 void test_special_cbor() {
   constexpr std::array<char, 8> indefinite{
-      char(0xbf), char(0x65), 'c','h','i','l','d',char(0xff)};
+      char(0xbf), char(0x65), 'c', 'h', 'i', 'l', 'd', char(0xff)};
   Error error{};
   Document value;
   check(count_allocations([&] {
-    error = parse<cbor::ZeroAllocReader<4>>(
-        value, std::string_view(indefinite.data(), indefinite.size()));
-  }) == 0, "CBOR indefinite map failure allocated");
+          error = parse<cbor::ZeroAllocReader<4>>(
+              value, std::string_view(indefinite.data(), indefinite.size()));
+        }) == 0,
+        "CBOR indefinite map failure allocated");
   check(bool(error), "odd indefinite map must fail");
   cbor::ZeroAllocReader<4> reader;
   decltype(reader)::state_type state;
   constexpr char max_array[] = "\x9b\xff\xff\xff\xff\xff\xff\xff\xff";
   reader.reset(state, {max_array, sizeof(max_array) - 1});
   check(count_allocations([&] {
-    check(!next_token(reader, state), "unrepresentable CBOR count accepted");
-  }) == 0, "CBOR oversize count allocated");
+          check(!next_token(reader, state),
+                "unrepresentable CBOR count accepted");
+        }) == 0,
+        "CBOR oversize count allocated");
 }
 }  // namespace
 
@@ -178,8 +185,8 @@ int main() {
   exercise<hosq::bson::ZeroAllocReader<8>, hosq::bson::ZeroAllocReader<1>,
            hosq::bson::Reader<8>, hosq::bson::Writer<>>();
   exercise<hosq::flexbuffers::ZeroAllocReader<8>,
-           hosq::flexbuffers::ZeroAllocReader<1>,
-           hosq::flexbuffers::Reader<8>, hosq::flexbuffers::Writer<>>();
+           hosq::flexbuffers::ZeroAllocReader<1>, hosq::flexbuffers::Reader<8>,
+           hosq::flexbuffers::Writer<>>();
   test_special_cbor();
   test_json();
 }

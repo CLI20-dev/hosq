@@ -75,8 +75,7 @@ concept RecordMember =
     IdentityInput<typename F::value_type::storage_type> &&
     ((std::same_as<typename F::value_type::encoder_type, ValuePipeline> &&
       inline_scalar<typename F::value_type::storage_type>) ||
-     RecordNumbers<W, typename F::value_type::encoder_type,
-                   AllowReal>::value);
+     RecordNumbers<W, typename F::value_type::encoder_type, AllowReal>::value);
 
 template <class W, class T, bool AllowReal>
 consteval auto is_record() -> bool {

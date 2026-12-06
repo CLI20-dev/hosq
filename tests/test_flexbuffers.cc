@@ -187,7 +187,8 @@ TEST(FlexBuffersReader, MixedIntegerTagsContinueAfterSignedQuartet) {
     types::Try<types::Array<"a", types::value::Int64>> a;
   } doc;
   ASSERT_FALSE(decode_document_into<flexbuffers::Reader<>>(doc, raw));
-  EXPECT_EQ(*doc.a, (std::vector<std::int64_t>{-4, -3, -2, -1, 11, 12, 13, 14, 15}));
+  EXPECT_EQ(*doc.a,
+            (std::vector<std::int64_t>{-4, -3, -2, -1, 11, 12, 13, 14, 15}));
 }
 
 TEST(FlexBuffersWriter, BulkSignedArrayMatchesElementwiseWireAtAllWidths) {
@@ -266,8 +267,8 @@ TEST(FlexBuffersWriter, ReserveLongTypedRecordsPreservesWireAndErrors) {
       EXPECT_EQ(actual_error.offset, expected_error.offset);
       EXPECT_EQ(actual_error.detail, expected_error.detail);
       EXPECT_EQ(actual_error.path, expected_error.path);
-      EXPECT_EQ(actual_error.code, malformed ? ErrorCode::invalid_utf8
-                                             : ErrorCode::ok);
+      EXPECT_EQ(actual_error.code,
+                malformed ? ErrorCode::invalid_utf8 : ErrorCode::ok);
     }
   }
 }

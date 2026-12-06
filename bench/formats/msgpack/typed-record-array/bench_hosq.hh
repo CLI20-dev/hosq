@@ -5,9 +5,9 @@
 #include <string_view>
 #include <utility>
 
+#include "hosq/hosq.hh"
 #include "hosq/msgpack/reader.hh"
 #include "hosq/msgpack/writer.hh"
-#include "hosq/hosq.hh"
 #include "input.hh"
 
 namespace hosq_bench::typed_record_array {

@@ -142,14 +142,15 @@ class Decoder<R> {
       -> detail::ErrorState {
     if (const auto error = detail::reader_error(reader, reader_state); error)
       return error;
-    return ext::ReaderDispatch<R>{}(reader, reader_state, [&](auto* active) HOSQ_ALWAYS_INLINE_ATTR {
-      using Active = std::remove_pointer_t<decltype(active)>;
-      if constexpr (std::same_as<Active, R>) {
-        return decode_impl(t, *active, reader_state);
-      } else {
-        return Decoder<Active>::decode_value(t, *active, reader_state);
-      }
-    });
+    return ext::ReaderDispatch<R>{}(
+        reader, reader_state, [&](auto* active) HOSQ_ALWAYS_INLINE_ATTR {
+          using Active = std::remove_pointer_t<decltype(active)>;
+          if constexpr (std::same_as<Active, R>) {
+            return decode_impl(t, *active, reader_state);
+          } else {
+            return Decoder<Active>::decode_value(t, *active, reader_state);
+          }
+        });
   }
 
  private:
@@ -157,7 +158,9 @@ class Decoder<R> {
                               reader_state_type& state, DecodeOptions options)
       -> Error {
     constexpr bool builds_path = [] {
-      if constexpr (requires { typename std::bool_constant<R::zero_allocation_reader>; })
+      if constexpr (requires {
+                      typename std::bool_constant<R::zero_allocation_reader>;
+                    })
         return !R::zero_allocation_reader;
       else
         return true;
