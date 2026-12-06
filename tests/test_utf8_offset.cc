@@ -179,6 +179,39 @@ TEST(Utf8Offset, JsonLongTextResumesAtCharacterBoundaries) {
 }
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
+TEST(Utf8Offset, CertifiedRangesCheckEveryByteAndResumeAtACharacter) {
+  // Repeated character widths, not repeated bytes.
+  std::string text;
+  for (std::size_t j = 0; j < 1024; ++j)
+    text += j % 3 == 0 ? "観a" : j % 3 == 1 ? "字b" : "表c";
+  std::string out(text.size(), '\0');
+  auto view = std::string_view(text);
+  ASSERT_TRUE(hosq::detail::copy_valid_long_binary_utf8(view, out.data()));
+  EXPECT_EQ(out, text);
+
+  constexpr std::size_t changed = 2048;
+  text.replace(changed, 3, "\xed\xa0\x80");
+  view = text;
+  EXPECT_FALSE(hosq::detail::copy_valid_long_binary_utf8(view, out.data()));
+  EXPECT_LT(hosq::detail::copy_utf8_interval_prefix(view, out.data()),
+            changed + 1);
+
+  text.replace(changed, 3, "観");
+  text[changed + 3] = '"';
+  view = text;
+  const auto plain =
+      hosq::detail::copy_utf8_interval_prefix<true>(view, out.data());
+  EXPECT_LE(plain, changed + 3);
+  EXPECT_EQ(std::string_view(out).substr(0, plain), view.substr(0, plain));
+
+  std::string escaped(text.size() * 6, '\0');
+  const auto* end = hosq::json::string_codec::copy_record_escaped_tail(
+      escaped.data(), view, escaped.size());
+  ASSERT_NE(end, nullptr);
+  text.insert(changed + 3, 1, '\\');
+  EXPECT_EQ(std::string_view(escaped.data(), end - escaped.data()), text);
+}
+
 TEST(Utf8Offset, FusedPlainTextChecksAllAsciiBytesAtBlockBoundaries) {
   for (std::size_t offset : {0u, 15u, 16u, 31u, 32u, 255u, 256u, 268u}) {
     for (unsigned c = 0; c < 128; ++c) {
