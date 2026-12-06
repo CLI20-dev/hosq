@@ -337,19 +337,6 @@ TEST(ErrorPath, TomlTraversalDoesNotRequireIncreasingSourceOffsets) {
   EXPECT_EQ(error.path, (ErrorPath{P::key("b", 1), P::key("count", 0)}));
 }
 
-struct HardFailure {
-  template <class C>
-  auto operator()(int, C& ctx) const -> bool {
-    ctx.reader().report_error(ctx.reader_state(),
-                              {EC::validation_failed, 19, "sentinel detail"});
-    return false;
-  }
-};
-
-struct SoftFailure {
-  auto operator()(int) const -> bool { return false; }
-};
-
 struct Observe {
   static inline int calls = 0;
 
@@ -358,46 +345,10 @@ struct Observe {
     return value;
   }
 };
-template <class Check>
-using Checked = Elem<scan::scalar | decode::number<int> |
-                         match::predicate<Check{}> | store::assign,
-                     noop_encoder>;
+
 using Observed =
     Elem<scan::scalar | decode::number<int> | step<Observe> | store::assign,
          noop_encoder>;
-using AnyKey =
-    Elem<scan::scalar | decode::string_view | store::assign, noop_encoder>;
-
-template <class R>
-void check_try() {
-  struct Hard {
-    Try<Entry<Key<"n">, Checked<HardFailure>>> first;
-    Try<Entry<AnyKey, Observed>> fallback;
-  } hard;
-
-  Observe::calls = 0;
-  auto error = decode_into<R>(hard, R"({"n":7})");
-  EXPECT_EQ(error.code, EC::validation_failed);
-  EXPECT_EQ(error.offset, 19U);
-  EXPECT_EQ(error.detail, "sentinel detail");
-  EXPECT_TRUE(error.path.empty());
-  EXPECT_EQ(Observe::calls, 0);
-
-  struct Soft {
-    Try<Entry<Key<"n">, Checked<SoftFailure>>> first;
-    Try<Entry<AnyKey, Observed>> fallback;
-  } soft;
-
-  error = decode_into<R>(soft, R"({"n":7})");
-  EXPECT_TRUE(error.is_ok()) << error.detail;
-  EXPECT_TRUE(error.path.empty());
-  EXPECT_EQ(Observe::calls, 1);
-}
-
-TEST(ErrorPath, HardIdentityAndSoftTryFallbackArePreserved) {
-  check_try<json::SimpleReader>();
-  check_try<json::FastReader<>>();
-}
 
 template <class R>
 void check_legacy() {
@@ -510,32 +461,22 @@ TEST(ErrorPath, EmptyTextKeyIsDistinctFromUnknownOrNonTextKey) {
 
 template <class R>
 void check_unmatched() {
-  struct Array {
-    Try<Checked<SoftFailure>> rejected;
-  } array;
-
-  auto error = decode_into<R>(array, "[7]");
-  EXPECT_EQ(error.code, EC::unknown_member);
-  EXPECT_EQ(error.path, (ErrorPath{P::element(0)}));
-
   struct Object {
-    Try<Entry<Key<"n">, t::Int8>> number;
+    Entry<Key<"n">, t::Int8> number;
   } object;
 
-  error = decode_into<R>(object, R"({"n":1,"unknown":2})");
+  auto error = decode_into<R>(object, R"({"n":1,"unknown":2})");
   EXPECT_EQ(error.code, EC::unknown_member);
   EXPECT_EQ(error.path, (ErrorPath{P::key("unknown", 1)}));
 
-  struct Dynamic {
-    Try<Entry<AnyKey, t::Int8>> number;
-  } dynamic;
+  t::Mapping<t::String, t::Int8> dynamic;
 
   error = decode_into<R>(dynamic, R"({"a":1,"b":128})");
   EXPECT_EQ(error.code, EC::out_of_range);
   EXPECT_EQ(error.path, (ErrorPath{P::key("b", 1)}));
 }
 
-TEST(ErrorPath, UnmatchedTryAndDynamicMembersUseAccurateOrdinals) {
+TEST(ErrorPath, UnknownAndDynamicMembersUseAccurateOrdinals) {
   check_unmatched<json::SimpleReader>();
   check_unmatched<json::FastReader<>>();
 }
@@ -571,14 +512,6 @@ void check_array_boundaries() {
     check_array_syntax<R>(typed, input);
     check_array_syntax<R>(each, input);
     check_array_syntax<R>(collect, input);
-
-    struct Candidates {
-      Try<t::Int8> number;
-    } candidates;
-
-    const auto error = decode_into<R>(candidates, input);
-    EXPECT_TRUE(error.has_error());
-    EXPECT_EQ(error.path, (ErrorPath{P::element(1)}));
   }
 
   struct ArrayRecord {
@@ -601,10 +534,7 @@ TEST(ErrorPath, MalformedNextArraySlotKeepsIndexAndOriginalReaderFailure) {
 
 template <class R, class E>
 void check_matching_container(E&) {
-  struct Choices {
-    Try<E> candidate;
-    Try<E> fallback;
-  } choices;
+  t::Array<t::Variant<E>> choices;
 
   const auto error = decode_into<R>(choices, R"([[1,"bad"]])");
   EXPECT_EQ(error.code, EC::invalid_number);
@@ -627,10 +557,7 @@ void check_matching_containers() {
                        construct<std::string> | decode::json_unescape |
                        decode::toml_unescape | validate::utf8;
   auto object = [&]<class E>(E&) -> auto {
-    struct Choices {
-      Try<E> candidate;
-      Try<E> fallback;
-    } choices;
+    t::Array<t::Variant<E>> choices;
     const auto error = decode_into<R>(choices, R"([{"ok":1,"next":"bad"}])");
     EXPECT_EQ(error.code, EC::invalid_number);
     EXPECT_EQ(error.path, (ErrorPath{P::element(0), P::key("next", 1)}));
@@ -663,10 +590,7 @@ void check_matching_containers() {
                store::assign,
            noop_encoder>;
 
-  struct Siblings {
-    Try<Rejected> first;
-    Try<Accepted> fallback;
-  } siblings;
+  t::Array<t::Variant<Rejected, Accepted>> siblings;
 
   const auto error = decode_into<R>(siblings, R"([[2],["bad"]])");
   EXPECT_EQ(error.code, EC::invalid_number);

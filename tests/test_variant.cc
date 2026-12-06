@@ -56,6 +56,35 @@ auto roundtrip(const Schema& src, Schema& dst) -> Error {
   return parse<Reader>(dst, wire);
 }
 
+template <StringLiteral Tag>
+using TagValue =
+    Elem<scan::scalar | decode::string_source | construct<std::string> |
+             decode::json_unescape | validate::match<Tag> | store::assign,
+         encode::value>;
+
+template <StringLiteral Tag>
+struct Message {
+  Field<"type", TagValue<Tag>> type;
+  Field<"value", t::Int64> value;
+};
+
+TEST(Variant, SelectsStructByTagValue) {
+  auto check = []<class Reader>() -> void {
+    using Value = t::Variant<Message<"name">, Message<"id">>;
+    Value name;
+    ASSERT_FALSE(parse<Reader>(name, R"({"type":"name","value":7})"));
+    EXPECT_EQ(*std::get<0>(*name).value, 7);
+    Value id;
+    ASSERT_FALSE(parse<Reader>(id, R"({"value":8,"type":"id"})"));
+    EXPECT_EQ(*std::get<1>(*id).value, 8);
+    Value unknown;
+    EXPECT_EQ(parse<Reader>(unknown, R"({"type":"other","value":9})").code,
+              ErrorCode::candidate_rejected);
+  };
+  check.template operator()<json::SimpleReader>();
+  check.template operator()<json::FastReader<>>();
+}
+
 TEST(Variant, ScalarVariantWorksWithoutManualPredicates) {
   t::Array<Id> ids;
   const auto err =

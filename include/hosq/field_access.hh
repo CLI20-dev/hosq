@@ -44,7 +44,7 @@ constexpr auto field_index() -> std::size_t {
 
 template <class T>
 auto field_schema(T& v) -> decltype(auto) {
-  if constexpr (ElemT<T> || EntryT<T> || TryT<T>) {
+  if constexpr (ElemT<T> || EntryT<T>) {
     return (*v);
   } else {
     return (v);

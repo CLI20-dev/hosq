@@ -1,6 +1,6 @@
-#include <array>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -41,8 +41,8 @@ auto bson_document(std::string_view elements) -> std::string {
 }
 
 struct TypedArrays {
-  hosq::Try<hosq::Field<"readings", types::Array<types::Int32>>> readings;
-  hosq::Try<hosq::Field<"id", types::Int32>> id;
+  hosq::Field<"readings", types::Array<types::Int32>> readings;
+  hosq::Field<"id", types::Int32> id;
 };
 
 struct WritableArrays {
@@ -223,7 +223,7 @@ TEST(BsonTypedArrays, Int64WriterKeepsPartialOutputAtLimit) {
 
 TEST(BsonTypedArrays, Int64ReaderChecksMixedWidthsAndCanonicalIndices) {
   struct Record {
-    hosq::Try<hosq::Field<"readings", types::Array<types::Int64>>> readings;
+    hosq::Field<"readings", types::Array<types::Int64>> readings;
   };
 
   const auto into_doc = [](std::string_view body) -> auto {
@@ -262,7 +262,7 @@ TEST(BsonTypedArrays, DoubleIndexBoundaryPreservesBitsAndRejectsWrongKey) {
   };
 
   constexpr std::array<std::uint64_t, 2> bits = {0x8000000000000000ULL,
-                                    0x7ff8000000000037ULL};
+                                                 0x7ff8000000000037ULL};
   for (bool wrong_key : {false, true}) {
     std::string items;
     for (unsigned i = 0; i < 105; ++i) {

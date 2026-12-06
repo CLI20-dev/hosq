@@ -72,9 +72,8 @@ struct StaticChecks {
                                   ProbeContext<Reader, void>, void,
                                   ObjectCollectPipeline>;
 
-  static_assert(
-      std::same_as<detail::pipeline_terminal_t<ObjectCollectInfo>,
-                   Map<std::vector<std::string_view>, std::vector<int>>>);
+  static_assert(std::same_as<detail::pipeline_terminal_t<ObjectCollectInfo>,
+                             MappingValue<std::string_view, int>>);
 
   using ObjectEachInfo = detail::pipeline_analysis_t<
       detail::PipelineVerificationMode::at_most_one_storage,

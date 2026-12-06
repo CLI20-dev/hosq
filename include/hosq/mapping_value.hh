@@ -1,9 +1,13 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <span>
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include "hosq/fwd.hh"
 
 namespace hosq {
 
@@ -12,15 +16,16 @@ namespace hosq {
 /// Each key and value is stored in one pair, so insertion, removal, and
 /// reordering cannot leave unequal key/value counts. Keys need not be hashable
 /// or comparable. Duplicate keys are retained; typed mapping pipelines validate
-/// them using semantic key equality. Unlike Map, this is a high-level value
-/// container.
-template <class K, class V>
+/// them using semantic key equality. A fixed extent stores the entries inline.
+template <class K, class V, std::size_t Extent>
 class MappingValue {
  public:
   using key_type = K;
   using mapped_type = V;
   using entry_type = std::pair<K, V>;
-  using storage_type = std::vector<entry_type>;
+  using storage_type =
+      std::conditional_t<Extent == std::dynamic_extent, std::vector<entry_type>,
+                         std::array<entry_type, Extent>>;
   using iterator = typename storage_type::iterator;
   using const_iterator = typename storage_type::const_iterator;
 
@@ -48,10 +53,16 @@ class MappingValue {
 
   [[nodiscard]] auto empty() const noexcept -> bool { return entries_.empty(); }
 
-  auto clear() noexcept -> void { entries_.clear(); }
+  auto clear() noexcept -> void
+    requires(Extent == std::dynamic_extent)
+  {
+    entries_.clear();
+  }
 
   template <class... Args>
-  auto emplace_back(Args&&... args) -> entry_type& {
+  auto emplace_back(Args&&... args) -> entry_type&
+    requires(Extent == std::dynamic_extent)
+  {
     return entries_.emplace_back(std::forward<Args>(args)...);
   }
 
@@ -64,8 +75,8 @@ namespace detail {
 template <class T>
 struct IsMappingValue : std::false_type {};
 
-template <class K, class V>
-struct IsMappingValue<MappingValue<K, V>> : std::true_type {};
+template <class K, class V, std::size_t Extent>
+struct IsMappingValue<MappingValue<K, V, Extent>> : std::true_type {};
 
 }  // namespace detail
 

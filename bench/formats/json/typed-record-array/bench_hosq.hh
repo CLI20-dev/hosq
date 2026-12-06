@@ -16,13 +16,13 @@ namespace hosq_bench::json_case {
 namespace t = hosq::types;
 
 struct JsonRecord {
-  hosq::Try<hosq::Field<"active", t::Bool>> active;
-  hosq::Try<hosq::Field<"count", t::Int64>> count;
-  hosq::Try<hosq::Field<"id", t::Uint64>> id;
-  hosq::Try<hosq::Field<"name", t::String>> name;
-  hosq::Try<hosq::Field<"ratio", t::Float64>> ratio;
-  hosq::Try<hosq::Field<"samples", t::Array<t::Float64>>> samples;
-  hosq::Try<hosq::Field<"scores", t::Array<t::Int64>>> scores;
+  hosq::Field<"active", t::Bool> active;
+  hosq::Field<"count", t::Int64> count;
+  hosq::Field<"id", t::Uint64> id;
+  hosq::Field<"name", t::String> name;
+  hosq::Field<"ratio", t::Float64> ratio;
+  hosq::Field<"samples", t::Array<t::Float64>> samples;
+  hosq::Field<"scores", t::Array<t::Int64>> scores;
 };
 
 struct JsonDoc {

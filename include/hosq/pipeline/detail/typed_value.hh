@@ -1,16 +1,18 @@
 #pragma once
 
 #include <concepts>
+#include <cstddef>
 #include <optional>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
 #include "hosq/context.hh"
-#include "hosq/decode_outcome.hh"
 #include "hosq/detail/native_encode.hh"
 #include "hosq/detail/type_traits.hh"
 #include "hosq/element.hh"
 #include "hosq/error.hh"
+#include "hosq/pipeline/store.hh"
 #include "hosq/pipeline_util.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/writer_base.hh"
@@ -74,6 +76,28 @@ struct TypedValueImpl {
                                                      ctx.reader_state());
   }
 };
+
+// These steps can run directly against the enclosing field context. Custom
+// steps keep their original Elem storage, scan phase, and write flag.
+template <class Step>
+concept StorageIndependentStep =
+    std::same_as<typename Step::storage_independent_step, Step>;
+
+template <hosq::detail::RequiredElemT E, auto... Steps>
+consteval auto value_decoder(Pipeline<Steps...>) {
+  return []<std::size_t... I>(std::index_sequence<I...>) -> auto {
+    constexpr auto steps = std::tuple{Steps...};
+    using StepsTuple = std::remove_cvref_t<decltype(steps)>;
+    using Store = std::tuple_element_t<sizeof...(I), StepsTuple>;
+    if constexpr (sizeof...(I) > 0 &&
+                  std::same_as<Store, store::detail::AssignImpl> &&
+                  (StorageIndependentStep<std::tuple_element_t<I, StepsTuple>> &&
+                   ...))
+      return Pipeline<std::get<I>(steps)...>{};
+    else
+      return step<TypedValueImpl<E>>;
+  }(std::make_index_sequence<sizeof...(Steps) - 1>{});
+}
 
 }  // namespace hosq::decode::detail
 

@@ -275,9 +275,9 @@ TEST(TomlSemantic, TemporalValuesRespectRootKeyAndOutputLimits) {
 
 TEST(TomlSemantic, TypedIntegerArrayKeepsShuffledKeysAndNextToken) {
   struct Doc {
-    hosq::Try<hosq::Field<"array", types::Array<types::Int32>>> array;
-    hosq::Try<hosq::Field<"enabled", types::Bool>> enabled;
-    hosq::Try<hosq::Field<"label", types::String>> label;
+    hosq::Field<"array", types::Array<types::Int32>> array;
+    hosq::Field<"enabled", types::Bool> enabled;
+    hosq::Field<"label", types::String> label;
   };
 
   Doc doc;
@@ -324,23 +324,21 @@ TEST(TomlSemantic, TypedIntegerArrayFallbackKeepsExactErrors) {
 template <class Id>
 struct FlatRow {
   Id id;
-  hosq::Try<hosq::Field<"label", types::String>> label;
-  hosq::Try<hosq::Field<"values", types::Array<types::Int32>>> values;
+  hosq::Default<"label", types::String> label{""};
+  hosq::Default<"values", types::Array<types::Int32>> values{{}};
 };
 
 template <class Row>
 struct FlatDocument {
-  hosq::Try<hosq::Field<"version", types::String>> version;
-  hosq::Try<
-      Entry<Key<"rows">,
-            Elem<scan::array | decode::collect<scan::object | decode::to<Row>> |
-                     store::assign,
-                 encode::value>>>
+  hosq::Default<"version", types::String> version{""};
+  Entry<Key<"rows">,
+        Elem<scan::array | decode::collect<scan::object | decode::to<Row>> |
+                 store::assign,
+             encode::value>>
       rows;
 };
 
-using PlainRows =
-    FlatDocument<FlatRow<hosq::Try<hosq::Field<"id", types::Int32>>>>;
+using PlainRows = FlatDocument<FlatRow<hosq::Field<"id", types::Int32>>>;
 using FlatReader = toml::Reader<>;
 
 template <class T>
@@ -353,10 +351,10 @@ struct ObserveInt {
   auto operator()(int value) const -> int { return value; }
 };
 
-using CustomId = hosq::Try<hosq::Entry<
-    hosq::Key<"id">,
-    Elem<scan::scalar | decode::number<int> | step<ObserveInt> | store::assign,
-         encode::value>>>;
+using CustomId =
+    hosq::Entry<hosq::Key<"id">, Elem<scan::scalar | decode::number<int> |
+                                          step<ObserveInt> | store::assign,
+                                      encode::value>>;
 static_assert(CanPrepareToml<PlainRows>);
 static_assert(!CanPrepareToml<FlatDocument<FlatRow<CustomId>>>);
 
@@ -468,10 +466,9 @@ TEST(TomlSemantic, InlineRowsKeepExactIndexedTokenSpansAndRollback) {
 
 struct InlineEffectRow {
   static inline std::size_t constructed = 0;
-  hosq::Try<hosq::Field<"id", types::Int32>> id =
-      []()->hosq::Try<hosq::Field<"id", types::Int32>> {
+  hosq::Field<"id", types::Int32> id = []()->hosq::Field<"id", types::Int32> {
     ++constructed;
-    return hosq::Try<hosq::Field<"id", types::Int32>>{};
+    return hosq::Field<"id", types::Int32>{};
   }
   ();
 };
@@ -526,7 +523,7 @@ TEST(TomlSemantic, InlineRowsConstructEachValidRowOnce) {
 }
 
 TEST(TomlSemantic, InlineRowsReadFullRangeAndRejectOverflow) {
-  using Wide = FlatDocument<FlatRow<hosq::Try<hosq::Field<"id", types::Int64>>>>;
+  using Wide = FlatDocument<FlatRow<hosq::Field<"id", types::Int64>>>;
   Wide result;
   ASSERT_TRUE(decode_document_into<FlatReader>(
                   result,
@@ -554,23 +551,21 @@ TEST(TomlSemantic, InlineRowsReadFullRangeAndRejectOverflow) {
 
 TEST(TomlSemantic, ColdContinuationEntersQuotedRowsAndDottedTableSuffix) {
   struct Stats {
-    hosq::Try<hosq::Field<"level", types::Int32>> level;
+    hosq::Field<"level", types::Int32> level;
   };
 
   struct Extra {
-    hosq::Try<hosq::Field<"tag", types::String>> tag;
+    hosq::Field<"tag", types::String> tag;
   };
 
   struct Doc {
-    hosq::Try<hosq::Field<"version", types::String>> version;
+    hosq::Field<"version", types::String> version;
     decltype(FlatDocument<InlineEffectRow>::rows) rows;
-    hosq::Try<Entry<
-        Key<"stats">,
-        Elem<scan::object | decode::to<Stats> | store::assign, encode::value>>>
+    Entry<Key<"stats">,
+          Elem<scan::object | decode::to<Stats> | store::assign, encode::value>>
         stats;
-    hosq::Try<Entry<
-        Key<"extra">,
-        Elem<scan::object | decode::to<Extra> | store::assign, encode::value>>>
+    Entry<Key<"extra">,
+          Elem<scan::object | decode::to<Extra> | store::assign, encode::value>>
         extra;
   };
 
@@ -607,11 +602,10 @@ struct StreamObserveOnce {
 };
 
 TEST(TomlSemantic, ColdInlineContinuationDoesNotRepeatTypedMemberCallbacks) {
-  using Id =
-      hosq::Try<hosq::Entry<hosq::Key<"id">,
-                            Elem<scan::scalar | decode::number<int> |
-                                     step<StreamObserveOnce> | store::assign,
-                                 encode::value>>>;
+  using Id = hosq::Entry<hosq::Key<"id">,
+                         Elem<scan::scalar | decode::number<int> |
+                                  step<StreamObserveOnce> | store::assign,
+                              encode::value>>;
   using Row = FlatRow<Id>;
   FlatDocument<Row> doc;
   constexpr std::string_view in =
@@ -716,7 +710,7 @@ TEST(TomlSemantic, OrdinaryStreamKeyWitnessRejectsChangedSpanAndHandlerOrder) {
 }
 
 TEST(TomlSemantic, OrdinaryStreamKeyLookupKeepsExactIdentityAndDuplicates) {
-  using Row = FlatRow<hosq::Try<hosq::Field<"id", types::Int32>>>;
+  using Row = FlatRow<hosq::Field<"id", types::Int32>>;
   for (const std::string_view input :
        {"rows=[{values=[9,4],label='ok',id=17}]\nversion='v1'",
         "rows=[{label='one','label'='two'}]", "rows=[{id=3,unknown=1}]",
@@ -777,7 +771,7 @@ TEST(TomlSemantic, OrdinaryInlineIntegerArrayKeepsColdSyntaxAndSpeculation) {
 
 TEST(TomlSemantic, OrdinaryTypedIntegerArrayHandlesFull32BitWidth) {
   constexpr std::string_view valid =
-      "rows=[{values=[-2147483648, +2147483647, 1_000_000_000, 0x10, 0]}]";
+      "rows=[{id=0,values=[-2147483648, +2147483647, 1_000_000_000, 0x10, 0]}]";
   PlainRows actual, reference;
   EXPECT_TRUE(decode_document_into<FlatReader>(actual, valid).is_ok());
   EXPECT_TRUE(decode_into<FlatReader>(reference, valid).is_ok());

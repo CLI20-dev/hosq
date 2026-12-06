@@ -38,10 +38,7 @@ struct Named {
   Entry<Key<"n">, Candidate> value;
 };
 
-struct Choices {
-  Try<Candidate> first;
-  Try<types::Int64> fallback;
-};
+using Choices = types::Array<types::Variant<Candidate, types::Int64>>;
 
 struct FalsePayload {
   auto operator()(int) const -> bool { return false; }
@@ -55,8 +52,8 @@ template <class Reader>
 void check_required_and_candidate_boundaries() {
   Choices choices;
   ASSERT_TRUE(decode_document_into<Reader>(choices, "[1,2]").is_ok());
-  EXPECT_EQ(choices.first.value(), 1);
-  EXPECT_EQ(choices.fallback.value(), 2);
+  EXPECT_EQ(std::get<0>(choices->at(0)), 1);
+  EXPECT_EQ(std::get<1>(choices->at(1)), 2);
 
   Validated value;
   ASSERT_TRUE(decode_document_into<Reader>(value, "2").is_ok());
@@ -74,7 +71,7 @@ void check_required_and_candidate_boundaries() {
   EXPECT_EQ(booleans.value(), (std::vector<bool>{false, true, false}));
 }
 
-TEST(MatchBoundaries, RequiredDecodeTryAndBoolDataRemainDistinct) {
+TEST(MatchBoundaries, RequiredDecodeVariantAndBoolDataRemainDistinct) {
   check_required_and_candidate_boundaries<json::SimpleReader>();
   check_required_and_candidate_boundaries<json::FastReader<>>();
 }

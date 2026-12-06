@@ -86,15 +86,6 @@ void check_object_contract() {
   const auto missing = hosq::parse<R>(reused, partial_wire);
   EXPECT_EQ(missing.code, ErrorCode::missing_required) << missing.detail;
   EXPECT_EQ(missing.detail, "missing required object member: id");
-
-  struct Legacy {
-    hosq::Try<hosq::Field<"id", t::Int64>> id;
-    hosq::Try<hosq::Field<"name", t::String>> name;
-  } legacy;
-
-  const auto legacy_read = hosq::parse<R>(legacy, partial_wire);
-  EXPECT_FALSE(legacy_read) << legacy_read.detail;
-  EXPECT_EQ(*legacy.id, 0);
 }
 
 TEST(KeyOrder, Json) {
@@ -116,7 +107,7 @@ TEST(KeyOrder, MessagePack) {
 
 TEST(KeyOrder, FlexBuffers) {
   check_object_contract<hosq::flexbuffers::Reader<>,
-                      hosq::flexbuffers::Writer<>>();
+                        hosq::flexbuffers::Writer<>>();
 }
 
 TEST(KeyOrder, Toml) {

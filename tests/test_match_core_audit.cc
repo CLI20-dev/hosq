@@ -27,10 +27,7 @@ using PlainObject =
          noop_encoder>;
 
 template <class E, class F>
-struct Choices {
-  Try<E> candidate;
-  Try<F> fallback;
-};
+using Choices = types::Array<types::Variant<E, F>>;
 
 template <class R>
 void check_fixed_each() {
@@ -38,20 +35,21 @@ void check_fixed_each() {
       Elem<scan::array | decode::each<one | store::assign, 2>, noop_encoder>;
   Choices<Fixed, Plain> values;
   ASSERT_TRUE(decode_document_into<R>(values, "[[1,1],[1,2]]").is_ok());
-  EXPECT_EQ(values.candidate.value(), (std::array<int, 2>{1, 1}));
-  EXPECT_EQ(values.fallback.value(), (std::vector<int>{1, 2}));
-  for (auto input : {"[[1]]", "[[1,1,1]]", "[[1,\"x\"]]"}) {
-    Choices<Fixed, Plain> invalid;
-    EXPECT_FALSE(decode_document_into<R>(invalid, input).is_ok());
-    EXPECT_TRUE(invalid.fallback.value().empty());
+  EXPECT_EQ(std::get<0>(values->at(0)), (std::array<int, 2>{1, 1}));
+  EXPECT_EQ(std::get<1>(values->at(1)), (std::vector<int>{1, 2}));
+  for (const auto input : {"[[1]]", "[[1,1,1]]"}) {
+    Choices<Fixed, Plain> fallback;
+    ASSERT_TRUE(decode_document_into<R>(fallback, input).is_ok());
+    EXPECT_EQ(fallback->at(0).index(), 1U);
   }
+  Choices<Fixed, Plain> invalid;
+  EXPECT_FALSE(decode_document_into<R>(invalid, R"([[1,"x"]])").is_ok());
   using Empty =
       Elem<scan::array | decode::each<one | store::assign, 0>, noop_encoder>;
   Choices<Empty, Plain> empty;
   EXPECT_TRUE(decode_document_into<R>(empty, "[[]]").is_ok());
-  EXPECT_EQ(decode_document_into<R>(empty, "[[1]]").code,
-            ErrorCode::invalid_length);
-  EXPECT_TRUE(empty.fallback.value().empty());
+  ASSERT_TRUE(decode_document_into<R>(empty, "[[1]]").is_ok());
+  EXPECT_EQ(empty->at(0).index(), 1U);
 
   using DynamicObject =
       Elem<scan::object |
@@ -64,22 +62,21 @@ void check_fixed_each() {
   auto check_object = []<class E>() -> auto {
     Choices<E, PlainObject> object;
     ASSERT_TRUE(decode_document_into<R>(object, R"([{"a":1}])").is_ok());
-    ASSERT_EQ(object.candidate.value().keys().size(), 1U);
-    ASSERT_EQ(object.candidate.value().values().size(), 1U);
-    EXPECT_EQ(object.candidate.value().keys()[0], "a");
-    EXPECT_EQ(object.candidate.value().values()[0], 1);
+    ASSERT_EQ(std::get<0>(object->at(0)).keys().size(), 1U);
+    ASSERT_EQ(std::get<0>(object->at(0)).values().size(), 1U);
+    EXPECT_EQ(std::get<0>(object->at(0)).keys().at(0), "a");
+    EXPECT_EQ(std::get<0>(object->at(0)).values().at(0), 1);
     Choices<E, PlainObject> rejected;
     ASSERT_TRUE(decode_document_into<R>(rejected, R"([{"b":2}])").is_ok());
-    ASSERT_EQ(rejected.fallback.value().keys().size(), 1U);
-    ASSERT_EQ(rejected.fallback.value().values().size(), 1U);
-    EXPECT_EQ(rejected.fallback.value().keys()[0], "b");
-    EXPECT_EQ(rejected.fallback.value().values()[0], 2);
+    ASSERT_EQ(std::get<1>(rejected->at(0)).size(), 1U);
+    EXPECT_EQ(std::get<1>(rejected->at(0)).entries().at(0).first, "b");
+    EXPECT_EQ(std::get<1>(rejected->at(0)).entries().at(0).second, 2);
   };
   check_object.template operator()<DynamicObject>();
   check_object.template operator()<FixedObject>();
 }
 
-TEST(MatchCoreAudit, EachMatchingReachesTryWithoutBoolTerminals) {
+TEST(MatchCoreAudit, EachMatchingReachesVariantWithoutBoolTerminals) {
   check_fixed_each<json::SimpleReader>();
   check_fixed_each<json::FastReader<>>();
 }
@@ -132,7 +129,7 @@ TEST(MatchCoreAudit, SelectedConstOverloadPreservesItsMatchingTerminal) {
 
   Choices<E, types::Int64> choices;
   ASSERT_TRUE(decode_document_into<json::SimpleReader>(choices, "[7]").is_ok());
-  EXPECT_EQ(choices.fallback.value(), 7);
+  EXPECT_EQ(std::get<1>(choices->at(0)), 7);
 }
 
 TEST(MatchCoreAudit, CoreInvocationAndAnalysisAgreeForFalseDataAndNoInputMatch) {

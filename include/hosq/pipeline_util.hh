@@ -14,6 +14,8 @@ namespace detail {
 
 template <class T>
 struct ConstructFn {
+  using storage_independent_step = ConstructFn;
+
   template <class Input>
     requires std::constructible_from<T, Input&&>
   HOSQ_ALWAYS_INLINE constexpr auto operator()(Input&& input) const -> T {
