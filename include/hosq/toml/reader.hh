@@ -2158,7 +2158,8 @@ struct TomlFlatCollection<Pipeline<Array, Store>> {
   struct TypedInfo<decode::detail::TypedArrayImpl<E>> {
     using row = typename E::storage_type;
     static constexpr bool value = [] {
-      if constexpr (detail::AsEntryTupleT<row> || detail::AsTryEntryTupleT<row>)
+      if constexpr (detail::AsNamedEntryTupleT<row> ||
+                    detail::AsEntryTupleT<row> || detail::AsTryEntryTupleT<row>)
         return std::same_as<
             typename E::decoder_type,
             std::remove_cvref_t<decltype(scan::object | decode::to<row> |

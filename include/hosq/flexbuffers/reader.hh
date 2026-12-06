@@ -758,9 +758,11 @@ struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
     return false;
   }
 
-  template <bool SkipUnknown = true, class... Entries>
+  template <bool SkipUnknown = true, class... Entries,
+            class Mark = meta::detail::no_commit>
   auto decode_projection_members(std::tuple<Entries&...>& entries,
-                                 Reader& reader, State& s) const -> bool {
+                                 Reader& reader, State& s, Mark mark = {}) const
+      -> bool {
     if (s.failure || s.flex_frames.empty() ||
         s.flex_frames.back().end != TokenType::ObjectEnd ||
         !s.flex_frames.back().key_phase)
@@ -775,7 +777,7 @@ struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
 
     auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
       return std::tuple{meta::make_handler<
-          ::hosq::detail::try_base_t<Entries>::key_literal>([&]() -> void {
+          ::hosq::detail::entry_base_t<Entries>::key_literal>([&]() -> void {
         auto& item = std::get<I>(entries);
         auto& val = ::hosq::detail::EntryAccess::value_elem(item);
         using Value = std::remove_cvref_t<decltype(val)>;
@@ -784,8 +786,10 @@ struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
         if constexpr (std::is_void_v<decltype(val.decode(
                           std::declval<Ctx&>()))>) {
           if (try_decode_local(val, base, size, elem_pos, frame.elem_width,
-                               packed, s.flex_frames.size()))
+                               packed, s.flex_frames.size())) {
+            mark(I);
             return;
+          }
           s.flex_frames.back().index = idx + 1;
           s.flex_frames.back().key_phase = true;
           if (!Reader::decode_ref(s, base, size, elem_pos, frame.elem_width,
@@ -800,7 +804,10 @@ struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
             Ctx ctx{val.value(), reader, s};
             val.decode(ctx);
           }
-          if (s.failure) ok = false;
+          if (s.failure)
+            ok = false;
+          else
+            mark(I);
           return;
         }
         ok = false;

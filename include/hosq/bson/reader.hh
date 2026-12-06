@@ -785,9 +785,11 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
     return false;
   }
 
-  template <bool SkipUnknown = true, class... Entries>
+  template <bool SkipUnknown = true, class... Entries,
+            class Mark = meta::detail::no_commit>
   auto decode_projection_members(std::tuple<Entries&...>& entries,
-                                 Reader& reader, State& s) const -> bool {
+                                 Reader& reader, State& s, Mark mark = {}) const
+      -> bool {
     if (s.failure || s.frames.empty() ||
         s.frames.back().end != TokenType::ObjectEnd || !s.frames.back().key)
       return false;
@@ -801,7 +803,7 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
 
     auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
       return std::tuple{meta::make_handler<
-          ::hosq::detail::try_base_t<Entries>::key_literal>([&]() -> void {
+          ::hosq::detail::entry_base_t<Entries>::key_literal>([&]() -> void {
         auto& item = std::get<I>(entries);
         auto& val = ::hosq::detail::EntryAccess::value_elem(item);
         using Value = std::remove_cvref_t<decltype(val)>;
@@ -810,7 +812,10 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
         if constexpr (std::is_void_v<decltype(val.decode(
                           std::declval<Ctx&>()))>) {
           const char* saved = p;
-          if (try_decode_local(val, marker, p, limit, s.frames.size())) return;
+          if (try_decode_local(val, marker, p, limit, s.frames.size())) {
+            mark(I);
+            return;
+          }
           p = saved;
           s.pos = static_cast<std::size_t>(p - base);
           s.frames.back().marker = static_cast<std::uint8_t>(marker);
@@ -831,6 +836,7 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
             return;
           }
           p = base + s.pos;
+          mark(I);
           return;
         }
         ok = false;
