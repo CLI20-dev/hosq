@@ -881,8 +881,8 @@ class FastReader
         }
       }
       const char* digits = p;
-      const uint64_t limit =
-          uint64_t(std::numeric_limits<T>::max()) + uint64_t(negative);
+      const uint64_t limit = uint64_t(std::numeric_limits<T>::max()) +
+                             static_cast<uint64_t>(negative);
       uint64_t number = 0;
       if constexpr (sizeof(T) >= 4 &&
                     std::endian::native == std::endian::little) {
@@ -912,7 +912,8 @@ class FastReader
           (end - digits < (safe_digits + 1) ? end - digits : (safe_digits + 1));
       uint64_t prefix = number;
       while (p != stop) {
-        const auto digit = unsigned(static_cast<unsigned char>(*p)) - '0';
+        const auto digit =
+            static_cast<unsigned>(static_cast<unsigned char>(*p)) - '0';
         if (digit > 9) break;
         prefix = number;
         number = number * 10 + digit;
@@ -922,9 +923,11 @@ class FastReader
       // At the first possibly overflowing length the prefix still fits.
       if (count == 0 ||
           (count > safe_digits &&
-           ((p != end && unsigned(static_cast<unsigned char>(*p)) - '0' <= 9) ||
+           ((p != end &&
+             static_cast<unsigned>(static_cast<unsigned char>(*p)) - '0' <= 9) ||
             prefix > limit / 10 ||
-            (prefix == limit / 10 && unsigned(p[-1] - '0') > limit % 10))))
+            (prefix == limit / 10 &&
+             static_cast<unsigned>(p[-1] - '0') > limit % 10))))
         return hosq::detail::number_from_chars<T, true>(first, end, out);
       if constexpr (std::is_signed_v<T>) {
         if (negative && number != 0)
@@ -1038,17 +1041,11 @@ class FastReader
   template <class T, bool Into>
   HOSQ_COLD_NOINLINE auto read_number_fallback(const state_type& st,
                                                T& value) const -> bool {
-    auto& reader = const_cast<FastReader&>(*this);
-    auto& state = const_cast<state_type&>(st);
-    const DecodeContext<T, FastReader> ctx{value, reader, state};
-    auto scalar = ext::ScanScalar<FastReader>::resolved(ctx);
-    if constexpr (Into) {
-      ext::DecodeNumberIntoDefault<FastReader>{}.template operator()<T>(scalar,
-                                                                        ctx);
-    } else {
-      value = ext::DecodeNumberDefault<FastReader>{}.template operator()<T>(
-          scalar, ctx);
-    }
+    (void)ext::ScanScalar<FastReader>::resolved(*this, st);
+    if constexpr (Into)
+      ext::DecodeNumberIntoDefault<FastReader>::read(*this, st, value);
+    else
+      value = ext::DecodeNumberDefault<FastReader>::template read<T>(*this, st);
     return hosq::detail::reader_error(*this, st).is_ok();
   }
 
@@ -1756,8 +1753,11 @@ struct ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>> 
   template <class T, TryPhase Phase>
   HOSQ_ALWAYS_INLINE static auto resolved(
       const DecodeContext<T, Reader, Phase>& ctx) -> ScalarView {
-    const auto& reader = ctx.reader();
-    const auto& st = ctx.reader_state();
+    return resolved(ctx.reader(), ctx.reader_state());
+  }
+
+  HOSQ_ALWAYS_INLINE static auto resolved(const Reader& reader, const State& st)
+      -> ScalarView {
     auto& tok = reader.current_token(st);
 
     if (tok.type != TokenType::Scalar) [[unlikely]] {
@@ -1954,7 +1954,8 @@ struct DecodeSkipValue<
             c = (c == '"') | (bracket(c) << 1) | ((c == '\\') << 2);
           const auto word = std::bit_cast<uint64_t>(flags);
           if (word & (lanes << 2)) break;
-          const auto parity = ((word & lanes) * lanes) ^ -uint64_t(quoted);
+          const auto parity =
+              ((word & lanes) * lanes) ^ -static_cast<uint64_t>(quoted);
           const auto outside = (word >> 1) & lanes & ~parity;
           if (outside) return p + std::countr_zero(outside) / 8;
           quoted = (parity >> 56) & 1;

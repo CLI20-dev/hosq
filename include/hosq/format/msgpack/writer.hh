@@ -44,13 +44,6 @@ class Writer
  public:
   explicit Writer(std::string& output) : Base(output) {}
 
-  Writer(const Writer&) = delete;
-  Writer(Writer&&) = delete;
-  auto operator=(const Writer&) -> Writer& = delete;
-  auto operator=(Writer&&) -> Writer& = delete;
-
-  ~Writer() { flush(); }
-
   template <class Row>
   [[nodiscard]] auto contains_record_output(
       std::span<const Row> rows) const noexcept -> bool {
@@ -296,9 +289,8 @@ class Writer
       }
     }
     return write_extension(
-        value.type,
-        BytesView(::hosq::detail::byte_data(value.payload.data()),
-                  value.payload.size()));
+        value.type, BytesView(::hosq::detail::byte_data(value.payload.data()),
+                              value.payload.size()));
   }
 
  private:
@@ -352,7 +344,7 @@ class Writer
     std::size_t len = 0;
     if constexpr (std::is_signed_v<T>) {
       if (value < 0) {
-        const auto v = static_cast<std::int64_t>(value);
+        const auto v = static_cast<std::int64_t>(+value);
         if (v >= -32) {
           buf[0] = static_cast<char>(static_cast<unsigned char>(v));
           len = 1;
@@ -376,7 +368,7 @@ class Writer
         return len;
       }
     }
-    const auto v = static_cast<std::uint64_t>(value);
+    const auto v = static_cast<std::uint64_t>(+value);
     if (v <= 127) {
       buf[0] = static_cast<char>(v);
       len = 1;

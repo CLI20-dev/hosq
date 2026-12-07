@@ -43,9 +43,7 @@ namespace detail {
 
 template <class W>
 struct WriterErrorAccess {
-  static auto get(W& writer) -> ErrorState {
-    return {writer.error().code};
-  }
+  static auto get(W& writer) -> ErrorState { return {writer.error().code}; }
 };
 
 template <class W>
@@ -101,7 +99,9 @@ HOSQ_COLD_NOINLINE auto encode_at_failed(W& writer, Location&& location)
         writer, {ErrorCode::write_failed, offset,
                  "encoder returned false without reporting an error"});
   }
-  if constexpr (requires { writer.append_error_parent(std::forward<Location>(location)()); })
+  if constexpr (requires {
+                  writer.append_error_parent(std::forward<Location>(location)());
+                })
     writer.append_error_parent(std::forward<Location>(location)());
   return false;
 }

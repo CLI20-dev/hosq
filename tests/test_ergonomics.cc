@@ -50,7 +50,7 @@ TEST(Ergonomics, OptionalFieldDereferencesToOptional) {
   EXPECT_FALSE(*value.nickname);
   *value.nickname = "g";
   ASSERT_TRUE(value.nickname->has_value());
-  EXPECT_EQ(**value.nickname, "g");
+  EXPECT_EQ(*value.nickname, "g");
 }
 
 TEST(Ergonomics, MutationAndConstAccess) {
@@ -124,7 +124,7 @@ TEST(Ergonomics, FieldLookupFindsRequiredAndOptionalEntries) {
   *hosq::field<"name">(value) = "Ada";
   EXPECT_EQ(*value.id, 5U);
   ASSERT_TRUE(hosq::field<"nickname">(value)->has_value());
-  EXPECT_EQ(**hosq::field<"nickname">(value), "g");
+  EXPECT_EQ(*hosq::field<"nickname">(value), "g");
   EXPECT_EQ(hosq::field<"name">(value).key(), "name");
   static_assert(std::same_as<decltype(hosq::field<"id">(value)),
                              hosq::Field<"id", t::Uint64>&>);

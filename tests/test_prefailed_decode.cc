@@ -25,6 +25,8 @@ struct ResetErrorReader : hosq::json::SimpleReader {
   inline static unsigned next_calls = 0;
   inline static unsigned dispatch_calls = 0;
 
+  // This test exercises dispatch to a deliberately hidden base method.
+  // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
   void reset(state_type& state, input_type input) {
     ++reset_calls;
     hosq::json::SimpleReader::reset(state, input);
@@ -74,11 +76,12 @@ namespace t = hosq::types;
 constexpr Error original_error{.code = ErrorCode::validation_failed,
                                .offset = 73,
                                .detail = "original error before decode entry"};
-unsigned callback_calls = 0;
 
 struct ObserveValue {
+  static inline unsigned calls = 0;
+
   auto operator()(int value) const -> int {
-    ++callback_calls;
+    ++ObserveValue::calls;
     return value;
   }
 };
@@ -177,7 +180,7 @@ void check_prefailed(Value& value, Shape shape, Storage storage) {
     else
       storage(value) = 91;
     const auto before_storage = storage(value);
-    callback_calls = 0;
+    ObserveValue::calls = 0;
     reader.reset(state, wrong_token ? scalar_input : valid_input);
     ASSERT_TRUE(reader.error(state).is_ok());
     const bool member =
@@ -190,7 +193,7 @@ void check_prefailed(Value& value, Shape shape, Storage storage) {
     expect_original_error(Decoder<R>::decode_nested(value, reader, state));
     expect_original_error(reader.error(state));
     EXPECT_EQ(storage(value), before_storage);
-    EXPECT_EQ(callback_calls, 0u);
+    EXPECT_EQ(ObserveValue::calls, 0u);
     EXPECT_EQ(state.pos, before_position);
     expect_same_token(reader.current_token(state), before_token);
 
@@ -200,7 +203,7 @@ void check_prefailed(Value& value, Shape shape, Storage storage) {
     const auto result = Decoder<R>::decode_nested(value, reader, state);
     ASSERT_TRUE(result.is_ok()) << result.detail;
     EXPECT_TRUE(reader.error(state).is_ok());
-    EXPECT_EQ(callback_calls, 1u);
+    EXPECT_EQ(ObserveValue::calls, 1u);
     if constexpr (std::same_as<Stored, std::vector<int>>)
       EXPECT_EQ(storage(value), (std::vector<int>{7}));
     else
@@ -255,17 +258,17 @@ TYPED_TEST(PrefailedDecode, NewInputResetsErrorForReusableDecoderEntrypoints) {
     };
     EXPECT_EQ(decode(bad_input).code, ErrorCode::type_mismatch);
     *value.n = 91;
-    callback_calls = 0;
+    ObserveValue::calls = 0;
     const auto result = decode(good_input);
     ASSERT_TRUE(result.is_ok()) << result.detail;
     EXPECT_EQ(*value.n, 7);
-    EXPECT_EQ(callback_calls, 1u);
+    EXPECT_EQ(ObserveValue::calls, 1u);
   }
 }
 
 struct ProduceSeven {
   auto operator()() const -> int {
-    ++callback_calls;
+    ++ObserveValue::calls;
     return 7;
   }
 };
@@ -274,7 +277,7 @@ TEST(PrefailedDecodeDispatch, ReturnsBeforeCallingReaderDispatchHook) {
   using R = prefailed_decode_test::DispatchReader;
   Elem<step<ProduceSeven> | store::assign, noop_encoder> value;
   value.value() = 91;
-  callback_calls = 0;
+  ObserveValue::calls = 0;
   R reader;
   R::state_type state;
   reader.reset(state, "7");
@@ -285,7 +288,7 @@ TEST(PrefailedDecodeDispatch, ReturnsBeforeCallingReaderDispatchHook) {
   expect_original_error(Decoder<R>::decode_nested(value, reader, state));
   expect_original_error(reader.error(state));
   EXPECT_EQ(reader.dispatch_calls, 0u);
-  EXPECT_EQ(callback_calls, 0u);
+  EXPECT_EQ(ObserveValue::calls, 0u);
   EXPECT_EQ(value.value(), 91);
   EXPECT_EQ(state.pos, before_position);
   expect_same_token(reader.current_token(state), before_token);
@@ -295,7 +298,7 @@ TEST(PrefailedDecodeDispatch, ReturnsBeforeCallingReaderDispatchHook) {
   ASSERT_TRUE(reader.next_token(state));
   ASSERT_TRUE(Decoder<R>::decode_nested(value, reader, state).is_ok());
   EXPECT_EQ(reader.dispatch_calls, 1u);
-  EXPECT_EQ(callback_calls, 1u);
+  EXPECT_EQ(ObserveValue::calls, 1u);
   EXPECT_EQ(value.value(), 7);
 }
 
@@ -305,7 +308,7 @@ TEST(PrefailedDecodeDispatch, ResetErrorStopsEveryNewInputEntrypoint) {
   Decoder<R> decoder;
   auto check = [&](auto decode) -> auto {
     value.value() = 91;
-    callback_calls = 0;
+    ObserveValue::calls = 0;
     R::reset_calls = R::next_calls = R::dispatch_calls = 0;
     const auto error = decode();
     EXPECT_EQ(error.code, ErrorCode::invalid_utf8);
@@ -314,7 +317,7 @@ TEST(PrefailedDecodeDispatch, ResetErrorStopsEveryNewInputEntrypoint) {
     EXPECT_EQ(R::reset_calls, 1u);
     EXPECT_EQ(R::next_calls, 0u);
     EXPECT_EQ(R::dispatch_calls, 0u);
-    EXPECT_EQ(callback_calls, 0u);
+    EXPECT_EQ(ObserveValue::calls, 0u);
     EXPECT_EQ(value.value(), 91);
   };
   check([&]() -> auto { return decoder.decode(value, "7"); });

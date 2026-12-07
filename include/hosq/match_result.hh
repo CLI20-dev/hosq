@@ -35,7 +35,11 @@ struct MatchResult {
     return value_.has_value();
   }
 
-  [[nodiscard]] constexpr auto value() & -> value_type& { return value_.value(); }
+  // value() exposes std::optional's checked accessor, including
+  // bad_optional_access. NOLINTBEGIN(bugprone-unchecked-optional-access)
+  [[nodiscard]] constexpr auto value() & -> value_type& {
+    return value_.value();
+  }
 
   [[nodiscard]] constexpr auto value() const& -> const value_type& {
     return value_.value();
@@ -44,6 +48,8 @@ struct MatchResult {
   [[nodiscard]] constexpr auto value() && -> value_type&& {
     return std::move(value_).value();
   }
+
+  // NOLINTEND(bugprone-unchecked-optional-access)
 
   explicit constexpr operator bool() const { return matched(); }
 

@@ -194,8 +194,9 @@ TEST(Variant, NullableAndWideIntegerFallbackAndOptionalAlias) {
 
   OptAliased a;
   ASSERT_FALSE(parse<json::FastReader<>>(a, R"({"v":"ok"})"));
-  ASSERT_TRUE(a.val->has_value());
-  EXPECT_EQ(std::get<0>(a.val->value()), "ok");
+  const auto& selected = *a.val;
+  if (!selected) FAIL() << "expected a selected variant";
+  EXPECT_EQ(std::get<0>(*selected), "ok");
 
   OptAliased empty;
   ASSERT_FALSE(parse<json::FastReader<>>(empty, "{}"));

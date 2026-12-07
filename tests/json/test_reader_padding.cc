@@ -53,11 +53,13 @@ using PaddingWidths = ::testing::Types<
 TYPED_TEST_SUITE(ReaderPadding, PaddingWidths);
 
 TYPED_TEST(ReaderPadding, TokenAndErrorEquivalence) {
+  // Fixed seed keeps this regression corpus reproducible.
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 random(20260910);
   for (int i = 0; i < 5000; ++i) {
     const auto length = random() % 128;
     std::string text(length, ' ');
-    for (auto& c : text) c = char(random() % 256);
+    for (auto& c : text) c = static_cast<char>(random() % 256);
     text.append(TestFixture::padding, '\0');
     TestFixture::compare(std::string_view(text.data(), length));
   }
@@ -131,6 +133,8 @@ TYPED_TEST(ReaderPadding, PipelineAndScalarResolution) {
 
 TYPED_TEST(ReaderPadding, IntegerBoundaryAndOverflowEquivalence) {
   using P = typename TestFixture::P;
+  // Fixed seed keeps this regression corpus reproducible.
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937_64 rng(20260911);
   for (int i = 0; i < 5000; ++i) {
     std::string text = (i % 2 ? "-" : "") + std::to_string(rng());

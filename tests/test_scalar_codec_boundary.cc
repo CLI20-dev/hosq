@@ -51,6 +51,7 @@ class OpaqueReader {
       emitted_ = value.emitted;
     }
   };
+
   using state_type = ReaderState;
 
   void reset(state_type& state, input_type input) {

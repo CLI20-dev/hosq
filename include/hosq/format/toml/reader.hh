@@ -150,7 +150,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
  public:
   using detail::NativeReaderAccess::read_semantic;
 
-  struct ReaderState : detail::NativeState {
+  struct ReaderState : detail::DynamicNativeStateStorage {
     std::vector<Node> nodes;
     std::vector<Container> containers;
     std::vector<Member> members;

@@ -525,11 +525,12 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
                                                       std::index_sequence<I...>)
       -> char* {
     auto fields = ::hosq::detail::as_tuple(row);
-    return ((cur =
-                 append_record_member(cur, end, indent, std::get<I>(fields))) &&
-            ...)
-               ? cur
-               : nullptr;
+    auto append = [&](const auto& field) HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      cur = append_record_member(cur, end, indent, field);
+      return cur != nullptr;
+    };
+    (void)(append(std::get<I>(fields)) && ...);
+    return cur;
   }
 
   // The shortest binary64 spelling fits in 24 bytes, plus our real suffix.

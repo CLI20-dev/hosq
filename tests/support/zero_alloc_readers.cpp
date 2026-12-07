@@ -1,7 +1,7 @@
-#include <iostream>
 #include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <iostream>
 #include <new>
 #include <string>
 #include <string_view>
@@ -151,7 +151,8 @@ void exercise() {
   check(count_allocations(
             [&]() -> auto { error = parse<R>(partial, truncated); }) == 0,
         "malformed input allocated");
-  check(bool(error) && error.path.empty(), "expected malformed-input error");
+  check(error.has_error() && error.path.empty(),
+        "expected malformed-input error");
   // Positive control: snapshots on the dynamically backed Reader allocate.
   check(count_allocations([&]() -> auto { checkpoint<Dynamic>(bytes); }) > 0,
         "allocation counter did not see the dynamic frames");
@@ -203,7 +204,7 @@ void test_json() {
   check(count_allocations(
             [&]() -> auto { error = parse<Fixed>(partial, malformed); }) == 0,
         "JSON malformed input allocated");
-  check(bool(error) && error.path.empty(), "JSON malformed input result");
+  check(error.has_error() && error.path.empty(), "JSON malformed input result");
   check(count_allocations([&]() -> auto {
           error = parse<json::ZeroAllocReader<1>>(partial, valid);
         }) == 0,
@@ -213,7 +214,8 @@ void test_json() {
 
 void test_special_cbor() {
   constexpr std::array<char, 8> indefinite{
-      char(0xbf), char(0x65), 'c', 'h', 'i', 'l', 'd', char(0xff)};
+      static_cast<char>(0xbf), static_cast<char>(0x65), 'c', 'h', 'i', 'l', 'd',
+      static_cast<char>(0xff)};
   Error error{};
   Document value;
   check(count_allocations([&]() -> auto {
@@ -221,7 +223,7 @@ void test_special_cbor() {
               value, std::string_view(indefinite.data(), indefinite.size()));
         }) == 0,
         "CBOR indefinite map failure allocated");
-  check(bool(error), "odd indefinite map must fail");
+  check(error.has_error(), "odd indefinite map must fail");
   cbor::ZeroAllocReader<4> reader;
   decltype(reader)::state_type state;
   constexpr std::string_view max_array = "\x9b\xff\xff\xff\xff\xff\xff\xff\xff";
@@ -235,21 +237,23 @@ void test_special_cbor() {
 
 }  // namespace
 
-auto main() -> int try {
-  static_assert(sizeof(hosq::detail::PackedCountedFrame) == 8);
-  exercise<hosq::msgpack::Reader<8, hosq::FrameStorage::fixed>,
-           hosq::msgpack::ZeroAllocReader<1>, hosq::msgpack::Reader<8>,
-           hosq::msgpack::Writer<>>();
-  exercise<hosq::cbor::ZeroAllocReader<8>, hosq::cbor::ZeroAllocReader<1>,
-           hosq::cbor::Reader<8>, hosq::cbor::Writer<>>();
-  exercise<hosq::bson::ZeroAllocReader<8>, hosq::bson::ZeroAllocReader<1>,
-           hosq::bson::Reader<8>, hosq::bson::Writer<>>();
-  exercise<hosq::flexbuffers::ZeroAllocReader<8>,
-           hosq::flexbuffers::ZeroAllocReader<1>, hosq::flexbuffers::Reader<8>,
-           hosq::flexbuffers::Writer<>>();
-  test_special_cbor();
-  test_json();
-} catch (const std::exception& failure) {
-  std::cerr << failure.what() << '\n';
-  return 1;
+auto main() -> int {
+  try {
+    static_assert(sizeof(hosq::detail::PackedCountedFrame) == 8);
+    exercise<hosq::msgpack::Reader<8, hosq::FrameStorage::fixed>,
+             hosq::msgpack::ZeroAllocReader<1>, hosq::msgpack::Reader<8>,
+             hosq::msgpack::Writer<>>();
+    exercise<hosq::cbor::ZeroAllocReader<8>, hosq::cbor::ZeroAllocReader<1>,
+             hosq::cbor::Reader<8>, hosq::cbor::Writer<>>();
+    exercise<hosq::bson::ZeroAllocReader<8>, hosq::bson::ZeroAllocReader<1>,
+             hosq::bson::Reader<8>, hosq::bson::Writer<>>();
+    exercise<hosq::flexbuffers::ZeroAllocReader<8>,
+             hosq::flexbuffers::ZeroAllocReader<1>, hosq::flexbuffers::Reader<8>,
+             hosq::flexbuffers::Writer<>>();
+    test_special_cbor();
+    test_json();
+  } catch (const std::exception& failure) {
+    std::cerr << failure.what() << '\n';
+    return 1;
+  }
 }

@@ -27,9 +27,8 @@ struct StringLiteral {
    * @param str Null-terminated string literal of length N.
    */
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays, modernize-avoid-c-arrays)
-  consteval StringLiteral(const char (&str)[N]) noexcept {
-    value = std::to_array(str);
-  }
+  explicit(false) consteval StringLiteral(const char (&str)[N]) noexcept
+      : value(std::to_array(str)) {}
 
   /**
    * @brief Returns the string length excluding the null terminator.

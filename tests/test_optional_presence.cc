@@ -49,7 +49,7 @@ void check_optional_presence() {
   auto present_wire = wire<W>(present);
   ASSERT_TRUE(decoder.decode_document(value, present_wire).is_ok());
   ASSERT_TRUE(*value.nickname);
-  EXPECT_EQ(value.nickname->value(), "a\nb");
+  EXPECT_EQ(*value.nickname, "a\nb");
 
   struct IdOnly {
     hosq::Field<"id", t::Uint64> id;
@@ -59,7 +59,7 @@ void check_optional_presence() {
   auto id_wire = wire<W>(id_only);
   ASSERT_TRUE(decoder.decode_document(value, id_wire).is_ok());
   ASSERT_TRUE(*value.nickname);
-  EXPECT_EQ(value.nickname->value(), "a\nb");
+  EXPECT_EQ(*value.nickname, "a\nb");
   *value.nil = nullptr;
   EXPECT_EQ(wire<json::CompactWriter<>>(value),
             R"({"id":7,"nickname":"a\nb","nil":null})");
@@ -86,7 +86,7 @@ void check_optional_presence() {
   value.nickname->reset();
   ASSERT_TRUE(decoder.decode_document(value, present_wire).is_ok());
   ASSERT_TRUE(*value.nickname);
-  EXPECT_TRUE(value.nickname->value().empty());
+  EXPECT_EQ(*value.nickname, "");
   EXPECT_EQ(*value.id, 7U);
   EXPECT_EQ(wire<json::CompactWriter<>>(value),
             R"({"id":7,"nickname":"","nil":null})");
@@ -120,8 +120,9 @@ TEST(OptionalPresence,
       R"({"rows":[{"id":1,"nickname":"a\nb","nil":null},{"id":2,"nickname":"","nil":null}]})";
   ASSERT_TRUE(decoder.decode_document(value, input).is_ok());
   ASSERT_TRUE(decoder.decode_document(value, "{}").is_ok());
-  ASSERT_TRUE(value.rows->has_value());
-  ASSERT_EQ(value.rows->value().size(), 2U);
+  const auto& rows = *value.rows;
+  if (!rows) FAIL() << "expected decoded rows";
+  ASSERT_EQ(rows->size(), 2U);
 
   const auto msgpack = wire<msgpack::Writer<>>(value);
   NestedRows from_msgpack;
@@ -144,8 +145,8 @@ TEST(OptionalPresence,
   // Clear the field explicitly before decoding a subsequent document.
   value.rows->reset();
   ASSERT_TRUE(decoder.decode_document(value, R"({"rows":[]})").is_ok());
-  ASSERT_TRUE(value.rows->has_value());
-  EXPECT_TRUE(value.rows->value().empty());
+  if (!rows) FAIL() << "expected decoded rows";
+  EXPECT_TRUE(rows->empty());
   EXPECT_EQ(wire<json::CompactWriter<>>(value), R"({"rows":[]})");
 }
 

@@ -59,7 +59,8 @@ constexpr auto as_tuple(const T& t) {
  */
 struct Any {
   template <class U>
-  operator U();
+  // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor)
+  explicit(false) operator U();
 };
 
 /**
