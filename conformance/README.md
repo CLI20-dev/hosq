@@ -33,11 +33,11 @@ every marked invalid input.
 
 ## Editing matrix cases
 
-Add one JSON file per case, using its `id` as the filename:
+Add one source file per case, using its ID as the filename stem:
 
 - `matrix/cases/valid/<id>.json` holds a schema and a value to round-trip.
 - `matrix/cases/schema-invalid/<id>.json` holds a value and the `target_case` whose schema must reject it.
-- `matrix/cases/wire-invalid/<format>/<id>.json` identifies the upstream input to reject. For a handcrafted input, set `source_file` to `handcrafted` and supply the bytes in `hex`.
+- `matrix/cases/wire-invalid/<format>/<id>.<format>` holds the exact bytes to reject. Edit the malformed text or binary directly. For a pinned upstream input, use `<id>.source.json` to identify the original file or BSON corpus entry. The generator copies its bytes into the fixture for that format.
 
 From the repository root, regenerate fixtures after editing a case or updating a pinned corpus:
 
