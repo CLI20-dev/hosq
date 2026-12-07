@@ -20,6 +20,38 @@
 #include "hosq/pipeline/encode.hh"
 #include "hosq/scalar_codec.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
+namespace hosq::decode::detail {
+
+template <hosq::detail::ElemT E>
+struct TypedArrayImpl;
+template <hosq::detail::ElemT K, hosq::detail::ElemT V>
+struct TypedMappingImpl;
+template <hosq::detail::ElemT E>
+struct TypedOptionalImpl;
+
+}  // namespace hosq::decode::detail
+
+namespace hosq::decode {
+
+/// Value-returning strict container pipelines; append store::assign/once as
+/// needed.
+template <hosq::detail::ElemT E>
+inline constexpr auto array = step<detail::TypedArrayImpl<E>>;
+template <hosq::detail::ElemT K, hosq::detail::ElemT V>
+inline constexpr auto mapping = step<detail::TypedMappingImpl<K, V>>;
+template <hosq::detail::ElemT E>
+inline constexpr auto optional = step<detail::TypedOptionalImpl<E>>;
+
+}  // namespace hosq::decode
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
 namespace hosq::detail {
 
 template <class T>
@@ -345,19 +377,6 @@ struct TypedOptionalImpl {
 };
 
 }  // namespace hosq::decode::detail
-
-namespace hosq::decode {
-
-/// Value-returning strict container pipelines; append store::assign/once as
-/// needed.
-template <hosq::detail::ElemT E>
-inline constexpr auto array = step<detail::TypedArrayImpl<E>>;
-template <hosq::detail::ElemT K, hosq::detail::ElemT V>
-inline constexpr auto mapping = step<detail::TypedMappingImpl<K, V>>;
-template <hosq::detail::ElemT E>
-inline constexpr auto optional = step<detail::TypedOptionalImpl<E>>;
-
-}  // namespace hosq::decode
 
 namespace hosq::encode::detail {
 

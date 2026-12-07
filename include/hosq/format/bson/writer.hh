@@ -15,6 +15,10 @@
 #include "hosq/format/bson/detail/array_index.hh"
 #include "hosq/string_literal.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq::bson {
 
 template <std::size_t MaxDepth = 64, std::size_t MaxOutput = 0x7fffffffULL>
@@ -49,826 +53,129 @@ class Writer
   };
 
  public:
-  explicit Writer(std::string& output) : Base(output) {}
+  explicit Writer(std::string& output);
 
   template <class Row>
   [[nodiscard]] auto contains_record_output(
-      std::span<const Row> rows) const noexcept -> bool {
-    return ::hosq::detail::record_encode::rows_contain_output(this->output_,
-                                                              rows);
-  }
+      std::span<const Row> rows) const noexcept -> bool;
 
   template <class Row>
     requires(::hosq::detail::record_encode::is_record<Writer, Row, true>())
-  void write_records(std::span<const Row> rows) {
-    if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
-    if constexpr (MaxOutput == 0x7fffffffULL) {
-      if (::hosq::detail::record_encode::starts_with_long_text(rows) &&
-          !contains_record_output(rows)) {
-        reserve_for_record_array(rows);
-        if (try_append_rows_in_reserved_output(rows)) {
-          (void)::hosq::detail::encode_token(*this, TokenType::ArrayEnd);
-          return;
-        }
-      }
-    }
-    std::size_t index = 0;
-    for (const auto& row : rows) {
-      if (!try_stage_record(row) &&
-          !hosq::encode_at(
-              *this, [&]() -> auto { return PathSegment::element(index); },
-              [&]() -> auto {
-                return ::hosq::detail::encode_native_value(row, *this);
-              }))
-        return;
-      ++index;
-    }
-    (void)::hosq::detail::encode_token(*this, TokenType::ArrayEnd);
-  }
+  void write_records(std::span<const Row> rows);
 
-  auto check_string_size(std::size_t n) -> bool {
-    if (n >= 0x7fffffffULL || n > MaxOutput)
-      return fail_flushed(ErrorCode::output_too_large,
-                          "BSON string length exceeds int32/output limit");
-    if (depth_ == 0)
-      return fail_flushed(ErrorCode::unsupported_type,
-                          "BSON root must be a document");
-    return true;
-  }
+  auto check_string_size(std::size_t n) -> bool;
 
-  auto write_string(std::string_view value) -> bool {
-    if (!this->ready() || !this->valid_string(value)) return false;
-    if (depth_ != 0 && frames_[depth_ - 1].state == FrameState::key) {
-      if (value.find('\0') != std::string_view::npos)
-        return fail_flushed(ErrorCode::invalid_token,
-                            "BSON key cannot contain NUL");
-      dynamic_key_.assign(value.data(), value.size());
-      frames_[depth_ - 1].state = FrameState::dynamic_value;
-      return true;
-    }
-    if (this->aliases_output(value)) [[unlikely]] {
-      const std::string copy(value);
-      return prefix(2) &&
-             put_le32(static_cast<std::uint32_t>(copy.size() + 1)) &&
-             put_bytes(copy.data(), copy.size()) && put_byte(0) && after_value();
-    }
-    return prefix(2) && put_le32(static_cast<std::uint32_t>(value.size() + 1)) &&
-           put_bytes(value.data(), value.size()) && put_byte(0) && after_value();
-  }
+  auto write_string(std::string_view value) -> bool;
 
   template <StringLiteral Name>
-  HOSQ_ALWAYS_INLINE auto write_const_key() -> bool {
-    constexpr auto view = Name.view();
-    if (!this->ready() || !check_string_size(view.size())) return false;
-    if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
-      return fail_flushed(ErrorCode::invalid_utf8,
-                          "writer string must be valid UTF-8");
-    }
-    if constexpr (view.find('\0') != std::string_view::npos) {
-      return fail_flushed(ErrorCode::invalid_token,
-                          "BSON key cannot contain NUL");
-    }
-    if (depth_ != 0 && frames_[depth_ - 1].state == FrameState::key) {
-      // The type marker is not known until the value arrives. Populate the
-      // constant cstring in unused staging space now; do not publish the
-      // prefix or change its logical output position until prefix() succeeds.
-      if constexpr (view.size() <= 62) {
-        if (view.size() + 2 <= buf_.size() - buf_len_) {
-          auto* dst = buf_.data() + buf_len_;
-          if constexpr (!view.empty())
-            std::memcpy(dst + 1, view.data(), view.size());
-          dst[1 + view.size()] = 0;
-        }
-      }
-      frames_[depth_ - 1].key_data = view.data();
-      frames_[depth_ - 1].index_or_length = view.size();
-      frames_[depth_ - 1].state = FrameState::static_value;
-      return true;
-    }
-    return prefix(2) && put_le32(static_cast<std::uint32_t>(view.size() + 1)) &&
-           put_bytes(view.data(), view.size()) && put_byte(0) && after_value();
-  }
+  HOSQ_ALWAYS_INLINE auto write_const_key() -> bool;
 
   template <std::integral T>
     requires(!std::same_as<T, bool>)
-  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
-    if (!this->ready()) return false;
-    if constexpr (sizeof(T) > 8)
-      return fail_flushed(ErrorCode::unsupported_type,
-                          "BSON integers wider than 64 bits are unsupported");
-    if constexpr (!std::is_signed_v<T>) {
-      if (static_cast<std::uint64_t>(value) >
-          static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
-        return fail_flushed(ErrorCode::out_of_range,
-                            "BSON has no uint64 number representation");
-    }
-    const auto v = static_cast<std::int64_t>(value);
-    const bool wide =
-        sizeof(T) > 4 || v > std::numeric_limits<std::int32_t>::max();
-    return prefix(wide ? 0x12 : 0x10) &&
-           (wide ? put_le64(static_cast<std::uint64_t>(v))
-                 : put_le32(static_cast<std::uint32_t>(v))) &&
-           after_value();
-  }
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool;
 
   template <std::floating_point T>
-  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool {
-    double converted{};
-    if (!this->ready()) return false;
-    if (!this->binary_double(value, converted)) {
-      flush();
-      return false;
-    }
-    return prefix(1) && put_le64(std::bit_cast<std::uint64_t>(converted)) &&
-           after_value();
-  }
+  HOSQ_ALWAYS_INLINE auto write_number(T value) -> bool;
 
   // Fuse short binary64 arrays into staging without changing error/partial
   // output behavior: before any mutation, prove that the whole array and
   // its parent prefix fit. Boundary cases use the normal writer.
   template <class T>
     requires(std::same_as<T, double> || std::same_as<T, float>)
-  auto try_write_real_array(std::span<const T> values) -> bool {
-    if (depth_ == 0 || depth_ >= MaxDepth || values.size() > 100) return false;
-    const auto& f = frames_[depth_ - 1];
-    if (f.state != FrameState::static_value || f.index_or_length > 62)
-      return false;
-    const auto body = indexed_bytes<T>(values.size());
-    const auto total = body + 2 + f.index_or_length;
-    const auto limit = std::min(MaxOutput, this->output_.max_size());
-    if (total > buf_.size() - buf_len_ || logical_size() > limit ||
-        total > limit - logical_size())
-      return false;
-    if (!this->ready()) return true;
-    auto* dst = buf_.data() + buf_len_;
-    *dst++ = 4;
-    dst += f.index_or_length + 1;  // write_const_key already staged the name.
-    write_fixed_payload(dst, values);
-    buf_len_ += total;
-    (void)after_value();
-    return true;
-  }
+  auto try_write_real_array(std::span<const T> values) -> bool;
 
   template <std::integral T>
     requires(!std::same_as<T, bool> && sizeof(T) <= 8)
-  HOSQ_ALWAYS_INLINE auto write_number_array(std::span<const T> values) -> bool {
-    if (!this->ready()) [[unlikely]]
-      return false;
-    if (depth_ >= MaxDepth) [[unlikely]]
-      return fail_flushed(ErrorCode::depth_limit_exceeded, "BSON writer depth");
-    if (depth_ == 0) [[unlikely]]
-      return fail_flushed(ErrorCode::unsupported_type,
-                          "BSON root must be one document");
-    if (!prefix(4)) return false;
-    if constexpr (std::signed_integral<T>) {
-      // Signed destinations choose one wire width at compile time. Short
-      // arrays can be staged in place with a single checked span.
-      if (try_write_indexed_signed_array(values)) return after_value();
-    }
-    const auto start = logical_size();
-    if (!put_le32(0)) return false;
-    constexpr bool wide_type = sizeof(T) > 4;
-    for (std::size_t i = 0; i < values.size(); ++i) {
-      const T value = values[i];
-      if constexpr (!std::is_signed_v<T>) {
-        if (static_cast<std::uint64_t>(value) >
-            static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
-          return fail_flushed(ErrorCode::out_of_range,
-                              "BSON has no uint64 number representation");
-      }
-      const auto v = static_cast<std::int64_t>(value);
-      const bool wide =
-          wide_type || v > std::numeric_limits<std::int32_t>::max();
-      const unsigned marker = wide ? 0x12 : 0x10;
-      std::array<char, 36> tmp{};
-      std::size_t klen = 0;
-      tmp[0] = static_cast<char>(marker);
-      if (i < array_index::kTable.size()) [[likely]] {
-        const auto& e = array_index::kTable[i];
-        klen = static_cast<std::size_t>(e.len) + 1;
-        std::memcpy(tmp.data() + 1, e.text.data(), klen);
-      } else {
-        const auto res = std::to_chars(tmp.data() + 1, tmp.data() + 24, i);
-        *res.ptr = '\0';
-        klen = static_cast<std::size_t>(res.ptr - (tmp.data() + 1)) + 1;
-      }
-      if (wide) {
-        store_le64(tmp.data() + 1 + klen, static_cast<std::uint64_t>(v));
-        if (!put_bytes(tmp.data(), 1 + klen + 8)) return false;
-      } else {
-        store_le32(tmp.data() + 1 + klen, static_cast<std::uint32_t>(v));
-        if (!put_bytes(tmp.data(), 1 + klen + 4)) return false;
-      }
-    }
-    if (!put_byte(0)) return false;
-    const auto length = logical_size() - start;
-    if (length > 0x7fffffffULL)
-      return fail_flushed(ErrorCode::output_too_large,
-                          "BSON document length exceeds int32");
-    std::array<char, 4> len_bytes{};
-    store_le32(len_bytes.data(), static_cast<std::uint32_t>(length));
-    if (start >= this->output_.size()) {
-      std::memcpy(buf_.data() + (start - this->output_.size()), len_bytes.data(),
-                  4);
-    } else if (start + 4 <= this->output_.size()) {
-      std::memcpy(this->output_.data() + start, len_bytes.data(), 4);
-    } else {
-      flush();
-      std::memcpy(this->output_.data() + start, len_bytes.data(), 4);
-    }
-    return after_value();
-  }
+  HOSQ_ALWAYS_INLINE auto write_number_array(std::span<const T> values) -> bool;
 
-  HOSQ_ALWAYS_INLINE auto write_boolean(bool value) -> bool {
-    return this->ready() && prefix(8) && put_byte(value ? 1 : 0) &&
-           after_value();
-  }
+  HOSQ_ALWAYS_INLINE auto write_boolean(bool value) -> bool;
 
-  auto write_null() -> bool {
-    return this->ready() && prefix(10) && after_value();
-  }
+  auto write_null() -> bool;
 
-  auto write_semantic(const InstantValue& value) -> bool {
-    if (!this->ready()) return false;
-    std::int64_t milliseconds = 0;
-    if (!::hosq::detail::instant_to_milliseconds(value, milliseconds))
-      return fail_flushed(ErrorCode::out_of_range,
-                          "BSON datetime requires exact int64 milliseconds");
-    return prefix(0x09) && put_le64(static_cast<std::uint64_t>(milliseconds)) &&
-           after_value();
-  }
+  auto write_semantic(const InstantValue& value) -> bool;
 
-  auto write_semantic(const Decimal128Value& value) -> bool {
-    return this->ready() && prefix(0x13) &&
-           put_bytes(::hosq::detail::char_data(value.bytes.data()),
-                     value.bytes.size()) &&
-           after_value();
-  }
+  auto write_semantic(const Decimal128Value& value) -> bool;
 
-  auto write_semantic(const ObjectIdValue& value) -> bool {
-    return this->ready() && prefix(0x07) &&
-           put_bytes(::hosq::detail::char_data(value.bytes.data()),
-                     value.bytes.size()) &&
-           after_value();
-  }
+  auto write_semantic(const ObjectIdValue& value) -> bool;
 
-  auto write_semantic(const BsonTimestampValue& value) -> bool {
-    return this->ready() && prefix(0x11) && put_le32(value.increment) &&
-           put_le32(value.seconds) && after_value();
-  }
+  auto write_semantic(const BsonTimestampValue& value) -> bool;
 
-  auto write_binary(BytesView value) -> bool { return write_binary(value, 0); }
+  auto write_binary(BytesView value) -> bool;
 
-  auto write_binary(BytesView value, std::uint8_t subtype) -> bool {
-    if (!this->ready()) return false;
-    if (subtype > 9 && subtype < 128)
-      return fail_flushed(ErrorCode::invalid_type_marker,
-                          "reserved BSON binary subtype");
-    const std::size_t extra = subtype == 2 ? 4 : 0;
-    if (value.size() > 0x7fffffffULL - extra || value.size() > MaxOutput)
-      return fail_flushed(ErrorCode::output_too_large,
-                          "BSON binary length exceeds int32/output limit");
-    const auto sv = value.as_string_view();
-    if (this->aliases_output(sv)) [[unlikely]] {
-      const std::string copy(sv);
-      return prefix(5) &&
-             put_le32(static_cast<std::uint32_t>(copy.size() + extra)) &&
-             put_byte(subtype) &&
-             (subtype != 2 ||
-              put_le32(static_cast<std::uint32_t>(copy.size()))) &&
-             put_bytes(copy.data(), copy.size()) && after_value();
-    }
-    return prefix(5) &&
-           put_le32(static_cast<std::uint32_t>(sv.size() + extra)) &&
-           put_byte(subtype) &&
-           (subtype != 2 || put_le32(static_cast<std::uint32_t>(sv.size()))) &&
-           put_bytes(sv.data(), sv.size()) && after_value();
-  }
+  auto write_binary(BytesView value, std::uint8_t subtype) -> bool;
 
  private:
   friend SemanticBase;
 
-  void write_structure(TokenType type) {
-    if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
-      if (depth_ >= MaxDepth) {
-        (void)fail_flushed(ErrorCode::depth_limit_exceeded, "BSON writer depth");
-        return;
-      }
-      const bool array = type == TokenType::ArrayBegin;
-      if (depth_ == 0) {
-        if (root_ || array) {
-          (void)fail_flushed(ErrorCode::unsupported_type,
-                             "BSON root must be one document");
-          return;
-        }
-      } else if (!prefix(array ? 4 : 3))
-        return;
-      const auto start = logical_size();
-      if (!put_le32(0)) return;
-      auto& f = frames_[depth_++];
-      f.state = array ? FrameState::array : FrameState::key;
-      f.start = start;
-      f.index_or_length = 0;
-      return;
-    }
-    if (type == TokenType::ObjectEnd || type == TokenType::ArrayEnd) {
-      const bool array = type == TokenType::ArrayEnd;
-      if (depth_ == 0 || frames_[depth_ - 1].state !=
-                             (array ? FrameState::array : FrameState::key)) {
-        (void)fail_flushed(ErrorCode::invalid_state,
-                           "mismatched or incomplete BSON container");
-        return;
-      }
-      if (!put_byte(0)) return;
-      const auto start = frames_[depth_ - 1].start;
-      const auto length = logical_size() - start;
-      if (length > 0x7fffffffULL) {
-        (void)fail_flushed(ErrorCode::output_too_large,
-                           "BSON document length exceeds int32");
-        return;
-      }
-      const auto len32 = static_cast<std::uint32_t>(length);
-      std::array<char, 4> len_bytes{};
-      store_le32(len_bytes.data(), len32);
-      if (start >= this->output_.size()) {
-        std::memcpy(buf_.data() + (start - this->output_.size()),
-                    len_bytes.data(), 4);
-      } else if (start + 4 <= this->output_.size()) {
-        std::memcpy(this->output_.data() + start, len_bytes.data(), 4);
-      } else {
-        flush();
-        std::memcpy(this->output_.data() + start, len_bytes.data(), 4);
-      }
-      --depth_;
-      (void)after_value();
-      return;
-    }
-    if (type == TokenType::End) {
-      if (!root_ || depth_ != 0) {
-        (void)fail_flushed(ErrorCode::invalid_state, "unfinished BSON document");
-        return;
-      }
-      flush();
-      this->finished_ = true;
-      return;
-    }
-    (void)fail_flushed(ErrorCode::invalid_token, "unexpected BSON writer token");
-  }
+  void write_structure(TokenType type);
 
  private:
   // Each BSON array element stores a marker, a NUL, and its decimal index.
   // Account for whole digit bands rather than visiting array elements.
   static auto add_indices(std::size_t& bytes, std::size_t n,
-                          std::size_t payload) noexcept -> bool {
-    constexpr std::size_t kLimit = 0x7fffffffULL;
-    const auto add_repeated = [&](std::size_t count, std::size_t width) -> auto {
-      if (count > (kLimit - bytes) / width) return false;
-      bytes += count * width;
-      return true;
-    };
-    if (!add_repeated(n, 3 + payload)) return false;
-    for (std::size_t threshold = 10; threshold < n;) {
-      if (!add_repeated(n - threshold, 1)) return false;
-      if (threshold > kLimit / 10) break;
-      threshold *= 10;
-    }
-    return true;
-  }
+                          std::size_t payload) noexcept -> bool;
 
-  static auto add_size(std::size_t& bytes, std::size_t amount) noexcept -> bool {
-    if (amount > 0x7fffffffULL - bytes) return false;
-    bytes += amount;
-    return true;
-  }
+  static auto add_size(std::size_t& bytes, std::size_t amount) noexcept -> bool;
 
   template <class T>
   static auto add_record_value_size(std::size_t& bytes, const T& v) noexcept
-      -> bool {
-    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
-      return v && add_record_value_size(bytes, *v);
-    } else if constexpr (std::same_as<T, std::string>) {
-      return add_size(bytes, 5) && add_size(bytes, v.size());
-    } else if constexpr (std::same_as<T, bool>) {
-      return add_size(bytes, 1);
-    } else if constexpr (std::signed_integral<T> ||
-                         (std::unsigned_integral<T> && sizeof(T) != 4)) {
-      return sizeof(T) <= 8 && add_size(bytes, sizeof(T) > 4 ? 8 : 4);
-    } else if constexpr (std::same_as<T, float> || std::same_as<T, double>) {
-      return add_size(bytes, 8);
-    } else if constexpr (requires {
-                           typename T::value_type;
-                           v.size();
-                         }) {
-      using E = typename T::value_type;
-      if constexpr (std::signed_integral<E> && sizeof(E) <= 8)
-        return add_size(bytes, 5) &&
-               add_indices(bytes, v.size(), sizeof(E) > 4 ? 8 : 4);
-      if constexpr (std::same_as<E, float> || std::same_as<E, double>)
-        return add_size(bytes, 5) && add_indices(bytes, v.size(), 8);
-      return false;
-    } else {
-      // E.g. uint32 changes its BSON width depending on its value.
-      return false;
-    }
-  }
+      -> bool;
 
   template <class F>
   static auto add_record_field_size(std::size_t& bytes, const F& f) noexcept
-      -> bool {
-    using Field = std::remove_cvref_t<F>;
-    if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value)
-      if (!(*f).has_value()) return true;
-    return add_size(bytes, 2 + Field::key_literal.view().size()) &&
-           add_record_value_size(bytes, *f);
-  }
+      -> bool;
 
   template <class Row>
-  [[gnu::noinline]] void reserve_for_record_array(std::span<const Row> rows) {
-    auto bytes = logical_size();
-    // Include imminent terminators. Other members of enclosing documents
-    // may still grow the output normally.
-    if (!add_size(bytes, depth_) || !add_indices(bytes, rows.size(), 5)) return;
-    for (const auto& row : rows) {
-      const auto fields = ::hosq::detail::as_tuple(row);
-      if (!std::apply(
-              [&](const auto&... f) -> auto {
-                return (add_record_field_size(bytes, f) && ...);
-              },
-              fields))
-        return;
-    }
-    if (bytes <= this->output_.capacity() || bytes > this->output_.max_size())
-      return;
-#if defined(__cpp_exceptions)
-    try {
-#endif
-      this->output_.reserve(bytes);
-#if defined(__cpp_exceptions)
-    } catch (const std::bad_alloc&) {
-      // Reservation is optional. Let the ordinary writer preserve error
-      // ordering and succeed when a smaller incremental allocation suffices.
-      return;
-    }
-#endif
-  }
+  [[gnu::noinline]] void reserve_for_record_array(std::span<const Row> rows);
 
   template <class T>
   static HOSQ_ALWAYS_INLINE auto append_record_value(char* marker, char* cur,
                                                      const char* end, const T& v)
-      -> char* {
-    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
-      return v ? append_record_value(marker, cur, end, *v) : nullptr;
-    } else if constexpr (std::same_as<T, std::string>) {
-      if (v.size() > static_cast<std::size_t>(end - cur) - 5) return nullptr;
-      auto* const body = cur + 4;
-#if (defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE
-      if (v.size() >= 1024 && v.size() <= 8192) {
-        if (!::hosq::detail::copy_valid_long_binary_utf8(v, body))
-          return nullptr;
-        body[v.size()] = 0;
-      } else
-#endif
-      {
-        if (::hosq::detail::invalid_utf8_offset(v) != v.size()) return nullptr;
-        std::memcpy(body, v.c_str(), v.size() + 1);
-      }
-      *marker = 2;
-      store_le32(cur, static_cast<std::uint32_t>(v.size() + 1));
-      return body + v.size() + 1;
-    } else if constexpr (std::same_as<T, bool>) {
-      *marker = 8;
-      *cur++ = v;
-      return cur;
-    } else if constexpr (std::integral<T> && sizeof(T) <= 8) {
-      if constexpr (std::unsigned_integral<T> && sizeof(T) == 8)
-        if (v > std::numeric_limits<std::int64_t>::max()) return nullptr;
-      if (sizeof(T) > 4 || (std::unsigned_integral<T> &&
-                            v > std::numeric_limits<std::int32_t>::max())) {
-        *marker = 18;
-        store_le64(cur, static_cast<std::uint64_t>(v));
-        return cur + 8;
-      }
-      *marker = 16;
-      store_le32(cur, static_cast<std::uint32_t>(v));
-      return cur + 4;
-    } else if constexpr (std::same_as<T, double> || std::same_as<T, float>) {
-      *marker = 1;
-      store_le64(cur, std::bit_cast<std::uint64_t>(static_cast<double>(v)));
-      return cur + 8;
-    } else if constexpr (requires {
-                           typename T::value_type;
-                           v.data();
-                           v.size();
-                         }) {
-      using E = typename T::value_type;
-      if constexpr ((std::signed_integral<E> && sizeof(E) <= 8) ||
-                    std::same_as<E, float> || std::same_as<E, double>) {
-        if (v.size() > array_index::kTable.size()) return nullptr;
-        const auto n = indexed_bytes<E>(v.size());
-        if (n > static_cast<std::size_t>(end - cur)) return nullptr;
-        *marker = 4;
-        write_fixed_payload(cur, std::span<const E>(v));
-        return cur + n;
-      }
-      return nullptr;
-    } else
-      return nullptr;
-  }
+      -> char*;
 
   template <class F>
   static HOSQ_ALWAYS_INLINE auto append_record_member(char* cur, const char* end,
-                                                      const F& f) -> char* {
-    using Field = std::remove_cvref_t<F>;
-    constexpr auto key = Field::key_literal.view();
-    if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value)
-      if (!(*f).has_value()) return cur;
-    if constexpr (key.find('\0') != key.npos ||
-                  ::hosq::detail::invalid_utf8_offset(key) != key.size())
-      return nullptr;
-    if (static_cast<std::size_t>(end - cur) < key.size() + 10) return nullptr;
-    std::memcpy(cur + 1, key.data(), key.size());
-    cur[key.size() + 1] = '\0';
-    return append_record_value(cur, cur + 2 + key.size(), end, *f);
-  }
+                                                      const F& f) -> char*;
 
   template <class Row>
   static auto append_record(char* cur, const char* end, std::size_t index,
-                            const Row& row) -> char* {
-    if (index >= array_index::kTable.size() || end - cur < 16) return nullptr;
-    const auto& key = array_index::kTable[index];
-    *cur++ = 3;
-    std::memcpy(cur, key.text.data(), key.len + 1);
-    cur += key.len + 1;
-    auto* size = cur;
-    cur += 4;
-    --end;  // BSON record terminator.
-    const auto fields = ::hosq::detail::as_tuple(row);
-    if (!std::apply(
-            [&](const auto&... f) -> auto {
-              auto append = [&](const auto& item)
-                                HOSQ_ALWAYS_INLINE_ATTR -> bool {
-                cur = append_record_member(cur, end, item);
-                return cur != nullptr;
-              };
-              return (append(f) && ...);
-            },
-            fields))
-      return nullptr;
-    *cur++ = 0;
-    store_le32(size, static_cast<std::uint32_t>(cur - size));
-    return cur;
-  }
+                            const Row& row) -> char*;
 
   // Publish only complete records. The ordinary writer still owns the
   // output prefix and diagnostics when any field declines the fast path.
   template <class Row>
-  auto try_stage_record(const Row& row) -> bool {
-    if (MaxDepth - depth_ < 2) return false;
-    auto& index = frames_[depth_ - 1].index_or_length;
-    auto* first = buf_.data() + buf_len_;
-    const auto* next =
-        append_record(first, buf_.data() + buf_.size(), index, row);
-    if (!next) return false;
-    const auto used = static_cast<std::size_t>(next - first);
-    const auto limit = std::min(MaxOutput, this->output_.max_size());
-    if (logical_size() > limit || used > limit - logical_size()) return false;
-    buf_len_ += used;
-    ++index;
-    return true;
-  }
+  auto try_stage_record(const Row& row) -> bool;
 
   template <class Row>
   [[gnu::noinline]] auto try_append_rows_in_reserved_output(
-      std::span<const Row> rows) -> bool {
-#if defined(__cpp_lib_string_resize_and_overwrite) && \
-    __cpp_lib_string_resize_and_overwrite >= 202110L
-    if (MaxDepth - depth_ < 2) return false;
-    auto& out = this->output_;
-    const auto limit = std::min(MaxOutput, out.capacity());
-    if (logical_size() >= limit || limit - logical_size() < 16) return false;
-    const auto saved_size = out.size();
-    const auto saved_buffered = buf_len_;
-    flush();
-    const auto start = out.size();
-    auto& index = frames_[depth_ - 1].index_or_length;
-    bool done = false;
-    out.resize_and_overwrite(
-        limit, [&](char* data, std::size_t) noexcept -> auto {
-          auto* next = data + start;
-          const auto* end = data + limit;
-          auto row_index = index;
-          for (const auto& row : rows) {
-            next = append_record(next, end, row_index++, row);
-            if (!next) return start;
-          }
-          done = true;
-          return static_cast<std::size_t>(next - data);
-        });
-    if (!done) {
-      // flush does not erase the staging buffer. Restore its original
-      // boundary so ordinary replay produces exactly the same diagnostic.
-      out.resize(saved_size);
-      buf_len_ = saved_buffered;
-      return false;
-    }
-    index += rows.size();
-    return true;
-#else
-    (void)rows;
-    return false;
-#endif
-  }
+      std::span<const Row> rows) -> bool;
 
-  static void store_le32(char* dst, std::uint32_t v) noexcept {
-    if constexpr (std::endian::native == std::endian::little) {
-      std::memcpy(dst, &v, 4);
-    } else {
-      for (unsigned i = 0; i < 4; ++i) dst[i] = static_cast<char>(v >> (8 * i));
-    }
-  }
+  static void store_le32(char* dst, std::uint32_t v) noexcept;
 
-  static void store_le64(char* dst, std::uint64_t v) noexcept {
-    if constexpr (std::endian::native == std::endian::little) {
-      std::memcpy(dst, &v, 8);
-    } else {
-      for (unsigned i = 0; i < 8; ++i) dst[i] = static_cast<char>(v >> (8 * i));
-    }
-  }
+  static void store_le64(char* dst, std::uint64_t v) noexcept;
 
-  auto put_le32(std::uint32_t v) -> bool {
-    std::array<char, 4> tmp{};
-    store_le32(tmp.data(), v);
-    return put_bytes(tmp.data(), 4);
-  }
+  auto put_le32(std::uint32_t v) -> bool;
 
-  auto put_le64(std::uint64_t v) -> bool {
-    std::array<char, 8> tmp{};
-    store_le64(tmp.data(), v);
-    return put_bytes(tmp.data(), 8);
-  }
+  auto put_le64(std::uint64_t v) -> bool;
 
   HOSQ_ALWAYS_INLINE auto put_short_prefix(unsigned marker, const char* key,
-                                           std::size_t size) -> bool {
-    const auto bytes = size + 2;
-    if (!has_room(bytes)) [[unlikely]]
-      return false;
-    if (buf_len_ + bytes <= buf_.size()) [[likely]] {
-      auto* dst = buf_.data() + buf_len_;
-      *dst = static_cast<char>(marker);
-      if (size != 0) std::memcpy(dst + 1, key, size);
-      dst[1 + size] = '\0';
-      buf_len_ += bytes;
-      return true;
-    }
-    std::array<char, 64> tmp{};
-    tmp[0] = static_cast<char>(marker);
-    if (size != 0) std::memcpy(tmp.data() + 1, key, size);
-    tmp[1 + size] = '\0';
-    return put_bytes_slow(tmp.data(), bytes);
-  }
+                                           std::size_t size) -> bool;
 
   template <class T>
-  static constexpr auto indexed_bytes(std::size_t n) -> std::size_t {
-    constexpr std::size_t width =
-        std::floating_point<T> || sizeof(T) > 4 ? 8 : 4;
-    return 5 + (width + 5) * n - std::min<std::size_t>(10, n) -
-           std::min<std::size_t>(100, n);
-  }
+  static constexpr auto indexed_bytes(std::size_t n) -> std::size_t;
 
   template <class T>
   static HOSQ_ALWAYS_INLINE void write_fixed_payload(char* dst,
-                                                     std::span<const T> values) {
-    constexpr std::size_t width =
-        std::floating_point<T> || sizeof(T) > 4 ? 8 : 4;
-    constexpr unsigned marker = std::floating_point<T> ? 1
-                                : width == 4           ? 16
-                                                       : 18;
-    auto bytes = indexed_bytes<T>(values.size());
-    const auto one_digit = std::min<std::size_t>(values.size(), 10);
-    const auto two_digits = std::min<std::size_t>(values.size(), 100);
-    store_le32(dst, static_cast<std::uint32_t>(bytes));
-    dst += 4;
-    const auto store_value = [](char* p, T value) -> auto {
-      if constexpr (std::floating_point<T>)
-        store_le64(p, std::bit_cast<std::uint64_t>(static_cast<double>(value)));
-      else if constexpr (width == 4)
-        store_le32(p, static_cast<std::uint32_t>(value));
-      else
-        store_le64(p, static_cast<std::uint64_t>(value));
-    };
-    for (std::size_t i = 0; i < one_digit; ++i) {
-      dst[0] = marker;
-      dst[1] = static_cast<char>('0' + i);
-      dst[2] = '\0';
-      store_value(dst + 3, values[i]);
-      dst += 3 + width;
-    }
-    for (std::size_t i = one_digit; i < two_digits; ++i) {
-      dst[0] = marker;
-      std::memcpy(dst + 1, array_index::kTable[i].text.data(), 3);
-      store_value(dst + 4, values[i]);
-      dst += 4 + width;
-    }
-    for (std::size_t i = two_digits; i < values.size(); ++i) {
-      dst[0] = marker;
-      std::memcpy(dst + 1, array_index::kTable[i].text.data(), 4);
-      store_value(dst + 5, values[i]);
-      dst += 5 + width;
-    }
-    *dst = '\0';
-  }
+                                                     std::span<const T> values);
 
   template <std::signed_integral T>
-  auto try_write_indexed_signed_array(std::span<const T> values) -> bool {
-    if (values.size() > array_index::kTable.size()) return false;
-    const auto bytes = indexed_bytes<T>(values.size());
-    const auto size = logical_size();
-    const auto limit = std::min(MaxOutput, this->output_.max_size());
-    // On limit failure the scalar path preserves the exact partial output.
-    if (size > limit || bytes > limit - size) return false;
-    char* dst{};
-    if (bytes <= buf_.size() - buf_len_) {
-      dst = buf_.data() + buf_len_;
-      buf_len_ += bytes;
-    } else {
-      // Source storage may itself reference output; keep the normal fallback
-      // in that unusual case rather than invalidate it by growing output.
-      const auto source = std::string_view(
-          ::hosq::detail::char_data(values.data()), values.size_bytes());
-      if (this->aliases_output(source)) return false;
-      flush();
-      if (bytes <= buf_.size()) {
-        dst = buf_.data();
-        buf_len_ = bytes;
-      } else {
-        this->output_.resize(size + bytes);
-        dst = this->output_.data() + size;
-      }
-    }
-    write_fixed_payload(dst, values);
-    return true;
-  }
+  auto try_write_indexed_signed_array(std::span<const T> values) -> bool;
 
-  HOSQ_ALWAYS_INLINE auto prefix(unsigned marker) -> bool {
-    if (depth_ != 0) {
-      const auto& f = frames_[depth_ - 1];
-      if (f.state == FrameState::static_value && f.index_or_length <= 62) {
-        const auto n = f.index_or_length + 2;
-        if (n <= buf_.size() - buf_len_) {
-          if (!has_room(n)) return false;
-          buf_[buf_len_] = static_cast<char>(marker);
-          buf_len_ += n;
-          return true;
-        }
-      }
-    }
-    return prefix_unstaged(marker);
-  }
+  HOSQ_ALWAYS_INLINE auto prefix(unsigned marker) -> bool;
 
-  auto prefix_unstaged(unsigned marker) -> bool {
-    if (depth_ == 0)
-      return fail_flushed(ErrorCode::unsupported_type,
-                          "BSON root must be a document");
-    auto& f = frames_[depth_ - 1];
-    if (f.state == FrameState::key)
-      return fail_flushed(ErrorCode::type_mismatch,
-                          "BSON object key must be a string");
-    if (f.state == FrameState::array) {
-      if (f.index_or_length < array_index::kTable.size()) [[likely]] {
-        const auto& e = array_index::kTable[f.index_or_length];
-        return put_short_prefix(marker, e.text.data(), e.len);
-      }
-      std::array<char, 26> digits{};
-      digits[0] = static_cast<char>(marker);
-      const auto res =
-          std::to_chars(digits.data() + 1, digits.data() + digits.size() - 1,
-                        f.index_or_length);
-      *res.ptr = '\0';
-      return put_bytes(digits.data(),
-                       static_cast<std::size_t>(res.ptr - digits.data()) + 1);
-    }
-    const std::string_view key =
-        f.state == FrameState::static_value
-            ? std::string_view(f.key_data, f.index_or_length)
-            : std::string_view(dynamic_key_);
-    if (key.size() <= 62) [[likely]]
-      return put_short_prefix(marker, key.data(), key.size());
-    return put_byte(marker) && put_bytes(key.data(), key.size()) && put_byte(0);
-  }
+  auto prefix_unstaged(unsigned marker) -> bool;
 
-  auto after_value() -> bool {
-    if (depth_ == 0) {
-      flush();
-      root_ = true;
-      return true;
-    }
-    auto& f = frames_[depth_ - 1];
-    if (f.state == FrameState::array)
-      ++f.index_or_length;
-    else
-      f.state = FrameState::key;
-    return true;
-  }
+  auto after_value() -> bool;
 
   std::array<Frame, MaxDepth> frames_;
   std::size_t depth_ = 0;
@@ -887,9 +194,7 @@ struct WriterTraits<bson::Writer<D, O>> {
   static constexpr bool is_binary_format = true;
 
   template <StringLiteral Name>
-  static HOSQ_ALWAYS_INLINE auto write_key(bson::Writer<D, O>& writer) -> bool {
-    return writer.template write_const_key<Name>();
-  }
+  static HOSQ_ALWAYS_INLINE auto write_key(bson::Writer<D, O>& writer) -> bool;
 };
 
 static_assert(WriterConcept<bson::Writer<>>);
@@ -907,3 +212,884 @@ struct EncodePipeline<bson::Writer<D>, Pipeline<Step>>
 };
 
 }  // namespace hosq::ext
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::bson {
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline Writer<MaxDepth, MaxOutput>::Writer(std::string& output) : Base(output) {}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class Row>
+auto Writer<MaxDepth, MaxOutput>::contains_record_output(
+    std::span<const Row> rows) const noexcept -> bool {
+  return ::hosq::detail::record_encode::rows_contain_output(this->output_, rows);
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class Row>
+  requires(::hosq::detail::record_encode::is_record<Writer<MaxDepth, MaxOutput>,
+                                                    Row, true>())
+void Writer<MaxDepth, MaxOutput>::write_records(std::span<const Row> rows) {
+  if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
+  if constexpr (MaxOutput == 0x7fffffffULL) {
+    if (::hosq::detail::record_encode::starts_with_long_text(rows) &&
+        !contains_record_output(rows)) {
+      reserve_for_record_array(rows);
+      if (try_append_rows_in_reserved_output(rows)) {
+        (void)::hosq::detail::encode_token(*this, TokenType::ArrayEnd);
+        return;
+      }
+    }
+  }
+  std::size_t index = 0;
+  for (const auto& row : rows) {
+    if (!try_stage_record(row) &&
+        !hosq::encode_at(
+            *this, [&]() -> auto { return PathSegment::element(index); },
+            [&]() -> auto {
+              return ::hosq::detail::encode_native_value(row, *this);
+            }))
+      return;
+    ++index;
+  }
+  (void)::hosq::detail::encode_token(*this, TokenType::ArrayEnd);
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::check_string_size(std::size_t n)
+    -> bool {
+  if (n >= 0x7fffffffULL || n > MaxOutput)
+    return fail_flushed(ErrorCode::output_too_large,
+                        "BSON string length exceeds int32/output limit");
+  if (depth_ == 0)
+    return fail_flushed(ErrorCode::unsupported_type,
+                        "BSON root must be a document");
+  return true;
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::write_string(std::string_view value)
+    -> bool {
+  if (!this->ready() || !this->valid_string(value)) return false;
+  if (depth_ != 0 && frames_[depth_ - 1].state == FrameState::key) {
+    if (value.find('\0') != std::string_view::npos)
+      return fail_flushed(ErrorCode::invalid_token,
+                          "BSON key cannot contain NUL");
+    dynamic_key_.assign(value.data(), value.size());
+    frames_[depth_ - 1].state = FrameState::dynamic_value;
+    return true;
+  }
+  if (this->aliases_output(value)) [[unlikely]] {
+    const std::string copy(value);
+    return prefix(2) && put_le32(static_cast<std::uint32_t>(copy.size() + 1)) &&
+           put_bytes(copy.data(), copy.size()) && put_byte(0) && after_value();
+  }
+  return prefix(2) && put_le32(static_cast<std::uint32_t>(value.size() + 1)) &&
+         put_bytes(value.data(), value.size()) && put_byte(0) && after_value();
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <StringLiteral Name>
+HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_const_key() -> bool {
+  constexpr auto view = Name.view();
+  if (!this->ready() || !check_string_size(view.size())) return false;
+  if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
+    return fail_flushed(ErrorCode::invalid_utf8,
+                        "writer string must be valid UTF-8");
+  }
+  if constexpr (view.find('\0') != std::string_view::npos) {
+    return fail_flushed(ErrorCode::invalid_token, "BSON key cannot contain NUL");
+  }
+  if (depth_ != 0 && frames_[depth_ - 1].state == FrameState::key) {
+    // The type marker is not known until the value arrives. Populate the
+    // constant cstring in unused staging space now; do not publish the
+    // prefix or change its logical output position until prefix() succeeds.
+    if constexpr (view.size() <= 62) {
+      if (view.size() + 2 <= buf_.size() - buf_len_) {
+        auto* dst = buf_.data() + buf_len_;
+        if constexpr (!view.empty())
+          std::memcpy(dst + 1, view.data(), view.size());
+        dst[1 + view.size()] = 0;
+      }
+    }
+    frames_[depth_ - 1].key_data = view.data();
+    frames_[depth_ - 1].index_or_length = view.size();
+    frames_[depth_ - 1].state = FrameState::static_value;
+    return true;
+  }
+  return prefix(2) && put_le32(static_cast<std::uint32_t>(view.size() + 1)) &&
+         put_bytes(view.data(), view.size()) && put_byte(0) && after_value();
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <std::integral T>
+  requires(!std::same_as<T, bool>)
+HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_number(T value)
+    -> bool {
+  if (!this->ready()) return false;
+  if constexpr (sizeof(T) > 8)
+    return fail_flushed(ErrorCode::unsupported_type,
+                        "BSON integers wider than 64 bits are unsupported");
+  if constexpr (!std::is_signed_v<T>) {
+    if (static_cast<std::uint64_t>(value) >
+        static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+      return fail_flushed(ErrorCode::out_of_range,
+                          "BSON has no uint64 number representation");
+  }
+  const auto v = static_cast<std::int64_t>(value);
+  const bool wide =
+      sizeof(T) > 4 || v > std::numeric_limits<std::int32_t>::max();
+  return prefix(wide ? 0x12 : 0x10) &&
+         (wide ? put_le64(static_cast<std::uint64_t>(v))
+               : put_le32(static_cast<std::uint32_t>(v))) &&
+         after_value();
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <std::floating_point T>
+HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_number(T value)
+    -> bool {
+  double converted{};
+  if (!this->ready()) return false;
+  if (!this->binary_double(value, converted)) {
+    flush();
+    return false;
+  }
+  return prefix(1) && put_le64(std::bit_cast<std::uint64_t>(converted)) &&
+         after_value();
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class T>
+  requires(std::same_as<T, double> || std::same_as<T, float>)
+auto Writer<MaxDepth, MaxOutput>::try_write_real_array(std::span<const T> values)
+    -> bool {
+  if (depth_ == 0 || depth_ >= MaxDepth || values.size() > 100) return false;
+  const auto& f = frames_[depth_ - 1];
+  if (f.state != FrameState::static_value || f.index_or_length > 62)
+    return false;
+  const auto body = indexed_bytes<T>(values.size());
+  const auto total = body + 2 + f.index_or_length;
+  const auto limit = std::min(MaxOutput, this->output_.max_size());
+  if (total > buf_.size() - buf_len_ || logical_size() > limit ||
+      total > limit - logical_size())
+    return false;
+  if (!this->ready()) return true;
+  auto* dst = buf_.data() + buf_len_;
+  *dst++ = 4;
+  dst += f.index_or_length + 1;  // write_const_key already staged the name.
+  write_fixed_payload(dst, values);
+  buf_len_ += total;
+  (void)after_value();
+  return true;
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <std::integral T>
+  requires(!std::same_as<T, bool> && sizeof(T) <= 8)
+HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_number_array(
+    std::span<const T> values) -> bool {
+  if (!this->ready()) [[unlikely]]
+    return false;
+  if (depth_ >= MaxDepth) [[unlikely]]
+    return fail_flushed(ErrorCode::depth_limit_exceeded, "BSON writer depth");
+  if (depth_ == 0) [[unlikely]]
+    return fail_flushed(ErrorCode::unsupported_type,
+                        "BSON root must be one document");
+  if (!prefix(4)) return false;
+  if constexpr (std::signed_integral<T>) {
+    // Signed destinations choose one wire width at compile time. Short
+    // arrays can be staged in place with a single checked span.
+    if (try_write_indexed_signed_array(values)) return after_value();
+  }
+  const auto start = logical_size();
+  if (!put_le32(0)) return false;
+  constexpr bool wide_type = sizeof(T) > 4;
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    const T value = values[i];
+    if constexpr (!std::is_signed_v<T>) {
+      if (static_cast<std::uint64_t>(value) >
+          static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+        return fail_flushed(ErrorCode::out_of_range,
+                            "BSON has no uint64 number representation");
+    }
+    const auto v = static_cast<std::int64_t>(value);
+    const bool wide = wide_type || v > std::numeric_limits<std::int32_t>::max();
+    const unsigned marker = wide ? 0x12 : 0x10;
+    std::array<char, 36> tmp{};
+    std::size_t klen = 0;
+    tmp[0] = static_cast<char>(marker);
+    if (i < array_index::kTable.size()) [[likely]] {
+      const auto& e = array_index::kTable[i];
+      klen = static_cast<std::size_t>(e.len) + 1;
+      std::memcpy(tmp.data() + 1, e.text.data(), klen);
+    } else {
+      const auto res = std::to_chars(tmp.data() + 1, tmp.data() + 24, i);
+      *res.ptr = '\0';
+      klen = static_cast<std::size_t>(res.ptr - (tmp.data() + 1)) + 1;
+    }
+    if (wide) {
+      store_le64(tmp.data() + 1 + klen, static_cast<std::uint64_t>(v));
+      if (!put_bytes(tmp.data(), 1 + klen + 8)) return false;
+    } else {
+      store_le32(tmp.data() + 1 + klen, static_cast<std::uint32_t>(v));
+      if (!put_bytes(tmp.data(), 1 + klen + 4)) return false;
+    }
+  }
+  if (!put_byte(0)) return false;
+  const auto length = logical_size() - start;
+  if (length > 0x7fffffffULL)
+    return fail_flushed(ErrorCode::output_too_large,
+                        "BSON document length exceeds int32");
+  std::array<char, 4> len_bytes{};
+  store_le32(len_bytes.data(), static_cast<std::uint32_t>(length));
+  if (start >= this->output_.size()) {
+    std::memcpy(buf_.data() + (start - this->output_.size()), len_bytes.data(),
+                4);
+  } else if (start + 4 <= this->output_.size()) {
+    std::memcpy(this->output_.data() + start, len_bytes.data(), 4);
+  } else {
+    flush();
+    std::memcpy(this->output_.data() + start, len_bytes.data(), 4);
+  }
+  return after_value();
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_boolean(bool value)
+    -> bool {
+  return this->ready() && prefix(8) && put_byte(value ? 1 : 0) && after_value();
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::write_null() -> bool {
+  return this->ready() && prefix(10) && after_value();
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::write_semantic(
+    const InstantValue& value) -> bool {
+  if (!this->ready()) return false;
+  std::int64_t milliseconds = 0;
+  if (!::hosq::detail::instant_to_milliseconds(value, milliseconds))
+    return fail_flushed(ErrorCode::out_of_range,
+                        "BSON datetime requires exact int64 milliseconds");
+  return prefix(0x09) && put_le64(static_cast<std::uint64_t>(milliseconds)) &&
+         after_value();
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::write_semantic(
+    const Decimal128Value& value) -> bool {
+  return this->ready() && prefix(0x13) &&
+         put_bytes(::hosq::detail::char_data(value.bytes.data()),
+                   value.bytes.size()) &&
+         after_value();
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::write_semantic(
+    const ObjectIdValue& value) -> bool {
+  return this->ready() && prefix(0x07) &&
+         put_bytes(::hosq::detail::char_data(value.bytes.data()),
+                   value.bytes.size()) &&
+         after_value();
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::write_semantic(
+    const BsonTimestampValue& value) -> bool {
+  return this->ready() && prefix(0x11) && put_le32(value.increment) &&
+         put_le32(value.seconds) && after_value();
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::write_binary(BytesView value) -> bool {
+  return write_binary(value, 0);
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::write_binary(BytesView value,
+                                                      std::uint8_t subtype)
+    -> bool {
+  if (!this->ready()) return false;
+  if (subtype > 9 && subtype < 128)
+    return fail_flushed(ErrorCode::invalid_type_marker,
+                        "reserved BSON binary subtype");
+  const std::size_t extra = subtype == 2 ? 4 : 0;
+  if (value.size() > 0x7fffffffULL - extra || value.size() > MaxOutput)
+    return fail_flushed(ErrorCode::output_too_large,
+                        "BSON binary length exceeds int32/output limit");
+  const auto sv = value.as_string_view();
+  if (this->aliases_output(sv)) [[unlikely]] {
+    const std::string copy(sv);
+    return prefix(5) &&
+           put_le32(static_cast<std::uint32_t>(copy.size() + extra)) &&
+           put_byte(subtype) &&
+           (subtype != 2 || put_le32(static_cast<std::uint32_t>(copy.size()))) &&
+           put_bytes(copy.data(), copy.size()) && after_value();
+  }
+  return prefix(5) && put_le32(static_cast<std::uint32_t>(sv.size() + extra)) &&
+         put_byte(subtype) &&
+         (subtype != 2 || put_le32(static_cast<std::uint32_t>(sv.size()))) &&
+         put_bytes(sv.data(), sv.size()) && after_value();
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline void Writer<MaxDepth, MaxOutput>::write_structure(TokenType type) {
+  if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
+    if (depth_ >= MaxDepth) {
+      (void)fail_flushed(ErrorCode::depth_limit_exceeded, "BSON writer depth");
+      return;
+    }
+    const bool array = type == TokenType::ArrayBegin;
+    if (depth_ == 0) {
+      if (root_ || array) {
+        (void)fail_flushed(ErrorCode::unsupported_type,
+                           "BSON root must be one document");
+        return;
+      }
+    } else if (!prefix(array ? 4 : 3))
+      return;
+    const auto start = logical_size();
+    if (!put_le32(0)) return;
+    auto& f = frames_[depth_++];
+    f.state = array ? FrameState::array : FrameState::key;
+    f.start = start;
+    f.index_or_length = 0;
+    return;
+  }
+  if (type == TokenType::ObjectEnd || type == TokenType::ArrayEnd) {
+    const bool array = type == TokenType::ArrayEnd;
+    if (depth_ == 0 || frames_[depth_ - 1].state !=
+                           (array ? FrameState::array : FrameState::key)) {
+      (void)fail_flushed(ErrorCode::invalid_state,
+                         "mismatched or incomplete BSON container");
+      return;
+    }
+    if (!put_byte(0)) return;
+    const auto start = frames_[depth_ - 1].start;
+    const auto length = logical_size() - start;
+    if (length > 0x7fffffffULL) {
+      (void)fail_flushed(ErrorCode::output_too_large,
+                         "BSON document length exceeds int32");
+      return;
+    }
+    const auto len32 = static_cast<std::uint32_t>(length);
+    std::array<char, 4> len_bytes{};
+    store_le32(len_bytes.data(), len32);
+    if (start >= this->output_.size()) {
+      std::memcpy(buf_.data() + (start - this->output_.size()), len_bytes.data(),
+                  4);
+    } else if (start + 4 <= this->output_.size()) {
+      std::memcpy(this->output_.data() + start, len_bytes.data(), 4);
+    } else {
+      flush();
+      std::memcpy(this->output_.data() + start, len_bytes.data(), 4);
+    }
+    --depth_;
+    (void)after_value();
+    return;
+  }
+  if (type == TokenType::End) {
+    if (!root_ || depth_ != 0) {
+      (void)fail_flushed(ErrorCode::invalid_state, "unfinished BSON document");
+      return;
+    }
+    flush();
+    this->finished_ = true;
+    return;
+  }
+  (void)fail_flushed(ErrorCode::invalid_token, "unexpected BSON writer token");
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::add_indices(
+    std::size_t& bytes, std::size_t n, std::size_t payload) noexcept -> bool {
+  constexpr std::size_t kLimit = 0x7fffffffULL;
+  const auto add_repeated = [&](std::size_t count, std::size_t width) -> auto {
+    if (count > (kLimit - bytes) / width) return false;
+    bytes += count * width;
+    return true;
+  };
+  if (!add_repeated(n, 3 + payload)) return false;
+  for (std::size_t threshold = 10; threshold < n;) {
+    if (!add_repeated(n - threshold, 1)) return false;
+    if (threshold > kLimit / 10) break;
+    threshold *= 10;
+  }
+  return true;
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::add_size(std::size_t& bytes,
+                                                  std::size_t amount) noexcept
+    -> bool {
+  if (amount > 0x7fffffffULL - bytes) return false;
+  bytes += amount;
+  return true;
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class T>
+auto Writer<MaxDepth, MaxOutput>::add_record_value_size(std::size_t& bytes,
+                                                        const T& v) noexcept
+    -> bool {
+  if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
+    return v && add_record_value_size(bytes, *v);
+  } else if constexpr (std::same_as<T, std::string>) {
+    return add_size(bytes, 5) && add_size(bytes, v.size());
+  } else if constexpr (std::same_as<T, bool>) {
+    return add_size(bytes, 1);
+  } else if constexpr (std::signed_integral<T> ||
+                       (std::unsigned_integral<T> && sizeof(T) != 4)) {
+    return sizeof(T) <= 8 && add_size(bytes, sizeof(T) > 4 ? 8 : 4);
+  } else if constexpr (std::same_as<T, float> || std::same_as<T, double>) {
+    return add_size(bytes, 8);
+  } else if constexpr (requires {
+                         typename T::value_type;
+                         v.size();
+                       }) {
+    using E = typename T::value_type;
+    if constexpr (std::signed_integral<E> && sizeof(E) <= 8)
+      return add_size(bytes, 5) &&
+             add_indices(bytes, v.size(), sizeof(E) > 4 ? 8 : 4);
+    if constexpr (std::same_as<E, float> || std::same_as<E, double>)
+      return add_size(bytes, 5) && add_indices(bytes, v.size(), 8);
+    return false;
+  } else {
+    // E.g. uint32 changes its BSON width depending on its value.
+    return false;
+  }
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class F>
+auto Writer<MaxDepth, MaxOutput>::add_record_field_size(std::size_t& bytes,
+                                                        const F& f) noexcept
+    -> bool {
+  using Field = std::remove_cvref_t<F>;
+  if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value)
+    if (!(*f).has_value()) return true;
+  return add_size(bytes, 2 + Field::key_literal.view().size()) &&
+         add_record_value_size(bytes, *f);
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class Row>
+[[gnu::noinline]] void Writer<MaxDepth, MaxOutput>::reserve_for_record_array(
+    std::span<const Row> rows) {
+  auto bytes = logical_size();
+  // Include imminent terminators. Other members of enclosing documents
+  // may still grow the output normally.
+  if (!add_size(bytes, depth_) || !add_indices(bytes, rows.size(), 5)) return;
+  for (const auto& row : rows) {
+    const auto fields = ::hosq::detail::as_tuple(row);
+    if (!std::apply(
+            [&](const auto&... f) -> auto {
+              return (add_record_field_size(bytes, f) && ...);
+            },
+            fields))
+      return;
+  }
+  if (bytes <= this->output_.capacity() || bytes > this->output_.max_size())
+    return;
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    this->output_.reserve(bytes);
+#if defined(__cpp_exceptions)
+  } catch (const std::bad_alloc&) {
+    // Reservation is optional. Let the ordinary writer preserve error
+    // ordering and succeed when a smaller incremental allocation suffices.
+    return;
+  }
+#endif
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class T>
+HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::append_record_value(
+    char* marker, char* cur, const char* end, const T& v) -> char* {
+  if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
+    return v ? append_record_value(marker, cur, end, *v) : nullptr;
+  } else if constexpr (std::same_as<T, std::string>) {
+    if (v.size() > static_cast<std::size_t>(end - cur) - 5) return nullptr;
+    auto* const body = cur + 4;
+#if (defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE
+    if (v.size() >= 1024 && v.size() <= 8192) {
+      if (!::hosq::detail::copy_valid_long_binary_utf8(v, body)) return nullptr;
+      body[v.size()] = 0;
+    } else
+#endif
+    {
+      if (::hosq::detail::invalid_utf8_offset(v) != v.size()) return nullptr;
+      std::memcpy(body, v.c_str(), v.size() + 1);
+    }
+    *marker = 2;
+    store_le32(cur, static_cast<std::uint32_t>(v.size() + 1));
+    return body + v.size() + 1;
+  } else if constexpr (std::same_as<T, bool>) {
+    *marker = 8;
+    *cur++ = v;
+    return cur;
+  } else if constexpr (std::integral<T> && sizeof(T) <= 8) {
+    if constexpr (std::unsigned_integral<T> && sizeof(T) == 8)
+      if (v > std::numeric_limits<std::int64_t>::max()) return nullptr;
+    if (sizeof(T) > 4 || (std::unsigned_integral<T> &&
+                          v > std::numeric_limits<std::int32_t>::max())) {
+      *marker = 18;
+      store_le64(cur, static_cast<std::uint64_t>(v));
+      return cur + 8;
+    }
+    *marker = 16;
+    store_le32(cur, static_cast<std::uint32_t>(v));
+    return cur + 4;
+  } else if constexpr (std::same_as<T, double> || std::same_as<T, float>) {
+    *marker = 1;
+    store_le64(cur, std::bit_cast<std::uint64_t>(static_cast<double>(v)));
+    return cur + 8;
+  } else if constexpr (requires {
+                         typename T::value_type;
+                         v.data();
+                         v.size();
+                       }) {
+    using E = typename T::value_type;
+    if constexpr ((std::signed_integral<E> && sizeof(E) <= 8) ||
+                  std::same_as<E, float> || std::same_as<E, double>) {
+      if (v.size() > array_index::kTable.size()) return nullptr;
+      const auto n = indexed_bytes<E>(v.size());
+      if (n > static_cast<std::size_t>(end - cur)) return nullptr;
+      *marker = 4;
+      write_fixed_payload(cur, std::span<const E>(v));
+      return cur + n;
+    }
+    return nullptr;
+  } else
+    return nullptr;
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class F>
+HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::append_record_member(
+    char* cur, const char* end, const F& f) -> char* {
+  using Field = std::remove_cvref_t<F>;
+  constexpr auto key = Field::key_literal.view();
+  if constexpr (::hosq::detail::IsOmitAbsentField<Field>::value)
+    if (!(*f).has_value()) return cur;
+  if constexpr (key.find('\0') != key.npos ||
+                ::hosq::detail::invalid_utf8_offset(key) != key.size())
+    return nullptr;
+  if (static_cast<std::size_t>(end - cur) < key.size() + 10) return nullptr;
+  std::memcpy(cur + 1, key.data(), key.size());
+  cur[key.size() + 1] = '\0';
+  return append_record_value(cur, cur + 2 + key.size(), end, *f);
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class Row>
+auto Writer<MaxDepth, MaxOutput>::append_record(char* cur, const char* end,
+                                                std::size_t index,
+                                                const Row& row) -> char* {
+  if (index >= array_index::kTable.size() || end - cur < 16) return nullptr;
+  const auto& key = array_index::kTable[index];
+  *cur++ = 3;
+  std::memcpy(cur, key.text.data(), key.len + 1);
+  cur += key.len + 1;
+  auto* size = cur;
+  cur += 4;
+  --end;  // BSON record terminator.
+  const auto fields = ::hosq::detail::as_tuple(row);
+  if (!std::apply(
+          [&](const auto&... f) -> auto {
+            auto append = [&](const auto& item) HOSQ_ALWAYS_INLINE_ATTR -> bool {
+              cur = append_record_member(cur, end, item);
+              return cur != nullptr;
+            };
+            return (append(f) && ...);
+          },
+          fields))
+    return nullptr;
+  *cur++ = 0;
+  store_le32(size, static_cast<std::uint32_t>(cur - size));
+  return cur;
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class Row>
+auto Writer<MaxDepth, MaxOutput>::try_stage_record(const Row& row) -> bool {
+  if (MaxDepth - depth_ < 2) return false;
+  auto& index = frames_[depth_ - 1].index_or_length;
+  auto* first = buf_.data() + buf_len_;
+  const auto* next = append_record(first, buf_.data() + buf_.size(), index, row);
+  if (!next) return false;
+  const auto used = static_cast<std::size_t>(next - first);
+  const auto limit = std::min(MaxOutput, this->output_.max_size());
+  if (logical_size() > limit || used > limit - logical_size()) return false;
+  buf_len_ += used;
+  ++index;
+  return true;
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class Row>
+[[gnu::noinline]] auto
+Writer<MaxDepth, MaxOutput>::try_append_rows_in_reserved_output(
+    std::span<const Row> rows) -> bool {
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+  if (MaxDepth - depth_ < 2) return false;
+  auto& out = this->output_;
+  const auto limit = std::min(MaxOutput, out.capacity());
+  if (logical_size() >= limit || limit - logical_size() < 16) return false;
+  const auto saved_size = out.size();
+  const auto saved_buffered = buf_len_;
+  flush();
+  const auto start = out.size();
+  auto& index = frames_[depth_ - 1].index_or_length;
+  bool done = false;
+  out.resize_and_overwrite(limit, [&](char* data, std::size_t) noexcept -> auto {
+    auto* next = data + start;
+    const auto* end = data + limit;
+    auto row_index = index;
+    for (const auto& row : rows) {
+      next = append_record(next, end, row_index++, row);
+      if (!next) return start;
+    }
+    done = true;
+    return static_cast<std::size_t>(next - data);
+  });
+  if (!done) {
+    // flush does not erase the staging buffer. Restore its original
+    // boundary so ordinary replay produces exactly the same diagnostic.
+    out.resize(saved_size);
+    buf_len_ = saved_buffered;
+    return false;
+  }
+  index += rows.size();
+  return true;
+#else
+  (void)rows;
+  return false;
+#endif
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline void Writer<MaxDepth, MaxOutput>::store_le32(char* dst,
+                                                    std::uint32_t v) noexcept {
+  if constexpr (std::endian::native == std::endian::little) {
+    std::memcpy(dst, &v, 4);
+  } else {
+    for (unsigned i = 0; i < 4; ++i) dst[i] = static_cast<char>(v >> (8 * i));
+  }
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline void Writer<MaxDepth, MaxOutput>::store_le64(char* dst,
+                                                    std::uint64_t v) noexcept {
+  if constexpr (std::endian::native == std::endian::little) {
+    std::memcpy(dst, &v, 8);
+  } else {
+    for (unsigned i = 0; i < 8; ++i) dst[i] = static_cast<char>(v >> (8 * i));
+  }
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::put_le32(std::uint32_t v) -> bool {
+  std::array<char, 4> tmp{};
+  store_le32(tmp.data(), v);
+  return put_bytes(tmp.data(), 4);
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::put_le64(std::uint64_t v) -> bool {
+  std::array<char, 8> tmp{};
+  store_le64(tmp.data(), v);
+  return put_bytes(tmp.data(), 8);
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::put_short_prefix(
+    unsigned marker, const char* key, std::size_t size) -> bool {
+  const auto bytes = size + 2;
+  if (!has_room(bytes)) [[unlikely]]
+    return false;
+  if (buf_len_ + bytes <= buf_.size()) [[likely]] {
+    auto* dst = buf_.data() + buf_len_;
+    *dst = static_cast<char>(marker);
+    if (size != 0) std::memcpy(dst + 1, key, size);
+    dst[1 + size] = '\0';
+    buf_len_ += bytes;
+    return true;
+  }
+  std::array<char, 64> tmp{};
+  tmp[0] = static_cast<char>(marker);
+  if (size != 0) std::memcpy(tmp.data() + 1, key, size);
+  tmp[1 + size] = '\0';
+  return put_bytes_slow(tmp.data(), bytes);
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class T>
+constexpr auto Writer<MaxDepth, MaxOutput>::indexed_bytes(std::size_t n)
+    -> std::size_t {
+  constexpr std::size_t width = std::floating_point<T> || sizeof(T) > 4 ? 8 : 4;
+  return 5 + (width + 5) * n - std::min<std::size_t>(10, n) -
+         std::min<std::size_t>(100, n);
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class T>
+HOSQ_ALWAYS_INLINE void Writer<MaxDepth, MaxOutput>::write_fixed_payload(
+    char* dst, std::span<const T> values) {
+  constexpr std::size_t width = std::floating_point<T> || sizeof(T) > 4 ? 8 : 4;
+  constexpr unsigned marker = std::floating_point<T> ? 1 : width == 4 ? 16 : 18;
+  auto bytes = indexed_bytes<T>(values.size());
+  const auto one_digit = std::min<std::size_t>(values.size(), 10);
+  const auto two_digits = std::min<std::size_t>(values.size(), 100);
+  store_le32(dst, static_cast<std::uint32_t>(bytes));
+  dst += 4;
+  const auto store_value = [](char* p, T value) -> auto {
+    if constexpr (std::floating_point<T>)
+      store_le64(p, std::bit_cast<std::uint64_t>(static_cast<double>(value)));
+    else if constexpr (width == 4)
+      store_le32(p, static_cast<std::uint32_t>(value));
+    else
+      store_le64(p, static_cast<std::uint64_t>(value));
+  };
+  for (std::size_t i = 0; i < one_digit; ++i) {
+    dst[0] = marker;
+    dst[1] = static_cast<char>('0' + i);
+    dst[2] = '\0';
+    store_value(dst + 3, values[i]);
+    dst += 3 + width;
+  }
+  for (std::size_t i = one_digit; i < two_digits; ++i) {
+    dst[0] = marker;
+    std::memcpy(dst + 1, array_index::kTable[i].text.data(), 3);
+    store_value(dst + 4, values[i]);
+    dst += 4 + width;
+  }
+  for (std::size_t i = two_digits; i < values.size(); ++i) {
+    dst[0] = marker;
+    std::memcpy(dst + 1, array_index::kTable[i].text.data(), 4);
+    store_value(dst + 5, values[i]);
+    dst += 5 + width;
+  }
+  *dst = '\0';
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <std::signed_integral T>
+auto Writer<MaxDepth, MaxOutput>::try_write_indexed_signed_array(
+    std::span<const T> values) -> bool {
+  if (values.size() > array_index::kTable.size()) return false;
+  const auto bytes = indexed_bytes<T>(values.size());
+  const auto size = logical_size();
+  const auto limit = std::min(MaxOutput, this->output_.max_size());
+  // On limit failure the scalar path preserves the exact partial output.
+  if (size > limit || bytes > limit - size) return false;
+  char* dst{};
+  if (bytes <= buf_.size() - buf_len_) {
+    dst = buf_.data() + buf_len_;
+    buf_len_ += bytes;
+  } else {
+    // Source storage may itself reference output; keep the normal fallback
+    // in that unusual case rather than invalidate it by growing output.
+    const auto source = std::string_view(
+        ::hosq::detail::char_data(values.data()), values.size_bytes());
+    if (this->aliases_output(source)) return false;
+    flush();
+    if (bytes <= buf_.size()) {
+      dst = buf_.data();
+      buf_len_ = bytes;
+    } else {
+      this->output_.resize(size + bytes);
+      dst = this->output_.data() + size;
+    }
+  }
+  write_fixed_payload(dst, values);
+  return true;
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::prefix(unsigned marker)
+    -> bool {
+  if (depth_ != 0) {
+    const auto& f = frames_[depth_ - 1];
+    if (f.state == FrameState::static_value && f.index_or_length <= 62) {
+      const auto n = f.index_or_length + 2;
+      if (n <= buf_.size() - buf_len_) {
+        if (!has_room(n)) return false;
+        buf_[buf_len_] = static_cast<char>(marker);
+        buf_len_ += n;
+        return true;
+      }
+    }
+  }
+  return prefix_unstaged(marker);
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::prefix_unstaged(unsigned marker)
+    -> bool {
+  if (depth_ == 0)
+    return fail_flushed(ErrorCode::unsupported_type,
+                        "BSON root must be a document");
+  auto& f = frames_[depth_ - 1];
+  if (f.state == FrameState::key)
+    return fail_flushed(ErrorCode::type_mismatch,
+                        "BSON object key must be a string");
+  if (f.state == FrameState::array) {
+    if (f.index_or_length < array_index::kTable.size()) [[likely]] {
+      const auto& e = array_index::kTable[f.index_or_length];
+      return put_short_prefix(marker, e.text.data(), e.len);
+    }
+    std::array<char, 26> digits{};
+    digits[0] = static_cast<char>(marker);
+    const auto res = std::to_chars(
+        digits.data() + 1, digits.data() + digits.size() - 1, f.index_or_length);
+    *res.ptr = '\0';
+    return put_bytes(digits.data(),
+                     static_cast<std::size_t>(res.ptr - digits.data()) + 1);
+  }
+  const std::string_view key =
+      f.state == FrameState::static_value
+          ? std::string_view(f.key_data, f.index_or_length)
+          : std::string_view(dynamic_key_);
+  if (key.size() <= 62) [[likely]]
+    return put_short_prefix(marker, key.data(), key.size());
+  return put_byte(marker) && put_bytes(key.data(), key.size()) && put_byte(0);
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::after_value() -> bool {
+  if (depth_ == 0) {
+    flush();
+    root_ = true;
+    return true;
+  }
+  auto& f = frames_[depth_ - 1];
+  if (f.state == FrameState::array)
+    ++f.index_or_length;
+  else
+    f.state = FrameState::key;
+  return true;
+}
+
+}  // namespace hosq::bson
+
+namespace hosq {
+
+template <std::size_t D, std::size_t O>
+template <StringLiteral Name>
+HOSQ_ALWAYS_INLINE auto WriterTraits<bson::Writer<D, O>>::write_key(
+    bson::Writer<D, O>& writer) -> bool {
+  return writer.template write_const_key<Name>();
+}
+
+}  // namespace hosq

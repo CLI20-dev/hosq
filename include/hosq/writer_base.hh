@@ -11,6 +11,10 @@
 #include "hosq/error.hh"
 #include "hosq/reader_base.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq {
 
 namespace ext {
@@ -43,8 +47,67 @@ namespace detail {
 
 template <class W>
 struct WriterErrorAccess {
-  static auto get(W& writer) -> ErrorState { return {writer.error().code}; }
+  static auto get(W& writer) -> ErrorState;
 };
+
+template <class W>
+HOSQ_ALWAYS_INLINE auto writer_error(W& writer) -> ErrorState;
+
+template <class W>
+void report_writer_error(W& writer, ErrorInfo error);
+
+// Children report before their parents as encoding unwinds. Keep that order
+// internally so adding a parent never shifts the rest of a deep path.
+struct WriterErrorPath {
+  ErrorPath reversed;
+
+  [[nodiscard]] auto diagnostic(ErrorInfo info) const -> Error;
+};
+
+template <class K>
+auto mapping_key_segment(const K& key, std::size_t ordinal) -> PathSegment;
+
+template <class W, class Location>
+HOSQ_COLD_NOINLINE auto encode_at_failed(W& writer, Location&& location) -> bool;
+
+}  // namespace detail
+
+/// Encode one child. A failed operation contributes its location as it
+/// unwinds. Custom writers may opt in with append_error_parent(PathSegment).
+template <class W, class Location, class Operation>
+HOSQ_ALWAYS_INLINE auto encode_at(W& writer, Location location, Operation encode)
+    -> bool;
+
+namespace detail {
+
+template <class W, class Location, class Key, class Value>
+auto encode_mapping_member(W& writer, std::size_t ordinal,
+                           Location value_location, Key encode_key,
+                           Value encode_value) -> bool;
+
+}  // namespace detail
+
+template <class W>
+struct WriterTraits {
+  static constexpr Format format = Format::unknown;
+  static constexpr bool is_binary_format = false;
+};
+
+template <class W>
+using writer_traits_t = WriterTraits<std::remove_cvref_t<W>>;
+
+}  // namespace hosq
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::detail {
+
+template <class W>
+inline auto WriterErrorAccess<W>::get(W& writer) -> ErrorState {
+  return {writer.error().code};
+}
 
 template <class W>
 HOSQ_ALWAYS_INLINE auto writer_error(W& writer) -> ErrorState {
@@ -64,18 +127,12 @@ void report_writer_error(W& writer, ErrorInfo error) {
     (void)writer.write({0, TokenType::Error, 0});
 }
 
-// Children report before their parents as encoding unwinds. Keep that order
-// internally so adding a parent never shifts the rest of a deep path.
-struct WriterErrorPath {
-  ErrorPath reversed;
-
-  [[nodiscard]] auto diagnostic(ErrorInfo info) const -> Error {
-    return {.code = info.code,
-            .offset = info.offset,
-            .detail = info.detail,
-            .path = ErrorPath(reversed.rbegin(), reversed.rend())};
-  }
-};
+inline auto WriterErrorPath::diagnostic(ErrorInfo info) const -> Error {
+  return {.code = info.code,
+          .offset = info.offset,
+          .detail = info.detail,
+          .path = ErrorPath(reversed.rbegin(), reversed.rend())};
+}
 
 template <class K>
 auto mapping_key_segment(const K& key, std::size_t ordinal) -> PathSegment {
@@ -106,10 +163,10 @@ HOSQ_COLD_NOINLINE auto encode_at_failed(W& writer, Location&& location)
   return false;
 }
 
-}  // namespace detail
+}  // namespace hosq::detail
 
-/// Encode one child. A failed operation contributes its location as it
-/// unwinds. Custom writers may opt in with append_error_parent(PathSegment).
+namespace hosq {
+
 template <class W, class Location, class Operation>
 HOSQ_ALWAYS_INLINE auto encode_at(W& writer, Location location, Operation encode)
     -> bool {
@@ -121,7 +178,9 @@ HOSQ_ALWAYS_INLINE auto encode_at(W& writer, Location location, Operation encode
   return detail::encode_at_failed(writer, location);
 }
 
-namespace detail {
+}  // namespace hosq
+
+namespace hosq::detail {
 
 template <class W, class Location, class Key, class Value>
 auto encode_mapping_member(W& writer, std::size_t ordinal,
@@ -133,15 +192,4 @@ auto encode_mapping_member(W& writer, std::size_t ordinal,
          encode_at(writer, value_location, encode_value);
 }
 
-}  // namespace detail
-
-template <class W>
-struct WriterTraits {
-  static constexpr Format format = Format::unknown;
-  static constexpr bool is_binary_format = false;
-};
-
-template <class W>
-using writer_traits_t = WriterTraits<std::remove_cvref_t<W>>;
-
-}  // namespace hosq
+}  // namespace hosq::detail

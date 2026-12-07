@@ -10,6 +10,10 @@
 #include "hosq/detail/pipeline_analysis.hh"
 #include "hosq/detail/type_traits.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq {
 
 /**
@@ -71,16 +75,10 @@ struct Pipeline {
                                   std::remove_cvref_t<decltype(Fns)>>>()...));
 
   template <class Context, class Input>
-  static consteval auto callable_with_const_context() -> bool {
-    return detail::pipeline_callable_with_const_context_v<Pipeline, Context,
-                                                          Input>;
-  }
+  static consteval auto callable_with_const_context() -> bool;
 
   template <class Context, class Input>
-  static consteval auto callable_with_mutable_context() -> bool {
-    return detail::pipeline_callable_with_mutable_context_v<Pipeline, Context,
-                                                            Input>;
-  }
+  static consteval auto callable_with_mutable_context() -> bool;
 
   template <class Input, class Context>
   using info =
@@ -234,59 +232,10 @@ struct Pipeline {
   // continuation. It carries no additional owned input value.
   template <auto... Tail, class Context, class F>
   HOSQ_ALWAYS_INLINE static constexpr auto invoke_next(Context& ctx, F&& fn)
-      -> decltype(auto) {
-    using Result = std::invoke_result_t<F>;
-    if constexpr (sizeof...(Tail) == 0) {
-      if constexpr (detail::MatchResultT<Result>) {
-        using Payload = typename std::remove_cvref_t<Result>::value_type;
-        if constexpr (std::same_as<Payload, void>) {
-          return std::forward<F>(fn)();
-        } else {
-          using Ordinary = detail::step_input_t<Payload, void, Context>;
-          using Return = MatchResult<Ordinary>;
-          auto result = std::forward<F>(fn)();
-          if (!result) return Return{std::nullopt};
-          auto input = std::move(result).value();
-          return Return{
-              true, std::move(ext::InputView<Payload>::template get<void>(input,
-                                                                          ctx))};
-        }
-      } else {
-        return detail::invoke_terminal(ctx, std::forward<F>(fn));
-      }
-    } else if constexpr (std::same_as<Result, void>) {
-      std::forward<F>(fn)();
-      return Pipeline<Tail...>::invoke(ctx);
-    } else if constexpr (detail::MatchResultT<Result>) {
-      auto result = std::forward<F>(fn)();
-      using Payload = typename std::remove_cvref_t<Result>::value_type;
-      auto continue_match = [&]() HOSQ_ALWAYS_INLINE_ATTR -> decltype(auto) {
-        if constexpr (std::same_as<Payload, void>)
-          return Pipeline<Tail...>::invoke(ctx);
-        else
-          return Pipeline<Tail...>::invoke(std::move(result).value(), ctx);
-      };
-      using After = std::invoke_result_t<decltype(continue_match)>;
-      using Return = MatchResult<detail::pipeline_after_t<After>>;
-      if (!result) return Return{std::nullopt};
-      return invoke_matched_tail<Return>(continue_match);
-    } else {
-      return Pipeline<Tail...>::invoke(std::forward<F>(fn)(), ctx);
-    }
-  }
+      -> decltype(auto);
 
   template <class Return, class F>
-  HOSQ_ALWAYS_INLINE static constexpr auto invoke_matched_tail(F&& fn)
-      -> Return {
-    using After = std::invoke_result_t<F>;
-    if constexpr (detail::MatchResultT<After>)
-      return std::forward<F>(fn)();
-    else if constexpr (std::same_as<After, void>) {
-      std::forward<F>(fn)();
-      return Return{true};
-    } else
-      return Return{true, std::forward<F>(fn)()};
-  }
+  HOSQ_ALWAYS_INLINE static constexpr auto invoke_matched_tail(F&& fn) -> Return;
 };
 
 /// Convenience variable template that wraps a default-constructed `T` as a
@@ -302,7 +251,13 @@ constexpr auto operator|(Pipeline<Lhs...>, Pipeline<Rhs...>) {
   return Pipeline<Lhs..., Rhs...>{};
 }
 
-namespace detail {
+}  // namespace hosq
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::detail {
 
 template <class T>
 struct IsPipeline : std::false_type {};
@@ -313,6 +268,85 @@ struct IsPipeline<Pipeline<Fns...>> : std::true_type {};
 template <class T>
 concept PipelineObject = IsPipeline<std::remove_cvref_t<T>>::value;
 
-}  // namespace detail
+}  // namespace hosq::detail
+
+namespace hosq {
+
+template <auto... Fns>
+  requires(sizeof...(Fns) > 0)
+template <class Context, class Input>
+consteval auto Pipeline<Fns...>::callable_with_const_context() -> bool {
+  return detail::pipeline_callable_with_const_context_v<Pipeline, Context,
+                                                        Input>;
+}
+
+template <auto... Fns>
+  requires(sizeof...(Fns) > 0)
+template <class Context, class Input>
+consteval auto Pipeline<Fns...>::callable_with_mutable_context() -> bool {
+  return detail::pipeline_callable_with_mutable_context_v<Pipeline, Context,
+                                                          Input>;
+}
+
+template <auto... Fns>
+  requires(sizeof...(Fns) > 0)
+template <auto... Tail, class Context, class F>
+HOSQ_ALWAYS_INLINE constexpr auto Pipeline<Fns...>::invoke_next(Context& ctx,
+                                                                F&& fn)
+    -> decltype(auto) {
+  using Result = std::invoke_result_t<F>;
+  if constexpr (sizeof...(Tail) == 0) {
+    if constexpr (detail::MatchResultT<Result>) {
+      using Payload = typename std::remove_cvref_t<Result>::value_type;
+      if constexpr (std::same_as<Payload, void>) {
+        return std::forward<F>(fn)();
+      } else {
+        using Ordinary = detail::step_input_t<Payload, void, Context>;
+        using Return = MatchResult<Ordinary>;
+        auto result = std::forward<F>(fn)();
+        if (!result) return Return{std::nullopt};
+        auto input = std::move(result).value();
+        return Return{
+            true,
+            std::move(ext::InputView<Payload>::template get<void>(input, ctx))};
+      }
+    } else {
+      return detail::invoke_terminal(ctx, std::forward<F>(fn));
+    }
+  } else if constexpr (std::same_as<Result, void>) {
+    std::forward<F>(fn)();
+    return Pipeline<Tail...>::invoke(ctx);
+  } else if constexpr (detail::MatchResultT<Result>) {
+    auto result = std::forward<F>(fn)();
+    using Payload = typename std::remove_cvref_t<Result>::value_type;
+    auto continue_match = [&]() HOSQ_ALWAYS_INLINE_ATTR -> decltype(auto) {
+      if constexpr (std::same_as<Payload, void>)
+        return Pipeline<Tail...>::invoke(ctx);
+      else
+        return Pipeline<Tail...>::invoke(std::move(result).value(), ctx);
+    };
+    using After = std::invoke_result_t<decltype(continue_match)>;
+    using Return = MatchResult<detail::pipeline_after_t<After>>;
+    if (!result) return Return{std::nullopt};
+    return invoke_matched_tail<Return>(continue_match);
+  } else {
+    return Pipeline<Tail...>::invoke(std::forward<F>(fn)(), ctx);
+  }
+}
+
+template <auto... Fns>
+  requires(sizeof...(Fns) > 0)
+template <class Return, class F>
+HOSQ_ALWAYS_INLINE constexpr auto Pipeline<Fns...>::invoke_matched_tail(F&& fn)
+    -> Return {
+  using After = std::invoke_result_t<F>;
+  if constexpr (detail::MatchResultT<After>)
+    return std::forward<F>(fn)();
+  else if constexpr (std::same_as<After, void>) {
+    std::forward<F>(fn)();
+    return Return{true};
+  } else
+    return Return{true, std::forward<F>(fn)()};
+}
 
 }  // namespace hosq

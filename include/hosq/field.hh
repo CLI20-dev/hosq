@@ -14,6 +14,10 @@
 #include "hosq/pipeline/store.hh"
 #include "hosq/string_literal.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq::types {
 
 template <StringLiteral... Names>
@@ -36,6 +40,45 @@ struct IsAliasTag : std::false_type {};
 
 template <StringLiteral... Names>
 struct IsAliasTag<types::AliasTag<Names...>> : std::true_type {};
+
+enum class FieldKind { required, defaulted, optional };
+
+template <auto... Tags>
+concept FieldAliasesOnly =
+    (IsAliasTag<std::remove_cvref_t<decltype(Tags)>>::value && ...);
+
+template <StringLiteral K, RequiredElemT E, FieldKind Kind, auto... Aliases>
+struct OnceField;
+
+}  // namespace hosq::detail
+
+namespace hosq {
+
+/// A required field storing E's value directly.
+template <StringLiteral K, detail::RequiredElemT E, auto... Aliases>
+  requires detail::FieldAliasesOnly<Aliases...>
+using Field = typename detail::OnceField<K, E, detail::FieldKind::required,
+                                         Aliases...>::type;
+
+/// Keep the explicit initial value when the key is absent.
+template <StringLiteral K, detail::RequiredElemT E, auto... Aliases>
+  requires detail::FieldAliasesOnly<Aliases...>
+using Default = typename detail::OnceField<K, E, detail::FieldKind::defaulted,
+                                           Aliases...>::type;
+
+/// Store an optional value and omit a disengaged field on output.
+template <StringLiteral K, detail::RequiredElemT E, auto... Aliases>
+  requires detail::FieldAliasesOnly<Aliases...>
+using Optional = typename detail::OnceField<K, E, detail::FieldKind::optional,
+                                            Aliases...>::type;
+
+}  // namespace hosq
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::detail {
 
 template <StringLiteral... Names>
 struct AliasPack {};
@@ -70,8 +113,6 @@ struct ExtractAliases<First, Rest...> {
       typename ExtractAliases<Rest...>::type>::type;
 };
 
-enum class FieldKind { required, defaulted, optional };
-
 template <class Entry, FieldKind Kind, StringLiteral... Aliases>
 struct PolicyField : Entry {
   PolicyField()
@@ -79,10 +120,7 @@ struct PolicyField : Entry {
   = default;
 
   explicit PolicyField(typename Entry::value_type::storage_type initial)
-    requires(Kind == FieldKind::defaulted)
-  {
-    **this = std::move(initial);
-  }
+    requires(Kind == FieldKind::defaulted);
 };
 
 template <class E, FieldKind Kind, StringLiteral... Aliases>
@@ -114,10 +152,6 @@ struct MakeFieldType<Entry, Kind, AliasPack<Aliases...>> {
   using type = PolicyField<Entry, Kind, Aliases...>;
 };
 
-template <auto... Tags>
-concept FieldAliasesOnly =
-    (IsAliasTag<std::remove_cvref_t<decltype(Tags)>>::value && ...);
-
 template <StringLiteral K, RequiredElemT E, FieldKind Kind, auto... Aliases>
 struct OnceField {
   using Store = std::conditional_t<Kind == FieldKind::optional,
@@ -138,26 +172,12 @@ struct OnceField {
                              typename ExtractAliases<Aliases...>::type>::type;
 };
 
+template <class Entry, FieldKind Kind, StringLiteral... Aliases>
+inline PolicyField<Entry, Kind, Aliases...>::PolicyField(
+    typename Entry::value_type::storage_type initial)
+  requires(Kind == FieldKind::defaulted)
+{
+  **this = std::move(initial);
+}
+
 }  // namespace hosq::detail
-
-namespace hosq {
-
-/// A required field storing E's value directly.
-template <StringLiteral K, detail::RequiredElemT E, auto... Aliases>
-  requires detail::FieldAliasesOnly<Aliases...>
-using Field = typename detail::OnceField<K, E, detail::FieldKind::required,
-                                         Aliases...>::type;
-
-/// Keep the explicit initial value when the key is absent.
-template <StringLiteral K, detail::RequiredElemT E, auto... Aliases>
-  requires detail::FieldAliasesOnly<Aliases...>
-using Default = typename detail::OnceField<K, E, detail::FieldKind::defaulted,
-                                           Aliases...>::type;
-
-/// Store an optional value and omit a disengaged field on output.
-template <StringLiteral K, detail::RequiredElemT E, auto... Aliases>
-  requires detail::FieldAliasesOnly<Aliases...>
-using Optional = typename detail::OnceField<K, E, detail::FieldKind::optional,
-                                            Aliases...>::type;
-
-}  // namespace hosq
