@@ -1,0 +1,118 @@
+"""Measure all read/write adapters on paired seeds, and plot the distributions."""
+import argparse
+import csv
+import json
+import os
+from pathlib import Path
+import statistics
+import subprocess
+from collections import defaultdict
+
+from matplotlib import pyplot as plt
+from matplotlib.lines import Line2D
+
+REFERENCES = {
+    "json": "nlohmann-json", "toml": "toml++", "yaml": "rapidyaml",
+    "msgpack": "msgpack-cxx", "bson": "libbson", "cbor": "libcbor",
+    "flexbuffers": "flatbuffers",
+}
+LABELS = ("hosq", "hosq-dom", "glaze", "glaze-generic", "reference")
+UNITS = {"ns": .001, "us": 1, "ms": 1000, "s": 1_000_000}
+
+
+def supported(fmt, label):
+    if fmt == "flexbuffers":
+        return label not in ("glaze", "glaze-generic")
+    return (fmt, label) != ("bson", "glaze-generic")
+
+
+def collect(args, cases):
+    raw = args.output / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    samples = defaultdict(list)
+    for seed in range(args.seeds):
+        for fmt, reference in REFERENCES.items():
+            path = raw / f"{fmt}-{seed}.json"
+            subprocess.run([
+                args.bin_dir.resolve() / f"hosq_bench_{fmt}",
+                f"--benchmark_min_time={args.min_time}",
+                f"--benchmark_repetitions={args.repetitions}",
+                "--benchmark_enable_random_interleaving=true",
+                "--benchmark_report_aggregates_only=false",
+                f"--benchmark_out={path}", "--benchmark_out_format=json",
+            ], env={**os.environ, "HOSQ_BENCH_SEED": str(seed)},
+               stdout=subprocess.DEVNULL, check=True)
+            report = json.loads(path.read_text())
+            counts = defaultdict(int)
+            for row in report["benchmarks"]:
+                if row.get("error_occurred"):
+                    raise ValueError(f"{fmt}: {row['name']}: {row['error_message']}")
+                if row.get("run_type") == "aggregate":
+                    continue
+                case, mode, lib = row.get("run_name", row["name"]).split("/")[:3]
+                label = "reference" if lib == reference else lib
+                digest = report["context"][f"wire-{case}"]
+                samples[fmt, case, mode, label, digest].append(row["cpu_time"] * UNITS[row["time_unit"]])
+                counts[case, mode, label] += 1
+            expected = {(case, mode, label): args.repetitions for case in cases[fmt]
+                        for mode in ("read-fresh", "write-fresh")
+                        for label in LABELS if supported(fmt, label)}
+            if counts != expected:
+                raise ValueError(f"{fmt}, seed={seed}: unexpected benchmark sample counts")
+    return samples
+
+
+def summarize(args, cases, samples):
+    colors = plt.get_cmap("tab10").colors
+    rows = []
+    for case in sorted(set().union(*cases.values())):
+        for mode in ("read-fresh", "write-fresh"):
+            fig, axes = plt.subplots(len(REFERENCES), 1, figsize=(9, 10), layout="constrained")
+            for ax, (fmt, ref) in zip(axes, REFERENCES.items()):
+                if case not in cases[fmt]:
+                    ax.set_visible(False)
+                    continue
+                groups = {label: [statistics.median(v) for (f, c, m, l, _), v in samples.items()
+                                  if (f, c, m, l) == (fmt, case, mode, label)] for label in LABELS}
+                times = [x for group in groups.values() for x in group]
+                lo, hi = min(times), max(times)
+                lo, hi = lo * .98, hi * 1.02
+                bins = [lo * (hi / lo) ** (i / 32) for i in range(33)]
+                for color, (label, values) in zip(colors, groups.items()):
+                    rows.append((fmt, case, mode, ref if label == "reference" else label,
+                                 len(values), statistics.median(values) if values else "N/A"))
+                    if values:
+                        ax.hist(values, bins=bins, histtype="step", color=color, linewidth=1.6)
+                ax.set_xscale("log")
+                ax.set_ylabel(fmt)
+                ax.grid(axis="x", alpha=.2)
+            axes[-1].set_xlabel("Median CPU time per distinct input (µs/document)")
+            fig.suptitle(f"{case} · {mode} · {args.seeds} seeds × {args.repetitions} repetitions")
+            axes[0].legend(handles=[Line2D([], [], color=c, label=l) for c, l in zip(colors, LABELS)],
+                           loc="upper right", ncols=3, fontsize=8)
+            fig.savefig(args.output / f"{case}-{mode}.png", dpi=140)
+            plt.close(fig)
+    with (args.output / "summary.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("format", "case", "operation", "library", "distinct_inputs", "median_cpu_us"))
+        writer.writerows(rows)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bin_dir", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--seeds", type=int, default=32)
+    parser.add_argument("--repetitions", type=int, default=5)
+    parser.add_argument("--min-time", default="0.05s")
+    args = parser.parse_args()
+    if min(args.seeds, args.repetitions) < 1:
+        parser.error("seeds and repetitions must be positive")
+    root = Path(__file__).with_name("read")
+    cases = {fmt: sorted(p.parent.name for p in (root / fmt).glob("*/main.cc"))
+             for fmt in REFERENCES}
+    summarize(args, cases, collect(args, cases))
+
+
+if __name__ == "__main__":
+    main()
