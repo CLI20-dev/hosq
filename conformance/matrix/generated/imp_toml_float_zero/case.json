@@ -1,0 +1,63 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_float_zero",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/float/zero.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/float/zero.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "zero",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "signed-pos",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "signed-neg",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "exponent",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "exponent-two-0",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "exponent-signed-pos",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "exponent-signed-neg",
+        "schema": {
+          "type": "float64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "zero": 0.0,
+    "signed-pos": 0.0,
+    "signed-neg": -0.0,
+    "exponent": 0.0,
+    "exponent-two-0": 0.0,
+    "exponent-signed-pos": 0.0,
+    "exponent-signed-neg": -0.0
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "kind": "valid",
+  "id": "imp_msgpack_41_map_0",
+  "suite": "msgpack-suite",
+  "source_file": "src/41.map.yaml[0]",
+  "description": "Imported from kawanet/msgpack-test-suite (41.map.yaml[0])",
+  "schema": {
+    "type": "mapping",
+    "key": {
+      "type": "string"
+    },
+    "value": {
+      "type": "int64"
+    }
+  },
+  "data": {}
+}

@@ -1,0 +1,37 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_table_sub_empty",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/table/sub-empty.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/table/sub-empty.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "b",
+              "schema": {
+                "type": "mapping",
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "int64"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": {
+      "b": {}
+    }
+  }
+}

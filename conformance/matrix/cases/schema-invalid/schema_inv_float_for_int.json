@@ -1,0 +1,12 @@
+{
+  "id": "schema_inv_float_for_int",
+  "target_case": "core_flat_primitives",
+  "description": "Fractional float supplied where Int64 is declared",
+  "data": {
+    "name": "ok",
+    "signed_val": 1.5,
+    "unsigned_val": 1,
+    "ratio": 1.0,
+    "active": true
+  }
+}

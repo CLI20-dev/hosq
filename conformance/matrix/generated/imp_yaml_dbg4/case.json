@@ -1,0 +1,61 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_dbg4",
+  "suite": "yaml-suite",
+  "source_file": "DBG4/in.json",
+  "description": "Imported from yaml/yaml-test-suite (DBG4)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "int64"
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "tuple",
+        "elems": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "int64"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    "::vector",
+    ": - ()",
+    "Up, up, and away!",
+    -123,
+    "http://example.com/foo#bar",
+    [
+      "::vector",
+      ": - ()",
+      "Up, up and away!",
+      -123,
+      "http://example.com/foo#bar"
+    ]
+  ]
+}

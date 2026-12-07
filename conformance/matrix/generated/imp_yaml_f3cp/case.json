@@ -1,0 +1,52 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_f3cp",
+  "suite": "yaml-suite",
+  "source_file": "F3CP/in.json",
+  "description": "Imported from yaml/yaml-test-suite (F3CP)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "d",
+                  "schema": {
+                    "type": "array",
+                    "elem": {
+                      "type": "string"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": [
+      "b",
+      "c",
+      {
+        "d": [
+          "e",
+          "f"
+        ]
+      }
+    ]
+  }
+}

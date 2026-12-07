@@ -1,0 +1,34 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_array_nested",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/array/nested.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/array/nested.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "nest",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "array",
+            "elem": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "nest": [
+      [
+        "a"
+      ],
+      [
+        "b"
+      ]
+    ]
+  }
+}

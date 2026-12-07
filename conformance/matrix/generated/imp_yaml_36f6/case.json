@@ -1,0 +1,21 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_36f6",
+  "suite": "yaml-suite",
+  "source_file": "36F6/in.json",
+  "description": "Imported from yaml/yaml-test-suite (36F6)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "plain",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "plain": "a b\nc"
+  }
+}

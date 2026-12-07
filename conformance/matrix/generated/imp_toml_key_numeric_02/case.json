@@ -1,0 +1,31 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_numeric_02",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/numeric-02.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/numeric-02.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "1",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "2",
+              "schema": {
+                "type": "bool"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "1": {
+      "2": true
+    }
+  }
+}

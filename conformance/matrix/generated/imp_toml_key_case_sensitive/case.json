@@ -1,0 +1,90 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_case_sensitive",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/case-sensitive.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/case-sensitive.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "sectioN",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "section",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "name",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "NAME",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "Name",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "Section",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "name",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "μ",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "Μ",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "M",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "sectioN": "NN",
+    "section": {
+      "name": "lower",
+      "NAME": "upper",
+      "Name": "capitalized"
+    },
+    "Section": {
+      "name": "different section!!",
+      "μ": "greek small letter mu",
+      "Μ": "greek capital letter MU",
+      "M": "latin letter M"
+    }
+  }
+}

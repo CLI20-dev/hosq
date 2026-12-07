@@ -1,20 +1,14 @@
 #!/usr/bin/env python3
-"""Import real test cases from pinned external conformance corpora into conformance/matrix/cases.json.
-
-Records exact repository URLs and commit revisions under top-level "sources" so the
-committed matrix stays 100% reproducible offline and inside Nix sandboxes.
-"""
+"""Refresh the suite imports and wire-invalid fixtures from the pinned corpora."""
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import math
 import os
 import pathlib
 import re
-import sys
 import tomllib
 from typing import Any
 
@@ -24,6 +18,7 @@ import msgpack
 import yaml
 
 from check_flexbuffers import google_fixtures
+from matrix_cases import MATRIX_DIR, read_case
 
 I64_MIN = -(1 << 63)
 I64_MAX = (1 << 63) - 1
@@ -405,72 +400,39 @@ def import_flexbuffers_suite(repo_dir: pathlib.Path) -> list[dict[str, Any]]:
     return cases
 
 
-def main() -> int:
-    root = pathlib.Path(__file__).resolve().parent
-    cases_path = root / "matrix" / "cases.json"
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=pathlib.Path, default=cases_path)
-    output = parser.parse_args().output
-    existing = json.loads(cases_path.read_text(encoding="utf-8"))
+def collect_cases() -> dict:
+    inputs = MATRIX_DIR / "cases"
+    valid = [read_case(path) for path in sorted((inputs / "valid").glob("*.json"))]
+    wire_invalid = []
+    sources = {}
+    for fmt, env, importer in (
+        ("json", "HOSQ_JSON_CORPUS", import_json_suite),
+        ("toml", "HOSQ_TOML_CORPUS", import_toml_suite),
+        ("cbor", "HOSQ_CBOR_CORPUS", import_cbor_suite),
+        ("msgpack", "HOSQ_MSGPACK_CORPUS", import_msgpack_suite),
+        ("bson", "HOSQ_BSON_CORPUS", import_bson_suite),
+        ("yaml", "HOSQ_YAML_CORPUS", import_yaml_suite),
+        ("flexbuffers", "HOSQ_FLATBUFFERS_CORPUS", import_flexbuffers_suite),
+    ):
+        sources[fmt] = pathlib.Path(os.environ[env])
+        cases = importer(sources[fmt])
+        valid.extend(cases)
+        print(f"{fmt}: imported {len(cases)} valid cases")
 
-    # Keep handcrafted cases (non-imp_* IDs)
-    handcrafted = [c for c in existing["cases"] if not c["id"].startswith("imp_")]
-
-    toml_dir = pathlib.Path(os.environ["HOSQ_TOML_CORPUS"])
-    cbor_dir = pathlib.Path(os.environ["HOSQ_CBOR_CORPUS"])
-    yaml_dir = pathlib.Path(os.environ["HOSQ_YAML_CORPUS"])
-    json_dir = pathlib.Path(os.environ["HOSQ_JSON_CORPUS"])
-    msgpack_dir = pathlib.Path(os.environ["HOSQ_MSGPACK_CORPUS"])
-    bson_dir = pathlib.Path(os.environ["HOSQ_BSON_CORPUS"])
-
-    json_valid = import_json_suite(json_dir)
-    toml_valid = import_toml_suite(toml_dir)
-    cbor_valid = import_cbor_suite(cbor_dir)
-    msgpack_valid = import_msgpack_suite(msgpack_dir)
-    bson_valid = import_bson_suite(bson_dir)
-    yaml_valid = import_yaml_suite(yaml_dir)
-
-    all_cases = (
-        handcrafted
-        + json_valid
-        + toml_valid
-        + cbor_valid
-        + msgpack_valid
-        + bson_valid
-        + yaml_valid
-        + import_flexbuffers_suite(pathlib.Path(os.environ["HOSQ_FLATBUFFERS_CORPUS"]))
-    )
-
-    wire_invalid = existing["wire_invalid_cases"]
-    wire_sources = {"json": json_dir, "toml": toml_dir}
-    for case in wire_invalid:
+    for path in sorted((MATRIX_DIR / "cases" / "wire-invalid").glob("*/*.json")):
+        case = read_case(path)
         source = case["source_file"]
-        if source == "handcrafted":
-            continue
-        if case["format"] == "bson":
-            filename, index = source.removesuffix("]").split("[decodeErrors:")
-            group = json.loads((bson_dir / filename).read_text())
-            case["hex"] = group["decodeErrors"][int(index)]["bson"].lower()
-        else:
-            case["hex"] = (wire_sources[case["format"]] / source).read_bytes().hex()
-
-    out_doc = {
-        "version": 2,
-        "sources": json.loads((root / "sources.json").read_text()),
-        "cases": all_cases,
-        "schema_invalid_cases": existing["schema_invalid_cases"],
-        "wire_invalid_cases": wire_invalid,
+        fmt = case["format"]
+        if source != "handcrafted":
+            if fmt == "bson":
+                filename, index = source.removesuffix("]").split("[decodeErrors:")
+                group = json.loads((sources[fmt] / filename).read_text())
+                case["hex"] = group["decodeErrors"][int(index)]["bson"].lower()
+            else:
+                case["hex"] = (sources[fmt] / source).read_bytes().hex()
+        wire_invalid.append(case)
+    return {
+        "valid": valid,
+        "schema-invalid": [read_case(path) for path in sorted((inputs / "schema-invalid").glob("*.json"))],
+        "wire-invalid": wire_invalid,
     }
-
-    output.write_text(json.dumps(out_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(
-        f"Imported {len(all_cases)} valid cases "
-        f"(+{len(all_cases) - len(handcrafted)} from external suites), "
-        f"{len(out_doc['schema_invalid_cases'])} schema-invalid cases, "
-        f"{len(out_doc['wire_invalid_cases'])} wire-invalid cases."
-    )
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

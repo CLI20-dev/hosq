@@ -1,0 +1,6 @@
+nothing: null
+'yes': true
+'no': false
+nulls:
+- null
+- null

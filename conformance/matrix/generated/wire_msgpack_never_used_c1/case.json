@@ -1,0 +1,6 @@
+{
+  "kind": "wire-invalid",
+  "id": "wire_msgpack_never_used_c1",
+  "format": "msgpack",
+  "source_file": "handcrafted"
+}

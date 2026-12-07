@@ -1,0 +1,35 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_2xxw",
+  "suite": "yaml-suite",
+  "source_file": "2XXW/in.json",
+  "description": "Imported from yaml/yaml-test-suite (2XXW)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "Mark McGwire",
+        "schema": {
+          "type": "null"
+        }
+      },
+      {
+        "key": "Sammy Sosa",
+        "schema": {
+          "type": "null"
+        }
+      },
+      {
+        "key": "Ken Griff",
+        "schema": {
+          "type": "null"
+        }
+      }
+    ]
+  },
+  "data": {
+    "Mark McGwire": null,
+    "Sammy Sosa": null,
+    "Ken Griff": null
+  }
+}

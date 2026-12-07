@@ -1,0 +1,32 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_array_mixed_int_string",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/array/mixed-int-string.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/array/mixed-int-string.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "strings-and-ints",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "int64"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "strings-and-ints": [
+      "hi",
+      42
+    ]
+  }
+}

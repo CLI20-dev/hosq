@@ -1,0 +1,112 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_string_unicode_escape",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/string/unicode-escape.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/string/unicode-escape.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "delta-1",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "delta-2",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "a",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "b",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "c",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "null-1",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "null-2",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "ml-delta-1",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "ml-delta-2",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "ml-a",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "ml-b",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "ml-c",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "ml-null-1",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "ml-null-2",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "delta-1": "δ",
+    "delta-2": "δ",
+    "a": "a",
+    "b": "b",
+    "c": "c",
+    "null-1": "\u0000",
+    "null-2": "\u0000",
+    "ml-delta-1": "δ",
+    "ml-delta-2": "δ",
+    "ml-a": "a",
+    "ml-b": "b",
+    "ml-c": "c",
+    "ml-null-1": "\u0000",
+    "ml-null-2": "\u0000"
+  }
+}

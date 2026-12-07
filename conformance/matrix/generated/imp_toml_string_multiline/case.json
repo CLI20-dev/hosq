@@ -1,0 +1,77 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_string_multiline",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/string/multiline.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/string/multiline.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "equivalent_one",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "equivalent_two",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "equivalent_three",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "whitespace-after-bs",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "no-space",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "keep-ws-before",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "escape-bs-1",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "escape-bs-2",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "escape-bs-3",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "equivalent_one": "The quick brown fox jumps over the lazy dog.",
+    "equivalent_two": "The quick brown fox jumps over the lazy dog.",
+    "equivalent_three": "The quick brown fox jumps over the lazy dog.",
+    "whitespace-after-bs": "The quick brown fox jumps over the lazy dog.",
+    "no-space": "ab",
+    "keep-ws-before": "a   \tb",
+    "escape-bs-1": "a \\\nb",
+    "escape-bs-2": "a \\b",
+    "escape-bs-3": "a \\\\\n  b"
+  }
+}

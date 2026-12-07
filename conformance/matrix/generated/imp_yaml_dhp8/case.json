@@ -1,0 +1,26 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_dhp8",
+  "suite": "yaml-suite",
+  "source_file": "DHP8/in.json",
+  "description": "Imported from yaml/yaml-test-suite (DHP8)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "int64"
+      }
+    ]
+  },
+  "data": [
+    "foo",
+    "bar",
+    42
+  ]
+}

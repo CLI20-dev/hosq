@@ -1,0 +1,34 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_5we3",
+  "suite": "yaml-suite",
+  "source_file": "5WE3/in.json",
+  "description": "Imported from yaml/yaml-test-suite (5WE3)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "explicit key",
+        "schema": {
+          "type": "null"
+        }
+      },
+      {
+        "key": "block key\n",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "string"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "explicit key": null,
+    "block key\n": [
+      "one",
+      "two"
+    ]
+  }
+}

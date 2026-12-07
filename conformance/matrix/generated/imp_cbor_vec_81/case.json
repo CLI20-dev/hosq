@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_cbor_vec_81",
+  "suite": "cbor-suite",
+  "source_file": "appendix_a.json[81]",
+  "description": "Imported from cbor/test-vectors appendix_a.json[81]",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "Fun",
+        "schema": {
+          "type": "bool"
+        }
+      },
+      {
+        "key": "Amt",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "Fun": true,
+    "Amt": -2
+  }
+}

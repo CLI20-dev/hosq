@@ -1,0 +1,18 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_33x3",
+  "suite": "yaml-suite",
+  "source_file": "33X3/in.json",
+  "description": "Imported from yaml/yaml-test-suite (33X3)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "int64"
+    }
+  },
+  "data": [
+    1,
+    -2,
+    33
+  ]
+}

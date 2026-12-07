@@ -1,0 +1,38 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_a2m4",
+  "suite": "yaml-suite",
+  "source_file": "A2M4/in.json",
+  "description": "Imported from yaml/yaml-test-suite (A2M4)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "elem": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": [
+      "b",
+      [
+        "c",
+        "d"
+      ]
+    ]
+  }
+}

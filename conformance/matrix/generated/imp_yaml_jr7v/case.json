@@ -1,0 +1,96 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_jr7v",
+  "suite": "yaml-suite",
+  "source_file": "JR7V/in.json",
+  "description": "Imported from yaml/yaml-test-suite (JR7V)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "key",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "type": "array",
+        "elem": {
+          "type": "string"
+        }
+      },
+      {
+        "type": "array",
+        "elem": {
+          "type": "string"
+        }
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "key",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "key",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "key?",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    "a?string",
+    "another ? string",
+    {
+      "key": "value?"
+    },
+    [
+      "a?string"
+    ],
+    [
+      "another ? string"
+    ],
+    {
+      "key": "value?"
+    },
+    {
+      "key": "value?"
+    },
+    {
+      "key?": "value"
+    }
+  ]
+}

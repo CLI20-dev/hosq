@@ -1,0 +1,56 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_8kb6",
+  "suite": "yaml-suite",
+  "source_file": "8KB6/in.json",
+  "description": "Imported from yaml/yaml-test-suite (8KB6)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "single line",
+            "schema": {
+              "type": "null"
+            }
+          },
+          {
+            "key": "a",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "multi line",
+            "schema": {
+              "type": "null"
+            }
+          },
+          {
+            "key": "a",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    {
+      "single line": null,
+      "a": "b"
+    },
+    {
+      "multi line": null,
+      "a": "b"
+    }
+  ]
+}

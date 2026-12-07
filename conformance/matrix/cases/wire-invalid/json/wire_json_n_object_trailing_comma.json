@@ -1,0 +1,5 @@
+{
+  "id": "wire_json_n_object_trailing_comma",
+  "format": "json",
+  "source_file": "test_parsing/n_object_trailing_comma.json"
+}

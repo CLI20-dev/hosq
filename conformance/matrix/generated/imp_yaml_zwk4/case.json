@@ -1,0 +1,35 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_zwk4",
+  "suite": "yaml-suite",
+  "source_file": "ZWK4/in.json",
+  "description": "Imported from yaml/yaml-test-suite (ZWK4)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "b",
+        "schema": {
+          "type": "null"
+        }
+      },
+      {
+        "key": "c",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": 1,
+    "b": null,
+    "c": 3
+  }
+}

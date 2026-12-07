@@ -1,0 +1,52 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_space",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/space.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/space.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a b",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": " c d ",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "  much \t\t  whitespace  \t\n  \r\n  ",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": " tbl ",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "\ttab\ttab\t",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "a b": 1,
+    " c d ": 2,
+    "  much \t\t  whitespace  \t\n  \r\n  ": 3,
+    " tbl ": {
+      "\ttab\ttab\t": "tab"
+    }
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "id": "core_deep_nested_struct",
+  "suite": "core",
+  "description": "4-level deeply nested structs with arrays at each level",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "service",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "cluster",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "region",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "primary",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "host",
+                    "schema": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "key": "port",
+                    "schema": {
+                      "type": "uint64"
+                    }
+                  },
+                  {
+                    "key": "limits",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "max_conn",
+                          "schema": {
+                            "type": "int64"
+                          }
+                        },
+                        {
+                          "key": "tls",
+                          "schema": {
+                            "type": "bool"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "key": "tags",
+              "schema": {
+                "type": "array",
+                "elem": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "service": "gateway",
+    "cluster": {
+      "region": "ap-northeast-1",
+      "primary": {
+        "host": "10.0.1.42",
+        "port": 8443,
+        "limits": {
+          "max_conn": 4096,
+          "tls": true
+        }
+      },
+      "tags": [
+        "prod",
+        "edge",
+        "v2"
+      ]
+    }
+  }
+}

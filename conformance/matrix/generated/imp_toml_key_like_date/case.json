@@ -1,0 +1,173 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_like_date",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/like-date.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/like-date.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "2001-02-03",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "2001-02-04",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "2001-02-05",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "2001-02-06T15:16:17+01:00",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "2001-02-07T15:16:17",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "15:16:17",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "a",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "2001-02-08",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "2001-02-09",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "2001-02-10",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "2001-02-11",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "a",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "2001-02-12",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "2002-01-02",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "k",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "2024-01-03",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "k",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "2002-01-04",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "k",
+                "schema": {
+                  "type": "int64"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "2001-02-03": 1,
+    "2001-02-04": 2,
+    "2001-02-05": 3,
+    "2001-02-06T15:16:17+01:00": 4,
+    "2001-02-07T15:16:17": 5,
+    "15:16:17": 6,
+    "a": {
+      "2001-02-08": 7,
+      "2001-02-09": {
+        "2001-02-10": 8
+      }
+    },
+    "2001-02-11": {
+      "a": {
+        "2001-02-12": 9
+      }
+    },
+    "2002-01-02": {
+      "k": 10,
+      "2024-01-03": {
+        "k": 11
+      }
+    },
+    "2002-01-04": [
+      {
+        "k": 12
+      }
+    ]
+  }
+}

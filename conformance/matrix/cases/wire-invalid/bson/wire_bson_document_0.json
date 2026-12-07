@@ -1,0 +1,5 @@
+{
+  "id": "wire_bson_document_0",
+  "format": "bson",
+  "source_file": "source/bson-corpus/tests/document.json[decodeErrors:0]"
+}

@@ -1,0 +1,38 @@
+{
+  "kind": "valid",
+  "id": "imp_cbor_vec_64",
+  "suite": "cbor-suite",
+  "source_file": "appendix_a.json[64]",
+  "description": "Imported from cbor/test-vectors appendix_a.json[64]",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "int64"
+      },
+      {
+        "type": "array",
+        "elem": {
+          "type": "int64"
+        }
+      },
+      {
+        "type": "array",
+        "elem": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": [
+    1,
+    [
+      2,
+      3
+    ],
+    [
+      4,
+      5
+    ]
+  ]
+}

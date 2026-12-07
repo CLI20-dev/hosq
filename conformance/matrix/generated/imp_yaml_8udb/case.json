@@ -1,0 +1,49 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_8udb",
+  "suite": "yaml-suite",
+  "source_file": "8UDB/in.json",
+  "description": "Imported from yaml/yaml-test-suite (8UDB)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "array",
+        "elem": {
+          "type": "string"
+        }
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "single",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    "double quoted",
+    "single quoted",
+    "plain text",
+    [
+      "nested"
+    ],
+    {
+      "single": "pair"
+    }
+  ]
+}

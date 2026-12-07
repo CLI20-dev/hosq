@@ -1,0 +1,17 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_comment_noeol",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/comment/noeol.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/comment/noeol.toml)",
+  "schema": {
+    "type": "mapping",
+    "key": {
+      "type": "string"
+    },
+    "value": {
+      "type": "int64"
+    }
+  },
+  "data": {}
+}

@@ -1,0 +1,51 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_b6bfbcd1821f",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_map_builder",
+  "description": "Imported from google/flatbuffers (EncoderTest.test_map_builder)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "ftv",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "float64"
+          }
+        }
+      },
+      {
+        "key": "tv",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "v",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "ftv": [
+      -2.0,
+      1.0
+    ],
+    "tv": [
+      -7
+    ],
+    "v": [
+      45
+    ]
+  }
+}

@@ -1,0 +1,4 @@
+"japanese" = "日本語テスト"
+"emoji" = "🚀✨🔥"
+"escaped" = "quote:\" backslash:\\ slash:/"
+"tabs_and_lines" = "line1\n\tline2\r\nline3"
