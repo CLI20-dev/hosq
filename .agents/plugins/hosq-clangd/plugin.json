@@ -1,0 +1,5 @@
+{
+  "name": "hosq-clangd",
+  "version": "1.0.0",
+  "description": "C++ diagnostics and symbol navigation for HOSQ using clangd."
+}
