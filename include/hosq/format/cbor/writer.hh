@@ -14,6 +14,7 @@
 #include "hosq/detail/binary_record_writer.hh"
 #include "hosq/detail/buffered_binary_writer.hh"
 #include "hosq/detail/semantic_record_writer.hh"
+#include "hosq/dom.hh"
 #include "hosq/string_literal.hh"
 
 /*******************************************************************************
@@ -96,6 +97,8 @@ class Writer
 
   auto write_binary(BytesView value) -> bool;
 
+  auto write_dom(DomView dom) -> bool;
+
  private:
   using Base::output_;
   friend struct ::hosq::detail::binary_record::Cursor<Writer>;
@@ -158,6 +161,11 @@ template <std::size_t D, auto Step>
 struct EncodePipeline<cbor::Writer<D>, Pipeline<Step>>
     : ::hosq::detail::semantic_record::EncodeStep<cbor::Writer<D>, Step> {
   using default_pipeline = EncodePipeline;
+};
+
+template <std::size_t D, std::size_t O>
+struct EncodeDom<cbor::Writer<D, O>> {
+  auto operator()(DomView dom, cbor::Writer<D, O>& writer) const -> bool;
 };
 
 }  // namespace hosq::ext
@@ -586,6 +594,146 @@ HOSQ_ALWAYS_INLINE void Writer<MaxDepth, MaxOutput>::write_structure(
   (void)fail_flushed(ErrorCode::invalid_token, "unexpected CBOR writer token");
 }
 
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
+  if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max()) {
+    return ::hosq::detail::encode_dom_node(dom, *this);
+  }
+  if (dom.empty() || !this->ready()) [[unlikely]]
+    return ::hosq::detail::encode_dom_node(dom, *this);
+  if (depth_ == 0 && root_) [[unlikely]]
+    return ::hosq::detail::encode_dom_node(dom, *this);
+
+  const auto nodes = ::hosq::detail::DomInternalAccess::nodes(dom);
+  const auto arena = ::hosq::detail::DomInternalAccess::arena(dom);
+  if (this->aliases_output(arena)) [[unlikely]]
+    return ::hosq::detail::encode_dom_node(dom, *this);
+
+  flush();
+  const std::size_t start = output_.size();
+
+  struct DomBuf {
+    std::string& out;
+    char* cur;
+    char* end;
+
+    void grow(std::size_t need) {
+      const auto used = static_cast<std::size_t>(cur - out.data());
+      std::size_t next = out.size() * 2;
+      if (next < used + need) next = used + need + 256;
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+      out.resize_and_overwrite(
+          next, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
+#else
+      out.resize(next);
+#endif
+      cur = out.data() + used;
+      end = out.data() + out.size();
+    }
+
+    void ensure(std::size_t n) {
+      if (static_cast<std::size_t>(end - cur) < n) [[unlikely]]
+        grow(n);
+    }
+
+    void put_head(unsigned major, std::uint64_t arg) {
+      ensure(9);
+      cur += Writer::encode_head(cur, major, arg);
+    }
+
+    void put_bytes_str(unsigned major, const char* data, std::size_t len) {
+      ensure(9 + len);
+      cur += Writer::encode_head(cur, major, len);
+      if (len != 0) {
+        std::memcpy(cur, data, len);
+        cur += len;
+      }
+    }
+  };
+
+  const std::size_t initial =
+      std::max(start + arena.size() + nodes.size() * 4 + 64, output_.capacity());
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+  output_.resize_and_overwrite(
+      initial, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
+#else
+  output_.resize(initial);
+#endif
+  DomBuf buf{output_, output_.data() + start, output_.data() + output_.size()};
+
+  auto emit = [&](auto&& self, std::size_t idx, std::size_t cur_depth) -> bool {
+    const auto& n = nodes[idx];
+    switch (n.kind) {
+      case DomKind::Null:
+        buf.ensure(1);
+        *buf.cur++ = static_cast<char>(0xf6);
+        return true;
+      case DomKind::Bool:
+        buf.ensure(1);
+        *buf.cur++ = static_cast<char>(n.aux != 0 ? 0xf5 : 0xf4);
+        return true;
+      case DomKind::Int64:
+        buf.ensure(9);
+        buf.cur += encode_int9(buf.cur, std::bit_cast<std::int64_t>(n.payload));
+        return true;
+      case DomKind::Uint64:
+        buf.ensure(9);
+        buf.cur += encode_int9(buf.cur, n.payload);
+        return true;
+      case DomKind::Double:
+        buf.ensure(9);
+        *buf.cur++ = static_cast<char>(0xfb);
+        detail::store_be<std::uint64_t>(buf.cur, n.payload);
+        buf.cur += 8;
+        return true;
+      case DomKind::String: {
+        const auto s = ::hosq::detail::dom_string_at(arena, n);
+        buf.put_bytes_str(3, s.data(), s.size());
+        return true;
+      }
+      case DomKind::Binary:
+        buf.put_bytes_str(2, arena.data() + n.payload, n.count);
+        return true;
+      case DomKind::Array: {
+        if (cur_depth >= MaxDepth) [[unlikely]]
+          return false;
+        buf.put_head(4, n.count);
+        std::size_t pos = idx + 1;
+        for (std::uint32_t i = 0; i < n.count; ++i) {
+          if (!self(self, pos, cur_depth + 1)) return false;
+          pos += nodes[pos].subtree_size;
+        }
+        return true;
+      }
+      case DomKind::Object: {
+        if (cur_depth >= MaxDepth) [[unlikely]]
+          return false;
+        buf.put_head(5, n.count);
+        std::size_t pos = idx + 1;
+        for (std::uint32_t i = 0; i < n.count; ++i) {
+          const auto key = ::hosq::detail::dom_string_at(arena, nodes[pos]);
+          buf.put_bytes_str(3, key.data(), key.size());
+          const std::size_t val_pos = pos + 1;
+          if (!self(self, val_pos, cur_depth + 1)) return false;
+          pos = val_pos + nodes[val_pos].subtree_size;
+        }
+        return true;
+      }
+      default:
+        return false;
+    }
+  };
+
+  if (!emit(emit, 0, depth_)) {
+    output_.resize(start);
+    return ::hosq::detail::encode_dom_node(dom, *this);
+  }
+  output_.resize(static_cast<std::size_t>(buf.cur - output_.data()));
+  return after_value();
+}
+
 }  // namespace hosq::cbor
 
 namespace hosq {
@@ -596,5 +744,16 @@ HOSQ_ALWAYS_INLINE auto WriterTraits<cbor::Writer<D, O>>::write_key(
     cbor::Writer<D, O>& writer) -> bool {
   return writer.template write_const_key<Name>();
 }
+
+namespace ext {
+
+template <std::size_t D, std::size_t O>
+auto EncodeDom<cbor::Writer<D, O>>::operator()(DomView dom,
+                                               cbor::Writer<D, O>& writer) const
+    -> bool {
+  return writer.write_dom(dom);
+}
+
+}  // namespace ext
 
 }  // namespace hosq
