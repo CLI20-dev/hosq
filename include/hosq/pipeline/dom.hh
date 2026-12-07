@@ -13,6 +13,7 @@
 #include <variant>
 
 #include "hosq/context.hh"
+#include "hosq/detail/conversion/utf8.hh"
 #include "hosq/dom.hh"
 #include "hosq/error.hh"
 #include "hosq/extended_value_types.hh"
@@ -35,7 +36,7 @@ namespace ext {
 
 /// Default format-independent DOM capture fallback. Format backends may
 /// specialize this extension point for faster direct tape construction.
-template <ReaderConcept R>
+template <class R>
 struct DecodeDom {
   template <class T, TryPhase Phase>
   auto operator()(const ObjectView&, DecodeContext<T, R, Phase>& ctx,
@@ -159,8 +160,46 @@ auto decode_dom_string_scalar(R& reader, typename R::state_type& state,
 }
 
 template <class R>
-auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state)
+auto append_dom_string_node(DomData& data, R& reader,
+                            typename R::state_type& state, std::string& scratch)
     -> bool {
+  // Fast path for binary/native formats whose strings are unescaped UTF-8 slices
+  // in the input buffer: validate directly and append into arena without
+  // intermediate std::string allocations.
+  if constexpr (reader_traits_t<R>::is_binary_format &&
+                requires(std::string_view& sv) {
+                  reader.read_string_source(state, sv);
+                }) {
+    std::string_view sv;
+    if (!reader.read_string_source(state, sv)) return false;
+    const auto invalid = invalid_utf8_offset(sv);
+    if (invalid != sv.size()) {
+      report_reader_error(
+          reader, state,
+          {.code = ErrorCode::invalid_utf8,
+           .offset = reader.current_token(state).offset + invalid,
+           .detail = "invalid string UTF-8"});
+      return false;
+    }
+    const auto off = data.append_bytes(sv.data(), sv.size());
+    data.nodes.push_back({.kind = DomKind::String,
+                          .subtree_size = 1,
+                          .count = static_cast<std::uint32_t>(sv.size()),
+                          .payload = off});
+    return true;
+  }
+  if (!decode_dom_string_scalar(reader, state, scratch)) return false;
+  const auto off = data.append_bytes(scratch.data(), scratch.size());
+  data.nodes.push_back({.kind = DomKind::String,
+                        .subtree_size = 1,
+                        .count = static_cast<std::uint32_t>(scratch.size()),
+                        .payload = off});
+  return true;
+}
+
+template <class R>
+auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state,
+                       std::string& scratch) -> bool {
   resolve_dom_scalar_token(reader, state);
   if (reader_error(reader, state)) return false;
   const auto& tok = reader.current_token(state);
@@ -205,14 +244,7 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state)
     const auto view = ext::ScanScalar<R>{}(ctx);
     if (reader_error(reader, state)) return false;
     if (tok.context == static_cast<std::uint8_t>(JsonTokenContext::string)) {
-      std::string text;
-      if (!decode_dom_string_scalar(reader, state, text)) return false;
-      const auto off = data.append_bytes(text.data(), text.size());
-      data.nodes.push_back({.kind = DomKind::String,
-                            .subtree_size = 1,
-                            .count = static_cast<std::uint32_t>(text.size()),
-                            .payload = off});
-      return true;
+      return append_dom_string_node(data, reader, state, scratch);
     }
     const auto raw =
         reader.input(state).as_string_view().substr(tok.offset, tok.length);
@@ -296,14 +328,7 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state)
         return false;
       }
       case C::string: {
-        std::string text;
-        if (!decode_dom_string_scalar(reader, state, text)) return false;
-        const auto off = data.append_bytes(text.data(), text.size());
-        data.nodes.push_back({.kind = DomKind::String,
-                              .subtree_size = 1,
-                              .count = static_cast<std::uint32_t>(text.size()),
-                              .payload = off});
-        return true;
+        return append_dom_string_node(data, reader, state, scratch);
       }
       case C::binary: {
         BytesValue bin;
@@ -378,16 +403,7 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state)
         return false;
       }
       case C::none: {
-        std::string text;
-        if (decode_dom_string_scalar(reader, state, text)) {
-          const auto off = data.append_bytes(text.data(), text.size());
-          data.nodes.push_back({.kind = DomKind::String,
-                                .subtree_size = 1,
-                                .count = static_cast<std::uint32_t>(text.size()),
-                                .payload = off});
-          return true;
-        }
-        return false;
+        return append_dom_string_node(data, reader, state, scratch);
       }
     }
     return false;
@@ -396,11 +412,12 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state)
 
 template <class R>
 auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
-                      std::size_t depth, std::size_t max_depth) -> bool {
+                      std::size_t depth, std::size_t max_depth,
+                      std::string& scratch) -> bool {
   if (reader_error(reader, state)) return false;
   const auto tok = reader.current_token(state);
   if (tok.type == TokenType::Scalar)
-    return append_dom_scalar(data, reader, state);
+    return append_dom_scalar(data, reader, state, scratch);
 
   if (tok.type != TokenType::ObjectBegin && tok.type != TokenType::ArrayBegin) {
     report_reader_error(
@@ -435,15 +452,9 @@ auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
                              .detail = "expected object member key"});
         return false;
       }
-      std::string key;
-      if (!decode_dom_string_scalar(reader, state, key)) return false;
-      const auto key_off = data.append_bytes(key.data(), key.size());
-      data.nodes.push_back({.kind = DomKind::String,
-                            .subtree_size = 1,
-                            .count = static_cast<std::uint32_t>(key.size()),
-                            .payload = key_off});
+      if (!append_dom_string_node(data, reader, state, scratch)) return false;
       if (!reader.next_token(state)) return false;
-      if (!append_dom_value(data, reader, state, depth + 1, max_depth))
+      if (!append_dom_value(data, reader, state, depth + 1, max_depth, scratch))
         return false;
       ++count;
     }
@@ -451,7 +462,7 @@ auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
     while (true) {
       if (!reader.next_token(state)) return false;
       if (reader.current_token(state).type == TokenType::ArrayEnd) break;
-      if (!append_dom_value(data, reader, state, depth + 1, max_depth))
+      if (!append_dom_value(data, reader, state, depth + 1, max_depth, scratch))
         return false;
       ++count;
     }
@@ -467,28 +478,28 @@ auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
 
 namespace hosq::ext {
 
-template <ReaderConcept R>
+template <class R>
 template <class T, TryPhase Phase>
 auto DecodeDom<R>::operator()(const ObjectView&, DecodeContext<T, R, Phase>& ctx,
                               std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <ReaderConcept R>
+template <class R>
 template <class T, TryPhase Phase>
 auto DecodeDom<R>::operator()(const ArrayView&, DecodeContext<T, R, Phase>& ctx,
                               std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <ReaderConcept R>
+template <class R>
 template <class T, TryPhase Phase>
 auto DecodeDom<R>::operator()(const ScalarView&, DecodeContext<T, R, Phase>& ctx,
                               std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <ReaderConcept R>
+template <class R>
 template <class T, TryPhase Phase>
 auto DecodeDom<R>::operator()(const ScalarView&,
                               const DecodeContext<T, R, Phase>& ctx,
@@ -498,19 +509,26 @@ auto DecodeDom<R>::operator()(const ScalarView&,
   return capture(reader, state, max_depth);
 }
 
-template <ReaderConcept R>
+template <class R>
 template <class T, TryPhase Phase>
 auto DecodeDom<R>::operator()(DecodeContext<T, R, Phase>& ctx,
                               std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <ReaderConcept R>
+template <class R>
 inline auto DecodeDom<R>::capture(R& reader, typename R::state_type& state,
                                   std::size_t max_depth) -> Dom {
   if (::hosq::detail::reader_error(reader, state)) return {};
   auto data = std::make_shared<::hosq::detail::DomData>();
-  if (!::hosq::detail::append_dom_value(*data, reader, state, 0, max_depth))
+  const std::size_t input_size = reader.input(state).size();
+  if (input_size >= 64) {
+    data->nodes.reserve(input_size / 8 + 16);
+    data->arena.reserve(input_size / 2);
+  }
+  std::string scratch;
+  if (!::hosq::detail::append_dom_value(*data, reader, state, 0, max_depth,
+                                        scratch))
     return {};
   return ::hosq::detail::DomInternalAccess::make(std::move(data));
 }

@@ -21,6 +21,7 @@
 #include "hosq/error.hh"
 #include "hosq/extended_value_types.hh"
 #include "hosq/reader_base.hh"
+#include "hosq/scalar_codec.hh"
 #include "hosq/token.hh"
 #include "hosq/value_types.hh"
 #include "hosq/writer_base.hh"
@@ -63,6 +64,17 @@ struct DomKindValueType;
 
 template <DomKind K>
 using DomKindValueT = typename DomKindValueType<K>::type;
+
+namespace ext {
+
+/// Default format-independent DOM encoding fallback. Format writers may
+/// specialize this extension point for direct tape serialization.
+template <class W>
+struct EncodeDom {
+  auto operator()(DomView dom, W& writer) const -> bool;
+};
+
+}  // namespace ext
 
 namespace detail {
 
@@ -1529,6 +1541,9 @@ namespace hosq::detail {
 template <class W>
 auto encode_dom_node(DomView view, W& writer) -> bool {
   if (writer_error(writer)) return false;
+  if (view.empty())
+    return encode_error(writer, ErrorCode::invalid_state,
+                        "DOM has no value to encode");
   const auto nodes = DomInternalAccess::nodes(view);
   const auto arena = DomInternalAccess::arena(view);
   const auto& n = nodes[0];
@@ -1622,10 +1637,19 @@ auto encode_dom_node(DomView view, W& writer) -> bool {
 
 template <class W>
 auto encode_dom_value(DomView dom, W& writer) -> bool {
-  if (dom.empty())
-    return encode_error(writer, ErrorCode::invalid_state,
-                        "DOM has no value to encode");
-  return encode_dom_node(dom, writer);
+  return ext::EncodeDom<std::remove_cvref_t<W>>{}(dom, writer);
 }
 
 }  // namespace hosq::detail
+
+namespace hosq::ext {
+
+template <class W>
+auto EncodeDom<W>::operator()(DomView dom, W& writer) const -> bool {
+  if (dom.empty())
+    return ::hosq::detail::encode_error(writer, ErrorCode::invalid_state,
+                                        "DOM has no value to encode");
+  return ::hosq::detail::encode_dom_node(dom, writer);
+}
+
+}  // namespace hosq::ext
