@@ -16,10 +16,10 @@
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/byte_data.hh"
 #include "hosq/detail/compiler.hh"
+#include "hosq/detail/conversion/decimal/real.hh"
+#include "hosq/detail/conversion/utf8.hh"
 #include "hosq/detail/type_traits.hh"
-#include "hosq/detail/utf8.hh"
 #include "hosq/extended_value_types.hh"
-#include "hosq/format/json/detail/format_real.hh"
 #include "hosq/fwd.hh"
 #include "hosq/map.hh"
 #include "hosq/mapping_value.hh"
@@ -174,9 +174,9 @@ HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
         // Common floating schemas decode JSON's numeric value as binary64.
         // Promote float before formatting to retain its exact value there.
         if constexpr (std::floating_point<V>)
-          return json::compact_detail::format_real(
-              buffer.data(), buffer.data() + buffer.size() - 2,
-              static_cast<double>(value));
+          return ::hosq::detail::format_real(buffer.data(),
+                                             buffer.data() + buffer.size() - 2,
+                                             static_cast<double>(value));
         else
           return std::to_chars(buffer.data(), buffer.data() + buffer.size() - 2,
                                value);

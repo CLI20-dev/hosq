@@ -1,21 +1,42 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <charconv>
+#include <cmath>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <limits>
+#include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
+#include "hosq/bytes_view.hh"
 #include "hosq/context.hh"
-#include "hosq/detail/native_reader.hh"
-#include "hosq/detail/temporal.hh"
+#include "hosq/detail/byte_data.hh"
+#include "hosq/detail/conversion/temporal.hh"
+#include "hosq/detail/conversion/utf8.hh"
+#include "hosq/detail/conversion/wire_integer.hh"
+#include "hosq/detail/frame_stack.hh"
 #include "hosq/entry.hh"
+#include "hosq/error.hh"
 #include "hosq/format/bson/detail/array_index.hh"
+#include "hosq/frame_storage.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
+#include "hosq/pipeline/detail/typed_pipeline_traits.hh"
 #include "hosq/pipeline/scan.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/typed_decode.hh"
+#include "hosq/reader_base.hh"
+#include "hosq/scalar_codec.hh"
+#include "hosq/token.hh"
+#include "hosq/value_types.hh"
+#include "hosq/view.hh"
 
 /*******************************************************************************
  * Public API
@@ -25,27 +46,80 @@ namespace hosq::bson {
 
 template <std::size_t MaxDepth = 64,
           FrameStorage Storage = FrameStorage::dynamic>
-class Reader
-    : public ReaderBase<Reader<MaxDepth, Storage>>,
-      public ::hosq::detail::NativeFrameReaderAccess<::hosq::detail::NativeFrame,
-                                                     MaxDepth, Storage> {
-  using Access =
-      ::hosq::detail::NativeFrameReaderAccess<::hosq::detail::NativeFrame,
-                                              MaxDepth, Storage>;
-  using Access::fail;
-  using Access::need;
-  using Access::report_error_info;
-  using Access::scalar_token;
-  using Access::signed_bits;
-  using Access::uint_bytes;
-
+class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
  public:
   static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
 
-  using Access::read_semantic;
-  using typename Access::state_type;
+  using input_type = std::string_view;
+  using Scalar =
+      std::variant<std::monostate, std::int64_t, std::uint64_t, double, bool>;
+
+  struct Frame {
+    TokenType end{};
+    bool key = true;
+    std::uint8_t marker = 0;
+    std::uint32_t index = 0;
+    std::size_t limit{};
+
+    static constexpr auto bounded(TokenType end, std::size_t limit) -> Frame {
+      return {.end = end, .limit = limit};
+    }
+  };
+
+  using Frames = ::hosq::detail::FrameStack<Frame, MaxDepth, Storage>;
+
+  struct state_type {
+    std::string_view input;
+    std::size_t pos = 0;
+    bool started = false;
+    Frames frames;
+    Token token{.offset = 0, .length = 0, .type = TokenType::End, .context = 0};
+    Scalar scalar;
+    std::uint8_t binary_subtype = 0;
+    std::uint8_t scalar_marker = 0;
+    mutable ::hosq::detail::ErrorInfo failure = ::hosq::detail::ErrorInfo::ok();
+
+    struct Checkpoint {
+      std::size_t pos{};
+      bool started{};
+      Frames frames;
+      Token token{};
+      Scalar scalar;
+      std::uint8_t binary_subtype{};
+      std::uint8_t scalar_marker{};
+    };
+
+    [[nodiscard]] auto checkpoint() const -> Checkpoint;
+
+    void rollback(Checkpoint c);
+  };
+
+  void reset(state_type& s, input_type in) const;
+
+  [[nodiscard]] auto current_token(const state_type& s) const -> const Token&;
+
+  [[nodiscard]] auto input(const state_type& s) const -> BytesView;
+
+  void report_error(const state_type& s, Error e) const;
+
+  void clear_error(const state_type& s) const noexcept;
+
+  [[nodiscard]] auto error(const state_type& s) const -> Error;
 
   auto next_token_impl(state_type& s) const -> bool;
+
+  auto read_semantic(const state_type& s, SemanticNumber& output) const -> bool;
+
+  auto read_semantic(const state_type& s, bool& output) const -> bool;
+
+  auto read_semantic(const state_type& s, std::nullptr_t&) const -> bool;
+
+  auto read_string_source(const state_type& s, std::string_view& output) const
+      -> bool;
+
+  auto read_string(const state_type& s, std::string& output) const -> bool;
+
+  auto read_bytes(const state_type& s, BytesValue& output) const -> bool;
 
   auto read_semantic(const state_type& s, InstantValue& output) const -> bool;
 
@@ -57,6 +131,21 @@ class Reader
       -> bool;
 
  private:
+  static void report_error_info(const state_type& s,
+                                ::hosq::detail::ErrorInfo error);
+
+  static auto fail(state_type& s, ErrorCode code, std::string_view why) -> bool;
+
+  static auto need(state_type& s, std::size_t count, std::size_t limit) -> bool;
+
+  static auto uint_bytes(state_type& s, unsigned n, bool little = false)
+      -> std::uint64_t;
+
+  static auto signed_bits(std::uint64_t bits, unsigned n) -> std::int64_t;
+
+  static void scalar_token(state_type& s, std::size_t start,
+                           ::hosq::detail::NativeContext context);
+
   [[nodiscard]] auto semantic_payload(const state_type& s, unsigned marker,
                                       std::size_t width) const -> bool;
 
@@ -89,20 +178,29 @@ struct ReaderTraits<bson::Reader<N, StorageMode>> {
 namespace ext {
 
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumber<bson::Reader<N, StorageMode>> : detail::NativeDecodeNumber {
+struct DecodeNumber<bson::Reader<N, StorageMode>> {
+  template <class T, class Context>
+  auto operator()(const ScalarView&, const Context& ctx) const -> T;
 };
 
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumberInto<bson::Reader<N, StorageMode>>
-    : detail::NativeDecodeNumberInto {};
+struct DecodeNumberInto<bson::Reader<N, StorageMode>> {
+  template <class T, class Context>
+  void operator()(const ScalarView& view, const Context& ctx) const;
+};
 
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeBoolean<bson::Reader<N, StorageMode>>
-    : detail::NativeDecodeBoolean {};
+struct DecodeBoolean<bson::Reader<N, StorageMode>> {
+  template <class Context>
+  auto operator()(const ScalarView&, const Context& ctx) const -> bool;
+};
 
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeStringView<bson::Reader<N, StorageMode>>
-    : detail::NativeDecodeStringView {};
+struct DecodeStringView<bson::Reader<N, StorageMode>> {
+  template <class Context>
+  auto operator()(const ScalarView&, const Context& ctx) const
+      -> std::string_view;
+};
 
 template <std::size_t N, FrameStorage StorageMode>
 struct EntryInput<bson::Reader<N, StorageMode>> {
@@ -135,6 +233,329 @@ static_assert(ReaderConcept<bson::Reader<>>);
 /*******************************************************************************
  * Implementation
  ******************************************************************************/
+
+namespace hosq::detail {
+
+template <std::size_t N, FrameStorage StorageMode>
+struct ReaderErrorAccess<bson::Reader<N, StorageMode>> {
+  template <class State>
+  static auto get(const bson::Reader<N, StorageMode>&, const State& state)
+      -> ErrorState {
+    return {state.failure.code};
+  }
+
+  template <class State>
+  static void report(const bson::Reader<N, StorageMode>&, const State& state,
+                     ErrorInfo error) {
+    if (state.failure.is_ok()) state.failure = error;
+  }
+};
+
+}  // namespace hosq::detail
+
+namespace hosq::bson {
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::state_type::checkpoint() const -> Checkpoint {
+  return {pos, started, frames, token, scalar, binary_subtype, scalar_marker};
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+void Reader<MaxDepth, Storage>::state_type::rollback(Checkpoint c) {
+  pos = c.pos;
+  started = c.started;
+  frames = std::move(c.frames);
+  token = c.token;
+  scalar = c.scalar;
+  binary_subtype = c.binary_subtype;
+  scalar_marker = c.scalar_marker;
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+void Reader<MaxDepth, Storage>::reset(state_type& s, input_type in) const {
+  s = {};
+  s.input = in;
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::current_token(const state_type& s) const
+    -> const Token& {
+  return s.token;
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::input(const state_type& s) const -> BytesView {
+  return BytesView::from_string_view(s.input);
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+void Reader<MaxDepth, Storage>::report_error(const state_type& s,
+                                             Error e) const {
+  if (s.failure.is_ok()) s.failure = e;
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+void Reader<MaxDepth, Storage>::clear_error(const state_type& s) const noexcept {
+  s.failure = ::hosq::detail::ErrorInfo::ok();
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::error(const state_type& s) const -> Error {
+  return static_cast<Error>(s.failure);
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
+                                              SemanticNumber& output) const
+    -> bool {
+  if (s.failure) return false;
+  bool numeric = false;
+  if (s.token.type == TokenType::Scalar &&
+      s.token.context ==
+          static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
+    std::visit(
+        [&](auto value) -> auto {
+          using V = decltype(value);
+          if constexpr (std::same_as<V, std::int64_t> ||
+                        std::same_as<V, std::uint64_t> ||
+                        std::same_as<V, double>) {
+            output.value = value;
+            output.negative_integer = false;
+            numeric = true;
+          }
+        },
+        s.scalar);
+  }
+  if (!numeric)
+    report_error_info(s, {ErrorCode::type_mismatch, s.token.offset,
+                          "expected numeric scalar"});
+  return numeric;
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
+                                              bool& output) const -> bool {
+  if (s.failure) return false;
+  if (s.token.type == TokenType::Scalar &&
+      s.token.context ==
+          static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean)) {
+    if (const auto* value = std::get_if<bool>(&s.scalar)) {
+      output = *value;
+      return true;
+    }
+  }
+  report_error_info(
+      s, {ErrorCode::type_mismatch, s.token.offset, "expected boolean scalar"});
+  return false;
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
+                                              std::nullptr_t&) const -> bool {
+  if (s.failure) return false;
+  if (s.token.type == TokenType::Scalar &&
+      s.token.context ==
+          static_cast<std::uint8_t>(::hosq::detail::NativeContext::null))
+    return true;
+  report_error_info(s,
+                    {ErrorCode::type_mismatch, s.token.offset, "expected null"});
+  return false;
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::read_string_source(
+    const state_type& s, std::string_view& output) const -> bool {
+  output = {};
+  if (s.failure) return false;
+  if (s.token.type != TokenType::Scalar ||
+      s.token.context !=
+          static_cast<std::uint8_t>(::hosq::detail::NativeContext::string)) {
+    report_error_info(
+        s, {ErrorCode::type_mismatch, s.token.offset, "expected string"});
+    return false;
+  }
+  output = s.input.substr(s.token.offset, s.token.length);
+  return true;
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::read_string(const state_type& s,
+                                            std::string& output) const -> bool {
+  output.clear();
+  if (s.failure) return false;
+  if (s.token.type != TokenType::Scalar ||
+      s.token.context !=
+          static_cast<std::uint8_t>(::hosq::detail::NativeContext::string)) {
+    report_error_info(
+        s, {ErrorCode::type_mismatch, s.token.offset, "expected string"});
+    return false;
+  }
+  const auto text = s.input.substr(s.token.offset, s.token.length);
+  const auto invalid = ::hosq::detail::invalid_utf8_offset(text);
+  if (invalid != text.size()) {
+    report_error_info(s, {ErrorCode::invalid_utf8, s.token.offset + invalid,
+                          "invalid string UTF-8"});
+    return false;
+  }
+  output = text;
+  return true;
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::read_bytes(const state_type& s,
+                                           BytesValue& output) const -> bool {
+  output = {};
+  if (s.failure) return false;
+  if (s.token.type != TokenType::Scalar ||
+      s.token.context !=
+          static_cast<std::uint8_t>(::hosq::detail::NativeContext::binary)) {
+    report_error_info(
+        s, {ErrorCode::type_mismatch, s.token.offset, "expected binary value"});
+    return false;
+  }
+  const auto payload = s.input.substr(s.token.offset, s.token.length);
+  output.value.reserve(payload.size());
+  for (unsigned char byte : payload)
+    output.value.push_back(static_cast<std::byte>(byte));
+  output.subtype = s.binary_subtype;
+  return true;
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+void Reader<MaxDepth, Storage>::report_error_info(
+    const state_type& s, ::hosq::detail::ErrorInfo error) {
+  if (s.failure.is_ok()) s.failure = error;
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::fail(state_type& s, ErrorCode code,
+                                     std::string_view why) -> bool {
+  if (s.failure.is_ok()) s.failure = ::hosq::detail::ErrorInfo{code, s.pos, why};
+  s.token = {s.pos, 0, TokenType::Error, 0};
+  return false;
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::need(state_type& s, std::size_t count,
+                                     std::size_t limit) -> bool {
+  if (s.pos > limit || count > limit - s.pos)
+    return fail(s, ErrorCode::unexpected_eof, "truncated value");
+  return true;
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::uint_bytes(state_type& s, unsigned n,
+                                           bool little) -> std::uint64_t {
+  const char* p = s.input.data() + s.pos;
+  s.pos += n;
+  return ::hosq::detail::wire_integer::load(::hosq::detail::byte_data(p), n,
+                                            little);
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+auto Reader<MaxDepth, Storage>::signed_bits(std::uint64_t bits, unsigned n)
+    -> std::int64_t {
+  if (n < 8 && (bits & (std::uint64_t{1} << (n * 8 - 1))))
+    bits |= ~std::uint64_t{0} << (n * 8);
+  return std::bit_cast<std::int64_t>(bits);
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+void Reader<MaxDepth, Storage>::scalar_token(
+    state_type& s, std::size_t start, ::hosq::detail::NativeContext context) {
+  s.token = {start, s.pos - start, TokenType::Scalar,
+             static_cast<std::uint8_t>(context)};
+}
+
+}  // namespace hosq::bson
+
+namespace hosq::ext {
+
+template <std::size_t N, FrameStorage StorageMode>
+template <class T, class Context>
+auto DecodeNumber<bson::Reader<N, StorageMode>>::operator()(
+    const ScalarView&, const Context& ctx) const -> T {
+  auto& s = ctx.reader_state();
+  T out{};
+  bool numeric = false;
+  bool fits = false;
+  if (s.token.context ==
+      static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
+    std::visit(
+        [&](auto v) -> auto {
+          using V = decltype(v);
+          if constexpr (std::same_as<V, std::int64_t> ||
+                        std::same_as<V, std::uint64_t> ||
+                        std::same_as<V, double>) {
+            numeric = true;
+            if constexpr (std::integral<T> && std::integral<V>) {
+              fits = std::in_range<T>(v);
+            } else if constexpr (std::integral<T>) {
+              const double upper =
+                  std::ldexp(1.0, std::numeric_limits<T>::digits);
+              const double lower = std::is_signed_v<T> ? -upper : 0.0;
+              fits = std::isfinite(v) && std::trunc(v) == v && v >= lower &&
+                     v < upper;
+            } else {
+              fits =
+                  !std::isfinite(static_cast<double>(v)) ||
+                  (static_cast<long double>(v) >=
+                       -std::numeric_limits<T>::max() &&
+                   static_cast<long double>(v) <= std::numeric_limits<T>::max());
+            }
+            if (fits) out = static_cast<T>(v);
+          }
+        },
+        s.scalar);
+  }
+  if (!numeric || !fits)
+    ::hosq::detail::report_reader_error(
+        ctx.reader(), s,
+        {numeric ? ErrorCode::out_of_range : ErrorCode::type_mismatch,
+         s.token.offset, "expected representable number"});
+  return out;
+}
+
+template <std::size_t N, FrameStorage StorageMode>
+template <class T, class Context>
+void DecodeNumberInto<bson::Reader<N, StorageMode>>::operator()(
+    const ScalarView& view, const Context& ctx) const {
+  auto value =
+      DecodeNumber<bson::Reader<N, StorageMode>>{}.template operator()<T>(view,
+                                                                          ctx);
+  if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()).is_ok())
+    ctx.value() = value;
+}
+
+template <std::size_t N, FrameStorage StorageMode>
+template <class Context>
+auto DecodeBoolean<bson::Reader<N, StorageMode>>::operator()(
+    const ScalarView&, const Context& ctx) const -> bool {
+  auto& s = ctx.reader_state();
+  if (s.token.context ==
+      static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean))
+    return std::get<bool>(s.scalar);
+  ::hosq::detail::report_reader_error(
+      ctx.reader(), s,
+      {ErrorCode::type_mismatch, s.token.offset, "expected boolean"});
+  return false;
+}
+
+template <std::size_t N, FrameStorage StorageMode>
+template <class Context>
+auto DecodeStringView<bson::Reader<N, StorageMode>>::operator()(
+    const ScalarView&, const Context& ctx) const -> std::string_view {
+  auto& s = ctx.reader_state();
+  if (s.token.context ==
+      static_cast<std::uint8_t>(::hosq::detail::NativeContext::string))
+    return s.input.substr(s.token.offset, s.token.length);
+  ::hosq::detail::report_reader_error(
+      ctx.reader(), s,
+      {ErrorCode::type_mismatch, s.token.offset, "expected string"});
+  return {};
+}
+
+}  // namespace hosq::ext
 
 namespace hosq::bson::detail {
 
@@ -507,9 +928,9 @@ inline auto Reader<MaxDepth, Storage>::document(state_type& s, bool array,
   if (!need(s, static_cast<std::size_t>(n - 4), limit)) return false;
   if (s.frames.size() >= MaxDepth)
     return fail(s, ErrorCode::depth_limit_exceeded, "BSON container depth");
-  s.frames.push_back(::hosq::detail::NativeFrame::bounded(
-      array ? TokenType::ArrayEnd : TokenType::ObjectEnd,
-      start + static_cast<std::size_t>(n)));
+  s.frames.push_back(
+      Frame::bounded(array ? TokenType::ArrayEnd : TokenType::ObjectEnd,
+                     start + static_cast<std::size_t>(n)));
   s.token = {start, 4, array ? TokenType::ArrayBegin : TokenType::ObjectBegin,
              0};
   return true;

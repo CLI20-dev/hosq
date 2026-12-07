@@ -28,7 +28,8 @@ struct ValueRange {
 
 // Plain ASCII bodies need no UTF-8 decoding or escape expansion.
 inline auto plain_dom_string(std::string_view value) -> bool {
-  return string_codec::copyable_prefix<false>(value) == value.size();
+  return ::hosq::detail::string_codec::copyable_prefix<false>(value) ==
+         value.size();
 }
 
 template <class State>
@@ -89,8 +90,9 @@ inline auto dom_scan_string(const char*& p, const char* end,
       return ErrorCode::ok;
     }
   }
-  const auto prefix = string_codec::find_plain_prefix_simd<ShortHint>(
-      p, static_cast<std::size_t>(end - p));
+  const auto prefix =
+      ::hosq::detail::string_codec::find_plain_prefix_simd<ShortHint>(
+          p, static_cast<std::size_t>(end - p));
   p += prefix;
   if (p < end && *p == '"') {
     raw = std::string_view(start, static_cast<std::size_t>(p - start));
@@ -303,7 +305,8 @@ auto visit_validated_fast(R& reader, typename R::state_type& state,
                         ? static_cast<std::size_t>(end - begin)
                         : root_tok.offset,
                     "invalid JSON string");
-      if (!plain && !string_codec::unescape_json_string(raw, scratch))
+      if (!plain &&
+          !::hosq::detail::string_codec::unescape_json_string(raw, scratch))
         return fail(ErrorCode::invalid_escape, root_tok.offset,
                     "invalid JSON string");
       state.current = {root_tok.offset, raw.size(), TokenType::Scalar, kStrCtx};
@@ -424,7 +427,7 @@ auto visit_validated_fast(R& reader, typename R::state_type& state,
                     "invalid JSON key string");
       std::string_view key_name = raw;
       if (!plain) {
-        if (!string_codec::unescape_json_string(raw, scratch))
+        if (!::hosq::detail::string_codec::unescape_json_string(raw, scratch))
           return fail(ErrorCode::invalid_escape, key_off,
                       "invalid JSON key string");
         key_name = scratch;
@@ -460,7 +463,8 @@ auto visit_validated_fast(R& reader, typename R::state_type& state,
                         ? static_cast<std::size_t>(end - begin)
                         : quote_off + 1,
                     "invalid JSON string");
-      if (!plain && !string_codec::unescape_json_string(raw, scratch))
+      if (!plain &&
+          !::hosq::detail::string_codec::unescape_json_string(raw, scratch))
         return fail(ErrorCode::invalid_escape, quote_off + 1,
                     "invalid JSON string");
       completed({quote_off, raw.size() + 2, TokenType::Scalar, kStrCtx});
@@ -573,7 +577,7 @@ auto visit_validated_value(R& reader, typename R::state_type& state,
       std::string key;
       auto name = raw;
       if (!plain_dom_string(raw)) {
-        if (!string_codec::unescape_json_string(raw, key))
+        if (!::hosq::detail::string_codec::unescape_json_string(raw, key))
           return fail(ErrorCode::invalid_escape, token.offset,
                       "invalid JSON key string");
         name = key;
@@ -622,7 +626,7 @@ auto visit_validated_value(R& reader, typename R::state_type& state,
             static_cast<std::uint8_t>(JsonTokenContext::string)) {
           std::string decoded;
           if (!plain_dom_string(raw) &&
-              !string_codec::unescape_json_string(raw, decoded))
+              !::hosq::detail::string_codec::unescape_json_string(raw, decoded))
             return fail(ErrorCode::invalid_escape, token.offset,
                         "invalid JSON string");
           --range.offset;

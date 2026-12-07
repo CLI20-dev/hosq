@@ -8,10 +8,10 @@
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/buffered_binary_writer.hh"
 #include "hosq/detail/byte_data.hh"
+#include "hosq/detail/conversion/temporal.hh"
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
-#include "hosq/detail/temporal.hh"
 #include "hosq/format/bson/detail/array_index.hh"
 #include "hosq/string_literal.hh"
 

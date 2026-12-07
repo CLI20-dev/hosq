@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <bit>
 #include <charconv>
+#include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -16,20 +18,29 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
+#include "hosq/bytes_view.hh"
 #include "hosq/context.hh"
 #include "hosq/detail/byte_data.hh"
-#include "hosq/detail/native_reader.hh"
-#include "hosq/detail/number_parse.hh"
-#include "hosq/detail/utf8.hh"
+#include "hosq/detail/conversion/number_parse.hh"
+#include "hosq/detail/conversion/utf8.hh"
 #include "hosq/entry.hh"
+#include "hosq/error.hh"
 #include "hosq/meta_match.hh"
+#include "hosq/pipeline/detail/typed_pipeline_traits.hh"
 #include "hosq/pipeline/scan.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
 #include "hosq/pipeline/typed_decode.hh"
+#include "hosq/reader_base.hh"
+#include "hosq/scalar_codec.hh"
+#include "hosq/token.hh"
+#include "hosq/value_types.hh"
+#include "hosq/view.hh"
 
 /*******************************************************************************
  * Public API
@@ -41,9 +52,10 @@ namespace hosq::yaml {
 // caller's input (and a single contiguous pool only for unescaped strings) so
 // HOSQ decoding and skipping run with minimal allocations.
 template <std::size_t MaxDepth = 64>
-class Reader : public ReaderBase<Reader<MaxDepth>>,
-               public detail::NativeReaderAccess {
+class Reader : public ReaderBase<Reader<MaxDepth>> {
   using C = detail::NativeContext;
+  using Scalar =
+      std::variant<std::monostate, std::int64_t, std::uint64_t, double, bool>;
 
   // The tape is written in source order and walked again during decoding.
   // Fit the kind and flags alongside the source span, and keep one word for
@@ -86,7 +98,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     template <class T>
     [[nodiscard]] auto scalar_as() const noexcept -> T;
 
-    [[nodiscard]] auto scalar_value() const noexcept -> detail::NativeScalar;
+    [[nodiscard]] auto scalar_value() const noexcept -> Scalar;
   };
 
   static_assert(sizeof(std::size_t) != 8 || sizeof(Event) == 48);
@@ -101,9 +113,18 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   };
 
  public:
-  using detail::NativeReaderAccess::read_semantic;
+  using input_type = std::string_view;
 
-  struct state_type : detail::DynamicNativeStateStorage {
+  struct state_type {
+    std::string_view input;
+    std::size_t pos = 0;
+    bool started = false;
+    Token token{.offset = 0, .length = 0, .type = TokenType::End, .context = 0};
+    Scalar scalar;
+    std::uint8_t binary_subtype = 0;
+    std::uint8_t scalar_marker = 0;
+    mutable ::hosq::detail::ErrorInfo failure = ::hosq::detail::ErrorInfo::ok();
+
     struct Warning {
       std::size_t offset{};
       std::string_view message;
@@ -134,13 +155,29 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       std::size_t current{};
       std::string tag;
       Token token{};
-      detail::NativeScalar scalar;
+      Scalar scalar;
     };
 
     auto checkpoint() const -> Checkpoint;
 
     void rollback(Checkpoint c);
   };
+
+  [[nodiscard]] auto current_token(const state_type& s) const -> const Token&;
+
+  [[nodiscard]] auto input(const state_type& s) const -> BytesView;
+
+  void report_error(const state_type& s, Error e) const;
+
+  void clear_error(const state_type& s) const noexcept;
+
+  [[nodiscard]] auto error(const state_type& s) const -> Error;
+
+  auto read_semantic(const state_type& s, SemanticNumber& output) const -> bool;
+
+  auto read_semantic(const state_type& s, bool& output) const -> bool;
+
+  auto read_semantic(const state_type& s, std::nullptr_t&) const -> bool;
 
   // Initialize a stream without selecting a document. The input must outlive
   // traversal, just as for a single document.
@@ -176,6 +213,11 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
   static auto current_string(const state_type& s) noexcept -> std::string_view;
 
  private:
+  static void report_error_info(const state_type& s,
+                                ::hosq::detail::ErrorInfo error);
+
+  static auto fail(state_type& s, ErrorCode code, std::string_view why) -> bool;
+
   static auto read_document(state_type& s, bool single) -> bool;
 
   struct Parser;
@@ -195,13 +237,22 @@ struct ReaderTraits<yaml::Reader<N>> {
 namespace ext {
 
 template <std::size_t N>
-struct DecodeNumber<yaml::Reader<N>> : detail::NativeDecodeNumber {};
+struct DecodeNumber<yaml::Reader<N>> {
+  template <class T, class Context>
+  auto operator()(const ScalarView&, const Context& ctx) const -> T;
+};
 
 template <std::size_t N>
-struct DecodeNumberInto<yaml::Reader<N>> : detail::NativeDecodeNumberInto {};
+struct DecodeNumberInto<yaml::Reader<N>> {
+  template <class T, class Context>
+  void operator()(const ScalarView& view, const Context& ctx) const;
+};
 
 template <std::size_t N>
-struct DecodeBoolean<yaml::Reader<N>> : detail::NativeDecodeBoolean {};
+struct DecodeBoolean<yaml::Reader<N>> {
+  template <class Context>
+  auto operator()(const ScalarView&, const Context& ctx) const -> bool;
+};
 
 template <std::size_t N>
 struct UnescapeString<yaml::Reader<N>, Format::yaml> {
@@ -280,6 +331,197 @@ static_assert(ReaderConcept<yaml::Reader<>>);
 /*******************************************************************************
  * Implementation
  ******************************************************************************/
+
+namespace hosq::detail {
+
+template <std::size_t N>
+struct ReaderErrorAccess<yaml::Reader<N>> {
+  template <class State>
+  static auto get(const yaml::Reader<N>&, const State& state) -> ErrorState {
+    return {state.failure.code};
+  }
+
+  template <class State>
+  static void report(const yaml::Reader<N>&, const State& state,
+                     ErrorInfo error) {
+    if (state.failure.is_ok()) state.failure = error;
+  }
+};
+
+}  // namespace hosq::detail
+
+namespace hosq::yaml {
+
+template <std::size_t MaxDepth>
+auto Reader<MaxDepth>::current_token(const state_type& s) const -> const Token& {
+  return s.token;
+}
+
+template <std::size_t MaxDepth>
+auto Reader<MaxDepth>::input(const state_type& s) const -> BytesView {
+  return BytesView::from_string_view(s.input);
+}
+
+template <std::size_t MaxDepth>
+void Reader<MaxDepth>::report_error(const state_type& s, Error e) const {
+  if (s.failure.is_ok()) s.failure = e;
+}
+
+template <std::size_t MaxDepth>
+void Reader<MaxDepth>::clear_error(const state_type& s) const noexcept {
+  s.failure = ::hosq::detail::ErrorInfo::ok();
+}
+
+template <std::size_t MaxDepth>
+auto Reader<MaxDepth>::error(const state_type& s) const -> Error {
+  return static_cast<Error>(s.failure);
+}
+
+template <std::size_t MaxDepth>
+auto Reader<MaxDepth>::read_semantic(const state_type& s,
+                                     SemanticNumber& output) const -> bool {
+  if (s.failure) return false;
+  bool numeric = false;
+  if (s.token.type == TokenType::Scalar &&
+      s.token.context ==
+          static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
+    std::visit(
+        [&](auto value) -> auto {
+          using V = decltype(value);
+          if constexpr (std::same_as<V, std::int64_t> ||
+                        std::same_as<V, std::uint64_t> ||
+                        std::same_as<V, double>) {
+            output.value = value;
+            output.negative_integer = false;
+            numeric = true;
+          }
+        },
+        s.scalar);
+  }
+  if (!numeric)
+    report_error_info(s, {ErrorCode::type_mismatch, s.token.offset,
+                          "expected numeric scalar"});
+  return numeric;
+}
+
+template <std::size_t MaxDepth>
+auto Reader<MaxDepth>::read_semantic(const state_type& s, bool& output) const
+    -> bool {
+  if (s.failure) return false;
+  if (s.token.type == TokenType::Scalar &&
+      s.token.context ==
+          static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean)) {
+    if (const auto* value = std::get_if<bool>(&s.scalar)) {
+      output = *value;
+      return true;
+    }
+  }
+  report_error_info(
+      s, {ErrorCode::type_mismatch, s.token.offset, "expected boolean scalar"});
+  return false;
+}
+
+template <std::size_t MaxDepth>
+auto Reader<MaxDepth>::read_semantic(const state_type& s, std::nullptr_t&) const
+    -> bool {
+  if (s.failure) return false;
+  if (s.token.type == TokenType::Scalar &&
+      s.token.context ==
+          static_cast<std::uint8_t>(::hosq::detail::NativeContext::null))
+    return true;
+  report_error_info(s,
+                    {ErrorCode::type_mismatch, s.token.offset, "expected null"});
+  return false;
+}
+
+template <std::size_t MaxDepth>
+void Reader<MaxDepth>::report_error_info(const state_type& s,
+                                         ::hosq::detail::ErrorInfo error) {
+  if (s.failure.is_ok()) s.failure = error;
+}
+
+template <std::size_t MaxDepth>
+auto Reader<MaxDepth>::fail(state_type& s, ErrorCode code, std::string_view why)
+    -> bool {
+  if (s.failure.is_ok()) s.failure = ::hosq::detail::ErrorInfo{code, s.pos, why};
+  s.token = {s.pos, 0, TokenType::Error, 0};
+  return false;
+}
+
+}  // namespace hosq::yaml
+
+namespace hosq::ext {
+
+template <std::size_t N>
+template <class T, class Context>
+auto DecodeNumber<yaml::Reader<N>>::operator()(const ScalarView&,
+                                               const Context& ctx) const -> T {
+  auto& s = ctx.reader_state();
+  T out{};
+  bool numeric = false;
+  bool fits = false;
+  if (s.token.context ==
+      static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
+    std::visit(
+        [&](auto v) -> auto {
+          using V = decltype(v);
+          if constexpr (std::same_as<V, std::int64_t> ||
+                        std::same_as<V, std::uint64_t> ||
+                        std::same_as<V, double>) {
+            numeric = true;
+            if constexpr (std::integral<T> && std::integral<V>) {
+              fits = std::in_range<T>(v);
+            } else if constexpr (std::integral<T>) {
+              const double upper =
+                  std::ldexp(1.0, std::numeric_limits<T>::digits);
+              const double lower = std::is_signed_v<T> ? -upper : 0.0;
+              fits = std::isfinite(v) && std::trunc(v) == v && v >= lower &&
+                     v < upper;
+            } else {
+              fits =
+                  !std::isfinite(static_cast<double>(v)) ||
+                  (static_cast<long double>(v) >=
+                       -std::numeric_limits<T>::max() &&
+                   static_cast<long double>(v) <= std::numeric_limits<T>::max());
+            }
+            if (fits) out = static_cast<T>(v);
+          }
+        },
+        s.scalar);
+  }
+  if (!numeric || !fits)
+    ::hosq::detail::report_reader_error(
+        ctx.reader(), s,
+        {numeric ? ErrorCode::out_of_range : ErrorCode::type_mismatch,
+         s.token.offset, "expected representable number"});
+  return out;
+}
+
+template <std::size_t N>
+template <class T, class Context>
+void DecodeNumberInto<yaml::Reader<N>>::operator()(const ScalarView& view,
+                                                   const Context& ctx) const {
+  auto value = DecodeNumber<yaml::Reader<N>>{}.template operator()<T>(view, ctx);
+  if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()).is_ok())
+    ctx.value() = value;
+}
+
+template <std::size_t N>
+template <class Context>
+auto DecodeBoolean<yaml::Reader<N>>::operator()(const ScalarView&,
+                                                const Context& ctx) const
+    -> bool {
+  auto& s = ctx.reader_state();
+  if (s.token.context ==
+      static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean))
+    return std::get<bool>(s.scalar);
+  ::hosq::detail::report_reader_error(
+      ctx.reader(), s,
+      {ErrorCode::type_mismatch, s.token.offset, "expected boolean"});
+  return false;
+}
+
+}  // namespace hosq::ext
 
 namespace hosq::yaml {
 
@@ -558,8 +800,7 @@ auto Reader<MaxDepth>::Event::scalar_as() const noexcept -> T {
 }
 
 template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Event::scalar_value() const noexcept
-    -> detail::NativeScalar {
+inline auto Reader<MaxDepth>::Event::scalar_value() const noexcept -> Scalar {
   switch (token.kind) {
     case ScalarKind::i64:
       return scalar_as<std::int64_t>();

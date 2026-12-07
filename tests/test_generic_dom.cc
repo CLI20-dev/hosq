@@ -1,11 +1,20 @@
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "hosq/decoder.hh"
 #include "hosq/dom.hh"
+#include "hosq/element.hh"
+#include "hosq/encoder.hh"
+#include "hosq/entry.hh"
+#include "hosq/error.hh"
+#include "hosq/extended_value_types.hh"
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/cbor/reader.hh"
@@ -21,17 +30,21 @@
 #include "hosq/format/toml/writer.hh"
 #include "hosq/format/yaml/reader.hh"
 #include "hosq/format/yaml/writer.hh"
-#include "hosq/hosq.hh"
+#include "hosq/pipeline.hh"
+#include "hosq/pipeline/dom.hh"
+#include "hosq/pipeline/encode.hh"
+#include "hosq/pipeline/scan.hh"
+#include "hosq/pipeline/store.hh"
+#include "hosq/types.hh"
 
 namespace {
 
 using namespace hosq;
+using enum DomKind;
 
 struct ExtractTitleFn {
   auto operator()(const Dom& dom) const -> std::string {
-    if (const auto title = dom.at("title")) {
-      if (const auto sv = title->as_string()) return std::string(*sv);
-    }
+    if (const auto sv = dom["title"].as<String>()) return std::string(*sv);
     return {};
   }
 };
@@ -77,12 +90,13 @@ TEST(GenericDom, ScanObjectDecodeDomAndDownstreamDecode) {
   const auto err = decode_into<json::FastReader<>>(env, input);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*env.kind, "user");
-  ASSERT_TRUE((*env.payload).is_object());
+  ASSERT_TRUE((*env.payload).is<Object>());
   EXPECT_EQ((*env.payload).size(), 3u);
 
   const auto id = (*env.payload).at("id");
   ASSERT_TRUE(id.has_value());
-  EXPECT_EQ(id->as_int64(), 42);
+  EXPECT_EQ(id->as<Int64>(), 42);
+  EXPECT_EQ(id->as<int>(), 42);
 
   // Downstream typed decode from captured hosq::Dom via DomReader.
   TypedPayload typed;
@@ -130,32 +144,39 @@ TEST(GenericDom, ScanArrayAndScalarCapture) {
         env, R"({"items":[1,true,"hi",null,3.5]})");
     ASSERT_FALSE(err) << err.detail;
     const auto& arr = *env.items;
-    ASSERT_TRUE(arr.is_array());
+    ASSERT_TRUE(arr.is<Array>());
     ASSERT_EQ(arr.size(), 5u);
-    const auto integer = arr.at(0);
-    ASSERT_TRUE(integer.has_value());
-    EXPECT_EQ(integer->as_int64(), 1);
-    const auto boolean = arr.at(1);
-    ASSERT_TRUE(boolean.has_value());
-    EXPECT_EQ(boolean->as_bool(), true);
-    const auto text = arr.at(2);
-    ASSERT_TRUE(text.has_value());
-    EXPECT_EQ(text->as_string(), "hi");
-    const auto null = arr.at(3);
-    ASSERT_TRUE(null.has_value());
-    EXPECT_TRUE(null->is_null());
-    const auto real = arr.at(4);
-    ASSERT_TRUE(real.has_value());
-    const auto number = real->as_double();
-    ASSERT_TRUE(number.has_value());
-    EXPECT_DOUBLE_EQ(*number, 3.5);
+
+    EXPECT_TRUE(arr[0].is<Int64>());
+    EXPECT_TRUE((arr[0].is<Int64, Uint64, Double>()));
+    EXPECT_EQ(arr[0].as<Int64>(), 1);
+
+    EXPECT_TRUE(arr[1].is<Bool>());
+    EXPECT_TRUE(arr[1].is<bool>());
+    EXPECT_EQ(arr[1].as<Bool>(), true);
+
+    EXPECT_TRUE(arr[2].is<String>());
+    EXPECT_EQ(arr[2].as<String>(), "hi");
+
+    EXPECT_TRUE(arr[3].is<Null>());
+    EXPECT_TRUE(arr[3].is<std::nullptr_t>());
+    EXPECT_EQ(arr[3].as<Null>(), nullptr);
+
+    EXPECT_TRUE(arr[4].is<Double>());
+    EXPECT_TRUE(arr[4].is<float>());
+    const auto d = arr[4].as<Double>();
+    ASSERT_TRUE(d.has_value());
+    EXPECT_DOUBLE_EQ(*d, 3.5);
+    const auto f = arr[4].as<float>();
+    ASSERT_TRUE(f.has_value());
+    EXPECT_FLOAT_EQ(*f, 3.5f);
   }
   {
     EnvelopeWithScalarDom env;
     const auto err =
         decode_into<json::FastReader<>>(env, R"({"value":"line1\nline2"})");
     ASSERT_FALSE(err) << err.detail;
-    EXPECT_EQ((*env.value).as_string(), "line1\nline2");
+    EXPECT_EQ((*env.value).as<String>(), "line1\nline2");
   }
 }
 
@@ -182,7 +203,7 @@ TEST(GenericDom, CrossFormatRoundTripAcrossAllSevenFormats) {
   Elem<decode::dom | store::assign, encode::value> root;
   const auto err = decode_into<json::FastReader<>>(root, json_input);
   ASSERT_FALSE(err) << err.detail;
-  ASSERT_TRUE(root.value().is_object());
+  ASSERT_TRUE(root.value().is<Object>());
 
   expect_cross_format_roundtrip<json::Writer<>, json::FastReader<>>(
       root.value());
@@ -220,16 +241,10 @@ TEST(GenericDom, PreservesExtendedTypesAndBinary) {
         decode_into<msgpack::Reader<>>(dom_elem, std::string_view(wire)));
 
     const auto& d = dom_elem.value();
-    ASSERT_TRUE(d.is_object());
-    const auto bin = d.at("bin");
-    ASSERT_TRUE(bin.has_value());
-    EXPECT_EQ(bin->as_binary(), *src.bin);
-    const auto ts = d.at("ts");
-    ASSERT_TRUE(ts.has_value());
-    EXPECT_EQ(ts->as<InstantValue>(), *src.ts);
-    const auto ext = d.at("ext");
-    ASSERT_TRUE(ext.has_value());
-    EXPECT_EQ(ext->as<ExtensionValue>(), *src.ext);
+    ASSERT_TRUE(d.is<Object>());
+    EXPECT_EQ(d["bin"].as<Binary>(), *src.bin);
+    EXPECT_EQ(d["ts"].as<Instant>(), *src.ts);
+    EXPECT_EQ(d["ext"].as<Extension>(), *src.ext);
 
     // Replay back to typed MsgPackDoc via DomReader.
     MsgPackDoc dst;
@@ -250,15 +265,10 @@ TEST(GenericDom, PreservesExtendedTypesAndBinary) {
     const auto err = decode_into<toml::Reader<>>(dom_elem, toml_input);
     ASSERT_FALSE(err) << err.detail;
     const auto& d = dom_elem.value();
-    const auto expect_kind = [&](std::string_view key, DomKind kind) -> void {
-      const auto member = d.at(key);
-      ASSERT_TRUE(member.has_value()) << key;
-      EXPECT_EQ(member->kind(), kind) << key;
-    };
-    expect_kind("d", DomKind::LocalDate);
-    expect_kind("t", DomKind::LocalTime);
-    expect_kind("dt", DomKind::LocalDateTime);
-    expect_kind("odt", DomKind::OffsetDateTime);
+    EXPECT_TRUE(d["d"].is<LocalDate>());
+    EXPECT_TRUE(d["t"].is<LocalTime>());
+    EXPECT_TRUE(d["dt"].is<LocalDateTime>());
+    EXPECT_TRUE(d["odt"].is<OffsetDateTime>());
 
     std::string reencoded;
     toml::Writer<> writer(reencoded);
@@ -286,6 +296,127 @@ TEST(GenericDom, DepthLimitAndEmptyDomErrors) {
     EXPECT_FALSE(enc.encode(elem));
     EXPECT_EQ(writer.error().code, ErrorCode::invalid_state);
   }
+}
+
+TEST(GenericDom, OperatorBracketChainingAndMissingLookups) {
+  constexpr std::string_view input =
+      R"({"users":[{"id":1,"name":"alice","tags":["dev"]},{"id":2,"name":"bob","tags":["qa","ops"]}],"nil":null})";
+
+  Elem<decode::dom | store::assign, encode::dom> root;
+  ASSERT_FALSE(decode_into<json::FastReader<>>(root, input));
+  const Dom& dom = root.value();
+
+  EXPECT_EQ(dom["users"][0]["name"].as<String>(), "alice");
+  EXPECT_EQ(dom["users"][1]["id"].as<Int64>(), 2);
+  EXPECT_EQ(dom["users"][1]["tags"][1].as<std::string_view>(), "ops");
+
+  // Null value is present (not empty), whereas missing lookups are empty.
+  const DomView nil = dom["nil"];
+  EXPECT_TRUE(static_cast<bool>(nil));
+  EXPECT_TRUE(nil.is<Null>());
+
+  const DomView missing = dom["missing"][0]["deep"];
+  EXPECT_FALSE(static_cast<bool>(missing));
+  EXPECT_TRUE(missing.empty());
+  EXPECT_FALSE(missing.is<Null>());
+  EXPECT_EQ(missing.as<Int64>(), std::nullopt);
+
+  EXPECT_TRUE(dom["users"][-1].empty());
+  EXPECT_TRUE(dom["users"][99].empty());
+  EXPECT_TRUE(dom["users"]["not_an_object"].empty());
+  EXPECT_TRUE(dom[0].empty());
+}
+
+TEST(GenericDom, ArrayViewAndObjectViewIterationAndPositionalAccess) {
+  static_assert(std::forward_iterator<DomArrayView::Iterator>);
+  static_assert(std::forward_iterator<DomObjectView::Iterator>);
+
+  constexpr std::string_view input =
+      R"({"arr":[10,20,30],"empty_arr":[],"obj":{"first":1,"second":"two","third":[true,false]},"empty_obj":{}})";
+
+  Elem<decode::dom | store::assign, encode::dom> root;
+  ASSERT_FALSE(decode_into<json::FastReader<>>(root, input));
+  const DomView v = root.value();
+
+  const auto arr = v["arr"].as<Array>();
+  ASSERT_TRUE(arr.has_value());
+  EXPECT_EQ(arr->size(), 3u);
+  EXPECT_FALSE(arr->empty());
+  EXPECT_EQ((*arr)[0].as<Int64>(), 10);
+  EXPECT_EQ((*arr)[2].as<Int64>(), 30);
+  EXPECT_TRUE((*arr)[-1].empty());
+  EXPECT_TRUE((*arr)[3].empty());
+
+  std::vector<std::int64_t> collected;
+  for (const DomView elem : *arr) {
+    ASSERT_TRUE(elem.is<Int64>());
+    collected.push_back(*elem.as<Int64>());
+  }
+  EXPECT_EQ(collected, (std::vector<std::int64_t>{10, 20, 30}));
+
+  const auto empty_arr = v["empty_arr"].as<Array>();
+  ASSERT_TRUE(empty_arr.has_value());
+  EXPECT_TRUE(empty_arr->empty());
+  EXPECT_EQ(empty_arr->begin(), empty_arr->end());
+
+  const auto obj = v["obj"].as<Object>();
+  ASSERT_TRUE(obj.has_value());
+  EXPECT_EQ(obj->size(), 3u);
+  EXPECT_FALSE(obj->empty());
+
+  // Positional member access yields DomMember {key, value}.
+  const auto [k0, v0] = (*obj)[0];
+  EXPECT_EQ(k0, "first");
+  EXPECT_EQ(v0.as<Int64>(), 1);
+
+  const auto [k1, v1] = (*obj)[1];
+  EXPECT_EQ(k1, "second");
+  EXPECT_EQ(v1.as<String>(), "two");
+
+  const auto [k2, v2] = (*obj)[2];
+  EXPECT_EQ(k2, "third");
+  EXPECT_EQ(v2[1].as<Bool>(), false);
+
+  EXPECT_FALSE(static_cast<bool>((*obj)[-1]));
+  EXPECT_FALSE(static_cast<bool>((*obj)[3]));
+  EXPECT_EQ((*obj)["second"].as<String>(), "two");
+
+  std::vector<std::string> keys;
+  for (const auto [key, val] : *obj) {
+    EXPECT_TRUE(static_cast<bool>(val));
+    keys.emplace_back(key);
+  }
+  EXPECT_EQ(keys, (std::vector<std::string>{"first", "second", "third"}));
+
+  const auto empty_obj = v["empty_obj"].as<Object>();
+  ASSERT_TRUE(empty_obj.has_value());
+  EXPECT_TRUE(empty_obj->empty());
+  EXPECT_EQ(empty_obj->begin(), empty_obj->end());
+}
+
+TEST(GenericDom, SubDomViewReplayAndReencode) {
+  constexpr std::string_view input =
+      R"({"wrap":{"payload":{"id":99,"name":"carol","tags":["x","y"]}}})";
+
+  Elem<decode::dom | store::assign, encode::dom> root;
+  ASSERT_FALSE(decode_into<json::FastReader<>>(root, input));
+
+  const DomView sub = root.value()["wrap"]["payload"];
+  ASSERT_TRUE(sub.is<Object>());
+
+  // Decode directly from a subDOM DomView via DomReader.
+  TypedPayload typed;
+  const auto dom_err = decode_into<DomReader>(typed, sub);
+  ASSERT_FALSE(dom_err) << dom_err.detail;
+  EXPECT_EQ(*typed.id, 99);
+  EXPECT_EQ(*typed.name, "carol");
+  EXPECT_EQ(*typed.tags, (std::vector<std::string>{"x", "y"}));
+
+  // Encode directly from a subDOM DomView.
+  std::string out;
+  json::Writer<> writer(out);
+  ASSERT_TRUE(hosq_encode_custom_value(sub, writer)) << writer.error().detail;
+  EXPECT_EQ(out, R"({"id":99,"name":"carol","tags":["x","y"]})");
 }
 
 }  // namespace
