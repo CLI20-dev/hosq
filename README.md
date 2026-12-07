@@ -1055,10 +1055,9 @@ variable or CMake cache path. The conformance shell sets it automatically.
 
 ## Benchmarks
 
-The maintained HOSQ/Glaze/yyjson comparisons are in
-[`bench/comparison`](bench/comparison/README.md). Each case has its own source
-file and Google Benchmark executable; the HOSQ schema is visible in that case
-file.
+The [read and write benchmarks](bench/README.md) compare typed and dynamic
+documents across seven formats. The input, reader implementations and benchmark entry point for each case
+live together under [`bench/read/<format>/<case>/`](bench/read/).
 
 ### Scalar codec boundary
 

@@ -220,8 +220,9 @@
             ];
             configurePhase = ''
               runHook preConfigure
-              cmake -S bench/formats -B build -G Ninja \
+              cmake -S bench -B build -G Ninja \
                 -DCMAKE_BUILD_TYPE=Release \
+                -DHOSQ_BENCH_READ_DIR="$src/bench/read" \
                 -DHOSQ_BENCH_GLAZE_INCLUDE=${glazeFormatsSrc}/include
               runHook postConfigure
             '';
@@ -426,6 +427,19 @@
           apps.bench-json = {
             type = "app";
             program = "${benchJsonApp}/bin/hosq-bench-json";
+          };
+          apps.bench-report = {
+            type = "app";
+            program = pkgs.lib.getExe (
+              pkgs.writeShellApplication {
+                name = "hosq-bench-report";
+                runtimeInputs = [ (pkgs.python3.withPackages (ps: [ ps.matplotlib ])) ];
+                text = ''
+                  export MPLBACKEND=Agg
+                  exec python3 ${./bench}/report.py ${benchFormatsBins}/bin "$@"
+                '';
+              }
+            );
           };
           apps.bench-formats = {
             type = "app";
