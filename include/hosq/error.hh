@@ -5,6 +5,10 @@
 #include <string_view>
 #include <vector>
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq {
 
 enum class ErrorCode {
@@ -62,7 +66,107 @@ enum class ErrorKind {
   ok,          ///< No error.
 };
 
-[[nodiscard]] constexpr auto kind_of(ErrorCode code) noexcept -> ErrorKind {
+[[nodiscard]] constexpr auto kind_of(ErrorCode code) noexcept -> ErrorKind;
+
+[[nodiscard]] constexpr auto to_string(ErrorCode code) noexcept
+    -> std::string_view;
+
+/// A location component, ordered from the document root to the failure.
+/// `name` owns field/key text; scalar values are never stored here. Non-text
+/// mapping keys use an ordinal in `index` and `has_name == false`.
+enum class PathSegmentKind { field, index, key };
+
+struct PathSegment {
+  PathSegmentKind kind{PathSegmentKind::index};
+  std::string name{};
+  std::size_t index{0};
+  bool has_name{false};
+
+  [[nodiscard]] static auto field(std::string_view name) -> PathSegment;
+
+  [[nodiscard]] static auto element(std::size_t index) -> PathSegment;
+
+  [[nodiscard]] static auto key(std::string_view name, std::size_t ordinal = 0)
+      -> PathSegment;
+
+  [[nodiscard]] static auto key_at(std::size_t ordinal) -> PathSegment;
+
+  auto operator==(const PathSegment&) const -> bool = default;
+};
+
+using ErrorPath = std::vector<PathSegment>;
+
+struct Error {
+  ErrorCode code{ErrorCode::unknown_error};
+  size_t offset{0};
+  std::string_view detail{};
+  ErrorPath path{};
+
+  [[nodiscard]] static constexpr auto ok() noexcept -> Error;
+
+  [[nodiscard]] constexpr auto is_ok() const noexcept -> bool;
+
+  [[nodiscard]] constexpr auto has_error() const noexcept -> bool;
+
+  [[nodiscard]] constexpr explicit operator bool() const noexcept;
+
+  [[nodiscard]] constexpr auto kind() const noexcept -> ErrorKind;
+};
+
+}  // namespace hosq
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::detail {
+
+// Internal propagation is exactly one code. Location/detail belong to the
+// reader or writer's diagnostic state; no path travels with this status.
+struct ErrorState {
+  ErrorCode code{ErrorCode::unknown_error};
+
+  [[nodiscard]] static constexpr auto ok() noexcept -> ErrorState;
+
+  [[nodiscard]] constexpr auto is_ok() const noexcept -> bool;
+
+  [[nodiscard]] constexpr auto has_error() const noexcept -> bool;
+
+  [[nodiscard]] constexpr explicit operator bool() const noexcept;
+
+  [[nodiscard]] constexpr auto kind() const noexcept -> ErrorKind;
+};
+
+static_assert(sizeof(ErrorState) == sizeof(ErrorCode));
+
+// Latched Reader/Writer diagnostics, never used as the propagated status.
+// No owned data or nontrivial lifecycle is introduced into a Reader state.
+struct ErrorInfo {
+  ErrorCode code{ErrorCode::unknown_error};
+  std::size_t offset{0};
+  std::string_view detail{};
+
+  [[nodiscard]] static constexpr auto ok() noexcept -> ErrorInfo;
+
+  [[nodiscard]] constexpr auto is_ok() const noexcept -> bool;
+
+  [[nodiscard]] constexpr auto has_error() const noexcept -> bool;
+
+  [[nodiscard]] constexpr explicit operator bool() const noexcept;
+
+  [[nodiscard]] constexpr auto kind() const noexcept -> ErrorKind;
+
+  // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor)
+  [[nodiscard]] explicit(false) operator hosq::Error() const;
+
+  auto operator=(const hosq::Error& error) noexcept -> ErrorInfo&;
+};
+
+}  // namespace hosq::detail
+
+namespace hosq {
+
+constexpr auto kind_of(ErrorCode code) noexcept -> ErrorKind {
   switch (code) {
     case ErrorCode::unexpected_eof:
     case ErrorCode::trailing_data:
@@ -108,8 +212,7 @@ enum class ErrorKind {
   return ErrorKind::syntax;
 }
 
-[[nodiscard]] constexpr auto to_string(ErrorCode code) noexcept
-    -> std::string_view {
+constexpr auto to_string(ErrorCode code) noexcept -> std::string_view {
   switch (code) {
     case ErrorCode::unknown_error:
       return "unknown error";
@@ -173,148 +276,101 @@ enum class ErrorKind {
   return "unknown error";
 }
 
-/// A location component, ordered from the document root to the failure.
-/// `name` owns field/key text; scalar values are never stored here. Non-text
-/// mapping keys use an ordinal in `index` and `has_name == false`.
-enum class PathSegmentKind { field, index, key };
+inline auto PathSegment::field(std::string_view name) -> PathSegment {
+  return {.kind = PathSegmentKind::field,
+          .name = std::string(name),
+          .index = 0,
+          .has_name = true};
+}
 
-struct PathSegment {
-  PathSegmentKind kind{PathSegmentKind::index};
-  std::string name{};
-  std::size_t index{0};
-  bool has_name{false};
+inline auto PathSegment::element(std::size_t index) -> PathSegment {
+  return {.kind = PathSegmentKind::index,
+          .name = {},
+          .index = index,
+          .has_name = false};
+}
 
-  [[nodiscard]] static auto field(std::string_view name) -> PathSegment {
-    return {.kind = PathSegmentKind::field,
-            .name = std::string(name),
-            .index = 0,
-            .has_name = true};
-  }
+inline auto PathSegment::key(std::string_view name, std::size_t ordinal)
+    -> PathSegment {
+  return {.kind = PathSegmentKind::key,
+          .name = std::string(name),
+          .index = ordinal,
+          .has_name = true};
+}
 
-  [[nodiscard]] static auto element(std::size_t index) -> PathSegment {
-    return {.kind = PathSegmentKind::index,
-            .name = {},
-            .index = index,
-            .has_name = false};
-  }
+inline auto PathSegment::key_at(std::size_t ordinal) -> PathSegment {
+  return {.kind = PathSegmentKind::key,
+          .name = {},
+          .index = ordinal,
+          .has_name = false};
+}
 
-  [[nodiscard]] static auto key(std::string_view name, std::size_t ordinal = 0)
-      -> PathSegment {
-    return {.kind = PathSegmentKind::key,
-            .name = std::string(name),
-            .index = ordinal,
-            .has_name = true};
-  }
+constexpr auto Error::ok() noexcept -> Error {
+  return Error{.code = ErrorCode::ok, .offset = 0, .detail = ""};
+}
 
-  [[nodiscard]] static auto key_at(std::size_t ordinal) -> PathSegment {
-    return {.kind = PathSegmentKind::key,
-            .name = {},
-            .index = ordinal,
-            .has_name = false};
-  }
+constexpr auto Error::is_ok() const noexcept -> bool {
+  return code == ErrorCode::ok;
+}
 
-  auto operator==(const PathSegment&) const -> bool = default;
-};
+constexpr auto Error::has_error() const noexcept -> bool {
+  return code != ErrorCode::ok;
+}
 
-using ErrorPath = std::vector<PathSegment>;
+constexpr Error::operator bool() const noexcept { return has_error(); }
 
-struct Error {
-  ErrorCode code{ErrorCode::unknown_error};
-  size_t offset{0};
-  std::string_view detail{};
-  ErrorPath path{};
-
-  [[nodiscard]] static constexpr auto ok() noexcept -> Error {
-    return Error{.code = ErrorCode::ok, .offset = 0, .detail = ""};
-  }
-
-  [[nodiscard]] constexpr auto is_ok() const noexcept -> bool {
-    return code == ErrorCode::ok;
-  }
-
-  [[nodiscard]] constexpr auto has_error() const noexcept -> bool {
-    return code != ErrorCode::ok;
-  }
-
-  [[nodiscard]] constexpr explicit operator bool() const noexcept {
-    return has_error();
-  }
-
-  [[nodiscard]] constexpr auto kind() const noexcept -> ErrorKind {
-    return kind_of(code);
-  }
-};
-
-namespace detail {
-
-// Internal propagation is exactly one code. Location/detail belong to the
-// reader or writer's diagnostic state; no path travels with this status.
-struct ErrorState {
-  ErrorCode code{ErrorCode::unknown_error};
-
-  [[nodiscard]] static constexpr auto ok() noexcept -> ErrorState {
-    return {ErrorCode::ok};
-  }
-
-  [[nodiscard]] constexpr auto is_ok() const noexcept -> bool {
-    return code == ErrorCode::ok;
-  }
-
-  [[nodiscard]] constexpr auto has_error() const noexcept -> bool {
-    return !is_ok();
-  }
-
-  [[nodiscard]] constexpr explicit operator bool() const noexcept {
-    return has_error();
-  }
-
-  [[nodiscard]] constexpr auto kind() const noexcept -> ErrorKind {
-    return kind_of(code);
-  }
-};
-
-static_assert(sizeof(ErrorState) == sizeof(ErrorCode));
-
-// Latched Reader/Writer diagnostics, never used as the propagated status.
-// No owned data or nontrivial lifecycle is introduced into a Reader state.
-struct ErrorInfo {
-  ErrorCode code{ErrorCode::unknown_error};
-  std::size_t offset{0};
-  std::string_view detail{};
-
-  [[nodiscard]] static constexpr auto ok() noexcept -> ErrorInfo {
-    return {.code = ErrorCode::ok, .offset = 0, .detail = ""};
-  }
-
-  [[nodiscard]] constexpr auto is_ok() const noexcept -> bool {
-    return code == ErrorCode::ok;
-  }
-
-  [[nodiscard]] constexpr auto has_error() const noexcept -> bool {
-    return !is_ok();
-  }
-
-  [[nodiscard]] constexpr explicit operator bool() const noexcept {
-    return has_error();
-  }
-
-  [[nodiscard]] constexpr auto kind() const noexcept -> ErrorKind {
-    return kind_of(code);
-  }
-
-  // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor)
-  [[nodiscard]] explicit(false) operator hosq::Error() const {
-    return {.code = code, .offset = offset, .detail = detail};
-  }
-
-  auto operator=(const hosq::Error& error) noexcept -> ErrorInfo& {
-    code = error.code;
-    offset = error.offset;
-    detail = error.detail;
-    return *this;
-  }
-};
-
-}  // namespace detail
+constexpr auto Error::kind() const noexcept -> ErrorKind {
+  return kind_of(code);
+}
 
 }  // namespace hosq
+
+namespace hosq::detail {
+
+constexpr auto ErrorState::ok() noexcept -> ErrorState {
+  return {ErrorCode::ok};
+}
+
+constexpr auto ErrorState::is_ok() const noexcept -> bool {
+  return code == ErrorCode::ok;
+}
+
+constexpr auto ErrorState::has_error() const noexcept -> bool {
+  return !is_ok();
+}
+
+constexpr ErrorState::operator bool() const noexcept { return has_error(); }
+
+constexpr auto ErrorState::kind() const noexcept -> ErrorKind {
+  return kind_of(code);
+}
+
+constexpr auto ErrorInfo::ok() noexcept -> ErrorInfo {
+  return {.code = ErrorCode::ok, .offset = 0, .detail = ""};
+}
+
+constexpr auto ErrorInfo::is_ok() const noexcept -> bool {
+  return code == ErrorCode::ok;
+}
+
+constexpr auto ErrorInfo::has_error() const noexcept -> bool { return !is_ok(); }
+
+constexpr ErrorInfo::operator bool() const noexcept { return has_error(); }
+
+constexpr auto ErrorInfo::kind() const noexcept -> ErrorKind {
+  return kind_of(code);
+}
+
+inline ErrorInfo::operator hosq::Error() const {
+  return {.code = code, .offset = offset, .detail = detail};
+}
+
+inline auto ErrorInfo::operator=(const hosq::Error& error) noexcept
+    -> ErrorInfo& {
+  code = error.code;
+  offset = error.offset;
+  detail = error.detail;
+  return *this;
+}
+
+}  // namespace hosq::detail

@@ -18,15 +18,16 @@
 #include "hosq/detail/byte_data.hh"
 #include "hosq/detail/utf8.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq::json::string_codec {
 
 // Before validation, stop at non-ASCII as well. After validation, UTF-8
 // bytes can be copied verbatim along with ordinary ASCII.
 template <bool CopyNonAscii>
-constexpr auto needs_escape_or_validation(unsigned char c) -> bool {
-  return (c < 0x20) | (CopyNonAscii ? c == 0x7f : c >= 0x7f) | (c == '"') |
-         (c == '\\');
-}
+constexpr auto needs_escape_or_validation(unsigned char c) -> bool;
 
 template <bool CopyNonAscii>
 constexpr auto block_flags(const char* data) {
@@ -37,6 +38,152 @@ constexpr auto block_flags(const char* data) {
   for (std::size_t j = 0; j < flags.size(); ++j)
     flags[j] = needs_escape_or_validation<CopyNonAscii>(data[j]);
   return std::bit_cast<std::array<std::uint64_t, 2>>(flags);
+}
+
+template <bool CopyNonAscii>
+constexpr auto plain_block(const char* data) -> bool;
+
+template <bool CopyNonAscii>
+constexpr auto copyable_prefix(std::string_view text) -> std::size_t;
+
+// ASCII control characters and quotes require escaping but are valid UTF-8.
+inline auto valid_string_tail(std::string_view tail) -> bool;
+
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+inline auto scan_plain_block(const char* input) -> uint8x16_t;
+
+inline auto scan_plain_utf8_block(const char* input) -> uint8x16_t;
+
+inline auto copy_record_block(char* output, const char* input) -> uint8x16_t;
+
+inline auto has_special_byte(uint8x16_t flags) -> bool;
+
+inline auto first_special_byte(uint8x16_t flags) -> std::size_t;
+#elif defined(__SSE2__)
+inline auto scan_plain_block(const char* input) -> std::uint32_t;
+
+inline auto scan_plain_utf8_block(const char* input) -> std::uint32_t;
+
+inline auto copy_record_block(char* output, const char* input) -> std::uint32_t;
+
+inline bool has_special_byte(std::uint32_t flags);
+
+inline auto first_special_byte(std::uint32_t flags) -> std::size_t;
+#else
+inline auto scan_plain_block(const char* input) -> std::array<std::uint64_t, 2>;
+
+inline auto copy_record_block(char* output, const char* input)
+    -> std::array<std::uint64_t, 2>;
+
+inline bool has_special_byte(std::array<std::uint64_t, 2> flags);
+
+inline auto first_special_byte(std::array<std::uint64_t, 2> flags)
+    -> std::size_t;
+#endif
+
+// Fast SIMD scan for the first byte requiring escaping in already-validated
+// UTF-8 text (stops at < 0x20, '"', '\\', 0x7f; skips non-ASCII >= 0x80).
+inline auto find_plain_utf8_prefix_simd(const char* data,
+                                        std::size_t size) noexcept
+    -> std::size_t;
+
+// Fast SIMD scan for the first byte requiring escape or UTF-8 validation.
+// When ShortHint is true (e.g. object keys), avoid the horizontal reduction on
+// the first 16-byte block since the closing quote almost always lands there.
+template <bool ShortHint = false>
+inline auto find_plain_prefix_simd(const char* data, std::size_t size) noexcept
+    -> std::size_t;
+
+// The destination is an uncommitted record window with room for text.size()
+// bytes. Store whole blocks, including the one containing the first escape.
+// The caller overwrites the suffix after the returned prefix, or discards
+// the tentative row on error.
+inline auto copy_record_prefix(char* output, std::string_view text)
+    -> std::size_t;
+
+// Return the number of bytes written for a byte requiring JSON escaping.
+inline auto write_escape(char* out, unsigned char c) -> std::size_t;
+
+inline auto append_escaped_body(std::string& out, std::string_view value)
+    -> void;
+
+// The leading byte selected N below. Reject non-canonical encodings,
+// surrogate code points and values beyond U+10FFFF before copying.
+template <std::size_t N>
+inline auto copy_utf8_sequence(char* out, const char* src, std::size_t remaining)
+    -> bool;
+
+// For spans with ordinary UTF-8 and the two byte-preserving JSON escapes,
+// classify 16 bytes at once. Return at a character boundary; the scalar
+// encoder handles controls, short tails, and exact error reporting.
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+// All comparisons are lane-local except the shifted previous bytes. The
+// mask is nonzero when this block cannot be emitted by the fast encoder.
+inline auto json_block_errors(uint8x16_t v, uint8x16_t preceding) -> uint8x16_t;
+
+inline auto copy_quoted_blocks(char* out, std::string_view& tail,
+                               std::size_t& room) -> char*;
+#endif
+
+inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room)
+    -> char*;
+
+// Process a full printable-ASCII span even when escapes are interleaved.
+// A non-ASCII byte stays unconsumed so the ordinary UTF-8 path owns it.
+[[gnu::noinline]] inline auto copy_ascii_escape_blocks(char* out,
+                                                       std::string_view& tail,
+                                                       std::size_t& room)
+    -> char*;
+
+// Typed record output is speculative, so a long ASCII span can expand
+// in place before the existing UTF-8 fallback takes over.
+[[gnu::noinline]] inline auto copy_record_escaped_tail(char* out,
+                                                       std::string_view tail,
+                                                       std::size_t room)
+    -> char*;
+
+inline auto read_hex4(const char*& p, const char* end, std::uint32_t& code)
+    -> bool;
+
+struct DecodedEscape {
+  const char* next;
+  char* dst;
+};
+
+inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
+    -> DecodedEscape;
+
+#if (defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE
+// Stay within the staging buffer and stop at the first syntax byte.
+// A chunk boundary can land inside a UTF-8 sequence; leave those bytes
+// to the next iteration. Invalid input falls back to the scalar decoder.
+[[gnu::noinline]] inline auto copy_multibyte_run(const char* first,
+                                                 std::size_t room, char* dst)
+    -> std::size_t;
+#endif
+
+// Both the resolved scalar pipeline and the native field path use this
+// validated decoder. Only the end condition differs: quote or known length.
+template <bool Quoted, class Output>
+inline auto read_escaped_string(const char* start, const char* p,
+                                const char* end, Output& out) -> const char*;
+
+/// Strictly resolves one JSON string body, including UTF-16 surrogate pairs.
+inline auto unescape_json_string(std::string_view body, std::string& out)
+    -> bool;
+
+}  // namespace hosq::json::string_codec
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::json::string_codec {
+
+template <bool CopyNonAscii>
+constexpr auto needs_escape_or_validation(unsigned char c) -> bool {
+  return (c < 0x20) | (CopyNonAscii ? c == 0x7f : c >= 0x7f) | (c == '"') |
+         (c == '\\');
 }
 
 template <bool CopyNonAscii>
@@ -58,7 +205,6 @@ constexpr auto copyable_prefix(std::string_view text) -> std::size_t {
   return i;
 }
 
-// ASCII control characters and quotes require escaping but are valid UTF-8.
 inline auto valid_string_tail(std::string_view tail) -> bool {
   while (tail.size() >= 16) {
     std::array<std::uint64_t, 2> words{};
@@ -70,7 +216,7 @@ inline auto valid_string_tail(std::string_view tail) -> bool {
 }
 
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
-inline auto scan_plain_block(const char* input) {
+inline auto scan_plain_block(const char* input) -> uint8x16_t {
   const auto bytes = vld1q_u8(::hosq::detail::byte_data(input));
   // Unsigned subtraction maps printable ASCII to [0, 94].
   const auto outside =
@@ -80,7 +226,7 @@ inline auto scan_plain_block(const char* input) {
   return vorrq_u8(outside, quoted);
 }
 
-inline auto scan_plain_utf8_block(const char* input) {
+inline auto scan_plain_utf8_block(const char* input) -> uint8x16_t {
   const auto bytes = vld1q_u8(::hosq::detail::byte_data(input));
   // Quote, backslash and DEL have distinct low nibbles; 0x00 is covered by <
   // 0x20.
@@ -90,7 +236,7 @@ inline auto scan_plain_utf8_block(const char* input) {
   return vorrq_u8(vcltq_u8(bytes, vdupq_n_u8(0x20)), vceqq_u8(bytes, cand));
 }
 
-inline auto copy_record_block(char* output, const char* input) {
+inline auto copy_record_block(char* output, const char* input) -> uint8x16_t {
   const auto bytes = vld1q_u8(::hosq::detail::byte_data(input));
   const auto outside =
       vcgtq_u8(vsubq_u8(bytes, vdupq_n_u8(0x20)), vdupq_n_u8(0x7e - 0x20));
@@ -157,11 +303,12 @@ inline auto first_special_byte(std::uint32_t flags) -> std::size_t {
   return static_cast<std::size_t>(std::countr_zero(flags));
 }
 #else
-inline auto scan_plain_block(const char* input) {
+inline auto scan_plain_block(const char* input) -> std::array<std::uint64_t, 2> {
   return block_flags<false>(input);
 }
 
-inline auto copy_record_block(char* output, const char* input) {
+inline auto copy_record_block(char* output, const char* input)
+    -> std::array<std::uint64_t, 2> {
   const auto flags = block_flags<false>(input);
   std::memcpy(output, input, 16);
   return flags;
@@ -181,8 +328,6 @@ inline auto first_special_byte(std::array<std::uint64_t, 2> flags)
 }
 #endif
 
-// Fast SIMD scan for the first byte requiring escaping in already-validated
-// UTF-8 text (stops at < 0x20, '"', '\\', 0x7f; skips non-ASCII >= 0x80).
 inline auto find_plain_utf8_prefix_simd(const char* data,
                                         std::size_t size) noexcept
     -> std::size_t {
@@ -226,10 +371,7 @@ inline auto find_plain_utf8_prefix_simd(const char* data,
   return i;
 }
 
-// Fast SIMD scan for the first byte requiring escape or UTF-8 validation.
-// When ShortHint is true (e.g. object keys), avoid the horizontal reduction on
-// the first 16-byte block since the closing quote almost always lands there.
-template <bool ShortHint = false>
+template <bool ShortHint>
 inline auto find_plain_prefix_simd(const char* data, std::size_t size) noexcept
     -> std::size_t {
   std::size_t i = 0;
@@ -256,10 +398,6 @@ inline auto find_plain_prefix_simd(const char* data, std::size_t size) noexcept
   return i;
 }
 
-// The destination is an uncommitted record window with room for text.size()
-// bytes. Store whole blocks, including the one containing the first escape.
-// The caller overwrites the suffix after the returned prefix, or discards
-// the tentative row on error.
 inline auto copy_record_prefix(char* output, std::string_view text)
     -> std::size_t {
   constexpr std::size_t width = 16;
@@ -306,7 +444,6 @@ inline auto copy_record_prefix(char* output, std::string_view text)
   return i;
 }
 
-// Return the number of bytes written for a byte requiring JSON escaping.
 inline auto write_escape(char* out, unsigned char c) -> std::size_t {
   static constexpr auto short_escape = []() -> auto {
     std::array<char, 128> table{};
@@ -348,8 +485,6 @@ inline auto append_escaped_body(std::string& out, std::string_view value)
   }
 }
 
-// The leading byte selected N below. Reject non-canonical encodings,
-// surrogate code points and values beyond U+10FFFF before copying.
 template <std::size_t N>
 inline auto copy_utf8_sequence(char* out, const char* src, std::size_t remaining)
     -> bool {
@@ -374,13 +509,8 @@ inline auto copy_utf8_sequence(char* out, const char* src, std::size_t remaining
   return true;
 }
 
-// For spans with ordinary UTF-8 and the two byte-preserving JSON escapes,
-// classify 16 bytes at once. Return at a character boundary; the scalar
-// encoder handles controls, short tails, and exact error reporting.
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
-// All comparisons are lane-local except the shifted previous bytes. The
-// mask is nonzero when this block cannot be emitted by the fast encoder.
-inline auto json_block_errors(uint8x16_t v, uint8x16_t preceding) {
+inline auto json_block_errors(uint8x16_t v, uint8x16_t preceding) -> uint8x16_t {
   const auto prev = vextq_u8(preceding, v, 15);
   const auto prev2 = vextq_u8(preceding, v, 14);
   const auto prev3 = vextq_u8(preceding, v, 13);
@@ -529,8 +659,6 @@ inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room
   return out;
 }
 
-// Process a full printable-ASCII span even when escapes are interleaved.
-// A non-ASCII byte stays unconsumed so the ordinary UTF-8 path owns it.
 [[gnu::noinline]] inline auto copy_ascii_escape_blocks(char* out,
                                                        std::string_view& tail,
                                                        std::size_t& room)
@@ -591,8 +719,6 @@ inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room
   return out;
 }
 
-// Typed record output is speculative, so a long ASCII span can expand
-// in place before the existing UTF-8 fallback takes over.
 [[gnu::noinline]] inline auto copy_record_escaped_tail(char* out,
                                                        std::string_view tail,
                                                        std::size_t room)
@@ -658,11 +784,6 @@ inline auto read_hex4(const char*& p, const char* end, std::uint32_t& code)
   return true;
 }
 
-struct DecodedEscape {
-  const char* next;
-  char* dst;
-};
-
 inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
     -> DecodedEscape {
   std::uint32_t code{};
@@ -696,9 +817,6 @@ inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
 }
 
 #if (defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE
-// Stay within the staging buffer and stop at the first syntax byte.
-// A chunk boundary can land inside a UTF-8 sequence; leave those bytes
-// to the next iteration. Invalid input falls back to the scalar decoder.
 [[gnu::noinline]] inline auto copy_multibyte_run(const char* first,
                                                  std::size_t room, char* dst)
     -> std::size_t {
@@ -735,8 +853,6 @@ inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
 }
 #endif
 
-// Both the resolved scalar pipeline and the native field path use this
-// validated decoder. Only the end condition differs: quote or known length.
 template <bool Quoted, class Output>
 inline auto read_escaped_string(const char* start, const char* p,
                                 const char* end, Output& out) -> const char* {
@@ -846,7 +962,6 @@ inline auto read_escaped_string(const char* start, const char* p,
   return end;
 }
 
-/// Strictly resolves one JSON string body, including UTF-16 surrogate pairs.
 inline auto unescape_json_string(std::string_view body, std::string& out)
     -> bool {
   out.clear();

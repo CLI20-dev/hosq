@@ -16,6 +16,149 @@
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/typed_decode.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
+namespace hosq::flexbuffers {
+
+// FlatBuffers FlexBuffers wire-compatible reader. Traverses maps, vectors,
+// typed vectors, strings, blobs, and inline/indirect scalars directly from the
+// caller's buffer with O(1) container skipping and fast map projection.
+template <std::size_t MaxDepth = 64,
+          FrameStorage Storage = FrameStorage::dynamic>
+class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
+               public ::hosq::detail::NativeReaderAccess {
+  using C = ::hosq::detail::NativeContext;
+
+ public:
+  static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
+
+  using ::hosq::detail::NativeReaderAccess::read_semantic;
+
+  struct Frame {
+    TokenType end = TokenType::ObjectEnd;
+    std::size_t data_pos = 0;
+    std::size_t elem_width = 1;
+    std::size_t len = 0;
+    std::size_t index = 0;
+    std::size_t keys_pos = 0;
+    std::size_t keys_width = 1;
+    std::uint8_t fixed_type = 0;  // 0 = heterogeneous (types array follows)
+    bool key_phase = true;
+  };
+
+  struct ReaderState : ::hosq::detail::DynamicNativeStateStorage {
+    using Frames = ::hosq::detail::FrameStack<Frame, MaxDepth, Storage>;
+    Frames flex_frames;
+
+    struct Checkpoint {
+      std::size_t pos{};
+      bool started{};
+      Frames flex_frames;
+      Token token{};
+      ::hosq::detail::NativeScalar scalar;
+    };
+
+    auto checkpoint() const -> Checkpoint;
+
+    void rollback(Checkpoint c);
+  };
+
+  using state_type = ReaderState;
+
+  void reset(state_type& s, input_type input) const;
+
+  auto next_token_impl(state_type& s) const -> bool;
+
+  static auto decode_ref(state_type& s, const unsigned char* base,
+                         std::size_t size, std::size_t pos, std::size_t parent_w,
+                         std::uint8_t packed) -> bool;
+};
+
+template <std::size_t MaxDepth>
+using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
+
+}  // namespace hosq::flexbuffers
+
+namespace hosq {
+
+template <std::size_t N, FrameStorage StorageMode>
+struct ReaderTraits<flexbuffers::Reader<N, StorageMode>> {
+  using direct_collect_reader = flexbuffers::Reader<N, StorageMode>;
+  static constexpr Format format = Format::flexbuffers;
+  static constexpr bool is_binary_format = true;
+};
+
+namespace ext {
+
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumber<flexbuffers::Reader<N, StorageMode>>
+    : detail::NativeDecodeNumber {};
+
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeNumberInto<flexbuffers::Reader<N, StorageMode>>
+    : detail::NativeDecodeNumberInto {};
+
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeBoolean<flexbuffers::Reader<N, StorageMode>>
+    : detail::NativeDecodeBoolean {};
+
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeStringView<flexbuffers::Reader<N, StorageMode>>
+    : detail::NativeDecodeStringView {};
+
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeSkipValue<flexbuffers::Reader<N, StorageMode>> {
+  using Reader = flexbuffers::Reader<N, StorageMode>;
+
+  template <class T, TryPhase Phase>
+  auto operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void;
+
+  template <class T, TryPhase Phase>
+  auto operator()(const ScalarView&, DecodeContext<T, Reader, Phase>&) const
+      -> void;
+
+  template <class T, TryPhase Phase>
+  auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const
+      -> void;
+
+  template <class T, TryPhase Phase>
+  auto operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const
+      -> void;
+};
+
+template <std::size_t N, FrameStorage StorageMode>
+struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
+  using Reader = flexbuffers::Reader<N, StorageMode>;
+  using State = typename Reader::state_type;
+
+  template <class Value>
+  static HOSQ_ALWAYS_INLINE auto try_decode_local(
+      Value& value, const unsigned char* base, std::size_t size, std::size_t pos,
+      std::size_t parent_w, std::uint8_t packed, std::size_t depth) -> bool;
+
+  template <bool SkipUnknown = true, class... Entries>
+  auto decode_projection_members(
+      std::tuple<Entries&...>& entries, Reader& reader, State& s,
+      ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool;
+
+  template <class... Entries, class Fallback>
+  auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
+                              State& s, Fallback& fallback,
+                              std::size_t* prefix = nullptr) const -> bool;
+};
+
+}  // namespace ext
+
+static_assert(ReaderConcept<flexbuffers::Reader<>>);
+
+}  // namespace hosq
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
 namespace hosq::flexbuffers::detail {
 
 inline auto load_le_u(const unsigned char* p, std::size_t w) noexcept
@@ -119,823 +262,751 @@ inline auto read_string_at(const unsigned char* base, std::size_t pos,
 
 namespace hosq::flexbuffers {
 
-// FlatBuffers FlexBuffers wire-compatible reader. Traverses maps, vectors,
-// typed vectors, strings, blobs, and inline/indirect scalars directly from the
-// caller's buffer with O(1) container skipping and fast map projection.
-template <std::size_t MaxDepth = 64,
-          FrameStorage Storage = FrameStorage::dynamic>
-class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
-               public ::hosq::detail::NativeReaderAccess {
-  using C = ::hosq::detail::NativeContext;
+template <std::size_t MaxDepth, FrameStorage Storage>
+inline auto Reader<MaxDepth, Storage>::ReaderState::checkpoint() const
+    -> Checkpoint {
+  return {pos, started, flex_frames, token, scalar};
+}
 
- public:
-  static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
+template <std::size_t MaxDepth, FrameStorage Storage>
+inline void Reader<MaxDepth, Storage>::ReaderState::rollback(Checkpoint c) {
+  pos = c.pos;
+  started = c.started;
+  flex_frames = std::move(c.flex_frames);
+  token = c.token;
+  scalar = c.scalar;
+}
 
-  using ::hosq::detail::NativeReaderAccess::read_semantic;
+template <std::size_t MaxDepth, FrameStorage Storage>
+inline void Reader<MaxDepth, Storage>::reset(state_type& s,
+                                             input_type input) const {
+  ::hosq::detail::NativeReaderAccess::reset(s, input);
+  s.flex_frames.clear();
+}
 
-  struct Frame {
-    TokenType end = TokenType::ObjectEnd;
-    std::size_t data_pos = 0;
-    std::size_t elem_width = 1;
-    std::size_t len = 0;
-    std::size_t index = 0;
-    std::size_t keys_pos = 0;
-    std::size_t keys_width = 1;
-    std::uint8_t fixed_type = 0;  // 0 = heterogeneous (types array follows)
-    bool key_phase = true;
-  };
-
-  struct ReaderState : ::hosq::detail::DynamicNativeStateStorage {
-    using Frames = ::hosq::detail::FrameStack<Frame, MaxDepth, Storage>;
-    Frames flex_frames;
-
-    struct Checkpoint {
-      std::size_t pos{};
-      bool started{};
-      Frames flex_frames;
-      Token token{};
-      ::hosq::detail::NativeScalar scalar;
-    };
-
-    auto checkpoint() const -> Checkpoint {
-      return {pos, started, flex_frames, token, scalar};
-    }
-
-    void rollback(Checkpoint c) {
-      pos = c.pos;
-      started = c.started;
-      flex_frames = std::move(c.flex_frames);
-      token = c.token;
-      scalar = c.scalar;
-    }
-  };
-
-  using state_type = ReaderState;
-
-  void reset(state_type& s, input_type input) const {
-    ::hosq::detail::NativeReaderAccess::reset(s, input);
-    s.flex_frames.clear();
+template <std::size_t MaxDepth, FrameStorage Storage>
+inline auto Reader<MaxDepth, Storage>::next_token_impl(state_type& s) const
+    -> bool {
+  if (s.failure) return false;
+  const auto* base = ::hosq::detail::byte_data(s.input.data());
+  const std::size_t size = s.input.size();
+  if (!s.started) {
+    s.started = true;
+    if (size < 3)
+      return fail(s, ErrorCode::unexpected_eof,
+                  "FlexBuffers buffer shorter than 3 bytes");
+    const std::size_t root_w = base[size - 1];
+    if (root_w != 1 && root_w != 2 && root_w != 4 && root_w != 8)
+      return fail(s, ErrorCode::invalid_type_marker,
+                  "invalid FlexBuffers root byte width");
+    if (size < root_w + 2)
+      return fail(s, ErrorCode::unexpected_eof,
+                  "truncated FlexBuffers root value");
+    const std::uint8_t packed = base[size - 2];
+    const std::size_t root_pos = size - 2 - root_w;
+    return decode_ref(s, base, size, root_pos, root_w, packed);
   }
 
-  auto next_token_impl(state_type& s) const -> bool {
-    if (s.failure) return false;
-    const auto* base = ::hosq::detail::byte_data(s.input.data());
-    const std::size_t size = s.input.size();
-    if (!s.started) {
-      s.started = true;
-      if (size < 3)
-        return fail(s, ErrorCode::unexpected_eof,
-                    "FlexBuffers buffer shorter than 3 bytes");
-      const std::size_t root_w = base[size - 1];
-      if (root_w != 1 && root_w != 2 && root_w != 4 && root_w != 8)
-        return fail(s, ErrorCode::invalid_type_marker,
-                    "invalid FlexBuffers root byte width");
-      if (size < root_w + 2)
-        return fail(s, ErrorCode::unexpected_eof,
-                    "truncated FlexBuffers root value");
-      const std::uint8_t packed = base[size - 2];
-      const std::size_t root_pos = size - 2 - root_w;
-      return decode_ref(s, base, size, root_pos, root_w, packed);
-    }
-
-    if (s.flex_frames.empty()) {
-      s.token = {size, 0, TokenType::End, 0};
-      s.scalar = {};
-      return true;
-    }
-
-    auto& f = s.flex_frames.back();
-    if (f.index >= f.len) {
-      const auto end_tok = f.end;
-      const auto pos = f.data_pos;
-      s.flex_frames.pop_back();
-      s.token = {pos, 0, end_tok, 0};
-      s.scalar = {};
-      return true;
-    }
-
-    if (f.end == TokenType::ObjectEnd && f.key_phase) {
-      f.key_phase = false;
-      std::size_t key_pos = 0;
-      if (!detail::indirect(base, f.keys_pos + f.index * f.keys_width,
-                            f.keys_width, size, key_pos))
-        return fail(s, ErrorCode::invalid_length,
-                    "invalid FlexBuffers map key offset");
-      std::string_view ksv;
-      if (!detail::cstring_view(base, key_pos, size, ksv))
-        return fail(s, ErrorCode::unexpected_eof,
-                    "unterminated FlexBuffers map key");
-      s.token = {key_pos, ksv.size(), TokenType::Scalar,
-                 static_cast<std::uint8_t>(C::string)};
-      s.scalar = {};
-      return true;
-    }
-
-    const std::size_t idx = f.index++;
-    if (f.end == TokenType::ObjectEnd) f.key_phase = true;
-    const std::size_t elem_pos = f.data_pos + idx * f.elem_width;
-    std::uint8_t packed = 0;
-    if (f.fixed_type != 0) {
-      packed = f.fixed_type;
-    } else {
-      const std::size_t type_pos = f.data_pos + f.len * f.elem_width + idx;
-      if (type_pos >= size)
-        return fail(s, ErrorCode::unexpected_eof,
-                    "truncated FlexBuffers vector type table");
-      packed = base[type_pos];
-    }
-    return decode_ref(s, base, size, elem_pos, f.elem_width, packed);
-  }
-
-  static auto decode_ref(state_type& s, const unsigned char* base,
-                         std::size_t size, std::size_t pos, std::size_t parent_w,
-                         std::uint8_t packed) -> bool {
-    const unsigned ftype = packed >> 2;
-    const std::size_t child_w = std::size_t{1} << (packed & 3u);
-    if (pos > size || parent_w > size - pos)
-      return fail(s, ErrorCode::unexpected_eof, "truncated FlexBuffers value");
+  if (s.flex_frames.empty()) {
+    s.token = {size, 0, TokenType::End, 0};
     s.scalar = {};
-    switch (ftype) {
-      case 0:  // Null
-        s.token = {pos, parent_w, TokenType::Scalar,
-                   static_cast<std::uint8_t>(C::null)};
-        return true;
-      case 1:  // Int
-        s.scalar = detail::load_le_i(base + pos, parent_w);
-        s.token = {pos, parent_w, TokenType::Scalar,
-                   static_cast<std::uint8_t>(C::number)};
-        return true;
-      case 2:  // UInt
-        s.scalar = detail::load_le_u(base + pos, parent_w);
-        s.token = {pos, parent_w, TokenType::Scalar,
-                   static_cast<std::uint8_t>(C::number)};
-        return true;
-      case 3:  // Float
-        if (parent_w != 4 && parent_w != 8)
-          return fail(s, ErrorCode::invalid_type_marker,
-                      "FlexBuffers float requires 4 or 8 byte width");
-        s.scalar = detail::load_le_f(base + pos, parent_w);
-        s.token = {pos, parent_w, TokenType::Scalar,
-                   static_cast<std::uint8_t>(C::number)};
-        return true;
-      case 4: {  // Key
-        std::size_t kpos = 0;
-        std::string_view ksv;
-        if (!detail::indirect(base, pos, parent_w, size, kpos) ||
-            !detail::cstring_view(base, kpos, size, ksv))
-          return fail(s, ErrorCode::invalid_length, "invalid FlexBuffers key");
-        s.token = {kpos, ksv.size(), TokenType::Scalar,
-                   static_cast<std::uint8_t>(C::string)};
-        return true;
-      }
-      case 5: {  // String
-        std::string_view sv;
-        if (!detail::read_string_at(base, pos, parent_w, child_w, size, sv))
-          return fail(s, ErrorCode::invalid_length,
-                      "invalid FlexBuffers string");
-        const auto off = static_cast<std::size_t>(
-            ::hosq::detail::byte_data(sv.data()) - base);
-        s.token = {off, sv.size(), TokenType::Scalar,
-                   static_cast<std::uint8_t>(C::string)};
-        return true;
-      }
-      case 6:  // IndirectInt
-      case 7:  // IndirectUInt
-      case 8:  // IndirectFloat
-      {
-        std::size_t target = 0;
-        if (!detail::indirect(base, pos, parent_w, size, target) ||
-            child_w > size - target)
-          return fail(s, ErrorCode::invalid_length,
-                      "invalid FlexBuffers indirect scalar");
-        if (ftype == 6)
-          s.scalar = detail::load_le_i(base + target, child_w);
-        else if (ftype == 7)
-          s.scalar = detail::load_le_u(base + target, child_w);
-        else {
-          if (child_w != 4 && child_w != 8)
-            return fail(s, ErrorCode::invalid_type_marker,
-                        "FlexBuffers indirect float requires 4 or 8 bytes");
-          s.scalar = detail::load_le_f(base + target, child_w);
-        }
-        s.token = {target, child_w, TokenType::Scalar,
-                   static_cast<std::uint8_t>(C::number)};
-        return true;
-      }
-      case 9: {  // Map
-        if (s.flex_frames.size() >= MaxDepth)
-          return fail(s, ErrorCode::depth_limit_exceeded,
-                      "FlexBuffers container depth");
-        std::size_t mpos = 0;
-        if (!detail::indirect(base, pos, parent_w, size, mpos) ||
-            mpos < 3 * child_w)
-          return fail(s, ErrorCode::invalid_length, "invalid FlexBuffers map");
-        std::size_t kpos = 0;
-        if (!detail::indirect(base, mpos - 3 * child_w, child_w, size, kpos))
-          return fail(s, ErrorCode::invalid_length,
-                      "invalid FlexBuffers map keys vector");
-        const std::uint64_t kw =
-            detail::load_le_u(base + mpos - 2 * child_w, child_w);
-        if (kw != 1 && kw != 2 && kw != 4 && kw != 8)
-          return fail(s, ErrorCode::invalid_type_marker,
-                      "invalid FlexBuffers map key width");
-        const std::uint64_t len =
-            detail::load_le_u(base + mpos - child_w, child_w);
-        if (len > (size - mpos) / (child_w + 1))
-          return fail(s, ErrorCode::invalid_length,
-                      "FlexBuffers map length exceeds buffer");
-        s.flex_frames.push_back(Frame{
-            .end = TokenType::ObjectEnd,
-            .data_pos = mpos,
-            .elem_width = child_w,
-            .len = static_cast<std::size_t>(len),
-            .index = 0,
-            .keys_pos = kpos,
-            .keys_width = static_cast<std::size_t>(kw),
-            .fixed_type = 0,
-            .key_phase = true,
-        });
-        s.token = {mpos, 0, TokenType::ObjectBegin, 0};
-        return true;
-      }
-      case 10:  // Vector
-      case 11:  // VectorInt
-      case 12:  // VectorUInt
-      case 13:  // VectorFloat
-      case 14:  // VectorKey
-      case 15:  // VectorString (deprecated)
-      // Fixed-length typed vectors encode the length and scalar type in ftype.
-      case 16:
-      case 17:
-      case 18:  // int2, uint2, float2
-      case 19:
-      case 20:
-      case 21:  // int3, uint3, float3
-      case 22:
-      case 23:
-      case 24:  // int4, uint4, float4
-      case 36:  // VectorBool
-      {
-        if (s.flex_frames.size() >= MaxDepth)
-          return fail(s, ErrorCode::depth_limit_exceeded,
-                      "FlexBuffers container depth");
-        std::size_t vpos = 0;
-        const bool fixed_length = ftype >= 16 && ftype <= 24;
-        if (!detail::indirect(base, pos, parent_w, size, vpos) ||
-            (!fixed_length && vpos < child_w))
-          return fail(s, ErrorCode::invalid_length,
-                      "invalid FlexBuffers vector");
-        const std::uint64_t len =
-            fixed_length ? 2 + (ftype - 16) / 3
-                         : detail::load_le_u(base + vpos - child_w, child_w);
-        const std::size_t per_elem = ftype == 10 ? (child_w + 1) : child_w;
-        if (len > (size - vpos) / per_elem)
-          return fail(s, ErrorCode::invalid_length,
-                      "FlexBuffers vector length exceeds buffer");
-        unsigned element_type = 0;
-        if (fixed_length)
-          element_type = 1 + (ftype - 16) % 3;
-        else if (ftype == 15)
-          element_type = 4;  // No string length width is stored. Read as keys.
-        else if (ftype == 36)
-          element_type = 26;
-        else if (ftype != 10)
-          element_type = ftype - 10;
-        const auto fixed = static_cast<std::uint8_t>(
-            element_type == 0 ? 0 : (element_type << 2) | (packed & 3u));
-        s.flex_frames.push_back(Frame{
-            .end = TokenType::ArrayEnd,
-            .data_pos = vpos,
-            .elem_width = child_w,
-            .len = static_cast<std::size_t>(len),
-            .index = 0,
-            .keys_pos = 0,
-            .keys_width = 1,
-            .fixed_type = fixed,
-            .key_phase = false,
-        });
-        s.token = {vpos, 0, TokenType::ArrayBegin, 0};
-        return true;
-      }
-      case 25: {  // Blob
-        std::size_t bpos = 0;
-        if (!detail::indirect(base, pos, parent_w, size, bpos) || bpos < child_w)
-          return fail(s, ErrorCode::invalid_length, "invalid FlexBuffers blob");
-        const std::uint64_t len =
-            detail::load_le_u(base + bpos - child_w, child_w);
-        if (len > size - bpos)
-          return fail(s, ErrorCode::invalid_length,
-                      "FlexBuffers blob exceeds buffer");
-        s.token = {bpos, static_cast<std::size_t>(len), TokenType::Scalar,
-                   static_cast<std::uint8_t>(C::binary)};
-        return true;
-      }
-      case 26:  // Bool
-        s.scalar = detail::load_le_u(base + pos, parent_w) != 0;
-        s.token = {pos, parent_w, TokenType::Scalar,
-                   static_cast<std::uint8_t>(C::boolean)};
-        return true;
-      default:
-        return fail(s, ErrorCode::invalid_type_marker,
-                    "unsupported FlexBuffers type");
-    }
+    return true;
   }
-};
 
-template <std::size_t MaxDepth>
-using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
+  auto& f = s.flex_frames.back();
+  if (f.index >= f.len) {
+    const auto end_tok = f.end;
+    const auto pos = f.data_pos;
+    s.flex_frames.pop_back();
+    s.token = {pos, 0, end_tok, 0};
+    s.scalar = {};
+    return true;
+  }
+
+  if (f.end == TokenType::ObjectEnd && f.key_phase) {
+    f.key_phase = false;
+    std::size_t key_pos = 0;
+    if (!detail::indirect(base, f.keys_pos + f.index * f.keys_width,
+                          f.keys_width, size, key_pos))
+      return fail(s, ErrorCode::invalid_length,
+                  "invalid FlexBuffers map key offset");
+    std::string_view ksv;
+    if (!detail::cstring_view(base, key_pos, size, ksv))
+      return fail(s, ErrorCode::unexpected_eof,
+                  "unterminated FlexBuffers map key");
+    s.token = {key_pos, ksv.size(), TokenType::Scalar,
+               static_cast<std::uint8_t>(C::string)};
+    s.scalar = {};
+    return true;
+  }
+
+  const std::size_t idx = f.index++;
+  if (f.end == TokenType::ObjectEnd) f.key_phase = true;
+  const std::size_t elem_pos = f.data_pos + idx * f.elem_width;
+  std::uint8_t packed = 0;
+  if (f.fixed_type != 0) {
+    packed = f.fixed_type;
+  } else {
+    const std::size_t type_pos = f.data_pos + f.len * f.elem_width + idx;
+    if (type_pos >= size)
+      return fail(s, ErrorCode::unexpected_eof,
+                  "truncated FlexBuffers vector type table");
+    packed = base[type_pos];
+  }
+  return decode_ref(s, base, size, elem_pos, f.elem_width, packed);
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage>
+inline auto Reader<MaxDepth, Storage>::decode_ref(
+    state_type& s, const unsigned char* base, std::size_t size, std::size_t pos,
+    std::size_t parent_w, std::uint8_t packed) -> bool {
+  const unsigned ftype = packed >> 2;
+  const std::size_t child_w = std::size_t{1} << (packed & 3u);
+  if (pos > size || parent_w > size - pos)
+    return fail(s, ErrorCode::unexpected_eof, "truncated FlexBuffers value");
+  s.scalar = {};
+  switch (ftype) {
+    case 0:  // Null
+      s.token = {pos, parent_w, TokenType::Scalar,
+                 static_cast<std::uint8_t>(C::null)};
+      return true;
+    case 1:  // Int
+      s.scalar = detail::load_le_i(base + pos, parent_w);
+      s.token = {pos, parent_w, TokenType::Scalar,
+                 static_cast<std::uint8_t>(C::number)};
+      return true;
+    case 2:  // UInt
+      s.scalar = detail::load_le_u(base + pos, parent_w);
+      s.token = {pos, parent_w, TokenType::Scalar,
+                 static_cast<std::uint8_t>(C::number)};
+      return true;
+    case 3:  // Float
+      if (parent_w != 4 && parent_w != 8)
+        return fail(s, ErrorCode::invalid_type_marker,
+                    "FlexBuffers float requires 4 or 8 byte width");
+      s.scalar = detail::load_le_f(base + pos, parent_w);
+      s.token = {pos, parent_w, TokenType::Scalar,
+                 static_cast<std::uint8_t>(C::number)};
+      return true;
+    case 4: {  // Key
+      std::size_t kpos = 0;
+      std::string_view ksv;
+      if (!detail::indirect(base, pos, parent_w, size, kpos) ||
+          !detail::cstring_view(base, kpos, size, ksv))
+        return fail(s, ErrorCode::invalid_length, "invalid FlexBuffers key");
+      s.token = {kpos, ksv.size(), TokenType::Scalar,
+                 static_cast<std::uint8_t>(C::string)};
+      return true;
+    }
+    case 5: {  // String
+      std::string_view sv;
+      if (!detail::read_string_at(base, pos, parent_w, child_w, size, sv))
+        return fail(s, ErrorCode::invalid_length, "invalid FlexBuffers string");
+      const auto off =
+          static_cast<std::size_t>(::hosq::detail::byte_data(sv.data()) - base);
+      s.token = {off, sv.size(), TokenType::Scalar,
+                 static_cast<std::uint8_t>(C::string)};
+      return true;
+    }
+    case 6:  // IndirectInt
+    case 7:  // IndirectUInt
+    case 8:  // IndirectFloat
+    {
+      std::size_t target = 0;
+      if (!detail::indirect(base, pos, parent_w, size, target) ||
+          child_w > size - target)
+        return fail(s, ErrorCode::invalid_length,
+                    "invalid FlexBuffers indirect scalar");
+      if (ftype == 6)
+        s.scalar = detail::load_le_i(base + target, child_w);
+      else if (ftype == 7)
+        s.scalar = detail::load_le_u(base + target, child_w);
+      else {
+        if (child_w != 4 && child_w != 8)
+          return fail(s, ErrorCode::invalid_type_marker,
+                      "FlexBuffers indirect float requires 4 or 8 bytes");
+        s.scalar = detail::load_le_f(base + target, child_w);
+      }
+      s.token = {target, child_w, TokenType::Scalar,
+                 static_cast<std::uint8_t>(C::number)};
+      return true;
+    }
+    case 9: {  // Map
+      if (s.flex_frames.size() >= MaxDepth)
+        return fail(s, ErrorCode::depth_limit_exceeded,
+                    "FlexBuffers container depth");
+      std::size_t mpos = 0;
+      if (!detail::indirect(base, pos, parent_w, size, mpos) ||
+          mpos < 3 * child_w)
+        return fail(s, ErrorCode::invalid_length, "invalid FlexBuffers map");
+      std::size_t kpos = 0;
+      if (!detail::indirect(base, mpos - 3 * child_w, child_w, size, kpos))
+        return fail(s, ErrorCode::invalid_length,
+                    "invalid FlexBuffers map keys vector");
+      const std::uint64_t kw =
+          detail::load_le_u(base + mpos - 2 * child_w, child_w);
+      if (kw != 1 && kw != 2 && kw != 4 && kw != 8)
+        return fail(s, ErrorCode::invalid_type_marker,
+                    "invalid FlexBuffers map key width");
+      const std::uint64_t len =
+          detail::load_le_u(base + mpos - child_w, child_w);
+      if (len > (size - mpos) / (child_w + 1))
+        return fail(s, ErrorCode::invalid_length,
+                    "FlexBuffers map length exceeds buffer");
+      s.flex_frames.push_back(Frame{
+          .end = TokenType::ObjectEnd,
+          .data_pos = mpos,
+          .elem_width = child_w,
+          .len = static_cast<std::size_t>(len),
+          .index = 0,
+          .keys_pos = kpos,
+          .keys_width = static_cast<std::size_t>(kw),
+          .fixed_type = 0,
+          .key_phase = true,
+      });
+      s.token = {mpos, 0, TokenType::ObjectBegin, 0};
+      return true;
+    }
+    case 10:  // Vector
+    case 11:  // VectorInt
+    case 12:  // VectorUInt
+    case 13:  // VectorFloat
+    case 14:  // VectorKey
+    case 15:  // VectorString (deprecated)
+    // Fixed-length typed vectors encode the length and scalar type in ftype.
+    case 16:
+    case 17:
+    case 18:  // int2, uint2, float2
+    case 19:
+    case 20:
+    case 21:  // int3, uint3, float3
+    case 22:
+    case 23:
+    case 24:  // int4, uint4, float4
+    case 36:  // VectorBool
+    {
+      if (s.flex_frames.size() >= MaxDepth)
+        return fail(s, ErrorCode::depth_limit_exceeded,
+                    "FlexBuffers container depth");
+      std::size_t vpos = 0;
+      const bool fixed_length = ftype >= 16 && ftype <= 24;
+      if (!detail::indirect(base, pos, parent_w, size, vpos) ||
+          (!fixed_length && vpos < child_w))
+        return fail(s, ErrorCode::invalid_length, "invalid FlexBuffers vector");
+      const std::uint64_t len =
+          fixed_length ? 2 + (ftype - 16) / 3
+                       : detail::load_le_u(base + vpos - child_w, child_w);
+      const std::size_t per_elem = ftype == 10 ? (child_w + 1) : child_w;
+      if (len > (size - vpos) / per_elem)
+        return fail(s, ErrorCode::invalid_length,
+                    "FlexBuffers vector length exceeds buffer");
+      unsigned element_type = 0;
+      if (fixed_length)
+        element_type = 1 + (ftype - 16) % 3;
+      else if (ftype == 15)
+        element_type = 4;  // No string length width is stored. Read as keys.
+      else if (ftype == 36)
+        element_type = 26;
+      else if (ftype != 10)
+        element_type = ftype - 10;
+      const auto fixed = static_cast<std::uint8_t>(
+          element_type == 0 ? 0 : (element_type << 2) | (packed & 3u));
+      s.flex_frames.push_back(Frame{
+          .end = TokenType::ArrayEnd,
+          .data_pos = vpos,
+          .elem_width = child_w,
+          .len = static_cast<std::size_t>(len),
+          .index = 0,
+          .keys_pos = 0,
+          .keys_width = 1,
+          .fixed_type = fixed,
+          .key_phase = false,
+      });
+      s.token = {vpos, 0, TokenType::ArrayBegin, 0};
+      return true;
+    }
+    case 25: {  // Blob
+      std::size_t bpos = 0;
+      if (!detail::indirect(base, pos, parent_w, size, bpos) || bpos < child_w)
+        return fail(s, ErrorCode::invalid_length, "invalid FlexBuffers blob");
+      const std::uint64_t len =
+          detail::load_le_u(base + bpos - child_w, child_w);
+      if (len > size - bpos)
+        return fail(s, ErrorCode::invalid_length,
+                    "FlexBuffers blob exceeds buffer");
+      s.token = {bpos, static_cast<std::size_t>(len), TokenType::Scalar,
+                 static_cast<std::uint8_t>(C::binary)};
+      return true;
+    }
+    case 26:  // Bool
+      s.scalar = detail::load_le_u(base + pos, parent_w) != 0;
+      s.token = {pos, parent_w, TokenType::Scalar,
+                 static_cast<std::uint8_t>(C::boolean)};
+      return true;
+    default:
+      return fail(s, ErrorCode::invalid_type_marker,
+                  "unsupported FlexBuffers type");
+  }
+}
 
 }  // namespace hosq::flexbuffers
 
-namespace hosq {
+namespace hosq::ext {
 
 template <std::size_t N, FrameStorage StorageMode>
-struct ReaderTraits<flexbuffers::Reader<N, StorageMode>> {
-  using direct_collect_reader = flexbuffers::Reader<N, StorageMode>;
-  static constexpr Format format = Format::flexbuffers;
-  static constexpr bool is_binary_format = true;
-};
-
-namespace ext {
-
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumber<flexbuffers::Reader<N, StorageMode>>
-    : detail::NativeDecodeNumber {};
-
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumberInto<flexbuffers::Reader<N, StorageMode>>
-    : detail::NativeDecodeNumberInto {};
-
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeBoolean<flexbuffers::Reader<N, StorageMode>>
-    : detail::NativeDecodeBoolean {};
-
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeStringView<flexbuffers::Reader<N, StorageMode>>
-    : detail::NativeDecodeStringView {};
-
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeSkipValue<flexbuffers::Reader<N, StorageMode>> {
-  using Reader = flexbuffers::Reader<N, StorageMode>;
-
-  template <class T, TryPhase Phase>
-  auto operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
-    auto& reader = ctx.reader();
-    auto& s = ctx.reader_state();
-    if constexpr (Phase == TryPhase::normal) {
-      if (!reader.next_token(s)) [[unlikely]]
-        return;
-    }
-    if (s.token.type == TokenType::Scalar) return;
-    if ((s.token.type == TokenType::ObjectBegin ||
-         s.token.type == TokenType::ArrayBegin) &&
-        !s.flex_frames.empty()) {
-      const auto f = s.flex_frames.back();
-      s.flex_frames.pop_back();
-      s.token = {f.data_pos, 0, f.end, 0};
-      s.scalar = {};
+template <class T, TryPhase Phase>
+auto DecodeSkipValue<flexbuffers::Reader<N, StorageMode>>::operator()(
+    DecodeContext<T, Reader, Phase>& ctx) const -> void {
+  auto& reader = ctx.reader();
+  auto& s = ctx.reader_state();
+  if constexpr (Phase == TryPhase::normal) {
+    if (!reader.next_token(s)) [[unlikely]]
       return;
-    }
-    ::hosq::detail::report_reader_error(
-        reader, s,
-        {ErrorCode::type_mismatch, s.token.offset,
-         "FlexBuffers decode::skip expected scalar, array, or object"});
   }
-
-  template <class T, TryPhase Phase>
-  auto operator()(const ScalarView&, DecodeContext<T, Reader, Phase>&) const
-      -> void {}
-
-  template <class T, TryPhase Phase>
-  auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const
-      -> void {
-    (*this)(ctx);
+  if (s.token.type == TokenType::Scalar) return;
+  if ((s.token.type == TokenType::ObjectBegin ||
+       s.token.type == TokenType::ArrayBegin) &&
+      !s.flex_frames.empty()) {
+    const auto f = s.flex_frames.back();
+    s.flex_frames.pop_back();
+    s.token = {f.data_pos, 0, f.end, 0};
+    s.scalar = {};
+    return;
   }
-
-  template <class T, TryPhase Phase>
-  auto operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const
-      -> void {
-    (*this)(ctx);
-  }
-};
+  ::hosq::detail::report_reader_error(
+      reader, s,
+      {ErrorCode::type_mismatch, s.token.offset,
+       "FlexBuffers decode::skip expected scalar, array, or object"});
+}
 
 template <std::size_t N, FrameStorage StorageMode>
-struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
-  using Reader = flexbuffers::Reader<N, StorageMode>;
-  using State = typename Reader::state_type;
+template <class T, TryPhase Phase>
+auto DecodeSkipValue<flexbuffers::Reader<N, StorageMode>>::operator()(
+    const ScalarView&, DecodeContext<T, Reader, Phase>&) const -> void {}
 
-  template <class Value>
-  static HOSQ_ALWAYS_INLINE auto try_decode_local(
-      Value& value, const unsigned char* base, std::size_t size, std::size_t pos,
-      std::size_t parent_w, std::uint8_t packed, std::size_t depth) -> bool {
-    using Dec = typename Value::decoder_type;
-    using Storage = typename Value::storage_type;
-    const unsigned ftype = packed >> 2;
-    const std::size_t child_w = std::size_t{1} << (packed & 3u);
-    auto read_int = [&](auto& out) -> bool {
-      using IntT = std::remove_cvref_t<decltype(out)>;
-      if (ftype == 1) {
-        const auto v = flexbuffers::detail::load_le_i(base + pos, parent_w);
-        if (!std::in_range<IntT>(v)) return false;
-        out = static_cast<IntT>(v);
-        return true;
-      }
-      if (ftype == 2) {
-        const auto v = flexbuffers::detail::load_le_u(base + pos, parent_w);
-        if (!std::in_range<IntT>(v)) return false;
-        out = static_cast<IntT>(v);
-        return true;
-      }
-      return false;
-    };
-    auto read_double = [&](double& out) -> bool {
-      if (ftype == 3 && (parent_w == 4 || parent_w == 8)) {
-        out = flexbuffers::detail::load_le_f(base + pos, parent_w);
-        return true;
-      }
-      return false;
-    };
+template <std::size_t N, FrameStorage StorageMode>
+template <class T, TryPhase Phase>
+auto DecodeSkipValue<flexbuffers::Reader<N, StorageMode>>::operator()(
+    const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const -> void {
+  (*this)(ctx);
+}
 
-    if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
-      if (ftype != 5) return false;
-      std::string_view sv;
-      if (!flexbuffers::detail::read_string_at(base, pos, parent_w, child_w,
-                                               size, sv))
-        return false;
-      if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once) {
-        return ::hosq::detail::read_new_binary_owned_string(value.value(), sv);
-      } else {
-        if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
-        value.value().assign(sv.data(), sv.size());
-        return true;
-      }
-    } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
-      using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
-      using ElemT = typename ArrayInfo::elem_type;
-      constexpr bool is_float = ArrayInfo::floating;
-      if (depth >= N) return false;
-      const bool fixed_length = ftype >= 16 && ftype <= 24;
-      const bool is_vec =
-          ftype == 10 || (ftype >= 11 && ftype <= 13) || fixed_length;
-      if (!is_vec) return false;
-      std::size_t vpos = 0;
-      if (!flexbuffers::detail::indirect(base, pos, parent_w, size, vpos) ||
-          (!fixed_length && vpos < child_w))
-        return false;
-      const std::uint64_t len =
-          fixed_length
-              ? 2 + (ftype - 16) / 3
-              : flexbuffers::detail::load_le_u(base + vpos - child_w, child_w);
-      const std::size_t per_elem = ftype == 10 ? (child_w + 1) : child_w;
-      if (len > (size - vpos) / per_elem) return false;
-      std::vector<ElemT> vec;
-      vec.reserve(static_cast<std::size_t>(len));
-      if (ftype == 10) {
-        const std::size_t tbase = vpos + static_cast<std::size_t>(len) * child_w;
-        std::size_t i = 0;
-        if constexpr (!is_float && std::signed_integral<ElemT> &&
-                      std::endian::native == std::endian::little) {
-          if (len >= 4 && child_w <= sizeof(ElemT)) {
-            // Check four tags while consuming their four values. If the
-            // group is mixed, continue the general decoder at this group.
-            // No values already written to the destination are read again.
-            vec.resize(static_cast<std::size_t>(len));
-            const auto convert = [&]<class Source>() -> auto {
-              for (; len - i >= 4; i += 4) {
-                std::uint32_t tags{};
-                std::memcpy(&tags, base + tbase + i, sizeof(tags));
-                if ((tags & 0xfcfcfcfcU) != 0x04040404U) break;
-                const auto* src = base + vpos + i * sizeof(Source);
-                if constexpr (std::same_as<Source, ElemT>) {
-                  std::memcpy(vec.data() + i, src, 4 * sizeof(Source));
-                } else {
-                  for (std::size_t j = 0; j < 4; ++j) {
-                    Source v{};
-                    std::memcpy(&v, src + j * sizeof(Source), sizeof(Source));
-                    vec[i + j] = static_cast<ElemT>(+v);
-                  }
+template <std::size_t N, FrameStorage StorageMode>
+template <class T, TryPhase Phase>
+auto DecodeSkipValue<flexbuffers::Reader<N, StorageMode>>::operator()(
+    const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const -> void {
+  (*this)(ctx);
+}
+
+template <std::size_t N, FrameStorage StorageMode>
+template <class Value>
+HOSQ_ALWAYS_INLINE auto
+EntryInput<flexbuffers::Reader<N, StorageMode>>::try_decode_local(
+    Value& value, const unsigned char* base, std::size_t size, std::size_t pos,
+    std::size_t parent_w, std::uint8_t packed, std::size_t depth) -> bool {
+  using Dec = typename Value::decoder_type;
+  using Storage = typename Value::storage_type;
+  const unsigned ftype = packed >> 2;
+  const std::size_t child_w = std::size_t{1} << (packed & 3u);
+  auto read_int = [&](auto& out) -> bool {
+    using IntT = std::remove_cvref_t<decltype(out)>;
+    if (ftype == 1) {
+      const auto v = flexbuffers::detail::load_le_i(base + pos, parent_w);
+      if (!std::in_range<IntT>(v)) return false;
+      out = static_cast<IntT>(v);
+      return true;
+    }
+    if (ftype == 2) {
+      const auto v = flexbuffers::detail::load_le_u(base + pos, parent_w);
+      if (!std::in_range<IntT>(v)) return false;
+      out = static_cast<IntT>(v);
+      return true;
+    }
+    return false;
+  };
+  auto read_double = [&](double& out) -> bool {
+    if (ftype == 3 && (parent_w == 4 || parent_w == 8)) {
+      out = flexbuffers::detail::load_le_f(base + pos, parent_w);
+      return true;
+    }
+    return false;
+  };
+
+  if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
+    if (ftype != 5) return false;
+    std::string_view sv;
+    if (!flexbuffers::detail::read_string_at(base, pos, parent_w, child_w, size,
+                                             sv))
+      return false;
+    if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once) {
+      return ::hosq::detail::read_new_binary_owned_string(value.value(), sv);
+    } else {
+      if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
+      value.value().assign(sv.data(), sv.size());
+      return true;
+    }
+  } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
+    using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
+    using ElemT = typename ArrayInfo::elem_type;
+    constexpr bool is_float = ArrayInfo::floating;
+    if (depth >= N) return false;
+    const bool fixed_length = ftype >= 16 && ftype <= 24;
+    const bool is_vec =
+        ftype == 10 || (ftype >= 11 && ftype <= 13) || fixed_length;
+    if (!is_vec) return false;
+    std::size_t vpos = 0;
+    if (!flexbuffers::detail::indirect(base, pos, parent_w, size, vpos) ||
+        (!fixed_length && vpos < child_w))
+      return false;
+    const std::uint64_t len = fixed_length ? 2 + (ftype - 16) / 3
+                                           : flexbuffers::detail::load_le_u(
+                                                 base + vpos - child_w, child_w);
+    const std::size_t per_elem = ftype == 10 ? (child_w + 1) : child_w;
+    if (len > (size - vpos) / per_elem) return false;
+    std::vector<ElemT> vec;
+    vec.reserve(static_cast<std::size_t>(len));
+    if (ftype == 10) {
+      const std::size_t tbase = vpos + static_cast<std::size_t>(len) * child_w;
+      std::size_t i = 0;
+      if constexpr (!is_float && std::signed_integral<ElemT> &&
+                    std::endian::native == std::endian::little) {
+        if (len >= 4 && child_w <= sizeof(ElemT)) {
+          // Check four tags while consuming their four values. If the
+          // group is mixed, continue the general decoder at this group.
+          // No values already written to the destination are read again.
+          vec.resize(static_cast<std::size_t>(len));
+          const auto convert = [&]<class Source>() -> auto {
+            for (; len - i >= 4; i += 4) {
+              std::uint32_t tags{};
+              std::memcpy(&tags, base + tbase + i, sizeof(tags));
+              if ((tags & 0xfcfcfcfcU) != 0x04040404U) break;
+              const auto* src = base + vpos + i * sizeof(Source);
+              if constexpr (std::same_as<Source, ElemT>) {
+                std::memcpy(vec.data() + i, src, 4 * sizeof(Source));
+              } else {
+                for (std::size_t j = 0; j < 4; ++j) {
+                  Source v{};
+                  std::memcpy(&v, src + j * sizeof(Source), sizeof(Source));
+                  vec[i + j] = static_cast<ElemT>(+v);
                 }
               }
-            };
-            switch (child_w) {
-              case 1:
-                convert.template operator()<std::int8_t>();
-                break;
-              case 2:
-                convert.template operator()<std::int16_t>();
-                break;
-              case 4:
-                convert.template operator()<std::int32_t>();
-                break;
-              case 8:
-                convert.template operator()<std::int64_t>();
-                break;
-              default:
-                break;
             }
-            vec.resize(i);
+          };
+          switch (child_w) {
+            case 1:
+              convert.template operator()<std::int8_t>();
+              break;
+            case 2:
+              convert.template operator()<std::int16_t>();
+              break;
+            case 4:
+              convert.template operator()<std::int32_t>();
+              break;
+            case 8:
+              convert.template operator()<std::int64_t>();
+              break;
+            default:
+              break;
           }
+          vec.resize(i);
         }
-        for (; i < len; ++i) {
-          const unsigned ef = base[tbase + i] >> 2;
-          const unsigned char* ep = base + vpos + i * child_w;
-          if constexpr (is_float) {
-            if constexpr (std::same_as<ElemT, double>) {
-              if (ef != 3 || (child_w != 4 && child_w != 8)) return false;
-              vec.push_back(flexbuffers::detail::load_le_f(ep, child_w));
-            } else {
-              return false;
-            }
-          } else {
-            if (ef == 1) {
-              const auto v = flexbuffers::detail::load_le_i(ep, child_w);
-              if (!std::in_range<ElemT>(v)) return false;
-              vec.push_back(static_cast<ElemT>(v));
-            } else if (ef == 2) {
-              const auto v = flexbuffers::detail::load_le_u(ep, child_w);
-              if (!std::in_range<ElemT>(v)) return false;
-              vec.push_back(static_cast<ElemT>(v));
-            } else {
-              return false;
-            }
-          }
-        }
-      } else {
-        const unsigned ef = fixed_length ? (1 + (ftype - 16) % 3) : (ftype - 10);
+      }
+      for (; i < len; ++i) {
+        const unsigned ef = base[tbase + i] >> 2;
+        const unsigned char* ep = base + vpos + i * child_w;
         if constexpr (is_float) {
           if constexpr (std::same_as<ElemT, double>) {
             if (ef != 3 || (child_w != 4 && child_w != 8)) return false;
-            for (std::size_t i = 0; i < len; ++i) {
-              vec.push_back(flexbuffers::detail::load_le_f(
-                  base + vpos + i * child_w, child_w));
-            }
+            vec.push_back(flexbuffers::detail::load_le_f(ep, child_w));
           } else {
             return false;
           }
         } else {
           if (ef == 1) {
-            for (std::size_t i = 0; i < len; ++i) {
-              const auto v = flexbuffers::detail::load_le_i(
-                  base + vpos + i * child_w, child_w);
-              if (!std::in_range<ElemT>(v)) return false;
-              vec.push_back(static_cast<ElemT>(v));
-            }
+            const auto v = flexbuffers::detail::load_le_i(ep, child_w);
+            if (!std::in_range<ElemT>(v)) return false;
+            vec.push_back(static_cast<ElemT>(v));
           } else if (ef == 2) {
-            for (std::size_t i = 0; i < len; ++i) {
-              const auto v = flexbuffers::detail::load_le_u(
-                  base + vpos + i * child_w, child_w);
-              if (!std::in_range<ElemT>(v)) return false;
-              vec.push_back(static_cast<ElemT>(v));
-            }
+            const auto v = flexbuffers::detail::load_le_u(ep, child_w);
+            if (!std::in_range<ElemT>(v)) return false;
+            vec.push_back(static_cast<ElemT>(v));
           } else {
             return false;
           }
         }
       }
-      value.value() = std::move(vec);
-      return true;
-    }
-
-    if constexpr (decode::detail::Number<Storage>) {
-      if constexpr (std::same_as<Dec,
-                                 Pipeline<scan::detail::ScanScalar{},
-                                          decode::detail::NumberImpl<Storage>{},
-                                          store::detail::AssignImpl{}>>) {
-        if constexpr (std::integral<Storage> && !std::same_as<Storage, bool>) {
-          Storage v{};
-          if (!read_int(v)) return false;
-          value.value() = v;
-          return true;
-        } else if constexpr (std::same_as<Storage, double>) {
-          double v{};
-          if (!read_double(v)) return false;
-          value.value() = v;
-          return true;
-        }
-      }
-    }
-    if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
-                                             decode::detail::StringViewImpl{},
-                                             store::detail::AssignImpl{}>>) {
-      if (ftype != 5) return false;
-      std::string_view sv;
-      if (!flexbuffers::detail::read_string_at(base, pos, parent_w, child_w,
-                                               size, sv))
-        return false;
-      value.value() = sv;
-      return true;
-    } else if constexpr (std::same_as<Dec,
-                                      Pipeline<scan::detail::ScanScalar{},
-                                               decode::detail::BooleanImpl{},
-                                               store::detail::AssignImpl{}>>) {
-      if (ftype != 26) return false;
-      value.value() = flexbuffers::detail::load_le_u(base + pos, parent_w) != 0;
-      return true;
     } else {
-      using Inner = Storage;
-      if constexpr (std::integral<Inner> && !std::same_as<Inner, bool>) {
-        if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
-                                                 decode::detail::TypedNumberImpl<
-                                                     Inner, false>{},
-                                                 store::detail::OnceImpl{}>>) {
-          Inner v{};
-          if (!read_int(v)) return false;
-
-          value.value() = v;
-          return true;
+      const unsigned ef = fixed_length ? (1 + (ftype - 16) % 3) : (ftype - 10);
+      if constexpr (is_float) {
+        if constexpr (std::same_as<ElemT, double>) {
+          if (ef != 3 || (child_w != 4 && child_w != 8)) return false;
+          for (std::size_t i = 0; i < len; ++i) {
+            vec.push_back(flexbuffers::detail::load_le_f(
+                base + vpos + i * child_w, child_w));
+          }
+        } else {
+          return false;
+        }
+      } else {
+        if (ef == 1) {
+          for (std::size_t i = 0; i < len; ++i) {
+            const auto v = flexbuffers::detail::load_le_i(
+                base + vpos + i * child_w, child_w);
+            if (!std::in_range<ElemT>(v)) return false;
+            vec.push_back(static_cast<ElemT>(v));
+          }
+        } else if (ef == 2) {
+          for (std::size_t i = 0; i < len; ++i) {
+            const auto v = flexbuffers::detail::load_le_u(
+                base + vpos + i * child_w, child_w);
+            if (!std::in_range<ElemT>(v)) return false;
+            vec.push_back(static_cast<ElemT>(v));
+          }
+        } else {
+          return false;
         }
       }
+    }
+    value.value() = std::move(vec);
+    return true;
+  }
+
+  if constexpr (decode::detail::Number<Storage>) {
+    if constexpr (std::same_as<Dec,
+                               Pipeline<scan::detail::ScanScalar{},
+                                        decode::detail::NumberImpl<Storage>{},
+                                        store::detail::AssignImpl{}>>) {
+      if constexpr (std::integral<Storage> && !std::same_as<Storage, bool>) {
+        Storage v{};
+        if (!read_int(v)) return false;
+        value.value() = v;
+        return true;
+      } else if constexpr (std::same_as<Storage, double>) {
+        double v{};
+        if (!read_double(v)) return false;
+        value.value() = v;
+        return true;
+      }
+    }
+  }
+  if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
+                                           decode::detail::StringViewImpl{},
+                                           store::detail::AssignImpl{}>>) {
+    if (ftype != 5) return false;
+    std::string_view sv;
+    if (!flexbuffers::detail::read_string_at(base, pos, parent_w, child_w, size,
+                                             sv))
+      return false;
+    value.value() = sv;
+    return true;
+  } else if constexpr (std::same_as<Dec,
+                                    Pipeline<scan::detail::ScanScalar{},
+                                             decode::detail::BooleanImpl{},
+                                             store::detail::AssignImpl{}>>) {
+    if (ftype != 26) return false;
+    value.value() = flexbuffers::detail::load_le_u(base + pos, parent_w) != 0;
+    return true;
+  } else {
+    using Inner = Storage;
+    if constexpr (std::integral<Inner> && !std::same_as<Inner, bool>) {
       if constexpr (std::same_as<
                         Dec,
                         Pipeline<scan::detail::ScanScalar{},
-                                 decode::detail::TypedNumberImpl<double, true>{},
+                                 decode::detail::TypedNumberImpl<Inner, false>{},
                                  store::detail::OnceImpl{}>>) {
-        double v{};
-        if (!read_double(v)) return false;
+        Inner v{};
+        if (!read_int(v)) return false;
 
         value.value() = v;
         return true;
-      } else if constexpr (std::same_as<
-                               Dec, Pipeline<scan::detail::ScanScalar{},
-                                             decode::detail::TypedBooleanImpl{},
-                                             store::detail::OnceImpl{}>>) {
-        if (ftype != 26) return false;
-
-        value.value() =
-            flexbuffers::detail::load_le_u(base + pos, parent_w) != 0;
-        return true;
-      } else if constexpr (std::same_as<Dec,
-                                        Pipeline<scan::detail::ScanScalar{},
-                                                 decode::detail::ScalarCodecImpl<
-                                                     std::nullptr_t>{},
-                                                 store::detail::OnceImpl{}>>) {
-        if (ftype != 0) return false;
-
-        value.value() = nullptr;
-        return true;
       }
     }
-    return false;
+    if constexpr (std::same_as<
+                      Dec,
+                      Pipeline<scan::detail::ScanScalar{},
+                               decode::detail::TypedNumberImpl<double, true>{},
+                               store::detail::OnceImpl{}>>) {
+      double v{};
+      if (!read_double(v)) return false;
+
+      value.value() = v;
+      return true;
+    } else if constexpr (std::same_as<
+                             Dec, Pipeline<scan::detail::ScanScalar{},
+                                           decode::detail::TypedBooleanImpl{},
+                                           store::detail::OnceImpl{}>>) {
+      if (ftype != 26) return false;
+
+      value.value() = flexbuffers::detail::load_le_u(base + pos, parent_w) != 0;
+      return true;
+    } else if constexpr (std::same_as<Dec,
+                                      Pipeline<scan::detail::ScanScalar{},
+                                               decode::detail::ScalarCodecImpl<
+                                                   std::nullptr_t>{},
+                                               store::detail::OnceImpl{}>>) {
+      if (ftype != 0) return false;
+
+      value.value() = nullptr;
+      return true;
+    }
   }
+  return false;
+}
 
-  template <bool SkipUnknown = true, class... Entries>
-  auto decode_projection_members(
-      std::tuple<Entries&...>& entries, Reader& reader, State& s,
-      ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool {
-    if (s.failure || s.flex_frames.empty() ||
-        s.flex_frames.back().end != TokenType::ObjectEnd ||
-        !s.flex_frames.back().key_phase)
-      return false;
-    const auto* base = ::hosq::detail::byte_data(s.input.data());
-    const std::size_t size = s.input.size();
-    const auto frame = s.flex_frames.back();
-    std::size_t idx = frame.index;
-    std::size_t elem_pos = 0;
-    std::uint8_t packed = 0;
-    bool ok = true;
+template <std::size_t N, FrameStorage StorageMode>
+template <bool SkipUnknown, class... Entries>
+auto EntryInput<flexbuffers::Reader<N, StorageMode>>::decode_projection_members(
+    std::tuple<Entries&...>& entries, Reader& reader, State& s,
+    ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool {
+  if (s.failure || s.flex_frames.empty() ||
+      s.flex_frames.back().end != TokenType::ObjectEnd ||
+      !s.flex_frames.back().key_phase)
+    return false;
+  const auto* base = ::hosq::detail::byte_data(s.input.data());
+  const std::size_t size = s.input.size();
+  const auto frame = s.flex_frames.back();
+  std::size_t idx = frame.index;
+  std::size_t elem_pos = 0;
+  std::uint8_t packed = 0;
+  bool ok = true;
 
-    auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
-      return std::tuple{meta::make_handler<
-          std::remove_cvref_t<Entries>::key_literal>([&]() -> void {
-        if (seen[I]) {
+  auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
+    return std::tuple{meta::make_handler<
+        std::remove_cvref_t<Entries>::key_literal>([&]() -> void {
+      if (seen[I]) {
+        ok = false;
+        return;
+      }
+      auto& item = std::get<I>(entries);
+      auto& val = ::hosq::detail::EntryAccess::value_elem(item);
+      using Value = std::remove_cvref_t<decltype(val)>;
+      using Ctx =
+          DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
+      if constexpr (std::is_void_v<decltype(val.decode(std::declval<Ctx&>()))>) {
+        if (try_decode_local(val, base, size, elem_pos, frame.elem_width, packed,
+                             s.flex_frames.size())) {
+          seen.set(I);
+          return;
+        }
+        s.flex_frames.back().index = idx + 1;
+        s.flex_frames.back().key_phase = true;
+        if (!Reader::decode_ref(s, base, size, elem_pos, frame.elem_width,
+                                packed)) {
           ok = false;
           return;
         }
-        auto& item = std::get<I>(entries);
-        auto& val = ::hosq::detail::EntryAccess::value_elem(item);
-        using Value = std::remove_cvref_t<decltype(val)>;
-        using Ctx =
-            DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
-        if constexpr (std::is_void_v<decltype(val.decode(
-                          std::declval<Ctx&>()))>) {
-          if (try_decode_local(val, base, size, elem_pos, frame.elem_width,
-                               packed, s.flex_frames.size())) {
-            seen.set(I);
-            return;
-          }
-          s.flex_frames.back().index = idx + 1;
-          s.flex_frames.back().key_phase = true;
-          if (!Reader::decode_ref(s, base, size, elem_pos, frame.elem_width,
-                                  packed)) {
-            ok = false;
-            return;
-          }
-          if constexpr (std::is_void_v<typename Value::storage_type>) {
-            Ctx ctx{reader, s};
-            val.decode(ctx);
-          } else {
-            Ctx ctx{val.value(), reader, s};
-            val.decode(ctx);
-          }
-          if (s.failure)
-            ok = false;
-          else
-            seen.set(I);
-          return;
+        if constexpr (std::is_void_v<typename Value::storage_type>) {
+          Ctx ctx{reader, s};
+          val.decode(ctx);
+        } else {
+          Ctx ctx{val.value(), reader, s};
+          val.decode(ctx);
         }
-        ok = false;
-      })...};
-    }(std::index_sequence_for<Entries...>{});
+        if (s.failure)
+          ok = false;
+        else
+          seen.set(I);
+        return;
+      }
+      ok = false;
+    })...};
+  }(std::index_sequence_for<Entries...>{});
 
-    const std::size_t types_base = frame.data_pos + frame.len * frame.elem_width;
-    while (idx < frame.len) {
-      std::size_t key_pos = 0;
-      std::string_view key;
-      if (!flexbuffers::detail::indirect(base,
-                                         frame.keys_pos + idx * frame.keys_width,
-                                         frame.keys_width, size, key_pos) ||
-          !flexbuffers::detail::cstring_view(base, key_pos, size, key)) {
-        s.flex_frames.back().index = idx;
-        return false;
-      }
-      elem_pos = frame.data_pos + idx * frame.elem_width;
-      packed = base[types_base + idx];
-      if (meta::match(key, handlers)) {
-        if (!ok) {
-          if (!s.failure) s.flex_frames.back().index = idx;
-          return false;
-        }
-      } else if constexpr (!SkipUnknown) {
-        s.flex_frames.back().index = idx;
-        return false;
-      }
-      ++idx;
+  const std::size_t types_base = frame.data_pos + frame.len * frame.elem_width;
+  while (idx < frame.len) {
+    std::size_t key_pos = 0;
+    std::string_view key;
+    if (!flexbuffers::detail::indirect(base,
+                                       frame.keys_pos + idx * frame.keys_width,
+                                       frame.keys_width, size, key_pos) ||
+        !flexbuffers::detail::cstring_view(base, key_pos, size, key)) {
+      s.flex_frames.back().index = idx;
+      return false;
     }
+    elem_pos = frame.data_pos + idx * frame.elem_width;
+    packed = base[types_base + idx];
+    if (meta::match(key, handlers)) {
+      if (!ok) {
+        if (!s.failure) s.flex_frames.back().index = idx;
+        return false;
+      }
+    } else if constexpr (!SkipUnknown) {
+      s.flex_frames.back().index = idx;
+      return false;
+    }
+    ++idx;
+  }
+  s.flex_frames.pop_back();
+  s.token = {frame.data_pos, 0, TokenType::ObjectEnd, 0};
+  s.scalar = {};
+  return true;
+}
+
+template <std::size_t N, FrameStorage StorageMode>
+template <class... Entries, class Fallback>
+auto EntryInput<flexbuffers::Reader<N, StorageMode>>::decode_ordered_entries(
+    std::tuple<Entries&...>& entries, Reader&, State& s, Fallback& fallback,
+    std::size_t* prefix) const -> bool {
+  if (s.failure || s.flex_frames.empty() ||
+      s.flex_frames.back().end != TokenType::ObjectEnd ||
+      !s.flex_frames.back().key_phase)
+    return false;
+  const auto* base = ::hosq::detail::byte_data(s.input.data());
+  const std::size_t size = s.input.size();
+  const auto frame = s.flex_frames.back();
+  const std::size_t types_base = frame.data_pos + frame.len * frame.elem_width;
+  const std::size_t depth = s.flex_frames.size();
+  std::size_t idx = frame.index;
+  bool ok = true;
+
+  auto step_entry = [&]<class Entry>(Entry& entry) -> bool {
+    using RawEntry = std::remove_cvref_t<Entry>;
+    if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
+      if (idx < frame.len) {
+        constexpr auto key = RawEntry::key_literal.view();
+        constexpr std::size_t key_zlen = key.size() + 1;
+        std::size_t key_pos = 0;
+        if (flexbuffers::detail::indirect(
+                base, frame.keys_pos + idx * frame.keys_width, frame.keys_width,
+                size, key_pos) &&
+            size - key_pos >= key_zlen &&
+            std::memcmp(base + key_pos, RawEntry::key_literal.data(),
+                        key_zlen) == 0) {
+          const std::size_t elem_pos = frame.data_pos + idx * frame.elem_width;
+          const std::uint8_t packed = base[types_base + idx];
+          auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
+          if (try_decode_local(val, base, size, elem_pos, frame.elem_width,
+                               packed, depth)) {
+            ++idx;
+            if (prefix) ++*prefix;
+            return true;
+          }
+        }
+      }
+    }
+    s.flex_frames.back().index = idx;
+    s.flex_frames.back().key_phase = true;
+    if (!fallback(entry) || s.failure) {
+      ok = false;
+      return false;
+    }
+    idx = s.flex_frames.back().index;
+    return true;
+  };
+
+  (void)std::apply(
+      [&](auto&... entry) -> bool { return (step_entry(entry) && ...); },
+      entries);
+  if (!ok) return false;
+  if (idx == frame.len) {
     s.flex_frames.pop_back();
     s.token = {frame.data_pos, 0, TokenType::ObjectEnd, 0};
     s.scalar = {};
     return true;
   }
+  s.flex_frames.back().index = idx;
+  s.flex_frames.back().key_phase = true;
+  return false;
+}
 
-  template <class... Entries, class Fallback>
-  auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
-                              State& s, Fallback& fallback,
-                              std::size_t* prefix = nullptr) const -> bool {
-    if (s.failure || s.flex_frames.empty() ||
-        s.flex_frames.back().end != TokenType::ObjectEnd ||
-        !s.flex_frames.back().key_phase)
-      return false;
-    const auto* base = ::hosq::detail::byte_data(s.input.data());
-    const std::size_t size = s.input.size();
-    const auto frame = s.flex_frames.back();
-    const std::size_t types_base = frame.data_pos + frame.len * frame.elem_width;
-    const std::size_t depth = s.flex_frames.size();
-    std::size_t idx = frame.index;
-    bool ok = true;
-
-    auto step_entry = [&]<class Entry>(Entry& entry) -> bool {
-      using RawEntry = std::remove_cvref_t<Entry>;
-      if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
-        if (idx < frame.len) {
-          constexpr auto key = RawEntry::key_literal.view();
-          constexpr std::size_t key_zlen = key.size() + 1;
-          std::size_t key_pos = 0;
-          if (flexbuffers::detail::indirect(
-                  base, frame.keys_pos + idx * frame.keys_width,
-                  frame.keys_width, size, key_pos) &&
-              size - key_pos >= key_zlen &&
-              std::memcmp(base + key_pos, RawEntry::key_literal.data(),
-                          key_zlen) == 0) {
-            const std::size_t elem_pos = frame.data_pos + idx * frame.elem_width;
-            const std::uint8_t packed = base[types_base + idx];
-            auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
-            if (try_decode_local(val, base, size, elem_pos, frame.elem_width,
-                                 packed, depth)) {
-              ++idx;
-              if (prefix) ++*prefix;
-              return true;
-            }
-          }
-        }
-      }
-      s.flex_frames.back().index = idx;
-      s.flex_frames.back().key_phase = true;
-      if (!fallback(entry) || s.failure) {
-        ok = false;
-        return false;
-      }
-      idx = s.flex_frames.back().index;
-      return true;
-    };
-
-    (void)std::apply(
-        [&](auto&... entry) -> bool { return (step_entry(entry) && ...); },
-        entries);
-    if (!ok) return false;
-    if (idx == frame.len) {
-      s.flex_frames.pop_back();
-      s.token = {frame.data_pos, 0, TokenType::ObjectEnd, 0};
-      s.scalar = {};
-      return true;
-    }
-    s.flex_frames.back().index = idx;
-    s.flex_frames.back().key_phase = true;
-    return false;
-  }
-};
-
-}  // namespace ext
-
-static_assert(ReaderConcept<flexbuffers::Reader<>>);
-
-}  // namespace hosq
+}  // namespace hosq::ext

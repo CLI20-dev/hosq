@@ -19,6 +19,10 @@
 #include "hosq/pipeline.hh"
 #include "hosq/writer_base.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq::json {
 
 template <bool Indexed, std::size_t MaxDepth>
@@ -39,6 +43,126 @@ struct SourceRange {
   std::size_t offset;
   std::size_t length;
 };
+
+struct DomData;
+struct IndexedDomData;
+struct DeferredDomData;
+struct DomAccess;
+
+template <bool Indexed>
+using DomStorage = std::conditional_t<Indexed, IndexedDomData, DeferredDomData>;
+
+}  // namespace detail
+
+/// An untyped selection. It retains the owned source across DOM destruction or
+/// reassignment. Borrowed pipeline results require a DOM/selection owner to
+/// live.
+template <std::size_t MaxDepth = 128>
+class DomSelection {
+ public:
+  [[nodiscard]] auto exists() const noexcept -> bool;
+
+  [[nodiscard]] auto source() const noexcept -> std::string_view;
+
+  /// Apply the supplied Elem/schema's decoder pipeline. Lookup performs no
+  /// conversion or unescaping of the selected value. Diagnostics refer to the
+  /// owned DOM.
+  template <class T>
+    requires ::hosq::detail::RequiredDecoderAcceptableT<T>
+  [[nodiscard]] auto decode_into(T& output, DecodeOptions options = {}) const
+      -> Error;
+
+ private:
+  template <bool, std::size_t>
+  friend class BasicDom;
+
+  DomSelection(std::shared_ptr<const detail::DomData> data,
+               detail::SourceRange range, Error error);
+
+  std::shared_ptr<const detail::DomData> data_;
+  detail::SourceRange range_{};
+  Error error_;
+};
+
+/// Owned, validated arbitrary JSON. Indexed stores direct children and source
+/// ranges. Deferred stores a preorder tape and decodes object names on lookup.
+/// Copies share immutable ownership.
+template <bool Indexed, std::size_t MaxDepth = 128>
+class BasicDom {
+ public:
+  BasicDom() = default;
+
+  /// Validate one whole document before publishing its owned source/index.
+  /// An unsuccessful assignment leaves this DOM unchanged.
+  [[nodiscard]] auto assign(std::string_view input, DomOptions options = {})
+      -> Error;
+
+  /// Move-assign an owned JSON string without copying the source buffer.
+  template <std::same_as<std::string> S>
+  [[nodiscard]] auto assign(S&& input, DomOptions options = {}) -> Error;
+
+ private:
+  [[nodiscard]] auto assign_owned(
+      std::shared_ptr<detail::DomStorage<Indexed>> owned, DomOptions options)
+      -> Error;
+
+ public:
+  [[nodiscard]] auto source() const noexcept -> std::string_view;
+
+  [[nodiscard]] auto operator[](std::string_view pointer) const
+      -> DomSelection<MaxDepth>;
+
+ private:
+  friend struct detail::DomAccess;
+  std::shared_ptr<const detail::DomStorage<Indexed>> data_;
+};
+
+template <std::size_t MaxDepth = 128>
+using GenericDom = BasicDom<true, MaxDepth>;
+template <std::size_t MaxDepth = 128>
+using DeferredDom = BasicDom<false, MaxDepth>;
+
+namespace detail {
+
+template <bool Indexed, std::size_t MaxDepth>
+struct DecodeDom {
+  template <class Context>
+    requires(!std::is_const_v<Context>)
+  auto operator()(Context& ctx) const -> BasicDom<Indexed, MaxDepth>;
+};
+
+struct EncodeDom {
+  template <bool Indexed, std::size_t MaxDepth, class Context>
+  auto operator()(const BasicDom<Indexed, MaxDepth>& dom, Context& ctx) const
+      -> void;
+};
+
+}  // namespace detail
+}  // namespace hosq::json
+
+namespace hosq::decode {
+
+/// Capture the current arbitrary JSON subtree, validating all of its contents.
+template <std::size_t MaxDepth = 128>
+inline constexpr auto json_dom = step<json::detail::DecodeDom<true, MaxDepth>>;
+template <std::size_t MaxDepth = 128>
+inline constexpr auto json_deferred =
+    step<json::detail::DecodeDom<false, MaxDepth>>;
+
+}  // namespace hosq::decode
+
+namespace hosq::encode {
+
+/// Replay the owned JSON value, preserving scalar lexemes and JSON kinds.
+inline constexpr auto json_dom = step<json::detail::EncodeDom>;
+
+}  // namespace hosq::encode
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::json::detail {
 
 struct CompactRange {
   std::uint32_t offset;
@@ -542,9 +666,6 @@ struct DeferredDomData : DomData {
   }
 };
 
-template <bool Indexed>
-using DomStorage = std::conditional_t<Indexed, IndexedDomData, DeferredDomData>;
-
 // RFC 6901 string form, not a URI fragment. Values are selected by decoded
 // object names and canonical zero-based array indices; no Unicode normalization.
 class DomPointer {
@@ -698,152 +819,6 @@ struct DomAccess {
       -> BasicDom<Indexed, MaxDepth>;
 };
 
-}  // namespace detail
-
-/// An untyped selection. It retains the owned source across DOM destruction or
-/// reassignment. Borrowed pipeline results require a DOM/selection owner to
-/// live.
-template <std::size_t MaxDepth = 128>
-class DomSelection {
- public:
-  [[nodiscard]] auto exists() const noexcept -> bool {
-    return data_ && error_.is_ok();
-  }
-
-  [[nodiscard]] auto source() const noexcept -> std::string_view {
-    if (!exists()) return {};
-    return {data_->input.data() + range_.offset, range_.length};
-  }
-
-  /// Apply the supplied Elem/schema's decoder pipeline. Lookup performs no
-  /// conversion or unescaping of the selected value. Diagnostics refer to the
-  /// owned DOM.
-  template <class T>
-    requires ::hosq::detail::RequiredDecoderAcceptableT<T>
-  [[nodiscard]] auto decode_into(T& output, DecodeOptions options = {}) const
-      -> Error {
-    if (!exists()) return error_;
-    auto error = decode_document_into<FastReader<MaxDepth>>(
-        output, source(), {.error_path = false});
-    if (error) {
-      error.offset += range_.offset;
-      if (options.error_path)
-        error.path = ::hosq::detail::locate_error_path<FastReader<MaxDepth>>(
-            data_->input, error.offset);
-    }
-    return error;
-  }
-
- private:
-  template <bool, std::size_t>
-  friend class BasicDom;
-
-  DomSelection(std::shared_ptr<const detail::DomData> data,
-               detail::SourceRange range, Error error)
-      : data_(std::move(data)), range_(range), error_(std::move(error)) {}
-
-  std::shared_ptr<const detail::DomData> data_;
-  detail::SourceRange range_{};
-  Error error_;
-};
-
-/// Owned, validated arbitrary JSON. Indexed stores direct children and source
-/// ranges. Deferred stores a preorder tape and decodes object names on lookup.
-/// Copies share immutable ownership.
-template <bool Indexed, std::size_t MaxDepth = 128>
-class BasicDom {
- public:
-  BasicDom() = default;
-
-  /// Validate one whole document before publishing its owned source/index.
-  /// An unsuccessful assignment leaves this DOM unchanged.
-  [[nodiscard]] auto assign(std::string_view input, DomOptions options = {})
-      -> Error {
-    // Copy first: input may be a selection borrowed from this DOM itself.
-    auto owned = std::make_shared<detail::DomStorage<Indexed>>();
-    owned->input.assign(input);
-    return assign_owned(std::move(owned), options);
-  }
-
-  /// Move-assign an owned JSON string without copying the source buffer.
-  template <std::same_as<std::string> S>
-  [[nodiscard]] auto assign(S&& input, DomOptions options = {}) -> Error {
-    auto owned = std::make_shared<detail::DomStorage<Indexed>>();
-    owned->input = std::forward<S>(input);
-    return assign_owned(std::move(owned), options);
-  }
-
- private:
-  [[nodiscard]] auto assign_owned(
-      std::shared_ptr<detail::DomStorage<Indexed>> owned, DomOptions options)
-      -> Error {
-    FastReader<MaxDepth> reader;
-    typename FastReader<MaxDepth>::state_type state;
-    reader.reset(state, owned->input);
-    auto finish_error = [&]() -> auto {
-      auto error = reader.error(state);
-      if (error && options.error_path)
-        error.path = ::hosq::detail::locate_error_path<FastReader<MaxDepth>>(
-            owned->input, error.offset);
-      return error;
-    };
-    if (!reader.next_token(state)) return finish_error();
-    const bool ok = options.allow_duplicate_keys
-                        ? owned->template read<true>(reader, state, MaxDepth)
-                        : owned->template read<false>(reader, state, MaxDepth);
-    if (!ok) return finish_error();
-    if (!hosq::next_token<Expect::document_end>(reader, state))
-      return finish_error();
-    if (reader.current_token(state).type != TokenType::End)
-      return {ErrorCode::trailing_data, reader.current_token(state).offset,
-              "expected end of DOM document"};
-    data_ = std::move(owned);
-    return Error::ok();
-  }
-
- public:
-  [[nodiscard]] auto source() const noexcept -> std::string_view {
-    if (!data_) return {};
-    return {data_->input.data() + data_->root.range.offset,
-            data_->root.range.length};
-  }
-
-  [[nodiscard]] auto operator[](std::string_view pointer) const
-      -> DomSelection<MaxDepth> {
-    if (!data_)
-      return {data_, {}, {ErrorCode::invalid_state, 0, "DOM has no document"}};
-    if (pointer.empty())
-      return {data_,
-              {data_->root.range.offset, data_->root.range.length},
-              Error::ok()};
-    detail::DomPointer cursor(pointer);
-    if (!cursor.validate())
-      return {data_, {}, {ErrorCode::invalid_token, 0, "invalid JSON Pointer"}};
-    detail::SourceRange range{};
-    bool found = false;
-    if constexpr (Indexed) {
-      found = detail::indexed_dom_lookup(*data_, cursor, range);
-    } else {
-      found = detail::tape_dom_lookup(*data_, cursor, range);
-    }
-    return {data_, range,
-            found ? Error::ok()
-                  : Error{ErrorCode::missing_required, data_->root.range.offset,
-                          "JSON Pointer does not select a value"}};
-  }
-
- private:
-  friend struct detail::DomAccess;
-  std::shared_ptr<const detail::DomStorage<Indexed>> data_;
-};
-
-template <std::size_t MaxDepth = 128>
-using GenericDom = BasicDom<true, MaxDepth>;
-template <std::size_t MaxDepth = 128>
-using DeferredDom = BasicDom<false, MaxDepth>;
-
-namespace detail {
-
 template <bool Indexed, std::size_t MaxDepth, ReaderConcept R>
 auto DomAccess::capture(R& reader, typename R::state_type& state)
     -> BasicDom<Indexed, MaxDepth> {
@@ -876,102 +851,200 @@ auto DomAccess::capture(R& reader, typename R::state_type& state)
   return output;
 }
 
+}  // namespace hosq::json::detail
+
+namespace hosq::json {
+
+template <std::size_t MaxDepth>
+inline auto DomSelection<MaxDepth>::exists() const noexcept -> bool {
+  return data_ && error_.is_ok();
+}
+
+template <std::size_t MaxDepth>
+inline auto DomSelection<MaxDepth>::source() const noexcept -> std::string_view {
+  if (!exists()) return {};
+  return {data_->input.data() + range_.offset, range_.length};
+}
+
+template <std::size_t MaxDepth>
+template <class T>
+  requires ::hosq::detail::RequiredDecoderAcceptableT<T>
+auto DomSelection<MaxDepth>::decode_into(T& output, DecodeOptions options) const
+    -> Error {
+  if (!exists()) return error_;
+  auto error = decode_document_into<FastReader<MaxDepth>>(output, source(),
+                                                          {.error_path = false});
+  if (error) {
+    error.offset += range_.offset;
+    if (options.error_path)
+      error.path = ::hosq::detail::locate_error_path<FastReader<MaxDepth>>(
+          data_->input, error.offset);
+  }
+  return error;
+}
+
+template <std::size_t MaxDepth>
+inline DomSelection<MaxDepth>::DomSelection(
+    std::shared_ptr<const detail::DomData> data, detail::SourceRange range,
+    Error error)
+    : data_(std::move(data)), range_(range), error_(std::move(error)) {}
+
 template <bool Indexed, std::size_t MaxDepth>
-struct DecodeDom {
-  template <class Context>
-    requires(!std::is_const_v<Context>)
-  auto operator()(Context& ctx) const -> BasicDom<Indexed, MaxDepth> {
-    return DomAccess::capture<Indexed, MaxDepth>(ctx.reader(),
-                                                 ctx.reader_state());
-  }
-};
+inline auto BasicDom<Indexed, MaxDepth>::assign(std::string_view input,
+                                                DomOptions options) -> Error {
+  // Copy first: input may be a selection borrowed from this DOM itself.
+  auto owned = std::make_shared<detail::DomStorage<Indexed>>();
+  owned->input.assign(input);
+  return assign_owned(std::move(owned), options);
+}
 
-struct EncodeDom {
-  template <bool Indexed, std::size_t MaxDepth, class Context>
-  auto operator()(const BasicDom<Indexed, MaxDepth>& dom, Context& ctx) const
-      -> void {
-    auto& writer = ctx.writer();
-    using W = std::remove_cvref_t<decltype(writer)>;
-    if (::hosq::detail::writer_error(writer)) return;
-    if constexpr (writer_traits_t<W>::format != Format::json) {
-      ::hosq::detail::report_writer_error(
-          writer, {ErrorCode::unsupported_type, writer.output().size(),
-                   "JSON DOM replay requires a JSON Writer"});
-    } else {
-      if (dom.source().empty()) {
-        ::hosq::detail::report_writer_error(
-            writer, {ErrorCode::invalid_state, writer.output().size(),
-                     "DOM has no document to encode"});
-        return;
-      }
-      FastReader<MaxDepth> reader;
-      typename FastReader<MaxDepth>::state_type state;
-      reader.reset(state, dom.source());
-      while (reader.next_token(state)) {
-        auto token = reader.current_token(state);
-        if (token.type == TokenType::End) return;
-        if (token.type == TokenType::Scalar) {
-          resolve_dom_scalar(reader, state);
-          token = reader.current_token(state);
-          if (::hosq::detail::reader_error(reader, state)) break;
-          const auto bytes = dom.source().substr(token.offset, token.length);
-          const auto buffer =
-              writer.write({token.length, token.type, token.context});
-          if (::hosq::detail::writer_error(writer)) break;
-          if (buffer.size() < bytes.size()) {
-            ::hosq::detail::report_writer_error(
-                writer, {ErrorCode::write_failed, writer.output().size(),
-                         "JSON Writer returned a short scalar buffer"});
-            break;
-          }
-          std::copy(bytes.begin(), bytes.end(), buffer.begin());
-          if (!writer.commit(bytes.size())) {
-            if (::hosq::detail::writer_error(writer).is_ok())
-              ::hosq::detail::report_writer_error(
-                  writer, {ErrorCode::write_failed, writer.output().size(),
-                           "JSON Writer refused scalar commit"});
-            break;
-          }
-        } else {
-          (void)writer.write({0, token.type, 0});
-          if (::hosq::detail::writer_error(writer)) break;
-        }
-      }
-      if (::hosq::detail::writer_error(writer)) {
-        // The failed token belongs to the DOM's validated source. Its input
-        // location composes with the path of the enclosing schema.
-        if constexpr (requires { writer.append_error_parent(PathSegment{}); }) {
-          auto path = ::hosq::detail::locate_error_path<FastReader<MaxDepth>>(
-              dom.source(), reader.current_token(state).offset);
-          for (auto it = path.rbegin(); it != path.rend(); ++it)
-            writer.append_error_parent(std::move(*it));
-        }
-        return;
-      }
-      ::hosq::detail::report_writer_error(
-          writer, {ErrorCode::invalid_state, writer.output().size(),
-                   "validated DOM source could not be replayed"});
-    }
-  }
-};
+template <bool Indexed, std::size_t MaxDepth>
+template <std::same_as<std::string> S>
+auto BasicDom<Indexed, MaxDepth>::assign(S&& input, DomOptions options)
+    -> Error {
+  auto owned = std::make_shared<detail::DomStorage<Indexed>>();
+  owned->input = std::forward<S>(input);
+  return assign_owned(std::move(owned), options);
+}
 
-}  // namespace detail
+template <bool Indexed, std::size_t MaxDepth>
+inline auto BasicDom<Indexed, MaxDepth>::assign_owned(
+    std::shared_ptr<detail::DomStorage<Indexed>> owned, DomOptions options)
+    -> Error {
+  FastReader<MaxDepth> reader;
+  typename FastReader<MaxDepth>::state_type state;
+  reader.reset(state, owned->input);
+  auto finish_error = [&]() -> auto {
+    auto error = reader.error(state);
+    if (error && options.error_path)
+      error.path = ::hosq::detail::locate_error_path<FastReader<MaxDepth>>(
+          owned->input, error.offset);
+    return error;
+  };
+  if (!reader.next_token(state)) return finish_error();
+  const bool ok = options.allow_duplicate_keys
+                      ? owned->template read<true>(reader, state, MaxDepth)
+                      : owned->template read<false>(reader, state, MaxDepth);
+  if (!ok) return finish_error();
+  if (!hosq::next_token<Expect::document_end>(reader, state))
+    return finish_error();
+  if (reader.current_token(state).type != TokenType::End)
+    return {ErrorCode::trailing_data, reader.current_token(state).offset,
+            "expected end of DOM document"};
+  data_ = std::move(owned);
+  return Error::ok();
+}
+
+template <bool Indexed, std::size_t MaxDepth>
+inline auto BasicDom<Indexed, MaxDepth>::source() const noexcept
+    -> std::string_view {
+  if (!data_) return {};
+  return {data_->input.data() + data_->root.range.offset,
+          data_->root.range.length};
+}
+
+template <bool Indexed, std::size_t MaxDepth>
+inline auto BasicDom<Indexed, MaxDepth>::operator[](
+    std::string_view pointer) const -> DomSelection<MaxDepth> {
+  if (!data_)
+    return {data_, {}, {ErrorCode::invalid_state, 0, "DOM has no document"}};
+  if (pointer.empty())
+    return {data_,
+            {data_->root.range.offset, data_->root.range.length},
+            Error::ok()};
+  detail::DomPointer cursor(pointer);
+  if (!cursor.validate())
+    return {data_, {}, {ErrorCode::invalid_token, 0, "invalid JSON Pointer"}};
+  detail::SourceRange range{};
+  bool found = false;
+  if constexpr (Indexed) {
+    found = detail::indexed_dom_lookup(*data_, cursor, range);
+  } else {
+    found = detail::tape_dom_lookup(*data_, cursor, range);
+  }
+  return {data_, range,
+          found ? Error::ok()
+                : Error{ErrorCode::missing_required, data_->root.range.offset,
+                        "JSON Pointer does not select a value"}};
+}
+
 }  // namespace hosq::json
 
-namespace hosq::decode {
+namespace hosq::json::detail {
 
-/// Capture the current arbitrary JSON subtree, validating all of its contents.
-template <std::size_t MaxDepth = 128>
-inline constexpr auto json_dom = step<json::detail::DecodeDom<true, MaxDepth>>;
-template <std::size_t MaxDepth = 128>
-inline constexpr auto json_deferred =
-    step<json::detail::DecodeDom<false, MaxDepth>>;
+template <bool Indexed, std::size_t MaxDepth>
+template <class Context>
+  requires(!std::is_const_v<Context>)
+auto DecodeDom<Indexed, MaxDepth>::operator()(Context& ctx) const
+    -> BasicDom<Indexed, MaxDepth> {
+  return DomAccess::capture<Indexed, MaxDepth>(ctx.reader(), ctx.reader_state());
+}
 
-}  // namespace hosq::decode
+template <bool Indexed, std::size_t MaxDepth, class Context>
+auto EncodeDom::operator()(const BasicDom<Indexed, MaxDepth>& dom,
+                           Context& ctx) const -> void {
+  auto& writer = ctx.writer();
+  using W = std::remove_cvref_t<decltype(writer)>;
+  if (::hosq::detail::writer_error(writer)) return;
+  if constexpr (writer_traits_t<W>::format != Format::json) {
+    ::hosq::detail::report_writer_error(
+        writer, {ErrorCode::unsupported_type, writer.output().size(),
+                 "JSON DOM replay requires a JSON Writer"});
+  } else {
+    if (dom.source().empty()) {
+      ::hosq::detail::report_writer_error(
+          writer, {ErrorCode::invalid_state, writer.output().size(),
+                   "DOM has no document to encode"});
+      return;
+    }
+    FastReader<MaxDepth> reader;
+    typename FastReader<MaxDepth>::state_type state;
+    reader.reset(state, dom.source());
+    while (reader.next_token(state)) {
+      auto token = reader.current_token(state);
+      if (token.type == TokenType::End) return;
+      if (token.type == TokenType::Scalar) {
+        resolve_dom_scalar(reader, state);
+        token = reader.current_token(state);
+        if (::hosq::detail::reader_error(reader, state)) break;
+        const auto bytes = dom.source().substr(token.offset, token.length);
+        const auto buffer =
+            writer.write({token.length, token.type, token.context});
+        if (::hosq::detail::writer_error(writer)) break;
+        if (buffer.size() < bytes.size()) {
+          ::hosq::detail::report_writer_error(
+              writer, {ErrorCode::write_failed, writer.output().size(),
+                       "JSON Writer returned a short scalar buffer"});
+          break;
+        }
+        std::copy(bytes.begin(), bytes.end(), buffer.begin());
+        if (!writer.commit(bytes.size())) {
+          if (::hosq::detail::writer_error(writer).is_ok())
+            ::hosq::detail::report_writer_error(
+                writer, {ErrorCode::write_failed, writer.output().size(),
+                         "JSON Writer refused scalar commit"});
+          break;
+        }
+      } else {
+        (void)writer.write({0, token.type, 0});
+        if (::hosq::detail::writer_error(writer)) break;
+      }
+    }
+    if (::hosq::detail::writer_error(writer)) {
+      // The failed token belongs to the DOM's validated source. Its input
+      // location composes with the path of the enclosing schema.
+      if constexpr (requires { writer.append_error_parent(PathSegment{}); }) {
+        auto path = ::hosq::detail::locate_error_path<FastReader<MaxDepth>>(
+            dom.source(), reader.current_token(state).offset);
+        for (auto it = path.rbegin(); it != path.rend(); ++it)
+          writer.append_error_parent(std::move(*it));
+      }
+      return;
+    }
+    ::hosq::detail::report_writer_error(
+        writer, {ErrorCode::invalid_state, writer.output().size(),
+                 "validated DOM source could not be replayed"});
+  }
+}
 
-namespace hosq::encode {
-
-/// Replay the owned JSON value, preserving scalar lexemes and JSON kinds.
-inline constexpr auto json_dom = step<json::detail::EncodeDom>;
-
-}  // namespace hosq::encode
+}  // namespace hosq::json::detail
