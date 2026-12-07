@@ -103,7 +103,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
  public:
   using detail::NativeReaderAccess::read_semantic;
 
-  struct ReaderState : detail::DynamicNativeStateStorage {
+  struct state_type : detail::DynamicNativeStateStorage {
     struct Warning {
       std::size_t offset{};
       std::string_view message;
@@ -141,8 +141,6 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 
     void rollback(Checkpoint c);
   };
-
-  using state_type = ReaderState;
 
   // Initialize a stream without selecting a document. The input must outlive
   // traversal, just as for a single document.
@@ -602,12 +600,12 @@ inline void Reader<MaxDepth>::TaggedNode::expand_into(std::string& tag) const {
 }
 
 template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::ReaderState::checkpoint() const -> Checkpoint {
+inline auto Reader<MaxDepth>::state_type::checkpoint() const -> Checkpoint {
   return {aliases, cursor, current, tag, token, scalar};
 }
 
 template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::ReaderState::rollback(Checkpoint c) {
+inline void Reader<MaxDepth>::state_type::rollback(Checkpoint c) {
   aliases = std::move(c.aliases);
   cursor = c.cursor;
   current = c.current;

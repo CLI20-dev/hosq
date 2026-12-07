@@ -57,9 +57,10 @@ struct ReaderDispatch {
 
 }  // namespace ext
 
-template <class T>
-concept ReaderStateConcept = requires(T state) {
-  { state.rollback(state.checkpoint()) } -> std::same_as<void>;
+template <class State>
+concept ReaderStateConcept = requires(
+    State& state, const std::decay_t<decltype(state.checkpoint())>& saved) {
+  { state.rollback(saved) } -> std::same_as<void>;
 };
 
 template <class T>

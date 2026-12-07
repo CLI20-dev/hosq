@@ -420,8 +420,8 @@ auto DomData::read_pod(std::uint64_t offset) const noexcept -> T {
 
 inline auto DomData::string_at(const DomNode& node) const noexcept
     -> std::string_view {
-  return std::string_view(arena).substr(static_cast<std::size_t>(node.payload),
-                                        node.count);
+  // The node records the range written to the arena by append_bytes().
+  return {arena.data() + node.payload, node.count};
 }
 
 }  // namespace hosq::detail
@@ -604,6 +604,8 @@ inline auto Dom::at(std::string_view key) const -> std::optional<Dom> {
 }
 
 template <class Fn>
+// Each invocation uses the same callback as an lvalue.
+// NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
 void Dom::for_each_element(Fn&& fn) const {
   if (!is_array()) return;
   const std::uint32_t end = node().next;
@@ -615,6 +617,8 @@ void Dom::for_each_element(Fn&& fn) const {
 }
 
 template <class Fn>
+// Each invocation uses the same callback as an lvalue.
+// NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
 void Dom::for_each_member(Fn&& fn) const {
   if (!is_object()) return;
   const std::uint32_t end = node().next;
@@ -746,7 +750,7 @@ namespace hosq::detail {
 
 inline auto DomInternalAccess::make(std::shared_ptr<const DomData> data,
                                     std::uint32_t root) -> Dom {
-  return Dom(std::move(data), root);
+  return {std::move(data), root};
 }
 
 inline auto DomInternalAccess::data(const Dom& dom) noexcept
@@ -763,7 +767,12 @@ inline auto DomInternalAccess::root(const Dom& dom) noexcept -> std::uint32_t {
 namespace hosq {
 
 inline auto DomReader::state_type::checkpoint() const -> Checkpoint {
-  return {next_idx, current_idx, started, finished, frames, token};
+  return {.next_idx = next_idx,
+          .current_idx = current_idx,
+          .started = started,
+          .finished = finished,
+          .frames = frames,
+          .token = token};
 }
 
 inline void DomReader::state_type::rollback(Checkpoint c) {
@@ -786,12 +795,14 @@ inline void DomReader::reset(state_type& s, const input_type& in) const {
 inline auto DomReader::next_token_impl(state_type& s) const -> bool {
   if (s.failure) return false;
   if (!s.data || s.root >= s.data->nodes.size()) {
-    s.failure = {ErrorCode::invalid_state, 0, "DOM has no value"};
-    s.token = {0, 0, TokenType::Error, 0};
+    s.failure = {.code = ErrorCode::invalid_state,
+                 .offset = 0,
+                 .detail = "DOM has no value"};
+    s.token = {.offset = 0, .length = 0, .type = TokenType::Error, .context = 0};
     return false;
   }
   if (s.finished) {
-    s.token = {0, 0, TokenType::End, 0};
+    s.token = {.offset = 0, .length = 0, .type = TokenType::End, .context = 0};
     return true;
   }
   if (!s.started) {
@@ -804,14 +815,17 @@ inline auto DomReader::next_token_impl(state_type& s) const -> bool {
       s.frames.pop_back();
       s.current_idx = std::numeric_limits<std::uint32_t>::max();
       s.token = {
-          0, 0, frame.is_object ? TokenType::ObjectEnd : TokenType::ArrayEnd, 0};
+          .offset = 0,
+          .length = 0,
+          .type = frame.is_object ? TokenType::ObjectEnd : TokenType::ArrayEnd,
+          .context = 0};
       return true;
     }
     return emit_node(s, s.next_idx);
   }
   s.finished = true;
   s.current_idx = std::numeric_limits<std::uint32_t>::max();
-  s.token = {0, 0, TokenType::End, 0};
+  s.token = {.offset = 0, .length = 0, .type = TokenType::End, .context = 0};
   return true;
 }
 
@@ -841,8 +855,9 @@ inline auto DomReader::read_string_source(const state_type& s,
   out = {};
   const auto* n = current_node(s);
   if (!n || n->kind != DomKind::String) {
-    report_error(
-        s, {ErrorCode::type_mismatch, s.token.offset, "expected DOM string"});
+    report_error(s, {.code = ErrorCode::type_mismatch,
+                     .offset = s.token.offset,
+                     .detail = "expected DOM string"});
     return false;
   }
   out = s.data->string_at(*n);
@@ -862,8 +877,9 @@ inline auto DomReader::read_bytes(const state_type& s, BytesValue& out) const
   out = {};
   const auto* n = current_node(s);
   if (!n || n->kind != DomKind::Binary) {
-    report_error(
-        s, {ErrorCode::type_mismatch, s.token.offset, "expected DOM binary"});
+    report_error(s, {.code = ErrorCode::type_mismatch,
+                     .offset = s.token.offset,
+                     .detail = "expected DOM binary"});
     return false;
   }
   out.subtype = n->aux;
@@ -877,8 +893,9 @@ inline auto DomReader::read_semantic(const state_type& s,
                                      SemanticNumber& out) const -> bool {
   const auto* n = current_node(s);
   if (!n) {
-    report_error(
-        s, {ErrorCode::type_mismatch, s.token.offset, "expected DOM number"});
+    report_error(s, {.code = ErrorCode::type_mismatch,
+                     .offset = s.token.offset,
+                     .detail = "expected DOM number"});
     return false;
   }
   if (n->kind == DomKind::Int64) {
@@ -896,8 +913,9 @@ inline auto DomReader::read_semantic(const state_type& s,
     out.negative_integer = false;
     return true;
   }
-  report_error(
-      s, {ErrorCode::type_mismatch, s.token.offset, "expected DOM number"});
+  report_error(s, {.code = ErrorCode::type_mismatch,
+                   .offset = s.token.offset,
+                   .detail = "expected DOM number"});
   return false;
 }
 
@@ -905,8 +923,9 @@ inline auto DomReader::read_semantic(const state_type& s, bool& out) const
     -> bool {
   const auto* n = current_node(s);
   if (!n || n->kind != DomKind::Bool) {
-    report_error(
-        s, {ErrorCode::type_mismatch, s.token.offset, "expected DOM boolean"});
+    report_error(s, {.code = ErrorCode::type_mismatch,
+                     .offset = s.token.offset,
+                     .detail = "expected DOM boolean"});
     return false;
   }
   out = n->aux != 0;
@@ -917,8 +936,9 @@ inline auto DomReader::read_semantic(const state_type& s, std::nullptr_t&) const
     -> bool {
   const auto* n = current_node(s);
   if (!n || n->kind != DomKind::Null) {
-    report_error(
-        s, {ErrorCode::type_mismatch, s.token.offset, "expected DOM null"});
+    report_error(s, {.code = ErrorCode::type_mismatch,
+                     .offset = s.token.offset,
+                     .detail = "expected DOM null"});
     return false;
   }
   return true;
@@ -975,8 +995,9 @@ inline auto DomReader::read_semantic(const state_type& s,
   out = {};
   const auto* n = current_node(s);
   if (!n || n->kind != DomKind::Extension) {
-    report_error(
-        s, {ErrorCode::type_mismatch, s.token.offset, "expected DOM extension"});
+    report_error(s, {.code = ErrorCode::type_mismatch,
+                     .offset = s.token.offset,
+                     .detail = "expected DOM extension"});
     return false;
   }
   out.type = std::bit_cast<std::int8_t>(n->aux);
@@ -991,7 +1012,9 @@ auto DomReader::read_pod_semantic(const state_type& s, T& out,
                                   std::string_view why) const -> bool {
   const auto* n = current_node(s);
   if (!n || n->kind != K) {
-    report_error(s, {ErrorCode::type_mismatch, s.token.offset, why});
+    report_error(s, {.code = ErrorCode::type_mismatch,
+                     .offset = s.token.offset,
+                     .detail = why});
     return false;
   }
   out = s.data->read_pod<T>(n->payload);
@@ -1042,15 +1065,19 @@ inline auto DomReader::emit_node(state_type& s, std::uint32_t idx) -> bool {
   const auto& n = s.data->nodes[idx];
   s.current_idx = idx;
   if (n.kind == DomKind::Object) {
-    s.frames.push_back({n.next, true});
+    s.frames.push_back({.end = n.next, .is_object = true});
     s.next_idx = idx + 1;
-    s.token = {idx, 0, TokenType::ObjectBegin, 0};
+    s.token = {.offset = idx,
+               .length = 0,
+               .type = TokenType::ObjectBegin,
+               .context = 0};
     return true;
   }
   if (n.kind == DomKind::Array) {
-    s.frames.push_back({n.next, false});
+    s.frames.push_back({.end = n.next, .is_object = false});
     s.next_idx = idx + 1;
-    s.token = {idx, 0, TokenType::ArrayBegin, 0};
+    s.token = {
+        .offset = idx, .length = 0, .type = TokenType::ArrayBegin, .context = 0};
     return true;
   }
   s.next_idx = n.next;
@@ -1060,7 +1087,10 @@ inline auto DomReader::emit_node(state_type& s, std::uint32_t idx) -> bool {
   const auto len = (n.kind == DomKind::String || n.kind == DomKind::Binary)
                        ? static_cast<std::size_t>(n.count)
                        : std::size_t{0};
-  s.token = {offset, len, TokenType::Scalar, context_for(n.kind)};
+  s.token = {.offset = offset,
+             .length = len,
+             .type = TokenType::Scalar,
+             .context = context_for(n.kind)};
   return true;
 }
 
@@ -1119,30 +1149,36 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state)
   const auto& tok = reader.current_token(state);
   const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
 
-  auto push_pod = [&]<class T>(DomKind kind, const T& val) {
+  auto push_pod = [&]<class T>(DomKind kind, const T& val) -> bool {
     const auto off = data.append_bytes(&val, sizeof(T));
-    data.nodes.push_back(
-        {kind, 0, next, static_cast<std::uint32_t>(sizeof(T)), off});
+    data.nodes.push_back({.kind = kind,
+                          .next = next,
+                          .count = static_cast<std::uint32_t>(sizeof(T)),
+                          .payload = off});
     return true;
   };
 
-  auto push_number = [&](const SemanticNumber& num) {
+  auto push_number = [&](const SemanticNumber& num) -> bool {
     if (const auto* i = std::get_if<std::int64_t>(&num.value)) {
-      data.nodes.push_back(
-          {DomKind::Int64, 0, next, 0, std::bit_cast<std::uint64_t>(*i)});
+      data.nodes.push_back({.kind = DomKind::Int64,
+                            .next = next,
+                            .payload = std::bit_cast<std::uint64_t>(*i)});
     } else if (const auto* u = std::get_if<std::uint64_t>(&num.value)) {
       if (*u <=
           static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
-        data.nodes.push_back(
-            {DomKind::Int64, 0, next, 0,
-             std::bit_cast<std::uint64_t>(static_cast<std::int64_t>(*u))});
+        data.nodes.push_back({.kind = DomKind::Int64,
+                              .next = next,
+                              .payload = std::bit_cast<std::uint64_t>(
+                                  static_cast<std::int64_t>(*u))});
       } else {
-        data.nodes.push_back({DomKind::Uint64, 0, next, 0, *u});
+        data.nodes.push_back(
+            {.kind = DomKind::Uint64, .next = next, .payload = *u});
       }
     } else {
       const double d = std::get<double>(num.value);
-      data.nodes.push_back(
-          {DomKind::Double, 0, next, 0, std::bit_cast<std::uint64_t>(d)});
+      data.nodes.push_back({.kind = DomKind::Double,
+                            .next = next,
+                            .payload = std::bit_cast<std::uint64_t>(d)});
     }
     return true;
   };
@@ -1156,29 +1192,33 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state)
       std::string text;
       if (!decode_dom_string_scalar(reader, state, text)) return false;
       const auto off = data.append_bytes(text.data(), text.size());
-      data.nodes.push_back({DomKind::String, 0, next,
-                            static_cast<std::uint32_t>(text.size()), off});
+      data.nodes.push_back({.kind = DomKind::String,
+                            .next = next,
+                            .count = static_cast<std::uint32_t>(text.size()),
+                            .payload = off});
       return true;
     }
     const auto raw =
         reader.input(state).as_string_view().substr(tok.offset, tok.length);
     if (raw.empty()) {
-      report_reader_error(
-          reader, state,
-          {ErrorCode::invalid_token, tok.offset, "empty JSON literal"});
+      report_reader_error(reader, state,
+                          {.code = ErrorCode::invalid_token,
+                           .offset = tok.offset,
+                           .detail = "empty JSON literal"});
       return false;
     }
     if (raw.front() == 'n') {
       std::nullptr_t nil{};
       if (!ext::DecodeSemanticScalar<R>{}(view, ctx, nil)) return false;
-      data.nodes.push_back({DomKind::Null, 0, next, 0, 0});
+      data.nodes.push_back({.kind = DomKind::Null, .next = next});
       return true;
     }
     if (raw.front() == 't' || raw.front() == 'f') {
       bool b = false;
       if (!ext::DecodeSemanticScalar<R>{}(view, ctx, b)) return false;
-      data.nodes.push_back(
-          {DomKind::Bool, static_cast<std::uint8_t>(b ? 1 : 0), next, 0, 0});
+      data.nodes.push_back({.kind = DomKind::Bool,
+                            .aux = static_cast<std::uint8_t>(b ? 1 : 0),
+                            .next = next});
       return true;
     }
     const bool has_float_syntax =
@@ -1208,7 +1248,7 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state)
         if constexpr (requires { reader.read_semantic(state, nil); }) {
           if (!reader.read_semantic(state, nil)) return false;
         }
-        data.nodes.push_back({DomKind::Null, 0, next, 0, 0});
+        data.nodes.push_back({.kind = DomKind::Null, .next = next});
         return true;
       }
       case C::boolean: {
@@ -1217,12 +1257,14 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state)
           if (!reader.read_semantic(state, b)) return false;
         } else {
           report_reader_error(reader, state,
-                              {ErrorCode::unsupported_type, tok.offset,
-                               "reader cannot decode boolean"});
+                              {.code = ErrorCode::unsupported_type,
+                               .offset = tok.offset,
+                               .detail = "reader cannot decode boolean"});
           return false;
         }
-        data.nodes.push_back(
-            {DomKind::Bool, static_cast<std::uint8_t>(b ? 1 : 0), next, 0, 0});
+        data.nodes.push_back({.kind = DomKind::Bool,
+                              .aux = static_cast<std::uint8_t>(b ? 1 : 0),
+                              .next = next});
         return true;
       }
       case C::number: {
@@ -1232,16 +1274,19 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state)
           return push_number(num);
         }
         report_reader_error(reader, state,
-                            {ErrorCode::unsupported_type, tok.offset,
-                             "reader cannot decode number"});
+                            {.code = ErrorCode::unsupported_type,
+                             .offset = tok.offset,
+                             .detail = "reader cannot decode number"});
         return false;
       }
       case C::string: {
         std::string text;
         if (!decode_dom_string_scalar(reader, state, text)) return false;
         const auto off = data.append_bytes(text.data(), text.size());
-        data.nodes.push_back({DomKind::String, 0, next,
-                              static_cast<std::uint32_t>(text.size()), off});
+        data.nodes.push_back({.kind = DomKind::String,
+                              .next = next,
+                              .count = static_cast<std::uint32_t>(text.size()),
+                              .payload = off});
         return true;
       }
       case C::binary: {
@@ -1249,14 +1294,18 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state)
         if constexpr (requires { reader.read_bytes(state, bin); }) {
           if (!reader.read_bytes(state, bin)) return false;
           const auto off = data.append_bytes(bin.value.data(), bin.value.size());
-          data.nodes.push_back({DomKind::Binary, bin.subtype, next,
-                                static_cast<std::uint32_t>(bin.value.size()),
-                                off});
+          data.nodes.push_back(
+              {.kind = DomKind::Binary,
+               .aux = bin.subtype,
+               .next = next,
+               .count = static_cast<std::uint32_t>(bin.value.size()),
+               .payload = off});
           return true;
         }
         report_reader_error(reader, state,
-                            {ErrorCode::unsupported_type, tok.offset,
-                             "reader cannot decode binary"});
+                            {.code = ErrorCode::unsupported_type,
+                             .offset = tok.offset,
+                             .detail = "reader cannot decode binary"});
         return false;
       }
       case C::datetime: {
@@ -1276,8 +1325,9 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state)
         if (try_read_extended(reader, state, inst))
           return push_pod(DomKind::Instant, inst);
         report_reader_error(reader, state,
-                            {ErrorCode::unsupported_type, tok.offset,
-                             "reader cannot decode datetime"});
+                            {.code = ErrorCode::unsupported_type,
+                             .offset = tok.offset,
+                             .detail = "reader cannot decode datetime"});
         return false;
       }
       case C::extension: {
@@ -1298,21 +1348,27 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state)
           const auto off =
               data.append_bytes(ext.payload.data(), ext.payload.size());
           data.nodes.push_back(
-              {DomKind::Extension, std::bit_cast<std::uint8_t>(ext.type), next,
-               static_cast<std::uint32_t>(ext.payload.size()), off});
+              {.kind = DomKind::Extension,
+               .aux = std::bit_cast<std::uint8_t>(ext.type),
+               .next = next,
+               .count = static_cast<std::uint32_t>(ext.payload.size()),
+               .payload = off});
           return true;
         }
         report_reader_error(reader, state,
-                            {ErrorCode::unsupported_type, tok.offset,
-                             "reader cannot decode extension"});
+                            {.code = ErrorCode::unsupported_type,
+                             .offset = tok.offset,
+                             .detail = "reader cannot decode extension"});
         return false;
       }
       case C::none: {
         std::string text;
         if (decode_dom_string_scalar(reader, state, text)) {
           const auto off = data.append_bytes(text.data(), text.size());
-          data.nodes.push_back({DomKind::String, 0, next,
-                                static_cast<std::uint32_t>(text.size()), off});
+          data.nodes.push_back({.kind = DomKind::String,
+                                .next = next,
+                                .count = static_cast<std::uint32_t>(text.size()),
+                                .payload = off});
           return true;
         }
         return false;
@@ -1331,22 +1387,24 @@ auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
     return append_dom_scalar(data, reader, state);
 
   if (tok.type != TokenType::ObjectBegin && tok.type != TokenType::ArrayBegin) {
-    report_reader_error(reader, state,
-                        {ErrorCode::type_mismatch, tok.offset,
-                         "decode::dom expected scalar, array, or object"});
+    report_reader_error(
+        reader, state,
+        {.code = ErrorCode::type_mismatch,
+         .offset = tok.offset,
+         .detail = "decode::dom expected scalar, array, or object"});
     return false;
   }
   if (depth >= max_depth) {
-    report_reader_error(
-        reader, state,
-        {ErrorCode::depth_limit_exceeded, tok.offset, "DOM max depth exceeded"});
+    report_reader_error(reader, state,
+                        {.code = ErrorCode::depth_limit_exceeded,
+                         .offset = tok.offset,
+                         .detail = "DOM max depth exceeded"});
     return false;
   }
 
   const bool is_object = tok.type == TokenType::ObjectBegin;
   const auto container_idx = static_cast<std::uint32_t>(data.nodes.size());
-  data.nodes.push_back(
-      {is_object ? DomKind::Object : DomKind::Array, 0, 0, 0, 0});
+  data.nodes.push_back({.kind = is_object ? DomKind::Object : DomKind::Array});
   std::uint32_t count = 0;
 
   if (is_object) {
@@ -1356,16 +1414,19 @@ auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
       if (key_tok.type == TokenType::ObjectEnd) break;
       if (key_tok.type != TokenType::Scalar) {
         report_reader_error(reader, state,
-                            {ErrorCode::type_mismatch, key_tok.offset,
-                             "expected object member key"});
+                            {.code = ErrorCode::type_mismatch,
+                             .offset = key_tok.offset,
+                             .detail = "expected object member key"});
         return false;
       }
       std::string key;
       if (!decode_dom_string_scalar(reader, state, key)) return false;
       const auto key_off = data.append_bytes(key.data(), key.size());
       const auto key_next = static_cast<std::uint32_t>(data.nodes.size() + 1);
-      data.nodes.push_back({DomKind::String, 0, key_next,
-                            static_cast<std::uint32_t>(key.size()), key_off});
+      data.nodes.push_back({.kind = DomKind::String,
+                            .next = key_next,
+                            .count = static_cast<std::uint32_t>(key.size()),
+                            .payload = key_off});
       if (!reader.next_token(state)) return false;
       if (!append_dom_value(data, reader, state, depth + 1, max_depth))
         return false;
@@ -1448,8 +1509,11 @@ auto encode_dom_node(const DomData& data, std::uint32_t idx, W& writer) -> bool 
       std::size_t elem_index = 0;
       while (cur < n.next) {
         if (!encode_at(
-                writer, [&]() { return PathSegment::element(elem_index); },
-                [&]() { return encode_dom_node(data, cur, writer); }))
+                writer,
+                [&]() -> PathSegment {
+                  return PathSegment::element(elem_index);
+                },
+                [&]() -> bool { return encode_dom_node(data, cur, writer); }))
           return false;
         cur = data.nodes[cur].next;
         ++elem_index;
@@ -1466,9 +1530,11 @@ auto encode_dom_node(const DomData& data, std::uint32_t idx, W& writer) -> bool 
         const std::uint32_t val_idx = key_node.next;
         if (!encode_mapping_member(
                 writer, ordinal,
-                [&]() { return PathSegment::key(key, ordinal); },
-                [&]() { return encode_native_value(key, writer); },
-                [&]() { return encode_dom_node(data, val_idx, writer); }))
+                [&]() -> PathSegment { return PathSegment::key(key, ordinal); },
+                [&]() -> bool { return encode_native_value(key, writer); },
+                [&]() -> bool {
+                  return encode_dom_node(data, val_idx, writer);
+                }))
           return false;
         cur = data.nodes[val_idx].next;
         ++ordinal;
