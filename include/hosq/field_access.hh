@@ -11,7 +11,27 @@
 #include "hosq/detail/type_traits.hh"
 #include "hosq/string_literal.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq {
+
+/// Look up a field of a record schema (an aggregate or std::tuple of
+/// constant-key entries) by its key. Accepts the schema itself or an Elem or
+/// Entry holding it, and returns the field's entry, so `*field<"city">(addr)`
+/// is the stored value. A missing or duplicate key is a compile-time error.
+template <StringLiteral K, class T>
+[[nodiscard]] constexpr auto field(T& record) -> decltype(auto);
+
+}  // namespace hosq
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq {
+
 namespace detail {
 
 template <class E>
@@ -62,10 +82,6 @@ auto field_tuple(T& schema) {
 
 }  // namespace detail
 
-/// Look up a field of a record schema (an aggregate or std::tuple of
-/// constant-key entries) by its key. Accepts the schema itself or an Elem or
-/// Entry holding it, and returns the field's entry, so `*field<"city">(addr)`
-/// is the stored value. A missing or duplicate key is a compile-time error.
 template <StringLiteral K, class T>
 [[nodiscard]] constexpr auto field(T& record) -> decltype(auto) {
   auto&& schema = detail::field_schema(record);

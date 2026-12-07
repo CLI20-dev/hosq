@@ -27,159 +27,52 @@
 #include "hosq/pipeline.hh"
 #include "hosq/view.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq::ext {
 
 template <ReaderConcept R>
 struct DecodeSkipValue {
   template <class T, TryPhase Phase>
-  auto operator()(const ScalarView&, DecodeContext<T, R, Phase>&) const -> void {
-  }
+  auto operator()(const ScalarView&, DecodeContext<T, R, Phase>&) const -> void;
 
   template <class T, TryPhase Phase>
   auto operator()(const ObjectView&, DecodeContext<T, R, Phase>& ctx) const
-      -> void {
-    skip_nested(ctx);
-  }
+      -> void;
 
   template <class T, TryPhase Phase>
   auto operator()(const ArrayView&, DecodeContext<T, R, Phase>& ctx) const
-      -> void {
-    skip_nested(ctx);
-  }
+      -> void;
 
   template <class T, TryPhase Phase>
-  auto operator()(DecodeContext<T, R, Phase>& ctx) const -> void {
-    auto& reader = ctx.reader();
-    auto& state = ctx.reader_state();
-    if constexpr (Phase == TryPhase::normal) {
-      if (!reader.next_token(state)) [[unlikely]] {
-        return;
-      }
-    }
-
-    const auto& tok = reader.current_token(state);
-    if (tok.type == TokenType::Scalar) {
-      return;
-    }
-    if (tok.type == TokenType::ObjectBegin ||
-        tok.type == TokenType::ArrayBegin) {
-      return skip_nested(ctx);
-    }
-    ::hosq::detail::report_reader_error(
-        reader, state,
-        ::hosq::detail::ErrorInfo{
-            .code = ErrorCode::type_mismatch,
-            .offset = tok.offset,
-            .detail = "decode::skip expected scalar, array, or object"});
-  }
+  auto operator()(DecodeContext<T, R, Phase>& ctx) const -> void;
 
  private:
   template <class T, TryPhase Phase>
-  static auto skip_nested(DecodeContext<T, R, Phase>& ctx) -> void {
-    auto& reader = ctx.reader();
-    auto& state = ctx.reader_state();
-    int depth = 1;
-    while (depth > 0) {
-      if (!reader.next_token(state)) [[unlikely]] {
-        return;
-      }
-      const auto& tok = reader.current_token(state);
-      if (tok.type == TokenType::ObjectBegin ||
-          tok.type == TokenType::ArrayBegin) {
-        ++depth;
-      } else if (tok.type == TokenType::ObjectEnd ||
-                 tok.type == TokenType::ArrayEnd) {
-        --depth;
-      }
-    }
-  }
+  static auto skip_nested(DecodeContext<T, R, Phase>& ctx) -> void;
 };
 
 template <ReaderConcept R>
 struct DecodeNumberDefault {
   template <class T, class Context>
   auto operator()(const ScalarView&, const Context& ctx) const
-      -> std::remove_cvref_t<T> {
-    return read<T>(ctx.reader(), ctx.reader_state());
-  }
+      -> std::remove_cvref_t<T>;
 
   template <class T>
   static auto read(const R& reader, const typename R::state_type& state)
-      -> std::remove_cvref_t<T> {
-    using Value = std::remove_cvref_t<T>;
-
-    Value value{};
-    const Token& tok = reader.current_token(state);
-    const BytesView bytes = reader.input(state);
-    const char* first = bytes.as_string_view().data() + tok.offset;
-    const char* last = bytes.as_string_view().data() + tok.offset + tok.length;
-
-    const auto result = hosq::detail::number_from_chars(first, last, value);
-
-    if (result.ec == std::errc::result_out_of_range) [[unlikely]] {
-      ::hosq::detail::report_reader_error(
-          reader, state,
-          ::hosq::detail::ErrorInfo{
-              .code = ErrorCode::out_of_range,
-              .offset = reader.current_token(state).offset,
-              .detail = "decode::number result out of range",
-          });
-      return static_cast<Value>(0);
-    }
-
-    if (result.ec != std::errc{} || result.ptr != last) [[unlikely]] {
-      ::hosq::detail::report_reader_error(
-          reader, state,
-          ::hosq::detail::ErrorInfo{
-              .code = ErrorCode::invalid_number,
-              .offset = reader.current_token(state).offset,
-              .detail = "decode::number could not consume scalar token",
-          });
-      return static_cast<Value>(0);
-    }
-
-    return value;
-  }
+      -> std::remove_cvref_t<T>;
 };
 
 template <ReaderConcept R>
 struct DecodeNumberIntoDefault {
   template <class T, class Context>
-  auto operator()(const ScalarView&, const Context& ctx) const -> void {
-    read(ctx.reader(), ctx.reader_state(), ctx.value());
-  }
+  auto operator()(const ScalarView&, const Context& ctx) const -> void;
 
   template <class T>
   static auto read(const R& reader, const typename R::state_type& state,
-                   T& value) -> void {
-    const Token& tok = reader.current_token(state);
-    const BytesView bytes = reader.input(state);
-    const char* first = bytes.as_string_view().data() + tok.offset;
-    const char* last = bytes.as_string_view().data() + tok.offset + tok.length;
-
-    const auto result = hosq::detail::number_from_chars(first, last, value);
-
-    if (result.ec == std::errc::result_out_of_range) [[unlikely]] {
-      ::hosq::detail::report_reader_error(
-          reader, state,
-          ::hosq::detail::ErrorInfo{
-              .code = ErrorCode::out_of_range,
-              .offset = reader.current_token(state).offset,
-              .detail = "decode::number_into result out of range",
-          });
-      return;
-    }
-    if (result.ec != std::errc{} || result.ptr != last) [[unlikely]] {
-      ::hosq::detail::report_reader_error(
-          reader, state,
-          ::hosq::detail::ErrorInfo{
-              .code = ErrorCode::invalid_number,
-              .offset = reader.current_token(state).offset,
-              .detail = "decode::number_into could not consume scalar token",
-          });
-      return;
-    }
-  }
+                   T& value) -> void;
 };
 
 template <ReaderConcept R>
@@ -215,80 +108,170 @@ struct SkipImpl {
 
   template <class Storage, ReaderConcept R, TryPhase Phase>
   auto operator()(const ScalarView& view,
-                  DecodeContext<Storage, R, Phase>& ctx) const -> void {
-    ext::DecodeSkipValue<R>{}(view, ctx);
-  }
+                  DecodeContext<Storage, R, Phase>& ctx) const -> void;
 
   template <class Storage, ReaderConcept R, TryPhase Phase>
   auto operator()(const ObjectView& view,
-                  DecodeContext<Storage, R, Phase>& ctx) const -> void {
-    ext::DecodeSkipValue<R>{}(view, ctx);
-  }
+                  DecodeContext<Storage, R, Phase>& ctx) const -> void;
 
   template <class Storage, ReaderConcept R, TryPhase Phase>
   auto operator()(const ArrayView& view,
-                  DecodeContext<Storage, R, Phase>& ctx) const -> void {
-    ext::DecodeSkipValue<R>{}(view, ctx);
-  }
+                  DecodeContext<Storage, R, Phase>& ctx) const -> void;
 
   template <class Storage, ReaderConcept R, TryPhase Phase>
-  auto operator()(DecodeContext<Storage, R, Phase>& ctx) const -> void {
-    ext::DecodeSkipValue<R>{}(ctx);
-  }
+  auto operator()(DecodeContext<Storage, R, Phase>& ctx) const -> void;
 };
 
 using ::hosq::detail::Number;
 
 template <Number T>
-struct NumberImpl {
-  using collect_scalar_step = NumberImpl;
-  using view_step = NumberImpl;
-  template <class Context>
-  using input_type = hosq::detail::extension_input_t<
-      ext::DecodeNumber<typename std::remove_cvref_t<Context>::reader_type>,
-      ScalarView>;
-
-  template <class Storage, ReaderConcept R, TryPhase Phase, class View>
-    requires requires(const View& input, DecodeContext<Storage, R, Phase>& ctx) {
-      ext::DecodeNumber<R>{}.template operator()<T>(input, ctx);
-    }
-  HOSQ_ALWAYS_INLINE auto operator()(const View& input,
-                                     DecodeContext<Storage, R, Phase>& ctx) const
-      -> std::remove_cvref_t<T> {
-    return ext::DecodeNumber<R>{}.template operator()<T>(input, ctx);
-  }
-};
+struct NumberImpl;
 
 template <Number T>
-struct NumberIntoImpl {
-  using view_step = NumberIntoImpl;
+struct NumberIntoImpl;
+
+template <auto F>
+struct CustomImpl;
+
+template <auto... Pipelines>
+struct EachImpl;
+
+template <auto... Pipelines>
+struct CollectImpl;
+
+template <class T>
+struct CollectPayload;
+template <class T>
+using collect_payload_t = typename CollectPayload<T>::type;
+
+struct BooleanImpl {
+  using collect_scalar_step = BooleanImpl;
+  using view_step = BooleanImpl;
   template <class Context>
   using input_type = hosq::detail::extension_input_t<
-      ext::DecodeNumberInto<typename std::remove_cvref_t<Context>::reader_type>,
+      ext::DecodeBoolean<typename std::remove_cvref_t<Context>::reader_type>,
       ScalarView>;
-
-  template <class Input>
-  using storage_type = T;
 
   template <class Storage, ReaderConcept R, TryPhase Phase, class View>
     requires requires(const View& input, DecodeContext<Storage, R, Phase>& ctx) {
-      ext::DecodeNumberInto<R>{}.template operator()<T>(input, ctx);
+      ext::DecodeBoolean<R>{}(input, ctx);
     }
   HOSQ_ALWAYS_INLINE auto operator()(const View& input,
                                      DecodeContext<Storage, R, Phase>& ctx) const
-      -> void {
-    ext::DecodeNumberInto<R>{}.template operator()<T>(input, ctx);
-  }
+      -> bool;
 };
 
-template <auto F>
-struct CustomImpl {
-  template <class T>
-    requires requires(T&& value) { std::invoke(F, std::forward<T>(value)); }
-  constexpr auto operator()(T&& value) const -> decltype(auto) {
-    return std::invoke(F, std::forward<T>(value));
-  }
+struct StringViewImpl {
+  using collect_scalar_step = StringViewImpl;
+  using view_step = StringViewImpl;
+  template <class Context>
+  using input_type = hosq::detail::extension_input_t<
+      ext::DecodeStringView<typename std::remove_cvref_t<Context>::reader_type>,
+      ScalarView>;
+
+  template <class Storage, ReaderConcept R, TryPhase Phase, class View>
+    requires requires(const View& input,
+                      const DecodeContext<Storage, R, Phase>& ctx) {
+      ext::DecodeStringView<R>{}(input, ctx);
+    }
+  HOSQ_ALWAYS_INLINE auto operator()(
+      const View& input, const DecodeContext<Storage, R, Phase>& ctx) const
+      -> std::string_view;
 };
+
+template <class T>
+  requires ::hosq::detail::DecoderAcceptableT<T>
+struct ToImpl;
+
+}  // namespace detail
+   //
+
+/// Parses a numeric string_view into arithmetic type T using std::from_chars.
+template <detail::Number T>
+inline constexpr auto number = step<detail::NumberImpl<T>>;
+
+template <detail::Number T>
+inline constexpr auto number_into = step<detail::NumberIntoImpl<T>>;
+
+/// Converts "true"/"false" to bool; returns type_mismatch for anything else.
+inline constexpr auto boolean = step<detail::BooleanImpl>;
+
+/// Passes string_view through unchanged; escape resolution is left to the
+/// caller.
+inline constexpr auto string_view = step<detail::StringViewImpl>;
+
+/// Consumes the current JSON value without storing it.
+inline constexpr auto skip = step<detail::SkipImpl>;
+
+// /// Passes any value through unchanged.
+// inline constexpr auto identity = step<detail::IdentityImpl>;
+
+template <auto F>
+inline constexpr auto custom = step<detail::CustomImpl<F>>;
+
+template <auto... Pipelines>
+inline constexpr auto each = step<detail::EachImpl<Pipelines...>>;
+
+template <auto... Pipelines>
+inline constexpr auto collect = step<detail::CollectImpl<Pipelines...>>;
+
+template <class T>
+inline constexpr auto to = step<detail::ToImpl<T>>;
+
+}  // namespace hosq::decode
+
+namespace hosq::ext {
+
+template <ReaderConcept R>
+struct DecodeBooleanDefault {
+  template <class Storage, TryPhase Phase>
+  auto operator()(const ScalarView&, DecodeContext<Storage, R, Phase>& ctx) const
+      -> bool;
+};
+
+template <ReaderConcept R>
+struct DecodeBoolean : DecodeBooleanDefault<R> {};
+
+template <ReaderConcept R>
+struct DecodeStringViewDefault {
+  template <class Storage, TryPhase Phase>
+  auto operator()(const ScalarView&,
+                  const DecodeContext<Storage, R, Phase>& ctx) const
+      -> std::string_view;
+};
+
+template <ReaderConcept R>
+struct DecodeStringView : DecodeStringViewDefault<R> {};
+
+template <ReaderConcept R, class Pipeline, std::size_t N>
+struct DecodeCollectDefault {
+  using pipeline_type = Pipeline;
+  using info =
+      detail::pipeline_analysis_t<detail::PipelineVerificationMode::no_storage,
+                                  detail::PipelineDecodeAnalysisContext, void,
+                                  pipeline_type>;
+  using terminal_type = detail::pipeline_terminal_t<info>;
+  using container_type =
+      std::array<decode::detail::collect_payload_t<terminal_type>, N>;
+  using completion =
+      decode::detail::CollectCompletion<container_type,
+                                        detail::MatchResultT<terminal_type>>;
+
+  template <TryPhase Phase, class Storage>
+  auto operator()(const ArrayView&, DecodeContext<Storage, R, Phase>& ctx) const
+      -> typename completion::type;
+};
+
+template <ReaderConcept R, class Pipeline, std::size_t N>
+struct DecodeCollect : DecodeCollectDefault<R, Pipeline, N> {};
+
+}  // namespace hosq::ext
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::decode::detail {
 
 template <auto... Pipelines>
 struct EachImpl {
@@ -812,8 +795,6 @@ template <class T>
 struct CollectPayload<MatchResult<T>> {
   using type = T;
 };
-template <class T>
-using collect_payload_t = typename CollectPayload<T>::type;
 
 template <class T, bool Matching>
 struct CollectCompletion {
@@ -1199,42 +1180,54 @@ template <auto KeyPipeline, auto ValuePipeline>
 struct CollectImpl<KeyPipeline, ValuePipeline>
     : CollectImpl<KeyPipeline, ValuePipeline, std::dynamic_extent> {};
 
-struct BooleanImpl {
-  using collect_scalar_step = BooleanImpl;
-  using view_step = BooleanImpl;
+template <Number T>
+struct NumberImpl {
+  using collect_scalar_step = NumberImpl;
+  using view_step = NumberImpl;
   template <class Context>
   using input_type = hosq::detail::extension_input_t<
-      ext::DecodeBoolean<typename std::remove_cvref_t<Context>::reader_type>,
+      ext::DecodeNumber<typename std::remove_cvref_t<Context>::reader_type>,
       ScalarView>;
 
   template <class Storage, ReaderConcept R, TryPhase Phase, class View>
     requires requires(const View& input, DecodeContext<Storage, R, Phase>& ctx) {
-      ext::DecodeBoolean<R>{}(input, ctx);
+      ext::DecodeNumber<R>{}.template operator()<T>(input, ctx);
     }
   HOSQ_ALWAYS_INLINE auto operator()(const View& input,
                                      DecodeContext<Storage, R, Phase>& ctx) const
-      -> bool {
-    return ext::DecodeBoolean<R>{}(input, ctx);
+      -> std::remove_cvref_t<T> {
+    return ext::DecodeNumber<R>{}.template operator()<T>(input, ctx);
   }
 };
 
-struct StringViewImpl {
-  using collect_scalar_step = StringViewImpl;
-  using view_step = StringViewImpl;
+template <Number T>
+struct NumberIntoImpl {
+  using view_step = NumberIntoImpl;
   template <class Context>
   using input_type = hosq::detail::extension_input_t<
-      ext::DecodeStringView<typename std::remove_cvref_t<Context>::reader_type>,
+      ext::DecodeNumberInto<typename std::remove_cvref_t<Context>::reader_type>,
       ScalarView>;
 
+  template <class Input>
+  using storage_type = T;
+
   template <class Storage, ReaderConcept R, TryPhase Phase, class View>
-    requires requires(const View& input,
-                      const DecodeContext<Storage, R, Phase>& ctx) {
-      ext::DecodeStringView<R>{}(input, ctx);
+    requires requires(const View& input, DecodeContext<Storage, R, Phase>& ctx) {
+      ext::DecodeNumberInto<R>{}.template operator()<T>(input, ctx);
     }
-  HOSQ_ALWAYS_INLINE auto operator()(
-      const View& input, const DecodeContext<Storage, R, Phase>& ctx) const
-      -> std::string_view {
-    return ext::DecodeStringView<R>{}(input, ctx);
+  HOSQ_ALWAYS_INLINE auto operator()(const View& input,
+                                     DecodeContext<Storage, R, Phase>& ctx) const
+      -> void {
+    ext::DecodeNumberInto<R>{}.template operator()<T>(input, ctx);
+  }
+};
+
+template <auto F>
+struct CustomImpl {
+  template <class T>
+    requires requires(T&& value) { std::invoke(F, std::forward<T>(value)); }
+  constexpr auto operator()(T&& value) const -> decltype(auto) {
+    return std::invoke(F, std::forward<T>(value));
   }
 };
 
@@ -1273,159 +1266,279 @@ struct ToImpl {
   }
 };
 
-}  // namespace detail
-   //
-
-/// Parses a numeric string_view into arithmetic type T using std::from_chars.
-template <detail::Number T>
-inline constexpr auto number = step<detail::NumberImpl<T>>;
-
-template <detail::Number T>
-inline constexpr auto number_into = step<detail::NumberIntoImpl<T>>;
-
-/// Converts "true"/"false" to bool; returns type_mismatch for anything else.
-inline constexpr auto boolean = step<detail::BooleanImpl>;
-
-/// Passes string_view through unchanged; escape resolution is left to the
-/// caller.
-inline constexpr auto string_view = step<detail::StringViewImpl>;
-
-/// Consumes the current JSON value without storing it.
-inline constexpr auto skip = step<detail::SkipImpl>;
-
-// /// Passes any value through unchanged.
-// inline constexpr auto identity = step<detail::IdentityImpl>;
-
-template <auto F>
-inline constexpr auto custom = step<detail::CustomImpl<F>>;
-
-template <auto... Pipelines>
-inline constexpr auto each = step<detail::EachImpl<Pipelines...>>;
-
-template <auto... Pipelines>
-inline constexpr auto collect = step<detail::CollectImpl<Pipelines...>>;
-
-template <class T>
-inline constexpr auto to = step<detail::ToImpl<T>>;
-
-}  // namespace hosq::decode
+}  // namespace hosq::decode::detail
 
 namespace hosq::ext {
 
 template <ReaderConcept R>
-struct DecodeBooleanDefault {
-  template <class Storage, TryPhase Phase>
-  auto operator()(const ScalarView&, DecodeContext<Storage, R, Phase>& ctx) const
-      -> bool {
-    const Token& tok = ctx.reader().current_token(ctx.reader_state());
-    const BytesView bytes = ctx.reader().input(ctx.reader_state());
-    const std::string_view sv =
-        bytes.as_string_view().substr(tok.offset, tok.length);
-    if (sv == "true") return true;
-    if (sv == "false") return false;
+template <class T, TryPhase Phase>
+auto DecodeSkipValue<R>::operator()(const ScalarView&,
+                                    DecodeContext<T, R, Phase>&) const -> void {}
+
+template <ReaderConcept R>
+template <class T, TryPhase Phase>
+auto DecodeSkipValue<R>::operator()(const ObjectView&,
+                                    DecodeContext<T, R, Phase>& ctx) const
+    -> void {
+  skip_nested(ctx);
+}
+
+template <ReaderConcept R>
+template <class T, TryPhase Phase>
+auto DecodeSkipValue<R>::operator()(const ArrayView&,
+                                    DecodeContext<T, R, Phase>& ctx) const
+    -> void {
+  skip_nested(ctx);
+}
+
+template <ReaderConcept R>
+template <class T, TryPhase Phase>
+auto DecodeSkipValue<R>::operator()(DecodeContext<T, R, Phase>& ctx) const
+    -> void {
+  auto& reader = ctx.reader();
+  auto& state = ctx.reader_state();
+  if constexpr (Phase == TryPhase::normal) {
+    if (!reader.next_token(state)) [[unlikely]] {
+      return;
+    }
+  }
+
+  const auto& tok = reader.current_token(state);
+  if (tok.type == TokenType::Scalar) {
+    return;
+  }
+  if (tok.type == TokenType::ObjectBegin || tok.type == TokenType::ArrayBegin) {
+    return skip_nested(ctx);
+  }
+  ::hosq::detail::report_reader_error(
+      reader, state,
+      ::hosq::detail::ErrorInfo{
+          .code = ErrorCode::type_mismatch,
+          .offset = tok.offset,
+          .detail = "decode::skip expected scalar, array, or object"});
+}
+
+template <ReaderConcept R>
+template <class T, TryPhase Phase>
+auto DecodeSkipValue<R>::skip_nested(DecodeContext<T, R, Phase>& ctx) -> void {
+  auto& reader = ctx.reader();
+  auto& state = ctx.reader_state();
+  int depth = 1;
+  while (depth > 0) {
+    if (!reader.next_token(state)) [[unlikely]] {
+      return;
+    }
+    const auto& tok = reader.current_token(state);
+    if (tok.type == TokenType::ObjectBegin ||
+        tok.type == TokenType::ArrayBegin) {
+      ++depth;
+    } else if (tok.type == TokenType::ObjectEnd ||
+               tok.type == TokenType::ArrayEnd) {
+      --depth;
+    }
+  }
+}
+
+template <ReaderConcept R>
+template <class T, class Context>
+auto DecodeNumberDefault<R>::operator()(const ScalarView&,
+                                        const Context& ctx) const
+    -> std::remove_cvref_t<T> {
+  return read<T>(ctx.reader(), ctx.reader_state());
+}
+
+template <ReaderConcept R>
+template <class T>
+auto DecodeNumberDefault<R>::read(const R& reader,
+                                  const typename R::state_type& state)
+    -> std::remove_cvref_t<T> {
+  using Value = std::remove_cvref_t<T>;
+
+  Value value{};
+  const Token& tok = reader.current_token(state);
+  const BytesView bytes = reader.input(state);
+  const char* first = bytes.as_string_view().data() + tok.offset;
+  const char* last = bytes.as_string_view().data() + tok.offset + tok.length;
+
+  const auto result = hosq::detail::number_from_chars(first, last, value);
+
+  if (result.ec == std::errc::result_out_of_range) [[unlikely]] {
     ::hosq::detail::report_reader_error(
-        ctx.reader(), ctx.reader_state(),
+        reader, state,
         ::hosq::detail::ErrorInfo{
-            .code = ErrorCode::type_mismatch,
-            .offset = ctx.reader().current_token(ctx.reader_state()).offset,
-            .detail = "decode::boolean expected true or false literal",
+            .code = ErrorCode::out_of_range,
+            .offset = reader.current_token(state).offset,
+            .detail = "decode::number result out of range",
         });
-    return false;
+    return static_cast<Value>(0);
   }
-};
 
-template <ReaderConcept R>
-struct DecodeBoolean : DecodeBooleanDefault<R> {};
-
-template <ReaderConcept R>
-struct DecodeStringViewDefault {
-  template <class Storage, TryPhase Phase>
-  auto operator()(const ScalarView&,
-                  const DecodeContext<Storage, R, Phase>& ctx) const
-      -> std::string_view {
-    const Token& tok = ctx.reader().current_token(ctx.reader_state());
-    const BytesView bytes = ctx.reader().input(ctx.reader_state());
-    const std::string_view sv =
-        bytes.as_string_view().substr(tok.offset, tok.length);
-    return sv;
+  if (result.ec != std::errc{} || result.ptr != last) [[unlikely]] {
+    ::hosq::detail::report_reader_error(
+        reader, state,
+        ::hosq::detail::ErrorInfo{
+            .code = ErrorCode::invalid_number,
+            .offset = reader.current_token(state).offset,
+            .detail = "decode::number could not consume scalar token",
+        });
+    return static_cast<Value>(0);
   }
-};
+
+  return value;
+}
 
 template <ReaderConcept R>
-struct DecodeStringView : DecodeStringViewDefault<R> {};
+template <class T, class Context>
+auto DecodeNumberIntoDefault<R>::operator()(const ScalarView&,
+                                            const Context& ctx) const -> void {
+  read(ctx.reader(), ctx.reader_state(), ctx.value());
+}
+
+template <ReaderConcept R>
+template <class T>
+auto DecodeNumberIntoDefault<R>::read(const R& reader,
+                                      const typename R::state_type& state,
+                                      T& value) -> void {
+  const Token& tok = reader.current_token(state);
+  const BytesView bytes = reader.input(state);
+  const char* first = bytes.as_string_view().data() + tok.offset;
+  const char* last = bytes.as_string_view().data() + tok.offset + tok.length;
+
+  const auto result = hosq::detail::number_from_chars(first, last, value);
+
+  if (result.ec == std::errc::result_out_of_range) [[unlikely]] {
+    ::hosq::detail::report_reader_error(
+        reader, state,
+        ::hosq::detail::ErrorInfo{
+            .code = ErrorCode::out_of_range,
+            .offset = reader.current_token(state).offset,
+            .detail = "decode::number_into result out of range",
+        });
+    return;
+  }
+  if (result.ec != std::errc{} || result.ptr != last) [[unlikely]] {
+    ::hosq::detail::report_reader_error(
+        reader, state,
+        ::hosq::detail::ErrorInfo{
+            .code = ErrorCode::invalid_number,
+            .offset = reader.current_token(state).offset,
+            .detail = "decode::number_into could not consume scalar token",
+        });
+    return;
+  }
+}
 
 }  // namespace hosq::ext
 
+namespace hosq::decode::detail {
+
+template <class Storage, ReaderConcept R, TryPhase Phase>
+auto SkipImpl::operator()(const ScalarView& view,
+                          DecodeContext<Storage, R, Phase>& ctx) const -> void {
+  ext::DecodeSkipValue<R>{}(view, ctx);
+}
+
+template <class Storage, ReaderConcept R, TryPhase Phase>
+auto SkipImpl::operator()(const ObjectView& view,
+                          DecodeContext<Storage, R, Phase>& ctx) const -> void {
+  ext::DecodeSkipValue<R>{}(view, ctx);
+}
+
+template <class Storage, ReaderConcept R, TryPhase Phase>
+auto SkipImpl::operator()(const ArrayView& view,
+                          DecodeContext<Storage, R, Phase>& ctx) const -> void {
+  ext::DecodeSkipValue<R>{}(view, ctx);
+}
+
+template <class Storage, ReaderConcept R, TryPhase Phase>
+auto SkipImpl::operator()(DecodeContext<Storage, R, Phase>& ctx) const -> void {
+  ext::DecodeSkipValue<R>{}(ctx);
+}
+
+template <class Storage, ReaderConcept R, TryPhase Phase, class View>
+  requires requires(const View& input, DecodeContext<Storage, R, Phase>& ctx) {
+    ext::DecodeBoolean<R>{}(input, ctx);
+  }
+HOSQ_ALWAYS_INLINE auto BooleanImpl::operator()(
+    const View& input, DecodeContext<Storage, R, Phase>& ctx) const -> bool {
+  return ext::DecodeBoolean<R>{}(input, ctx);
+}
+
+template <class Storage, ReaderConcept R, TryPhase Phase, class View>
+  requires requires(const View& input,
+                    const DecodeContext<Storage, R, Phase>& ctx) {
+    ext::DecodeStringView<R>{}(input, ctx);
+  }
+HOSQ_ALWAYS_INLINE auto StringViewImpl::operator()(
+    const View& input, const DecodeContext<Storage, R, Phase>& ctx) const
+    -> std::string_view {
+  return ext::DecodeStringView<R>{}(input, ctx);
+}
+
+}  // namespace hosq::decode::detail
+
 namespace hosq::ext {
 
+template <ReaderConcept R>
+template <class Storage, TryPhase Phase>
+auto DecodeBooleanDefault<R>::operator()(
+    const ScalarView&, DecodeContext<Storage, R, Phase>& ctx) const -> bool {
+  const Token& tok = ctx.reader().current_token(ctx.reader_state());
+  const BytesView bytes = ctx.reader().input(ctx.reader_state());
+  const std::string_view sv =
+      bytes.as_string_view().substr(tok.offset, tok.length);
+  if (sv == "true") return true;
+  if (sv == "false") return false;
+  ::hosq::detail::report_reader_error(
+      ctx.reader(), ctx.reader_state(),
+      ::hosq::detail::ErrorInfo{
+          .code = ErrorCode::type_mismatch,
+          .offset = ctx.reader().current_token(ctx.reader_state()).offset,
+          .detail = "decode::boolean expected true or false literal",
+      });
+  return false;
+}
+
+template <ReaderConcept R>
+template <class Storage, TryPhase Phase>
+auto DecodeStringViewDefault<R>::operator()(
+    const ScalarView&, const DecodeContext<Storage, R, Phase>& ctx) const
+    -> std::string_view {
+  const Token& tok = ctx.reader().current_token(ctx.reader_state());
+  const BytesView bytes = ctx.reader().input(ctx.reader_state());
+  const std::string_view sv =
+      bytes.as_string_view().substr(tok.offset, tok.length);
+  return sv;
+}
+
 template <ReaderConcept R, class Pipeline, std::size_t N>
-struct DecodeCollectDefault {
-  using pipeline_type = Pipeline;
-  using info =
-      detail::pipeline_analysis_t<detail::PipelineVerificationMode::no_storage,
-                                  detail::PipelineDecodeAnalysisContext, void,
-                                  pipeline_type>;
-  using terminal_type = detail::pipeline_terminal_t<info>;
-  using container_type =
-      std::array<decode::detail::collect_payload_t<terminal_type>, N>;
-  using completion =
-      decode::detail::CollectCompletion<container_type,
-                                        detail::MatchResultT<terminal_type>>;
+template <TryPhase Phase, class Storage>
+auto DecodeCollectDefault<R, Pipeline, N>::operator()(
+    const ArrayView&, DecodeContext<Storage, R, Phase>& ctx) const ->
+    typename completion::type {
+  using actual_decoder_info = ::hosq::detail::pipeline_analysis_t<
+      ::hosq::detail::PipelineVerificationMode::no_storage,
+      DecodeContext<void, R, TryPhase::first>, void, pipeline_type>;
 
-  template <TryPhase Phase, class Storage>
-  auto operator()(const ArrayView&, DecodeContext<Storage, R, Phase>& ctx) const
-      -> typename completion::type {
-    using actual_decoder_info = ::hosq::detail::pipeline_analysis_t<
-        ::hosq::detail::PipelineVerificationMode::no_storage,
-        DecodeContext<void, R, TryPhase::first>, void, pipeline_type>;
+  using actual_decoder_terminal =
+      ::hosq::detail::pipeline_terminal_t<actual_decoder_info>;
 
-    using actual_decoder_terminal =
-        ::hosq::detail::pipeline_terminal_t<actual_decoder_info>;
+  static_assert(!std::same_as<actual_decoder_terminal, void>,
+                "decode::collect<P, N> requires P to return a value "
+                "for this Reader/Context");
 
-    static_assert(!std::same_as<actual_decoder_terminal, void>,
-                  "decode::collect<P, N> requires P to return a value "
-                  "for this Reader/Context");
+  static_assert(std::same_as<terminal_type, actual_decoder_terminal>,
+                "decode::collect<P, N> pipeline terminal type must be "
+                "Reader-independent");
 
-    static_assert(std::same_as<terminal_type, actual_decoder_terminal>,
-                  "decode::collect<P, N> pipeline terminal type must be "
-                  "Reader-independent");
+  auto& reader = ctx.reader();
+  auto& state = ctx.reader_state();
 
-    auto& reader = ctx.reader();
-    auto& state = ctx.reader_state();
+  container_type ret{};
 
-    container_type ret{};
+  std::size_t index = 0;
 
-    std::size_t index = 0;
-
-    while (index < N) {
-      if (!hosq::next_token<Expect::next_element_or_end>(reader, state))
-          [[unlikely]] {
-        return completion::finish(std::move(ret));
-      }
-
-      const auto& tok = reader.current_token(state);
-      if (tok.type == TokenType::ArrayEnd) {
-        ::hosq::detail::report_reader_error(
-            reader, state,
-            ::hosq::detail::ErrorInfo{
-                .code = ErrorCode::invalid_length,
-                .offset = tok.offset,
-                .detail = "fixed-size decode::collect array ended early",
-            });
-        return completion::finish(std::move(ret));
-      }
-
-      DecodeContext<void, R, TryPhase::first> elem_ctx{reader, state};
-      auto value = pipeline_type::invoke(elem_ctx);
-      if constexpr (detail::MatchResultT<terminal_type>) {
-        if (::hosq::detail::reader_error(reader, state) ||
-            !decode::detail::collect_matched(value))
-          return completion::reject();
-      }
-      ret[index] = decode::detail::collect_value(std::move(value));
-      ++index;
-    }
-
+  while (index < N) {
     if (!hosq::next_token<Expect::next_element_or_end>(reader, state))
         [[unlikely]] {
       return completion::finish(std::move(ret));
@@ -1433,21 +1546,45 @@ struct DecodeCollectDefault {
 
     const auto& tok = reader.current_token(state);
     if (tok.type == TokenType::ArrayEnd) {
+      ::hosq::detail::report_reader_error(
+          reader, state,
+          ::hosq::detail::ErrorInfo{
+              .code = ErrorCode::invalid_length,
+              .offset = tok.offset,
+              .detail = "fixed-size decode::collect array ended early",
+          });
       return completion::finish(std::move(ret));
     }
 
-    ::hosq::detail::report_reader_error(
-        reader, state,
-        ::hosq::detail::ErrorInfo{
-            .code = ErrorCode::invalid_length,
-            .offset = tok.offset,
-            .detail = "fixed-size decode::collect array has extra element",
-        });
+    DecodeContext<void, R, TryPhase::first> elem_ctx{reader, state};
+    auto value = pipeline_type::invoke(elem_ctx);
+    if constexpr (detail::MatchResultT<terminal_type>) {
+      if (::hosq::detail::reader_error(reader, state) ||
+          !decode::detail::collect_matched(value))
+        return completion::reject();
+    }
+    ret[index] = decode::detail::collect_value(std::move(value));
+    ++index;
+  }
+
+  if (!hosq::next_token<Expect::next_element_or_end>(reader, state))
+      [[unlikely]] {
     return completion::finish(std::move(ret));
   }
-};
 
-template <ReaderConcept R, class Pipeline, std::size_t N>
-struct DecodeCollect : DecodeCollectDefault<R, Pipeline, N> {};
+  const auto& tok = reader.current_token(state);
+  if (tok.type == TokenType::ArrayEnd) {
+    return completion::finish(std::move(ret));
+  }
+
+  ::hosq::detail::report_reader_error(
+      reader, state,
+      ::hosq::detail::ErrorInfo{
+          .code = ErrorCode::invalid_length,
+          .offset = tok.offset,
+          .detail = "fixed-size decode::collect array has extra element",
+      });
+  return completion::finish(std::move(ret));
+}
 
 }  // namespace hosq::ext

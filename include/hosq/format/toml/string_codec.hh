@@ -11,6 +11,10 @@
 #include "hosq/format/json/string_codec.hh"
 #include "hosq/reader_base.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq::toml::string_codec {
 
 struct Cursor {
@@ -20,6 +24,32 @@ struct Cursor {
   bool verbatim = true;
   detail::ErrorInfo failure = detail::ErrorInfo::ok();
 };
+
+inline void append_utf8(std::string& text, std::uint32_t code);
+
+// A zero return is a non-short escape. The general parser handles
+// Unicode, multiline continuation and precise diagnostics.
+constexpr auto short_escape(char c) -> char;
+
+// Shared JSON/TOML sentinels cover the common one-line basic string. Copy
+// the original span on plain strings; copy contiguous runs between escapes.
+// When output is null, validates and advances the cursor without copying.
+// Other TOML escapes, multiline forms and exact diagnostics stay in parse.
+inline auto try_basic_string(Cursor& cursor, std::string* output) -> bool;
+
+inline auto try_basic_string(Cursor& cursor, std::string& output) -> bool;
+
+// TOML string syntax shared by tokenization and owned string decoding.
+inline auto parse(Cursor& cursor, std::string* decoded = nullptr,
+                  bool is_key = false) -> bool;
+
+}  // namespace hosq::toml::string_codec
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::toml::string_codec {
 
 inline void append_utf8(std::string& text, std::uint32_t code) {
   if (code < 0x80)
@@ -39,8 +69,6 @@ inline void append_utf8(std::string& text, std::uint32_t code) {
   }
 }
 
-// A zero return is a non-short escape. The general parser handles
-// Unicode, multiline continuation and precise diagnostics.
 constexpr auto short_escape(char c) -> char {
   switch (c) {
     case 'b':
@@ -62,10 +90,6 @@ constexpr auto short_escape(char c) -> char {
   }
 }
 
-// Shared JSON/TOML sentinels cover the common one-line basic string. Copy
-// the original span on plain strings; copy contiguous runs between escapes.
-// When output is null, validates and advances the cursor without copying.
-// Other TOML escapes, multiline forms and exact diagnostics stay in parse.
 inline auto try_basic_string(Cursor& cursor, std::string* output) -> bool {
   const auto start = cursor.pos;
   const auto input = cursor.input;
@@ -175,9 +199,7 @@ inline auto try_basic_string(Cursor& cursor, std::string& output) -> bool {
   return try_basic_string(cursor, &output);
 }
 
-// TOML string syntax shared by tokenization and owned string decoding.
-inline auto parse(Cursor& cursor, std::string* decoded = nullptr,
-                  bool is_key = false) -> bool {
+inline auto parse(Cursor& cursor, std::string* decoded, bool is_key) -> bool {
   auto at = [&](char c) -> auto {
     return cursor.pos < cursor.input.size() && cursor.input[cursor.pos] == c;
   };

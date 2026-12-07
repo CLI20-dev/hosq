@@ -5,6 +5,10 @@
 #include "hosq/pipeline.hh"
 #include "hosq/view.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq::decode::detail {
 
 template <class Value>
@@ -15,24 +19,7 @@ struct ExtendedValueImpl {
   using input_type = ScalarView;
 
   template <class Context>
-  auto operator()(const ScalarView&, const Context& ctx) const -> Value {
-    Value output{};
-    if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
-      return output;
-    if constexpr (requires {
-                    ctx.reader().read_semantic(ctx.reader_state(), output);
-                  }) {
-      (void)ctx.reader().read_semantic(ctx.reader_state(), output);
-    } else {
-      ::hosq::detail::report_reader_error(
-          ctx.reader(), ctx.reader_state(),
-          ::hosq::detail::ErrorInfo{
-              ErrorCode::unsupported_type,
-              ctx.reader().current_token(ctx.reader_state()).offset,
-              "this format has no codec for the requested semantic type"});
-    }
-    return output;
-  }
+  auto operator()(const ScalarView&, const Context& ctx) const -> Value;
 };
 
 }  // namespace hosq::decode::detail
@@ -57,3 +44,34 @@ inline constexpr auto msgpack_extension =
     step<detail::ExtendedValueImpl<ExtensionValue>>;
 
 }  // namespace hosq::decode
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::decode::detail {
+
+template <class Value>
+template <class Context>
+inline auto ExtendedValueImpl<Value>::operator()(const ScalarView&,
+                                                 const Context& ctx) const
+    -> Value {
+  Value output{};
+  if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
+    return output;
+  if constexpr (requires {
+                  ctx.reader().read_semantic(ctx.reader_state(), output);
+                }) {
+    (void)ctx.reader().read_semantic(ctx.reader_state(), output);
+  } else {
+    ::hosq::detail::report_reader_error(
+        ctx.reader(), ctx.reader_state(),
+        ::hosq::detail::ErrorInfo{
+            ErrorCode::unsupported_type,
+            ctx.reader().current_token(ctx.reader_state()).offset,
+            "this format has no codec for the requested semantic type"});
+  }
+  return output;
+}
+
+}  // namespace hosq::decode::detail

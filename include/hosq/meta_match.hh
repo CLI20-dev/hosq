@@ -36,6 +36,10 @@
 #include "hosq/detail/compiler.hh"
 #include "hosq/string_literal.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq::meta {
 
 template <StringLiteral Key, class Fn>
@@ -44,21 +48,36 @@ struct Handler {
 
   [[nodiscard]] static constexpr auto view() noexcept { return Key.view(); }
 
-  HOSQ_ALWAYS_INLINE auto operator()() noexcept(noexcept(fn())) -> void { fn(); }
+  HOSQ_ALWAYS_INLINE auto operator()() noexcept(noexcept(fn())) -> void;
 };
 
 template <StringLiteral Key, class Fn>
 [[nodiscard]] constexpr auto make_handler(Fn&& fn)
-    -> Handler<Key, std::decay_t<Fn>> {
-  return {std::forward<Fn>(fn)};
-}
+    -> Handler<Key, std::decay_t<Fn>>;
 
-namespace detail {
+// These entry points accept only the Handler tuples constructed by the decoder.
+template <StringLiteral... Keys, class... Fns>
+HOSQ_ALWAYS_INLINE auto match(std::string_view input,
+                              std::tuple<Handler<Keys, Fns>...>& handlers)
+    -> bool;
+
+template <char Terminator, class Commit, StringLiteral... Keys, class... Fns>
+HOSQ_ALWAYS_INLINE auto match_terminated(
+    std::string_view input, std::tuple<Handler<Keys, Fns>...>& handlers,
+    Commit commit) -> bool;
+
+}  // namespace hosq::meta
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::meta::detail {
 
 inline constexpr std::size_t no_index = static_cast<std::size_t>(-1);
 
 struct NoCommit {
-  HOSQ_ALWAYS_INLINE auto operator()(std::size_t) const noexcept -> void {}
+  HOSQ_ALWAYS_INLINE auto operator()(std::size_t) const noexcept -> void;
 };
 
 template <StringLiteral Key, char Terminator>
@@ -71,9 +90,7 @@ struct TerminatedKey {
     return buf;
   }();
 
-  static constexpr auto view() noexcept -> std::string_view {
-    return {value.data(), value.size()};
-  }
+  static constexpr auto view() noexcept -> std::string_view;
 };
 
 // Neither metadata nor candidate sets depend on callable types.
@@ -165,6 +182,44 @@ inline constexpr auto split = []() consteval -> SplitPoint {
 
 template <int Terminator, class Metadata, std::size_t Begin, std::size_t End>
 HOSQ_ALWAYS_INLINE auto find_index(std::string_view input) noexcept
+    -> std::size_t;
+
+template <class Metadata, std::size_t Base = 0, class Commit, class Tuple,
+          std::size_t... I>
+HOSQ_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers,
+                                     Commit& commit, std::index_sequence<I...>)
+    -> bool;
+
+}  // namespace hosq::meta::detail
+
+namespace hosq::meta {
+
+template <StringLiteral Key, class Fn>
+HOSQ_ALWAYS_INLINE auto Handler<Key, Fn>::operator()() noexcept(noexcept(fn()))
+    -> void {
+  fn();
+}
+
+template <StringLiteral Key, class Fn>
+constexpr auto make_handler(Fn&& fn) -> Handler<Key, std::decay_t<Fn>> {
+  return {std::forward<Fn>(fn)};
+}
+
+}  // namespace hosq::meta
+
+namespace hosq::meta::detail {
+
+HOSQ_ALWAYS_INLINE auto NoCommit::operator()(std::size_t) const noexcept
+    -> void {}
+
+template <StringLiteral Key, char Terminator>
+constexpr auto TerminatedKey<Key, Terminator>::view() noexcept
+    -> std::string_view {
+  return {value.data(), value.size()};
+}
+
+template <int Terminator, class Metadata, std::size_t Begin, std::size_t End>
+HOSQ_ALWAYS_INLINE auto find_index(std::string_view input) noexcept
     -> std::size_t {
   using plan = KeyPlan<Metadata, (Terminator >= 0)>;
   if constexpr (!plan::unique || Begin == End) {
@@ -202,7 +257,7 @@ HOSQ_ALWAYS_INLINE auto find_index(std::string_view input) noexcept
   }
 }
 
-template <class Metadata, std::size_t Base = 0, class Commit, class Tuple,
+template <class Metadata, std::size_t Base, class Commit, class Tuple,
           std::size_t... I>
 HOSQ_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers,
                                      Commit& commit, std::index_sequence<I...>)
@@ -223,9 +278,10 @@ HOSQ_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers,
   }
 }
 
-}  // namespace detail
+}  // namespace hosq::meta::detail
 
-// These entry points accept only the Handler tuples constructed by the decoder.
+namespace hosq::meta {
+
 template <StringLiteral... Keys, class... Fns>
 HOSQ_ALWAYS_INLINE auto match(std::string_view input,
                               std::tuple<Handler<Keys, Fns>...>& handlers)

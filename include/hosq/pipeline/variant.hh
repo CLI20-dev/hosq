@@ -9,6 +9,54 @@
 #include "hosq/entry.hh"
 #include "hosq/pipeline/detail/typed_value.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
+namespace hosq::decode::detail {
+
+template <class... Candidates>
+  requires(sizeof...(Candidates) > 0 &&
+           (::hosq::detail::EntryCodecT<Candidates> && ...))
+struct VariantImpl;
+
+}  // namespace hosq::decode::detail
+
+namespace hosq::decode {
+
+/// Try candidate Elem or aggregate schemas in declaration order and return a
+/// std::variant holding the first matching candidate's decoded value.
+template <class... Candidates>
+  requires(sizeof...(Candidates) > 0 &&
+           (::hosq::detail::EntryCodecT<Candidates> && ...))
+inline constexpr auto variant = step<detail::VariantImpl<Candidates...>>;
+
+}  // namespace hosq::decode
+
+namespace hosq::encode::detail {
+
+template <class... Candidates>
+  requires(sizeof...(Candidates) > 0 &&
+           (::hosq::detail::EntryCodecT<Candidates> && ...))
+struct VariantEncodeImpl;
+
+}  // namespace hosq::encode::detail
+
+namespace hosq::encode {
+
+/// Encode the active alternative of a std::variant using its matching
+/// candidate's encoder pipeline.
+template <class... Candidates>
+  requires(sizeof...(Candidates) > 0 &&
+           (::hosq::detail::EntryCodecT<Candidates> && ...))
+inline constexpr auto variant = step<detail::VariantEncodeImpl<Candidates...>>;
+
+}  // namespace hosq::encode
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
 namespace hosq::decode::detail {
 
 constexpr auto is_variant_syntax_error(ErrorCode code) noexcept -> bool {
@@ -126,17 +174,6 @@ struct VariantImpl {
 
 }  // namespace hosq::decode::detail
 
-namespace hosq::decode {
-
-/// Try candidate Elem or aggregate schemas in declaration order and return a
-/// std::variant holding the first matching candidate's decoded value.
-template <class... Candidates>
-  requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::EntryCodecT<Candidates> && ...))
-inline constexpr auto variant = step<detail::VariantImpl<Candidates...>>;
-
-}  // namespace hosq::decode
-
 namespace hosq::encode::detail {
 
 template <class... Candidates>
@@ -165,14 +202,3 @@ struct VariantEncodeImpl {
 };
 
 }  // namespace hosq::encode::detail
-
-namespace hosq::encode {
-
-/// Encode the active alternative of a std::variant using its matching
-/// candidate's encoder pipeline.
-template <class... Candidates>
-  requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::EntryCodecT<Candidates> && ...))
-inline constexpr auto variant = step<detail::VariantEncodeImpl<Candidates...>>;
-
-}  // namespace hosq::encode

@@ -12,6 +12,10 @@
 #include "hosq/pipeline/store.hh"
 #include "hosq/string_literal.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq::detail {
 
 // Entry accepts the same object/array schemas as Decoder. Adapt them through
@@ -92,29 +96,19 @@ struct Entry<Key, Value> {
   Entry() = default;
 
   /// The decoded key, as stored by the key Elem.
-  [[nodiscard]] auto key() const -> const typename key_type::storage_type& {
-    return *key_;
-  }
+  [[nodiscard]] auto key() const -> const typename key_type::storage_type&;
 
-  [[nodiscard]] auto key() -> typename key_type::storage_type& { return *key_; }
+  [[nodiscard]] auto key() -> typename key_type::storage_type&;
 
-  [[nodiscard]] auto operator*() -> typename value_type::storage_type& {
-    return *value_;
-  }
+  [[nodiscard]] auto operator*() -> typename value_type::storage_type&;
 
   [[nodiscard]] auto operator*() const -> const
-      typename value_type::storage_type& {
-    return *value_;
-  }
+      typename value_type::storage_type&;
 
-  [[nodiscard]] auto operator->() -> typename value_type::storage_type* {
-    return &*value_;
-  }
+  [[nodiscard]] auto operator->() -> typename value_type::storage_type*;
 
   [[nodiscard]] auto operator->() const -> const
-      typename value_type::storage_type* {
-    return &*value_;
-  }
+      typename value_type::storage_type*;
 
  private:
   friend struct detail::EntryAccess;
@@ -150,60 +144,22 @@ struct Entry<std::integral_constant<decltype(Key), Key>, Value> {
   static constexpr key_type key_literal = Key;
 
   /// The constant key as a string.
-  [[nodiscard]] static constexpr auto key() -> std::string_view {
-    return key_literal.view();
-  }
+  [[nodiscard]] static constexpr auto key() -> std::string_view;
 
-  [[nodiscard]] auto operator*() -> typename value_type::storage_type& {
-    return *value_;
-  }
+  [[nodiscard]] auto operator*() -> typename value_type::storage_type&;
 
   [[nodiscard]] auto operator*() const -> const
-      typename value_type::storage_type& {
-    return *value_;
-  }
+      typename value_type::storage_type&;
 
-  [[nodiscard]] auto operator->() -> typename value_type::storage_type* {
-    return &*value_;
-  }
+  [[nodiscard]] auto operator->() -> typename value_type::storage_type*;
 
   [[nodiscard]] auto operator->() const -> const
-      typename value_type::storage_type* {
-    return &*value_;
-  }
+      typename value_type::storage_type*;
 
  private:
   friend struct detail::EntryAccess;
   value_type value_{};  // NOLINT
 };
-
-namespace detail {
-
-struct EntryAccess {
-  template <class K, class V>
-  [[nodiscard]] static auto value_elem(Entry<K, V>& e) -> auto& {
-    return e.value_;
-  }
-
-  template <class K, class V>
-  [[nodiscard]] static auto value_elem(const Entry<K, V>& e) -> const auto& {
-    return e.value_;
-  }
-
-  template <class K, class V>
-    requires(!Entry<K, V>::is_const_key)
-  [[nodiscard]] static auto key_elem(Entry<K, V>& e) -> auto& {
-    return e.key_;
-  }
-
-  template <class K, class V>
-    requires(!Entry<K, V>::is_const_key)
-  [[nodiscard]] static auto key_elem(const Entry<K, V>& e) -> const auto& {
-    return e.key_;
-  }
-};
-
-}  // namespace detail
 
 /**
  * @brief Prevents Entry from being decomposed as an aggregate schema.
@@ -223,3 +179,124 @@ template <detail::EntryT T>
 constexpr auto as_tuple(const T&) = delete;
 
 }  // namespace hosq
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::detail {
+
+struct EntryAccess {
+  template <class K, class V>
+  [[nodiscard]] static auto value_elem(Entry<K, V>& e) -> auto&;
+
+  template <class K, class V>
+  [[nodiscard]] static auto value_elem(const Entry<K, V>& e) -> const auto&;
+
+  template <class K, class V>
+    requires(!Entry<K, V>::is_const_key)
+  [[nodiscard]] static auto key_elem(Entry<K, V>& e) -> auto&;
+
+  template <class K, class V>
+    requires(!Entry<K, V>::is_const_key)
+  [[nodiscard]] static auto key_elem(const Entry<K, V>& e) -> const auto&;
+};
+
+}  // namespace hosq::detail
+
+namespace hosq {
+
+template <detail::EntryCodecT Key, detail::EntryCodecT Value>
+inline auto Entry<Key, Value>::key() const -> const
+    typename key_type::storage_type& {
+  return *key_;
+}
+
+template <detail::EntryCodecT Key, detail::EntryCodecT Value>
+inline auto Entry<Key, Value>::key() -> typename key_type::storage_type& {
+  return *key_;
+}
+
+template <detail::EntryCodecT Key, detail::EntryCodecT Value>
+inline auto Entry<Key, Value>::operator*() ->
+    typename value_type::storage_type& {
+  return *value_;
+}
+
+template <detail::EntryCodecT Key, detail::EntryCodecT Value>
+inline auto Entry<Key, Value>::operator*() const -> const
+    typename value_type::storage_type& {
+  return *value_;
+}
+
+template <detail::EntryCodecT Key, detail::EntryCodecT Value>
+inline auto Entry<Key, Value>::operator->() ->
+    typename value_type::storage_type* {
+  return &*value_;
+}
+
+template <detail::EntryCodecT Key, detail::EntryCodecT Value>
+inline auto Entry<Key, Value>::operator->() const -> const
+    typename value_type::storage_type* {
+  return &*value_;
+}
+
+template <StringLiteral Key, detail::EntryCodecT Value>
+constexpr auto Entry<std::integral_constant<decltype(Key), Key>, Value>::key()
+    -> std::string_view {
+  return key_literal.view();
+}
+
+template <StringLiteral Key, detail::EntryCodecT Value>
+inline auto Entry<std::integral_constant<decltype(Key), Key>, Value>::operator*()
+    -> typename value_type::storage_type& {
+  return *value_;
+}
+
+template <StringLiteral Key, detail::EntryCodecT Value>
+inline auto Entry<std::integral_constant<decltype(Key), Key>, Value>::operator*()
+    const -> const typename value_type::storage_type& {
+  return *value_;
+}
+
+template <StringLiteral Key, detail::EntryCodecT Value>
+inline auto
+Entry<std::integral_constant<decltype(Key), Key>, Value>::operator->() ->
+    typename value_type::storage_type* {
+  return &*value_;
+}
+
+template <StringLiteral Key, detail::EntryCodecT Value>
+inline auto
+Entry<std::integral_constant<decltype(Key), Key>, Value>::operator->() const
+    -> const typename value_type::storage_type* {
+  return &*value_;
+}
+
+}  // namespace hosq
+
+namespace hosq::detail {
+
+template <class K, class V>
+auto EntryAccess::value_elem(Entry<K, V>& e) -> auto& {
+  return e.value_;
+}
+
+template <class K, class V>
+auto EntryAccess::value_elem(const Entry<K, V>& e) -> const auto& {
+  return e.value_;
+}
+
+template <class K, class V>
+  requires(!Entry<K, V>::is_const_key)
+auto EntryAccess::key_elem(Entry<K, V>& e) -> auto& {
+  return e.key_;
+}
+
+template <class K, class V>
+  requires(!Entry<K, V>::is_const_key)
+auto EntryAccess::key_elem(const Entry<K, V>& e) -> const auto& {
+  return e.key_;
+}
+
+}  // namespace hosq::detail
