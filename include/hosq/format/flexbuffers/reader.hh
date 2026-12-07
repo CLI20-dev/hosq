@@ -48,7 +48,7 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
     bool key_phase = true;
   };
 
-  struct ReaderState : ::hosq::detail::DynamicNativeStateStorage {
+  struct state_type : ::hosq::detail::DynamicNativeStateStorage {
     using Frames = ::hosq::detail::FrameStack<Frame, MaxDepth, Storage>;
     Frames flex_frames;
 
@@ -64,8 +64,6 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
 
     void rollback(Checkpoint c);
   };
-
-  using state_type = ReaderState;
 
   void reset(state_type& s, input_type input) const;
 
@@ -263,13 +261,13 @@ inline auto read_string_at(const unsigned char* base, std::size_t pos,
 namespace hosq::flexbuffers {
 
 template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::ReaderState::checkpoint() const
+inline auto Reader<MaxDepth, Storage>::state_type::checkpoint() const
     -> Checkpoint {
   return {pos, started, flex_frames, token, scalar};
 }
 
 template <std::size_t MaxDepth, FrameStorage Storage>
-inline void Reader<MaxDepth, Storage>::ReaderState::rollback(Checkpoint c) {
+inline void Reader<MaxDepth, Storage>::state_type::rollback(Checkpoint c) {
   pos = c.pos;
   started = c.started;
   flex_frames = std::move(c.flex_frames);

@@ -28,6 +28,16 @@ namespace {
 using namespace hosq;
 namespace t = hosq::types;
 
+template <class RollbackArg>
+struct CheckpointState {
+  [[nodiscard]] auto checkpoint() const -> int;
+  void rollback(RollbackArg);
+};
+
+static_assert(ReaderStateConcept<CheckpointState<int>>);
+static_assert(ReaderStateConcept<CheckpointState<const int&>>);
+static_assert(!ReaderStateConcept<CheckpointState<int&&>>);
+
 using Id = t::Variant<t::String, t::Int64>;
 static_assert(
     std::same_as<Id::storage_type, std::variant<std::string, std::int64_t>>);

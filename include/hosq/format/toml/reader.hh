@@ -141,7 +141,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
  public:
   using detail::NativeReaderAccess::read_semantic;
 
-  struct ReaderState : detail::DynamicNativeStateStorage {
+  struct state_type : detail::DynamicNativeStateStorage {
     std::vector<Node> nodes;
     std::vector<Container> containers;
     std::vector<Member> members;
@@ -177,8 +177,6 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
 
     void rollback(Checkpoint c);
   };
-
-  using state_type = ReaderState;
 
   void reset(state_type& s, input_type in) const;
 
@@ -702,25 +700,25 @@ inline auto Reader<MaxDepth>::KeyPath::back() const -> const KeyPart& {
 }
 
 template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::ReaderState::container(std::size_t node)
+inline auto Reader<MaxDepth>::state_type::container(std::size_t node)
     -> Container& {
   return containers[nodes[node].payload];
 }
 
 template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::ReaderState::container(std::size_t node) const
+inline auto Reader<MaxDepth>::state_type::container(std::size_t node) const
     -> const Container& {
   return containers[nodes[node].payload];
 }
 
 template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::ReaderState::member_data(std::size_t node) const
+inline auto Reader<MaxDepth>::state_type::member_data(std::size_t node) const
     -> const Member& {
   return members[nodes[node].payload];
 }
 
 template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::ReaderState::checkpoint() const -> Checkpoint {
+inline auto Reader<MaxDepth>::state_type::checkpoint() const -> Checkpoint {
   return {.cursor = cursor,
           .current = current,
           .pos = pos,
@@ -730,7 +728,7 @@ inline auto Reader<MaxDepth>::ReaderState::checkpoint() const -> Checkpoint {
 }
 
 template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::ReaderState::rollback(Checkpoint c) {
+inline void Reader<MaxDepth>::state_type::rollback(Checkpoint c) {
   cursor = c.cursor;
   current = c.current;
   pos = c.pos;
