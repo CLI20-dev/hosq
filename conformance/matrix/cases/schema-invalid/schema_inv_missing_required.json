@@ -1,0 +1,16 @@
+{
+  "id": "schema_inv_missing_required",
+  "target_case": "core_field_presence",
+  "error": "missing required member",
+  "description": "The second object lacks its required id after the first object supplies one.",
+  "data": {
+    "users": [
+      {
+        "id": 1
+      },
+      {
+        "name": "guest"
+      }
+    ]
+  }
+}

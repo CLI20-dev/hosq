@@ -4,7 +4,7 @@ This directory is intentionally separate from `tests/` (which holds fast, self-c
 
 | Format | External Suite / Reference | Script |
 |---|---|---|
-| **All 7 Formats (Schema Matrix)** | Checked-in per-case C++ headers and wire inputs → HOSQ Read → Write → independent Python reference validation | `gen_matrix.py`, `check_matrix.py` |
+| **All 7 Formats (Schema and DOM Matrix)** | Checked-in per-case C++ headers and wire inputs → HOSQ Read → Write → independent Python reference validation | `gen_matrix.py`, `check_matrix.py` |
 | **JSON** | `nst/JSONTestSuite/test_parsing`, including implementation-defined inputs | `tests/json_corpus/check.py` |
 | **TOML 1.0** | `toml-lang/toml-test` 1.0 manifest, valid values and invalid syntax | `tests/support/check_toml_conformance.py` |
 | **MessagePack** | Every upstream wire encoding in `kawanet/msgpack-test-suite`, decoded against Python `msgpack` | `check_msgpack.py` |
@@ -35,7 +35,7 @@ every marked invalid input.
 
 Add one source file per case, using its ID as the filename stem:
 
-- `matrix/cases/valid/<id>.json` holds a schema and a value to round-trip.
+- `matrix/cases/valid/<id>.json` holds a schema and an input value. Fields may specify `"presence": "required"`, `"optional"` (the default), or `"default"` with an explicit `default` value. Set `typed_expected` when the schema transforms the input, such as by supplying missing defaults.
 - `matrix/cases/schema-invalid/<id>.json` holds a value and the `target_case` whose schema must reject it.
 - `matrix/cases/wire-invalid/<format>/<id>.<format>` holds the exact bytes to reject. Edit the malformed text or binary directly. For a pinned upstream input, use `<id>.source.json` to identify the original file or BSON corpus entry. The generator copies its bytes into the fixture for that format.
 
@@ -47,7 +47,14 @@ nix run .#generate-cases
 
 Commit the resulting `matrix/generated/` changes with the source change. Each case has its own directory containing `case.hh`, `case.json` (the expected values or rejection and provenance), and `input.<format>` for each applicable format. Binary inputs are stored as raw bytes. Schema-invalid headers use the target case’s schema. Wire-invalid headers select the reader for syntax validation.
 
-The matrix runner compiles these headers and reads the checked-in inputs directly. To verify reproducibility independently of the tests, generate into an empty directory with `nix run .#generate-cases -- --output-dir <directory>` and compare it with `conformance/matrix/generated/`.
+The matrix runner compiles these headers and reads the checked-in inputs directly.
+Each valid input also passes through `hosq::parse<Reader>(dom, input)` with a bare
+`hosq::Dom`. An independent decoder checks its serialized value against the
+original input. Schema-invalid inputs round-trip through the DOM, while malformed
+wire inputs must fail both the wire validator and DOM parse. The DOM represents
+objects with string keys, so cases with non-string keys must fail DOM parse even
+when a typed mapping accepts them.
+ To verify reproducibility independently of the tests, generate into an empty directory with `nix run .#generate-cases -- --output-dir <directory>` and compare it with `conformance/matrix/generated/`.
 
 ## Running via Nix
 
