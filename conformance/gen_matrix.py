@@ -155,11 +155,11 @@ def write_case(root: pathlib.Path, kind: str, case: dict) -> None:
         reader = "FastReader" if fmt == "json" else "Reader"
         headers.extend([f'#include "hosq/format/{fmt}/reader.hh"', "", f"namespace matrix_cases::{cid} {{",
                         f"using Reader = hosq::{fmt}::{reader}<>;"])
-        inputs = {fmt: bytes.fromhex(case["hex"])}
+        inputs = {fmt: case["wire_bytes"]}
     headers.append(f"}}  // namespace matrix_cases::{cid}")
     (folder / "case.hh").write_text("\n".join(headers) + "\n", encoding="utf-8")
     metadata = {"kind": kind, **case}
-    metadata.pop("hex", None)
+    metadata.pop("wire_bytes", None)
     (folder / "case.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     for fmt, payload in inputs.items():
         (folder / f"input.{fmt}").write_bytes(payload)
