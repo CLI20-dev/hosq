@@ -507,8 +507,8 @@ auto visit_validated_value(R& reader, typename R::state_type& state,
   auto&& visitor = std::forward<Visitor>(visitor_arg);
   if (::hosq::detail::reader_error(reader, state)) return false;
   if constexpr (FastDomReaderState<typename R::state_type>) {
-    return visit_validated_fast<AllowDuplicateKeys>(
-        reader, state, visitor, max_depth);
+    return visit_validated_fast<AllowDuplicateKeys>(reader, state, visitor,
+                                                    max_depth);
   }
 
   struct Frame {
@@ -524,8 +524,7 @@ auto visit_validated_value(R& reader, typename R::state_type& state,
     auto add_key(std::string_view text) -> bool {
       constexpr std::size_t linear_limit = 8;
       if (small.size() < linear_limit) {
-        if (std::ranges::find(small, text) != small.end())
-          return false;
+        if (std::ranges::find(small, text) != small.end()) return false;
         name = small.emplace_back(text);
         return true;
       }
@@ -651,8 +650,8 @@ auto visit_validated_value(R& reader, typename R::state_type& state,
 }
 
 template <bool TrackPath, ReaderConcept R, class Visitor>
-auto validate_value(R& reader, typename R::state_type& state, Visitor&& visitor_arg,
-                    std::size_t max_depth = 128) -> bool {
+auto validate_value(R& reader, typename R::state_type& state,
+                    Visitor&& visitor_arg, std::size_t max_depth = 128) -> bool {
   auto&& visitor = std::forward<Visitor>(visitor_arg);
   ErrorPath path;
   return visit_validated_value(

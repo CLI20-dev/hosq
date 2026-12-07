@@ -112,7 +112,7 @@ inline auto first_special_byte(uint8x16_t flags) -> std::size_t {
 #elif defined(__SSE2__)
 inline auto scan_plain_block(const char* input) -> std::uint32_t {
   __m128i bytes;
-      std::memcpy(&bytes, input, sizeof(bytes));
+  std::memcpy(&bytes, input, sizeof(bytes));
   // Printable ASCII is [0x20, 0x7e]. In signed int8, bytes < 0x20 (includes
   // negative >= 0x80) or == 0x7f need escaping/validation.
   const auto low_or_non_ascii = _mm_cmplt_epi8(bytes, _mm_set1_epi8(0x20));
@@ -126,7 +126,7 @@ inline auto scan_plain_block(const char* input) -> std::uint32_t {
 
 inline auto scan_plain_utf8_block(const char* input) -> std::uint32_t {
   __m128i bytes;
-      std::memcpy(&bytes, input, sizeof(bytes));
+  std::memcpy(&bytes, input, sizeof(bytes));
   const auto zero = _mm_setzero_si128();
   const auto c0 = _mm_andnot_si128(_mm_cmpgt_epi8(zero, bytes),
                                    _mm_cmplt_epi8(bytes, _mm_set1_epi8(0x20)));
@@ -140,7 +140,7 @@ inline auto scan_plain_utf8_block(const char* input) -> std::uint32_t {
 
 inline auto copy_record_block(char* output, const char* input) -> std::uint32_t {
   __m128i bytes;
-      std::memcpy(&bytes, input, sizeof(bytes));
+  std::memcpy(&bytes, input, sizeof(bytes));
   const auto low_or_non_ascii = _mm_cmplt_epi8(bytes, _mm_set1_epi8(0x20));
   const auto del = _mm_cmpeq_epi8(bytes, _mm_set1_epi8(0x7f));
   const auto quote = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('"'));
@@ -604,7 +604,8 @@ inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room
       static_cast<unsigned char>(tail.front()) >= 0x80) {
     const auto certified =
         ::hosq::detail::copy_utf8_interval_prefix<true>(tail, out);
-    const auto rest = tail.substr(certified);
+    auto rest = tail;
+    rest.remove_prefix(certified);
     const auto done =
         certified + (rest.size() >= 128 ? ::hosq::detail::copy_plain_utf8_prefix(
                                               rest, out + certified)

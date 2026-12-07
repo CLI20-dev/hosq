@@ -56,7 +56,7 @@ void check_arrays() {
           values.push_back(std::numeric_limits<T>::denorm_min());
           break;
         default:
-          values.push_back(static_cast<T>(int(i) - 127) / 7);
+          values.push_back(static_cast<T>(static_cast<int>(i) - 127) / 7);
           break;
       }
     }

@@ -227,8 +227,7 @@ inline auto valid_utf8_blocks(std::string_view input,
   // the original span. Staggered loads remove a loop-carried shift chain.
   for (; i < aligned_end; i += 16) {
     const auto block = vld1q_u8(begin + i);
-    if constexpr (Copy)
-      vst1q_u8(::hosq::detail::byte_data(output + i), block);
+    if constexpr (Copy) vst1q_u8(::hosq::detail::byte_data(output + i), block);
     check(block, vld1q_u8(begin + i - 1), vld1q_u8(begin + i - 2),
           vld1q_u8(begin + i - 3));
     if constexpr (PlainText) errors = vorrq_u8(errors, text_special(block));
@@ -462,7 +461,8 @@ inline auto copy_valid_long_binary_utf8(std::string_view input,
     vst1q_u8(dst + 48, d);
   }
   if (input.size() - i >= 128)
-    i += copy_utf8_interval_prefix(std::string_view(input.data() + i, input.size() - i), output + i);
+    i += copy_utf8_interval_prefix(
+        std::string_view(input.data() + i, input.size() - i), output + i);
   const auto tail = std::string_view(input.data() + i, input.size() - i);
   if (tail.empty()) return true;
   if (tail.size() < 16) {
@@ -735,7 +735,8 @@ inline auto valid_binary_owned_utf8(std::string_view input) -> bool;
     std::memcpy(output + i + 32, &hi, sizeof(hi));
   }
   if (input.size() - i >= 128)
-    i += copy_utf8_interval_prefix_x86<false>(std::string_view(input.data() + i, input.size() - i), output + i);
+    i += copy_utf8_interval_prefix_x86<false>(
+        std::string_view(input.data() + i, input.size() - i), output + i);
   const auto rest = std::string_view(input.data() + i, input.size() - i);
   if (rest.empty()) return true;
   if (rest.size() < 64) {
@@ -813,8 +814,7 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
 #if defined(__aarch64__) && defined(__ARM_NEON)
     if constexpr (Vectorize) {
       while (input.size() - i >= 64) {
-        const auto* bytes =
-            ::hosq::detail::byte_data(input.data() + i);
+        const auto* bytes = ::hosq::detail::byte_data(input.data() + i);
         unsigned char high = 0;
         for (std::size_t j = 0; j < 16; ++j) {
           const auto combined = static_cast<unsigned char>(
@@ -831,7 +831,7 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
     if constexpr (Vectorize && BinaryReader) {
       if (input.size() >= 64 && cpu_supports_avx2()) {
         __m128i first;
-      std::memcpy(&first, input.data(), sizeof(first));
+        std::memcpy(&first, input.data(), sizeof(first));
         if (_mm_movemask_epi8(first) != 0) {
           return valid_utf8_blocks_x86(input) ? input.size()
                                               : invalid_utf8_impl<false>(input);
@@ -859,14 +859,16 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
 #if defined(__aarch64__) && defined(__ARM_NEON)
     if constexpr (Vectorize) {
       if (!std::is_constant_evaluated() && input.size() - start >= 64)
-        return start + invalid_utf8_multibyte(std::string_view(input.data() + start, input.size() - start));
+        return start + invalid_utf8_multibyte(std::string_view(
+                           input.data() + start, input.size() - start));
     }
 #endif
 #if HOSQ_X86_AVX2_AVAILABLE
     if constexpr (Vectorize) {
       if (!std::is_constant_evaluated() && input.size() - start >= 64 &&
           cpu_supports_avx2()) {
-        const auto rest = std::string_view(input.data() + start, input.size() - start);
+        const auto rest =
+            std::string_view(input.data() + start, input.size() - start);
         if (valid_utf8_blocks_x86(rest)) return input.size();
         return start + invalid_utf8_impl<false>(rest);
       }
@@ -927,7 +929,8 @@ constexpr auto invalid_utf8_offset(std::string_view input) -> std::size_t {
 [[gnu::noinline]] inline auto invalid_long_binary_utf8_offset(
     std::string_view input) -> std::size_t {
   const auto i = binary_ascii_prefix(input);
-  return i + invalid_utf8_impl<true, true>(std::string_view(input.data() + i, input.size() - i));
+  return i + invalid_utf8_impl<true, true>(
+                 std::string_view(input.data() + i, input.size() - i));
 }
 #endif
 

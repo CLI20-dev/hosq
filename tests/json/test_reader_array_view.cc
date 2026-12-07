@@ -56,10 +56,7 @@ using CustomDecodeReader = InstrumentedReader<CustomDecodeTag>;
 template <class Reader, class Storage, TryPhase Phase>
 void resolve_fast_scalar(const DecodeContext<Storage, Reader, Phase>& ctx) {
   using Base = json::FastReader<128, Reader::padding>;
-  auto& reader = const_cast<Base&>(static_cast<const Base&>(ctx.reader()));
-  auto& state = const_cast<typename Base::state_type&>(ctx.reader_state());
-  const DecodeContext<void, Base> canonical{reader, state};
-  (void)ext::ScanScalar<Base>::resolved(canonical);
+  (void)ext::ScanScalar<Base>::resolved(ctx.reader(), ctx.reader_state());
 }
 
 template <class Reader>

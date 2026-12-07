@@ -89,7 +89,9 @@ struct ObservedValue {
   ~ObservedValue() = default;
   ObservedValue(const ObservedValue&) = delete;
   auto operator=(const ObservedValue&) -> ObservedValue& = delete;
-  ObservedValue(ObservedValue&& other) noexcept : text(std::move(other.text)), moves(other.moves + 1) {}
+
+  ObservedValue(ObservedValue&& other) noexcept
+      : text(std::move(other.text)), moves(other.moves + 1) {}
 
   auto operator=(ObservedValue&& other) noexcept -> ObservedValue& {
     text = std::move(other.text);

@@ -33,10 +33,7 @@ struct ScanScalar<view_specialization_test::OrdinaryReader<P>> {
       const DecodeContext<S, view_specialization_test::OrdinaryReader<P>, Phase>&
           ctx) const -> ScalarView {
     using Base = json::FastReader<128, P>;
-    auto& r = const_cast<Base&>(static_cast<const Base&>(ctx.reader()));
-    auto& s = const_cast<typename Base::state_type&>(ctx.reader_state());
-    const DecodeContext<void, Base> base{r, s};
-    return ScanScalar<Base>::resolved(base);
+    return ScanScalar<Base>::resolved(ctx.reader(), ctx.reader_state());
   }
 };
 
@@ -47,10 +44,7 @@ struct ScanScalar<view_specialization_test::CustomNumberReader> {
       const DecodeContext<S, view_specialization_test::CustomNumberReader,
                           Phase>& ctx) const -> ScalarView {
     using Base = json::FastReader<>;
-    auto& r = const_cast<Base&>(static_cast<const Base&>(ctx.reader()));
-    auto& s = const_cast<typename Base::state_type&>(ctx.reader_state());
-    const DecodeContext<void, Base> base{r, s};
-    return ScanScalar<Base>::resolved(base);
+    return ScanScalar<Base>::resolved(ctx.reader(), ctx.reader_state());
   }
 };
 

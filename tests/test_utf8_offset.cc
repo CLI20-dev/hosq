@@ -19,25 +19,26 @@ TEST(Utf8Offset, UnicodeRangesAndFirstErrorsAcrossBlockBoundaries) {
   };
 
   constexpr auto ok = std::string_view::npos;
-  const auto examples = std::to_array<Example>({{.bytes = "\xc2\x80", .first_error = ok},
-                           {.bytes = "\xdf\xbf", .first_error = ok},
-                           {.bytes = "\xe0\xa0\x80", .first_error = ok},
-                           {.bytes = "\xed\x9f\xbf", .first_error = ok},
-                           {.bytes = "\xf0\x90\x80\x80", .first_error = ok},
-                           {.bytes = "\xf4\x8f\xbf\xbf", .first_error = ok},
-                           {.bytes = "\xc0\x80", .first_error = 0},
-                           {.bytes = "\xff", .first_error = 0},
-                           {.bytes = "\xe0\x9f\xbf", .first_error = 0},
-                           {.bytes = "\xed\xa0\x80", .first_error = 0},
-                           {.bytes = "\xf0\x8f\xbf\xbf", .first_error = 0},
-                           {.bytes = "\xf4\x90\x80\x80", .first_error = 0},
-                           {.bytes = "\xf5\x80\x80\x80", .first_error = 0},
-                           {.bytes = "\x80", .first_error = 0},
-                           {.bytes = "\xc2!", .first_error = 1},
-                           {.bytes = "\xe1\x80!", .first_error = 2},
-                           {.bytes = "\xf1\x80\x80!", .first_error = 3},
-                           {.bytes = "\xe0\x80!", .first_error = 2},
-                           {.bytes = "\xf4\xa0\x80!", .first_error = 3}});
+  const auto examples =
+      std::to_array<Example>({{.bytes = "\xc2\x80", .first_error = ok},
+                              {.bytes = "\xdf\xbf", .first_error = ok},
+                              {.bytes = "\xe0\xa0\x80", .first_error = ok},
+                              {.bytes = "\xed\x9f\xbf", .first_error = ok},
+                              {.bytes = "\xf0\x90\x80\x80", .first_error = ok},
+                              {.bytes = "\xf4\x8f\xbf\xbf", .first_error = ok},
+                              {.bytes = "\xc0\x80", .first_error = 0},
+                              {.bytes = "\xff", .first_error = 0},
+                              {.bytes = "\xe0\x9f\xbf", .first_error = 0},
+                              {.bytes = "\xed\xa0\x80", .first_error = 0},
+                              {.bytes = "\xf0\x8f\xbf\xbf", .first_error = 0},
+                              {.bytes = "\xf4\x90\x80\x80", .first_error = 0},
+                              {.bytes = "\xf5\x80\x80\x80", .first_error = 0},
+                              {.bytes = "\x80", .first_error = 0},
+                              {.bytes = "\xc2!", .first_error = 1},
+                              {.bytes = "\xe1\x80!", .first_error = 2},
+                              {.bytes = "\xf1\x80\x80!", .first_error = 3},
+                              {.bytes = "\xe0\x80!", .first_error = 2},
+                              {.bytes = "\xf4\xa0\x80!", .first_error = 3}});
   for (std::size_t offset = 48; offset < 112; ++offset) {
     for (const auto& e : examples)
       for (const auto suffix : {41, 97}) {

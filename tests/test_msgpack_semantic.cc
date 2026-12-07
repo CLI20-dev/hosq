@@ -213,11 +213,11 @@ TEST(MessagePackReader, LargeTypedArrayHasSameValuesAndTypeErrors) {
             EC::type_mismatch);
 }
 
-std::vector<int> observed_mp_array_values;
-
 struct ObserveMsgpackArrayValue {
+  static inline std::vector<int> values;
+
   auto operator()(int x) const -> int {
-    observed_mp_array_values.push_back(x);
+    ObserveMsgpackArrayValue::values.push_back(x);
     return x;
   }
 };
@@ -260,11 +260,11 @@ TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
     ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(typed, input + footer));
     EXPECT_EQ(*typed.values, expected);
     Custom custom;
-    observed_mp_array_values.clear();
+    ObserveMsgpackArrayValue::values.clear();
     ASSERT_FALSE(
         decode_document_into<msgpack::Reader<>>(custom, input + footer));
     EXPECT_EQ(*custom.values, expected);
-    EXPECT_EQ(observed_mp_array_values, expected);
+    EXPECT_EQ(ObserveMsgpackArrayValue::values, expected);
   }
   for (const auto& [element, code] : {
            std::pair{msgpack_octets({0xc3}), EC::type_mismatch},
@@ -426,28 +426,31 @@ TEST(MessagePackSemantic, TimestampChoosesSmallestExactWireFormat) {
   };
 
   const std::vector<Case> cases{
-      {{.seconds = 0, .nanoseconds = 0},
-       msgpack_octets({0xd6, 0xff, 0, 0, 0, 0})},
-      {{.seconds = 0xffffffffLL, .nanoseconds = 0},
-       msgpack_octets({0xd6, 0xff, 0xff, 0xff, 0xff, 0xff})},
-      {{.seconds = 0x100000000LL, .nanoseconds = 0},
-       msgpack_octets({0xd7, 0xff, 0, 0, 0, 1, 0, 0, 0, 0})},
-      {{.seconds = 0, .nanoseconds = 1},
-       msgpack_octets({0xd7, 0xff, 0, 0, 0, 4, 0, 0, 0, 0})},
-      {{.seconds = 0x3ffffffffLL, .nanoseconds = 999999999},
-       msgpack_octets(
+      {.value = {.seconds = 0, .nanoseconds = 0},
+       .wire = msgpack_octets({0xd6, 0xff, 0, 0, 0, 0})},
+      {.value = {.seconds = 0xffffffffLL, .nanoseconds = 0},
+       .wire = msgpack_octets({0xd6, 0xff, 0xff, 0xff, 0xff, 0xff})},
+      {.value = {.seconds = 0x100000000LL, .nanoseconds = 0},
+       .wire = msgpack_octets({0xd7, 0xff, 0, 0, 0, 1, 0, 0, 0, 0})},
+      {.value = {.seconds = 0, .nanoseconds = 1},
+       .wire = msgpack_octets({0xd7, 0xff, 0, 0, 0, 4, 0, 0, 0, 0})},
+      {.value = {.seconds = 0x3ffffffffLL, .nanoseconds = 999999999},
+       .wire = msgpack_octets(
            {0xd7, 0xff, 0xee, 0x6b, 0x27, 0xff, 0xff, 0xff, 0xff, 0xff})},
-      {{.seconds = 0x400000000LL, .nanoseconds = 0},
-       msgpack_octets({0xc7, 12, 0xff, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0})},
-      {{.seconds = -1, .nanoseconds = 999999999},
-       msgpack_octets({0xc7, 12, 0xff, 0x3b, 0x9a, 0xc9, 0xff, 0xff, 0xff, 0xff,
-                       0xff, 0xff, 0xff, 0xff, 0xff})},
-      {{.seconds = std::numeric_limits<std::int64_t>::min(), .nanoseconds = 0},
-       msgpack_octets({0xc7, 12, 0xff, 0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0})},
-      {{.seconds = std::numeric_limits<std::int64_t>::max(),
-        .nanoseconds = 999999999},
-       msgpack_octets({0xc7, 12, 0xff, 0x3b, 0x9a, 0xc9, 0xff, 0x7f, 0xff, 0xff,
-                       0xff, 0xff, 0xff, 0xff, 0xff})},
+      {.value = {.seconds = 0x400000000LL, .nanoseconds = 0},
+       .wire =
+           msgpack_octets({0xc7, 12, 0xff, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0})},
+      {.value = {.seconds = -1, .nanoseconds = 999999999},
+       .wire = msgpack_octets({0xc7, 12, 0xff, 0x3b, 0x9a, 0xc9, 0xff, 0xff,
+                               0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})},
+      {.value = {.seconds = std::numeric_limits<std::int64_t>::min(),
+                 .nanoseconds = 0},
+       .wire = msgpack_octets(
+           {0xc7, 12, 0xff, 0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0})},
+      {.value = {.seconds = std::numeric_limits<std::int64_t>::max(),
+                 .nanoseconds = 999999999},
+       .wire = msgpack_octets({0xc7, 12, 0xff, 0x3b, 0x9a, 0xc9, 0xff, 0x7f,
+                               0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})},
   };
   for (const auto& test : cases) {
     std::string output;

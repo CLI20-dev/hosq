@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+
 #include "hosq/detail/byte_data.hh"
 
 namespace hosq {

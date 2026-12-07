@@ -250,7 +250,12 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
     const char* const first_key = cur;
     if (!std::apply(
             [&](const auto&... field) -> auto {
-              return ((cur = append_record_field(cur, extra, field)) && ...);
+              auto append = [&](const auto& item)
+                                HOSQ_ALWAYS_INLINE_ATTR -> bool {
+                cur = append_record_field(cur, extra, item);
+                return cur != nullptr;
+              };
+              return (append(field) && ...);
             },
             ::hosq::detail::as_tuple(row)))
       return nullptr;

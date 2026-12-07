@@ -156,6 +156,8 @@ TEST(ReaderDispatch, ValidMalformedAndTruncatedStreamsPreserveBehavior) {
 }
 
 TEST(ReaderDispatch, DeterministicMalformedInputsPreserveBehavior) {
+  // Fixed seed keeps this regression corpus reproducible.
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 random(20260906);
   constexpr std::string_view alphabet = "{}[],:\"\\ 0129.e-+truefalsnux\n";
   for (int i = 0; i < 1000; ++i) {

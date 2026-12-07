@@ -205,6 +205,8 @@ struct WriterWithErrorOverride : msgpack::Writer<> {
   using msgpack::Writer<>::Writer;
   mutable int error_calls = 0;
 
+  // This test exercises dispatch to a deliberately hidden base method.
+  // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
   auto error() const -> Error {
     ++error_calls;
     return {.code = EC::validation_failed,
@@ -218,6 +220,8 @@ struct WriterWithReportOverride : msgpack::Writer<> {
   int report_calls = 0;
   Error reported = Error::ok();
 
+  // This test exercises dispatch to a deliberately hidden base method.
+  // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
   void report_error(Error error) {
     ++report_calls;
     reported = std::move(error);

@@ -313,13 +313,17 @@ auto scalar_string_end(const char* p, const char* end) -> const char* {
 }
 
 TEST(ReaderNumberView, BlockStringScanMatchesScalarAtEveryBoundary) {
+  // Fixed seed keeps this regression corpus reproducible.
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 random(20260907);
   for (int offset = 0; offset < 32; ++offset) {
     for (int length = 0; length < 129; ++length) {
       std::string buffer(offset, 'x');
       for (int i = 0; i < length; ++i) {
         unsigned n = random() % 16;
-        buffer += n == 0 ? '"' : n == 1 ? '\\' : char(random() % 256);
+        buffer += n == 0   ? '"'
+                  : n == 1 ? '\\'
+                           : static_cast<char>(random() % 256);
       }
       const char* begin = buffer.data() + offset;
       const char* end = buffer.data() + buffer.size();
@@ -345,6 +349,8 @@ void compare_integer_parser(std::string_view input) {
 }
 
 TEST(ReaderNumberView, GroupedIntegerParserMatchesFromChars) {
+  // Fixed seed keeps this regression corpus reproducible.
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937_64 random(20260908);
   for (int i = 0; i < 10000; ++i) {
     std::string number = std::to_string(random());
@@ -369,7 +375,7 @@ TEST(ReaderNumberView, GroupedIntegerParserMatchesFromChars) {
   for (int position = 0; position < 8; ++position) {
     for (int byte = 0; byte < 256; ++byte) {
       std::string number = "12345678";
-      number[position] = char(byte);
+      number[position] = static_cast<char>(byte);
       compare_integer_parser<uint64_t>(number);
       compare_integer_parser<int32_t>(number);
     }

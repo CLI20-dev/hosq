@@ -1,12 +1,12 @@
 #pragma once
 
-#include <functional>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <span>
 #include <string>
@@ -42,6 +42,7 @@ class SemanticWriter {
   friend Derived;
   template <class, std::size_t, bool>
   friend class BufferedBinaryWriter;
+
   explicit SemanticWriter(std::string& output) : output_(output) {
     (void)room(0);
   }
@@ -138,8 +139,9 @@ class SemanticWriter {
       -> bool {
     if (value.empty() || output_.empty()) return false;
     const auto* base = output_.data();
-    const std::less<const void*> before;
-    return !before(value.data(), base) && before(value.data(), base + output_.size());
+    const std::less<> before;
+    return !before(value.data(), base) &&
+           before(value.data(), base + output_.size());
   }
 
   auto append(std::string_view bytes) -> bool {
@@ -230,8 +232,8 @@ class SemanticWriter {
 // Deduction also accepts concrete writers derived from SemanticWriter, keeping
 // their diagnostic access internal without adding a public accessor.
 template <class Derived, std::size_t MaxOutput>
-auto semantic_writer_base(
-    const SemanticWriter<Derived, MaxOutput>& writer [[clang::lifetimebound]]) noexcept
+auto semantic_writer_base(const SemanticWriter<Derived, MaxOutput>& writer
+                          [[clang::lifetimebound]]) noexcept
     -> const SemanticWriter<Derived, MaxOutput>& {
   return writer;
 }

@@ -213,7 +213,7 @@ struct DeferredDomData : DomData {
         const CompactRange r{
             .offset = static_cast<std::uint32_t>(root_tok.offset - 1),
             .length = static_cast<std::uint32_t>(raw.size() + 2)};
-        tape.push_back({r, 1});
+        tape.push_back({.range = r, .next = 1});
         root.range = r;
         state.current = {root_tok.offset, raw.size(), TokenType::Scalar,
                          kStrCtx};
@@ -229,7 +229,7 @@ struct DeferredDomData : DomData {
         const CompactRange r{
             .offset = static_cast<std::uint32_t>(root_tok.offset),
             .length = static_cast<std::uint32_t>(len)};
-        tape.push_back({r, 1});
+        tape.push_back({.range = r, .next = 1});
         root.range = r;
         state.current = {root_tok.offset, len, TokenType::Scalar, kLitCtx};
         state.pos = p;
@@ -437,9 +437,10 @@ struct DeferredDomData : DomData {
           return fail(ErrorCode::invalid_escape, quote_off + 1u,
                       "invalid JSON string");
         const auto slot = static_cast<std::uint32_t>(tape.size());
-        tape.push_back({{.offset = quote_off,
-                         .length = static_cast<std::uint32_t>(raw.size() + 2)},
-                        slot + 1u});
+        tape.push_back(
+            {.range = {.offset = quote_off,
+                       .length = static_cast<std::uint32_t>(raw.size() + 2)},
+             .next = slot + 1u});
         if (!in_obj && parent.index && (parent.index & (stride - 1)) == 0)
           array_samples[parent.tape_slot].push_back(slot);
         ++parent.index;
@@ -451,8 +452,9 @@ struct DeferredDomData : DomData {
           return fail(ErrorCode::invalid_number, off, "invalid JSON literal");
         const auto slot = static_cast<std::uint32_t>(tape.size());
         tape.push_back(
-            {{.offset = off, .length = static_cast<std::uint32_t>(p - start)},
-             slot + 1u});
+            {.range = {.offset = off,
+                       .length = static_cast<std::uint32_t>(p - start)},
+             .next = slot + 1u});
         if (!in_obj && parent.index && (parent.index & (stride - 1)) == 0)
           array_samples[parent.tape_slot].push_back(slot);
         ++parent.index;
@@ -468,8 +470,9 @@ struct DeferredDomData : DomData {
       } else if (const auto length = dom_keyword_length(p, end)) {
         const auto slot = static_cast<std::uint32_t>(tape.size());
         tape.push_back(
-            {{.offset = static_cast<std::uint32_t>(p - begin), .length = length},
-             slot + 1u});
+            {.range = {.offset = static_cast<std::uint32_t>(p - begin),
+                       .length = length},
+             .next = slot + 1u});
         p += length;
         if (!in_obj && parent.index && (parent.index & (stride - 1)) == 0)
           array_samples[parent.tape_slot].push_back(slot);
@@ -519,7 +522,7 @@ struct DeferredDomData : DomData {
           std::uint32_t slot{};
           if (open.size() == parents.size()) {
             slot = static_cast<std::uint32_t>(tape.size());
-            tape.push_back({source, slot + 1});
+            tape.push_back({.range = source, .next = slot + 1});
           } else {
             slot = open.back();
             open.pop_back();
@@ -801,7 +804,8 @@ class BasicDom {
  public:
   [[nodiscard]] auto source() const noexcept -> std::string_view {
     if (!data_) return {};
-    return {data_->input.data() + data_->root.range.offset, data_->root.range.length};
+    return {data_->input.data() + data_->root.range.offset,
+            data_->root.range.length};
   }
 
   [[nodiscard]] auto operator[](std::string_view pointer) const
