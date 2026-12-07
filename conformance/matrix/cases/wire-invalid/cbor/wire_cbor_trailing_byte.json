@@ -1,0 +1,6 @@
+{
+  "id": "wire_cbor_trailing_byte",
+  "format": "cbor",
+  "source_file": "handcrafted",
+  "hex": "0102"
+}

@@ -1,0 +1,40 @@
+{
+  "id": "json_unicode_and_escapes",
+  "suite": "json-suite",
+  "description": "Unicode CJK, emoji surrogate pairs, quotes, backslashes, and control chars",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "japanese",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "emoji",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "escaped",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "tabs_and_lines",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "japanese": "日本語テスト",
+    "emoji": "🚀✨🔥",
+    "escaped": "quote:\" backslash:\\ slash:/",
+    "tabs_and_lines": "line1\n\tline2\r\nline3"
+  }
+}

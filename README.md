@@ -958,7 +958,7 @@ scalar itself.
 
 The corpus checks above feed each original input to its format's reader. The matrix asks a different question. Given a value and its C++ schema, can each format carry that value through **reference encode → HOSQ read → HOSQ write → reference decode**? It also checks schema and wire errors. For example, YAML indentation is tested with the original YAML input. The same value represented as a C++ struct can also exercise JSON and BSON in the matrix.
 
-The matrix has 276 valid cases, including 258 imported from seven pinned suites. The importer selects representative schema shapes among values it can map to C++ types. Each column counts the cases that the format and reference codec can represent. Nix regenerates the imported cases and C++ runner during the check.
+The matrix has 276 valid cases, including 258 imported from seven pinned suites. Each [generated case](conformance/matrix/generated/) has its own C++ header and wire inputs. Each column counts cases that its format and reference codec can represent. CI compiles the checked-in headers and tests the stored inputs. After changing a [source case](conformance/matrix/cases/) or a pinned corpus, regenerate the fixtures with `nix run .#generate-cases` and commit them.
 
 | Suite | json | toml | msgpack | bson | cbor | flexbuffers | yaml |
 | --- | --- | --- | --- | --- | --- | --- | --- |

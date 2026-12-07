@@ -4,7 +4,7 @@ This directory is intentionally separate from `tests/` (which holds fast, self-c
 
 | Format | External Suite / Reference | Script |
 |---|---|---|
-| **All 7 Formats (Schema Matrix)** | Canonical `matrix/cases.json` → auto-generated nested `struct`s (`gen_matrix.py`) → Read → Write → independent Python reference validation | `gen_matrix.py`, `check_matrix.py` |
+| **All 7 Formats (Schema Matrix)** | Checked-in per-case C++ headers and wire inputs → HOSQ Read → Write → independent Python reference validation | `gen_matrix.py`, `check_matrix.py` |
 | **JSON** | `nst/JSONTestSuite/test_parsing`, including implementation-defined inputs | `tests/json_corpus/check.py` |
 | **TOML 1.0** | `toml-lang/toml-test` 1.0 manifest, valid values and invalid syntax | `tests/support/check_toml_conformance.py` |
 | **MessagePack** | Every upstream wire encoding in `kawanet/msgpack-test-suite`, decoded against Python `msgpack` | `check_msgpack.py` |
@@ -30,6 +30,24 @@ expanded tags and nesting. Aliases are expanded to match Reader traversal.
 The single-document API must also match every available JSON value and reject
 streams containing zero or multiple documents. Both entry points must reject
 every marked invalid input.
+
+## Editing matrix cases
+
+Add one JSON file per case, using its `id` as the filename:
+
+- `matrix/cases/valid/<id>.json` holds a schema and a value to round-trip.
+- `matrix/cases/schema-invalid/<id>.json` holds a value and the `target_case` whose schema must reject it.
+- `matrix/cases/wire-invalid/<format>/<id>.json` identifies the upstream input to reject. For a handcrafted input, set `source_file` to `handcrafted` and supply the bytes in `hex`.
+
+From the repository root, regenerate fixtures after editing a case or updating a pinned corpus:
+
+```sh
+nix run .#generate-cases
+```
+
+Commit the resulting `matrix/generated/` changes with the source change. Each case has its own directory containing `case.hh`, `case.json` (the expected values or rejection and provenance), and `input.<format>` for each applicable format. Binary inputs are stored as raw bytes. Schema-invalid headers use the target case’s schema. Wire-invalid headers select the reader for syntax validation.
+
+The matrix runner compiles these headers and reads the checked-in inputs directly. To verify reproducibility independently of the tests, generate into an empty directory with `nix run .#generate-cases -- --output-dir <directory>` and compare it with `conformance/matrix/generated/`.
 
 ## Running via Nix
 

@@ -1,0 +1,33 @@
+{
+  "id": "cbor_uint64_above_i64",
+  "suite": "cbor-suite",
+  "description": "Unsigned 64-bit integers above INT64_MAX (RFC 8949 major type 0)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "max_u64",
+        "schema": {
+          "type": "uint64"
+        }
+      },
+      {
+        "key": "above_i64",
+        "schema": {
+          "type": "uint64"
+        }
+      },
+      {
+        "key": "zero",
+        "schema": {
+          "type": "uint64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "max_u64": 18446744073709551615,
+    "above_i64": 9223372036854775808,
+    "zero": 0
+  }
+}
