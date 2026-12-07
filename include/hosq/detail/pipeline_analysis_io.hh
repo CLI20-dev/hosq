@@ -10,29 +10,28 @@
 
 namespace hosq::detail {
 
-struct PipelineAnalysisReaderState {
-  struct Checkpoint {};
-
-  [[nodiscard]]
-  auto checkpoint() const noexcept -> Checkpoint {
-    return {};
-  }
-
-  auto rollback(const Checkpoint&) noexcept -> void {}
-
-  Token current{
-      .offset = 0,
-      .length = 0,
-      .type = TokenType::Scalar,
-      .context = static_cast<std::uint8_t>(JsonTokenContext::literal),
-  };
-};
-
 struct DummyInput {};
 
 struct PipelineAnalysisReader {
-  using state_type = PipelineAnalysisReaderState;
   using input_type = DummyInput;
+
+  struct state_type {
+    struct Checkpoint {};
+
+    [[nodiscard]]
+    auto checkpoint() const noexcept -> Checkpoint {
+      return {};
+    }
+
+    auto rollback(const Checkpoint&) noexcept -> void {}
+
+    Token current{
+        .offset = 0,
+        .length = 0,
+        .type = TokenType::Scalar,
+        .context = static_cast<std::uint8_t>(JsonTokenContext::literal),
+    };
+  };
 
   auto reset(state_type&, DummyInput) noexcept -> void {}
 
@@ -87,7 +86,7 @@ using PipelineEncodeAnalysisContext =
     EncodeContext<PipelineAnalysisStorage, PipelineAnalysisWriter>;
 
 static_assert(ReaderConcept<PipelineAnalysisReader>);
-static_assert(ReaderStateConcept<PipelineAnalysisReaderState>);
+static_assert(ReaderStateConcept<PipelineAnalysisReader::state_type>);
 
 }  // namespace hosq::detail
 

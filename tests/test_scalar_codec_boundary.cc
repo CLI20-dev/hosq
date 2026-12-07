@@ -29,7 +29,7 @@ class OpaqueReader {
  public:
   using input_type = std::string_view;
 
-  class ReaderState {
+  class state_type {
     friend class OpaqueReader;
     std::string_view payload_;
     Token cursor_{};
@@ -51,8 +51,6 @@ class OpaqueReader {
       emitted_ = value.emitted;
     }
   };
-
-  using state_type = ReaderState;
 
   void reset(state_type& state, input_type input) {
     state = {};

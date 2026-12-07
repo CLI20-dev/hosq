@@ -132,11 +132,23 @@ TEST(GenericDom, ScanArrayAndScalarCapture) {
     const auto& arr = *env.items;
     ASSERT_TRUE(arr.is_array());
     ASSERT_EQ(arr.size(), 5u);
-    EXPECT_EQ(arr.at(0)->as_int64(), 1);
-    EXPECT_EQ(arr.at(1)->as_bool(), true);
-    EXPECT_EQ(arr.at(2)->as_string(), "hi");
-    EXPECT_TRUE(arr.at(3)->is_null());
-    EXPECT_DOUBLE_EQ(arr.at(4)->as_double().value(), 3.5);
+    const auto integer = arr.at(0);
+    ASSERT_TRUE(integer.has_value());
+    EXPECT_EQ(integer->as_int64(), 1);
+    const auto boolean = arr.at(1);
+    ASSERT_TRUE(boolean.has_value());
+    EXPECT_EQ(boolean->as_bool(), true);
+    const auto text = arr.at(2);
+    ASSERT_TRUE(text.has_value());
+    EXPECT_EQ(text->as_string(), "hi");
+    const auto null = arr.at(3);
+    ASSERT_TRUE(null.has_value());
+    EXPECT_TRUE(null->is_null());
+    const auto real = arr.at(4);
+    ASSERT_TRUE(real.has_value());
+    const auto number = real->as_double();
+    ASSERT_TRUE(number.has_value());
+    EXPECT_DOUBLE_EQ(*number, 3.5);
   }
   {
     EnvelopeWithScalarDom env;
@@ -209,9 +221,15 @@ TEST(GenericDom, PreservesExtendedTypesAndBinary) {
 
     const auto& d = dom_elem.value();
     ASSERT_TRUE(d.is_object());
-    EXPECT_EQ(d.at("bin")->as_binary(), *src.bin);
-    EXPECT_EQ(d.at("ts")->as<InstantValue>(), *src.ts);
-    EXPECT_EQ(d.at("ext")->as<ExtensionValue>(), *src.ext);
+    const auto bin = d.at("bin");
+    ASSERT_TRUE(bin.has_value());
+    EXPECT_EQ(bin->as_binary(), *src.bin);
+    const auto ts = d.at("ts");
+    ASSERT_TRUE(ts.has_value());
+    EXPECT_EQ(ts->as<InstantValue>(), *src.ts);
+    const auto ext = d.at("ext");
+    ASSERT_TRUE(ext.has_value());
+    EXPECT_EQ(ext->as<ExtensionValue>(), *src.ext);
 
     // Replay back to typed MsgPackDoc via DomReader.
     MsgPackDoc dst;
@@ -232,10 +250,15 @@ TEST(GenericDom, PreservesExtendedTypesAndBinary) {
     const auto err = decode_into<toml::Reader<>>(dom_elem, toml_input);
     ASSERT_FALSE(err) << err.detail;
     const auto& d = dom_elem.value();
-    EXPECT_EQ(d.at("d")->kind(), DomKind::LocalDate);
-    EXPECT_EQ(d.at("t")->kind(), DomKind::LocalTime);
-    EXPECT_EQ(d.at("dt")->kind(), DomKind::LocalDateTime);
-    EXPECT_EQ(d.at("odt")->kind(), DomKind::OffsetDateTime);
+    const auto expect_kind = [&](std::string_view key, DomKind kind) -> void {
+      const auto member = d.at(key);
+      ASSERT_TRUE(member.has_value()) << key;
+      EXPECT_EQ(member->kind(), kind) << key;
+    };
+    expect_kind("d", DomKind::LocalDate);
+    expect_kind("t", DomKind::LocalTime);
+    expect_kind("dt", DomKind::LocalDateTime);
+    expect_kind("odt", DomKind::OffsetDateTime);
 
     std::string reencoded;
     toml::Writer<> writer(reencoded);

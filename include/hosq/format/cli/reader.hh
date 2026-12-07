@@ -126,7 +126,7 @@ class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>>,
  public:
   using ::hosq::detail::NativeReaderAccess::read_semantic;
 
-  struct ReaderState : ::hosq::detail::DynamicNativeStateStorage {
+  struct state_type : ::hosq::detail::DynamicNativeStateStorage {
     std::vector<Event> events;
     std::string pool;
     std::size_t cursor = 0;
@@ -143,8 +143,6 @@ class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>>,
 
     void rollback(Checkpoint c);
   };
-
-  using state_type = ReaderState;
 
   void reset(state_type& s, input_type in) const;
 
@@ -491,13 +489,13 @@ inline auto BasicReader<Schema, MaxDepth>::TreeNode::get_or_add_member(
 }
 
 template <class Schema, std::size_t MaxDepth>
-inline auto BasicReader<Schema, MaxDepth>::ReaderState::checkpoint() const
+inline auto BasicReader<Schema, MaxDepth>::state_type::checkpoint() const
     -> Checkpoint {
   return {cursor, current, token, scalar};
 }
 
 template <class Schema, std::size_t MaxDepth>
-inline void BasicReader<Schema, MaxDepth>::ReaderState::rollback(Checkpoint c) {
+inline void BasicReader<Schema, MaxDepth>::state_type::rollback(Checkpoint c) {
   cursor = c.cursor;
   current = c.current;
   token = c.token;

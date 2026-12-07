@@ -35,7 +35,7 @@ class SimpleReader : public ReaderBase<SimpleReader> {
     ObjectValue = 0b0000'0101,
   };
 
-  struct state_type {  // NOLINT
+  struct state_type {
     std::string_view input = {};
     size_t pos = 0;
     bool end_flag = false;
