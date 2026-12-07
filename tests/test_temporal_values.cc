@@ -256,8 +256,8 @@ TEST(TemporalValues, EverySupportedDateMatchesIndependentChronoCalendar) {
     const year_month_day ymd{day};
     const LocalDateValue date{
         .year = static_cast<int>(ymd.year()),
-        .month = static_cast<std::uint8_t>(unsigned(ymd.month())),
-        .day = static_cast<std::uint8_t>(unsigned(ymd.day()))};
+        .month = static_cast<std::uint8_t>(static_cast<unsigned>(ymd.month())),
+        .day = static_cast<std::uint8_t>(static_cast<unsigned>(ymd.day()))};
     const InstantValue expected{
         .seconds = duration_cast<seconds>(day.time_since_epoch()).count(),
         .nanoseconds = 999'999'999};

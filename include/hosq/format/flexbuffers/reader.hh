@@ -39,7 +39,8 @@ inline auto load_le_u(const unsigned char* p, std::size_t w) noexcept
     }
   }
   std::uint64_t v = 0;
-  for (std::size_t i = 0; i < w; ++i) v |= std::uint64_t(p[i]) << (8 * i);
+  for (std::size_t i = 0; i < w; ++i)
+    v |= static_cast<std::uint64_t>(p[i]) << (8 * i);
   return v;
 }
 
@@ -144,7 +145,7 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>>,
     bool key_phase = true;
   };
 
-  struct ReaderState : ::hosq::detail::NativeState {
+  struct ReaderState : ::hosq::detail::DynamicNativeStateStorage {
     using Frames = ::hosq::detail::FrameStack<Frame, MaxDepth, Storage>;
     Frames flex_frames;
 
@@ -611,7 +612,7 @@ struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
                   for (std::size_t j = 0; j < 4; ++j) {
                     Source v{};
                     std::memcpy(&v, src + j * sizeof(Source), sizeof(Source));
-                    vec[i + j] = static_cast<ElemT>(v);
+                    vec[i + j] = static_cast<ElemT>(+v);
                   }
                 }
               }

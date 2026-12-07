@@ -74,7 +74,7 @@ TEST(TomlWriterOptimized, ShortStringsKeepEscapesLimitsAndAliasing) {
                                        std::string(65, 'n'),
                                        "\" \\ \r\t",
                                        "astronomy α 残差",
-                                       std::string(1, char(0xff))};
+                                       std::string(1, static_cast<char>(0xff))};
   for (const auto& value : cases) {
     std::string output, bounded;
     output.reserve(512);

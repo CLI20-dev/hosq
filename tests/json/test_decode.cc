@@ -154,5 +154,5 @@ TYPED_TEST(DecodeJsonTest, FirstWinsKeepsFirstDuplicateMember) {
 
   ASSERT_TRUE(result.is_ok());
   ASSERT_TRUE(json.id->has_value());
-  EXPECT_EQ(**json.id, 1);
+  EXPECT_EQ(*json.id, 1);
 }

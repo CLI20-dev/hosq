@@ -1,7 +1,7 @@
 #pragma once
 
-#include <cstddef>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
@@ -73,56 +73,65 @@ HOSQ_ALWAYS_INLINE auto u32_4(char* buf, std::uint32_t val) noexcept -> char* {
   const std::uint32_t aa = (val * 5243) >> 19;  // val / 100
   const std::uint32_t lz = aa < 10;
   std::memcpy(buf, decimal_digit_pairs.data() + ((aa * 2) | lz), 2);
-  std::memcpy(buf + 2 - lz, decimal_digit_pairs.data() + std::size_t{2} * (val - aa * 100),
-              2);
+  std::memcpy(buf + 2 - lz,
+              decimal_digit_pairs.data() + std::size_t{2} * (val - aa * 100), 2);
   return buf + 4 - lz;
 }
 
 HOSQ_ALWAYS_INLINE auto u32_6(char* buf, std::uint32_t val) noexcept -> char* {
-  const auto aa =
-      std::uint32_t((std::uint64_t(val) * 429497) >> 32);  // val / 10000
+  const auto aa = static_cast<std::uint32_t>(
+      (static_cast<std::uint64_t>(val) * 429497) >> 32);  // val / 10000
   const std::uint32_t bbcc = val - aa * 10000;
   const std::uint32_t bb = (bbcc * 5243) >> 19;  // bbcc / 100
   const std::uint32_t lz = aa < 10;
   std::memcpy(buf, decimal_digit_pairs.data() + ((aa * 2) | lz), 2);
-  std::memcpy(buf + 2 - lz, decimal_digit_pairs.data() + std::size_t{2} * (bb), 2);
-  std::memcpy(buf + 4 - lz, decimal_digit_pairs.data() + std::size_t{2} * (bbcc - bb * 100),
+  std::memcpy(buf + 2 - lz, decimal_digit_pairs.data() + std::size_t{2} * (bb),
+              2);
+  std::memcpy(buf + 4 - lz,
+              decimal_digit_pairs.data() + std::size_t{2} * (bbcc - bb * 100),
               2);
   return buf + 6 - lz;
 }
 
 HOSQ_ALWAYS_INLINE auto u32_8(char* buf, std::uint32_t val) noexcept -> char* {
-  const auto aabb =
-      std::uint32_t((std::uint64_t(val) * 109951163) >> 40);  // val / 10000
+  const auto aabb = static_cast<std::uint32_t>(
+      (static_cast<std::uint64_t>(val) * 109951163) >> 40);  // val / 10000
   const std::uint32_t ccdd = val - aabb * 10000;
   const std::uint32_t aa = (aabb * 5243) >> 19;  // aabb / 100
   const std::uint32_t cc = (ccdd * 5243) >> 19;  // ccdd / 100
   const std::uint32_t lz = aa < 10;
   std::memcpy(buf, decimal_digit_pairs.data() + ((aa * 2) | lz), 2);
-  std::memcpy(buf + 2 - lz, decimal_digit_pairs.data() + std::size_t{2} * (aabb - aa * 100),
+  std::memcpy(buf + 2 - lz,
+              decimal_digit_pairs.data() + std::size_t{2} * (aabb - aa * 100),
               2);
-  std::memcpy(buf + 4 - lz, decimal_digit_pairs.data() + std::size_t{2} * (cc), 2);
-  std::memcpy(buf + 6 - lz, decimal_digit_pairs.data() + std::size_t{2} * (ccdd - cc * 100),
+  std::memcpy(buf + 4 - lz, decimal_digit_pairs.data() + std::size_t{2} * (cc),
+              2);
+  std::memcpy(buf + 6 - lz,
+              decimal_digit_pairs.data() + std::size_t{2} * (ccdd - cc * 100),
               2);
   return buf + 8 - lz;
 }
 
 HOSQ_ALWAYS_INLINE auto u32_10(char* buf, std::uint32_t val) noexcept -> char* {
-  const auto aabbcc =
-      std::uint32_t((std::uint64_t(val) * 3518437209ul) >> 45);  // val / 10000
-  const auto aa =
-      std::uint32_t((std::uint64_t(aabbcc) * 429497) >> 32);  // aabbcc / 10000
+  const auto aabbcc = static_cast<std::uint32_t>(
+      (static_cast<std::uint64_t>(val) * 3518437209ul) >> 45);  // val / 10000
+  const auto aa = static_cast<std::uint32_t>(
+      (static_cast<std::uint64_t>(aabbcc) * 429497) >> 32);  // aabbcc / 10000
   const std::uint32_t ddee = val - aabbcc * 10000;
   const std::uint32_t bbcc = aabbcc - aa * 10000;
   const std::uint32_t bb = (bbcc * 5243) >> 19;
   const std::uint32_t dd = (ddee * 5243) >> 19;
   const std::uint32_t lz = aa < 10;
   std::memcpy(buf, decimal_digit_pairs.data() + ((aa * 2) | lz), 2);
-  std::memcpy(buf + 2 - lz, decimal_digit_pairs.data() + std::size_t{2} * (bb), 2);
-  std::memcpy(buf + 4 - lz, decimal_digit_pairs.data() + std::size_t{2} * (bbcc - bb * 100),
+  std::memcpy(buf + 2 - lz, decimal_digit_pairs.data() + std::size_t{2} * (bb),
               2);
-  std::memcpy(buf + 6 - lz, decimal_digit_pairs.data() + std::size_t{2} * (dd), 2);
-  std::memcpy(buf + 8 - lz, decimal_digit_pairs.data() + std::size_t{2} * (ddee - dd * 100),
+  std::memcpy(buf + 4 - lz,
+              decimal_digit_pairs.data() + std::size_t{2} * (bbcc - bb * 100),
+              2);
+  std::memcpy(buf + 6 - lz, decimal_digit_pairs.data() + std::size_t{2} * (dd),
+              2);
+  std::memcpy(buf + 8 - lz,
+              decimal_digit_pairs.data() + std::size_t{2} * (ddee - dd * 100),
               2);
   return buf + 10 - lz;
 }
@@ -130,14 +139,19 @@ HOSQ_ALWAYS_INLINE auto u32_10(char* buf, std::uint32_t val) noexcept -> char* {
 // Fixed 8-digit output (no leading zero handling)
 HOSQ_ALWAYS_INLINE auto u64_len_8(char* buf, std::uint32_t val) noexcept
     -> char* {
-  const auto aabb = std::uint32_t((std::uint64_t(val) * 109951163) >> 40);
+  const auto aabb = static_cast<std::uint32_t>(
+      (static_cast<std::uint64_t>(val) * 109951163) >> 40);
   const std::uint32_t ccdd = val - aabb * 10000;
   const std::uint32_t aa = (aabb * 5243) >> 19;
   const std::uint32_t cc = (ccdd * 5243) >> 19;
   std::memcpy(buf, decimal_digit_pairs.data() + std::size_t{2} * (aa), 2);
-  std::memcpy(buf + 2, decimal_digit_pairs.data() + std::size_t{2} * (aabb - aa * 100), 2);
+  std::memcpy(buf + 2,
+              decimal_digit_pairs.data() + std::size_t{2} * (aabb - aa * 100),
+              2);
   std::memcpy(buf + 4, decimal_digit_pairs.data() + std::size_t{2} * (cc), 2);
-  std::memcpy(buf + 6, decimal_digit_pairs.data() + std::size_t{2} * (ccdd - cc * 100), 2);
+  std::memcpy(buf + 6,
+              decimal_digit_pairs.data() + std::size_t{2} * (ccdd - cc * 100),
+              2);
   return buf + 8;
 }
 
@@ -146,7 +160,8 @@ HOSQ_ALWAYS_INLINE auto u64_len_4(char* buf, std::uint32_t val) noexcept
     -> char* {
   const std::uint32_t aa = (val * 5243) >> 19;
   std::memcpy(buf, decimal_digit_pairs.data() + std::size_t{2} * (aa), 2);
-  std::memcpy(buf + 2, decimal_digit_pairs.data() + std::size_t{2} * (val - aa * 100), 2);
+  std::memcpy(buf + 2,
+              decimal_digit_pairs.data() + std::size_t{2} * (val - aa * 100), 2);
   return buf + 4;
 }
 
@@ -190,17 +205,18 @@ inline auto write_magnitude(char* buf, std::uint32_t val) noexcept -> char* {
 
 inline auto write_magnitude(char* buf, std::uint64_t val) noexcept -> char* {
   if (val < 100000000) {
-    return u64_len_1_8(buf, std::uint32_t(val));
+    return u64_len_1_8(buf, static_cast<std::uint32_t>(val));
   } else if (val < 10000000000000000ull) {
     const std::uint64_t hgh = div_1e8(val);
-    const auto low = std::uint32_t(val - hgh * 100000000);
-    buf = u64_len_1_8(buf, std::uint32_t(hgh));
+    const auto low = static_cast<std::uint32_t>(val - hgh * 100000000);
+    buf = u64_len_1_8(buf, static_cast<std::uint32_t>(hgh));
     return u64_len_8(buf, low);
   } else {
     const std::uint64_t tmp = div_1e8(val);
-    const auto low = std::uint32_t(val - tmp * 100000000);
-    const auto hgh = std::uint32_t(tmp / 10000);
-    const auto mid = std::uint32_t(tmp - std::uint64_t(hgh) * 10000);
+    const auto low = static_cast<std::uint32_t>(val - tmp * 100000000);
+    const auto hgh = static_cast<std::uint32_t>(tmp / 10000);
+    const auto mid = static_cast<std::uint32_t>(
+        tmp - static_cast<std::uint64_t>(hgh) * 10000);
     buf = u64_len_5_8(buf, hgh);
     buf = u64_len_4(buf, mid);
     return u64_len_8(buf, low);

@@ -133,6 +133,8 @@ struct Pipeline {
    */
   template <class Arg, class Context>
   [[nodiscard]]
+  // Steps share the same context as an lvalue, including temporary contexts.
+  // NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
   HOSQ_ALWAYS_INLINE static constexpr auto invoke(Arg input, Context&& ctx) {
     constexpr auto first = std::get<0>(std::tuple{Fns...});
     using First = std::remove_cvref_t<decltype(first)>;
@@ -207,6 +209,8 @@ struct Pipeline {
    */
   template <class Context>
   [[nodiscard]]
+  // Steps share the same context as an lvalue, including temporary contexts.
+  // NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
   HOSQ_ALWAYS_INLINE static constexpr auto invoke(Context&& ctx) {
     return []<auto FnHead, auto... FnTail>(
                Context& ctx) HOSQ_ALWAYS_INLINE_ATTR -> decltype(auto) {

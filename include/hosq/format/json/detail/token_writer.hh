@@ -13,7 +13,10 @@
 #include "hosq/writer_base.hh"
 
 namespace hosq::json {
-template <std::size_t> class CompactWriter;
+
+template <std::size_t>
+class CompactWriter;
+
 }
 
 namespace hosq::json::detail {

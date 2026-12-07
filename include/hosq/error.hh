@@ -302,7 +302,8 @@ struct ErrorInfo {
     return kind_of(code);
   }
 
-  [[nodiscard]] operator hosq::Error() const {
+  // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor)
+  [[nodiscard]] explicit(false) operator hosq::Error() const {
     return {.code = code, .offset = offset, .detail = detail};
   }
 

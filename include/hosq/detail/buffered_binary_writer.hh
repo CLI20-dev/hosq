@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -13,10 +14,32 @@ namespace hosq::detail {
 
 template <class Derived, std::size_t MaxOutput, bool StageFullBuffer = false>
 class BufferedBinaryWriter : public SemanticWriter<Derived, MaxOutput> {
+ public:
+  BufferedBinaryWriter(const BufferedBinaryWriter&) = delete;
+  BufferedBinaryWriter(BufferedBinaryWriter&&) = delete;
+  auto operator=(const BufferedBinaryWriter&) -> BufferedBinaryWriter& = delete;
+  auto operator=(BufferedBinaryWriter&&) -> BufferedBinaryWriter& = delete;
+
+ private:
   friend Derived;
 
   explicit BufferedBinaryWriter(std::string& output)
       : SemanticWriter<Derived, MaxOutput>(output) {}
+
+  ~BufferedBinaryWriter() noexcept {
+    if (buf_len_ == 0) return;
+    // Complete documents are already flushed. Publish an unfinished prefix
+    // on destruction, preserving an active exception if the output cannot grow.
+#if defined(__cpp_exceptions)
+    try {
+      flush();
+    } catch (...) {
+      if (std::uncaught_exceptions() == 0) std::terminate();
+    }
+#else
+    flush();
+#endif
+  }
 
   [[nodiscard]] HOSQ_ALWAYS_INLINE auto logical_size() const noexcept
       -> std::size_t {

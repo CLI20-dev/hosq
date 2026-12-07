@@ -20,8 +20,15 @@ class FixedFrameStack {
   FixedFrameStack() = default;
 
   ~FixedFrameStack() = default;
-  FixedFrameStack(FixedFrameStack&& other) noexcept(std::is_nothrow_copy_assignable_v<Frame>) : FixedFrameStack(static_cast<const FixedFrameStack&>(other)) {}
-  auto operator=(FixedFrameStack&& other) noexcept(std::is_nothrow_copy_assignable_v<Frame>) -> FixedFrameStack& { return *this = static_cast<const FixedFrameStack&>(other); }
+
+  FixedFrameStack(FixedFrameStack&& other) noexcept(
+      std::is_nothrow_copy_assignable_v<Frame>)
+      : FixedFrameStack(static_cast<const FixedFrameStack&>(other)) {}
+
+  auto operator=(FixedFrameStack&& other) noexcept(
+      std::is_nothrow_copy_assignable_v<Frame>) -> FixedFrameStack& {
+    return *this = static_cast<const FixedFrameStack&>(other);
+  }
 
   FixedFrameStack(const FixedFrameStack& other) { *this = other; }
 

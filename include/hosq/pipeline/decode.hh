@@ -100,11 +100,17 @@ struct DecodeNumberDefault {
   template <class T, class Context>
   auto operator()(const ScalarView&, const Context& ctx) const
       -> std::remove_cvref_t<T> {
+    return read<T>(ctx.reader(), ctx.reader_state());
+  }
+
+  template <class T>
+  static auto read(const R& reader, const typename R::state_type& state)
+      -> std::remove_cvref_t<T> {
     using Value = std::remove_cvref_t<T>;
 
     Value value{};
-    const Token& tok = ctx.reader().current_token(ctx.reader_state());
-    const BytesView bytes = ctx.reader().input(ctx.reader_state());
+    const Token& tok = reader.current_token(state);
+    const BytesView bytes = reader.input(state);
     const char* first = bytes.as_string_view().data() + tok.offset;
     const char* last = bytes.as_string_view().data() + tok.offset + tok.length;
 
@@ -112,10 +118,10 @@ struct DecodeNumberDefault {
 
     if (result.ec == std::errc::result_out_of_range) [[unlikely]] {
       ::hosq::detail::report_reader_error(
-          ctx.reader(), ctx.reader_state(),
+          reader, state,
           ::hosq::detail::ErrorInfo{
               .code = ErrorCode::out_of_range,
-              .offset = ctx.reader().current_token(ctx.reader_state()).offset,
+              .offset = reader.current_token(state).offset,
               .detail = "decode::number result out of range",
           });
       return static_cast<Value>(0);
@@ -123,10 +129,10 @@ struct DecodeNumberDefault {
 
     if (result.ec != std::errc{} || result.ptr != last) [[unlikely]] {
       ::hosq::detail::report_reader_error(
-          ctx.reader(), ctx.reader_state(),
+          reader, state,
           ::hosq::detail::ErrorInfo{
               .code = ErrorCode::invalid_number,
-              .offset = ctx.reader().current_token(ctx.reader_state()).offset,
+              .offset = reader.current_token(state).offset,
               .detail = "decode::number could not consume scalar token",
           });
       return static_cast<Value>(0);
@@ -140,30 +146,35 @@ template <ReaderConcept R>
 struct DecodeNumberIntoDefault {
   template <class T, class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> void {
-    const Token& tok = ctx.reader().current_token(ctx.reader_state());
-    const BytesView bytes = ctx.reader().input(ctx.reader_state());
+    read(ctx.reader(), ctx.reader_state(), ctx.value());
+  }
+
+  template <class T>
+  static auto read(const R& reader, const typename R::state_type& state,
+                   T& value) -> void {
+    const Token& tok = reader.current_token(state);
+    const BytesView bytes = reader.input(state);
     const char* first = bytes.as_string_view().data() + tok.offset;
     const char* last = bytes.as_string_view().data() + tok.offset + tok.length;
 
-    const auto result =
-        hosq::detail::number_from_chars(first, last, ctx.value());
+    const auto result = hosq::detail::number_from_chars(first, last, value);
 
     if (result.ec == std::errc::result_out_of_range) [[unlikely]] {
       ::hosq::detail::report_reader_error(
-          ctx.reader(), ctx.reader_state(),
+          reader, state,
           ::hosq::detail::ErrorInfo{
               .code = ErrorCode::out_of_range,
-              .offset = ctx.reader().current_token(ctx.reader_state()).offset,
+              .offset = reader.current_token(state).offset,
               .detail = "decode::number_into result out of range",
           });
       return;
     }
     if (result.ec != std::errc{} || result.ptr != last) [[unlikely]] {
       ::hosq::detail::report_reader_error(
-          ctx.reader(), ctx.reader_state(),
+          reader, state,
           ::hosq::detail::ErrorInfo{
               .code = ErrorCode::invalid_number,
-              .offset = ctx.reader().current_token(ctx.reader_state()).offset,
+              .offset = reader.current_token(state).offset,
               .detail = "decode::number_into could not consume scalar token",
           });
       return;

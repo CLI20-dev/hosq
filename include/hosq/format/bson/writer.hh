@@ -51,13 +51,6 @@ class Writer
  public:
   explicit Writer(std::string& output) : Base(output) {}
 
-  Writer(const Writer&) = delete;
-  Writer(Writer&&) = delete;
-  auto operator=(const Writer&) -> Writer& = delete;
-  auto operator=(Writer&&) -> Writer& = delete;
-
-  ~Writer() { flush(); }
-
   template <class Row>
   [[nodiscard]] auto contains_record_output(
       std::span<const Row> rows) const noexcept -> bool {
@@ -612,7 +605,12 @@ class Writer
     const auto fields = ::hosq::detail::as_tuple(row);
     if (!std::apply(
             [&](const auto&... f) -> auto {
-              return ((cur = append_record_member(cur, end, f)) && ...);
+              auto append = [&](const auto& item)
+                                HOSQ_ALWAYS_INLINE_ATTR -> bool {
+                cur = append_record_member(cur, end, item);
+                return cur != nullptr;
+              };
+              return (append(f) && ...);
             },
             fields))
       return nullptr;

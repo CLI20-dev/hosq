@@ -442,7 +442,7 @@ HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
     return true;
   }
   if (m >= 0xe0) {
-    const auto v = static_cast<std::int64_t>(static_cast<std::int8_t>(m));
+    const auto v = static_cast<int>(m) - 256;
     if (!std::in_range<T>(v)) return false;
     out = static_cast<T>(v);
     ++p;
@@ -456,7 +456,7 @@ HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
     }
     const auto bits =
         static_cast<std::make_unsigned_t<Wire>>(load_be(p + 1, sizeof(Wire)));
-    const auto v = std::bit_cast<Wire>(bits);
+    const auto v = +std::bit_cast<Wire>(bits);
     if (!std::in_range<T>(v)) return false;
     out = static_cast<T>(v);
     p += 1 + sizeof(Wire);

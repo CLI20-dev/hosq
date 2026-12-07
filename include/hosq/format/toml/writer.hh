@@ -673,8 +673,7 @@ class Writer
     }
     *cur++ = '"';
     cur = std::copy_n(name.data(), name.size(), cur);
-    std::string_view("\" = ").copy(cur, 4);
-    cur += 4;
+    cur = std::copy_n("\" = ", 4, cur);
     if constexpr (::hosq::detail::record_encode::RecordNumbers<
                       Writer, typename F::value_type::encoder_type, true>::value)
       return append_record_numbers(cur, extra, *field);
@@ -690,11 +689,12 @@ class Writer
                                                       std::index_sequence<I...>)
       -> char* {
     const auto fields = ::hosq::detail::as_tuple(row);
-    return ((cur = append_record_field(cur, extra, std::get<I>(fields),
-                                       first_key)) &&
-            ...)
-               ? cur
-               : nullptr;
+    auto append = [&](const auto& field) HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      cur = append_record_field(cur, extra, field, first_key);
+      return cur != nullptr;
+    };
+    (void)(append(std::get<I>(fields)) && ...);
+    return cur;
   }
 
   template <std::size_t Skip, std::size_t N>

@@ -165,7 +165,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
  public:
   using detail::NativeReaderAccess::read_semantic;
 
-  struct ReaderState : detail::NativeState {
+  struct ReaderState : detail::DynamicNativeStateStorage {
     struct Warning {
       std::size_t offset{};
       std::string_view message;
@@ -469,7 +469,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     }
 
     [[nodiscard]] auto property_end(std::size_t start) const -> std::size_t {
-      if (!in.substr(start).starts_with("!<")) return name_end(start + 1);
+      if (in.size() - start < 2 || in[start] != '!' || in[start + 1] != '<')
+        return name_end(start + 1);
       const auto end = in.find_first_of("> \t\r\n", start + 2);
       if (end == in.npos) return in.size();
       return end + (in[end] == '>');
@@ -789,7 +790,8 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
     [[nodiscard]] auto at_doc_marker(std::string_view marker) const noexcept
         -> bool {
       if (!at_line_start()) return false;
-      if (pos + 3 > in.size() || in.substr(pos, 3) != marker) return false;
+      if (in.size() - pos < 3 || std::string_view(in.data() + pos, 3) != marker)
+        return false;
       if (pos + 3 == in.size()) return true;
       const char next = in[pos + 3];
       return next == ' ' || next == '\t' || next == '\r' || next == '\n';
@@ -835,9 +837,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>>,
       auto operator=(PoolAppend&&) -> PoolAppend& = delete;
 
       ~PoolAppend() {
-        if (!committed)
-          buffer->erase(buffer->begin() + static_cast<std::ptrdiff_t>(start),
-                        buffer->end());
+        if (!committed) {
+          while (buffer->size() > start) buffer->pop_back();
+        }
       }
 
       std::string* buffer;

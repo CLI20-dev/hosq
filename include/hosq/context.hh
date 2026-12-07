@@ -119,7 +119,7 @@ struct DecodeContext<T, R, Phase> : private detail::DecodeContextBase<R> {
 
   template <TryPhase OtherPhase>
     requires(Phase == TryPhase::normal && OtherPhase == TryPhase::first)
-  /* implicit */ DecodeContext(DecodeContext<T, R, OtherPhase>& other) noexcept
+  explicit(false) DecodeContext(DecodeContext<T, R, OtherPhase>& other) noexcept
       : base_type(other.reader(), other.reader_state()),
         elem_(other.value()),
         flag_(other.write_flag()) {}
@@ -167,13 +167,13 @@ struct DecodeContext<void, R, Phase> : private detail::DecodeContextBase<R> {
   template <class T, TryPhase OtherPhase>
     requires(!std::same_as<T, void> &&
              (Phase == TryPhase::normal || OtherPhase == TryPhase::first))
-  /* implicit */ DecodeContext(DecodeContext<T, R, OtherPhase>& other) noexcept
+  explicit(false) DecodeContext(DecodeContext<T, R, OtherPhase>& other) noexcept
       : base_type(other.reader(), other.reader_state()) {}
 
   template <TryPhase OtherPhase>
     requires(Phase == TryPhase::normal && OtherPhase == TryPhase::first)
-  /* implicit */ DecodeContext(
-      DecodeContext<void, R, OtherPhase>& other) noexcept
+  explicit(false)
+      DecodeContext(DecodeContext<void, R, OtherPhase>& other) noexcept
       : base_type(other.reader(), other.reader_state()) {}
 };
 
@@ -245,7 +245,7 @@ struct EncodeContext<void, W> : private detail::EncodeContextBase<W> {
 
   template <class T>
     requires(!std::same_as<T, void>)
-  /* implicit */ EncodeContext(EncodeContext<T, W>& other) noexcept
+  explicit(false) EncodeContext(EncodeContext<T, W>& other) noexcept
       : base_type(other.writer()) {}
 };
 

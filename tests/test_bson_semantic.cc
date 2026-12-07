@@ -133,7 +133,8 @@ TEST(BsonSemantic, ConstantKeyStagingMatchesDynamicAtFlushAndFailure) {
               }
               break;
             }
-            default: ADD_FAILURE() << mode;
+            default:
+              ADD_FAILURE() << mode;
           }
           (void)token(w, TT::ObjectEnd);
           (void)token(w, TT::End);
@@ -423,7 +424,8 @@ TEST(NativeFrameLayout, CheckpointPreservesFullWireBoundsAndBsonIndex) {
   using detail::NativeFrame;
   static_assert(std::is_trivially_copyable_v<NativeFrame>);
   detail::NativeState s;
-  s.frames.push_back(NativeFrame::bounded(TokenType::ArrayEnd, std::numeric_limits<std::size_t>::max()));
+  s.frames.push_back(NativeFrame::bounded(
+      TokenType::ArrayEnd, std::numeric_limits<std::size_t>::max()));
   const auto high = std::numeric_limits<std::size_t>::max() - 17;
   s.frames.push_back(NativeFrame::bounded(TokenType::ObjectEnd, high));
   s.frames.back().index = INT32_MAX;

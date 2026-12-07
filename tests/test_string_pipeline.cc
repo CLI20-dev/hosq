@@ -158,15 +158,24 @@ TEST(StringPipeline, FormatConversionsAreIndependent) {
 }
 
 struct ReplaceJsonSource {
-  auto operator()(std::string) const -> std::string { return R"(\u0062)"; }
+  auto operator()(std::string source) const -> std::string {
+    source.assign(R"(\u0062)");
+    return source;
+  }
 };
 
 struct ReplaceTomlSource {
-  auto operator()(std::string) const -> std::string { return R"("changed\n")"; }
+  auto operator()(std::string source) const -> std::string {
+    source.assign(R"("changed\n")");
+    return source;
+  }
 };
 
 struct InvalidJsonSource {
-  auto operator()(std::string) const -> std::string { return R"(\q)"; }
+  auto operator()(std::string source) const -> std::string {
+    source.assign(R"(\q)");
+    return source;
+  }
 };
 
 TEST(StringPipeline, ConversionsConsumeTheirPipelineInput) {

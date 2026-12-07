@@ -328,7 +328,7 @@ class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>>,
  public:
   using ::hosq::detail::NativeReaderAccess::read_semantic;
 
-  struct ReaderState : ::hosq::detail::NativeState {
+  struct ReaderState : ::hosq::detail::DynamicNativeStateStorage {
     std::vector<Event> events;
     std::string pool;
     std::size_t cursor = 0;

@@ -139,7 +139,8 @@ inline constexpr auto offset_to_instant(const OffsetDateTimeValue& value,
     return false;
   const auto& time = value.local.time;
   result = {.seconds = temporal_impl::days_from_date(value.local.date) * 86400 +
-                       time.hour * std::int64_t{3600} + time.minute * std::int64_t{60} + time.second -
+                       time.hour * std::int64_t{3600} +
+                       time.minute * std::int64_t{60} + time.second -
                        static_cast<std::int64_t>(value.offset_minutes) * 60,
             .nanoseconds = time.nanoseconds};
   return true;
@@ -264,7 +265,8 @@ inline auto parse_offset_datetime_impl(std::string_view text,
                                    allow_precision_loss))
       return false;
     const auto offset = static_cast<std::int16_t>(hour * 60 + minute);
-    value.offset_minutes = sign == '-' ? static_cast<std::int16_t>(-offset) : offset;
+    value.offset_minutes =
+        sign == '-' ? static_cast<std::int16_t>(-offset) : offset;
     value.negative_zero_offset = sign == '-' && offset == 0;
   }
   result = value;

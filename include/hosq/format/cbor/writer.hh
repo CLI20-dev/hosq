@@ -57,13 +57,6 @@ class Writer
  public:
   explicit Writer(std::string& output) : Base(output) {}
 
-  Writer(const Writer&) = delete;
-  Writer(Writer&&) = delete;
-  auto operator=(const Writer&) -> Writer& = delete;
-  auto operator=(Writer&&) -> Writer& = delete;
-
-  ~Writer() { flush(); }
-
   template <class Row>
   [[nodiscard]] auto contains_record_output(
       std::span<const Row> rows) const noexcept -> bool {

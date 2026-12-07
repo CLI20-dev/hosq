@@ -30,6 +30,8 @@ struct CountingJsonWriter : hosq::json::CompactWriter<> {
   using CompactWriter::CompactWriter;
   std::size_t scalar_writes = 0;
 
+  // This test exercises dispatch to a deliberately hidden base method.
+  // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
   auto write(const hosq::WriteRequest& request) -> buffer_type {
     if (request.type == hosq::TokenType::Scalar) ++scalar_writes;
     return CompactWriter::write(request);
@@ -415,11 +417,12 @@ TEST(EncodeFormats, MixedRealRecordArraysPreserveBytesAndErrors) {
     EXPECT_EQ(batch, ordinary);
   };
   rows.value()[0].samples->reset();
-  (*rows.value()[1].small)->clear();
-  (*rows.value()[63].samples)->assign(2000, 1.5);
+  rows.value()[1].small->emplace();
+  rows.value()[63].samples->emplace(2000, 1.5);
   compare(EC::ok);
-  (*rows.value()[64].samples)
-      ->push_back(std::numeric_limits<double>::quiet_NaN());
+  auto& samples = *rows.value()[64].samples;
+  if (!samples) FAIL() << "expected samples in row 64";
+  samples->push_back(std::numeric_limits<double>::quiet_NaN());
   compare(EC::unsupported_type);
 
   rows.value().resize(1);

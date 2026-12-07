@@ -67,11 +67,13 @@ TEST(NumberBackend, FromCharsContract) {
     compare<float, true>(text);
     compare<double, true>(text);
   }
+  // Fixed seed keeps this regression corpus reproducible.
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937_64 rng(20260906);
   for (int i = 0; i < 10000; ++i) {
     auto text = std::string(i % 2 ? "-" : "") + std::to_string(rng()) + "." +
                 std::to_string(rng()) + "e" +
-                std::to_string(int(rng() % 800) - 400);
+                std::to_string(static_cast<int>(rng() % 800) - 400);
     compare<float>(text);
     compare<double>(text);
     compare<float, true>(text);
@@ -149,6 +151,8 @@ TEST(NumberBackend, IntegerPrefixAndOverflowContract) {
     for (std::size_t n = 0; n <= text.size(); ++n)
       check(std::string_view(text).substr(0, n));
   }
+  // Fixed seed keeps this regression corpus reproducible.
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937_64 rng(20260908);
   for (int i = 0; i < 10000; ++i) {
     auto text = std::string(i % 2 ? "-" : "") + std::to_string(rng()) + ",0]";

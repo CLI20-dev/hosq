@@ -162,7 +162,7 @@ class Reader
                             unsigned width) -> std::uint64_t {
     std::uint64_t result = 0;
     for (unsigned i = 0; i < width; ++i)
-      result |= std::uint64_t(static_cast<unsigned char>(
+      result |= static_cast<std::uint64_t>(static_cast<unsigned char>(
                     s.input[s.token.offset + offset + i]))
                 << (8 * i);
     return result;

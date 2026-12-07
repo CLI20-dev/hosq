@@ -1,6 +1,6 @@
-#include <array>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -64,7 +64,7 @@ TEST(CliReader, ParseSchemaAwareShortOptionsClustersAndPositionals) {
 TEST(CliReader, HandlesNegatedFlagQuotesDoubleDashAndFromArgv) {
   FullApp app;
   const std::array argv = {"mytool", "--no-verbose", "--host", "127.0.0.1",
-                        "--",     "-weird name",  ""};
+                           "--",     "-weird name",  ""};
   const std::string line = cli::from_argv(argv.size(), argv.data());
   const auto err = hosq::parse<cli::Reader<FullApp>>(app, line);
   ASSERT_FALSE(err) << err.detail << " line=" << line;

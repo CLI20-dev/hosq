@@ -168,7 +168,7 @@ struct PackedCountedFrame {
 static_assert(sizeof(PackedCountedFrame) == sizeof(std::uint64_t));
 
 template <class Frames>
-struct BasicNativeState {
+struct NativeStateStorage {
   std::string_view input;
   std::size_t pos = 0;
   bool started = false;
@@ -178,7 +178,12 @@ struct BasicNativeState {
   std::uint8_t binary_subtype = 0;
   std::uint8_t scalar_marker = 0;
   mutable ErrorInfo failure = ErrorInfo::ok();
+};
 
+using DynamicNativeStateStorage = NativeStateStorage<std::vector<NativeFrame>>;
+
+template <class Frames>
+struct BasicNativeState : NativeStateStorage<Frames> {
   struct Checkpoint {
     std::size_t pos{};
     bool started{};
@@ -190,21 +195,20 @@ struct BasicNativeState {
   };
 
   auto checkpoint() const -> Checkpoint {
-    return {pos, started, frames, token, scalar, binary_subtype, scalar_marker};
+    return {this->pos,    this->started,        this->frames,       this->token,
+            this->scalar, this->binary_subtype, this->scalar_marker};
   }
 
   void rollback(Checkpoint c) {
-    pos = c.pos;
-    started = c.started;
-    frames = std::move(c.frames);
-    token = c.token;
-    scalar = c.scalar;
-    binary_subtype = c.binary_subtype;
-    scalar_marker = c.scalar_marker;
+    this->pos = c.pos;
+    this->started = c.started;
+    this->frames = std::move(c.frames);
+    this->token = c.token;
+    this->scalar = c.scalar;
+    this->binary_subtype = c.binary_subtype;
+    this->scalar_marker = c.scalar_marker;
   }
 };
-
-struct NativeState : BasicNativeState<std::vector<NativeFrame>> {};
 
 template <class State>
 struct BasicNativeReaderAccess {
@@ -373,7 +377,9 @@ struct BasicNativeReaderAccess {
   }
 };
 
-using NativeReaderAccess = BasicNativeReaderAccess<NativeState>;
+struct NativeState : BasicNativeState<std::vector<NativeFrame>> {};
+
+using NativeReaderAccess = BasicNativeReaderAccess<DynamicNativeStateStorage>;
 
 template <class Frame, std::size_t MaxDepth, FrameStorage Storage>
 using NativeFrameReaderAccess = BasicNativeReaderAccess<
