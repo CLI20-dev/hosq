@@ -6,9 +6,9 @@ from pathlib import Path
 MATRIX_DIR = Path(__file__).resolve().parent / "matrix"
 
 
-def read_case(path: Path) -> dict:
+def read_case(path: Path, suffix: str = ".json") -> dict:
     case = json.loads(path.read_text(encoding="utf-8"))
-    if case["id"] != path.stem:
+    if path.name != case["id"] + suffix:
         raise ValueError(f"{path}: filename must match case ID {case['id']!r}")
     return case
 

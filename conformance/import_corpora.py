@@ -419,17 +419,25 @@ def collect_cases() -> dict:
         valid.extend(cases)
         print(f"{fmt}: imported {len(cases)} valid cases")
 
-    for path in sorted((MATRIX_DIR / "cases" / "wire-invalid").glob("*/*.json")):
-        case = read_case(path)
-        source = case["source_file"]
-        fmt = case["format"]
-        if source != "handcrafted":
+    for path in sorted((inputs / "wire-invalid").glob("*/*")):
+        fmt = path.parent.name
+        if path.name.endswith(".source.json"):
+            case = read_case(path, ".source.json")
+            if case["format"] != fmt:
+                raise ValueError(f"{path}: case format must match its directory")
+            source = case["source_file"]
             if fmt == "bson":
                 filename, index = source.removesuffix("]").split("[decodeErrors:")
                 group = json.loads((sources[fmt] / filename).read_text())
-                case["hex"] = group["decodeErrors"][int(index)]["bson"].lower()
+                raw = bytes.fromhex(group["decodeErrors"][int(index)]["bson"])
             else:
-                case["hex"] = (sources[fmt] / source).read_bytes().hex()
+                raw = (sources[fmt] / source).read_bytes()
+        else:
+            if path.suffix != f".{fmt}" or fmt not in sources:
+                raise ValueError(f"{path}: expected a .{fmt} wire input")
+            case = {"id": path.stem, "format": fmt, "source_file": "handcrafted"}
+            raw = path.read_bytes()
+        case["wire_bytes"] = raw
         wire_invalid.append(case)
     return {
         "valid": valid,

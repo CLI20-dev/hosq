@@ -1,6 +1,0 @@
-{
-  "id": "wire_msgpack_trailing_byte",
-  "format": "msgpack",
-  "source_file": "handcrafted",
-  "hex": "0102"
-}
