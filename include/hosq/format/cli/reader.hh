@@ -2,6 +2,8 @@
 
 #include <array>
 #include <charconv>
+#include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -11,14 +13,21 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
+#include "hosq/bytes_view.hh"
 #include "hosq/detail/as_tuple.hh"
-#include "hosq/detail/native_reader.hh"
+#include "hosq/detail/conversion/utf8.hh"
 #include "hosq/detail/type_traits.hh"
-#include "hosq/detail/utf8.hh"
+#include "hosq/error.hh"
 #include "hosq/pipeline/decode.hh"
+#include "hosq/reader_base.hh"
+#include "hosq/scalar_codec.hh"
 #include "hosq/string_literal.hh"
+#include "hosq/token.hh"
+#include "hosq/value_types.hh"
+#include "hosq/view.hh"
 
 /*******************************************************************************
  * Public API
@@ -92,14 +101,15 @@ auto help(std::string_view program, std::string_view summary = "")
 /// short option aliases (-p / -vj4), typed array coercion, and positional
 /// argument routing.
 template <class Schema = void, std::size_t MaxDepth = 64>
-class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>>,
-                    public ::hosq::detail::NativeReaderAccess {
+class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>> {
   using C = ::hosq::detail::NativeContext;
   using Traits = detail::SchemaTraits<Schema>;
+  using Scalar =
+      std::variant<std::monostate, std::int64_t, std::uint64_t, double, bool>;
 
   struct Event {
     Token token{.offset = 0, .length = 0, .type = TokenType::End, .context = 0};
-    ::hosq::detail::NativeScalar scalar;
+    Scalar scalar;
     std::size_t pool_offset = 0;
     std::size_t pool_len = 0;
     bool from_pool = false;
@@ -124,9 +134,17 @@ class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>>,
   };
 
  public:
-  using ::hosq::detail::NativeReaderAccess::read_semantic;
+  using input_type = std::string_view;
 
-  struct state_type : ::hosq::detail::DynamicNativeStateStorage {
+  struct state_type {
+    std::string_view input;
+    std::size_t pos = 0;
+    bool started = false;
+    Token token{.offset = 0, .length = 0, .type = TokenType::End, .context = 0};
+    Scalar scalar;
+    std::uint8_t binary_subtype = 0;
+    std::uint8_t scalar_marker = 0;
+    mutable ::hosq::detail::ErrorInfo failure = ::hosq::detail::ErrorInfo::ok();
     std::vector<Event> events;
     std::string pool;
     std::size_t cursor = 0;
@@ -136,7 +154,7 @@ class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>>,
       std::size_t cursor{};
       std::size_t current{};
       Token token{};
-      ::hosq::detail::NativeScalar scalar;
+      Scalar scalar;
     };
 
     auto checkpoint() const -> Checkpoint;
@@ -146,6 +164,22 @@ class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>>,
 
   void reset(state_type& s, input_type in) const;
 
+  [[nodiscard]] auto current_token(const state_type& s) const -> const Token&;
+
+  [[nodiscard]] auto input(const state_type& s) const -> BytesView;
+
+  void report_error(const state_type& s, Error e) const;
+
+  void clear_error(const state_type& s) const noexcept;
+
+  [[nodiscard]] auto error(const state_type& s) const -> Error;
+
+  auto read_semantic(const state_type& s, SemanticNumber& output) const -> bool;
+
+  auto read_semantic(const state_type& s, bool& output) const -> bool;
+
+  auto read_semantic(const state_type& s, std::nullptr_t&) const -> bool;
+
   auto read_string_source(const state_type& s, std::string_view& output) const
       -> bool;
 
@@ -153,6 +187,13 @@ class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>>,
 
   auto next_token_impl(state_type& s) const -> bool;
 
+ private:
+  static void report_error_info(const state_type& s,
+                                ::hosq::detail::ErrorInfo error);
+
+  static auto fail(state_type& s, ErrorCode code, std::string_view why) -> bool;
+
+ public:
   static auto current_string(const state_type& s) noexcept -> std::string_view;
 
  private:
@@ -217,14 +258,21 @@ struct ReaderTraits<cli::BasicReader<Schema, N>> {
 namespace ext {
 
 template <class Schema, std::size_t N>
-struct DecodeNumber<cli::BasicReader<Schema, N>> : detail::NativeDecodeNumber {};
+struct DecodeNumber<cli::BasicReader<Schema, N>> {
+  template <class T, class Context>
+  auto operator()(const ScalarView&, const Context& ctx) const -> T;
+};
 
 template <class Schema, std::size_t N>
-struct DecodeNumberInto<cli::BasicReader<Schema, N>>
-    : detail::NativeDecodeNumberInto {};
+struct DecodeNumberInto<cli::BasicReader<Schema, N>> {
+  template <class T, class Context>
+  void operator()(const ScalarView& view, const Context& ctx) const;
+};
 
 template <class Schema, std::size_t N>
-struct DecodeBoolean<cli::BasicReader<Schema, N>> : detail::NativeDecodeBoolean {
+struct DecodeBoolean<cli::BasicReader<Schema, N>> {
+  template <class Context>
+  auto operator()(const ScalarView&, const Context& ctx) const -> bool;
 };
 
 template <class Schema, std::size_t N>
@@ -243,6 +291,205 @@ static_assert(ReaderConcept<cli::Reader<>>);
 /*******************************************************************************
  * Implementation
  ******************************************************************************/
+
+namespace hosq::detail {
+
+template <class Schema, std::size_t N>
+struct ReaderErrorAccess<cli::BasicReader<Schema, N>> {
+  template <class State>
+  static auto get(const cli::BasicReader<Schema, N>&, const State& state)
+      -> ErrorState {
+    return {state.failure.code};
+  }
+
+  template <class State>
+  static void report(const cli::BasicReader<Schema, N>&, const State& state,
+                     ErrorInfo error) {
+    if (state.failure.is_ok()) state.failure = error;
+  }
+};
+
+}  // namespace hosq::detail
+
+namespace hosq::cli {
+
+template <class Schema, std::size_t MaxDepth>
+auto BasicReader<Schema, MaxDepth>::current_token(const state_type& s) const
+    -> const Token& {
+  return s.token;
+}
+
+template <class Schema, std::size_t MaxDepth>
+auto BasicReader<Schema, MaxDepth>::input(const state_type& s) const
+    -> BytesView {
+  return BytesView::from_string_view(s.input);
+}
+
+template <class Schema, std::size_t MaxDepth>
+void BasicReader<Schema, MaxDepth>::report_error(const state_type& s,
+                                                 Error e) const {
+  if (s.failure.is_ok()) s.failure = e;
+}
+
+template <class Schema, std::size_t MaxDepth>
+void BasicReader<Schema, MaxDepth>::clear_error(
+    const state_type& s) const noexcept {
+  s.failure = ::hosq::detail::ErrorInfo::ok();
+}
+
+template <class Schema, std::size_t MaxDepth>
+auto BasicReader<Schema, MaxDepth>::error(const state_type& s) const -> Error {
+  return static_cast<Error>(s.failure);
+}
+
+template <class Schema, std::size_t MaxDepth>
+auto BasicReader<Schema, MaxDepth>::read_semantic(const state_type& s,
+                                                  SemanticNumber& output) const
+    -> bool {
+  if (s.failure) return false;
+  bool numeric = false;
+  if (s.token.type == TokenType::Scalar &&
+      s.token.context ==
+          static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
+    std::visit(
+        [&](auto value) -> auto {
+          using V = decltype(value);
+          if constexpr (std::same_as<V, std::int64_t> ||
+                        std::same_as<V, std::uint64_t> ||
+                        std::same_as<V, double>) {
+            output.value = value;
+            output.negative_integer = false;
+            numeric = true;
+          }
+        },
+        s.scalar);
+  }
+  if (!numeric)
+    report_error_info(s, {ErrorCode::type_mismatch, s.token.offset,
+                          "expected numeric scalar"});
+  return numeric;
+}
+
+template <class Schema, std::size_t MaxDepth>
+auto BasicReader<Schema, MaxDepth>::read_semantic(const state_type& s,
+                                                  bool& output) const -> bool {
+  if (s.failure) return false;
+  if (s.token.type == TokenType::Scalar &&
+      s.token.context ==
+          static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean)) {
+    if (const auto* value = std::get_if<bool>(&s.scalar)) {
+      output = *value;
+      return true;
+    }
+  }
+  report_error_info(
+      s, {ErrorCode::type_mismatch, s.token.offset, "expected boolean scalar"});
+  return false;
+}
+
+template <class Schema, std::size_t MaxDepth>
+auto BasicReader<Schema, MaxDepth>::read_semantic(const state_type& s,
+                                                  std::nullptr_t&) const
+    -> bool {
+  if (s.failure) return false;
+  if (s.token.type == TokenType::Scalar &&
+      s.token.context ==
+          static_cast<std::uint8_t>(::hosq::detail::NativeContext::null))
+    return true;
+  report_error_info(s,
+                    {ErrorCode::type_mismatch, s.token.offset, "expected null"});
+  return false;
+}
+
+template <class Schema, std::size_t MaxDepth>
+void BasicReader<Schema, MaxDepth>::report_error_info(
+    const state_type& s, ::hosq::detail::ErrorInfo error) {
+  if (s.failure.is_ok()) s.failure = error;
+}
+
+template <class Schema, std::size_t MaxDepth>
+auto BasicReader<Schema, MaxDepth>::fail(state_type& s, ErrorCode code,
+                                         std::string_view why) -> bool {
+  if (s.failure.is_ok()) s.failure = ::hosq::detail::ErrorInfo{code, s.pos, why};
+  s.token = {s.pos, 0, TokenType::Error, 0};
+  return false;
+}
+
+}  // namespace hosq::cli
+
+namespace hosq::ext {
+
+template <class Schema, std::size_t N>
+template <class T, class Context>
+auto DecodeNumber<cli::BasicReader<Schema, N>>::operator()(
+    const ScalarView&, const Context& ctx) const -> T {
+  auto& s = ctx.reader_state();
+  T out{};
+  bool numeric = false;
+  bool fits = false;
+  if (s.token.context ==
+      static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
+    std::visit(
+        [&](auto v) -> auto {
+          using V = decltype(v);
+          if constexpr (std::same_as<V, std::int64_t> ||
+                        std::same_as<V, std::uint64_t> ||
+                        std::same_as<V, double>) {
+            numeric = true;
+            if constexpr (std::integral<T> && std::integral<V>) {
+              fits = std::in_range<T>(v);
+            } else if constexpr (std::integral<T>) {
+              const double upper =
+                  std::ldexp(1.0, std::numeric_limits<T>::digits);
+              const double lower = std::is_signed_v<T> ? -upper : 0.0;
+              fits = std::isfinite(v) && std::trunc(v) == v && v >= lower &&
+                     v < upper;
+            } else {
+              fits =
+                  !std::isfinite(static_cast<double>(v)) ||
+                  (static_cast<long double>(v) >=
+                       -std::numeric_limits<T>::max() &&
+                   static_cast<long double>(v) <= std::numeric_limits<T>::max());
+            }
+            if (fits) out = static_cast<T>(v);
+          }
+        },
+        s.scalar);
+  }
+  if (!numeric || !fits)
+    ::hosq::detail::report_reader_error(
+        ctx.reader(), s,
+        {numeric ? ErrorCode::out_of_range : ErrorCode::type_mismatch,
+         s.token.offset, "expected representable number"});
+  return out;
+}
+
+template <class Schema, std::size_t N>
+template <class T, class Context>
+void DecodeNumberInto<cli::BasicReader<Schema, N>>::operator()(
+    const ScalarView& view, const Context& ctx) const {
+  auto value =
+      DecodeNumber<cli::BasicReader<Schema, N>>{}.template operator()<T>(view,
+                                                                         ctx);
+  if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()).is_ok())
+    ctx.value() = value;
+}
+
+template <class Schema, std::size_t N>
+template <class Context>
+auto DecodeBoolean<cli::BasicReader<Schema, N>>::operator()(
+    const ScalarView&, const Context& ctx) const -> bool {
+  auto& s = ctx.reader_state();
+  if (s.token.context ==
+      static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean))
+    return std::get<bool>(s.scalar);
+  ::hosq::detail::report_reader_error(
+      ctx.reader(), s,
+      {ErrorCode::type_mismatch, s.token.offset, "expected boolean"});
+  return false;
+}
+
+}  // namespace hosq::ext
 
 namespace hosq::cli::detail {
 

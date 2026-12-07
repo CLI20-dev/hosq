@@ -10,9 +10,9 @@
 #include <limits>
 #include <string_view>
 
-#include "hosq/detail/decimal_digits.hh"
+#include "hosq/detail/conversion/decimal/digits.hh"
 
-namespace hosq::json::compact_detail {
+namespace hosq::detail::real_format {
 
 // Adapted from f64_bin_to_dec and write_u64_len_16_to_17_trim in yyjson
 // 0.12.0 (commit 8b4a38dc994a).
@@ -192,4 +192,10 @@ inline auto format_real(char* first, char* last, double value)
   return result;
 }
 
-}  // namespace hosq::json::compact_detail
+}  // namespace hosq::detail::real_format
+
+namespace hosq::detail {
+
+using real_format::format_real;
+
+}  // namespace hosq::detail

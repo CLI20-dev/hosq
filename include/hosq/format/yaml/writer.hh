@@ -16,11 +16,11 @@
 
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/byte_data.hh"
-#include "hosq/detail/decimal_integer.hh"
+#include "hosq/detail/conversion/decimal/integer.hh"
+#include "hosq/detail/conversion/quoted_string.hh"
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
-#include "hosq/format/json/string_codec.hh"
 #include "hosq/string_literal.hh"
 
 /*******************************************************************************
@@ -626,7 +626,7 @@ HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::append_record_value(
     *cur++ = '"';
     auto room = static_cast<std::size_t>(end - cur - 1);
     if (v.size() > room) return nullptr;
-    using namespace ::hosq::json::string_codec;
+    using namespace ::hosq::detail::string_codec;
     auto n = copy_record_prefix(cur, v);
     cur += n;
     if (n != v.size()) {

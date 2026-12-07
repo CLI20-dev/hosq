@@ -2,7 +2,6 @@
 
 #include <string_view>
 
-#include "hosq/format/json/dom.hh"
 #include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
 
@@ -64,10 +63,9 @@ TEST(SimpleReaderRootDelimiters, NestedAndCompleteDocumentsRemainValid) {
 
 TEST(SimpleReaderRootDelimiters, DomAssignmentDiagnosticReplayIsSafe) {
   for (auto text : {"1]", "null}", "true,", "1 ]", "null\t}", "true\n,"}) {
-    json::GenericDom<> eager;
-    json::DeferredDom<> deferred;
-    EXPECT_FALSE(eager.assign(text).is_ok()) << text;
-    EXPECT_FALSE(deferred.assign(text).is_ok()) << text;
+    Elem<decode::dom | store::assign, encode::dom> dom;
+    EXPECT_FALSE(decode_document_into<json::SimpleReader>(dom, text).is_ok())
+        << text;
   }
 }
 

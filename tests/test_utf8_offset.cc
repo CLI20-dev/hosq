@@ -6,9 +6,8 @@
 #include <string>
 #include <string_view>
 
-#include "hosq/detail/native_reader.hh"
-#include "hosq/detail/utf8.hh"
-#include "hosq/format/json/string_codec.hh"
+#include "hosq/detail/conversion/quoted_string.hh"
+#include "hosq/detail/conversion/utf8.hh"
 
 namespace {
 
@@ -148,7 +147,7 @@ TEST(Utf8Offset, FreshBinaryStringCopiesOnlyValidInput) {
 }
 
 TEST(Utf8Offset, LongQuotedPrefixStopsAtTheFirstSpecialByte) {
-  using hosq::json::string_codec::copy_record_prefix;
+  using hosq::detail::string_codec::copy_record_prefix;
   for (std::size_t length : {255u, 256u, 257u, 511u, 512u, 513u}) {
     std::string input(length, 'a'), output(length, 'z');
     EXPECT_EQ(copy_record_prefix(output.data(), input), length);
@@ -166,7 +165,7 @@ TEST(Utf8Offset, LongQuotedPrefixStopsAtTheFirstSpecialByte) {
 }
 
 TEST(Utf8Offset, JsonLongTextResumesAtCharacterBoundaries) {
-  using hosq::json::string_codec::copy_record_escaped_tail;
+  using hosq::detail::string_codec::copy_record_escaped_tail;
   for (std::size_t at : {14u, 15u, 16u, 77u, 78u, 79u, 80u, 1021u, 1022u}) {
     auto prefix = std::string("é") + std::string(at - 2, 'a');
     for (std::string_view cp : {"é", "観", "💡"}) {
@@ -213,7 +212,7 @@ TEST(Utf8Offset, CertifiedRangesCheckEveryByteAndResumeAtACharacter) {
   EXPECT_EQ(std::string_view(out).substr(0, plain), view.substr(0, plain));
 
   std::string escaped(text.size() * 6, '\0');
-  const auto* end = hosq::json::string_codec::copy_record_escaped_tail(
+  const auto* end = hosq::detail::string_codec::copy_record_escaped_tail(
       escaped.data(), view, escaped.size());
   ASSERT_NE(end, nullptr);
   text.insert(changed + 3, 1, '\\');
@@ -226,7 +225,7 @@ TEST(Utf8Offset, FusedPlainTextChecksAllAsciiBytesAtBlockBoundaries) {
       std::string input(269, 'a'), output(input.size(), 'z');
       input[offset] = static_cast<char>(c);
       const bool plain =
-          !hosq::json::string_codec::needs_escape_or_validation<true>(c);
+          !hosq::detail::string_codec::needs_escape_or_validation<true>(c);
       const bool valid =
           hosq::detail::valid_utf8_blocks<true, true>(input, output.data());
       EXPECT_EQ(valid, plain);

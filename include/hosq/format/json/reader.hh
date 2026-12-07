@@ -19,10 +19,10 @@
 #include "hosq/context.hh"
 #include "hosq/detail/byte_data.hh"
 #include "hosq/detail/compiler.hh"
+#include "hosq/detail/conversion/quoted_string.hh"
 #include "hosq/entry.hh"
 #include "hosq/error.hh"
 #include "hosq/format/json/detail/scalar_codec.hh"
-#include "hosq/format/json/string_codec.hh"
 #include "hosq/frame_storage.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
@@ -1824,7 +1824,7 @@ FastReader<MaxDepth, Padding, Mode, StorageMode>::match_const_key(
       }
     } unescaped;
 
-    if (!string_codec::read_escaped_string<false>(
+    if (!::hosq::detail::string_codec::read_escaped_string<false>(
             raw.data(), raw.data(), raw.data() + raw.size(), unescaped)) {
       report_error(st, {ErrorCode::invalid_escape, st.current.offset,
                         "invalid JSON member name"});
@@ -1835,7 +1835,7 @@ FastReader<MaxDepth, Padding, Mode, StorageMode>::match_const_key(
                        handlers);
   } else {
     std::string unescaped;
-    if (!string_codec::unescape_json_string(raw, unescaped)) {
+    if (!::hosq::detail::string_codec::unescape_json_string(raw, unescaped)) {
       report_error(st, {ErrorCode::invalid_escape, st.current.offset,
                         "invalid JSON member name"});
       return false;
@@ -2287,7 +2287,7 @@ template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
           FrameStorage StorageMode>
 inline auto FastReader<MaxDepth, Padding, Mode, StorageMode>::plain_key_end(
     const char* first, const char* end) noexcept -> const char* {
-  return first + string_codec::find_plain_prefix_simd<true>(
+  return first + ::hosq::detail::string_codec::find_plain_prefix_simd<true>(
                      first, static_cast<std::size_t>(end - first));
 }
 
@@ -3449,7 +3449,7 @@ HOSQ_ALWAYS_INLINE auto EntryInput<json::FastReader<
                                                                const char* first,
                                                                const char* end)
     -> const char* {
-  const auto plain = json::string_codec::find_plain_prefix_simd(
+  const auto plain = ::hosq::detail::string_codec::find_plain_prefix_simd(
       first, static_cast<std::size_t>(end - first));
   const char* const special = first + plain;
   if (special == end) return nullptr;
@@ -3468,8 +3468,9 @@ auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>>::
                               const char* special, const char* end) -> const
     char* {
   std::string decoded;
-  const char* const next = json::string_codec::read_escaped_string<true>(
-      first, special, end, decoded);
+  const char* const next =
+      ::hosq::detail::string_codec::read_escaped_string<true>(first, special,
+                                                              end, decoded);
   if (!next) return nullptr;
   value.storage() = std::move(decoded);
   return next;

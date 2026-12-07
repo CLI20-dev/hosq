@@ -15,10 +15,10 @@
 #include <utility>
 #include <vector>
 
+#include "hosq/detail/conversion/utf8.hh"
 #include "hosq/detail/encode_fwd.hh"
 #include "hosq/detail/input_view.hh"
 #include "hosq/detail/native_encode.hh"
-#include "hosq/detail/utf8.hh"
 #include "hosq/writer_base.hh"
 
 namespace hosq::detail {

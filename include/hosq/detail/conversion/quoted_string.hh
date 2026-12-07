@@ -16,13 +16,13 @@
 #include <string_view>
 
 #include "hosq/detail/byte_data.hh"
-#include "hosq/detail/utf8.hh"
+#include "hosq/detail/conversion/utf8.hh"
 
 /*******************************************************************************
  * Public API
  ******************************************************************************/
 
-namespace hosq::json::string_codec {
+namespace hosq::detail::string_codec {
 
 // Before validation, stop at non-ASCII as well. After validation, UTF-8
 // bytes can be copied verbatim along with ordinary ASCII.
@@ -172,13 +172,13 @@ inline auto read_escaped_string(const char* start, const char* p,
 inline auto unescape_json_string(std::string_view body, std::string& out)
     -> bool;
 
-}  // namespace hosq::json::string_codec
+}  // namespace hosq::detail::string_codec
 
 /*******************************************************************************
  * Implementation
  ******************************************************************************/
 
-namespace hosq::json::string_codec {
+namespace hosq::detail::string_codec {
 
 template <bool CopyNonAscii>
 constexpr auto needs_escape_or_validation(unsigned char c) -> bool {
@@ -973,4 +973,4 @@ inline auto unescape_json_string(std::string_view body, std::string& out)
   return false;
 }
 
-}  // namespace hosq::json::string_codec
+}  // namespace hosq::detail::string_codec

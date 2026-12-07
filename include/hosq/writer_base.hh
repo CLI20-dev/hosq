@@ -9,7 +9,7 @@
 
 #include "hosq/detail/compiler.hh"
 #include "hosq/error.hh"
-#include "hosq/reader_base.hh"
+#include "hosq/token.hh"
 
 /*******************************************************************************
  * Public API

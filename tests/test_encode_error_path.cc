@@ -8,7 +8,7 @@
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/cbor/writer.hh"
 #include "hosq/format/flexbuffers/writer.hh"
-#include "hosq/format/json/dom.hh"
+#include "hosq/format/json/reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/writer.hh"
 #include "hosq/format/toml/writer.hh"
@@ -151,15 +151,18 @@ TEST(EncodeErrorPath, MessagePackCompoundKeyLocatesItsFailedElement) {
   EXPECT_EQ(writer.error().path, (ErrorPath{P::key_at(0)}));
 }
 
-TEST(EncodeErrorPath, JsonDomReplayComposesWithSchemaTraversal) {
-  using Dom = Elem<decode::json_dom<> | store::assign, encode::json_dom>;
+TEST(EncodeErrorPath, DomReplayComposesWithSchemaTraversal) {
+  using DomElem = Elem<decode::dom | store::assign, encode::dom>;
 
   struct Wrapper {
-    hosq::Entry<hosq::Key<"payload">, Dom> payload;
+    hosq::Entry<hosq::Key<"payload">, DomElem> payload;
   } wrapper;
 
-  ASSERT_TRUE(
-      wrapper.payload->assign(R"({"a":[0,{"secret":"unused"}]})").is_ok());
+  DomElem captured;
+  ASSERT_TRUE(decode_into<json::FastReader<>>(captured,
+                                              R"({"a":[0,{"secret":"unused"}]})")
+                  .is_ok());
+  *wrapper.payload = std::move(captured.value());
   auto error = failure<json::CompactWriter<3>>(wrapper);
   EXPECT_EQ(error.code, ErrorCode::depth_limit_exceeded);
   EXPECT_EQ(error.path,

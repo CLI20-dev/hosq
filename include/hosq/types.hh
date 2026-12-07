@@ -3,10 +3,10 @@
 #include <concepts>
 #include <cstdint>
 
-#include "hosq/detail/scalar_value.hh"
 #include "hosq/element.hh"
 #include "hosq/entry.hh"
 #include "hosq/field.hh"
+#include "hosq/pipeline/detail/scalar_value.hh"
 #include "hosq/pipeline/extended_decode.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/typed_containers.hh"

@@ -582,7 +582,7 @@ TEST(CompactWriterError, DepthLimitExceeded) {
 }
 
 TEST(CompactWriterValid, RecordStringBlockMatchesScalarAtBoundaries) {
-  using hosq::json::string_codec::copy_record_escaped_tail;
+  using hosq::detail::string_codec::copy_record_escaped_tail;
   auto check = [&](const std::string& input) -> auto {
     // The source and destination are distinct, just as for the writer's
     // uncommitted output window; neither allocation supplies trailing padding.

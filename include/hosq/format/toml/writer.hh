@@ -20,12 +20,12 @@
 #endif
 
 #include "hosq/bytes_view.hh"
-#include "hosq/detail/decimal_digits.hh"
+#include "hosq/detail/conversion/decimal/digits.hh"
+#include "hosq/detail/conversion/quoted_string.hh"
+#include "hosq/detail/conversion/temporal.hh"
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
-#include "hosq/detail/temporal.hh"
-#include "hosq/format/json/string_codec.hh"
 #include "hosq/string_literal.hh"
 
 /*******************************************************************************
@@ -808,7 +808,7 @@ HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::append_record_scalar(
     // TOML basic strings use the same UTF-8 and escape policy as JSON.
     // A malformed value or a full window leaves the row uncommitted;
     // the ordinary writer then reports its original error and offset.
-    using namespace ::hosq::json::string_codec;
+    using namespace ::hosq::detail::string_codec;
     const auto plain = copy_record_prefix(cur, value);
     cur += plain;
     extra -= plain;
@@ -1111,7 +1111,7 @@ inline auto Writer<MaxDepth, MaxOutput>::append_toml_escaped(
   std::array<char, kMaxStagedInput * 6 + 2> scratch{};
   scratch[0] = '"';
   if (plain != 0) std::memcpy(scratch.data() + 1, value.data(), plain);
-  auto* last = ::hosq::json::string_codec::copy_escaped_tail(
+  auto* last = ::hosq::detail::string_codec::copy_escaped_tail(
       scratch.data() + 1 + plain, value.substr(plain),
       scratch.size() - plain - 2);
   if (!last) return Base::append_quoted_string(value);

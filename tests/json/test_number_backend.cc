@@ -2,7 +2,7 @@
 
 #include <charconv>
 #include <cmath>
-#include <hosq/detail/number_parse.hh>
+#include <hosq/detail/conversion/number_parse.hh>
 #include <random>
 #include <string>
 #include <vector>

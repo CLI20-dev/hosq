@@ -12,14 +12,15 @@
 #include <string_view>
 #include <utility>
 
-#include "hosq/detail/decimal_digits.hh"
-#include "hosq/detail/decimal_integer.hh"
+#include "hosq/detail/conversion/decimal/digits.hh"
+#include "hosq/detail/conversion/decimal/integer.hh"
+#include "hosq/detail/conversion/decimal/real.hh"
+#include "hosq/detail/conversion/quoted_string.hh"
+#include "hosq/detail/native_encode.hh"
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/error.hh"
 #include "hosq/format/json/detail/compact_encode.hh"
-#include "hosq/format/json/detail/format_real.hh"
 #include "hosq/format/json/detail/token_writer.hh"
-#include "hosq/format/json/string_codec.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/string_literal.hh"
 #include "hosq/writer_base.hh"
@@ -199,7 +200,8 @@ consteval auto CompactWriter<MaxDepth>::record_field_bound() -> std::size_t {
           : record_value_bound<typename F::value_type::storage_type>();
   constexpr auto name = F::key_literal.view();
   if constexpr (value == 0 ||
-                string_codec::copyable_prefix<false>(name) != name.size())
+                ::hosq::detail::string_codec::copyable_prefix<false>(name) !=
+                    name.size())
     return 0;
   return name.size() + 4 + value;
 }
@@ -213,13 +215,15 @@ auto CompactWriter<MaxDepth>::append_record_value(char* cur, std::size_t& extra,
   } else if constexpr (std::same_as<T, std::string>) {
     if (value.size() > extra) return nullptr;
     *cur++ = '"';
-    const auto plain = string_codec::copy_record_prefix(cur, value);
+    const auto plain =
+        ::hosq::detail::string_codec::copy_record_prefix(cur, value);
     cur += plain;
     extra -= plain;
     if (plain != value.size()) {
       const auto tail =
           std::string_view(value.data() + plain, value.size() - plain);
-      char* next = string_codec::copy_record_escaped_tail(cur, tail, extra);
+      char* next = ::hosq::detail::string_codec::copy_record_escaped_tail(
+          cur, tail, extra);
       if (!next) return nullptr;
       extra -= static_cast<std::size_t>(next - cur);
       cur = next;
@@ -230,7 +234,7 @@ auto CompactWriter<MaxDepth>::append_record_value(char* cur, std::size_t& extra,
   } else if constexpr (compact_detail::CompactNumber<T>) {
     if constexpr (std::floating_point<T>) {
       if (!std::isfinite(value)) return nullptr;
-      cur = compact_detail::format_real(cur, cur + 29, value).ptr;
+      cur = ::hosq::detail::format_real(cur, cur + 29, value).ptr;
     } else {
       cur = std::to_chars(cur, cur + record_value_bound<T>(), value).ptr;
     }
@@ -289,7 +293,7 @@ auto CompactWriter<MaxDepth>::append_record_numbers(char* cur,
       for (const Number item : value) {
         if (!std::isfinite(item)) [[unlikely]]
           return nullptr;
-        cur = compact_detail::format_real(cur, cur + 29, item).ptr;
+        cur = ::hosq::detail::format_real(cur, cur + 29, item).ptr;
         *cur++ = ',';
       }
       if (cur != begin) --cur;
@@ -526,7 +530,7 @@ auto CompactWriter<MaxDepth>::write_numbers(std::span<const T> values) -> void {
         }
         if (comma || i != 0) *cur++ = ',';
         if constexpr (std::floating_point<T>)
-          cur = compact_detail::format_real(cur, cur + width - 3, value).ptr;
+          cur = ::hosq::detail::format_real(cur, cur + width - 3, value).ptr;
         else
           cur = std::to_chars(cur, cur + width - 1, value).ptr;
       }
@@ -561,8 +565,8 @@ inline auto CompactWriter<MaxDepth>::append_literal(std::string_view text)
 template <std::size_t MaxDepth>
 template <StringLiteral Name>
 auto CompactWriter<MaxDepth>::write_named_key() -> bool {
-  if constexpr (string_codec::copyable_prefix<false>(Name.view()) ==
-                Name.size()) {
+  if constexpr (::hosq::detail::string_codec::copyable_prefix<false>(
+                    Name.view()) == Name.size()) {
     // Include the optional comma in the same append as the quoted name.
     static constexpr auto bytes = []() -> auto {
       std::array<char, Name.size() + 4> key{};
@@ -588,9 +592,9 @@ template <std::size_t MaxDepth>
 inline auto CompactWriter<MaxDepth>::write_semantic_string(std::string_view text)
     -> bool {
   if (error_.has_error()) return false;
-  const auto plain = string_codec::copyable_prefix<false>(text);
+  const auto plain = ::hosq::detail::string_codec::copyable_prefix<false>(text);
   const auto tail = text.substr(plain);
-  if (!tail.empty() && !string_codec::valid_string_tail(tail))
+  if (!tail.empty() && !::hosq::detail::string_codec::valid_string_tail(tail))
     return fail_bool(ErrorCode::invalid_utf8, "string must be valid UTF-8");
   if (finished_ || pending_.active)
     return fail_bool(ErrorCode::invalid_state,
@@ -612,7 +616,8 @@ inline auto CompactWriter<MaxDepth>::append_string(std::string_view text,
   if (!start_scalar(true, key)) return false;
   output_.append(text.substr(0, plain));
   if (plain != text.size())
-    string_codec::append_escaped_body(output_, text.substr(plain));
+    ::hosq::detail::string_codec::append_escaped_body(output_,
+                                                      text.substr(plain));
   finish_scalar(true, key);
   return true;
 }

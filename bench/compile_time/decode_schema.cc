@@ -4,14 +4,8 @@
 #include <string>
 #include <string_view>
 
+#include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
-
-// This workload also builds against revisions predating the format directory.
-#if __has_include("hosq/format/json/dom.hh")
-#include "hosq/format/json/dom.hh"
-#else
-#include "hosq/json/dom.hh"
-#endif
 
 namespace compile_time {
 namespace t = hosq::types;
@@ -35,8 +29,8 @@ template <class S>
 using Object =
     hosq::Elem<hosq::scan::object | hosq::decode::to<S> | hosq::store::assign,
                hosq::encode::value>;
-using Json = hosq::Elem<hosq::decode::json_dom<> | hosq::store::assign,
-                        hosq::encode::json_dom>;
+using Json =
+    hosq::Elem<hosq::decode::dom | hosq::store::assign, hosq::encode::dom>;
 using Number = hosq::Elem<hosq::scan::scalar | hosq::decode::number<double> |
                               hosq::store::assign,
                           hosq::encode::value>;
@@ -127,9 +121,11 @@ struct Link {
 
 template <class T>
 auto Decode(std::string_view text, T& output) -> hosq::Error {
-  hosq::json::GenericDom<> dom;
-  if (auto error = dom.assign(std::string(text))) return error;
-  return dom[""].decode_into(output);
+  Json dom;
+  if (auto error =
+          hosq::decode_document_into<hosq::json::FastReader<>>(dom, text))
+    return error;
+  return hosq::decode_into<hosq::DomReader>(output, dom.value());
 }
 
 template auto Decode(std::string_view, Project&) -> hosq::Error;

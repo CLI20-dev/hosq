@@ -7,7 +7,7 @@
 #include <string_view>
 #include <utility>
 
-#include "hosq/detail/temporal.hh"
+#include "hosq/detail/conversion/temporal.hh"
 
 namespace {
 
