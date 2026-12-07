@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run schema-driven Read -> Validate -> Write -> Validate matrix across all 7 formats."""
+"""Check typed and schema-free document round-trips across all seven formats."""
 
 from __future__ import annotations
 
@@ -61,10 +61,30 @@ def semantic_equal(expected: Any, actual: Any, path: str = "$") -> str | None:
     return f"{path}: unsupported expected type {type(expected)}"
 
 
-def check_rejection(runner: str, fmt: str, target: str, payload: bytes) -> str | None:
+def check_roundtrip(runner: str, fmt: str, target: str, payload: bytes, expected: Any) -> str | None:
+    proc = subprocess.run([runner, fmt, target], input=payload, capture_output=True)
+    if proc.returncode:
+        detail = proc.stderr.decode("utf-8", errors="replace").strip()
+        return f"{target} failed (rc={proc.returncode}): {detail}"
+    try:
+        actual = ref_decode(fmt, proc.stdout)
+    except Exception as exc:
+        return f"{target} produced an invalid {fmt} document: {exc}"
+    return semantic_equal(expected, actual)
+
+
+def has_nonstring_key(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(not isinstance(k, str) or has_nonstring_key(v) for k, v in value.items())
+    return isinstance(value, list) and any(has_nonstring_key(v) for v in value)
+
+
+def check_rejection(runner: str, fmt: str, target: str, payload: bytes, *, code: str | None = None) -> str | None:
     proc = subprocess.run([runner, fmt, target], input=payload, capture_output=True)
     # matrix_runner returns 2 only when hosq::parse rejects the input.
     if proc.returncode == 2:
+        if code and not proc.stderr.startswith(f"decode error: {code}:".encode()):
+            return f"{target} expected {code!r}, got {proc.stderr!r}"
         return None
     if proc.returncode == 0:
         return f"{target} accepted the input"
@@ -90,13 +110,30 @@ def main() -> int:
     totals: dict[str, list[int]] = {fmt: [0, 0, 0] for fmt in FORMATS}
     failures: list[str] = []
 
+    dom_stats = {fmt: [0, 0] for fmt in FORMATS}
+    dom_key_rejections = 0
+
+    def check_dom(fmt: str, cid: str, payload: bytes, expected: Any, *, reject: bool = False) -> None:
+        nonlocal dom_key_rejections
+        if reject or has_nonstring_key(expected):
+            error = check_rejection(runners[fmt], fmt, "__dom__", payload,
+                                    code=None if reject else "type mismatch")
+            if not reject and error is None:
+                dom_key_rejections += 1
+        else:
+            error = check_roundtrip(runners[fmt], fmt, "__dom__", payload, expected)
+        dom_stats[fmt][int(error is not None)] += 1
+        if error is not None:
+            failures.append(f"[{fmt}] {cid} DOM: {error}")
+
     for case in cases:
         cid = case["id"]
         suite = case["suite"]
         schema = case["schema"]
         raw_data = case["data"]
         req = required_capabilities(schema, raw_data, is_root=True)
-        expected = materialize_py(schema, raw_data)
+        input_value = materialize_py(schema, raw_data)
+        expected = materialize_py(schema, case.get("typed_expected", raw_data))
 
         for fmt in FORMATS:
             missing = req - CODEC_PROFILES[fmt].capabilities()
@@ -106,6 +143,7 @@ def main() -> int:
                 continue
 
             encoded_in = (path / cid / f"input.{fmt}").read_bytes()
+            check_dom(fmt, cid, encoded_in, input_value)
             validation = subprocess.run(
                 [runners[fmt], fmt, "__validate__"], input=encoded_in, capture_output=True
             )
@@ -115,30 +153,9 @@ def main() -> int:
                 totals[fmt][2] += 1
                 continue
 
-            proc = subprocess.run(
-                [runners[fmt], fmt, cid],
-                input=encoded_in,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            if proc.returncode != 0:
-                err_txt = proc.stderr.decode("utf-8", errors="replace").strip()
-                failures.append(f"[{fmt}] {cid}: hosq runner failed (rc={proc.returncode}): {err_txt}")
-                stats[suite][fmt][2] += 1
-                totals[fmt][2] += 1
-                continue
-
-            try:
-                decoded_out = ref_decode(fmt, proc.stdout)
-            except Exception as exc:
-                failures.append(f"[{fmt}] {cid}: reference decode of hosq output failed: {exc}")
-                stats[suite][fmt][2] += 1
-                totals[fmt][2] += 1
-                continue
-
-            diff = semantic_equal(expected, decoded_out)
-            if diff is not None:
-                failures.append(f"[{fmt}] {cid}: mismatch after Read->Write round-trip: {diff}")
+            error = check_roundtrip(runners[fmt], fmt, cid, encoded_in, expected)
+            if error is not None:
+                failures.append(f"[{fmt}] {cid} schema: {error}")
                 stats[suite][fmt][2] += 1
                 totals[fmt][2] += 1
                 continue
@@ -159,7 +176,8 @@ def main() -> int:
                 failures.append(f"[{fmt}] {iid}: wrong schema-invalid fixture: {diff}")
                 schema_inv_fail[fmt] += 1
                 continue
-            error = check_rejection(runners[fmt], fmt, iid, encoded_in)
+            check_dom(fmt, iid, encoded_in, inv["data"])
+            error = check_rejection(runners[fmt], fmt, iid, encoded_in, code=inv.get("error"))
             if error is not None:
                 failures.append(f"[{fmt}] {iid}: {error}")
                 schema_inv_fail[fmt] += 1
@@ -173,6 +191,7 @@ def main() -> int:
         iid = inv["id"]
         fmt = inv["format"]
         raw = (path / iid / f"input.{fmt}").read_bytes()
+        check_dom(fmt, iid, raw, None, reject=True)
         error = check_rejection(runners[fmt], fmt, iid, raw)
         if error is not None:
             failures.append(f"[{fmt}] {iid}: {error}")
@@ -220,6 +239,10 @@ def main() -> int:
     ]
     print("| **Wire Invalid** | " + " | ".join(winv_cells) + " |")
 
+    print("| **DOM (all inputs)** | " + " | ".join(
+        f"{passed}/{passed + failed}" for passed, failed in dom_stats.values()
+    ) + " |")
+
     if failures:
         print("\nFailures:", file=sys.stderr)
         for line in failures:
@@ -233,7 +256,8 @@ def main() -> int:
     print(
         f"\nMatrix OK: {total_passed} valid Read->Write round-trips passed "
         f"({total_skipped} spec-skipped), {total_sinv} schema-invalid rejected, "
-        f"{total_winv} wire-invalid rejected, 0 failed."
+        f"{total_winv} wire-invalid rejected. DOM: {sum(p for p, _ in dom_stats.values())} passed "
+        f"(including {dom_key_rejections} non-string key rejections), 0 failed."
     )
     return 0
 

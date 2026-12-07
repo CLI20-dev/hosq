@@ -1,0 +1,6 @@
+{
+  "kind": "wire-invalid",
+  "id": "wire_flexbuffers_invalid_root_offset",
+  "format": "flexbuffers",
+  "source_file": "handcrafted"
+}

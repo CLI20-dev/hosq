@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import math
 import re
@@ -244,7 +245,11 @@ def ref_decode(fmt: str, raw: bytes) -> Any:
     if fmt == "bson":
         return bson.decode(raw)
     if fmt == "cbor":
-        return cbor2.loads(raw)
+        stream = io.BytesIO(raw)
+        value = cbor2.load(stream, read_size=1)
+        if stream.read(1):
+            raise ValueError("trailing bytes after CBOR document")
+        return value
     if fmt == "flexbuffers":
         return flexbuffers.Loads(raw)
     if fmt == "yaml":

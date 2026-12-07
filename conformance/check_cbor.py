@@ -12,6 +12,8 @@ import sys
 
 import cbor2
 
+from matrix_codecs import ref_decode
+
 # Only these Appendix A inputs may return an ordinary decode rejection.
 EXPECTED_UNSUPPORTED_HEX = {
     "3bffffffffffffffff",  # -18446744073709551616 (below int64 min)
@@ -136,9 +138,17 @@ def main():
         if enc.returncode != 0:
             failures.append((f"interop-enc-{idx}", enc.stderr.decode()))
             continue
-        decoded = cbor2.loads(enc.stdout)
+        decoded = ref_decode("cbor", enc.stdout)
         if decoded != doc:
             failures.append((f"interop-rt-{idx}", f"decoded={decoded!r} expected={doc!r}"))
+            continue
+        # Even a second complete CBOR value after a valid writer result is an error.
+        try:
+            ref_decode("cbor", enc.stdout + cbor2.dumps(None))
+        except ValueError:
+            pass
+        else:
+            failures.append((f"interop-trailing-{idx}", "accepted a second CBOR item"))
             continue
         interop_passed += 1
 

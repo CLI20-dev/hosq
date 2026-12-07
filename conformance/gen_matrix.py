@@ -100,7 +100,24 @@ class CodeGen:
             opt_suffix = f", t::alias<{alias_args}>"
 
         value = self.value_type_for(schema, f"{prefix}_{member_name}")
-        return f"  hosq::Optional<{key_lit}, {value}{opt_suffix}> {member_name};"
+        policy = field.get("presence", "optional")
+        wrapper = {"required": "Field", "optional": "Optional", "default": "Default"}[policy]
+        initializer = ""
+        if policy == "default":
+            default = field["default"]
+            if schema["type"] == "string":
+                # The explicit length preserves embedded NULs.
+                literal = cpp_str_literal(default)
+                if "\0" in default:
+                    literal = f"std::string{{{literal}, {len(default.encode('utf-8'))}}}"
+            elif schema["type"] in ("bool", "int64", "uint64", "float64"):
+                literal = json.dumps(default, allow_nan=False)
+                if schema["type"] == "uint64":
+                    literal += "ULL"
+            else:
+                raise ValueError(f"unsupported default for {schema['type']}")
+            initializer = "{" + literal + "}"
+        return f"  hosq::{wrapper}<{key_lit}, {value}{opt_suffix}> {member_name}{initializer};"
 
     def emit_tuple_struct(self, schema: dict[str, Any], prefix: str) -> str:
         sname = self.next_struct_name(prefix)

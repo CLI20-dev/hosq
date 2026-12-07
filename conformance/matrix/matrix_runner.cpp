@@ -30,8 +30,8 @@ auto run_roundtrip(std::string_view input) -> int {
   Schema doc{};
   const auto err = hosq::parse<Reader>(doc, input);
   if (err) {
-    std::cerr << "decode error: " << err.detail << " (offset=" << err.offset
-              << ")\n";
+    std::cerr << "decode error: " << hosq::to_string(err.code) << ": "
+              << err.detail << " (offset=" << err.offset << ")\n";
     return 2;
   }
   std::string out;
@@ -137,6 +137,7 @@ auto main(int argc, char** argv) -> int {
   const std::string input{std::istreambuf_iterator<char>(std::cin),
                           std::istreambuf_iterator<char>()};
   if (id == "__validate__") return dispatch_validate(fmt, input);
+  if (id == "__dom__") return dispatch_format<hosq::Dom>(fmt, input);
   return matrix_cases::visit(
       id, [&]<class Schema>() { return dispatch_format<Schema>(fmt, input); },
       [&]<class Reader>() { return run_validate<Reader>(input); });

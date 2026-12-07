@@ -11,8 +11,10 @@
 #include "core_deep_nested_struct/case.hh"
 #include "core_empty_containers/case.hh"
 #include "core_field_aliases/case.hh"
+#include "core_field_presence/case.hh"
 #include "core_flat_primitives/case.hh"
 #include "core_string_mapping/case.hh"
+#include "flexbuffers_root_string/case.hh"
 #include "flexbuffers_typed_vectors/case.hh"
 #include "imp_bson_array_0/case.hh"
 #include "imp_bson_binary_0/case.hh"
@@ -279,6 +281,7 @@
 #include "schema_inv_duplicate_canonical_and_alias/case.hh"
 #include "schema_inv_float_for_int/case.hh"
 #include "schema_inv_int_for_bool/case.hh"
+#include "schema_inv_missing_required/case.hh"
 #include "schema_inv_negative_for_uint64/case.hh"
 #include "schema_inv_string_for_int/case.hh"
 #include "schema_inv_unknown_member/case.hh"
@@ -296,6 +299,7 @@
 #include "wire_cbor_truncated_array/case.hh"
 #include "wire_cbor_truncated_string/case.hh"
 #include "wire_flexbuffers_empty/case.hh"
+#include "wire_flexbuffers_invalid_root_offset/case.hh"
 #include "wire_flexbuffers_truncated/case.hh"
 #include "wire_json_n_array_1_true_without_comma/case.hh"
 #include "wire_json_n_array_unclosed/case.hh"
@@ -341,10 +345,14 @@ auto visit(std::string_view id, Typed typed, Wire wire) -> int {
     return typed.template operator()<core_empty_containers::Schema>();
   if (id == "core_field_aliases")
     return typed.template operator()<core_field_aliases::Schema>();
+  if (id == "core_field_presence")
+    return typed.template operator()<core_field_presence::Schema>();
   if (id == "core_flat_primitives")
     return typed.template operator()<core_flat_primitives::Schema>();
   if (id == "core_string_mapping")
     return typed.template operator()<core_string_mapping::Schema>();
+  if (id == "flexbuffers_root_string")
+    return typed.template operator()<flexbuffers_root_string::Schema>();
   if (id == "flexbuffers_typed_vectors")
     return typed.template operator()<flexbuffers_typed_vectors::Schema>();
   if (id == "imp_bson_array_0")
@@ -904,6 +912,8 @@ auto visit(std::string_view id, Typed typed, Wire wire) -> int {
     return typed.template operator()<schema_inv_float_for_int::Schema>();
   if (id == "schema_inv_int_for_bool")
     return typed.template operator()<schema_inv_int_for_bool::Schema>();
+  if (id == "schema_inv_missing_required")
+    return typed.template operator()<schema_inv_missing_required::Schema>();
   if (id == "schema_inv_negative_for_uint64")
     return typed.template operator()<schema_inv_negative_for_uint64::Schema>();
   if (id == "schema_inv_string_for_int")
@@ -938,6 +948,9 @@ auto visit(std::string_view id, Typed typed, Wire wire) -> int {
     return wire.template operator()<wire_cbor_truncated_string::Reader>();
   if (id == "wire_flexbuffers_empty")
     return wire.template operator()<wire_flexbuffers_empty::Reader>();
+  if (id == "wire_flexbuffers_invalid_root_offset")
+    return wire
+        .template operator()<wire_flexbuffers_invalid_root_offset::Reader>();
   if (id == "wire_flexbuffers_truncated")
     return wire.template operator()<wire_flexbuffers_truncated::Reader>();
   if (id == "wire_json_n_array_1_true_without_comma")

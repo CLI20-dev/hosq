@@ -1,0 +1,10 @@
+{
+  "kind": "valid",
+  "id": "flexbuffers_root_string",
+  "suite": "flexbuffers-suite",
+  "description": "A root string reached through a backward offset. Its malformed companion changes only the offset.",
+  "schema": {
+    "type": "string"
+  },
+  "data": "hi"
+}
