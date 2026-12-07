@@ -1,5 +1,7 @@
 #pragma once
 
+#include <utility>
+
 #include "hosq/bytes_view.hh"
 #include "hosq/context.hh"
 #include "hosq/decoder.hh"
@@ -29,3 +31,43 @@
 #include "hosq/types.hh"
 #include "hosq/view.hh"
 #include "hosq/writer_base.hh"
+
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
+namespace hosq {
+
+/// Parse one complete document into an owning, schema-free value.
+template <ReaderConcept R>
+[[nodiscard]] auto parse(Dom& dom, typename R::input_type input,
+                         DecodeOptions options = {}) -> Error;
+
+template <WriterConcept W>
+[[nodiscard]] auto encode_into(const Dom& dom, W& writer) -> bool;
+
+}  // namespace hosq
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq {
+
+template <ReaderConcept R>
+auto parse(Dom& dom, typename R::input_type input, DecodeOptions options)
+    -> Error {
+  Elem<decode::dom | store::assign, encode::dom> root;
+  if (auto err = decode_document_into<R>(root, input, options)) return err;
+  dom = std::move(root.value());
+  return Error::ok();
+}
+
+template <WriterConcept W>
+auto encode_into(const Dom& dom, W& writer) -> bool {
+  Elem<decode::dom | store::assign, encode::dom> root;
+  root.value() = dom;
+  return encode_into(root, writer);
+}
+
+}  // namespace hosq
