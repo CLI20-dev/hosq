@@ -7,8 +7,8 @@
 #include <string>
 #include <string_view>
 
+#include "hosq/detail/conversion/quoted_string.hh"
 #include "hosq/error.hh"
-#include "hosq/format/json/string_codec.hh"
 #include "hosq/reader_base.hh"
 
 /*******************************************************************************
@@ -97,7 +97,7 @@ inline auto try_basic_string(Cursor& cursor, std::string* output) -> bool {
       input.substr(start, 3) == R"(""")")
     return false;
   auto p = start + 1;
-  const auto plain = json::string_codec::find_plain_utf8_prefix_simd(
+  const auto plain = ::hosq::detail::string_codec::find_plain_utf8_prefix_simd(
       input.data() + p, input.size() - p);
   p += plain;
   if (p == input.size()) return false;
@@ -129,8 +129,8 @@ inline auto try_basic_string(Cursor& cursor, std::string* output) -> bool {
         if (!short_escape(input[p])) return false;
         ++p;
         escaped = true;
-        p += json::string_codec::find_plain_utf8_prefix_simd(input.data() + p,
-                                                             input.size() - p);
+        p += ::hosq::detail::string_codec::find_plain_utf8_prefix_simd(
+            input.data() + p, input.size() - p);
       } else if (!((c >= 0x20 && c != 0x7f) || c == '\t')) {
         return false;
       }
@@ -180,8 +180,9 @@ inline auto try_basic_string(Cursor& cursor, std::string* output) -> bool {
       }
       const auto avail = std::min(room, input.size() - p);
       if (avail != 0) {
-        const auto run = json::string_codec::find_plain_utf8_prefix_simd(
-            input.data() + p, avail);
+        const auto run =
+            ::hosq::detail::string_codec::find_plain_utf8_prefix_simd(
+                input.data() + p, avail);
         std::memcpy(dst, input.data() + p, run);
         dst += run;
         p += run;

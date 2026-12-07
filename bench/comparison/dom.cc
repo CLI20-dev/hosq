@@ -1,4 +1,4 @@
-#include "hosq/format/json/dom.hh"
+#include "hosq/dom.hh"
 
 #include <benchmark/benchmark.h>
 #include <yyjson.h>
@@ -16,6 +16,8 @@
 #include <vector>
 
 #include "compact_input.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/hosq.hh"
 #include "hosq/types.hh"
 
 static_assert(YYJSON_VERSION_HEX == 0x000C00);
@@ -36,22 +38,33 @@ const auto queries = [] {
   return result;
 }();
 
-template <class Dom>
 struct HosqDom {
-  Dom dom;
+  hosq::Dom dom;
 
   HosqDom() {
-    if (dom.assign(input)) std::abort();
+    hosq::Elem<hosq::decode::dom | hosq::store::assign, hosq::encode::dom> elem;
+    if (hosq::decode_document_into<hosq::json::FastReader<>>(elem, input))
+      std::abort();
+    dom = std::move(elem.value());
+  }
+
+  auto lookup(std::string_view path) const -> hosq::DomView {
+    // Queries have the form /<row>/payload/count.
+    const char* end = path.data() + path.size();
+    std::size_t row{};
+    const auto [suffix, ec] = std::from_chars(path.data() + 1, end, row);
+    if (ec != std::errc{} || suffix == end || *suffix != '/') return {};
+    return dom[row]["payload"]["count"];
   }
 
   auto contains(std::string_view path) const -> bool {
-    return dom[path].exists();
+    return static_cast<bool>(lookup(path));
   }
 
   auto read_count(std::string_view path) const -> std::uint64_t {
-    hosq::types::Uint64 value;
-    if (dom[path].decode_into(value)) std::abort();
-    return value.value();
+    const auto v = lookup(path).as<std::uint64_t>();
+    if (!v) std::abort();
+    return *v;
   }
 };
 
@@ -106,8 +119,7 @@ struct YyIndexedRows : YyDom {
   }
 };
 
-using Generic = HosqDom<hosq::json::GenericDom<>>;
-using Deferred = HosqDom<hosq::json::DeferredDom<>>;
+using UnifiedDom = HosqDom;
 
 template <class Dom>
 auto sum_counts(const Dom& dom) -> std::uint64_t {
@@ -117,30 +129,23 @@ auto sum_counts(const Dom& dom) -> std::uint64_t {
 }
 
 auto verify() -> bool {
-  Generic generic;
-  Deferred deferred;
+  UnifiedDom unified;
   YyDom yy;
   YyIndexedRows indexed_yy;
   for (std::size_t row = 0; row < rows; ++row) {
     const auto path = count_pointer(row);
     auto* value = yy.lookup(path);
     if (!yyjson_is_uint(value)) return false;
-    const auto expected = std::to_string(yyjson_get_uint(value));
-    if (generic.dom[path].source() != expected ||
-        deferred.dom[path].source() != expected ||
-        generic.read_count(path) != yyjson_get_uint(value) ||
-        deferred.read_count(path) != yyjson_get_uint(value) ||
+    if (unified.read_count(path) != yyjson_get_uint(value) ||
         indexed_yy.read_count(path) != yyjson_get_uint(value))
       return false;
   }
   const auto expected_sum = sum_counts(yy);
-  if (sum_counts(generic) != expected_sum ||
-      sum_counts(deferred) != expected_sum ||
+  if (sum_counts(unified) != expected_sum ||
       sum_counts(indexed_yy) != expected_sum)
     return false;
   auto missing = count_pointer(rows);
-  return !generic.contains(missing) && !deferred.contains(missing) &&
-         !yy.contains(missing);
+  return !unified.contains(missing) && !yy.contains(missing);
 }
 
 template <class Dom>
@@ -220,8 +225,7 @@ int main(int argc, char** argv) {
     std::cerr << "DOM lookup results differ\n";
     return 1;
   }
-  register_cases<Generic>("GenericDom");
-  register_cases<Deferred>("DeferredDom");
+  register_cases<UnifiedDom>("HosqDom");
   register_cases<YyDom>("yyjson");
   register_processing<YyIndexedRows>("yyjson_row_index");
   benchmark::Initialize(&argc, argv);

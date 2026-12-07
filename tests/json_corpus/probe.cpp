@@ -7,7 +7,6 @@
 #include <string>
 #include <string_view>
 
-#include "hosq/format/json/dom.hh"
 #include "hosq/format/json/reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/hosq.hh"
@@ -37,14 +36,9 @@ auto main(int argc, char** argv) -> int {
       return 1;
     }
     const std::string input{std::istreambuf_iterator<char>(file), {}};
-    hosq::json::DeferredDom<> deferred;
-    hosq::json::GenericDom<> generic;
-    const auto a = deferred.assign(input);
-    const auto b = generic.assign(input);
-    if (a.code != b.code || a.offset != b.offset) {
-      std::cerr << "DOM diagnostics differ on " << path << '\n';
-      return 1;
-    }
+    hosq::Elem<hosq::decode::dom | hosq::store::assign, hosq::encode::dom> dom;
+    const auto a =
+        hosq::decode_document_into<hosq::json::FastReader<>>(dom, input);
     const auto name = path.filename().string();
     std::cout << name << '\t' << hosq::to_string(a.code) << '\t';
     if (a.is_ok() && name.starts_with("y_")) {

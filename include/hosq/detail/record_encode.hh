@@ -10,11 +10,20 @@
 #include "hosq/detail/encode_fwd.hh"
 #include "hosq/detail/input_view.hh"
 #include "hosq/detail/type_traits.hh"
-#include "hosq/pipeline/encode.hh"
+#include "hosq/writer_base.hh"
 
 namespace hosq::detail::record_encode {
 
-using ValuePipeline = std::remove_cv_t<decltype(encode::value)>;
+template <class P>
+struct IsValuePipeline : std::false_type {};
+
+template <auto Step>
+  requires std::same_as<std::remove_cv_t<decltype(Step)>,
+                        encode::detail::ValueImpl>
+struct IsValuePipeline<Pipeline<Step>> : std::true_type {};
+
+template <class P>
+concept ValuePipelineT = IsValuePipeline<P>::value;
 
 template <class T>
 concept IdentityInput =
@@ -47,7 +56,7 @@ struct RecordNumberStep : std::false_type {};
 template <class W, class E, bool AllowReal>
   requires CompactNumber<typename E::storage_type> &&
            (AllowReal || std::integral<typename E::storage_type>) &&
-           std::same_as<typename E::encoder_type, ValuePipeline> &&
+           ValuePipelineT<typename E::encoder_type> &&
            IdentityInput<typename E::storage_type>
 struct RecordNumberStep<W, encode::detail::TypedArrayImpl<E>, AllowReal>
     : std::true_type {};
@@ -66,7 +75,7 @@ template <class W, class F, bool AllowReal>
 concept RecordMember =
     hosq::detail::ConstKeyEntryT<F> &&
     IdentityInput<typename F::value_type::storage_type> &&
-    ((std::same_as<typename F::value_type::encoder_type, ValuePipeline> &&
+    ((ValuePipelineT<typename F::value_type::encoder_type> &&
       inline_scalar<typename F::value_type::storage_type>) ||
      RecordNumbers<W, typename F::value_type::encoder_type, AllowReal>::value);
 

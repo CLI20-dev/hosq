@@ -19,10 +19,9 @@ consteval auto default_record_element() -> bool {
   else {
     using E = typename S::element_type;
     return std::same_as<Row, typename E::storage_type> &&
-           std::same_as<typename E::encoder_type,
-                        record_encode::ValuePipeline> &&
+           record_encode::ValuePipelineT<typename E::encoder_type> &&
            record_encode::IdentityInput<Row> &&
-           record_encode::DefaultPipeline<W, record_encode::ValuePipeline>;
+           record_encode::DefaultPipeline<W, typename E::encoder_type>;
   }
 }
 

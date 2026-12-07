@@ -6,7 +6,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "hosq/detail/utf8.hh"
+#include "hosq/detail/conversion/utf8.hh"
 #include "hosq/error.hh"
 #include "hosq/pipeline.hh"
 #include "hosq/reader_base.hh"

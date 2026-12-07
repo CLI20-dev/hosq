@@ -8,7 +8,7 @@
 #include <string_view>
 #include <type_traits>
 
-#include "hosq/detail/decimal_integer.hh"
+#include "hosq/detail/conversion/decimal/integer.hh"
 
 namespace {
 

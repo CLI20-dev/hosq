@@ -421,13 +421,13 @@ TEST(BsonSemantic, PublicAliasesUseSemanticCodecs) {
 }
 
 TEST(NativeFrameLayout, CheckpointPreservesFullWireBoundsAndBsonIndex) {
-  using detail::NativeFrame;
-  static_assert(std::is_trivially_copyable_v<NativeFrame>);
-  detail::NativeState s;
-  s.frames.push_back(NativeFrame::bounded(
-      TokenType::ArrayEnd, std::numeric_limits<std::size_t>::max()));
+  using Frame = bson::Reader<>::Frame;
+  static_assert(std::is_trivially_copyable_v<Frame>);
+  bson::Reader<>::state_type s;
+  s.frames.push_back(Frame::bounded(TokenType::ArrayEnd,
+                                    std::numeric_limits<std::size_t>::max()));
   const auto high = std::numeric_limits<std::size_t>::max() - 17;
-  s.frames.push_back(NativeFrame::bounded(TokenType::ObjectEnd, high));
+  s.frames.push_back(Frame::bounded(TokenType::ObjectEnd, high));
   s.frames.back().index = INT32_MAX;
   s.frames.back().key = false;
   s.frames.back().marker = 17;

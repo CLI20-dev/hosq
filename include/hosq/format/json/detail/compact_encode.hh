@@ -6,7 +6,9 @@
 #include <type_traits>
 #include <vector>
 
+#include "hosq/detail/native_encode.hh"
 #include "hosq/detail/record_encode.hh"
+#include "hosq/pipeline/encode.hh"
 
 namespace hosq::json {
 
@@ -19,7 +21,7 @@ using hosq::detail::record_encode::CompactNumber;
 using hosq::detail::record_encode::DefaultPipeline;
 using hosq::detail::record_encode::IdentityInput;
 using hosq::detail::record_encode::RecordNumbers;
-using hosq::detail::record_encode::ValuePipeline;
+using ValuePipeline = std::remove_cv_t<decltype(encode::value)>;
 
 template <class W>
 concept NativeAdapter =

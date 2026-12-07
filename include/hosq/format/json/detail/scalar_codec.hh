@@ -5,8 +5,8 @@
 #include <string_view>
 #include <utility>
 
-#include "hosq/detail/number_parse.hh"
-#include "hosq/format/json/string_codec.hh"
+#include "hosq/detail/conversion/number_parse.hh"
+#include "hosq/detail/conversion/quoted_string.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/scalar_codec.hh"
 #include "hosq/view.hh"
@@ -82,10 +82,11 @@ struct StringSourceCodec {
 struct UnescapeStringCodec {
   template <class Context>
   auto operator()(std::string input, const Context& ctx) const -> std::string {
-    if (string_codec::copyable_prefix<false>(input) == input.size())
+    if (::hosq::detail::string_codec::copyable_prefix<false>(input) ==
+        input.size())
       return input;
     std::string output;
-    if (!string_codec::unescape_json_string(input, output)) {
+    if (!::hosq::detail::string_codec::unescape_json_string(input, output)) {
       ::hosq::detail::report_reader_error(
           ctx.reader(), ctx.reader_state(),
           {ErrorCode::invalid_escape,
@@ -191,7 +192,7 @@ struct SemanticScalarCodec {
     } else if constexpr (std::same_as<T, std::string>) {
       if (!string) return fail(ErrorCode::type_mismatch, "expected string");
       std::string semantic;
-      if (!string_codec::unescape_json_string(raw, semantic))
+      if (!::hosq::detail::string_codec::unescape_json_string(raw, semantic))
         return fail(ErrorCode::invalid_escape, "invalid JSON string body");
       output = std::move(semantic);
       return true;

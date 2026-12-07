@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "hosq/detail/scalar_value.hh"
+#include "hosq/pipeline/detail/scalar_value.hh"
 #include "hosq/pipeline/string.hh"
 #include "hosq/pipeline/validate.hh"
 #include "hosq/pipeline_util.hh"

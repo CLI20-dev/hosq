@@ -5,8 +5,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include "hosq/detail/byte_data.hh"
 #include "hosq/detail/compiler.hh"
@@ -947,6 +949,52 @@ inline auto valid_binary_owned_utf8(std::string_view input) -> bool {
     return invalid_long_binary_utf8_offset(input) == input.size();
 #endif
   return invalid_binary_utf8_offset(input) == input.size();
+}
+
+#if (HOSQ_X86_AVX2_AVAILABLE ||                        \
+     (defined(__aarch64__) && defined(__ARM_NEON))) && \
+    defined(__cpp_lib_string_resize_and_overwrite)
+#if defined(__aarch64__) && defined(__ARM_NEON)
+// Expose the freshly constructed string to libc++ so it can omit the
+// reallocation and old-buffer copy from resize_and_overwrite.
+[[gnu::flatten]]
+#endif
+[[gnu::noinline]] inline auto copy_new_binary_owned_string(
+    std::string& slot, std::string_view input) -> bool {
+  std::string decoded;
+  bool valid = false;
+#if defined(__cpp_exceptions)
+  try {
+#endif
+    decoded.resize_and_overwrite(
+        input.size(), [&](char* out, std::size_t n) -> auto {
+          valid = copy_valid_long_binary_utf8(input, out);
+          return n;
+        });
+#if defined(__cpp_exceptions)
+  } catch (...) {
+    // Preserve validation-before-allocation behavior if allocation fails.
+    if (!valid_binary_owned_utf8(input)) return false;
+    throw;
+  }
+#endif
+  if (valid) slot = std::move(decoded);
+  return valid;
+}
+#endif
+
+inline auto read_new_binary_owned_string(std::string& slot,
+                                         std::string_view input) -> bool {
+#if (HOSQ_X86_AVX2_AVAILABLE ||                        \
+     (defined(__aarch64__) && defined(__ARM_NEON))) && \
+    defined(__cpp_lib_string_resize_and_overwrite)
+  // Bound the speculative allocation; other sizes validate before copying.
+  if (input.size() >= 1024 && input.size() <= 8192)
+    return copy_new_binary_owned_string(slot, input);
+#endif
+  if (!valid_binary_owned_utf8(input)) return false;
+  slot.assign(input.data(), input.size());
+  return true;
 }
 #if !(defined(__aarch64__) && defined(__ARM_NEON)) && !HOSQ_X86_AVX2_AVAILABLE
 inline auto valid_yaml_utf8_simd(std::string_view) noexcept -> bool {

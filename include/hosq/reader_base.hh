@@ -10,38 +10,13 @@
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/compiler.hh"
 #include "hosq/error.hh"
+#include "hosq/token.hh"
 
 /*******************************************************************************
  * Public API
  ******************************************************************************/
 
 namespace hosq {
-
-enum class TokenType : std::uint8_t {
-  ObjectBegin,
-  ObjectEnd,
-  ArrayBegin,
-  ArrayEnd,
-  Scalar,
-  End,
-  Error,
-};
-
-enum class JsonTokenContext : std::uint8_t {
-  none = 0,
-  string,   // "foo"
-  literal,  // number / true / false / null
-};
-
-inline constexpr std::size_t unresolved_length =
-    std::numeric_limits<std::size_t>::max();
-
-struct Token {
-  size_t offset;
-  mutable size_t length;
-  TokenType type;
-  std::uint8_t context;
-};
 
 namespace ext {
 
@@ -223,18 +198,6 @@ HOSQ_ALWAYS_INLINE constexpr auto next_token(R& reader, State& state) noexcept(
     return reader.next_token(state);
   }
 }
-
-enum class Format : std::uint8_t {
-  unknown,
-  json,
-  bson,
-  msgpack,
-  toml,
-  yaml,
-  cbor,
-  flexbuffers,
-  cli,
-};
 
 template <class R>
 struct ReaderTraits {

@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <array>
 
+#include "hosq/detail/conversion/utf8.hh"
+#include "hosq/detail/conversion/wire_integer.hh"
 #include "hosq/detail/native_encode.hh"
 #include "hosq/detail/record_reserve.hh"
-#include "hosq/detail/utf8.hh"
-#include "hosq/detail/wire_integer.hh"
 
 namespace hosq::detail::binary_record {
 

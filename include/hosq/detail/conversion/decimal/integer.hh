@@ -7,7 +7,7 @@
 #include <type_traits>
 
 #include "hosq/detail/compiler.hh"
-#include "hosq/detail/decimal_digits.hh"
+#include "hosq/detail/conversion/decimal/digits.hh"
 
 // Decimal block decomposition adapted from Glaze v9.1.0,
 // include/glaze/util/itoa.hpp. All pairs share hosq's single 200-byte ASCII

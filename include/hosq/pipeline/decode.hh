@@ -17,7 +17,7 @@
 
 #include "hosq/context.hh"
 #include "hosq/detail/compiler.hh"
-#include "hosq/detail/number_parse.hh"
+#include "hosq/detail/conversion/number_parse.hh"
 #include "hosq/detail/pipeline_analysis.hh"
 #include "hosq/detail/pipeline_analysis_io.hh"
 #include "hosq/detail/type_traits.hh"
@@ -80,10 +80,13 @@ struct DecodeNumber : DecodeNumberDefault<R> {};
 
 template <ReaderConcept R>
 struct DecodeNumberInto : DecodeNumberIntoDefault<R> {};
+
 template <ReaderConcept R>
 struct DecodeBoolean;
+
 template <ReaderConcept R>
 struct DecodeStringView;
+
 // Optional, non-consuming allocation hint for a collection whose wire format
 // can announce the number of remaining elements at the current array token.
 // The backend owns structural bounds and should conservatively bound any
@@ -141,6 +144,7 @@ struct CollectImpl;
 
 template <class T>
 struct CollectPayload;
+
 template <class T>
 using collect_payload_t = typename CollectPayload<T>::type;
 

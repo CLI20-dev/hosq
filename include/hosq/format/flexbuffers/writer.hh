@@ -12,10 +12,10 @@
 #include <vector>
 
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/conversion/utf8.hh"
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
-#include "hosq/detail/utf8.hh"
 #include "hosq/string_literal.hh"
 
 /*******************************************************************************
