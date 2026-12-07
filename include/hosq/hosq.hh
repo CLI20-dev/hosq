@@ -3,6 +3,7 @@
 #include "hosq/bytes_view.hh"
 #include "hosq/context.hh"
 #include "hosq/decoder.hh"
+#include "hosq/dom.hh"
 #include "hosq/element.hh"
 #include "hosq/encode_error.hh"
 #include "hosq/encoder.hh"
