@@ -1,0 +1,108 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_dotted_02",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/dotted-02.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/dotted-02.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "count",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "a",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "b",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "c",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "d",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "e",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "f",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "g",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "h",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "i",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "j",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "k",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "l",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "count": {
+      "a": 1,
+      "b": 2,
+      "c": 3,
+      "d": 4,
+      "e": 5,
+      "f": 6,
+      "g": 7,
+      "h": 8,
+      "i": 9,
+      "j": 10,
+      "k": 11,
+      "l": 12
+    }
+  }
+}

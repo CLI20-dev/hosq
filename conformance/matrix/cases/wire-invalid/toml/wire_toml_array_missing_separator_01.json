@@ -1,0 +1,5 @@
+{
+  "id": "wire_toml_array_missing_separator_01",
+  "format": "toml",
+  "source_file": "tests/invalid/array/missing-separator-01.toml"
+}

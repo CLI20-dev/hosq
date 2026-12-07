@@ -1,0 +1,35 @@
+{
+  "id": "json_root_array_of_objects",
+  "suite": "json-suite",
+  "description": "Root-level array of nested structs",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "k",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "key": "v",
+          "schema": {
+            "type": "int64"
+          }
+        }
+      ]
+    }
+  },
+  "data": [
+    {
+      "k": "alpha",
+      "v": 1
+    },
+    {
+      "k": "beta",
+      "v": -2
+    }
+  ]
+}

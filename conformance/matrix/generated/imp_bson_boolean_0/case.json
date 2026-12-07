@@ -1,0 +1,21 @@
+{
+  "kind": "valid",
+  "id": "imp_bson_boolean_0",
+  "suite": "bson-suite",
+  "source_file": "source/bson-corpus/tests/boolean.json[valid:0]",
+  "description": "Imported from mongodb/specifications (boolean.json: True)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "b",
+        "schema": {
+          "type": "bool"
+        }
+      }
+    ]
+  },
+  "data": {
+    "b": true
+  }
+}

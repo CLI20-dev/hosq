@@ -1,0 +1,37 @@
+{
+  "id": "yaml_non_finite_floats",
+  "suite": "yaml-suite",
+  "description": "Positive and negative infinity floats (valid in YAML/TOML/CBOR/MsgPack/BSON/FlexBuffers, invalid in JSON)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "pos_inf",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "neg_inf",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "finite",
+        "schema": {
+          "type": "float64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "pos_inf": {
+      "$float": "inf"
+    },
+    "neg_inf": {
+      "$float": "-inf"
+    },
+    "finite": 1.5
+  }
+}

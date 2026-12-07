@@ -1,0 +1,17 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_563b153ae658",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_empty_map",
+  "description": "Imported from google/flatbuffers (DecoderTest.test_empty_map)",
+  "schema": {
+    "type": "mapping",
+    "key": {
+      "type": "string"
+    },
+    "value": {
+      "type": "int64"
+    }
+  },
+  "data": {}
+}

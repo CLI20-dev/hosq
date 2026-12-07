@@ -1,0 +1,20 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_eb20bb4b2941",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_typed_vector_bool",
+  "description": "Imported from google/flatbuffers (DecoderTest.test_typed_vector_bool)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "bool"
+    }
+  },
+  "data": [
+    true,
+    false,
+    false,
+    false,
+    true
+  ]
+}

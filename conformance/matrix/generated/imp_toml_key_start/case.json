@@ -1,0 +1,208 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_start",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/start.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/start.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "-key",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "-key",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "_key",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "_key",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "1key",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "1key",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "-",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "-",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "_",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "_",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "1",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "1",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "---",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "---",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "___",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "___",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "111",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "111",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "inline",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "---",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "---",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  },
+                  {
+                    "key": "___",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  },
+                  {
+                    "key": "111",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "-key": {
+      "-key": 1
+    },
+    "_key": {
+      "_key": 2
+    },
+    "1key": {
+      "1key": 3
+    },
+    "-": {
+      "-": 4
+    },
+    "_": {
+      "_": 5
+    },
+    "1": {
+      "1": 6
+    },
+    "---": {
+      "---": 7
+    },
+    "___": {
+      "___": 8
+    },
+    "111": {
+      "111": 9
+    },
+    "inline": {
+      "---": {
+        "---": 10,
+        "___": 11,
+        "111": 12
+      }
+    }
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_7zz5",
+  "suite": "yaml-suite",
+  "source_file": "7ZZ5/in.json",
+  "description": "Imported from yaml/yaml-test-suite (7ZZ5)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "nested sequences",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "array",
+              "elem": {
+                "type": "array",
+                "elem": {
+                  "type": "array",
+                  "elem": {
+                    "type": "int64"
+                  }
+                }
+              }
+            },
+            {
+              "type": "array",
+              "elem": {
+                "type": "array",
+                "elem": {
+                  "type": "mapping",
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "int64"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "key1",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "key2",
+        "schema": {
+          "type": "mapping",
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "int64"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "nested sequences": [
+      [
+        [
+          []
+        ]
+      ],
+      [
+        [
+          {}
+        ]
+      ]
+    ],
+    "key1": [],
+    "key2": {}
+  }
+}

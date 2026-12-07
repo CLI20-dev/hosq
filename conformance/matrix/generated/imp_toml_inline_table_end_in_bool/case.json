@@ -1,0 +1,45 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_inline_table_end_in_bool",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/inline-table/end-in-bool.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/inline-table/end-in-bool.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "black",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "python",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "version",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "allow_prereleases",
+              "schema": {
+                "type": "bool"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "black": {
+      "python": ">3.6",
+      "version": ">=18.9b0",
+      "allow_prereleases": true
+    }
+  }
+}

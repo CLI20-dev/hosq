@@ -1,0 +1,42 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_spec_1_0_0_keys_0",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/spec-1.0.0/keys-0.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/spec-1.0.0/keys-0.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "key",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "bare_key",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "bare-key",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "1234",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "key": "value",
+    "bare_key": "value",
+    "bare-key": "value",
+    "1234": "value"
+  }
+}

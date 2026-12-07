@@ -1,0 +1,34 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_1b8420c45c8b",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_vector",
+  "description": "Imported from google/flatbuffers (EncoderTest.test_vector)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "float64"
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "int64"
+      },
+      {
+        "type": "bool"
+      },
+      {
+        "type": "int64"
+      }
+    ]
+  },
+  "data": [
+    56.0,
+    "flexbuffers",
+    0,
+    false,
+    75123
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "id": "core_string_mapping",
+  "suite": "core",
+  "description": "Dynamic string-keyed mapping with nested struct values",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "endpoints",
+        "schema": {
+          "type": "mapping",
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "port",
+                "schema": {
+                  "type": "uint64"
+                }
+              },
+              {
+                "key": "secure",
+                "schema": {
+                  "type": "bool"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "endpoints": {
+      "api": {
+        "port": 443,
+        "secure": true
+      },
+      "metrics": {
+        "port": 9090,
+        "secure": false
+      }
+    }
+  }
+}

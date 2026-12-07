@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_rr7f",
+  "suite": "yaml-suite",
+  "source_file": "RR7F/in.json",
+  "description": "Imported from yaml/yaml-test-suite (RR7F)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "d",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "a",
+        "schema": {
+          "type": "float64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "d": 23,
+    "a": 4.2
+  }
+}

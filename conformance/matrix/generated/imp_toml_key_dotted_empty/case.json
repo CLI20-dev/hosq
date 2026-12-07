@@ -1,0 +1,75 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_dotted_empty",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/dotted-empty.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/dotted-empty.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "x",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "x",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "a",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "",
+                    "schema": {
+                      "type": "string"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "": {
+      "x": "empty.x"
+    },
+    "x": {
+      "": "x.empty"
+    },
+    "a": {
+      "": {
+        "": "empty.empty"
+      }
+    }
+  }
+}

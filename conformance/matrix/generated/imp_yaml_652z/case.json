@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_652z",
+  "suite": "yaml-suite",
+  "source_file": "652Z/in.json",
+  "description": "Imported from yaml/yaml-test-suite (652Z)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "?foo",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "bar",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "?foo": "bar",
+    "bar": 42
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_2adc830335e9",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_fixed_typed_vector_float",
+  "description": "Imported from google/flatbuffers (DecoderTest.test_fixed_typed_vector_float)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "float64"
+    }
+  },
+  "data": [
+    -75.0,
+    34.88999938964844
+  ]
+}

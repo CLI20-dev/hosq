@@ -1,0 +1,187 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_spec_1_0_0_array_0",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/spec-1.0.0/array-0.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/spec-1.0.0/array-0.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "integers",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "colors",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "string"
+          }
+        }
+      },
+      {
+        "key": "nested_arrays_of_ints",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "array",
+            "elem": {
+              "type": "int64"
+            }
+          }
+        }
+      },
+      {
+        "key": "nested_mixed_array",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "array",
+              "elem": {
+                "type": "int64"
+              }
+            },
+            {
+              "type": "array",
+              "elem": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "string_array",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "string"
+          }
+        }
+      },
+      {
+        "key": "numbers",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "float64"
+            },
+            {
+              "type": "float64"
+            },
+            {
+              "type": "float64"
+            },
+            {
+              "type": "int64"
+            },
+            {
+              "type": "int64"
+            },
+            {
+              "type": "int64"
+            }
+          ]
+        }
+      },
+      {
+        "key": "contributors",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "name",
+                  "schema": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "key": "email",
+                  "schema": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "key": "url",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "integers": [
+      1,
+      2,
+      3
+    ],
+    "colors": [
+      "red",
+      "yellow",
+      "green"
+    ],
+    "nested_arrays_of_ints": [
+      [
+        1,
+        2
+      ],
+      [
+        3,
+        4,
+        5
+      ]
+    ],
+    "nested_mixed_array": [
+      [
+        1,
+        2
+      ],
+      [
+        "a",
+        "b",
+        "c"
+      ]
+    ],
+    "string_array": [
+      "all",
+      "strings",
+      "are the same",
+      "type"
+    ],
+    "numbers": [
+      0.1,
+      0.2,
+      0.5,
+      1,
+      2,
+      5
+    ],
+    "contributors": [
+      "Foo Bar <foo@example.com>",
+      {
+        "name": "Baz Qux",
+        "email": "bazqux@example.com",
+        "url": "https://example.com/bazqux"
+      }
+    ]
+  }
+}

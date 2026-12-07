@@ -1,0 +1,51 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_table_array_many",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/table/array-many.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/table/array-many.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "people",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "first_name",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              {
+                "key": "last_name",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "people": [
+      {
+        "first_name": "Bruce",
+        "last_name": "Springsteen"
+      },
+      {
+        "first_name": "Eric",
+        "last_name": "Clapton"
+      },
+      {
+        "first_name": "Bob",
+        "last_name": "Seger"
+      }
+    ]
+  }
+}

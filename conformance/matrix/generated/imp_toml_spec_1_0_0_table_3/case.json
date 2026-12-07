@@ -1,0 +1,146 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_spec_1_0_0_table_3",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/spec-1.0.0/table-3.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/spec-1.0.0/table-3.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "b",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "c",
+                    "schema": {
+                      "type": "mapping",
+                      "key": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "int64"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "d",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "e",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "f",
+                    "schema": {
+                      "type": "mapping",
+                      "key": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "int64"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "g",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "h",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "i",
+                    "schema": {
+                      "type": "mapping",
+                      "key": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "int64"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "j",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "ʞ",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "l",
+                    "schema": {
+                      "type": "mapping",
+                      "key": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "int64"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": {
+      "b": {
+        "c": {}
+      }
+    },
+    "d": {
+      "e": {
+        "f": {}
+      }
+    },
+    "g": {
+      "h": {
+        "i": {}
+      }
+    },
+    "j": {
+      "ʞ": {
+        "l": {}
+      }
+    }
+  }
+}

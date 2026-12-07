@@ -1,0 +1,104 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_inline_table_spaces",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/inline-table/spaces.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/inline-table/spaces.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "clap-1",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "version",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "features",
+              "schema": {
+                "type": "array",
+                "elem": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "clap-2",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "version",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "features",
+              "schema": {
+                "type": "array",
+                "elem": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "key": "nest",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "a",
+                    "schema": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "key": "b",
+                    "schema": {
+                      "type": "array",
+                      "elem": {
+                        "type": "float64"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "clap-1": {
+      "version": "4",
+      "features": [
+        "derive",
+        "cargo"
+      ]
+    },
+    "clap-2": {
+      "version": "4",
+      "features": [
+        "derive",
+        "cargo"
+      ],
+      "nest": {
+        "a": "x",
+        "b": [
+          1.5,
+          9.0
+        ]
+      }
+    }
+  }
+}

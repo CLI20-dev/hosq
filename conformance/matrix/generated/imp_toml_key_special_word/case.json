@@ -1,0 +1,42 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_special_word",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/special-word.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/special-word.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "false",
+        "schema": {
+          "type": "bool"
+        }
+      },
+      {
+        "key": "true",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "inf",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "nan",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "false": false,
+    "true": 1,
+    "inf": 100000000,
+    "nan": "ceci n'est pas un nombre"
+  }
+}

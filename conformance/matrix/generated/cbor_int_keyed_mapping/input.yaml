@@ -1,0 +1,4 @@
+codes:
+  1: one
+  -2: minus-two
+  200: ok

@@ -1,0 +1,37 @@
+{
+  "id": "cbor_bytes_and_nested",
+  "suite": "cbor-suite",
+  "description": "Binary byte strings (empty and non-empty with NUL/high bytes)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "payload",
+        "schema": {
+          "type": "bytes"
+        }
+      },
+      {
+        "key": "empty_bin",
+        "schema": {
+          "type": "bytes"
+        }
+      },
+      {
+        "key": "label",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "payload": {
+      "$bytes": "000102deadbeef7f80ff"
+    },
+    "empty_bin": {
+      "$bytes": ""
+    },
+    "label": "bin-frame"
+  }
+}

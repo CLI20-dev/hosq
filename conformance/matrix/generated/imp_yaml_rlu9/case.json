@@ -1,0 +1,38 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_rlu9",
+  "suite": "yaml-suite",
+  "source_file": "RLU9/in.json",
+  "description": "Imported from yaml/yaml-test-suite (RLU9)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "foo",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "bar",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "foo": [
+      42
+    ],
+    "bar": [
+      44
+    ]
+  }
+}

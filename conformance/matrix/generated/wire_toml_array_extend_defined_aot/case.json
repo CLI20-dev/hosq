@@ -1,0 +1,6 @@
+{
+  "kind": "wire-invalid",
+  "id": "wire_toml_array_extend_defined_aot",
+  "format": "toml",
+  "source_file": "tests/invalid/array/extend-defined-aot.toml"
+}

@@ -1,0 +1,11 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_structure_lonely_false",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_structure_lonely_false.json",
+  "description": "Imported from nst/JSONTestSuite (y_structure_lonely_false.json)",
+  "schema": {
+    "type": "bool"
+  },
+  "data": false
+}

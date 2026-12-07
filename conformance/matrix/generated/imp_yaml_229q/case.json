@@ -1,0 +1,45 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_229q",
+  "suite": "yaml-suite",
+  "source_file": "229Q/in.json",
+  "description": "Imported from yaml/yaml-test-suite (229Q)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "name",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "key": "hr",
+          "schema": {
+            "type": "int64"
+          }
+        },
+        {
+          "key": "avg",
+          "schema": {
+            "type": "float64"
+          }
+        }
+      ]
+    }
+  },
+  "data": [
+    {
+      "name": "Mark McGwire",
+      "hr": 65,
+      "avg": 0.278
+    },
+    {
+      "name": "Sammy Sosa",
+      "hr": 63,
+      "avg": 0.288
+    }
+  ]
+}

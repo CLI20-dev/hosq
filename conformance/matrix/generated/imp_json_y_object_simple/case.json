@@ -1,0 +1,24 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_object_simple",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_object_simple.json",
+  "description": "Imported from nst/JSONTestSuite (y_object_simple.json)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": []
+  }
+}

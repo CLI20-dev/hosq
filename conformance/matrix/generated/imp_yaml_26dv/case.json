@@ -1,0 +1,106 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_26dv",
+  "suite": "yaml-suite",
+  "source_file": "26DV/in.json",
+  "description": "Imported from yaml/yaml-test-suite (26DV)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "top1",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "key1",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "top2",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "key2",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "top3",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "scalar1",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "top4",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "scalar2",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "top5",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "top6",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "key6",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "top1": {
+      "key1": "scalar1"
+    },
+    "top2": {
+      "key2": "scalar2"
+    },
+    "top3": {
+      "scalar1": "scalar3"
+    },
+    "top4": {
+      "scalar2": "scalar4"
+    },
+    "top5": "scalar5",
+    "top6": {
+      "key6": "scalar6"
+    }
+  }
+}

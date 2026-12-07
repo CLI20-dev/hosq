@@ -1,0 +1,35 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_h2rw",
+  "suite": "yaml-suite",
+  "source_file": "H2RW/in.json",
+  "description": "Imported from yaml/yaml-test-suite (H2RW)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "foo",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "bar",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "text",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "foo": 1,
+    "bar": 2,
+    "text": "a\n  \nb\n\nc\n\nd\n"
+  }
+}

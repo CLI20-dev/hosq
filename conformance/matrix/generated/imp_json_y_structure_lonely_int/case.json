@@ -1,0 +1,11 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_structure_lonely_int",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_structure_lonely_int.json",
+  "description": "Imported from nst/JSONTestSuite (y_structure_lonely_int.json)",
+  "schema": {
+    "type": "int64"
+  },
+  "data": 42
+}

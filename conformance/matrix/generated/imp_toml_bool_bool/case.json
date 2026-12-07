@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_bool_bool",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/bool/bool.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/bool/bool.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "t",
+        "schema": {
+          "type": "bool"
+        }
+      },
+      {
+        "key": "f",
+        "schema": {
+          "type": "bool"
+        }
+      }
+    ]
+  },
+  "data": {
+    "t": true,
+    "f": false
+  }
+}

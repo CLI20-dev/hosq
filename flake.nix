@@ -356,16 +356,12 @@
                 }
               )
               ''
-                python3 "$src/conformance/import_corpora.py" --output cases.json
-                diff -u "$src/conformance/matrix/cases.json" cases.json
-                python3 "$src/conformance/gen_matrix.py" --output matrix_runner.cpp
-                diff -u "$src/conformance/matrix/matrix_runner.cpp" matrix_runner.cpp
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/toml_conformance.cpp" -o toml_conformance
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/writer_interop.cpp" -o writer_interop
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/conformance/probe.cpp" -o hosq_probe
                 mkdir matrix-runners
                 for fmt in json toml msgpack bson cbor flexbuffers yaml; do
-                  clang++ -std=c++20 -O0 -I"$src/include" "-DHOSQ_MATRIX_FORMAT=\"$fmt\"" matrix_runner.cpp -o "matrix-runners/$fmt"
+                  clang++ -std=c++20 -O0 -I"$src/include" "-DHOSQ_MATRIX_FORMAT=\"$fmt\"" "$src/conformance/matrix/matrix_runner.cpp" -o "matrix-runners/$fmt"
                 done
                 clang++ -std=c++20 -O2 -I"$src/include" "$src/tests/json_corpus/probe.cpp" -o json_probe
                 python3 "$src/tests/json_corpus/check.py" ./json_probe ${jsonCorpus}/test_parsing
@@ -376,12 +372,30 @@
                 python3 "$src/conformance/check_cbor.py" ./hosq_probe ${cborCorpus}
                 python3 "$src/conformance/check_flexbuffers.py" ./hosq_probe ${pkgs.flatbuffers.src}
                 python3 "$src/conformance/check_yaml.py" ./hosq_probe ${yamlCorpus}
-                python3 "$src/conformance/check_matrix.py" matrix-runners "$src/conformance/matrix/cases.json"
+                python3 "$src/conformance/check_matrix.py" matrix-runners
                 touch "$out"
               '';
 
           packages.bench-json = benchJsonBins;
           packages.bench-formats = benchFormatsBins;
+
+          apps.generate-cases = {
+            type = "app";
+            program = pkgs.lib.getExe (
+              pkgs.writeShellApplication {
+                name = "hosq-generate-cases";
+                runtimeInputs = [
+                  conformancePython
+                  clangTools
+                ];
+                runtimeEnv = corpusEnvironment;
+                text = ''
+                  export PYTHONDONTWRITEBYTECODE=1
+                  exec python3 conformance/gen_matrix.py "$@"
+                '';
+              }
+            );
+          };
 
           apps.build = {
             type = "app";

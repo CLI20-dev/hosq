@@ -1,0 +1,56 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_5c5m",
+  "suite": "yaml-suite",
+  "source_file": "5C5M/in.json",
+  "description": "Imported from yaml/yaml-test-suite (5C5M)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "one",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "three",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "five",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "seven",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    {
+      "one": "two",
+      "three": "four"
+    },
+    {
+      "five": "six",
+      "seven": "eight"
+    }
+  ]
+}

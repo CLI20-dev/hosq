@@ -1,0 +1,11 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_structure_lonely_negative_real",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_structure_lonely_negative_real.json",
+  "description": "Imported from nst/JSONTestSuite (y_structure_lonely_negative_real.json)",
+  "schema": {
+    "type": "float64"
+  },
+  "data": -0.1
+}

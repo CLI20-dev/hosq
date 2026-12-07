@@ -1,0 +1,85 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_dotted_01",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/dotted-01.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/dotted-01.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "name",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "first",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "last",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "many",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "dots",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "dot",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "dot",
+                          "schema": {
+                            "type": "object",
+                            "fields": [
+                              {
+                                "key": "dot",
+                                "schema": {
+                                  "type": "int64"
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "name": {
+      "first": "Arthur",
+      "last": "Dent"
+    },
+    "many": {
+      "dots": {
+        "dot": {
+          "dot": {
+            "dot": 42
+          }
+        }
+      }
+    }
+  }
+}

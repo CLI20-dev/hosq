@@ -1,0 +1,21 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_comment_at_eof",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/comment/at-eof.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/comment/at-eof.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "key",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "key": "value"
+  }
+}

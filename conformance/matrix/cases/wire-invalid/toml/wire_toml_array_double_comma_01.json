@@ -1,0 +1,5 @@
+{
+  "id": "wire_toml_array_double_comma_01",
+  "format": "toml",
+  "source_file": "tests/invalid/array/double-comma-01.toml"
+}

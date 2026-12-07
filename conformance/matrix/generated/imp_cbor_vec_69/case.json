@@ -1,0 +1,32 @@
+{
+  "kind": "valid",
+  "id": "imp_cbor_vec_69",
+  "suite": "cbor-suite",
+  "source_file": "appendix_a.json[69]",
+  "description": "Imported from cbor/test-vectors appendix_a.json[69]",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "b",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    "a",
+    {
+      "b": "c"
+    }
+  ]
+}

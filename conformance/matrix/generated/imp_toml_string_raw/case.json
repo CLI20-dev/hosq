@@ -1,0 +1,70 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_string_raw",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/string/raw.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/string/raw.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "backspace",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "tab",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "unescaped_tab",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "newline",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "formfeed",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "carriage",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "slash",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "backslash",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "backspace": "This string has a \\b backspace character.",
+    "tab": "This string has a \\t tab character.",
+    "unescaped_tab": "This string has an \t unescaped tab character.",
+    "newline": "This string has a \\n new line character.",
+    "formfeed": "This string has a \\f form feed character.",
+    "carriage": "This string has a \\r carriage return character.",
+    "slash": "This string has a \\/ slash character.",
+    "backslash": "This string has a \\\\ backslash character."
+  }
+}

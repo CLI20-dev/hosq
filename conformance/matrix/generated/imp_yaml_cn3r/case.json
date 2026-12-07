@@ -1,0 +1,70 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_cn3r",
+  "suite": "yaml-suite",
+  "source_file": "CN3R/in.json",
+  "description": "Imported from yaml/yaml-test-suite (CN3R)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "a",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "c",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "e",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "g",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    {
+      "a": "b"
+    },
+    {
+      "c": "d"
+    },
+    {
+      "e": "f"
+    },
+    {
+      "g": "h"
+    }
+  ]
+}

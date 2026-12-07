@@ -1,0 +1,105 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_string_escapes",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/string/escapes.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/string/escapes.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "backspace",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "tab",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "newline",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "formfeed",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "carriage",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "quote",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "backslash",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "delete",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "unitseparator",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "notunicode1",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "notunicode2",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "notunicode3",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "notunicode4",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "backspace": "|\b.",
+    "tab": "|\t.",
+    "newline": "|\n.",
+    "formfeed": "|\f.",
+    "carriage": "|\r.",
+    "quote": "|\".",
+    "backslash": "|\\.",
+    "delete": "|.",
+    "unitseparator": "|\u001f.",
+    "notunicode1": "|\\u.",
+    "notunicode2": "|\\u.",
+    "notunicode3": "|\\u0075.",
+    "notunicode4": "|\\u."
+  }
+}

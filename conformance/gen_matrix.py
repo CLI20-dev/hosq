@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate C++ schema structs and round-trip runner from conformance/matrix/cases.json."""
+"""Generate the per-case C++ headers, expected values, and wire inputs."""
 
 from __future__ import annotations
 
@@ -9,7 +9,12 @@ import pathlib
 import re
 import shutil
 import subprocess
+import tempfile
 from typing import Any
+
+from import_corpora import collect_cases
+from matrix_cases import MATRIX_DIR
+from matrix_codecs import CODEC_PROFILES, FORMATS, materialize_py, ref_encode, required_capabilities
 
 
 PRIMITIVE_VALUE_MAP = {
@@ -107,8 +112,8 @@ class CodeGen:
         self.struct_defs.append("\n".join(lines))
         return sname
 
-    def emit_object_struct(self, schema: dict[str, Any], prefix: str) -> str:
-        sname = self.next_struct_name(prefix)
+    def emit_object_struct(self, schema: dict[str, Any], prefix: str, *, root: bool = False) -> str:
+        sname = prefix if root else self.next_struct_name(prefix)
         lines = [f"struct {sname} {{"]
         for idx, field in enumerate(schema["fields"]):
             lines.append(self.field_decl_for(field, sname, idx))
@@ -116,185 +121,96 @@ class CodeGen:
         self.struct_defs.append("\n".join(lines))
         return sname
 
-    def root_type_for(self, case_id: str, schema: dict[str, Any]) -> str:
-        pascal = "".join(part.capitalize() for part in case_id.split("_"))
-        prefix = f"Case_{pascal}"
+    def root_type_for(self, schema: dict[str, Any]) -> str:
         if schema["type"] == "object":
-            return self.emit_object_struct(schema, prefix)
-        return self.value_type_for(schema, prefix)
+            return self.emit_object_struct(schema, "Schema", root=True)
+        return self.value_type_for(schema, "Value")
 
 
-def format_dispatch() -> list[str]:
-    # A standalone build supports every codec. CI builds one executable per
-    # format to bound the number of template instantiations in each compiler.
-    lines = []
-    for fmt in ("json", "toml", "msgpack", "bson", "cbor", "flexbuffers", "yaml"):
+def write_case(root: pathlib.Path, kind: str, case: dict) -> None:
+    cid = case["id"]
+    folder = root / cid
+    folder.mkdir()
+    headers = ["#pragma once", ""]
+    if kind == "valid":
+        cg = CodeGen()
+        schema = case["schema"]
+        root_type = cg.root_type_for(schema)
+        headers.extend(['#include "hosq/hosq.hh"', "", f"namespace matrix_cases::{cid} {{",
+                        "using namespace hosq;", "namespace t = hosq::types;", ""])
+        headers.extend(cg.struct_defs)
+        if root_type != "Schema":
+            headers.append(f"using Schema = {root_type};")
+        required = required_capabilities(schema, case["data"])
+        value = materialize_py(schema, case["data"])
+        inputs = {fmt: ref_encode(fmt, value) for fmt in FORMATS
+                  if required <= CODEC_PROFILES[fmt].capabilities()}
+    elif kind == "schema-invalid":
+        target = case["target_case"]
+        headers.extend([f'#include "../{target}/case.hh"', "", f"namespace matrix_cases::{cid} {{",
+                        f"using Schema = matrix_cases::{target}::Schema;"])
+        inputs = {fmt: ref_encode(fmt, case["data"]) for fmt in FORMATS}
+    else:
+        fmt = case["format"]
         reader = "FastReader" if fmt == "json" else "Reader"
-        writer = "CompactWriter" if fmt == "json" else "Writer"
-        lines.extend([
-            "#ifdef HOSQ_MATRIX_FORMAT",
-            f'  if constexpr (std::string_view(HOSQ_MATRIX_FORMAT) == "{fmt}")',
-            "#endif",
-            f'  if (fmt == "{fmt}")',
-            f"    return run_roundtrip<{fmt}::{reader}<>, {fmt}::{writer}<>, Schema>(input);",
-        ])
-    return lines
+        headers.extend([f'#include "hosq/format/{fmt}/reader.hh"', "", f"namespace matrix_cases::{cid} {{",
+                        f"using Reader = hosq::{fmt}::{reader}<>;"])
+        inputs = {fmt: bytes.fromhex(case["hex"])}
+    headers.append(f"}}  // namespace matrix_cases::{cid}")
+    (folder / "case.hh").write_text("\n".join(headers) + "\n", encoding="utf-8")
+    metadata = {"kind": kind, **case}
+    metadata.pop("hex", None)
+    (folder / "case.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    for fmt, payload in inputs.items():
+        (folder / f"input.{fmt}").write_bytes(payload)
 
 
-def generate(cases_path: pathlib.Path, out_path: pathlib.Path) -> None:
-    doc = json.loads(cases_path.read_text(encoding="utf-8"))
-    cases = doc["cases"]
+def generate(root: pathlib.Path) -> None:
+    groups = collect_cases()
+    valid = {case["id"] for case in groups["valid"]}
+    registry = {}
+    for kind, cases in groups.items():
+        for case in cases:
+            cid = case["id"]
+            if not re.fullmatch(r"[a-z][a-z0-9_]*", cid) or cid in registry:
+                raise ValueError(f"invalid or duplicate case ID: {cid}")
+            if kind == "schema-invalid" and case["target_case"] not in valid:
+                raise ValueError(f"{cid}: unknown schema {case['target_case']}")
+            write_case(root, kind, case)
+            registry[cid] = kind
 
-    cg = CodeGen()
-    case_types: list[tuple[str, str]] = []
-    for case in cases:
-        root_ty = cg.root_type_for(case["id"], case["schema"])
-        case_types.append((case["id"], root_ty))
-
-    lines: list[str] = [
-        "// AUTO-GENERATED by conformance/gen_matrix.py from conformance/matrix/cases.json.",
-        "// Do not edit by hand; run `python3 conformance/gen_matrix.py` to regenerate.",
-        "",
-        "#include <cstdint>",
-        "#include <iostream>",
-        "#include <iterator>",
-        "#include <string>",
-        "#include <string_view>",
-        "#include <tuple>",
-        "",
-        '#include "hosq/format/bson/reader.hh"',
-        '#include "hosq/format/bson/writer.hh"',
-        '#include "hosq/format/cbor/reader.hh"',
-        '#include "hosq/format/cbor/writer.hh"',
-        '#include "hosq/format/flexbuffers/reader.hh"',
-        '#include "hosq/format/flexbuffers/writer.hh"',
-        '#include "hosq/format/json/detail/validated_value.hh"',
-        '#include "hosq/format/json/reader.hh"',
-        '#include "hosq/format/json/writer.hh"',
-        '#include "hosq/format/msgpack/reader.hh"',
-        '#include "hosq/format/msgpack/writer.hh"',
-        '#include "hosq/format/toml/reader.hh"',
-        '#include "hosq/format/toml/writer.hh"',
-        '#include "hosq/format/yaml/reader.hh"',
-        '#include "hosq/format/yaml/writer.hh"',
-        '#include "hosq/hosq.hh"',
-        "",
-        "namespace {",
-        "using namespace hosq;",
-        "namespace t = hosq::types;",
-        "",
-        "template <class Reader, class Writer, class Schema>",
-        "auto run_roundtrip(std::string_view input) -> int {",
-        "  Schema doc{};",
-        "  const auto err = hosq::parse<Reader>(doc, input);",
-        "  if (err) {",
-        '    std::cerr << "decode error: " << err.detail << " (offset=" << err.offset << ")\\n";',
-        "    return 2;",
-        "  }",
-        "  std::string out;",
-        "  Writer writer(out);",
-        "  if (!hosq::encode_into(doc, writer)) {",
-        '    std::cerr << "encode error: " << writer.error().detail << "\\n";',
-        "    return 3;",
-        "  }",
-        "  std::cout.write(out.data(), static_cast<std::streamsize>(out.size()));",
-        "  return 0;",
-        "}",
-        "",
-        "template <class Reader>",
-        "auto run_validate(std::string_view input) -> int {",
-        "  Reader reader;",
-        "  typename Reader::state_type state{};",
-        "  reader.reset(state, input);",
-        "  if (reader.next_token(state)) {",
-        "    if constexpr (std::same_as<Reader, json::FastReader<>>) {",
-        "      if (json::detail::validate_value<false>(reader, state, [](auto&, auto) {}))",
-        "        (void)reader.next_token(state);",
-        "    } else {",
-        "      while (reader.current_token(state).type != TokenType::End && reader.next_token(state)) {}",
-        "    }",
-        "    if (!reader.error(state) && reader.current_token(state).type == TokenType::End) return 0;",
-        "  }",
-        "  const auto err = reader.error(state);",
-        "  if (err) {",
-        '    std::cerr << "validate error: " << err.detail << " (offset=" << err.offset << ")\\n";',
-        "  }",
-        "  return 2;",
-        "}",
-        "",
-        "auto dispatch_validate(std::string_view fmt, std::string_view input) -> int {",
-        '  if (fmt == "json") return run_validate<json::FastReader<>>(input);',
-        '  if (fmt == "toml") return run_validate<toml::Reader<>>(input);',
-        '  if (fmt == "msgpack") return run_validate<msgpack::Reader<>>(input);',
-        '  if (fmt == "bson") return run_validate<bson::Reader<>>(input);',
-        '  if (fmt == "cbor") return run_validate<cbor::Reader<>>(input);',
-        '  if (fmt == "flexbuffers") return run_validate<flexbuffers::Reader<>>(input);',
-        '  if (fmt == "yaml") return run_validate<yaml::Reader<>>(input);',
-        '  std::cerr << "unknown format: " << fmt << "\\n";',
-        "  return 1;",
-        "}",
-        "",
-        "template <class Schema>",
-        "auto dispatch_format(std::string_view fmt, std::string_view input) -> int {",
-        *format_dispatch(),
-        '  std::cerr << "unknown format: " << fmt << "\\n";',
-        "  return 1;",
-        "}",
-        "",
-    ]
-
-    for sdef in cg.struct_defs:
-        lines.append(sdef)
-        lines.append("")
-
-    lines.extend(
-        [
-            "}  // namespace",
-            "",
-            "auto main(int argc, char** argv) -> int {",
-            "  if (argc != 3) {",
-            '    std::cerr << "usage: matrix_runner <format> <case_id>\\n";',
-            "    return 1;",
-            "  }",
-            "  const std::string_view fmt(argv[1]);",
-            "  const std::string_view case_id(argv[2]);",
-            "  const std::string input{std::istreambuf_iterator<char>(std::cin),",
-            "                          std::istreambuf_iterator<char>()};",
-            '  if (case_id == "__validate__") return dispatch_validate(fmt, input);',
-        ]
-    )
-
-    for cid, root_ty in case_types:
-        lines.append(
-            f'  if (case_id == "{cid}") return dispatch_format<{root_ty}>(fmt, input);'
-        )
-
-    lines.extend(
-        [
-            '  std::cerr << "unknown case_id: " << case_id << "\\n";',
-            "  return 1;",
-            "}",
-            "",
-        ]
-    )
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text("\n".join(lines), encoding="utf-8")
-
-    clang_format = shutil.which("clang-format")
-    if clang_format:
-        style = pathlib.Path(__file__).resolve().parents[1] / ".clang-format"
-        subprocess.run([clang_format, f"--style=file:{style}", "-i", str(out_path)], check=True)
+    ids = sorted(registry)
+    lines = ["#pragma once", "", "#include <iostream>", "#include <string_view>", ""]
+    lines.extend(f'#include "{cid}/case.hh"' for cid in ids)
+    lines.extend(["", "namespace matrix_cases {", "", "template <class Typed, class Wire>",
+                  "auto visit(std::string_view id, Typed typed, Wire wire) -> int {"])
+    for cid in ids:
+        call = (f"wire.template operator()<{cid}::Reader>()" if registry[cid] == "wire-invalid"
+                else f"typed.template operator()<{cid}::Schema>()")
+        lines.append(f'  if (id == "{cid}") return {call};')
+    lines.extend(['  std::cerr << "unknown case_id: " << id << "\\n";', "  return 1;", "}",
+                  "", "}  // namespace matrix_cases", ""])
+    (root / "cases.hh").write_text("\n".join(lines), encoding="utf-8")
+    style = MATRIX_DIR.parents[1] / ".clang-format"
+    subprocess.run(["clang-format", f"--style=file:{style}", "-i", *sorted(root.rglob("*.hh"))], check=True)
 
 
 def main() -> int:
-    root = pathlib.Path(__file__).resolve().parent
-    cases_path = root / "matrix" / "cases.json"
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=pathlib.Path, default=root / "matrix" / "matrix_runner.cpp")
-    out_path = parser.parse_args().output
-    generate(cases_path, out_path)
-    print(f"Generated {out_path} from {cases_path}")
+    parser.add_argument("--output-dir", type=pathlib.Path, default=MATRIX_DIR / "generated")
+    output = parser.parse_args().output_dir
+    with tempfile.TemporaryDirectory() as tmp:
+        fresh = pathlib.Path(tmp)
+        generate(fresh)
+        # Remove retired cases and formats only after every case generated successfully.
+        for metadata in output.glob("*/case.json"):
+            for old in [metadata, metadata.with_suffix(".hh"), *metadata.parent.glob("input.*")]:
+                if not (fresh / old.relative_to(output)).exists():
+                    old.unlink(missing_ok=True)
+            if not any(metadata.parent.iterdir()):
+                metadata.parent.rmdir()
+        shutil.copytree(fresh, output, dirs_exist_ok=True)
+    print(f"Generated matrix in {output}")
     return 0
 
 

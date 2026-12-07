@@ -1,0 +1,93 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_quoted_dots",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/quoted-dots.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/quoted-dots.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "plain",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "with.dot",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "plain_table",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "plain",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "with.dot",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "table",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "withdot",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "plain",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  },
+                  {
+                    "key": "key.with.dots",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  },
+                  {
+                    "key": "escaped.dot",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "plain": 1,
+    "with.dot": 2,
+    "plain_table": {
+      "plain": 3,
+      "with.dot": 4
+    },
+    "table": {
+      "withdot": {
+        "plain": 5,
+        "key.with.dots": 6,
+        "escaped.dot": 7
+      }
+    }
+  }
+}

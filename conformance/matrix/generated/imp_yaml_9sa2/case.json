@@ -1,0 +1,42 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_9sa2",
+  "suite": "yaml-suite",
+  "source_file": "9SA2/in.json",
+  "description": "Imported from yaml/yaml-test-suite (9SA2)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "single line",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "multi line",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    {
+      "single line": "value"
+    },
+    {
+      "multi line": "value"
+    }
+  ]
+}

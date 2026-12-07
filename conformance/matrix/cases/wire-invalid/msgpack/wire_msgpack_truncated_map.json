@@ -1,0 +1,6 @@
+{
+  "id": "wire_msgpack_truncated_map",
+  "format": "msgpack",
+  "source_file": "handcrafted",
+  "hex": "81a161"
+}

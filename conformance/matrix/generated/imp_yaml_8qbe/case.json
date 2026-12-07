@@ -1,0 +1,27 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_8qbe",
+  "suite": "yaml-suite",
+  "source_file": "8QBE/in.json",
+  "description": "Imported from yaml/yaml-test-suite (8QBE)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "key",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "string"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "key": [
+      "item1",
+      "item2"
+    ]
+  }
+}

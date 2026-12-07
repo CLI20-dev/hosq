@@ -1,0 +1,183 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_inline_table_key_dotted_05",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/inline-table/key-dotted-05.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/inline-table/key-dotted-05.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "arr-1",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "a",
+                "schema": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "key": "b",
+                      "schema": {
+                        "type": "int64"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "key": "arr-2",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "a",
+                  "schema": {
+                    "type": "object",
+                    "fields": [
+                      {
+                        "key": "b",
+                        "schema": {
+                          "type": "int64"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "key": "arr-3",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "a",
+                "schema": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "key": "b",
+                      "schema": {
+                        "type": "int64"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "key": "arr-4",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "a",
+                  "schema": {
+                    "type": "object",
+                    "fields": [
+                      {
+                        "key": "b",
+                        "schema": {
+                          "type": "int64"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "a",
+                  "schema": {
+                    "type": "object",
+                    "fields": [
+                      {
+                        "key": "b",
+                        "schema": {
+                          "type": "int64"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "arr-1": [
+      {
+        "a": {
+          "b": 1
+        }
+      }
+    ],
+    "arr-2": [
+      "str",
+      {
+        "a": {
+          "b": 1
+        }
+      }
+    ],
+    "arr-3": [
+      {
+        "a": {
+          "b": 1
+        }
+      },
+      {
+        "a": {
+          "b": 2
+        }
+      }
+    ],
+    "arr-4": [
+      "str",
+      {
+        "a": {
+          "b": 1
+        }
+      },
+      {
+        "a": {
+          "b": 2
+        }
+      }
+    ]
+  }
+}

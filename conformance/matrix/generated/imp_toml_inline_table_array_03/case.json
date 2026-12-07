@@ -1,0 +1,50 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_inline_table_array_03",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/inline-table/array-03.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/inline-table/array-03.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "b",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "a",
+              "schema": {
+                "type": "array",
+                "elem": {
+                  "type": "int64"
+                }
+              }
+            },
+            {
+              "key": "b",
+              "schema": {
+                "type": "array",
+                "elem": {
+                  "type": "int64"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "b": {
+      "a": [
+        1,
+        2
+      ],
+      "b": [
+        3,
+        4
+      ]
+    }
+  }
+}

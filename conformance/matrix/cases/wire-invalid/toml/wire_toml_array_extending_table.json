@@ -1,0 +1,5 @@
+{
+  "id": "wire_toml_array_extending_table",
+  "format": "toml",
+  "source_file": "tests/invalid/array/extending-table.toml"
+}

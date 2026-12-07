@@ -1,0 +1,36 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_735y",
+  "suite": "yaml-suite",
+  "source_file": "735Y/in.json",
+  "description": "Imported from yaml/yaml-test-suite (735Y)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "foo",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    "flow in block",
+    "Block scalar\n",
+    {
+      "foo": "bar"
+    }
+  ]
+}

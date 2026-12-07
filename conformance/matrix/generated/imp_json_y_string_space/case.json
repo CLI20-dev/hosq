@@ -1,0 +1,11 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_string_space",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_string_space.json",
+  "description": "Imported from nst/JSONTestSuite (y_string_space.json)",
+  "schema": {
+    "type": "string"
+  },
+  "data": " "
+}

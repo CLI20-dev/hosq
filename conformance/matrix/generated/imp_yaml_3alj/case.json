@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_3alj",
+  "suite": "yaml-suite",
+  "source_file": "3ALJ/in.json",
+  "description": "Imported from yaml/yaml-test-suite (3ALJ)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "array",
+        "elem": {
+          "type": "string"
+        }
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "data": [
+    [
+      "s1_i1",
+      "s1_i2"
+    ],
+    "s2"
+  ]
+}

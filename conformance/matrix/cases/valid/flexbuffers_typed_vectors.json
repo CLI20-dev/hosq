@@ -1,0 +1,71 @@
+{
+  "id": "flexbuffers_typed_vectors",
+  "suite": "flexbuffers-suite",
+  "description": "Homogeneous int64, float64, bool, and string vectors in one struct",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "ints",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "floats",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "float64"
+          }
+        }
+      },
+      {
+        "key": "bools",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "bool"
+          }
+        }
+      },
+      {
+        "key": "strings",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "string"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "ints": [
+      -100,
+      0,
+      100,
+      100000
+    ],
+    "floats": [
+      -1.5,
+      0.0,
+      2.5,
+      10000000000.0
+    ],
+    "bools": [
+      true,
+      false,
+      true
+    ],
+    "strings": [
+      "",
+      "a",
+      "hello world",
+      "日本語"
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_object_empty_key",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_object_empty_key.json",
+  "description": "Imported from nst/JSONTestSuite (y_object_empty_key.json)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "": 0
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_string_escape_tricky",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/string/escape-tricky.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/string/escape-tricky.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "end_esc",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "lit_end_esc",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "multiline_unicode",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "multiline_not_unicode",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "multiline_end_esc",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "lit_multiline_not_unicode",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "lit_multiline_end",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "end_esc": "String does not end here\" but ends here\\",
+    "lit_end_esc": "String ends here\\",
+    "multiline_unicode": " ",
+    "multiline_not_unicode": "\\u0041",
+    "multiline_end_esc": "When will it end? \"\"\"...\"\"\" should be here\"",
+    "lit_multiline_not_unicode": "\\u007f",
+    "lit_multiline_end": "There is no escape\\"
+  }
+}

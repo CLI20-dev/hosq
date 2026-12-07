@@ -1,0 +1,57 @@
+{
+  "id": "toml_special_keys_and_tables",
+  "suite": "toml-suite",
+  "description": "Quoted special keys (dots, spaces, hyphens, unicode) and nested tables",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "simple-key",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "key with spaces",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "dotted.key",
+        "schema": {
+          "type": "bool"
+        }
+      },
+      {
+        "key": "nested",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "日本語キーA",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "count",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "simple-key": "ok",
+    "key with spaces": 77,
+    "dotted.key": false,
+    "nested": {
+      "日本語キーA": "値",
+      "count": 3
+    }
+  }
+}

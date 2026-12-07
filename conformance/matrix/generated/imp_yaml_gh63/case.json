@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_gh63",
+  "suite": "yaml-suite",
+  "source_file": "GH63/in.json",
+  "description": "Imported from yaml/yaml-test-suite (GH63)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "fifteen",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": 1.3,
+    "fifteen": "d"
+  }
+}

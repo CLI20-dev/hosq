@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_6kgn",
+  "suite": "yaml-suite",
+  "source_file": "6KGN/in.json",
+  "description": "Imported from yaml/yaml-test-suite (6KGN)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "null"
+        }
+      },
+      {
+        "key": "b",
+        "schema": {
+          "type": "null"
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": null,
+    "b": null
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_dk95_03",
+  "suite": "yaml-suite",
+  "source_file": "DK95/03/in.json",
+  "description": "Imported from yaml/yaml-test-suite (DK95/03)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "foo",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "foo": 1
+  }
+}

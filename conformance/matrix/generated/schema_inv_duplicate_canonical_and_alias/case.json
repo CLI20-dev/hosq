@@ -1,0 +1,11 @@
+{
+  "kind": "schema-invalid",
+  "id": "schema_inv_duplicate_canonical_and_alias",
+  "target_case": "core_field_aliases",
+  "description": "Both canonical key 'id' and alias 'i' supplied in same object",
+  "data": {
+    "id": 1,
+    "i": 2,
+    "name": "dup"
+  }
+}

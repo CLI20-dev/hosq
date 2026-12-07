@@ -1,0 +1,104 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_alphanum",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/alphanum.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/alphanum.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "alpha",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "123",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "000111",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "10e3",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "one1two2",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "with-dash",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "under_score",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "34-11",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "2018_10",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "001",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "a-a-a",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "_",
+              "schema": {
+                "type": "bool"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "alpha": "a",
+    "123": "num",
+    "000111": "leading",
+    "10e3": "false float",
+    "one1two2": "mixed",
+    "with-dash": "dashed",
+    "under_score": "___",
+    "34-11": 23,
+    "2018_10": {
+      "001": 1
+    },
+    "a-a-a": {
+      "_": false
+    }
+  }
+}

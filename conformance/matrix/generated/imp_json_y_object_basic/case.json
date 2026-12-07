@@ -1,0 +1,21 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_object_basic",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_object_basic.json",
+  "description": "Imported from nst/JSONTestSuite (y_object_basic.json)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "asd",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "asd": "sdf"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_table_keyword",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/table/keyword.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/table/keyword.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "true",
+        "schema": {
+          "type": "mapping",
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "false",
+        "schema": {
+          "type": "mapping",
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "inf",
+        "schema": {
+          "type": "mapping",
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "nan",
+        "schema": {
+          "type": "mapping",
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "int64"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "true": {},
+    "false": {},
+    "inf": {},
+    "nan": {}
+  }
+}

@@ -1,0 +1,7 @@
+"\n" = "newline"
+"\u0008" = "bell"
+"À" = "latin capital letter A with grave"
+"\"" = "just a quote"
+"backsp\u0008\u0008" = {}
+"\"quoted\"" = {"quote" = true}
+"a.b" = {"À" = {}}

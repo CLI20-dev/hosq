@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_6sla",
+  "suite": "yaml-suite",
+  "source_file": "6SLA/in.json",
+  "description": "Imported from yaml/yaml-test-suite (6SLA)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "foo\nbar:baz\tx \\$%^&*()x",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "x\\ny:z\\tx $%^&*()x",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "foo\nbar:baz\tx \\$%^&*()x": 23,
+    "x\\ny:z\\tx $%^&*()x": 24
+  }
+}

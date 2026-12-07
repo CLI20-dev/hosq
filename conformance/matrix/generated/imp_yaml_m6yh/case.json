@@ -1,0 +1,41 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_m6yh",
+  "suite": "yaml-suite",
+  "source_file": "M6YH/in.json",
+  "description": "Imported from yaml/yaml-test-suite (M6YH)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "foo",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "type": "array",
+        "elem": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": [
+    "x\n",
+    {
+      "foo": "bar"
+    },
+    [
+      42
+    ]
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_table_array_empty_name",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/table/array-empty-name.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/table/array-empty-name.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "a",
+                "schema": {
+                  "type": "int64"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "": [
+      {
+        "a": 1
+      },
+      {
+        "a": 2
+      }
+    ]
+  }
+}

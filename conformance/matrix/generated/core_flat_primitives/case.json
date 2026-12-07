@@ -1,0 +1,48 @@
+{
+  "kind": "valid",
+  "id": "core_flat_primitives",
+  "suite": "core",
+  "description": "Flat struct with string, int64, uint64, float64, and bool",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "name",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "signed_val",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "unsigned_val",
+        "schema": {
+          "type": "uint64"
+        }
+      },
+      {
+        "key": "ratio",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "active",
+        "schema": {
+          "type": "bool"
+        }
+      }
+    ]
+  },
+  "data": {
+    "name": "hosq-core",
+    "signed_val": -1234567890123,
+    "unsigned_val": 9876543210,
+    "ratio": 3.25,
+    "active": true
+  }
+}

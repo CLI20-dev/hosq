@@ -1,0 +1,5 @@
+{
+  "id": "wire_json_n_array_unclosed",
+  "format": "json",
+  "source_file": "test_parsing/n_array_unclosed.json"
+}

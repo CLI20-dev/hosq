@@ -1,0 +1,6 @@
+{
+  "kind": "wire-invalid",
+  "id": "wire_json_n_string_1_surrogate_then_escape",
+  "format": "json",
+  "source_file": "test_parsing/n_string_1_surrogate_then_escape.json"
+}

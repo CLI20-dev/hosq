@@ -1,0 +1,40 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_7bub",
+  "suite": "yaml-suite",
+  "source_file": "7BUB/in.json",
+  "description": "Imported from yaml/yaml-test-suite (7BUB)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "hr",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "string"
+          }
+        }
+      },
+      {
+        "key": "rbi",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "string"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "hr": [
+      "Mark McGwire",
+      "Sammy Sosa"
+    ],
+    "rbi": [
+      "Sammy Sosa",
+      "Ken Griffey"
+    ]
+  }
+}

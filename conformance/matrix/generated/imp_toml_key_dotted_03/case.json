@@ -1,0 +1,122 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_dotted_03",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/dotted-03.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/dotted-03.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "top",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "key",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "tbl",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "a",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "b",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "c",
+                          "schema": {
+                            "type": "float64"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "a",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "few",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "dots",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "polka",
+                          "schema": {
+                            "type": "object",
+                            "fields": [
+                              {
+                                "key": "dot",
+                                "schema": {
+                                  "type": "string"
+                                }
+                              },
+                              {
+                                "key": "dance-with",
+                                "schema": {
+                                  "type": "string"
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "top": {
+      "key": 1
+    },
+    "tbl": {
+      "a": {
+        "b": {
+          "c": 42.666
+        }
+      }
+    },
+    "a": {
+      "few": {
+        "dots": {
+          "polka": {
+            "dot": "again?",
+            "dance-with": "Dot"
+          }
+        }
+      }
+    }
+  }
+}

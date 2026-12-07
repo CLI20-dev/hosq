@@ -1,0 +1,19 @@
+{
+  "kind": "valid",
+  "id": "imp_msgpack_42_nested_0",
+  "suite": "msgpack-suite",
+  "source_file": "src/42.nested.yaml[0]",
+  "description": "Imported from kawanet/msgpack-test-suite (42.nested.yaml[0])",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "array",
+      "elem": {
+        "type": "int64"
+      }
+    }
+  },
+  "data": [
+    []
+  ]
+}

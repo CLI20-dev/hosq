@@ -1,0 +1,45 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_6hb6",
+  "suite": "yaml-suite",
+  "source_file": "6HB6/in.json",
+  "description": "Imported from yaml/yaml-test-suite (6HB6)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "Not indented",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "By one space",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "Flow style",
+              "schema": {
+                "type": "array",
+                "elem": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "Not indented": {
+      "By one space": "By four\n  spaces\n",
+      "Flow style": [
+        "By two",
+        "Also by two",
+        "Still by two"
+      ]
+    }
+  }
+}

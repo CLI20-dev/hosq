@@ -1,0 +1,65 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_9fmg",
+  "suite": "yaml-suite",
+  "source_file": "9FMG/in.json",
+  "description": "Imported from yaml/yaml-test-suite (9FMG)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "b",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "c",
+                    "schema": {
+                      "type": "string"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "key": "e",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "f",
+                    "schema": {
+                      "type": "string"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "h",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": {
+      "b": {
+        "c": "d"
+      },
+      "e": {
+        "f": "g"
+      }
+    },
+    "h": "i"
+  }
+}

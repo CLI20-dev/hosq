@@ -1,0 +1,64 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_array_trailing_comma",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/array/trailing-comma.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/array/trailing-comma.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "arr-1",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "arr-2",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "arr-3",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "arr-4",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "arr-1": [
+      1
+    ],
+    "arr-2": [
+      2,
+      3
+    ],
+    "arr-3": [
+      4
+    ],
+    "arr-4": [
+      5,
+      6
+    ]
+  }
+}

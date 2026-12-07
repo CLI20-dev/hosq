@@ -1,0 +1,77 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_integer_literals",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/integer/literals.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/integer/literals.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "bin1",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "bin2",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "oct1",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "oct2",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "oct3",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "hex1",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "hex2",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "hex3",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "hex4",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "bin1": 214,
+    "bin2": 5,
+    "oct1": 342391,
+    "oct2": 493,
+    "oct3": 501,
+    "hex1": 3735928559,
+    "hex2": 3735928559,
+    "hex3": 3735928559,
+    "hex4": 2439
+  }
+}

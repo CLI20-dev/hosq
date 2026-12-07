@@ -1,0 +1,95 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_escapes",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/escapes.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/escapes.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "\n",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "\b",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "À",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "\"",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "backsp\b\b",
+        "schema": {
+          "type": "mapping",
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "\"quoted\"",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "quote",
+              "schema": {
+                "type": "bool"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "a.b",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "À",
+              "schema": {
+                "type": "mapping",
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "int64"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "\n": "newline",
+    "\b": "bell",
+    "À": "latin capital letter A with grave",
+    "\"": "just a quote",
+    "backsp\b\b": {},
+    "\"quoted\"": {
+      "quote": true
+    },
+    "a.b": {
+      "À": {}
+    }
+  }
+}

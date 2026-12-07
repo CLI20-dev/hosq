@@ -1,0 +1,49 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_2ebw",
+  "suite": "yaml-suite",
+  "source_file": "2EBW/in.json",
+  "description": "Imported from yaml/yaml-test-suite (2EBW)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a!\"#$%&'()*+,-./09:;<=>?@AZ[\\]^_`az{|}~",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "?foo",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": ":foo",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "-foo",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "this is#not",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "a!\"#$%&'()*+,-./09:;<=>?@AZ[\\]^_`az{|}~": "safe",
+    "?foo": "safe question mark",
+    ":foo": "safe colon",
+    "-foo": "safe dash",
+    "this is#not": "a comment"
+  }
+}

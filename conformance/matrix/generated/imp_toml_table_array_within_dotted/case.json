@@ -1,0 +1,63 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_table_array_within_dotted",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/table/array-within-dotted.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/table/array-within-dotted.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "fruit",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "apple",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "color",
+                    "schema": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "key": "seeds",
+                    "schema": {
+                      "type": "array",
+                      "elem": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "key": "size",
+                            "schema": {
+                              "type": "int64"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "fruit": {
+      "apple": {
+        "color": "red",
+        "seeds": [
+          {
+            "size": 2
+          }
+        ]
+      }
+    }
+  }
+}

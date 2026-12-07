@@ -1,0 +1,33 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_4wa9",
+  "suite": "yaml-suite",
+  "source_file": "4WA9/in.json",
+  "description": "Imported from yaml/yaml-test-suite (4WA9)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "aaa",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "key": "bbb",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    }
+  },
+  "data": [
+    {
+      "aaa": "xxx\n",
+      "bbb": "xxx\n"
+    }
+  ]
+}

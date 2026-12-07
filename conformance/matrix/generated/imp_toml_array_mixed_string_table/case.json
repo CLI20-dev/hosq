@@ -1,0 +1,88 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_array_mixed_string_table",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/array/mixed-string-table.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/array/mixed-string-table.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "contributors",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "name",
+                  "schema": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "key": "email",
+                  "schema": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "key": "url",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "key": "mixed",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "k",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "int64"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "contributors": [
+      "Foo Bar <foo@example.com>",
+      {
+        "name": "Baz Qux",
+        "email": "bazqux@example.com",
+        "url": "https://example.com/bazqux"
+      }
+    ],
+    "mixed": [
+      {
+        "k": "a"
+      },
+      "b",
+      1
+    ]
+  }
+}

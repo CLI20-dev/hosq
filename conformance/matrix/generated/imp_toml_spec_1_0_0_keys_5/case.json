@@ -1,0 +1,76 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_spec_1_0_0_keys_5",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/spec-1.0.0/keys-5.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/spec-1.0.0/keys-5.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "apple",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "type",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "skin",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "color",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "orange",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "type",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "skin",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "color",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "apple": {
+      "type": "fruit",
+      "skin": "thin",
+      "color": "red"
+    },
+    "orange": {
+      "type": "fruit",
+      "skin": "thick",
+      "color": "orange"
+    }
+  }
+}

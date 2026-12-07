@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_float_long",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/float/long.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/float/long.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "longpi",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "neglongpi",
+        "schema": {
+          "type": "float64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "longpi": 3.141592653589793,
+    "neglongpi": -3.141592653589793
+  }
+}

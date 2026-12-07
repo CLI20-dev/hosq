@@ -1,0 +1,43 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_object_long_strings",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_object_long_strings.json",
+  "description": "Imported from nst/JSONTestSuite (y_object_long_strings.json)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "x",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "id",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "key": "id",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "x": [
+      {
+        "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    ],
+    "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  }
+}

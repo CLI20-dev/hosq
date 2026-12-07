@@ -1,0 +1,54 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_57h4",
+  "suite": "yaml-suite",
+  "source_file": "57H4/in.json",
+  "description": "Imported from yaml/yaml-test-suite (57H4)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "sequence",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "elem": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "mapping",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "foo",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "sequence": [
+      "entry",
+      [
+        "nested"
+      ]
+    ],
+    "mapping": {
+      "foo": "bar"
+    }
+  }
+}

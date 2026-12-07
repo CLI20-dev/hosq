@@ -1,0 +1,24 @@
+{
+  "kind": "valid",
+  "id": "imp_bson_array_0",
+  "suite": "bson-suite",
+  "source_file": "source/bson-corpus/tests/array.json[valid:0]",
+  "description": "Imported from mongodb/specifications (array.json: Empty)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": []
+  }
+}

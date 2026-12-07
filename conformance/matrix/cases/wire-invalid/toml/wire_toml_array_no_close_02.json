@@ -1,0 +1,5 @@
+{
+  "id": "wire_toml_array_no_close_02",
+  "format": "toml",
+  "source_file": "tests/invalid/array/no-close-02.toml"
+}

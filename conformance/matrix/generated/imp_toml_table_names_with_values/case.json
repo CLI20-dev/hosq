@@ -1,0 +1,250 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_table_names_with_values",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/table/names-with-values.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/table/names-with-values.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "b",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "c",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "key",
+                          "schema": {
+                            "type": "int64"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "key": "b.c",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "key",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "key": "d.e",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "key",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "key": " x ",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "key",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "d",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "e",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "f",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "key",
+                          "schema": {
+                            "type": "int64"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "g",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "h",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "i",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "key",
+                          "schema": {
+                            "type": "int64"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "j",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "ʞ",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "l",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "key",
+                          "schema": {
+                            "type": "int64"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "x",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "1",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "2",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "key",
+                          "schema": {
+                            "type": "int64"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": {
+      "b": {
+        "c": {
+          "key": 1
+        }
+      },
+      "b.c": {
+        "key": 2
+      },
+      "d.e": {
+        "key": 3
+      },
+      " x ": {
+        "key": 4
+      }
+    },
+    "d": {
+      "e": {
+        "f": {
+          "key": 5
+        }
+      }
+    },
+    "g": {
+      "h": {
+        "i": {
+          "key": 6
+        }
+      }
+    },
+    "j": {
+      "ʞ": {
+        "l": {
+          "key": 7
+        }
+      }
+    },
+    "x": {
+      "1": {
+        "2": {
+          "key": 8
+        }
+      }
+    }
+  }
+}

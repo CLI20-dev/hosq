@@ -1,0 +1,6 @@
+{
+  "kind": "wire-invalid",
+  "id": "wire_cbor_truncated_string",
+  "format": "cbor",
+  "source_file": "handcrafted"
+}

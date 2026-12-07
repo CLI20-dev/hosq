@@ -1,0 +1,40 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_dc7x",
+  "suite": "yaml-suite",
+  "source_file": "DC7X/in.json",
+  "description": "Imported from yaml/yaml-test-suite (DC7X)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "seq",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "string"
+          }
+        }
+      },
+      {
+        "key": "c",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": "b",
+    "seq": [
+      "a"
+    ],
+    "c": "d"
+  }
+}

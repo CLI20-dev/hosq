@@ -1,0 +1,22 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_2e4a3a75bc46",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_alignment",
+  "description": "Imported from google/flatbuffers (DecoderTest.test_alignment)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "int64"
+      }
+    ]
+  },
+  "data": [
+    "test",
+    7
+  ]
+}

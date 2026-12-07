@@ -1,0 +1,124 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_d619351b340d",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_gold_from_builder",
+  "description": "Imported from google/flatbuffers (EncoderTest.test_gold_from_builder)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "bar",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "bar3",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "bool",
+        "schema": {
+          "type": "bool"
+        }
+      },
+      {
+        "key": "bools",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "bool"
+          }
+        }
+      },
+      {
+        "key": "foo",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "mymap",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "foo",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "vec",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "int64"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "float64"
+            },
+            {
+              "type": "bytes"
+            },
+            {
+              "type": "bool"
+            },
+            {
+              "type": "float64"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "bar": [
+      1,
+      2,
+      3
+    ],
+    "bar3": [
+      1,
+      2,
+      3
+    ],
+    "bool": true,
+    "bools": [
+      true,
+      false,
+      true,
+      false
+    ],
+    "foo": 100.0,
+    "mymap": {
+      "foo": "Fred"
+    },
+    "vec": [
+      -100,
+      "Fred",
+      4.0,
+      {
+        "$bytes": "4d"
+      },
+      false,
+      4.0
+    ]
+  }
+}

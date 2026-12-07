@@ -1,0 +1,76 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_inline_table_array_01",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/inline-table/array-01.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/inline-table/array-01.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "arr",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "a",
+                "schema": {
+                  "type": "int64"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "key": "people",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "first_name",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              {
+                "key": "last_name",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "arr": [
+      {
+        "a": 1
+      },
+      {
+        "a": 2
+      }
+    ],
+    "people": [
+      {
+        "first_name": "Bruce",
+        "last_name": "Springsteen"
+      },
+      {
+        "first_name": "Eric",
+        "last_name": "Clapton"
+      },
+      {
+        "first_name": "Bob",
+        "last_name": "Seger"
+      }
+    ]
+  }
+}

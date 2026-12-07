@@ -1,0 +1,21 @@
+{
+  "kind": "valid",
+  "id": "imp_bson_string_0",
+  "suite": "bson-suite",
+  "source_file": "source/bson-corpus/tests/string.json[valid:0]",
+  "description": "Imported from mongodb/specifications (string.json: Empty string)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": ""
+  }
+}

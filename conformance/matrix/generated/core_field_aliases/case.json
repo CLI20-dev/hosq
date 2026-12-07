@@ -1,0 +1,34 @@
+{
+  "kind": "valid",
+  "id": "core_field_aliases",
+  "suite": "core",
+  "description": "Schema with t::alias canonical round-trip",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "id",
+        "aliases": [
+          "i",
+          "uid"
+        ],
+        "schema": {
+          "type": "uint64"
+        }
+      },
+      {
+        "key": "name",
+        "aliases": [
+          "n"
+        ],
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "id": 42,
+    "name": "aliased-user"
+  }
+}

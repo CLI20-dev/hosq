@@ -1,0 +1,134 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_inline_table_inline_table",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/inline-table/inline-table.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/inline-table/inline-table.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "name",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "first",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "last",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "point",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "x",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "y",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "simple",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "a",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "str-key",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "a",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "table-array",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "a",
+                  "schema": {
+                    "type": "int64"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "b",
+                  "schema": {
+                    "type": "int64"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "name": {
+      "first": "Tom",
+      "last": "Preston-Werner"
+    },
+    "point": {
+      "x": 1,
+      "y": 2
+    },
+    "simple": {
+      "a": 1
+    },
+    "str-key": {
+      "a": 1
+    },
+    "table-array": [
+      {
+        "a": 1
+      },
+      {
+        "b": 2
+      }
+    ]
+  }
+}

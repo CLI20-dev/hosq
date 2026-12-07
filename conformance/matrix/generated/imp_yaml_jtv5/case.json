@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_jtv5",
+  "suite": "yaml-suite",
+  "source_file": "JTV5/in.json",
+  "description": "Imported from yaml/yaml-test-suite (JTV5)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a true",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "e 42",
+        "schema": {
+          "type": "null"
+        }
+      }
+    ]
+  },
+  "data": {
+    "a true": "null d",
+    "e 42": null
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_74h7",
+  "suite": "yaml-suite",
+  "source_file": "74H7/in.json",
+  "description": "Imported from yaml/yaml-test-suite (74H7)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "c",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "e",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "g",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "23",
+        "schema": {
+          "type": "bool"
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": "b",
+    "c": 42,
+    "e": "f",
+    "g": "h",
+    "23": false
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_array_nospaces",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/array/nospaces.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/array/nospaces.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "ints",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "ints": [
+      1,
+      2,
+      3
+    ]
+  }
+}

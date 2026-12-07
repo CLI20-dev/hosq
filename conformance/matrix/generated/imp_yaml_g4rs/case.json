@@ -1,0 +1,56 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_g4rs",
+  "suite": "yaml-suite",
+  "source_file": "G4RS/in.json",
+  "description": "Imported from yaml/yaml-test-suite (G4RS)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "unicode",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "control",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "hex esc",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "single",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "quoted",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "tie-fighter",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "unicode": "Sosa did fine.☺",
+    "control": "\b1998\t1999\t2000\n",
+    "hex esc": "\r\n is \r\n",
+    "single": "\"Howdy!\" he cried.",
+    "quoted": " # Not a 'comment'.",
+    "tie-fighter": "|\\-*-/|"
+  }
+}

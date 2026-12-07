@@ -1,0 +1,53 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_table_array_implicit_and_explicit_after",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/table/array-implicit-and-explicit-after.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/table/array-implicit-and-explicit-after.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "b",
+              "schema": {
+                "type": "array",
+                "elem": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "key": "x",
+                      "schema": {
+                        "type": "int64"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "key": "y",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": {
+      "b": [
+        {
+          "x": 1
+        }
+      ],
+      "y": 2
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "kind": "valid",
+  "id": "imp_bson_binary_0",
+  "suite": "bson-suite",
+  "source_file": "source/bson-corpus/tests/binary.json[valid:0]",
+  "description": "Imported from mongodb/specifications (binary.json: subtype 0x00 (Zero-length))",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "x",
+        "schema": {
+          "type": "bytes"
+        }
+      }
+    ]
+  },
+  "data": {
+    "x": {
+      "$bytes": ""
+    }
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_yd5x",
+  "suite": "yaml-suite",
+  "source_file": "YD5X/in.json",
+  "description": "Imported from yaml/yaml-test-suite (YD5X)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "array",
+        "elem": {
+          "type": "string"
+        }
+      },
+      {
+        "type": "tuple",
+        "elems": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "int64"
+          },
+          {
+            "type": "float64"
+          }
+        ]
+      },
+      {
+        "type": "tuple",
+        "elems": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "int64"
+          },
+          {
+            "type": "float64"
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    [
+      "name",
+      "hr",
+      "avg"
+    ],
+    [
+      "Mark McGwire",
+      65,
+      0.278
+    ],
+    [
+      "Sammy Sosa",
+      63,
+      0.288
+    ]
+  ]
+}

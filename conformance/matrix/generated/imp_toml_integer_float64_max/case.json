@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_integer_float64_max",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/integer/float64-max.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/integer/float64-max.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "max_int",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "min_int",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "max_int": 9007199254740991,
+    "min_int": -9007199254740991
+  }
+}

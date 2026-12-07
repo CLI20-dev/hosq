@@ -1,0 +1,36 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_zk9h",
+  "suite": "yaml-suite",
+  "source_file": "ZK9H/in.json",
+  "description": "Imported from yaml/yaml-test-suite (ZK9H)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "key",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "array",
+            "elem": {
+              "type": "array",
+              "elem": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "key": [
+      [
+        [
+          "value"
+        ]
+      ]
+    ]
+  }
+}

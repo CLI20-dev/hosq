@@ -1,0 +1,51 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_s9e8",
+  "suite": "yaml-suite",
+  "source_file": "S9E8/in.json",
+  "description": "Imported from yaml/yaml-test-suite (S9E8)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "sequence",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "string"
+          }
+        }
+      },
+      {
+        "key": "mapping",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "sky",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "sea",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "sequence": [
+      "one",
+      "two"
+    ],
+    "mapping": {
+      "sky": "blue",
+      "sea": "green"
+    }
+  }
+}

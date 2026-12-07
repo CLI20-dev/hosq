@@ -1,0 +1,34 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_uint_min_max_values",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::UINT_MIN_MAX_VALUES",
+  "description": "Imported from google/flatbuffers (UINT_MIN_MAX_VALUES)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "int64"
+      },
+      {
+        "type": "int64"
+      },
+      {
+        "type": "int64"
+      },
+      {
+        "type": "int64"
+      },
+      {
+        "type": "uint64"
+      }
+    ]
+  },
+  "data": [
+    0,
+    255,
+    65535,
+    4294967295,
+    18446744073709551615
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_aa25a7f3f492",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_map",
+  "description": "Imported from google/flatbuffers (DecoderTest.test_map)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "bar",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "foo",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "bar": 14,
+    "foo": 13
+  }
+}

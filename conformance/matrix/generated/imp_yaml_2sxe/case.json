@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_2sxe",
+  "suite": "yaml-suite",
+  "source_file": "2SXE/in.json",
+  "description": "Imported from yaml/yaml-test-suite (2SXE)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "key",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "foo",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "key": "value",
+    "foo": "key"
+  }
+}

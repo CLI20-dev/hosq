@@ -1,0 +1,6 @@
+{
+  "kind": "wire-invalid",
+  "id": "wire_bson_boolean_0",
+  "format": "bson",
+  "source_file": "source/bson-corpus/tests/boolean.json[decodeErrors:0]"
+}

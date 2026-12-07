@@ -1,0 +1,21 @@
+{
+  "kind": "valid",
+  "id": "imp_bson_null_0",
+  "suite": "bson-suite",
+  "source_file": "source/bson-corpus/tests/null.json[valid:0]",
+  "description": "Imported from mongodb/specifications (null.json: Null)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "null"
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": null
+  }
+}

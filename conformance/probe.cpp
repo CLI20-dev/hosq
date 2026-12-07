@@ -194,13 +194,16 @@ auto emit_value(Reader& reader, typename Reader::state_type& s, std::string& out
   }
   if (ctx == C::binary) {
     BytesValue bv;
-    if (!reader.read_bytes(s, bv)) return false;
-    out += "{\"t\":\"bytes\",\"v\":";
-    write_hex(out, bv.value);
-    if constexpr (std::same_as<Reader, bson::Reader<>>)
-      out += ",\"subtype\":" + std::to_string(bv.subtype);
-    out.push_back('}');
-    return true;
+    if constexpr (requires { reader.read_bytes(s, bv); }) {
+      if (!reader.read_bytes(s, bv)) return false;
+      out += "{\"t\":\"bytes\",\"v\":";
+      write_hex(out, bv.value);
+      if constexpr (std::same_as<Reader, bson::Reader<>>)
+        out += ",\"subtype\":" + std::to_string(bv.subtype);
+      out.push_back('}');
+      return true;
+    }
+    return false;
   }
   if constexpr (std::same_as<Reader, bson::Reader<>>) {
     if (ctx == C::extension) return emit_bson_extension(reader, s, out);

@@ -1,0 +1,13 @@
+{
+  "kind": "valid",
+  "id": "imp_msgpack_12_binary_0",
+  "suite": "msgpack-suite",
+  "source_file": "src/12.binary.yaml[0]",
+  "description": "Imported from kawanet/msgpack-test-suite (12.binary.yaml[0])",
+  "schema": {
+    "type": "bytes"
+  },
+  "data": {
+    "$bytes": ""
+  }
+}

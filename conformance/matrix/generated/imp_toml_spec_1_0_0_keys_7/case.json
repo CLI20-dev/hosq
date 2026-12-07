@@ -1,0 +1,31 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_spec_1_0_0_keys_7",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/spec-1.0.0/keys-7.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/spec-1.0.0/keys-7.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "3",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "14159",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "3": {
+      "14159": "pi"
+    }
+  }
+}

@@ -1,0 +1,2 @@
+# Matrix inputs are exact wire bytes, including text-format line endings.
+generated/**/input.* -text -whitespace

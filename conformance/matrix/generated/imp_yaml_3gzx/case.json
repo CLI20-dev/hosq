@@ -1,0 +1,42 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_3gzx",
+  "suite": "yaml-suite",
+  "source_file": "3GZX/in.json",
+  "description": "Imported from yaml/yaml-test-suite (3GZX)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "First occurrence",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "Second occurrence",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "Override anchor",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "Reuse anchor",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "First occurrence": "Foo",
+    "Second occurrence": "Foo",
+    "Override anchor": "Bar",
+    "Reuse anchor": "Bar"
+  }
+}

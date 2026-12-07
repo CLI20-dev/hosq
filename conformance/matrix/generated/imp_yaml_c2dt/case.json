@@ -1,0 +1,35 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_c2dt",
+  "suite": "yaml-suite",
+  "source_file": "C2DT/in.json",
+  "description": "Imported from yaml/yaml-test-suite (C2DT)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "adjacent",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "readable",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "empty",
+        "schema": {
+          "type": "null"
+        }
+      }
+    ]
+  },
+  "data": {
+    "adjacent": "value",
+    "readable": "value",
+    "empty": null
+  }
+}

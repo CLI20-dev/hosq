@@ -1,0 +1,29 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_5t43",
+  "suite": "yaml-suite",
+  "source_file": "5T43/in.json",
+  "description": "Imported from yaml/yaml-test-suite (5T43)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "key",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    }
+  },
+  "data": [
+    {
+      "key": "value"
+    },
+    {
+      "key": ":value"
+    }
+  ]
+}

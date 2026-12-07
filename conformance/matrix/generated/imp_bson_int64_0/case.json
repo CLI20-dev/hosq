@@ -1,0 +1,21 @@
+{
+  "kind": "valid",
+  "id": "imp_bson_int64_0",
+  "suite": "bson-suite",
+  "source_file": "source/bson-corpus/tests/int64.json[valid:0]",
+  "description": "Imported from mongodb/specifications (int64.json: MinValue)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": -9223372036854775808
+  }
+}

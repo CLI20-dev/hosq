@@ -1,0 +1,73 @@
+{
+  "id": "toml_array_of_tables",
+  "suite": "toml-suite",
+  "description": "Array of nested tables with sub-tables (TOML [[products]])",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "products",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "name",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              {
+                "key": "sku",
+                "schema": {
+                  "type": "int64"
+                }
+              },
+              {
+                "key": "dim",
+                "schema": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "key": "w",
+                      "schema": {
+                        "type": "float64"
+                      }
+                    },
+                    {
+                      "key": "h",
+                      "schema": {
+                        "type": "float64"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "products": [
+      {
+        "name": "Hammer",
+        "sku": 738594937,
+        "dim": {
+          "w": 12.5,
+          "h": 30.0
+        }
+      },
+      {
+        "name": "Nail",
+        "sku": 284758393,
+        "dim": {
+          "w": 0.5,
+          "h": 5.0
+        }
+      }
+    ]
+  }
+}

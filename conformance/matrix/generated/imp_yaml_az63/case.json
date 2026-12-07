@@ -1,0 +1,34 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_az63",
+  "suite": "yaml-suite",
+  "source_file": "AZ63/in.json",
+  "description": "Imported from yaml/yaml-test-suite (AZ63)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "one",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "four",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "one": [
+      2,
+      3
+    ],
+    "four": 5
+  }
+}

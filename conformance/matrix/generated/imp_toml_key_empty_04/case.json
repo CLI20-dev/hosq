@@ -1,0 +1,107 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_empty_04",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/empty-04.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/empty-04.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "tbl-1",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "tbl-2",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "arr-tbl-1",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "",
+                "schema": {
+                  "type": "int64"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "key": "arr-tbl-2",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "array",
+            "elem": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "",
+                  "schema": {
+                    "type": "int64"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "tbl-1": {
+      "": 1
+    },
+    "tbl-2": {
+      "": {
+        "": 1
+      }
+    },
+    "arr-tbl-1": [
+      {
+        "": 2
+      }
+    ],
+    "arr-tbl-2": [
+      [
+        {
+          "": 2
+        }
+      ]
+    ]
+  }
+}
