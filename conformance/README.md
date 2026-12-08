@@ -51,9 +51,7 @@ The matrix runner compiles these headers and reads the checked-in inputs directl
 Each valid input also passes through `hosq::parse<Reader>(dom, input)` with a bare
 `hosq::Dom`. An independent decoder checks its serialized value against the
 original input. Schema-invalid inputs round-trip through the DOM, while malformed
-wire inputs must fail both the wire validator and DOM parse. The DOM represents
-objects with string keys, so cases with non-string keys must fail DOM parse even
-when a typed mapping accepts them.
+wire inputs must fail both the wire validator and DOM parse. DOM round-trips also cover non-string map keys for formats that support them.
  To verify reproducibility independently of the tests, generate into an empty directory with `nix run .#generate-cases -- --output-dir <directory>` and compare it with `conformance/matrix/generated/`.
 
 ## Running via Nix

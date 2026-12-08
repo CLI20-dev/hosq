@@ -798,7 +798,7 @@ TEST(YamlWriter, RoundTripsStructuredRecordsAndEmptyContainers) {
 
   std::string out;
   yaml::Writer<> writer(out);
-  ASSERT_TRUE(encode_into(src, writer));
+  ASSERT_FALSE(dump(src, writer));
   EXPECT_FALSE(out.empty());
 
   types::Array<
@@ -827,7 +827,7 @@ TEST(YamlWriter, IntegralSequencesPreserveLayoutAndLimits) {
 
   std::string root;
   yaml::Writer root_writer(root);
-  ASSERT_TRUE(encode_into(values, root_writer));
+  ASSERT_FALSE(dump(values, root_writer));
   EXPECT_EQ(root, "- -33\n- -9223372036854775808\n- 0\n");
 
   struct Nested {
@@ -837,12 +837,12 @@ TEST(YamlWriter, IntegralSequencesPreserveLayoutAndLimits) {
   *nested.values = values.value();
   std::string block;
   yaml::Writer nested_writer(block);
-  ASSERT_TRUE(encode_into(nested, nested_writer));
+  ASSERT_FALSE(dump(nested, nested_writer));
   EXPECT_EQ(block, "values:\n  - -33\n  - -9223372036854775808\n  - 0\n");
 
   std::string partial;
   yaml::Writer<64, 6> limited(partial);
-  EXPECT_FALSE(encode_into(values, limited));
+  EXPECT_TRUE(dump(values, limited));
   EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
   EXPECT_EQ(partial, "- -33\n");
 }
@@ -861,7 +861,7 @@ TEST(YamlWriter, FloatingSequencesPreserveScalarSpellings) {
     std::string out;
     if (reserved) out.reserve(4096);
     yaml::Writer writer(out);
-    ASSERT_TRUE(encode_into(values, writer));
+    ASSERT_FALSE(dump(values, writer));
     EXPECT_EQ(out,
               "- -0.0\n- 12.0\n- 12.5\n- 1.0e-07\n- 1.25e-07\n"
               "- .inf\n- -.inf\n- .nan\n");
@@ -889,13 +889,13 @@ TEST(YamlWriter, IntegralSequencesCrossBatchBoundaries) {
     expected += "- 18446744073709551615\n";
   std::string root;
   yaml::Writer writer(root);
-  ASSERT_TRUE(encode_into(values, writer));
+  ASSERT_FALSE(dump(values, writer));
   EXPECT_EQ(root, expected);
 
   std::string empty;
   yaml::Writer empty_writer(empty);
   values.value().clear();
-  ASSERT_TRUE(encode_into(values, empty_writer));
+  ASSERT_FALSE(dump(values, empty_writer));
   EXPECT_EQ(empty, "[]\n");
 }
 
@@ -988,7 +988,7 @@ TEST(YamlWriter, IntegralSequenceSpecializationDoesNotBypassCustomStep) {
   std::string actual;
   actual.reserve(2048);
   yaml::Writer writer(actual);
-  ASSERT_TRUE(encode_into(values, writer));
+  ASSERT_FALSE(dump(values, writer));
   EXPECT_EQ(actual, "- 3\n- -6\n- 0\n");
 }
 
@@ -1199,8 +1199,8 @@ TEST(YamlWriter, ShortQuotedStringsMatchBoundedWriter) {
   std::string fast, reference;
   yaml::Writer fast_writer(fast);
   yaml::Writer<64, 4096> reference_writer(reference);
-  ASSERT_TRUE(encode_into(values, fast_writer));
-  ASSERT_TRUE(encode_into(values, reference_writer));
+  ASSERT_FALSE(dump(values, fast_writer));
+  ASSERT_FALSE(dump(values, reference_writer));
   EXPECT_EQ(fast, reference);
   types::Array<types::String> decoded;
   ASSERT_FALSE(decode_document_into<yaml::Reader<>>(decoded, fast));
@@ -1263,7 +1263,7 @@ TEST(YamlWriter, NonFiniteFloatsAndSpecialKeys) {
 
   std::string out;
   yaml::Writer<> writer(out);
-  ASSERT_TRUE(encode_into(src, writer));
+  ASSERT_FALSE(dump(src, writer));
 
   SpecialDoc dst;
   const auto err = decode_document_into<yaml::Reader<>>(dst, out);

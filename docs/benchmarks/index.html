@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Format benchmarks · HOSQ benchmarks</title>
+  <link rel="stylesheet" href="../stylesheets/hosq.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead"><div class="mast-inner">
+    <a class="brand" href="../index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+    <a class="doc-link" href="../index.html">Documentation</a>
+    <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+  </div></header>
+  <div class="shell">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul><li><a href="../index.html">Overview</a></li>
+          <li><a href="../getting-started.html">Getting started</a></li>
+          <li><a href="../dom.html">DOM guide</a></li>
+          <li><a href="../api.html">Basic API and types</a></li>
+          <li><a href="../pipelines.html">Pipeline reference</a></li>
+          <li><a href="index.html" aria-current="page">Benchmarks</a><ul class="bench-tree"><li><span>service-config</span><a href="service-config-read.html" aria-label="Read service-config">Read</a><a href="service-config-write.html" aria-label="Write service-config">Write</a></li><li><span>station-window</span><a href="station-window-read.html" aria-label="Read station-window">Read</a><a href="station-window-write.html" aria-label="Write station-window">Write</a></li><li><span>order-ledger</span><a href="order-ledger-read.html" aria-label="Read order-ledger">Read</a><a href="order-ledger-write.html" aria-label="Write order-ledger">Write</a></li><li><span>translation-map</span><a href="translation-map-read.html" aria-label="Read translation-map">Read</a><a href="translation-map-write.html" aria-label="Write translation-map">Write</a></li><li><span>route-network</span><a href="route-network-read.html" aria-label="Read route-network">Read</a><a href="route-network-write.html" aria-label="Write route-network">Write</a></li><li class="profile-start"><span>mixed-types</span><a href="mixed-types-read.html" aria-label="Read mixed-types">Read</a><a href="mixed-types-write.html" aria-label="Write mixed-types">Write</a></li><li><span>sparse-short</span><a href="sparse-short-read.html" aria-label="Read sparse-short">Read</a><a href="sparse-short-write.html" aria-label="Write sparse-short">Write</a></li><li><span>long-mixed64</span><a href="long-mixed64-read.html" aria-label="Read long-mixed64">Read</a><a href="long-mixed64-write.html" aria-label="Write long-mixed64">Write</a></li><li><span>escaped-text</span><a href="escaped-text-read.html" aria-label="Read escaped-text">Read</a><a href="escaped-text-write.html" aria-label="Write escaped-text">Write</a></li><li><span>long-ascii</span><a href="long-ascii-read.html" aria-label="Read long-ascii">Read</a><a href="long-ascii-write.html" aria-label="Write long-ascii">Write</a></li><li><span>long-escaped</span><a href="long-escaped-read.html" aria-label="Read long-escaped">Read</a><a href="long-escaped-write.html" aria-label="Write long-escaped">Write</a></li><li><span>long-unicode</span><a href="long-unicode-read.html" aria-label="Read long-unicode">Read</a><a href="long-unicode-write.html" aria-label="Write long-unicode">Write</a></li></ul></li></ul>
+    </nav>
+    <main id="content">
+<h1>Format benchmarks</h1>
+<p class="lead">Choose an input profile and an operation to compare HOSQ, Glaze and format-specific libraries across seven wire formats.</p>
+<p class="conditions">Apple M3 Max · macOS arm64 · Clang 21.1.8 · 7 seeds × 3 repetitions · 2026-12-09</p>
+<h2 id="cases">Document schemas</h2>
+<p>These five synthetic workloads vary the document shape, field names, value types and size. Compare implementations within a row of one workload. Each result page includes its schema, a fixture excerpt and the timed operations.</p>
+<ul class="bench-cases"><li><div><strong>service-config</strong><span>A small service configuration with a listener, retry policy and two origins.</span></div><div class="case-links"><a aria-label="Read service-config" href="service-config-read.html">Read</a><a aria-label="Write service-config" href="service-config-write.html">Write</a></div></li><li><div><strong>station-window</strong><span>Three columns of 2,048 measurements share a station identifier and a sampling interval.</span></div><div class="case-links"><a aria-label="Read station-window" href="station-window-read.html">Read</a><a aria-label="Write station-window" href="station-window-write.html">Write</a></div></li><li><div><strong>order-ledger</strong><span>128 orders contain zero to eight line items each, with quantities and integer prices.</span></div><div class="case-links"><a aria-label="Read order-ledger" href="order-ledger-read.html">Read</a><a aria-label="Write order-ledger" href="order-ledger-write.html">Write</a></div></li><li><div><strong>translation-map</strong><span>A locale and fallback accompany a dictionary of 64 dotted message keys and Japanese translations.</span></div><div class="case-links"><a aria-label="Read translation-map" href="translation-map-read.html">Read</a><a aria-label="Write translation-map" href="translation-map-write.html">Write</a></div></li><li><div><strong>route-network</strong><span>96 stops with coordinates and 24 routes form two collections linked by stop codes.</span></div><div class="case-links"><a aria-label="Read route-network" href="route-network-read.html">Read</a><a aria-label="Write route-network" href="route-network-write.html">Write</a></div></li></ul>
+<h2 id="types">Controlled record profiles</h2>
+<p>These seven microbenchmarks hold the schema fixed at 512 records and vary the values. Use them to isolate the cost of long strings, escaping or numeric arrays.</p>
+<ul class="bench-cases"><li><div><strong>mixed-types</strong><span>Strings, booleans, integers, floats and short numeric arrays.</span></div><div class="case-links"><a aria-label="Read mixed-types" href="mixed-types-read.html">Read</a><a aria-label="Write mixed-types" href="mixed-types-write.html">Write</a></div></li><li><div><strong>sparse-short</strong><span>Mostly empty numeric arrays, with up to four short integers in the nonempty score arrays.</span></div><div class="case-links"><a aria-label="Read sparse-short" href="sparse-short-read.html">Read</a><a aria-label="Write sparse-short" href="sparse-short-write.html">Write</a></div></li><li><div><strong>long-mixed64</strong><span>Every eighth record contains 128–384 integers, including values near the signed 64-bit limits.</span></div><div class="case-links"><a aria-label="Read long-mixed64" href="long-mixed64-read.html">Read</a><a aria-label="Write long-mixed64" href="long-mixed64-write.html">Write</a></div></li><li><div><strong>escaped-text</strong><span>Short strings combine UTF-8 text, quotation marks and backslashes.</span></div><div class="case-links"><a aria-label="Read escaped-text" href="escaped-text-read.html">Read</a><a aria-label="Write escaped-text" href="escaped-text-write.html">Write</a></div></li><li><div><strong>long-ascii</strong><span>Each record contains a 4 KiB ASCII string.</span></div><div class="case-links"><a aria-label="Read long-ascii" href="long-ascii-read.html">Read</a><a aria-label="Write long-ascii" href="long-ascii-write.html">Write</a></div></li><li><div><strong>long-escaped</strong><span>Each 4 KiB string contains a quote, backslash or newline every 77 bytes.</span></div><div class="case-links"><a aria-label="Read long-escaped" href="long-escaped-read.html">Read</a><a aria-label="Write long-escaped" href="long-escaped-write.html">Write</a></div></li><li><div><strong>long-unicode</strong><span>Each record contains about 4 KiB of multilingual library notices, assembled from complete passages.</span></div><div class="case-links"><a aria-label="Read long-unicode" href="long-unicode-read.html">Read</a><a aria-label="Write long-unicode" href="long-unicode-write.html">Write</a></div></li></ul>
+<h2 id="method">Measurement method</h2>
+<p>Each seed shuffles object keys in the five document workloads and record fields in the seven controlled profiles while preserving values and array order. Readers for a given format share the same input bytes. Typed writers emit schema order. Correctness checks run outside timing.</p>
+<p>These are steady-state, in-memory CPU times for one document. Each iteration uses a fresh result or output buffer. File I/O, fixture generation and subsequent application queries are outside the timed loop. Google Benchmark interleaves repetitions. The comparison is specific to these inputs and adapters.</p>
+<p>For each distinct wire input we take the median CPU time across repetitions, then the median across those inputs. Each result page also shows the distribution of per-input medians. Glaze 9.1.0 supports typed BSON. Generic BSON and both FlexBuffers adapters are unavailable in that version. The JSON comparison includes nlohmann/json and yyjson 0.12.0.</p>
+<h2 id="reproduce">Reproduce the run</h2>
+<figure class="listing"><figcaption><span>All formats and input profiles</span><span class="language">Shell</span></figcaption>
+<pre tabindex="0"><code class="language-sh"><span class="fn">nix</span> run .#bench-report -- ./build/bench-report \
+  <span class="flag">--seeds</span> <span class="num">7</span> <span class="flag">--repetitions</span> <span class="num">3</span> <span class="flag">--min-time</span>=<span class="num">0.01s</span></code></pre></figure>
+<p><a href="data/samples.csv.gz" download>Download all individual measurements (CSV.gz)</a>, including the seed, wire fingerprint, iteration count and CPU time for each repetition. See the <a href="https://github.com/CLI20-dev/hosq/tree/dev/bench">benchmark suite</a> for fixtures and implementations.</p>
+<h2 id="other">Other benchmarks</h2>
+<ul><li><a href="https://github.com/CLI20-dev/hosq/tree/dev/bench/comparison">JSON-specific workloads</a>, including field selection, pretty input and DOM access.</li>
+<li><a href="https://github.com/CLI20-dev/hosq/tree/dev/bench/compile_time">Compile-time measurements</a> for schema decoding.</li>
+<li><a href="https://github.com/CLI20-dev/hosq/tree/dev/bench/performance">PR performance checks</a> for revision comparisons.</li>
+<li>Earlier results from <a href="https://github.com/CLI20-dev/hosq/blob/dev/docs/benchmarks/format-comparison-2026-12-07.md">the seven-format comparison</a> (<a href="format-comparison-2026-12-07.csv">CSV</a>) and <a href="https://github.com/CLI20-dev/hosq/blob/dev/docs/benchmarks/fast-reader-2026-11-30.md">the JSON reader study</a>.</li></ul>
+    </main>
+    <aside class="outline"><nav aria-label="On this page"><p class="nav-label">On this page</p>
+      <ul><li><a href="#cases">Document schemas</a></li>
+<li><a href="#types">Controlled profiles</a></li>
+<li><a href="#method">Measurement method</a></li>
+<li><a href="#reproduce">Reproduce the run</a></li>
+<li><a href="#other">Other benchmarks</a></li></ul>
+    </nav></aside>
+  </div>
+</body>
+</html>

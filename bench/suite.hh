@@ -52,12 +52,26 @@ inline auto read_fixture(const std::filesystem::path& path) -> std::string {
   return wire;
 }
 
+inline void record_wire_context(std::string_view name, std::string_view wire) {
+  std::uint64_t digest = 14695981039346656037ULL;
+  for (const unsigned char byte : wire) {
+    digest ^= byte;
+    digest *= 1099511628211ULL;
+  }
+  benchmark::AddCustomContext("bytes-" + std::string(name),
+                              std::to_string(wire.size()));
+  benchmark::AddCustomContext("wire-" + std::string(name),
+                              std::to_string(digest));
+}
+
 template <class Writer, class Reference,
-          class RegisterWrites = void (*)(const Input&)>
+          class RegisterWrites = void (*)(const Input&),
+          class RegisterWorkloads = void (*)(std::optional<std::uint32_t>)>
 int run_suite(
     int argc, char** argv, std::string_view format,
     std::initializer_list<ReadCase> cases,
-    RegisterWrites register_writes = [](const Input&) {}) {
+    RegisterWrites register_writes = [](const Input&) {},
+    RegisterWorkloads register_workloads = [](std::optional<std::uint32_t>) {}) {
   benchmark::Initialize(&argc, argv);
   if (benchmark::ReportUnrecognizedArguments(argc, argv)) return 1;
   std::optional<std::uint32_t> seed;
@@ -78,18 +92,13 @@ int run_suite(
     auto wire = read_fixture(path);
     auto plain = Reference::records(Reference::read(wire));
     if (seed) wire = make_wire<Writer>(plain, *seed);
-    std::uint64_t digest = 14695981039346656037ULL;
-    for (const unsigned char byte : wire) {
-      digest ^= byte;
-      digest *= 1099511628211ULL;
-    }
-    benchmark::AddCustomContext("wire-" + std::string(spec.name),
-                                std::to_string(digest));
+    record_wire_context(spec.name, wire);
     auto& input = inputs.emplace_back(std::string(spec.name), std::move(plain),
                                       std::move(wire));
     spec.register_reads(input);
     register_writes(input);
   }
+  register_workloads(seed);
   benchmark::RunSpecifiedBenchmarks();
   benchmark::Shutdown();
   return 0;

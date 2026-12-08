@@ -16,11 +16,13 @@ REFERENCES = {
     "msgpack": "msgpack-cxx", "bson": "libbson", "cbor": "libcbor",
     "flexbuffers": "flatbuffers",
 }
-LABELS = ("hosq", "hosq-dom", "glaze", "glaze-generic", "reference")
+LABELS = ("hosq", "hosq-dom", "glaze", "glaze-generic", "reference", "yyjson")
 UNITS = {"ns": .001, "us": 1, "ms": 1000, "s": 1_000_000}
 
 
 def supported(fmt, label):
+    if label == "yyjson":
+        return fmt == "json"
     if fmt == "flexbuffers":
         return label not in ("glaze", "glaze-generic")
     return (fmt, label) != ("bson", "glaze-generic")
@@ -79,6 +81,8 @@ def summarize(args, cases, samples):
                 lo, hi = lo * .98, hi * 1.02
                 bins = [lo * (hi / lo) ** (i / 32) for i in range(33)]
                 for color, (label, values) in zip(colors, groups.items()):
+                    if label == "yyjson" and fmt != "json":
+                        continue
                     rows.append((fmt, case, mode, ref if label == "reference" else label,
                                  len(values), statistics.median(values) if values else "N/A"))
                     if values:
@@ -109,7 +113,7 @@ def main():
     if min(args.seeds, args.repetitions) < 1:
         parser.error("seeds and repetitions must be positive")
     root = Path(__file__).with_name("read")
-    cases = {fmt: sorted(p.parent.name for p in (root / fmt).glob("*/main.cc"))
+    cases = {fmt: sorted(p.parent.name for p in (root / fmt).glob(f"*/input.{fmt}"))
              for fmt in REFERENCES}
     summarize(args, cases, collect(args, cases))
 

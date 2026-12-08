@@ -66,7 +66,7 @@ inline auto scan_plain_utf8_block(const char* input) -> std::uint32_t;
 
 inline auto copy_record_block(char* output, const char* input) -> std::uint32_t;
 
-inline bool has_special_byte(std::uint32_t flags);
+inline auto has_special_byte(std::uint32_t flags) -> bool;
 
 inline auto first_special_byte(std::uint32_t flags) -> std::size_t;
 #else
@@ -75,7 +75,7 @@ inline auto scan_plain_block(const char* input) -> std::array<std::uint64_t, 2>;
 inline auto copy_record_block(char* output, const char* input)
     -> std::array<std::uint64_t, 2>;
 
-inline bool has_special_byte(std::array<std::uint64_t, 2> flags);
+inline auto has_special_byte(std::array<std::uint64_t, 2> flags) -> bool;
 
 inline auto first_special_byte(std::array<std::uint64_t, 2> flags)
     -> std::size_t;
@@ -297,7 +297,7 @@ inline auto copy_record_block(char* output, const char* input) -> std::uint32_t 
   return static_cast<std::uint32_t>(_mm_movemask_epi8(special));
 }
 
-inline bool has_special_byte(std::uint32_t flags) { return flags != 0; }
+inline auto has_special_byte(std::uint32_t flags) -> bool { return flags != 0; }
 
 inline auto first_special_byte(std::uint32_t flags) -> std::size_t {
   return static_cast<std::size_t>(std::countr_zero(flags));
@@ -314,7 +314,7 @@ inline auto copy_record_block(char* output, const char* input)
   return flags;
 }
 
-inline bool has_special_byte(std::array<std::uint64_t, 2> flags) {
+inline auto has_special_byte(std::array<std::uint64_t, 2> flags) -> bool {
   return (flags[0] | flags[1]) != 0;
 }
 

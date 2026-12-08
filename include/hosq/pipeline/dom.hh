@@ -1,14 +1,17 @@
 #pragma once
 
+#include <array>
 #include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 
@@ -397,6 +400,67 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state,
   }
 }
 
+// Indices remain valid when either the node vector or the string arena grows.
+class DomKeySet {
+ public:
+  auto insert(const DomData& data, std::uint32_t key) -> bool {
+    if (size_ < small_.size()) {
+      for (std::size_t i = 0; i < size_; ++i)
+        if (DomInternalAccess::equal_keys(data, small_[i], key)) return false;
+      small_[size_++] = key;
+      return true;
+    }
+    if (buckets_.empty()) {
+      for (auto previous : small_)
+        buckets_.emplace(hash(data, previous), previous);
+    }
+    const auto h = hash(data, key);
+    const auto [first, end] = buckets_.equal_range(h);
+    for (auto it = first; it != end; ++it)
+      if (DomInternalAccess::equal_keys(data, it->second, key)) return false;
+    buckets_.emplace(h, key);
+    return true;
+  }
+
+ private:
+  static auto hash(const DomData& data, std::uint32_t key) -> std::size_t {
+    const auto& n = data.nodes[key];
+    switch (n.kind) {
+      case DomKind::String:
+      case DomKind::Binary:
+      case DomKind::Extension:
+        return std::hash<std::string_view>{}(dom_string_at(data.arena, n));
+      case DomKind::Int64:
+      case DomKind::Uint64:
+        return std::hash<std::uint64_t>{}(n.payload);
+      case DomKind::Double:
+        return std::hash<std::uint64_t>{}(n.payload & 0x7fffffffffffffffULL);
+      case DomKind::Array:
+      case DomKind::Object: {
+        std::size_t result = n.count;
+        for (auto i = dom_first_child(n); i != kDomNullIdx;) {
+          const auto h = hash(data, i);
+          i = data.nodes[i].next_sibling;
+          if (n.kind == DomKind::Object) {
+            // The order of a map's members does not affect key equality.
+            result += h * 31U + hash(data, i);
+            i = data.nodes[i].next_sibling;
+          } else {
+            result = result * 31U + h;
+          }
+        }
+        return result;
+      }
+      default:
+        return static_cast<std::size_t>(n.kind);
+    }
+  }
+
+  std::array<std::uint32_t, 8> small_{};
+  std::size_t size_{};
+  std::unordered_multimap<std::size_t, std::uint32_t> buckets_;
+};
+
 template <class R>
 auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
                       std::size_t depth, std::size_t max_depth,
@@ -432,12 +496,21 @@ auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
   std::uint32_t count = 0;
 
   if (is_object) {
+    DomKeySet keys;
     while (true) {
       if (!reader.next_token(state)) return false;
       const auto key_tok = reader.current_token(state);
       if (key_tok.type == TokenType::ObjectEnd) break;
+      const auto key = static_cast<std::uint32_t>(data.nodes.size());
       if (!append_dom_value(data, reader, state, depth + 1, max_depth, scratch))
         return false;
+      if (!keys.insert(data, key)) {
+        report_reader_error(reader, state,
+                            {.code = ErrorCode::duplicate_member,
+                             .offset = key_tok.offset,
+                             .detail = "duplicate DOM map key"});
+        return false;
+      }
       if (!reader.next_token(state)) return false;
       last = static_cast<std::uint32_t>(data.nodes.size());
       if (!append_dom_value(data, reader, state, depth + 1, max_depth, scratch))

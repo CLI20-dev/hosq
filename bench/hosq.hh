@@ -81,9 +81,8 @@ struct HosqCodec {
 
   static void write(const Doc& doc, std::string& out) {
     out.clear();
-    W writer(out);
-    if (!hosq::encode_into(doc, writer)) {
-      std::cerr << writer.error().detail << '\n';
+    if (auto error = hosq::dump<W>(doc, out)) {
+      std::cerr << error.detail << '\n';
       std::abort();
     }
   }

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pipeline reference · HOSQ documentation</title>
+  <link rel="stylesheet" href="stylesheets/hosq.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <div class="mast-inner">
+      <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+      <a class="doc-link" href="index.html">Documentation</a>
+      <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <div class="shell">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="dom.html">DOM guide</a></li>
+          <li><a href="api.html">Basic API and types</a></li>
+          <li><a href="pipelines.html" aria-current="page">Pipeline reference</a></li>
+          <li><a href="benchmarks/index.html">Benchmarks</a></li>
+      </ul>
+    </nav>
+    <main id="content">
+<h1>Pipeline reference</h1>
+<p class="lead">Find a step by its role in reading, validating, storing or writing a value.</p>
+<h2 id="compose">Compose a pipeline</h2>
+<p>Include <code>&lt;hosq/hosq.hh&gt;</code>. Names below are relative to <code>hosq</code>. The pipe operator passes each result to the next step. In an <code>Elem</code>, the first pipeline reads and the second writes.</p><figure class="listing"><figcaption><span>Validate a port on input</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="kw">namespace</span> t = hosq::types;
+
+<span class="kw">using</span> <span class="type">Port</span> = hosq::<span class="type">Elem</span>&lt;
+    hosq::scan::scalar | hosq::decode::unsigned_integer&lt;unsigned&gt; |
+        hosq::validate::range&lt;1, 65535&gt; | hosq::store::assign,
+    hosq::encode::value&gt;;
+
+<span class="kw">struct</span> <span class="type">Endpoint</span> {
+  hosq::<span class="type">Field</span>&lt;<span class="str">&quot;host&quot;</span>, t::<span class="type">String</span>&gt; host;
+  hosq::<span class="type">Field</span>&lt;<span class="str">&quot;port&quot;</span>, <span class="type">Port</span>&gt; port;
+};
+</code></pre></figure><div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>step&lt;Fn&gt;</code></th><td>Wrap a default-constructible callable type as a single step.</td></tr>
+<tr><th scope="row"><code>construct&lt;T&gt;</code></th><td>Construct T from the previous result.</td></tr>
+<tr><th scope="row"><code>action&lt;In, Out, F&gt;</code><br><code>mutable_action&lt;In, Out, F&gt;</code></th><td>Adapt a callable to specified input and output types. The mutable form accepts a writable context.</td></tr>
+<tr><th scope="row"><code>noop_decoder</code><br><code>noop_encoder</code></th><td>Placeholders for an unused direction. Dumping a reader-only element with <code>noop_encoder</code> reports <code>unsupported_type</code>.</td></tr>
+</tbody>
+</table></div>
+<h2 id="scan">Scan the input shape</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>scan::scalar</code></th><td>Expose the current scalar to the next step.</td></tr>
+<tr><th scope="row"><code>scan::array</code></th><td>Require an array and expose its array view.</td></tr>
+<tr><th scope="row"><code>scan::object</code></th><td>Require an object or map and expose its object view.</td></tr>
+</tbody>
+</table></div>
+<h2 id="decode">Decode scalars and text</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>decode::integer&lt;T&gt;</code><br><code>decode::unsigned_integer&lt;T&gt;</code><br><code>decode::floating&lt;T&gt;</code></th><td>Read a semantic number with checked category, range and narrowing. Defaults are int64_t, uint64_t and double respectively.</td></tr>
+<tr><th scope="row"><code>decode::typed_boolean</code><br><code>decode::null</code><br><code>decode::bytes</code></th><td>Read a semantic boolean, explicit null or owned binary payload.</td></tr>
+<tr><th scope="row"><code>decode::number&lt;T&gt;</code><br><code>decode::number_into&lt;T&gt;</code></th><td>Convert a scalar to T through the reader’s numeric hook. The first returns T. The second writes directly into the destination.</td></tr>
+<tr><th scope="row"><code>decode::boolean</code></th><td>Interpret boolean scalar input through the reader’s boolean hook.</td></tr>
+<tr><th scope="row"><code>decode::string_view</code></th><td>Return a borrowed representation. Wire escapes may still be present.</td></tr>
+<tr><th scope="row"><code>decode::string_source</code></th><td>Get the string source for the active reader. Use <code>construct&lt;std::string&gt;</code> to take ownership.</td></tr>
+<tr><th scope="row"><code>decode::json_unescape</code><br><code>decode::toml_unescape</code><br><code>decode::yaml_unescape</code></th><td>Resolve the matching format’s escapes in owned text. Other formats pass through.</td></tr>
+<tr><th scope="row"><code>decode::custom&lt;F&gt;</code></th><td>Invoke the supplied callable on the previous step’s value and forward its result.</td></tr>
+</tbody>
+</table></div>
+<h2 id="semantic">Decode dates and binary extensions</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>decode::instant</code></th><td>Produces <code>hosq::InstantValue</code>. Unix seconds and a nanosecond remainder.</td></tr>
+<tr><th scope="row"><code>decode::offset_date_time</code></th><td>Produces <code>hosq::OffsetDateTimeValue</code>. Local date and time with a UTC offset in minutes.</td></tr>
+<tr><th scope="row"><code>decode::local_date_time</code></th><td>Produces <code>hosq::LocalDateTimeValue</code>. Calendar date and wall-clock time.</td></tr>
+<tr><th scope="row"><code>decode::local_date</code></th><td>Produces <code>hosq::LocalDateValue</code>. Gregorian year, month and day.</td></tr>
+<tr><th scope="row"><code>decode::local_time</code></th><td>Produces <code>hosq::LocalTimeValue</code>. Hour, minute, second and nanoseconds.</td></tr>
+<tr><th scope="row"><code>decode::decimal128</code></th><td>Produces <code>hosq::Decimal128Value</code>. The 16 BSON decimal128 wire bytes.</td></tr>
+<tr><th scope="row"><code>decode::object_id</code></th><td>Produces <code>hosq::ObjectIdValue</code>. The 12 bytes of a BSON ObjectId.</td></tr>
+<tr><th scope="row"><code>decode::bson_timestamp</code></th><td>Produces <code>hosq::BsonTimestampValue</code>. MongoDB logical timestamp with seconds and an increment.</td></tr>
+<tr><th scope="row"><code>decode::msgpack_extension</code></th><td>Produces <code>hosq::ExtensionValue</code>. Signed MessagePack extension tag and owned payload bytes.</td></tr>
+</tbody>
+</table></div>
+<h2 id="structured">Decode structured values</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>decode::array&lt;E&gt;</code><br><code>decode::mapping&lt;K, V&gt;</code></th><td>Apply element schemas to an array or map. Mappings keep entries paired and reject duplicate keys.</td></tr>
+<tr><th scope="row"><code>decode::optional&lt;E&gt;</code></th><td>Read E into optional storage. Missing object members are handled by the enclosing field declaration.</td></tr>
+<tr><th scope="row"><code>decode::variant&lt;A, B, ...&gt;</code></th><td>Try candidate schemas in order and return the first successful alternative.</td></tr>
+<tr><th scope="row"><code>decode::to&lt;T&gt;</code></th><td>Decode a scanned object or array with schema T.</td></tr>
+<tr><th scope="row"><code>decode::each&lt;P&gt;</code><br><code>decode::each&lt;P, N&gt;</code></th><td>Apply a pipeline to each array element, using its storage step. N selects fixed-size storage.</td></tr>
+<tr><th scope="row"><code>decode::each&lt;KP, VP&gt;</code><br><code>decode::each&lt;KP, VP, N&gt;</code></th><td>Apply key and value pipelines to each map member, using separate key and value storage in <code>hosq::Map</code>.</td></tr>
+<tr><th scope="row"><code>decode::collect&lt;P&gt;</code><br><code>decode::collect&lt;P, N&gt;</code></th><td>Gather result values into a vector, or an array of exactly N elements. A rejected operand propagates its mismatch.</td></tr>
+<tr><th scope="row"><code>decode::collect&lt;KP, VP&gt;</code><br><code>decode::collect&lt;KP, VP, N&gt;</code></th><td>Gather key/value results as pairs in <code>MappingValue</code>, preserving order and duplicates. N requires exactly N pairs.</td></tr>
+<tr><th scope="row"><code>decode::dom</code><br><code>decode::dom_with_depth&lt;N&gt;</code></th><td>Capture a subtree as an owning Dom. The default depth limit is 128.</td></tr>
+<tr><th scope="row"><code>decode::skip</code></th><td>Consume the current input value and discard it.</td></tr>
+</tbody>
+</table></div>
+<h2 id="match">Match a candidate</h2>
+<p>Use matching for candidate selection. Use validation when the caller should receive an error for an invalid value.</p><div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>match::literal&lt;V&gt;</code></th><td>Compare the input to a literal and carry the match result and payload.</td></tr>
+<tr><th scope="row"><code>match::predicate&lt;F&gt;</code></th><td>Call a boolean predicate and carry its match result. A rejected candidate lets variant try another schema.</td></tr>
+</tbody>
+</table></div>
+<h2 id="validate">Validate a value</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>validate::match&lt;V&gt;</code><br><code>validate::one_of&lt;Vs...&gt;</code></th><td>Require equality to one literal or membership in a list.</td></tr>
+<tr><th scope="row"><code>validate::min&lt;Lo&gt;</code><br><code>validate::max&lt;Hi&gt;</code><br><code>validate::range&lt;Lo, Hi&gt;</code></th><td>Require an inclusive lower bound, upper bound or interval. A violation reports <code>out_of_range</code>.</td></tr>
+<tr><th scope="row"><code>validate::non_empty</code><br><code>validate::size&lt;N&gt;</code><br><code>validate::size_range&lt;Lo, Hi&gt;</code></th><td>Check that the value has elements, exactly N elements, or a size within the inclusive interval.</td></tr>
+<tr><th scope="row"><code>validate::utf8</code></th><td>Check UTF-8 and forward the original text.</td></tr>
+<tr><th scope="row"><code>validate::predicate&lt;F&gt;</code></th><td>Report a validation error when F(value) returns false.</td></tr>
+<tr><th scope="row"><code>validate::custom&lt;F&gt;</code></th><td>Call F with the value and optionally its context. A boolean checks acceptance, void preserves the value, and a value result is forwarded.</td></tr>
+<tr><th scope="row"><code>validate::identity</code></th><td>Forward the value unchanged.</td></tr>
+</tbody>
+</table></div>
+<h2 id="store">Store or discard a value</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>store::assign</code></th><td>Assign the decoded value to the destination.</td></tr>
+<tr><th scope="row"><code>store::once</code></th><td>Store a value and use the decode context’s flag to reject duplicate assignment.</td></tr>
+<tr><th scope="row"><code>store::first_wins</code></th><td>Use optional storage, retaining the first value and consuming subsequent occurrences.</td></tr>
+<tr><th scope="row"><code>store::push</code></th><td>Deprecated. Append to vector storage.</td></tr>
+<tr><th scope="row"><code>store::ignore</code></th><td>Deprecated. Discard the value using monostate storage.</td></tr>
+<tr><th scope="row"><code>unknown::ignore</code><br><code>unknown::identity</code></th><td>Discard an incoming value or pass it through, respectively.</td></tr>
+</tbody>
+</table></div>
+<h2 id="encode">Encode a value</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>encode::value</code></th><td>Write native storage through the selected writer. Handles supported scalars, schemas, ranges, mappings, optionals and variants.</td></tr>
+<tr><th scope="row"><code>encode::variant&lt;A, B, ...&gt;</code></th><td>Encode the active alternative with its candidate schema.</td></tr>
+<tr><th scope="row"><code>encode::dom</code></th><td>Write a DOM value or subtree through the selected writer.</td></tr>
+<tr><th scope="row"><code>encode::number&lt;T&gt;</code><br><code>encode::boolean</code></th><td>Produce formatted numeric text or a boolean text view.</td></tr>
+<tr><th scope="row"><code>encode::string_view</code><br><code>encode::identity</code></th><td>Pass encoded string data or a general value through unchanged.</td></tr>
+</tbody>
+</table></div>
+</main>
+<aside class="outline"><nav aria-label="On this page"><p class="nav-label">On this page</p><ul>
+<li><a href="#compose">Compose a pipeline</a></li>
+<li><a href="#scan">Scan the input shape</a></li>
+<li><a href="#decode">Decode scalars and text</a></li>
+<li><a href="#semantic">Decode dates and binary extensions</a></li>
+<li><a href="#structured">Decode structured values</a></li>
+<li><a href="#match">Match a candidate</a></li>
+<li><a href="#validate">Validate a value</a></li>
+<li><a href="#store">Store or discard a value</a></li>
+<li><a href="#encode">Encode a value</a></li>
+</ul></nav></aside>
+  </div>
+</body>
+</html>

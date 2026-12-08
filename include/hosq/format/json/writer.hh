@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +13,7 @@
 #include <string_view>
 #include <utility>
 
+#include "hosq/detail/byte_data.hh"
 #include "hosq/detail/conversion/decimal/digits.hh"
 #include "hosq/detail/conversion/decimal/integer.hh"
 #include "hosq/detail/conversion/decimal/real.hh"
@@ -674,27 +676,27 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
   }();
 
   struct DomBuf {
-    std::string& out;
+    std::string* out;
     char* cur;
     char* end;
 
     [[gnu::noinline]] void grow(std::size_t need) {
-      const auto used = static_cast<std::size_t>(cur - out.data());
-      std::size_t next = out.size() * 2;
+      const auto used = static_cast<std::size_t>(cur - out->data());
+      std::size_t next = out->size() * 2;
       if (next < used + need) next = used + need + 256;
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
-      out.resize_and_overwrite(
+      out->resize_and_overwrite(
           next, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
 #else
-      out.resize(next);
+      out->resize(next);
 #endif
-      cur = out.data() + used;
-      end = out.data() + out.size();
+      cur = out->data() + used;
+      end = out->data() + out->size();
     }
 
     HOSQ_ALWAYS_INLINE void ensure(std::size_t n) {
-      if (static_cast<std::size_t>(end - cur) < n) [[unlikely]]
+      if (std::cmp_less(end - cur, n)) [[unlikely]]
         grow(n);
     }
 
@@ -720,17 +722,17 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
         }
       }
       while (s_end - p >= 16) {
-        const uint8x16_t v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(p));
+        const uint8x16_t v = vld1q_u8(::hosq::detail::byte_data(p));
         const uint8x16_t special = check16(v);
         const uint8x8_t narrow = vshrn_n_u16(vreinterpretq_u16_u8(special), 4);
         std::uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(narrow), 0);
         if (mask == 0) {
-          vst1q_u8(reinterpret_cast<std::uint8_t*>(cur), v);
+          vst1q_u8(::hosq::detail::byte_data(cur), v);
           p += 16;
           cur += 16;
           continue;
         }
-        vst1q_u8(reinterpret_cast<std::uint8_t*>(cur), v);
+        vst1q_u8(::hosq::detail::byte_data(cur), v);
         std::size_t idx = static_cast<std::size_t>(std::countr_zero(mask)) >> 2;
         cur += idx;
         std::size_t prev = idx;
@@ -807,8 +809,8 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
                                  vceqq_u8(v, vdupq_n_u8(0x7f))));
       };
       while (s_end - p >= 64) {
-        const auto* sp = reinterpret_cast<const std::uint8_t*>(p);
-        auto* dp = reinterpret_cast<std::uint8_t*>(cur);
+        const auto* sp = ::hosq::detail::byte_data(p);
+        auto* dp = ::hosq::detail::byte_data(cur);
         const uint8x16_t v0 = vld1q_u8(sp);
         const uint8x16_t v1 = vld1q_u8(sp + 16);
         const uint8x16_t v2 = vld1q_u8(sp + 32);
@@ -843,8 +845,8 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
         cur += 64;
       }
       while (s_end - p >= 16) {
-        const uint8x16_t v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(p));
-        vst1q_u8(reinterpret_cast<std::uint8_t*>(cur), v);
+        const uint8x16_t v = vld1q_u8(::hosq::detail::byte_data(p));
+        vst1q_u8(::hosq::detail::byte_data(cur), v);
         const uint8x16_t special = check16(v);
         const uint8x8_t narrow = vshrn_n_u16(vreinterpretq_u16_u8(special), 4);
         const std::uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(narrow), 0);
@@ -860,8 +862,7 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
       }
 #elif defined(__SSE2__)
       while (s_end - p >= 16) {
-        const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(cur), v);
+        std::memcpy(cur, p, 16);
         const auto flags =
             ::hosq::detail::string_codec::scan_plain_utf8_block(p);
         if (flags != 0) [[unlikely]] {
@@ -899,7 +900,7 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
 #else
   output_.resize(initial);
 #endif
-  DomBuf buf{output_, output_.data() + start, output_.data() + output_.size()};
+  DomBuf buf{&output_, output_.data() + start, output_.data() + output_.size()};
 
   if (depth_ > 0 && frame().kind == FrameKind::array && frame().has_value) {
     buf.ensure(1);
@@ -931,7 +932,7 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
         buf.cur = write_record_integer(buf.cur, n.payload);
         return true;
       case DomKind::Double: {
-        const double d = std::bit_cast<double>(n.payload);
+        const auto d = std::bit_cast<double>(n.payload);
         if (!std::isfinite(d)) [[unlikely]]
           return false;
         buf.cur = ::hosq::detail::format_real(buf.cur, buf.cur + 32, d).ptr;
