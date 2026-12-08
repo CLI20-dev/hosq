@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Getting started · HOSQ documentation</title>
+  <link rel="stylesheet" href="stylesheets/hosq.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <div class="mast-inner">
+      <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+      <a class="doc-link" href="index.html">Documentation</a>
+      <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <div class="shell">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="getting-started.html" aria-current="page">Getting started</a></li>
+          <li><a href="dom.html">DOM guide</a></li>
+          <li><a href="api.html">Basic API and types</a></li>
+          <li><a href="pipelines.html">Pipeline reference</a></li>
+          <li><a href="benchmarks/index.html">Benchmarks</a></li>
+      </ul>
+    </nav>
+    <main id="content">
+<h1 id="getting-started">Getting started</h1>
+<p class="lead">Read JSON into a C++ struct, then write the same value as MessagePack.</p>
+<dl class="requirements"><div><dt>Requires</dt><dd>C++20 or later</dd></div><div><dt>Integration</dt><dd>Header-only</dd></div></dl>
+<h2 id="read-json-and-write-messagepack">Read JSON and write MessagePack</h2>
+<p>Each <code>Field</code> declares a required wire key and its value type. This user has an unsigned integer ID, a display name and an active flag. Both formats use the key <code>display_name</code> for the C++ member <code>name</code>.</p>
+<figure class="listing">
+<figcaption><span>example.cc</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;iostream&gt;</span><span class="directive">
+#include</span> <span class="str">&lt;string&gt;</span><span class="directive">
+</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/json/reader.hh&gt;</span><span class="directive">
+#include</span> <span class="str">&lt;hosq/format/msgpack/writer.hh&gt;</span><span class="directive">
+#include</span> <span class="str">&lt;hosq/hosq.hh&gt;</span><span class="directive">
+</span>
+<span class="kw">namespace</span> t = hosq::types;
+
+<span class="kw">struct</span> <span class="type">User</span> {
+  hosq::<span class="type">Field</span>&lt;<span class="str">"id"</span>, t::<span class="type">Uint64</span>&gt; id;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"display_name"</span>, t::<span class="type">String</span>&gt; name;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"active"</span>, t::<span class="type">Bool</span>&gt; active;
+};
+
+<span class="type">int</span> <span class="fn">main</span>() {
+  <span class="type">User</span> user;
+  <span class="kw">constexpr auto</span> input = <span class="str">R"({"id":42,"display_name":"Alice","active":true})"</span>;
+  <span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;hosq::json::<span class="type">Reader</span>&lt;&gt;&gt;(user, input)) {
+    std::cerr &lt;&lt; error.detail &lt;&lt; <span class="str">'\n'</span>;
+    <span class="kw">return</span> <span class="num">1</span>;
+  }
+
+  std::cout &lt;&lt; *user.name &lt;&lt; <span class="str">'\n'</span>;
+  std::<span class="type">string</span> bytes;
+  <span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">dump</span>&lt;hosq::msgpack::<span class="type">Writer</span>&lt;&gt;&gt;(user, bytes)) {
+    std::cerr &lt;&lt; error.detail &lt;&lt; <span class="str">'\n'</span>;
+    <span class="kw">return</span> <span class="num">1</span>;
+  }
+}
+</code></pre>
+</figure>
+<h2 id="build-and-run">Build and run</h2>
+<p>Save the example as <code>example.cc</code> and run it from the repository root. The <code>-Iinclude</code> option adds the library headers to the include path.</p>
+<figure class="listing">
+<figcaption><span>Build and run</span><span class="language">Shell</span></figcaption>
+<pre tabindex="0"><code class="language-sh"><span class="fn">c++</span> <span class="flag">-std</span>=c++20 <span class="flag">-Iinclude</span> example.cc <span class="flag">-o</span> example
+<span class="fn">./example</span>
+</code></pre>
+</figure>
+<p>The program prints <code>Alice</code>. The encoded MessagePack document is held in <code>bytes</code>. For a field whose shape varies between documents, the <a href="dom.html#decode-a-subtree-into-a-schema">DOM guide</a> shows how to capture its value inside a typed schema.</p>
+    </main>
+    <aside class="outline"><nav aria-label="On this page">
+      <p class="nav-label">On this page</p>
+      <ul>
+        <li><a href="#read-json-and-write-messagepack">Read JSON and write MessagePack</a></li>
+        <li><a href="#build-and-run">Build and run</a></li>
+      </ul>
+    </nav></aside>
+  </div>
+</body>
+</html>

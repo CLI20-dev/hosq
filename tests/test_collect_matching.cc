@@ -249,7 +249,7 @@ TEST(CollectMatching, ObjectCollectWritesOrderedDuplicateEntries) {
     ASSERT_TRUE(decode_document_into<json::FastReader<>>(object, input).is_ok());
     std::string output;
     json::CompactWriter<> writer(output);
-    ASSERT_TRUE(encode_into(object, writer));
+    ASSERT_FALSE(dump(object, writer));
     EXPECT_EQ(output, input);
   };
   check.template operator()<PlainObject>();
@@ -324,7 +324,7 @@ void roundtrip() {
     *input.items = values;
     std::string encoded;
     W writer(encoded);
-    ASSERT_TRUE(encode_into(input, writer));
+    ASSERT_FALSE(dump(input, writer));
     Output output;
     ASSERT_TRUE(decode_document_into<R>(output, encoded).is_ok());
     if (values.at(1) == 1)

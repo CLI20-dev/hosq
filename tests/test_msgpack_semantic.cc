@@ -623,7 +623,7 @@ TEST(MessagePackSemantic, PublicAliasesUseSemanticCodecs) {
   EXPECT_EQ(instant.value(), (InstantValue{42, 999999999}));
   std::string timestamp_copy;
   msgpack::Writer<> timestamp_writer(timestamp_copy);
-  ASSERT_TRUE(encode_into(instant, timestamp_writer));
+  ASSERT_FALSE(dump(instant, timestamp_writer));
   EXPECT_EQ(timestamp_copy, timestamp);
 
   const auto opaque_wire = msgpack_octets({0xd6, 0x80, 0, 0xff, 0xc1, 42});
@@ -633,7 +633,7 @@ TEST(MessagePackSemantic, PublicAliasesUseSemanticCodecs) {
             extension_payload(-128, msgpack_octets({0, 0xff, 0xc1, 42})));
   std::string opaque_copy;
   msgpack::Writer<> opaque_writer(opaque_copy);
-  ASSERT_TRUE(encode_into(extension, opaque_writer));
+  ASSERT_FALSE(dump(extension, opaque_writer));
   EXPECT_EQ(opaque_copy, opaque_wire);
 
   EXPECT_EQ(decode_into<msgpack::Reader<>>(instant, opaque_wire).code,
