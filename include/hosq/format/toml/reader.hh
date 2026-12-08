@@ -17,7 +17,9 @@
 #include <vector>
 
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/as_tuple.hh"
 #include "hosq/detail/conversion/number_parse.hh"
+#include "hosq/detail/conversion/quoted_string.hh"
 #include "hosq/detail/conversion/temporal.hh"
 #include "hosq/detail/conversion/utf8.hh"
 #include "hosq/element.hh"
@@ -29,6 +31,7 @@
 #include "hosq/pipeline/dom.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
+#include "hosq/pipeline/typed_containers.hh"
 #include "hosq/pipeline/typed_decode.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/scalar_codec.hh"
@@ -694,6 +697,10 @@ consteval auto toml_flat_schema() -> bool;
 template <std::size_t N>
 struct EntryInput<toml::Reader<N>> {
   using Reader = toml::Reader<N>;
+
+  template <class T>
+  auto try_decode_document(Reader&, typename Reader::state_type&,
+                           std::string_view in, T& out) const -> bool;
 
   template <class T>
     requires(toml_flat_schema<T>())
@@ -3862,6 +3869,654 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
   }
 
   return ::hosq::detail::DomInternalAccess::make(std::move(data));
+}
+
+namespace toml_direct_detail {
+
+template <class T>
+struct IsDirectObject;
+
+template <class Pipe>
+struct IsDirectPipe;
+
+template <class E>
+struct IsDirectElem {
+  static consteval auto check() -> bool {
+    using U = std::remove_cvref_t<E>;
+    if constexpr (!::hosq::detail::ElemT<U>)
+      return false;
+    else
+      return IsDirectPipe<typename U::decoder_type>::value;
+  }
+
+  static constexpr bool value = check();
+};
+
+template <class Step>
+struct DirectStepInfo : std::false_type {};
+
+template <class E>
+struct DirectStepInfo<decode::detail::TypedArrayImpl<E>>
+    : std::bool_constant<IsDirectElem<E>::value &&
+                         !std::same_as<typename E::storage_type, bool>> {
+  using kind = decode::detail::TypedArrayImpl<E>;
+  using elem_type = E;
+};
+
+template <class K, class V>
+struct DirectStepInfo<decode::detail::TypedMappingImpl<K, V>>
+    : std::bool_constant<
+          detail::IsOwnedTypedStringPipeline<typename K::decoder_type>::value &&
+          detail::IsOwnedTypedStringPipeline<typename V::decoder_type>::value> {
+  using kind = decode::detail::TypedMappingImpl<K, V>;
+};
+
+template <class E>
+struct DirectStepInfo<decode::detail::TypedOptionalImpl<E>>
+    : std::bool_constant<IsDirectElem<E>::value> {
+  using kind = decode::detail::TypedOptionalImpl<E>;
+  using elem_type = E;
+};
+
+template <class E>
+struct DirectStepInfo<decode::detail::TypedValueImpl<E>>
+    : std::bool_constant<IsDirectElem<E>::value> {
+  using kind = decode::detail::TypedValueImpl<E>;
+  using elem_type = E;
+};
+
+template <class Pipe>
+struct IsDirectContainerPipe : std::false_type {};
+
+template <auto Step, auto Store>
+  requires(std::same_as<std::remove_cvref_t<decltype(Store)>,
+                        store::detail::AssignImpl> ||
+           std::same_as<std::remove_cvref_t<decltype(Store)>,
+                        store::detail::OnceImpl>)
+struct IsDirectContainerPipe<Pipeline<Step, Store>>
+    : DirectStepInfo<std::remove_cvref_t<decltype(Step)>> {};
+
+template <class Step>
+struct IsToObjectStep : std::false_type {};
+
+template <class Target>
+struct IsToObjectStep<decode::detail::ToImpl<Target>>
+    : std::bool_constant<IsDirectObject<Target>::value> {};
+
+template <class Pipe>
+struct IsDirectObjectPipe : std::false_type {};
+
+template <auto Scan, auto Dec, auto Store>
+  requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                        scan::detail::ScanObject> &&
+           (std::same_as<std::remove_cvref_t<decltype(Store)>,
+                         store::detail::AssignImpl> ||
+            std::same_as<std::remove_cvref_t<decltype(Store)>,
+                         store::detail::OnceImpl>))
+struct IsDirectObjectPipe<Pipeline<Scan, Dec, Store>>
+    : IsToObjectStep<std::remove_cvref_t<decltype(Dec)>> {};
+
+template <class Pipe>
+inline constexpr bool is_direct_bool_pipe =
+    std::same_as<
+        Pipe, std::remove_cvref_t<decltype(scan::scalar | decode::typed_boolean |
+                                           store::assign)>> ||
+    std::same_as<
+        Pipe, std::remove_cvref_t<decltype(scan::scalar | decode::typed_boolean |
+                                           store::once)>>;
+
+template <class Pipe>
+struct IsDirectPipe {
+  static consteval auto check() -> bool {
+    if constexpr (detail::TypedNumScalarPipeInfo<Pipe, true>::value) {
+      return true;
+    } else if constexpr (detail::IsOwnedTypedStringPipeline<Pipe>::value) {
+      return true;
+    } else if constexpr (is_direct_bool_pipe<Pipe>) {
+      return true;
+    } else if constexpr (IsDirectContainerPipe<Pipe>::value) {
+      return true;
+    } else if constexpr (IsDirectObjectPipe<Pipe>::value) {
+      return true;
+    } else {
+      return false;
+    }
+  }
+
+  static constexpr bool value = check();
+};
+
+template <class Entry>
+consteval auto is_direct_entry() -> bool {
+  using E = std::remove_cvref_t<Entry>;
+  if constexpr (!::hosq::detail::ConstKeyEntryT<E>) {
+    return false;
+  } else {
+    if constexpr (requires { E::alias_literals; }) {
+      if constexpr (E::alias_literals.size() > 0) return false;
+    }
+    constexpr auto key = E::key_literal.view();
+    if constexpr (::hosq::detail::string_codec::copyable_prefix<false>(key) !=
+                  key.size()) {
+      return false;
+    } else {
+      return IsDirectElem<typename E::value_type>::value;
+    }
+  }
+}
+
+template <class T>
+struct IsDirectObject {
+  static consteval auto check() -> bool {
+    using U = std::remove_cvref_t<T>;
+    if constexpr (!::hosq::detail::ObjectSchemaT<U>) {
+      return false;
+    } else {
+      using Tuple = decltype(::hosq::detail::as_tuple(std::declval<U&>()));
+      if constexpr (std::tuple_size_v<Tuple> == 0 ||
+                    std::tuple_size_v<Tuple> > 64) {
+        return false;
+      } else {
+        return []<std::size_t... I>(std::index_sequence<I...>) -> bool {
+          return (is_direct_entry<std::tuple_element_t<I, Tuple>>() && ...);
+        }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
+      }
+    }
+  }
+
+  static constexpr bool value = check();
+};
+
+template <std::size_t MaxDepth>
+struct DirectParser {
+  const char* p;
+  const char* const end;
+
+  static constexpr auto is_bare_key_char(unsigned char c) noexcept -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '-';
+  }
+
+  static constexpr auto is_val_delim(char c) noexcept -> bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '#' ||
+           c == ',' || c == ']' || c == '}';
+  }
+
+  HOSQ_ALWAYS_INLINE void skip_hspace() noexcept {
+    while (p < end && (*p == ' ' || *p == '\t')) ++p;
+  }
+
+  auto skip_ws_and_comments() noexcept -> bool {
+    while (p < end) {
+      const char c = *p;
+      if (c == ' ' || c == '\t' || c == '\n') {
+        ++p;
+      } else if (c == '\r') {
+        if (p + 1 >= end || p[1] != '\n') return false;
+        p += 2;
+      } else if (c == '#') {
+        ++p;
+        while (p < end && *p != '\n' && *p != '\r') {
+          const auto b = static_cast<unsigned char>(*p++);
+          if ((b < 0x20 && b != '\t') || b == 0x7f || b >= 0x80) return false;
+        }
+      } else {
+        break;
+      }
+    }
+    return true;
+  }
+
+  auto skip_line_end() noexcept -> bool {
+    skip_hspace();
+    if (p < end && *p == '#') {
+      ++p;
+      while (p < end && *p != '\n' && *p != '\r') {
+        const auto b = static_cast<unsigned char>(*p++);
+        if ((b < 0x20 && b != '\t') || b == 0x7f || b >= 0x80) return false;
+      }
+    }
+    if (p == end) return true;
+    if (*p == '\r') {
+      if (p + 1 >= end || p[1] != '\n') return false;
+      p += 2;
+      return true;
+    }
+    if (*p == '\n') {
+      ++p;
+      return true;
+    }
+    return false;
+  }
+
+  // Scan a single-line plain basic string "..." without escapes.
+  HOSQ_ALWAYS_INLINE auto scan_plain_basic_string(std::string_view& out) noexcept
+      -> bool {
+    if (p >= end || *p != '"') return false;
+    if (p + 2 < end && p[1] == '"' && p[2] == '"') return false;  // multiline
+    ++p;
+    const char* const start = p;
+    const std::size_t rem = static_cast<std::size_t>(end - p);
+    if (rem >= 16) {
+      p += ::hosq::detail::string_codec::find_plain_prefix_simd<true>(p, rem);
+      if (p < end && *p == '"') {
+        out = std::string_view(start, static_cast<std::size_t>(p - start));
+        ++p;
+        return true;
+      }
+    }
+    while (p < end) {
+      const auto c = static_cast<unsigned char>(*p);
+      if (c == '"') {
+        out = std::string_view(start, static_cast<std::size_t>(p - start));
+        ++p;
+        return true;
+      }
+      if (c < 0x80) {
+        if ((c < 0x20 && c != '\t') || c == '\\' || c == 0x7f) return false;
+        ++p;
+      } else if (c >= 0xe1 && c <= 0xef && c != 0xed) {
+        if (end - p < 3) return false;
+        const auto b1 = static_cast<unsigned char>(p[1]);
+        const auto b2 = static_cast<unsigned char>(p[2]);
+        if (((b1 & 0xc0u) | ((b2 & 0xc0u) >> 2)) != 0xa0u) return false;
+        p += 3;
+      } else if (c >= 0xc2 && c <= 0xdf) {
+        if (end - p < 2 || (static_cast<unsigned char>(p[1]) & 0xc0u) != 0x80u)
+          return false;
+        p += 2;
+      } else {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  HOSQ_ALWAYS_INLINE auto scan_key(std::string_view& out) noexcept -> bool {
+    if (p >= end) return false;
+    if (*p == '"') return scan_plain_basic_string(out);
+    if (!is_bare_key_char(static_cast<unsigned char>(*p))) return false;
+    const char* const start = p++;
+    while (p < end && is_bare_key_char(static_cast<unsigned char>(*p))) ++p;
+    out = std::string_view(start, static_cast<std::size_t>(p - start));
+    return true;
+  }
+
+  template <std::integral T>
+  HOSQ_ALWAYS_INLINE auto parse_int(T& out) noexcept -> bool {
+    if (p >= end) return false;
+    const char* cur = p;
+    bool neg = false;
+    if (*cur == '-') {
+      if constexpr (!std::is_signed_v<T>) return false;
+      neg = true;
+      ++cur;
+    } else if (*cur == '+') {
+      ++cur;
+    }
+    if (cur >= end) return false;
+    const unsigned first = static_cast<unsigned char>(*cur) - '0';
+    if (first > 9) return false;
+    std::uint64_t acc = first;
+    ++cur;
+    if (first == 0) {
+      if (cur < end && !is_val_delim(*cur)) return false;
+    } else {
+      std::size_t digits = 1;
+      while (cur < end) {
+        const unsigned d = static_cast<unsigned char>(*cur) - '0';
+        if (d > 9) break;
+        if (digits >= 19) return false;
+        acc = acc * 10 + d;
+        ++digits;
+        ++cur;
+      }
+      if (cur < end && !is_val_delim(*cur)) return false;
+    }
+    if constexpr (std::is_signed_v<T>) {
+      if (neg) {
+        const auto max_mag =
+            static_cast<std::uint64_t>(std::numeric_limits<T>::max()) + 1ULL;
+        if (acc > max_mag) return false;
+        out = static_cast<T>(-static_cast<std::int64_t>(acc));
+      } else {
+        if (acc > static_cast<std::uint64_t>(std::numeric_limits<T>::max()))
+          return false;
+        out = static_cast<T>(acc);
+      }
+    } else {
+      if (acc > static_cast<std::uint64_t>(std::numeric_limits<T>::max()))
+        return false;
+      out = static_cast<T>(acc);
+    }
+    p = cur;
+    return true;
+  }
+
+  template <std::floating_point T>
+  HOSQ_ALWAYS_INLINE auto parse_float(T& out) noexcept -> bool {
+    if (p >= end) return false;
+    const char* cur = p;
+    if (*cur == '+') {
+      ++cur;
+      if (cur >= end || *cur == '-') return false;
+    }
+    double d = 0.0;
+#if HOSQ_USE_FAST_FLOAT
+    const auto res =
+        fast_float::from_chars(cur, end, d, fast_float::chars_format::json);
+#else
+    const char* chk = cur;
+    if (*chk == '-') ++chk;
+    if (chk >= end || static_cast<unsigned char>(*chk) - '0' > 9u) return false;
+    if (*chk == '0' && chk + 1 < end &&
+        static_cast<unsigned char>(chk[1]) - '0' <= 9u)
+      return false;
+    const auto res =
+        ::hosq::detail::number_from_chars<double, true>(cur, end, d);
+    if (res.ptr > cur && res.ptr[-1] == '.') return false;
+#endif
+    if (res.ec != std::errc{} || !std::isfinite(d) ||
+        (res.ptr < end && !is_val_delim(*res.ptr))) [[unlikely]]
+      return false;
+    if (!decode::detail::lossless_float(d, out)) [[unlikely]]
+      return false;
+    p = res.ptr;
+    return true;
+  }
+
+  HOSQ_ALWAYS_INLINE auto parse_bool(bool& out) noexcept -> bool {
+    if (end - p >= 4 && std::memcmp(p, "true", 4) == 0 &&
+        (p + 4 == end || is_val_delim(p[4]))) {
+      out = true;
+      p += 4;
+      return true;
+    }
+    if (end - p >= 5 && std::memcmp(p, "false", 5) == 0 &&
+        (p + 5 == end || is_val_delim(p[5]))) {
+      out = false;
+      p += 5;
+      return true;
+    }
+    return false;
+  }
+
+  template <class Pipe, class Storage>
+  auto parse_elem_storage(Storage& out, std::size_t depth) -> bool {
+    if constexpr (detail::TypedNumScalarPipeInfo<Pipe, true>::value) {
+      using Info = detail::TypedNumScalarPipeInfo<Pipe, true>;
+      if constexpr (Info::floating)
+        return parse_float(out);
+      else
+        return parse_int(out);
+    } else if constexpr (detail::IsOwnedTypedStringPipeline<Pipe>::value) {
+      std::string_view sv;
+      if (!scan_plain_basic_string(sv)) return false;
+      out.assign(sv.data(), sv.size());
+      return true;
+    } else if constexpr (is_direct_bool_pipe<Pipe>) {
+      return parse_bool(out);
+    } else if constexpr (::hosq::detail::ObjectSchemaT<Storage>) {
+      return parse_inline_object(out, depth);
+    } else if constexpr (IsDirectContainerPipe<Pipe>::value) {
+      using Info = IsDirectContainerPipe<Pipe>;
+      using Kind = typename Info::kind;
+      if constexpr (::hosq::detail::is_specialization_v<
+                        Kind, decode::detail::TypedArrayImpl>) {
+        return parse_array<typename Info::elem_type>(out, depth);
+      } else if constexpr (::hosq::detail::is_specialization_v<
+                               Kind, decode::detail::TypedMappingImpl>) {
+        return parse_string_mapping(out, depth);
+      } else if constexpr (::hosq::detail::is_specialization_v<
+                               Kind, decode::detail::TypedOptionalImpl>) {
+        using Inner = typename Info::elem_type;
+        typename Inner::storage_type val{};
+        if (!parse_elem_storage<typename Inner::decoder_type>(val, depth))
+          return false;
+        out = std::move(val);
+        return true;
+      } else if constexpr (::hosq::detail::is_specialization_v<
+                               Kind, decode::detail::TypedValueImpl>) {
+        using Inner = typename Info::elem_type;
+        return parse_elem_storage<typename Inner::decoder_type>(out, depth);
+      } else {
+        return false;
+      }
+    } else {
+      return false;
+    }
+  }
+
+  template <class Elem, class Vec>
+  auto parse_array(Vec& out, std::size_t depth) -> bool {
+    if (depth >= MaxDepth || p >= end || *p != '[') return false;
+    ++p;
+    if (!skip_ws_and_comments()) return false;
+    if (p < end && *p == ']') {
+      ++p;
+      return true;
+    }
+    out.reserve(8);
+    using Pipe = typename Elem::decoder_type;
+    for (;;) {
+      auto& slot = out.emplace_back();
+      if (!parse_elem_storage<Pipe>(slot, depth + 1)) return false;
+      if (!skip_ws_and_comments()) return false;
+      if (p >= end) return false;
+      if (*p == ',') {
+        ++p;
+        if (!skip_ws_and_comments()) return false;
+        if (p < end && *p == ']') {
+          ++p;
+          return true;
+        }
+        continue;
+      }
+      if (*p == ']') {
+        ++p;
+        return true;
+      }
+      return false;
+    }
+  }
+
+  auto parse_string_mapping(MappingValue<std::string, std::string>& out,
+                            std::size_t depth) -> bool {
+    if (depth >= MaxDepth || p >= end || *p != '{') return false;
+    ++p;
+    skip_hspace();
+    if (p < end && *p == '}') {
+      ++p;
+      return true;
+    }
+    out.reserve(16);
+    ::hosq::detail::LazyScalarKeyIndex key_index;
+    bool strictly_sorted = true;
+    auto get_key = [&](std::size_t i) -> const auto& {
+      return out.entries()[i].first;
+    };
+    for (;;) {
+      std::string_view ksv;
+      if (!scan_key(ksv)) return false;
+      skip_hspace();
+      if (p >= end || *p != '=') return false;
+      ++p;
+      skip_hspace();
+
+      ::hosq::detail::LazyScalarKeyIndex::ProbeResult pr{};
+      if (strictly_sorted) {
+        if (!out.empty()) {
+          const auto& last = out.entries().back().first;
+          if (!(last < ksv)) {
+            if (last == ksv) return false;
+            strictly_sorted = false;
+            key_index.init_from_existing(out.size(), get_key);
+            pr = key_index.probe(ksv, out.size(), get_key);
+            if (pr.found) return false;
+          }
+        }
+      } else {
+        pr = key_index.probe(ksv, out.size(), get_key);
+        if (pr.found) return false;
+      }
+
+      std::string_view vsv;
+      if (!scan_plain_basic_string(vsv)) return false;
+      const std::size_t idx = out.size();
+      auto& entry = out.entries().emplace_back();
+      entry.first.assign(ksv.data(), ksv.size());
+      entry.second.assign(vsv.data(), vsv.size());
+      if (!strictly_sorted) key_index.on_insert(idx, pr, get_key);
+
+      skip_hspace();
+      if (p >= end) return false;
+      if (*p == ',') {
+        ++p;
+        skip_hspace();
+        continue;
+      }
+      if (*p == '}') {
+        ++p;
+        return true;
+      }
+      return false;
+    }
+  }
+
+  template <class Obj>
+  auto parse_inline_object(Obj& obj, std::size_t depth) -> bool {
+    if (depth >= MaxDepth || p >= end || *p != '{') return false;
+    ++p;
+    skip_hspace();
+    auto tup = ::hosq::detail::as_tuple(obj);
+    constexpr std::size_t kCount = std::tuple_size_v<decltype(tup)>;
+    constexpr std::uint64_t required_mask = [&]<std::size_t... I>(
+                                                std::index_sequence<I...>) {
+      std::uint64_t m = 0;
+      ((m |=
+        (::hosq::detail::IsOmitAbsentField<
+             std::remove_cvref_t<std::tuple_element_t<I, decltype(tup)>>>::value
+             ? std::uint64_t{0}
+             : (std::uint64_t{1} << I))),
+       ...);
+      return m;
+    }(std::make_index_sequence<kCount>{});
+
+    std::uint64_t seen = 0;
+    if (p < end && *p == '}') {
+      ++p;
+      return (seen & required_mask) == required_mask;
+    }
+    for (;;) {
+      std::string_view ksv;
+      if (!scan_key(ksv)) return false;
+      skip_hspace();
+      if (p >= end || *p != '=') return false;
+      ++p;
+      skip_hspace();
+
+      bool matched = false;
+      bool field_ok = false;
+      [&]<std::size_t... I>(std::index_sequence<I...>) {
+        auto try_one = [&]<std::size_t Idx>() -> bool {
+          auto& entry = std::get<Idx>(tup);
+          using Raw = std::remove_cvref_t<decltype(entry)>;
+          if (ksv != Raw::key_literal.view()) return false;
+          matched = true;
+          if ((seen & (std::uint64_t{1} << Idx)) != 0) return true;
+          seen |= (std::uint64_t{1} << Idx);
+          using ValElem = typename Raw::value_type;
+          field_ok = parse_elem_storage<typename ValElem::decoder_type>(
+              *entry, depth + 1);
+          return true;
+        };
+        (void)(try_one.template operator()<I>() || ...);
+      }(std::make_index_sequence<kCount>{});
+      if (!matched || !field_ok) return false;
+
+      skip_hspace();
+      if (p >= end) return false;
+      if (*p == ',') {
+        ++p;
+        skip_hspace();
+        continue;
+      }
+      if (*p == '}') {
+        ++p;
+        return (seen & required_mask) == required_mask;
+      }
+      return false;
+    }
+  }
+
+  template <class Obj>
+  auto parse_root(Obj& obj) -> bool {
+    auto tup = ::hosq::detail::as_tuple(obj);
+    constexpr std::size_t kCount = std::tuple_size_v<decltype(tup)>;
+    constexpr std::uint64_t required_mask = [&]<std::size_t... I>(
+                                                std::index_sequence<I...>) {
+      std::uint64_t m = 0;
+      ((m |=
+        (::hosq::detail::IsOmitAbsentField<
+             std::remove_cvref_t<std::tuple_element_t<I, decltype(tup)>>>::value
+             ? std::uint64_t{0}
+             : (std::uint64_t{1} << I))),
+       ...);
+      return m;
+    }(std::make_index_sequence<kCount>{});
+
+    std::uint64_t seen = 0;
+    for (;;) {
+      if (!skip_ws_and_comments()) return false;
+      if (p == end) break;
+      if (*p == '[') return false;  // Table header: fall back to full parser.
+      std::string_view ksv;
+      if (!scan_key(ksv)) return false;
+      skip_hspace();
+      if (p >= end || *p != '=') return false;
+      ++p;
+      skip_hspace();
+
+      bool matched = false;
+      bool field_ok = false;
+      [&]<std::size_t... I>(std::index_sequence<I...>) {
+        auto try_one = [&]<std::size_t Idx>() -> bool {
+          auto& entry = std::get<Idx>(tup);
+          using Raw = std::remove_cvref_t<decltype(entry)>;
+          if (ksv != Raw::key_literal.view()) return false;
+          matched = true;
+          if ((seen & (std::uint64_t{1} << Idx)) != 0) return true;
+          seen |= (std::uint64_t{1} << Idx);
+          using ValElem = typename Raw::value_type;
+          field_ok =
+              parse_elem_storage<typename ValElem::decoder_type>(*entry, 1);
+          return true;
+        };
+        (void)(try_one.template operator()<I>() || ...);
+      }(std::make_index_sequence<kCount>{});
+      if (!matched || !field_ok) return false;
+      if (!skip_line_end()) return false;
+    }
+    return (seen & required_mask) == required_mask;
+  }
+};
+
+}  // namespace toml_direct_detail
+
+template <std::size_t N>
+template <class T>
+auto EntryInput<toml::Reader<N>>::try_decode_document(
+    Reader&, typename Reader::state_type&, std::string_view in, T& out) const
+    -> bool {
+  if constexpr (toml_flat_schema<T>() ||
+                !toml_direct_detail::IsDirectObject<T>::value) {
+    return false;
+  } else {
+    toml_direct_detail::DirectParser<N> parser{in.data(), in.data() + in.size()};
+    if (parser.parse_root(out)) return true;
+    out = T{};
+    return false;
+  }
 }
 
 }  // namespace hosq::ext

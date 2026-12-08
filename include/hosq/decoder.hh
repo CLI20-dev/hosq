@@ -274,6 +274,16 @@ template <class T>
 
 auto Decoder<R>::decode_document(T& t, input_type input, DecodeOptions options)
     -> Error {
+  if constexpr (requires {
+                  {
+                    ext::EntryInput<R>{}.try_decode_document(
+                        reader_, reader_state_, input, t)
+                  } -> std::same_as<bool>;
+                }) {
+    if (ext::EntryInput<R>{}.try_decode_document(reader_, reader_state_, input,
+                                                 t))
+      return Error::ok();
+  }
   // A backend may prepare a shape-specialized cursor before ordinary
   // dispatch. Declining the fast path always resets with the normal reader.
   const auto result = [&]() -> Error {

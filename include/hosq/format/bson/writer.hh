@@ -12,6 +12,7 @@
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
+#include "hosq/dom.hh"
 #include "hosq/format/bson/detail/array_index.hh"
 #include "hosq/string_literal.hh"
 
@@ -103,6 +104,8 @@ class Writer
   auto write_binary(BytesView value) -> bool;
 
   auto write_binary(BytesView value, std::uint8_t subtype) -> bool;
+
+  auto write_dom(DomView dom) -> bool;
 
  private:
   friend SemanticBase;
@@ -209,6 +212,11 @@ template <std::size_t D, auto Step>
 struct EncodePipeline<bson::Writer<D>, Pipeline<Step>>
     : ::hosq::detail::semantic_record::EncodeStep<bson::Writer<D>, Step> {
   using default_pipeline = EncodePipeline;
+};
+
+template <std::size_t D, std::size_t O>
+struct EncodeDom<bson::Writer<D, O>> {
+  auto operator()(DomView dom, bson::Writer<D, O>& writer) const -> bool;
 };
 
 }  // namespace hosq::ext
@@ -1067,6 +1075,218 @@ inline auto Writer<MaxDepth, MaxOutput>::prefix_unstaged(unsigned marker)
 }
 
 template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
+  if (dom.empty() || !this->ready() || depth_ != 0) [[unlikely]] {
+    return ::hosq::detail::encode_dom_node(dom, *this);
+  }
+  const auto nodes = ::hosq::detail::DomInternalAccess::nodes(dom);
+  const auto arena = ::hosq::detail::DomInternalAccess::arena(dom);
+  const auto root_idx = ::hosq::detail::DomInternalAccess::root(dom);
+  if (nodes[root_idx].kind != DomKind::Object) {
+    return ::hosq::detail::encode_dom_node(dom, *this);
+  }
+  if (!arena.empty() &&
+      !std::less<const char*>{}(arena.data(), this->output_.data()) &&
+      !std::less<const char*>{}(this->output_.data() + this->output_.size(),
+                                arena.data())) {
+    return ::hosq::detail::encode_dom_node(dom, *this);
+  }
+
+  flush();
+  const std::size_t start = this->output_.size();
+  const std::size_t limit = MaxOutput < this->output_.max_size()
+                                ? MaxOutput
+                                : this->output_.max_size();
+
+  struct DomBuf {
+    std::string* out;
+    char* cur;
+    char* end;
+
+    [[gnu::noinline]] void grow(std::size_t need) {
+      const auto used = static_cast<std::size_t>(cur - out->data());
+      std::size_t next = out->size() * 2;
+      if (next < used + need) next = used + need + 256;
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+      out->resize_and_overwrite(
+          next, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
+#else
+      out->resize(next);
+#endif
+      cur = out->data() + used;
+      end = out->data() + out->size();
+    }
+
+    HOSQ_ALWAYS_INLINE void ensure(std::size_t n) {
+      if (std::cmp_less(end - cur, n)) [[unlikely]]
+        grow(n);
+    }
+  };
+
+  const std::size_t initial = std::max(
+      start + arena.size() + nodes.size() * 14 + 64, this->output_.capacity());
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+  this->output_.resize_and_overwrite(
+      initial, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
+#else
+  this->output_.resize(initial);
+#endif
+  DomBuf buf{&this->output_, this->output_.data() + start,
+             this->output_.data() + this->output_.size()};
+
+  auto emit_doc = [&](auto&& self, std::size_t idx, bool is_array,
+                      std::size_t cur_depth) -> bool {
+    if (cur_depth >= MaxDepth) [[unlikely]]
+      return false;
+    buf.ensure(5);
+    const auto doc_start = static_cast<std::size_t>(buf.cur - buf.out->data());
+    buf.cur += 4;  // placeholder for int32 document length
+
+    auto emit_elem = [&](std::size_t v_idx, const char* key_ptr,
+                         std::size_t key_len) -> bool {
+      const auto& v = nodes[v_idx];
+      switch (v.kind) {
+        case DomKind::Null:
+          buf.ensure(key_len + 2);
+          *buf.cur++ = static_cast<char>(0x0a);
+          if (key_len != 0) std::memcpy(buf.cur, key_ptr, key_len);
+          buf.cur += key_len;
+          *buf.cur++ = '\0';
+          return true;
+        case DomKind::Bool:
+          buf.ensure(key_len + 3);
+          *buf.cur++ = static_cast<char>(0x08);
+          if (key_len != 0) std::memcpy(buf.cur, key_ptr, key_len);
+          buf.cur += key_len;
+          *buf.cur++ = '\0';
+          *buf.cur++ = static_cast<char>(v.aux != 0 ? 1 : 0);
+          return true;
+        case DomKind::Int64:
+          buf.ensure(key_len + 10);
+          *buf.cur++ = static_cast<char>(0x12);
+          if (key_len != 0) std::memcpy(buf.cur, key_ptr, key_len);
+          buf.cur += key_len;
+          *buf.cur++ = '\0';
+          store_le64(buf.cur, v.payload);
+          buf.cur += 8;
+          return true;
+        case DomKind::Uint64:
+          if (v.payload > static_cast<std::uint64_t>(
+                              std::numeric_limits<std::int64_t>::max()))
+            return false;
+          buf.ensure(key_len + 10);
+          *buf.cur++ = static_cast<char>(0x12);
+          if (key_len != 0) std::memcpy(buf.cur, key_ptr, key_len);
+          buf.cur += key_len;
+          *buf.cur++ = '\0';
+          store_le64(buf.cur, v.payload);
+          buf.cur += 8;
+          return true;
+        case DomKind::Double:
+          buf.ensure(key_len + 10);
+          *buf.cur++ = static_cast<char>(0x01);
+          if (key_len != 0) std::memcpy(buf.cur, key_ptr, key_len);
+          buf.cur += key_len;
+          *buf.cur++ = '\0';
+          store_le64(buf.cur, v.payload);
+          buf.cur += 8;
+          return true;
+        case DomKind::String: {
+          const auto s = ::hosq::detail::dom_string_at(arena, v);
+          if (s.size() >= 0x7fffffffULL) return false;
+          buf.ensure(key_len + s.size() + 7);
+          *buf.cur++ = static_cast<char>(0x02);
+          if (key_len != 0) std::memcpy(buf.cur, key_ptr, key_len);
+          buf.cur += key_len;
+          *buf.cur++ = '\0';
+          store_le32(buf.cur, static_cast<std::uint32_t>(s.size() + 1));
+          buf.cur += 4;
+          if (!s.empty()) std::memcpy(buf.cur, s.data(), s.size());
+          buf.cur += s.size();
+          *buf.cur++ = '\0';
+          return true;
+        }
+        case DomKind::Binary: {
+          if (v.aux == 2 || v.count >= 0x7fffffffU) return false;
+          buf.ensure(key_len + v.count + 7);
+          *buf.cur++ = static_cast<char>(0x05);
+          if (key_len != 0) std::memcpy(buf.cur, key_ptr, key_len);
+          buf.cur += key_len;
+          *buf.cur++ = '\0';
+          store_le32(buf.cur, v.count);
+          buf.cur += 4;
+          *buf.cur++ = static_cast<char>(v.aux);
+          if (v.count != 0)
+            std::memcpy(buf.cur, arena.data() + v.payload, v.count);
+          buf.cur += v.count;
+          return true;
+        }
+        case DomKind::Object:
+        case DomKind::Array:
+          buf.ensure(key_len + 2);
+          *buf.cur++ =
+              static_cast<char>(v.kind == DomKind::Object ? 0x03 : 0x04);
+          if (key_len != 0) std::memcpy(buf.cur, key_ptr, key_len);
+          buf.cur += key_len;
+          *buf.cur++ = '\0';
+          return self(self, v_idx, v.kind == DomKind::Array, cur_depth + 1);
+        default:
+          return false;
+      }
+    };
+
+    const auto& container = nodes[idx];
+    if (!is_array) {
+      for (std::uint32_t k = ::hosq::detail::dom_first_child(container);
+           k != ::hosq::detail::kDomNullIdx;) {
+        const std::uint32_t v = nodes[k].next_sibling;
+        if (nodes[k].kind != DomKind::String) return false;
+        const auto key = ::hosq::detail::dom_string_at(arena, nodes[k]);
+        if (key.find('\0') != std::string_view::npos) return false;
+        if (!emit_elem(v, key.data(), key.size())) return false;
+        k = nodes[v].next_sibling;
+      }
+    } else {
+      std::size_t arr_idx = 0;
+      for (std::uint32_t pos = ::hosq::detail::dom_first_child(container);
+           pos != ::hosq::detail::kDomNullIdx;
+           pos = nodes[pos].next_sibling, ++arr_idx) {
+        if (arr_idx < array_index::kTable.size()) [[likely]] {
+          const auto& e = array_index::kTable[arr_idx];
+          if (!emit_elem(pos, e.text.data(), e.len)) return false;
+        } else {
+          std::array<char, 24> digits{};
+          const auto res = std::to_chars(digits.data(),
+                                         digits.data() + digits.size(), arr_idx);
+          if (!emit_elem(pos, digits.data(),
+                         static_cast<std::size_t>(res.ptr - digits.data())))
+            return false;
+        }
+      }
+    }
+
+    buf.ensure(1);
+    *buf.cur++ = '\0';
+    const auto doc_end = static_cast<std::size_t>(buf.cur - buf.out->data());
+    const auto doc_size = doc_end - doc_start;
+    if (doc_size > 0x7fffffffULL || doc_end > limit) return false;
+    store_le32(buf.out->data() + doc_start,
+               static_cast<std::uint32_t>(doc_size));
+    return true;
+  };
+
+  if (!emit_doc(emit_doc, root_idx, false, 0)) {
+    this->output_.resize(start);
+    return ::hosq::detail::encode_dom_node(dom, *this);
+  }
+  this->output_.resize(static_cast<std::size_t>(buf.cur - this->output_.data()));
+  root_ = true;
+  return true;
+}
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
 inline auto Writer<MaxDepth, MaxOutput>::after_value() -> bool {
   if (depth_ == 0) {
     flush();
@@ -1091,5 +1311,16 @@ HOSQ_ALWAYS_INLINE auto WriterTraits<bson::Writer<D, O>>::write_key(
     bson::Writer<D, O>& writer) -> bool {
   return writer.template write_const_key<Name>();
 }
+
+namespace ext {
+
+template <std::size_t D, std::size_t O>
+auto EncodeDom<bson::Writer<D, O>>::operator()(DomView dom,
+                                               bson::Writer<D, O>& writer) const
+    -> bool {
+  return writer.write_dom(dom);
+}
+
+}  // namespace ext
 
 }  // namespace hosq
