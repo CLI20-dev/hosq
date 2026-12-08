@@ -349,8 +349,9 @@ TEST(GenericDom, ArrayViewAndObjectViewIterationAndPositionalAccess) {
 
   std::vector<std::int64_t> collected;
   for (const DomView elem : *arr) {
-    ASSERT_TRUE(elem.is<Int64>());
-    collected.push_back(*elem.as<Int64>());
+    const auto value = elem.as<Int64>();
+    ASSERT_TRUE(value.has_value());
+    collected.push_back(*value);
   }
   EXPECT_EQ(collected, (std::vector<std::int64_t>{10, 20, 30}));
 
@@ -384,8 +385,9 @@ TEST(GenericDom, ArrayViewAndObjectViewIterationAndPositionalAccess) {
   std::vector<std::string> keys;
   for (const auto [key, val] : *obj) {
     EXPECT_TRUE(static_cast<bool>(val));
-    ASSERT_TRUE(key.is<String>());
-    keys.emplace_back(*key.as<String>());
+    const auto name = key.as<String>();
+    ASSERT_TRUE(name.has_value());
+    keys.emplace_back(*name);
   }
   EXPECT_EQ(keys, (std::vector<std::string>{"first", "second", "third"}));
 
@@ -449,7 +451,9 @@ TEST(GenericDom, MutableDomBuildFromScratch) {
   EXPECT_EQ(doc["id"].as<Int64>(), 42);
   EXPECT_EQ(doc["name"].as<String>(), "alice");
   EXPECT_EQ(doc["active"].as<Bool>(), true);
-  EXPECT_DOUBLE_EQ(*doc["score"].as<Double>(), 9.5);
+  const auto score = doc["score"].as<Double>();
+  ASSERT_TRUE(score.has_value());
+  EXPECT_DOUBLE_EQ(*score, 9.5);
   EXPECT_TRUE(doc["nothing"].is<Null>());
   EXPECT_EQ(doc["tags"][0].as<String>(), "dev");
   EXPECT_EQ(doc["tags"][1].as<String>(), "cpp");
