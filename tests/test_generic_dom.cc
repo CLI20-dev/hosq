@@ -349,8 +349,9 @@ TEST(GenericDom, ArrayViewAndObjectViewIterationAndPositionalAccess) {
 
   std::vector<std::int64_t> collected;
   for (const DomView elem : *arr) {
-    ASSERT_TRUE(elem.is<Int64>());
-    collected.push_back(*elem.as<Int64>());
+    const auto value = elem.as<Int64>();
+    ASSERT_TRUE(value.has_value());
+    collected.push_back(*value);
   }
   EXPECT_EQ(collected, (std::vector<std::int64_t>{10, 20, 30}));
 
@@ -384,8 +385,9 @@ TEST(GenericDom, ArrayViewAndObjectViewIterationAndPositionalAccess) {
   std::vector<std::string> keys;
   for (const auto [key, val] : *obj) {
     EXPECT_TRUE(static_cast<bool>(val));
-    ASSERT_TRUE(key.is<String>());
-    keys.emplace_back(*key.as<String>());
+    const auto name = key.as<String>();
+    ASSERT_TRUE(name.has_value());
+    keys.emplace_back(*name);
   }
   EXPECT_EQ(keys, (std::vector<std::string>{"first", "second", "third"}));
 
@@ -449,7 +451,9 @@ TEST(GenericDom, MutableDomBuildFromScratch) {
   EXPECT_EQ(doc["id"].as<Int64>(), 42);
   EXPECT_EQ(doc["name"].as<String>(), "alice");
   EXPECT_EQ(doc["active"].as<Bool>(), true);
-  EXPECT_DOUBLE_EQ(*doc["score"].as<Double>(), 9.5);
+  const auto score = doc["score"].as<Double>();
+  ASSERT_TRUE(score.has_value());
+  EXPECT_DOUBLE_EQ(*score, 9.5);
   EXPECT_TRUE(doc["nothing"].is<Null>());
   EXPECT_EQ(doc["tags"][0].as<String>(), "dev");
   EXPECT_EQ(doc["tags"][1].as<String>(), "cpp");
@@ -710,6 +714,49 @@ TEST(GenericDom, MutableDomExtendedTypesAndMutableIteration) {
   EXPECT_EQ(flags["a"].as<Int64>(), 0);
   EXPECT_EQ(flags["b"].as<Int64>(), 1);
   EXPECT_EQ(flags["c"].as<Int64>(), 0);
+}
+
+template <class Reader>
+void expect_duplicate(std::string_view input) {
+  Elem<decode::dom | store::assign, encode::dom> elem;
+  const auto error = decode_into<Reader>(elem, input);
+  EXPECT_EQ(error.code, ErrorCode::duplicate_member) << error.detail;
+}
+
+TEST(GenericDom, RejectsDuplicateMapKeysAcrossFormats) {
+  using namespace std::string_view_literals;
+  constexpr auto escaped = R"({"child":{"a":1,"\u0061":2}})"sv;
+  expect_duplicate<json::Reader<>>(escaped);
+  expect_duplicate<json::SimpleReader>(escaped);
+  expect_duplicate<json::Reader<>>(
+      R"({"0":0,"1":0,"2":0,"3":0,"4":0,"5":0,"6":0,"7":0,"8":0,"0":1})");
+  expect_duplicate<toml::Reader<>>("a=1\na=2\n");
+  expect_duplicate<yaml::Reader<>>("a: 1\na: 2\n");
+  // Two BSON int32 elements with the same name.
+  expect_duplicate<bson::Reader<>>(
+      "\x13\0\0\0\x10"
+      "a\0\1\0\0\0\x10"
+      "a\0\2\0\0\0\0"sv);
+  // A FlexBuffers map with keys ["a", "a"] and values [1, 2].
+  expect_duplicate<flexbuffers::Reader<>>(
+      "\x61\x00\x02\x03\x04\x02\x01\x02\x01\x02\x04\x04\x04\x24\x01"sv);
+  // Both encodings of integer 1 name the same key.
+  expect_duplicate<cbor::Reader<>>("\xa2\x01\x00\x18\x01\x01"sv);
+  expect_duplicate<msgpack::Reader<>>("\x82\x01\x00\xcc\x01\x01"sv);
+}
+
+TEST(GenericDom, DistinguishesIntegerAndStringKeysWithinEachMap) {
+  using namespace std::string_view_literals;
+  // [{1: 0, "1": 1}, {1: 2}]
+  Elem<decode::dom | store::assign, encode::dom> elem;
+  const auto err = decode_into<cbor::Reader<>>(
+      elem, "\x82\xa2\x01\x00\x61\x31\x01\xa1\x01\x02"sv);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(elem.value()[0].size(), 2U);
+  EXPECT_EQ(elem.value()[0]["1"].as<Int64>(), 1);
+  EXPECT_EQ(elem.value()[1].size(), 1U);
+  expect_cross_format_roundtrip<msgpack::Writer<>, msgpack::Reader<>>(
+      elem.value());
 }
 
 TEST(GenericDom, NonStringMapKeysInCborAndMsgPack) {

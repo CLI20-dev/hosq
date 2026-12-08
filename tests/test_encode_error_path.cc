@@ -24,9 +24,7 @@ using P = PathSegment;
 template <class W, class S>
 auto failure(const S& schema) -> Error {
   std::string output;
-  W writer(output);
-  EXPECT_FALSE(encode_into(schema, writer));
-  return writer.error();
+  return dump<W>(schema, output);
 }
 
 template <class W>
@@ -36,6 +34,30 @@ using Writers = testing::Types<json::CompactWriter<>, bson::Writer<>,
                                msgpack::Writer<>, toml::Writer<>, cbor::Writer<>,
                                flexbuffers::Writer<>, yaml::Writer<>>;
 TYPED_TEST_SUITE(EncodePath, Writers);
+
+TYPED_TEST(EncodePath, DumpWritesTheSameDocumentFromSchemaDomAndView) {
+  struct Record {
+    Field<"name", t::String> name;
+  } record;
+
+  *record.name = "Ada";
+  Dom dom;
+  ASSERT_FALSE(parse<json::Reader<>>(dom, R"({"record":{"name":"Ada"}})"));
+
+  const auto view = dom.view()["record"];
+  std::string expected;
+  TypeParam writer(expected);
+  ASSERT_FALSE(dump(record, writer));
+  ASSERT_FALSE(expected.empty());
+
+  std::string typed, owned, subtree;
+  ASSERT_FALSE(dump<TypeParam>(record, typed));
+  ASSERT_FALSE(dump<TypeParam>(view.clone(), owned));
+  ASSERT_FALSE(dump<TypeParam>(view, subtree));
+  EXPECT_EQ(typed, expected);
+  EXPECT_EQ(owned, expected);
+  EXPECT_EQ(subtree, expected);
+}
 
 TYPED_TEST(EncodePath, NestedFieldsIndicesAndOwnedTextKeys) {
   struct Record {
@@ -90,10 +112,11 @@ TYPED_TEST(EncodePath, DynamicEntriesTuplesAndStickyFirstFailure) {
   const auto original = writer.error();
   EXPECT_EQ(original.code, ErrorCode::invalid_object_state);
   EXPECT_EQ(original.path, (ErrorPath{P::key("", 1), P::element(1)}));
-  EXPECT_FALSE(encode_into(record, writer));
-  EXPECT_EQ(writer.error().path, original.path);
-  EXPECT_EQ(writer.error().offset, original.offset);
-  EXPECT_EQ(writer.error().detail, original.detail);
+  const auto error = dump(record, writer);
+  EXPECT_EQ(error.code, original.code);
+  EXPECT_EQ(error.path, original.path);
+  EXPECT_EQ(error.offset, original.offset);
+  EXPECT_EQ(error.detail, original.detail);
 }
 
 using Value = std::variant<int, std::optional<int>>;

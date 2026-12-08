@@ -73,12 +73,6 @@ def check_roundtrip(runner: str, fmt: str, target: str, payload: bytes, expected
     return semantic_equal(expected, actual)
 
 
-def has_nonstring_key(value: Any) -> bool:
-    if isinstance(value, dict):
-        return any(not isinstance(k, str) or has_nonstring_key(v) for k, v in value.items())
-    return isinstance(value, list) and any(has_nonstring_key(v) for v in value)
-
-
 def check_rejection(runner: str, fmt: str, target: str, payload: bytes, *, code: str | None = None) -> str | None:
     proc = subprocess.run([runner, fmt, target], input=payload, capture_output=True)
     # matrix_runner returns 2 only when hosq::parse rejects the input.
@@ -111,15 +105,10 @@ def main() -> int:
     failures: list[str] = []
 
     dom_stats = {fmt: [0, 0] for fmt in FORMATS}
-    dom_key_rejections = 0
 
     def check_dom(fmt: str, cid: str, payload: bytes, expected: Any, *, reject: bool = False) -> None:
-        nonlocal dom_key_rejections
-        if reject or has_nonstring_key(expected):
-            error = check_rejection(runners[fmt], fmt, "__dom__", payload,
-                                    code=None if reject else "type mismatch")
-            if not reject and error is None:
-                dom_key_rejections += 1
+        if reject:
+            error = check_rejection(runners[fmt], fmt, "__dom__", payload)
         else:
             error = check_roundtrip(runners[fmt], fmt, "__dom__", payload, expected)
         dom_stats[fmt][int(error is not None)] += 1
@@ -256,8 +245,7 @@ def main() -> int:
     print(
         f"\nMatrix OK: {total_passed} valid Read->Write round-trips passed "
         f"({total_skipped} spec-skipped), {total_sinv} schema-invalid rejected, "
-        f"{total_winv} wire-invalid rejected. DOM: {sum(p for p, _ in dom_stats.values())} passed "
-        f"(including {dom_key_rejections} non-string key rejections), 0 failed."
+        f"{total_winv} wire-invalid rejected. DOM: {sum(p for p, _ in dom_stats.values())} passed, 0 failed."
     )
     return 0
 

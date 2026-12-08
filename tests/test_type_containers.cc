@@ -35,7 +35,7 @@ template <class W, class E>
 auto write(const E& value, Error* error = nullptr) -> std::string {
   std::string output;
   W writer(output);
-  const bool ok = encode_into(value, writer);
+  const bool ok = dump(value, writer).is_ok();
   if (error)
     *error = writer.error();
   else

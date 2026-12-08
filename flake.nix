@@ -32,7 +32,9 @@
             map
               (name: {
                 name = "bin/${name}";
-                path = "${lintTools}/bin/${name}";
+                # Read standard-library includes from the compilation database.
+                # The clang-tidy wrapper also injects its own C++ library on Linux.
+                path = "${lintTools}/bin/${name}${pkgs.lib.optionalString (name == "clang-tidy") "-unwrapped"}";
               })
               [
                 "clang-tidy"
@@ -222,6 +224,7 @@
               runHook preConfigure
               cmake -S bench -B build -G Ninja \
                 -DCMAKE_BUILD_TYPE=Release \
+                -DYYJSON_SOURCE=${yyjsonSrc}/src/yyjson.c \
                 -DHOSQ_BENCH_READ_DIR="$src/bench/read" \
                 -DHOSQ_BENCH_GLAZE_INCLUDE=${glazeFormatsSrc}/include
               runHook postConfigure
@@ -406,7 +409,6 @@
                 includes = [
                   "${gtest.dev}/include"
                   "${pkgs.llvmPackages.libcxx.dev}/include/c++/v1"
-                  "$resource_dir/include"
                 ]
                 ++ pkgs.lib.optional pkgs.stdenv.isDarwin "${pkgs.apple-sdk.sdkroot}/usr/include"
                 ++ [ "${pkgs.lib.getDev pkgs.stdenv.cc.libc}/include" ];
@@ -414,9 +416,9 @@
               toString (
                 pkgs.writeShellScript "build-hosq" ''
                   set -euo pipefail
-                  resource_dir=$(${pkgs.llvmPackages.libcxxClang}/bin/clang++ -print-resource-dir)
                   nix develop --command cmake -S . -B build -G Ninja \
                     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+                    -DCMAKE_CXX_FLAGS=-stdlib=libc++ \
                     -DCXX_HOSQ_ENABLE_TEST=ON \
                     ${pkgs.lib.optionalString pkgs.stdenv.isDarwin "-DCMAKE_OSX_SYSROOT=${pkgs.apple-sdk.sdkroot}"} \
                     "-DCMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES=${pkgs.lib.concatStringsSep ";" includes}"
