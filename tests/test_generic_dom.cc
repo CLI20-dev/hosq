@@ -712,6 +712,49 @@ TEST(GenericDom, MutableDomExtendedTypesAndMutableIteration) {
   EXPECT_EQ(flags["c"].as<Int64>(), 0);
 }
 
+template <class Reader>
+void expect_duplicate(std::string_view input) {
+  Elem<decode::dom | store::assign, encode::dom> elem;
+  const auto error = decode_into<Reader>(elem, input);
+  EXPECT_EQ(error.code, ErrorCode::duplicate_member) << error.detail;
+}
+
+TEST(GenericDom, RejectsDuplicateMapKeysAcrossFormats) {
+  using namespace std::string_view_literals;
+  constexpr auto escaped = R"({"child":{"a":1,"\u0061":2}})"sv;
+  expect_duplicate<json::Reader<>>(escaped);
+  expect_duplicate<json::SimpleReader>(escaped);
+  expect_duplicate<json::Reader<>>(
+      R"({"0":0,"1":0,"2":0,"3":0,"4":0,"5":0,"6":0,"7":0,"8":0,"0":1})");
+  expect_duplicate<toml::Reader<>>("a=1\na=2\n");
+  expect_duplicate<yaml::Reader<>>("a: 1\na: 2\n");
+  // Two BSON int32 elements with the same name.
+  expect_duplicate<bson::Reader<>>(
+      "\x13\0\0\0\x10"
+      "a\0\1\0\0\0\x10"
+      "a\0\2\0\0\0\0"sv);
+  // A FlexBuffers map with keys ["a", "a"] and values [1, 2].
+  expect_duplicate<flexbuffers::Reader<>>(
+      "\x61\x00\x02\x03\x04\x02\x01\x02\x01\x02\x04\x04\x04\x24\x01"sv);
+  // Both encodings of integer 1 name the same key.
+  expect_duplicate<cbor::Reader<>>("\xa2\x01\x00\x18\x01\x01"sv);
+  expect_duplicate<msgpack::Reader<>>("\x82\x01\x00\xcc\x01\x01"sv);
+}
+
+TEST(GenericDom, DistinguishesIntegerAndStringKeysWithinEachMap) {
+  using namespace std::string_view_literals;
+  // [{1: 0, "1": 1}, {1: 2}]
+  Elem<decode::dom | store::assign, encode::dom> elem;
+  const auto err = decode_into<cbor::Reader<>>(
+      elem, "\x82\xa2\x01\x00\x61\x31\x01\xa1\x01\x02"sv);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(elem.value()[0].size(), 2U);
+  EXPECT_EQ(elem.value()[0]["1"].as<Int64>(), 1);
+  EXPECT_EQ(elem.value()[1].size(), 1U);
+  expect_cross_format_roundtrip<msgpack::Writer<>, msgpack::Reader<>>(
+      elem.value());
+}
+
 TEST(GenericDom, NonStringMapKeysInCborAndMsgPack) {
   // Raw CBOR map of 5 pairs:
   //   1: "ES256"

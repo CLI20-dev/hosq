@@ -1450,7 +1450,7 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
   }
 
   auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
-                       std::uint64_t payload) {
+                       std::uint64_t payload) -> auto {
     const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
     data.nodes.push_back({.kind = kind,
                           .aux = aux,
@@ -1567,6 +1567,7 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
         }
         std::uint32_t last = ::hosq::detail::kDomNullIdx;
         const std::size_t types_base = mpos + len * child_w;
+        ::hosq::detail::DomKeySet keys;
         for (std::size_t i = 0; i < len; ++i) {
           std::size_t kpos = 0;
           std::string_view ksv;
@@ -1574,7 +1575,8 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
                                              kpos) ||
               !flexbuffers::detail::cstring_view(base, kpos, size, ksv))
             return false;
-          if (!push_valid_str(ksv)) return false;
+          const auto key = static_cast<std::uint32_t>(data.nodes.size());
+          if (!push_valid_str(ksv) || !keys.insert(data, key)) return false;
           last = static_cast<std::uint32_t>(data.nodes.size());
           if (!self(self, mpos + i * child_w, child_w, base[types_base + i],
                     depth + 1))
@@ -1663,6 +1665,7 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
         ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
   } else {
     std::uint32_t last = ::hosq::detail::kDomNullIdx;
+    ::hosq::detail::DomKeySet keys;
     for (std::size_t i = 0; i < root_frame.len; ++i) {
       const std::uint8_t packed = root_frame.fixed_type != 0
                                       ? root_frame.fixed_type
@@ -1675,7 +1678,8 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
                 root_frame.keys_width, size, kpos) ||
             !flexbuffers::detail::cstring_view(base, kpos, size, ksv))
           return fallback();
-        if (!push_valid_str(ksv)) return fallback();
+        const auto key = static_cast<std::uint32_t>(data.nodes.size());
+        if (!push_valid_str(ksv) || !keys.insert(data, key)) return fallback();
       }
       last = static_cast<std::uint32_t>(data.nodes.size());
       if (!decode_value(decode_value,

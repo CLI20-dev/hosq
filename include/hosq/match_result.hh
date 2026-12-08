@@ -37,15 +37,11 @@ struct MatchResult {
 
   [[nodiscard]] constexpr auto matched() const -> bool;
 
-  // value() exposes std::optional's checked accessor, including
-  // bad_optional_access. NOLINTBEGIN(bugprone-unchecked-optional-access)
   [[nodiscard]] constexpr auto value() & -> value_type&;
 
   [[nodiscard]] constexpr auto value() const& -> const value_type&;
 
   [[nodiscard]] constexpr auto value() && -> value_type&&;
-
-  // NOLINTEND(bugprone-unchecked-optional-access)
 
   explicit constexpr operator bool() const;
 
@@ -115,6 +111,8 @@ constexpr auto MatchResult<T>::matched() const -> bool {
   return value_.has_value();
 }
 
+// value() propagates std::bad_optional_access when there is no match.
+// NOLINTBEGIN(bugprone-unchecked-optional-access)
 template <class T>
 constexpr auto MatchResult<T>::value() & -> value_type& {
   return value_.value();
@@ -129,6 +127,8 @@ template <class T>
 constexpr auto MatchResult<T>::value() && -> value_type&& {
   return std::move(value_).value();
 }
+
+// NOLINTEND(bugprone-unchecked-optional-access)
 
 template <class T>
 constexpr MatchResult<T>::operator bool() const {

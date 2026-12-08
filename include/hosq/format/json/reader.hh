@@ -3252,7 +3252,7 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
   if (eff_max_depth == 0) return fallback();
 
   ::hosq::detail::DomData data;
-  const std::size_t remaining = static_cast<std::size_t>(st.end - st.pos);
+  const auto remaining = static_cast<std::size_t>(st.end - st.pos);
   if (remaining >= 64) {
     data.nodes.reserve(remaining / 8 + 16);
     data.arena.reserve(remaining / 2);
@@ -3262,7 +3262,7 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
   const char* const end = st.end;
 
   auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
-                       std::uint64_t payload) {
+                       std::uint64_t payload) -> auto {
     const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
     data.nodes.push_back({.kind = kind,
                           .aux = aux,
@@ -3419,10 +3419,13 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
       return false;
     };
 
+    ::hosq::detail::DomKeySet keys;
     for (;;) {
       if (is_object) {
+        const auto key = static_cast<std::uint32_t>(data.nodes.size());
         if (*p != '"') return false;
-        if (!parse_string.template operator()<true>()) return false;
+        if (!parse_string.template operator()<true>() || !keys.insert(data, key))
+          return false;
         if (!Reader::skip_whitespace(p, end)) return false;
         if (*p != ':') return false;
         ++p;

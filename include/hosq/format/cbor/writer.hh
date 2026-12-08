@@ -613,27 +613,27 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
   const std::size_t start = output_.size();
 
   struct DomBuf {
-    std::string& out;
+    std::string* out;
     char* cur;
     char* end;
 
     void grow(std::size_t need) {
-      const auto used = static_cast<std::size_t>(cur - out.data());
-      std::size_t next = out.size() * 2;
+      const auto used = static_cast<std::size_t>(cur - out->data());
+      std::size_t next = out->size() * 2;
       if (next < used + need) next = used + need + 256;
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
-      out.resize_and_overwrite(
+      out->resize_and_overwrite(
           next, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
 #else
-      out.resize(next);
+      out->resize(next);
 #endif
-      cur = out.data() + used;
-      end = out.data() + out.size();
+      cur = out->data() + used;
+      end = out->data() + out->size();
     }
 
     void ensure(std::size_t n) {
-      if (static_cast<std::size_t>(end - cur) < n) [[unlikely]]
+      if (std::cmp_less(end - cur, n)) [[unlikely]]
         grow(n);
     }
 
@@ -661,7 +661,7 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
 #else
   output_.resize(initial);
 #endif
-  DomBuf buf{output_, output_.data() + start, output_.data() + output_.size()};
+  DomBuf buf{&output_, output_.data() + start, output_.data() + output_.size()};
 
   auto emit = [&](auto&& self, std::size_t idx, std::size_t cur_depth) -> bool {
     const auto& n = nodes[idx];
