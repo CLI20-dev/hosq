@@ -183,7 +183,7 @@ template <class W, class R>
 void roundtrip(const Record& original = sample()) {
   std::string output;
   W writer(output);
-  ASSERT_TRUE(encode_into(original, writer)) << writer.error().detail;
+  ASSERT_FALSE(dump(original, writer)) << writer.error().detail;
   Record decoded;
   ASSERT_TRUE(decode_into<R>(decoded, output).is_ok());
   EXPECT_EQ(*decoded.n, 42);
@@ -211,7 +211,7 @@ template <class W, class T>
 auto expect_wire(const T& value, const std::string& expected) -> void {
   std::string output;
   W writer(output);
-  ASSERT_TRUE(encode_into(value, writer)) << writer.error().detail;
+  ASSERT_FALSE(dump(value, writer)) << writer.error().detail;
   EXPECT_EQ(output, expected);
 }
 
@@ -223,7 +223,7 @@ TEST(EncodeFormats, DerivedJsonWriterReceivesConstantKeyAndStringValue) {
   *fields.name = "value";
   std::string output;
   CountingJsonWriter writer(output);
-  ASSERT_TRUE(encode_into(fields, writer));
+  ASSERT_FALSE(dump(fields, writer));
   EXPECT_EQ(writer.scalar_writes, 2u);
   EXPECT_EQ(output, R"({"name":"value"})");
 }
@@ -233,7 +233,7 @@ TEST(EncodeFormats, CompactWriterBorrowsOwnedStringEvenWhenItIsTheOutput) {
   field.value() = std::string(120, 'a') + "\n";
   const auto original = field.value();
   json::CompactWriter writer(field.value());
-  ASSERT_TRUE(encode_into(field, writer));
+  ASSERT_FALSE(dump(field, writer));
   EXPECT_EQ(field.value(), original + '"' + std::string(120, 'a') + R"(\n")");
 }
 
@@ -247,7 +247,7 @@ TEST(EncodeFormats, DerivedJsonWriterReceivesFormattedLiterals) {
   *row.b = true;
   std::string output;
   CountingJsonWriter writer(output);
-  ASSERT_TRUE(encode_into(row, writer));
+  ASSERT_FALSE(dump(row, writer));
   EXPECT_EQ(writer.scalar_writes, 4u);
   EXPECT_EQ(output, R"({"n":-42,"b":true})");
 }
@@ -303,7 +303,7 @@ TEST(EncodeFormats, NumericArraysWriteDecimalNumbersAndArraySeparators) {
 
   std::string output;
   json::CompactWriter<1> limited(output);
-  EXPECT_FALSE(encode_into(nested, limited));
+  EXPECT_TRUE(dump(nested, limited));
   EXPECT_EQ(output, "[");
   EXPECT_EQ(limited.error().code, EC::depth_limit_exceeded);
   EXPECT_EQ(limited.error().offset, output.size());
@@ -357,7 +357,7 @@ TEST(EncodeFormats, NonfiniteArrayElementsPreserveTheWrittenPrefix) {
       }
       std::string output = "prefix";
       json::CompactWriter writer(output);
-      EXPECT_FALSE(encode_into(values, writer));
+      EXPECT_TRUE(dump(values, writer));
       EXPECT_EQ(writer.error().code, EC::unsupported_type);
       EXPECT_EQ(writer.error().offset, expected.size());
       EXPECT_EQ(output, expected);
@@ -376,7 +376,7 @@ TEST(EncodeFormats, NumericArraysHonorElementPipelinesAndDerivedWriters) {
   plain.value() = {4, 2};
   std::string output;
   CountingJsonWriter writer(output);
-  ASSERT_TRUE(encode_into(plain, writer));
+  ASSERT_FALSE(dump(plain, writer));
   EXPECT_EQ(output, "[4,2]");
   EXPECT_EQ(writer.scalar_writes, 2u);
 
@@ -410,7 +410,7 @@ TEST(EncodeFormats, MixedRealRecordArraysPreserveBytesAndErrors) {
       ASSERT_TRUE(token(ref, TT::ArrayEnd));
       ASSERT_TRUE(token(ref, TT::End));
     }
-    EXPECT_EQ(encode_into(rows, actual), expected == EC::ok);
+    EXPECT_EQ(dump(rows, actual).code, expected);
     EXPECT_EQ(actual.error().code, expected);
     EXPECT_EQ(ref.error().code, expected);
     EXPECT_EQ(actual.error().offset, ref.error().offset);
@@ -442,7 +442,7 @@ TEST(EncodeFormats, RecordArrayCanAppendToAStringInALaterRow) {
   *rows.value()[1].name = "tail";
   auto& output = *rows.value()[1].name;
   json::CompactWriter writer(output);
-  ASSERT_TRUE(encode_into(rows, writer));
+  ASSERT_FALSE(dump(rows, writer));
   EXPECT_EQ(output, R"(tail[{"name":")" + std::string(150, 'x') +
                         R"("},{"name":"tail"}])");
 }
@@ -474,7 +474,7 @@ TEST(EncodeFormats, PlainRecordArraysMatchTokenWritesAcrossFallbacks) {
       ASSERT_TRUE(token(reference, TT::ArrayEnd));
       ASSERT_TRUE(token(reference, TT::End));
     }
-    ASSERT_EQ(encode_into(rows, writer), expected == EC::ok);
+    ASSERT_EQ(dump(rows, writer).code, expected);
     EXPECT_EQ(writer.error().code, expected);
     EXPECT_EQ(writer.error().code, reference.error().code);
     EXPECT_EQ(writer.error().offset, reference.error().offset);
@@ -496,7 +496,7 @@ TEST(EncodeFormats, PlainRecordArraysMatchTokenWritesAcrossFallbacks) {
 
   std::string output = "prefix";
   json::CompactWriter<1> limited(output);
-  EXPECT_FALSE(encode_into(rows, limited));
+  EXPECT_TRUE(dump(rows, limited));
   EXPECT_EQ(output, "prefix[");
   EXPECT_EQ(limited.error().code, EC::depth_limit_exceeded);
   EXPECT_EQ(limited.error().offset, output.size());
@@ -610,7 +610,7 @@ TEST(EncodeFormats, InvalidUtf8InEitherRecordStringPreservesTheTokenPrefix) {
           ext::EncodeValue<decltype(reference)>{}(rows.value()[0], reference));
       ASSERT_FALSE(
           ext::EncodeValue<decltype(reference)>{}(rows.value()[1], reference));
-      EXPECT_FALSE(encode_into(rows, writer));
+      EXPECT_TRUE(dump(rows, writer));
       const std::string expected =
           R"(prefix[{"a":"日\n","b":"ok"},{)" +
           std::string(first_field ? R"("a":)" : R"("a":"日\n","b":)");
@@ -648,7 +648,7 @@ TEST(EncodeFormats, CompactWriterCanReadStringFromItsGrowingOutput) {
   json::CompactWriter writer(out);
   Leaf<std::string_view> value;
   value.value() = out;
-  ASSERT_TRUE(encode_into(value, writer));
+  ASSERT_FALSE(dump(value, writer));
   EXPECT_EQ(out,
             original + '"' + original.substr(0, original.size() - 1) + R"(\n")");
 }
@@ -682,7 +682,7 @@ TEST(EncodeFormats, OmitAbsentDistinguishesMissingNullAndFalse) {
   expect_wire<msgpack::Writer<>>(patch, octets({0x81, 0xa1, 'x', 0xc0}));
   std::string output;
   toml::Writer writer(output);
-  EXPECT_FALSE(encode_into(patch, writer));
+  EXPECT_TRUE(dump(patch, writer));
   EXPECT_EQ(writer.error().code, EC::unsupported_type);
 
   patch.x->emplace(false);
@@ -697,13 +697,13 @@ TEST(EncodeFormats, SemanticPipelineWorksWithExistingJsonWriter) {
   *c.n = 42;
   std::string out;
   json::CompactWriter writer(out);
-  ASSERT_TRUE(encode_into(c, writer));
+  ASSERT_FALSE(dump(c, writer));
   EXPECT_EQ(out, "{\"n\":42}");
   Leaf<std::string> text;
   text.value() = "a\n\"\\";
   std::string strings;
   json::CompactWriter sw(strings);
-  ASSERT_TRUE(encode_into(text, sw));
+  ASSERT_FALSE(dump(text, sw));
   EXPECT_EQ(strings, "\"a\\n\\\"\\\\\"");
 }
 
@@ -718,7 +718,7 @@ TEST(EncodeFormats, ElemTupleUsesArraySchema) {
   pair.b.value() = 2;
   std::string out;
   msgpack::Writer writer(out);
-  ASSERT_TRUE(encode_into(pair, writer));
+  ASSERT_FALSE(dump(pair, writer));
   EXPECT_EQ(out, octets({0x92, 1, 2}));
 }
 
@@ -968,7 +968,7 @@ TEST(TomlWriter, InlineTablesAndArraysOfTablesAreEquivalentValues) {
   data.items->clear();
   std::string out;
   toml::Writer writer(out);
-  ASSERT_TRUE(encode_into(data, writer));
+  ASSERT_FALSE(dump(data, writer));
   EXPECT_EQ(out,
             "\"n\" = 42\n\"text\" = \"plain\"\n\"ok\" = true\n\"items\" = "
             "[]\n\"meta\" = {\"n\" = -7}\n");
@@ -977,7 +977,7 @@ TEST(TomlWriter, InlineTablesAndArraysOfTablesAreEquivalentValues) {
   *(*data.items)[1].n = 2;
   std::string second;
   toml::Writer tw(second);
-  ASSERT_TRUE(encode_into(data, tw));
+  ASSERT_FALSE(dump(data, tw));
   EXPECT_NE(second.find("\"items\" = [{\"n\" = 1}, {\"n\" = 2}]"),
             std::string::npos);
 }
@@ -1025,7 +1025,7 @@ TEST(EncodeFormats, NonFiniteAndExtremeFloatRoundTrips) {
     auto verify = [&]<class W, class R>() -> auto {
       std::string out;
       W writer(out);
-      ASSERT_TRUE(encode_into(doc, writer));
+      ASSERT_FALSE(dump(doc, writer));
       FloatDoc decoded;
       ASSERT_TRUE(decode_into<R>(decoded, out).is_ok());
       if (std::isnan(value))
@@ -1045,18 +1045,18 @@ TEST(EncodeFormats, OptionalVariantAndMapStorageAreExplicit) {
   Leaf<std::optional<int>> value;
   std::string out;
   msgpack::Writer w(out);
-  EXPECT_FALSE(encode_into(value, w));
+  EXPECT_TRUE(dump(value, w));
   EXPECT_EQ(w.error().code, EC::invalid_object_state);
   value.value() = 42;
   std::string second;
   msgpack::Writer sw(second);
-  ASSERT_TRUE(encode_into(value, sw));
+  ASSERT_FALSE(dump(value, sw));
   EXPECT_EQ(second, octets({42}));
   Leaf<std::variant<int, std::string>> choice;
   choice.value() = std::string("a");
   std::string variant;
   msgpack::Writer vw(variant);
-  ASSERT_TRUE(encode_into(choice, vw));
+  ASSERT_FALSE(dump(choice, vw));
   EXPECT_EQ(variant, octets({0xa1}) + "a");
   Map<std::vector<std::string>, std::vector<int>> map;
   map.keys() = {"x"};
@@ -1213,13 +1213,13 @@ TEST(EncodeFormats, UnsupportedValuesAndPrecisionLossAreErrors) {
   Leaf<Unknown> value;
   std::string out;
   msgpack::Writer w(out);
-  EXPECT_FALSE(encode_into(value, w));
+  EXPECT_TRUE(dump(value, w));
   EXPECT_EQ(w.error().code, EC::unsupported_type);
   Leaf<const char*> string;
   string.value() = nullptr;
   std::string null;
   msgpack::Writer nw(null);
-  EXPECT_FALSE(encode_into(string, nw));
+  EXPECT_TRUE(dump(string, nw));
   EXPECT_EQ(nw.error().code, EC::invalid_object_state);
   if constexpr (std::numeric_limits<long double>::digits >
                 std::numeric_limits<double>::digits) {
@@ -1244,7 +1244,7 @@ TEST(EncodeFormats, ReaderOnlyNoopFieldsCannotSilentlyShiftMemberValues) {
   auto verify = [&]<class W>() -> auto {
     std::string out;
     W writer(out);
-    EXPECT_FALSE(encode_into(value, writer));
+    EXPECT_TRUE(dump(value, writer));
     EXPECT_EQ(writer.error().code, EC::unsupported_type);
   };
   verify.template operator()<msgpack::Writer<>>();
@@ -1272,7 +1272,7 @@ TEST(EncodeFormats, FailedWriterExtensionCannotReportEncodeSuccess) {
   value.value() = 42;
   std::string output;
   msgpack::Writer<7, 4096> writer(output);
-  EXPECT_FALSE(encode_into(value, writer));
+  EXPECT_TRUE(dump(value, writer));
   EXPECT_EQ(writer.error().code, EC::write_failed);
   EXPECT_TRUE(output.empty());
 }
@@ -1307,7 +1307,7 @@ void fixture_roundtrip(std::string_view name, std::string_view invalid) {
   expect_fixture(first);
   std::string output;
   W writer(output);
-  ASSERT_TRUE(encode_into(first, writer)) << writer.error().detail;
+  ASSERT_FALSE(dump(first, writer)) << writer.error().detail;
   Record second;
   ASSERT_TRUE(decode_into<R>(second, output).is_ok());
   expect_fixture(second);

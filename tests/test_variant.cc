@@ -62,7 +62,7 @@ template <class Reader, class Writer, class Schema>
 auto roundtrip(const Schema& src, Schema& dst) -> Error {
   std::string wire;
   Writer writer(wire);
-  if (!encode_into(src, writer)) return writer.error();
+  if (auto error = dump(src, writer)) return error;
   return parse<Reader>(dst, wire);
 }
 
@@ -114,7 +114,7 @@ TEST(Variant, ScalarVariantWorksWithoutManualPredicates) {
 
   std::string encoded;
   json::CompactWriter<> writer(encoded);
-  ASSERT_TRUE(encode_into(ids, writer));
+  ASSERT_FALSE(dump(ids, writer));
   EXPECT_EQ(encoded, R"(["007",9007199254740993,"008",-42])");
 }
 
@@ -235,7 +235,7 @@ TEST(Variant, ReportsCandidateRejectedAndEncodeErrorPath) {
   *bad.audience = std::vector<std::string>{"ok", "bad\xff"};
   std::string out;
   json::CompactWriter<> writer(out);
-  ASSERT_FALSE(encode_into(bad, writer));
+  ASSERT_TRUE(dump(bad, writer));
   EXPECT_EQ(writer.error().code, ErrorCode::invalid_utf8);
   EXPECT_EQ(format_encode_error(writer.error()),
             R"($["audience"][1]: invalid UTF-8)");
