@@ -97,7 +97,7 @@
 </table>
 </div>
 <p>A chained lookup returns an empty handle when a key is missing or an array index is out of range. Reading a missing key leaves the object untouched. <code>as&lt;T&gt;()</code> returns an optional, so the caller can handle a missing value or an incompatible type. For text, <code>as&lt;std::string_view&gt;()</code> borrows the bytes and <code>as&lt;std::string&gt;()</code> makes a copy.</p>
-<p>To iterate in document order, use <code>as&lt;hosq::DomKind::Array&gt;()</code> or <code>as&lt;hosq::DomKind::Object&gt;()</code>. Each object entry exposes a key and value. The key is a <code>DomView</code>, which also lets you inspect non-string keys.</p>
+<p>To iterate in document order, use <code>as&lt;hosq::DomKind::Array&gt;()</code> or <code>as&lt;hosq::DomKind::Object&gt;()</code>. Each object entry exposes a key and value. The key is a <code>DomView</code>, which also lets you inspect non-string keys. Parsing a map with two equal keys reports <code>duplicate_member</code>. In CBOR and MessagePack, integer <code>1</code> and string <code>"1"</code> are distinct keys.</p>
 <h2 id="build-a-document-and-keep-a-subtree">Build a document and keep a subtree</h2>
 <p>Start with <code>Dom::object()</code>, <code>Dom::array()</code> or <code>Dom::null()</code> for a root of a known kind. A default-constructed <code>Dom</code> is empty. On an object, writing through a missing key path creates its intermediate objects. Use <code>try_set</code> when the caller needs to detect a rejected write, such as an invalid UTF-8 string.</p>
 <figure class="listing">

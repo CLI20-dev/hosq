@@ -3334,7 +3334,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
       const char* const base = p;
       const char* const end = p + in.size();
 
-      auto skip_hspace = [&]() noexcept {
+      auto skip_hspace = [&]() noexcept -> auto {
         while (p < end && (*p == ' ' || *p == '\t')) ++p;
       };
       auto skip_ws_and_comments = [&]() -> bool {
@@ -3396,7 +3396,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
       };
 
       auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
-                           std::uint64_t payload) {
+                           std::uint64_t payload) -> auto {
         const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
         data.nodes.push_back({.kind = kind,
                               .aux = aux,
@@ -3429,7 +3429,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
         const char* start = p;
         while (p < end && is_bare_key_char(static_cast<unsigned char>(*p))) ++p;
         if (p == start) return {false, {}};
-        const std::size_t len = static_cast<std::size_t>(p - start);
+        const auto len = static_cast<std::size_t>(p - start);
         const auto off = data.append_bytes(start, len);
         push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(len), off);
         return {true, std::string_view(data.arena.data() + off, len)};
@@ -3742,7 +3742,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
   std::string scratch;
 
   auto push_leaf2 = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
-                        std::uint64_t payload) {
+                        std::uint64_t payload) -> auto {
     const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
     data.nodes.push_back({.kind = kind,
                           .aux = aux,

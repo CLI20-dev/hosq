@@ -32,7 +32,9 @@
             map
               (name: {
                 name = "bin/${name}";
-                path = "${lintTools}/bin/${name}";
+                # Read standard-library includes from the compilation database.
+                # The clang-tidy wrapper also injects its own C++ library on Linux.
+                path = "${lintTools}/bin/${name}${pkgs.lib.optionalString (name == "clang-tidy") "-unwrapped"}";
               })
               [
                 "clang-tidy"
@@ -416,6 +418,7 @@
                   set -euo pipefail
                   nix develop --command cmake -S . -B build -G Ninja \
                     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+                    -DCMAKE_CXX_FLAGS=-stdlib=libc++ \
                     -DCXX_HOSQ_ENABLE_TEST=ON \
                     ${pkgs.lib.optionalString pkgs.stdenv.isDarwin "-DCMAKE_OSX_SYSROOT=${pkgs.apple-sdk.sdkroot}"} \
                     "-DCMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES=${pkgs.lib.concatStringsSep ";" includes}"
