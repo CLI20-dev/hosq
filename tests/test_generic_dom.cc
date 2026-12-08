@@ -364,7 +364,7 @@ TEST(GenericDom, ArrayViewAndObjectViewIterationAndPositionalAccess) {
   EXPECT_EQ(obj->size(), 3u);
   EXPECT_FALSE(obj->empty());
 
-  // Positional member access yields DomMember {key, value}.
+  // Positional pair access yields DomObjectView::Pair {key, value}.
   const auto [k0, v0] = (*obj)[0];
   EXPECT_EQ(k0, "first");
   EXPECT_EQ(v0.as<Int64>(), 1);
@@ -384,7 +384,8 @@ TEST(GenericDom, ArrayViewAndObjectViewIterationAndPositionalAccess) {
   std::vector<std::string> keys;
   for (const auto [key, val] : *obj) {
     EXPECT_TRUE(static_cast<bool>(val));
-    keys.emplace_back(key);
+    ASSERT_TRUE(key.is<String>());
+    keys.emplace_back(*key.as<String>());
   }
   EXPECT_EQ(keys, (std::vector<std::string>{"first", "second", "third"}));
 
@@ -417,6 +418,358 @@ TEST(GenericDom, SubDomViewReplayAndReencode) {
   json::Writer<> writer(out);
   ASSERT_TRUE(hosq_encode_custom_value(sub, writer)) << writer.error().detail;
   EXPECT_EQ(out, R"({"id":99,"name":"carol","tags":["x","y"]})");
+}
+
+TEST(GenericDom, MutableDomBuildFromScratch) {
+  Dom doc = Dom::object();
+  ASSERT_TRUE(doc.is<Object>());
+  EXPECT_EQ(doc.size(), 0u);
+
+  doc["id"] = 42;
+  doc["name"] = "alice";
+  doc["active"] = true;
+  doc["score"] = 9.5;
+  doc["nothing"] = nullptr;
+
+  DomRef tags = doc["tags"];
+  tags = Dom::array();
+  ASSERT_TRUE(tags.is<Array>());
+  tags.push_back("dev");
+  tags.push_back("cpp");
+
+  DomRef meta = doc["meta"];
+  meta = Dom::object();
+  ASSERT_TRUE(meta.is<Object>());
+  meta["role"] = "admin";
+  meta.set("level", std::uint64_t{3});
+  const std::uint64_t big = (std::uint64_t{1} << 63) + 5;
+  meta.set("big", big);
+
+  EXPECT_EQ(doc.size(), 7u);
+  EXPECT_EQ(doc["id"].as<Int64>(), 42);
+  EXPECT_EQ(doc["name"].as<String>(), "alice");
+  EXPECT_EQ(doc["active"].as<Bool>(), true);
+  EXPECT_DOUBLE_EQ(*doc["score"].as<Double>(), 9.5);
+  EXPECT_TRUE(doc["nothing"].is<Null>());
+  EXPECT_EQ(doc["tags"][0].as<String>(), "dev");
+  EXPECT_EQ(doc["tags"][1].as<String>(), "cpp");
+  EXPECT_EQ(doc["meta"]["role"].as<String>(), "admin");
+  EXPECT_EQ(doc["meta"]["level"].as<std::uint64_t>(), 3u);
+  EXPECT_EQ(doc["meta"]["big"].as<Uint64>(), big);
+
+  std::string out;
+  json::Writer<> writer(out);
+  ASSERT_TRUE(hosq_encode_custom_value(doc, writer)) << writer.error().detail;
+  EXPECT_EQ(
+      out,
+      R"({"id":42,"name":"alice","active":true,"score":9.5,"nothing":null,"tags":["dev","cpp"],"meta":{"role":"admin","level":3,"big":9223372036854775813}})");
+
+  // Array root built from scratch.
+  Dom arr = Dom::array();
+  arr.push_back(1);
+  arr.push_back("two");
+  arr.emplace_object()["k"] = "v";
+  EXPECT_EQ(arr.size(), 3u);
+  EXPECT_EQ(arr[2]["k"].as<String>(), "v");
+
+  // Null root.
+  Dom nil = Dom::null();
+  EXPECT_TRUE(nil.is<Null>());
+  EXPECT_FALSE(nil.empty());
+}
+
+TEST(GenericDom, MutableDomReadModifyWriteAcrossFormats) {
+  constexpr std::string_view input =
+      R"({"flag":true,"count":10,"drop":"bye","nums":[1,2,3,4],"nested":{"a":"old","b":2}})";
+
+  Elem<decode::dom | store::assign, encode::dom> elem;
+  ASSERT_FALSE(decode_into<json::FastReader<>>(elem, input));
+  Dom& dom = elem.value();
+
+  // Overwrite existing values, insert new key, erase key.
+  dom["flag"] = false;
+  dom["count"] = 99;
+  dom["added"] = "hello";
+  EXPECT_TRUE(dom.erase("drop"));
+  EXPECT_FALSE(dom.erase("drop"));
+  EXPECT_FALSE(dom.contains("drop"));
+
+  // Mutate nested object.
+  dom["nested"]["a"] = "new";
+  dom["nested"]["c"] = 3;
+
+  // Mutate array: overwrite, erase middle, erase head, push_back.
+  dom["nums"][1] = 20;
+  EXPECT_TRUE(dom["nums"].erase(2));  // removes 3 -> [1, 20, 4]
+  EXPECT_TRUE(dom["nums"].erase(0));  // removes 1 -> [20, 4]
+  dom["nums"].push_back(50);          // -> [20, 4, 50]
+  EXPECT_EQ(dom["nums"].size(), 3u);
+  EXPECT_EQ(dom["nums"][0].as<Int64>(), 20);
+  EXPECT_EQ(dom["nums"][1].as<Int64>(), 4);
+  EXPECT_EQ(dom["nums"][2].as<Int64>(), 50);
+
+  // Round-trip mutated DOM across all 7 formats.
+  expect_cross_format_roundtrip<json::Writer<>, json::FastReader<>>(dom);
+  expect_cross_format_roundtrip<cbor::Writer<>, cbor::Reader<>>(dom);
+  expect_cross_format_roundtrip<msgpack::Writer<>, msgpack::Reader<>>(dom);
+  expect_cross_format_roundtrip<bson::Writer<>, bson::Reader<>>(dom);
+  expect_cross_format_roundtrip<flexbuffers::Writer<>, flexbuffers::Reader<>>(
+      dom);
+  expect_cross_format_roundtrip<toml::Writer<>, toml::Reader<>>(dom);
+  expect_cross_format_roundtrip<yaml::Writer<>, yaml::Reader<>>(dom);
+
+  // Clear container.
+  dom["nums"].clear();
+  EXPECT_EQ(dom["nums"].size(), 0u);
+  dom["nums"].push_back(7);
+  EXPECT_EQ(dom["nums"].size(), 1u);
+  EXPECT_EQ(dom["nums"][0].as<Int64>(), 7);
+}
+
+TEST(GenericDom, MutableDomCloneSubtreeSelfAliasAndCompact) {
+  constexpr std::string_view input =
+      R"({"wrap":{"payload":{"id":7,"name":"alice","tags":["a","b"]}},"other":1})";
+
+  Elem<decode::dom | store::assign, encode::dom> elem;
+  ASSERT_FALSE(decode_into<json::FastReader<>>(elem, input));
+  Dom& dom = elem.value();
+
+  // Extract a specific key's object as an independent Dom.
+  Dom sub = dom["wrap"]["payload"].clone();
+  Dom sub2(std::as_const(dom)["wrap"]["payload"]);
+  EXPECT_EQ(sub, sub2);
+  ASSERT_TRUE(sub.is<Object>());
+  EXPECT_EQ(sub["name"].as<String>(), "alice");
+
+  // Mutating original does not affect cloned Dom, and vice versa.
+  dom["wrap"]["payload"]["name"] = "changed";
+  EXPECT_EQ(sub["name"].as<String>(), "alice");
+  sub["tags"].push_back("c");
+  EXPECT_EQ(dom["wrap"]["payload"]["tags"].size(), 2u);
+  EXPECT_EQ(sub["tags"].size(), 3u);
+
+  // Self-aliasing assignment: copy a subtree within the same Dom.
+  ASSERT_TRUE(dom["copy"].try_set(dom["wrap"]["payload"].view()));
+  EXPECT_EQ(dom["copy"]["id"].as<Int64>(), 7);
+  EXPECT_EQ(dom["copy"]["name"].as<String>(), "changed");
+
+  // Erase original and compact dead nodes/bytes.
+  EXPECT_TRUE(dom.erase("wrap"));
+  const Dom before_compact = dom;
+  dom.compact();
+  EXPECT_EQ(dom, before_compact);
+  EXPECT_EQ(dom["copy"]["name"].as<String>(), "changed");
+  EXPECT_EQ(dom["other"].as<Int64>(), 1);
+}
+
+TEST(GenericDom, MutableDomUtf8ValidationAndInvalidOps) {
+  Dom dom = Dom::object();
+  dom["ok"] = "valid";
+
+  // Invalid UTF-8 value must be rejected without corrupting existing value.
+  const std::string bad_utf8("\xff\xfe", 2);
+  EXPECT_FALSE(dom["ok"].try_set(std::string_view(bad_utf8)));
+  EXPECT_EQ(dom["ok"].as<String>(), "valid");
+
+  // Invalid UTF-8 key must be rejected without inserting an entry.
+  EXPECT_FALSE(dom.set(std::string_view(bad_utf8), 123));
+  EXPECT_EQ(dom.size(), 1u);
+  DomRef bad_ref = dom[std::string_view(bad_utf8)];
+  EXPECT_TRUE(bad_ref.empty());
+  EXPECT_EQ(dom.size(), 1u);
+
+  // Out-of-range array operations and non-container mutations fail safely.
+  EXPECT_TRUE(dom[0].empty());
+  EXPECT_TRUE(dom.push_back(1).empty());
+  EXPECT_FALSE(dom.erase(0));
+  EXPECT_FALSE(dom["ok"].erase("x"));
+  dom["ok"].clear();
+  EXPECT_EQ(dom["ok"].as<String>(), "valid");
+  EXPECT_FALSE(dom["ok"].at("missing").has_value());
+}
+
+TEST(GenericDom, MutableDomReplayWithDomReader) {
+  constexpr std::string_view input = R"({"id":1,"name":"old","tags":["a"]})";
+
+  Elem<decode::dom | store::assign, encode::dom> elem;
+  ASSERT_FALSE(decode_into<json::FastReader<>>(elem, input));
+  Dom& dom = elem.value();
+
+  dom["id"] = 42;
+  dom["name"] = "bob";
+  dom["tags"].push_back("b");
+  dom["extra"] = "temp";
+  EXPECT_TRUE(dom.erase("extra"));
+
+  TypedPayload typed;
+  const auto err = decode_into<DomReader>(typed, dom);
+  ASSERT_FALSE(err) << err.detail;
+  EXPECT_EQ(*typed.id, 42);
+  EXPECT_EQ(*typed.name, "bob");
+  EXPECT_EQ(*typed.tags, (std::vector<std::string>{"a", "b"}));
+}
+
+TEST(GenericDom, LazyMultiLevelDomRefAndNoReadSideEffects) {
+  Dom doc = Dom::object();
+
+  // Reading missing keys on a non-const Dom must NOT insert anything.
+  EXPECT_FALSE(static_cast<bool>(doc["missing"]));
+  EXPECT_FALSE(doc["missing"].exists());
+  EXPECT_FALSE(doc["missing"]["deep"].exists());
+  EXPECT_TRUE(doc["missing"].empty());
+  EXPECT_FALSE(doc["missing"].is<String>());
+  EXPECT_FALSE(doc["missing"]["deep"]["path"].is<Int64>());
+  EXPECT_EQ(doc["missing"]["deep"].as<Int64>(), std::nullopt);
+  EXPECT_EQ(doc.size(), 0u);
+
+  // Explicit null value exists (unlike missing keys).
+  doc["nil"] = nullptr;
+  EXPECT_TRUE(doc["nil"].exists());
+  EXPECT_TRUE(doc["nil"].is<Null>());
+  EXPECT_TRUE(std::as_const(doc)["nil"].exists());
+  EXPECT_FALSE(std::as_const(doc)["missing"].exists());
+  EXPECT_TRUE(doc.exists());
+  EXPECT_FALSE(Dom{}.exists());
+  EXPECT_TRUE(doc.erase("nil"));
+
+  // Multi-level lazy writes materialize intermediate objects only on write.
+  doc["meta"]["role"] = "admin";
+  doc["meta"]["nested"]["count"] = static_cast<std::uint64_t>(34);
+  doc["tags"].push_back("dev");
+  doc["tags"].push_back("cpp");
+
+  EXPECT_EQ(doc.size(), 2u);
+  EXPECT_EQ(doc["meta"]["role"].as<String>(), "admin");
+  EXPECT_EQ(doc["meta"]["nested"]["count"].as<std::uint64_t>(), 34u);
+  EXPECT_EQ(doc["tags"].size(), 2u);
+  EXPECT_EQ(doc["tags"][0].as<String>(), "dev");
+  EXPECT_EQ(doc["tags"][1].as<String>(), "cpp");
+
+  // Failed write (invalid UTF-8) must NOT leave orphan intermediate objects.
+  const std::string bad_utf8("\xff\xfe", 2);
+  EXPECT_FALSE(doc["orphan"]["leaf"].try_set(std::string_view(bad_utf8)));
+  EXPECT_FALSE(doc.contains("orphan"));
+
+  // Direct DomRef-to-DomRef assignment copies the subtree (including aliasing).
+  doc["copy"] = doc["meta"];
+  EXPECT_EQ(doc["copy"], doc["meta"]);
+  doc["meta"]["role"] = "user";
+  EXPECT_EQ(doc["copy"]["role"].as<String>(), "admin");
+
+  // ensure_object / ensure_array create if missing, reuse if matching, reject
+  // if existing key holds a different kind.
+  EXPECT_EQ(doc.ensure_object("meta")["role"].as<String>(), "user");
+  EXPECT_TRUE(doc.ensure_array("meta").empty());
+  doc.ensure_array("nums").push_back(7);
+  EXPECT_EQ(doc["nums"][0].as<Int64>(), 7);
+}
+
+TEST(GenericDom, MutableDomExtendedTypesAndMutableIteration) {
+  static_assert(std::forward_iterator<DomArrayRef::Iterator>);
+  static_assert(std::forward_iterator<DomObjectRef::Iterator>);
+
+  Dom doc = Dom::object();
+  const BytesValue bin{.value = {std::byte{0xde}, std::byte{0xad}},
+                       .subtype = 0};
+  const InstantValue ts{.seconds = 1700000000, .nanoseconds = 42};
+  const LocalDateValue ld{.year = 2026, .month = 12, .day = 8};
+  const ExtensionValue ext{.type = 5, .payload = {std::byte{0x7f}}};
+
+  doc["bin"] = bin;
+  doc["ts"] = ts;
+  doc["date"] = ld;
+  doc["ext"] = ext;
+
+  EXPECT_EQ(doc["bin"].as<Binary>(), bin);
+  EXPECT_EQ(doc["ts"].as<Instant>(), ts);
+  EXPECT_EQ(doc["date"].as<LocalDate>(), ld);
+  EXPECT_EQ(doc["ext"].as<Extension>(), ext);
+
+  // Mutable array & object iteration directly via as<Array>() / as<Object>().
+  Dom list = Dom::object();
+  list["users"].emplace_object()["name"] = "alice";
+  list["users"].emplace_object()["name"] = "bob";
+
+  const auto users = list["users"].as<Array>();
+  ASSERT_TRUE(users.has_value());
+  for (DomRef u : *users) {
+    u["active"] = true;
+  }
+  EXPECT_EQ(list["users"][0]["active"].as<Bool>(), true);
+  EXPECT_EQ(list["users"][1]["active"].as<Bool>(), true);
+
+  Dom flags = Dom::object();
+  flags["a"] = nullptr;
+  flags["b"] = 1;
+  flags["c"] = nullptr;
+  const auto obj = flags.as<Object>();
+  ASSERT_TRUE(obj.has_value());
+  for (auto [k, v] : *obj) {
+    if (v.is<Null>()) v = 0;
+  }
+  EXPECT_EQ(flags["a"].as<Int64>(), 0);
+  EXPECT_EQ(flags["b"].as<Int64>(), 1);
+  EXPECT_EQ(flags["c"].as<Int64>(), 0);
+}
+
+TEST(GenericDom, NonStringMapKeysInCborAndMsgPack) {
+  // Raw CBOR map of 5 pairs:
+  //   1: "ES256"
+  //   -1: 42
+  //   "alg": true
+  //   [1, 2]: "arr_key"
+  //   {"k": 9}: "obj_key"
+  const std::string cbor_wire = {
+      '\xa5',                                              // map(5)
+      '\x01',                                              // key: 1
+      '\x65', 'E',    'S',    '2',    '5', '6',            // val: "ES256"
+      '\x20',                                              // key: -1
+      '\x18', '\x2a',                                      // val: 42
+      '\x63', 'a',    'l',    'g',                         // key: "alg"
+      '\xf5',                                              // val: true
+      '\x82', '\x01', '\x02',                              // key: [1, 2]
+      '\x67', 'a',    'r',    'r',    '_', 'k', 'e', 'y',  // val: "arr_key"
+      '\xa1', '\x61', 'k',    '\x09',                      // key: {"k": 9}
+      '\x67', 'o',    'b',    'j',    '_', 'k', 'e', 'y',  // val: "obj_key"
+  };
+
+  Elem<decode::dom | store::assign, encode::dom> elem;
+  const auto err =
+      decode_into<cbor::Reader<>>(elem, std::string_view(cbor_wire));
+  ASSERT_FALSE(err) << err.detail;
+  const Dom& dom = elem.value();
+  ASSERT_TRUE(dom.is<Object>());
+  ASSERT_EQ(dom.size(), 5u);
+
+  // String-key lookup still works seamlessly alongside non-string keys.
+  EXPECT_EQ(dom["alg"], true);
+  EXPECT_FALSE(dom["missing"].exists());
+
+  const auto obj = dom.as<Object>();
+  ASSERT_TRUE(obj.has_value());
+  EXPECT_EQ((*obj)[0].key, 1);
+  EXPECT_EQ((*obj)[0].value, "ES256");
+  EXPECT_EQ((*obj)[1].key, -1);
+  EXPECT_EQ((*obj)[1].value, 42);
+  EXPECT_EQ((*obj)[2].key, "alg");
+  EXPECT_EQ((*obj)[2].value, true);
+  ASSERT_TRUE((*obj)[3].key.is<Array>());
+  EXPECT_EQ((*obj)[3].key[0], 1);
+  EXPECT_EQ((*obj)[3].key[1], 2);
+  EXPECT_EQ((*obj)[3].value, "arr_key");
+  ASSERT_TRUE((*obj)[4].key.is<Object>());
+  EXPECT_EQ((*obj)[4].key["k"], 9);
+  EXPECT_EQ((*obj)[4].value, "obj_key");
+
+  // Round-trip through CBOR and MessagePack.
+  expect_cross_format_roundtrip<cbor::Writer<>, cbor::Reader<>>(dom);
+  expect_cross_format_roundtrip<msgpack::Writer<>, msgpack::Reader<>>(dom);
+
+  // JSON rejects non-string object keys cleanly.
+  std::string json_out;
+  json::Writer<> json_writer(json_out);
+  EXPECT_FALSE(hosq_encode_custom_value(dom, json_writer));
+  EXPECT_TRUE(json_writer.error().has_error());
 }
 
 }  // namespace
