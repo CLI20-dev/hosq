@@ -993,6 +993,10 @@ variable or CMake cache path. The conformance shell sets it automatically.
 The [read and write benchmarks](docs/benchmarks/index.html) compare typed and dynamic
 documents across seven formats using five distinct schemas and seven controlled record profiles.
 The [suite guide](bench/README.md) describes the input fixtures, model types, validation and commands.
+See [correctness and representation trade-offs](docs/benchmarks/index.html#tradeoffs) and the
+[ARM64 / x86_64 optimization analysis](docs/benchmarks/optimization-analysis-2026-12-09.md) for a
+breakdown of where HOSQ leads and where remaining gaps come from semantic guarantees (such as
+duplicate-key rejection, which `yyjson_read(..., 0)` omits) or C++ container allocation costs.
 
 ### Scalar codec boundary
 
