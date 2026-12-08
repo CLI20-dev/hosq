@@ -407,7 +407,6 @@
                 includes = [
                   "${gtest.dev}/include"
                   "${pkgs.llvmPackages.libcxx.dev}/include/c++/v1"
-                  "$resource_dir/include"
                 ]
                 ++ pkgs.lib.optional pkgs.stdenv.isDarwin "${pkgs.apple-sdk.sdkroot}/usr/include"
                 ++ [ "${pkgs.lib.getDev pkgs.stdenv.cc.libc}/include" ];
@@ -415,7 +414,6 @@
               toString (
                 pkgs.writeShellScript "build-hosq" ''
                   set -euo pipefail
-                  resource_dir=$(${pkgs.llvmPackages.libcxxClang}/bin/clang++ -print-resource-dir)
                   nix develop --command cmake -S . -B build -G Ninja \
                     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
                     -DCXX_HOSQ_ENABLE_TEST=ON \
