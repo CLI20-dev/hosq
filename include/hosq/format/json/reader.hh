@@ -27,6 +27,7 @@
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
 #include "hosq/pipeline/detail/typed_pipeline_traits.hh"
+#include "hosq/pipeline/dom.hh"
 #include "hosq/pipeline/scan.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
@@ -544,6 +545,36 @@ struct DecodeSkipValue<
   static HOSQ_ALWAYS_INLINE auto skip_container(
       DecodeContext<T, Reader, Phase>& ctx, TokenType expected_type,
       char expected_close) -> void;
+};
+
+template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode>
+struct DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>> {
+  using Reader = hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>;
+
+  template <class T, TryPhase Phase>
+  auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
+                  std::size_t max_depth = 128) const -> Dom;
+
+  template <class T, TryPhase Phase>
+  auto operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx,
+                  std::size_t max_depth = 128) const -> Dom;
+
+  template <class T, TryPhase Phase>
+  auto operator()(const ScalarView&, DecodeContext<T, Reader, Phase>& ctx,
+                  std::size_t max_depth = 128) const -> Dom;
+
+  template <class T, TryPhase Phase>
+  auto operator()(const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx,
+                  std::size_t max_depth = 128) const -> Dom;
+
+  template <class T, TryPhase Phase>
+  auto operator()(DecodeContext<T, Reader, Phase>& ctx,
+                  std::size_t max_depth = 128) const -> Dom;
+
+ private:
+  static auto capture(Reader& reader, typename Reader::state_type& st,
+                      std::size_t max_depth) -> Dom;
 };
 
 }  // namespace hosq::ext
@@ -3143,6 +3174,301 @@ DecodeSkipValue<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
   skip_error(st, ErrorCode::unexpected_eof,
              static_cast<std::size_t>(st.end - st.begin),
              "fast skip reached EOF inside container");
+}
+
+template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode>
+template <class T, TryPhase Phase>
+auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
+operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
+           std::size_t max_depth) const -> Dom {
+  return capture(ctx.reader(), ctx.reader_state(), max_depth);
+}
+
+template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode>
+template <class T, TryPhase Phase>
+auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
+operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx,
+           std::size_t max_depth) const -> Dom {
+  return capture(ctx.reader(), ctx.reader_state(), max_depth);
+}
+
+template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode>
+template <class T, TryPhase Phase>
+auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
+operator()(const ScalarView&, DecodeContext<T, Reader, Phase>& ctx,
+           std::size_t max_depth) const -> Dom {
+  return capture(ctx.reader(), ctx.reader_state(), max_depth);
+}
+
+template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode>
+template <class T, TryPhase Phase>
+auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
+operator()(const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx,
+           std::size_t max_depth) const -> Dom {
+  auto& reader = const_cast<Reader&>(ctx.reader());
+  auto& st = const_cast<typename Reader::state_type&>(ctx.reader_state());
+  return capture(reader, st, max_depth);
+}
+
+template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode>
+template <class T, TryPhase Phase>
+auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
+operator()(DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth) const
+    -> Dom {
+  return capture(ctx.reader(), ctx.reader_state(), max_depth);
+}
+
+template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode>
+auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
+    capture(Reader& reader, typename Reader::state_type& st,
+            std::size_t max_depth) -> Dom {
+  if (::hosq::detail::reader_error(reader, st)) return {};
+
+  auto fallback = [&]() -> Dom {
+    ::hosq::detail::DomData data;
+    std::string scratch;
+    if (!::hosq::detail::append_dom_value(data, reader, st, 0, max_depth,
+                                          scratch))
+      return {};
+    return ::hosq::detail::DomInternalAccess::make(std::move(data));
+  };
+
+  const auto& tok = reader.current_token(st);
+  if ((tok.type != TokenType::ObjectBegin &&
+       tok.type != TokenType::ArrayBegin) ||
+      max_depth == 0) {
+    return fallback();
+  }
+
+  const std::size_t eff_max_depth =
+      std::min(max_depth, MaxDepth >= st.ctx_size ? MaxDepth - st.ctx_size + 1
+                                                  : std::size_t{0});
+  if (eff_max_depth == 0) return fallback();
+
+  ::hosq::detail::DomData data;
+  const std::size_t remaining = static_cast<std::size_t>(st.end - st.pos);
+  if (remaining >= 64) {
+    data.nodes.reserve(remaining / 8 + 16);
+    data.arena.reserve(remaining / 2);
+  }
+
+  const char* p = st.pos;
+  const char* const end = st.end;
+
+  auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
+                       std::uint64_t payload) {
+    const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
+    data.nodes.push_back({.kind = kind,
+                          .aux = aux,
+                          .next_sibling = next,
+                          .count = count,
+                          .payload = payload});
+  };
+
+  auto parse_string = [&]<bool ShortHint>() -> bool {
+    // Caller verified *p == '"'.
+    ++p;
+    const std::size_t arena_off = data.arena.size();
+    const std::size_t plain =
+        ::hosq::detail::string_codec::find_plain_prefix_simd<ShortHint>(
+            p, static_cast<std::size_t>(end - p));
+    if (p + plain < end && p[plain] == '"') [[likely]] {
+      if (plain != 0) data.arena.append(p, plain);
+      p += plain + 1;
+      push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(plain),
+                static_cast<std::uint64_t>(arena_off));
+      return true;
+    }
+    const char* close = ::hosq::detail::string_codec::read_escaped_string<true>(
+        p, p + plain, end, data.arena);
+    if (!close) [[unlikely]]
+      return false;
+    p = close;
+    const std::size_t len = data.arena.size() - arena_off;
+    push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(len),
+              static_cast<std::uint64_t>(arena_off));
+    return true;
+  };
+
+  auto parse_number = [&]() -> bool {
+    const char* const start = p;
+    bool neg = false;
+    if (*p == '-') {
+      neg = true;
+      if (++p == end) return false;
+    }
+    if (*p == '0') {
+      ++p;
+      if (p < end && static_cast<unsigned char>(*p - '0') <= 9) return false;
+      if (p == end || (*p != '.' && *p != 'e' && *p != 'E')) [[likely]] {
+        push_leaf(DomKind::Int64, 0, 0, 0);
+        return true;
+      }
+    } else if (static_cast<unsigned char>(*p - '1') <= 8) {
+      std::uint64_t acc = static_cast<unsigned char>(*p++ - '0');
+      bool overflow = false;
+      while (p < end) {
+        const unsigned d = static_cast<unsigned char>(*p - '0');
+        if (d > 9) break;
+        if (acc > (std::numeric_limits<std::uint64_t>::max() - d) / 10)
+          overflow = true;
+        else
+          acc = acc * 10 + d;
+        ++p;
+      }
+      if (p == end || (*p != '.' && *p != 'e' && *p != 'E')) [[likely]] {
+        if (!overflow) [[likely]] {
+          if (neg) {
+            if (acc <= static_cast<std::uint64_t>(
+                           std::numeric_limits<std::int64_t>::max()) +
+                           1ULL) [[likely]] {
+              push_leaf(DomKind::Int64, 0, 0,
+                        static_cast<std::uint64_t>(0ULL - acc));
+              return true;
+            }
+          } else {
+            const auto kind =
+                acc <= static_cast<std::uint64_t>(
+                           std::numeric_limits<std::int64_t>::max())
+                    ? DomKind::Int64
+                    : DomKind::Uint64;
+            push_leaf(kind, 0, 0, acc);
+            return true;
+          }
+        }
+        double d{};
+        const auto res =
+            ::hosq::detail::number_from_chars<double, true>(start, p, d);
+        if (res.ec != std::errc{} || res.ptr != p) return false;
+        push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
+        return true;
+      }
+    } else {
+      return false;
+    }
+
+    double d{};
+    const char* parsed_end = nullptr;
+    if (Reader::try_read_binary64(start, end, d, parsed_end)) [[likely]] {
+      p = parsed_end;
+      push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
+      return true;
+    }
+    return false;
+  };
+
+  auto parse_container = [&](auto&& self, bool is_object,
+                             std::size_t depth) -> bool {
+    const auto container_idx = static_cast<std::uint32_t>(data.nodes.size());
+    data.nodes.push_back({.kind = is_object ? DomKind::Object : DomKind::Array});
+    std::uint32_t last = ::hosq::detail::kDomNullIdx;
+    std::uint32_t count = 0;
+
+    if (!Reader::skip_whitespace(p, end)) return false;
+    const char close_ch = is_object ? '}' : ']';
+    if (*p == close_ch) {
+      ++p;
+      data.nodes[container_idx].count = 0;
+      data.nodes[container_idx].payload = ::hosq::detail::dom_pack_children(
+          ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+      data.nodes[container_idx].next_sibling = container_idx + 1;
+      return true;
+    }
+
+    auto parse_value = [&]() -> bool {
+      const char c = *p;
+      if (c == '"') return parse_string.template operator()<false>();
+      if (c == '{') {
+        if (depth + 1 >= eff_max_depth) [[unlikely]]
+          return false;
+        ++p;
+        return self(self, true, depth + 1);
+      }
+      if (c == '[') {
+        if (depth + 1 >= eff_max_depth) [[unlikely]]
+          return false;
+        ++p;
+        return self(self, false, depth + 1);
+      }
+      if (c == '-' || static_cast<unsigned char>(c - '0') <= 9)
+        return parse_number();
+      if (c == 't') {
+        if (end - p < 4 || std::memcmp(p, "true", 4) != 0) return false;
+        p += 4;
+        push_leaf(DomKind::Bool, 1, 0, 0);
+        return true;
+      }
+      if (c == 'f') {
+        if (end - p < 5 || std::memcmp(p, "false", 5) != 0) return false;
+        p += 5;
+        push_leaf(DomKind::Bool, 0, 0, 0);
+        return true;
+      }
+      if (c == 'n') {
+        if (end - p < 4 || std::memcmp(p, "null", 4) != 0) return false;
+        p += 4;
+        push_leaf(DomKind::Null, 0, 0, 0);
+        return true;
+      }
+      return false;
+    };
+
+    for (;;) {
+      if (is_object) {
+        if (*p != '"') return false;
+        if (!parse_string.template operator()<true>()) return false;
+        if (!Reader::skip_whitespace(p, end)) return false;
+        if (*p != ':') return false;
+        ++p;
+        if (!Reader::skip_whitespace(p, end)) return false;
+      }
+      last = static_cast<std::uint32_t>(data.nodes.size());
+      if (!parse_value()) return false;
+      ++count;
+      if (!Reader::skip_whitespace(p, end)) return false;
+      if (*p == ',') {
+        ++p;
+        if (!Reader::skip_whitespace(p, end)) return false;
+        continue;
+      }
+      if (*p == close_ch) {
+        ++p;
+        break;
+      }
+      return false;
+    }
+
+    data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+    data.nodes[container_idx].count = count;
+    data.nodes[container_idx].payload =
+        ::hosq::detail::dom_pack_children(container_idx + 1, last);
+    data.nodes[container_idx].next_sibling =
+        static_cast<std::uint32_t>(data.nodes.size());
+    return true;
+  };
+
+  if (!parse_container(parse_container, tok.type == TokenType::ObjectBegin, 0)) {
+    return fallback();
+  }
+  data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
+
+  st.pos = p;
+  st.expect = hosq::json::JsonFastExpect::comma_delimiter;
+  if (st.ctx_size > 0) --st.ctx_size;
+  st.current = Token{
+      .offset = static_cast<std::size_t>(p - 1 - st.begin),
+      .length = 1,
+      .type = tok.type == TokenType::ObjectBegin ? TokenType::ObjectEnd
+                                                 : TokenType::ArrayEnd,
+      .context = static_cast<std::uint8_t>(JsonTokenContext::none),
+  };
+  return ::hosq::detail::DomInternalAccess::make(std::move(data));
 }
 
 }  // namespace hosq::ext

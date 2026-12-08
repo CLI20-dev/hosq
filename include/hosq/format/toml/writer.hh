@@ -26,6 +26,7 @@
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
+#include "hosq/dom.hh"
 #include "hosq/string_literal.hh"
 
 /*******************************************************************************
@@ -112,6 +113,8 @@ class Writer
   auto write_semantic(OffsetDateTimeValue value) -> bool;
 
   auto write_semantic(InstantValue value) -> bool;
+
+  auto write_dom(DomView dom) -> bool;
 
  private:
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
@@ -237,6 +240,15 @@ struct WriterTraits<toml::Writer<D, O>> {
 };
 
 static_assert(WriterConcept<toml::Writer<>>);
+
+namespace ext {
+
+template <std::size_t D, std::size_t O>
+struct EncodeDom<toml::Writer<D, O>> {
+  auto operator()(DomView dom, toml::Writer<D, O>& writer) const -> bool;
+};
+
+}  // namespace ext
 
 }  // namespace hosq
 
@@ -1234,6 +1246,394 @@ HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::after_value() -> bool {
   return true;
 }
 
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
+  if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max()) {
+    return ::hosq::detail::encode_dom_node(dom, *this);
+  }
+  if (dom.empty() || !this->ready()) [[unlikely]]
+    return ::hosq::detail::encode_dom_node(dom, *this);
+  if (depth_ == 0 && (root_ || dom.kind() != DomKind::Object)) [[unlikely]]
+    return ::hosq::detail::encode_dom_node(dom, *this);
+  if (depth_ > 0 && !frames_[depth_ - 1].array && frames_[depth_ - 1].key)
+      [[unlikely]]
+    return ::hosq::detail::encode_dom_node(dom, *this);
+
+  const auto nodes = ::hosq::detail::DomInternalAccess::nodes(dom);
+  const auto arena = ::hosq::detail::DomInternalAccess::arena(dom);
+  if (this->aliases_output(arena)) [[unlikely]]
+    return ::hosq::detail::encode_dom_node(dom, *this);
+
+  const std::size_t start = this->output_.size();
+
+  static constexpr auto kEscTable = []() -> std::array<char, 256> {
+    std::array<char, 256> t{};
+    for (int i = 0; i < 0x20; ++i) t[static_cast<std::size_t>(i)] = 1;
+    t[0x7f] = 1;
+    t['"'] = '"';
+    t['\\'] = '\\';
+    t['\b'] = 'b';
+    t['\t'] = 't';
+    t['\n'] = 'n';
+    t['\f'] = 'f';
+    t['\r'] = 'r';
+    return t;
+  }();
+
+  struct DomBuf {
+    std::string& out;
+    char* cur;
+    char* end;
+
+    [[gnu::noinline]] void grow(std::size_t need) {
+      const auto used = static_cast<std::size_t>(cur - out.data());
+      std::size_t next = out.size() * 2;
+      if (next < used + need) next = used + need + 256;
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+      out.resize_and_overwrite(
+          next, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
+#else
+      out.resize(next);
+#endif
+      cur = out.data() + used;
+      end = out.data() + out.size();
+    }
+
+    HOSQ_ALWAYS_INLINE void ensure(std::size_t n) {
+      if (static_cast<std::size_t>(end - cur) < n) [[unlikely]]
+        grow(n);
+    }
+
+    HOSQ_ALWAYS_INLINE void write_escaped_tail(const char* p,
+                                               const char* s_end) {
+      ensure(static_cast<std::size_t>(s_end - p) * 6 + 68);
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+      const auto check16 = [](uint8x16_t v) noexcept -> uint8x16_t {
+        return vorrq_u8(vorrq_u8(vcltq_u8(v, vdupq_n_u8(0x20)),
+                                 vceqq_u8(v, vdupq_n_u8('"'))),
+                        vorrq_u8(vceqq_u8(v, vdupq_n_u8('\\')),
+                                 vceqq_u8(v, vdupq_n_u8(0x7f))));
+      };
+      {
+        const auto c = static_cast<unsigned char>(*p++);
+        const char esc = kEscTable[c];
+        if (esc != 1) [[likely]] {
+          cur[0] = '\\';
+          cur[1] = esc;
+          cur += 2;
+        } else {
+          cur += ::hosq::detail::string_codec::write_escape(cur, c);
+        }
+      }
+      while (s_end - p >= 16) {
+        const uint8x16_t v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(p));
+        const uint8x16_t special = check16(v);
+        const uint8x8_t narrow = vshrn_n_u16(vreinterpretq_u16_u8(special), 4);
+        std::uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(narrow), 0);
+        if (mask == 0) {
+          vst1q_u8(reinterpret_cast<std::uint8_t*>(cur), v);
+          p += 16;
+          cur += 16;
+          continue;
+        }
+        vst1q_u8(reinterpret_cast<std::uint8_t*>(cur), v);
+        std::size_t idx = static_cast<std::size_t>(std::countr_zero(mask)) >> 2;
+        cur += idx;
+        std::size_t prev = idx;
+        for (;;) {
+          const auto c = static_cast<unsigned char>(p[idx]);
+          const char esc = kEscTable[c];
+          if (esc != 1) [[likely]] {
+            cur[0] = '\\';
+            cur[1] = esc;
+            cur += 2;
+          } else {
+            cur += ::hosq::detail::string_codec::write_escape(cur, c);
+          }
+          prev = idx + 1;
+          mask &= ~(std::uint64_t{0xf} << (idx << 2));
+          if (mask == 0) break;
+          idx = static_cast<std::size_t>(std::countr_zero(mask)) >> 2;
+          const std::size_t run = idx - prev;
+          if (run != 0) {
+            std::memcpy(cur, p + prev, run);
+            cur += run;
+          }
+        }
+        const std::size_t tail = 16 - prev;
+        if (tail != 0) {
+          std::memcpy(cur, p + prev, tail);
+          cur += tail;
+        }
+        p += 16;
+      }
+#endif
+      while (p < s_end) {
+        const auto c = static_cast<unsigned char>(*p++);
+        const char esc = kEscTable[c];
+        if (esc != 0) [[unlikely]] {
+          if (esc != 1) [[likely]] {
+            cur[0] = '\\';
+            cur[1] = esc;
+            cur += 2;
+          } else {
+            cur += ::hosq::detail::string_codec::write_escape(cur, c);
+          }
+        } else {
+          *cur++ = static_cast<char>(c);
+        }
+      }
+      *cur++ = '"';
+    }
+
+    HOSQ_ALWAYS_INLINE void write_string(std::string_view s) {
+      const char* p = s.data();
+      const std::size_t n = s.size();
+      const char* const s_end = p + n;
+      ensure(n + 68);
+      *cur++ = '"';
+      if (n < 16) {
+        while (p < s_end) {
+          const auto c = static_cast<unsigned char>(*p);
+          if (kEscTable[c] != 0) [[unlikely]] {
+            write_escaped_tail(p, s_end);
+            return;
+          }
+          *cur++ = static_cast<char>(c);
+          ++p;
+        }
+        *cur++ = '"';
+        return;
+      }
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+      const auto check16 = [](uint8x16_t v) noexcept -> uint8x16_t {
+        return vorrq_u8(vorrq_u8(vcltq_u8(v, vdupq_n_u8(0x20)),
+                                 vceqq_u8(v, vdupq_n_u8('"'))),
+                        vorrq_u8(vceqq_u8(v, vdupq_n_u8('\\')),
+                                 vceqq_u8(v, vdupq_n_u8(0x7f))));
+      };
+      while (s_end - p >= 64) {
+        const auto* sp = reinterpret_cast<const std::uint8_t*>(p);
+        auto* dp = reinterpret_cast<std::uint8_t*>(cur);
+        const uint8x16_t v0 = vld1q_u8(sp);
+        const uint8x16_t v1 = vld1q_u8(sp + 16);
+        const uint8x16_t v2 = vld1q_u8(sp + 32);
+        const uint8x16_t v3 = vld1q_u8(sp + 48);
+        vst1q_u8(dp, v0);
+        vst1q_u8(dp + 16, v1);
+        vst1q_u8(dp + 32, v2);
+        vst1q_u8(dp + 48, v3);
+        const uint8x16_t s0 = check16(v0);
+        const uint8x16_t s1 = check16(v1);
+        const uint8x16_t s2 = check16(v2);
+        const uint8x16_t s3 = check16(v3);
+        const uint8x16_t any = vorrq_u8(vorrq_u8(s0, s1), vorrq_u8(s2, s3));
+        const uint8x8_t narrow = vshrn_n_u16(vreinterpretq_u16_u8(any), 4);
+        if (vget_lane_u64(vreinterpret_u64_u8(narrow), 0) != 0) [[unlikely]] {
+          std::size_t pos = 0;
+          if (vmaxvq_u8(s0) != 0)
+            pos = ::hosq::detail::string_codec::first_special_byte(s0);
+          else if (vmaxvq_u8(s1) != 0)
+            pos = 16 + ::hosq::detail::string_codec::first_special_byte(s1);
+          else if (vmaxvq_u8(s2) != 0)
+            pos = 32 + ::hosq::detail::string_codec::first_special_byte(s2);
+          else
+            pos = 48 + ::hosq::detail::string_codec::first_special_byte(s3);
+          p += pos;
+          cur += pos;
+          write_escaped_tail(p, s_end);
+          return;
+        }
+        p += 64;
+        cur += 64;
+      }
+      while (s_end - p >= 16) {
+        const uint8x16_t v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(p));
+        vst1q_u8(reinterpret_cast<std::uint8_t*>(cur), v);
+        const uint8x16_t special = check16(v);
+        const uint8x8_t narrow = vshrn_n_u16(vreinterpretq_u16_u8(special), 4);
+        const std::uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(narrow), 0);
+        if (mask != 0) [[unlikely]] {
+          const auto pos = static_cast<std::size_t>(std::countr_zero(mask)) >> 2;
+          p += pos;
+          cur += pos;
+          write_escaped_tail(p, s_end);
+          return;
+        }
+        p += 16;
+        cur += 16;
+      }
+#elif defined(__SSE2__)
+      while (s_end - p >= 16) {
+        const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(cur), v);
+        const auto flags =
+            ::hosq::detail::string_codec::scan_plain_utf8_block(p);
+        if (flags != 0) [[unlikely]] {
+          const auto pos =
+              ::hosq::detail::string_codec::first_special_byte(flags);
+          p += pos;
+          cur += pos;
+          write_escaped_tail(p, s_end);
+          return;
+        }
+        p += 16;
+        cur += 16;
+      }
+#endif
+      while (p < s_end) {
+        const auto c = static_cast<unsigned char>(*p);
+        if (kEscTable[c] != 0) [[unlikely]] {
+          write_escaped_tail(p, s_end);
+          return;
+        }
+        *cur++ = static_cast<char>(c);
+        ++p;
+      }
+      *cur++ = '"';
+    }
+  };
+
+  const std::size_t initial = std::max(
+      start + arena.size() + (arena.size() >> 2) + nodes.size() * 8 + 64,
+      this->output_.capacity());
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+  this->output_.resize_and_overwrite(
+      initial, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
+#else
+  this->output_.resize(initial);
+#endif
+  DomBuf buf{this->output_, this->output_.data() + start,
+             this->output_.data() + this->output_.size()};
+
+  if (depth_ > 0 && frames_[depth_ - 1].array && frames_[depth_ - 1].count > 0) {
+    buf.ensure(2);
+    buf.cur[0] = ',';
+    buf.cur[1] = ' ';
+    buf.cur += 2;
+  }
+
+  auto emit = [&](auto&& self, std::size_t idx, std::size_t cur_depth) -> bool {
+    const auto& n = nodes[idx];
+    switch (n.kind) {
+      case DomKind::Bool:
+        buf.ensure(8);
+        if (n.aux != 0) {
+          std::memcpy(buf.cur, "true", 4);
+          buf.cur += 4;
+        } else {
+          std::memcpy(buf.cur, "false", 5);
+          buf.cur += 5;
+        }
+        return true;
+      case DomKind::Int64:
+        buf.ensure(24);
+        buf.cur = write_integer_digits(buf.cur, buf.cur + 24,
+                                       std::bit_cast<std::int64_t>(n.payload));
+        return true;
+      case DomKind::Uint64:
+        if (n.payload >
+            static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+          return false;
+        buf.ensure(24);
+        buf.cur = write_integer_digits(buf.cur, buf.cur + 24,
+                                       static_cast<std::int64_t>(n.payload));
+        return true;
+      case DomKind::Double:
+        buf.ensure(32);
+        buf.cur = format_real(buf.cur, std::bit_cast<double>(n.payload));
+        return true;
+      case DomKind::String:
+        buf.write_string(::hosq::detail::dom_string_at(arena, n));
+        return true;
+      case DomKind::Array: {
+        if (cur_depth >= MaxDepth) [[unlikely]]
+          return false;
+        buf.ensure(2);
+        *buf.cur++ = '[';
+        for (std::uint32_t pos = ::hosq::detail::dom_first_child(n), i = 0;
+             pos != ::hosq::detail::kDomNullIdx;
+             pos = nodes[pos].next_sibling, ++i) {
+          if (i != 0) {
+            buf.ensure(2);
+            buf.cur[0] = ',';
+            buf.cur[1] = ' ';
+            buf.cur += 2;
+          }
+          if (!self(self, pos, cur_depth + 1)) return false;
+        }
+        buf.ensure(1);
+        *buf.cur++ = ']';
+        return true;
+      }
+      case DomKind::Object: {
+        if (cur_depth >= MaxDepth) [[unlikely]]
+          return false;
+        const bool is_root = cur_depth == 0;
+        if (!is_root) {
+          buf.ensure(1);
+          *buf.cur++ = '{';
+        }
+        std::array<std::string_view, 16> small_keys{};
+        std::unordered_set<std::string_view> large_keys;
+        if (n.count > 16) large_keys.reserve(n.count);
+
+        for (std::uint32_t k = ::hosq::detail::dom_first_child(n), i = 0;
+             k != ::hosq::detail::kDomNullIdx; ++i) {
+          const std::uint32_t v = nodes[k].next_sibling;
+          if (nodes[k].kind != DomKind::String) [[unlikely]]
+            return false;
+          const auto key = ::hosq::detail::dom_string_at(arena, nodes[k]);
+          if (n.count <= 16) {
+            for (std::uint32_t j = 0; j < i; ++j) {
+              if (small_keys[j] == key) [[unlikely]]
+                return false;
+            }
+            small_keys[i] = key;
+          } else {
+            if (!large_keys.insert(key).second) [[unlikely]]
+              return false;
+          }
+          if (!is_root && i != 0) {
+            buf.ensure(2);
+            buf.cur[0] = ',';
+            buf.cur[1] = ' ';
+            buf.cur += 2;
+          }
+          buf.write_string(key);
+          buf.ensure(3);
+          buf.cur[0] = ' ';
+          buf.cur[1] = '=';
+          buf.cur[2] = ' ';
+          buf.cur += 3;
+          if (!self(self, v, cur_depth + 1)) return false;
+          if (is_root) {
+            buf.ensure(1);
+            *buf.cur++ = '\n';
+          }
+          k = nodes[v].next_sibling;
+        }
+        if (!is_root) {
+          buf.ensure(1);
+          *buf.cur++ = '}';
+        }
+        return true;
+      }
+      default:
+        return false;
+    }
+  };
+
+  if (!emit(emit, ::hosq::detail::DomInternalAccess::root(dom), depth_)) {
+    this->output_.resize(start);
+    return ::hosq::detail::encode_dom_node(dom, *this);
+  }
+  this->output_.resize(static_cast<std::size_t>(buf.cur - this->output_.data()));
+  return after_value();
+}
+
 }  // namespace hosq::toml
 
 namespace hosq {
@@ -1244,5 +1644,16 @@ HOSQ_ALWAYS_INLINE auto WriterTraits<toml::Writer<D, O>>::write_key(
     toml::Writer<D, O>& writer) -> bool {
   return writer.template write_const_key<Name>();
 }
+
+namespace ext {
+
+template <std::size_t D, std::size_t O>
+auto EncodeDom<toml::Writer<D, O>>::operator()(DomView dom,
+                                               toml::Writer<D, O>& writer) const
+    -> bool {
+  return writer.write_dom(dom);
+}
+
+}  // namespace ext
 
 }  // namespace hosq
