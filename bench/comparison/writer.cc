@@ -99,7 +99,7 @@ template <class Document>
 auto encode_document(const Document& records) -> std::string {
   std::string output;
   hosq::json::CompactWriter writer{output};
-  if (!hosq::encode_into(records, writer)) std::abort();
+  if (hosq::dump(records, writer)) std::abort();
   return output;
 }
 

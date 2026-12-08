@@ -35,9 +35,8 @@ auto run_roundtrip(std::string_view input) -> int {
     return 2;
   }
   std::string out;
-  Writer writer(out);
-  if (!hosq::encode_into(doc, writer)) {
-    std::cerr << "encode error: " << writer.error().detail << "\n";
+  if (auto error = hosq::dump<Writer>(doc, out)) {
+    std::cerr << "encode error: " << error.detail << "\n";
     return 3;
   }
   std::cout.write(out.data(), static_cast<std::streamsize>(out.size()));

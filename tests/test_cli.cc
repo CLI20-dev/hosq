@@ -167,7 +167,7 @@ TEST(CliReader, UnifiedFieldAliasWorksAcrossJsonTomlYamlAndCli) {
 
   std::string encoded;
   json::CompactWriter<> writer{encoded};
-  ASSERT_TRUE(encode_into(from_json, writer));
+  ASSERT_FALSE(dump(from_json, writer));
   EXPECT_EQ(encoded, R"({"id":42,"name":"alice"})");
 
   // TOML accepts aliases too.

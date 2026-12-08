@@ -74,7 +74,7 @@ TEST(BsonTypedArrays, WireAndLengthBoundaries) {
     *src.id = 23;
     std::string out;
     bson::Writer writer(out);
-    ASSERT_TRUE(encode_into(src, writer));
+    ASSERT_FALSE(dump(src, writer));
     EXPECT_EQ(out, bson_document(arr + id));
 
     TypedArrays decoded;
@@ -131,7 +131,7 @@ TEST(BsonTypedArrays, PreservesBoundedPartialWritesAndStagingCrossings) {
   *short_input.a = std::vector<std::int32_t>{1, 2};
   std::string out;
   bson::Writer<64, 23> bounded(out);
-  EXPECT_FALSE(encode_into(short_input, bounded));
+  EXPECT_TRUE(dump(short_input, bounded));
   EXPECT_EQ(bounded.error().code, ErrorCode::output_too_large);
   EXPECT_EQ(out,
             std::string(4, '\0') +
@@ -149,7 +149,7 @@ TEST(BsonTypedArrays, PreservesBoundedPartialWritesAndStagingCrossings) {
   *data.a = std::vector<std::int32_t>(100, -1);
   std::string crossing;
   bson::Writer writer(crossing);
-  ASSERT_TRUE(encode_into(data, writer));
+  ASSERT_FALSE(dump(data, writer));
   EXPECT_EQ(crossing,
             bson_document(bson_element('\x02', "s",
                                        little_endian(4001) + (*data.s) + '\0') +
@@ -190,7 +190,7 @@ TEST(BsonTypedArrays, Int64WriterKeepsWireWidthAndBoundaries) {
       *data.a = values;
       std::string out;
       bson::Writer writer(out);
-      ASSERT_TRUE(encode_into(data, writer));
+      ASSERT_FALSE(dump(data, writer));
       EXPECT_EQ(out,
                 bson_document(
                     bson_element('\x02', "s",
@@ -212,7 +212,7 @@ TEST(BsonTypedArrays, Int64WriterKeepsPartialOutputAtLimit) {
   *data.a = std::vector<std::int64_t>{1, 2};
   std::string out;
   bson::Writer<64, 25> bounded(out);
-  EXPECT_FALSE(encode_into(data, bounded));
+  EXPECT_TRUE(dump(data, bounded));
   EXPECT_EQ(bounded.error().code, ErrorCode::output_too_large);
   EXPECT_EQ(
       out, std::string(4, '\0') +
@@ -335,13 +335,13 @@ TEST(BsonTypedArrays, NativeRecordsMatchFallbackAfterStagedPrefix) {
     Error actual, expected;
     {
       bson::Writer<> writer(staged);
-      (void)encode_into(doc, writer);
+      (void)dump(doc, writer);
       actual = writer.error();
     }
     {
       // The bounded writer uses the ordinary field-by-field pipeline.
       bson::Writer<64, 2147483646> writer(normal);
-      (void)encode_into(doc, writer);
+      (void)dump(doc, writer);
       expected = writer.error();
     }
     EXPECT_EQ(staged, normal);

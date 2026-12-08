@@ -96,7 +96,7 @@ auto wire() -> std::string {
   *doc.child->number = 7;
   std::string bytes;
   Writer writer(bytes);
-  check(encode_into(doc, writer), "fixture construction");
+  check(dump(doc, writer).is_ok(), "fixture construction");
   return bytes;
 }
 
@@ -239,7 +239,8 @@ void test_special_cbor() {
 
 auto main() -> int {
   try {
-    static_assert(sizeof(hosq::detail::PackedCountedFrame) == 8);
+    static_assert(sizeof(hosq::msgpack::Reader<>::PackedCountedFrame) == 8);
+    static_assert(sizeof(hosq::cbor::Reader<>::PackedCountedFrame) == 8);
     exercise<hosq::msgpack::Reader<8, hosq::FrameStorage::fixed>,
              hosq::msgpack::ZeroAllocReader<1>, hosq::msgpack::Reader<8>,
              hosq::msgpack::Writer<>>();

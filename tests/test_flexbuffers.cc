@@ -53,7 +53,7 @@ TEST(FlexBuffersWriter, RoundTripsStructuredRecordsAndUnsortedKeys) {
 
   std::string out;
   flexbuffers::Writer<> writer(out);
-  ASSERT_TRUE(encode_into(src, writer));
+  ASSERT_FALSE(dump(src, writer));
 
   types::Array<
       Elem<scan::object | decode::to<FlexRecord> | store::assign, encode::value>>
@@ -120,7 +120,7 @@ TEST(FlexBuffersReader, VariableSignedArrayBulkAndMixedFallback) {
     *src.a = values;
     std::string raw;
     flexbuffers::Writer<> writer(raw);
-    ASSERT_TRUE(encode_into(src, writer));
+    ASSERT_FALSE(dump(src, writer));
     Doc dst;
     const auto err = decode_document_into<flexbuffers::Reader<>>(dst, raw);
     ASSERT_FALSE(err) << err.detail;
@@ -164,7 +164,7 @@ TEST(FlexBuffersReader, ShortAndWideSignedArraysPreserveBounds) {
     *src.a = wide;
     std::string raw;
     flexbuffers::Writer<> wr(raw);
-    ASSERT_TRUE(encode_into(src, wr));
+    ASSERT_FALSE(dump(src, wr));
     I64 dst;
     EXPECT_FALSE(decode_document_into<flexbuffers::Reader<>>(dst, raw));
     EXPECT_EQ(*dst.a, wide);
@@ -229,7 +229,7 @@ TEST(FlexBuffersWriter, BinaryBlobRoundTrip) {
 
   std::string raw;
   flexbuffers::Writer<> w(raw);
-  ASSERT_TRUE(encode_into(src, w));
+  ASSERT_FALSE(dump(src, w));
 
   BlobDoc dst;
   const auto err = decode_document_into<flexbuffers::Reader<>>(dst, raw);
@@ -250,7 +250,7 @@ TEST(FlexBuffersWriter, ReserveLongTypedRecordsPreservesWireAndErrors) {
   const auto encode = []<class W>(const Rows& src) -> auto {
     std::string out;
     W writer(out);
-    (void)encode_into(src, writer);
+    (void)dump(src, writer);
     return std::pair{out, writer.error()};
   };
   for (const std::size_t count : {31u, 32u, 101u}) {

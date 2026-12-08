@@ -83,7 +83,7 @@ TEST(EncodeJson, EncodesTopLevelElement) {
   std::string output;
   json::CompactWriter writer{output};
 
-  ASSERT_TRUE(encode_into(value, writer));
+  ASSERT_FALSE(dump(value, writer));
   EXPECT_EQ(output, "42");
 }
 
@@ -96,7 +96,7 @@ TEST(EncodeJson, EncodesObjectSchema) {
   std::string output;
   json::CompactWriter writer{output};
 
-  ASSERT_TRUE(encode_into(user, writer));
+  ASSERT_FALSE(dump(user, writer));
   EXPECT_EQ(output, R"({"id":7,"name":"Alice","age":30})");
 }
 
@@ -153,7 +153,7 @@ TEST(EncodeJson, RecordCursorMatchesTokenWriterWithRaggedIntegerArrays) {
   }
   std::string specialized;
   json::CompactWriter writer{specialized};
-  ASSERT_TRUE(encode_into(rows, writer));
+  ASSERT_FALSE(dump(rows, writer));
   std::string generic;
   json::CompactWriter token_writer{generic};
   ASSERT_TRUE(hosq::detail::encode_native_value(rows.value(), token_writer));
@@ -167,7 +167,7 @@ TEST(EncodeJson, RecordIntegerArrayRetainsArrayDepthAndFailurePath) {
   *rows.value().front().ints = std::vector<std::int32_t>{1};
   std::string specialized;
   json::CompactWriter<2> writer{specialized};
-  EXPECT_FALSE(encode_into(rows, writer));
+  EXPECT_TRUE(dump(rows, writer));
   std::string generic;
   json::CompactWriter<2> token_writer{generic};
   EXPECT_FALSE(hosq::detail::encode_native_value(rows.value(), token_writer));
@@ -187,7 +187,7 @@ TEST(EncodeJson, RecordIntegerArrayRetainsInvalidStringAndFailurePath) {
 
   std::string specialized;
   json::CompactWriter writer{specialized};
-  EXPECT_FALSE(encode_into(rows, writer));
+  EXPECT_TRUE(dump(rows, writer));
   std::string generic;
   json::CompactWriter token_writer{generic};
   EXPECT_FALSE(hosq::detail::encode_native_value(rows.value(), token_writer));
@@ -211,7 +211,7 @@ TEST(EncodeJson, RecordArrayStillRunsCustomIntegerElementEncoder) {
   *rows.value()[0].ints = std::vector<std::int32_t>{1, 2};
   std::string output;
   json::CompactWriter writer{output};
-  ASSERT_TRUE(encode_into(rows, writer));
+  ASSERT_FALSE(dump(rows, writer));
   EXPECT_EQ(output, R"([{"ints":[42,42]}])");
 }
 
@@ -222,7 +222,7 @@ TEST(EncodeJson, RecordArraySnapshotsStringAliasedWithOutput) {
   *rows.value()[0].ints = std::vector<std::int32_t>{-1, 2};
   std::string& output = (*rows.value()[0].name);
   json::CompactWriter writer{output};
-  ASSERT_TRUE(encode_into(rows, writer));
+  ASSERT_FALSE(dump(rows, writer));
   EXPECT_EQ(output, R"(start[{"name":"start","ints":[-1,2]}])");
 }
 
@@ -262,7 +262,7 @@ TEST(EncodeJson, RecordWriterIntegerPairsKeepSignsAndDecimalWidths) {
   }
   std::string specialized;
   json::CompactWriter writer{specialized};
-  ASSERT_TRUE(encode_into(rows, writer));
+  ASSERT_FALSE(dump(rows, writer));
   std::string generic;
   json::CompactWriter token_writer{generic};
   ASSERT_TRUE(hosq::detail::encode_native_value(rows.value(), token_writer));

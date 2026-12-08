@@ -13,6 +13,8 @@ headers under `hosq/format/<format>/`, including the CLI reader in
 `hosq/format/cli/reader.hh`. The examples below use C++20.
 
 - [Quick start](#quick-start)
+- [Documentation](docs/index.html)
+- [Reading and editing a DOM](docs/dom.html)
 - [Design principles](docs/design-principles.md)
 - [Basic schemas](#basic-schemas)
 - [Common types](#common-types)
@@ -23,6 +25,9 @@ headers under `hosq/format/<format>/`, including the CLI reader in
 - [Advanced: custom pipelines](#advanced-custom-pipelines)
 - [Tests](#tests)
 - [Benchmarks](#benchmarks)
+
+To preview the HTML guides locally, open `docs/index.html`. For GitHub Pages,
+choose **Deploy from a branch**, branch `main`, and folder `/docs`.
 
 ## Quick start
 
@@ -362,94 +367,21 @@ error without heap fallback. Errors retain their code, byte offset and detail,
 but omit the reconstructed path. Output types and custom pipelines must
 also avoid allocation if the entire decode needs to be allocation-free.
 
-## Owned arbitrary JSON and pipeline access
+## Reading and editing a DOM
 
-Include `hosq/format/json/dom.hh` for two immutable, owned JSON representations:
-
-- `json::GenericDom<MaxDepth>` indexes each container's direct children and
-  their source ranges. Array indices address elements directly. Small objects
-  are searched linearly, and larger objects by binary search on decoded names.
-- `json::DeferredDom<MaxDepth>` stores values in source order on a tape. Each
-  entry records its source range and the position of the next sibling. Object
-  names are compared on demand, and an array lookup follows at most 31 sibling
-  links using a checkpoint every 32 elements.
-
-Both validate every value before accepting the input: JSON structure, literal
-and number grammar, string escapes, UTF-8, surrogate pairs, and decoded object
-key uniqueness. Duplicate keys, including `"x"` and `"\u0078"`, report
-`duplicate_member`, even in parts that are never accessed. Deferred validation
-uses temporary per-object key sets; these are discarded before lookup.
-Numbers retain their source spelling without conversion to a C++ numeric type.
+Parse into `hosq::Dom` to inspect a document without declaring a schema.
+The DOM owns the decoded values and supports in-place edits.
 
 ```cpp
-#include "hosq/hosq.hh"
-#include "hosq/format/json/dom.hh"
-
-hosq::json::GenericDom<> dom; // DeferredDom<> has the same access API.
-auto error = dom.assign(R"({"plugin":{"count":7,"text":"a\nb"}})");
-if (error) { /* handle invalid document */ }
-
-using Count = hosq::Elem<
-    hosq::scan::scalar | hosq::decode::integer<int> | hosq::store::assign,
-    hosq::encode::value>;
-Count count;
-error = dom["/plugin/count"].decode_into(count);
-if (!error) { assert(count.value() == 7); }
+hosq::Dom doc;
+if (auto error = hosq::parse<hosq::json::Reader<>>(doc, R"({"name":"Alice"})")) {
+  return 1;
+}
+doc["name"] = "Bob";
 ```
 
-Selection performs no type inference, numeric conversion, or string unescape.
-The supplied `Elem` or schema determines the pipeline, including custom steps
-and validation. The same selection can be decoded with different pipelines.
-For example, `decode::string_view` borrows the escaped body, whereas the ordinary
-`types::String` pipeline produces an owned, unescaped UTF-8 string.
-
-Paths use the [RFC 6901 JSON Pointer string form](https://www.rfc-editor.org/rfc/rfc6901.html):
-`""` selects the root, `/` an empty object key, `~0` escapes `~`, and `~1` escapes
-`/`. Arrays use zero-based indices without leading zeros. A numeric object key
-remains an object key. URI fragments (`#/...`) are not accepted.
-`selection.exists()` distinguishes missing values from present `null`.
-Decoding a missing selection reports `missing_required`; malformed pointer
-syntax reports `invalid_token`. Neither invokes the supplied pipeline.
-
-`assign` owns its input and requires one whole document; an error leaves the
-previous DOM unchanged. Copies and selections share immutable ownership. A
-selection remains valid after the DOM is destroyed or reassigned. `source()`
-returns the selected wire value, including quotes or container delimiters and
-excluding surrounding whitespace. Its `string_view`, and borrowed pipeline
-results, require at least one owning DOM or selection to remain alive.
-Extraction errors use offsets and paths within the owned DOM input; pass
-`DecodeOptions{.error_path = false}` to skip error-path reconstruction.
-
-To capture an arbitrary subtree inside a typed field, array, or mapping, compose
-the capture and storage steps:
-
-```cpp
-using Payload = hosq::Elem<
-    hosq::decode::json_dom<> | hosq::store::assign,
-    hosq::encode::json_dom>;
-// Substitute decode::json_deferred<> for deferred lookup.
-struct Document {
-  hosq::Entry<hosq::Key<"properties">, Payload> properties;
-};
-```
-
-Capture validates the entire selected subtree and owns its bytes; the outer
-`decode_document_into` checks the complete document. As with other pipelines,
-failed decoding may update element storage, so check the returned error.
-`encode::json_dom` replays JSON values through the Writer, preserving object
-order, scalar spellings, and value kinds. Writer formatting controls whitespace;
-the subtree is not encoded as a quoted string. This API supports JSON Readers
-and Writers only; other formats report `unsupported_type` rather than coercing
-JSON numbers or inventing representations for format-specific values.
-
-The default maximum container depth is 128, matching `json::Reader<>`.
-Specify `GenericDom<N>`, `DeferredDom<N>`, or the capture step's `<N>` to change
-it; an enclosing Reader may impose a stricter depth limit. Validation and lookup
-use iterative traversal. Both DOMs retain the input bytes. GenericDom also
-retains child ranges and decoded object names. DeferredDom retains one tape
-entry per value plus sparse array checkpoints. Input and index sizes are
-limited by available memory. The choice of decoding pipeline determines the
-numeric range when a selected value is converted.
+The [DOM guide](docs/dom.html) covers lookup, mutation, writing to another format
+and decoding a subtree into a typed schema.
 
 ## Error locations
 
@@ -517,7 +449,7 @@ called to interpret keys.
 ## Encoding with the format writers
 
 The common aliases already contain encoder pipelines. Assign their stored
-values, choose a writer, and call `encode_into`. This example writes
+values, choose a writer, and call `dump<Writer>(value, output)`. This example writes
 MessagePack and reads it back with the same schema:
 
 ```cpp
@@ -539,13 +471,12 @@ int main() {
   *user.id = 42;
   *user.name = "Ada";
   std::string output;
-  hosq::msgpack::Writer writer{output};
-  if (!hosq::encode_into(user, writer)) {
-    // Inspect writer.error(); discard partial output on failure.
+  if (auto error = hosq::dump<hosq::msgpack::Writer<>>(user, output)) {
+    // Discard partial output on failure.
     return 1;
   }
   User decoded;
-  const auto error = hosq::decode_document_into<hosq::msgpack::Reader<>>(
+  const auto error = hosq::parse<hosq::msgpack::Reader<>>(
       decoded, output);
   if (error) return 1;
   assert(*decoded.name == "Ada");
@@ -568,7 +499,10 @@ For token-by-token JSON, include `<hosq/format/json/simple_reader.hh>` for
 Each can be used independently. `json::Reader<>` and `json::Writer<>` select
 the optimized implementations.
 
-On an encoding failure, `writer.error().path` locates the child that failed.
+Like `parse`, `dump` returns a `hosq::Error` that tests true on failure.
+It constructs the writer on the supplied buffer. Start with an empty string for a standalone document.
+To use an existing writer, call `hosq::dump(value, writer)`.
+On an encoding failure, the returned error’s `path` locates the child that failed.
 Constant schema keys contribute `PathSegment::field(name)`. Tuples and ranges
 contribute zero-based `element(index)` segments. A mapping value uses
 `key(name, ordinal)` for an ordinary `std::string` or `std::string_view` key
@@ -586,9 +520,8 @@ struct Batch {
 Batch batch;
 *batch.labels = {"ok", std::string(1, static_cast<char>(0xff))};
 std::string output;
-hosq::msgpack::Writer writer{output};
-assert(!hosq::encode_into(batch, writer));
-const auto error = writer.error();
+const auto error = hosq::dump<hosq::msgpack::Writer<>>(batch, output);
+assert(error);
 assert(error.path == (hosq::ErrorPath{hosq::PathSegment::field("labels"),
                                      hosq::PathSegment::element(1)}));
 assert(hosq::format_encode_error(error) == R"($["labels"][1]: invalid UTF-8)");
@@ -779,8 +712,7 @@ int main() {
   assert(*record.name == "Ada");
   assert(*record.ok);
   std::string output;
-  msgpack::Writer writer{output};
-  if (!encode_into(record, writer)) return 1;
+  if (dump<msgpack::Writer<>>(record, output)) return 1;
 }
 ```
 
@@ -798,7 +730,7 @@ do the `decode_into` and `decode_document_into` convenience functions.
 
 ### Variant candidates
 
-`types::Variant<A, B>` tries candidates in declaration order and stores the
+`t::Variant<A, B>` tries candidates in declaration order and stores the
 first success in a `std::variant`. For objects with a discriminator such as
 `"type"`, validate the expected tag in each candidate’s field pipeline.
 A plain string field accepts any string.
@@ -813,11 +745,13 @@ rolled back. Ordinary fields require a non-matching pipeline. Use
 For example, the following schema selects a candidate for every input array.
 
 ```cpp
+namespace t = hosq::types;
+
 using Ones = Elem<
     scan::array | decode::collect<scan::scalar | decode::integer<int> | match::literal<1>>
     | store::assign, encode::value>;
-using Integers = types::Array<types::Int32>;
-types::Array<types::Variant<Ones, Integers>> choices;
+using Integers = t::Array<t::Int32>;
+t::Array<t::Variant<Ones, Integers>> choices;
 auto error = parse<json::SimpleReader>(choices, "[[1,1],[1,2]]");
 // choices->at(0).index() == 0 and choices->at(1).index() == 1
 ```
@@ -867,7 +801,7 @@ cmake --build build --target hosq_tests_cxx20
 ctest --test-dir build
 ```
 
-The [strict JSON corpus check](tests/json_corpus/README.md) runs pinned JSONTestSuite fixtures against both DOMs and independently parses numeric array output.
+The [strict JSON corpus check](tests/json_corpus/README.md) reads pinned JSONTestSuite fixtures with the JSON Reader and DOM capture pipeline and independently parses numeric array output.
 
 ### Supported formats and external verification
 
@@ -893,12 +827,13 @@ positions the reader before the first token of one document and starts a fresh
 anchor and tag-handle scope. The input buffer must stay alive during traversal.
 
 ```cpp
+namespace t = hosq::types;
 using Reader = hosq::yaml::Reader<>;
 Reader reader;
 Reader::state_type state;
 reader.reset_stream(state, "--- 10\n--- 20\n");
 while (reader.next_document(state)) {
-  hosq::types::Int<int> value;
+  t::Int<int> value;
   if (!reader.next_token(state)) return reader.error(state);
   if (auto err = hosq::Decoder<Reader>::decode_nested(value, reader, state))
     return err;
@@ -1055,9 +990,9 @@ variable or CMake cache path. The conformance shell sets it automatically.
 
 ## Benchmarks
 
-The [read and write benchmarks](bench/README.md) compare typed and dynamic
-documents across seven formats. The input, reader implementations and benchmark entry point for each case
-live together under [`bench/read/<format>/<case>/`](bench/read/).
+The [read and write benchmarks](docs/benchmarks/index.html) compare typed and dynamic
+documents across seven formats using five distinct schemas and seven controlled record profiles.
+The [suite guide](bench/README.md) describes the input fixtures, model types, validation and commands.
 
 ### Scalar codec boundary
 

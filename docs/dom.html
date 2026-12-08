@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reading and editing a DOM · HOSQ documentation</title>
+  <link rel="stylesheet" href="stylesheets/hosq.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <div class="mast-inner">
+      <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+      <a class="doc-link" href="index.html">Documentation</a>
+      <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <div class="shell">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="dom.html" aria-current="page">DOM guide</a></li>
+          <li><a href="api.html">Basic API and types</a></li>
+          <li><a href="pipelines.html">Pipeline reference</a></li>
+          <li><a href="benchmarks/index.html">Benchmarks</a></li>
+      </ul>
+    </nav>
+    <main id="content">
+<h1 id="reading-and-editing-a-dom">Reading and editing a DOM</h1>
+<p class="lead">Use <code>hosq::Dom</code> to inspect and edit documents whose shape is known only at runtime. It owns the decoded values, so the input buffer can go out of scope after parsing.</p>
+<h2 id="parse-edit-and-write">Parse, edit and write</h2>
+<p>This program reads JSON, appends a role to an array, sets a nested field and writes the result to standard output.</p>
+<figure class="listing">
+<figcaption><span>Edit a JSON document</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;iostream&gt;</span><span class="directive">
+#include</span> <span class="str">&lt;string&gt;</span><span class="directive">
+</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/json/reader.hh&gt;</span><span class="directive">
+#include</span> <span class="str">&lt;hosq/format/json/writer.hh&gt;</span><span class="directive">
+#include</span> <span class="str">&lt;hosq/hosq.hh&gt;</span><span class="directive">
+</span>
+<span class="type">int</span> <span class="fn">main</span>() {
+  hosq::<span class="type">Dom</span> doc;
+  <span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;hosq::json::<span class="type">Reader</span>&lt;&gt;&gt;(
+          doc, <span class="str">R"({"name":"Alice","roles":["reader"]})"</span>)) {
+    std::cerr &lt;&lt; error.detail &lt;&lt; <span class="str">'\n'</span>;
+    <span class="kw">return</span> <span class="num">1</span>;
+  }
+
+  doc[<span class="str">"roles"</span>].<span class="fn">push_back</span>(<span class="str">"editor"</span>);
+  doc[<span class="str">"profile"</span>][<span class="str">"active"</span>] = true;
+
+  std::<span class="type">string</span> output;
+  <span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">dump</span>&lt;hosq::json::<span class="type">Writer</span>&lt;&gt;&gt;(doc, output)) {
+    std::cerr &lt;&lt; error.detail &lt;&lt; <span class="str">'\n'</span>;
+    <span class="kw">return</span> <span class="num">1</span>;
+  }
+  std::cout &lt;&lt; output &lt;&lt; <span class="str">'\n'</span>;
+}
+</code></pre>
+</figure>
+<figure class="listing">
+<figcaption><span>Output</span><span class="language">JSON</span></figcaption>
+<pre tabindex="0"><code class="language-json">{<span class="key">"name"</span>:<span class="str">"Alice"</span>,<span class="key">"roles"</span>:[<span class="str">"reader"</span>,<span class="str">"editor"</span>],<span class="key">"profile"</span>:{<span class="key">"active"</span>:<span class="kw">true</span>}}
+</code></pre>
+</figure>
+<p><code>parse</code> checks one complete document and replaces the destination on success. To write a subtree, pass a <code>DomView</code> such as <code>doc.view()["profile"]</code> to <code>dump</code>. Pick a writer that supports the values and keys in that subtree. For example, CBOR and MessagePack can represent integer map keys. Writing those keys to JSON returns an encoding error.</p>
+<h2 id="look-up-values">Look up values</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="DOM lookups">
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Expression</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Is the member present, including an explicit null?</td>
+<td><code>doc["name"].exists()</code></td>
+</tr>
+<tr>
+<td>Is its value null?</td>
+<td><code>doc["name"].is&lt;hosq::DomKind::Null&gt;()</code></td>
+</tr>
+<tr>
+<td>What is the first role, as owned text?</td>
+<td><code>doc["roles"][0].as&lt;std::string&gt;()</code></td>
+</tr>
+<tr>
+<td>How many elements or members are there?</td>
+<td><code>doc["roles"].size()</code></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>A chained lookup returns an empty handle when a key is missing or an array index is out of range. Reading a missing key leaves the object untouched. <code>as&lt;T&gt;()</code> returns an optional, so the caller can handle a missing value or an incompatible type. For text, <code>as&lt;std::string_view&gt;()</code> borrows the bytes and <code>as&lt;std::string&gt;()</code> makes a copy.</p>
+<p>To iterate in document order, use <code>as&lt;hosq::DomKind::Array&gt;()</code> or <code>as&lt;hosq::DomKind::Object&gt;()</code>. Each object entry exposes a key and value. The key is a <code>DomView</code>, which also lets you inspect non-string keys.</p>
+<h2 id="build-a-document-and-keep-a-subtree">Build a document and keep a subtree</h2>
+<p>Start with <code>Dom::object()</code>, <code>Dom::array()</code> or <code>Dom::null()</code> for a root of a known kind. A default-constructed <code>Dom</code> is empty. On an object, writing through a missing key path creates its intermediate objects. Use <code>try_set</code> when the caller needs to detect a rejected write, such as an invalid UTF-8 string.</p>
+<figure class="listing">
+<figcaption><span>Clone a subtree</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp">hosq::<span class="type">Dom</span> doc = hosq::<span class="type">Dom</span>::<span class="fn">object</span>();
+doc[<span class="str">"profile"</span>][<span class="str">"name"</span>] = <span class="str">"Alice"</span>;
+doc.<span class="fn">ensure_array</span>(<span class="str">"roles"</span>).<span class="fn">push_back</span>(<span class="str">"reader"</span>);
+
+hosq::<span class="type">Dom</span> saved = doc[<span class="str">"profile"</span>].<span class="fn">clone</span>();
+doc[<span class="str">"profile"</span>][<span class="str">"name"</span>] = <span class="str">"Bob"</span>;
+<span class="comment">// saved["name"] still holds "Alice".
+</span></code></pre>
+</figure>
+<p>A <code>DomView</code> is a read-only handle and a <code>DomRef</code> permits edits. Both borrow the owning <code>Dom</code>. Use <code>clone()</code> when a subtree must survive replacement or destruction of its owner. After many erases or replacements, <code>compact()</code> rebuilds the document from its reachable nodes. Reacquire handles after compaction and reacquire borrowed string views after edits that may grow the underlying storage.</p>
+<h2 id="decode-a-subtree-into-a-schema">Decode a subtree into a schema</h2>
+<p>A <code>DomReader</code> feeds a subtree to the ordinary schema decoder. This example reads a typed profile directly from the edited document above.</p>
+<figure class="listing">
+<figcaption><span>Decode a profile</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="kw">namespace</span> t = hosq::types;
+
+<span class="kw">struct</span> <span class="type">Profile</span> {
+  hosq::<span class="type">Field</span>&lt;<span class="str">"name"</span>, t::<span class="type">String</span>&gt; name;
+};
+
+<span class="type">Profile</span> profile;
+<span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;hosq::<span class="type">DomReader</span>&gt;(profile, doc.<span class="fn">view</span>()[<span class="str">"profile"</span>])) {
+  std::cerr &lt;&lt; error.detail &lt;&lt; <span class="str">'\n'</span>;
+  <span class="kw">return</span> <span class="num">1</span>;
+}
+<span class="comment">// *profile.name holds "Bob".
+</span></code></pre>
+</figure>
+<p>You can also keep just one field dynamic inside a typed schema. Here <code>kind</code> is a required string and <code>payload</code> captures any supported value. Use <code>scan::object | decode::dom</code> when the field must hold an object. <code>decode::dom_with_depth&lt;N&gt;</code> sets a capture depth limit in place of the default 128.</p>
+<figure class="listing">
+<figcaption><span>Capture a dynamic field</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="kw">namespace</span> t = hosq::types;
+
+<span class="kw">using</span> <span class="type">Payload</span> = hosq::<span class="type">Elem</span>&lt;hosq::decode::dom | hosq::store::assign,
+                           hosq::encode::dom&gt;;
+
+<span class="kw">struct</span> <span class="type">Event</span> {
+  hosq::<span class="type">Field</span>&lt;<span class="str">"kind"</span>, t::<span class="type">String</span>&gt; kind;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"payload"</span>, <span class="type">Payload</span>&gt; payload;
+};
+</code></pre>
+</figure>
+<p><a href="benchmarks/index.html">Read and write benchmarks</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/include/hosq/dom.hh">Public DOM API</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/tests/test_generic_dom.cc">DOM examples in the test suite</a></p>
+    </main>
+    <aside class="outline"><nav aria-label="On this page">
+      <p class="nav-label">On this page</p>
+      <ul>
+        <li><a href="#parse-edit-and-write">Parse, edit and write</a></li>
+        <li><a href="#look-up-values">Look up values</a></li>
+        <li><a href="#build-a-document-and-keep-a-subtree">Build a document and keep a subtree</a></li>
+        <li><a href="#decode-a-subtree-into-a-schema">Decode a subtree into a schema</a></li>
+      </ul>
+    </nav></aside>
+  </div>
+</body>
+</html>

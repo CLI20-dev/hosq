@@ -145,7 +145,7 @@ TEST(CborWriter, RoundTripsRecordsLargeArraysAndBoundaries) {
 
   std::string out;
   cbor::Writer<> writer(out);
-  ASSERT_TRUE(encode_into(src, writer));
+  ASSERT_FALSE(dump(src, writer));
 
   types::Array<
       Elem<scan::object | decode::to<CborRecord> | store::assign, encode::value>>
@@ -492,12 +492,12 @@ void check_reserved_binary_rows() {
     Error a, b;
     {
       Native writer(actual);
-      EXPECT_EQ(bool(encode_into(doc, writer)), !invalid);
+      EXPECT_EQ(dump(doc, writer).is_ok(), !invalid);
       a = writer.error();
     }
     {
       Bounded writer(expected);
-      EXPECT_EQ(bool(encode_into(doc, writer)), !invalid);
+      EXPECT_EQ(dump(doc, writer).is_ok(), !invalid);
       b = writer.error();
     }
     EXPECT_EQ(actual, expected);

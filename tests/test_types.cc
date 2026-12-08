@@ -188,7 +188,7 @@ TEST(ScalarTypes, NativeNonFiniteFloatsAndSignedZeroKeepMeaning) {
     source.value() = expected;
     std::string encoded;
     msgpack::Writer writer(encoded);
-    ASSERT_TRUE(encode_into(source, writer));
+    ASSERT_FALSE(dump(source, writer));
     types::Float<float> result;
     ASSERT_TRUE(decode_into<msgpack::Reader<>>(result, encoded).is_ok());
     if (std::isnan(expected)) {
@@ -207,7 +207,7 @@ TEST(ScalarTypes, Float32JsonRoundTripRetainsItsExactValue) {
     source.value() = expected;
     std::string encoded;
     json::CompactWriter writer(encoded);
-    ASSERT_TRUE(encode_into(source, writer));
+    ASSERT_FALSE(dump(source, writer));
     auto check = [&]<class Reader>() -> auto {
       types::Float32 result;
       ASSERT_TRUE(decode_into<Reader>(result, encoded).is_ok()) << encoded;
@@ -259,7 +259,7 @@ TEST(ScalarTypes, TextUnescapesUnicodeSurrogatesAndEmbeddedNul) {
     EXPECT_EQ(value.value(), expected);
     std::string output;
     json::CompactWriter writer(output);
-    ASSERT_TRUE(encode_into(value, writer));
+    ASSERT_FALSE(dump(value, writer));
     types::String again;
     ASSERT_TRUE(decode_into<Reader>(again, output).is_ok());
     EXPECT_EQ(again.value(), expected);
@@ -274,7 +274,7 @@ TEST(ScalarTypes, TextDoesNotUnescapeTwice) {
     ASSERT_TRUE(decode_into<json::SimpleReader>(value, source).is_ok());
     std::string output;
     json::CompactWriter writer(output);
-    ASSERT_TRUE(encode_into(value, writer));
+    ASSERT_FALSE(dump(value, writer));
     EXPECT_EQ(output, source);
   }
 }
@@ -343,7 +343,7 @@ template <class Writer, class Reader>
 void typed_scalar_roundtrip(const TypedScalarRecord& source) {
   std::string output;
   Writer writer(output);
-  ASSERT_TRUE(encode_into(source, writer)) << writer.error().detail;
+  ASSERT_FALSE(dump(source, writer)) << writer.error().detail;
   TypedScalarRecord result;
   const auto status = decode_into<Reader>(result, output);
   ASSERT_TRUE(status.is_ok()) << to_string(status.code) << ": " << status.detail;

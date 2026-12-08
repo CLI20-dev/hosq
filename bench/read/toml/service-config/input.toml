@@ -1,0 +1,5 @@
+"service" = "catalog-api"
+"listen" = {"host" = "127.0.0.1", "port" = 8443, "encrypted" = true}
+"retry" = {"max_attempts" = 4, "backoff_ms" = 125}
+"enabled" = true
+"origins" = ["https://catalog.example.org", "https://preview.example.org"]

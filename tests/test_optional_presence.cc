@@ -20,7 +20,7 @@ template <class W, class T>
 auto wire(const T& value) -> std::string {
   std::string output;
   W writer(output);
-  EXPECT_TRUE(encode_into(value, writer)) << writer.error().detail;
+  EXPECT_FALSE(dump(value, writer)) << writer.error().detail;
   return output;
 }
 

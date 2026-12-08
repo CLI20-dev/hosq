@@ -195,14 +195,14 @@ void check_text_round_trips() {
   *original.value = "a\n日\\z";
   std::string source;
   SourceWriter source_writer(source);
-  ASSERT_TRUE(encode_into(original, source_writer));
+  ASSERT_FALSE(dump(original, source_writer));
   TextDocument<types::String> text;
   ASSERT_TRUE(decode_into<SourceReader>(text, source).is_ok());
   EXPECT_EQ(*text.value, *original.value);
   auto destination = [&]<class Reader, class Writer>() -> auto {
     std::string output;
     Writer writer(output);
-    ASSERT_TRUE(encode_into(text, writer)) << writer.error().detail;
+    ASSERT_FALSE(dump(text, writer)) << writer.error().detail;
     TextDocument<types::String> decoded;
     ASSERT_TRUE(decode_into<Reader>(decoded, output).is_ok());
     EXPECT_EQ(*decoded.value, *original.value);

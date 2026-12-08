@@ -222,6 +222,7 @@
               runHook preConfigure
               cmake -S bench -B build -G Ninja \
                 -DCMAKE_BUILD_TYPE=Release \
+                -DYYJSON_SOURCE=${yyjsonSrc}/src/yyjson.c \
                 -DHOSQ_BENCH_READ_DIR="$src/bench/read" \
                 -DHOSQ_BENCH_GLAZE_INCLUDE=${glazeFormatsSrc}/include
               runHook postConfigure

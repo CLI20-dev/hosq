@@ -63,7 +63,7 @@ TEST(TypeCodec, BsonBinarySubtypesRoundTripAndOwnPayload) {
     input.assign(input.size(), 'x');
     std::string output;
     bson::Writer writer(output);
-    ASSERT_TRUE(encode_into(decoded, writer)) << writer.error().detail;
+    ASSERT_FALSE(dump(decoded, writer)) << writer.error().detail;
     EXPECT_EQ(output, expected);
   }
 }
@@ -74,14 +74,14 @@ TEST(TypeCodec, BytesDoNotLoseBsonSubtypeWhenEncodingMessagePack) {
   bytes.value().subtype = 4;
   std::string output;
   msgpack::Writer writer(output);
-  EXPECT_FALSE(encode_into(bytes, writer));
+  EXPECT_TRUE(dump(bytes, writer));
   EXPECT_EQ(writer.error().code, ErrorCode::unsupported_type);
   EXPECT_TRUE(output.empty());
 
   bytes.value().subtype = 0;
   std::string generic;
   msgpack::Writer generic_writer(generic);
-  ASSERT_TRUE(encode_into(bytes, generic_writer));
+  ASSERT_FALSE(dump(bytes, generic_writer));
   EXPECT_EQ(generic, octets({0xc4, 2, 0, 255}));
   types::Bytes decoded;
   ASSERT_TRUE(decode_into<msgpack::Reader<>>(decoded, generic).is_ok());
@@ -93,12 +93,12 @@ TEST(TypeCodec, TextFormatsRejectBytes) {
   types::Bytes bytes;
   std::string json;
   json::CompactWriter json_writer(json);
-  EXPECT_FALSE(encode_into(bytes, json_writer));
+  EXPECT_TRUE(dump(bytes, json_writer));
   EXPECT_TRUE(json_writer.error().has_error());
   Document<types::Bytes> value;
   std::string toml;
   toml::Writer toml_writer(toml);
-  EXPECT_FALSE(encode_into(value, toml_writer));
+  EXPECT_TRUE(dump(value, toml_writer));
   EXPECT_EQ(toml_writer.error().code, ErrorCode::unsupported_type);
 }
 
@@ -169,7 +169,7 @@ TEST(TypeCodec, TomlTextResolvesStringsAcrossFormats) {
     EXPECT_EQ(*semantic.b, expected);
     std::string output;
     json::CompactWriter writer(output);
-    ASSERT_TRUE(encode_into(semantic, writer)) << writer.error().detail;
+    ASSERT_FALSE(dump(semantic, writer)) << writer.error().detail;
     Document<types::String> decoded;
     ASSERT_TRUE(decode_into<json::SimpleReader>(decoded, output).is_ok());
     EXPECT_EQ(*decoded.b, expected);
@@ -183,7 +183,7 @@ TEST(TypeCodec, JsonTextDoesNotDoubleEscapeInBinaryFormats) {
   EXPECT_EQ(original.value(), "a\n日\\b");
   std::string output;
   msgpack::Writer writer(output);
-  ASSERT_TRUE(encode_into(original, writer)) << writer.error().detail;
+  ASSERT_FALSE(dump(original, writer)) << writer.error().detail;
   types::String text;
   ASSERT_TRUE(decode_into<msgpack::Reader<>>(text, output).is_ok());
   EXPECT_EQ(text.value(), original.value());
@@ -195,7 +195,7 @@ TEST(TypeCodec, NativeScalarEncodingRespectsNumericAndRootLimits) {
   auto oversized = [&]<class W>() -> auto {
     std::string output;
     W writer(output);
-    EXPECT_FALSE(encode_into(document, writer));
+    EXPECT_TRUE(dump(document, writer));
     EXPECT_EQ(writer.error().code, ErrorCode::out_of_range);
   };
   oversized.template operator()<bson::Writer<>>();
@@ -204,7 +204,7 @@ TEST(TypeCodec, NativeScalarEncodingRespectsNumericAndRootLimits) {
     types::Int64 integer;
     std::string output;
     W writer(output);
-    EXPECT_FALSE(encode_into(integer, writer));
+    EXPECT_TRUE(dump(integer, writer));
     EXPECT_EQ(writer.error().code, ErrorCode::unsupported_type);
   };
   scalar_root.template operator()<bson::Writer<>>();
@@ -215,7 +215,7 @@ TEST(TypeCodec, NativeScalarEncodingRespectsNumericAndRootLimits) {
     number.value() = value;
     std::string output;
     json::CompactWriter writer(output);
-    EXPECT_FALSE(encode_into(number, writer));
+    EXPECT_TRUE(dump(number, writer));
     EXPECT_TRUE(writer.error().has_error());
   }
 }
@@ -227,7 +227,7 @@ TEST(TypeCodec, JsonFloat32RoundTripPreservesBinaryValue) {
     original.value() = value;
     std::string output;
     json::CompactWriter writer(output);
-    ASSERT_TRUE(encode_into(original, writer));
+    ASSERT_FALSE(dump(original, writer));
     types::Float32 decoded;
     ASSERT_TRUE(decode_into<json::SimpleReader>(decoded, output).is_ok())
         << output;
@@ -238,7 +238,7 @@ TEST(TypeCodec, JsonFloat32RoundTripPreservesBinaryValue) {
   exact.value() = 1.25L;
   std::string output;
   json::CompactWriter writer(output);
-  ASSERT_TRUE(encode_into(exact, writer));
+  ASSERT_FALSE(dump(exact, writer));
   types::Float<long double> decoded;
   ASSERT_TRUE(decode_into<json::SimpleReader>(decoded, output).is_ok());
   EXPECT_EQ(decoded.value(), exact.value());
@@ -248,7 +248,7 @@ TEST(TypeCodec, JsonFloat32RoundTripPreservesBinaryValue) {
     wider.value() = std::nextafter(1.0L, 2.0L);
     std::string rejected;
     json::CompactWriter reject_writer(rejected);
-    EXPECT_FALSE(encode_into(wider, reject_writer));
+    EXPECT_TRUE(dump(wider, reject_writer));
     EXPECT_TRUE(reject_writer.error().has_error());
   }
 }
@@ -264,7 +264,7 @@ TEST(TypeCodec, WiderFloatingRangeIsRejectedBeforeBinary64Conversion) {
       number.value() = value;
       std::string output;
       json::CompactWriter writer(output);
-      EXPECT_FALSE(encode_into(number, writer));
+      EXPECT_TRUE(dump(number, writer));
       EXPECT_TRUE(writer.error().has_error());
       auto check_native = [&]<class W>() -> auto {
         std::string encoded;
@@ -290,7 +290,7 @@ TEST(TypeCodec, NativeDocumentKeysMustBeText) {
   auto check = [&]<class W>() -> auto {
     std::string output;
     W writer(output);
-    EXPECT_FALSE(encode_into(value, writer));
+    EXPECT_TRUE(dump(value, writer));
     EXPECT_EQ(writer.error().code, ErrorCode::type_mismatch);
   };
   check.template operator()<bson::Writer<>>();
