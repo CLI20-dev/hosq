@@ -3231,9 +3231,9 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
   if (::hosq::detail::reader_error(reader, st)) return {};
 
   auto fallback = [&]() -> Dom {
-    auto data = std::make_shared<::hosq::detail::DomData>();
+    ::hosq::detail::DomData data;
     std::string scratch;
-    if (!::hosq::detail::append_dom_value(*data, reader, st, 0, max_depth,
+    if (!::hosq::detail::append_dom_value(data, reader, st, 0, max_depth,
                                           scratch))
       return {};
     return ::hosq::detail::DomInternalAccess::make(std::move(data));
@@ -3251,42 +3251,48 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
                                                   : std::size_t{0});
   if (eff_max_depth == 0) return fallback();
 
-  auto data = std::make_shared<::hosq::detail::DomData>();
+  ::hosq::detail::DomData data;
   const std::size_t remaining = static_cast<std::size_t>(st.end - st.pos);
   if (remaining >= 64) {
-    data->nodes.reserve(remaining / 8 + 16);
-    data->arena.reserve(remaining / 2);
+    data.nodes.reserve(remaining / 8 + 16);
+    data.arena.reserve(remaining / 2);
   }
 
   const char* p = st.pos;
   const char* const end = st.end;
 
+  auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
+                       std::uint64_t payload) {
+    const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
+    data.nodes.push_back({.kind = kind,
+                          .aux = aux,
+                          .next_sibling = next,
+                          .count = count,
+                          .payload = payload});
+  };
+
   auto parse_string = [&]<bool ShortHint>() -> bool {
     // Caller verified *p == '"'.
     ++p;
-    const std::size_t arena_off = data->arena.size();
+    const std::size_t arena_off = data.arena.size();
     const std::size_t plain =
         ::hosq::detail::string_codec::find_plain_prefix_simd<ShortHint>(
             p, static_cast<std::size_t>(end - p));
     if (p + plain < end && p[plain] == '"') [[likely]] {
-      if (plain != 0) data->arena.append(p, plain);
+      if (plain != 0) data.arena.append(p, plain);
       p += plain + 1;
-      data->nodes.push_back({.kind = DomKind::String,
-                             .subtree_size = 1,
-                             .count = static_cast<std::uint32_t>(plain),
-                             .payload = static_cast<std::uint64_t>(arena_off)});
+      push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(plain),
+                static_cast<std::uint64_t>(arena_off));
       return true;
     }
     const char* close = ::hosq::detail::string_codec::read_escaped_string<true>(
-        p, p + plain, end, data->arena);
+        p, p + plain, end, data.arena);
     if (!close) [[unlikely]]
       return false;
     p = close;
-    const std::size_t len = data->arena.size() - arena_off;
-    data->nodes.push_back({.kind = DomKind::String,
-                           .subtree_size = 1,
-                           .count = static_cast<std::uint32_t>(len),
-                           .payload = static_cast<std::uint64_t>(arena_off)});
+    const std::size_t len = data.arena.size() - arena_off;
+    push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(len),
+              static_cast<std::uint64_t>(arena_off));
     return true;
   };
 
@@ -3301,8 +3307,7 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
       ++p;
       if (p < end && static_cast<unsigned char>(*p - '0') <= 9) return false;
       if (p == end || (*p != '.' && *p != 'e' && *p != 'E')) [[likely]] {
-        data->nodes.push_back(
-            {.kind = DomKind::Int64, .subtree_size = 1, .payload = 0});
+        push_leaf(DomKind::Int64, 0, 0, 0);
         return true;
       }
     } else if (static_cast<unsigned char>(*p - '1') <= 8) {
@@ -3323,22 +3328,17 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
             if (acc <= static_cast<std::uint64_t>(
                            std::numeric_limits<std::int64_t>::max()) +
                            1ULL) [[likely]] {
-              data->nodes.push_back(
-                  {.kind = DomKind::Int64,
-                   .subtree_size = 1,
-                   .payload = static_cast<std::uint64_t>(0ULL - acc)});
+              push_leaf(DomKind::Int64, 0, 0,
+                        static_cast<std::uint64_t>(0ULL - acc));
               return true;
             }
           } else {
-            if (acc <= static_cast<std::uint64_t>(
-                           std::numeric_limits<std::int64_t>::max()))
-                [[likely]] {
-              data->nodes.push_back(
-                  {.kind = DomKind::Int64, .subtree_size = 1, .payload = acc});
-            } else {
-              data->nodes.push_back(
-                  {.kind = DomKind::Uint64, .subtree_size = 1, .payload = acc});
-            }
+            const auto kind =
+                acc <= static_cast<std::uint64_t>(
+                           std::numeric_limits<std::int64_t>::max())
+                    ? DomKind::Int64
+                    : DomKind::Uint64;
+            push_leaf(kind, 0, 0, acc);
             return true;
           }
         }
@@ -3346,9 +3346,7 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
         const auto res =
             ::hosq::detail::number_from_chars<double, true>(start, p, d);
         if (res.ec != std::errc{} || res.ptr != p) return false;
-        data->nodes.push_back({.kind = DomKind::Double,
-                               .subtree_size = 1,
-                               .payload = std::bit_cast<std::uint64_t>(d)});
+        push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
         return true;
       }
     } else {
@@ -3359,9 +3357,7 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
     const char* parsed_end = nullptr;
     if (Reader::try_read_binary64(start, end, d, parsed_end)) [[likely]] {
       p = parsed_end;
-      data->nodes.push_back({.kind = DomKind::Double,
-                             .subtree_size = 1,
-                             .payload = std::bit_cast<std::uint64_t>(d)});
+      push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
       return true;
     }
     return false;
@@ -3369,17 +3365,19 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
 
   auto parse_container = [&](auto&& self, bool is_object,
                              std::size_t depth) -> bool {
-    const std::size_t container_idx = data->nodes.size();
-    data->nodes.push_back(
-        {.kind = is_object ? DomKind::Object : DomKind::Array});
+    const auto container_idx = static_cast<std::uint32_t>(data.nodes.size());
+    data.nodes.push_back({.kind = is_object ? DomKind::Object : DomKind::Array});
+    std::uint32_t last = ::hosq::detail::kDomNullIdx;
     std::uint32_t count = 0;
 
     if (!Reader::skip_whitespace(p, end)) return false;
     const char close_ch = is_object ? '}' : ']';
     if (*p == close_ch) {
       ++p;
-      data->nodes[container_idx].count = 0;
-      data->nodes[container_idx].subtree_size = 1;
+      data.nodes[container_idx].count = 0;
+      data.nodes[container_idx].payload = ::hosq::detail::dom_pack_children(
+          ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+      data.nodes[container_idx].next_sibling = container_idx + 1;
       return true;
     }
 
@@ -3403,21 +3401,19 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
       if (c == 't') {
         if (end - p < 4 || std::memcmp(p, "true", 4) != 0) return false;
         p += 4;
-        data->nodes.push_back(
-            {.kind = DomKind::Bool, .aux = 1, .subtree_size = 1});
+        push_leaf(DomKind::Bool, 1, 0, 0);
         return true;
       }
       if (c == 'f') {
         if (end - p < 5 || std::memcmp(p, "false", 5) != 0) return false;
         p += 5;
-        data->nodes.push_back(
-            {.kind = DomKind::Bool, .aux = 0, .subtree_size = 1});
+        push_leaf(DomKind::Bool, 0, 0, 0);
         return true;
       }
       if (c == 'n') {
         if (end - p < 4 || std::memcmp(p, "null", 4) != 0) return false;
         p += 4;
-        data->nodes.push_back({.kind = DomKind::Null, .subtree_size = 1});
+        push_leaf(DomKind::Null, 0, 0, 0);
         return true;
       }
       return false;
@@ -3432,6 +3428,7 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
         ++p;
         if (!Reader::skip_whitespace(p, end)) return false;
       }
+      last = static_cast<std::uint32_t>(data.nodes.size());
       if (!parse_value()) return false;
       ++count;
       if (!Reader::skip_whitespace(p, end)) return false;
@@ -3447,15 +3444,19 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
       return false;
     }
 
-    data->nodes[container_idx].count = count;
-    data->nodes[container_idx].subtree_size =
-        static_cast<std::uint32_t>(data->nodes.size() - container_idx);
+    data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+    data.nodes[container_idx].count = count;
+    data.nodes[container_idx].payload =
+        ::hosq::detail::dom_pack_children(container_idx + 1, last);
+    data.nodes[container_idx].next_sibling =
+        static_cast<std::uint32_t>(data.nodes.size());
     return true;
   };
 
   if (!parse_container(parse_container, tok.type == TokenType::ObjectBegin, 0)) {
     return fallback();
   }
+  data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
 
   st.pos = p;
   st.expect = hosq::json::JsonFastExpect::comma_delimiter;

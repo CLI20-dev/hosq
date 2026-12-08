@@ -852,10 +852,9 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
           detail::store_be(p, static_cast<std::uint32_t>(n.count));
           p += 4;
         }
-        std::size_t pos = idx + 1;
-        for (std::uint32_t i = 0; i < n.count; ++i) {
+        for (std::uint32_t pos = ::hosq::detail::dom_first_child(n);
+             pos != ::hosq::detail::kDomNullIdx; pos = nodes[pos].next_sibling) {
           if (!self(self, pos, cur_depth + 1, p)) return false;
-          pos += nodes[pos].subtree_size;
         }
         return true;
       }
@@ -873,13 +872,17 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
           detail::store_be(p, static_cast<std::uint32_t>(n.count));
           p += 4;
         }
-        std::size_t pos = idx + 1;
-        for (std::uint32_t i = 0; i < n.count; ++i) {
-          const auto key = ::hosq::detail::dom_string_at(arena, nodes[pos]);
-          put_str(p, key.data(), key.size());
-          const std::size_t val_pos = pos + 1;
-          if (!self(self, val_pos, cur_depth + 1, p)) return false;
-          pos = val_pos + nodes[val_pos].subtree_size;
+        for (std::uint32_t k = ::hosq::detail::dom_first_child(n);
+             k != ::hosq::detail::kDomNullIdx;) {
+          const std::uint32_t v = nodes[k].next_sibling;
+          if (nodes[k].kind == DomKind::String) [[likely]] {
+            const auto key = ::hosq::detail::dom_string_at(arena, nodes[k]);
+            put_str(p, key.data(), key.size());
+          } else if (!self(self, k, cur_depth + 1, p)) {
+            return false;
+          }
+          if (!self(self, v, cur_depth + 1, p)) return false;
+          k = nodes[v].next_sibling;
         }
         return true;
       }
@@ -888,7 +891,7 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
     }
   };
 
-  if (!emit(emit, 0, depth_, cur)) {
+  if (!emit(emit, ::hosq::detail::DomInternalAccess::root(dom), depth_, cur)) {
     output_.resize(start);
     return ::hosq::detail::encode_dom_node(dom, *this);
   }
