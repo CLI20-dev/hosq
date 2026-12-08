@@ -1233,8 +1233,9 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
         buf.cur += 2;
         return true;
       }
-      std::size_t pos = idx + 1;
-      for (std::uint32_t i = 0; i < n.count; ++i) {
+      for (std::uint32_t pos = ::hosq::detail::dom_first_child(n), i = 0;
+           pos != ::hosq::detail::kDomNullIdx;
+           pos = nodes[pos].next_sibling, ++i) {
         if (i > 0 || cur_depth > 0) {
           buf.ensure(1);
           *buf.cur++ = '\n';
@@ -1252,7 +1253,6 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
           buf.cur += 2;
           if (!emit_scalar(elem)) return false;
         }
-        pos += elem.subtree_size;
       }
       return true;
     }
@@ -1267,14 +1267,17 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
         buf.cur += 2;
         return true;
       }
-      std::size_t pos = idx + 1;
-      for (std::uint32_t i = 0; i < n.count; ++i) {
+      for (std::uint32_t k = ::hosq::detail::dom_first_child(n), i = 0;
+           k != ::hosq::detail::kDomNullIdx; ++i) {
         if (i > 0 || cur_depth > 0) {
           buf.ensure(1);
           *buf.cur++ = '\n';
           buf.put_indent(indent);
         }
-        const auto key = ::hosq::detail::dom_string_at(arena, nodes[pos]);
+        const std::uint32_t v = nodes[k].next_sibling;
+        if (nodes[k].kind != DomKind::String) [[unlikely]]
+          return false;
+        const auto key = ::hosq::detail::dom_string_at(arena, nodes[k]);
         if (is_safe_plain_key(key)) {
           buf.ensure(key.size() + 2);
           std::memcpy(buf.cur, key.data(), key.size());
@@ -1284,22 +1287,21 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
         }
         buf.ensure(2);
         *buf.cur++ = ':';
-        const std::size_t val_pos = pos + 1;
-        const auto& val = nodes[val_pos];
+        const auto& val = nodes[v];
         if (val.kind == DomKind::Array || val.kind == DomKind::Object) {
-          if (!self(self, val_pos, cur_depth + 1, indent + 2)) return false;
+          if (!self(self, v, cur_depth + 1, indent + 2)) return false;
         } else {
           *buf.cur++ = ' ';
           if (!emit_scalar(val)) return false;
         }
-        pos = val_pos + val.subtree_size;
+        k = nodes[v].next_sibling;
       }
       return true;
     }
     return emit_scalar(n);
   };
 
-  if (!emit(emit, 0, 0, 0)) {
+  if (!emit(emit, ::hosq::detail::DomInternalAccess::root(dom), 0, 0)) {
     this->output_.resize(start);
     return ::hosq::detail::encode_dom_node(dom, *this);
   }

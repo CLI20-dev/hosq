@@ -1419,9 +1419,9 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
   if (s.failure) return {};
 
   auto fallback = [&]() -> Dom {
-    auto data = std::make_shared<::hosq::detail::DomData>();
+    ::hosq::detail::DomData data;
     std::string scratch;
-    if (!::hosq::detail::append_dom_value(*data, reader, s, 0, max_depth,
+    if (!::hosq::detail::append_dom_value(data, reader, s, 0, max_depth,
                                           scratch))
       return {};
     return ::hosq::detail::DomInternalAccess::make(std::move(data));
@@ -1443,19 +1443,26 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
   const auto* base = ::hosq::detail::byte_data(s.input.data());
   const std::size_t size = s.input.size();
 
-  auto data = std::make_shared<::hosq::detail::DomData>();
+  ::hosq::detail::DomData data;
   if (size >= 64) {
-    data->nodes.reserve(size / 6 + 16);
-    data->arena.reserve(size);
+    data.nodes.reserve(size / 6 + 16);
+    data.arena.reserve(size);
   }
+
+  auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
+                       std::uint64_t payload) {
+    const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
+    data.nodes.push_back({.kind = kind,
+                          .aux = aux,
+                          .next_sibling = next,
+                          .count = count,
+                          .payload = payload});
+  };
 
   auto push_valid_str = [&](std::string_view sv) -> bool {
     if (!::hosq::detail::valid_binary_owned_utf8(sv)) return false;
-    const auto off = data->append_bytes(sv.data(), sv.size());
-    data->nodes.push_back({.kind = DomKind::String,
-                           .subtree_size = 1,
-                           .count = static_cast<std::uint32_t>(sv.size()),
-                           .payload = off});
+    const auto off = data.append_bytes(sv.data(), sv.size());
+    push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(sv.size()), off);
     return true;
   };
 
@@ -1466,33 +1473,26 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
     if (pos > size || parent_w > size - pos) return false;
     switch (ftype) {
       case 0:
-        data->nodes.push_back({.kind = DomKind::Null, .subtree_size = 1});
+        push_leaf(DomKind::Null, 0, 0, 0);
         return true;
       case 1: {
         const auto v = flexbuffers::detail::load_le_i(base + pos, parent_w);
-        data->nodes.push_back({.kind = DomKind::Int64,
-                               .subtree_size = 1,
-                               .payload = std::bit_cast<std::uint64_t>(v)});
+        push_leaf(DomKind::Int64, 0, 0, std::bit_cast<std::uint64_t>(v));
         return true;
       }
       case 2: {
         const auto v = flexbuffers::detail::load_le_u(base + pos, parent_w);
-        if (v <= static_cast<std::uint64_t>(
-                     std::numeric_limits<std::int64_t>::max())) {
-          data->nodes.push_back(
-              {.kind = DomKind::Int64, .subtree_size = 1, .payload = v});
-        } else {
-          data->nodes.push_back(
-              {.kind = DomKind::Uint64, .subtree_size = 1, .payload = v});
-        }
+        const auto kind = v <= static_cast<std::uint64_t>(
+                                   std::numeric_limits<std::int64_t>::max())
+                              ? DomKind::Int64
+                              : DomKind::Uint64;
+        push_leaf(kind, 0, 0, v);
         return true;
       }
       case 3: {
         if (parent_w != 4 && parent_w != 8) return false;
         const double d = flexbuffers::detail::load_le_f(base + pos, parent_w);
-        data->nodes.push_back({.kind = DomKind::Double,
-                               .subtree_size = 1,
-                               .payload = std::bit_cast<std::uint64_t>(d)});
+        push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
         return true;
       }
       case 4: {
@@ -1519,26 +1519,19 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
           return false;
         if (ftype == 6) {
           const auto v = flexbuffers::detail::load_le_i(base + target, child_w);
-          data->nodes.push_back({.kind = DomKind::Int64,
-                                 .subtree_size = 1,
-                                 .payload = std::bit_cast<std::uint64_t>(v)});
+          push_leaf(DomKind::Int64, 0, 0, std::bit_cast<std::uint64_t>(v));
         } else if (ftype == 7) {
           const auto v = flexbuffers::detail::load_le_u(base + target, child_w);
-          if (v <= static_cast<std::uint64_t>(
-                       std::numeric_limits<std::int64_t>::max())) {
-            data->nodes.push_back(
-                {.kind = DomKind::Int64, .subtree_size = 1, .payload = v});
-          } else {
-            data->nodes.push_back(
-                {.kind = DomKind::Uint64, .subtree_size = 1, .payload = v});
-          }
+          const auto kind = v <= static_cast<std::uint64_t>(
+                                     std::numeric_limits<std::int64_t>::max())
+                                ? DomKind::Int64
+                                : DomKind::Uint64;
+          push_leaf(kind, 0, 0, v);
         } else {
           if (child_w != 4 && child_w != 8) return false;
           const double d =
               flexbuffers::detail::load_le_f(base + target, child_w);
-          data->nodes.push_back({.kind = DomKind::Double,
-                                 .subtree_size = 1,
-                                 .payload = std::bit_cast<std::uint64_t>(d)});
+          push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
         }
         return true;
       }
@@ -1564,8 +1557,15 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
         if (len > std::numeric_limits<std::uint32_t>::max()) return false;
         if (len > (size - mpos) / (child_w + 1)) return false;
         if (keys_pos > size || len > (size - keys_pos) / kw) return false;
-        const std::size_t cidx = data->nodes.size();
-        data->nodes.push_back({.kind = DomKind::Object});
+        const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
+        data.nodes.push_back({.kind = DomKind::Object});
+        if (len == 0) {
+          data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
+              ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+          data.nodes[cidx].next_sibling = cidx + 1;
+          return true;
+        }
+        std::uint32_t last = ::hosq::detail::kDomNullIdx;
         const std::size_t types_base = mpos + len * child_w;
         for (std::size_t i = 0; i < len; ++i) {
           std::size_t kpos = 0;
@@ -1575,13 +1575,17 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
               !flexbuffers::detail::cstring_view(base, kpos, size, ksv))
             return false;
           if (!push_valid_str(ksv)) return false;
+          last = static_cast<std::uint32_t>(data.nodes.size());
           if (!self(self, mpos + i * child_w, child_w, base[types_base + i],
                     depth + 1))
             return false;
         }
-        data->nodes[cidx].count = static_cast<std::uint32_t>(len);
-        data->nodes[cidx].subtree_size =
-            static_cast<std::uint32_t>(data->nodes.size() - cidx);
+        data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+        data.nodes[cidx].count = static_cast<std::uint32_t>(len);
+        data.nodes[cidx].payload =
+            ::hosq::detail::dom_pack_children(cidx + 1, last);
+        data.nodes[cidx].next_sibling =
+            static_cast<std::uint32_t>(data.nodes.size());
         return true;
       }
       case 10: {  // Vector
@@ -1595,17 +1599,28 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
             flexbuffers::detail::load_le_u(base + vpos - child_w, child_w);
         if (len > std::numeric_limits<std::uint32_t>::max()) return false;
         if (len > (size - vpos) / (child_w + 1)) return false;
-        const std::size_t cidx = data->nodes.size();
-        data->nodes.push_back({.kind = DomKind::Array});
+        const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
+        data.nodes.push_back({.kind = DomKind::Array});
+        if (len == 0) {
+          data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
+              ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+          data.nodes[cidx].next_sibling = cidx + 1;
+          return true;
+        }
+        std::uint32_t last = ::hosq::detail::kDomNullIdx;
         const std::size_t types_base = vpos + len * child_w;
         for (std::size_t i = 0; i < len; ++i) {
+          last = static_cast<std::uint32_t>(data.nodes.size());
           if (!self(self, vpos + i * child_w, child_w, base[types_base + i],
                     depth + 1))
             return false;
         }
-        data->nodes[cidx].count = static_cast<std::uint32_t>(len);
-        data->nodes[cidx].subtree_size =
-            static_cast<std::uint32_t>(data->nodes.size() - cidx);
+        data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+        data.nodes[cidx].count = static_cast<std::uint32_t>(len);
+        data.nodes[cidx].payload =
+            ::hosq::detail::dom_pack_children(cidx + 1, last);
+        data.nodes[cidx].next_sibling =
+            static_cast<std::uint32_t>(data.nodes.size());
         return true;
       }
       case 25: {  // Blob
@@ -1618,18 +1633,13 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
         if (len > size - bpos || len > std::numeric_limits<std::uint32_t>::max())
           return false;
         const auto off =
-            data->append_bytes(base + bpos, static_cast<std::size_t>(len));
-        data->nodes.push_back({.kind = DomKind::Binary,
-                               .subtree_size = 1,
-                               .count = static_cast<std::uint32_t>(len),
-                               .payload = off});
+            data.append_bytes(base + bpos, static_cast<std::size_t>(len));
+        push_leaf(DomKind::Binary, 0, static_cast<std::uint32_t>(len), off);
         return true;
       }
       case 26: {  // Bool
         const bool b = flexbuffers::detail::load_le_u(base + pos, parent_w) != 0;
-        data->nodes.push_back({.kind = DomKind::Bool,
-                               .aux = static_cast<std::uint8_t>(b ? 1 : 0),
-                               .subtree_size = 1});
+        push_leaf(DomKind::Bool, static_cast<std::uint8_t>(b ? 1 : 0), 0, 0);
         return true;
       }
       default:
@@ -1638,8 +1648,8 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
   };
 
   // Decode the already-opened root container from root_frame.
-  const std::size_t cidx = data->nodes.size();
-  data->nodes.push_back({.kind = is_obj ? DomKind::Object : DomKind::Array});
+  const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
+  data.nodes.push_back({.kind = is_obj ? DomKind::Object : DomKind::Array});
   if (root_frame.len > std::numeric_limits<std::uint32_t>::max())
     return fallback();
   const std::size_t types_base =
@@ -1648,28 +1658,36 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
       (types_base > size || root_frame.len > size - types_base))
     return fallback();
 
-  for (std::size_t i = 0; i < root_frame.len; ++i) {
-    if (is_obj) {
-      std::size_t kpos = 0;
-      std::string_view ksv;
-      if (!flexbuffers::detail::indirect(
-              base, root_frame.keys_pos + i * root_frame.keys_width,
-              root_frame.keys_width, size, kpos) ||
-          !flexbuffers::detail::cstring_view(base, kpos, size, ksv))
+  if (root_frame.len == 0) {
+    data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
+        ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+  } else {
+    std::uint32_t last = ::hosq::detail::kDomNullIdx;
+    for (std::size_t i = 0; i < root_frame.len; ++i) {
+      const std::uint8_t packed = root_frame.fixed_type != 0
+                                      ? root_frame.fixed_type
+                                      : base[types_base + i];
+      if (is_obj) {
+        std::size_t kpos = 0;
+        std::string_view ksv;
+        if (!flexbuffers::detail::indirect(
+                base, root_frame.keys_pos + i * root_frame.keys_width,
+                root_frame.keys_width, size, kpos) ||
+            !flexbuffers::detail::cstring_view(base, kpos, size, ksv))
+          return fallback();
+        if (!push_valid_str(ksv)) return fallback();
+      }
+      last = static_cast<std::uint32_t>(data.nodes.size());
+      if (!decode_value(decode_value,
+                        root_frame.data_pos + i * root_frame.elem_width,
+                        root_frame.elem_width, packed, 1))
         return fallback();
-      if (!push_valid_str(ksv)) return fallback();
     }
-    const std::uint8_t packed = root_frame.fixed_type != 0
-                                    ? root_frame.fixed_type
-                                    : base[types_base + i];
-    if (!decode_value(decode_value,
-                      root_frame.data_pos + i * root_frame.elem_width,
-                      root_frame.elem_width, packed, 1))
-      return fallback();
+    data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+    data.nodes[cidx].count = static_cast<std::uint32_t>(root_frame.len);
+    data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(cidx + 1, last);
   }
-  data->nodes[cidx].count = static_cast<std::uint32_t>(root_frame.len);
-  data->nodes[cidx].subtree_size =
-      static_cast<std::uint32_t>(data->nodes.size() - cidx);
+  data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
 
   const std::size_t end_pos = root_frame.data_pos;
   s.flex_frames.pop_back();

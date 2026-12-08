@@ -1763,9 +1763,9 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
   if (s.failure) return {};
 
   auto fallback = [&]() -> Dom {
-    auto data = std::make_shared<::hosq::detail::DomData>();
+    ::hosq::detail::DomData data;
     std::string scratch;
-    if (!::hosq::detail::append_dom_value(*data, reader, s, 0, max_depth,
+    if (!::hosq::detail::append_dom_value(data, reader, s, 0, max_depth,
                                           scratch))
       return {};
     return ::hosq::detail::DomInternalAccess::make(std::move(data));
@@ -1790,81 +1790,62 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
   const auto* p = base + s.pos;
   const auto* const end = base + s.input.size();
 
-  auto data = std::make_shared<::hosq::detail::DomData>();
+  ::hosq::detail::DomData data;
   const std::size_t remaining = static_cast<std::size_t>(end - p);
   if (remaining >= 64) {
-    data->nodes.reserve(remaining / 4 + 16);
-    data->arena.reserve(remaining);
+    data.nodes.reserve(remaining / 4 + 16);
+    data.arena.reserve(remaining);
   }
+
+  auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
+                       std::uint64_t payload) {
+    const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
+    data.nodes.push_back({.kind = kind,
+                          .aux = aux,
+                          .next_sibling = next,
+                          .count = count,
+                          .payload = payload});
+  };
 
   auto push_str = [&](std::uint32_t len) -> bool {
     if (len > static_cast<std::size_t>(end - p)) return false;
     const std::string_view sv(reinterpret_cast<const char*>(p), len);
     if (!::hosq::detail::valid_binary_owned_utf8(sv)) return false;
-    const auto off = data->append_bytes(sv.data(), sv.size());
+    const auto off = data.append_bytes(sv.data(), sv.size());
     p += len;
-    data->nodes.push_back({.kind = DomKind::String,
-                           .subtree_size = 1,
-                           .count = len,
-                           .payload = off});
+    push_leaf(DomKind::String, 0, len, off);
     return true;
   };
 
   auto push_bin = [&](std::uint32_t len) -> bool {
     if (len > static_cast<std::size_t>(end - p)) return false;
-    const auto off = data->append_bytes(p, len);
+    const auto off = data.append_bytes(p, len);
     p += len;
-    data->nodes.push_back({.kind = DomKind::Binary,
-                           .subtree_size = 1,
-                           .count = len,
-                           .payload = off});
+    push_leaf(DomKind::Binary, 0, len, off);
     return true;
-  };
-
-  auto parse_key = [&]() -> bool {
-    if (p >= end) return false;
-    const unsigned b = *p++;
-    if ((b & 0xe0u) == 0xa0u) [[likely]]
-      return push_str(b & 0x1fu);
-    if (b == 0xd9u) {
-      if (end - p < 1) return false;
-      return push_str(*p++);
-    }
-    if (b == 0xdau) {
-      if (end - p < 2) return false;
-      const auto len =
-          ::hosq::detail::wire_integer::load<std::uint16_t>(p, false);
-      p += 2;
-      return push_str(len);
-    }
-    if (b == 0xdbu) {
-      if (end - p < 4) return false;
-      const auto len =
-          ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
-      p += 4;
-      return push_str(len);
-    }
-    return false;
   };
 
   auto parse_container = [&](auto&& self, bool obj, std::uint32_t count,
                              std::size_t depth) -> bool {
-    const std::size_t cidx = data->nodes.size();
-    data->nodes.push_back({.kind = obj ? DomKind::Object : DomKind::Array});
+    const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
+    data.nodes.push_back({.kind = obj ? DomKind::Object : DomKind::Array});
+    if (count == 0) {
+      data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
+          ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+      data.nodes[cidx].next_sibling = cidx + 1;
+      return true;
+    }
 
     auto parse_val = [&]() -> bool {
       if (p >= end) return false;
       const unsigned b = *p++;
       if (b <= 0x7fu) {
-        data->nodes.push_back(
-            {.kind = DomKind::Int64, .subtree_size = 1, .payload = b});
+        push_leaf(DomKind::Int64, 0, 0, b);
         return true;
       }
       if (b >= 0xe0u) {
         const auto v = static_cast<std::int64_t>(static_cast<std::int8_t>(b));
-        data->nodes.push_back({.kind = DomKind::Int64,
-                               .subtree_size = 1,
-                               .payload = std::bit_cast<std::uint64_t>(v)});
+        push_leaf(DomKind::Int64, 0, 0, std::bit_cast<std::uint64_t>(v));
         return true;
       }
       if ((b & 0xe0u) == 0xa0u) return push_str(b & 0x1fu);
@@ -1880,15 +1861,13 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
       }
       switch (b) {
         case 0xc0u:
-          data->nodes.push_back({.kind = DomKind::Null, .subtree_size = 1});
+          push_leaf(DomKind::Null, 0, 0, 0);
           return true;
         case 0xc2u:
-          data->nodes.push_back(
-              {.kind = DomKind::Bool, .aux = 0, .subtree_size = 1});
+          push_leaf(DomKind::Bool, 0, 0, 0);
           return true;
         case 0xc3u:
-          data->nodes.push_back(
-              {.kind = DomKind::Bool, .aux = 1, .subtree_size = 1});
+          push_leaf(DomKind::Bool, 1, 0, 0);
           return true;
         case 0xc4u:
           if (end - p < 1) return false;
@@ -1913,9 +1892,7 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
               ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
           p += 4;
           const double d = static_cast<double>(std::bit_cast<float>(bits));
-          data->nodes.push_back({.kind = DomKind::Double,
-                                 .subtree_size = 1,
-                                 .payload = std::bit_cast<std::uint64_t>(d)});
+          push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
           return true;
         }
         case 0xcbu: {
@@ -1923,22 +1900,19 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
           const auto bits =
               ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
           p += 8;
-          data->nodes.push_back(
-              {.kind = DomKind::Double, .subtree_size = 1, .payload = bits});
+          push_leaf(DomKind::Double, 0, 0, bits);
           return true;
         }
         case 0xccu:
           if (end - p < 1) return false;
-          data->nodes.push_back(
-              {.kind = DomKind::Int64, .subtree_size = 1, .payload = *p++});
+          push_leaf(DomKind::Int64, 0, 0, *p++);
           return true;
         case 0xcdu: {
           if (end - p < 2) return false;
           const auto v =
               ::hosq::detail::wire_integer::load<std::uint16_t>(p, false);
           p += 2;
-          data->nodes.push_back(
-              {.kind = DomKind::Int64, .subtree_size = 1, .payload = v});
+          push_leaf(DomKind::Int64, 0, 0, v);
           return true;
         }
         case 0xceu: {
@@ -1946,8 +1920,7 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
           const auto v =
               ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
           p += 4;
-          data->nodes.push_back(
-              {.kind = DomKind::Int64, .subtree_size = 1, .payload = v});
+          push_leaf(DomKind::Int64, 0, 0, v);
           return true;
         }
         case 0xcfu: {
@@ -1955,23 +1928,18 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
           const auto v =
               ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
           p += 8;
-          if (v <= static_cast<std::uint64_t>(
-                       std::numeric_limits<std::int64_t>::max())) {
-            data->nodes.push_back(
-                {.kind = DomKind::Int64, .subtree_size = 1, .payload = v});
-          } else {
-            data->nodes.push_back(
-                {.kind = DomKind::Uint64, .subtree_size = 1, .payload = v});
-          }
+          const auto kind = v <= static_cast<std::uint64_t>(
+                                     std::numeric_limits<std::int64_t>::max())
+                                ? DomKind::Int64
+                                : DomKind::Uint64;
+          push_leaf(kind, 0, 0, v);
           return true;
         }
         case 0xd0u: {
           if (end - p < 1) return false;
           const auto v =
               static_cast<std::int64_t>(static_cast<std::int8_t>(*p++));
-          data->nodes.push_back({.kind = DomKind::Int64,
-                                 .subtree_size = 1,
-                                 .payload = std::bit_cast<std::uint64_t>(v)});
+          push_leaf(DomKind::Int64, 0, 0, std::bit_cast<std::uint64_t>(v));
           return true;
         }
         case 0xd1u: {
@@ -1979,9 +1947,7 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
           const auto v = static_cast<std::int64_t>(static_cast<std::int16_t>(
               ::hosq::detail::wire_integer::load<std::uint16_t>(p, false)));
           p += 2;
-          data->nodes.push_back({.kind = DomKind::Int64,
-                                 .subtree_size = 1,
-                                 .payload = std::bit_cast<std::uint64_t>(v)});
+          push_leaf(DomKind::Int64, 0, 0, std::bit_cast<std::uint64_t>(v));
           return true;
         }
         case 0xd2u: {
@@ -1989,9 +1955,7 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
           const auto v = static_cast<std::int64_t>(static_cast<std::int32_t>(
               ::hosq::detail::wire_integer::load<std::uint32_t>(p, false)));
           p += 4;
-          data->nodes.push_back({.kind = DomKind::Int64,
-                                 .subtree_size = 1,
-                                 .payload = std::bit_cast<std::uint64_t>(v)});
+          push_leaf(DomKind::Int64, 0, 0, std::bit_cast<std::uint64_t>(v));
           return true;
         }
         case 0xd3u: {
@@ -1999,8 +1963,7 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
           const auto v =
               ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
           p += 8;
-          data->nodes.push_back(
-              {.kind = DomKind::Int64, .subtree_size = 1, .payload = v});
+          push_leaf(DomKind::Int64, 0, 0, v);
           return true;
         }
         case 0xd9u:
@@ -2053,20 +2016,32 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
       }
     };
 
+    std::uint32_t last = ::hosq::detail::kDomNullIdx;
     for (std::uint32_t i = 0; i < count; ++i) {
-      if (obj && !parse_key()) return false;
+      if (obj) {
+        if (p >= end) return false;
+        if ((*p & 0xe0u) == 0xa0u) [[likely]] {
+          if (!push_str(*p++ & 0x1fu)) return false;
+        } else if (!parse_val()) {
+          return false;
+        }
+      }
+      last = static_cast<std::uint32_t>(data.nodes.size());
       if (!parse_val()) return false;
     }
 
-    data->nodes[cidx].count = count;
-    data->nodes[cidx].subtree_size =
-        static_cast<std::uint32_t>(data->nodes.size() - cidx);
+    data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+    data.nodes[cidx].count = count;
+    data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(cidx + 1, last);
+    data.nodes[cidx].next_sibling =
+        static_cast<std::uint32_t>(data.nodes.size());
     return true;
   };
 
   if (!parse_container(parse_container, is_obj,
                        static_cast<std::uint32_t>(root_count), 0))
     return fallback();
+  data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
 
   s.pos = static_cast<std::size_t>(p - base);
   s.frames.pop_back();
