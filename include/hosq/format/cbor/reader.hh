@@ -29,6 +29,7 @@
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
 #include "hosq/pipeline/detail/typed_pipeline_traits.hh"
+#include "hosq/pipeline/dom.hh"
 #include "hosq/pipeline/scan.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/typed_decode.hh"
@@ -247,6 +248,35 @@ struct DecodeSkipValue<cbor::Reader<N, StorageMode>> {
   template <class T, TryPhase Phase>
   auto operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const
       -> void;
+};
+
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeDom<cbor::Reader<N, StorageMode>> {
+  using Reader = cbor::Reader<N, StorageMode>;
+
+  template <class T, TryPhase Phase>
+  auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
+                  std::size_t max_depth = 128) const -> Dom;
+
+  template <class T, TryPhase Phase>
+  auto operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx,
+                  std::size_t max_depth = 128) const -> Dom;
+
+  template <class T, TryPhase Phase>
+  auto operator()(const ScalarView&, DecodeContext<T, Reader, Phase>& ctx,
+                  std::size_t max_depth = 128) const -> Dom;
+
+  template <class T, TryPhase Phase>
+  auto operator()(const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx,
+                  std::size_t max_depth = 128) const -> Dom;
+
+  template <class T, TryPhase Phase>
+  auto operator()(DecodeContext<T, Reader, Phase>& ctx,
+                  std::size_t max_depth = 128) const -> Dom;
+
+ private:
+  static auto capture(Reader& reader, typename Reader::state_type& s,
+                      std::size_t max_depth) -> Dom;
 };
 
 template <std::size_t N, FrameStorage StorageMode>
@@ -1522,6 +1552,279 @@ auto EntryInput<cbor::Reader<N, StorageMode>>::decode_ordered_entries(
   s.pos = static_cast<std::size_t>(p - base);
   s.frames.back().set_remaining(rem);
   return false;
+}
+
+template <std::size_t N, FrameStorage StorageMode>
+template <class T, TryPhase Phase>
+auto DecodeDom<cbor::Reader<N, StorageMode>>::operator()(
+    const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
+    std::size_t max_depth) const -> Dom {
+  return capture(ctx.reader(), ctx.reader_state(), max_depth);
+}
+
+template <std::size_t N, FrameStorage StorageMode>
+template <class T, TryPhase Phase>
+auto DecodeDom<cbor::Reader<N, StorageMode>>::operator()(
+    const ArrayView&, DecodeContext<T, Reader, Phase>& ctx,
+    std::size_t max_depth) const -> Dom {
+  return capture(ctx.reader(), ctx.reader_state(), max_depth);
+}
+
+template <std::size_t N, FrameStorage StorageMode>
+template <class T, TryPhase Phase>
+auto DecodeDom<cbor::Reader<N, StorageMode>>::operator()(
+    const ScalarView&, DecodeContext<T, Reader, Phase>& ctx,
+    std::size_t max_depth) const -> Dom {
+  return capture(ctx.reader(), ctx.reader_state(), max_depth);
+}
+
+template <std::size_t N, FrameStorage StorageMode>
+template <class T, TryPhase Phase>
+auto DecodeDom<cbor::Reader<N, StorageMode>>::operator()(
+    const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx,
+    std::size_t max_depth) const -> Dom {
+  auto& reader = const_cast<Reader&>(ctx.reader());
+  auto& s = const_cast<typename Reader::state_type&>(ctx.reader_state());
+  return capture(reader, s, max_depth);
+}
+
+template <std::size_t N, FrameStorage StorageMode>
+template <class T, TryPhase Phase>
+auto DecodeDom<cbor::Reader<N, StorageMode>>::operator()(
+    DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth) const -> Dom {
+  return capture(ctx.reader(), ctx.reader_state(), max_depth);
+}
+
+template <std::size_t N, FrameStorage StorageMode>
+auto DecodeDom<cbor::Reader<N, StorageMode>>::capture(
+    Reader& reader, typename Reader::state_type& s, std::size_t max_depth)
+    -> Dom {
+  if (s.failure) return {};
+
+  auto fallback = [&]() -> Dom {
+    ::hosq::detail::DomData data;
+    std::string scratch;
+    if (!::hosq::detail::append_dom_value(data, reader, s, 0, max_depth,
+                                          scratch))
+      return {};
+    return ::hosq::detail::DomInternalAccess::make(std::move(data));
+  };
+
+  const bool is_obj = s.token.type == TokenType::ObjectBegin;
+  const bool is_arr = s.token.type == TokenType::ArrayBegin;
+  if ((!is_obj && !is_arr) || s.frames.empty() || max_depth == 0)
+    return fallback();
+
+  const std::uint64_t rem = s.frames.back().remaining();
+  if (rem == std::numeric_limits<std::uint64_t>::max()) return fallback();
+  if (is_obj && (rem & 1u) != 0) return fallback();
+  const std::uint64_t root_count = is_obj ? (rem >> 1) : rem;
+  if (root_count > std::numeric_limits<std::uint32_t>::max()) return fallback();
+
+  const std::size_t eff_max_depth =
+      std::min(max_depth,
+               N >= s.frames.size() ? N - s.frames.size() + 1 : std::size_t{0});
+  if (eff_max_depth == 0) return fallback();
+
+  const auto* base = ::hosq::detail::byte_data(s.input.data());
+  const auto* p = base + s.pos;
+  const auto* const end = base + s.input.size();
+
+  ::hosq::detail::DomData data;
+  const std::size_t remaining = static_cast<std::size_t>(end - p);
+  if (remaining >= 64) {
+    data.nodes.reserve(remaining / 4 + 16);
+    data.arena.reserve(remaining);
+  }
+
+  auto read_arg = [&](unsigned ai, std::uint64_t& arg) -> bool {
+    if (ai < 24) [[likely]] {
+      arg = ai;
+      return true;
+    }
+    if (ai == 24) {
+      if (end - p < 1) return false;
+      arg = *p++;
+      return true;
+    }
+    if (ai == 25) {
+      if (end - p < 2) return false;
+      arg = ::hosq::detail::wire_integer::load<std::uint16_t>(p, false);
+      p += 2;
+      return true;
+    }
+    if (ai == 26) {
+      if (end - p < 4) return false;
+      arg = ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
+      p += 4;
+      return true;
+    }
+    if (ai == 27) {
+      if (end - p < 8) return false;
+      arg = ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
+      p += 8;
+      return true;
+    }
+    return false;
+  };
+
+  auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
+                       std::uint64_t payload) {
+    const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
+    data.nodes.push_back({.kind = kind,
+                          .aux = aux,
+                          .next_sibling = next,
+                          .count = count,
+                          .payload = payload});
+  };
+
+  auto parse_text = [&](unsigned ai) -> bool {
+    std::uint64_t len = 0;
+    if (!read_arg(ai, len)) return false;
+    if (len > static_cast<std::uint64_t>(end - p) ||
+        len > std::numeric_limits<std::uint32_t>::max())
+      return false;
+    const std::string_view sv(reinterpret_cast<const char*>(p),
+                              static_cast<std::size_t>(len));
+    if (!::hosq::detail::valid_binary_owned_utf8(sv)) return false;
+    const auto off = data.append_bytes(sv.data(), sv.size());
+    p += len;
+    push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(len), off);
+    return true;
+  };
+
+  auto parse_container = [&](auto&& self, bool obj, std::uint64_t count,
+                             std::size_t depth) -> bool {
+    if (count > std::numeric_limits<std::uint32_t>::max()) return false;
+    const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
+    data.nodes.push_back({.kind = obj ? DomKind::Object : DomKind::Array});
+    if (count == 0) {
+      data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
+          ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+      data.nodes[cidx].next_sibling = cidx + 1;
+      return true;
+    }
+
+    auto parse_val = [&]() -> bool {
+      if (p >= end) return false;
+      const unsigned b = *p++;
+      const unsigned major = b >> 5;
+      const unsigned ai = b & 31u;
+      switch (major) {
+        case 0: {
+          std::uint64_t arg = 0;
+          if (!read_arg(ai, arg)) return false;
+          const auto kind = arg <= static_cast<std::uint64_t>(
+                                       std::numeric_limits<std::int64_t>::max())
+                                ? DomKind::Int64
+                                : DomKind::Uint64;
+          push_leaf(kind, 0, 0, arg);
+          return true;
+        }
+        case 1: {
+          std::uint64_t arg = 0;
+          if (!read_arg(ai, arg)) return false;
+          if (arg > static_cast<std::uint64_t>(
+                        std::numeric_limits<std::int64_t>::max()))
+            return false;
+          push_leaf(DomKind::Int64, 0, 0, ~arg);
+          return true;
+        }
+        case 2: {
+          std::uint64_t len = 0;
+          if (!read_arg(ai, len)) return false;
+          if (len > static_cast<std::uint64_t>(end - p) ||
+              len > std::numeric_limits<std::uint32_t>::max())
+            return false;
+          const auto off = data.append_bytes(p, static_cast<std::size_t>(len));
+          p += len;
+          push_leaf(DomKind::Binary, 0, static_cast<std::uint32_t>(len), off);
+          return true;
+        }
+        case 3:
+          return parse_text(ai);
+        case 4: {
+          if (depth + 1 >= eff_max_depth) [[unlikely]]
+            return false;
+          std::uint64_t n = 0;
+          if (!read_arg(ai, n)) return false;
+          return self(self, false, n, depth + 1);
+        }
+        case 5: {
+          if (depth + 1 >= eff_max_depth) [[unlikely]]
+            return false;
+          std::uint64_t n = 0;
+          if (!read_arg(ai, n)) return false;
+          return self(self, true, n, depth + 1);
+        }
+        case 7: {
+          if (ai == 20) {
+            push_leaf(DomKind::Bool, 0, 0, 0);
+            return true;
+          }
+          if (ai == 21) {
+            push_leaf(DomKind::Bool, 1, 0, 0);
+            return true;
+          }
+          if (ai == 22) {
+            push_leaf(DomKind::Null, 0, 0, 0);
+            return true;
+          }
+          if (ai == 26) {
+            if (end - p < 4) return false;
+            const auto bits =
+                ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
+            p += 4;
+            const double d = static_cast<double>(std::bit_cast<float>(bits));
+            push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
+            return true;
+          }
+          if (ai == 27) {
+            if (end - p < 8) return false;
+            const auto bits =
+                ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
+            p += 8;
+            push_leaf(DomKind::Double, 0, 0, bits);
+            return true;
+          }
+          return false;
+        }
+        default:
+          return false;
+      }
+    };
+
+    std::uint32_t last = ::hosq::detail::kDomNullIdx;
+    for (std::uint64_t i = 0; i < count; ++i) {
+      if (obj) {
+        if (p >= end) return false;
+        if ((*p >> 5) == 3) [[likely]] {
+          const unsigned kb = *p++;
+          if (!parse_text(kb & 31u)) return false;
+        } else if (!parse_val()) {
+          return false;
+        }
+      }
+      last = static_cast<std::uint32_t>(data.nodes.size());
+      if (!parse_val()) return false;
+    }
+
+    data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+    data.nodes[cidx].count = static_cast<std::uint32_t>(count);
+    data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(cidx + 1, last);
+    data.nodes[cidx].next_sibling =
+        static_cast<std::uint32_t>(data.nodes.size());
+    return true;
+  };
+
+  if (!parse_container(parse_container, is_obj, root_count, 0))
+    return fallback();
+  data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
+
+  s.pos = static_cast<std::size_t>(p - base);
+  s.frames.pop_back();
+  s.token = {s.pos, 0, is_obj ? TokenType::ObjectEnd : TokenType::ArrayEnd, 0};
+  return ::hosq::detail::DomInternalAccess::make(std::move(data));
 }
 
 }  // namespace hosq::ext
