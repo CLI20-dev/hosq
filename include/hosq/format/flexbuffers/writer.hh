@@ -1001,10 +1001,9 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
         if (cur_depth >= MaxDepth) [[unlikely]]
           return false;
         const std::size_t s0 = stack_.size();
-        std::size_t pos = idx + 1;
-        for (std::uint32_t i = 0; i < n.count; ++i) {
+        for (std::uint32_t pos = ::hosq::detail::dom_first_child(n);
+             pos != ::hosq::detail::kDomNullIdx; pos = nodes[pos].next_sibling) {
           if (!self(self, pos, cur_depth + 1)) return false;
-          pos += nodes[pos].subtree_size;
         }
         Value result;
         if (!create_vector(s0, n.count, 1, false, false, nullptr, result))
@@ -1017,13 +1016,15 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
         if (cur_depth >= MaxDepth) [[unlikely]]
           return false;
         const std::size_t s0 = stack_.size();
-        std::size_t pos = idx + 1;
-        for (std::uint32_t i = 0; i < n.count; ++i) {
-          if (!write_key_str(::hosq::detail::dom_string_at(arena, nodes[pos])))
+        for (std::uint32_t k = ::hosq::detail::dom_first_child(n);
+             k != ::hosq::detail::kDomNullIdx;) {
+          const std::uint32_t v = nodes[k].next_sibling;
+          if (nodes[k].kind != DomKind::String) [[unlikely]]
             return false;
-          const std::size_t val_pos = pos + 1;
-          if (!self(self, val_pos, cur_depth + 1)) return false;
-          pos = val_pos + nodes[val_pos].subtree_size;
+          if (!write_key_str(::hosq::detail::dom_string_at(arena, nodes[k])))
+            return false;
+          if (!self(self, v, cur_depth + 1)) return false;
+          k = nodes[v].next_sibling;
         }
         if (n.count > 1) {
           const char* base_ptr = this->output_.data();
@@ -1067,7 +1068,7 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
     }
   };
 
-  if (!emit(emit, 0, depth_)) {
+  if (!emit(emit, ::hosq::detail::DomInternalAccess::root(dom), depth_)) {
     this->output_.resize(start_out);
     stack_.resize(start_stack);
     key_cache_ = saved_cache;

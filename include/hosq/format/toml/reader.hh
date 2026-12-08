@@ -3309,9 +3309,9 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
   if (s.failure) return {};
 
   auto fallback = [&]() -> Dom {
-    auto data = std::make_shared<::hosq::detail::DomData>();
+    ::hosq::detail::DomData data;
     std::string scratch;
-    if (!::hosq::detail::append_dom_value(*data, reader, s, 0, max_depth,
+    if (!::hosq::detail::append_dom_value(data, reader, s, 0, max_depth,
                                           scratch))
       return {};
     return ::hosq::detail::DomInternalAccess::make(std::move(data));
@@ -3324,10 +3324,10 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
       if (eff_max_depth == 0) return {};
       if (::hosq::detail::invalid_utf8_offset(in) != in.size()) return {};
 
-      auto data = std::make_shared<::hosq::detail::DomData>();
+      ::hosq::detail::DomData data;
       if (in.size() >= 64) {
-        data->nodes.reserve(in.size() / 8 + 16);
-        data->arena.reserve(in.size() / 2);
+        data.nodes.reserve(in.size() / 8 + 16);
+        data.arena.reserve(in.size() / 2);
       }
 
       const char* p = in.data();
@@ -3395,39 +3395,44 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
                (c >= '0' && c <= '9') || c == '_' || c == '-';
       };
 
+      auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
+                           std::uint64_t payload) {
+        const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
+        data.nodes.push_back({.kind = kind,
+                              .aux = aux,
+                              .next_sibling = next,
+                              .count = count,
+                              .payload = payload});
+      };
+
       auto parse_basic_str = [&]() -> bool {
-        const std::size_t off = data->arena.size();
+        const std::size_t off = data.arena.size();
         toml::string_codec::Cursor cur{
             .input = in, .pos = static_cast<std::size_t>(p - base)};
-        if (!toml::string_codec::try_basic_string(cur, &data->arena))
+        if (!toml::string_codec::try_basic_string(cur, &data.arena))
           return false;
         p = base + cur.pos;
-        const std::size_t len = data->arena.size() - off;
-        data->nodes.push_back({.kind = DomKind::String,
-                               .subtree_size = 1,
-                               .count = static_cast<std::uint32_t>(len),
-                               .payload = static_cast<std::uint64_t>(off)});
+        const std::size_t len = data.arena.size() - off;
+        push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(len),
+                  static_cast<std::uint64_t>(off));
         return true;
       };
 
       auto parse_key = [&]() -> std::pair<bool, std::string_view> {
         if (p >= end) return {false, {}};
         if (*p == '"') {
-          const std::size_t off = data->arena.size();
+          const std::size_t off = data.arena.size();
           if (!parse_basic_str()) return {false, {}};
-          return {true, std::string_view(data->arena.data() + off,
-                                         data->arena.size() - off)};
+          return {true, std::string_view(data.arena.data() + off,
+                                         data.arena.size() - off)};
         }
         const char* start = p;
         while (p < end && is_bare_key_char(static_cast<unsigned char>(*p))) ++p;
         if (p == start) return {false, {}};
         const std::size_t len = static_cast<std::size_t>(p - start);
-        const auto off = data->append_bytes(start, len);
-        data->nodes.push_back({.kind = DomKind::String,
-                               .subtree_size = 1,
-                               .count = static_cast<std::uint32_t>(len),
-                               .payload = off});
-        return {true, std::string_view(data->arena.data() + off, len)};
+        const auto off = data.append_bytes(start, len);
+        push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(len), off);
+        return {true, std::string_view(data.arena.data() + off, len)};
       };
 
       auto is_val_delim = [](char c) noexcept -> bool {
@@ -3448,9 +3453,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
             p += 3;
             const double d = neg ? -std::numeric_limits<double>::infinity()
                                  : std::numeric_limits<double>::infinity();
-            data->nodes.push_back({.kind = DomKind::Double,
-                                   .subtree_size = 1,
-                                   .payload = std::bit_cast<std::uint64_t>(d)});
+            push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
             return true;
           }
           return false;
@@ -3460,9 +3463,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
               (p + 3 == end || is_val_delim(p[3]))) {
             p += 3;
             const double d = std::numeric_limits<double>::quiet_NaN();
-            data->nodes.push_back({.kind = DomKind::Double,
-                                   .subtree_size = 1,
-                                   .payload = std::bit_cast<std::uint64_t>(d)});
+            push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
             return true;
           }
           return false;
@@ -3470,8 +3471,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
         if (*p == '0') {
           ++p;
           if (p == end || is_val_delim(*p)) {
-            data->nodes.push_back(
-                {.kind = DomKind::Int64, .subtree_size = 1, .payload = 0});
+            push_leaf(DomKind::Int64, 0, 0, 0);
             return true;
           }
           if (*p != '.' && *p != 'e' && *p != 'E') return false;
@@ -3494,16 +3494,13 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
                             std::numeric_limits<std::int64_t>::max()) +
                             1ULL)
                 return false;
-              data->nodes.push_back(
-                  {.kind = DomKind::Int64,
-                   .subtree_size = 1,
-                   .payload = static_cast<std::uint64_t>(0ULL - acc)});
+              push_leaf(DomKind::Int64, 0, 0,
+                        static_cast<std::uint64_t>(0ULL - acc));
             } else {
               if (acc > static_cast<std::uint64_t>(
                             std::numeric_limits<std::int64_t>::max()))
                 return false;
-              data->nodes.push_back(
-                  {.kind = DomKind::Int64, .subtree_size = 1, .payload = acc});
+              push_leaf(DomKind::Int64, 0, 0, acc);
             }
             return true;
           }
@@ -3529,9 +3526,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
         const auto res =
             ::hosq::detail::number_from_chars<double, true>(fstart, p, d);
         if (res.ec != std::errc{} || res.ptr != p) return false;
-        data->nodes.push_back({.kind = DomKind::Double,
-                               .subtree_size = 1,
-                               .payload = std::bit_cast<std::uint64_t>(d)});
+        push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
         return true;
       };
 
@@ -3543,17 +3538,21 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
           if (depth >= eff_max_depth) [[unlikely]]
             return false;
           ++p;
-          const std::size_t cidx = data->nodes.size();
-          data->nodes.push_back({.kind = DomKind::Array});
+          const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
+          data.nodes.push_back({.kind = DomKind::Array});
           std::uint32_t count = 0;
+          std::uint32_t last = ::hosq::detail::kDomNullIdx;
           if (!skip_ws_and_comments()) return false;
           if (p < end && *p == ']') {
             ++p;
-            data->nodes[cidx].count = 0;
-            data->nodes[cidx].subtree_size = 1;
+            data.nodes[cidx].count = 0;
+            data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
+                ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+            data.nodes[cidx].next_sibling = cidx + 1;
             return true;
           }
           for (;;) {
+            last = static_cast<std::uint32_t>(data.nodes.size());
             if (!self(self, depth + 1)) return false;
             ++count;
             if (!skip_ws_and_comments()) return false;
@@ -3573,35 +3572,41 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
             }
             return false;
           }
-          data->nodes[cidx].count = count;
-          data->nodes[cidx].subtree_size =
-              static_cast<std::uint32_t>(data->nodes.size() - cidx);
+          data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+          data.nodes[cidx].count = count;
+          data.nodes[cidx].payload =
+              ::hosq::detail::dom_pack_children(cidx + 1, last);
+          data.nodes[cidx].next_sibling =
+              static_cast<std::uint32_t>(data.nodes.size());
           return true;
         }
         if (c == '{') {
           if (depth >= eff_max_depth) [[unlikely]]
             return false;
           ++p;
-          const std::size_t cidx = data->nodes.size();
-          data->nodes.push_back({.kind = DomKind::Object});
+          const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
+          data.nodes.push_back({.kind = DomKind::Object});
           std::uint32_t count = 0;
+          std::uint32_t last = ::hosq::detail::kDomNullIdx;
           skip_hspace();
           if (p < end && *p == '}') {
             ++p;
-            data->nodes[cidx].count = 0;
-            data->nodes[cidx].subtree_size = 1;
+            data.nodes[cidx].count = 0;
+            data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
+                ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+            data.nodes[cidx].next_sibling = cidx + 1;
             return true;
           }
           std::array<std::pair<std::uint64_t, std::uint32_t>, 16> small_keys{};
           for (;;) {
-            const std::size_t kidx = data->nodes.size();
+            const auto kidx = static_cast<std::uint32_t>(data.nodes.size());
             auto [ok, ksv] = parse_key();
             if (!ok) return false;
             if (count < 16) {
-              const auto& kn = data->nodes[kidx];
+              const auto& kn = data.nodes[kidx];
               for (std::uint32_t j = 0; j < count; ++j) {
                 const auto prev =
-                    std::string_view(data->arena.data() + small_keys[j].first,
+                    std::string_view(data.arena.data() + small_keys[j].first,
                                      small_keys[j].second);
                 if (prev == ksv) return false;
               }
@@ -3613,6 +3618,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
             if (p >= end || *p != '=') return false;
             ++p;
             skip_hspace();
+            last = static_cast<std::uint32_t>(data.nodes.size());
             if (!self(self, depth + 1)) return false;
             ++count;
             skip_hspace();
@@ -3628,17 +3634,19 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
             }
             return false;
           }
-          data->nodes[cidx].count = count;
-          data->nodes[cidx].subtree_size =
-              static_cast<std::uint32_t>(data->nodes.size() - cidx);
+          data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+          data.nodes[cidx].count = count;
+          data.nodes[cidx].payload =
+              ::hosq::detail::dom_pack_children(cidx + 1, last);
+          data.nodes[cidx].next_sibling =
+              static_cast<std::uint32_t>(data.nodes.size());
           return true;
         }
         if (c == 't') {
           if (end - p >= 4 && std::memcmp(p, "true", 4) == 0 &&
               (p + 4 == end || is_val_delim(p[4]))) {
             p += 4;
-            data->nodes.push_back(
-                {.kind = DomKind::Bool, .aux = 1, .subtree_size = 1});
+            push_leaf(DomKind::Bool, 1, 0, 0);
             return true;
           }
           return false;
@@ -3647,8 +3655,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
           if (end - p >= 5 && std::memcmp(p, "false", 5) == 0 &&
               (p + 5 == end || is_val_delim(p[5]))) {
             p += 5;
-            data->nodes.push_back(
-                {.kind = DomKind::Bool, .aux = 0, .subtree_size = 1});
+            push_leaf(DomKind::Bool, 0, 0, 0);
             return true;
           }
           return false;
@@ -3660,23 +3667,24 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
         return false;
       };
 
-      const std::size_t root_idx = data->nodes.size();
-      data->nodes.push_back({.kind = DomKind::Object});
+      const auto root_idx = static_cast<std::uint32_t>(data.nodes.size());
+      data.nodes.push_back({.kind = DomKind::Object});
       std::uint32_t root_count = 0;
+      std::uint32_t root_last = ::hosq::detail::kDomNullIdx;
       std::array<std::pair<std::uint64_t, std::uint32_t>, 16> root_keys{};
 
       for (;;) {
         if (!skip_ws_and_comments()) return {};
         if (p == end) break;
         if (*p == '[') return {};  // Table header: fall back to full index.
-        const std::size_t kidx = data->nodes.size();
+        const auto kidx = static_cast<std::uint32_t>(data.nodes.size());
         auto [ok, ksv] = parse_key();
         if (!ok) return {};
         if (root_count < 16) {
-          const auto& kn = data->nodes[kidx];
+          const auto& kn = data.nodes[kidx];
           for (std::uint32_t j = 0; j < root_count; ++j) {
             const auto prev = std::string_view(
-                data->arena.data() + root_keys[j].first, root_keys[j].second);
+                data.arena.data() + root_keys[j].first, root_keys[j].second);
             if (prev == ksv) return {};
           }
           root_keys[root_count] = {kn.payload, kn.count};
@@ -3687,14 +3695,22 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
         if (p >= end || *p != '=') return {};
         ++p;
         skip_hspace();
+        root_last = static_cast<std::uint32_t>(data.nodes.size());
         if (!parse_value(parse_value, 1)) return {};
         if (!skip_line_end()) return {};
         ++root_count;
       }
 
-      data->nodes[root_idx].count = root_count;
-      data->nodes[root_idx].subtree_size =
-          static_cast<std::uint32_t>(data->nodes.size() - root_idx);
+      if (root_count == 0) {
+        data.nodes[root_idx].payload = ::hosq::detail::dom_pack_children(
+            ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+      } else {
+        data.nodes[root_last].next_sibling = ::hosq::detail::kDomNullIdx;
+        data.nodes[root_idx].count = root_count;
+        data.nodes[root_idx].payload =
+            ::hosq::detail::dom_pack_children(root_idx + 1, root_last);
+      }
+      data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
       return ::hosq::detail::DomInternalAccess::make(std::move(data));
     };
 
@@ -3718,12 +3734,22 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
       max_depth == 0)
     return fallback();
 
-  auto data = std::make_shared<::hosq::detail::DomData>();
+  ::hosq::detail::DomData data;
   if (s.nodes.size() >= 16) {
-    data->nodes.reserve(s.nodes.size() + 16);
-    data->arena.reserve(s.input.size() / 2);
+    data.nodes.reserve(s.nodes.size() + 16);
+    data.arena.reserve(s.input.size() / 2);
   }
   std::string scratch;
+
+  auto push_leaf2 = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
+                        std::uint64_t payload) {
+    const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
+    data.nodes.push_back({.kind = kind,
+                          .aux = aux,
+                          .next_sibling = next,
+                          .count = count,
+                          .payload = payload});
+  };
 
   auto convert = [&](auto&& self, std::size_t node_idx,
                      std::size_t depth) -> bool {
@@ -3734,61 +3760,63 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
         return false;
       const bool obj = node.token.type == TokenType::ObjectBegin;
       const auto& cont = s.container(node_idx);
-      const std::size_t cidx = data->nodes.size();
-      data->nodes.push_back({.kind = obj ? DomKind::Object : DomKind::Array});
+      const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
+      data.nodes.push_back({.kind = obj ? DomKind::Object : DomKind::Array});
       std::uint32_t count = 0;
+      std::uint32_t last = ::hosq::detail::kDomNullIdx;
       for (std::size_t child = cont.first_child; child != Reader::absent;
            child = s.nodes[child].next_sibling) {
         if (obj) {
           const auto& mem = s.member_data(child);
-          const auto off = data->append_bytes(mem.key.data(), mem.key.size());
-          data->nodes.push_back(
-              {.kind = DomKind::String,
-               .subtree_size = 1,
-               .count = static_cast<std::uint32_t>(mem.key.size()),
-               .payload = off});
+          const auto off = data.append_bytes(mem.key.data(), mem.key.size());
+          push_leaf2(DomKind::String, 0,
+                     static_cast<std::uint32_t>(mem.key.size()), off);
+          last = static_cast<std::uint32_t>(data.nodes.size());
           if (!self(self, mem.value, depth + 1)) return false;
         } else {
+          last = static_cast<std::uint32_t>(data.nodes.size());
           if (!self(self, child, depth + 1)) return false;
         }
         ++count;
       }
-      data->nodes[cidx].count = count;
-      data->nodes[cidx].subtree_size =
-          static_cast<std::uint32_t>(data->nodes.size() - cidx);
+      if (count == 0) {
+        data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
+            ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+      } else {
+        data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+        data.nodes[cidx].count = count;
+        data.nodes[cidx].payload =
+            ::hosq::detail::dom_pack_children(cidx + 1, last);
+      }
+      data.nodes[cidx].next_sibling =
+          static_cast<std::uint32_t>(data.nodes.size());
       return true;
     }
 
     using C = ::hosq::detail::NativeContext;
     switch (static_cast<C>(node.token.context)) {
       case C::boolean:
-        data->nodes.push_back({.kind = DomKind::Bool,
-                               .aux = static_cast<std::uint8_t>(
-                                   std::get<bool>(node.scalar) ? 1 : 0),
-                               .subtree_size = 1});
+        push_leaf2(
+            DomKind::Bool,
+            static_cast<std::uint8_t>(std::get<bool>(node.scalar) ? 1 : 0), 0,
+            0);
         return true;
       case C::number:
         if (const auto* i = std::get_if<std::int64_t>(&node.scalar)) {
-          data->nodes.push_back({.kind = DomKind::Int64,
-                                 .subtree_size = 1,
-                                 .payload = std::bit_cast<std::uint64_t>(*i)});
+          push_leaf2(DomKind::Int64, 0, 0, std::bit_cast<std::uint64_t>(*i));
           return true;
         }
         if (const auto* d = std::get_if<double>(&node.scalar)) {
-          data->nodes.push_back({.kind = DomKind::Double,
-                                 .subtree_size = 1,
-                                 .payload = std::bit_cast<std::uint64_t>(*d)});
+          push_leaf2(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(*d));
           return true;
         }
         return false;
       case C::string: {
         if (node.verbatim_string) {
           const auto sv = s.input.substr(node.token.offset, node.token.length);
-          const auto off = data->append_bytes(sv.data(), sv.size());
-          data->nodes.push_back({.kind = DomKind::String,
-                                 .subtree_size = 1,
-                                 .count = static_cast<std::uint32_t>(sv.size()),
-                                 .payload = off});
+          const auto off = data.append_bytes(sv.data(), sv.size());
+          push_leaf2(DomKind::String, 0, static_cast<std::uint32_t>(sv.size()),
+                     off);
           return true;
         }
         scratch.clear();
@@ -3796,12 +3824,9 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
         if (!toml::string_codec::try_basic_string(cursor, &scratch) &&
             !toml::string_codec::parse(cursor, &scratch))
           return false;
-        const auto off = data->append_bytes(scratch.data(), scratch.size());
-        data->nodes.push_back(
-            {.kind = DomKind::String,
-             .subtree_size = 1,
-             .count = static_cast<std::uint32_t>(scratch.size()),
-             .payload = off});
+        const auto off = data.append_bytes(scratch.data(), scratch.size());
+        push_leaf2(DomKind::String, 0,
+                   static_cast<std::uint32_t>(scratch.size()), off);
         return true;
       }
       default:
@@ -3810,6 +3835,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
   };
 
   if (!convert(convert, s.current, 0)) return fallback();
+  data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
 
   // Advance event cursor past the matching container close event.
   if (s.current == 0 && !s.events.empty() &&

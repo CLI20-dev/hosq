@@ -159,6 +159,16 @@ auto decode_dom_string_scalar(R& reader, typename R::state_type& state,
   }
 }
 
+inline void push_dom_leaf(DomData& data, DomKind kind, std::uint8_t aux,
+                          std::uint32_t count, std::uint64_t payload) {
+  const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
+  data.nodes.push_back({.kind = kind,
+                        .aux = aux,
+                        .next_sibling = next,
+                        .count = count,
+                        .payload = payload});
+}
+
 template <class R>
 auto append_dom_string_node(DomData& data, R& reader,
                             typename R::state_type& state, std::string& scratch)
@@ -182,18 +192,14 @@ auto append_dom_string_node(DomData& data, R& reader,
       return false;
     }
     const auto off = data.append_bytes(sv.data(), sv.size());
-    data.nodes.push_back({.kind = DomKind::String,
-                          .subtree_size = 1,
-                          .count = static_cast<std::uint32_t>(sv.size()),
-                          .payload = off});
+    push_dom_leaf(data, DomKind::String, 0,
+                  static_cast<std::uint32_t>(sv.size()), off);
     return true;
   }
   if (!decode_dom_string_scalar(reader, state, scratch)) return false;
   const auto off = data.append_bytes(scratch.data(), scratch.size());
-  data.nodes.push_back({.kind = DomKind::String,
-                        .subtree_size = 1,
-                        .count = static_cast<std::uint32_t>(scratch.size()),
-                        .payload = off});
+  push_dom_leaf(data, DomKind::String, 0,
+                static_cast<std::uint32_t>(scratch.size()), off);
   return true;
 }
 
@@ -206,34 +212,24 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state,
 
   auto push_pod = [&]<class T>(DomKind kind, const T& val) -> bool {
     const auto off = data.append_bytes(&val, sizeof(T));
-    data.nodes.push_back({.kind = kind,
-                          .subtree_size = 1,
-                          .count = static_cast<std::uint32_t>(sizeof(T)),
-                          .payload = off});
+    push_dom_leaf(data, kind, 0, static_cast<std::uint32_t>(sizeof(T)), off);
     return true;
   };
 
   auto push_number = [&](const SemanticNumber& num) -> bool {
     if (const auto* i = std::get_if<std::int64_t>(&num.value)) {
-      data.nodes.push_back({.kind = DomKind::Int64,
-                            .subtree_size = 1,
-                            .payload = std::bit_cast<std::uint64_t>(*i)});
+      push_dom_leaf(data, DomKind::Int64, 0, 0,
+                    std::bit_cast<std::uint64_t>(*i));
     } else if (const auto* u = std::get_if<std::uint64_t>(&num.value)) {
-      if (*u <=
-          static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
-        data.nodes.push_back({.kind = DomKind::Int64,
-                              .subtree_size = 1,
-                              .payload = std::bit_cast<std::uint64_t>(
-                                  static_cast<std::int64_t>(*u))});
-      } else {
-        data.nodes.push_back(
-            {.kind = DomKind::Uint64, .subtree_size = 1, .payload = *u});
-      }
+      const auto kind = *u <= static_cast<std::uint64_t>(
+                                  std::numeric_limits<std::int64_t>::max())
+                            ? DomKind::Int64
+                            : DomKind::Uint64;
+      push_dom_leaf(data, kind, 0, 0, *u);
     } else {
       const double d = std::get<double>(num.value);
-      data.nodes.push_back({.kind = DomKind::Double,
-                            .subtree_size = 1,
-                            .payload = std::bit_cast<std::uint64_t>(d)});
+      push_dom_leaf(data, DomKind::Double, 0, 0,
+                    std::bit_cast<std::uint64_t>(d));
     }
     return true;
   };
@@ -258,15 +254,14 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state,
     if (raw.front() == 'n') {
       std::nullptr_t nil{};
       if (!ext::DecodeSemanticScalar<R>{}(view, ctx, nil)) return false;
-      data.nodes.push_back({.kind = DomKind::Null, .subtree_size = 1});
+      push_dom_leaf(data, DomKind::Null, 0, 0, 0);
       return true;
     }
     if (raw.front() == 't' || raw.front() == 'f') {
       bool b = false;
       if (!ext::DecodeSemanticScalar<R>{}(view, ctx, b)) return false;
-      data.nodes.push_back({.kind = DomKind::Bool,
-                            .aux = static_cast<std::uint8_t>(b ? 1 : 0),
-                            .subtree_size = 1});
+      push_dom_leaf(data, DomKind::Bool, static_cast<std::uint8_t>(b ? 1 : 0), 0,
+                    0);
       return true;
     }
     const bool has_float_syntax =
@@ -296,7 +291,7 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state,
         if constexpr (requires { reader.read_semantic(state, nil); }) {
           if (!reader.read_semantic(state, nil)) return false;
         }
-        data.nodes.push_back({.kind = DomKind::Null, .subtree_size = 1});
+        push_dom_leaf(data, DomKind::Null, 0, 0, 0);
         return true;
       }
       case C::boolean: {
@@ -310,9 +305,8 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state,
                                .detail = "reader cannot decode boolean"});
           return false;
         }
-        data.nodes.push_back({.kind = DomKind::Bool,
-                              .aux = static_cast<std::uint8_t>(b ? 1 : 0),
-                              .subtree_size = 1});
+        push_dom_leaf(data, DomKind::Bool, static_cast<std::uint8_t>(b ? 1 : 0),
+                      0, 0);
         return true;
       }
       case C::number: {
@@ -335,12 +329,8 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state,
         if constexpr (requires { reader.read_bytes(state, bin); }) {
           if (!reader.read_bytes(state, bin)) return false;
           const auto off = data.append_bytes(bin.value.data(), bin.value.size());
-          data.nodes.push_back(
-              {.kind = DomKind::Binary,
-               .aux = bin.subtype,
-               .subtree_size = 1,
-               .count = static_cast<std::uint32_t>(bin.value.size()),
-               .payload = off});
+          push_dom_leaf(data, DomKind::Binary, bin.subtype,
+                        static_cast<std::uint32_t>(bin.value.size()), off);
           return true;
         }
         report_reader_error(reader, state,
@@ -388,12 +378,9 @@ auto append_dom_scalar(DomData& data, R& reader, typename R::state_type& state,
         if (try_read_extended(reader, state, ext)) {
           const auto off =
               data.append_bytes(ext.payload.data(), ext.payload.size());
-          data.nodes.push_back(
-              {.kind = DomKind::Extension,
-               .aux = std::bit_cast<std::uint8_t>(ext.type),
-               .subtree_size = 1,
-               .count = static_cast<std::uint32_t>(ext.payload.size()),
-               .payload = off});
+          push_dom_leaf(data, DomKind::Extension,
+                        std::bit_cast<std::uint8_t>(ext.type),
+                        static_cast<std::uint32_t>(ext.payload.size()), off);
           return true;
         }
         report_reader_error(reader, state,
@@ -416,8 +403,11 @@ auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
                       std::string& scratch) -> bool {
   if (reader_error(reader, state)) return false;
   const auto tok = reader.current_token(state);
-  if (tok.type == TokenType::Scalar)
-    return append_dom_scalar(data, reader, state, scratch);
+  if (tok.type == TokenType::Scalar) {
+    if (!append_dom_scalar(data, reader, state, scratch)) return false;
+    if (depth == 0) data.nodes[0].next_sibling = kDomNullIdx;
+    return true;
+  }
 
   if (tok.type != TokenType::ObjectBegin && tok.type != TokenType::ArrayBegin) {
     report_reader_error(
@@ -438,6 +428,7 @@ auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
   const bool is_object = tok.type == TokenType::ObjectBegin;
   const auto container_idx = static_cast<std::uint32_t>(data.nodes.size());
   data.nodes.push_back({.kind = is_object ? DomKind::Object : DomKind::Array});
+  std::uint32_t last = kDomNullIdx;
   std::uint32_t count = 0;
 
   if (is_object) {
@@ -445,15 +436,10 @@ auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
       if (!reader.next_token(state)) return false;
       const auto key_tok = reader.current_token(state);
       if (key_tok.type == TokenType::ObjectEnd) break;
-      if (key_tok.type != TokenType::Scalar) {
-        report_reader_error(reader, state,
-                            {.code = ErrorCode::type_mismatch,
-                             .offset = key_tok.offset,
-                             .detail = "expected object member key"});
+      if (!append_dom_value(data, reader, state, depth + 1, max_depth, scratch))
         return false;
-      }
-      if (!append_dom_string_node(data, reader, state, scratch)) return false;
       if (!reader.next_token(state)) return false;
+      last = static_cast<std::uint32_t>(data.nodes.size());
       if (!append_dom_value(data, reader, state, depth + 1, max_depth, scratch))
         return false;
       ++count;
@@ -462,15 +448,24 @@ auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
     while (true) {
       if (!reader.next_token(state)) return false;
       if (reader.current_token(state).type == TokenType::ArrayEnd) break;
+      last = static_cast<std::uint32_t>(data.nodes.size());
       if (!append_dom_value(data, reader, state, depth + 1, max_depth, scratch))
         return false;
       ++count;
     }
   }
 
-  data.nodes[container_idx].count = count;
-  data.nodes[container_idx].subtree_size =
-      static_cast<std::uint32_t>(data.nodes.size() - container_idx);
+  if (count == 0) {
+    data.nodes[container_idx].payload =
+        dom_pack_children(kDomNullIdx, kDomNullIdx);
+  } else {
+    data.nodes[last].next_sibling = kDomNullIdx;
+    data.nodes[container_idx].count = count;
+    data.nodes[container_idx].payload =
+        dom_pack_children(container_idx + 1, last);
+  }
+  data.nodes[container_idx].next_sibling =
+      depth == 0 ? kDomNullIdx : static_cast<std::uint32_t>(data.nodes.size());
   return true;
 }
 
@@ -520,14 +515,14 @@ template <class R>
 inline auto DecodeDom<R>::capture(R& reader, typename R::state_type& state,
                                   std::size_t max_depth) -> Dom {
   if (::hosq::detail::reader_error(reader, state)) return {};
-  auto data = std::make_shared<::hosq::detail::DomData>();
+  ::hosq::detail::DomData data;
   const std::size_t input_size = reader.input(state).size();
   if (input_size >= 64) {
-    data->nodes.reserve(input_size / 8 + 16);
-    data->arena.reserve(input_size / 2);
+    data.nodes.reserve(input_size / 8 + 16);
+    data.arena.reserve(input_size / 2);
   }
   std::string scratch;
-  if (!::hosq::detail::append_dom_value(*data, reader, state, 0, max_depth,
+  if (!::hosq::detail::append_dom_value(data, reader, state, 0, max_depth,
                                         scratch))
     return {};
   return ::hosq::detail::DomInternalAccess::make(std::move(data));
