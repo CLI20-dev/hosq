@@ -22,14 +22,18 @@
 #endif
 
 #include "hosq/bytes_view.hh"
+#include "hosq/detail/as_tuple.hh"
 #include "hosq/detail/byte_data.hh"
 #include "hosq/detail/conversion/decimal/digits.hh"
+#include "hosq/detail/conversion/decimal/integer.hh"
+#include "hosq/detail/conversion/decimal/real.hh"
 #include "hosq/detail/conversion/quoted_string.hh"
 #include "hosq/detail/conversion/temporal.hh"
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/dom.hh"
+#include "hosq/pipeline/typed_containers.hh"
 #include "hosq/string_literal.hh"
 
 /*******************************************************************************
@@ -37,6 +41,13 @@
  ******************************************************************************/
 
 namespace hosq::toml {
+
+namespace fast_doc_detail {
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+struct FastEmitter;
+
+}
 
 // Canonical TOML 1.0: one assignment per root member; nested tables and arrays
 // of tables use their equivalent inline forms. Keys are always quoted.
@@ -118,6 +129,9 @@ class Writer
   auto write_semantic(InstantValue value) -> bool;
 
   auto write_dom(DomView dom) -> bool;
+
+  template <class T>
+  auto try_encode_document(const T& value) -> bool;
 
  private:
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
@@ -215,6 +229,7 @@ class Writer
   auto write_temporal(std::string_view text) -> bool;
 
   friend Base;
+  friend struct fast_doc_detail::FastEmitter<MaxDepth, MaxOutput>;
 
   HOSQ_ALWAYS_INLINE void write_structure(TokenType type);
 
@@ -240,6 +255,10 @@ struct WriterTraits<toml::Writer<D, O>> {
 
   template <StringLiteral Name>
   static HOSQ_ALWAYS_INLINE auto write_key(toml::Writer<D, O>& writer) -> bool;
+
+  template <class T>
+  static auto try_encode_document(toml::Writer<D, O>& writer, const T& value)
+      -> bool;
 };
 
 static_assert(WriterConcept<toml::Writer<>>);
@@ -1636,6 +1655,610 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
   return after_value();
 }
 
+namespace fast_doc_detail {
+
+using ValuePipeline = std::remove_cvref_t<decltype(::hosq::encode::value)>;
+
+template <class T>
+struct IsFastStorage;
+
+template <class E>
+struct IsFastElem;
+
+template <class T>
+struct IsFastObject;
+
+template <class Entry>
+consteval auto is_fast_entry() -> bool {
+  using E = std::remove_cvref_t<Entry>;
+  if constexpr (!::hosq::detail::ConstKeyEntryT<E>) {
+    return false;
+  } else {
+    constexpr auto key = E::key_literal.view();
+    if constexpr (::hosq::detail::string_codec::copyable_prefix<false>(key) !=
+                  key.size()) {
+      return false;
+    } else {
+      return IsFastElem<typename E::value_type>::value;
+    }
+  }
+}
+
+template <class T>
+struct IsFastObject {
+  static consteval auto check() -> bool {
+    using U = std::remove_cvref_t<T>;
+    if constexpr (!::hosq::detail::ObjectSchemaT<U>) {
+      return false;
+    } else {
+      using Tuple = decltype(::hosq::detail::as_tuple(std::declval<const U&>()));
+      return []<std::size_t... I>(std::index_sequence<I...>) -> bool {
+        return (is_fast_entry<std::tuple_element_t<I, Tuple>>() && ...);
+      }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
+    }
+  }
+
+  static constexpr bool value = check();
+};
+
+template <class T>
+struct IsFastStorage {
+  static consteval auto check() -> bool {
+    using U = std::remove_cvref_t<T>;
+    if constexpr (std::same_as<U, bool> || std::same_as<U, std::string> ||
+                  std::same_as<U, std::string_view> || std::same_as<U, float> ||
+                  std::same_as<U, double>) {
+      return true;
+    } else if constexpr (std::integral<U> && sizeof(U) <= 8) {
+      return true;
+    } else if constexpr (::hosq::detail::is_specialization_v<U, std::optional>) {
+      return IsFastStorage<typename U::value_type>::value;
+    } else if constexpr (::hosq::detail::is_specialization_v<U, std::vector>) {
+      using Item = typename U::value_type;
+      if constexpr (std::same_as<Item, bool>)
+        return false;
+      else
+        return IsFastStorage<Item>::value;
+    } else if constexpr (::hosq::detail::ObjectSchemaT<U>) {
+      return IsFastObject<U>::value;
+    } else {
+      return false;
+    }
+  }
+
+  static constexpr bool value = check();
+};
+
+template <class Step>
+struct IsFastStep : std::false_type {};
+
+template <class E>
+struct IsFastStep<::hosq::encode::detail::TypedArrayImpl<E>>
+    : std::bool_constant<!std::same_as<typename E::storage_type, bool> &&
+                         IsFastElem<E>::value> {};
+
+template <class E>
+struct IsFastStep<::hosq::encode::detail::TypedOptionalImpl<E>>
+    : std::bool_constant<IsFastElem<E>::value> {};
+
+template <class K, class V>
+struct IsFastStep<::hosq::encode::detail::TypedMappingImpl<K, V>>
+    : std::bool_constant<std::same_as<typename K::storage_type, std::string> &&
+                         std::same_as<typename V::storage_type, std::string> &&
+                         std::same_as<typename K::encoder_type, ValuePipeline> &&
+                         std::same_as<typename V::encoder_type, ValuePipeline>> {
+};
+
+template <class Enc>
+struct IsFastEncoder : std::false_type {};
+
+template <auto Step>
+struct IsFastEncoder<::hosq::Pipeline<Step>>
+    : IsFastStep<std::remove_cvref_t<decltype(Step)>> {};
+
+template <class E>
+struct IsFastElem {
+  static consteval auto check() -> bool {
+    using U = std::remove_cvref_t<E>;
+    if constexpr (!::hosq::detail::ElemT<U>) {
+      return false;
+    } else if constexpr (std::same_as<typename U::encoder_type, ValuePipeline>) {
+      return IsFastStorage<typename U::storage_type>::value;
+    } else {
+      return IsFastEncoder<typename U::encoder_type>::value;
+    }
+  }
+
+  static constexpr bool value = check();
+};
+
+struct FastBuf {
+  std::string* out;
+  char* cur;
+  char* end;
+
+  [[gnu::noinline]] void grow(std::size_t need) {
+    const auto used = static_cast<std::size_t>(cur - out->data());
+    std::size_t next = out->size() * 2;
+    if (next < used + need) next = used + need + 256;
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+    out->resize_and_overwrite(
+        next, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
+#else
+    out->resize(next);
+#endif
+    cur = out->data() + used;
+    end = out->data() + out->size();
+  }
+
+  HOSQ_ALWAYS_INLINE void ensure(std::size_t n) {
+    if (std::cmp_less(end - cur, n)) [[unlikely]]
+      grow(n);
+  }
+
+  [[gnu::noinline]] auto write_escaped_string(std::string_view s,
+                                              std::size_t plain) -> bool {
+    const auto tail = s.substr(plain);
+    if (!::hosq::detail::string_codec::valid_string_tail(tail)) return false;
+    ensure(s.size() * 6 + 16);
+    *cur++ = '"';
+    if (plain != 0) {
+      std::memcpy(cur, s.data(), plain);
+      cur += plain;
+    }
+    const char* p = tail.data();
+    const char* const p_end = p + tail.size();
+    while (p < p_end) {
+      const auto run = ::hosq::detail::string_codec::find_plain_utf8_prefix_simd(
+          p, static_cast<std::size_t>(p_end - p));
+      if (run != 0) {
+        std::memcpy(cur, p, run);
+        cur += run;
+        p += run;
+      }
+      if (p == p_end) break;
+      cur += ::hosq::detail::string_codec::write_escape(
+          cur, static_cast<unsigned char>(*p++));
+    }
+    *cur++ = '"';
+    return true;
+  }
+
+  HOSQ_ALWAYS_INLINE auto write_string(std::string_view s) -> bool {
+    static constexpr auto kPlainAscii = []() -> std::array<std::uint8_t, 256> {
+      std::array<std::uint8_t, 256> t{};
+      for (int i = 0; i < 0x20; ++i) t[static_cast<std::size_t>(i)] = 1;
+      t['"'] = 1;
+      t['\\'] = 1;
+      for (int i = 0x7f; i < 256; ++i) t[static_cast<std::size_t>(i)] = 1;
+      return t;
+    }();
+    const char* const src = s.data();
+    const std::size_t len = s.size();
+    ensure(len + 68);
+    if (len >= 16) {
+      const auto plain =
+          ::hosq::detail::string_codec::find_plain_prefix_simd(src, len);
+      if (plain == len) [[likely]] {
+        *cur++ = '"';
+        std::memcpy(cur, src, len);
+        cur += len;
+        *cur++ = '"';
+        return true;
+      }
+      const auto tail = std::string_view(src + plain, len - plain);
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+      if (tail.size() >= 16) {
+        *cur++ = '"';
+        if (plain != 0) {
+          std::memcpy(cur, src, plain);
+          cur += plain;
+        }
+        if (::hosq::detail::valid_utf8_blocks<true, true>(tail, cur))
+            [[likely]] {
+          cur += tail.size();
+          *cur++ = '"';
+          return true;
+        }
+        cur -= (plain + 1);
+        return write_escaped_string(s, plain);
+      }
+#elif HOSQ_X86_AVX2_AVAILABLE
+      if (tail.size() >= 64 && ::hosq::detail::cpu_supports_avx2()) {
+        if (::hosq::detail::valid_utf8_plain_x86(tail)) [[likely]] {
+          *cur++ = '"';
+          std::memcpy(cur, src, len);
+          cur += len;
+          *cur++ = '"';
+          return true;
+        }
+        return write_escaped_string(s, plain);
+      }
+#endif
+      return write_escaped_string(s, plain);
+    }
+    char* const saved = cur;
+    *cur++ = '"';
+    for (std::size_t j = 0; j < len; ++j) {
+      const auto c = static_cast<unsigned char>(src[j]);
+      if (kPlainAscii[c] != 0) [[unlikely]] {
+        if (c < 0x80) {
+          cur = saved;
+          return write_escaped_string(s, j);
+        }
+        while (j < len) {
+          const auto u = static_cast<unsigned char>(src[j]);
+          if (u < 0x80) {
+            if (kPlainAscii[u] != 0) [[unlikely]] {
+              cur = saved;
+              return write_escaped_string(s, j);
+            }
+            *cur++ = static_cast<char>(u);
+            ++j;
+          } else if (u >= 0xe1 && u <= 0xef && u != 0xed) {
+            if (j + 2 >= len) [[unlikely]] {
+              cur = saved;
+              return false;
+            }
+            const auto b1 = static_cast<unsigned char>(src[j + 1]);
+            const auto b2 = static_cast<unsigned char>(src[j + 2]);
+            if (((b1 & 0xc0u) | ((b2 & 0xc0u) >> 2)) != 0xa0u) [[unlikely]] {
+              cur = saved;
+              return false;
+            }
+            cur[0] = static_cast<char>(u);
+            cur[1] = static_cast<char>(b1);
+            cur[2] = static_cast<char>(b2);
+            cur += 3;
+            j += 3;
+          } else if (u >= 0xc2 && u <= 0xdf) {
+            if (j + 1 >= len || (static_cast<unsigned char>(src[j + 1]) &
+                                 0xc0u) != 0x80u) [[unlikely]] {
+              cur = saved;
+              return false;
+            }
+            cur[0] = static_cast<char>(u);
+            cur[1] = src[j + 1];
+            cur += 2;
+            j += 2;
+          } else {
+            cur = saved;
+            return write_escaped_string(s, j);
+          }
+        }
+        *cur++ = '"';
+        return true;
+      }
+      *cur++ = static_cast<char>(c);
+    }
+    *cur++ = '"';
+    return true;
+  }
+};
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+struct FastEmitter {
+  FastBuf& buf;
+
+  template <class T>
+  static auto estimate_storage_size(const T& v) noexcept -> std::size_t {
+    using U = std::remove_cvref_t<T>;
+    if constexpr (std::same_as<U, bool>) {
+      return 6;
+    } else if constexpr (std::integral<U>) {
+      return 12;
+    } else if constexpr (std::floating_point<U>) {
+      return 20;
+    } else if constexpr (std::same_as<U, std::string> ||
+                         std::same_as<U, std::string_view>) {
+      return v.size() + 4;
+    } else if constexpr (::hosq::detail::is_specialization_v<U, std::optional>) {
+      return v.has_value() ? estimate_storage_size(*v) : 0;
+    } else if constexpr (::hosq::detail::is_specialization_v<U, std::vector>) {
+      using Item = typename U::value_type;
+      if constexpr (std::integral<Item>) {
+        return v.size() * 14 + 2;
+      } else if constexpr (std::floating_point<Item>) {
+        return v.size() * 22 + 2;
+      } else {
+        std::size_t sum = 2;
+        for (const auto& item : v) sum += estimate_storage_size(item) + 2;
+        return sum;
+      }
+    } else if constexpr (::hosq::detail::ObjectSchemaT<U>) {
+      return estimate_object_size(v);
+    } else {
+      return 8;
+    }
+  }
+
+  template <class E>
+  static auto estimate_elem_size(const typename E::storage_type& v) noexcept
+      -> std::size_t {
+    using Val = typename E::storage_type;
+    if constexpr (::hosq::detail::IsMappingValue<Val>::value) {
+      std::size_t sum = 2;
+      for (const auto& [k, val] : v.entries()) sum += k.size() + val.size() + 9;
+      return sum;
+    } else {
+      return estimate_storage_size(v);
+    }
+  }
+
+  template <class T>
+  static auto estimate_object_size(const T& obj) noexcept -> std::size_t {
+    std::size_t sum = 2;
+    std::apply(
+        [&](const auto&... entry) -> void {
+          ((sum += [&]() -> std::size_t {
+             using Raw = std::remove_cvref_t<decltype(entry)>;
+             if constexpr (::hosq::detail::IsOmitAbsentField<Raw>::value) {
+               if (!(*entry).has_value()) return 0;
+             }
+             return Raw::key_literal.size() + 7 +
+                    estimate_elem_size<typename Raw::value_type>(*entry);
+           }()),
+           ...);
+        },
+        ::hosq::detail::as_tuple(obj));
+    return sum;
+  }
+
+  template <class T>
+  HOSQ_ALWAYS_INLINE auto emit_storage(const T& v, std::size_t depth) -> bool {
+    using U = std::remove_cvref_t<T>;
+    if constexpr (std::same_as<U, bool>) {
+      buf.ensure(5);
+      if (v) {
+        std::memcpy(buf.cur, "true", 4);
+        buf.cur += 4;
+      } else {
+        std::memcpy(buf.cur, "false", 5);
+        buf.cur += 5;
+      }
+      return true;
+    } else if constexpr (std::integral<U>) {
+      if constexpr (!std::is_signed_v<U>) {
+        if (static_cast<std::uint64_t>(v) >
+            static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+            [[unlikely]]
+          return false;
+      }
+      buf.ensure(24);
+      buf.cur = Writer<MaxDepth, MaxOutput>::write_integer_digits(
+          buf.cur, buf.cur + 24, v);
+      return true;
+    } else if constexpr (std::floating_point<U>) {
+      buf.ensure(36);
+      buf.cur = Writer<MaxDepth, MaxOutput>::format_real(buf.cur,
+                                                         static_cast<double>(v));
+      return true;
+    } else if constexpr (std::same_as<U, std::string> ||
+                         std::same_as<U, std::string_view>) {
+      return buf.write_string(v);
+    } else if constexpr (::hosq::detail::is_specialization_v<U, std::optional>) {
+      if (!v.has_value()) return false;
+      return emit_storage(*v, depth);
+    } else if constexpr (::hosq::detail::is_specialization_v<U, std::vector>) {
+      if (depth >= MaxDepth) [[unlikely]]
+        return false;
+      buf.ensure(2);
+      *buf.cur++ = '[';
+      for (std::size_t i = 0; i < v.size(); ++i) {
+        if (i != 0) {
+          buf.ensure(2);
+          buf.cur[0] = ',';
+          buf.cur[1] = ' ';
+          buf.cur += 2;
+        }
+        if (!emit_storage(v[i], depth + 1)) return false;
+      }
+      buf.ensure(1);
+      *buf.cur++ = ']';
+      return true;
+    } else if constexpr (::hosq::detail::ObjectSchemaT<U>) {
+      return emit_object<false>(v, depth);
+    } else {
+      return false;
+    }
+  }
+
+  template <class E>
+  HOSQ_ALWAYS_INLINE auto emit_elem_value(const typename E::storage_type& v,
+                                          std::size_t depth) -> bool {
+    using Enc = typename E::encoder_type;
+    if constexpr (std::same_as<Enc, ValuePipeline>) {
+      return emit_storage(v, depth);
+    } else {
+      return emit_typed_container<Enc>(v, depth);
+    }
+  }
+
+  template <class Enc, class Val>
+  HOSQ_ALWAYS_INLINE auto emit_typed_container(const Val& v, std::size_t depth)
+      -> bool {
+    if constexpr (::hosq::detail::is_specialization_v<Val, std::optional>) {
+      if (!v.has_value()) return false;
+      return emit_storage(*v, depth);
+    } else if constexpr (::hosq::detail::is_specialization_v<Val, std::vector>) {
+      if (depth >= MaxDepth) [[unlikely]]
+        return false;
+      buf.ensure(2);
+      *buf.cur++ = '[';
+      for (std::size_t i = 0; i < v.size(); ++i) {
+        if (i != 0) {
+          buf.ensure(2);
+          buf.cur[0] = ',';
+          buf.cur[1] = ' ';
+          buf.cur += 2;
+        }
+        if (!emit_storage(v[i], depth + 1)) return false;
+      }
+      buf.ensure(1);
+      *buf.cur++ = ']';
+      return true;
+    } else if constexpr (::hosq::detail::IsMappingValue<Val>::value) {
+      if (depth >= MaxDepth) [[unlikely]]
+        return false;
+      if (::hosq::detail::duplicate_key_index(v.entries() | std::views::keys))
+          [[unlikely]]
+        return false;
+      buf.ensure(2);
+      *buf.cur++ = '{';
+      const auto& entries = v.entries();
+      for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (i != 0) {
+          buf.ensure(2);
+          buf.cur[0] = ',';
+          buf.cur[1] = ' ';
+          buf.cur += 2;
+        }
+        if (!buf.write_string(entries[i].first)) return false;
+        buf.ensure(3);
+        buf.cur[0] = ' ';
+        buf.cur[1] = '=';
+        buf.cur[2] = ' ';
+        buf.cur += 3;
+        if (!buf.write_string(entries[i].second)) return false;
+      }
+      buf.ensure(1);
+      *buf.cur++ = '}';
+      return true;
+    } else {
+      return false;
+    }
+  }
+
+  template <bool Root, class T>
+  HOSQ_ALWAYS_INLINE auto emit_object(const T& obj, std::size_t depth) -> bool {
+    if (depth >= MaxDepth) [[unlikely]]
+      return false;
+    if constexpr (!Root) {
+      buf.ensure(2);
+      *buf.cur++ = '{';
+    }
+    bool has_field = false;
+    auto emit_member = [&]<class Entry>(const Entry& entry) -> bool {
+      using Raw = std::remove_cvref_t<Entry>;
+      if constexpr (::hosq::detail::IsOmitAbsentField<Raw>::value) {
+        if (!(*entry).has_value()) return true;
+      }
+      static constexpr auto key = Raw::key_literal;
+      if constexpr (Root) {
+        static constexpr auto prefix = []() -> auto {
+          std::array<char, key.size() + 5> b{};
+          b[0] = '"';
+          std::copy_n(key.data(), key.size(), b.data() + 1);
+          b[key.size() + 1] = '"';
+          b[key.size() + 2] = ' ';
+          b[key.size() + 3] = '=';
+          b[key.size() + 4] = ' ';
+          return b;
+        }();
+        buf.ensure(prefix.size());
+        std::memcpy(buf.cur, prefix.data(), prefix.size());
+        buf.cur += prefix.size();
+        if (!emit_elem_value<typename Raw::value_type>(*entry, depth + 1))
+          return false;
+        buf.ensure(1);
+        *buf.cur++ = '\n';
+        return true;
+      } else {
+        static constexpr auto prefix = []() -> auto {
+          std::array<char, key.size() + 7> b{};
+          b[0] = ',';
+          b[1] = ' ';
+          b[2] = '"';
+          std::copy_n(key.data(), key.size(), b.data() + 3);
+          b[key.size() + 3] = '"';
+          b[key.size() + 4] = ' ';
+          b[key.size() + 5] = '=';
+          b[key.size() + 6] = ' ';
+          return b;
+        }();
+        buf.ensure(prefix.size());
+        const std::size_t skip = has_field ? 0 : 2;
+        std::memcpy(buf.cur, prefix.data() + skip, prefix.size() - skip);
+        buf.cur += prefix.size() - skip;
+        has_field = true;
+        return emit_elem_value<typename Raw::value_type>(*entry, depth + 1);
+      }
+    };
+    const bool ok = std::apply(
+        [&](const auto&... entry) -> bool {
+          return (emit_member(entry) && ...);
+        },
+        ::hosq::detail::as_tuple(obj));
+    if (!ok) return false;
+    if constexpr (!Root) {
+      buf.ensure(1);
+      *buf.cur++ = '}';
+    }
+    return true;
+  }
+};
+
+}  // namespace fast_doc_detail
+
+template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <class T>
+inline auto Writer<MaxDepth, MaxOutput>::try_encode_document(const T& value)
+    -> bool {
+  constexpr bool is_single_record_array = []() consteval -> bool {
+    if constexpr (!::hosq::detail::ObjectSchemaT<T>) {
+      return false;
+    } else {
+      using Tuple = decltype(::hosq::detail::as_tuple(std::declval<const T&>()));
+      if constexpr (std::tuple_size_v<Tuple> != 1) {
+        return false;
+      } else {
+        using Entry = std::remove_cvref_t<std::tuple_element_t<0, Tuple>>;
+        using Storage = typename Entry::value_type::storage_type;
+        if constexpr (::hosq::detail::is_specialization_v<Storage,
+                                                          std::vector>) {
+          return ::hosq::detail::record_encode::is_record<
+              Writer<MaxDepth, MaxOutput>, typename Storage::value_type, true>();
+        }
+        return false;
+      }
+    }
+  }();
+  if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max() ||
+                is_single_record_array ||
+                !fast_doc_detail::IsFastObject<T>::value) {
+    return false;
+  } else {
+    if (!this->output_.empty() || !this->ready() || depth_ != 0 || root_)
+        [[unlikely]]
+      return false;
+    const std::size_t est =
+        fast_doc_detail::FastEmitter<MaxDepth, MaxOutput>::estimate_object_size(
+            value) +
+        64;
+    const std::size_t initial =
+        std::max<std::size_t>(this->output_.capacity(), est);
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+    this->output_.resize_and_overwrite(
+        initial, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
+#else
+    this->output_.resize(initial);
+#endif
+    fast_doc_detail::FastBuf buf{&this->output_, this->output_.data(),
+                                 this->output_.data() + this->output_.size()};
+    fast_doc_detail::FastEmitter<MaxDepth, MaxOutput> emitter{buf};
+    if (!emitter.template emit_object<true>(value, 0)) [[unlikely]] {
+      this->output_.clear();
+      return false;
+    }
+    this->output_.resize(
+        static_cast<std::size_t>(buf.cur - this->output_.data()));
+    root_ = true;
+    return true;
+  }
+}
+
 }  // namespace hosq::toml
 
 namespace hosq {
@@ -1645,6 +2268,13 @@ template <StringLiteral Name>
 HOSQ_ALWAYS_INLINE auto WriterTraits<toml::Writer<D, O>>::write_key(
     toml::Writer<D, O>& writer) -> bool {
   return writer.template write_const_key<Name>();
+}
+
+template <std::size_t D, std::size_t O>
+template <class T>
+auto WriterTraits<toml::Writer<D, O>>::try_encode_document(
+    toml::Writer<D, O>& writer, const T& value) -> bool {
+  return writer.try_encode_document(value);
 }
 
 namespace ext {
