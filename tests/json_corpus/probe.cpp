@@ -20,8 +20,8 @@ auto encode_array(std::string_view input) -> std::optional<std::string> {
     return std::nullopt;
   std::string output;
   hosq::json::CompactWriter writer(output);
-  if (!hosq::encode_into(array, writer))
-    throw std::runtime_error(std::string(writer.error().detail));
+  if (auto error = hosq::dump(array, writer))
+    throw std::runtime_error(std::string(error.detail));
   return output;
 }
 

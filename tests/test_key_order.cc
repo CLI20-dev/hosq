@@ -48,7 +48,7 @@ void check_object_contract() {
   *source.name = "Tokyo";
   std::string wire;
   W writer(wire);
-  ASSERT_TRUE(hosq::encode_into(source, writer)) << writer.error().detail;
+  ASSERT_FALSE(hosq::dump(source, writer)) << writer.error().detail;
 
   Record unordered;
   const auto read = hosq::parse<R>(unordered, wire);
@@ -79,7 +79,7 @@ void check_object_contract() {
   *partial.name = "Kyoto";
   std::string partial_wire;
   W partial_writer(partial_wire);
-  ASSERT_TRUE(hosq::encode_into(partial, partial_writer));
+  ASSERT_FALSE(hosq::dump(partial, partial_writer));
   // Old destination values are not evidence that a required key was present.
   Record reused;
   *reused.id = 99;

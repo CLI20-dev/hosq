@@ -65,7 +65,7 @@ void check_arrays() {
     std::string a("prefix"), b(a);
     {
       W wa(a), wb(b);
-      ASSERT_EQ(encode_into(fast, wa), encode_into(ordinary, wb));
+      ASSERT_EQ(dump(fast, wa).code, dump(ordinary, wb).code);
       const auto ea = wa.error(), eb = wb.error();
       EXPECT_EQ(ea.code, eb.code);
       EXPECT_EQ(ea.offset, eb.offset);

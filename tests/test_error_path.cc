@@ -278,7 +278,7 @@ void check_binary() {
   *map.entries()[0].second.count = 128;
   std::string bytes;
   W writer(bytes);
-  ASSERT_TRUE(encode_into(wide, writer));
+  ASSERT_FALSE(dump(wide, writer));
   Value value;
   const auto error = decode_into<R>(value, bytes);
   EXPECT_EQ(error.code, EC::out_of_range);

@@ -145,17 +145,27 @@ auto mapping_key_segment(const K& key, std::size_t ordinal) -> PathSegment {
     return PathSegment::key_at(ordinal);
 }
 
+template <class W>
+auto unreported_write_failure(W& writer) -> ErrorInfo {
+  std::size_t offset = 0;
+  if constexpr (requires { writer.output().size(); })
+    offset = writer.output().size();
+  return {.code = ErrorCode::write_failed,
+          .offset = offset,
+          .detail = "encoder returned false without reporting an error"};
+}
+
+template <class W>
+HOSQ_COLD_NOINLINE auto dump_error(W& writer) -> Error {
+  if (auto error = writer.error()) return error;
+  return static_cast<Error>(unreported_write_failure(writer));
+}
+
 template <class W, class Location>
 HOSQ_COLD_NOINLINE auto encode_at_failed(W& writer, Location&& location)
     -> bool {
-  if (!detail::writer_error(writer)) {
-    std::size_t offset = 0;
-    if constexpr (requires { writer.output().size(); })
-      offset = writer.output().size();
-    detail::report_writer_error(
-        writer, {ErrorCode::write_failed, offset,
-                 "encoder returned false without reporting an error"});
-  }
+  if (!detail::writer_error(writer))
+    detail::report_writer_error(writer, unreported_write_failure(writer));
   if constexpr (requires {
                   writer.append_error_parent(std::forward<Location>(location)());
                 })

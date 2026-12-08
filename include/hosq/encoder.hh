@@ -1,6 +1,8 @@
 #pragma once
 
+#include <concepts>
 #include <functional>
+#include <string>
 #include <tuple>
 #include <type_traits>
 
@@ -83,7 +85,15 @@ class Encoder<W> {
 template <WriterConcept W, class T>
   requires(detail::DecoderAcceptableT<T>)
 [[nodiscard]]
-auto encode_into(const T& t, W& writer) -> bool;
+auto dump(const T& t, W& writer) -> Error;
+
+/// Write one document using a writer constructed on the supplied buffer.
+template <WriterConcept W, class T>
+  requires std::constructible_from<W, std::string&> &&
+           requires(const T& value, W& writer) {
+             { dump(value, writer) } -> std::same_as<Error>;
+           }
+[[nodiscard]] auto dump(const T& value, std::string& output) -> Error;
 
 }  // namespace hosq
 
@@ -257,9 +267,20 @@ HOSQ_ALWAYS_INLINE auto Encoder<W>::encode_entry_value(const Entry& entry)
 template <WriterConcept W, class T>
   requires(detail::DecoderAcceptableT<T>)
 
-auto encode_into(const T& t, W& writer) -> bool {
+auto dump(const T& t, W& writer) -> Error {
   Encoder<W> encoder{writer};
-  return encoder.encode(t);
+  if (!encoder.encode(t)) return detail::dump_error(writer);
+  return Error::ok();
+}
+
+template <WriterConcept W, class T>
+  requires std::constructible_from<W, std::string&> &&
+           requires(const T& value, W& writer) {
+             { dump(value, writer) } -> std::same_as<Error>;
+           }
+auto dump(const T& value, std::string& output) -> Error {
+  W writer(output);
+  return dump(value, writer);
 }
 
 }  // namespace hosq

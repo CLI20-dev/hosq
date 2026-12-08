@@ -213,7 +213,7 @@ TEST(TomlWriterOptimized, WideIntsKeepEquivalentOutputAtEveryCapacity) {
     std::string out;
     out.reserve(capacity);
     toml::Writer writer(out);
-    ASSERT_TRUE(encode_into(data, writer));
+    ASSERT_FALSE(dump(data, writer));
     EXPECT_EQ(out, expected);
   }
 }
@@ -278,7 +278,7 @@ TEST(TomlWriterOptimized, TypedRecordArraysAlsoUseExactElementSemantics) {
   *row.items = std::vector<std::int64_t>{-1, 2};
   std::string output;
   toml::Writer writer(output);
-  ASSERT_TRUE(encode_into(doc, writer));
+  ASSERT_FALSE(dump(doc, writer));
   EXPECT_EQ(output, R"("rows" = [{"name" = "plain", "items" = [-1, 2]}])"
                     "\n");
 }
@@ -396,7 +396,7 @@ TEST(TomlWriterOptimized, RecordsDoNotBypassCustomElementPipeline) {
   std::string out;
   toml::Writer writer(out);
   CountExplicitFieldWrites::calls = 0;
-  ASSERT_TRUE(encode_into(doc, writer));
+  ASSERT_FALSE(dump(doc, writer));
   EXPECT_EQ(CountExplicitFieldWrites::calls, 2);
   EXPECT_EQ(out, "\"rows\" = [{\"items\" = [2, 5]}]\n");
 }

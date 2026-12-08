@@ -92,7 +92,7 @@ template <class Writer, class E>
 auto encode(const E& value) -> std::string {
   std::string out;
   Writer writer(out);
-  EXPECT_TRUE(hosq::encode_into(value, writer)) << writer.error().detail;
+  EXPECT_FALSE(hosq::dump(value, writer)) << writer.error().detail;
   return out;
 }
 

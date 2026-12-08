@@ -919,7 +919,7 @@ constexpr auto invalid_utf8_offset(std::string_view input) -> std::size_t {
     -> std::size_t {
   std::size_t i = 0;
   for (; input.size() - i >= 64; i += 64) {
-    std::array<std::uint64_t, 8> words;
+    std::array<std::uint64_t, 8> words{};
     std::memcpy(words.data(), input.data() + i, 64);
     std::uint64_t bits = 0;
     for (auto word : words) bits |= word;

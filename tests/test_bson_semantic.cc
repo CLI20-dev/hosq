@@ -81,7 +81,7 @@ void typed_roundtrip(const Value& original, unsigned marker,
   *input.v = original;
   std::string encoded;
   bson::Writer writer(encoded);
-  ASSERT_TRUE(encode_into(input, writer)) << writer.error().detail;
+  ASSERT_FALSE(dump(input, writer)) << writer.error().detail;
   EXPECT_EQ(encoded, document(member(marker, bytes)));
   Single<Alias> output;
   const auto error = decode_into<bson::Reader<>>(output, encoded);

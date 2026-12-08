@@ -27,7 +27,7 @@ void unsupported_encoding() {
   Document<Field> value;
   std::string output;
   W writer(output);
-  EXPECT_FALSE(encode_into(value, writer));
+  EXPECT_TRUE(dump(value, writer));
   EXPECT_TRUE(writer.error().has_error());
 }
 
@@ -83,7 +83,7 @@ auto instant_roundtrip(const InstantValue& value) -> InstantValue {
   *source.v = value;
   std::string output;
   W writer(output);
-  EXPECT_TRUE(encode_into(source, writer)) << writer.error().detail;
+  EXPECT_FALSE(dump(source, writer)) << writer.error().detail;
   Document<types::Instant> decoded;
   EXPECT_TRUE(decode_document_into<R>(decoded, output).is_ok());
   return *decoded.v;

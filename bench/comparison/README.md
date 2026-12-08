@@ -100,7 +100,7 @@ build/comparison/hosq_bench_writer --benchmark_repetitions=5 --benchmark_min_tim
 ```
 
 The writer measures time from an in-memory representation to a complete compact
-JSON buffer. HOSQ uses `encode_into` on typed values and yyjson uses
+JSON buffer. Both HOSQ revisions use `Encoder::encode` on typed values and yyjson uses
 `yyjson_write` with flags 0 on a prebuilt immutable DOM. Both results must
 match the independent JSON fixture byte for byte before timing. Parsing and
 input construction are outside the timer. Each iteration allocates a fresh

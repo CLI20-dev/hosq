@@ -1,0 +1,567 @@
+agency: "Bay Transit"
+stops:
+  - code: "S000"
+    latitude: 37.5
+    longitude: -122.25
+  - code: "S001"
+    latitude: 37.5009765625
+    longitude: -122.251953125
+  - code: "S002"
+    latitude: 37.501953125
+    longitude: -122.25390625
+  - code: "S003"
+    latitude: 37.5029296875
+    longitude: -122.255859375
+  - code: "S004"
+    latitude: 37.50390625
+    longitude: -122.2578125
+  - code: "S005"
+    latitude: 37.5048828125
+    longitude: -122.259765625
+  - code: "S006"
+    latitude: 37.505859375
+    longitude: -122.26171875
+  - code: "S007"
+    latitude: 37.5068359375
+    longitude: -122.263671875
+  - code: "S008"
+    latitude: 37.5078125
+    longitude: -122.265625
+  - code: "S009"
+    latitude: 37.5087890625
+    longitude: -122.267578125
+  - code: "S010"
+    latitude: 37.509765625
+    longitude: -122.26953125
+  - code: "S011"
+    latitude: 37.5107421875
+    longitude: -122.271484375
+  - code: "S012"
+    latitude: 37.51171875
+    longitude: -122.2734375
+  - code: "S013"
+    latitude: 37.5126953125
+    longitude: -122.275390625
+  - code: "S014"
+    latitude: 37.513671875
+    longitude: -122.27734375
+  - code: "S015"
+    latitude: 37.5146484375
+    longitude: -122.279296875
+  - code: "S016"
+    latitude: 37.515625
+    longitude: -122.28125
+  - code: "S017"
+    latitude: 37.5166015625
+    longitude: -122.283203125
+  - code: "S018"
+    latitude: 37.517578125
+    longitude: -122.28515625
+  - code: "S019"
+    latitude: 37.5185546875
+    longitude: -122.287109375
+  - code: "S020"
+    latitude: 37.51953125
+    longitude: -122.2890625
+  - code: "S021"
+    latitude: 37.5205078125
+    longitude: -122.291015625
+  - code: "S022"
+    latitude: 37.521484375
+    longitude: -122.29296875
+  - code: "S023"
+    latitude: 37.5224609375
+    longitude: -122.294921875
+  - code: "S024"
+    latitude: 37.5234375
+    longitude: -122.296875
+  - code: "S025"
+    latitude: 37.5244140625
+    longitude: -122.298828125
+  - code: "S026"
+    latitude: 37.525390625
+    longitude: -122.30078125
+  - code: "S027"
+    latitude: 37.5263671875
+    longitude: -122.302734375
+  - code: "S028"
+    latitude: 37.52734375
+    longitude: -122.3046875
+  - code: "S029"
+    latitude: 37.5283203125
+    longitude: -122.306640625
+  - code: "S030"
+    latitude: 37.529296875
+    longitude: -122.30859375
+  - code: "S031"
+    latitude: 37.5302734375
+    longitude: -122.310546875
+  - code: "S032"
+    latitude: 37.53125
+    longitude: -122.3125
+  - code: "S033"
+    latitude: 37.5322265625
+    longitude: -122.314453125
+  - code: "S034"
+    latitude: 37.533203125
+    longitude: -122.31640625
+  - code: "S035"
+    latitude: 37.5341796875
+    longitude: -122.318359375
+  - code: "S036"
+    latitude: 37.53515625
+    longitude: -122.3203125
+  - code: "S037"
+    latitude: 37.5361328125
+    longitude: -122.322265625
+  - code: "S038"
+    latitude: 37.537109375
+    longitude: -122.32421875
+  - code: "S039"
+    latitude: 37.5380859375
+    longitude: -122.326171875
+  - code: "S040"
+    latitude: 37.5390625
+    longitude: -122.328125
+  - code: "S041"
+    latitude: 37.5400390625
+    longitude: -122.330078125
+  - code: "S042"
+    latitude: 37.541015625
+    longitude: -122.33203125
+  - code: "S043"
+    latitude: 37.5419921875
+    longitude: -122.333984375
+  - code: "S044"
+    latitude: 37.54296875
+    longitude: -122.3359375
+  - code: "S045"
+    latitude: 37.5439453125
+    longitude: -122.337890625
+  - code: "S046"
+    latitude: 37.544921875
+    longitude: -122.33984375
+  - code: "S047"
+    latitude: 37.5458984375
+    longitude: -122.341796875
+  - code: "S048"
+    latitude: 37.546875
+    longitude: -122.34375
+  - code: "S049"
+    latitude: 37.5478515625
+    longitude: -122.345703125
+  - code: "S050"
+    latitude: 37.548828125
+    longitude: -122.34765625
+  - code: "S051"
+    latitude: 37.5498046875
+    longitude: -122.349609375
+  - code: "S052"
+    latitude: 37.55078125
+    longitude: -122.3515625
+  - code: "S053"
+    latitude: 37.5517578125
+    longitude: -122.353515625
+  - code: "S054"
+    latitude: 37.552734375
+    longitude: -122.35546875
+  - code: "S055"
+    latitude: 37.5537109375
+    longitude: -122.357421875
+  - code: "S056"
+    latitude: 37.5546875
+    longitude: -122.359375
+  - code: "S057"
+    latitude: 37.5556640625
+    longitude: -122.361328125
+  - code: "S058"
+    latitude: 37.556640625
+    longitude: -122.36328125
+  - code: "S059"
+    latitude: 37.5576171875
+    longitude: -122.365234375
+  - code: "S060"
+    latitude: 37.55859375
+    longitude: -122.3671875
+  - code: "S061"
+    latitude: 37.5595703125
+    longitude: -122.369140625
+  - code: "S062"
+    latitude: 37.560546875
+    longitude: -122.37109375
+  - code: "S063"
+    latitude: 37.5615234375
+    longitude: -122.373046875
+  - code: "S064"
+    latitude: 37.5625
+    longitude: -122.375
+  - code: "S065"
+    latitude: 37.5634765625
+    longitude: -122.376953125
+  - code: "S066"
+    latitude: 37.564453125
+    longitude: -122.37890625
+  - code: "S067"
+    latitude: 37.5654296875
+    longitude: -122.380859375
+  - code: "S068"
+    latitude: 37.56640625
+    longitude: -122.3828125
+  - code: "S069"
+    latitude: 37.5673828125
+    longitude: -122.384765625
+  - code: "S070"
+    latitude: 37.568359375
+    longitude: -122.38671875
+  - code: "S071"
+    latitude: 37.5693359375
+    longitude: -122.388671875
+  - code: "S072"
+    latitude: 37.5703125
+    longitude: -122.390625
+  - code: "S073"
+    latitude: 37.5712890625
+    longitude: -122.392578125
+  - code: "S074"
+    latitude: 37.572265625
+    longitude: -122.39453125
+  - code: "S075"
+    latitude: 37.5732421875
+    longitude: -122.396484375
+  - code: "S076"
+    latitude: 37.57421875
+    longitude: -122.3984375
+  - code: "S077"
+    latitude: 37.5751953125
+    longitude: -122.400390625
+  - code: "S078"
+    latitude: 37.576171875
+    longitude: -122.40234375
+  - code: "S079"
+    latitude: 37.5771484375
+    longitude: -122.404296875
+  - code: "S080"
+    latitude: 37.578125
+    longitude: -122.40625
+  - code: "S081"
+    latitude: 37.5791015625
+    longitude: -122.408203125
+  - code: "S082"
+    latitude: 37.580078125
+    longitude: -122.41015625
+  - code: "S083"
+    latitude: 37.5810546875
+    longitude: -122.412109375
+  - code: "S084"
+    latitude: 37.58203125
+    longitude: -122.4140625
+  - code: "S085"
+    latitude: 37.5830078125
+    longitude: -122.416015625
+  - code: "S086"
+    latitude: 37.583984375
+    longitude: -122.41796875
+  - code: "S087"
+    latitude: 37.5849609375
+    longitude: -122.419921875
+  - code: "S088"
+    latitude: 37.5859375
+    longitude: -122.421875
+  - code: "S089"
+    latitude: 37.5869140625
+    longitude: -122.423828125
+  - code: "S090"
+    latitude: 37.587890625
+    longitude: -122.42578125
+  - code: "S091"
+    latitude: 37.5888671875
+    longitude: -122.427734375
+  - code: "S092"
+    latitude: 37.58984375
+    longitude: -122.4296875
+  - code: "S093"
+    latitude: 37.5908203125
+    longitude: -122.431640625
+  - code: "S094"
+    latitude: 37.591796875
+    longitude: -122.43359375
+  - code: "S095"
+    latitude: 37.5927734375
+    longitude: -122.435546875
+routes:
+  - line: "L1"
+    accessible: false
+    stops:
+      - "S000"
+      - "S003"
+      - "S006"
+  - line: "L2"
+    accessible: true
+    stops:
+      - "S007"
+      - "S010"
+      - "S013"
+      - "S016"
+  - line: "L3"
+    accessible: true
+    stops:
+      - "S014"
+      - "S017"
+      - "S020"
+      - "S023"
+      - "S026"
+  - line: "L4"
+    accessible: true
+    stops:
+      - "S021"
+      - "S024"
+      - "S027"
+      - "S030"
+      - "S033"
+      - "S036"
+  - line: "L5"
+    accessible: true
+    stops:
+      - "S028"
+      - "S031"
+      - "S034"
+      - "S037"
+      - "S040"
+      - "S043"
+      - "S046"
+  - line: "L6"
+    accessible: true
+    stops:
+      - "S035"
+      - "S038"
+      - "S041"
+      - "S044"
+      - "S047"
+      - "S050"
+      - "S053"
+      - "S056"
+  - line: "L7"
+    accessible: false
+    stops:
+      - "S042"
+      - "S045"
+      - "S048"
+      - "S051"
+      - "S054"
+      - "S057"
+      - "S060"
+      - "S063"
+      - "S066"
+  - line: "L8"
+    accessible: true
+    stops:
+      - "S049"
+      - "S052"
+      - "S055"
+      - "S058"
+      - "S061"
+      - "S064"
+      - "S067"
+      - "S070"
+      - "S073"
+      - "S076"
+  - line: "L9"
+    accessible: true
+    stops:
+      - "S056"
+      - "S059"
+      - "S062"
+      - "S065"
+      - "S068"
+      - "S071"
+      - "S074"
+      - "S077"
+      - "S080"
+      - "S083"
+      - "S086"
+  - line: "L10"
+    accessible: true
+    stops:
+      - "S063"
+      - "S066"
+      - "S069"
+      - "S072"
+      - "S075"
+      - "S078"
+      - "S081"
+      - "S084"
+      - "S087"
+      - "S090"
+      - "S093"
+      - "S000"
+  - line: "L11"
+    accessible: true
+    stops:
+      - "S070"
+      - "S073"
+      - "S076"
+      - "S079"
+      - "S082"
+      - "S085"
+      - "S088"
+      - "S091"
+      - "S094"
+      - "S001"
+      - "S004"
+      - "S007"
+      - "S010"
+  - line: "L12"
+    accessible: true
+    stops:
+      - "S077"
+      - "S080"
+      - "S083"
+      - "S086"
+      - "S089"
+      - "S092"
+      - "S095"
+      - "S002"
+      - "S005"
+      - "S008"
+      - "S011"
+      - "S014"
+      - "S017"
+      - "S020"
+  - line: "L13"
+    accessible: false
+    stops:
+      - "S084"
+      - "S087"
+      - "S090"
+  - line: "L14"
+    accessible: true
+    stops:
+      - "S091"
+      - "S094"
+      - "S001"
+      - "S004"
+  - line: "L15"
+    accessible: true
+    stops:
+      - "S002"
+      - "S005"
+      - "S008"
+      - "S011"
+      - "S014"
+  - line: "L16"
+    accessible: true
+    stops:
+      - "S009"
+      - "S012"
+      - "S015"
+      - "S018"
+      - "S021"
+      - "S024"
+  - line: "L17"
+    accessible: true
+    stops:
+      - "S016"
+      - "S019"
+      - "S022"
+      - "S025"
+      - "S028"
+      - "S031"
+      - "S034"
+  - line: "L18"
+    accessible: true
+    stops:
+      - "S023"
+      - "S026"
+      - "S029"
+      - "S032"
+      - "S035"
+      - "S038"
+      - "S041"
+      - "S044"
+  - line: "L19"
+    accessible: false
+    stops:
+      - "S030"
+      - "S033"
+      - "S036"
+      - "S039"
+      - "S042"
+      - "S045"
+      - "S048"
+      - "S051"
+      - "S054"
+  - line: "L20"
+    accessible: true
+    stops:
+      - "S037"
+      - "S040"
+      - "S043"
+      - "S046"
+      - "S049"
+      - "S052"
+      - "S055"
+      - "S058"
+      - "S061"
+      - "S064"
+  - line: "L21"
+    accessible: true
+    stops:
+      - "S044"
+      - "S047"
+      - "S050"
+      - "S053"
+      - "S056"
+      - "S059"
+      - "S062"
+      - "S065"
+      - "S068"
+      - "S071"
+      - "S074"
+  - line: "L22"
+    accessible: true
+    stops:
+      - "S051"
+      - "S054"
+      - "S057"
+      - "S060"
+      - "S063"
+      - "S066"
+      - "S069"
+      - "S072"
+      - "S075"
+      - "S078"
+      - "S081"
+      - "S084"
+  - line: "L23"
+    accessible: true
+    stops:
+      - "S058"
+      - "S061"
+      - "S064"
+      - "S067"
+      - "S070"
+      - "S073"
+      - "S076"
+      - "S079"
+      - "S082"
+      - "S085"
+      - "S088"
+      - "S091"
+      - "S094"
+  - line: "L24"
+    accessible: true
+    stops:
+      - "S065"
+      - "S068"
+      - "S071"
+      - "S074"
+      - "S077"
+      - "S080"
+      - "S083"
+      - "S086"
+      - "S089"
+      - "S092"
+      - "S095"
+      - "S002"
+      - "S005"
+      - "S008"

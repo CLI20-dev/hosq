@@ -46,10 +46,10 @@ template <ReaderConcept R>
                          DecodeOptions options = {}) -> Error;
 
 template <WriterConcept W>
-[[nodiscard]] auto encode_into(DomView dom, W& writer) -> bool;
+[[nodiscard]] auto dump(DomView dom, W& writer) -> Error;
 
 template <WriterConcept W>
-[[nodiscard]] auto encode_into(const Dom& dom, W& writer) -> bool;
+[[nodiscard]] auto dump(const Dom& dom, W& writer) -> Error;
 
 }  // namespace hosq
 
@@ -69,19 +69,19 @@ auto parse(Dom& dom, typename R::input_type input, DecodeOptions options)
 }
 
 template <WriterConcept W>
-auto encode_into(DomView dom, W& writer) -> bool {
-  if (!detail::encode_dom_value(dom, writer)) return false;
+auto dump(DomView dom, W& writer) -> Error {
+  if (!detail::encode_dom_value(dom, writer)) return detail::dump_error(writer);
   (void)writer.write(WriteRequest{
       .length = 0,
       .type = TokenType::End,
       .context = 0,
   });
-  return !detail::writer_error(writer).has_error();
+  return writer.error();
 }
 
 template <WriterConcept W>
-auto encode_into(const Dom& dom, W& writer) -> bool {
-  return encode_into(dom.view(), writer);
+auto dump(const Dom& dom, W& writer) -> Error {
+  return dump(dom.view(), writer);
 }
 
 }  // namespace hosq

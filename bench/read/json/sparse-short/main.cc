@@ -2,6 +2,7 @@
 #include "hosq.hh"
 #include "nlohmann.hh"
 #include "suite.hh"
+#include "yyjson.hh"
 
 namespace hosq_bench::read_json::sparse_short {
 
@@ -11,6 +12,7 @@ void register_reads(const Input& input) {
   register_read<GlazeReader<GlazeDocument>, NativeReader>(input, "glaze");
   register_read<GlazeReader<glz::generic_u64>, NativeReader>(input,
                                                              "glaze-generic");
+  register_read<YyjsonCodec, NativeReader>(input, "yyjson");
   register_read<NativeReader, NativeReader>(input, "nlohmann-json");
 }
 

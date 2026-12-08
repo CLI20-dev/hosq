@@ -57,7 +57,7 @@ template <class W, class T>
 auto wire(const T& value) -> std::string {
   std::string output;
   W writer(output);
-  EXPECT_TRUE(encode_into(value, writer)) << writer.error().detail;
+  EXPECT_FALSE(dump(value, writer)) << writer.error().detail;
   return output;
 }
 
@@ -143,7 +143,7 @@ TEST(EntrySchema, MessagePackAggregateKeysAndValues) {
   auto rejects_object_key = [&]<class W>() -> auto {
     std::string output;
     W writer(output);
-    EXPECT_FALSE(encode_into(key_only, writer));
+    EXPECT_TRUE(dump(key_only, writer));
     EXPECT_FALSE(writer.error().is_ok());
   };
   rejects_object_key.template operator()<json::CompactWriter<>>();

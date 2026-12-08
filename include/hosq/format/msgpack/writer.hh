@@ -765,7 +765,8 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
 #endif
   char* cur = output_.data() + start;
 
-  auto put_str = [](char*& p, const char* data, std::size_t len) noexcept {
+  auto put_str = [](char*& p, const char* data,
+                    std::size_t len) noexcept -> auto {
     if (len <= 31) [[likely]] {
       *p++ = static_cast<char>(0xa0u | len);
     } else if (len <= 0xffu) {

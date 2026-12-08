@@ -973,7 +973,7 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
             Value{n.payload, FType::UInt, detail::width_u(n.payload)});
         return true;
       case DomKind::Double: {
-        const double d = std::bit_cast<double>(n.payload);
+        const auto d = std::bit_cast<double>(n.payload);
         stack_.push_back(Value{n.payload, FType::Float, detail::width_f(d)});
         return true;
       }

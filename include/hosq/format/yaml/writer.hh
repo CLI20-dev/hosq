@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <concepts>
@@ -13,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/byte_data.hh"
@@ -995,27 +997,27 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
   const std::size_t start = this->output_.size();
 
   struct DomBuf {
-    std::string& out;
+    std::string* out;
     char* cur;
     char* end;
 
     void grow(std::size_t need) {
-      const auto used = static_cast<std::size_t>(cur - out.data());
-      std::size_t next = out.size() * 2;
+      const auto used = static_cast<std::size_t>(cur - out->data());
+      std::size_t next = out->size() * 2;
       if (next < used + need) next = used + need + 256;
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
-      out.resize_and_overwrite(
+      out->resize_and_overwrite(
           next, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
 #else
-      out.resize(next);
+      out->resize(next);
 #endif
-      cur = out.data() + used;
-      end = out.data() + out.size();
+      cur = out->data() + used;
+      end = out->data() + out->size();
     }
 
     void ensure(std::size_t n) {
-      if (static_cast<std::size_t>(end - cur) < n) [[unlikely]]
+      if (std::cmp_less(end - cur, n)) [[unlikely]]
         grow(n);
     }
 
@@ -1042,69 +1044,6 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
                         vorrq_u8(vceqq_u8(v, vdupq_n_u8('\\')),
                                  vceqq_u8(v, vdupq_n_u8(0x7f))));
       };
-      while (s_end - p >= 64) {
-        const auto* sp = reinterpret_cast<const std::uint8_t*>(p);
-        auto* dp = reinterpret_cast<std::uint8_t*>(cur);
-        const uint8x16_t v0 = vld1q_u8(sp);
-        const uint8x16_t v1 = vld1q_u8(sp + 16);
-        const uint8x16_t v2 = vld1q_u8(sp + 32);
-        const uint8x16_t v3 = vld1q_u8(sp + 48);
-        vst1q_u8(dp, v0);
-        vst1q_u8(dp + 16, v1);
-        vst1q_u8(dp + 32, v2);
-        vst1q_u8(dp + 48, v3);
-        const uint8x16_t s0 = check16(v0);
-        const uint8x16_t s1 = check16(v1);
-        const uint8x16_t s2 = check16(v2);
-        const uint8x16_t s3 = check16(v3);
-        const uint8x16_t any = vorrq_u8(vorrq_u8(s0, s1), vorrq_u8(s2, s3));
-        if (vmaxvq_u8(any) != 0) [[unlikely]] {
-          std::size_t pos = 0;
-          if (vmaxvq_u8(s0) != 0)
-            pos = ::hosq::detail::string_codec::first_special_byte(s0);
-          else if (vmaxvq_u8(s1) != 0)
-            pos = 16 + ::hosq::detail::string_codec::first_special_byte(s1);
-          else if (vmaxvq_u8(s2) != 0)
-            pos = 32 + ::hosq::detail::string_codec::first_special_byte(s2);
-          else
-            pos = 48 + ::hosq::detail::string_codec::first_special_byte(s3);
-          p += pos;
-          cur += pos;
-          goto escaped;
-        }
-        p += 64;
-        cur += 64;
-      }
-      while (s_end - p >= 16) {
-        const uint8x16_t v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(p));
-        vst1q_u8(reinterpret_cast<std::uint8_t*>(cur), v);
-        const uint8x16_t special = check16(v);
-        if (vmaxvq_u8(special) != 0) [[unlikely]] {
-          const auto pos =
-              ::hosq::detail::string_codec::first_special_byte(special);
-          p += pos;
-          cur += pos;
-          goto escaped;
-        }
-        p += 16;
-        cur += 16;
-      }
-#elif defined(__SSE2__)
-      while (s_end - p >= 16) {
-        const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(cur), v);
-        const auto flags =
-            ::hosq::detail::string_codec::scan_plain_utf8_block(p);
-        if (flags != 0) [[unlikely]] {
-          const auto pos =
-              ::hosq::detail::string_codec::first_special_byte(flags);
-          p += pos;
-          cur += pos;
-          goto escaped;
-        }
-        p += 16;
-        cur += 16;
-      }
 #endif
       static constexpr auto kEscTable = []() -> std::array<char, 256> {
         std::array<char, 256> t{};
@@ -1119,17 +1058,84 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
         t['\r'] = 'r';
         return t;
       }();
-      while (p < s_end) {
-        const auto c = static_cast<unsigned char>(*p);
-        if (kEscTable[c] != 0) [[unlikely]]
-          goto escaped;
-        *cur++ = static_cast<char>(c);
-        ++p;
+      const auto copy_unescaped = [&]() -> void {
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+        while (s_end - p >= 64) {
+          const auto* sp = ::hosq::detail::byte_data(p);
+          auto* dp = ::hosq::detail::byte_data(cur);
+          const uint8x16_t v0 = vld1q_u8(sp);
+          const uint8x16_t v1 = vld1q_u8(sp + 16);
+          const uint8x16_t v2 = vld1q_u8(sp + 32);
+          const uint8x16_t v3 = vld1q_u8(sp + 48);
+          vst1q_u8(dp, v0);
+          vst1q_u8(dp + 16, v1);
+          vst1q_u8(dp + 32, v2);
+          vst1q_u8(dp + 48, v3);
+          const uint8x16_t s0 = check16(v0);
+          const uint8x16_t s1 = check16(v1);
+          const uint8x16_t s2 = check16(v2);
+          const uint8x16_t s3 = check16(v3);
+          const uint8x16_t any = vorrq_u8(vorrq_u8(s0, s1), vorrq_u8(s2, s3));
+          if (vmaxvq_u8(any) != 0) [[unlikely]] {
+            std::size_t pos = 0;
+            if (vmaxvq_u8(s0) != 0)
+              pos = ::hosq::detail::string_codec::first_special_byte(s0);
+            else if (vmaxvq_u8(s1) != 0)
+              pos = 16 + ::hosq::detail::string_codec::first_special_byte(s1);
+            else if (vmaxvq_u8(s2) != 0)
+              pos = 32 + ::hosq::detail::string_codec::first_special_byte(s2);
+            else
+              pos = 48 + ::hosq::detail::string_codec::first_special_byte(s3);
+            p += pos;
+            cur += pos;
+            return;
+          }
+          p += 64;
+          cur += 64;
+        }
+        while (s_end - p >= 16) {
+          const uint8x16_t v = vld1q_u8(::hosq::detail::byte_data(p));
+          vst1q_u8(::hosq::detail::byte_data(cur), v);
+          const uint8x16_t special = check16(v);
+          if (vmaxvq_u8(special) != 0) [[unlikely]] {
+            const auto pos =
+                ::hosq::detail::string_codec::first_special_byte(special);
+            p += pos;
+            cur += pos;
+            return;
+          }
+          p += 16;
+          cur += 16;
+        }
+#elif defined(__SSE2__)
+        while (s_end - p >= 16) {
+          std::memcpy(cur, p, 16);
+          const auto flags =
+              ::hosq::detail::string_codec::scan_plain_utf8_block(p);
+          if (flags != 0) [[unlikely]] {
+            const auto pos =
+                ::hosq::detail::string_codec::first_special_byte(flags);
+            p += pos;
+            cur += pos;
+            return;
+          }
+          p += 16;
+          cur += 16;
+        }
+#endif
+        while (p < s_end) {
+          const auto c = static_cast<unsigned char>(*p);
+          if (kEscTable[c] != 0) [[unlikely]]
+            return;
+          *cur++ = static_cast<char>(c);
+          ++p;
+        }
+      };
+      copy_unescaped();
+      if (p == s_end) {
+        *cur++ = '"';
+        return;
       }
-      *cur++ = '"';
-      return;
-
-    escaped:
       ensure(static_cast<std::size_t>(s_end - p) * 6 + 68);
       while (p < s_end) {
         const auto c = static_cast<unsigned char>(*p);
@@ -1145,9 +1151,8 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
           }
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
           while (s_end - p >= 16) {
-            const uint8x16_t v =
-                vld1q_u8(reinterpret_cast<const std::uint8_t*>(p));
-            vst1q_u8(reinterpret_cast<std::uint8_t*>(cur), v);
+            const uint8x16_t v = vld1q_u8(::hosq::detail::byte_data(p));
+            vst1q_u8(::hosq::detail::byte_data(cur), v);
             const uint8x16_t special = check16(v);
             if (vmaxvq_u8(special) != 0) {
               const auto pos =
@@ -1178,7 +1183,7 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
 #else
   this->output_.resize(initial);
 #endif
-  DomBuf buf{this->output_, this->output_.data() + start,
+  DomBuf buf{&this->output_, this->output_.data() + start,
              this->output_.data() + this->output_.size()};
 
   auto emit_scalar = [&](const ::hosq::detail::DomNode& n) -> bool {

@@ -24,7 +24,7 @@ TEST(SimpleJson, RoundTripUsesTokenProtocol) {
   ASSERT_FALSE(hosq::parse<hosq::json::SimpleReader>(row, input));
   std::string output;
   Writer writer(output);
-  ASSERT_TRUE(hosq::encode_into(row, writer)) << writer.error().detail;
+  ASSERT_FALSE(hosq::dump(row, writer)) << writer.error().detail;
   EXPECT_EQ(output, input);
 }
 
@@ -33,7 +33,7 @@ TEST(SimpleJson, ReportsInvalidUtf8AndResetsForAnotherDocument) {
   *row.name = std::string(1, static_cast<char>(0xff));
   std::string output;
   Writer writer(output);
-  EXPECT_FALSE(hosq::encode_into(row, writer));
+  EXPECT_TRUE(hosq::dump(row, writer));
   EXPECT_EQ(writer.error().code, hosq::ErrorCode::invalid_utf8);
   EXPECT_EQ(writer.error().path,
             (hosq::ErrorPath{hosq::PathSegment::field("name")}));
@@ -42,7 +42,7 @@ TEST(SimpleJson, ReportsInvalidUtf8AndResetsForAnotherDocument) {
   writer.reset();
   EXPECT_TRUE(writer.error().path.empty());
   *row.name = "";
-  ASSERT_TRUE(hosq::encode_into(row, writer));
+  ASSERT_FALSE(hosq::dump(row, writer));
   EXPECT_EQ(output, R"({"name":"","ids":[]})");
 }
 

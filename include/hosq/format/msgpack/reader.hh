@@ -1791,14 +1791,14 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
   const auto* const end = base + s.input.size();
 
   ::hosq::detail::DomData data;
-  const std::size_t remaining = static_cast<std::size_t>(end - p);
+  const auto remaining = static_cast<std::size_t>(end - p);
   if (remaining >= 64) {
     data.nodes.reserve(remaining / 4 + 16);
     data.arena.reserve(remaining);
   }
 
   auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
-                       std::uint64_t payload) {
+                       std::uint64_t payload) -> auto {
     const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
     data.nodes.push_back({.kind = kind,
                           .aux = aux,
@@ -1809,7 +1809,7 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
 
   auto push_str = [&](std::uint32_t len) -> bool {
     if (len > static_cast<std::size_t>(end - p)) return false;
-    const std::string_view sv(reinterpret_cast<const char*>(p), len);
+    const std::string_view sv(::hosq::detail::char_data(p), len);
     if (!::hosq::detail::valid_binary_owned_utf8(sv)) return false;
     const auto off = data.append_bytes(sv.data(), sv.size());
     p += len;
@@ -1844,7 +1844,7 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
         return true;
       }
       if (b >= 0xe0u) {
-        const auto v = static_cast<std::int64_t>(static_cast<std::int8_t>(b));
+        const auto v = static_cast<std::int64_t>(b) - 256;
         push_leaf(DomKind::Int64, 0, 0, std::bit_cast<std::uint64_t>(v));
         return true;
       }
@@ -1891,7 +1891,7 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
           const auto bits =
               ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
           p += 4;
-          const double d = static_cast<double>(std::bit_cast<float>(bits));
+          const auto d = static_cast<double>(std::bit_cast<float>(bits));
           push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
           return true;
         }
@@ -1937,8 +1937,7 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
         }
         case 0xd0u: {
           if (end - p < 1) return false;
-          const auto v =
-              static_cast<std::int64_t>(static_cast<std::int8_t>(*p++));
+          const auto v = static_cast<std::int64_t>(*p++ ^ 0x80U) - 128;
           push_leaf(DomKind::Int64, 0, 0, std::bit_cast<std::uint64_t>(v));
           return true;
         }
@@ -2017,14 +2016,17 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
     };
 
     std::uint32_t last = ::hosq::detail::kDomNullIdx;
+    ::hosq::detail::DomKeySet keys;
     for (std::uint32_t i = 0; i < count; ++i) {
       if (obj) {
+        const auto key = static_cast<std::uint32_t>(data.nodes.size());
         if (p >= end) return false;
         if ((*p & 0xe0u) == 0xa0u) [[likely]] {
           if (!push_str(*p++ & 0x1fu)) return false;
         } else if (!parse_val()) {
           return false;
         }
+        if (!keys.insert(data, key)) return false;
       }
       last = static_cast<std::uint32_t>(data.nodes.size());
       if (!parse_val()) return false;

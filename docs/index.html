@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Overview · HOSQ documentation</title>
+  <link rel="stylesheet" href="stylesheets/hosq.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <div class="mast-inner">
+      <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+      <a class="doc-link" href="index.html">Documentation</a>
+      <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <div class="shell">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul>
+          <li><a href="index.html" aria-current="page">Overview</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="dom.html">DOM guide</a></li>
+          <li><a href="api.html">Basic API and types</a></li>
+          <li><a href="pipelines.html">Pipeline reference</a></li>
+          <li><a href="benchmarks/index.html">Benchmarks</a></li>
+      </ul>
+    </nav>
+    <main id="content">
+<h1>HOSQ documentation</h1>
+<p class="lead">Read, edit and write structured data in C++20.</p>
+<p>Use a schema when you know the fields. Use an owning DOM when the document shape is only known at runtime. Both work with JSON, TOML, YAML, MessagePack, CBOR, BSON and FlexBuffers.</p>
+<figure class="listing">
+<figcaption><span>Schema definition</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="kw">namespace</span> t = hosq::types;
+
+<span class="kw">struct</span> <span class="type">User</span> {
+  hosq::<span class="type">Field</span>&lt;<span class="str">"name"</span>, t::<span class="type">String</span>&gt; name;
+};
+</code></pre>
+</figure>
+<h2 id="guides">Explore the guides</h2>
+<div class="routes">
+  <a href="getting-started.html"><strong>Getting started</strong><span>Read a JSON document into a struct and write MessagePack.</span></a>
+  <a href="dom.html"><strong>Reading and editing a DOM</strong><span>Look up values, edit nested data and decode a subtree into a schema.</span></a>
+  <a href="api.html"><strong>Basic API and types</strong><span>Look up document operations, field declarations and value types.</span></a>
+  <a href="pipelines.html"><strong>Pipeline reference</strong><span>Find read, validation, storage and write steps by purpose.</span></a>
+  <a href="benchmarks/index.html"><strong>Read and write benchmarks</strong><span>Compare typed and dynamic models across seven formats and reproduce the measurements.</span></a>
+</div>
+<p>For the reasoning behind schemas and pipelines, read the <a href="https://github.com/CLI20-dev/hosq/blob/dev/docs/design-principles.md">design principles</a>.</p>
+    </main>
+
+  </div>
+</body>
+</html>

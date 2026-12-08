@@ -140,7 +140,7 @@ TEST(StringPipeline, JsonConversionIsANoopForMessagePackAndBson) {
   *original.value = R"(\q\u0061)";
   std::string bson_wire;
   bson::Writer writer(bson_wire);
-  ASSERT_TRUE(encode_into(original, writer));
+  ASSERT_FALSE(dump(original, writer));
   StringDocument<JsonConvertedString> decoded;
   ASSERT_TRUE(decode_into<bson::Reader<>>(decoded, bson_wire).is_ok());
   EXPECT_EQ(*decoded.value, R"(\q\u0061)");

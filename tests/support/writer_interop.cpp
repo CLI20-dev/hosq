@@ -73,8 +73,8 @@ void nested(std::string_view format) {
   *value.floats = {1.0, -0.0, 0.1, 1e300};
   std::string output;
   W writer(output);
-  if (!encode_into(value, writer)) {
-    std::cerr << writer.error().detail << '\n';
+  if (auto error = dump(value, writer)) {
+    std::cerr << error.detail << '\n';
     std::exit(2);
   }
   result(format, "nested", output);
