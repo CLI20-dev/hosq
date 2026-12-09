@@ -610,8 +610,9 @@ template <class Native, class Ordinary, class Accepted = Native>
 struct NativeInputView {
   template <class Step, class Context>
   using type = std::conditional_t<
-      std::same_as<typename AcceptedInput<Step, Context, Ordinary>::type,
-                   Accepted>,
+      ::hosq::detail::use_fast_paths &&
+          std::same_as<typename AcceptedInput<Step, Context, Ordinary>::type,
+                       Accepted>,
       Native, Ordinary>;
 
   template <class Step, class Context>

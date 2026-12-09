@@ -234,38 +234,40 @@ TEST(TypeCodec, JsonFloat32RoundTripPreservesBinaryValue) {
     EXPECT_EQ(decoded.value(), value);
     EXPECT_EQ(std::signbit(decoded.value()), std::signbit(value));
   }
-  types::Float<long double> exact;
+}
+
+TEST(TypeCodec, ExplicitLongDoublePipelineChecksBinary64Conversion) {
+  using Value =
+      Elem<scan::scalar | decode::floating<long double> | store::assign,
+           encode::value>;
+  Value exact;
   exact.value() = 1.25L;
   std::string output;
   json::CompactWriter writer(output);
   ASSERT_FALSE(dump(exact, writer));
-  types::Float<long double> decoded;
+  Value decoded;
   ASSERT_TRUE(decode_into<json::SimpleReader>(decoded, output).is_ok());
   EXPECT_EQ(decoded.value(), exact.value());
   if constexpr (std::numeric_limits<long double>::digits >
                 std::numeric_limits<double>::digits) {
-    types::Float<long double> wider;
+    Value wider;
     wider.value() = std::nextafter(1.0L, 2.0L);
     std::string rejected;
     json::CompactWriter reject_writer(rejected);
     EXPECT_TRUE(dump(wider, reject_writer));
     EXPECT_TRUE(reject_writer.error().has_error());
   }
-}
-
-TEST(TypeCodec, WiderFloatingRangeIsRejectedBeforeBinary64Conversion) {
   if constexpr (std::numeric_limits<long double>::max_exponent >
                     std::numeric_limits<double>::max_exponent ||
                 std::numeric_limits<long double>::digits >
                     std::numeric_limits<double>::digits) {
     for (long double value : {std::numeric_limits<long double>::max(),
                               -std::numeric_limits<long double>::max()}) {
-      types::Float<long double> number;
+      Value number;
       number.value() = value;
-      std::string output;
-      json::CompactWriter writer(output);
-      EXPECT_TRUE(dump(number, writer));
-      EXPECT_TRUE(writer.error().has_error());
+      std::string rejected;
+      json::CompactWriter reject_writer(rejected);
+      EXPECT_EQ(dump(number, reject_writer).code, ErrorCode::out_of_range);
       auto check_native = [&]<class W>() -> auto {
         std::string encoded;
         W native_writer(encoded);
@@ -276,8 +278,6 @@ TEST(TypeCodec, WiderFloatingRangeIsRejectedBeforeBinary64Conversion) {
       check_native.template operator()<bson::Writer<>>();
       check_native.template operator()<toml::Writer<>>();
     }
-  } else {
-    GTEST_SKIP() << "long double has the binary64 range and precision";
   }
 }
 

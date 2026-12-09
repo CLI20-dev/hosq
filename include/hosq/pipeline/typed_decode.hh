@@ -89,15 +89,22 @@ struct TypedNumberImpl {
       ScalarView>;
 
   template <class View, class Context>
-  [[nodiscard]] HOSQ_COLD_NOINLINE auto decode_fallback(const View& view,
-                                                        const Context& ctx) const
+  [[nodiscard]] auto decode_semantic(const View& view, const Context& ctx) const
       -> T {
     if constexpr (!std::same_as<View, ScalarView>) {
-      return decode_fallback(view.materialize(ctx), ctx);
+      return decode_semantic(view.materialize(ctx), ctx);
     } else {
       T out{};
       if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
         return out;
+      // A codec may give binary64 a wider literal grammar than float.
+      // Preserve that contract even when the native input view is disabled.
+      using Codec = ext::DecodeSemanticScalar<typename Context::reader_type>;
+      if constexpr (!::hosq::detail::use_fast_paths && Floating &&
+                    std::same_as<T, double> &&
+                    requires { Codec{}.decode_binary64(view, ctx, out); }) {
+        if (Codec{}.decode_binary64(view, ctx, out)) return out;
+      }
       SemanticNumber number;
       number.requested = Floating ? SemanticNumber::Category::floating
                                   : SemanticNumber::Category::integer;
@@ -105,22 +112,32 @@ struct TypedNumberImpl {
                                                                       number))
         return out;
       bool category = false, fits = false;
-      std::visit(
-          [&](auto value) -> auto {
-            using V = decltype(value);
-            if constexpr (Floating && std::same_as<V, double>) {
-              category = true;
-              fits = lossless_float(value, out);
-            } else if constexpr (!Floating && (std::same_as<V, std::int64_t> ||
-                                               std::same_as<V, std::uint64_t>)) {
-              category = true;
-              fits = std::in_range<T>(value);
-              if constexpr (std::unsigned_integral<T>)
-                fits = fits && !number.negative_integer;
-              if (fits) out = static_cast<T>(value);
-            }
-          },
-          number.value);
+      auto convert = [&](auto value) -> void {
+        using V = decltype(value);
+        if constexpr (Floating && std::same_as<V, double>) {
+          category = true;
+          fits = lossless_float(value, out);
+        } else if constexpr (!Floating && (std::same_as<V, std::int64_t> ||
+                                           std::same_as<V, std::uint64_t>)) {
+          category = true;
+          fits = std::in_range<T>(value);
+          if constexpr (std::unsigned_integral<T>)
+            fits = fits && !number.negative_integer;
+          if (fits) out = static_cast<T>(value);
+        }
+      };
+      if constexpr (!::hosq::detail::use_fast_paths) {
+        std::visit(convert, number.value);
+      } else if constexpr (Floating) {
+        if (const auto* value = std::get_if<double>(&number.value))
+          convert(*value);
+      } else {
+        if (const auto* signed_value = std::get_if<std::int64_t>(&number.value))
+          convert(*signed_value);
+        else if (const auto* unsigned_value =
+                     std::get_if<std::uint64_t>(&number.value))
+          convert(*unsigned_value);
+      }
       if (!category)
         typed_error(ctx, ErrorCode::type_mismatch,
                     Floating ? "expected floating-point category"
@@ -134,7 +151,7 @@ struct TypedNumberImpl {
 
   template <class View, class Context>
   auto operator()(const View& view, const Context& ctx) const -> T {
-    if constexpr (requires(T& out) {
+    if constexpr (::hosq::detail::use_fast_paths && requires(T& out) {
                     ext::DecodeSemanticScalar<typename Context::reader_type>{}
                         .template decode_typed_number<T, Floating>(view, ctx,
                                                                    out);
@@ -144,9 +161,8 @@ struct TypedNumberImpl {
               .template decode_typed_number<T, Floating>(view, ctx, out))
           [[likely]]
         return out;
-      return decode_fallback(view, ctx);
     }
-    return decode_fallback(view, ctx);
+    return decode_semantic(view, ctx);
   }
 };
 

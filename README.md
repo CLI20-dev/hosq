@@ -160,7 +160,7 @@ representation and rejects values that its format cannot represent.
 | --- | --- |
 | `Int<T = std::int64_t>`, `Uint<T = std::uint64_t>` | Checked integer values; floating-point input is rejected even when integral |
 | `Int8/16/32/64`, `Uint8/16/32/64` | Fixed-width signed and unsigned integers |
-| `Float<T = double>`, `Float32`, `Float64` | Floating-point input, with checked range and narrowing |
+| `Float<T = double>`, `Float32`, `Float64` | `T` must be `float` or `double`. Range and narrowing are checked. |
 | `Bool`, `Null` | `bool`, `std::nullptr_t`; strict scalar categories |
 | `String` | Owned `std::string`, with escapes resolved |
 | `Bytes` | Owned `BytesValue` payload and BSON binary subtype |

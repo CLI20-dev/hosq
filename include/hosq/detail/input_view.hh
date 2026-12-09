@@ -39,6 +39,16 @@ struct InputView<void> {
 
 namespace hosq::detail {
 
+template <class T>
+concept IdentityInput =
+    std::same_as<typename ext::InputView<T>::identity_view, ext::InputView<T>>;
+
+struct NoEntryInput {};
+
+template <class R>
+using ActiveEntryInput =
+    std::conditional_t<use_fast_paths, ext::EntryInput<R>, NoEntryInput>;
+
 template <class Input, class Step, class Context>
 using step_input_t =
     typename ext::InputView<std::remove_cvref_t<Input>>::template type<Step,
