@@ -3300,14 +3300,28 @@ inline auto encode_utf8(std::uint32_t cp, char*& dst) noexcept -> void {
 // Caller guarantees `start..cur` is valid plain ASCII and `end` has >= 16 bytes
 // of zero padding after it.
 inline auto finish_string_in_place(char* start, char* cur, const char* end,
-                                   std::uint32_t& out_len,
-                                   char*& out_next) noexcept -> bool {
-  // Fast UTF-8-only scan: use SIMD UTF-8 prefix scanner so long Unicode strings
-  // validate at multi-GiB/s with zero bytes moved.
+                                   std::uint32_t& out_len, char*& out_next,
+                                   std::uint8_t& hint) noexcept -> bool {
+  // Scanning for delimiters alone does not validate UTF-8. Validate the
+  // non-ASCII run before using it without decoding escapes.
   if (static_cast<unsigned char>(*cur) >= 0x80u) {
-    cur += ::hosq::detail::string_codec::find_plain_utf8_prefix_simd(
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    namespace codec = ::hosq::detail::string_codec;
+    // Validate long UTF-8 runs while looking for escapes. The remaining
+    // block starts on a character boundary, including on malformed input.
+    if (end - cur >= 128 &&
+        !codec::has_special_byte(codec::scan_plain_utf8_block(cur))) {
+      cur += ::hosq::detail::plain_utf8_prefix<false>(
+          {cur, static_cast<std::size_t>(end - cur)}, nullptr);
+    }
+#endif
+    const auto len = ::hosq::detail::string_codec::find_plain_utf8_prefix_simd(
         cur, static_cast<std::size_t>(end - cur));
+    if (!::hosq::detail::string_codec::valid_string_tail({cur, len}))
+      return false;
+    cur += len;
     if (*cur == '"') {
+      hint = ::hosq::detail::kDomPlainJsonString;
       out_len = static_cast<std::uint32_t>(cur - start);
       out_next = cur + 1;
       return true;
@@ -3323,6 +3337,7 @@ inline auto finish_string_in_place(char* start, char* cur, const char* end,
     if (c == '\\') break;
     if (c < 0x80u) {
       if (c < 0x20u) return false;
+      ++cur;
       cur += ::hosq::detail::string_codec::find_plain_prefix_simd<false>(
           cur, static_cast<std::size_t>(end - cur));
     } else if (c >= 0xe1u && c <= 0xefu && c != 0xedu) {
@@ -3416,8 +3431,8 @@ inline auto finish_string_in_place(char* start, char* cur, const char* end,
     } else if (c < 0x80u) {
       if (c < 0x20u) return false;
       const std::size_t run =
-          ::hosq::detail::string_codec::find_plain_prefix_simd<false>(
-              cur, static_cast<std::size_t>(end - cur));
+          1 + ::hosq::detail::string_codec::find_plain_prefix_simd<false>(
+                  cur + 1, static_cast<std::size_t>(end - cur - 1));
       std::memmove(dst, cur, run);
       dst += run;
       cur += run;
@@ -3510,52 +3525,27 @@ struct DirectJsonDomParser {
   HOSQ_ALWAYS_INLINE void push_leaf(DomKind kind, std::uint8_t aux,
                                     std::uint32_t count, std::uint64_t payload) {
     const std::uint32_t next = ++node_count;
-    data->nodes.push_back({.kind = kind,
-                           .aux = aux,
-                           .next_sibling = next,
-                           .count = count,
-                           .payload = payload});
+    auto& dest = data->nodes.emplace_back();
+    dest.kind = kind;
+    dest.aux = aux;
+    dest.next_sibling = next;
+    dest.count = count;
+    dest.payload = payload;
   }
 
-  // Unconditional 16-byte SIMD scan for the first '"', '\\', '< 0x20', or
-  // '>= 0x80' byte in the zero-padded arena buffer. Returns 16 if all 16 bytes
-  // are plain ASCII.
+  // The DOM arena has 16 padding bytes, including at the last string.
   HOSQ_ALWAYS_INLINE static auto find_special_16(const char* s) noexcept
       -> std::size_t {
-#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
-    const uint8x16_t uv = vld1q_u8(::hosq::detail::byte_data(s));
-    const int8x16_t sv = vreinterpretq_s8_u8(uv);
-    const uint8x16_t special = vorrq_u8(
-        vorrq_u8(vcltq_s8(sv, vdupq_n_s8(0x20)), vceqq_u8(uv, vdupq_n_u8('"'))),
-        vceqq_u8(uv, vdupq_n_u8('\\')));
-    const uint8x8_t narrowed = vshrn_n_u16(vreinterpretq_u16_u8(special), 4);
-    const std::uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(narrowed), 0);
-    if (mask == 0) return 16;
-    return static_cast<std::size_t>(std::countr_zero(mask) >> 2);
-#elif defined(__SSE2__)
-    __m128i v{};
-    std::memcpy(&v, s, sizeof(v));
-    const __m128i special =
-        _mm_or_si128(_mm_or_si128(_mm_cmplt_epi8(v, _mm_set1_epi8(0x20)),
-                                  _mm_cmpeq_epi8(v, _mm_set1_epi8('"'))),
-                     _mm_cmpeq_epi8(v, _mm_set1_epi8('\\')));
-    const auto mask = static_cast<unsigned>(_mm_movemask_epi8(special));
-    if (mask == 0) return 16;
-    return static_cast<std::size_t>(std::countr_zero(mask));
-#else
-    for (std::size_t i = 0; i < 16; ++i) {
-      const unsigned char c = static_cast<unsigned char>(s[i]);
-      if (c < 0x20u || c >= 0x80u || c == '"' || c == '\\') return i;
-    }
-    return 16;
-#endif
+    namespace codec = ::hosq::detail::string_codec;
+    const auto flags = codec::scan_plain_block(s);
+    return std::min<std::size_t>(16, codec::first_special_byte(flags));
   }
 
-  template <bool ShortHint>
   HOSQ_ALWAYS_INLINE auto parse_string(char*& cur, std::uint32_t& out_off,
                                        std::uint32_t& out_len) -> bool {
     // Caller verified *cur == '"'.
     char* const start = ++cur;
+    std::uint8_t hint = 0;
     out_off = static_cast<std::uint32_t>(start - base);
     const std::size_t first16 = find_special_16(start);
     if (first16 < 16) [[likely]] {
@@ -3563,12 +3553,14 @@ struct DirectJsonDomParser {
       if (*q == '"') [[likely]] {
         out_len = static_cast<std::uint32_t>(first16);
         cur = q + 1;
-        push_leaf(DomKind::String, 0, out_len, out_off);
+        push_leaf(DomKind::String, ::hosq::detail::kDomPlainJsonString, out_len,
+                  out_off);
         return true;
       }
-      if (!finish_string_in_place(start, q, end, out_len, cur)) [[unlikely]]
+      if (!finish_string_in_place(start, q, end, out_len, cur, hint))
+          [[unlikely]]
         return false;
-      push_leaf(DomKind::String, 0, out_len, out_off);
+      push_leaf(DomKind::String, hint, out_len, out_off);
       return true;
     }
     const std::size_t plain =
@@ -3578,12 +3570,13 @@ struct DirectJsonDomParser {
     if (*q == '"') [[likely]] {
       out_len = static_cast<std::uint32_t>(plain);
       cur = q + 1;
-      push_leaf(DomKind::String, 0, out_len, out_off);
+      push_leaf(DomKind::String, ::hosq::detail::kDomPlainJsonString, out_len,
+                out_off);
       return true;
     }
-    if (!finish_string_in_place(start, q, end, out_len, cur)) [[unlikely]]
+    if (!finish_string_in_place(start, q, end, out_len, cur, hint)) [[unlikely]]
       return false;
-    push_leaf(DomKind::String, 0, out_len, out_off);
+    push_leaf(DomKind::String, hint, out_len, out_off);
     return true;
   }
 
@@ -3606,20 +3599,25 @@ struct DirectJsonDomParser {
       if (static_cast<unsigned char>(*q) - '0' <= 9u) [[unlikely]]
         return false;
     } else {
-      for (;;) {
-        const unsigned d = static_cast<unsigned char>(*q) - '0';
-        if (d > 9) break;
-        if (digits < 19) [[likely]] {
-          acc = acc * 10 + d;
-          ++digits;
-        } else {
-          if (acc > (std::numeric_limits<std::uint64_t>::max() - d) / 10)
+      // Accumulating up to 19 decimal digits always fits in uint64_t.
+      while (digits < 19) {
+        const unsigned digit = static_cast<unsigned char>(*q) - '0';
+        if (digit > 9) break;
+        acc = acc * 10 + digit;
+        ++digits;
+        ++q;
+      }
+      if (digits == 19) [[unlikely]] {
+        for (;;) {
+          const unsigned digit = static_cast<unsigned char>(*q) - '0';
+          if (digit > 9) break;
+          if (acc > (std::numeric_limits<std::uint64_t>::max() - digit) / 10)
             overflow = true;
           else
-            acc = acc * 10 + d;
+            acc = acc * 10 + digit;
           ++digits;
+          ++q;
         }
-        ++q;
       }
     }
     const char c = *q;
@@ -3657,9 +3655,21 @@ struct DirectJsonDomParser {
       if (f0 > 9) [[unlikely]]
         return false;
       std::uint64_t sig = acc * 10 + f0;
-      std::size_t tot = digits + 1;
       std::size_t frac = 1;
-      ++r;
+      // The padded arena permits a word load even at the last digit.
+      if constexpr (std::endian::native == std::endian::little) {
+        std::uint32_t bytes{};
+        std::memcpy(&bytes, r, sizeof(bytes));
+        if (digits <= 11 && (((bytes + 0x46464646u) | (bytes - 0x30303030u)) &
+                             0x80808080u) == 0) {
+          const auto digits4 = bytes & 0x0f0f0f0fu;
+          const auto pairs = (digits4 * 10 + (digits4 >> 8)) & 0x00ff00ffu;
+          sig = acc * 10000 + (pairs & 255) * 100ULL + (pairs >> 16);
+          frac = 4;
+        }
+      }
+      std::size_t tot = digits + frac;
+      r += frac;
       bool fast_ok = true;
       for (;;) {
         const unsigned d = static_cast<unsigned char>(*r) - '0';
@@ -3677,7 +3687,17 @@ struct DirectJsonDomParser {
         double d = static_cast<double>(sig) / kPow10[frac];
         if (neg) d = -d;
         cur = r;
-        push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
+        // Reuse the exact decimal magnitude on output. These values fit
+        // in 32 bits and are within the writer's fixed-notation range.
+        std::uint32_t fixed = 0;
+        if (frac <= 6 &&
+            acc <= std::numeric_limits<std::uint32_t>::max() / 1000000 - 1) {
+          static constexpr std::array<unsigned, 7> scale{
+              1000000, 100000, 10000, 1000, 100, 10, 1};
+          fixed = static_cast<std::uint32_t>(sig) * scale[frac];
+        }
+        push_leaf(DomKind::Double, 0, fixed >= 1000 ? fixed : 0,
+                  std::bit_cast<std::uint64_t>(d));
         return true;
       }
     }
@@ -3693,10 +3713,19 @@ struct DirectJsonDomParser {
   }
 
   HOSQ_ALWAYS_INLINE auto parse_value(char*& cur, std::size_t depth) -> bool {
+    if (*cur != '[') return parse_non_array_value(cur, depth);
+    if (depth + 1 >= max_depth) [[unlikely]]
+      return false;
+    ++cur;
+    return parse_array(cur, depth + 1);
+  }
+
+  HOSQ_ALWAYS_INLINE auto parse_non_array_value(char*& cur, std::size_t depth)
+      -> bool {
     const char c = *cur;
     if (c == '"') {
       std::uint32_t off = 0, len = 0;
-      return parse_string<false>(cur, off, len);
+      return parse_string(cur, off, len);
     }
     if (c == '-' || static_cast<unsigned char>(c - '0') <= 9u)
       return parse_number(cur);
@@ -3705,12 +3734,6 @@ struct DirectJsonDomParser {
         return false;
       ++cur;
       return parse_object(cur, depth + 1);
-    }
-    if (c == '[') {
-      if (depth + 1 >= max_depth) [[unlikely]]
-        return false;
-      ++cur;
-      return parse_array(cur, depth + 1);
     }
     if (c == 't') {
       if (std::memcmp(cur, "true", 4) != 0) return false;
@@ -3734,45 +3757,59 @@ struct DirectJsonDomParser {
   }
 
   auto parse_array(char*& cur_io, std::size_t depth) -> bool {
+    constexpr auto none = ::hosq::detail::kDomNullIdx;
     char* cur = skip_ws_ptr(cur_io);
-    const std::uint32_t container_idx = node_count++;
-    data->nodes.push_back({.kind = DomKind::Array});
-    if (*cur == ']') {
-      cur_io = cur + 1;
-      data->nodes[container_idx].count = 0;
-      data->nodes[container_idx].payload = ::hosq::detail::dom_pack_children(
-          ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
-      data->nodes[container_idx].next_sibling = container_idx + 1;
-      return true;
-    }
-    std::uint32_t last = ::hosq::detail::kDomNullIdx;
+    std::uint32_t current = node_count++;
+    data->nodes.emplace_back().kind = DomKind::Array;
     std::uint32_t count = 0;
+    std::uint32_t last = none;
     for (;;) {
-      last = node_count;
-      if (!parse_value(cur, depth)) [[unlikely]]
-        return false;
-      ++count;
-      if (*cur == ',') [[likely]] {
-        cur = skip_ws_ptr(cur + 1);
-        continue;
+      if (count != 0 || *cur != ']') {
+        last = node_count;
+        if (*cur == '[') {
+          if (++depth >= max_depth) [[unlikely]]
+            return false;
+          // While an array is open its sibling link points to its parent.
+          // Indices survive vector growth. Closing restores the normal links.
+          data->nodes[current].count = count;
+          auto& child = data->nodes.emplace_back();
+          child.kind = DomKind::Array;
+          child.next_sibling = current;
+          current = node_count++;
+          count = 0;
+          cur = skip_ws_ptr(cur + 1);
+          continue;
+        }
+        if (!parse_non_array_value(cur, depth)) [[unlikely]]
+          return false;
+        ++count;
       }
-      cur = skip_ws_ptr(cur);
-      if (*cur == ',') {
-        cur = skip_ws_ptr(cur + 1);
-        continue;
+      for (;;) {
+        cur = skip_ws_ptr(cur);
+        if (*cur == ',' && count != 0) {
+          cur = skip_ws_ptr(cur + 1);
+          break;
+        }
+        if (*cur != ']') [[unlikely]]
+          return false;
+        ++cur;
+        auto& node = data->nodes[current];
+        const auto parent = node.next_sibling;
+        if (count != 0) data->nodes[last].next_sibling = none;
+        node.count = count;
+        node.payload = ::hosq::detail::dom_pack_children(
+            count ? current + 1 : none, count ? last : none);
+        node.next_sibling = node_count;
+        if (parent == none) {
+          cur_io = cur;
+          return true;
+        }
+        --depth;
+        last = current;
+        current = parent;
+        count = data->nodes[current].count + 1;
       }
-      if (*cur == ']') [[likely]] {
-        cur_io = cur + 1;
-        break;
-      }
-      return false;
     }
-    data->nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
-    data->nodes[container_idx].count = count;
-    data->nodes[container_idx].payload =
-        ::hosq::detail::dom_pack_children(container_idx + 1, last);
-    data->nodes[container_idx].next_sibling = node_count;
-    return true;
   }
 
   struct SmallKeys {
@@ -3852,11 +3889,7 @@ struct DirectJsonDomParser {
         cur = skip_ws_ptr(cur);
         if (*cur != ':') return false;
       }
-      ++cur;
-      if (*cur == ' ')
-        ++cur;
-      else
-        cur = skip_ws_ptr(cur);
+      cur = skip_ws_ptr(cur + 1);
       last = node_count;
       if (!parse_value(cur, depth)) return false;
       ++count;
@@ -3876,8 +3909,7 @@ struct DirectJsonDomParser {
       const std::uint32_t key = node_count;
       if (*cur != '"') return false;
       std::uint32_t k_off = 0, k_len = 0;
-      if (!parse_string<true>(cur, k_off, k_len) ||
-          !insert_key(key, k_off, k_len))
+      if (!parse_string(cur, k_off, k_len) || !insert_key(key, k_off, k_len))
         return false;
     }
 
@@ -3892,7 +3924,7 @@ struct DirectJsonDomParser {
   auto parse_object(char*& cur_io, std::size_t depth) -> bool {
     char* cur = skip_ws_ptr(cur_io);
     const std::uint32_t container_idx = node_count++;
-    data->nodes.push_back({.kind = DomKind::Object});
+    data->nodes.emplace_back().kind = DomKind::Object;
     if (*cur == '}') {
       cur_io = cur + 1;
       data->nodes[container_idx].count = 0;
@@ -3909,7 +3941,7 @@ struct DirectJsonDomParser {
       if (*cur != '"') [[unlikely]]
         return false;
       std::uint32_t k_off = 0, k_len = 0;
-      if (!parse_string<true>(cur, k_off, k_len)) [[unlikely]]
+      if (!parse_string(cur, k_off, k_len)) [[unlikely]]
         return false;
       if (count == 8) [[unlikely]] {
         cur_io = cur;
@@ -3939,11 +3971,7 @@ struct DirectJsonDomParser {
         cur = skip_ws_ptr(cur);
         if (*cur != ':') return false;
       }
-      ++cur;
-      if (*cur == ' ')
-        ++cur;
-      else
-        cur = skip_ws_ptr(cur);
+      cur = skip_ws_ptr(cur + 1);
       last = node_count;
       if (!parse_value(cur, depth)) [[unlikely]]
         return false;
@@ -5542,6 +5570,29 @@ operator()(const input_type&, const Context& ctx, std::string_view& output) cons
 
 namespace json_direct_detail {
 
+// Read up to eight fractional digits with a single load. The caller
+// supplies eight readable bytes and room for eight more significant digits.
+HOSQ_ALWAYS_INLINE auto append_fraction(const char* ptr, std::uint64_t& sig)
+    -> std::size_t {
+  if constexpr (std::endian::native != std::endian::little) return 0;
+  std::uint64_t word{};
+  std::memcpy(&word, ptr, sizeof(word));
+  const auto non_digits =
+      ((word + 0x4646464646464646ULL) | (word - 0x3030303030303030ULL)) &
+      0x8080808080808080ULL;
+  // For a short fraction the scalar loop is cheaper than the reduction.
+  if ((non_digits & 0x80808080u) != 0) return 0;
+  const auto count = static_cast<unsigned>(std::countr_zero(non_digits)) / 8;
+  // Shift away the suffix, then reduce pairs of decimal digits in parallel.
+  const auto digits = (word << ((8 - count) * 8)) & 0x0f0f0f0f0f0f0f0fULL;
+  const auto pairs = (digits * 10 + (digits >> 8)) & 0x00ff00ff00ff00ffULL;
+  const auto groups = (pairs * 100 + (pairs >> 16)) & 0x0000ffff0000ffffULL;
+  static constexpr std::array<unsigned, 9> powers{
+      1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000};
+  sig = sig * powers[count] + (groups & 0xffffu) * 10000 + (groups >> 32);
+  return count;
+}
+
 template <class T>
 struct IsDirectObject;
 
@@ -5753,7 +5804,8 @@ struct DirectJsonParser {
     return false;
   }
 
-  static constexpr auto is_num_delim(char c) noexcept -> bool {
+  static HOSQ_ALWAYS_INLINE constexpr auto is_num_delim(char c) noexcept
+      -> bool {
     return c == ',' || c == '}' || c == ']' || c == ' ' || c == '\n' ||
            c == '\r' || c == '\t';
   }
@@ -5861,6 +5913,11 @@ struct DirectJsonParser {
           ++cur;
           if (static_cast<unsigned char>(*cur) - '0' > 9u) [[unlikely]]
             return false;
+          if (digits <= 7) {
+            frac = append_fraction(cur, sig);
+            digits += frac;
+            cur += frac;
+          }
           for (;;) {
             const unsigned d = static_cast<unsigned char>(*cur) - '0';
             if (d > 9) break;
@@ -6019,6 +6076,22 @@ struct DirectJsonParser {
     }
   }
 
+  template <class Vec>
+  void reserve_numeric_array(Vec& out, std::size_t prefix) const {
+    // The document tail can contain thousands of unrelated sibling arrays.
+    // Count separators only for nearby numeric arrays, where strings and
+    // nested containers cannot occur. Parsing below still validates the input.
+    const auto remaining = static_cast<std::size_t>(end - p);
+    const auto* close = static_cast<const char*>(
+        std::memchr(p, ']', std::min<std::size_t>(remaining, 128)));
+    if (close) {
+      out.reserve(prefix + 1 +
+                  static_cast<std::size_t>(std::count(p, close, ',')));
+    } else {
+      out.reserve(std::clamp<std::size_t>(remaining / 6, 8, 4096));
+    }
+  }
+
   template <class Elem, class Vec>
   auto parse_array(Vec& out, std::size_t depth) -> bool {
     if (depth >= MaxDepth || p >= end || *p != '[') return false;
@@ -6030,41 +6103,37 @@ struct DirectJsonParser {
     }
     using Pipe = typename Elem::decoder_type;
     if constexpr (detail::TypedNumScalarPipeInfo<Pipe, true>::value) {
-      // The document tail can contain thousands of unrelated sibling arrays.
-      // Count separators only for nearby numeric arrays, where strings and
-      // nested containers cannot occur. Parsing below still validates the input.
-      const auto remaining = static_cast<std::size_t>(end - p);
-      const auto* close = static_cast<const char*>(
-          std::memchr(p, ']', std::min<std::size_t>(remaining, 128)));
-      if (close) {
-        out.reserve(1 + static_cast<std::size_t>(std::count(p, close, ',')));
-      } else {
-        out.reserve(std::clamp<std::size_t>(remaining / 6, 8, 4096));
-      }
       using Val = typename Vec::value_type;
-      for (;;) {
-        Val v{};
-        if (!parse_elem_storage<Pipe>(v, depth + 1)) [[unlikely]]
-          return false;
-        out.push_back(v);
-        if (p < end && *p == ',') [[likely]] {
-          ++p;
+      if constexpr (std::same_as<Val, double>) {
+        // Decode short floating-point vectors before allocating. Longer
+        // arrays continue in the regular loop after this prefix.
+        std::array<double, 2> prefix{};
+        for (std::size_t i = 0; i < prefix.size(); ++i) {
+          if (!parse_elem_storage<Pipe>(prefix[i], depth + 1)) return false;
           skip_ws();
-          continue;
-        }
-        skip_ws();
-        if (p >= end) return false;
-        if (*p == ',') {
-          ++p;
+          if (p == end) return false;
+          if (*p == ']') {
+            ++p;
+            if (i == 0) {
+              out.push_back(prefix[0]);
+            } else if (out.capacity() == 0) {
+              out = Vec{prefix[0], prefix[1]};
+            } else {
+              out.push_back(prefix[0]);
+              out.push_back(prefix[1]);
+            }
+            return true;
+          }
+          if (*p++ != ',') return false;
           skip_ws();
-          continue;
         }
-        if (*p == ']') {
-          ++p;
-          return true;
-        }
-        return false;
+        reserve_numeric_array(out, prefix.size());
+        out.push_back(prefix[0]);
+        out.push_back(prefix[1]);
+      } else {
+        reserve_numeric_array(out, 0);
       }
+      return parse_numeric_tail<Pipe>(out, depth);
     } else {
       out.reserve(8);
       for (;;) {
@@ -6083,6 +6152,34 @@ struct DirectJsonParser {
         }
         return false;
       }
+    }
+  }
+
+  template <class Pipe, class Vec>
+  auto parse_numeric_tail(Vec& out, std::size_t depth) -> bool {
+    using Val = typename Vec::value_type;
+    for (;;) {
+      Val v{};
+      if (!parse_elem_storage<Pipe>(v, depth + 1)) [[unlikely]]
+        return false;
+      out.push_back(v);
+      if (p < end && *p == ',') [[likely]] {
+        ++p;
+        skip_ws();
+        continue;
+      }
+      skip_ws();
+      if (p >= end) return false;
+      if (*p == ',') {
+        ++p;
+        skip_ws();
+        continue;
+      }
+      if (*p == ']') {
+        ++p;
+        return true;
+      }
+      return false;
     }
   }
 

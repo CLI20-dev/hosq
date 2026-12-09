@@ -274,7 +274,7 @@ auto CompactWriter<MaxDepth>::append_record_value(char* cur, std::size_t& extra,
       if (!std::isfinite(value)) return nullptr;
       cur = ::hosq::detail::format_real(cur, cur + 29, value).ptr;
     } else {
-      cur = std::to_chars(cur, cur + record_value_bound<T>(), value).ptr;
+      cur = write_record_integer(cur, value);
     }
   } else {
     return nullptr;
@@ -1678,7 +1678,29 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
       *cur++ = '"';
     }
 
-    HOSQ_ALWAYS_INLINE void write_string(std::string_view s) {
+    // The caller leaves space for a short string and a following colon.
+    HOSQ_ALWAYS_INLINE void write_node_string(
+        std::string_view arena, const ::hosq::detail::DomNode& node, bool key) {
+      if (node.aux != ::hosq::detail::kDomPlainJsonString) {
+        write_string(::hosq::detail::dom_string_at(arena, node));
+        if (key) *cur++ = ':';
+        return;
+      }
+      const auto* src = arena.data() + node.payload;
+      if (node.count <= 16 && arena.size() - node.payload >= 16) {
+        *cur++ = '"';
+        std::memcpy(cur, src, 16);
+      } else {
+        ensure(static_cast<std::size_t>(node.count) + 3);
+        *cur++ = '"';
+        std::memcpy(cur, src, node.count);
+      }
+      cur += node.count;
+      *cur++ = '"';
+      if (key) *cur++ = ':';
+    }
+
+    void write_string(std::string_view s) {
       const char* p = s.data();
       const std::size_t n = s.size();
       const char* const s_end = p + n;
@@ -1829,13 +1851,19 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
         return true;
       case DomKind::Double: {
         const auto d = std::bit_cast<double>(n.payload);
+        if (n.count != 0) {
+          if (std::signbit(d)) *buf.cur++ = '-';
+          buf.cur =
+              ::hosq::detail::real_format::write_millionths(buf.cur, n.count);
+          return true;
+        }
         if (!std::isfinite(d)) [[unlikely]]
           return false;
         buf.cur = ::hosq::detail::format_real(buf.cur, buf.cur + 32, d).ptr;
         return true;
       }
       case DomKind::String:
-        buf.write_string(::hosq::detail::dom_string_at(arena, n));
+        buf.write_node_string(arena, n, false);
         return true;
       default:
         return false;
@@ -1852,16 +1880,13 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
     const auto first = ::hosq::detail::dom_first_child(container);
     for (auto pos = first; pos != ::hosq::detail::kDomNullIdx;
          pos = nodes[pos].next_sibling) {
-      if (pos != first) {
-        buf.ensure(1);
-        *buf.cur++ = ',';
-      }
+      buf.ensure(24);
+      if (pos != first) *buf.cur++ = ',';
       if (object) {
         const auto& key = nodes[pos];
         if (key.kind != DomKind::String) [[unlikely]]
           return false;
-        buf.write_string(::hosq::detail::dom_string_at(arena, key));
-        *buf.cur++ = ':';
+        buf.write_node_string(arena, key, true);
         pos = key.next_sibling;
       }
       const auto& value = nodes[pos];

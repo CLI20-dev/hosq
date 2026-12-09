@@ -93,6 +93,10 @@ using DomKindMutValueT = std::conditional_t<
 inline constexpr std::uint32_t kDomNullIdx =
     std::numeric_limits<std::uint32_t>::max();
 
+// String nodes may record that their decoded bytes need no JSON escaping.
+// Mutations clear aux and subtree copies preserve the bytes and this hint.
+inline constexpr std::uint8_t kDomPlainJsonString = 1;
+
 // Arena-backed 24-byte DOM node.
 // - Scalars store inline bit patterns or an arena span in (payload, count).
 // - Containers pack (first_child, last_child) into payload and link children
@@ -100,9 +104,11 @@ inline constexpr std::uint32_t kDomNullIdx =
 //   value->next_sibling points to the next member's key (or kDomNullIdx).
 struct DomNode {
   DomKind kind = DomKind::Null;
-  std::uint8_t aux = 0;  // bool value, BytesValue::subtype, or Extension::type
+  std::uint8_t aux = 0;  // bool, string hint, byte subtype, or extension type
   std::uint32_t next_sibling = kDomNullIdx;
-  std::uint32_t count = 0;  // byte length or element/member count
+  // Byte length or element/member count. For Double, a nonzero count
+  // is the exact decimal magnitude in millionths. The sign is in payload.
+  std::uint32_t count = 0;
   std::uint64_t payload = 0;
 };
 

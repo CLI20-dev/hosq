@@ -253,9 +253,32 @@ TEST(EncodeFormats, DerivedJsonWriterReceivesFormattedLiterals) {
 }
 
 TEST(EncodeFormats, JsonRealPreservesShortestNotationAndTheRealTag) {
-  for (const double value : {0.0, -0.0, -9999.0, 10000.0, 100000.0, -100001.0,
-                             1000000.5, 0x1p53 - 1.0, 0x1p53, 0x1p53 + 2.0, 1e23,
-                             1e-6, std::numeric_limits<double>::denorm_min(),
+  for (const double value : {0.0,
+                             -0.0,
+                             0.001,
+                             -0.000999,
+                             0.001001,
+                             0.123456,
+                             1.000001,
+                             -9.00001,
+                             10.0001,
+                             99.12,
+                             100.01,
+                             -999.1,
+                             9999.999999,
+                             std::nextafter(123.456789, 0.0),
+                             std::nextafter(123.456789, 124.0),
+                             -9999.0,
+                             10000.0,
+                             100000.0,
+                             -100001.0,
+                             1000000.5,
+                             0x1p53 - 1.0,
+                             0x1p53,
+                             0x1p53 + 2.0,
+                             1e23,
+                             1e-6,
+                             std::numeric_limits<double>::denorm_min(),
                              std::numeric_limits<double>::max()}) {
     std::array<char, 128> digits{};
     const auto result =
