@@ -143,7 +143,7 @@ struct Pipeline {
       constexpr auto Fn = FnHead;
       // A terminal storage step may consume a known constructor directly.
       // A failed attempt falls through without moving or adapting input again.
-      if constexpr (sizeof...(FnTail) == 1) {
+      if constexpr (detail::use_fast_paths && sizeof...(FnTail) == 1) {
         using Last = std::tuple_element_t<0, decltype(std::tuple{FnTail...})>;
         if constexpr (requires {
                         {

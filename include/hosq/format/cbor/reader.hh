@@ -1795,9 +1795,41 @@ auto DecodeDom<cbor::Reader<N, StorageMode>>::capture(
     };
 
     std::uint32_t last = ::hosq::detail::kDomNullIdx;
-    ::hosq::detail::DomKeySet keys;
-    for (std::uint64_t i = 0; i < count; ++i) {
-      if (obj) {
+    if (!obj) {
+      if (count <= static_cast<std::uint64_t>(end - p))
+        data.nodes.reserve(data.nodes.size() + static_cast<std::size_t>(count));
+      std::uint64_t i = 0;
+      if (count >= 16 && p < end && *p == 0xfbu &&
+          static_cast<std::uint64_t>(end - p) >= count * 9ULL) {
+        const auto base_idx = static_cast<std::uint32_t>(data.nodes.size());
+        data.nodes.resize(base_idx + static_cast<std::size_t>(count));
+        auto* dst = data.nodes.data() + base_idx;
+        for (; i < count; ++i) {
+          if (*p != 0xfbu) [[unlikely]] {
+            data.nodes.resize(base_idx + static_cast<std::size_t>(i));
+            break;
+          }
+          ++p;
+          const auto bits =
+              ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
+          p += 8;
+          dst[i] = {.kind = DomKind::Double,
+                    .aux = 0,
+                    .next_sibling = base_idx + static_cast<std::uint32_t>(i) + 1,
+                    .count = 0,
+                    .payload = bits};
+        }
+        if (i == count) {
+          last = base_idx + static_cast<std::uint32_t>(count) - 1;
+        }
+      }
+      for (; i < count; ++i) {
+        last = static_cast<std::uint32_t>(data.nodes.size());
+        if (!parse_val()) return false;
+      }
+    } else {
+      ::hosq::detail::DomKeySet keys;
+      for (std::uint64_t i = 0; i < count; ++i) {
         const auto key = static_cast<std::uint32_t>(data.nodes.size());
         if (p >= end) return false;
         if ((*p >> 5) == 3) [[likely]] {
@@ -1807,9 +1839,9 @@ auto DecodeDom<cbor::Reader<N, StorageMode>>::capture(
           return false;
         }
         if (!keys.insert(data, key)) return false;
+        last = static_cast<std::uint32_t>(data.nodes.size());
+        if (!parse_val()) return false;
       }
-      last = static_cast<std::uint32_t>(data.nodes.size());
-      if (!parse_val()) return false;
     }
 
     data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;

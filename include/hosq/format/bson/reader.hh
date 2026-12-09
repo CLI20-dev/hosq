@@ -29,6 +29,7 @@
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
 #include "hosq/pipeline/detail/typed_pipeline_traits.hh"
+#include "hosq/pipeline/dom.hh"
 #include "hosq/pipeline/scan.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/typed_decode.hh"
@@ -222,6 +223,12 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
   auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
                               State& s, Fallback& fallback,
                               std::size_t* prefix = nullptr) const -> bool;
+};
+
+template <std::size_t N, FrameStorage StorageMode>
+struct DecodeDom<bson::Reader<N, StorageMode>> {
+  template <class Context>
+  auto operator()(Context& ctx, std::size_t max_depth) const -> Dom;
 };
 
 }  // namespace ext
@@ -1491,6 +1498,198 @@ auto EntryInput<bson::Reader<N, StorageMode>>::decode_ordered_entries(
   }
   s.pos = static_cast<std::size_t>(p - base);
   return false;
+}
+
+template <std::size_t N, FrameStorage StorageMode>
+template <class Context>
+auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
+    Context& ctx, std::size_t max_depth) const -> Dom {
+  auto& reader = ctx.reader();
+  auto& s = ctx.reader_state();
+
+  auto fallback = [&]() -> Dom {
+    ::hosq::detail::DomData data;
+    std::string scratch;
+    if (!::hosq::detail::append_dom_value(data, reader, s, 0, max_depth,
+                                          scratch))
+      return {};
+    data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
+    return ::hosq::detail::DomInternalAccess::make(std::move(data));
+  };
+
+  if (s.failure || s.frames.empty()) return fallback();
+  const auto root_type = s.token.type;
+  if (root_type != TokenType::ObjectBegin &&
+      root_type != TokenType::ArrayBegin) {
+    return fallback();
+  }
+  const bool root_is_obj = root_type == TokenType::ObjectBegin;
+  const std::size_t root_limit = s.frames.back().limit;
+  if (root_limit == 0 || root_limit > s.input.size() || s.pos > root_limit - 1 ||
+      s.input[root_limit - 1] != '\0') {
+    return fallback();
+  }
+  const std::size_t base_depth = s.frames.size();
+  const std::size_t reader_rem =
+      base_depth < N ? N - base_depth : std::size_t{0};
+  const std::size_t eff_max_depth = std::min(max_depth, reader_rem);
+
+  const char* const base = s.input.data();
+  const char* const root_start = base + s.pos;
+  const char* const root_end = base + root_limit - 1;
+  const auto total_bytes = static_cast<std::size_t>(root_end - root_start);
+
+  ::hosq::detail::DomData data;
+  data.nodes.reserve(total_bytes / 12 + 16);
+  data.arena.reserve(total_bytes / 2 + 64);
+
+  auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
+                       std::uint64_t payload) HOSQ_ALWAYS_INLINE_ATTR -> void {
+    const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
+    data.nodes.push_back({.kind = kind,
+                          .aux = aux,
+                          .next_sibling = next,
+                          .count = count,
+                          .payload = payload});
+  };
+
+  auto parse_doc = [&](auto&& self, bool obj, const char* p, const char* limit,
+                       std::size_t depth) -> bool {
+    const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
+    data.nodes.push_back({.kind = obj ? DomKind::Object : DomKind::Array});
+    if (p == limit) {
+      data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
+          ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+      data.nodes[cidx].next_sibling = cidx + 1;
+      return true;
+    }
+
+    std::uint32_t count = 0;
+    std::uint32_t last = ::hosq::detail::kDomNullIdx;
+    ::hosq::detail::DomKeySet keys;
+
+    while (p < limit) {
+      const unsigned marker = static_cast<unsigned char>(*p++);
+      if (marker == 0) return false;
+      if (obj) {
+        const auto* nul = static_cast<const char*>(
+            std::memchr(p, '\0', static_cast<std::size_t>(limit - p)));
+        if (!nul) return false;
+        const auto klen = static_cast<std::size_t>(nul - p);
+        if (klen > std::numeric_limits<std::uint32_t>::max()) return false;
+        const std::string_view ksv(p, klen);
+        if (!::hosq::detail::valid_binary_owned_utf8(ksv)) return false;
+        const auto key_idx = static_cast<std::uint32_t>(data.nodes.size());
+        const auto koff = data.append_bytes(p, klen);
+        push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(klen), koff);
+        if (!keys.insert(data, key_idx)) return false;
+        p = nul + 1;
+      } else {
+        if (!bson::detail::match_array_index(p, limit, count)) return false;
+      }
+
+      last = static_cast<std::uint32_t>(data.nodes.size());
+      switch (marker) {
+        case 0x01: {  // double
+          if (limit - p < 8) return false;
+          const auto bits = bson::detail::load_le64(p);
+          p += 8;
+          push_leaf(DomKind::Double, 0, 0, bits);
+          break;
+        }
+        case 0x02: {  // UTF-8 string
+          if (limit - p < 4) return false;
+          const auto slen =
+              std::bit_cast<std::int32_t>(bson::detail::load_le32(p));
+          p += 4;
+          if (slen < 1 || limit - p < slen) return false;
+          const auto n = static_cast<std::size_t>(slen - 1);
+          if (p[n] != '\0') return false;
+          if (!::hosq::detail::valid_binary_owned_utf8(std::string_view(p, n)))
+            return false;
+          const auto off = data.append_bytes(p, n);
+          p += static_cast<std::size_t>(slen);
+          push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(n), off);
+          break;
+        }
+        case 0x03:
+        case 0x04: {  // document / array
+          if (depth + 1 >= eff_max_depth) [[unlikely]]
+            return false;
+          if (limit - p < 5) return false;
+          const auto dsize =
+              std::bit_cast<std::int32_t>(bson::detail::load_le32(p));
+          if (dsize < 5 || limit - p < dsize || p[dsize - 1] != '\0')
+            return false;
+          if (!self(self, marker == 0x03, p + 4, p + dsize - 1, depth + 1))
+            return false;
+          p += static_cast<std::size_t>(dsize);
+          break;
+        }
+        case 0x05: {  // binary
+          if (limit - p < 5) return false;
+          const auto blen =
+              std::bit_cast<std::int32_t>(bson::detail::load_le32(p));
+          const auto subtype = static_cast<std::uint8_t>(p[4]);
+          p += 5;
+          if (blen < 0 || limit - p < blen || subtype == 2) return false;
+          const auto n = static_cast<std::size_t>(blen);
+          const auto off = data.append_bytes(p, n);
+          p += n;
+          push_leaf(DomKind::Binary, subtype, static_cast<std::uint32_t>(n),
+                    off);
+          break;
+        }
+        case 0x08: {  // bool
+          if (limit - p < 1) return false;
+          const auto bv = static_cast<unsigned char>(*p++);
+          if (bv > 1) return false;
+          push_leaf(DomKind::Bool, bv, 0, 0);
+          break;
+        }
+        case 0x0a: {  // null
+          push_leaf(DomKind::Null, 0, 0, 0);
+          break;
+        }
+        case 0x10: {  // int32
+          if (limit - p < 4) return false;
+          const auto iv = static_cast<std::int64_t>(
+              std::bit_cast<std::int32_t>(bson::detail::load_le32(p)));
+          p += 4;
+          push_leaf(DomKind::Int64, 0, 0, static_cast<std::uint64_t>(iv));
+          break;
+        }
+        case 0x12: {  // int64
+          if (limit - p < 8) return false;
+          const auto iv = bson::detail::load_le64(p);
+          p += 8;
+          push_leaf(DomKind::Int64, 0, 0, iv);
+          break;
+        }
+        default:
+          return false;
+      }
+      ++count;
+    }
+
+    if (p != limit) return false;
+    data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+    data.nodes[cidx].count = count;
+    data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(cidx + 1, last);
+    data.nodes[cidx].next_sibling =
+        static_cast<std::uint32_t>(data.nodes.size());
+    return true;
+  };
+
+  if (!parse_doc(parse_doc, root_is_obj, root_start, root_end, 0))
+    return fallback();
+  data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
+
+  s.pos = root_limit;
+  s.frames.pop_back();
+  s.token = {root_limit - 1, 1,
+             root_is_obj ? TokenType::ObjectEnd : TokenType::ArrayEnd, 0};
+  return ::hosq::detail::DomInternalAccess::make(std::move(data));
 }
 
 }  // namespace hosq::ext

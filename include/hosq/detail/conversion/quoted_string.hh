@@ -194,6 +194,12 @@ constexpr auto plain_block(const char* data) -> bool {
 
 template <bool CopyNonAscii>
 constexpr auto copyable_prefix(std::string_view text) -> std::size_t {
+  if (!std::is_constant_evaluated()) {
+    if constexpr (CopyNonAscii)
+      return find_plain_utf8_prefix_simd(text.data(), text.size());
+    else
+      return find_plain_prefix_simd(text.data(), text.size());
+  }
   constexpr auto special = needs_escape_or_validation<CopyNonAscii>;
   if (!text.empty() && special(text.front())) return 0;
   std::size_t i = 0;

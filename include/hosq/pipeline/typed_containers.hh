@@ -1,9 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -150,10 +153,48 @@ auto hash_scalar_key(const Key& key) noexcept -> std::size_t {
   using U = std::remove_cvref_t<Key>;
   if constexpr (std::same_as<U, std::string> ||
                 std::same_as<U, std::string_view>) {
-    std::uint64_t h = 14695981039346656037ULL;
-    for (unsigned char c : key) {
-      h ^= c;
-      h *= 1099511628211ULL;
+    const char* p = key.data();
+    std::size_t n = key.size();
+    std::uint64_t h = 0x9e3779b97f4a7c15ULL ^
+                      (static_cast<std::uint64_t>(n) * 0xbf58476d1ce4e5b9ULL);
+    while (n >= 8) {
+      std::uint64_t w = 0;
+      std::memcpy(&w, p, 8);
+      h = (h ^ w) * 0x94d049bb133111ebULL;
+      h ^= h >> 31;
+      p += 8;
+      n -= 8;
+    }
+    if (n > 0) {
+      std::uint64_t w = 0;
+      if (n >= 4) {
+        std::uint32_t lo = 0;
+        std::memcpy(&lo, p, 4);
+        w = lo;
+        p += 4;
+        n -= 4;
+        if (n >= 2) {
+          std::uint16_t mid = 0;
+          std::memcpy(&mid, p, 2);
+          w |= static_cast<std::uint64_t>(mid) << 32;
+          p += 2;
+          n -= 2;
+        }
+        if (n == 1)
+          w |= static_cast<std::uint64_t>(static_cast<unsigned char>(*p)) << 48;
+      } else {
+        if (n >= 2) {
+          std::uint16_t lo = 0;
+          std::memcpy(&lo, p, 2);
+          w = lo;
+          p += 2;
+          n -= 2;
+        }
+        if (n == 1)
+          w |= static_cast<std::uint64_t>(static_cast<unsigned char>(*p)) << 16;
+      }
+      h = (h ^ w) * 0xbf58476d1ce4e5b9ULL;
+      h ^= h >> 31;
     }
     return static_cast<std::size_t>(h);
   } else {
@@ -166,31 +207,68 @@ auto hash_scalar_key(const Key& key) noexcept -> std::size_t {
 }
 
 struct LazyScalarKeyIndex {
-  static constexpr std::size_t kThreshold = 32;
+  static constexpr std::size_t kThreshold = 16;
+  static constexpr std::size_t kInlineSize = 256;
+  static constexpr std::size_t kInlineMaxEntries = 128;
+  static constexpr std::uint16_t kInlineAbsent =
+      std::numeric_limits<std::uint16_t>::max();
   static constexpr std::size_t kAbsent = std::numeric_limits<std::size_t>::max();
+
+  enum class Mode : std::uint8_t { linear, inline_table, heap_table };
+
+  struct ProbeResult {
+    bool found = false;
+    std::size_t slot = 0;
+  };
+
+  Mode mode = Mode::linear;
+  std::array<std::uint16_t, kInlineSize> inline_buckets{};
   std::vector<std::size_t> buckets;
 
   template <class Key, class GetKey>
-  auto contains(const Key& key, std::size_t count, GetKey& get_key) const
-      -> bool {
-    if (buckets.empty()) {
+  auto probe(const Key& key, std::size_t count, GetKey& get_key) const
+      -> ProbeResult {
+    if (mode == Mode::linear) {
       for (std::size_t i = 0; i < count; ++i) {
-        if (get_key(i) == key) return true;
+        if (get_key(i) == key) return {.found = true, .slot = 0};
       }
-      return false;
+      return {.found = false, .slot = 0};
+    }
+    if (mode == Mode::inline_table) {
+      constexpr std::size_t mask = kInlineSize - 1;
+      std::size_t slot = hash_scalar_key(key) & mask;
+      while (true) {
+        const std::uint16_t idx = inline_buckets[slot];
+        if (idx == kInlineAbsent) return {.found = false, .slot = slot};
+        if (get_key(idx) == key) return {.found = true, .slot = slot};
+        slot = (slot + 1) & mask;
+      }
     }
     const std::size_t mask = buckets.size() - 1;
     std::size_t slot = hash_scalar_key(key) & mask;
     while (true) {
       const std::size_t idx = buckets[slot];
-      if (idx == kAbsent) return false;
-      if (get_key(idx) == key) return true;
+      if (idx == kAbsent) return {.found = false, .slot = slot};
+      if (get_key(idx) == key) return {.found = true, .slot = slot};
       slot = (slot + 1) & mask;
     }
   }
 
   template <class GetKey>
-  void rebuild(std::size_t count, std::size_t new_size, GetKey& get_key) {
+  void init_inline(std::size_t count, GetKey& get_key) {
+    mode = Mode::inline_table;
+    inline_buckets.fill(kInlineAbsent);
+    constexpr std::size_t mask = kInlineSize - 1;
+    for (std::size_t i = 0; i < count; ++i) {
+      std::size_t slot = hash_scalar_key(get_key(i)) & mask;
+      while (inline_buckets[slot] != kInlineAbsent) slot = (slot + 1) & mask;
+      inline_buckets[slot] = static_cast<std::uint16_t>(i);
+    }
+  }
+
+  template <class GetKey>
+  void rebuild_heap(std::size_t count, std::size_t new_size, GetKey& get_key) {
+    mode = Mode::heap_table;
     buckets.assign(new_size, kAbsent);
     const std::size_t mask = new_size - 1;
     for (std::size_t i = 0; i < count; ++i) {
@@ -201,19 +279,34 @@ struct LazyScalarKeyIndex {
   }
 
   template <class GetKey>
-  void on_insert(std::size_t new_idx, GetKey& get_key) {
+  void init_from_existing(std::size_t count, GetKey& get_key) {
+    if (count < kThreshold) {
+      mode = Mode::linear;
+    } else if (count < kInlineMaxEntries) {
+      init_inline(count, get_key);
+    } else {
+      const std::size_t sz = std::bit_ceil(count * 2 + 2);
+      rebuild_heap(count, sz, get_key);
+    }
+  }
+
+  template <class GetKey>
+  void on_insert(std::size_t new_idx, ProbeResult pr, GetKey& get_key) {
     const std::size_t new_count = new_idx + 1;
-    if (!buckets.empty()) {
-      if (new_count * 2 > buckets.size()) {
-        rebuild(new_count, buckets.size() * 2, get_key);
+    if (mode == Mode::inline_table) {
+      if (new_count > kInlineMaxEntries) {
+        rebuild_heap(new_count, kInlineSize * 2, get_key);
       } else {
-        const std::size_t mask = buckets.size() - 1;
-        std::size_t slot = hash_scalar_key(get_key(new_idx)) & mask;
-        while (buckets[slot] != kAbsent) slot = (slot + 1) & mask;
-        buckets[slot] = new_idx;
+        inline_buckets[pr.slot] = static_cast<std::uint16_t>(new_idx);
+      }
+    } else if (mode == Mode::heap_table) {
+      if (new_count * 2 > buckets.size()) {
+        rebuild_heap(new_count, buckets.size() * 2, get_key);
+      } else {
+        buckets[pr.slot] = new_idx;
       }
     } else if (new_count >= kThreshold) {
-      rebuild(new_count, kThreshold * 2, get_key);
+      init_inline(new_count, get_key);
     }
   }
 };
@@ -221,16 +314,83 @@ struct LazyScalarKeyIndex {
 template <class Keys>
 auto duplicate_key_index(const Keys& keys) -> std::optional<std::size_t> {
   using KeyT = std::remove_cvref_t<decltype(keys[0])>;
+  const std::size_t n = keys.size();
+  if (n <= 1) return std::nullopt;
   if constexpr (HashableScalarKeyT<KeyT>) {
-    LazyScalarKeyIndex index;
-    auto get_key = [&](std::size_t i) -> const auto& { return keys[i]; };
-    for (std::size_t i = 0; i < keys.size(); ++i) {
-      if (index.contains(keys[i], i, get_key)) return i;
-      index.on_insert(i, get_key);
+    // Fast path: strictly ascending keys are guaranteed unique with zero
+    // hashing and zero allocations.
+    std::size_t i = 1;
+    for (; i < n; ++i) {
+      const auto& prev = keys[i - 1];
+      const auto& cur = keys[i];
+      if (!(prev < cur)) {
+        if (prev == cur) return i;
+        break;
+      }
+    }
+    if (i == n) return std::nullopt;
+
+    // Unsorted fallback: keys[0..i-1] are strictly ascending (unique).
+    if (n <= LazyScalarKeyIndex::kThreshold) {
+      for (std::size_t j = i; j < n; ++j) {
+        const auto& cur = keys[j];
+        for (std::size_t k = 0; k < j; ++k) {
+          if (keys[k] == cur) return j;
+        }
+      }
+      return std::nullopt;
+    }
+    if (n <= LazyScalarKeyIndex::kInlineMaxEntries) {
+      const std::size_t table_size = std::bit_ceil(n * 2);
+      const std::size_t mask = table_size - 1;
+      std::array<std::uint16_t, LazyScalarKeyIndex::kInlineSize> table{};
+      std::memset(table.data(), 0xff, table_size * sizeof(std::uint16_t));
+      for (std::size_t k = 0; k < i; ++k) {
+        std::size_t slot = hash_scalar_key(keys[k]) & mask;
+        while (table[slot] != LazyScalarKeyIndex::kInlineAbsent)
+          slot = (slot + 1) & mask;
+        table[slot] = static_cast<std::uint16_t>(k);
+      }
+      for (std::size_t j = i; j < n; ++j) {
+        const auto& cur = keys[j];
+        std::size_t slot = hash_scalar_key(cur) & mask;
+        while (true) {
+          const std::uint16_t idx = table[slot];
+          if (idx == LazyScalarKeyIndex::kInlineAbsent) {
+            table[slot] = static_cast<std::uint16_t>(j);
+            break;
+          }
+          if (keys[idx] == cur) return j;
+          slot = (slot + 1) & mask;
+        }
+      }
+      return std::nullopt;
+    }
+    const std::size_t table_size = std::bit_ceil(n * 2);
+    const std::size_t mask = table_size - 1;
+    std::vector<std::size_t> table(table_size, LazyScalarKeyIndex::kAbsent);
+    for (std::size_t k = 0; k < i; ++k) {
+      std::size_t slot = hash_scalar_key(keys[k]) & mask;
+      while (table[slot] != LazyScalarKeyIndex::kAbsent)
+        slot = (slot + 1) & mask;
+      table[slot] = k;
+    }
+    for (std::size_t j = i; j < n; ++j) {
+      const auto& cur = keys[j];
+      std::size_t slot = hash_scalar_key(cur) & mask;
+      while (true) {
+        const std::size_t idx = table[slot];
+        if (idx == LazyScalarKeyIndex::kAbsent) {
+          table[slot] = j;
+          break;
+        }
+        if (keys[idx] == cur) return j;
+        slot = (slot + 1) & mask;
+      }
     }
     return std::nullopt;
   } else {
-    for (std::size_t i = 0; i < keys.size(); ++i)
+    for (std::size_t i = 0; i < n; ++i)
       for (std::size_t j = 0; j < i; ++j)
         if (container_equal(keys[i], keys[j])) return i;
     return std::nullopt;
@@ -244,6 +404,7 @@ namespace hosq::decode::detail {
 template <hosq::detail::ElemT E>
 struct TypedArrayImpl {
   using storage_independent_step = TypedArrayImpl;
+  using typed_producer = TypedArrayImpl;
   static_assert(hosq::detail::RequiredElemT<E>,
                 "typed Array elements cannot be matching pipelines; use a "
                 "variant candidate");
@@ -259,7 +420,7 @@ struct TypedArrayImpl {
     if (reader.current_token(state).type != TokenType::ArrayBegin)
       return hosq::detail::container_error<Result>(ctx, ErrorCode::type_mismatch,
                                                    "typed array expected array");
-    if constexpr (requires {
+    if constexpr (::hosq::detail::use_fast_paths && requires {
                     ext::DecodeSemanticScalar<typename Context::reader_type>::
                         template try_read_typed_array<E>(reader, state, result);
                   }) {
@@ -269,7 +430,7 @@ struct TypedArrayImpl {
     }
     using Reader = typename Context::reader_type;
     using Item = typename E::storage_type;
-    if constexpr (requires {
+    if constexpr (::hosq::detail::use_fast_paths && requires {
                     {
                       ext::DecodeArraySizeHint<Reader, Item>{}(state)
                     } -> std::same_as<std::size_t>;
@@ -278,24 +439,10 @@ struct TypedArrayImpl {
     }
     while (hosq::next_token<Expect::next_element_or_end>(reader, state)) {
       if (reader.current_token(state).type == TokenType::ArrayEnd) break;
-      if constexpr (!std::same_as<typename E::storage_type, bool>) {
+      if constexpr (hosq::detail::use_fast_paths &&
+                    !std::same_as<typename E::storage_type, bool>) {
         auto& slot = result.emplace_back();
-        using ElemCtx = DecodeContext<typename E::storage_type,
-                                      std::remove_cvref_t<decltype(reader)>,
-                                      TryPhase::first>;
-        ElemCtx elem_ctx{slot, reader, state};
-        using Dec = typename E::decoder_type;
-        if constexpr (E::template decoder_const_invokable<ElemCtx>) {
-          using Raw = decltype(Dec::invoke(std::declval<const ElemCtx&>()));
-          static_assert(!hosq::detail::MatchResultT<Raw>,
-                        "matching pipeline is requires a variant candidate");
-          (void)Dec::invoke(static_cast<const ElemCtx&>(elem_ctx));
-        } else {
-          using Raw = decltype(Dec::invoke(std::declval<ElemCtx&>()));
-          static_assert(!hosq::detail::MatchResultT<Raw>,
-                        "matching pipeline is requires a variant candidate");
-          (void)Dec::invoke(elem_ctx);
-        }
+        hosq::detail::decode_storage<E>(slot, reader, state);
         if (::hosq::detail::reader_error(reader, state)) {
           result.pop_back();
           break;
@@ -313,6 +460,7 @@ struct TypedArrayImpl {
 template <hosq::detail::ElemT K, hosq::detail::ElemT V>
 struct TypedMappingImpl {
   using storage_independent_step = TypedMappingImpl;
+  using typed_producer = TypedMappingImpl;
   static_assert(hosq::detail::RequiredElemT<K> && hosq::detail::RequiredElemT<V>,
                 "typed Mapping keys/values cannot be matching pipelines");
   using result_type =
@@ -329,6 +477,17 @@ struct TypedMappingImpl {
       return hosq::detail::container_error<result_type>(
           ctx, ErrorCode::type_mismatch, "typed mapping expected object");
     hosq::detail::LazyScalarKeyIndex key_index;
+    if constexpr (::hosq::detail::use_fast_paths && requires {
+                    ext::DecodeSemanticScalar<typename Context::reader_type>::
+                        template try_read_typed_mapping<K, V>(reader, state,
+                                                              result, key_index);
+                  }) {
+      if (ext::DecodeSemanticScalar<typename Context::reader_type>::
+              template try_read_typed_mapping<K, V>(reader, state, result,
+                                                    key_index))
+        return result;
+    }
+    bool strictly_sorted = true;
     auto get_key = [&](std::size_t i) -> const auto& {
       return result.entries()[i].first;
     };
@@ -336,11 +495,32 @@ struct TypedMappingImpl {
       if (reader.current_token(state).type == TokenType::ObjectEnd) break;
       auto key = hosq::detail::decode_container_element<K>(reader, state);
       if (::hosq::detail::reader_error(reader, state)) break;
+      hosq::detail::LazyScalarKeyIndex::ProbeResult probe_res{};
       if constexpr (hosq::detail::HashableScalarKeyT<typename K::storage_type>) {
-        if (key_index.contains(key, result.size(), get_key))
-          return hosq::detail::container_error<result_type>(
-              ctx, ErrorCode::duplicate_member,
-              "typed mapping has duplicate key");
+        if (strictly_sorted) {
+          if (!result.empty()) {
+            const auto& last = result.entries().back().first;
+            if (!(last < key)) {
+              if (last == key)
+                return hosq::detail::container_error<result_type>(
+                    ctx, ErrorCode::duplicate_member,
+                    "typed mapping has duplicate key");
+              strictly_sorted = false;
+              key_index.init_from_existing(result.size(), get_key);
+              probe_res = key_index.probe(key, result.size(), get_key);
+              if (probe_res.found)
+                return hosq::detail::container_error<result_type>(
+                    ctx, ErrorCode::duplicate_member,
+                    "typed mapping has duplicate key");
+            }
+          }
+        } else {
+          probe_res = key_index.probe(key, result.size(), get_key);
+          if (probe_res.found)
+            return hosq::detail::container_error<result_type>(
+                ctx, ErrorCode::duplicate_member,
+                "typed mapping has duplicate key");
+        }
       } else {
         for (const auto& entry : result) {
           if (hosq::detail::container_equal(entry.first, key))
@@ -350,12 +530,24 @@ struct TypedMappingImpl {
         }
       }
       if (!hosq::next_token<Expect::member_value>(reader, state)) break;
-      auto value = hosq::detail::decode_container_element<V>(reader, state);
-      if (::hosq::detail::reader_error(reader, state)) break;
       const std::size_t idx = result.size();
-      result.emplace_back(std::move(key), std::move(value));
+      if constexpr (hosq::detail::use_fast_paths &&
+                    hosq::detail::standard_decoder<typename V::decoder_type>) {
+        auto& entry = result.emplace_back(std::piecewise_construct,
+                                          std::forward_as_tuple(std::move(key)),
+                                          std::tuple<>{});
+        hosq::detail::decode_storage<V>(entry.second, reader, state);
+        if (::hosq::detail::reader_error(reader, state)) {
+          result.entries().pop_back();
+          break;
+        }
+      } else {
+        auto value = hosq::detail::decode_container_element<V>(reader, state);
+        if (::hosq::detail::reader_error(reader, state)) break;
+        result.emplace_back(std::move(key), std::move(value));
+      }
       if constexpr (hosq::detail::HashableScalarKeyT<typename K::storage_type>) {
-        key_index.on_insert(idx, get_key);
+        if (!strictly_sorted) key_index.on_insert(idx, probe_res, get_key);
       }
     }
     return result;
@@ -421,6 +613,22 @@ struct TypedMappingImpl {
                                               "typed mapping has duplicate key");
           });
       return;
+    }
+    if constexpr (::hosq::detail::use_fast_paths &&
+                  std::same_as<typename K::storage_type, std::string> &&
+                  std::same_as<typename V::storage_type, std::string> &&
+                  std::same_as<typename K::encoder_type,
+                               std::remove_cvref_t<decltype(encode::value)>> &&
+                  std::same_as<typename V::encoder_type,
+                               std::remove_cvref_t<decltype(encode::value)>> &&
+                  requires {
+                    ::hosq::writer_traits_t<std::remove_cvref_t<
+                        decltype(writer)>>::try_write_string_mapping(writer,
+                                                                     value);
+                  }) {
+      if (::hosq::writer_traits_t<std::remove_cvref_t<decltype(writer)>>::
+              try_write_string_mapping(writer, value))
+        return;
     }
     if (!hosq::detail::encode_token(writer, TokenType::ObjectBegin)) return;
     for (std::size_t i = 0; i < value.size(); ++i) {

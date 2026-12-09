@@ -59,6 +59,12 @@ class MappingValue {
     entries_.clear();
   }
 
+  auto reserve(std::size_t count) -> void
+    requires(Extent == std::dynamic_extent)
+  {
+    entries_.reserve(count);
+  }
+
   template <class... Args>
   auto emplace_back(Args&&... args) -> entry_type&
     requires(Extent == std::dynamic_extent)

@@ -19,6 +19,25 @@
 
 namespace hosq::detail {
 
+// Decode directly into a newly constructed container slot.
+template <ElemT E, ReaderConcept R>
+void decode_storage(typename E::storage_type& slot, R& reader,
+                    typename R::state_type& state) {
+  static_assert(RequiredElemT<E>,
+                "matching pipelines require a variant candidate");
+  using Context = DecodeContext<typename E::storage_type, R, TryPhase::first>;
+  using Decoder = StoredDecoder<typename E::decoder_type>;
+  Context ctx{slot, reader, state};
+  // A custom step may produce a match only for this concrete reader.
+  using ActiveContext =
+      std::conditional_t<E::template decoder_const_invokable<Context>,
+                         const Context, Context>;
+  ActiveContext& active = ctx;
+  static_assert(std::same_as<decltype(Decoder::invoke(active)), void>,
+                "matching pipelines require a variant candidate");
+  Decoder::invoke(active);
+}
+
 template <ElemT E, ReaderConcept R>
 auto decode_container_into(E& element, R& reader, typename R::state_type& state)
     -> void {
@@ -53,7 +72,8 @@ auto encode_container_element(const Value& value, W& writer) -> bool {
     // guessing.
     auto& storage = const_cast<typename E::storage_type&>(value);  // NOLINT
     EncodeContext<typename E::storage_type, W> ctx{storage, writer};
-    invoke_stored_encoder<typename E::encoder_type>(value, ctx);
+    invoke_stored_encoder<typename E::encoder_type, typename E::decoder_type>(
+        value, ctx);
     return ::hosq::detail::writer_error(writer).is_ok();
   }
 }

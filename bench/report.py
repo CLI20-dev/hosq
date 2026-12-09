@@ -69,11 +69,11 @@ def summarize(args, cases, samples):
     rows = []
     for case in sorted(set().union(*cases.values())):
         for mode in ("read-fresh", "write-fresh"):
-            fig, axes = plt.subplots(len(REFERENCES), 1, figsize=(9, 10), layout="constrained")
-            for ax, (fmt, ref) in zip(axes, REFERENCES.items()):
-                if case not in cases[fmt]:
-                    ax.set_visible(False)
-                    continue
+            formats = [(fmt, ref) for fmt, ref in REFERENCES.items() if case in cases[fmt]]
+            fig, grid = plt.subplots(len(formats), 1, figsize=(9, 3 if len(formats) == 1 else 10),
+                                     layout="constrained", squeeze=False)
+            axes = grid[:, 0]
+            for ax, (fmt, ref) in zip(axes, formats):
                 groups = {label: [statistics.median(v) for (f, c, m, l, _), v in samples.items()
                                   if (f, c, m, l) == (fmt, case, mode, label)] for label in LABELS}
                 times = [x for group in groups.values() for x in group]

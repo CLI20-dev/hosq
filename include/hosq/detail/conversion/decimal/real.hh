@@ -10,6 +10,7 @@
 #include <limits>
 #include <string_view>
 
+#include "hosq/detail/compiler.hh"
 #include "hosq/detail/conversion/decimal/digits.hh"
 
 namespace hosq::detail::real_format {
@@ -49,7 +50,8 @@ inline auto write_4_digits(char* out, std::uint32_t group) noexcept -> char* {
 
 // The candidate has 16 or 17 digits. Emit four at a time and skip
 // low groups of zeros. Only the last emitted group needs trimming.
-inline auto write_significand(char* out, std::uint64_t value) -> char* {
+HOSQ_ALWAYS_INLINE auto write_significand(char* out, std::uint64_t value)
+    -> char* {
   auto four = [&](std::uint32_t group) -> auto {
     out = write_4_digits(out, group);
   };
@@ -74,7 +76,8 @@ inline auto write_significand(char* out, std::uint64_t value) -> char* {
 // shortest (or tied for shortest). The necessary normalized powers of ten
 // have an exact 64-bit significand, so one wide multiply suffices.
 template <class Float>
-inline auto try_write_fraction(char* first, char* last, Float value) -> char* {
+HOSQ_ALWAYS_INLINE auto try_write_fraction(char* first, char* last, Float value)
+    -> char* {
 #if defined(__SIZEOF_INT128__)
   if constexpr (sizeof(Float) == 8 && std::numeric_limits<Float>::is_iec559 &&
                 std::numeric_limits<Float>::digits == 53) {

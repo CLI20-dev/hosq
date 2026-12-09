@@ -164,7 +164,7 @@ struct Cursor {
     return true;
   }
 
-  template <std::size_t MaxDepth, class Row>
+  template <class Row>
   static HOSQ_COLD_NOINLINE void restore_and_replay_array(
       W& w, std::span<const Row> rows, ArrayCheckpoint start) {
     // Only default native record encoding reaches this path, so replay
@@ -186,8 +186,15 @@ struct Cursor {
     else
       w.frames_[start.depth - 1] = {false, true, 0, header};
     WriterErrorAccess<W>::discard_speculative_error(w);
-    if (write_rows_with_fallback<MaxDepth>(w, rows))
-      (void)encode_token(w, TokenType::ArrayEnd);
+    // Replay through the ordinary row encoder. Another speculative batch
+    // can flush at a different byte boundary before a later invalid row.
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      if (!hosq::encode_at(
+              w, [&]() -> auto { return PathSegment::element(i); },
+              [&]() -> auto { return encode_native_value(rows[i], w); }))
+        return;
+    }
+    (void)encode_token(w, TokenType::ArrayEnd);
   }
 
   template <std::size_t MaxDepth, class Row>
@@ -217,7 +224,7 @@ struct Cursor {
     }
     if (writer_error(w) ||
         !write_rows_with_fallback<MaxDepth>(w, rows, allow_direct)) {
-      if (definite_header) restore_and_replay_array<MaxDepth>(w, rows, start);
+      if (definite_header) restore_and_replay_array(w, rows, start);
       return;
     }
     if (definite_header) {

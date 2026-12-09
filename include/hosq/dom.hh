@@ -17,6 +17,7 @@
 
 #include "hosq/bytes_view.hh"
 #include "hosq/detail/byte_data.hh"
+#include "hosq/detail/compiler.hh"
 #include "hosq/detail/conversion/utf8.hh"
 #include "hosq/detail/native_encode.hh"
 #include "hosq/error.hh"
@@ -73,9 +74,12 @@ namespace ext {
 /// Default format-independent DOM encoding fallback. Format writers may
 /// specialize this extension point for direct tape serialization.
 template <class W>
-struct EncodeDom {
+struct EncodeDomDefault {
   auto operator()(DomView dom, W& writer) const -> bool;
 };
+
+template <class W>
+struct EncodeDom : EncodeDomDefault<W> {};
 
 }  // namespace ext
 
@@ -3202,7 +3206,10 @@ auto encode_dom_node(DomView view, W& writer) -> bool {
 
 template <class W>
 auto encode_dom_value(DomView dom, W& writer) -> bool {
-  return ext::EncodeDom<std::remove_cvref_t<W>>{}(dom, writer);
+  using Writer = std::remove_cvref_t<W>;
+  using Active = std::conditional_t<use_fast_paths, ext::EncodeDom<Writer>,
+                                    ext::EncodeDomDefault<Writer>>;
+  return Active{}(dom, writer);
 }
 
 }  // namespace hosq::detail
@@ -3210,7 +3217,7 @@ auto encode_dom_value(DomView dom, W& writer) -> bool {
 namespace hosq::ext {
 
 template <class W>
-auto EncodeDom<W>::operator()(DomView dom, W& writer) const -> bool {
+auto EncodeDomDefault<W>::operator()(DomView dom, W& writer) const -> bool {
   if (dom.empty())
     return ::hosq::detail::encode_error(writer, ErrorCode::invalid_state,
                                         "DOM has no value to encode");

@@ -102,7 +102,13 @@ struct UnescapeStringCodec {
 struct SemanticScalarCodec {
   template <class T, bool Floating, class Context>
     requires(Floating && std::same_as<T, double>)
-  auto decode_typed_number(const ScalarView&, const Context& ctx, T& out) const
+  auto decode_typed_number(const ScalarView& view, const Context& ctx,
+                           T& out) const -> bool {
+    return decode_binary64(view, ctx, out);
+  }
+
+  template <class Context>
+  auto decode_binary64(const ScalarView&, const Context& ctx, double& out) const
       -> bool {
     const auto& reader = ctx.reader();
     const auto& st = ctx.reader_state();
@@ -123,8 +129,10 @@ struct SemanticScalarCodec {
       return fail(ErrorCode::type_mismatch, "expected numeric literal");
     const auto* first = raw.data();
     const char* end = first + raw.size();
-    const auto result = binary64_prefix(first, end, out);
-    if (result.ptr == end && result.ec == std::errc{}) return true;
+    if constexpr (::hosq::detail::use_fast_paths) {
+      const auto result = binary64_prefix(first, end, out);
+      if (result.ptr == end && result.ec == std::errc{}) return true;
+    }
     if (!valid_number(raw))
       return fail(ErrorCode::invalid_number, "invalid JSON number grammar");
     const auto fallback =
