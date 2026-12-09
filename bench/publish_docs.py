@@ -32,7 +32,11 @@ PROFILES = {
     "long-escaped": "Each 4 KiB string contains a quote, backslash or newline every 77 bytes.",
     "long-unicode": "Each record contains about 4 KiB of multilingual library notices, assembled from complete passages.",
 }
-CASES = {**SCHEMAS, **PROFILES}
+REAL_JSON = {
+    "natural-earth": "Natural Earth land polygons with 60,636 coordinate pairs in 1,419 features.",
+    "geonames": "GeoNames records for 12,415 cities with local and ASCII names, coordinates and population.",
+}
+CASES = {**SCHEMAS, **REAL_JSON, **PROFILES}
 FORMATS = {"json": "JSON", "toml": "TOML", "yaml": "YAML", "msgpack": "MessagePack",
            "cbor": "CBOR", "bson": "BSON", "flexbuffers": "FlexBuffers"}
 NAMES = {"hosq": "HOSQ typed", "hosq-dom": "HOSQ DOM", "glaze": "Glaze typed",
@@ -43,6 +47,10 @@ WRITE_TYPES = {**READ_TYPES, "hosq": "HosqDoc", "glaze": "PlainDoc", "reference"
 REFERENCE_READ_TYPES = {"json": "nlohmann::json", "toml": "toml::table", "yaml": "ryml::Tree",
                         "msgpack": "msgpack::object_handle", "cbor": "CborDocument",
                         "bson": "BsonView", "flexbuffers": "flexbuffers::Reference"}
+
+
+def formats_for(case):
+    return {"json": FORMATS["json"]} if case in REAL_JSON else FORMATS
 
 
 def library_name(library):
@@ -122,11 +130,14 @@ def catalog(conditions, seeds, reps, min_time):
 <h2 id="cases">Document schemas</h2>
 <p>These five synthetic workloads vary the document shape, field names, value types and size. Compare implementations within a row of one workload. Each result page includes its schema, a fixture excerpt and the timed operations.</p>
 <ul class="bench-cases">{"".join(entries[c] for c in SCHEMAS)}</ul>
+<h2 id="real-json">Large JSON documents</h2>
+<p>These two JSON workloads use public geographic data. See the <a href="{REPO}/blob/dev/bench/README.md#large-json-documents">sources, licenses and transformations</a>.</p>
+<ul class="bench-cases">{"".join(entries[c] for c in REAL_JSON)}</ul>
 <h2 id="types">Controlled record profiles</h2>
 <p>These seven microbenchmarks hold the schema fixed at 512 records and vary the values. Use them to isolate the cost of long strings, escaping or numeric arrays.</p>
 <ul class="bench-cases">{"".join(entries[c] for c in PROFILES)}</ul>
 <h2 id="method">Measurement method</h2>
-<p>Each seed shuffles object keys in the five document workloads and record fields in the seven controlled profiles while preserving values and array order. Readers for a given format share the same input bytes. Typed writers emit schema order. Correctness checks run outside timing.</p>
+<p>Each seed shuffles object keys in the seven document workloads and record fields in the seven controlled profiles while preserving values and array order. Readers for a given format share the same input bytes. Typed writers emit schema order. Correctness checks run outside timing.</p>
 <p>These are steady-state, in-memory CPU times for one document. Each iteration uses a fresh result or output buffer. File I/O, fixture generation and subsequent application queries are outside the timed loop. Google Benchmark interleaves repetitions. The comparison is specific to these inputs and adapters.</p>
 <p>For each distinct wire input we take the median CPU time across repetitions, then the median across those inputs. Each result page also shows the distribution of per-input medians. Glaze 9.1.0 supports typed BSON. Generic BSON and both FlexBuffers adapters are unavailable in that version. The JSON comparison includes nlohmann/json and yyjson 0.12.0.</p>
 <h2 id="reproduce">Reproduce the run</h2>
@@ -139,7 +150,7 @@ def catalog(conditions, seeds, reps, min_time):
 <li><a href="{REPO}/tree/dev/bench/compile_time">Compile-time measurements</a> for schema decoding.</li>
 <li><a href="{REPO}/tree/dev/bench/performance">PR performance checks</a> for revision comparisons.</li>
 <li>Earlier results from <a href="{REPO}/blob/dev/docs/benchmarks/format-comparison-2026-12-07.md">the seven-format comparison</a> (<a href="format-comparison-2026-12-07.csv">CSV</a>) and <a href="{REPO}/blob/dev/docs/benchmarks/fast-reader-2026-11-30.md">the JSON reader study</a>.</li></ul>'''
-    return page("Format benchmarks", body, [("cases", "Document schemas"), ("types", "Controlled profiles"),
+    return page("Format benchmarks", body, [("cases", "Document schemas"), ("real-json", "Large JSON documents"), ("types", "Controlled profiles"),
                 ("method", "Measurement method"), ("reproduce", "Reproduce the run"), ("other", "Other benchmarks")])
 
 
@@ -160,6 +171,8 @@ def chart(values):
     legend = "".join(f'<span><i class="dot {lib}"></i>{name}</span>' for lib, name in NAMES.items())
     groups = []
     for fmt, name in FORMATS.items():
+        if not any(key == fmt for key, _ in values):
+            continue
         markers = []
         precision = time_precision(values, fmt)
         for idx, label in enumerate(LABELS):
@@ -192,7 +205,13 @@ def example(case):
     path = BENCH / "read" / "json" / case / "input.json"
     doc = json.loads(path.read_text())
     notes = []
-    if case == "station-window":
+    if case == "natural-earth":
+        doc["features"] = [min(doc["features"], key=lambda feature: len(json.dumps(feature)))]
+        notes.append("The example shows one complete polygon. The bounding box at the root covers the original collection.")
+    elif case == "geonames":
+        doc["cities"] = doc["cities"][:2]
+        notes.append("The example shows the first two cities.")
+    elif case == "station-window":
         for key in ("celsius", "pressure_pa", "quality_flags"):
             doc[key] = doc[key][:4]
         notes.append("The example shows four of 2,048 entries in each column.")
@@ -228,9 +247,9 @@ def example(case):
     else:
         notes.append("The example contains the complete configuration.")
     formats = ", ".join(f'<a href="{REPO}/blob/dev/bench/read/{fmt}/{case}/input.{fmt}">{name}</a>'
-                        for fmt, name in FORMATS.items())
+                        for fmt, name in formats_for(case).items())
     return f'''<h2 id="example">Document example</h2>
-<p>The JSON fixture shows the document shape shared by all seven formats. {" ".join(notes)}</p>
+<p>{"This workload runs only on JSON." if case in REAL_JSON else "The JSON fixture shows the document shape shared by all seven formats."} {" ".join(notes)}</p>
 <figure class="listing"><figcaption><span>{case}</span><span class="language">JSON</span></figcaption>
 <pre tabindex="0"><code class="language-json">{highlight_json(doc)}</code></pre></figure>
 <p>Full fixtures by wire format · {formats}</p>'''
@@ -240,7 +259,7 @@ def result(case, op, rows, conditions, sizes):
     values = {(r["format"], r["library"]): float(r["median_cpu_us"]) for r in rows
               if r["median_cpu_us"] != "N/A"}
     heading = op.title()
-    schema = case in SCHEMAS
+    schema = case in SCHEMAS or case in REAL_JSON
     models = dict(READ_TYPES if op == "read" or schema else WRITE_TYPES)
     if schema:
         plain = "".join(part.title() for part in case.split("-"))
@@ -261,7 +280,7 @@ def result(case, op, rows, conditions, sizes):
         headers.append(f'<th scope="col">{name}</th>')
     peer = "write" if op == "read" else "read"
     table = []
-    for fmt, name in FORMATS.items():
+    for fmt, name in formats_for(case).items():
         fastest = min(value for (key, _), value in values.items() if key == fmt)
         precision = time_precision(values, fmt)
         cells = []
@@ -290,6 +309,9 @@ def result(case, op, rows, conditions, sizes):
     if schema and op == "write":
         note = ("The typed writers start from populated C++ models. The DOM writers serialize a prepared native document. "
                 "libbson and FlatBuffers traverse a verified view to rebuild a fresh output. Each timing includes output allocation and release.")
+    if case in REAL_JSON:
+        note = ("Reads include building and releasing a fresh typed model or DOM." if op == "read" else
+                "Writes serialize a prepared typed model or DOM and include output allocation and release.")
     routes = " ".join(f'<a href="{c}-{op}.html">{c}</a>' for c in CASES if c != case)
     basename = f"{case}-{op}"
     body = f'''<nav class="case-links" aria-label="Benchmark navigation"><a href="index.html#cases">All profiles</a><a href="{case}-{peer}.html">{peer.title()} this profile</a></nav>
@@ -309,7 +331,7 @@ def result(case, op, rows, conditions, sizes):
 {yyjson_timing(op, schema)}
 <h2 id="distribution">Variation across inputs</h2>
 <details><summary>Show the {op} histogram</summary>
-<figure class="distribution"><img loading="lazy" src="plots/{basename}.png" width="1260" height="1400" alt="Histograms by format. The horizontal axis gives CPU time and the vertical axis counts distinct inputs at each time."></figure></details>
+<figure class="distribution"><img loading="lazy" src="plots/{basename}.png" width="1260" height="{420 if case in REAL_JSON else 1400}" alt="Histograms by format. The horizontal axis gives CPU time and the vertical axis counts distinct inputs at each time."></figure></details>
 <h2 id="profiles">More {op} benchmarks</h2>
 <nav class="case-links" aria-label="Other {op} profiles">{routes}</nav>'''
     return page(f"{heading} · {case}", body, [("example", "Document example"), ("comparison", f"{heading} time by format"),
@@ -360,7 +382,7 @@ def main():
         rows = list(reader)
         fields = reader.fieldnames
     expected = {(fmt, case, f"{op}-fresh", REFERENCES[fmt] if lib == "reference" else lib)
-                for fmt in FORMATS for case in CASES for op in ("read", "write")
+                for case in CASES for fmt in formats_for(case) for op in ("read", "write")
                 for lib in LABELS if lib != "yyjson" or supported(fmt, lib)}
     keys = {(r["format"], r["case"], r["operation"], r["library"]) for r in rows}
     if keys != expected or len(keys) != len(rows) or set(CASES) != {p.parent.name for p in (BENCH / "read/json").glob("*/input.json")}:
@@ -375,7 +397,8 @@ def main():
     for fmt in FORMATS:
         context = json.loads((raw / f"{fmt}-0.json").read_text())["context"]
         for case in CASES:
-            sizes[fmt, case] = int(context[f"bytes-{case}"])
+            if fmt in formats_for(case):
+                sizes[fmt, case] = int(context[f"bytes-{case}"])
     first = json.loads((raw / "json-0.json").read_text())
     date = first["context"]["date"][:10]
     reps = first["benchmarks"][0]["repetitions"]
