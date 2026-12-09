@@ -274,16 +274,26 @@ template <class T>
 
 auto Decoder<R>::decode_document(T& t, input_type input, DecodeOptions options)
     -> Error {
+  if constexpr (requires {
+                  {
+                    detail::ActiveEntryInput<R>{}.try_decode_document(
+                        reader_, reader_state_, input, t)
+                  } -> std::same_as<bool>;
+                }) {
+    if (detail::ActiveEntryInput<R>{}.try_decode_document(reader_, reader_state_,
+                                                          input, t))
+      return Error::ok();
+  }
   // A backend may prepare a shape-specialized cursor before ordinary
   // dispatch. Declining the fast path always resets with the normal reader.
   const auto result = [&]() -> Error {
     if constexpr (requires {
                     {
-                      ext::EntryInput<R>{}.template prepare_document<T>(
+                      detail::ActiveEntryInput<R>{}.template prepare_document<T>(
                           reader_, reader_state_, input)
                     } -> std::same_as<bool>;
                   }) {
-      if (ext::EntryInput<R>{}.template prepare_document<T>(
+      if (detail::ActiveEntryInput<R>{}.template prepare_document<T>(
               reader_, reader_state_, input))
         return decode_prepared(t, options);
     }
@@ -499,18 +509,19 @@ HOSQ_ALWAYS_INLINE auto Decoder<R>::decode_entry(T& t, ReaderT& reader,
                                                  StateT& reader_state) -> bool {
   if constexpr (!ColdFallback && detail::ConstKeyEntryT<T> &&
                 !detail::has_field_aliases_v<T> && requires {
-                  ext::EntryInput<ReaderT>{}.template decode<T::key_literal>(
-                      ::hosq::detail::EntryAccess::value_elem(t), reader,
-                      reader_state);
+                  detail::ActiveEntryInput<ReaderT>{}
+                      .template decode<T::key_literal>(
+                          ::hosq::detail::EntryAccess::value_elem(t), reader,
+                          reader_state);
                 }) {
-    if (ext::EntryInput<ReaderT>{}.template decode<T::key_literal>(
+    if (detail::ActiveEntryInput<ReaderT>{}.template decode<T::key_literal>(
             ::hosq::detail::EntryAccess::value_elem(t), reader, reader_state))
       return true;
   }
   bool ready = false;
   if constexpr (!ColdFallback && detail::ConstKeyEntryT<T> &&
                 !detail::has_field_aliases_v<T>) {
-    if constexpr (requires {
+    if constexpr (::hosq::detail::use_fast_paths && requires {
                     reader.template try_read_const_member<T::key_literal>(
                         reader_state);
                   }) {
@@ -548,10 +559,10 @@ HOSQ_ALWAYS_INLINE auto Decoder<R>::decode_impl(T& t, reader_type& reader,
     return decode_entry<true>(entry, reader, reader_state);
   };
   if constexpr (!detail::tuple_has_aliases_v<decltype(tuple)> && requires {
-                  ext::EntryInput<reader_type>{}.decode_ordered_entries(
+                  detail::ActiveEntryInput<reader_type>{}.decode_ordered_entries(
                       tuple, reader, reader_state, fallback);
                 }) {
-    if (ext::EntryInput<reader_type>{}.decode_ordered_entries(
+    if (detail::ActiveEntryInput<reader_type>{}.decode_ordered_entries(
             tuple, reader, reader_state, fallback)) [[likely]] {
       return detail::ErrorState::ok();
     }
@@ -634,10 +645,11 @@ Decoder<R>::NamedMemberHandler<Field, I, N>::decode_member() const {
   auto& cursor = state.get().cursor.get();
   auto& seen = state.get().seen.get();
   if constexpr (requires {
-                  ext::EntryInput<R>{}.decode_named_match(value, reader, cursor);
+                  detail::ActiveEntryInput<R>{}.decode_named_match(value, reader,
+                                                                   cursor);
                 }) {
-    if (!seen[I] &&
-        ext::EntryInput<R>{}.decode_named_match(value, reader, cursor)) {
+    if (!seen[I] && detail::ActiveEntryInput<R>{}.decode_named_match(
+                        value, reader, cursor)) {
       if (!detail::reader_error(reader, cursor)) seen.set(I);
       return;
     }
@@ -702,12 +714,12 @@ HOSQ_ALWAYS_INLINE auto Decoder<R>::read_remaining_members(
   for (std::size_t i = 0; i < prefix; ++i) seen.set(i);
   if constexpr (!detail::tuple_has_aliases_v<Fields> && requires {
                   {
-                    ext::EntryInput<R>{}
+                    detail::ActiveEntryInput<R>{}
                         .template decode_projection_members<false>(
                             fields, reader, state, seen)
                   } -> std::same_as<bool>;
                 }) {
-    if (ext::EntryInput<R>{}.template decode_projection_members<false>(
+    if (detail::ActiveEntryInput<R>{}.template decode_projection_members<false>(
             fields, reader, state, seen))
       return check_required_members<Fields>(seen, reader, state, index);
     if (const auto error = detail::reader_error(reader, state); error)
@@ -743,10 +755,10 @@ HOSQ_ALWAYS_INLINE auto Decoder<R>::decode_impl(T& object, reader_type& reader,
   std::size_t prefix = 0;
   auto stop_at_miss = [](auto&) -> auto { return false; };
   if constexpr (!detail::tuple_has_aliases_v<Fields> && requires {
-                  ext::EntryInput<R>{}.decode_ordered_entries(
+                  detail::ActiveEntryInput<R>{}.decode_ordered_entries(
                       fields, reader, state, stop_at_miss, &prefix);
                 }) {
-    if (ext::EntryInput<R>{}.decode_ordered_entries(
+    if (detail::ActiveEntryInput<R>{}.decode_ordered_entries(
             fields, reader, state, stop_at_miss, &prefix)) [[likely]]
       return detail::ErrorState::ok();
     // Keep the unordered matcher out of the ordered object's hot code.

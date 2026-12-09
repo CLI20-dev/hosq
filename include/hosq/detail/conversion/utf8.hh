@@ -227,6 +227,23 @@ inline auto valid_utf8_blocks(std::string_view input,
   }
   // Each interior window, including its three preceding bytes, lies within
   // the original span. Staggered loads remove a loop-carried shift chain.
+  for (; i + 32 <= aligned_end; i += 32) {
+    const auto b0 = vld1q_u8(begin + i);
+    const auto b1 = vld1q_u8(begin + i + 16);
+    if constexpr (Copy) {
+      vst1q_u8(::hosq::detail::byte_data(output + i), b0);
+      vst1q_u8(::hosq::detail::byte_data(output + i + 16), b1);
+    }
+    check(b0, vld1q_u8(begin + i - 1), vld1q_u8(begin + i - 2),
+          vld1q_u8(begin + i - 3));
+    check(b1, vld1q_u8(begin + i + 15), vld1q_u8(begin + i + 14),
+          vld1q_u8(begin + i + 13));
+    if constexpr (PlainText)
+      errors = vorrq_u8(errors, vorrq_u8(text_special(b0), text_special(b1)));
+    if constexpr (YamlControl)
+      errors = vorrq_u8(errors, vorrq_u8(yaml_ctrl(b0), yaml_ctrl(b1)));
+    prev = b1;
+  }
   for (; i < aligned_end; i += 16) {
     const auto block = vld1q_u8(begin + i);
     if constexpr (Copy) vst1q_u8(::hosq::detail::byte_data(output + i), block);
@@ -520,6 +537,17 @@ HOSQ_TARGET_AVX2 HOSQ_ALWAYS_INLINE auto yaml_ctrl_block(
                          _mm256_cmpeq_epi8(x, v7f));
 }
 
+HOSQ_TARGET_AVX2 HOSQ_ALWAYS_INLINE auto text_special_block(
+    __m256i x, __m256i zero, __m256i v20, __m256i v7f, __m256i vquote,
+    __m256i vbslash) noexcept -> __m256i {
+  const auto is_c0 =
+      _mm256_andnot_si256(_mm256_cmpgt_epi8(zero, x), _mm256_cmpgt_epi8(v20, x));
+  const auto q_or_b = _mm256_or_si256(_mm256_cmpeq_epi8(x, vquote),
+                                      _mm256_cmpeq_epi8(x, vbslash));
+  return _mm256_or_si256(_mm256_or_si256(is_c0, q_or_b),
+                         _mm256_cmpeq_epi8(x, v7f));
+}
+
 }  // namespace x86_avx2
 
 // With at least 64 input bytes, every block after the first can use
@@ -560,6 +588,68 @@ HOSQ_TARGET_AVX2 HOSQ_ALWAYS_INLINE auto yaml_ctrl_block(
                     x86_avx2::load32(last), x86_avx2::load32(last - 1),
                     x86_avx2::load32(last - 2), x86_avx2::load32(last - 3),
                     prev_hi32, prev_lo32, cur_hi32, nibble32, high32));
+  const auto limits = _mm_setr_epi8(127, 127, 127, 127, 127, 127, 127, 127, 127,
+                                    127, 127, 127, 127, 0x6f, 0x5f, 0x3f);
+  const auto truncated =
+      _mm_cmpgt_epi8(_mm_xor_si128(x86_avx2::load16(last + 16), high), limits);
+  const auto combined =
+      _mm256_or_si256(errors32, _mm256_zextsi128_si256(truncated));
+  return _mm256_testz_si256(combined, combined) != 0;
+}
+
+// Single-pass AVX2 validator for valid UTF-8 with no JSON escape bytes
+// (< 0x20, '"', '\\', 0x7f). Requires input.size() >= 64.
+[[gnu::noinline]] HOSQ_TARGET_AVX2 inline auto valid_utf8_plain_x86(
+    std::string_view input) noexcept -> bool {
+  constexpr auto tables = utf8_pair_tables();
+  const auto high = _mm_set1_epi8(-128);
+  const auto high32 = _mm256_set1_epi8(-128);
+  const auto nibble32 = _mm256_set1_epi8(15);
+  const auto zero = _mm256_setzero_si256();
+  const auto v20 = _mm256_set1_epi8(0x20);
+  const auto v7f = _mm256_set1_epi8(0x7f);
+  const auto vquote = _mm256_set1_epi8('"');
+  const auto vbslash = _mm256_set1_epi8('\\');
+  const auto prev_hi32 =
+      _mm256_broadcastsi128_si256(x86_avx2::load16(tables[0].data()));
+  const auto prev_lo32 =
+      _mm256_broadcastsi128_si256(x86_avx2::load16(tables[1].data()));
+  const auto cur_hi32 =
+      _mm256_broadcastsi128_si256(x86_avx2::load16(tables[2].data()));
+  auto errors32 = zero;
+  const auto* begin = input.data();
+  const auto* last = begin + input.size() - 32;
+  const auto first = x86_avx2::load32(begin);
+  const auto history = _mm256_permute2x128_si256(first, first, 0x08);
+  errors32 = _mm256_or_si256(
+      errors32, x86_avx2::utf8_check_block(
+                    first, _mm256_alignr_epi8(first, history, 15),
+                    _mm256_alignr_epi8(first, history, 14),
+                    _mm256_alignr_epi8(first, history, 13), prev_hi32, prev_lo32,
+                    cur_hi32, nibble32, high32));
+  errors32 = _mm256_or_si256(
+      errors32,
+      x86_avx2::text_special_block(first, zero, v20, v7f, vquote, vbslash));
+  for (const auto* at = begin + 32; at < last; at += 32) {
+    const auto x = x86_avx2::load32(at);
+    errors32 = _mm256_or_si256(
+        errors32, x86_avx2::utf8_check_block(
+                      x, x86_avx2::load32(at - 1), x86_avx2::load32(at - 2),
+                      x86_avx2::load32(at - 3), prev_hi32, prev_lo32, cur_hi32,
+                      nibble32, high32));
+    errors32 = _mm256_or_si256(
+        errors32,
+        x86_avx2::text_special_block(x, zero, v20, v7f, vquote, vbslash));
+  }
+  const auto tail = x86_avx2::load32(last);
+  errors32 = _mm256_or_si256(
+      errors32, x86_avx2::utf8_check_block(
+                    tail, x86_avx2::load32(last - 1), x86_avx2::load32(last - 2),
+                    x86_avx2::load32(last - 3), prev_hi32, prev_lo32, cur_hi32,
+                    nibble32, high32));
+  errors32 = _mm256_or_si256(
+      errors32,
+      x86_avx2::text_special_block(tail, zero, v20, v7f, vquote, vbslash));
   const auto limits = _mm_setr_epi8(127, 127, 127, 127, 127, 127, 127, 127, 127,
                                     127, 127, 127, 127, 0x6f, 0x5f, 0x3f);
   const auto truncated =
@@ -860,7 +950,7 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
     if (first < 0x80) continue;
 #if defined(__aarch64__) && defined(__ARM_NEON)
     if constexpr (Vectorize) {
-      if (!std::is_constant_evaluated() && input.size() - start >= 64)
+      if (!std::is_constant_evaluated() && input.size() - start >= 16)
         return start + invalid_utf8_multibyte(std::string_view(
                            input.data() + start, input.size() - start));
     }
@@ -876,6 +966,20 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
       }
     }
 #endif
+    if (first >= 0xe1 && first <= 0xef && first != 0xed &&
+        input.size() - i >= 2) {
+      const unsigned b1 = static_cast<unsigned char>(input[i]);
+      const unsigned b2 = static_cast<unsigned char>(input[i + 1]);
+      if (((b1 & 0xc0u) | ((b2 & 0xc0u) >> 2)) == 0xa0u) [[likely]] {
+        i += 2;
+        continue;
+      }
+    } else if (first >= 0xc2 && first <= 0xdf && i < input.size()) {
+      if ((static_cast<unsigned char>(input[i]) & 0xc0u) == 0x80u) [[likely]] {
+        ++i;
+        continue;
+      }
+    }
     unsigned n = 0, code = 0, minimum = 0;
     if (first >= 0xc2 && first <= 0xdf) {
       n = 1;

@@ -80,6 +80,7 @@ template <class... Candidates>
            (::hosq::detail::EntryCodecT<Candidates> && ...))
 struct VariantImpl {
   using storage_independent_step = VariantImpl;
+  using typed_producer = VariantImpl;
   using storage_type = std::variant<
       typename ::hosq::detail::EntryCodec<Candidates>::type::storage_type...>;
 
@@ -121,12 +122,12 @@ struct VariantImpl {
         static_assert(std::same_as<Terminal, void>);
         elem.decode(sub_ctx);
       }
-      const auto err = reader.error(state);
-      if (accepted && err.is_ok()) {
+      if (accepted && ::hosq::detail::reader_error(reader, state).is_ok()) {
         out.template emplace<I>(std::move(elem.storage()));
         matched = true;
         return true;
       }
+      const auto err = reader.error(state);
       if (err.has_error() && is_variant_syntax_error(err.code)) {
         if (!best_syntax_error || err.offset > best_syntax_error->offset) {
           best_syntax_error = err;
@@ -180,6 +181,8 @@ template <class... Candidates>
   requires(sizeof...(Candidates) > 0 &&
            (::hosq::detail::EntryCodecT<Candidates> && ...))
 struct VariantEncodeImpl {
+  using variant_encoder = VariantEncodeImpl;
+
   template <class Value, class Context>
   auto operator()(const Value& value, Context& ctx) const -> void {
     auto& writer = ctx.writer();

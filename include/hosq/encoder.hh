@@ -111,6 +111,13 @@ template <class T>
   requires(detail::DecoderAcceptableT<T>)
 
 auto Encoder<W>::encode(const T& t) -> bool {
+  if constexpr (::hosq::detail::use_fast_paths && requires {
+                  ::hosq::writer_traits_t<W>::try_encode_document(writer(), t);
+                }) {
+    if (::hosq::writer_traits_t<W>::try_encode_document(writer(), t)) {
+      return !::hosq::detail::writer_error(writer()).has_error();
+    }
+  }
   if (!encode_value(t)) {
     return false;
   }
