@@ -12,6 +12,30 @@ Each document has a checked-in input under `read/<format>/<case>/` for all seven
 | translation-map | Locale metadata and 64 dynamic message keys mapped to Japanese strings |
 | route-network | Two collections containing 96 stops and 24 routes connected by stop codes |
 
+## Large JSON documents
+
+These JSON-only workloads use the same six adapters and semantic checks as the
+five cross-format schemas. Both files are derived data. Sizes refer to the
+checked-in compact UTF-8 input before key shuffling.
+
+| Case | Bytes | Data and transformations |
+|---|---:|---|
+| [natural-earth](read/json/natural-earth/input.json) | 1,635,255 | Made with [Natural Earth 1:50m land, v5.1.2](https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_land.geojson), [public domain](https://www.naturalearthdata.com/about/terms-of-use/). Retained 1,419 Polygon features with 60,636 coordinate pairs, omitted the MultiPolygon and re-encoded the collection as compact JSON. |
+| [geonames](read/json/geonames/input.json) | 2,010,164 | Adapted from [GeoNames](https://www.geonames.org/), [cities15000.zip](https://download.geonames.org/export/dump/cities15000.zip), 2026-12-09, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Selected 12,415 cities with population ≥ 50,000, kept eight columns, converted numeric fields and encoded the TSV records as JSON. The derived fixture retains CC BY 4.0. |
+
+Run both read and write benchmarks from the repository root.
+
+```sh
+nix run .#bench-formats -- json -- --benchmark_filter='^(natural-earth|geonames)/'
+```
+
+No download is needed to run the benchmarks. To rebuild the fixtures, run
+`python3 bench/workloads/real_json.py ne_50m_land.geojson cities15000.zip`.
+The script checks both source SHA-256 hashes. GeoNames replaces its archive
+regularly, so a later download requires an explicit snapshot update.
+
+## Controlled profiles
+
 The controlled profiles below keep the same seven record fields. Each directory
 has a separately buildable reader, for example [JSON sparse-short](read/json/sparse-short/).
 The format executable registers those readers and the corresponding writers.
@@ -40,7 +64,7 @@ A write starts from prepared typed records or an already parsed dynamic
 document and creates a fresh output buffer. The reference implementation
 decodes writer output outside timing to verify all record values.
 With no seed, the runner reads the checked-in `input.<format>` byte for byte.
-With `HOSQ_BENCH_SEED`, the five document workloads recursively shuffle
+With `HOSQ_BENCH_SEED`, the seven document workloads recursively shuffle
 object keys in the canonical JSON and encode one shared wire input before
 timing. The seven controlled profiles shuffle keys within each record. Values and array order are identical across seeds. Typed writers emit
 their schema order. Some formats also order keys during serialization.

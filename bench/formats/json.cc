@@ -8,7 +8,9 @@
 #include "json_read_cases.hh"
 #include "suite.hh"
 #include "verify/nlohmann.hh"
+#include "workloads/geonames.hh"
 #include "workloads/glaze.hh"
+#include "workloads/natural-earth.hh"
 #include "workloads/schemas.hh"
 #include "write/json/nlohmann.hh"
 #include "yyjson.hh"
@@ -59,5 +61,9 @@ int main(int argc, char** argv) {
             [&]<class Fields, class Plain>(const char* name) {
               workloads::register_case<Fields, Plain>(name, seed);
             });
+        workloads::register_case<workloads::NaturalEarthFields,
+                                 workloads::NaturalEarth>("natural-earth", seed);
+        workloads::register_case<workloads::GeonamesFields, workloads::Geonames>(
+            "geonames", seed);
       });
 }
