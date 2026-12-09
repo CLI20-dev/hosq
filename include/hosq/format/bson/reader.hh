@@ -1537,8 +1537,7 @@ auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
   const char* const base = s.input.data();
   const char* const root_start = base + s.pos;
   const char* const root_end = base + root_limit - 1;
-  const std::size_t total_bytes =
-      static_cast<std::size_t>(root_end - root_start);
+  const auto total_bytes = static_cast<std::size_t>(root_end - root_start);
 
   ::hosq::detail::DomData data;
   data.nodes.reserve(total_bytes / 12 + 16);

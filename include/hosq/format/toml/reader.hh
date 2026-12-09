@@ -3967,23 +3967,11 @@ inline constexpr bool is_direct_bool_pipe =
 
 template <class Pipe>
 struct IsDirectPipe {
-  static consteval auto check() -> bool {
-    if constexpr (detail::TypedNumScalarPipeInfo<Pipe, true>::value) {
-      return true;
-    } else if constexpr (detail::IsOwnedTypedStringPipeline<Pipe>::value) {
-      return true;
-    } else if constexpr (is_direct_bool_pipe<Pipe>) {
-      return true;
-    } else if constexpr (IsDirectContainerPipe<Pipe>::value) {
-      return true;
-    } else if constexpr (IsDirectObjectPipe<Pipe>::value) {
-      return true;
-    } else {
-      return false;
-    }
-  }
-
-  static constexpr bool value = check();
+  static constexpr bool value =
+      detail::TypedNumScalarPipeInfo<Pipe, true>::value ||
+      detail::IsOwnedTypedStringPipeline<Pipe>::value ||
+      is_direct_bool_pipe<Pipe> || IsDirectContainerPipe<Pipe>::value ||
+      IsDirectObjectPipe<Pipe>::value;
 };
 
 template <class Entry>
@@ -4029,8 +4017,8 @@ struct IsDirectObject {
 
 template <std::size_t MaxDepth>
 struct DirectParser {
-  const char* p;
-  const char* const end;
+  const char* p{};
+  const char* end{};
 
   static constexpr auto is_bare_key_char(unsigned char c) noexcept -> bool {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -4096,7 +4084,7 @@ struct DirectParser {
     if (p + 2 < end && p[1] == '"' && p[2] == '"') return false;  // multiline
     ++p;
     const char* const start = p;
-    const std::size_t rem = static_cast<std::size_t>(end - p);
+    const auto rem = static_cast<std::size_t>(end - p);
     if (rem >= 16) {
       p += ::hosq::detail::string_codec::find_plain_prefix_simd<true>(p, rem);
       if (p < end && *p == '"') {
@@ -4390,8 +4378,8 @@ struct DirectParser {
     skip_hspace();
     auto tup = ::hosq::detail::as_tuple(obj);
     constexpr std::size_t kCount = std::tuple_size_v<decltype(tup)>;
-    constexpr std::uint64_t required_mask = [&]<std::size_t... I>(
-                                                std::index_sequence<I...>) {
+    constexpr std::uint64_t required_mask =
+        [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
       std::uint64_t m = 0;
       ((m |=
         (::hosq::detail::IsOmitAbsentField<
@@ -4417,7 +4405,7 @@ struct DirectParser {
 
       bool matched = false;
       bool field_ok = false;
-      [&]<std::size_t... I>(std::index_sequence<I...>) {
+      [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
         auto try_one = [&]<std::size_t Idx>() -> bool {
           auto& entry = std::get<Idx>(tup);
           using Raw = std::remove_cvref_t<decltype(entry)>;
@@ -4453,8 +4441,8 @@ struct DirectParser {
   auto parse_root(Obj& obj) -> bool {
     auto tup = ::hosq::detail::as_tuple(obj);
     constexpr std::size_t kCount = std::tuple_size_v<decltype(tup)>;
-    constexpr std::uint64_t required_mask = [&]<std::size_t... I>(
-                                                std::index_sequence<I...>) {
+    constexpr std::uint64_t required_mask =
+        [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
       std::uint64_t m = 0;
       ((m |=
         (::hosq::detail::IsOmitAbsentField<
@@ -4479,7 +4467,7 @@ struct DirectParser {
 
       bool matched = false;
       bool field_ok = false;
-      [&]<std::size_t... I>(std::index_sequence<I...>) {
+      [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
         auto try_one = [&]<std::size_t Idx>() -> bool {
           auto& entry = std::get<Idx>(tup);
           using Raw = std::remove_cvref_t<decltype(entry)>;
