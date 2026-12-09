@@ -3776,8 +3776,7 @@ struct DirectJsonDomParser {
 
   struct SmallKeys {
     std::uint64_t bloom = 0;
-    std::array<std::uint32_t, 8> off{};
-    std::array<std::uint32_t, 8> len{};
+    // The key nodes already store the decoded offsets and lengths.
     std::array<std::uint32_t, 8> idx{};
   };
 
@@ -3836,8 +3835,9 @@ struct DirectJsonDomParser {
     };
 
     for (std::uint32_t i = 0; i < 8; ++i) {
+      const auto& node = data->nodes[sk.idx[i]];
       std::uint32_t slot = static_cast<std::uint32_t>(
-                               hash_key_bytes(base + sk.off[i], sk.len[i])) &
+                               hash_key_bytes(base + node.payload, node.count)) &
                            tab_mask;
       while (inline_tab[slot] != kEmpty) slot = (slot + 1) & tab_mask;
       inline_tab[slot] = sk.idx[i];
@@ -3924,15 +3924,14 @@ struct DirectJsonDomParser {
       const std::uint64_t bit = std::uint64_t{1} << h6;
       if ((sk.bloom & bit) != 0) [[unlikely]] {
         for (std::uint32_t i = 0; i < count; ++i) {
-          if (sk.len[i] == k_len &&
-              (k_len == 0 || std::memcmp(base + sk.off[i], base + k_off,
+          const auto& node = data->nodes[sk.idx[i]];
+          if (node.count == k_len &&
+              (k_len == 0 || std::memcmp(base + node.payload, base + k_off,
                                          k_len) == 0)) [[unlikely]]
             return false;
         }
       }
       sk.bloom |= bit;
-      sk.off[count] = k_off;
-      sk.len[count] = k_len;
       sk.idx[count] = key;
 
       if (*cur != ':') {
