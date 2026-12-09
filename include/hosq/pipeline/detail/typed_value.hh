@@ -28,10 +28,14 @@ void decode_storage(typename E::storage_type& slot, R& reader,
   using Context = DecodeContext<typename E::storage_type, R, TryPhase::first>;
   using Decoder = StoredDecoder<typename E::decoder_type>;
   Context ctx{slot, reader, state};
-  if constexpr (E::template decoder_const_invokable<Context>)
-    Decoder::invoke(std::as_const(ctx));
-  else
-    Decoder::invoke(ctx);
+  // A custom step may produce a match only for this concrete reader.
+  using ActiveContext =
+      std::conditional_t<E::template decoder_const_invokable<Context>,
+                         const Context, Context>;
+  ActiveContext& active = ctx;
+  static_assert(std::same_as<decltype(Decoder::invoke(active)), void>,
+                "matching pipelines require a variant candidate");
+  Decoder::invoke(active);
 }
 
 template <ElemT E, ReaderConcept R>
