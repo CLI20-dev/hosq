@@ -35,55 +35,63 @@ auto load(std::string_view name, std::string_view fmt,
       DocumentInput{std::move(wire), source});
 }
 
+template <class Codec>
+void measure_read(const std::shared_ptr<const DocumentInput>& input,
+                  const std::string& name, std::string_view label) {
+  benchmark::RegisterBenchmark(
+      (name + "/read-fresh/" + std::string(label)).c_str(),
+      [input](benchmark::State& state) {
+        {
+          const auto result = Codec::read(input->wire);
+          if (Codec::semantic(result) != input->expected) {
+            state.SkipWithError("read result differs from canonical JSON");
+            return;
+          }
+        }
+        for (auto _ : state) {
+          auto result = Codec::read(input->wire);
+          benchmark::DoNotOptimize(result);
+        }
+        state.SetBytesProcessed(state.iterations() *
+                                static_cast<std::int64_t>(input->wire.size()));
+      })
+      ->Unit(benchmark::kMicrosecond);
+}
+
 template <class Codec, class Native>
 void measure(const std::shared_ptr<const DocumentInput>& input,
              const std::string& name, std::string_view label) {
-  const auto register_one = [&](const char* op, auto fn) {
-    benchmark::RegisterBenchmark(
-        (name + "/" + op + "/" + std::string(label)).c_str(), fn)
-        ->Unit(benchmark::kMicrosecond);
-  };
-  register_one("read-fresh", [input](benchmark::State& state) {
-    {
-      const auto result = Codec::read(input->wire);
-      if (Codec::semantic(result) != input->expected) {
-        state.SkipWithError("read result differs from canonical JSON");
-        return;
-      }
-    }
-    for (auto _ : state) {
-      auto result = Codec::read(input->wire);
-      benchmark::DoNotOptimize(result);
-    }
-    state.SetBytesProcessed(state.iterations() *
-                            static_cast<std::int64_t>(input->wire.size()));
-  });
-  register_one("write-fresh", [input](benchmark::State& state) {
-    const auto model = [&] {
-      if constexpr (requires { Codec::prepare(*input); })
-        return Codec::prepare(*input);
-      else
-        return Codec::read(input->wire);
-    }();
-    std::int64_t size{};
-    {
-      auto sample = Codec::make_buffer();
-      Codec::write(model, sample);
-      const auto bytes = Codec::bytes(sample);
-      if (Native::semantic(Native::read(bytes)) != input->expected) {
-        state.SkipWithError("serialized document differs from canonical JSON");
-        return;
-      }
-      size = static_cast<std::int64_t>(bytes.size());
-    }
-    for (auto _ : state) {
-      auto out = Codec::make_buffer();
-      Codec::write(model, out);
-      benchmark::DoNotOptimize(Codec::bytes(out).data());
-      benchmark::ClobberMemory();
-    }
-    state.SetBytesProcessed(state.iterations() * size);
-  });
+  measure_read<Codec>(input, name, label);
+  benchmark::RegisterBenchmark(
+      (name + "/write-fresh/" + std::string(label)).c_str(),
+      [input](benchmark::State& state) {
+        const auto model = [&] {
+          if constexpr (requires { Codec::prepare(*input); })
+            return Codec::prepare(*input);
+          else
+            return Codec::read(input->wire);
+        }();
+        std::int64_t size{};
+        {
+          auto sample = Codec::make_buffer();
+          Codec::write(model, sample);
+          const auto bytes = Codec::bytes(sample);
+          if (Native::semantic(Native::read(bytes)) != input->expected) {
+            state.SkipWithError(
+                "serialized document differs from canonical JSON");
+            return;
+          }
+          size = static_cast<std::int64_t>(bytes.size());
+        }
+        for (auto _ : state) {
+          auto out = Codec::make_buffer();
+          Codec::write(model, out);
+          benchmark::DoNotOptimize(Codec::bytes(out).data());
+          benchmark::ClobberMemory();
+        }
+        state.SetBytesProcessed(state.iterations() * size);
+      })
+      ->Unit(benchmark::kMicrosecond);
 }
 
 template <class R, class W, class Doc>

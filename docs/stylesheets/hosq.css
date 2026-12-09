@@ -147,6 +147,7 @@ summary { cursor: pointer; color: var(--accent); }
 .dot.glaze, .dot.glaze-generic { border-radius: 0; background: #a4441e; rotate: 45deg; }
 .dot.glaze-generic { background: var(--paper); border: 2px solid #a4441e; }
 .dot.reference { border-radius: 0; background: #107066; }
+.dot.yyjson-typed { background: #12728a; clip-path: polygon(0 0, 100% 0, 50% 100%); }
 .dot.yyjson { background: #526278; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 @media (prefers-color-scheme: dark) {
   .dot.hosq { background: #b9adff; }
@@ -154,6 +155,7 @@ summary { cursor: pointer; color: var(--accent); }
   .dot.glaze { background: #ffad89; }
   .dot.glaze-generic { border-color: #ffad89; }
   .dot.reference { background: #6fd2bf; }
+  .dot.yyjson-typed { background: #65d5ef; }
   .dot.yyjson { background: #c1cfde; }
 }
 .plot-track .dot { position: absolute; translate: -50% -50%; }

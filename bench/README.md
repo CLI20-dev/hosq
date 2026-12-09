@@ -15,7 +15,10 @@ Each document has a checked-in input under `read/<format>/<case>/` for all seven
 ## Large JSON documents
 
 These JSON-only workloads use the same six adapters and semantic checks as the
-five cross-format schemas. Both files are derived data. Sizes refer to the
+five cross-format schemas. A seventh read measurement, [yyjson-typed](workloads/yyjson_typed.hh),
+parses a fresh yyjson document, copies all fields into the same owning C++ model
+as Glaze typed and releases both objects. The original yyjson series measures
+the immutable DOM. Both files are derived data. Sizes refer to the
 checked-in compact UTF-8 input before key shuffling.
 
 | Case | Bytes | Data and transformations |
