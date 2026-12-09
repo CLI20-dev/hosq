@@ -25,9 +25,7 @@ struct IsValuePipeline<Pipeline<Step>> : std::true_type {};
 template <class P>
 concept ValuePipelineT = IsValuePipeline<P>::value;
 
-template <class T>
-concept IdentityInput =
-    std::same_as<typename ext::InputView<T>::identity_view, ext::InputView<T>>;
+using ::hosq::detail::IdentityInput;
 
 template <class W, class P>
 concept DefaultPipeline =

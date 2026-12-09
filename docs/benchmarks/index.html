@@ -37,6 +37,12 @@
 <p>Each seed shuffles object keys in the five document workloads and record fields in the seven controlled profiles while preserving values and array order. Readers for a given format share the same input bytes. Typed writers emit schema order. Correctness checks run outside timing.</p>
 <p>These are steady-state, in-memory CPU times for one document. Each iteration uses a fresh result or output buffer. File I/O, fixture generation and subsequent application queries are outside the timed loop. Google Benchmark interleaves repetitions. The comparison is specific to these inputs and adapters.</p>
 <p>For each distinct wire input we take the median CPU time across repetitions, then the median across those inputs. Each result page also shows the distribution of per-input medians. Glaze 9.1.0 supports typed BSON. Generic BSON and both FlexBuffers adapters are unavailable in that version. The JSON comparison includes nlohmann/json and yyjson 0.12.0.</p>
+<h2 id="tradeoffs">Correctness and representation trade-offs</h2>
+<p>Raw latency differences between adapters reflect not only parser speed, but also what each library validates and what data structure it constructs:</p>
+<ul><li><strong>Duplicate object keys (<code>yyjson</code> vs <code>hosq</code> / <code>hosq-dom</code>):</strong> <code>yyjson_read(..., 0)</code> does <em>not</em> check for duplicate keys inside JSON objects; duplicate keys are silently retained in the resulting DOM, which is a known source of parser-differential bugs when downstream code expects unique keys. <code>hosq::Dom</code> and typed <code>t::Mapping</code> strictly reject duplicate keys on every object, paying per-object key deduplication overhead (especially visible on large maps such as <code>translation-map</code> and nested object arrays such as <code>order-ledger</code>).</li>
+<li><strong>Owned C++ containers vs single-slab C DOM:</strong> <code>yyjson</code> allocates one contiguous C buffer (input copy + 4-byte tail padding + 16-byte read-only nodes) and stores strings as non-owning <code>const char*</code> slices into that copy with zero per-string allocations. Typed <code>hosq</code> and <code>glaze</code> benchmarks instead materialize owned C++ <code>std::string</code>, <code>std::vector</code>, and <code>MappingValue</code> instances, paying per-element heap allocation and destruction costs on string- and container-heavy workloads (<code>translation-map</code>, <code>route-network</code>, <code>order-ledger</code>). When decoded into a single-arena representation (<code>hosq-dom</code>), string-heavy workloads eliminate per-string allocations and exceed 9–10 GiB/s on <code>long-ascii</code> and <code>long-unicode</code>.</li>
+<li><strong>Mutable multi-format DOM vs read-only JSON DOM:</strong> <code>hosq::Dom</code> uses 24-byte nodes and a separate string arena to support in-place mutation and 18 cross-format semantic types (including BSON, CBOR, and TOML extended types), rather than a 16-byte immutable JSON-only node.</li>
+<li><strong>Strict format validation:</strong> HOSQ validates full UTF-8, strict RFC 8259 JSON / TOML / YAML number and escape grammars, and exact integer/float range and precision on every decode. Adapters that skip strict validation or duplicate-key checks (such as <code>yyjson</code> for duplicate keys, or <code>ryml</code> for strict YAML 1.2 validation) perform less work per byte.</li></ul>
 <h2 id="reproduce">Reproduce the run</h2>
 <figure class="listing"><figcaption><span>All formats and input profiles</span><span class="language">Shell</span></figcaption>
 <pre tabindex="0"><code class="language-sh"><span class="fn">nix</span> run .#bench-report -- ./build/bench-report \
@@ -46,12 +52,13 @@
 <ul><li><a href="https://github.com/CLI20-dev/hosq/tree/dev/bench/comparison">JSON-specific workloads</a>, including field selection, pretty input and DOM access.</li>
 <li><a href="https://github.com/CLI20-dev/hosq/tree/dev/bench/compile_time">Compile-time measurements</a> for schema decoding.</li>
 <li><a href="https://github.com/CLI20-dev/hosq/tree/dev/bench/performance">PR performance checks</a> for revision comparisons.</li>
-<li>Earlier results from <a href="https://github.com/CLI20-dev/hosq/blob/dev/docs/benchmarks/format-comparison-2026-12-07.md">the seven-format comparison</a> (<a href="format-comparison-2026-12-07.csv">CSV</a>) and <a href="https://github.com/CLI20-dev/hosq/blob/dev/docs/benchmarks/fast-reader-2026-11-30.md">the JSON reader study</a>.</li></ul>
+<li>Earlier results from <a href="https://github.com/CLI20-dev/hosq/blob/dev/docs/benchmarks/format-comparison-2026-12-07.md">the seven-format comparison</a> (<a href="format-comparison-2026-12-07.csv">CSV</a>), <a href="https://github.com/CLI20-dev/hosq/blob/dev/docs/benchmarks/fast-reader-2026-11-30.md">the JSON reader study</a>, and the <a href="https://github.com/CLI20-dev/hosq/blob/dev/docs/benchmarks/optimization-analysis-2026-12-09.md">ARM64 / x86_64 optimization and trade-off analysis</a>.</li></ul>
     </main>
     <aside class="outline"><nav aria-label="On this page"><p class="nav-label">On this page</p>
       <ul><li><a href="#cases">Document schemas</a></li>
 <li><a href="#types">Controlled profiles</a></li>
 <li><a href="#method">Measurement method</a></li>
+<li><a href="#tradeoffs">Correctness &amp; trade-offs</a></li>
 <li><a href="#reproduce">Reproduce the run</a></li>
 <li><a href="#other">Other benchmarks</a></li></ul>
     </nav></aside>

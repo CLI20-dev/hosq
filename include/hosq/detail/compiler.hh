@@ -1,5 +1,26 @@
 #pragma once
 
+#if defined(HOSQ_TEST_ONLY_FAST_PATH) && defined(HOSQ_TEST_ONLY_SLOW_PATH)
+#error \
+    "HOSQ_TEST_ONLY_FAST_PATH and HOSQ_TEST_ONLY_SLOW_PATH are mutually exclusive"
+#endif
+
+namespace hosq::detail {
+
+#ifdef HOSQ_TEST_ONLY_SLOW_PATH
+inline constexpr bool use_fast_paths = false;
+#else
+inline constexpr bool use_fast_paths = true;
+#endif
+
+#ifdef HOSQ_TEST_ONLY_FAST_PATH
+inline constexpr bool require_fast_paths = true;
+#else
+inline constexpr bool require_fast_paths = false;
+#endif
+
+}  // namespace hosq::detail
+
 // Function declarations and lambda attributes require different syntax.
 #if defined(__GNUC__) || defined(__clang__)
 #define HOSQ_ALWAYS_INLINE_ATTR __attribute__((always_inline))

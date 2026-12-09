@@ -17,8 +17,10 @@
 #include <string_view>
 
 #include "hosq/context.hh"
+#include "hosq/detail/as_tuple.hh"
 #include "hosq/detail/byte_data.hh"
 #include "hosq/detail/compiler.hh"
+#include "hosq/detail/conversion/number_parse.hh"
 #include "hosq/detail/conversion/quoted_string.hh"
 #include "hosq/entry.hh"
 #include "hosq/error.hh"
@@ -31,6 +33,7 @@
 #include "hosq/pipeline/scan.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
+#include "hosq/pipeline/typed_containers.hh"
 #include "hosq/pipeline/typed_decode.hh"
 #include "hosq/pipeline/validate.hh"
 #include "hosq/reader_base.hh"
@@ -607,8 +610,9 @@ template <class Native, class Ordinary, class Accepted = Native>
 struct NativeInputView {
   template <class Step, class Context>
   using type = std::conditional_t<
-      std::same_as<typename AcceptedInput<Step, Context, Ordinary>::type,
-                   Accepted>,
+      ::hosq::detail::use_fast_paths &&
+          std::same_as<typename AcceptedInput<Step, Context, Ordinary>::type,
+                       Accepted>,
       Native, Ordinary>;
 
   template <class Step, class Context>
@@ -1078,6 +1082,10 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>> {
   HOSQ_ALWAYS_INLINE auto decode_ordered_entries(
       std::tuple<Entries&...>& entries, Reader& reader,
       typename Reader::state_type& state, Fallback fallback) const -> bool;
+
+  template <class T>
+  auto try_decode_document(Reader&, typename Reader::state_type&,
+                           std::string_view in, T& out) const -> bool;
 };
 
 template <std::size_t Depth, json::InputPadding Padding,
@@ -1091,6 +1099,11 @@ struct DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode>>
   template <class E, class Result>
   static HOSQ_ALWAYS_INLINE auto try_read_typed_array(
       Reader&, typename Reader::state_type& st, Result& out) -> bool;
+
+  template <class K, class V, class Result, class KeyIndex>
+  static HOSQ_ALWAYS_INLINE auto try_read_typed_mapping(
+      Reader&, typename Reader::state_type& st, Result& out, KeyIndex& key_index)
+      -> bool;
 
   template <class T, bool Floating, StringLiteral Key, class Context>
   HOSQ_ALWAYS_INLINE auto decode_typed_number(
@@ -3223,6 +3236,744 @@ operator()(DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth) const
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
+namespace json_dom_detail {
+
+inline auto hash_key_bytes(const char* p, std::size_t len) noexcept
+    -> std::uint64_t {
+  std::uint64_t h = 14695981039346656037ULL ^ len;
+  while (len >= 8) {
+    std::uint64_t w = 0;
+    std::memcpy(&w, p, 8);
+    h = (h ^ w) * 1099511628211ULL;
+    p += 8;
+    len -= 8;
+  }
+  if (len != 0) {
+    std::uint64_t tail = 0;
+    std::memcpy(&tail, p, len);
+    h = (h ^ tail) * 1099511628211ULL;
+  }
+  h ^= h >> 33;
+  h *= 0xff51afd7ed558ccdULL;
+  h ^= h >> 33;
+  return h;
+}
+
+inline auto parse_hex4(const char* p, std::uint32_t& out) noexcept -> bool {
+  std::uint32_t v = 0;
+  for (int i = 0; i < 4; ++i) {
+    const auto c = static_cast<unsigned char>(p[i]);
+    std::uint32_t d = 0;
+    if (c >= '0' && c <= '9')
+      d = c - '0';
+    else if (c >= 'a' && c <= 'f')
+      d = 10u + (c - 'a');
+    else if (c >= 'A' && c <= 'F')
+      d = 10u + (c - 'A');
+    else
+      return false;
+    v = (v << 4) | d;
+  }
+  out = v;
+  return true;
+}
+
+inline auto encode_utf8(std::uint32_t cp, char*& dst) noexcept -> void {
+  if (cp <= 0x7fu) {
+    *dst++ = static_cast<char>(cp);
+  } else if (cp <= 0x7ffu) {
+    *dst++ = static_cast<char>(0xc0u | (cp >> 6));
+    *dst++ = static_cast<char>(0x80u | (cp & 0x3fu));
+  } else if (cp <= 0xffffu) {
+    *dst++ = static_cast<char>(0xe0u | (cp >> 12));
+    *dst++ = static_cast<char>(0x80u | ((cp >> 6) & 0x3fu));
+    *dst++ = static_cast<char>(0x80u | (cp & 0x3fu));
+  } else {
+    *dst++ = static_cast<char>(0xf0u | (cp >> 18));
+    *dst++ = static_cast<char>(0x80u | ((cp >> 12) & 0x3fu));
+    *dst++ = static_cast<char>(0x80u | ((cp >> 6) & 0x3fu));
+    *dst++ = static_cast<char>(0x80u | (cp & 0x3fu));
+  }
+}
+
+// Validate UTF-8 and unescape in-place inside the zero-padded arena buffer.
+// Caller guarantees `start..cur` is valid plain ASCII and `end` has >= 16 bytes
+// of zero padding after it.
+inline auto finish_string_in_place(char* start, char* cur, const char* end,
+                                   std::uint32_t& out_len,
+                                   char*& out_next) noexcept -> bool {
+  // Fast UTF-8-only scan: use SIMD UTF-8 prefix scanner so long Unicode strings
+  // validate at multi-GiB/s with zero bytes moved.
+  if (static_cast<unsigned char>(*cur) >= 0x80u) {
+    cur += ::hosq::detail::string_codec::find_plain_utf8_prefix_simd(
+        cur, static_cast<std::size_t>(end - cur));
+    if (*cur == '"') {
+      out_len = static_cast<std::uint32_t>(cur - start);
+      out_next = cur + 1;
+      return true;
+    }
+  }
+  for (;;) {
+    const auto c = static_cast<unsigned char>(*cur);
+    if (c == '"') {
+      out_len = static_cast<std::uint32_t>(cur - start);
+      out_next = cur + 1;
+      return true;
+    }
+    if (c == '\\') break;
+    if (c < 0x80u) {
+      if (c < 0x20u) return false;
+      cur += ::hosq::detail::string_codec::find_plain_prefix_simd<false>(
+          cur, static_cast<std::size_t>(end - cur));
+    } else if (c >= 0xe1u && c <= 0xefu && c != 0xedu) {
+      const auto b1 = static_cast<unsigned char>(cur[1]);
+      const auto b2 = static_cast<unsigned char>(cur[2]);
+      if (((b1 & 0xc0u) | ((b2 & 0xc0u) >> 2)) != 0xa0u) return false;
+      cur += 3;
+    } else if (c >= 0xc2u && c <= 0xdfu) {
+      if ((static_cast<unsigned char>(cur[1]) & 0xc0u) != 0x80u) return false;
+      cur += 2;
+    } else if (c == 0xe0u) {
+      const auto b1 = static_cast<unsigned char>(cur[1]);
+      const auto b2 = static_cast<unsigned char>(cur[2]);
+      if (b1 < 0xa0u || b1 > 0xbfu || (b2 & 0xc0u) != 0x80u) return false;
+      cur += 3;
+    } else if (c == 0xedu) {
+      const auto b1 = static_cast<unsigned char>(cur[1]);
+      const auto b2 = static_cast<unsigned char>(cur[2]);
+      if (b1 < 0x80u || b1 > 0x9fu || (b2 & 0xc0u) != 0x80u) return false;
+      cur += 3;
+    } else if (c >= 0xf0u && c <= 0xf4u) {
+      const auto b1 = static_cast<unsigned char>(cur[1]);
+      const auto b2 = static_cast<unsigned char>(cur[2]);
+      const auto b3 = static_cast<unsigned char>(cur[3]);
+      if ((b2 & 0xc0u) != 0x80u || (b3 & 0xc0u) != 0x80u) return false;
+      if (c == 0xf0u && (b1 < 0x90u || b1 > 0xbfu)) return false;
+      if (c == 0xf4u && (b1 < 0x80u || b1 > 0x8fu)) return false;
+      if (c >= 0xf1u && c <= 0xf3u && (b1 & 0xc0u) != 0x80u) return false;
+      cur += 4;
+    } else {
+      return false;
+    }
+  }
+
+  // Escaped string: unescape in-place (dst <= cur always holds).
+  char* dst = cur;
+  for (;;) {
+    const auto c = static_cast<unsigned char>(*cur);
+    if (c == '"') {
+      out_len = static_cast<std::uint32_t>(dst - start);
+      out_next = cur + 1;
+      return true;
+    }
+    if (c == '\\') {
+      ++cur;
+      switch (*cur++) {
+        case '"':
+          *dst++ = '"';
+          break;
+        case '\\':
+          *dst++ = '\\';
+          break;
+        case '/':
+          *dst++ = '/';
+          break;
+        case 'b':
+          *dst++ = '\b';
+          break;
+        case 'f':
+          *dst++ = '\f';
+          break;
+        case 'n':
+          *dst++ = '\n';
+          break;
+        case 'r':
+          *dst++ = '\r';
+          break;
+        case 't':
+          *dst++ = '\t';
+          break;
+        case 'u': {
+          std::uint32_t cp = 0;
+          if (!parse_hex4(cur, cp)) return false;
+          cur += 4;
+          if (cp >= 0xd800u && cp <= 0xdbffu) {
+            if (cur[0] != '\\' || cur[1] != 'u') return false;
+            std::uint32_t low = 0;
+            if (!parse_hex4(cur + 2, low) || low < 0xdc00u || low > 0xdfffu)
+              return false;
+            cur += 6;
+            cp = 0x10000u + ((cp - 0xd800u) << 10) + (low - 0xdc00u);
+          } else if (cp >= 0xdc00u && cp <= 0xdfffu) {
+            return false;
+          }
+          encode_utf8(cp, dst);
+          break;
+        }
+        default:
+          return false;
+      }
+    } else if (c < 0x80u) {
+      if (c < 0x20u) return false;
+      const std::size_t run =
+          ::hosq::detail::string_codec::find_plain_prefix_simd<false>(
+              cur, static_cast<std::size_t>(end - cur));
+      std::memmove(dst, cur, run);
+      dst += run;
+      cur += run;
+    } else if (c >= 0xe1u && c <= 0xefu && c != 0xedu) {
+      const auto b1 = static_cast<unsigned char>(cur[1]);
+      const auto b2 = static_cast<unsigned char>(cur[2]);
+      if (((b1 & 0xc0u) | ((b2 & 0xc0u) >> 2)) != 0xa0u) return false;
+      dst[0] = cur[0];
+      dst[1] = cur[1];
+      dst[2] = cur[2];
+      dst += 3;
+      cur += 3;
+    } else if (c >= 0xc2u && c <= 0xdfu) {
+      if ((static_cast<unsigned char>(cur[1]) & 0xc0u) != 0x80u) return false;
+      dst[0] = cur[0];
+      dst[1] = cur[1];
+      dst += 2;
+      cur += 2;
+    } else if (c == 0xe0u) {
+      const auto b1 = static_cast<unsigned char>(cur[1]);
+      const auto b2 = static_cast<unsigned char>(cur[2]);
+      if (b1 < 0xa0u || b1 > 0xbfu || (b2 & 0xc0u) != 0x80u) return false;
+      dst[0] = cur[0];
+      dst[1] = cur[1];
+      dst[2] = cur[2];
+      dst += 3;
+      cur += 3;
+    } else if (c == 0xedu) {
+      const auto b1 = static_cast<unsigned char>(cur[1]);
+      const auto b2 = static_cast<unsigned char>(cur[2]);
+      if (b1 < 0x80u || b1 > 0x9fu || (b2 & 0xc0u) != 0x80u) return false;
+      dst[0] = cur[0];
+      dst[1] = cur[1];
+      dst[2] = cur[2];
+      dst += 3;
+      cur += 3;
+    } else if (c >= 0xf0u && c <= 0xf4u) {
+      const auto b1 = static_cast<unsigned char>(cur[1]);
+      const auto b2 = static_cast<unsigned char>(cur[2]);
+      const auto b3 = static_cast<unsigned char>(cur[3]);
+      if ((b2 & 0xc0u) != 0x80u || (b3 & 0xc0u) != 0x80u) return false;
+      if (c == 0xf0u && (b1 < 0x90u || b1 > 0xbfu)) return false;
+      if (c == 0xf4u && (b1 < 0x80u || b1 > 0x8fu)) return false;
+      if (c >= 0xf1u && c <= 0xf3u && (b1 & 0xc0u) != 0x80u) return false;
+      dst[0] = cur[0];
+      dst[1] = cur[1];
+      dst[2] = cur[2];
+      dst[3] = cur[3];
+      dst += 4;
+      cur += 4;
+    } else {
+      return false;
+    }
+  }
+}
+
+template <class Reader>
+struct DirectJsonDomParser {
+  ::hosq::detail::DomData* data{};
+  char* base{};
+  const char* end{};
+  std::size_t max_depth{};
+  std::uint32_t node_count = 0;
+
+  static constexpr std::array<double, 16> kPow10 = {
+      1e0, 1e1, 1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
+      1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+  };
+
+  HOSQ_ALWAYS_INLINE static auto skip_ws_ptr(char* cur) noexcept -> char* {
+    while (static_cast<unsigned char>(*cur) <= ' ') {
+      const char c = *cur;
+      if (c == ' ') {
+        std::uint32_t w = 0;
+        std::memcpy(&w, cur, 4);
+        if (w == 0x20202020u) {
+          cur += 4;
+          continue;
+        }
+        ++cur;
+      } else if (c == '\n' || c == '\r' || c == '\t') {
+        ++cur;
+      } else {
+        break;
+      }
+    }
+    return cur;
+  }
+
+  HOSQ_ALWAYS_INLINE void push_leaf(DomKind kind, std::uint8_t aux,
+                                    std::uint32_t count, std::uint64_t payload) {
+    const std::uint32_t next = ++node_count;
+    data->nodes.push_back({.kind = kind,
+                           .aux = aux,
+                           .next_sibling = next,
+                           .count = count,
+                           .payload = payload});
+  }
+
+  // Unconditional 16-byte SIMD scan for the first '"', '\\', '< 0x20', or
+  // '>= 0x80' byte in the zero-padded arena buffer. Returns 16 if all 16 bytes
+  // are plain ASCII.
+  HOSQ_ALWAYS_INLINE static auto find_special_16(const char* s) noexcept
+      -> std::size_t {
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+    const uint8x16_t uv = vld1q_u8(::hosq::detail::byte_data(s));
+    const int8x16_t sv = vreinterpretq_s8_u8(uv);
+    const uint8x16_t special = vorrq_u8(
+        vorrq_u8(vcltq_s8(sv, vdupq_n_s8(0x20)), vceqq_u8(uv, vdupq_n_u8('"'))),
+        vceqq_u8(uv, vdupq_n_u8('\\')));
+    const uint8x8_t narrowed = vshrn_n_u16(vreinterpretq_u16_u8(special), 4);
+    const std::uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(narrowed), 0);
+    if (mask == 0) return 16;
+    return static_cast<std::size_t>(std::countr_zero(mask) >> 2);
+#elif defined(__SSE2__)
+    __m128i v{};
+    std::memcpy(&v, s, sizeof(v));
+    const __m128i special =
+        _mm_or_si128(_mm_or_si128(_mm_cmplt_epi8(v, _mm_set1_epi8(0x20)),
+                                  _mm_cmpeq_epi8(v, _mm_set1_epi8('"'))),
+                     _mm_cmpeq_epi8(v, _mm_set1_epi8('\\')));
+    const auto mask = static_cast<unsigned>(_mm_movemask_epi8(special));
+    if (mask == 0) return 16;
+    return static_cast<std::size_t>(std::countr_zero(mask));
+#else
+    for (std::size_t i = 0; i < 16; ++i) {
+      const unsigned char c = static_cast<unsigned char>(s[i]);
+      if (c < 0x20u || c >= 0x80u || c == '"' || c == '\\') return i;
+    }
+    return 16;
+#endif
+  }
+
+  template <bool ShortHint>
+  HOSQ_ALWAYS_INLINE auto parse_string(char*& cur, std::uint32_t& out_off,
+                                       std::uint32_t& out_len) -> bool {
+    // Caller verified *cur == '"'.
+    char* const start = ++cur;
+    out_off = static_cast<std::uint32_t>(start - base);
+    const std::size_t first16 = find_special_16(start);
+    if (first16 < 16) [[likely]] {
+      char* q = start + first16;
+      if (*q == '"') [[likely]] {
+        out_len = static_cast<std::uint32_t>(first16);
+        cur = q + 1;
+        push_leaf(DomKind::String, 0, out_len, out_off);
+        return true;
+      }
+      if (!finish_string_in_place(start, q, end, out_len, cur)) [[unlikely]]
+        return false;
+      push_leaf(DomKind::String, 0, out_len, out_off);
+      return true;
+    }
+    const std::size_t plain =
+        16 + ::hosq::detail::string_codec::find_plain_prefix_simd<false>(
+                 start + 16, static_cast<std::size_t>(end - (start + 16)));
+    char* q = start + plain;
+    if (*q == '"') [[likely]] {
+      out_len = static_cast<std::uint32_t>(plain);
+      cur = q + 1;
+      push_leaf(DomKind::String, 0, out_len, out_off);
+      return true;
+    }
+    if (!finish_string_in_place(start, q, end, out_len, cur)) [[unlikely]]
+      return false;
+    push_leaf(DomKind::String, 0, out_len, out_off);
+    return true;
+  }
+
+  HOSQ_ALWAYS_INLINE auto parse_number(char*& cur) -> bool {
+    char* const start = cur;
+    char* q = cur;
+    bool neg = false;
+    if (*q == '-') {
+      neg = true;
+      ++q;
+    }
+    const unsigned first = static_cast<unsigned char>(*q) - '0';
+    if (first > 9) [[unlikely]]
+      return false;
+    std::uint64_t acc = first;
+    std::size_t digits = 1;
+    ++q;
+    bool overflow = false;
+    if (first == 0) {
+      if (static_cast<unsigned char>(*q) - '0' <= 9u) [[unlikely]]
+        return false;
+    } else {
+      for (;;) {
+        const unsigned d = static_cast<unsigned char>(*q) - '0';
+        if (d > 9) break;
+        if (digits < 19) [[likely]] {
+          acc = acc * 10 + d;
+          ++digits;
+        } else {
+          if (acc > (std::numeric_limits<std::uint64_t>::max() - d) / 10)
+            overflow = true;
+          else
+            acc = acc * 10 + d;
+          ++digits;
+        }
+        ++q;
+      }
+    }
+    const char c = *q;
+    if (c != '.' && c != 'e' && c != 'E') [[likely]] {
+      cur = q;
+      if (!overflow) [[likely]] {
+        if (neg) {
+          if (acc <= static_cast<std::uint64_t>(
+                         std::numeric_limits<std::int64_t>::max()) +
+                         1ULL) [[likely]] {
+            push_leaf(DomKind::Int64, 0, 0,
+                      static_cast<std::uint64_t>(0ULL - acc));
+            return true;
+          }
+        } else {
+          const auto kind = acc <= static_cast<std::uint64_t>(
+                                       std::numeric_limits<std::int64_t>::max())
+                                ? DomKind::Int64
+                                : DomKind::Uint64;
+          push_leaf(kind, 0, 0, acc);
+          return true;
+        }
+      }
+      double d{};
+      const auto res =
+          ::hosq::detail::number_from_chars<double, true>(start, q, d);
+      if (res.ec != std::errc{} || res.ptr != q) return false;
+      push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
+      return true;
+    }
+
+    if (c == '.' && digits < 15) [[likely]] {
+      char* r = q + 1;
+      const unsigned f0 = static_cast<unsigned char>(*r) - '0';
+      if (f0 > 9) [[unlikely]]
+        return false;
+      std::uint64_t sig = acc * 10 + f0;
+      std::size_t tot = digits + 1;
+      std::size_t frac = 1;
+      ++r;
+      bool fast_ok = true;
+      for (;;) {
+        const unsigned d = static_cast<unsigned char>(*r) - '0';
+        if (d > 9) break;
+        if (tot >= 15) {
+          fast_ok = false;
+          break;
+        }
+        sig = sig * 10 + d;
+        ++tot;
+        ++frac;
+        ++r;
+      }
+      if (fast_ok && *r != 'e' && *r != 'E') [[likely]] {
+        double d = static_cast<double>(sig) / kPow10[frac];
+        if (neg) d = -d;
+        cur = r;
+        push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
+        return true;
+      }
+    }
+
+    double d{};
+    const char* parsed_end = nullptr;
+    if (Reader::try_read_binary64(start, end, d, parsed_end)) [[likely]] {
+      cur = base + (parsed_end - base);
+      push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
+      return true;
+    }
+    return false;
+  }
+
+  HOSQ_ALWAYS_INLINE auto parse_value(char*& cur, std::size_t depth) -> bool {
+    const char c = *cur;
+    if (c == '"') {
+      std::uint32_t off = 0, len = 0;
+      return parse_string<false>(cur, off, len);
+    }
+    if (c == '-' || static_cast<unsigned char>(c - '0') <= 9u)
+      return parse_number(cur);
+    if (c == '{') {
+      if (depth + 1 >= max_depth) [[unlikely]]
+        return false;
+      ++cur;
+      return parse_object(cur, depth + 1);
+    }
+    if (c == '[') {
+      if (depth + 1 >= max_depth) [[unlikely]]
+        return false;
+      ++cur;
+      return parse_array(cur, depth + 1);
+    }
+    if (c == 't') {
+      if (std::memcmp(cur, "true", 4) != 0) return false;
+      cur += 4;
+      push_leaf(DomKind::Bool, 1, 0, 0);
+      return true;
+    }
+    if (c == 'f') {
+      if (std::memcmp(cur, "false", 5) != 0) return false;
+      cur += 5;
+      push_leaf(DomKind::Bool, 0, 0, 0);
+      return true;
+    }
+    if (c == 'n') {
+      if (std::memcmp(cur, "null", 4) != 0) return false;
+      cur += 4;
+      push_leaf(DomKind::Null, 0, 0, 0);
+      return true;
+    }
+    return false;
+  }
+
+  auto parse_array(char*& cur_io, std::size_t depth) -> bool {
+    char* cur = skip_ws_ptr(cur_io);
+    const std::uint32_t container_idx = node_count++;
+    data->nodes.push_back({.kind = DomKind::Array});
+    if (*cur == ']') {
+      cur_io = cur + 1;
+      data->nodes[container_idx].count = 0;
+      data->nodes[container_idx].payload = ::hosq::detail::dom_pack_children(
+          ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+      data->nodes[container_idx].next_sibling = container_idx + 1;
+      return true;
+    }
+    std::uint32_t last = ::hosq::detail::kDomNullIdx;
+    std::uint32_t count = 0;
+    for (;;) {
+      last = node_count;
+      if (!parse_value(cur, depth)) [[unlikely]]
+        return false;
+      ++count;
+      if (*cur == ',') [[likely]] {
+        cur = skip_ws_ptr(cur + 1);
+        continue;
+      }
+      cur = skip_ws_ptr(cur);
+      if (*cur == ',') {
+        cur = skip_ws_ptr(cur + 1);
+        continue;
+      }
+      if (*cur == ']') [[likely]] {
+        cur_io = cur + 1;
+        break;
+      }
+      return false;
+    }
+    data->nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+    data->nodes[container_idx].count = count;
+    data->nodes[container_idx].payload =
+        ::hosq::detail::dom_pack_children(container_idx + 1, last);
+    data->nodes[container_idx].next_sibling = node_count;
+    return true;
+  }
+
+  struct SmallKeys {
+    std::uint64_t bloom = 0;
+    // The key nodes already store the decoded offsets and lengths.
+    std::array<std::uint32_t, 8> idx{};
+  };
+
+  HOSQ_COLD_NOINLINE auto finish_large_object(
+      char*& cur_io, std::uint32_t container_idx, const SmallKeys& sk,
+      std::uint32_t first_key_idx, std::uint32_t first_off,
+      std::uint32_t first_len, std::size_t depth) -> bool {
+    constexpr std::uint32_t kInlineCap = 256;
+    constexpr std::uint32_t kEmpty = 0xffffffffu;
+    std::array<std::uint32_t, kInlineCap> inline_tab{};
+    inline_tab.fill(kEmpty);
+    std::vector<std::uint32_t> heap_tab;
+    std::uint32_t tab_mask = kInlineCap - 1;
+    std::uint32_t count = 8;
+
+    auto insert_key = [&](std::uint32_t k_idx, std::uint32_t k_off,
+                          std::uint32_t k_len) -> bool {
+      if (count * 2 >= tab_mask + 1) {
+        const std::uint32_t new_cap = (tab_mask + 1) * 2;
+        const std::uint32_t new_mask = new_cap - 1;
+        std::vector<std::uint32_t> next_tab(new_cap, kEmpty);
+        const std::uint32_t* old_ptr =
+            heap_tab.empty() ? inline_tab.data() : heap_tab.data();
+        const std::uint32_t old_cap = tab_mask + 1;
+        for (std::uint32_t i = 0; i < old_cap; ++i) {
+          const std::uint32_t idx = old_ptr[i];
+          if (idx == kEmpty) continue;
+          const auto& n = data->nodes[idx];
+          std::uint32_t slot = static_cast<std::uint32_t>(
+                                   hash_key_bytes(base + n.payload, n.count)) &
+                               new_mask;
+          while (next_tab[slot] != kEmpty) slot = (slot + 1) & new_mask;
+          next_tab[slot] = idx;
+        }
+        heap_tab = std::move(next_tab);
+        tab_mask = new_mask;
+      }
+      std::uint32_t* tab =
+          heap_tab.empty() ? inline_tab.data() : heap_tab.data();
+      std::uint32_t slot =
+          static_cast<std::uint32_t>(hash_key_bytes(base + k_off, k_len)) &
+          tab_mask;
+      for (;;) {
+        const std::uint32_t existing = tab[slot];
+        if (existing == kEmpty) {
+          tab[slot] = k_idx;
+          return true;
+        }
+        const auto& n = data->nodes[existing];
+        if (n.count == k_len &&
+            (k_len == 0 ||
+             std::memcmp(base + n.payload, base + k_off, k_len) == 0))
+          return false;
+        slot = (slot + 1) & tab_mask;
+      }
+    };
+
+    for (std::uint32_t i = 0; i < 8; ++i) {
+      const auto& node = data->nodes[sk.idx[i]];
+      std::uint32_t slot = static_cast<std::uint32_t>(
+                               hash_key_bytes(base + node.payload, node.count)) &
+                           tab_mask;
+      while (inline_tab[slot] != kEmpty) slot = (slot + 1) & tab_mask;
+      inline_tab[slot] = sk.idx[i];
+    }
+
+    char* cur = cur_io;
+    if (!insert_key(first_key_idx, first_off, first_len)) return false;
+    std::uint32_t last = ::hosq::detail::kDomNullIdx;
+    for (;;) {
+      if (*cur != ':') {
+        cur = skip_ws_ptr(cur);
+        if (*cur != ':') return false;
+      }
+      ++cur;
+      if (*cur == ' ')
+        ++cur;
+      else
+        cur = skip_ws_ptr(cur);
+      last = node_count;
+      if (!parse_value(cur, depth)) return false;
+      ++count;
+      if (*cur == ',') [[likely]] {
+        cur = skip_ws_ptr(cur + 1);
+      } else {
+        cur = skip_ws_ptr(cur);
+        if (*cur == ',') {
+          cur = skip_ws_ptr(cur + 1);
+        } else if (*cur == '}') [[likely]] {
+          cur_io = cur + 1;
+          break;
+        } else {
+          return false;
+        }
+      }
+      const std::uint32_t key = node_count;
+      if (*cur != '"') return false;
+      std::uint32_t k_off = 0, k_len = 0;
+      if (!parse_string<true>(cur, k_off, k_len) ||
+          !insert_key(key, k_off, k_len))
+        return false;
+    }
+
+    data->nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+    data->nodes[container_idx].count = count;
+    data->nodes[container_idx].payload =
+        ::hosq::detail::dom_pack_children(container_idx + 1, last);
+    data->nodes[container_idx].next_sibling = node_count;
+    return true;
+  }
+
+  auto parse_object(char*& cur_io, std::size_t depth) -> bool {
+    char* cur = skip_ws_ptr(cur_io);
+    const std::uint32_t container_idx = node_count++;
+    data->nodes.push_back({.kind = DomKind::Object});
+    if (*cur == '}') {
+      cur_io = cur + 1;
+      data->nodes[container_idx].count = 0;
+      data->nodes[container_idx].payload = ::hosq::detail::dom_pack_children(
+          ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+      data->nodes[container_idx].next_sibling = container_idx + 1;
+      return true;
+    }
+    SmallKeys sk;
+    std::uint32_t last = ::hosq::detail::kDomNullIdx;
+    std::uint32_t count = 0;
+    for (;;) {
+      const std::uint32_t key = node_count;
+      if (*cur != '"') [[unlikely]]
+        return false;
+      std::uint32_t k_off = 0, k_len = 0;
+      if (!parse_string<true>(cur, k_off, k_len)) [[unlikely]]
+        return false;
+      if (count == 8) [[unlikely]] {
+        cur_io = cur;
+        return finish_large_object(cur_io, container_idx, sk, key, k_off, k_len,
+                                   depth);
+      }
+      const std::uint32_t h6 =
+          (k_len ^
+           (k_len != 0 ? static_cast<unsigned char>(base[k_off]) * 31u : 0u) ^
+           (k_len > 1 ? static_cast<unsigned char>(base[k_off + k_len - 1]) * 17u
+                      : 0u)) &
+          63u;
+      const std::uint64_t bit = std::uint64_t{1} << h6;
+      if ((sk.bloom & bit) != 0) [[unlikely]] {
+        for (std::uint32_t i = 0; i < count; ++i) {
+          const auto& node = data->nodes[sk.idx[i]];
+          if (node.count == k_len &&
+              (k_len == 0 || std::memcmp(base + node.payload, base + k_off,
+                                         k_len) == 0)) [[unlikely]]
+            return false;
+        }
+      }
+      sk.bloom |= bit;
+      sk.idx[count] = key;
+
+      if (*cur != ':') {
+        cur = skip_ws_ptr(cur);
+        if (*cur != ':') return false;
+      }
+      ++cur;
+      if (*cur == ' ')
+        ++cur;
+      else
+        cur = skip_ws_ptr(cur);
+      last = node_count;
+      if (!parse_value(cur, depth)) [[unlikely]]
+        return false;
+      ++count;
+      if (*cur == ',') [[likely]] {
+        cur = skip_ws_ptr(cur + 1);
+        continue;
+      }
+      cur = skip_ws_ptr(cur);
+      if (*cur == ',') {
+        cur = skip_ws_ptr(cur + 1);
+        continue;
+      }
+      if (*cur == '}') [[likely]] {
+        cur_io = cur + 1;
+        break;
+      }
+      return false;
+    }
+    data->nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+    data->nodes[container_idx].count = count;
+    data->nodes[container_idx].payload =
+        ::hosq::detail::dom_pack_children(container_idx + 1, last);
+    data->nodes[container_idx].next_sibling = node_count;
+    return true;
+  }
+};
+
+}  // namespace json_dom_detail
+
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode>
 auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
@@ -3240,9 +3991,11 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
   };
 
   const auto& tok = reader.current_token(st);
+  const auto remaining = static_cast<std::size_t>(st.end - st.pos);
   if ((tok.type != TokenType::ObjectBegin &&
        tok.type != TokenType::ArrayBegin) ||
-      max_depth == 0) {
+      max_depth == 0 || st.ctx_size != 1 ||
+      remaining >= (std::size_t{1} << 31) || !Reader::is_round_to_nearest()) {
     return fallback();
   }
 
@@ -3251,221 +4004,33 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
                                                   : std::size_t{0});
   if (eff_max_depth == 0) return fallback();
 
+  // Copy input once into the DOM arena with 16 bytes of zero-padding so
+  // plain strings point directly into the arena (zero per-string copies) and
+  // inner loops run without per-byte bounds checks.
   ::hosq::detail::DomData data;
-  const auto remaining = static_cast<std::size_t>(st.end - st.pos);
-  if (remaining >= 64) {
-    data.nodes.reserve(remaining / 8 + 16);
-    data.arena.reserve(remaining / 2);
-  }
+  data.arena.reserve(remaining + 16);
+  data.arena.assign(st.pos, remaining);
+  data.arena.append(16, '\0');
+  data.nodes.reserve(std::max<std::size_t>(16, remaining / 5 + 16));
 
-  const char* p = st.pos;
-  const char* const end = st.end;
-
-  auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
-                       std::uint64_t payload) -> auto {
-    const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
-    data.nodes.push_back({.kind = kind,
-                          .aux = aux,
-                          .next_sibling = next,
-                          .count = count,
-                          .payload = payload});
-  };
-
-  auto parse_string = [&]<bool ShortHint>() -> bool {
-    // Caller verified *p == '"'.
-    ++p;
-    const std::size_t arena_off = data.arena.size();
-    const std::size_t plain =
-        ::hosq::detail::string_codec::find_plain_prefix_simd<ShortHint>(
-            p, static_cast<std::size_t>(end - p));
-    if (p + plain < end && p[plain] == '"') [[likely]] {
-      if (plain != 0) data.arena.append(p, plain);
-      p += plain + 1;
-      push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(plain),
-                static_cast<std::uint64_t>(arena_off));
-      return true;
-    }
-    const char* close = ::hosq::detail::string_codec::read_escaped_string<true>(
-        p, p + plain, end, data.arena);
-    if (!close) [[unlikely]]
-      return false;
-    p = close;
-    const std::size_t len = data.arena.size() - arena_off;
-    push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(len),
-              static_cast<std::uint64_t>(arena_off));
-    return true;
-  };
-
-  auto parse_number = [&]() -> bool {
-    const char* const start = p;
-    bool neg = false;
-    if (*p == '-') {
-      neg = true;
-      if (++p == end) return false;
-    }
-    if (*p == '0') {
-      ++p;
-      if (p < end && static_cast<unsigned char>(*p - '0') <= 9) return false;
-      if (p == end || (*p != '.' && *p != 'e' && *p != 'E')) [[likely]] {
-        push_leaf(DomKind::Int64, 0, 0, 0);
-        return true;
-      }
-    } else if (static_cast<unsigned char>(*p - '1') <= 8) {
-      std::uint64_t acc = static_cast<unsigned char>(*p++ - '0');
-      bool overflow = false;
-      while (p < end) {
-        const unsigned d = static_cast<unsigned char>(*p - '0');
-        if (d > 9) break;
-        if (acc > (std::numeric_limits<std::uint64_t>::max() - d) / 10)
-          overflow = true;
-        else
-          acc = acc * 10 + d;
-        ++p;
-      }
-      if (p == end || (*p != '.' && *p != 'e' && *p != 'E')) [[likely]] {
-        if (!overflow) [[likely]] {
-          if (neg) {
-            if (acc <= static_cast<std::uint64_t>(
-                           std::numeric_limits<std::int64_t>::max()) +
-                           1ULL) [[likely]] {
-              push_leaf(DomKind::Int64, 0, 0,
-                        static_cast<std::uint64_t>(0ULL - acc));
-              return true;
-            }
-          } else {
-            const auto kind =
-                acc <= static_cast<std::uint64_t>(
-                           std::numeric_limits<std::int64_t>::max())
-                    ? DomKind::Int64
-                    : DomKind::Uint64;
-            push_leaf(kind, 0, 0, acc);
-            return true;
-          }
-        }
-        double d{};
-        const auto res =
-            ::hosq::detail::number_from_chars<double, true>(start, p, d);
-        if (res.ec != std::errc{} || res.ptr != p) return false;
-        push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
-        return true;
-      }
-    } else {
-      return false;
-    }
-
-    double d{};
-    const char* parsed_end = nullptr;
-    if (Reader::try_read_binary64(start, end, d, parsed_end)) [[likely]] {
-      p = parsed_end;
-      push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
-      return true;
-    }
-    return false;
-  };
-
-  auto parse_container = [&](auto&& self, bool is_object,
-                             std::size_t depth) -> bool {
-    const auto container_idx = static_cast<std::uint32_t>(data.nodes.size());
-    data.nodes.push_back({.kind = is_object ? DomKind::Object : DomKind::Array});
-    std::uint32_t last = ::hosq::detail::kDomNullIdx;
-    std::uint32_t count = 0;
-
-    if (!Reader::skip_whitespace(p, end)) return false;
-    const char close_ch = is_object ? '}' : ']';
-    if (*p == close_ch) {
-      ++p;
-      data.nodes[container_idx].count = 0;
-      data.nodes[container_idx].payload = ::hosq::detail::dom_pack_children(
-          ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
-      data.nodes[container_idx].next_sibling = container_idx + 1;
-      return true;
-    }
-
-    auto parse_value = [&]() -> bool {
-      const char c = *p;
-      if (c == '"') return parse_string.template operator()<false>();
-      if (c == '{') {
-        if (depth + 1 >= eff_max_depth) [[unlikely]]
-          return false;
-        ++p;
-        return self(self, true, depth + 1);
-      }
-      if (c == '[') {
-        if (depth + 1 >= eff_max_depth) [[unlikely]]
-          return false;
-        ++p;
-        return self(self, false, depth + 1);
-      }
-      if (c == '-' || static_cast<unsigned char>(c - '0') <= 9)
-        return parse_number();
-      if (c == 't') {
-        if (end - p < 4 || std::memcmp(p, "true", 4) != 0) return false;
-        p += 4;
-        push_leaf(DomKind::Bool, 1, 0, 0);
-        return true;
-      }
-      if (c == 'f') {
-        if (end - p < 5 || std::memcmp(p, "false", 5) != 0) return false;
-        p += 5;
-        push_leaf(DomKind::Bool, 0, 0, 0);
-        return true;
-      }
-      if (c == 'n') {
-        if (end - p < 4 || std::memcmp(p, "null", 4) != 0) return false;
-        p += 4;
-        push_leaf(DomKind::Null, 0, 0, 0);
-        return true;
-      }
-      return false;
-    };
-
-    ::hosq::detail::DomKeySet keys;
-    for (;;) {
-      if (is_object) {
-        const auto key = static_cast<std::uint32_t>(data.nodes.size());
-        if (*p != '"') return false;
-        if (!parse_string.template operator()<true>() || !keys.insert(data, key))
-          return false;
-        if (!Reader::skip_whitespace(p, end)) return false;
-        if (*p != ':') return false;
-        ++p;
-        if (!Reader::skip_whitespace(p, end)) return false;
-      }
-      last = static_cast<std::uint32_t>(data.nodes.size());
-      if (!parse_value()) return false;
-      ++count;
-      if (!Reader::skip_whitespace(p, end)) return false;
-      if (*p == ',') {
-        ++p;
-        if (!Reader::skip_whitespace(p, end)) return false;
-        continue;
-      }
-      if (*p == close_ch) {
-        ++p;
-        break;
-      }
-      return false;
-    }
-
-    data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
-    data.nodes[container_idx].count = count;
-    data.nodes[container_idx].payload =
-        ::hosq::detail::dom_pack_children(container_idx + 1, last);
-    data.nodes[container_idx].next_sibling =
-        static_cast<std::uint32_t>(data.nodes.size());
-    return true;
-  };
-
-  if (!parse_container(parse_container, tok.type == TokenType::ObjectBegin, 0)) {
-    return fallback();
-  }
+  char* const base = data.arena.data();
+  char* p = base;
+  json_dom_detail::DirectJsonDomParser<Reader> parser{
+      .data = &data,
+      .base = base,
+      .end = base + remaining,
+      .max_depth = eff_max_depth};
+  const bool ok = tok.type == TokenType::ObjectBegin ? parser.parse_object(p, 0)
+                                                     : parser.parse_array(p, 0);
+  if (!ok) return fallback();
   data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
 
-  st.pos = p;
+  const auto consumed = static_cast<std::size_t>(p - base);
+  st.pos += consumed;
   st.expect = hosq::json::JsonFastExpect::comma_delimiter;
   if (st.ctx_size > 0) --st.ctx_size;
   st.current = Token{
-      .offset = static_cast<std::size_t>(p - 1 - st.begin),
+      .offset = static_cast<std::size_t>(st.pos - 1 - st.begin),
       .length = 1,
       .type = tok.type == TokenType::ObjectBegin ? TokenType::ObjectEnd
                                                  : TokenType::ArrayEnd,
@@ -4587,6 +5152,182 @@ DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode>>::
 
 template <std::size_t Depth, json::InputPadding Padding,
           json::WhitespaceMode Mode, FrameStorage StorageMode>
+template <class K, class V, class Result, class KeyIndex>
+HOSQ_ALWAYS_INLINE auto
+DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode>>::
+    try_read_typed_mapping(Reader&, typename Reader::state_type& st, Result& out,
+                           KeyIndex& key_index) -> bool {
+  if constexpr (hosq::detail::IsOwnedTypedStringPipeline<
+                    typename K::decoder_type>::value &&
+                hosq::detail::IsOwnedTypedStringPipeline<
+                    typename V::decoder_type>::value) {
+    if (st.error_flag || st.expect != json::JsonFastExpect::key_or_end ||
+        st.ctx_size == 0 || st.ctx_stack[st.ctx_size - 1] != 1 ||
+        st.current.type != TokenType::ObjectBegin)
+      return false;
+    const char* p = st.pos;
+    const char* const end = st.end;
+    if (!Reader::skip_whitespace(p, end)) return false;
+    if (*p == '}') {
+      st.current = {
+          .offset = static_cast<std::size_t>(p - st.begin),
+          .length = 1,
+          .type = TokenType::ObjectEnd,
+          .context = static_cast<std::uint8_t>(JsonTokenContext::none)};
+      st.pos = p + 1;
+      --st.ctx_size;
+      st.expect = json::JsonFastExpect::comma_delimiter;
+      return true;
+    }
+
+    const auto scan_plain_str = [](const char*& cur, const char* limit,
+                                   const char*& str_begin,
+                                   std::size_t& str_len) noexcept -> bool {
+      if (cur >= limit || *cur != '"') return false;
+      ++cur;
+      str_begin = cur;
+      const auto rem = static_cast<std::size_t>(limit - cur);
+      if (rem >= 16) {
+        cur +=
+            hosq::detail::string_codec::find_plain_prefix_simd<true>(cur, rem);
+        if (cur < limit && *cur == '"') {
+          str_len = static_cast<std::size_t>(cur - str_begin);
+          ++cur;
+          return true;
+        }
+      }
+      while (cur < limit) {
+        const auto c = static_cast<unsigned char>(*cur);
+        if (c == '"') {
+          str_len = static_cast<std::size_t>(cur - str_begin);
+          ++cur;
+          return true;
+        }
+        if (c < 0x80) {
+          if (c < 0x20 || c == '\\') return false;
+          ++cur;
+        } else if (c >= 0xe1 && c <= 0xef && c != 0xed) {
+          if (limit - cur < 3) return false;
+          const auto b1 = static_cast<unsigned char>(cur[1]);
+          const auto b2 = static_cast<unsigned char>(cur[2]);
+          if (((b1 & 0xc0u) | ((b2 & 0xc0u) >> 2)) != 0xa0u) return false;
+          cur += 3;
+        } else if (c >= 0xc2 && c <= 0xdf) {
+          if (limit - cur < 2 ||
+              (static_cast<unsigned char>(cur[1]) & 0xc0u) != 0x80u)
+            return false;
+          cur += 2;
+        } else {
+          return false;
+        }
+      }
+      return false;
+    };
+
+    const std::size_t est = std::min<std::size_t>(
+        128, std::max<std::size_t>(8, static_cast<std::size_t>(end - p) / 28));
+    out.reserve(est);
+    bool strictly_sorted = true;
+    auto get_key = [&](std::size_t i) -> const auto& {
+      return out.entries()[i].first;
+    };
+
+    for (;;) {
+      const char* k_begin = nullptr;
+      std::size_t k_len = 0;
+      if (!scan_plain_str(p, end, k_begin, k_len)) {
+        out.clear();
+        return false;
+      }
+      const std::string_view k_sv(k_begin, k_len);
+      typename KeyIndex::ProbeResult probe_res{};
+      if (strictly_sorted) {
+        if (!out.empty()) {
+          const auto& last = out.entries().back().first;
+          if (!(last < k_sv)) {
+            if (last == k_sv) {
+              out.clear();
+              return false;
+            }
+            strictly_sorted = false;
+            key_index.init_from_existing(out.size(), get_key);
+            probe_res = key_index.probe(k_sv, out.size(), get_key);
+            if (probe_res.found) {
+              out.clear();
+              return false;
+            }
+          }
+        }
+      } else {
+        probe_res = key_index.probe(k_sv, out.size(), get_key);
+        if (probe_res.found) {
+          out.clear();
+          return false;
+        }
+      }
+
+      if (p >= end) {
+        out.clear();
+        return false;
+      }
+      if (*p != ':') {
+        if (!Reader::skip_whitespace(p, end) || *p != ':') {
+          out.clear();
+          return false;
+        }
+      }
+      ++p;
+      if (p < end && *p == ' ') {
+        ++p;
+      } else if (!Reader::skip_whitespace(p, end)) {
+        out.clear();
+        return false;
+      }
+
+      const char* v_begin = nullptr;
+      std::size_t v_len = 0;
+      if (!scan_plain_str(p, end, v_begin, v_len)) {
+        out.clear();
+        return false;
+      }
+      const std::size_t idx = out.size();
+      auto& entry = out.entries().emplace_back();
+      entry.first.assign(k_begin, k_len);
+      entry.second.assign(v_begin, v_len);
+      if (!strictly_sorted) key_index.on_insert(idx, probe_res, get_key);
+
+      if (!Reader::skip_whitespace(p, end)) {
+        out.clear();
+        return false;
+      }
+      if (*p == ',') {
+        ++p;
+        if (!Reader::skip_whitespace(p, end)) {
+          out.clear();
+          return false;
+        }
+        continue;
+      }
+      if (*p == '}') {
+        st.current = {
+            .offset = static_cast<std::size_t>(p - st.begin),
+            .length = 1,
+            .type = TokenType::ObjectEnd,
+            .context = static_cast<std::uint8_t>(JsonTokenContext::none)};
+        st.pos = p + 1;
+        --st.ctx_size;
+        st.expect = json::JsonFastExpect::comma_delimiter;
+        return true;
+      }
+      out.clear();
+      return false;
+    }
+  }
+  return false;
+}
+
+template <std::size_t Depth, json::InputPadding Padding,
+          json::WhitespaceMode Mode, FrameStorage StorageMode>
 template <class T, bool Floating, StringLiteral Key, class Context>
 HOSQ_ALWAYS_INLINE auto
 DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode>>::
@@ -4797,6 +5538,798 @@ operator()(const input_type&, const Context& ctx, std::string_view& output) cons
     -> bool {
   auto view = input_type::materialize(ctx);
   return json::detail::StringSourceCodec::operator()(view, ctx, output);
+}
+
+namespace json_direct_detail {
+
+template <class T>
+struct IsDirectObject;
+
+template <class Pipe>
+struct IsDirectPipe;
+
+template <class E>
+struct IsDirectElem {
+  static consteval auto check() -> bool {
+    using U = std::remove_cvref_t<E>;
+    if constexpr (!::hosq::detail::ElemT<U>)
+      return false;
+    else
+      return IsDirectPipe<typename U::decoder_type>::value;
+  }
+
+  static constexpr bool value = check();
+};
+
+template <class Step>
+struct DirectStepInfo : std::false_type {};
+
+template <class E>
+struct DirectStepInfo<decode::detail::TypedArrayImpl<E>>
+    : std::bool_constant<IsDirectElem<E>::value &&
+                         !std::same_as<typename E::storage_type, bool>> {
+  using kind = decode::detail::TypedArrayImpl<E>;
+  using elem_type = E;
+};
+
+template <class K, class V>
+struct DirectStepInfo<decode::detail::TypedMappingImpl<K, V>>
+    : std::bool_constant<
+          detail::IsOwnedTypedStringPipeline<typename K::decoder_type>::value &&
+          detail::IsOwnedTypedStringPipeline<typename V::decoder_type>::value> {
+  using kind = decode::detail::TypedMappingImpl<K, V>;
+};
+
+template <class E>
+struct DirectStepInfo<decode::detail::TypedOptionalImpl<E>>
+    : std::bool_constant<IsDirectElem<E>::value> {
+  using kind = decode::detail::TypedOptionalImpl<E>;
+  using elem_type = E;
+};
+
+template <class E>
+struct DirectStepInfo<decode::detail::TypedValueImpl<E>>
+    : std::bool_constant<IsDirectElem<E>::value> {
+  using kind = decode::detail::TypedValueImpl<E>;
+  using elem_type = E;
+};
+
+template <class Pipe>
+struct IsDirectContainerPipe : std::false_type {};
+
+template <auto Step, auto Store>
+  requires(std::same_as<std::remove_cvref_t<decltype(Store)>,
+                        store::detail::AssignImpl> ||
+           std::same_as<std::remove_cvref_t<decltype(Store)>,
+                        store::detail::OnceImpl>)
+struct IsDirectContainerPipe<Pipeline<Step, Store>>
+    : DirectStepInfo<std::remove_cvref_t<decltype(Step)>> {};
+
+template <class Step>
+struct IsToObjectStep : std::false_type {};
+
+template <class Target>
+struct IsToObjectStep<decode::detail::ToImpl<Target>>
+    : std::bool_constant<IsDirectObject<Target>::value> {};
+
+template <class Pipe>
+struct IsDirectObjectPipe : std::false_type {};
+
+template <auto Scan, auto Dec, auto Store>
+  requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
+                        scan::detail::ScanObject> &&
+           (std::same_as<std::remove_cvref_t<decltype(Store)>,
+                         store::detail::AssignImpl> ||
+            std::same_as<std::remove_cvref_t<decltype(Store)>,
+                         store::detail::OnceImpl>))
+struct IsDirectObjectPipe<Pipeline<Scan, Dec, Store>>
+    : IsToObjectStep<std::remove_cvref_t<decltype(Dec)>> {};
+
+template <class Pipe>
+inline constexpr bool is_direct_bool_pipe =
+    std::same_as<
+        Pipe, std::remove_cvref_t<decltype(scan::scalar | decode::typed_boolean |
+                                           store::assign)>> ||
+    std::same_as<
+        Pipe, std::remove_cvref_t<decltype(scan::scalar | decode::typed_boolean |
+                                           store::once)>>;
+
+template <class Pipe>
+struct IsDirectPipe {
+  static constexpr bool value =
+      detail::TypedNumScalarPipeInfo<Pipe, true>::value ||
+      detail::IsOwnedTypedStringPipeline<Pipe>::value ||
+      is_direct_bool_pipe<Pipe> || IsDirectContainerPipe<Pipe>::value ||
+      IsDirectObjectPipe<Pipe>::value;
+};
+
+template <class Entry>
+consteval auto is_direct_entry() -> bool {
+  using E = std::remove_cvref_t<Entry>;
+  if constexpr (!::hosq::detail::ConstKeyEntryT<E>) {
+    return false;
+  } else {
+    if constexpr (requires { E::alias_literals; }) {
+      if constexpr (E::alias_literals.size() > 0) return false;
+    }
+    constexpr auto key = E::key_literal.view();
+    if constexpr (::hosq::detail::string_codec::copyable_prefix<false>(key) !=
+                  key.size()) {
+      return false;
+    } else {
+      return IsDirectElem<typename E::value_type>::value;
+    }
+  }
+}
+
+template <class T>
+struct IsDirectObject {
+  static consteval auto check() -> bool {
+    using U = std::remove_cvref_t<T>;
+    if constexpr (!::hosq::detail::ObjectSchemaT<U>) {
+      return false;
+    } else {
+      using Tuple = decltype(::hosq::detail::as_tuple(std::declval<U&>()));
+      if constexpr (std::tuple_size_v<Tuple> == 0 ||
+                    std::tuple_size_v<Tuple> > 64) {
+        return false;
+      } else {
+        return []<std::size_t... I>(std::index_sequence<I...>) -> bool {
+          return (is_direct_entry<std::tuple_element_t<I, Tuple>>() && ...);
+        }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
+      }
+    }
+  }
+
+  static constexpr bool value = check();
+};
+
+template <std::size_t MaxDepth>
+struct DirectJsonParser {
+  const char* p{};
+  const char* end{};
+
+  HOSQ_ALWAYS_INLINE void skip_ws() noexcept {
+    while (p < end) {
+      const auto c = static_cast<unsigned char>(*p);
+      if (c > ' ') [[likely]]
+        break;
+      if (c == ' ') {
+        while (end - p >= 4) {
+          std::uint32_t w = 0;
+          std::memcpy(&w, p, 4);
+          if (w != 0x20202020u) break;
+          p += 4;
+        }
+        while (p < end && *p == ' ') ++p;
+        continue;
+      }
+      if (c == '\n' || c == '\r' || c == '\t') {
+        ++p;
+        continue;
+      }
+      break;
+    }
+  }
+
+  HOSQ_ALWAYS_INLINE auto scan_plain_string(std::string_view& out) noexcept
+      -> bool {
+    if (p >= end || *p != '"') return false;
+    ++p;
+    const char* const start = p;
+    const auto rem = static_cast<std::size_t>(end - p);
+    if (rem >= 16) {
+      p += ::hosq::detail::string_codec::find_plain_prefix_simd<true>(p, rem);
+      if (p < end && *p == '"') [[likely]] {
+        out = std::string_view(start, static_cast<std::size_t>(p - start));
+        ++p;
+        return true;
+      }
+    }
+    while (p < end) {
+      const auto c = static_cast<unsigned char>(*p);
+      if (c == '"') {
+        out = std::string_view(start, static_cast<std::size_t>(p - start));
+        ++p;
+        return true;
+      }
+      if (c < 0x80) {
+        if (c < 0x20 || c == '\\') return false;
+        ++p;
+      } else if (c >= 0xe1 && c <= 0xef && c != 0xed) {
+        if (end - p < 3) return false;
+        const auto b1 = static_cast<unsigned char>(p[1]);
+        const auto b2 = static_cast<unsigned char>(p[2]);
+        if (((b1 & 0xc0u) | ((b2 & 0xc0u) >> 2)) != 0xa0u) return false;
+        p += 3;
+      } else if (c >= 0xc2 && c <= 0xdf) {
+        if (end - p < 2 || (static_cast<unsigned char>(p[1]) & 0xc0u) != 0x80u)
+          return false;
+        p += 2;
+      } else {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  static constexpr auto is_num_delim(char c) noexcept -> bool {
+    return c == ',' || c == '}' || c == ']' || c == ' ' || c == '\n' ||
+           c == '\r' || c == '\t';
+  }
+
+  template <std::integral T>
+  HOSQ_ALWAYS_INLINE auto parse_int(T& out) noexcept -> bool {
+    if (p >= end) return false;
+    const char* cur = p;
+    bool neg = false;
+    if (*cur == '-') {
+      if constexpr (!std::is_signed_v<T>) return false;
+      neg = true;
+      ++cur;
+      if (cur >= end) return false;
+    }
+    const unsigned first = static_cast<unsigned char>(*cur) - '0';
+    if (first > 9) return false;
+    std::uint64_t acc = first;
+    ++cur;
+    if (first == 0) {
+      if (cur < end && !is_num_delim(*cur)) return false;
+    } else if (end - cur >= 20) [[likely]] {
+      std::size_t digits = 1;
+      for (;;) {
+        const unsigned d = static_cast<unsigned char>(*cur) - '0';
+        if (d > 9) break;
+        if (digits >= 19) return false;
+        acc = acc * 10 + d;
+        ++digits;
+        ++cur;
+      }
+      if (!is_num_delim(*cur)) return false;
+    } else {
+      std::size_t digits = 1;
+      while (cur < end) {
+        const unsigned d = static_cast<unsigned char>(*cur) - '0';
+        if (d > 9) break;
+        if (digits >= 19) return false;
+        acc = acc * 10 + d;
+        ++digits;
+        ++cur;
+      }
+      if (cur < end && !is_num_delim(*cur)) return false;
+    }
+    if constexpr (std::is_signed_v<T>) {
+      if (neg) {
+        const auto max_mag =
+            static_cast<std::uint64_t>(std::numeric_limits<T>::max()) + 1ULL;
+        if (acc > max_mag) return false;
+        out = static_cast<T>(-static_cast<std::int64_t>(acc));
+      } else {
+        if (acc > static_cast<std::uint64_t>(std::numeric_limits<T>::max()))
+          return false;
+        out = static_cast<T>(acc);
+      }
+    } else {
+      if (acc > static_cast<std::uint64_t>(std::numeric_limits<T>::max()))
+        return false;
+      out = static_cast<T>(acc);
+    }
+    p = cur;
+    return true;
+  }
+
+  template <std::floating_point T>
+  HOSQ_ALWAYS_INLINE auto parse_float(T& out) noexcept -> bool {
+    if (p >= end) return false;
+    if constexpr (std::same_as<T, double>) {
+      static constexpr std::array<double, 16> kPow10 = {
+          1e0, 1e1, 1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
+          1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+      };
+      const char* cur = p;
+      bool neg = false;
+      if (*cur == '-') {
+        neg = true;
+        ++cur;
+        if (cur >= end) return false;
+      }
+      const unsigned first = static_cast<unsigned char>(*cur) - '0';
+      if (first > 9) return false;
+      std::uint64_t sig = first;
+      std::size_t digits = 1;
+      ++cur;
+      bool fast_ok = true;
+      if (end - cur >= 20) [[likely]] {
+        if (first == 0) {
+          if (static_cast<unsigned char>(*cur) - '0' <= 9u) [[unlikely]]
+            return false;
+        } else {
+          for (;;) {
+            const unsigned d = static_cast<unsigned char>(*cur) - '0';
+            if (d > 9) break;
+            if (digits >= 15) {
+              fast_ok = false;
+              break;
+            }
+            sig = sig * 10 + d;
+            ++digits;
+            ++cur;
+          }
+        }
+        std::size_t frac = 0;
+        if (fast_ok && *cur == '.') {
+          ++cur;
+          if (static_cast<unsigned char>(*cur) - '0' > 9u) [[unlikely]]
+            return false;
+          for (;;) {
+            const unsigned d = static_cast<unsigned char>(*cur) - '0';
+            if (d > 9) break;
+            if (digits >= 15) {
+              fast_ok = false;
+              break;
+            }
+            sig = sig * 10 + d;
+            ++digits;
+            ++frac;
+            ++cur;
+          }
+        }
+        if (fast_ok && *cur != 'e' && *cur != 'E') {
+          if (!is_num_delim(*cur)) [[unlikely]]
+            return false;
+          double d = frac == 0 ? static_cast<double>(sig)
+                               : (static_cast<double>(sig) / kPow10[frac]);
+          if (neg) d = -d;
+          out = d;
+          p = cur;
+          return true;
+        }
+      } else {
+        if (first == 0) {
+          if (cur < end && static_cast<unsigned char>(*cur) - '0' <= 9u)
+              [[unlikely]]
+            return false;
+        } else {
+          while (cur < end) {
+            const unsigned d = static_cast<unsigned char>(*cur) - '0';
+            if (d > 9) break;
+            if (digits >= 15) {
+              fast_ok = false;
+              break;
+            }
+            sig = sig * 10 + d;
+            ++digits;
+            ++cur;
+          }
+        }
+        std::size_t frac = 0;
+        if (fast_ok && cur < end && *cur == '.') {
+          ++cur;
+          if (cur >= end || static_cast<unsigned char>(*cur) - '0' > 9u)
+              [[unlikely]]
+            return false;
+          while (cur < end) {
+            const unsigned d = static_cast<unsigned char>(*cur) - '0';
+            if (d > 9) break;
+            if (digits >= 15) {
+              fast_ok = false;
+              break;
+            }
+            sig = sig * 10 + d;
+            ++digits;
+            ++frac;
+            ++cur;
+          }
+        }
+        if (fast_ok && !(cur < end && (*cur == 'e' || *cur == 'E'))) {
+          if (cur < end && !is_num_delim(*cur)) [[unlikely]]
+            return false;
+          double d = frac == 0 ? static_cast<double>(sig)
+                               : (static_cast<double>(sig) / kPow10[frac]);
+          if (neg) d = -d;
+          out = d;
+          p = cur;
+          return true;
+        }
+      }
+    }
+    double d = 0.0;
+#if HOSQ_USE_FAST_FLOAT
+    const auto res =
+        fast_float::from_chars(p, end, d, fast_float::chars_format::json);
+#else
+    const char* chk = p;
+    if (*chk == '-') ++chk;
+    if (chk >= end || static_cast<unsigned char>(*chk) - '0' > 9u) return false;
+    if (*chk == '0' && chk + 1 < end &&
+        static_cast<unsigned char>(chk[1]) - '0' <= 9u)
+      return false;
+    const auto res = ::hosq::detail::number_from_chars<double, true>(p, end, d);
+    if (res.ptr > p && res.ptr[-1] == '.') return false;
+#endif
+    if (res.ec != std::errc{} || !std::isfinite(d) ||
+        (res.ptr < end && !is_num_delim(*res.ptr))) [[unlikely]]
+      return false;
+    if (!decode::detail::lossless_float(d, out)) [[unlikely]]
+      return false;
+    p = res.ptr;
+    return true;
+  }
+
+  HOSQ_ALWAYS_INLINE auto parse_bool(bool& out) noexcept -> bool {
+    if (end - p >= 4 && std::memcmp(p, "true", 4) == 0 &&
+        (p + 4 == end || is_num_delim(p[4]))) {
+      out = true;
+      p += 4;
+      return true;
+    }
+    if (end - p >= 5 && std::memcmp(p, "false", 5) == 0 &&
+        (p + 5 == end || is_num_delim(p[5]))) {
+      out = false;
+      p += 5;
+      return true;
+    }
+    return false;
+  }
+
+  template <class Pipe, class Storage>
+  HOSQ_ALWAYS_INLINE auto parse_elem_storage(Storage& out, std::size_t depth)
+      -> bool {
+    if constexpr (detail::TypedNumScalarPipeInfo<Pipe, true>::value) {
+      using Info = detail::TypedNumScalarPipeInfo<Pipe, true>;
+      if constexpr (Info::floating)
+        return parse_float(out);
+      else
+        return parse_int(out);
+    } else if constexpr (detail::IsOwnedTypedStringPipeline<Pipe>::value) {
+      std::string_view sv;
+      if (!scan_plain_string(sv)) return false;
+      out.assign(sv.data(), sv.size());
+      return true;
+    } else if constexpr (is_direct_bool_pipe<Pipe>) {
+      return parse_bool(out);
+    } else if constexpr (::hosq::detail::ObjectSchemaT<Storage>) {
+      return parse_object(out, depth);
+    } else if constexpr (IsDirectContainerPipe<Pipe>::value) {
+      using Info = IsDirectContainerPipe<Pipe>;
+      using Kind = typename Info::kind;
+      if constexpr (::hosq::detail::is_specialization_v<
+                        Kind, decode::detail::TypedArrayImpl>) {
+        return parse_array<typename Info::elem_type>(out, depth);
+      } else if constexpr (::hosq::detail::is_specialization_v<
+                               Kind, decode::detail::TypedMappingImpl>) {
+        return parse_string_mapping(out, depth);
+      } else if constexpr (::hosq::detail::is_specialization_v<
+                               Kind, decode::detail::TypedOptionalImpl>) {
+        using Inner = typename Info::elem_type;
+        typename Inner::storage_type val{};
+        if (!parse_elem_storage<typename Inner::decoder_type>(val, depth))
+          return false;
+        out = std::move(val);
+        return true;
+      } else if constexpr (::hosq::detail::is_specialization_v<
+                               Kind, decode::detail::TypedValueImpl>) {
+        using Inner = typename Info::elem_type;
+        return parse_elem_storage<typename Inner::decoder_type>(out, depth);
+      } else {
+        return false;
+      }
+    } else {
+      return false;
+    }
+  }
+
+  template <class Elem, class Vec>
+  auto parse_array(Vec& out, std::size_t depth) -> bool {
+    if (depth >= MaxDepth || p >= end || *p != '[') return false;
+    ++p;
+    skip_ws();
+    if (p < end && *p == ']') {
+      ++p;
+      return true;
+    }
+    using Pipe = typename Elem::decoder_type;
+    if constexpr (detail::TypedNumScalarPipeInfo<Pipe, true>::value) {
+      // The document tail can contain thousands of unrelated sibling arrays.
+      // Count separators only for nearby numeric arrays, where strings and
+      // nested containers cannot occur. Parsing below still validates the input.
+      const auto remaining = static_cast<std::size_t>(end - p);
+      const auto* close = static_cast<const char*>(
+          std::memchr(p, ']', std::min<std::size_t>(remaining, 128)));
+      if (close) {
+        out.reserve(1 + static_cast<std::size_t>(std::count(p, close, ',')));
+      } else {
+        out.reserve(std::clamp<std::size_t>(remaining / 6, 8, 4096));
+      }
+      using Val = typename Vec::value_type;
+      for (;;) {
+        Val v{};
+        if (!parse_elem_storage<Pipe>(v, depth + 1)) [[unlikely]]
+          return false;
+        out.push_back(v);
+        if (p < end && *p == ',') [[likely]] {
+          ++p;
+          skip_ws();
+          continue;
+        }
+        skip_ws();
+        if (p >= end) return false;
+        if (*p == ',') {
+          ++p;
+          skip_ws();
+          continue;
+        }
+        if (*p == ']') {
+          ++p;
+          return true;
+        }
+        return false;
+      }
+    } else {
+      out.reserve(8);
+      for (;;) {
+        auto& slot = out.emplace_back();
+        if (!parse_elem_storage<Pipe>(slot, depth + 1)) return false;
+        skip_ws();
+        if (p >= end) return false;
+        if (*p == ',') {
+          ++p;
+          skip_ws();
+          continue;
+        }
+        if (*p == ']') {
+          ++p;
+          return true;
+        }
+        return false;
+      }
+    }
+  }
+
+  auto parse_string_mapping(MappingValue<std::string, std::string>& out,
+                            std::size_t depth) -> bool {
+    if (depth >= MaxDepth || p >= end || *p != '{') return false;
+    ++p;
+    skip_ws();
+    if (p < end && *p == '}') {
+      ++p;
+      return true;
+    }
+    const std::size_t est = std::min<std::size_t>(
+        128, std::max<std::size_t>(8, static_cast<std::size_t>(end - p) / 28));
+    out.reserve(est);
+    ::hosq::detail::LazyScalarKeyIndex key_index;
+    bool strictly_sorted = true;
+    auto get_key = [&](std::size_t i) -> const auto& {
+      return out.entries()[i].first;
+    };
+    for (;;) {
+      std::string_view ksv;
+      if (!scan_plain_string(ksv)) return false;
+      ::hosq::detail::LazyScalarKeyIndex::ProbeResult pr{};
+      if (strictly_sorted) {
+        if (!out.empty()) {
+          const auto& last = out.entries().back().first;
+          if (!(last < ksv)) {
+            if (last == ksv) return false;
+            strictly_sorted = false;
+            key_index.init_from_existing(out.size(), get_key);
+            pr = key_index.probe(ksv, out.size(), get_key);
+            if (pr.found) return false;
+          }
+        }
+      } else {
+        pr = key_index.probe(ksv, out.size(), get_key);
+        if (pr.found) return false;
+      }
+      if (p >= end) return false;
+      if (*p != ':') {
+        skip_ws();
+        if (p >= end || *p != ':') return false;
+      }
+      ++p;
+      if (p < end && *p == ' ')
+        ++p;
+      else
+        skip_ws();
+      std::string_view vsv;
+      if (!scan_plain_string(vsv)) return false;
+      const std::size_t idx = out.size();
+      auto& entry = out.entries().emplace_back();
+      entry.first.assign(ksv.data(), ksv.size());
+      entry.second.assign(vsv.data(), vsv.size());
+      if (!strictly_sorted) key_index.on_insert(idx, pr, get_key);
+      skip_ws();
+      if (p >= end) return false;
+      if (*p == ',') {
+        ++p;
+        skip_ws();
+        continue;
+      }
+      if (*p == '}') {
+        ++p;
+        return true;
+      }
+      return false;
+    }
+  }
+
+  template <class Obj>
+  HOSQ_ALWAYS_INLINE auto parse_object(Obj& obj, std::size_t depth) -> bool {
+    if (depth >= MaxDepth || p >= end || *p != '{') return false;
+    ++p;
+    skip_ws();
+    auto tup = ::hosq::detail::as_tuple(obj);
+    constexpr std::size_t kCount = std::tuple_size_v<decltype(tup)>;
+    constexpr std::uint64_t required_mask =
+        [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
+      std::uint64_t m = 0;
+      ((m |=
+        (::hosq::detail::IsOmitAbsentField<
+             std::remove_cvref_t<std::tuple_element_t<I, decltype(tup)>>>::value
+             ? std::uint64_t{0}
+             : (std::uint64_t{1} << I))),
+       ...);
+      return m;
+    }(std::make_index_sequence<kCount>{});
+
+    if (p < end && *p == '}') {
+      ++p;
+      return required_mask == 0;
+    }
+
+    // Declaration-order fast path: match literal "\"key\":" directly.
+    std::uint64_t seen = 0;
+    bool ordered_ok = true;
+    const char* resume_p = p;
+    [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
+      auto step_ordered = [&]<std::size_t Idx>() -> bool {
+        auto& entry = std::get<Idx>(tup);
+        using Raw = std::remove_cvref_t<decltype(entry)>;
+        if constexpr (Idx > 0) {
+          skip_ws();
+          if (p >= end || *p != ',') {
+            ordered_ok = false;
+            return false;
+          }
+          ++p;
+          skip_ws();
+        }
+        resume_p = p;
+        static constexpr auto key = Raw::key_literal;
+        static constexpr auto pat = []() -> auto {
+          std::array<char, key.size() + 3> b{};
+          b[0] = '"';
+          std::copy_n(key.data(), key.size(), b.data() + 1);
+          b[key.size() + 1] = '"';
+          b[key.size() + 2] = ':';
+          return b;
+        }();
+        if (static_cast<std::size_t>(end - p) < pat.size() ||
+            std::memcmp(p, pat.data(), pat.size()) != 0) {
+          ordered_ok = false;
+          return false;
+        }
+        p += pat.size();
+        if (p < end && *p == ' ')
+          ++p;
+        else
+          skip_ws();
+        using ValElem = typename Raw::value_type;
+        if (!parse_elem_storage<typename ValElem::decoder_type>(*entry,
+                                                                depth + 1)) {
+          ordered_ok = false;
+          p = end;  // signal hard error
+          return false;
+        }
+        seen |= (std::uint64_t{1} << Idx);
+        return true;
+      };
+      (void)(step_ordered.template operator()<I>() && ...);
+    }(std::make_index_sequence<kCount>{});
+
+    if (ordered_ok) [[likely]] {
+      skip_ws();
+      if (p < end && *p == '}') [[likely]] {
+        ++p;
+        return true;
+      }
+      return false;
+    }
+    if (p == end) return false;
+    p = resume_p;
+
+    // General unordered key-dispatch continuation from `seen`.
+    for (;;) {
+      std::string_view ksv;
+      if (!scan_plain_string(ksv)) return false;
+      if (p >= end) return false;
+      if (*p != ':') {
+        skip_ws();
+        if (p >= end || *p != ':') return false;
+      }
+      ++p;
+      if (p < end && *p == ' ')
+        ++p;
+      else
+        skip_ws();
+
+      bool matched = false;
+      bool field_ok = false;
+      [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
+        auto try_one = [&]<std::size_t Idx>() -> bool {
+          auto& entry = std::get<Idx>(tup);
+          using Raw = std::remove_cvref_t<decltype(entry)>;
+          if (ksv != Raw::key_literal.view()) return false;
+          matched = true;
+          if ((seen & (std::uint64_t{1} << Idx)) != 0) return true;
+          seen |= (std::uint64_t{1} << Idx);
+          using ValElem = typename Raw::value_type;
+          field_ok = parse_elem_storage<typename ValElem::decoder_type>(
+              *entry, depth + 1);
+          return true;
+        };
+        (void)(try_one.template operator()<I>() || ...);
+      }(std::make_index_sequence<kCount>{});
+      if (!matched || !field_ok) return false;
+
+      skip_ws();
+      if (p >= end) return false;
+      if (*p == ',') {
+        ++p;
+        skip_ws();
+        continue;
+      }
+      if (*p == '}') {
+        ++p;
+        return (seen & required_mask) == required_mask;
+      }
+      return false;
+    }
+  }
+};
+
+}  // namespace json_direct_detail
+
+template <std::size_t Depth, json::InputPadding Padding,
+          json::WhitespaceMode Mode, FrameStorage StorageMode>
+template <class T>
+auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>>::
+    try_decode_document(Reader&, typename Reader::state_type&,
+                        std::string_view in, T& out) const -> bool {
+  // Let single-field record-array schemas (e.g., HosqDoc) use the existing
+  // FastReader projection/ordered-entry fast path.
+  constexpr bool is_single_array_root = []() consteval -> bool {
+    if constexpr (!::hosq::detail::ObjectSchemaT<T>) {
+      return false;
+    } else {
+      using Tuple = decltype(::hosq::detail::as_tuple(std::declval<T&>()));
+      if constexpr (std::tuple_size_v<Tuple> != 1) {
+        return false;
+      } else {
+        using Entry = std::remove_cvref_t<std::tuple_element_t<0, Tuple>>;
+        using Storage = typename Entry::value_type::storage_type;
+        return ::hosq::detail::is_specialization_v<Storage, std::vector>;
+      }
+    }
+  }();
+  if constexpr (is_single_array_root ||
+                !json_direct_detail::IsDirectObject<T>::value) {
+    return false;
+  } else {
+    // Short decimals use hardware division only under round-to-nearest.
+    if (!Reader::is_round_to_nearest()) [[unlikely]]
+      return false;
+    json_direct_detail::DirectJsonParser<Depth> parser{in.data(),
+                                                       in.data() + in.size()};
+    parser.skip_ws();
+    if (parser.parse_object(out, 0)) {
+      parser.skip_ws();
+      if (parser.p == parser.end) return true;
+    }
+    out = T{};
+    return false;
+  }
 }
 
 }  // namespace hosq::ext
