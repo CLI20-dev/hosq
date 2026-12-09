@@ -1803,8 +1803,8 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
     *buf.cur++ = ',';
   }
 
-  auto emit = [&](auto&& self, std::size_t idx, std::size_t cur_depth) -> bool {
-    const auto& n = nodes[idx];
+  // Emit leaf values in the parent's loop. Only containers need a stack frame.
+  auto emit_scalar = [&](const auto& n) HOSQ_ALWAYS_INLINE_ATTR -> bool {
     buf.ensure(64);
     switch (n.kind) {
       case DomKind::Null:
@@ -1837,51 +1837,50 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
       case DomKind::String:
         buf.write_string(::hosq::detail::dom_string_at(arena, n));
         return true;
-      case DomKind::Array: {
-        if (cur_depth >= MaxDepth) [[unlikely]]
-          return false;
-        *buf.cur++ = '[';
-        for (std::uint32_t pos = ::hosq::detail::dom_first_child(n), i = 0;
-             pos != ::hosq::detail::kDomNullIdx;
-             pos = nodes[pos].next_sibling, ++i) {
-          if (i != 0) {
-            buf.ensure(1);
-            *buf.cur++ = ',';
-          }
-          if (!self(self, pos, cur_depth + 1)) return false;
-        }
-        buf.ensure(1);
-        *buf.cur++ = ']';
-        return true;
-      }
-      case DomKind::Object: {
-        if (cur_depth >= MaxDepth) [[unlikely]]
-          return false;
-        *buf.cur++ = '{';
-        for (std::uint32_t k = ::hosq::detail::dom_first_child(n), i = 0;
-             k != ::hosq::detail::kDomNullIdx; ++i) {
-          if (i != 0) {
-            buf.ensure(1);
-            *buf.cur++ = ',';
-          }
-          const std::uint32_t v = nodes[k].next_sibling;
-          if (nodes[k].kind != DomKind::String) [[unlikely]]
-            return false;
-          buf.write_string(::hosq::detail::dom_string_at(arena, nodes[k]));
-          *buf.cur++ = ':';
-          if (!self(self, v, cur_depth + 1)) return false;
-          k = nodes[v].next_sibling;
-        }
-        buf.ensure(1);
-        *buf.cur++ = '}';
-        return true;
-      }
       default:
         return false;
     }
   };
 
-  if (!emit(emit, ::hosq::detail::DomInternalAccess::root(dom), depth_)) {
+  auto emit_container = [&](auto&& self, const auto& container,
+                            std::size_t cur_depth) -> bool {
+    if (cur_depth >= MaxDepth) [[unlikely]]
+      return false;
+    const bool object = container.kind == DomKind::Object;
+    buf.ensure(1);
+    *buf.cur++ = object ? '{' : '[';
+    const auto first = ::hosq::detail::dom_first_child(container);
+    for (auto pos = first; pos != ::hosq::detail::kDomNullIdx;
+         pos = nodes[pos].next_sibling) {
+      if (pos != first) {
+        buf.ensure(1);
+        *buf.cur++ = ',';
+      }
+      if (object) {
+        const auto& key = nodes[pos];
+        if (key.kind != DomKind::String) [[unlikely]]
+          return false;
+        buf.write_string(::hosq::detail::dom_string_at(arena, key));
+        *buf.cur++ = ':';
+        pos = key.next_sibling;
+      }
+      const auto& value = nodes[pos];
+      if (value.kind == DomKind::Array || value.kind == DomKind::Object) {
+        if (!self(self, value, cur_depth + 1)) return false;
+      } else if (!emit_scalar(value)) {
+        return false;
+      }
+    }
+    buf.ensure(1);
+    *buf.cur++ = object ? '}' : ']';
+    return true;
+  };
+
+  const auto& root = nodes[::hosq::detail::DomInternalAccess::root(dom)];
+  const bool ok = root.kind == DomKind::Array || root.kind == DomKind::Object
+                      ? emit_container(emit_container, root, depth_)
+                      : emit_scalar(root);
+  if (!ok) {
     output_.resize(start);
     return ::hosq::detail::encode_dom_node(dom, *this);
   }

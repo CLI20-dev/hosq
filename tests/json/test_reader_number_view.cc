@@ -203,6 +203,40 @@ void json_binary64_literals() {
             ErrorCode::type_mismatch);
 }
 
+TEST(ReaderNumberView, NestedNumericArraysUseLocalLengths) {
+  struct Shape {
+    hosq::Field<"id", t::Int64> id;
+    hosq::Field<"points", t::Array<t::Array<t::Float64>>> points;
+  };
+
+  std::string input = R"({"id":7,"points":[[],[1.5, -2], [3)";
+  input.append(128, ' ');
+  input += ",4,5]";
+  for (int i = 0; i < 2048; ++i) input += ",[12.5,-1.25]";
+  input += "]}";
+
+  Shape shape;
+  ASSERT_TRUE(decode_document_into<R>(shape, input).is_ok());
+  const auto& points = *shape.points;
+  ASSERT_EQ(points.size(), 2051u);
+  EXPECT_TRUE(points.front().empty());
+  ASSERT_EQ(points[1].size(), 2u);
+  EXPECT_EQ(points[1][1], -2);
+  // A short pair must not reserve thousands of slots for the rest of the file.
+  if constexpr (detail::use_fast_paths) {
+    EXPECT_LT(points[1].capacity(), 64u);
+  }
+  ASSERT_EQ(points[2].size(), 3u);
+  EXPECT_EQ(points[2][2], 5);
+  ASSERT_EQ(points.back().size(), 2u);
+  EXPECT_EQ(points.back()[1], -1.25);
+
+  Shape malformed;
+  EXPECT_FALSE(
+      decode_document_into<R>(malformed, R"({"id":7,"points":[[1,2],[3,]]})")
+          .is_ok());
+}
+
 TEST(ReaderNumberView, JsonFloat64UsesOneNumberGrammar) {
   json_binary64_literals<json::SimpleReader>();
   json_binary64_literals<R>();
@@ -220,6 +254,8 @@ TEST(ReaderNumberView, ShortDecimalUsesBackendRoundingInTypedFields) {
     if (std::fesetround(mode) != 0) continue;
     Row row;
     const auto error = decode_document_into<R>(row, R"({"x":0.1})");
+    Dom dom;
+    const auto dom_error = decode_document_into<R>(dom, R"({"x":0.1})");
     constexpr std::string_view text = "0.1";
     double expected{};
     const auto result = detail::number_from_chars<double, true>(
@@ -228,6 +264,8 @@ TEST(ReaderNumberView, ShortDecimalUsesBackendRoundingInTypedFields) {
     ASSERT_TRUE(error.is_ok());
     ASSERT_EQ(result.ec, std::errc{});
     EXPECT_EQ(*row.x, expected);
+    ASSERT_TRUE(dom_error.is_ok());
+    EXPECT_EQ(dom.view()["x"], expected);
   }
 }
 #endif
