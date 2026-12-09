@@ -3533,12 +3533,13 @@ struct DirectJsonDomParser {
     if (mask == 0) return 16;
     return static_cast<std::size_t>(std::countr_zero(mask) >> 2);
 #elif defined(__SSE2__)
-    const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(s));
+    __m128i v{};
+    std::memcpy(&v, s, sizeof(v));
     const __m128i special =
         _mm_or_si128(_mm_or_si128(_mm_cmplt_epi8(v, _mm_set1_epi8(0x20)),
                                   _mm_cmpeq_epi8(v, _mm_set1_epi8('"'))),
                      _mm_cmpeq_epi8(v, _mm_set1_epi8('\\')));
-    const unsigned mask = static_cast<unsigned>(_mm_movemask_epi8(special));
+    const auto mask = static_cast<unsigned>(_mm_movemask_epi8(special));
     if (mask == 0) return 16;
     return static_cast<std::size_t>(std::countr_zero(mask));
 #else
