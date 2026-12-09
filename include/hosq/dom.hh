@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -97,7 +98,24 @@ inline constexpr std::uint32_t kDomNullIdx =
 // Mutations clear aux and subtree copies preserve the bytes and this hint.
 inline constexpr std::uint8_t kDomPlainJsonString = 1;
 
-// Arena-backed 24-byte DOM node.
+// Preserve all 64 bits with four-byte alignment. A native uint64_t here
+// would add four bytes of padding per node. bit_cast keeps both accesses
+// aligned and preserves the native representation on either byte order.
+struct DomPayload {
+  std::array<std::uint32_t, 2> words;
+
+  // The stored bits are interchangeable with uint64_t at node boundaries.
+  // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor)
+  constexpr DomPayload(std::uint64_t value) noexcept
+      : words(std::bit_cast<decltype(words)>(value)) {}
+
+  // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor)
+  constexpr operator std::uint64_t() const noexcept {
+    return std::bit_cast<std::uint64_t>(words);
+  }
+};
+
+// Arena-backed 20-byte DOM node.
 // - Scalars store inline bit patterns or an arena span in (payload, count).
 // - Containers pack (first_child, last_child) into payload and link children
 //   via next_sibling. In an Object, key->next_sibling points to its value, and
@@ -109,10 +127,10 @@ struct DomNode {
   // Byte length or element/member count. For Double, a nonzero count
   // is the exact decimal magnitude in millionths. The sign is in payload.
   std::uint32_t count = 0;
-  std::uint64_t payload = 0;
+  DomPayload payload = 0;
 };
 
-static_assert(sizeof(DomNode) == 24);
+static_assert(sizeof(DomNode) == 20);
 
 constexpr auto dom_pack_children(std::uint32_t first,
                                  std::uint32_t last) noexcept -> std::uint64_t {
@@ -215,7 +233,8 @@ class DomView {
   friend auto operator==(DomView a, I v) noexcept -> bool {
     if (a.is<DomKind::Int64>())
       return std::cmp_equal(std::bit_cast<std::int64_t>(a.node().payload), v);
-    if (a.is<DomKind::Uint64>()) return std::cmp_equal(a.node().payload, v);
+    if (a.is<DomKind::Uint64>())
+      return std::cmp_equal(static_cast<std::uint64_t>(a.node().payload), v);
     return false;
   }
 
@@ -1221,7 +1240,7 @@ auto DomView::is() const noexcept -> bool {
       return std::in_range<U>(std::bit_cast<std::int64_t>(node().payload));
     }
     if (k == DomKind::Uint64) {
-      return std::in_range<U>(node().payload);
+      return std::in_range<U>(static_cast<std::uint64_t>(node().payload));
     }
     return false;
   } else if constexpr (std::floating_point<U>) {
@@ -1243,7 +1262,7 @@ auto DomView::as() const -> std::optional<DomKindValueT<K>> {
   } else if constexpr (K == DomKind::Int64) {
     return std::bit_cast<std::int64_t>(n.payload);
   } else if constexpr (K == DomKind::Uint64) {
-    return n.payload;
+    return static_cast<std::uint64_t>(n.payload);
   } else if constexpr (K == DomKind::Double) {
     return std::bit_cast<double>(n.payload);
   } else if constexpr (K == DomKind::String) {
@@ -1328,7 +1347,8 @@ auto DomView::as() const -> std::optional<T> {
       const auto v = std::bit_cast<std::int64_t>(n.payload);
       if (std::in_range<U>(v)) return static_cast<U>(v);
     } else if (n.kind == DomKind::Uint64) {
-      if (std::in_range<U>(n.payload)) return static_cast<U>(n.payload);
+      if (std::in_range<U>(static_cast<std::uint64_t>(n.payload)))
+        return static_cast<U>(n.payload);
     }
     return std::nullopt;
   } else if constexpr (std::floating_point<U>) {
@@ -2909,7 +2929,7 @@ inline auto DomReader::read_semantic(const state_type& s,
     return true;
   }
   if (n->kind == DomKind::Uint64) {
-    out.value = n->payload;
+    out.value = static_cast<std::uint64_t>(n->payload);
     out.negative_integer = false;
     return true;
   }
@@ -3121,7 +3141,7 @@ auto encode_dom_node(DomView view, W& writer) -> bool {
     case DomKind::Int64:
       return encode_native_value(std::bit_cast<std::int64_t>(n.payload), writer);
     case DomKind::Uint64:
-      return encode_native_value(n.payload, writer);
+      return encode_native_value(static_cast<std::uint64_t>(n.payload), writer);
     case DomKind::Double:
       return encode_native_value(std::bit_cast<double>(n.payload), writer);
     case DomKind::String:

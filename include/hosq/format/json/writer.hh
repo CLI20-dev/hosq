@@ -1847,7 +1847,8 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
                                        std::bit_cast<std::int64_t>(n.payload));
         return true;
       case DomKind::Uint64:
-        buf.cur = write_record_integer(buf.cur, n.payload);
+        buf.cur =
+            write_record_integer(buf.cur, static_cast<std::uint64_t>(n.payload));
         return true;
       case DomKind::Double: {
         const auto d = std::bit_cast<double>(n.payload);

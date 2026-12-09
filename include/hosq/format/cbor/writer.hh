@@ -746,7 +746,7 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
         return true;
       case DomKind::Uint64:
         buf.ensure(9);
-        buf.cur += encode_int9(buf.cur, n.payload);
+        buf.cur += encode_int9(buf.cur, static_cast<std::uint64_t>(n.payload));
         return true;
       case DomKind::Double:
         buf.ensure(9);
