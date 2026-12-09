@@ -255,7 +255,7 @@ TEST(ReaderNumberView, ShortDecimalUsesBackendRoundingInTypedFields) {
     Row row;
     const auto error = decode_document_into<R>(row, R"({"x":0.1})");
     Dom dom;
-    const auto dom_error = decode_document_into<R>(dom, R"({"x":0.1})");
+    const auto dom_error = hosq::parse<R>(dom, R"({"x":0.1})");
     constexpr std::string_view text = "0.1";
     double expected{};
     const auto result = detail::number_from_chars<double, true>(

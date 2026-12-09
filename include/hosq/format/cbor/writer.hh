@@ -854,11 +854,9 @@ inline auto Writer<MaxDepth, MaxOutput>::try_write_string_mapping(
     cur += encode_head(cur, 5, entries.size());
     for (const auto& [k, v] : entries) {
       cur += encode_head(cur, 3, k.size());
-      if (!k.empty()) std::memcpy(cur, k.data(), k.size());
-      cur += k.size();
+      cur = std::ranges::copy(k, cur).out;
       cur += encode_head(cur, 3, v.size());
-      if (!v.empty()) std::memcpy(cur, v.data(), v.size());
-      cur += v.size();
+      cur = std::ranges::copy(v, cur).out;
     }
     this->output_.resize(static_cast<std::size_t>(cur - this->output_.data()));
 #endif
@@ -919,9 +917,8 @@ struct IsFastStorage {
     if constexpr (std::same_as<U, std::nullptr_t> || std::same_as<U, bool> ||
                   std::same_as<U, std::string> ||
                   std::same_as<U, std::string_view> || std::same_as<U, float> ||
-                  std::same_as<U, double>) {
-      return true;
-    } else if constexpr (std::integral<U> && sizeof(U) <= 8) {
+                  std::same_as<U, double> ||
+                  (std::integral<U> && sizeof(U) <= 8)) {
       return true;
     } else if constexpr (::hosq::detail::is_specialization_v<U, std::optional>) {
       return IsFastStorage<typename U::value_type>::value;
@@ -1012,7 +1009,7 @@ struct FastBuf {
 
 template <std::size_t MaxDepth, std::size_t MaxOutput>
 struct FastEmitter {
-  FastBuf& buf;
+  FastBuf buf;
   using W = Writer<MaxDepth, MaxOutput>;
 
   template <class T>
@@ -1292,15 +1289,16 @@ inline auto Writer<MaxDepth, MaxOutput>::try_encode_document(const T& value)
 #else
     this->output_.resize(initial);
 #endif
-    fast_doc_detail::FastBuf buf{&this->output_, this->output_.data(),
-                                 this->output_.data() + this->output_.size()};
-    fast_doc_detail::FastEmitter<MaxDepth, MaxOutput> emitter{buf};
+    fast_doc_detail::FastEmitter<MaxDepth, MaxOutput> emitter{
+        .buf = {.out = &this->output_,
+                .cur = this->output_.data(),
+                .end = this->output_.data() + this->output_.size()}};
     if (!emitter.emit_object(value, 0)) [[unlikely]] {
       this->output_.clear();
       return false;
     }
     this->output_.resize(
-        static_cast<std::size_t>(buf.cur - this->output_.data()));
+        static_cast<std::size_t>(emitter.buf.cur - this->output_.data()));
     root_ = true;
     return true;
   }

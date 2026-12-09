@@ -3242,7 +3242,7 @@ inline auto hash_key_bytes(const char* p, std::size_t len) noexcept
     -> std::uint64_t {
   std::uint64_t h = 14695981039346656037ULL ^ len;
   while (len >= 8) {
-    std::uint64_t w;
+    std::uint64_t w = 0;
     std::memcpy(&w, p, 8);
     h = (h ^ w) * 1099511628211ULL;
     p += 8;
@@ -3262,8 +3262,8 @@ inline auto hash_key_bytes(const char* p, std::size_t len) noexcept
 inline auto parse_hex4(const char* p, std::uint32_t& out) noexcept -> bool {
   std::uint32_t v = 0;
   for (int i = 0; i < 4; ++i) {
-    const unsigned char c = static_cast<unsigned char>(p[i]);
-    std::uint32_t d;
+    const auto c = static_cast<unsigned char>(p[i]);
+    std::uint32_t d = 0;
     if (c >= '0' && c <= '9')
       d = c - '0';
     else if (c >= 'a' && c <= 'f')
@@ -3314,7 +3314,7 @@ inline auto finish_string_in_place(char* start, char* cur, const char* end,
     }
   }
   for (;;) {
-    const unsigned char c = static_cast<unsigned char>(*cur);
+    const auto c = static_cast<unsigned char>(*cur);
     if (c == '"') {
       out_len = static_cast<std::uint32_t>(cur - start);
       out_next = cur + 1;
@@ -3360,7 +3360,7 @@ inline auto finish_string_in_place(char* start, char* cur, const char* end,
   // Escaped string: unescape in-place (dst <= cur always holds).
   char* dst = cur;
   for (;;) {
-    const unsigned char c = static_cast<unsigned char>(*cur);
+    const auto c = static_cast<unsigned char>(*cur);
     if (c == '"') {
       out_len = static_cast<std::uint32_t>(dst - start);
       out_next = cur + 1;
@@ -3476,14 +3476,13 @@ inline auto finish_string_in_place(char* start, char* cur, const char* end,
 
 template <class Reader>
 struct DirectJsonDomParser {
-  ::hosq::detail::DomData& data;
-  char* const base;
-  const char* const end;
-  char* p;
-  std::size_t max_depth;
+  ::hosq::detail::DomData* data{};
+  char* base{};
+  const char* end{};
+  std::size_t max_depth{};
   std::uint32_t node_count = 0;
 
-  static constexpr double kPow10[16] = {
+  static constexpr std::array<double, 16> kPow10 = {
       1e0, 1e1, 1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
       1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
   };
@@ -3492,7 +3491,7 @@ struct DirectJsonDomParser {
     while (static_cast<unsigned char>(*cur) <= ' ') {
       const char c = *cur;
       if (c == ' ') {
-        std::uint32_t w;
+        std::uint32_t w = 0;
         std::memcpy(&w, cur, 4);
         if (w == 0x20202020u) {
           cur += 4;
@@ -3511,11 +3510,11 @@ struct DirectJsonDomParser {
   HOSQ_ALWAYS_INLINE void push_leaf(DomKind kind, std::uint8_t aux,
                                     std::uint32_t count, std::uint64_t payload) {
     const std::uint32_t next = ++node_count;
-    data.nodes.push_back({.kind = kind,
-                          .aux = aux,
-                          .next_sibling = next,
-                          .count = count,
-                          .payload = payload});
+    data->nodes.push_back({.kind = kind,
+                           .aux = aux,
+                           .next_sibling = next,
+                           .count = count,
+                           .payload = payload});
   }
 
   // Unconditional 16-byte SIMD scan for the first '"', '\\', '< 0x20', or
@@ -3524,8 +3523,8 @@ struct DirectJsonDomParser {
   HOSQ_ALWAYS_INLINE static auto find_special_16(const char* s) noexcept
       -> std::size_t {
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
-    const int8x16_t sv = vld1q_s8(reinterpret_cast<const signed char*>(s));
-    const uint8x16_t uv = vreinterpretq_u8_s8(sv);
+    const uint8x16_t uv = vld1q_u8(::hosq::detail::byte_data(s));
+    const int8x16_t sv = vreinterpretq_s8_u8(uv);
     const uint8x16_t special = vorrq_u8(
         vorrq_u8(vcltq_s8(sv, vdupq_n_s8(0x20)), vceqq_u8(uv, vdupq_n_u8('"'))),
         vceqq_u8(uv, vdupq_n_u8('\\')));
@@ -3736,13 +3735,13 @@ struct DirectJsonDomParser {
   auto parse_array(char*& cur_io, std::size_t depth) -> bool {
     char* cur = skip_ws_ptr(cur_io);
     const std::uint32_t container_idx = node_count++;
-    data.nodes.push_back({.kind = DomKind::Array});
+    data->nodes.push_back({.kind = DomKind::Array});
     if (*cur == ']') {
       cur_io = cur + 1;
-      data.nodes[container_idx].count = 0;
-      data.nodes[container_idx].payload = ::hosq::detail::dom_pack_children(
+      data->nodes[container_idx].count = 0;
+      data->nodes[container_idx].payload = ::hosq::detail::dom_pack_children(
           ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
-      data.nodes[container_idx].next_sibling = container_idx + 1;
+      data->nodes[container_idx].next_sibling = container_idx + 1;
       return true;
     }
     std::uint32_t last = ::hosq::detail::kDomNullIdx;
@@ -3767,19 +3766,19 @@ struct DirectJsonDomParser {
       }
       return false;
     }
-    data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
-    data.nodes[container_idx].count = count;
-    data.nodes[container_idx].payload =
+    data->nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+    data->nodes[container_idx].count = count;
+    data->nodes[container_idx].payload =
         ::hosq::detail::dom_pack_children(container_idx + 1, last);
-    data.nodes[container_idx].next_sibling = node_count;
+    data->nodes[container_idx].next_sibling = node_count;
     return true;
   }
 
   struct SmallKeys {
     std::uint64_t bloom = 0;
-    std::uint32_t off[8];
-    std::uint32_t len[8];
-    std::uint32_t idx[8];
+    std::array<std::uint32_t, 8> off{};
+    std::array<std::uint32_t, 8> len{};
+    std::array<std::uint32_t, 8> idx{};
   };
 
   HOSQ_COLD_NOINLINE auto finish_large_object(
@@ -3788,8 +3787,8 @@ struct DirectJsonDomParser {
       std::uint32_t first_len, std::size_t depth) -> bool {
     constexpr std::uint32_t kInlineCap = 256;
     constexpr std::uint32_t kEmpty = 0xffffffffu;
-    std::uint32_t inline_tab[kInlineCap];
-    std::memset(inline_tab, 0xff, sizeof(inline_tab));
+    std::array<std::uint32_t, kInlineCap> inline_tab{};
+    inline_tab.fill(kEmpty);
     std::vector<std::uint32_t> heap_tab;
     std::uint32_t tab_mask = kInlineCap - 1;
     std::uint32_t count = 8;
@@ -3801,12 +3800,12 @@ struct DirectJsonDomParser {
         const std::uint32_t new_mask = new_cap - 1;
         std::vector<std::uint32_t> next_tab(new_cap, kEmpty);
         const std::uint32_t* old_ptr =
-            heap_tab.empty() ? inline_tab : heap_tab.data();
+            heap_tab.empty() ? inline_tab.data() : heap_tab.data();
         const std::uint32_t old_cap = tab_mask + 1;
         for (std::uint32_t i = 0; i < old_cap; ++i) {
           const std::uint32_t idx = old_ptr[i];
           if (idx == kEmpty) continue;
-          const auto& n = data.nodes[idx];
+          const auto& n = data->nodes[idx];
           std::uint32_t slot = static_cast<std::uint32_t>(
                                    hash_key_bytes(base + n.payload, n.count)) &
                                new_mask;
@@ -3816,7 +3815,8 @@ struct DirectJsonDomParser {
         heap_tab = std::move(next_tab);
         tab_mask = new_mask;
       }
-      std::uint32_t* tab = heap_tab.empty() ? inline_tab : heap_tab.data();
+      std::uint32_t* tab =
+          heap_tab.empty() ? inline_tab.data() : heap_tab.data();
       std::uint32_t slot =
           static_cast<std::uint32_t>(hash_key_bytes(base + k_off, k_len)) &
           tab_mask;
@@ -3826,7 +3826,7 @@ struct DirectJsonDomParser {
           tab[slot] = k_idx;
           return true;
         }
-        const auto& n = data.nodes[existing];
+        const auto& n = data->nodes[existing];
         if (n.count == k_len &&
             (k_len == 0 ||
              std::memcmp(base + n.payload, base + k_off, k_len) == 0))
@@ -3880,24 +3880,24 @@ struct DirectJsonDomParser {
         return false;
     }
 
-    data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
-    data.nodes[container_idx].count = count;
-    data.nodes[container_idx].payload =
+    data->nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+    data->nodes[container_idx].count = count;
+    data->nodes[container_idx].payload =
         ::hosq::detail::dom_pack_children(container_idx + 1, last);
-    data.nodes[container_idx].next_sibling = node_count;
+    data->nodes[container_idx].next_sibling = node_count;
     return true;
   }
 
   auto parse_object(char*& cur_io, std::size_t depth) -> bool {
     char* cur = skip_ws_ptr(cur_io);
     const std::uint32_t container_idx = node_count++;
-    data.nodes.push_back({.kind = DomKind::Object});
+    data->nodes.push_back({.kind = DomKind::Object});
     if (*cur == '}') {
       cur_io = cur + 1;
-      data.nodes[container_idx].count = 0;
-      data.nodes[container_idx].payload = ::hosq::detail::dom_pack_children(
+      data->nodes[container_idx].count = 0;
+      data->nodes[container_idx].payload = ::hosq::detail::dom_pack_children(
           ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
-      data.nodes[container_idx].next_sibling = container_idx + 1;
+      data->nodes[container_idx].next_sibling = container_idx + 1;
       return true;
     }
     SmallKeys sk;
@@ -3963,11 +3963,11 @@ struct DirectJsonDomParser {
       }
       return false;
     }
-    data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
-    data.nodes[container_idx].count = count;
-    data.nodes[container_idx].payload =
+    data->nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
+    data->nodes[container_idx].count = count;
+    data->nodes[container_idx].payload =
         ::hosq::detail::dom_pack_children(container_idx + 1, last);
-    data.nodes[container_idx].next_sibling = node_count;
+    data->nodes[container_idx].next_sibling = node_count;
     return true;
   }
 };
@@ -4016,13 +4016,16 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
   char* const base = data.arena.data();
   char* p = base;
   json_dom_detail::DirectJsonDomParser<Reader> parser{
-      data, base, base + remaining, p, eff_max_depth};
+      .data = &data,
+      .base = base,
+      .end = base + remaining,
+      .max_depth = eff_max_depth};
   const bool ok = tok.type == TokenType::ObjectBegin ? parser.parse_object(p, 0)
                                                      : parser.parse_array(p, 0);
   if (!ok) return fallback();
   data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
 
-  const std::size_t consumed = static_cast<std::size_t>(p - base);
+  const auto consumed = static_cast<std::size_t>(p - base);
   st.pos += consumed;
   st.expect = hosq::json::JsonFastExpect::comma_delimiter;
   if (st.ctx_size > 0) --st.ctx_size;
@@ -5183,7 +5186,7 @@ DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode>>::
       if (cur >= limit || *cur != '"') return false;
       ++cur;
       str_begin = cur;
-      const std::size_t rem = static_cast<std::size_t>(limit - cur);
+      const auto rem = static_cast<std::size_t>(limit - cur);
       if (rem >= 16) {
         cur +=
             hosq::detail::string_codec::find_plain_prefix_simd<true>(cur, rem);
@@ -5633,23 +5636,11 @@ inline constexpr bool is_direct_bool_pipe =
 
 template <class Pipe>
 struct IsDirectPipe {
-  static consteval auto check() -> bool {
-    if constexpr (detail::TypedNumScalarPipeInfo<Pipe, true>::value) {
-      return true;
-    } else if constexpr (detail::IsOwnedTypedStringPipeline<Pipe>::value) {
-      return true;
-    } else if constexpr (is_direct_bool_pipe<Pipe>) {
-      return true;
-    } else if constexpr (IsDirectContainerPipe<Pipe>::value) {
-      return true;
-    } else if constexpr (IsDirectObjectPipe<Pipe>::value) {
-      return true;
-    } else {
-      return false;
-    }
-  }
-
-  static constexpr bool value = check();
+  static constexpr bool value =
+      detail::TypedNumScalarPipeInfo<Pipe, true>::value ||
+      detail::IsOwnedTypedStringPipeline<Pipe>::value ||
+      is_direct_bool_pipe<Pipe> || IsDirectContainerPipe<Pipe>::value ||
+      IsDirectObjectPipe<Pipe>::value;
 };
 
 template <class Entry>
@@ -5695,17 +5686,17 @@ struct IsDirectObject {
 
 template <std::size_t MaxDepth>
 struct DirectJsonParser {
-  const char* p;
-  const char* const end;
+  const char* p{};
+  const char* end{};
 
   HOSQ_ALWAYS_INLINE void skip_ws() noexcept {
     while (p < end) {
-      const unsigned char c = static_cast<unsigned char>(*p);
+      const auto c = static_cast<unsigned char>(*p);
       if (c > ' ') [[likely]]
         break;
       if (c == ' ') {
         while (end - p >= 4) {
-          std::uint32_t w;
+          std::uint32_t w = 0;
           std::memcpy(&w, p, 4);
           if (w != 0x20202020u) break;
           p += 4;
@@ -5726,7 +5717,7 @@ struct DirectJsonParser {
     if (p >= end || *p != '"') return false;
     ++p;
     const char* const start = p;
-    const std::size_t rem = static_cast<std::size_t>(end - p);
+    const auto rem = static_cast<std::size_t>(end - p);
     if (rem >= 16) {
       p += ::hosq::detail::string_codec::find_plain_prefix_simd<true>(p, rem);
       if (p < end && *p == '"') [[likely]] {
@@ -5831,7 +5822,7 @@ struct DirectJsonParser {
   HOSQ_ALWAYS_INLINE auto parse_float(T& out) noexcept -> bool {
     if (p >= end) return false;
     if constexpr (std::same_as<T, double>) {
-      static constexpr double kPow10[16] = {
+      static constexpr std::array<double, 16> kPow10 = {
           1e0, 1e1, 1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
           1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
       };
@@ -6170,8 +6161,8 @@ struct DirectJsonParser {
     skip_ws();
     auto tup = ::hosq::detail::as_tuple(obj);
     constexpr std::size_t kCount = std::tuple_size_v<decltype(tup)>;
-    constexpr std::uint64_t required_mask = [&]<std::size_t... I>(
-                                                std::index_sequence<I...>) {
+    constexpr std::uint64_t required_mask =
+        [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
       std::uint64_t m = 0;
       ((m |=
         (::hosq::detail::IsOmitAbsentField<
@@ -6191,7 +6182,7 @@ struct DirectJsonParser {
     std::uint64_t seen = 0;
     bool ordered_ok = true;
     const char* resume_p = p;
-    [&]<std::size_t... I>(std::index_sequence<I...>) {
+    [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
       auto step_ordered = [&]<std::size_t Idx>() -> bool {
         auto& entry = std::get<Idx>(tup);
         using Raw = std::remove_cvref_t<decltype(entry)>;
@@ -6265,7 +6256,7 @@ struct DirectJsonParser {
 
       bool matched = false;
       bool field_ok = false;
-      [&]<std::size_t... I>(std::index_sequence<I...>) {
+      [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
         auto try_one = [&]<std::size_t Idx>() -> bool {
           auto& entry = std::get<Idx>(tup);
           using Raw = std::remove_cvref_t<decltype(entry)>;

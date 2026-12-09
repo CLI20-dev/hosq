@@ -849,9 +849,8 @@ struct IsFastStorage {
     if constexpr (std::same_as<U, std::nullptr_t> || std::same_as<U, bool> ||
                   std::same_as<U, std::string> ||
                   std::same_as<U, std::string_view> || std::same_as<U, float> ||
-                  std::same_as<U, double>) {
-      return true;
-    } else if constexpr (std::integral<U> && sizeof(U) <= 8) {
+                  std::same_as<U, double> ||
+                  (std::integral<U> && sizeof(U) <= 8)) {
       return true;
     } else if constexpr (::hosq::detail::is_specialization_v<U, std::optional>) {
       return IsFastStorage<typename U::value_type>::value;
@@ -1083,7 +1082,7 @@ struct FastBuf {
 
 template <std::size_t MaxDepth>
 struct FastEmitter {
-  FastBuf& buf;
+  FastBuf buf;
 
   template <class T>
   static consteval auto avg_storage_size() noexcept -> std::size_t {
@@ -1520,14 +1519,15 @@ inline auto CompactWriter<MaxDepth>::try_encode_document(const T& value)
 #else
     output_.resize(initial);
 #endif
-    fast_doc_detail::FastBuf buf{&output_, output_.data(),
-                                 output_.data() + output_.size()};
-    fast_doc_detail::FastEmitter<MaxDepth> emitter{buf};
+    fast_doc_detail::FastEmitter<MaxDepth> emitter{
+        .buf = {.out = &output_,
+                .cur = output_.data(),
+                .end = output_.data() + output_.size()}};
     if (!emitter.emit_object(value, 0)) [[unlikely]] {
       output_.clear();
       return false;
     }
-    output_.resize(static_cast<std::size_t>(buf.cur - output_.data()));
+    output_.resize(static_cast<std::size_t>(emitter.buf.cur - output_.data()));
     root_written_ = true;
     finished_ = true;
     return true;

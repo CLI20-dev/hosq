@@ -997,8 +997,7 @@ inline auto Writer<MaxDepth, MaxOutput>::try_write_string_mapping(
         detail::store_be(cur, static_cast<std::uint32_t>(n));
         cur += 4;
       }
-      if (n != 0) std::memcpy(cur, s.data(), n);
-      return cur + n;
+      return std::ranges::copy(s, cur).out;
     };
     const std::size_t start = this->output_.size();
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
@@ -1102,9 +1101,8 @@ struct IsFastStorage {
     if constexpr (std::same_as<U, std::nullptr_t> || std::same_as<U, bool> ||
                   std::same_as<U, std::string> ||
                   std::same_as<U, std::string_view> || std::same_as<U, float> ||
-                  std::same_as<U, double>) {
-      return true;
-    } else if constexpr (std::integral<U> && sizeof(U) <= 8) {
+                  std::same_as<U, double> ||
+                  (std::integral<U> && sizeof(U) <= 8)) {
       return true;
     } else if constexpr (::hosq::detail::is_specialization_v<U, std::optional>) {
       return IsFastStorage<typename U::value_type>::value;
@@ -1195,7 +1193,7 @@ struct FastBuf {
 
 template <std::size_t MaxDepth, std::size_t MaxOutput>
 struct FastEmitter {
-  FastBuf& buf;
+  FastBuf buf;
   using W = Writer<MaxDepth, MaxOutput>;
 
   template <class T>
@@ -1517,15 +1515,16 @@ inline auto Writer<MaxDepth, MaxOutput>::try_encode_document(const T& value)
 #else
     this->output_.resize(initial);
 #endif
-    fast_doc_detail::FastBuf buf{&this->output_, this->output_.data(),
-                                 this->output_.data() + this->output_.size()};
-    fast_doc_detail::FastEmitter<MaxDepth, MaxOutput> emitter{buf};
+    fast_doc_detail::FastEmitter<MaxDepth, MaxOutput> emitter{
+        .buf = {.out = &this->output_,
+                .cur = this->output_.data(),
+                .end = this->output_.data() + this->output_.size()}};
     if (!emitter.emit_object(value, 0)) [[unlikely]] {
       this->output_.clear();
       return false;
     }
     this->output_.resize(
-        static_cast<std::size_t>(buf.cur - this->output_.data()));
+        static_cast<std::size_t>(emitter.buf.cur - this->output_.data()));
     root_ = true;
     return true;
   }

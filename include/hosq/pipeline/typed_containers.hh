@@ -222,7 +222,7 @@ struct LazyScalarKeyIndex {
   };
 
   Mode mode = Mode::linear;
-  std::array<std::uint16_t, kInlineSize> inline_buckets;
+  std::array<std::uint16_t, kInlineSize> inline_buckets{};
   std::vector<std::size_t> buckets;
 
   template <class Key, class GetKey>
@@ -230,17 +230,17 @@ struct LazyScalarKeyIndex {
       -> ProbeResult {
     if (mode == Mode::linear) {
       for (std::size_t i = 0; i < count; ++i) {
-        if (get_key(i) == key) return {true, 0};
+        if (get_key(i) == key) return {.found = true, .slot = 0};
       }
-      return {false, 0};
+      return {.found = false, .slot = 0};
     }
     if (mode == Mode::inline_table) {
       constexpr std::size_t mask = kInlineSize - 1;
       std::size_t slot = hash_scalar_key(key) & mask;
       while (true) {
         const std::uint16_t idx = inline_buckets[slot];
-        if (idx == kInlineAbsent) return {false, slot};
-        if (get_key(idx) == key) return {true, slot};
+        if (idx == kInlineAbsent) return {.found = false, .slot = slot};
+        if (get_key(idx) == key) return {.found = true, .slot = slot};
         slot = (slot + 1) & mask;
       }
     }
@@ -248,8 +248,8 @@ struct LazyScalarKeyIndex {
     std::size_t slot = hash_scalar_key(key) & mask;
     while (true) {
       const std::size_t idx = buckets[slot];
-      if (idx == kAbsent) return {false, slot};
-      if (get_key(idx) == key) return {true, slot};
+      if (idx == kAbsent) return {.found = false, .slot = slot};
+      if (get_key(idx) == key) return {.found = true, .slot = slot};
       slot = (slot + 1) & mask;
     }
   }
@@ -343,7 +343,7 @@ auto duplicate_key_index(const Keys& keys) -> std::optional<std::size_t> {
     if (n <= LazyScalarKeyIndex::kInlineMaxEntries) {
       const std::size_t table_size = std::bit_ceil(n * 2);
       const std::size_t mask = table_size - 1;
-      std::array<std::uint16_t, LazyScalarKeyIndex::kInlineSize> table;
+      std::array<std::uint16_t, LazyScalarKeyIndex::kInlineSize> table{};
       std::memset(table.data(), 0xff, table_size * sizeof(std::uint16_t));
       for (std::size_t k = 0; k < i; ++k) {
         std::size_t slot = hash_scalar_key(keys[k]) & mask;
