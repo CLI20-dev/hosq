@@ -11,7 +11,7 @@ import shutil
 from html import escape
 from pathlib import Path
 
-from report import LABELS, REFERENCES, UNITS, supported
+from report import REFERENCES, UNITS, labels_for, supported
 
 BENCH = Path(__file__).resolve().parent
 SITE = BENCH.parent / "docs" / "benchmarks"
@@ -40,7 +40,8 @@ CASES = {**SCHEMAS, **REAL_JSON, **PROFILES}
 FORMATS = {"json": "JSON", "toml": "TOML", "yaml": "YAML", "msgpack": "MessagePack",
            "cbor": "CBOR", "bson": "BSON", "flexbuffers": "FlexBuffers"}
 NAMES = {"hosq": "HOSQ typed", "hosq-dom": "HOSQ DOM", "glaze": "Glaze typed",
-         "glaze-generic": "Glaze generic", "reference": "Per-format library", "yyjson": "yyjson"}
+         "glaze-generic": "Glaze generic", "reference": "Per-format library", "yyjson": "yyjson",
+         "yyjson-typed": "yyjson + C++"}
 READ_TYPES = {"hosq": "HosqDocument", "hosq-dom": "hosq::Dom", "glaze": "GlazeDocument",
               "glaze-generic": "glz::generic_u64", "yyjson": "yyjson_doc"}
 WRITE_TYPES = {**READ_TYPES, "hosq": "HosqDoc", "glaze": "PlainDoc", "reference": "PlainDoc"}
@@ -154,7 +155,7 @@ def catalog(conditions, seeds, reps, min_time):
                 ("method", "Measurement method"), ("reproduce", "Reproduce the run"), ("other", "Other benchmarks")])
 
 
-def chart(values):
+def chart(values, labels):
     # Map all series onto one log axis, leaving headroom for markers at each end.
     logs = [math.log10(x) for x in values.values()]
     lo, hi = min(logs) - .075, max(logs) + .075
@@ -168,20 +169,20 @@ def chart(values):
         ticks = ticks[::2]
     grid = "".join(f'<i class="gridline" style="left:{position(t)}"></i>' for t in ticks)
     axis = "".join(f'<span style="left:{position(t)}">{t:,g}</span>' for t in ticks)
-    legend = "".join(f'<span><i class="dot {lib}"></i>{name}</span>' for lib, name in NAMES.items())
+    legend = "".join(f'<span><i class="dot {lib}"></i>{name}</span>' for lib, name in NAMES.items() if lib in labels)
     groups = []
     for fmt, name in FORMATS.items():
         if not any(key == fmt for key, _ in values):
             continue
         markers = []
         precision = time_precision(values, fmt)
-        for idx, label in enumerate(LABELS):
+        for idx, label in enumerate(labels):
             lib = REFERENCES[fmt] if label == "reference" else label
             if (fmt, lib) in values:
                 value = values[fmt, lib]
                 hint = f"{name} · {library_name(lib) if label == 'reference' else NAMES[label]} · {value:,.{precision}f} µs"
                 markers.append(f'<i title="{hint}" class="dot {label}" '
-                               f'style="left:{position(value)};top:{10 + idx * 15}%"></i>')
+                               f'style="left:{position(value)};top:{10 + idx * 80 / (len(labels) - 1)}%"></i>')
         groups.append(f'<div class="format-name"><strong>{name}</strong>'
                       f'<small><i class="dot reference"></i>{library_name(REFERENCES[fmt])}</small></div>'
                       f'<div class="plot-track">{grid}{"".join(markers)}</div>')
@@ -264,14 +265,21 @@ def result(case, op, rows, conditions, sizes):
     if schema:
         plain = "".join(part.title() for part in case.split("-"))
         models.update(hosq=plain + "Fields", glaze=plain)
+        models["yyjson-typed"] = plain
     source_dir = "workloads" if schema else "cases"
     case_notes = ""
     if case == "translation-map":
         case_notes = "<p>Each dictionary key is a string. HOSQ stores key/value pairs in <code>hosq::MappingValue</code>, and the Glaze model uses <code>std::map&lt;std::string, std::string&gt;</code>. Read time includes constructing those containers.</p>"
     elif case == "station-window":
         case_notes = "<p>The typed models own two integer vectors and one double vector. For CBOR, the Glaze writer exposes the same vector-backed data through a range that emits ordinary CBOR arrays.</p>"
+    if case in REAL_JSON and op == "read":
+        case_notes = (f'<p><strong>yyjson + C++</strong> includes parsing, copying all fields into the same '
+                      f'owning C++ model as Glaze typed and freeing both results. The yyjson column measures '
+                      f'only the immutable DOM, including its release. <a href="{REPO}/blob/dev/bench/workloads/yyjson_typed.hh">Extraction code</a></p>')
     headers = []
-    for label, name in NAMES.items():
+    labels = labels_for(case, f"{op}-fresh")
+    for label in labels:
+        name = NAMES[label]
         model = models.get(label)
         if op == "write" and (not schema or case == "station-window") and label == "glaze":
             name += "<small>type by format</small>"
@@ -284,7 +292,7 @@ def result(case, op, rows, conditions, sizes):
         fastest = min(value for (key, _), value in values.items() if key == fmt)
         precision = time_precision(values, fmt)
         cells = []
-        for label in LABELS:
+        for label in labels:
             lib = REFERENCES[fmt] if label == "reference" else label
             value = values.get((fmt, lib))
             if value is None:
@@ -321,7 +329,7 @@ def result(case, op, rows, conditions, sizes):
 {case_notes}
 <h2 id="comparison">{heading} time by format</h2>
 <figure class="chart"><figcaption>Median CPU time in µs per document · log scale · faster to the left</figcaption>
-{chart(values)}</figure>
+{chart(values, labels)}</figure>
 <h2 id="measurements">Measurements</h2><p>{note} The size under each format is the input byte count for seed 0.</p>
 <div class="table-scroll" role="region" tabindex="0" aria-label="{heading} times in microseconds per document"><table class="bench-matrix">
 <caption>Median {op} time (µs per document) · {"result types" if op == "read" else "input types"}</caption>
@@ -346,8 +354,8 @@ def yyjson_timing(op, schema):
     return f'''<h3>What the yyjson read measures</h3>
 <p>Each iteration calls <code>yyjson_read</code> with flags set to zero and frees the resulting <code>yyjson_doc</code>.
 The parser copies the input, decodes strings and numbers, and builds an immutable DOM in a contiguous array of 16-byte values.
-Reading fields from that DOM or copying them into C++ records would be additional work. The benchmark checks the record values once before timing.
-The typed readers populate C++ record fields during parsing. HOSQ DOM builds a mutable <code>hosq::Dom</code>.</p>
+The <strong>yyjson</strong> column ends at the DOM. Where shown, <strong>yyjson + C++</strong> also extracts the fields into owning records. The benchmark verifies the result before timing.
+HOSQ typed and Glaze typed populate C++ record fields during parsing. HOSQ DOM builds a mutable <code>hosq::Dom</code>.</p>
 <p><a href="{REPO}/blob/dev/bench/{"workloads/run.hh" if schema else "read/benchmark.hh"}">Read loop</a> · <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.h#L4753-L4781">yyjson value layout</a> · <a href="{REPO}/blob/dev/bench/comparison/dom.cc">Separate DOM lookup benchmarks</a></p>'''
 
 
@@ -383,7 +391,7 @@ def main():
         fields = reader.fieldnames
     expected = {(fmt, case, f"{op}-fresh", REFERENCES[fmt] if lib == "reference" else lib)
                 for case in CASES for fmt in formats_for(case) for op in ("read", "write")
-                for lib in LABELS if lib != "yyjson" or supported(fmt, lib)}
+                for lib in labels_for(case, f"{op}-fresh") if not lib.startswith("yyjson") or supported(fmt, lib)}
     keys = {(r["format"], r["case"], r["operation"], r["library"]) for r in rows}
     if keys != expected or len(keys) != len(rows) or set(CASES) != {p.parent.name for p in (BENCH / "read/json").glob("*/input.json")}:
         raise ValueError("Case or implementation coverage differs from the benchmark suite")

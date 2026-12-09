@@ -20,8 +20,14 @@ LABELS = ("hosq", "hosq-dom", "glaze", "glaze-generic", "reference", "yyjson")
 UNITS = {"ns": .001, "us": 1, "ms": 1000, "s": 1_000_000}
 
 
+def labels_for(case, mode):
+    if case in ("natural-earth", "geonames") and mode == "read-fresh":
+        return (*LABELS, "yyjson-typed")
+    return LABELS
+
+
 def supported(fmt, label):
-    if label == "yyjson":
+    if label in ("yyjson", "yyjson-typed"):
         return fmt == "json"
     if fmt == "flexbuffers":
         return label not in ("glaze", "glaze-generic")
@@ -58,7 +64,7 @@ def collect(args, cases):
                 counts[case, mode, label] += 1
             expected = {(case, mode, label): args.repetitions for case in cases[fmt]
                         for mode in ("read-fresh", "write-fresh")
-                        for label in LABELS if supported(fmt, label)}
+                        for label in labels_for(case, mode) if supported(fmt, label)}
             if counts != expected:
                 raise ValueError(f"{fmt}, seed={seed}: unexpected benchmark sample counts")
     return samples
@@ -69,19 +75,20 @@ def summarize(args, cases, samples):
     rows = []
     for case in sorted(set().union(*cases.values())):
         for mode in ("read-fresh", "write-fresh"):
+            labels = labels_for(case, mode)
             formats = [(fmt, ref) for fmt, ref in REFERENCES.items() if case in cases[fmt]]
             fig, grid = plt.subplots(len(formats), 1, figsize=(9, 3 if len(formats) == 1 else 10),
                                      layout="constrained", squeeze=False)
             axes = grid[:, 0]
             for ax, (fmt, ref) in zip(axes, formats):
                 groups = {label: [statistics.median(v) for (f, c, m, l, _), v in samples.items()
-                                  if (f, c, m, l) == (fmt, case, mode, label)] for label in LABELS}
+                                  if (f, c, m, l) == (fmt, case, mode, label)] for label in labels}
                 times = [x for group in groups.values() for x in group]
                 lo, hi = min(times), max(times)
                 lo, hi = lo * .98, hi * 1.02
                 bins = [lo * (hi / lo) ** (i / 32) for i in range(33)]
                 for color, (label, values) in zip(colors, groups.items()):
-                    if label == "yyjson" and fmt != "json":
+                    if label.startswith("yyjson") and fmt != "json":
                         continue
                     rows.append((fmt, case, mode, ref if label == "reference" else label,
                                  len(values), statistics.median(values) if values else "N/A"))
@@ -92,7 +99,7 @@ def summarize(args, cases, samples):
                 ax.grid(axis="x", alpha=.2)
             axes[-1].set_xlabel("Median CPU time per distinct input (µs/document)")
             fig.suptitle(f"{case} · {mode} · {args.seeds} seeds × {args.repetitions} repetitions")
-            axes[0].legend(handles=[Line2D([], [], color=c, label=l) for c, l in zip(colors, LABELS)],
+            axes[0].legend(handles=[Line2D([], [], color=c, label=l) for c, l in zip(colors, labels)],
                            loc="upper right", ncols=3, fontsize=8)
             fig.savefig(args.output / f"{case}-{mode}.png", dpi=140)
             plt.close(fig)

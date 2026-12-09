@@ -1,5 +1,6 @@
 #include "workloads/native/json.hh"
 
+#include <concepts>
 #include <glaze/json.hpp>
 
 #include "glaze.hh"
@@ -12,6 +13,7 @@
 #include "workloads/glaze.hh"
 #include "workloads/natural-earth.hh"
 #include "workloads/schemas.hh"
+#include "workloads/yyjson_typed.hh"
 #include "write/json/nlohmann.hh"
 #include "yyjson.hh"
 
@@ -36,6 +38,9 @@ void register_case(const std::string& name, std::optional<std::uint32_t> seed) {
   measure<GlazeModel<glz::JSON, Plain>, NativeJson>(input, name, "glaze");
   measure<GlazeModel<glz::JSON, glz::generic_u64>, NativeJson>(input, name,
                                                                "glaze-generic");
+  if constexpr (std::same_as<Plain, NaturalEarth> ||
+                std::same_as<Plain, Geonames>)
+    measure_read<yytyped::Model<Plain>>(input, name, "yyjson-typed");
   measure<YyjsonModel, NativeJson>(input, name, "yyjson");
   measure<NativeJson, NativeJson>(input, name, "nlohmann-json");
 }
