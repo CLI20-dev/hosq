@@ -3525,12 +3525,7 @@ struct DirectJsonDomParser {
   HOSQ_ALWAYS_INLINE void push_leaf(DomKind kind, std::uint8_t aux,
                                     std::uint32_t count, std::uint64_t payload) {
     const std::uint32_t next = ++node_count;
-    auto& dest = data->nodes.emplace_back();
-    dest.kind = kind;
-    dest.aux = aux;
-    dest.next_sibling = next;
-    dest.count = count;
-    dest.payload = payload;
+    data->nodes.emplace_back(kind, aux, next, count, payload);
   }
 
   // The DOM arena has 16 padding bytes, including at the last string.
@@ -3543,40 +3538,25 @@ struct DirectJsonDomParser {
 
   HOSQ_ALWAYS_INLINE auto parse_string(char*& cur, std::uint32_t& out_off,
                                        std::uint32_t& out_len) -> bool {
-    // Caller verified *cur == '"'.
-    char* const start = ++cur;
-    std::uint8_t hint = 0;
-    out_off = static_cast<std::uint32_t>(start - base);
-    const std::size_t first16 = find_special_16(start);
-    if (first16 < 16) [[likely]] {
-      char* q = start + first16;
-      if (*q == '"') [[likely]] {
-        out_len = static_cast<std::uint32_t>(first16);
-        cur = q + 1;
-        push_leaf(DomKind::String, ::hosq::detail::kDomPlainJsonString, out_len,
-                  out_off);
-        return true;
-      }
-      if (!finish_string_in_place(start, q, end, out_len, cur, hint))
-          [[unlikely]]
-        return false;
-      push_leaf(DomKind::String, hint, out_len, out_off);
-      return true;
+    char* const start = cur + 1;
+    // Keep the short ASCII path and escaped strings on a single node insertion.
+    auto plain = find_special_16(start);
+    if (plain == 16) {
+      plain += ::hosq::detail::string_codec::find_plain_prefix_simd<false>(
+          start + 16, static_cast<std::size_t>(end - (start + 16)));
     }
-    const std::size_t plain =
-        16 + ::hosq::detail::string_codec::find_plain_prefix_simd<false>(
-                 start + 16, static_cast<std::size_t>(end - (start + 16)));
     char* q = start + plain;
-    if (*q == '"') [[likely]] {
-      out_len = static_cast<std::uint32_t>(plain);
+    std::uint8_t hint = ::hosq::detail::kDomPlainJsonString;
+    auto len = static_cast<std::uint32_t>(plain);
+    if (*q == '"') {
       cur = q + 1;
-      push_leaf(DomKind::String, ::hosq::detail::kDomPlainJsonString, out_len,
-                out_off);
-      return true;
+    } else {
+      hint = 0;
+      if (!finish_string_in_place(start, q, end, len, cur, hint)) return false;
     }
-    if (!finish_string_in_place(start, q, end, out_len, cur, hint)) [[unlikely]]
-      return false;
-    push_leaf(DomKind::String, hint, out_len, out_off);
+    out_off = static_cast<std::uint32_t>(start - base);
+    out_len = len;
+    push_leaf(DomKind::String, hint, len, out_off);
     return true;
   }
 
@@ -3760,7 +3740,7 @@ struct DirectJsonDomParser {
     constexpr auto none = ::hosq::detail::kDomNullIdx;
     char* cur = skip_ws_ptr(cur_io);
     std::uint32_t current = node_count++;
-    data->nodes.emplace_back().kind = DomKind::Array;
+    data->nodes.emplace_back(DomKind::Array);
     std::uint32_t count = 0;
     std::uint32_t last = none;
     for (;;) {
@@ -3772,9 +3752,7 @@ struct DirectJsonDomParser {
           // While an array is open its sibling link points to its parent.
           // Indices survive vector growth. Closing restores the normal links.
           data->nodes[current].count = count;
-          auto& child = data->nodes.emplace_back();
-          child.kind = DomKind::Array;
-          child.next_sibling = current;
+          data->nodes.emplace_back(DomKind::Array, std::uint8_t{}, current);
           current = node_count++;
           count = 0;
           cur = skip_ws_ptr(cur + 1);
@@ -3924,7 +3902,7 @@ struct DirectJsonDomParser {
   auto parse_object(char*& cur_io, std::size_t depth) -> bool {
     char* cur = skip_ws_ptr(cur_io);
     const std::uint32_t container_idx = node_count++;
-    data->nodes.emplace_back().kind = DomKind::Object;
+    data->nodes.emplace_back(DomKind::Object);
     if (*cur == '}') {
       cur_io = cur + 1;
       data->nodes[container_idx].count = 0;

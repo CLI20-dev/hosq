@@ -1210,7 +1210,8 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
         return true;
       case DomKind::Uint64:
         buf.ensure(24);
-        buf.cur = ::hosq::detail::decimal_integer::write(buf.cur, n.payload);
+        buf.cur = ::hosq::detail::decimal_integer::write(
+            buf.cur, static_cast<std::uint64_t>(n.payload));
         return true;
       case DomKind::Double:
         buf.ensure(32);

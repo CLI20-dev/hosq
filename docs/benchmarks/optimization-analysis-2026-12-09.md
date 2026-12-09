@@ -1,5 +1,7 @@
 # Optimization and Trade-Off Analysis (ARM64 & x86_64)
 
+> These measurements predate the change from 24 to 20 bytes per mutable DOM node. The new layout stores the 64-bit payload as two 32-bit words and preserves the full sibling index, count, and type metadata.
+
 Measured on 2026-12-09:
 - **ARM64**: Apple Silicon (macOS arm64, Clang 21.1.8, `-O3 -DNDEBUG`)
 - **x86_64**: Linux x86_64 (16 cores, Clang, `-O3 -DNDEBUG`)

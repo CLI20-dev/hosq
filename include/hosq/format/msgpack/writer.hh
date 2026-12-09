@@ -858,7 +858,7 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
         return true;
       }
       case DomKind::Uint64:
-        p += encode_int9(p, n.payload);
+        p += encode_int9(p, static_cast<std::uint64_t>(n.payload));
         return true;
       case DomKind::Double:
         *p++ = static_cast<char>(0xcb);

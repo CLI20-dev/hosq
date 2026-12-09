@@ -530,6 +530,28 @@ TEST(GenericDom, JsonIntegerAccumulationBoundaries) {
   EXPECT_EQ(dom[8].as<Double>(), 1.0);
 }
 
+TEST(GenericDom, FullWidthPayloadsSurviveGrowthAndMutation) {
+  Dom doc = Dom::array();
+  for (int i = 0; i < 32; ++i) {
+    doc.push_back(UINT64_MAX);
+    doc.push_back(INT64_MIN);
+    doc.push_back(-0x1.23456789abcdep+30);
+  }
+  ASSERT_TRUE(doc.erase(0));
+  doc.push_back(UINT64_MAX);
+  Dom copy(doc.view());
+  for (std::size_t i = 0; i < copy.size(); i += 3) {
+    EXPECT_EQ(copy[i].as<Int64>(), INT64_MIN);
+    EXPECT_EQ(copy[i + 1].as<Double>(), -0x1.23456789abcdep+30);
+    const auto value = copy[i + 2].view();
+    EXPECT_EQ(value, UINT64_MAX);
+    EXPECT_TRUE(value.is<std::uint64_t>());
+    EXPECT_FALSE(value.as<std::int64_t>().has_value());
+  }
+  expect_cross_format_roundtrip<msgpack::Writer<>, msgpack::Reader<>>(copy);
+  expect_cross_format_roundtrip<cbor::Writer<>, cbor::Reader<>>(copy);
+}
+
 TEST(GenericDom, JsonFractionLengthsAndArrayBoundaries) {
   struct Numbers {
     Entry<Key<"rows">, types::Array<types::Array<types::Float64>>> rows;
