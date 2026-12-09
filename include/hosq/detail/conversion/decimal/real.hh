@@ -72,6 +72,29 @@ HOSQ_ALWAYS_INLINE auto write_significand(char* out, std::uint64_t value)
   return out;
 }
 
+// Write a non-negative fixed-point magnitude below 10000. Keep one
+// digit after the decimal point even for a whole-valued real.
+HOSQ_ALWAYS_INLINE auto write_millionths(char* first, std::uint64_t rounded)
+    -> char* {
+  const auto whole = static_cast<unsigned>(rounded / 1000000);
+  const auto part = static_cast<unsigned>(rounded % 1000000);
+  const auto* pairs = ::hosq::detail::decimal_digit_pairs.data();
+  if (whole >= 100) {
+    const auto top = whole / 100;
+    const auto skip = static_cast<unsigned>(top < 10);
+    std::memcpy(first, pairs + top * std::size_t{2} + skip, 2);
+    first += 2 - skip;
+  }
+  const auto skip = static_cast<unsigned>(whole < 10);
+  std::memcpy(first, pairs + (whole % 100) * std::size_t{2} + skip, 2);
+  first += 2 - skip;
+  *first++ = '.';
+  std::memcpy(first, pairs + (part / 10000) * std::size_t{2}, 2);
+  auto* end = write_4_digits(first + 2, part % 10000);
+  while (end > first + 1 && end[-1] == '0') --end;
+  return end;
+}
+
 // Called for non-integral binary64 values. In this range fixed notation is
 // shortest (or tied for shortest). The necessary normalized powers of ten
 // have an exact 64-bit significand, so one wide multiply suffices.
@@ -92,6 +115,23 @@ HOSQ_ALWAYS_INLINE auto try_write_fraction(char* first, char* last, Float value)
     const auto fraction = bits & (hidden_bit - 1);
     if (fraction == 0) return nullptr;  // Asymmetric interval at a power of two.
     const int exponent = static_cast<int>(magnitude >> 52) - 1023 - 52;
+    // Test the nearest millionth in integer arithmetic. In this range
+    // adjacent grid points are more than one ULP apart. A successful
+    // candidate is therefore shortest once trailing zeros are removed.
+    // 10^6 = 2^6 * 15625, so half an ULP scales to 15625/2 units.
+    if (magnitude < std::bit_cast<std::uint64_t>(Float{10000})) {
+      const auto shift6 = static_cast<unsigned>(-exponent - 6);
+      const auto scaled =
+          static_cast<__uint128_t>(hidden_bit | fraction) * 15625;
+      const auto rounded = static_cast<std::uint64_t>(
+          (scaled + (std::uint64_t{1} << (shift6 - 1))) >> shift6);
+      const auto residual =
+          static_cast<std::uint64_t>(scaled) - (rounded << shift6);
+      if (residual + 7812 <= 15624) {
+        if (bits >> 63) *first++ = '-';
+        return write_millionths(first, rounded);
+      }
+    }
     const int k = (exponent * 315653) >> 20;  // floor(log10(2^exponent))
     const int shift = exponent + ((-k * 217707) >> 16);
     static constexpr auto powers = []() -> auto {

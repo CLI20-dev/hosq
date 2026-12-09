@@ -329,11 +329,12 @@ template <bool PlainText = false>
   return i;
 }
 
-// Copy validated, unescaped text into the writer's unpublished window.
-// Returns a character-aligned prefix on failure. The caller resumes with the
-// ordinary encoder; a late quote does not replay the complete string.
-// Input is at least 128 bytes and the destination does not overlap it.
-inline auto copy_plain_utf8_prefix(std::string_view input, char* out) noexcept
+// Validate unescaped text, optionally copying it into the writer's window.
+// Return a character-aligned prefix so the caller can resume at the
+// first block with an escape, a control byte, or malformed UTF-8.
+// Input is at least 128 bytes. An output buffer must not overlap it.
+template <bool Copy>
+inline auto plain_utf8_prefix(std::string_view input, char* out) noexcept
     -> std::size_t {
   using V = uint8x16_t;
   const auto* const d = ::hosq::detail::byte_data(input.data());
@@ -406,7 +407,7 @@ inline auto copy_plain_utf8_prefix(std::string_view input, char* out) noexcept
     check_structure(x, p1, p2, p3);
     error = vorrq_u8(error, vcltq_u8(x, vdupq_n_u8(32)));
     test_next(classify(x), nx);
-    vst1q_u8(::hosq::detail::byte_data(out + (at - d)), x);
+    if constexpr (Copy) vst1q_u8(::hosq::detail::byte_data(out + (at - d)), x);
   };
   // Even if a malformed lead is followed by ASCII instead of its required
   // continuation, the replay must include that lead; inspecting only *at
@@ -429,7 +430,7 @@ inline auto copy_plain_utf8_prefix(std::string_view input, char* out) noexcept
     const auto take = [&](std::size_t off, V x) -> auto {
       auto at = p + off;
       check_structure(x, vld1q_u8(at - 1), vld1q_u8(at - 2), vld1q_u8(at - 3));
-      vst1q_u8(::hosq::detail::byte_data(out + (at - d)), x);
+      if constexpr (Copy) vst1q_u8(::hosq::detail::byte_data(out + (at - d)), x);
       return classify(x);
     };
     V s0 = take(0, x0), s1 = take(16, x1), s2 = take(32, x2), s3 = take(48, x3);
@@ -456,6 +457,11 @@ inline auto copy_plain_utf8_prefix(std::string_view input, char* out) noexcept
   const bool truncated = end[-1] >= 192 || end[-2] >= 224 || end[-3] >= 240;
   return truncated || vmaxvq_u8(vorrq_u8(error, extra)) ? restart(p)
                                                         : input.size();
+}
+
+inline auto copy_plain_utf8_prefix(std::string_view input, char* out) noexcept
+    -> std::size_t {
+  return plain_utf8_prefix<true>(input, out);
 }
 
 inline auto valid_binary_owned_utf8(std::string_view input) -> bool;

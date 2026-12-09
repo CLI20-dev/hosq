@@ -30,6 +30,7 @@
 #include "hosq/format/toml/writer.hh"
 #include "hosq/format/yaml/reader.hh"
 #include "hosq/format/yaml/writer.hh"
+#include "hosq/hosq.hh"
 #include "hosq/pipeline.hh"
 #include "hosq/pipeline/dom.hh"
 #include "hosq/pipeline/encode.hh"
@@ -480,6 +481,140 @@ TEST(GenericDom, MutableDomBuildFromScratch) {
   Dom nil = Dom::null();
   EXPECT_TRUE(nil.is<Null>());
   EXPECT_FALSE(nil.empty());
+}
+
+TEST(GenericDom, NestedJsonArraysRetainSiblingAndAppendLinks) {
+  // Grow the node vector while several arrays are still open.
+  std::string input = R"([[],[1,[[],[)";
+  for (int i = 0; i < 256; ++i) input += "0,";
+  input += R"(2],3],4], {"items":[[],[5]]},6])";
+  Dom fast;
+  Dom reference;
+  ASSERT_FALSE(hosq::parse<json::FastReader<>>(fast, input));
+  ASSERT_FALSE(hosq::parse<json::SimpleReader>(reference, input));
+  ASSERT_EQ(fast, reference);
+  fast[0].push_back(7);
+  fast[1][1][1].push_back(8);
+  fast[2]["items"].push_back(9);
+  reference[0].push_back(7);
+  reference[1][1][1].push_back(8);
+  reference[2]["items"].push_back(9);
+  EXPECT_EQ(fast, reference);
+}
+
+TEST(GenericDom, JsonArrayDelimitersAndDepth) {
+  for (const auto* input : {"[[1],]", "[[1,]]", "[[,]]", "[[] []]", "[[1]"}) {
+    Dom dom;
+    EXPECT_TRUE(hosq::parse<json::FastReader<>>(dom, input)) << input;
+  }
+  Elem<decode::dom_with_depth<3> | store::assign, encode::dom> elem;
+  ASSERT_FALSE(decode_into<json::FastReader<>>(elem, "[[[]],[[1]],[]]"));
+}
+
+TEST(GenericDom, JsonIntegerAccumulationBoundaries) {
+  constexpr std::string_view input =
+      "[-9223372036854775808,9223372036854775807,9223372036854775808,"
+      "9999999999999999999,10000000000000000000,18446744073709551615,"
+      "18446744073709551616e0,123456789012345678901234567890e0,"
+      "1000000000000000000e-18]";
+  Dom dom;
+  ASSERT_FALSE(hosq::parse<json::FastReader<>>(dom, input));
+  EXPECT_EQ(dom[0].as<Int64>(), INT64_MIN);
+  EXPECT_EQ(dom[1].as<Int64>(), INT64_MAX);
+  EXPECT_EQ(dom[2].as<Uint64>(), 9223372036854775808ULL);
+  EXPECT_EQ(dom[3].as<Uint64>(), 9999999999999999999ULL);
+  EXPECT_EQ(dom[4].as<Uint64>(), 10000000000000000000ULL);
+  EXPECT_EQ(dom[5].as<Uint64>(), UINT64_MAX);
+  EXPECT_EQ(dom[6].as<Double>(), 0x1p64);
+  EXPECT_EQ(dom[7].as<Double>(), 1.2345678901234568e29);
+  EXPECT_EQ(dom[8].as<Double>(), 1.0);
+}
+
+TEST(GenericDom, JsonFractionLengthsAndArrayBoundaries) {
+  struct Numbers {
+    Entry<Key<"rows">, types::Array<types::Array<types::Float64>>> rows;
+  };
+
+  constexpr std::string_view input =
+      R"({"rows":[[],[0.1],[12.34,-0.005],[1.0001,0.00001,123.456789,)"
+      R"(0.1234567,1234567.12345678,0.123456789,1.23e-4,0.125]]})";
+  Numbers typed;
+  Numbers reference;
+  Dom dom;
+  ASSERT_FALSE(hosq::parse<json::SimpleReader>(reference, input));
+  ASSERT_FALSE(hosq::parse<json::FastReader<>>(typed, input));
+  ASSERT_FALSE(hosq::parse<json::FastReader<>>(dom, input));
+  ASSERT_EQ(*typed.rows, *reference.rows);
+  for (std::size_t i = 0; i < reference.rows->size(); ++i) {
+    const auto& row = (*reference.rows)[i];
+    for (std::size_t j = 0; j < row.size(); ++j) {
+      EXPECT_EQ(dom["rows"][i][j].as<Double>(), row[j]);
+    }
+  }
+}
+
+TEST(GenericDom, JsonDecimalRoundTripAndMutation) {
+  constexpr std::string_view input =
+      R"([0.00001,-0.0,0.001,-0.001001,1.0,1.20,12.3456,-123.45678,)"
+      R"(1000.000000,4293.999999,4294.999999,1.2345678,12.3456e-4])";
+  Dom fast;
+  Dom reference;
+  ASSERT_FALSE(hosq::parse<json::FastReader<>>(fast, input));
+  ASSERT_FALSE(hosq::parse<json::SimpleReader>(reference, input));
+  Dom copy(fast.view());
+  std::string expected;
+  std::string actual;
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(reference, expected));
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(copy, actual));
+  EXPECT_EQ(actual, expected);
+  copy[6] = -23.875;
+  std::string changed;
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(Dom(copy[6].view()), changed));
+  EXPECT_EQ(changed, "-23.875");
+}
+
+TEST(GenericDom, JsonControlAndUtf8Boundaries) {
+  Dom dom;
+  ASSERT_FALSE(hosq::parse<json::FastReader<>>(
+      dom, "[\"a\x7f\",\"\\t\x7f\",\"東 京\",\"0123456789abcdef\x7f\"]"));
+  std::string out;
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(dom, out));
+  EXPECT_EQ(out, R"(["a\u007f","\t\u007f","東 京","0123456789abcdef\u007f"])");
+  Dom invalid;
+  EXPECT_TRUE(hosq::parse<json::FastReader<>>(invalid, "[\"\xc3\x28\"]"));
+}
+
+TEST(GenericDom, Utf8AcrossJsonBlockBoundaries) {
+  for (std::size_t offset = 12; offset <= 195; ++offset) {
+    const auto prefix = std::string("東京") + std::string(offset - 6, 'x');
+    const auto suffix = std::string(160, 'y');
+    const auto text = prefix + "🌏" + suffix;
+    Dom valid;
+    ASSERT_FALSE(hosq::parse<json::FastReader<>>(valid, "[\"" + text + "\"]"));
+    EXPECT_EQ(valid[0].as<String>(), text);
+    for (const auto* invalid : {"\xc3\x28", "\xe0\x80\x80", "\xed\xa0\x80",
+                                "\xf4\x90\x80\x80", "\xf0\x9f\x8c", "\x80"}) {
+      Dom rejected;
+      EXPECT_TRUE(hosq::parse<json::FastReader<>>(
+          rejected, "[\"" + prefix + invalid + suffix + "\"]"))
+          << offset;
+    }
+  }
+}
+
+TEST(GenericDom, JsonStringEscapingAfterCopyAndMutation) {
+  Dom dom;
+  ASSERT_FALSE(hosq::parse<json::FastReader<>>(
+      dom,
+      R"({"short":"hello","long":"0123456789abcdefghi","escaped":"a\\b","x\"y":"\u007f"})"));
+  Dom copy(dom.view());
+  copy["short"] = "a\nb";
+  copy["long"] = "quote\"";
+  std::string out;
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(copy, out));
+  EXPECT_EQ(
+      out,
+      R"({"short":"a\nb","long":"quote\"","escaped":"a\\b","x\"y":"\u007f"})");
 }
 
 TEST(GenericDom, MutableDomReadModifyWriteAcrossFormats) {
