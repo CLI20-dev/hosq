@@ -832,33 +832,23 @@ inline auto Writer<MaxDepth, MaxOutput>::try_write_string_mapping(
     if (!before_value()) return true;
     flush();
     const std::size_t start = this->output_.size();
+    auto emit = [&](char* data, std::size_t) noexcept -> std::size_t {
+      char* cur = data + start;
+      cur += encode_head(cur, 5, entries.size());
+      for (const auto& [k, v] : entries) {
+        cur += encode_head(cur, 3, k.size());
+        cur = std::ranges::copy(k, cur).out;
+        cur += encode_head(cur, 3, v.size());
+        cur = std::ranges::copy(v, cur).out;
+      }
+      return static_cast<std::size_t>(cur - data);
+    };
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
-    this->output_.resize_and_overwrite(
-        start + bytes, [&](char* data, std::size_t) noexcept -> std::size_t {
-          char* cur = data + start;
-          cur += encode_head(cur, 5, entries.size());
-          for (const auto& [k, v] : entries) {
-            cur += encode_head(cur, 3, k.size());
-            if (!k.empty()) std::memcpy(cur, k.data(), k.size());
-            cur += k.size();
-            cur += encode_head(cur, 3, v.size());
-            if (!v.empty()) std::memcpy(cur, v.data(), v.size());
-            cur += v.size();
-          }
-          return static_cast<std::size_t>(cur - data);
-        });
+    this->output_.resize_and_overwrite(start + bytes, emit);
 #else
     this->output_.resize(start + bytes);
-    char* cur = this->output_.data() + start;
-    cur += encode_head(cur, 5, entries.size());
-    for (const auto& [k, v] : entries) {
-      cur += encode_head(cur, 3, k.size());
-      cur = std::ranges::copy(k, cur).out;
-      cur += encode_head(cur, 3, v.size());
-      cur = std::ranges::copy(v, cur).out;
-    }
-    this->output_.resize(static_cast<std::size_t>(cur - this->output_.data()));
+    this->output_.resize(emit(this->output_.data(), this->output_.size()));
 #endif
     (void)after_value();
     return true;
