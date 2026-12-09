@@ -3995,7 +3995,7 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
   if ((tok.type != TokenType::ObjectBegin &&
        tok.type != TokenType::ArrayBegin) ||
       max_depth == 0 || st.ctx_size != 1 ||
-      remaining >= (std::size_t{1} << 31)) {
+      remaining >= (std::size_t{1} << 31) || !Reader::is_round_to_nearest()) {
     return fallback();
   }
 
@@ -6039,9 +6039,17 @@ struct DirectJsonParser {
     }
     using Pipe = typename Elem::decoder_type;
     if constexpr (detail::TypedNumScalarPipeInfo<Pipe, true>::value) {
-      out.reserve(std::min<std::size_t>(
-          4096,
-          std::max<std::size_t>(8, static_cast<std::size_t>(end - p) / 6)));
+      // The document tail can contain thousands of unrelated sibling arrays.
+      // Count separators only for nearby numeric arrays, where strings and
+      // nested containers cannot occur. Parsing below still validates the input.
+      const auto remaining = static_cast<std::size_t>(end - p);
+      const auto* close = static_cast<const char*>(
+          std::memchr(p, ']', std::min<std::size_t>(remaining, 128)));
+      if (close) {
+        out.reserve(1 + static_cast<std::size_t>(std::count(p, close, ',')));
+      } else {
+        out.reserve(std::clamp<std::size_t>(remaining / 6, 8, 4096));
+      }
       using Val = typename Vec::value_type;
       for (;;) {
         Val v{};
@@ -6318,6 +6326,9 @@ auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>>::
                 !json_direct_detail::IsDirectObject<T>::value) {
     return false;
   } else {
+    // Short decimals use hardware division only under round-to-nearest.
+    if (!Reader::is_round_to_nearest()) [[unlikely]]
+      return false;
     json_direct_detail::DirectJsonParser<Depth> parser{in.data(),
                                                        in.data() + in.size()};
     parser.skip_ws();
