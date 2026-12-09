@@ -46,6 +46,12 @@ void check_json_category(std::string_view source, EC expected) {
       << source;
 }
 
+template <class T>
+concept FloatSchema = requires { typename types::Float<T>; };
+
+static_assert(FloatSchema<float> && FloatSchema<double>);
+static_assert(!FloatSchema<long double>);
+static_assert(!FloatSchema<int>);
 static_assert(std::same_as<types::Int<>::storage_type, std::int64_t>);
 static_assert(std::same_as<types::Uint<>::storage_type, std::uint64_t>);
 static_assert(std::same_as<types::Float<>::storage_type, double>);

@@ -1,3 +1,13 @@
+option(HOSQ_TEST_ONLY_FAST_PATH "Require specialized execution for standard pipelines" OFF)
+option(HOSQ_TEST_ONLY_SLOW_PATH "Exercise generic pipeline execution" OFF)
+if(HOSQ_TEST_ONLY_FAST_PATH AND HOSQ_TEST_ONLY_SLOW_PATH)
+  message(FATAL_ERROR "Select only one HOSQ test path")
+elseif(HOSQ_TEST_ONLY_FAST_PATH)
+  add_compile_definitions(HOSQ_TEST_ONLY_FAST_PATH)
+elseif(HOSQ_TEST_ONLY_SLOW_PATH)
+  add_compile_definitions(HOSQ_TEST_ONLY_SLOW_PATH)
+endif()
+
 find_package(GTest QUIET)
 if(NOT GTest_FOUND)
   include(FetchContent)

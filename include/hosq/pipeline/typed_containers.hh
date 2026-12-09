@@ -404,6 +404,7 @@ namespace hosq::decode::detail {
 template <hosq::detail::ElemT E>
 struct TypedArrayImpl {
   using storage_independent_step = TypedArrayImpl;
+  using typed_producer = TypedArrayImpl;
   static_assert(hosq::detail::RequiredElemT<E>,
                 "typed Array elements cannot be matching pipelines; use a "
                 "variant candidate");
@@ -419,7 +420,7 @@ struct TypedArrayImpl {
     if (reader.current_token(state).type != TokenType::ArrayBegin)
       return hosq::detail::container_error<Result>(ctx, ErrorCode::type_mismatch,
                                                    "typed array expected array");
-    if constexpr (requires {
+    if constexpr (::hosq::detail::use_fast_paths && requires {
                     ext::DecodeSemanticScalar<typename Context::reader_type>::
                         template try_read_typed_array<E>(reader, state, result);
                   }) {
@@ -429,7 +430,7 @@ struct TypedArrayImpl {
     }
     using Reader = typename Context::reader_type;
     using Item = typename E::storage_type;
-    if constexpr (requires {
+    if constexpr (::hosq::detail::use_fast_paths && requires {
                     {
                       ext::DecodeArraySizeHint<Reader, Item>{}(state)
                     } -> std::same_as<std::size_t>;
@@ -438,24 +439,10 @@ struct TypedArrayImpl {
     }
     while (hosq::next_token<Expect::next_element_or_end>(reader, state)) {
       if (reader.current_token(state).type == TokenType::ArrayEnd) break;
-      if constexpr (!std::same_as<typename E::storage_type, bool>) {
+      if constexpr (hosq::detail::use_fast_paths &&
+                    !std::same_as<typename E::storage_type, bool>) {
         auto& slot = result.emplace_back();
-        using ElemCtx = DecodeContext<typename E::storage_type,
-                                      std::remove_cvref_t<decltype(reader)>,
-                                      TryPhase::first>;
-        ElemCtx elem_ctx{slot, reader, state};
-        using Dec = typename E::decoder_type;
-        if constexpr (E::template decoder_const_invokable<ElemCtx>) {
-          using Raw = decltype(Dec::invoke(std::declval<const ElemCtx&>()));
-          static_assert(!hosq::detail::MatchResultT<Raw>,
-                        "matching pipeline is requires a variant candidate");
-          (void)Dec::invoke(static_cast<const ElemCtx&>(elem_ctx));
-        } else {
-          using Raw = decltype(Dec::invoke(std::declval<ElemCtx&>()));
-          static_assert(!hosq::detail::MatchResultT<Raw>,
-                        "matching pipeline is requires a variant candidate");
-          (void)Dec::invoke(elem_ctx);
-        }
+        hosq::detail::decode_storage<E>(slot, reader, state);
         if (::hosq::detail::reader_error(reader, state)) {
           result.pop_back();
           break;
@@ -473,6 +460,7 @@ struct TypedArrayImpl {
 template <hosq::detail::ElemT K, hosq::detail::ElemT V>
 struct TypedMappingImpl {
   using storage_independent_step = TypedMappingImpl;
+  using typed_producer = TypedMappingImpl;
   static_assert(hosq::detail::RequiredElemT<K> && hosq::detail::RequiredElemT<V>,
                 "typed Mapping keys/values cannot be matching pipelines");
   using result_type =
@@ -489,7 +477,7 @@ struct TypedMappingImpl {
       return hosq::detail::container_error<result_type>(
           ctx, ErrorCode::type_mismatch, "typed mapping expected object");
     hosq::detail::LazyScalarKeyIndex key_index;
-    if constexpr (requires {
+    if constexpr (::hosq::detail::use_fast_paths && requires {
                     ext::DecodeSemanticScalar<typename Context::reader_type>::
                         template try_read_typed_mapping<K, V>(reader, state,
                                                               result, key_index);
@@ -542,10 +530,22 @@ struct TypedMappingImpl {
         }
       }
       if (!hosq::next_token<Expect::member_value>(reader, state)) break;
-      auto value = hosq::detail::decode_container_element<V>(reader, state);
-      if (::hosq::detail::reader_error(reader, state)) break;
       const std::size_t idx = result.size();
-      result.emplace_back(std::move(key), std::move(value));
+      if constexpr (hosq::detail::use_fast_paths &&
+                    hosq::detail::standard_decoder<typename V::decoder_type>) {
+        auto& entry = result.emplace_back(std::piecewise_construct,
+                                          std::forward_as_tuple(std::move(key)),
+                                          std::tuple<>{});
+        hosq::detail::decode_storage<V>(entry.second, reader, state);
+        if (::hosq::detail::reader_error(reader, state)) {
+          result.entries().pop_back();
+          break;
+        }
+      } else {
+        auto value = hosq::detail::decode_container_element<V>(reader, state);
+        if (::hosq::detail::reader_error(reader, state)) break;
+        result.emplace_back(std::move(key), std::move(value));
+      }
       if constexpr (hosq::detail::HashableScalarKeyT<typename K::storage_type>) {
         if (!strictly_sorted) key_index.on_insert(idx, probe_res, get_key);
       }
@@ -614,7 +614,8 @@ struct TypedMappingImpl {
           });
       return;
     }
-    if constexpr (std::same_as<typename K::storage_type, std::string> &&
+    if constexpr (::hosq::detail::use_fast_paths &&
+                  std::same_as<typename K::storage_type, std::string> &&
                   std::same_as<typename V::storage_type, std::string> &&
                   std::same_as<typename K::encoder_type,
                                std::remove_cvref_t<decltype(encode::value)>> &&
