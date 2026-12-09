@@ -943,7 +943,10 @@ struct CollectImpl<Pipeline, N> {
                 "decode::collect<P, N> requires P to return a value");
 
   template <class R>
-  using extension = ext::DecodeCollect<R, pipeline_type, N>;
+  using extension =
+      std::conditional_t<::hosq::detail::use_fast_paths,
+                         ext::DecodeCollect<R, pipeline_type, N>,
+                         ext::DecodeCollectDefault<R, pipeline_type, N>>;
 
   template <class Context>
   using input_type = hosq::detail::extension_input_t<

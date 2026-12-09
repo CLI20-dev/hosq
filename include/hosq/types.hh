@@ -21,7 +21,8 @@ using Int = detail::ScalarValue<decode::integer<T>>;
 template <std::unsigned_integral T = std::uint64_t>
   requires(!std::same_as<T, bool>)
 using Uint = detail::ScalarValue<decode::unsigned_integer<T>>;
-template <std::floating_point T = double>
+template <class T = double>
+  requires(std::same_as<T, float> || std::same_as<T, double>)
 using Float = detail::ScalarValue<decode::floating<T>>;
 using Int8 = Int<std::int8_t>;
 using Int16 = Int<std::int16_t>;

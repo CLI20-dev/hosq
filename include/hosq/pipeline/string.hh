@@ -1,5 +1,6 @@
 #pragma once
 
+#include <concepts>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -28,6 +29,7 @@ struct DecodeStringSource {
 /// Every branch retains owned std::string output, including no-op formats.
 template <ReaderConcept R, Format Source>
 struct UnescapeString {
+  using default_conversion = UnescapeString;
   template <class Context>
   auto operator()(std::string input, const Context& ctx) const -> std::string;
 };
@@ -56,6 +58,14 @@ template <Format Source>
 struct UnescapeStringImpl {
   using collect_scalar_step = UnescapeStringImpl;
   using storage_independent_step = UnescapeStringImpl;
+
+  template <class R>
+  static constexpr bool passthrough =
+      reader_traits_t<R>::format != Source && requires {
+        requires std::same_as<
+            typename ext::UnescapeString<R, Source>::default_conversion,
+            ext::UnescapeString<R, Source>>;
+      };
 
   template <class Context>
   auto operator()(std::string input, const Context& ctx) const -> std::string;

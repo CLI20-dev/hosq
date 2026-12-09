@@ -351,6 +351,19 @@ HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_number(T value)
   const auto v = static_cast<std::int64_t>(value);
   const bool wide =
       sizeof(T) > 4 || v > std::numeric_limits<std::int32_t>::max();
+  // A bounded writer commits a numeric array element atomically, including
+  // the decimal index and its terminator, just like write_number_array.
+  if constexpr (MaxOutput < std::numeric_limits<std::size_t>::max()) {
+    if (depth_ && frames_[depth_ - 1].state == FrameState::array) {
+      auto index = frames_[depth_ - 1].index_or_length;
+      std::size_t digits = 1;
+      while (index >= 10) {
+        index /= 10;
+        ++digits;
+      }
+      if (!has_room(2 + digits + (wide ? 8 : 4))) return false;
+    }
+  }
   return prefix(wide ? 0x12 : 0x10) &&
          (wide ? put_le64(static_cast<std::uint64_t>(v))
                : put_le32(static_cast<std::uint32_t>(v))) &&
