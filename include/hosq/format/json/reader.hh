@@ -3989,8 +3989,8 @@ struct DirectJsonDomParser {
 
   struct RecordMember {
     std::uint64_t prefix{}, suffix{};
-    std::uint64_t mask{};
-    unsigned length{}, key_len{}, tail{};
+    std::uint64_t prefix_mask{}, suffix_mask{};
+    unsigned length{}, key_len{};
     DomKind kind{};
     DomKind elem_kind{};
     static constexpr std::uint8_t hint =
@@ -4000,8 +4000,9 @@ struct DirectJsonDomParser {
         const char* wire) const noexcept -> bool {
       std::uint64_t lo{}, hi{};
       std::memcpy(&lo, wire, 8);
-      std::memcpy(&hi, wire + tail, 8);
-      return (((lo ^ prefix) | (hi ^ suffix)) & mask) == 0;
+      std::memcpy(&hi, wire + 8, 8);
+      return (((lo ^ prefix) & prefix_mask) | ((hi ^ suffix) & suffix_mask)) ==
+             0;
     }
   };
 
@@ -4014,6 +4015,10 @@ struct DirectJsonDomParser {
     if constexpr (std::endian::native != std::endian::little) return 0;
     const auto size = nodes[root].count;
     if (size == 0 || size > members.size()) return 0;
+    const auto byte_mask = [](unsigned bytes) {
+      return bytes >= 8 ? ~std::uint64_t{}
+                        : (std::uint64_t{1} << (8 * bytes)) - 1;
+    };
     all_scalar = true;
     std::uint32_t k_idx = ::hosq::detail::dom_first_child(nodes[root]);
     for (unsigned i = 0; i < size; ++i) {
@@ -4051,12 +4056,12 @@ struct DirectJsonDomParser {
                         : DomKind::Null;
       m.key_len = key.count;
       m.length = len;
-      m.tail = len > 8 ? len - 8 : 0;
-      m.mask = len >= 8 ? ~std::uint64_t{} : (std::uint64_t{1} << (8 * len)) - 1;
+      m.prefix_mask = byte_mask(len);
+      m.suffix_mask = byte_mask(len > 8 ? len - 8 : 0);
       std::memcpy(&m.prefix, wire, 8);
-      std::memcpy(&m.suffix, wire + m.tail, 8);
-      m.prefix &= m.mask;
-      m.suffix &= m.mask;
+      std::memcpy(&m.suffix, wire + 8, 8);
+      m.prefix &= m.prefix_mask;
+      m.suffix &= m.suffix_mask;
       k_idx = val.next_sibling;
     }
     return size;
