@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstring>
 #include <list>
+#include <optional>
 #include <string_view>
 #include <unordered_set>
 
@@ -27,6 +28,7 @@
 #include "hosq/detail/conversion/quoted_string.hh"
 #include "hosq/entry.hh"
 #include "hosq/error.hh"
+#include "hosq/format/json/detail/dom_key_jit.hh"
 #include "hosq/format/json/detail/scalar_codec.hh"
 #include "hosq/frame_storage.hh"
 #include "hosq/meta_match.hh"
@@ -3987,6 +3989,16 @@ struct DirectJsonDomParser {
   }
 
   auto run(char*& cur_io, bool root_is_object) -> bool {
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+    if (::hosq::json::detail::DomKeyJit::worthwhile(
+            cur_io, static_cast<std::size_t>(end - cur_io)))
+      return run_impl<true>(cur_io, root_is_object);
+#endif
+    return run_impl<false>(cur_io, root_is_object);
+  }
+
+  template <bool Adaptive>
+  auto run_impl(char*& cur_io, bool root_is_object) -> bool {
     constexpr std::size_t kStackCap = 128;
     const std::size_t depth_limit = std::min(max_depth, kStackCap);
     // Initialize frames on descent and key slots on insertion. Clearing all
@@ -4258,10 +4270,40 @@ struct DirectJsonDomParser {
     std::uint64_t cur_bloom = 0;
     bool cur_is_obj = root_is_object;
 
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+    std::optional<::hosq::json::detail::DomKeyJit> keys;
+#endif
     auto parse_key = [&]() HOSQ_ALWAYS_INLINE_ATTR -> bool {
       const std::uint32_t key_idx = node_count_local;
       if (peek(cur) != '"') [[unlikely]]
         return false;
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+      const char* const wire = cur;
+      // Train on records inside arrays. Compare at most 15 key bytes and
+      // inspect the following value tag, including on unpadded borrowed input.
+      const bool eligible =
+          Adaptive && sp != 0 && cur_count < 8 &&
+          nodes[stack[sp - 1].container_idx].kind == DomKind::Array &&
+          has_bytes(cur, 16);
+      if (eligible) {
+        if (!keys) keys.emplace();
+        if (cur_count == 0) keys->begin_object();
+        if (const auto* field = keys->match(cur)) {
+          const auto bit = std::uint64_t{1} << field->hash;
+          if ((cur_bloom & bit) == 0 &&
+              (field->kinds & keys->scalar_kind(cur[field->size])) != 0) {
+            const auto offset = static_cast<std::uint32_t>(cur + 1 - arena_base);
+            push_leaf(DomKind::String,
+                      Borrowed ? 0 : ::hosq::detail::kDomPlainJsonString,
+                      field->size - 3, offset);
+            stack[sp].small_idx[cur_count] = key_idx;
+            cur_bloom |= bit;
+            cur += field->size;
+            return true;
+          }
+        }
+      }
+#endif
       std::uint32_t k_off = 0, k_len = 0;
       if (!parse_string(k_off, k_len)) [[unlikely]]
         return false;
@@ -4297,6 +4339,16 @@ struct DirectJsonDomParser {
               return false;
           }
         }
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+        // Parsing has validated the key. In-place unescaping shortens its
+        // spelling, so only unchanged compact member prefixes are learned.
+        if (eligible && k_len >= 1 && k_len <= 12 && cur - wire == k_len + 2 &&
+            *cur == ':' &&
+            (Borrowed ||
+             nodes[key_idx].aux == ::hosq::detail::kDomPlainJsonString)) {
+          keys->observe(wire, k_len + 3, h6, keys->scalar_kind(cur[1]));
+        }
+#endif
         cur_bloom |= bit;
         stack[sp].small_idx[cur_count] = key_idx;
       } else {

@@ -629,6 +629,39 @@ TEST(GenericDom, JsonFractionLengthsAndArrayBoundaries) {
   }
 }
 
+TEST(GenericDom, RecurringJsonKeysKeepScalarAndDuplicateSemantics) {
+  std::string prefix = R"({"rows":[)";
+  for (unsigned i = 0; i < 2048; ++i) {
+    // Same leading bytes, different field lengths and a changing value type.
+    prefix += i < 1024 ? R"({"name":"text","names":2,"name_longest":true},)"
+                       : R"({"name":null,"names":3,"name_longest":false},)";
+  }
+  const auto input = prefix + R"({"names":4,"extra":[5],"name":"last"}]})";
+  Dom reference;
+  ASSERT_FALSE(hosq::parse<json::SimpleReader>(reference, input));
+  for (const bool borrow : {false, true}) {
+    std::string buffer(input);
+    Dom doc;
+    const auto parse = [borrow](Dom& target, std::string& bytes) -> Error {
+      return borrow
+                 ? hosq::parse<json::Reader<>>(target, bytes.data(),
+                                               bytes.size())
+                 : hosq::parse<json::Reader<>>(target, std::string_view(bytes));
+    };
+    ASSERT_FALSE(parse(doc, buffer));
+    EXPECT_EQ(doc, reference);
+    doc["rows"][2048]["name"] = "changed";
+    EXPECT_EQ(doc["rows"][2048]["name"].as<String>(), "changed");
+    for (const auto* tail :
+         {R"({"name":1,"name":2}]})", R"({"name":1,"\u006eame":2}]})",
+          R"({"name":01}]})", R"({"name":tru}]})"}) {
+      auto invalid = prefix + tail;
+      Dom rejected;
+      EXPECT_TRUE(parse(rejected, invalid)) << tail;
+    }
+  }
+}
+
 TEST(GenericDom, JsonShortDecimalArraysMatchScalarDecoding) {
   constexpr std::string_view input =
       R"({"rows":[[-0.000000,999.999999],[-0.1],[0.01,12.123,123.1234,-45.12345],)"
