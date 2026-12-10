@@ -66,7 +66,10 @@ class DomKeyJit {
       const void* found =
           std::memchr(p, '}', static_cast<std::size_t>(end - p - 15));
       if (found == nullptr) break;
-      p = static_cast<const char*>(found) + 1;
+      const char* close = static_cast<const char*>(found);
+      p = close + 1;
+      // A nested last value rules out a record of scalar members.
+      if (close != input && (close[-1] == ']' || close[-1] == '}')) continue;
       if (std::memcmp(p, ",{\"", 3) != 0) continue;
       const char* key = p + 3;
       ++records;
@@ -128,6 +131,8 @@ class DomKeyJit {
     }
     it->kinds |= kind;
   }
+
+  [[nodiscard]] auto ready() const noexcept -> bool { return page_ != nullptr; }
 
   void begin_object() noexcept {
     if (dirty_) publish();
