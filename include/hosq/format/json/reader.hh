@@ -3904,8 +3904,9 @@ struct DirectJsonDomParser {
 
   // Decode compact decimals as integer millionths. Both division operands are
   // exactly representable in binary64. The caller has checked round-to-nearest.
-  HOSQ_ALWAYS_INLINE auto read_array_decimal(char*& cursor, Node& node,
-                                             std::uint32_t next) const noexcept
+  HOSQ_ALWAYS_INLINE auto read_short_decimal(char*& cursor, Node& node,
+                                             std::uint32_t next,
+                                             char close = ']') const noexcept
       -> bool {
     if constexpr (std::endian::native != std::endian::little) return false;
     // Optional sign, three integral digits, point, six digits, delimiter.
@@ -3952,7 +3953,7 @@ struct DirectJsonDomParser {
         ++p;
       }
     }
-    if (*p != ',' && *p != ']') return false;
+    if (*p != ',' && *p != close) return false;
     const auto millionths = whole * 1000000 + fraction;
     const double value = static_cast<double>(millionths) / 1000000.0;
     node = Node{.kind = DomKind::Double,
@@ -3973,7 +3974,7 @@ struct DirectJsonDomParser {
     const auto limit = first + std::min(capacity - first, std::uint32_t{4});
     char* p = cursor + 1;
     for (auto index = first; index < limit; ++index) {
-      if (!read_array_decimal(p, nodes[index], index + 1)) return false;
+      if (!read_short_decimal(p, nodes[index], index + 1)) return false;
       if (*p++ == ']') {
         nodes[count] = Node{.kind = DomKind::Array,
                             .next_sibling = index + 1,
@@ -3987,6 +3988,172 @@ struct DirectJsonDomParser {
     }
     return false;
   }
+
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+  struct RecordMember {
+    std::uint64_t prefix{}, suffix{};
+    std::uint64_t mask{};
+    unsigned length{}, tail{};
+    DomKind kind{};
+    std::uint8_t hint{};
+  };
+
+  // Derive member order from a complete, duplicate-checked object. Match
+  // the entire wire spelling (including quote and colon) on each new row.
+  auto record_members(const Node* nodes, std::uint32_t root, std::uint32_t count,
+                      const ::hosq::json::detail::DomKeyJit& keys,
+                      std::array<RecordMember, 8>& members) const -> unsigned {
+    const auto size = nodes[root].count;
+    if (size == 0 || size > members.size() || count - root != 1 + 2 * size)
+      return 0;
+    for (unsigned i = 0; i < size; ++i) {
+      const auto& key = nodes[root + 1 + 2 * i];
+      const auto kind = nodes[root + 2 + 2 * i].kind;
+      if (key.kind != DomKind::String ||
+          (kind != DomKind::String && kind != DomKind::Double &&
+           kind != DomKind::Int64 && kind != DomKind::Uint64 &&
+           kind != DomKind::Bool && kind != DomKind::Null))
+        return 0;
+      const char* wire = base + key.offset() - 1;
+      if (key.count > 12 || !has_bytes(wire, 16)) return 0;
+      const auto* field = keys.match(wire);
+      if (!field || field->size != key.count + 3) return 0;
+      auto& m = members[i];
+      m.kind = kind;
+      m.hint = key.aux;
+      m.length = field->size;
+      m.tail = m.length > 8 ? m.length - 8 : 0;
+      m.mask = m.length >= 8 ? ~std::uint64_t{}
+                             : (std::uint64_t{1} << (8 * m.length)) - 1;
+      std::memcpy(&m.prefix, wire, 8);
+      std::memcpy(&m.suffix, wire + m.tail, 8);
+      m.prefix &= m.mask;
+      m.suffix &= m.mask;
+    }
+    return size;
+  }
+
+  // Right-align up to eight ASCII digits, then reduce adjacent decimal
+  // pairs in parallel. The caller checks the delimiter after the digits.
+  HOSQ_ALWAYS_INLINE auto record_integer(char*& cur, Node& node,
+                                         std::uint32_t next) const -> bool {
+    const bool negative = *cur == '-';
+    const char* digits = cur + negative;
+    if (!has_bytes(digits, 9)) return false;
+    std::uint64_t word{};
+    std::memcpy(&word, digits, sizeof(word));
+    constexpr auto lanes = std::uint64_t{0x0101010101010101};
+    const auto stop =
+        ((word - lanes * '0') | (word + lanes * 0x46)) & (lanes * 0x80);
+    const auto n = static_cast<unsigned>(std::countr_zero(stop)) / 8;
+    if (n == 0 || (n > 1 && *digits == '0')) return false;
+    const auto right_aligned = (word & (lanes * 15)) << ((8 - n) * 8);
+    const auto pairs =
+        (right_aligned * 10 + (right_aligned >> 8)) & 0x00ff00ff00ff00ffULL;
+    const auto quads = (pairs * 100 + (pairs >> 16)) & 0x0000ffff0000ffffULL;
+    const auto value = (quads & 0xffff) * 10000 + (quads >> 32);
+    node = Node{.kind = DomKind::Int64, .next_sibling = next};
+    node.set_bits(negative ? 0ULL - value : value);
+    cur += n + negative;
+    return true;
+  }
+
+  HOSQ_ALWAYS_INLINE auto record_string(char*& cur, Node& node,
+                                        std::uint32_t sibling) const -> bool {
+    if (*cur != '"') return false;
+    const char* body = cur + 1;
+    const char* next = body;
+    std::uint32_t length{};
+    std::uint8_t hint{};
+    if (has_bytes(body, 16)) next += find_special_16(body);
+    if (next != end && *next == '"') {
+      length = static_cast<std::uint32_t>(next - body);
+      hint = Borrowed ? 0 : ::hosq::detail::kDomPlainJsonString;
+      ++next;
+    } else {
+      next = inspect_string(body, end, length, hint);
+      if (!next || (!Borrowed && hint != 0)) return false;
+    }
+    node = Node{.kind = DomKind::String,
+                .aux = hint,
+                .next_sibling = sibling,
+                .count = length,
+                .index = static_cast<std::uint32_t>(body - base)};
+    cur = base + (next - base);
+    return true;
+  }
+
+  auto record_literal(char*& cursor, Node& node, std::uint32_t next,
+                      DomKind kind) const -> bool {
+    const bool is_true = *cursor == 't';
+    const std::string_view literal = kind == DomKind::Null ? "null"
+                                     : is_true             ? "true"
+                                                           : "false";
+    if (!has_bytes(cursor, literal.size()) ||
+        std::memcmp(cursor, literal.data(), literal.size()) != 0)
+      return false;
+    node = Node{.kind = kind,
+                .aux = static_cast<std::uint8_t>(is_true),
+                .next_sibling = next,
+                .index = 0};
+    cursor += literal.size();
+    return true;
+  }
+
+  // Try complete adjacent objects in spare slots. Neither the input nor the
+  // published nodes change until all members and the closing brace match.
+  [[gnu::noinline]] auto read_records(
+      char*& cursor, Node* nodes, std::uint32_t& count, std::uint32_t capacity,
+      std::uint32_t& last, const ::hosq::json::detail::DomKeyJit& keys) const
+      -> unsigned {
+    std::array<RecordMember, 8> members;
+    const auto size = record_members(nodes, last, count, keys, members);
+    if (size == 0) return 0;
+    unsigned rows = 0;
+    const auto slots = 1 + 2 * size;
+    while (capacity - count >= slots && has_bytes(cursor, 2) &&
+           cursor[0] == ',' && cursor[1] == '{') {
+      char* p = cursor + 2;
+      const auto root = count;
+      auto index = root + 1;
+      for (unsigned i = 0; i < size; ++i) {
+        const auto& m = members[i];
+        if (!has_bytes(p, 16)) return rows;
+        std::uint64_t lo{}, hi{};
+        std::memcpy(&lo, p, 8);
+        std::memcpy(&hi, p + m.tail, 8);
+        if ((((lo ^ m.prefix) | (hi ^ m.suffix)) & m.mask) != 0) return rows;
+        nodes[index] = Node{.kind = DomKind::String,
+                            .aux = m.hint,
+                            .next_sibling = index + 1,
+                            .count = m.length - 3,
+                            .index = static_cast<unsigned>(p + 1 - base)};
+        ++index;
+        p += m.length;
+        if (m.kind == DomKind::String) {
+          if (!record_string(p, nodes[index], index + 1)) return rows;
+        } else if (m.kind == DomKind::Double) {
+          if (!read_short_decimal(p, nodes[index], index + 1, '}')) return rows;
+        } else if (m.kind == DomKind::Int64 || m.kind == DomKind::Uint64) {
+          if (!record_integer(p, nodes[index], index + 1)) return rows;
+        } else if (!record_literal(p, nodes[index], index + 1, m.kind))
+          return rows;
+        ++index;
+        if (peek(p) != (i + 1 == size ? '}' : ',')) return rows;
+        ++p;
+      }
+      nodes[root] =
+          Node{.kind = DomKind::Object, .next_sibling = index, .count = size};
+      nodes[root].set_children(root + 1, index - 1);
+      nodes[index - 1].next_sibling = kNone;
+      last = root;
+      count = index;
+      cursor = p;
+      ++rows;
+    }
+    return rows;
+  }
+#endif
 
   auto run(char*& cur_io, bool root_is_object) -> bool {
 #if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
@@ -4272,6 +4439,7 @@ struct DirectJsonDomParser {
 
 #if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
     std::optional<::hosq::json::detail::DomKeyJit> keys;
+    unsigned rows_until_probe = 0;
 #endif
     auto parse_key = [&]() HOSQ_ALWAYS_INLINE_ATTR -> bool {
       const std::uint32_t key_idx = node_count_local;
@@ -4498,6 +4666,22 @@ struct DirectJsonDomParser {
           cur_bloom = pf.bloom;
           cur_is_obj = nodes[cur_ctn].kind == DomKind::Object;
         }
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+        if constexpr (Adaptive) {
+          if (!cur_is_obj && nodes[cur_last].kind == DomKind::Object && keys &&
+              keys->ready()) {
+            if (rows_until_probe != 0) {
+              --rows_until_probe;
+            } else {
+              const auto rows = read_records(cur, nodes, node_count_local,
+                                             capacity, cur_last, *keys);
+              cur_count += rows;
+              // Bound unsuccessful probing when a document changes shape.
+              if (rows == 0) rows_until_probe = 31;
+            }
+          }
+        }
+#endif
         if (peek(cur) != ',') cur = skip_ws_ptr(cur);
         if (peek(cur) == ',') {
           cur = skip_ws_ptr(cur + 1);
