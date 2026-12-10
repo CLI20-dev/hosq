@@ -662,6 +662,35 @@ TEST(GenericDom, RecurringJsonKeysKeepScalarAndDuplicateSemantics) {
   }
 }
 
+TEST(GenericDom, RepeatedScalarRecordsCanChangeMidArray) {
+  std::string input = "[";
+  constexpr std::string_view row =
+      R"({"station":98765432,"lat":-12.34567,"note":"東京","ok":true,"extra":null},)";
+  for (int i = 0; i < 1300; ++i) input += row;
+  // Bail out after several matching members and resume at the original '{'.
+  input +=
+      R"({"station":0,"lat":-0.0,"note":"line\nend","extra":[3],"ok":false},)"
+      R"({"station":18446744073709551615,"lat":4.5e-2,"note":null,"ok":false,"extra":null},)";
+  for (int i = 0; i < 100; ++i) input += row;
+  input.back() = ']';
+  Dom reference;
+  ASSERT_FALSE(hosq::parse<json::SimpleReader>(reference, input));
+  for (bool borrow : {false, true}) {
+    std::string buffer(input);
+    Dom doc;
+    const auto error =
+        borrow ? hosq::parse<json::Reader<>>(doc, buffer.data(), buffer.size())
+               : hosq::parse<json::Reader<>>(doc, std::string_view(buffer));
+    ASSERT_FALSE(error);
+    EXPECT_EQ(doc, reference);
+    EXPECT_EQ(doc[1300]["note"].as<String>(), "line\nend");
+    doc[1299]["station"] = 42;
+    EXPECT_EQ(doc[1299]["station"].as<Int64>(), 42);
+    doc.compact();
+    EXPECT_EQ(doc[1301]["station"].as<Uint64>(), UINT64_MAX);
+  }
+}
+
 TEST(GenericDom, JsonShortDecimalArraysMatchScalarDecoding) {
   constexpr std::string_view input =
       R"({"rows":[[-0.000000,999.999999],[-0.1],[0.01,12.123,123.1234,-45.12345],)"
