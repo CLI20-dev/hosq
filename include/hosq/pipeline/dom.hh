@@ -168,11 +168,8 @@ auto decode_dom_string_scalar(R& reader, typename R::state_type& state,
 inline void push_dom_leaf(DomData& data, DomKind kind, std::uint8_t aux,
                           std::uint32_t count, std::uint64_t payload) {
   const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
-  data.nodes.push_back({.kind = kind,
-                        .aux = aux,
-                        .next_sibling = next,
-                        .count = count,
-                        .payload = payload});
+  data.nodes.push_back(
+      ::hosq::detail::DomNode::leaf(kind, aux, next, count, payload));
 }
 
 template <class R>
@@ -408,8 +405,18 @@ class DomKeySet {
  public:
   auto insert(const DomData& data, std::uint32_t key) -> bool {
     if (size_ < small_.size()) {
-      for (std::size_t i = 0; i < size_; ++i)
-        if (DomInternalAccess::equal_keys(data, small_[i], key)) return false;
+      const auto& current = data.nodes[key];
+      for (std::size_t i = 0; i < size_; ++i) {
+        const auto& previous = data.nodes[small_[i]];
+        if (current.kind == DomKind::String &&
+            previous.kind == DomKind::String) {
+          if (current.count == previous.count &&
+              dom_string_at(data.arena, current) ==
+                  dom_string_at(data.arena, previous))
+            return false;
+        } else if (DomInternalAccess::equal_keys(data, small_[i], key))
+          return false;
+      }
       small_[size_++] = key;
       return true;
     }
@@ -435,9 +442,9 @@ class DomKeySet {
         return std::hash<std::string_view>{}(dom_string_at(data.arena, n));
       case DomKind::Int64:
       case DomKind::Uint64:
-        return std::hash<std::uint64_t>{}(n.payload);
+        return std::hash<std::uint64_t>{}(n.bits());
       case DomKind::Double:
-        return std::hash<std::uint64_t>{}(n.payload & 0x7fffffffffffffffULL);
+        return std::hash<std::uint64_t>{}(n.bits() & 0x7fffffffffffffffULL);
       case DomKind::Array:
       case DomKind::Object: {
         std::size_t result = n.count;
@@ -464,14 +471,14 @@ class DomKeySet {
   std::unordered_multimap<std::size_t, std::uint32_t> buckets_;
 };
 
-template <class R>
-auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
-                      std::size_t depth, std::size_t max_depth,
-                      std::string& scratch) -> bool {
+template <class Keys, class R, class Scalar>
+auto append_dom_tree(DomData& data, R& reader, typename R::state_type& state,
+                     std::size_t depth, std::size_t max_depth, Scalar& scalar)
+    -> bool {
   if (reader_error(reader, state)) return false;
   const auto tok = reader.current_token(state);
   if (tok.type == TokenType::Scalar) {
-    if (!append_dom_scalar(data, reader, state, scratch)) return false;
+    if (!scalar()) return false;
     if (depth == 0) data.nodes[0].next_sibling = kDomNullIdx;
     return true;
   }
@@ -498,15 +505,21 @@ auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
   std::uint32_t last = kDomNullIdx;
   std::uint32_t count = 0;
 
+  // Scalars are leaves and need no recursive container frame.
+  auto append_child = [&]() -> bool {
+    if (reader_error(reader, state)) return false;
+    if (reader.current_token(state).type == TokenType::Scalar) return scalar();
+    return append_dom_tree<Keys>(data, reader, state, depth + 1, max_depth,
+                                 scalar);
+  };
   if (is_object) {
-    DomKeySet keys;
+    Keys keys;
     while (true) {
       if (!reader.next_token(state)) return false;
       const auto key_tok = reader.current_token(state);
       if (key_tok.type == TokenType::ObjectEnd) break;
       const auto key = static_cast<std::uint32_t>(data.nodes.size());
-      if (!append_dom_value(data, reader, state, depth + 1, max_depth, scratch))
-        return false;
+      if (!append_child()) return false;
       if (!keys.insert(data, key)) {
         report_reader_error(reader, state,
                             {.code = ErrorCode::duplicate_member,
@@ -516,8 +529,7 @@ auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
       }
       if (!reader.next_token(state)) return false;
       last = static_cast<std::uint32_t>(data.nodes.size());
-      if (!append_dom_value(data, reader, state, depth + 1, max_depth, scratch))
-        return false;
+      if (!append_child()) return false;
       ++count;
     }
   } else {
@@ -525,24 +537,32 @@ auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
       if (!reader.next_token(state)) return false;
       if (reader.current_token(state).type == TokenType::ArrayEnd) break;
       last = static_cast<std::uint32_t>(data.nodes.size());
-      if (!append_dom_value(data, reader, state, depth + 1, max_depth, scratch))
-        return false;
+      if (!append_child()) return false;
       ++count;
     }
   }
 
   if (count == 0) {
-    data.nodes[container_idx].payload =
-        dom_pack_children(kDomNullIdx, kDomNullIdx);
+    data.nodes[container_idx].set_children(kDomNullIdx, kDomNullIdx);
   } else {
     data.nodes[last].next_sibling = kDomNullIdx;
     data.nodes[container_idx].count = count;
-    data.nodes[container_idx].payload =
-        dom_pack_children(container_idx + 1, last);
+    data.nodes[container_idx].set_children(container_idx + 1, last);
   }
   data.nodes[container_idx].next_sibling =
       depth == 0 ? kDomNullIdx : static_cast<std::uint32_t>(data.nodes.size());
   return true;
+}
+
+template <class R>
+auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
+                      std::size_t depth, std::size_t max_depth,
+                      std::string& scratch) -> bool {
+  auto scalar = [&]() -> bool {
+    return append_dom_scalar(data, reader, state, scratch);
+  };
+  return append_dom_tree<DomKeySet>(data, reader, state, depth, max_depth,
+                                    scalar);
 }
 
 }  // namespace hosq::detail

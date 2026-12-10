@@ -1206,19 +1206,19 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
       case DomKind::Int64:
         buf.ensure(24);
         buf.cur = ::hosq::detail::decimal_integer::write(
-            buf.cur, std::bit_cast<std::int64_t>(n.payload));
+            buf.cur, std::bit_cast<std::int64_t>(n.bits()));
         return true;
       case DomKind::Uint64:
         buf.ensure(24);
         buf.cur = ::hosq::detail::decimal_integer::write(
-            buf.cur, static_cast<std::uint64_t>(n.payload));
+            buf.cur, static_cast<std::uint64_t>(n.bits()));
         return true;
       case DomKind::Double:
         buf.ensure(32);
-        buf.cur = format_real(buf.cur, std::bit_cast<double>(n.payload));
+        buf.cur = format_real(buf.cur, std::bit_cast<double>(n.bits()));
         return true;
       case DomKind::String:
-        buf.write_string(::hosq::detail::dom_string_at(arena, n));
+        buf.write_string(::hosq::detail::DomInternalAccess::string_at(dom, n));
         return true;
       default:
         return false;
@@ -1283,7 +1283,8 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
         const std::uint32_t v = nodes[k].next_sibling;
         if (nodes[k].kind != DomKind::String) [[unlikely]]
           return false;
-        const auto key = ::hosq::detail::dom_string_at(arena, nodes[k]);
+        const auto key =
+            ::hosq::detail::DomInternalAccess::string_at(dom, nodes[k]);
         if (is_safe_plain_key(key)) {
           buf.ensure(key.size() + 2);
           std::memcpy(buf.cur, key.data(), key.size());

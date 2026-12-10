@@ -11,10 +11,13 @@
 #include <bit>
 #include <cfenv>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <list>
 #include <string_view>
+#include <unordered_set>
 
 #include "hosq/context.hh"
 #include "hosq/detail/as_tuple.hh"
@@ -574,6 +577,11 @@ struct DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>> {
   template <class T, TryPhase Phase>
   auto operator()(DecodeContext<T, Reader, Phase>& ctx,
                   std::size_t max_depth = 128) const -> Dom;
+
+  using BoundedReader =
+      hosq::json::FastReader<MaxDepth, hosq::json::InputPadding::none, Mode,
+                             StorageMode>;
+  static auto borrow(Dom& dom, std::span<char> input) -> bool;
 
  private:
   static auto capture(Reader& reader, typename Reader::state_type& st,
@@ -3430,12 +3438,28 @@ inline auto finish_string_in_place(char* start, char* cur, const char* end,
       }
     } else if (c < 0x80u) {
       if (c < 0x20u) return false;
-      const std::size_t run =
-          1 + ::hosq::detail::string_codec::find_plain_prefix_simd<false>(
-                  cur + 1, static_cast<std::size_t>(end - cur - 1));
-      std::memmove(dst, cur, run);
-      dst += run;
-      cur += run;
+      const auto flags = ::hosq::detail::string_codec::scan_plain_block(cur);
+      const std::size_t run16 = std::min<std::size_t>(
+          16, ::hosq::detail::string_codec::first_special_byte(flags));
+      if (run16 == 16) {
+        const std::size_t run =
+            16 + ::hosq::detail::string_codec::find_plain_prefix_simd<false>(
+                     cur + 16, static_cast<std::size_t>(end - (cur + 16)));
+        std::memmove(dst, cur, run);
+        dst += run;
+        cur += run;
+      } else if (run16 <= 1) {
+        *dst++ = *cur++;
+      } else {
+        // Safe overlapping 16B copy when dst + 16 <= cur, else tight scalar.
+        if (dst + 16 <= cur) {
+          std::memcpy(dst, cur, 16);
+          dst += run16;
+          cur += run16;
+        } else {
+          for (std::size_t i = 0; i < run16; ++i) *dst++ = *cur++;
+        }
+      }
     } else if (c >= 0xe1u && c <= 0xefu && c != 0xedu) {
       const auto b1 = static_cast<unsigned char>(cur[1]);
       const auto b2 = static_cast<unsigned char>(cur[2]);
@@ -3489,496 +3513,1021 @@ inline auto finish_string_in_place(char* start, char* cur, const char* end,
   }
 }
 
-template <class Reader>
+inline auto fast_key_hash(const char* p, std::uint32_t len) noexcept
+    -> std::uint32_t {
+  std::uint64_t h = len;
+  if (len >= 8) {
+    std::uint64_t w0 = 0;
+    std::uint64_t w1 = 0;
+    std::memcpy(&w0, p, 8);
+    std::memcpy(&w1, p + len - 8, 8);
+    h ^= w0 ^ (w1 * 0x9e3779b185ebca87ULL);
+  } else if (len >= 4) {
+    std::uint32_t w0 = 0;
+    std::uint32_t w1 = 0;
+    std::memcpy(&w0, p, 4);
+    std::memcpy(&w1, p + len - 4, 4);
+    h ^= static_cast<std::uint64_t>(w0) | (static_cast<std::uint64_t>(w1) << 32);
+  } else if (len != 0) {
+    std::uint64_t w = static_cast<unsigned char>(p[0]);
+    if (len > 1)
+      w |= static_cast<std::uint64_t>(static_cast<unsigned char>(p[1])) << 8;
+    if (len > 2)
+      w |= static_cast<std::uint64_t>(static_cast<unsigned char>(p[2])) << 16;
+    h ^= w;
+  }
+  h *= 0x9e3779b185ebca87ULL;
+  return static_cast<std::uint32_t>(h ^ (h >> 32));
+}
+
+// A bounded scan counts decoded bytes without constructing the string.
+// All SIMD loads are limited to the caller's span, including its last byte.
+inline auto inspect_string(const char* body, const char* end,
+                           std::uint32_t& length, std::uint8_t& hint) noexcept
+    -> const char* {
+  namespace codec = ::hosq::detail::string_codec;
+  const char* p = body;
+  std::size_t saved = 0;
+  hint = 0;
+  while (p != end) {
+    const auto room = static_cast<std::size_t>(end - p);
+    const auto ascii = codec::find_plain_prefix_simd<true>(p, room);
+    p += ascii;
+    if (p != end && static_cast<unsigned char>(*p) >= 0x80) {
+      const auto count = codec::find_plain_utf8_prefix_simd(p, room - ascii);
+      if (!codec::valid_string_tail({p, count})) return nullptr;
+      p += count;
+    }
+    if (p == end) break;
+    if (*p == '"') {
+      auto size = static_cast<std::size_t>(p - body) - saved;
+      if (!std::in_range<std::uint32_t>(size)) return nullptr;
+      length = static_cast<std::uint32_t>(size);
+      return p + 1;
+    }
+    if (*p == 0x7f) {
+      ++p;
+      continue;
+    }
+    if (*p != '\\' || end - p < 2) return nullptr;
+    if (p[1] == 'u') {
+      std::array<char, 4> utf8{};
+      const auto cp = codec::decode_unicode_escape(p + 2, end, utf8.data());
+      if (cp.next == nullptr) return nullptr;
+      saved += static_cast<std::size_t>((cp.next - p) - (cp.dst - utf8.data()));
+      p = cp.next;
+    } else {
+      if (std::string_view(R"("\/bfnrt)").find(p[1]) == std::string_view::npos)
+        return nullptr;
+      ++saved;
+      p += 2;
+    }
+    hint = ::hosq::detail::kDomDeferredString;
+  }
+  return nullptr;
+}
+
+// The parser already validated each escape and the exact output length.
+// memmove also supports decoding into the original, overlapping range.
+template <bool Separate = false>
+inline void restore_string(const char* src, const char* end, char* dst,
+                           std::size_t size) noexcept {
+  char* const finish = dst + size;
+  while (dst != finish) {
+    const auto left = static_cast<std::size_t>(finish - dst);
+    std::size_t run{};
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+    if (Separate && left >= 16) {
+      const auto block = vld1q_u8(::hosq::detail::byte_data(src));
+      const auto match = vceqq_u8(block, vdupq_n_u8('\\'));
+      // Source and destination are disjoint. Bytes past an escape are
+      // overwritten by the next iteration, within the decoded output size.
+      vst1q_u8(::hosq::detail::byte_data(dst), block);
+      const auto pairs = vshrn_n_u16(vreinterpretq_u16_u8(match), 4);
+      const auto mask = vget_lane_u64(vreinterpret_u64_u8(pairs), 0);
+      if (mask == 0) {
+        src += 16;
+        dst += 16;
+        continue;
+      }
+      run = static_cast<std::size_t>(std::countr_zero(mask)) / 4;
+    } else
+#endif
+    {
+      const auto* slash = static_cast<const char*>(std::memchr(src, '\\', left));
+      run = slash ? static_cast<std::size_t>(slash - src) : left;
+      std::memmove(dst, src, run);
+      if (!slash) break;
+    }
+    dst += run;
+    src += run;
+    const auto escaped = src[1];
+    src += 2;
+    if (escaped == 'u') {
+      const auto cp =
+          ::hosq::detail::string_codec::decode_unicode_escape(src, end, dst);
+      src = cp.next;
+      dst = cp.dst;
+    } else {
+      switch (escaped) {
+        case 'b':
+          *dst++ = '\b';
+          break;
+        case 'f':
+          *dst++ = '\f';
+          break;
+        case 'n':
+          *dst++ = '\n';
+          break;
+        case 'r':
+          *dst++ = '\r';
+          break;
+        case 't':
+          *dst++ = '\t';
+          break;
+        default:
+          *dst++ = escaped;
+          break;
+      }
+    }
+  }
+}
+
+// The opening quote is outside every exposed string view. Reuse it as the
+// decoded marker, even when the first decoded character is a NUL.
+inline void materialize_string(const char* body, const char* end, char* dst,
+                               std::size_t size) noexcept {
+  if (body[-1] != 0) {
+    if (dst == body) {
+      restore_string(body, end, dst, size);
+      dst[-1] = 0;
+    } else {
+      restore_string<true>(body, end, dst, size);
+    }
+  } else if (dst != body) {
+    std::memcpy(dst, body, size);
+  }
+}
+
+// A map's escaped keys need semantic comparison even before the parse has
+// committed. Keep only those spellings in scratch storage, scoped to the map.
+struct BorrowedKeys {
+  std::array<std::string_view, 8> small{};
+  std::size_t used = 0;
+  std::unordered_set<std::string_view> large;
+  std::list<std::string> decoded;
+
+  auto insert(const ::hosq::detail::DomData& data, std::uint32_t index) -> bool {
+    const auto& n = data.nodes[index];
+    const auto bytes = data.bytes();
+    const auto* first = bytes.data() + n.offset();
+    std::string_view key{first, n.count};
+    if (n.aux == ::hosq::detail::kDomDeferredString) {
+      auto& text = decoded.emplace_back(n.count, '\0');
+      restore_string<true>(first, bytes.data() + bytes.size(), text.data(),
+                           n.count);
+      key = text;
+    }
+    if (used < small.size()) {
+      for (std::size_t i = 0; i < used; ++i)
+        if (small[i] == key) return false;
+      small[used++] = key;
+      return true;
+    }
+    if (large.empty()) large.insert(small.begin(), small.end());
+    return large.insert(key).second;
+  }
+};
+
+template <class Reader, bool Borrowed = false>
 struct DirectJsonDomParser {
+  using Node = ::hosq::detail::DomNode;
+  static constexpr std::uint32_t kNone = ::hosq::detail::kDomNullIdx;
+
   ::hosq::detail::DomData* data{};
   char* base{};
   const char* end{};
   std::size_t max_depth{};
+
   std::uint32_t node_count = 0;
+
+  struct LargeHash {
+    std::uint32_t mask = 0;
+    std::vector<std::uint32_t> tab;
+  };
+
+  std::vector<LargeHash> large_hashes{};
+  // Tables are leased in nesting order. A sibling can reuse a closed
+  // object's table, but its parent's keys must survive the whole subtree.
+  std::uint32_t active_hashes = 0;
+
+  struct Frame {
+    std::uint32_t container_idx;
+    std::uint32_t last_idx;
+    std::uint32_t count;
+    std::uint32_t large_hash_id;  // kNone if <= 8 keys
+    std::uint64_t bloom;
+    std::array<std::uint32_t, 8> small_idx;
+  };
 
   static constexpr std::array<double, 16> kPow10 = {
       1e0, 1e1, 1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
       1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
   };
 
-  HOSQ_ALWAYS_INLINE static auto skip_ws_ptr(char* cur) noexcept -> char* {
-    while (static_cast<unsigned char>(*cur) <= ' ') {
-      const char c = *cur;
-      if (c == ' ') {
-        std::uint32_t w = 0;
-        std::memcpy(&w, cur, 4);
-        if (w == 0x20202020u) {
-          cur += 4;
-          continue;
-        }
+  struct NodeSlab {
+    Node* nodes;
+    std::uint32_t capacity;
+  };
+
+  [[gnu::noinline]] auto grow_nodes_slab(std::uint32_t node_count_local)
+      -> NodeSlab {
+    data->nodes.set_size_unchecked(node_count_local);
+    data->nodes.grow(static_cast<std::size_t>(node_count_local) + 2);
+    Node* nodes = data->nodes.data();
+    return {nodes, static_cast<std::uint32_t>(data->nodes.capacity())};
+  }
+
+  HOSQ_ALWAYS_INLINE auto has_bytes(const char* p, std::size_t n) const noexcept
+      -> bool {
+    if constexpr (Borrowed) return std::cmp_greater_equal(end - p, n);
+    return true;
+  }
+
+  HOSQ_ALWAYS_INLINE auto peek(const char* p) const noexcept -> char {
+    if constexpr (Borrowed) {
+      if (p == end) return 0;
+    }
+    return *p;
+  }
+
+  HOSQ_ALWAYS_INLINE auto skip_ws_ptr(char* cur) const noexcept -> char* {
+    while (static_cast<unsigned char>(peek(cur)) <= ' ') {
+      if (peek(cur) == '\n') {
         ++cur;
-      } else if (c == '\n' || c == '\r' || c == '\t') {
+        std::uint32_t spaces{};
+        if (has_bytes(cur, 4)) std::memcpy(&spaces, cur, 4);
+        if (spaces == 0x20202020u) cur += 4;
+      } else if (peek(cur) == ' ' || peek(cur) == '\t' || peek(cur) == '\r')
         ++cur;
-      } else {
+      else
         break;
-      }
     }
     return cur;
   }
 
-  HOSQ_ALWAYS_INLINE void push_leaf(DomKind kind, std::uint8_t aux,
-                                    std::uint32_t count, std::uint64_t payload) {
-    const std::uint32_t next = ++node_count;
-    data->nodes.emplace_back(kind, aux, next, count, payload);
-  }
-
-  // The DOM arena has 16 padding bytes, including at the last string.
   HOSQ_ALWAYS_INLINE static auto find_special_16(const char* s) noexcept
       -> std::size_t {
+#if defined(__aarch64__) && defined(__AARCH64EL__)
+    // Start in scalar registers for short strings. The arena has 16 bytes
+    // of padding, so both loads are safe even at the end of the document.
+    auto scan = [](const char* pos) noexcept -> std::uint64_t {
+      std::uint64_t word{};
+      std::memcpy(&word, pos, sizeof(word));
+      constexpr std::uint64_t ones = 0x0101010101010101ULL;
+      // For printable ASCII, both range checks keep the high bit clear.
+      // A carry or borrow can affect later bytes only after a match, so
+      // the first flagged byte in little-endian order is exact.
+      const auto outside = (word - 0x20 * ones) | (word + ones);
+      const auto quote = (word ^ ('"' * ones)) - ones;
+      const auto backslash = (word ^ ('\\' * ones)) - ones;
+      return (outside | quote | backslash) & (0x80 * ones);
+    };
+    const auto first = scan(s);
+    if (first != 0) return static_cast<std::size_t>(std::countr_zero(first)) / 8;
+    return 8 + static_cast<std::size_t>(std::countr_zero(scan(s + 8))) / 8;
+#else
     namespace codec = ::hosq::detail::string_codec;
     const auto flags = codec::scan_plain_block(s);
     return std::min<std::size_t>(16, codec::first_special_byte(flags));
+#endif
   }
 
-  HOSQ_ALWAYS_INLINE auto parse_string(char*& cur, std::uint32_t& out_off,
-                                       std::uint32_t& out_len) -> bool {
-    char* const start = cur + 1;
-    // Keep the short ASCII path and escaped strings on a single node insertion.
-    auto plain = find_special_16(start);
-    if (plain == 16) {
-      plain += ::hosq::detail::string_codec::find_plain_prefix_simd<false>(
-          start + 16, static_cast<std::size_t>(end - (start + 16)));
+  HOSQ_COLD_NOINLINE auto insert_large_key(const Node* nodes, Frame& f,
+                                           std::uint32_t key_idx,
+                                           std::uint32_t k_off,
+                                           std::uint32_t k_len) -> bool {
+    if (f.large_hash_id == kNone) {
+      f.large_hash_id = active_hashes++;
+      if (f.large_hash_id == large_hashes.size()) large_hashes.emplace_back();
+      auto& lh = large_hashes[f.large_hash_id];
+      constexpr std::uint32_t kInitCap = 128;
+      lh.mask = kInitCap - 1;
+      lh.tab.assign(kInitCap, kNone);
+      for (std::uint32_t i = 0; i < 8; ++i) {
+        const auto& n = nodes[f.small_idx[i]];
+        std::uint32_t slot = fast_key_hash(base + n.offset(), n.count) & lh.mask;
+        while (lh.tab[slot] != kNone) slot = (slot + 1) & lh.mask;
+        lh.tab[slot] = f.small_idx[i];
+      }
     }
-    char* q = start + plain;
-    std::uint8_t hint = ::hosq::detail::kDomPlainJsonString;
-    auto len = static_cast<std::uint32_t>(plain);
-    if (*q == '"') {
-      cur = q + 1;
-    } else {
-      hint = 0;
-      if (!finish_string_in_place(start, q, end, len, cur, hint)) return false;
+    auto& lh = large_hashes[f.large_hash_id];
+    if (f.count * 2 >= lh.mask + 1) {
+      const std::uint32_t new_cap = (lh.mask + 1) * 2;
+      const std::uint32_t new_mask = new_cap - 1;
+      std::vector<std::uint32_t> next_tab(new_cap, kNone);
+      for (const std::uint32_t idx : lh.tab) {
+        if (idx == kNone) continue;
+        const auto& n = nodes[idx];
+        std::uint32_t slot =
+            fast_key_hash(base + n.offset(), n.count) & new_mask;
+        while (next_tab[slot] != kNone) slot = (slot + 1) & new_mask;
+        next_tab[slot] = idx;
+      }
+      lh.tab = std::move(next_tab);
+      lh.mask = new_mask;
     }
-    out_off = static_cast<std::uint32_t>(start - base);
-    out_len = len;
-    push_leaf(DomKind::String, hint, len, out_off);
+    std::uint32_t* tab = lh.tab.data();
+    std::uint32_t slot = fast_key_hash(base + k_off, k_len) & lh.mask;
+    for (;;) {
+      const std::uint32_t existing = tab[slot];
+      if (existing == kNone) {
+        tab[slot] = key_idx;
+        return true;
+      }
+      const auto& n = nodes[existing];
+      if (n.count == k_len &&
+          (k_len == 0 ||
+           std::memcmp(base + n.offset(), base + k_off, k_len) == 0))
+        return false;
+      slot = (slot + 1) & lh.mask;
+    }
+  }
+
+  // Each byte must be in ['0', '9']. Combine adjacent digits in parallel.
+  static HOSQ_ALWAYS_INLINE auto read_four_digits(std::uint32_t bytes,
+                                                  std::uint32_t& value) -> bool {
+    if ((((bytes + 0x46464646u) | (bytes - 0x30303030u)) & 0x80808080u) != 0)
+      return false;
+    const auto digits = bytes & 0x0f0f0f0fu;
+    const auto pairs = (digits * 10 + (digits >> 8)) & 0x00ff00ffu;
+    value = (pairs & 255) * 100 + (pairs >> 16);
     return true;
   }
 
-  HOSQ_ALWAYS_INLINE auto parse_number(char*& cur) -> bool {
-    char* const start = cur;
-    char* q = cur;
-    bool neg = false;
-    if (*q == '-') {
-      neg = true;
-      ++q;
-    }
-    const unsigned first = static_cast<unsigned char>(*q) - '0';
-    if (first > 9) [[unlikely]]
-      return false;
-    std::uint64_t acc = first;
-    std::size_t digits = 1;
-    ++q;
-    bool overflow = false;
-    if (first == 0) {
-      if (static_cast<unsigned char>(*q) - '0' <= 9u) [[unlikely]]
-        return false;
-    } else {
-      // Accumulating up to 19 decimal digits always fits in uint64_t.
-      while (digits < 19) {
-        const unsigned digit = static_cast<unsigned char>(*q) - '0';
-        if (digit > 9) break;
-        acc = acc * 10 + digit;
-        ++digits;
-        ++q;
-      }
-      if (digits == 19) [[unlikely]] {
-        for (;;) {
-          const unsigned digit = static_cast<unsigned char>(*q) - '0';
-          if (digit > 9) break;
-          if (acc > (std::numeric_limits<std::uint64_t>::max() - digit) / 10)
-            overflow = true;
-          else
-            acc = acc * 10 + digit;
-          ++digits;
-          ++q;
-        }
+#if HOSQ_USE_FAST_FLOAT
+  // The first eight fractional digits are already validated. Accumulate at
+  // most 19 decimal digits, so the significand fits in uint64_t. Exponents,
+  // longer inputs and ambiguous rounding go through the full parser.
+  HOSQ_ALWAYS_INLINE auto long_fraction(const char*& p, std::size_t digits,
+                                        bool negative, std::uint64_t integer,
+                                        std::uint64_t block,
+                                        double& value) noexcept -> bool {
+    std::uint64_t sig =
+        integer * 100000000 + fast_float::parse_eight_digits_unrolled(block);
+    const char* const first = p;
+    p += 8;
+    const auto limit = 19 - (integer == 0 ? std::size_t{0} : digits);
+    if (limit >= 16 && has_bytes(p, 8)) {
+      const auto tail = fast_float::read8_to_u64(p);
+      if (fast_float::is_made_of_eight_digits_fast(tail)) {
+        sig = sig * 100000000 + fast_float::parse_eight_digits_unrolled(tail);
+        p += 8;
       }
     }
-    const char c = *q;
-    if (c != '.' && c != 'e' && c != 'E') [[likely]] {
-      cur = q;
-      if (!overflow) [[likely]] {
-        if (neg) {
-          if (acc <= static_cast<std::uint64_t>(
-                         std::numeric_limits<std::int64_t>::max()) +
-                         1ULL) [[likely]] {
-            push_leaf(DomKind::Int64, 0, 0,
-                      static_cast<std::uint64_t>(0ULL - acc));
-            return true;
-          }
-        } else {
-          const auto kind = acc <= static_cast<std::uint64_t>(
-                                       std::numeric_limits<std::int64_t>::max())
-                                ? DomKind::Int64
-                                : DomKind::Uint64;
-          push_leaf(kind, 0, 0, acc);
-          return true;
-        }
-      }
-      double d{};
-      const auto res =
-          ::hosq::detail::number_from_chars<double, true>(start, q, d);
-      if (res.ec != std::errc{} || res.ptr != q) return false;
-      push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
-      return true;
+    while (static_cast<unsigned char>(*p) - '0' <= 9u) {
+      if (std::cmp_equal(p - first, limit)) return false;
+      sig = sig * 10 + static_cast<unsigned>(*p - '0');
+      ++p;
     }
+    if (*p == 'e' || *p == 'E') return false;
+    const auto rounded =
+        fast_float::compute_float<fast_float::binary_format<double>>(first - p,
+                                                                     sig);
+    if (rounded.power2 < 0) return false;
+    fast_float::to_float(negative, rounded, value);
+    return true;
+  }
+#endif
 
-    if (c == '.' && digits < 15) [[likely]] {
-      char* r = q + 1;
-      const unsigned f0 = static_cast<unsigned char>(*r) - '0';
-      if (f0 > 9) [[unlikely]]
-        return false;
-      std::uint64_t sig = acc * 10 + f0;
-      std::size_t frac = 1;
-      // The padded arena permits a word load even at the last digit.
-      if constexpr (std::endian::native == std::endian::little) {
-        std::uint32_t bytes{};
-        std::memcpy(&bytes, r, sizeof(bytes));
-        if (digits <= 11 && (((bytes + 0x46464646u) | (bytes - 0x30303030u)) &
-                             0x80808080u) == 0) {
-          const auto digits4 = bytes & 0x0f0f0f0fu;
-          const auto pairs = (digits4 * 10 + (digits4 >> 8)) & 0x00ff00ffu;
-          sig = acc * 10000 + (pairs & 255) * 100ULL + (pairs >> 16);
-          frac = 4;
+  // Decode compact decimals as integer millionths. Both division operands are
+  // exactly representable in binary64. The caller has checked round-to-nearest.
+  HOSQ_ALWAYS_INLINE auto read_array_decimal(char*& cursor, Node& node,
+                                             std::uint32_t next) const noexcept
+      -> bool {
+    if constexpr (std::endian::native != std::endian::little) return false;
+    // Optional sign, three integral digits, point, six digits, delimiter.
+    if (!has_bytes(cursor, 12)) return false;
+    char* p = cursor;
+    const bool negative = *p == '-';
+    p += negative;
+    unsigned whole = static_cast<unsigned char>(*p++) - '0';
+    if (whole > 9) return false;
+    if (*p != '.') {
+      if (whole == 0) return false;
+      for (unsigned places = 1; places < 3 && *p != '.'; ++places) {
+        const unsigned digit = static_cast<unsigned char>(*p++) - '0';
+        if (digit > 9) return false;
+        whole = whole * 10 + digit;
+      }
+      if (*p != '.') return false;
+    }
+    ++p;
+    std::uint32_t bytes{};
+    std::memcpy(&bytes, p, sizeof(bytes));
+    std::uint32_t fraction{};
+    if (read_four_digits(bytes, fraction)) {
+      p += 4;
+      const unsigned fifth = static_cast<unsigned char>(p[0]) - '0';
+      const unsigned sixth = static_cast<unsigned char>(p[1]) - '0';
+      fraction *= 100;
+      if (fifth < 10) {
+        fraction += fifth * 10;
+        ++p;
+        if (sixth < 10) {
+          fraction += sixth;
+          ++p;
         }
       }
-      std::size_t tot = digits + frac;
-      r += frac;
-      bool fast_ok = true;
-      for (;;) {
-        const unsigned d = static_cast<unsigned char>(*r) - '0';
-        if (d > 9) break;
-        if (tot >= 15) {
-          fast_ok = false;
+    } else {
+      for (unsigned scale = 100000; scale >= 1000; scale /= 10) {
+        const unsigned digit = static_cast<unsigned char>(*p) - '0';
+        if (digit > 9) {
+          if (scale == 100000) return false;
           break;
         }
-        sig = sig * 10 + d;
-        ++tot;
-        ++frac;
-        ++r;
+        fraction += digit * scale;
+        ++p;
       }
-      if (fast_ok && *r != 'e' && *r != 'E') [[likely]] {
-        double d = static_cast<double>(sig) / kPow10[frac];
-        if (neg) d = -d;
-        cur = r;
-        // Reuse the exact decimal magnitude on output. These values fit
-        // in 32 bits and are within the writer's fixed-notation range.
-        std::uint32_t fixed = 0;
-        if (frac <= 6 &&
-            acc <= std::numeric_limits<std::uint32_t>::max() / 1000000 - 1) {
-          static constexpr std::array<unsigned, 7> scale{
-              1000000, 100000, 10000, 1000, 100, 10, 1};
-          fixed = static_cast<std::uint32_t>(sig) * scale[frac];
-        }
-        push_leaf(DomKind::Double, 0, fixed >= 1000 ? fixed : 0,
-                  std::bit_cast<std::uint64_t>(d));
+    }
+    if (*p != ',' && *p != ']') return false;
+    const auto millionths = whole * 1000000 + fraction;
+    const double value = static_cast<double>(millionths) / 1000000.0;
+    node = Node{.kind = DomKind::Double,
+                .aux = static_cast<std::uint8_t>(millionths >= 1000),
+                .next_sibling = next};
+    node.set_bits(std::bit_cast<std::uint64_t>(negative ? -value : value));
+    cursor = p;
+    return true;
+  }
+
+  // A small homogeneous array can be emitted without saving the parent frame.
+  // Probe at most four unused node slots so a mixed or long array has bounded
+  // fallback cost. Commit the cursor and node count only on the closing ']'.
+  HOSQ_ALWAYS_INLINE auto read_short_decimal_array(
+      char*& cursor, Node* nodes, std::uint32_t& count,
+      std::uint32_t capacity) const noexcept -> bool {
+    const auto first = count + 1;
+    const auto limit = first + std::min(capacity - first, std::uint32_t{4});
+    char* p = cursor + 1;
+    for (auto index = first; index < limit; ++index) {
+      if (!read_array_decimal(p, nodes[index], index + 1)) return false;
+      if (*p++ == ']') {
+        nodes[count] = Node{.kind = DomKind::Array,
+                            .next_sibling = index + 1,
+                            .count = index - first + 1};
+        nodes[count].set_children(first, index);
+        nodes[index].next_sibling = kNone;
+        count = index + 1;
+        cursor = p;
         return true;
       }
     }
-
-    double d{};
-    const char* parsed_end = nullptr;
-    if (Reader::try_read_binary64(start, end, d, parsed_end)) [[likely]] {
-      cur = base + (parsed_end - base);
-      push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
-      return true;
-    }
     return false;
   }
 
-  HOSQ_ALWAYS_INLINE auto parse_value(char*& cur, std::size_t depth) -> bool {
-    if (*cur != '[') return parse_non_array_value(cur, depth);
-    if (depth + 1 >= max_depth) [[unlikely]]
-      return false;
-    ++cur;
-    return parse_array(cur, depth + 1);
-  }
+  auto run(char*& cur_io, bool root_is_object) -> bool {
+    constexpr std::size_t kStackCap = 128;
+    const std::size_t depth_limit = std::min(max_depth, kStackCap);
+    // Initialize frames on descent and key slots on insertion. Clearing all
+    // 128 frames here writes 8 KiB even for a single scalar member.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
+    std::array<Frame, kStackCap> frames;
+    auto* const stack = frames.data();
+    std::size_t sp = 0;
 
-  HOSQ_ALWAYS_INLINE auto parse_non_array_value(char*& cur, std::size_t depth)
-      -> bool {
-    const char c = *cur;
-    if (c == '"') {
-      std::uint32_t off = 0, len = 0;
-      return parse_string(cur, off, len);
-    }
-    if (c == '-' || static_cast<unsigned char>(c - '0') <= 9u)
-      return parse_number(cur);
-    if (c == '{') {
-      if (depth + 1 >= max_depth) [[unlikely]]
-        return false;
-      ++cur;
-      return parse_object(cur, depth + 1);
-    }
-    if (c == 't') {
-      if (std::memcmp(cur, "true", 4) != 0) return false;
-      cur += 4;
-      push_leaf(DomKind::Bool, 1, 0, 0);
-      return true;
-    }
-    if (c == 'f') {
-      if (std::memcmp(cur, "false", 5) != 0) return false;
-      cur += 5;
-      push_leaf(DomKind::Bool, 0, 0, 0);
-      return true;
-    }
-    if (c == 'n') {
-      if (std::memcmp(cur, "null", 4) != 0) return false;
-      cur += 4;
-      push_leaf(DomKind::Null, 0, 0, 0);
-      return true;
-    }
-    return false;
-  }
-
-  auto parse_array(char*& cur_io, std::size_t depth) -> bool {
-    constexpr auto none = ::hosq::detail::kDomNullIdx;
+    // Keep all hot pointers and counters in local register variables.
+    char* const arena_base = base;
+    const char* const arena_end = end;
+    Node* nodes = data->nodes.data();
+    auto capacity = static_cast<std::uint32_t>(data->nodes.capacity());
+    std::uint32_t node_count_local = 0;
     char* cur = skip_ws_ptr(cur_io);
-    std::uint32_t current = node_count++;
-    data->nodes.emplace_back(DomKind::Array);
-    std::uint32_t count = 0;
-    std::uint32_t last = none;
-    for (;;) {
-      if (count != 0 || *cur != ']') {
-        last = node_count;
-        if (*cur == '[') {
-          if (++depth >= max_depth) [[unlikely]]
-            return false;
-          // While an array is open its sibling link points to its parent.
-          // Indices survive vector growth. Closing restores the normal links.
-          data->nodes[current].count = count;
-          data->nodes.emplace_back(DomKind::Array, std::uint8_t{}, current);
-          current = node_count++;
-          count = 0;
-          cur = skip_ws_ptr(cur + 1);
-          continue;
+
+    auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t cnt,
+                         std::uint64_t payload) HOSQ_ALWAYS_INLINE_ATTR -> void {
+      nodes[node_count_local] =
+          Node::leaf(kind, aux, node_count_local + 1, cnt, payload);
+      ++node_count_local;
+    };
+
+    auto push_container = [&](DomKind kind)
+                              HOSQ_ALWAYS_INLINE_ATTR -> std::uint32_t {
+      const std::uint32_t idx = node_count_local++;
+      nodes[idx] = Node{.kind = kind};
+      return idx;
+    };
+
+    auto parse_string = [&](std::uint32_t& out_off, std::uint32_t& out_len)
+                            HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      char* const start = cur + 1;
+      if constexpr (Borrowed) {
+        std::uint8_t hint = 0;
+        if (has_bytes(start, 16)) {
+          const auto plain = find_special_16(start);
+          if (plain < 16 && start[plain] == '"') {
+            cur = start + plain + 1;
+            out_off = static_cast<std::uint32_t>(start - arena_base);
+            out_len = static_cast<std::uint32_t>(plain);
+            push_leaf(DomKind::String, 0, out_len, out_off);
+            return true;
+          }
         }
-        if (!parse_non_array_value(cur, depth)) [[unlikely]]
+        const auto* next = inspect_string(start, arena_end, out_len, hint);
+        if (!next) return false;
+        cur = arena_base + (next - arena_base);
+        out_off = static_cast<std::uint32_t>(start - arena_base);
+        push_leaf(DomKind::String, hint, out_len, out_off);
+        return true;
+      }
+      auto plain = find_special_16(start);
+      if (plain == 16) [[unlikely]] {
+        plain += ::hosq::detail::string_codec::find_plain_prefix_simd<false>(
+            start + 16, static_cast<std::size_t>(arena_end - (start + 16)));
+      }
+      char* q = start + plain;
+      std::uint8_t hint = ::hosq::detail::kDomPlainJsonString;
+      auto len = static_cast<std::uint32_t>(plain);
+      if (*q == '"') [[likely]] {
+        cur = q + 1;
+      } else {
+        hint = 0;
+        if (!finish_string_in_place(start, q, arena_end, len, cur, hint))
           return false;
-        ++count;
+      }
+      out_off = static_cast<std::uint32_t>(start - arena_base);
+      out_len = len;
+      push_leaf(DomKind::String, hint, len, out_off);
+      return true;
+    };
+
+    auto parse_real_slow = [&](const char* start)
+                               HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      double d{};
+      const char* parsed_end = nullptr;
+      if (Reader::try_read_binary64(start, arena_end, d, parsed_end))
+          [[likely]] {
+        cur = arena_base + (parsed_end - arena_base);
+        push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
+        return true;
+      }
+      return false;
+    };
+
+    auto parse_number = [&]() HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      char* const start = cur;
+      char* q = cur;
+      bool neg = false;
+      if (*q == '-') {
+        neg = true;
+        ++q;
+      }
+      const unsigned first = static_cast<unsigned char>(*q) - '0';
+      if (first > 9) [[unlikely]]
+        return false;
+      std::uint64_t acc = first;
+      std::size_t digits = 1;
+      ++q;
+      bool overflow = false;
+      if (first == 0) {
+        if (static_cast<unsigned char>(*q) - '0' <= 9u) [[unlikely]]
+          return false;
+      } else if (static_cast<unsigned char>(*q) - '0' <= 9u) {
+        acc = acc * 10 + (static_cast<unsigned char>(*q) - '0');
+        ++digits;
+        ++q;
+#if HOSQ_USE_FAST_FLOAT
+        // Two digits consumed. The padded input permits an eight-byte
+        // load, and up to 19 decimal digits always fit in uint64_t.
+        if (static_cast<unsigned char>(*q) - '0' <= 9u) {
+          while (digits <= 11 && has_bytes(q, 8)) {
+            const auto chunk = fast_float::read8_to_u64(q);
+            if (!fast_float::is_made_of_eight_digits_fast(chunk)) {
+              if constexpr (std::endian::native == std::endian::little) {
+                const auto bytes = static_cast<std::uint32_t>(chunk);
+                std::uint32_t value{};
+                if (read_four_digits(bytes, value)) {
+                  acc = acc * 10000 + value;
+                  digits += 4;
+                  q += 4;
+                }
+              }
+              break;
+            }
+            acc = acc * 100000000ULL +
+                  fast_float::parse_eight_digits_unrolled(chunk);
+            digits += 8;
+            q += 8;
+          }
+        }
+#endif
+        while (digits < 19) {
+          const unsigned digit = static_cast<unsigned char>(*q) - '0';
+          if (digit > 9) break;
+          acc = acc * 10 + digit;
+          ++digits;
+          ++q;
+        }
+        if (digits == 19) [[unlikely]] {
+          for (;;) {
+            const unsigned digit = static_cast<unsigned char>(*q) - '0';
+            if (digit > 9) break;
+            if (acc > (std::numeric_limits<std::uint64_t>::max() - digit) / 10)
+              overflow = true;
+            else
+              acc = acc * 10 + digit;
+            ++digits;
+            ++q;
+          }
+        }
+      }
+      const char c = *q;
+      if (c != '.' && c != 'e' && c != 'E') [[likely]] {
+        cur = q;
+        if (!overflow) [[likely]] {
+          if (neg) {
+            if (acc <= static_cast<std::uint64_t>(
+                           std::numeric_limits<std::int64_t>::max()) +
+                           1ULL) [[likely]] {
+              push_leaf(DomKind::Int64, 0, 0,
+                        static_cast<std::uint64_t>(0ULL - acc));
+              return true;
+            }
+          } else {
+            const auto kind =
+                acc <= static_cast<std::uint64_t>(
+                           std::numeric_limits<std::int64_t>::max())
+                    ? DomKind::Int64
+                    : DomKind::Uint64;
+            push_leaf(kind, 0, 0, acc);
+            return true;
+          }
+        }
+        double d{};
+        const auto res =
+            ::hosq::detail::number_from_chars<double, true>(start, q, d);
+        if (res.ec != std::errc{} || res.ptr != q) return false;
+        push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
+        return true;
+      }
+
+      if (c == '.' && digits < 15) [[likely]] {
+        char* r = q + 1;
+        const unsigned f0 = static_cast<unsigned char>(*r) - '0';
+        if (f0 > 9) [[unlikely]]
+          return false;
+        std::uint64_t sig = acc * 10 + f0;
+        std::size_t frac = 1;
+        if constexpr (std::endian::native == std::endian::little) {
+          std::uint32_t bytes{};
+          if (has_bytes(r, 7)) std::memcpy(&bytes, r, sizeof(bytes));
+          std::uint32_t value{};
+          if (digits <= 11 && read_four_digits(bytes, value)) {
+            sig = acc * 10000 + value;
+            frac = 4;
+            // Six-place decimals can be converted directly from millionths.
+            const unsigned d4 = static_cast<unsigned char>(r[4]) - '0';
+            const unsigned d5 = static_cast<unsigned char>(r[5]) - '0';
+            if (digits <= 3 && d4 < 10 && d5 < 10 &&
+                (static_cast<unsigned char>(r[6]) - '0' > 9u && r[6] != 'e' &&
+                 r[6] != 'E')) {
+              const auto fixed =
+                  static_cast<std::uint32_t>(sig) * 100 + d4 * 10 + d5;
+              const auto value6 = static_cast<double>(fixed) / 1000000.0;
+              cur = r + 6;
+              push_leaf(DomKind::Double,
+                        static_cast<std::uint8_t>(fixed >= 1000), 0,
+                        std::bit_cast<std::uint64_t>(neg ? -value6 : value6));
+              return true;
+            }
+          }
+        }
+#if HOSQ_USE_FAST_FLOAT
+        if (frac == 4 && has_bytes(r, 8)) {
+          const char* next = r;
+          const auto block = fast_float::read8_to_u64(next);
+          if (fast_float::is_made_of_eight_digits_fast(block)) {
+            double value{};
+            if (!long_fraction(next, digits, neg, acc, block, value))
+              return parse_real_slow(start);
+            cur = arena_base + (next - arena_base);
+            push_leaf(DomKind::Double, 0, 0,
+                      std::bit_cast<std::uint64_t>(value));
+            return true;
+          }
+        }
+#endif
+        std::size_t tot = digits + frac;
+        r += frac;
+        bool fast_ok = true;
+        for (;;) {
+          const unsigned d = static_cast<unsigned char>(*r) - '0';
+          if (d > 9) break;
+          if (tot >= 15) {
+            fast_ok = false;
+            break;
+          }
+          sig = sig * 10 + d;
+          ++tot;
+          ++frac;
+          ++r;
+        }
+        if (fast_ok && *r != 'e' && *r != 'E') [[likely]] {
+          double d = static_cast<double>(sig) / kPow10[frac];
+          if (neg) d = -d;
+          cur = r;
+          // A bounded decimal with at most six places can recover its
+          // original millionths by rounding the binary64 value.
+          const bool exact_millionths =
+              frac <= 6 && acc < 4294 && std::abs(d) >= 0.001;
+          push_leaf(DomKind::Double, static_cast<std::uint8_t>(exact_millionths),
+                    0, std::bit_cast<std::uint64_t>(d));
+          return true;
+        }
+      }
+
+      return parse_real_slow(start);
+    };
+
+    // Active container state held in local registers.
+    std::uint32_t cur_ctn =
+        push_container(root_is_object ? DomKind::Object : DomKind::Array);
+    std::uint32_t cur_last = kNone;
+    std::uint32_t cur_count = 0;
+    stack[0].large_hash_id = kNone;
+    std::uint64_t cur_bloom = 0;
+    bool cur_is_obj = root_is_object;
+
+    auto parse_key = [&]() HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      const std::uint32_t key_idx = node_count_local;
+      if (peek(cur) != '"') [[unlikely]]
+        return false;
+      std::uint32_t k_off = 0, k_len = 0;
+      if (!parse_string(k_off, k_len)) [[unlikely]]
+        return false;
+      if constexpr (Borrowed) {
+        // Escaped keys require equality on decoded bytes. Retry with the
+        // token reader, which keeps their decoded spellings in map-local
+        // scratch.
+        if (nodes[key_idx].aux == ::hosq::detail::kDomDeferredString)
+          return false;
+      }
+      if (cur_count < 8) [[likely]] {
+        // Only key bytes may affect the filter, even after in-place unescaping.
+        // The input arena has space for a four-byte load past a short key.
+        std::uint32_t w{};
+        if (has_bytes(arena_base + k_off, sizeof(w)))
+          std::memcpy(&w, arena_base + k_off, sizeof(w));
+        else
+          std::memcpy(&w, arena_base + k_off, k_len);
+        if constexpr (std::endian::native == std::endian::little) {
+          if (k_len < 4) w &= (1u << (8 * k_len)) - 1;
+        } else if (k_len < 4)
+          w = 0;
+        // Mix the length away from the first byte of short ASCII keys.
+        const auto h6 = ((w ^ (k_len << 24)) * 0x9e3779b9u) >> 26;
+        const std::uint64_t bit = std::uint64_t{1} << h6;
+        if ((cur_bloom & bit) != 0) [[unlikely]] {
+          for (std::uint32_t i = 0; i < cur_count; ++i) {
+            const auto& kn = nodes[stack[sp].small_idx[i]];
+            if (kn.count == k_len &&
+                (k_len == 0 || std::memcmp(arena_base + kn.offset(),
+                                           arena_base + k_off, k_len) == 0))
+                [[unlikely]]
+              return false;
+          }
+        }
+        cur_bloom |= bit;
+        stack[sp].small_idx[cur_count] = key_idx;
+      } else {
+        stack[sp].count = cur_count;
+        if (!insert_large_key(nodes, stack[sp], key_idx, k_off, k_len))
+            [[unlikely]]
+          return false;
+      }
+      if (peek(cur) != ':') {
+        cur = skip_ws_ptr(cur);
+        if (peek(cur) != ':') return false;
+      }
+      ++cur;
+      if (peek(cur) == ' ')
+        ++cur;
+      else if (static_cast<unsigned char>(peek(cur)) <= ' ')
+        cur = skip_ws_ptr(cur);
+      return true;
+    };
+
+    // Specialize the two loops so array elements never pay for key handling.
+    // A parent counts its value before descending. On return it can resume
+    // directly at the delimiter without revisiting the key or value.
+    enum class Step { Descend, Close, Invalid };
+    auto scan = [&]<bool Object>() HOSQ_ALWAYS_INLINE_ATTR -> Step {
+      constexpr char close = Object ? '}' : ']';
+      if (peek(cur) == close && cur_count == 0) return Step::Close;
+      for (;;) {
+        // The root reservation guarantees at least one slot. An object
+        // needs a second slot for the value following its key.
+        if (node_count_local >= capacity - (Object ? 1u : 0u)) [[unlikely]] {
+          const auto slab = grow_nodes_slab(node_count_local);
+          nodes = slab.nodes;
+          capacity = slab.capacity;
+        }
+        if constexpr (Object) {
+          if (!parse_key()) return Step::Invalid;
+        }
+        cur_last = node_count_local;
+        ++cur_count;
+        const char c = peek(cur);
+        if constexpr (!Object) {
+          if (static_cast<unsigned char>(c - '0') <= 9u && has_bytes(cur, 2) &&
+              cur[1] == ',') {
+            // The padded arena permits an eight-byte lookahead. Each 16-bit
+            // lane must hold one digit followed by a comma. A final value
+            // always goes through the outer loop, which records cur_last.
+            if constexpr (std::endian::native == std::endian::little) {
+              if (has_bytes(cur, 8) && cur[3] == ',' &&
+                  capacity - node_count_local >= 4) {
+                std::uint64_t bytes{};
+                std::memcpy(&bytes, cur, sizeof(bytes));
+                constexpr std::uint64_t lanes = 0x0001000100010001ULL;
+                if ((bytes & (lanes * 0xff00)) == lanes * (',' << 8) &&
+                    (((bytes - lanes * '0') | (bytes + lanes * 0x46)) &
+                     (lanes * 0x80)) == 0) {
+                  for (unsigned i = 0; i < 4; ++i)
+                    push_leaf(DomKind::Int64, 0, 0, (bytes >> (16 * i)) & 15);
+                  cur_count += 3;
+                  cur = skip_ws_ptr(cur + 8);
+                  continue;
+                }
+              }
+            }
+            push_leaf(DomKind::Int64, 0, 0, static_cast<unsigned>(c - '0'));
+            cur = skip_ws_ptr(cur + 2);
+            continue;
+          }
+        }
+        if (c == '-' || static_cast<unsigned char>(c - '0') <= 9u) {
+          if (!parse_number()) [[unlikely]]
+            return Step::Invalid;
+        } else if (c == '"') {
+          std::uint32_t off = 0, len = 0;
+          if (!parse_string(off, len)) [[unlikely]]
+            return Step::Invalid;
+        } else if (c == '{' || c == '[') {
+          if (c != '[' || sp + 1 >= depth_limit ||
+              !read_short_decimal_array(cur, nodes, node_count_local, capacity))
+            return Step::Descend;
+        } else if (c == 't') {
+          if (!has_bytes(cur, 4) || std::memcmp(cur, "true", 4) != 0)
+            return Step::Invalid;
+          cur += 4;
+          push_leaf(DomKind::Bool, 1, 0, 0);
+        } else if (c == 'f') {
+          if (!has_bytes(cur, 5) || std::memcmp(cur, "false", 5) != 0)
+            return Step::Invalid;
+          cur += 5;
+          push_leaf(DomKind::Bool, 0, 0, 0);
+        } else if (c == 'n') {
+          if (!has_bytes(cur, 4) || std::memcmp(cur, "null", 4) != 0)
+            return Step::Invalid;
+          cur += 4;
+          push_leaf(DomKind::Null, 0, 0, 0);
+        } else {
+          return Step::Invalid;
+        }
+        if (static_cast<unsigned char>(peek(cur)) <= ' ') cur = skip_ws_ptr(cur);
+        if (peek(cur) != ',') break;
+        cur = skip_ws_ptr(cur + 1);
+      }
+      return peek(cur) == close ? Step::Close : Step::Invalid;
+    };
+
+    for (;;) {
+      const Step step = cur_is_obj ? scan.template operator()<true>()
+                                   : scan.template operator()<false>();
+      if (step == Step::Invalid) [[unlikely]]
+        return false;
+      if (step == Step::Descend) {
+        if (sp + 1 >= depth_limit) [[unlikely]]
+          return false;
+        auto& parent = stack[sp++];
+        parent.container_idx = cur_ctn;
+        parent.last_idx = cur_last;
+        parent.count = cur_count;
+        parent.bloom = cur_bloom;
+        cur_is_obj = *cur == '{';
+        cur_ctn = push_container(cur_is_obj ? DomKind::Object : DomKind::Array);
+        cur_last = kNone;
+        cur_count = 0;
+        stack[sp].large_hash_id = kNone;
+        cur_bloom = 0;
+        cur = skip_ws_ptr(cur + 1);
+        continue;
       }
       for (;;) {
-        cur = skip_ws_ptr(cur);
-        if (*cur == ',' && count != 0) {
-          cur = skip_ws_ptr(cur + 1);
-          break;
-        }
-        if (*cur != ']') [[unlikely]]
-          return false;
+        if (stack[sp].large_hash_id != kNone) [[unlikely]]
+          --active_hashes;
         ++cur;
-        auto& node = data->nodes[current];
-        const auto parent = node.next_sibling;
-        if (count != 0) data->nodes[last].next_sibling = none;
-        node.count = count;
-        node.payload = ::hosq::detail::dom_pack_children(
-            count ? current + 1 : none, count ? last : none);
-        node.next_sibling = node_count;
-        if (parent == none) {
+        if (cur_count != 0) nodes[cur_last].next_sibling = kNone;
+        auto& container = nodes[cur_ctn];
+        container.count = cur_count;
+        container.set_children(cur_count == 0 ? kNone : cur_ctn + 1, cur_last);
+        container.next_sibling = node_count_local;
+        if (sp == 0) {
+          node_count = node_count_local;
           cur_io = cur;
           return true;
         }
-        --depth;
-        last = current;
-        current = parent;
-        count = data->nodes[current].count + 1;
-      }
-    }
-  }
-
-  struct SmallKeys {
-    std::uint64_t bloom = 0;
-    // The key nodes already store the decoded offsets and lengths.
-    std::array<std::uint32_t, 8> idx{};
-  };
-
-  HOSQ_COLD_NOINLINE auto finish_large_object(
-      char*& cur_io, std::uint32_t container_idx, const SmallKeys& sk,
-      std::uint32_t first_key_idx, std::uint32_t first_off,
-      std::uint32_t first_len, std::size_t depth) -> bool {
-    constexpr std::uint32_t kInlineCap = 256;
-    constexpr std::uint32_t kEmpty = 0xffffffffu;
-    std::array<std::uint32_t, kInlineCap> inline_tab{};
-    inline_tab.fill(kEmpty);
-    std::vector<std::uint32_t> heap_tab;
-    std::uint32_t tab_mask = kInlineCap - 1;
-    std::uint32_t count = 8;
-
-    auto insert_key = [&](std::uint32_t k_idx, std::uint32_t k_off,
-                          std::uint32_t k_len) -> bool {
-      if (count * 2 >= tab_mask + 1) {
-        const std::uint32_t new_cap = (tab_mask + 1) * 2;
-        const std::uint32_t new_mask = new_cap - 1;
-        std::vector<std::uint32_t> next_tab(new_cap, kEmpty);
-        const std::uint32_t* old_ptr =
-            heap_tab.empty() ? inline_tab.data() : heap_tab.data();
-        const std::uint32_t old_cap = tab_mask + 1;
-        for (std::uint32_t i = 0; i < old_cap; ++i) {
-          const std::uint32_t idx = old_ptr[i];
-          if (idx == kEmpty) continue;
-          const auto& n = data->nodes[idx];
-          std::uint32_t slot = static_cast<std::uint32_t>(
-                                   hash_key_bytes(base + n.payload, n.count)) &
-                               new_mask;
-          while (next_tab[slot] != kEmpty) slot = (slot + 1) & new_mask;
-          next_tab[slot] = idx;
+        {
+          const auto& pf = stack[--sp];
+          cur_ctn = pf.container_idx;
+          cur_last = pf.last_idx;
+          cur_count = pf.count;
+          cur_bloom = pf.bloom;
+          cur_is_obj = nodes[cur_ctn].kind == DomKind::Object;
         }
-        heap_tab = std::move(next_tab);
-        tab_mask = new_mask;
-      }
-      std::uint32_t* tab =
-          heap_tab.empty() ? inline_tab.data() : heap_tab.data();
-      std::uint32_t slot =
-          static_cast<std::uint32_t>(hash_key_bytes(base + k_off, k_len)) &
-          tab_mask;
-      for (;;) {
-        const std::uint32_t existing = tab[slot];
-        if (existing == kEmpty) {
-          tab[slot] = k_idx;
-          return true;
-        }
-        const auto& n = data->nodes[existing];
-        if (n.count == k_len &&
-            (k_len == 0 ||
-             std::memcmp(base + n.payload, base + k_off, k_len) == 0))
-          return false;
-        slot = (slot + 1) & tab_mask;
-      }
-    };
-
-    for (std::uint32_t i = 0; i < 8; ++i) {
-      const auto& node = data->nodes[sk.idx[i]];
-      std::uint32_t slot = static_cast<std::uint32_t>(
-                               hash_key_bytes(base + node.payload, node.count)) &
-                           tab_mask;
-      while (inline_tab[slot] != kEmpty) slot = (slot + 1) & tab_mask;
-      inline_tab[slot] = sk.idx[i];
-    }
-
-    char* cur = cur_io;
-    if (!insert_key(first_key_idx, first_off, first_len)) return false;
-    std::uint32_t last = ::hosq::detail::kDomNullIdx;
-    for (;;) {
-      if (*cur != ':') {
-        cur = skip_ws_ptr(cur);
-        if (*cur != ':') return false;
-      }
-      cur = skip_ws_ptr(cur + 1);
-      last = node_count;
-      if (!parse_value(cur, depth)) return false;
-      ++count;
-      if (*cur == ',') [[likely]] {
-        cur = skip_ws_ptr(cur + 1);
-      } else {
-        cur = skip_ws_ptr(cur);
-        if (*cur == ',') {
+        if (peek(cur) != ',') cur = skip_ws_ptr(cur);
+        if (peek(cur) == ',') {
           cur = skip_ws_ptr(cur + 1);
-        } else if (*cur == '}') [[likely]] {
-          cur_io = cur + 1;
           break;
-        } else {
-          return false;
         }
+        if (peek(cur) != (cur_is_obj ? '}' : ']')) return false;
       }
-      const std::uint32_t key = node_count;
-      if (*cur != '"') return false;
-      std::uint32_t k_off = 0, k_len = 0;
-      if (!parse_string(cur, k_off, k_len) || !insert_key(key, k_off, k_len))
-        return false;
     }
-
-    data->nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
-    data->nodes[container_idx].count = count;
-    data->nodes[container_idx].payload =
-        ::hosq::detail::dom_pack_children(container_idx + 1, last);
-    data->nodes[container_idx].next_sibling = node_count;
-    return true;
-  }
-
-  auto parse_object(char*& cur_io, std::size_t depth) -> bool {
-    char* cur = skip_ws_ptr(cur_io);
-    const std::uint32_t container_idx = node_count++;
-    data->nodes.emplace_back(DomKind::Object);
-    if (*cur == '}') {
-      cur_io = cur + 1;
-      data->nodes[container_idx].count = 0;
-      data->nodes[container_idx].payload = ::hosq::detail::dom_pack_children(
-          ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
-      data->nodes[container_idx].next_sibling = container_idx + 1;
-      return true;
-    }
-    SmallKeys sk;
-    std::uint32_t last = ::hosq::detail::kDomNullIdx;
-    std::uint32_t count = 0;
-    for (;;) {
-      const std::uint32_t key = node_count;
-      if (*cur != '"') [[unlikely]]
-        return false;
-      std::uint32_t k_off = 0, k_len = 0;
-      if (!parse_string(cur, k_off, k_len)) [[unlikely]]
-        return false;
-      if (count == 8) [[unlikely]] {
-        cur_io = cur;
-        return finish_large_object(cur_io, container_idx, sk, key, k_off, k_len,
-                                   depth);
-      }
-      const std::uint32_t h6 =
-          (k_len ^
-           (k_len != 0 ? static_cast<unsigned char>(base[k_off]) * 31u : 0u) ^
-           (k_len > 1 ? static_cast<unsigned char>(base[k_off + k_len - 1]) * 17u
-                      : 0u)) &
-          63u;
-      const std::uint64_t bit = std::uint64_t{1} << h6;
-      if ((sk.bloom & bit) != 0) [[unlikely]] {
-        for (std::uint32_t i = 0; i < count; ++i) {
-          const auto& node = data->nodes[sk.idx[i]];
-          if (node.count == k_len &&
-              (k_len == 0 || std::memcmp(base + node.payload, base + k_off,
-                                         k_len) == 0)) [[unlikely]]
-            return false;
-        }
-      }
-      sk.bloom |= bit;
-      sk.idx[count] = key;
-
-      if (*cur != ':') {
-        cur = skip_ws_ptr(cur);
-        if (*cur != ':') return false;
-      }
-      cur = skip_ws_ptr(cur + 1);
-      last = node_count;
-      if (!parse_value(cur, depth)) [[unlikely]]
-        return false;
-      ++count;
-      if (*cur == ',') [[likely]] {
-        cur = skip_ws_ptr(cur + 1);
-        continue;
-      }
-      cur = skip_ws_ptr(cur);
-      if (*cur == ',') {
-        cur = skip_ws_ptr(cur + 1);
-        continue;
-      }
-      if (*cur == '}') [[likely]] {
-        cur_io = cur + 1;
-        break;
-      }
-      return false;
-    }
-    data->nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
-    data->nodes[container_idx].count = count;
-    data->nodes[container_idx].payload =
-        ::hosq::detail::dom_pack_children(container_idx + 1, last);
-    data->nodes[container_idx].next_sibling = node_count;
-    return true;
   }
 };
 
 }  // namespace json_dom_detail
+
+template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode>
+auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
+    borrow(Dom& dom, std::span<char> input) -> bool {
+  if (input.empty()) return false;
+  BoundedReader reader;
+  typename BoundedReader::state_type state{};
+  reader.reset(state, {input.data(), input.size()});
+  if (!reader.next_token(state)) return false;
+  ::hosq::detail::DomData data;
+  data.borrowed = std::make_unique<::hosq::detail::DomData::Borrowed>();
+  data.borrowed->input = input;
+  data.borrowed->restore = json_dom_detail::materialize_string;
+  data.nodes.reserve(input.size() / 7 + 16);
+  const auto type = reader.current_token(state).type;
+  // A closing delimiter also terminates every number. Once the last byte is
+  // known to be nonnumeric, digit loops can read their terminator directly.
+  const bool terminated = input.back() == ']' || input.back() == '}' ||
+                          input.back() == ' ' || input.back() == '\n' ||
+                          input.back() == '\t' || input.back() == '\r';
+  if (::hosq::detail::use_fast_paths && terminated &&
+      (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) &&
+      input.size() < (std::size_t{1} << 31) && MaxDepth > 0 &&
+      Reader::is_round_to_nearest()) {
+    char* const base = input.data();
+    char* cur = base + (state.pos - state.begin);
+    json_dom_detail::DirectJsonDomParser<BoundedReader, true> parser{
+        .data = &data,
+        .base = base,
+        .end = base + input.size(),
+        .max_depth = std::min<std::size_t>(128, MaxDepth)};
+    if (parser.run(cur, type == TokenType::ObjectBegin) &&
+        parser.skip_ws_ptr(cur) == parser.end) {
+      data.nodes.set_size_unchecked(parser.node_count);
+      data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
+      dom = ::hosq::detail::DomInternalAccess::make(std::move(data));
+      return true;
+    }
+    data.nodes.set_size_unchecked(0);
+  }
+  std::string scratch;
+  auto scalar = [&]() -> bool {
+    if (reader.current_token(state).context !=
+        static_cast<std::uint8_t>(JsonTokenContext::string))
+      return ::hosq::detail::append_dom_scalar(data, reader, state, scratch);
+    ::hosq::detail::resolve_dom_scalar_token(reader, state);
+    if (reader.error(state)) return false;
+    const auto& token = reader.current_token(state);
+    if (token.offset >= input.size() ||
+        token.length >= input.size() - token.offset)
+      return false;
+    const auto* first = input.data() + token.offset;
+    const auto* end = first + token.length + 1;
+    std::uint32_t length{};
+    std::uint8_t hint{};
+    if (json_dom_detail::inspect_string(first, end, length, hint) != end)
+      return false;
+    ::hosq::detail::push_dom_leaf(data, DomKind::String, hint, length,
+                                  token.offset);
+    return true;
+  };
+  if (!::hosq::detail::append_dom_tree<json_dom_detail::BorrowedKeys>(
+          data, reader, state, 0, 128, scalar) ||
+      !::hosq::next_token<Expect::document_end>(reader, state) ||
+      reader.current_token(state).type != TokenType::End || reader.error(state))
+    return false;
+  dom = ::hosq::detail::DomInternalAccess::make(std::move(data));
+  return true;
+}
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode>
@@ -4017,7 +4566,8 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
   data.arena.reserve(remaining + 16);
   data.arena.assign(st.pos, remaining);
   data.arena.append(16, '\0');
-  data.nodes.reserve(std::max<std::size_t>(16, remaining / 5 + 16));
+  // Initial estimate only. Dense arrays grow in grow_nodes_slab().
+  data.nodes.reserve(remaining / 7 + 16);
 
   char* const base = data.arena.data();
   char* p = base;
@@ -4026,9 +4576,8 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
       .base = base,
       .end = base + remaining,
       .max_depth = eff_max_depth};
-  const bool ok = tok.type == TokenType::ObjectBegin ? parser.parse_object(p, 0)
-                                                     : parser.parse_array(p, 0);
-  if (!ok) return fallback();
+  if (!parser.run(p, tok.type == TokenType::ObjectBegin)) return fallback();
+  data.nodes.set_size_unchecked(parser.node_count);
   data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
 
   const auto consumed = static_cast<std::size_t>(p - base);
@@ -5833,7 +6382,7 @@ struct DirectJsonParser {
         const auto max_mag =
             static_cast<std::uint64_t>(std::numeric_limits<T>::max()) + 1ULL;
         if (acc > max_mag) return false;
-        out = static_cast<T>(-static_cast<std::int64_t>(acc));
+        out = static_cast<T>(0ULL - acc);
       } else {
         if (acc > static_cast<std::uint64_t>(std::numeric_limits<T>::max()))
           return false;

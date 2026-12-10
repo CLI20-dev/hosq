@@ -6,8 +6,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <iterator>
 #include <limits>
+#include <memory>
+#include <mutex>
+#include <new>
 #include <optional>
 #include <span>
 #include <string>
@@ -97,58 +101,308 @@ inline constexpr std::uint32_t kDomNullIdx =
 // String nodes may record that their decoded bytes need no JSON escaping.
 // Mutations clear aux and subtree copies preserve the bytes and this hint.
 inline constexpr std::uint8_t kDomPlainJsonString = 1;
+inline constexpr std::uint8_t kDomDeferredString = 2;
 
-// Preserve all 64 bits with four-byte alignment. A native uint64_t here
-// would add four bytes of padding per node. bit_cast keeps both accesses
-// aligned and preserves the native representation on either byte order.
-struct DomPayload {
-  std::array<std::uint32_t, 2> words;
+// Numeric nodes use both 32-bit words for the original 64-bit value.
+// A span stores its length and a 48-bit arena offset. Containers store
+// their size, first child and a short distance to the last child.
+struct DomNode {
+  DomKind kind = DomKind::Null;
+  std::uint8_t aux = 0;  // Boolean, format hint, subtype or high distance bits.
+  std::uint16_t extra = 0;
+  std::uint32_t next_sibling = kDomNullIdx;
+  std::uint32_t count = 0;
+  std::uint32_t index = kDomNullIdx;
 
-  // The stored bits are interchangeable with uint64_t at node boundaries.
-  // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor)
-  constexpr DomPayload(std::uint64_t value) noexcept
-      : words(std::bit_cast<decltype(words)>(value)) {}
+  // The distance is only a hint. The first child and the sibling chain
+  // retain all 32 bits, including when edits leave gaps between children.
+  static constexpr std::uint32_t far_child = 0xffffff;
 
-  // NOLINTNEXTLINE(cppcoreguidelines-explicit-constructor)
-  constexpr operator std::uint64_t() const noexcept {
-    return std::bit_cast<std::uint64_t>(words);
+  [[nodiscard]] constexpr auto bits() const noexcept -> std::uint64_t {
+    return count | (static_cast<std::uint64_t>(index) << 32);
+  }
+
+  constexpr void set_bits(std::uint64_t value) noexcept {
+    count = static_cast<std::uint32_t>(value);
+    index = static_cast<std::uint32_t>(value >> 32);
+  }
+
+  [[nodiscard]] constexpr auto offset() const noexcept -> std::uint64_t {
+    return index | (static_cast<std::uint64_t>(extra) << 32);
+  }
+
+  constexpr void set_offset(std::uint64_t off) {
+    if (off >> 48) [[unlikely]] {
+#if defined(__cpp_exceptions)
+      throw std::bad_array_new_length{};
+#else
+      std::terminate();
+#endif
+    }
+    set_offset_unchecked(off);
+  }
+
+  constexpr void set_offset_unchecked(std::uint64_t off) noexcept {
+    index = static_cast<std::uint32_t>(off);
+    extra = static_cast<std::uint16_t>(off >> 32);
+  }
+
+  constexpr void set_children(std::uint32_t first, std::uint32_t last) noexcept {
+    index = first;
+    const auto distance = last - first < far_child ? last - first : far_child;
+    extra = static_cast<std::uint16_t>(distance);
+    aux = static_cast<std::uint8_t>(distance >> 16);
+  }
+
+  [[nodiscard]] constexpr auto tail_distance() const noexcept -> std::uint32_t {
+    return (static_cast<std::uint32_t>(aux) << 16) | extra;
+  }
+
+  static constexpr auto leaf(DomKind type, std::uint8_t attribute,
+                             std::uint32_t next, std::uint32_t length,
+                             std::uint64_t value) -> DomNode {
+    DomNode node{.kind = type, .aux = attribute, .next_sibling = next};
+    if (type == DomKind::Int64 || type == DomKind::Uint64 ||
+        type == DomKind::Double) {
+      node.set_bits(value);
+    } else {
+      node.count = length;
+      node.set_offset(value);
+    }
+    return node;
   }
 };
 
-// Arena-backed 20-byte DOM node.
-// - Scalars store inline bit patterns or an arena span in (payload, count).
-// - Containers pack (first_child, last_child) into payload and link children
-//   via next_sibling. In an Object, key->next_sibling points to its value, and
-//   value->next_sibling points to the next member's key (or kDomNullIdx).
-struct DomNode {
-  DomKind kind = DomKind::Null;
-  std::uint8_t aux = 0;  // bool, string hint, byte subtype, or extension type
-  std::uint32_t next_sibling = kDomNullIdx;
-  // Byte length or element/member count. For Double, a nonzero count
-  // is the exact decimal magnitude in millionths. The sign is in payload.
-  std::uint32_t count = 0;
-  DomPayload payload = 0;
-};
-
-static_assert(sizeof(DomNode) == 20);
-
-constexpr auto dom_pack_children(std::uint32_t first,
-                                 std::uint32_t last) noexcept -> std::uint64_t {
-  return static_cast<std::uint64_t>(first) |
-         (static_cast<std::uint64_t>(last) << 32);
-}
+static_assert(sizeof(DomNode) == 16);
 
 constexpr auto dom_first_child(const DomNode& node) noexcept -> std::uint32_t {
-  return static_cast<std::uint32_t>(node.payload & 0xffffffffULL);
+  return node.index;
 }
 
-constexpr auto dom_last_child(const DomNode& node) noexcept -> std::uint32_t {
-  return static_cast<std::uint32_t>(node.payload >> 32);
-}
+// Compact contiguous storage for trivially copyable DomNode values.
+// Format parsers reserve slots before appending through data().
+class DomNodeVector {
+ public:
+  static_assert(std::is_trivially_copyable_v<DomNode>);
+
+  DomNodeVector() = default;
+
+  ~DomNodeVector() noexcept { ::operator delete(data_); }
+
+  DomNodeVector(const DomNodeVector& other) {
+    if (other.size_ != 0) {
+      data_ = static_cast<DomNode*>(::operator new(
+          static_cast<std::size_t>(other.size_) * sizeof(DomNode)));
+      std::memcpy(data_, other.data_,
+                  static_cast<std::size_t>(other.size_) * sizeof(DomNode));
+      size_ = other.size_;
+      cap_ = other.size_;
+    }
+  }
+
+  auto operator=(const DomNodeVector& other) -> DomNodeVector& {
+    if (this == &other) return *this;
+    if (other.size_ > cap_) {
+      auto* next = static_cast<DomNode*>(::operator new(
+          static_cast<std::size_t>(other.size_) * sizeof(DomNode)));
+      ::operator delete(data_);
+      data_ = next;
+      cap_ = other.size_;
+    }
+    if (other.size_ != 0) {
+      std::memcpy(data_, other.data_,
+                  static_cast<std::size_t>(other.size_) * sizeof(DomNode));
+    }
+    size_ = other.size_;
+    return *this;
+  }
+
+  DomNodeVector(DomNodeVector&& other) noexcept
+      : data_(other.data_), size_(other.size_), cap_(other.cap_) {
+    other.data_ = nullptr;
+    other.size_ = 0;
+    other.cap_ = 0;
+  }
+
+  auto operator=(DomNodeVector&& other) noexcept -> DomNodeVector& {
+    if (this == &other) return *this;
+    ::operator delete(data_);
+    data_ = other.data_;
+    size_ = other.size_;
+    cap_ = other.cap_;
+    other.data_ = nullptr;
+    other.size_ = 0;
+    other.cap_ = 0;
+    return *this;
+  }
+
+  [[nodiscard]] auto data() noexcept -> DomNode* { return data_; }
+
+  [[nodiscard]] auto data() const noexcept -> const DomNode* { return data_; }
+
+  [[nodiscard]] auto size() const noexcept -> std::size_t { return size_; }
+
+  [[nodiscard]] auto capacity() const noexcept -> std::size_t { return cap_; }
+
+  [[nodiscard]] auto empty() const noexcept -> bool { return size_ == 0; }
+
+  [[nodiscard]] auto begin() noexcept -> DomNode* { return data_; }
+
+  [[nodiscard]] auto end() noexcept -> DomNode* { return data_ + size_; }
+
+  [[nodiscard]] auto begin() const noexcept -> const DomNode* { return data_; }
+
+  [[nodiscard]] auto end() const noexcept -> const DomNode* {
+    return data_ + size_;
+  }
+
+  auto operator[](std::size_t i) noexcept -> DomNode& { return data_[i]; }
+
+  auto operator[](std::size_t i) const noexcept -> const DomNode& {
+    return data_[i];
+  }
+
+  void clear() noexcept { size_ = 0; }
+
+  void resize(std::size_t n) {
+    if (n > cap_) grow(n);
+    if (n > size_) {
+      for (std::size_t i = size_; i < n; ++i) data_[i] = DomNode{};
+    }
+    size_ = static_cast<std::uint32_t>(n);
+  }
+
+  void set_size_unchecked(std::uint32_t n) noexcept { size_ = n; }
+
+  void reserve(std::size_t n) {
+    if (n > cap_) grow(n);
+  }
+
+  void push_back(const DomNode& node) {
+    if (size_ == cap_) [[unlikely]]
+      grow(static_cast<std::size_t>(size_) + 1);
+    data_[size_++] = node;
+  }
+
+  template <class... Args>
+  auto emplace_back(Args&&... args) -> DomNode& {
+    if (size_ == cap_) [[unlikely]]
+      grow(static_cast<std::size_t>(size_) + 1);
+    DomNode* slot = data_ + size_++;
+    *slot = DomNode{std::forward<Args>(args)...};
+    return *slot;
+  }
+
+  [[gnu::noinline]] void grow(std::size_t min_cap) {
+    // Both the index and the allocation byte count must be representable.
+    constexpr auto byte_limit =
+        std::numeric_limits<std::size_t>::max() / sizeof(DomNode);
+    constexpr std::size_t limit =
+        byte_limit < kDomNullIdx ? byte_limit : kDomNullIdx;
+    if (min_cap > limit) {
+#if defined(__cpp_exceptions)
+      throw std::bad_array_new_length{};
+#else
+      std::terminate();
+#endif
+    }
+    std::size_t next_cap = cap_ == 0 ? 16 : static_cast<std::size_t>(cap_) * 2;
+    if (next_cap > limit) next_cap = limit;
+    if (next_cap < min_cap) next_cap = min_cap;
+    auto* next =
+        static_cast<DomNode*>(::operator new(next_cap * sizeof(DomNode)));
+    if (size_ != 0) {
+      std::memcpy(next, data_,
+                  static_cast<std::size_t>(size_) * sizeof(DomNode));
+    }
+    ::operator delete(data_);
+    data_ = next;
+    cap_ = static_cast<std::uint32_t>(next_cap);
+  }
+
+ private:
+  DomNode* data_ = nullptr;
+  std::uint32_t size_ = 0;
+  std::uint32_t cap_ = 0;
+};
 
 struct DomData {
-  std::vector<DomNode> nodes;
+  DomNodeVector nodes;
   std::string arena;
+
+  // A borrowed document keeps wire bytes in caller storage until an edit
+  // needs more arena space. The wire reader supplies the validated decoder.
+  struct Borrowed {
+    std::span<char> input;
+    void (*restore)(const char*, const char*, char*,
+                    std::size_t) noexcept = nullptr;
+    mutable std::mutex mutex{};
+  };
+
+  std::unique_ptr<Borrowed> borrowed;
+
+  DomData() = default;
+  DomData(DomData&&) noexcept = default;
+  auto operator=(DomData&&) noexcept -> DomData& = default;
+  DomData(const DomData& other);
+  auto operator=(const DomData& other) -> DomData&;
+  ~DomData() = default;
+
+  [[nodiscard]] auto bytes() const noexcept -> std::string_view {
+    return borrowed
+               ? std::string_view(borrowed->input.data(), borrowed->input.size())
+               : std::string_view(arena);
+  }
+
+  [[nodiscard]] auto string_at(const DomNode& n) const noexcept
+      -> std::string_view {
+    if (n.aux == kDomDeferredString && borrowed) [[unlikely]] {
+      auto* const body = borrowed->input.data() + n.offset();
+      const std::scoped_lock lock(borrowed->mutex);
+      borrowed->restore(body, borrowed->input.data() + borrowed->input.size(),
+                        body, n.count);
+      return {body, n.count};
+    }
+    return {bytes().data() + n.offset(), n.count};
+  }
+
+  void copy_borrowed_bytes(const Borrowed& source);
+  void detach();
+  void compact();
+  // For spans of 2^24 nodes or more, follow sibling links on a cache
+  // miss. Repeated appends reuse the tail until another wide edit.
+  std::uint32_t cached_first = kDomNullIdx;
+  std::uint32_t cached_last = kDomNullIdx;
+
+  [[nodiscard]] auto last_child(const DomNode& node) const noexcept
+      -> std::uint32_t {
+    if (node.tail_distance() != DomNode::far_child)
+      return node.index + node.tail_distance();
+    if (cached_first == node.index) return cached_last;
+    auto last = node.index;
+    while (nodes[last].next_sibling != kDomNullIdx)
+      last = nodes[last].next_sibling;
+    return last;
+  }
+
+  void set_children(DomNode& node, std::uint32_t first,
+                    std::uint32_t last) noexcept {
+    node.set_children(first, last);
+    if (node.tail_distance() == DomNode::far_child) {
+      cached_first = first;
+      cached_last = last;
+    }
+  }
+
+  void append_child(DomNode& parent, std::uint32_t first,
+                    std::uint32_t last) noexcept {
+    if (parent.count != 0) {
+      nodes[last_child(parent)].next_sibling = first;
+      first = parent.index;
+    }
+    set_children(parent, first, last);
+    ++parent.count;
+  }
 
   auto append_bytes(const void* ptr, std::size_t size) -> std::uint64_t;
 
@@ -232,21 +486,21 @@ class DomView {
     requires(!std::same_as<std::remove_cvref_t<I>, bool>)
   friend auto operator==(DomView a, I v) noexcept -> bool {
     if (a.is<DomKind::Int64>())
-      return std::cmp_equal(std::bit_cast<std::int64_t>(a.node().payload), v);
+      return std::cmp_equal(std::bit_cast<std::int64_t>(a.node().bits()), v);
     if (a.is<DomKind::Uint64>())
-      return std::cmp_equal(static_cast<std::uint64_t>(a.node().payload), v);
+      return std::cmp_equal(static_cast<std::uint64_t>(a.node().bits()), v);
     return false;
   }
 
   friend auto operator==(DomView a, double d) noexcept -> bool {
     return a.is<DomKind::Double>() &&
-           std::bit_cast<double>(a.node().payload) == d;
+           std::bit_cast<double>(a.node().bits()) == d;
   }
 
   friend auto operator==(DomView a, std::string_view s) noexcept -> bool {
     if (!a.is<DomKind::String>()) return false;
     const auto& n = a.node();
-    return std::string_view(a.data_->arena.data() + n.payload, n.count) == s;
+    return a.data_->string_at(n) == s;
   }
 
   friend auto operator==(DomView a, const char* s) noexcept -> bool {
@@ -766,7 +1020,7 @@ class DomObjectRef {
   std::uint32_t root_ = detail::kDomNullIdx;
 };
 
-/// Format-independent owned DOM backed by a compact arena and indexed node
+/// Format-independent DOM backed by an owned or borrowed arena and indexed node
 /// list. Supports fast read/write, zero-copy DomView traversal, and in-place
 /// mutation via DomRef.
 class Dom {
@@ -861,7 +1115,8 @@ class Dom {
   void clear() noexcept;
 
   /// Rebuild the arena containing only reachable nodes, reclaiming space from
-  /// erased or overwritten values.
+  /// erased or overwritten values. This also decodes remaining strings and
+  /// releases a borrowed input buffer. Reacquire handles and views afterward.
   void compact();
 
   template <class Fn>
@@ -1057,7 +1312,7 @@ auto dom_read_pod(std::string_view arena, std::uint64_t offset) noexcept -> T {
 
 inline auto dom_string_at(std::string_view arena, const DomNode& node) noexcept
     -> std::string_view {
-  return {arena.data() + node.payload, node.count};
+  return {arena.data() + node.offset(), node.count};
 }
 
 struct DomInternalAccess {
@@ -1072,6 +1327,11 @@ struct DomInternalAccess {
 
   static auto root(DomView view) noexcept -> std::uint32_t;
 
+  static auto string_at(DomView view, const DomNode& n) noexcept
+      -> std::string_view {
+    return view.data_->string_at(n);
+  }
+
   static auto arena(DomView view) noexcept -> std::string_view;
 };
 
@@ -1081,8 +1341,140 @@ auto encode_dom_node(DomView view, W& writer) -> bool;
 template <class W>
 auto encode_dom_value(DomView dom, W& writer) -> bool;
 
+inline DomData::DomData(const DomData& other)
+    : nodes(other.nodes),
+      cached_first(other.cached_first),
+      cached_last(other.cached_last) {
+  if (other.borrowed)
+    copy_borrowed_bytes(*other.borrowed);
+  else
+    arena = other.arena;
+}
+
+inline auto DomData::operator=(const DomData& other) -> DomData& {
+  if (this != &other) *this = DomData(other);
+  return *this;
+}
+
+inline void DomData::copy_borrowed_bytes(const Borrowed& source) {
+  {
+    const std::scoped_lock lock(source.mutex);
+    arena.assign(source.input.data(), source.input.size());
+  }
+  for (auto& n : nodes) {
+    if (n.kind == DomKind::String && n.aux == kDomDeferredString) {
+      source.restore(arena.data() + n.offset(), arena.data() + arena.size(),
+                     arena.data() + n.offset(), n.count);
+      n.aux = 0;
+    }
+  }
+}
+
+inline void DomData::detach() {
+  if (!borrowed) return;
+  copy_borrowed_bytes(*borrowed);
+  borrowed.reset();
+}
+
+inline void DomData::compact() {
+  if (nodes.empty()) return;
+  auto container = [](const DomNode& n) noexcept -> bool {
+    return n.kind == DomKind::Array || n.kind == DomKind::Object;
+  };
+  auto has_bytes = [&](const DomNode& n) noexcept -> bool {
+    return n.kind >= DomKind::String && !container(n);
+  };
+
+  // Count only reachable storage. Sibling links can skip erased subtrees,
+  // and numeric counts are part of their inline payload, not byte lengths.
+  std::uint32_t live = 0;
+  std::uint64_t byte_count = 0;
+  std::vector<std::uint32_t> resume;
+  std::uint32_t index = 0;
+  for (;;) {
+    const auto& node = nodes[index];
+    ++live;
+    index = node.next_sibling;
+    if (container(node) && node.count != 0) {
+      if (index != kDomNullIdx) resume.push_back(index);
+      index = node.index;
+    } else if (has_bytes(node)) {
+      byte_count += node.count;
+    }
+    if (index == kDomNullIdx) {
+      if (resume.empty()) break;
+      index = resume.back();
+      resume.pop_back();
+    }
+  }
+
+  DomData fresh;
+  if (live == nodes.size()) {
+    // All indices are already valid. A bulk copy also trims spare node slots.
+    fresh.nodes = nodes;
+  } else {
+    // Emit siblings contiguously and use the destination as the traversal
+    // queue. Keep key/value order for objects, including container keys.
+    fresh.nodes.reserve(live);
+    fresh.nodes.push_back(nodes[0]);
+    for (std::uint32_t dst = 0; dst < fresh.nodes.size(); ++dst) {
+      auto& n = fresh.nodes[dst];
+      if (!container(n) || !n.count) continue;
+      auto child = n.index;
+      const auto first = static_cast<std::uint32_t>(fresh.nodes.size());
+      while (child != kDomNullIdx) {
+        auto entry = nodes[child];
+        child = entry.next_sibling;
+        entry.next_sibling =
+            child == kDomNullIdx
+                ? kDomNullIdx
+                : static_cast<std::uint32_t>(fresh.nodes.size() + 1);
+        fresh.nodes.push_back(entry);
+      }
+      n.set_children(first, static_cast<std::uint32_t>(fresh.nodes.size() - 1));
+    }
+  }
+
+  const auto source = bytes();
+  if (byte_count >= (std::uint64_t{1} << 48) ||
+      byte_count > fresh.arena.max_size()) {
+#if defined(__cpp_exceptions)
+    throw std::bad_array_new_length{};
+#else
+    std::terminate();
+#endif
+  }
+  const auto size = static_cast<std::size_t>(byte_count);
+  auto pack = [&](char* output, std::size_t) noexcept -> std::size_t {
+    std::size_t offset = 0;
+    for (auto& n : fresh.nodes) {
+      if (!has_bytes(n)) continue;
+      const auto* src = source.data() + n.offset();
+      if (n.kind == DomKind::String && n.aux == kDomDeferredString) {
+        borrowed->restore(src, source.data() + source.size(), output + offset,
+                          n.count);
+        n.aux = 0;
+      } else if (n.count) {
+        std::memcpy(output + offset, src, n.count);
+      }
+      n.set_offset_unchecked(offset);
+      offset += n.count;
+    }
+    return offset;
+  };
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+  fresh.arena.resize_and_overwrite(size, pack);
+#else
+  fresh.arena.resize(size);
+  pack(fresh.arena.data(), size);
+#endif
+  *this = std::move(fresh);
+}
+
 inline auto DomData::append_bytes(const void* ptr, std::size_t size)
     -> std::uint64_t {
+  if (borrowed) detach();
   const auto offset = static_cast<std::uint64_t>(arena.size());
   if (size != 0) arena.append(static_cast<const char*>(ptr), size);
   return offset;
@@ -1095,13 +1487,11 @@ inline auto DomData::copy_subtree(const DomData& src, std::uint32_t src_idx)
     (void)tmp.copy_subtree(src, src_idx);
     return copy_subtree(tmp, 0);
   }
+  if (borrowed) detach();
   const auto& sn = src.nodes[src_idx];
   const auto dst_idx = static_cast<std::uint32_t>(nodes.size());
-  nodes.push_back(DomNode{.kind = sn.kind,
-                          .aux = sn.aux,
-                          .next_sibling = kDomNullIdx,
-                          .count = sn.count,
-                          .payload = sn.payload});
+  nodes.push_back(sn);
+  nodes[dst_idx].next_sibling = kDomNullIdx;
   switch (sn.kind) {
     case DomKind::String:
     case DomKind::Binary:
@@ -1114,8 +1504,13 @@ inline auto DomData::copy_subtree(const DomData& src, std::uint32_t src_idx)
     case DomKind::ObjectId:
     case DomKind::BsonTimestamp:
     case DomKind::Extension: {
-      const auto off = append_bytes(src.arena.data() + sn.payload, sn.count);
-      nodes[dst_idx].payload = off;
+      const auto payload = sn.kind == DomKind::String
+                               ? src.string_at(sn)
+                               : src.bytes().substr(sn.offset(), sn.count);
+      const auto off = append_bytes(payload.data(), payload.size());
+      if (sn.kind == DomKind::String && sn.aux == kDomDeferredString)
+        nodes[dst_idx].aux = 0;
+      nodes[dst_idx].set_offset(off);
       return dst_idx;
     }
     case DomKind::Array: {
@@ -1133,7 +1528,7 @@ inline auto DomData::copy_subtree(const DomData& src, std::uint32_t src_idx)
         ++cnt;
       }
       nodes[dst_idx].count = cnt;
-      nodes[dst_idx].payload = dom_pack_children(first, last);
+      nodes[dst_idx].set_children(first, last);
       return dst_idx;
     }
     case DomKind::Object: {
@@ -1154,7 +1549,7 @@ inline auto DomData::copy_subtree(const DomData& src, std::uint32_t src_idx)
         k = src.nodes[v].next_sibling;
       }
       nodes[dst_idx].count = cnt;
-      nodes[dst_idx].payload = dom_pack_children(first, last);
+      nodes[dst_idx].set_children(first, last);
       return dst_idx;
     }
     default:
@@ -1237,10 +1632,10 @@ auto DomView::is() const noexcept -> bool {
     return k == DomKind::Extension;
   } else if constexpr (std::integral<U>) {
     if (k == DomKind::Int64) {
-      return std::in_range<U>(std::bit_cast<std::int64_t>(node().payload));
+      return std::in_range<U>(std::bit_cast<std::int64_t>(node().bits()));
     }
     if (k == DomKind::Uint64) {
-      return std::in_range<U>(static_cast<std::uint64_t>(node().payload));
+      return std::in_range<U>(static_cast<std::uint64_t>(node().bits()));
     }
     return false;
   } else if constexpr (std::floating_point<U>) {
@@ -1254,52 +1649,52 @@ template <DomKind K>
 auto DomView::as() const -> std::optional<DomKindValueT<K>> {
   if (empty() || node().kind != K) return std::nullopt;
   const auto& n = node();
-  const std::string_view arena = data_->arena;
+  const std::string_view arena = data_->bytes();
   if constexpr (K == DomKind::Null) {
     return nullptr;
   } else if constexpr (K == DomKind::Bool) {
     return n.aux != 0;
   } else if constexpr (K == DomKind::Int64) {
-    return std::bit_cast<std::int64_t>(n.payload);
+    return std::bit_cast<std::int64_t>(n.bits());
   } else if constexpr (K == DomKind::Uint64) {
-    return static_cast<std::uint64_t>(n.payload);
+    return static_cast<std::uint64_t>(n.bits());
   } else if constexpr (K == DomKind::Double) {
-    return std::bit_cast<double>(n.payload);
+    return std::bit_cast<double>(n.bits());
   } else if constexpr (K == DomKind::String) {
-    return detail::dom_string_at(arena, n);
+    return data_->string_at(n);
   } else if constexpr (K == DomKind::Binary) {
     BytesValue out;
     out.subtype = n.aux;
     out.value.resize(n.count);
     if (n.count != 0)
-      std::memcpy(out.value.data(), arena.data() + n.payload, n.count);
+      std::memcpy(out.value.data(), arena.data() + n.offset(), n.count);
     return out;
   } else if constexpr (K == DomKind::Array) {
     return DomArrayView(data_, root_);
   } else if constexpr (K == DomKind::Object) {
     return DomObjectView(data_, root_);
   } else if constexpr (K == DomKind::Instant) {
-    return detail::dom_read_pod<InstantValue>(arena, n.payload);
+    return detail::dom_read_pod<InstantValue>(arena, n.offset());
   } else if constexpr (K == DomKind::LocalDate) {
-    return detail::dom_read_pod<LocalDateValue>(arena, n.payload);
+    return detail::dom_read_pod<LocalDateValue>(arena, n.offset());
   } else if constexpr (K == DomKind::LocalTime) {
-    return detail::dom_read_pod<LocalTimeValue>(arena, n.payload);
+    return detail::dom_read_pod<LocalTimeValue>(arena, n.offset());
   } else if constexpr (K == DomKind::LocalDateTime) {
-    return detail::dom_read_pod<LocalDateTimeValue>(arena, n.payload);
+    return detail::dom_read_pod<LocalDateTimeValue>(arena, n.offset());
   } else if constexpr (K == DomKind::OffsetDateTime) {
-    return detail::dom_read_pod<OffsetDateTimeValue>(arena, n.payload);
+    return detail::dom_read_pod<OffsetDateTimeValue>(arena, n.offset());
   } else if constexpr (K == DomKind::Decimal128) {
-    return detail::dom_read_pod<Decimal128Value>(arena, n.payload);
+    return detail::dom_read_pod<Decimal128Value>(arena, n.offset());
   } else if constexpr (K == DomKind::ObjectId) {
-    return detail::dom_read_pod<ObjectIdValue>(arena, n.payload);
+    return detail::dom_read_pod<ObjectIdValue>(arena, n.offset());
   } else if constexpr (K == DomKind::BsonTimestamp) {
-    return detail::dom_read_pod<BsonTimestampValue>(arena, n.payload);
+    return detail::dom_read_pod<BsonTimestampValue>(arena, n.offset());
   } else if constexpr (K == DomKind::Extension) {
     ExtensionValue out;
     out.type = std::bit_cast<std::int8_t>(n.aux);
     out.payload.resize(n.count);
     if (n.count != 0)
-      std::memcpy(out.payload.data(), arena.data() + n.payload, n.count);
+      std::memcpy(out.payload.data(), arena.data() + n.offset(), n.count);
     return out;
   }
 }
@@ -1317,7 +1712,7 @@ auto DomView::as() const -> std::optional<T> {
     return as<DomKind::String>();
   } else if constexpr (std::same_as<U, std::string>) {
     if (n.kind != DomKind::String) return std::nullopt;
-    return std::string(detail::dom_string_at(data_->arena, n));
+    return std::string(data_->string_at(n));
   } else if constexpr (std::same_as<U, BytesValue>) {
     return as<DomKind::Binary>();
   } else if constexpr (std::same_as<U, DomArrayView>) {
@@ -1344,19 +1739,19 @@ auto DomView::as() const -> std::optional<T> {
     return as<DomKind::Extension>();
   } else if constexpr (std::integral<U>) {
     if (n.kind == DomKind::Int64) {
-      const auto v = std::bit_cast<std::int64_t>(n.payload);
+      const auto v = std::bit_cast<std::int64_t>(n.bits());
       if (std::in_range<U>(v)) return static_cast<U>(v);
     } else if (n.kind == DomKind::Uint64) {
-      if (std::in_range<U>(static_cast<std::uint64_t>(n.payload)))
-        return static_cast<U>(n.payload);
+      if (std::in_range<U>(static_cast<std::uint64_t>(n.bits())))
+        return static_cast<U>(n.bits());
     }
     return std::nullopt;
   } else if constexpr (std::floating_point<U>) {
     if (n.kind == DomKind::Double)
-      return static_cast<U>(std::bit_cast<double>(n.payload));
+      return static_cast<U>(std::bit_cast<double>(n.bits()));
     if (n.kind == DomKind::Int64)
-      return static_cast<U>(std::bit_cast<std::int64_t>(n.payload));
-    if (n.kind == DomKind::Uint64) return static_cast<U>(n.payload);
+      return static_cast<U>(std::bit_cast<std::int64_t>(n.bits()));
+    if (n.kind == DomKind::Uint64) return static_cast<U>(n.bits());
     return std::nullopt;
   } else {
     static_assert(!sizeof(U), "unsupported type for DomView::as<T>()");
@@ -1387,12 +1782,11 @@ inline auto DomView::at(std::size_t index) const noexcept
 inline auto DomView::at(std::string_view key) const noexcept
     -> std::optional<DomView> {
   if (empty() || node().kind != DomKind::Object) return std::nullopt;
-  const std::string_view arena = data_->arena;
   for (std::uint32_t k = detail::dom_first_child(node());
        k != detail::kDomNullIdx;) {
     const auto& kn = data_->nodes[k];
     const std::uint32_t v = kn.next_sibling;
-    if (kn.kind == DomKind::String && detail::dom_string_at(arena, kn) == key)
+    if (kn.kind == DomKind::String && data_->string_at(kn) == key)
       return subview(v);
     k = data_->nodes[v].next_sibling;
   }
@@ -1463,8 +1857,8 @@ inline auto DomView::equal(DomView a, DomView b, bool as_key) -> bool {
   const auto& na = a.node();
   const auto& nb = b.node();
   if (na.kind != nb.kind) return false;
-  const std::string_view aa = a.data_->arena;
-  const std::string_view ab = b.data_->arena;
+  const std::string_view aa = a.data_->bytes();
+  const std::string_view ab = b.data_->bytes();
   switch (na.kind) {
     case DomKind::Null:
       return true;
@@ -1472,46 +1866,46 @@ inline auto DomView::equal(DomView a, DomView b, bool as_key) -> bool {
       return na.aux == nb.aux;
     case DomKind::Int64:
     case DomKind::Uint64:
-      return na.payload == nb.payload;
+      return na.bits() == nb.bits();
     case DomKind::Double:
       // Map key equality also compares NaN significands, ignoring the sign.
-      if (as_key && (na.payload & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL)
-        return (na.payload & 0x7fffffffffffffffULL) ==
-               (nb.payload & 0x7fffffffffffffffULL);
-      return std::bit_cast<double>(na.payload) ==
-             std::bit_cast<double>(nb.payload);
+      if (as_key && (na.bits() & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL)
+        return (na.bits() & 0x7fffffffffffffffULL) ==
+               (nb.bits() & 0x7fffffffffffffffULL);
+      return std::bit_cast<double>(na.bits()) ==
+             std::bit_cast<double>(nb.bits());
     case DomKind::String:
-      return detail::dom_string_at(aa, na) == detail::dom_string_at(ab, nb);
+      return a.data_->string_at(na) == b.data_->string_at(nb);
     case DomKind::Binary:
     case DomKind::Extension:
       return na.aux == nb.aux && na.count == nb.count &&
              (na.count == 0 ||
-              std::memcmp(aa.data() + na.payload, ab.data() + nb.payload,
+              std::memcmp(aa.data() + na.offset(), ab.data() + nb.offset(),
                           na.count) == 0);
     case DomKind::Instant:
-      return detail::dom_read_pod<InstantValue>(aa, na.payload) ==
-             detail::dom_read_pod<InstantValue>(ab, nb.payload);
+      return detail::dom_read_pod<InstantValue>(aa, na.offset()) ==
+             detail::dom_read_pod<InstantValue>(ab, nb.offset());
     case DomKind::LocalDate:
-      return detail::dom_read_pod<LocalDateValue>(aa, na.payload) ==
-             detail::dom_read_pod<LocalDateValue>(ab, nb.payload);
+      return detail::dom_read_pod<LocalDateValue>(aa, na.offset()) ==
+             detail::dom_read_pod<LocalDateValue>(ab, nb.offset());
     case DomKind::LocalTime:
-      return detail::dom_read_pod<LocalTimeValue>(aa, na.payload) ==
-             detail::dom_read_pod<LocalTimeValue>(ab, nb.payload);
+      return detail::dom_read_pod<LocalTimeValue>(aa, na.offset()) ==
+             detail::dom_read_pod<LocalTimeValue>(ab, nb.offset());
     case DomKind::LocalDateTime:
-      return detail::dom_read_pod<LocalDateTimeValue>(aa, na.payload) ==
-             detail::dom_read_pod<LocalDateTimeValue>(ab, nb.payload);
+      return detail::dom_read_pod<LocalDateTimeValue>(aa, na.offset()) ==
+             detail::dom_read_pod<LocalDateTimeValue>(ab, nb.offset());
     case DomKind::OffsetDateTime:
-      return detail::dom_read_pod<OffsetDateTimeValue>(aa, na.payload) ==
-             detail::dom_read_pod<OffsetDateTimeValue>(ab, nb.payload);
+      return detail::dom_read_pod<OffsetDateTimeValue>(aa, na.offset()) ==
+             detail::dom_read_pod<OffsetDateTimeValue>(ab, nb.offset());
     case DomKind::Decimal128:
-      return detail::dom_read_pod<Decimal128Value>(aa, na.payload) ==
-             detail::dom_read_pod<Decimal128Value>(ab, nb.payload);
+      return detail::dom_read_pod<Decimal128Value>(aa, na.offset()) ==
+             detail::dom_read_pod<Decimal128Value>(ab, nb.offset());
     case DomKind::ObjectId:
-      return detail::dom_read_pod<ObjectIdValue>(aa, na.payload) ==
-             detail::dom_read_pod<ObjectIdValue>(ab, nb.payload);
+      return detail::dom_read_pod<ObjectIdValue>(aa, na.offset()) ==
+             detail::dom_read_pod<ObjectIdValue>(ab, nb.offset());
     case DomKind::BsonTimestamp:
-      return detail::dom_read_pod<BsonTimestampValue>(aa, na.payload) ==
-             detail::dom_read_pod<BsonTimestampValue>(ab, nb.payload);
+      return detail::dom_read_pod<BsonTimestampValue>(aa, na.offset()) ==
+             detail::dom_read_pod<BsonTimestampValue>(ab, nb.offset());
     case DomKind::Array: {
       if (na.count != nb.count) return false;
       std::uint32_t pa = detail::dom_first_child(na);
@@ -1625,13 +2019,11 @@ inline auto DomRef::find_member_value(std::uint32_t obj_idx,
   if (data_ == nullptr || obj_idx >= data_->nodes.size() ||
       data_->nodes[obj_idx].kind != DomKind::Object)
     return detail::kDomNullIdx;
-  const std::string_view arena = data_->arena;
   for (std::uint32_t k = detail::dom_first_child(data_->nodes[obj_idx]);
        k != detail::kDomNullIdx;) {
     const auto& kn = data_->nodes[k];
     const std::uint32_t v = kn.next_sibling;
-    if (kn.kind == DomKind::String && detail::dom_string_at(arena, kn) == key)
-      return v;
+    if (kn.kind == DomKind::String && data_->string_at(kn) == key) return v;
     k = data_->nodes[v].next_sibling;
   }
   return detail::kDomNullIdx;
@@ -1656,34 +2048,12 @@ inline auto DomRef::materialize_as(DomKind leaf_kind) const -> std::uint32_t {
     const auto vidx = kidx + 1;
     const bool is_leaf = (i + 1 == pending_keys_.size());
     const DomKind vkind = is_leaf ? leaf_kind : DomKind::Object;
-    const std::uint64_t vpayload =
-        (vkind == DomKind::Object || vkind == DomKind::Array)
-            ? detail::dom_pack_children(detail::kDomNullIdx, detail::kDomNullIdx)
-            : 0;
-    data_->nodes.push_back(detail::DomNode{
-        .kind = DomKind::String,
-        .aux = 0,
-        .next_sibling = vidx,
-        .count = static_cast<std::uint32_t>(key.size()),
-        .payload = off,
-    });
-    data_->nodes.push_back(detail::DomNode{
-        .kind = vkind,
-        .aux = 0,
-        .next_sibling = detail::kDomNullIdx,
-        .count = 0,
-        .payload = vpayload,
-    });
+
+    data_->nodes.push_back(detail::DomNode::leaf(
+        DomKind::String, 0, vidx, static_cast<std::uint32_t>(key.size()), off));
+    data_->nodes.push_back(detail::DomNode{.kind = vkind});
     auto& obj = data_->nodes[cur];
-    const auto first = detail::dom_first_child(obj);
-    const auto last = detail::dom_last_child(obj);
-    if (obj.count == 0) {
-      obj.payload = detail::dom_pack_children(kidx, vidx);
-    } else {
-      data_->nodes[last].next_sibling = kidx;
-      obj.payload = detail::dom_pack_children(first, vidx);
-    }
-    ++obj.count;
+    data_->append_child(obj, kidx, vidx);
     cur = vidx;
   }
   root_ = cur;
@@ -1754,7 +2124,7 @@ auto DomRef::try_set_pod(DomKind kind, const T& value) const -> bool {
   n.kind = kind;
   n.aux = 0;
   n.count = static_cast<std::uint32_t>(sizeof(T));
-  n.payload = off;
+  n.set_offset(off);
   return true;
 }
 
@@ -1764,8 +2134,7 @@ inline auto DomRef::try_set(std::nullptr_t) const -> bool {
   auto& n = data_->nodes[idx];
   n.kind = DomKind::Null;
   n.aux = 0;
-  n.count = 0;
-  n.payload = 0;
+  n.set_bits(0);
   return true;
 }
 
@@ -1775,8 +2144,7 @@ inline auto DomRef::try_set(bool value) const -> bool {
   auto& n = data_->nodes[idx];
   n.kind = DomKind::Bool;
   n.aux = static_cast<std::uint8_t>(value ? 1 : 0);
-  n.count = 0;
-  n.payload = 0;
+  n.set_bits(0);
   return true;
 }
 
@@ -1788,8 +2156,7 @@ auto DomRef::try_set(I value) const -> bool {
   auto& n = data_->nodes[idx];
   n.kind = DomKind::Int64;
   n.aux = 0;
-  n.count = 0;
-  n.payload = std::bit_cast<std::uint64_t>(static_cast<std::int64_t>(value));
+  n.set_bits(std::bit_cast<std::uint64_t>(static_cast<std::int64_t>(value)));
   return true;
 }
 
@@ -1801,14 +2168,13 @@ auto DomRef::try_set(U value) const -> bool {
   auto& n = data_->nodes[idx];
   const auto u = static_cast<std::uint64_t>(value);
   n.aux = 0;
-  n.count = 0;
   if (u <=
       static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
     n.kind = DomKind::Int64;
-    n.payload = u;
+    n.set_bits(u);
   } else {
     n.kind = DomKind::Uint64;
-    n.payload = u;
+    n.set_bits(u);
   }
   return true;
 }
@@ -1819,8 +2185,7 @@ inline auto DomRef::try_set(double value) const -> bool {
   auto& n = data_->nodes[idx];
   n.kind = DomKind::Double;
   n.aux = 0;
-  n.count = 0;
-  n.payload = std::bit_cast<std::uint64_t>(value);
+  n.set_bits(std::bit_cast<std::uint64_t>(value));
   return true;
 }
 
@@ -1841,7 +2206,7 @@ inline auto DomRef::try_set(std::string_view value) const -> bool {
   n.kind = DomKind::String;
   n.aux = 0;
   n.count = static_cast<std::uint32_t>(value.size());
-  n.payload = off;
+  n.set_offset(off);
   return true;
 }
 
@@ -1861,7 +2226,7 @@ inline auto DomRef::try_set(const BytesValue& value) const -> bool {
   n.kind = DomKind::Binary;
   n.aux = value.subtype;
   n.count = static_cast<std::uint32_t>(value.value.size());
-  n.payload = off;
+  n.set_offset(off);
   return true;
 }
 
@@ -1906,7 +2271,7 @@ inline auto DomRef::try_set(const ExtensionValue& value) const -> bool {
   n.kind = DomKind::Extension;
   n.aux = std::bit_cast<std::uint8_t>(value.type);
   n.count = static_cast<std::uint32_t>(value.payload.size());
-  n.payload = off;
+  n.set_offset(off);
   return true;
 }
 
@@ -2068,31 +2433,11 @@ inline auto DomRef::ensure_array(std::string_view key) const -> DomRef {
   const auto off = data_->append_bytes(key.data(), key.size());
   const auto kidx = static_cast<std::uint32_t>(data_->nodes.size());
   const auto vidx = kidx + 1;
-  data_->nodes.push_back(detail::DomNode{
-      .kind = DomKind::String,
-      .aux = 0,
-      .next_sibling = vidx,
-      .count = static_cast<std::uint32_t>(key.size()),
-      .payload = off,
-  });
-  data_->nodes.push_back(detail::DomNode{
-      .kind = DomKind::Array,
-      .aux = 0,
-      .next_sibling = detail::kDomNullIdx,
-      .count = 0,
-      .payload =
-          detail::dom_pack_children(detail::kDomNullIdx, detail::kDomNullIdx),
-  });
+  data_->nodes.push_back(detail::DomNode::leaf(
+      DomKind::String, 0, vidx, static_cast<std::uint32_t>(key.size()), off));
+  data_->nodes.push_back(detail::DomNode{.kind = DomKind::Array});
   auto& obj = data_->nodes[obj_idx];
-  const auto first = detail::dom_first_child(obj);
-  const auto last = detail::dom_last_child(obj);
-  if (obj.count == 0) {
-    obj.payload = detail::dom_pack_children(kidx, vidx);
-  } else {
-    data_->nodes[last].next_sibling = kidx;
-    obj.payload = detail::dom_pack_children(first, vidx);
-  }
-  ++obj.count;
+  data_->append_child(obj, kidx, vidx);
   return {data_, vidx};
 }
 
@@ -2111,31 +2456,11 @@ inline auto DomRef::ensure_object(std::string_view key) const -> DomRef {
   const auto off = data_->append_bytes(key.data(), key.size());
   const auto kidx = static_cast<std::uint32_t>(data_->nodes.size());
   const auto vidx = kidx + 1;
-  data_->nodes.push_back(detail::DomNode{
-      .kind = DomKind::String,
-      .aux = 0,
-      .next_sibling = vidx,
-      .count = static_cast<std::uint32_t>(key.size()),
-      .payload = off,
-  });
-  data_->nodes.push_back(detail::DomNode{
-      .kind = DomKind::Object,
-      .aux = 0,
-      .next_sibling = detail::kDomNullIdx,
-      .count = 0,
-      .payload =
-          detail::dom_pack_children(detail::kDomNullIdx, detail::kDomNullIdx),
-  });
+  data_->nodes.push_back(detail::DomNode::leaf(
+      DomKind::String, 0, vidx, static_cast<std::uint32_t>(key.size()), off));
+  data_->nodes.push_back(detail::DomNode{.kind = DomKind::Object});
   auto& obj = data_->nodes[obj_idx];
-  const auto first = detail::dom_first_child(obj);
-  const auto last = detail::dom_last_child(obj);
-  if (obj.count == 0) {
-    obj.payload = detail::dom_pack_children(kidx, vidx);
-  } else {
-    data_->nodes[last].next_sibling = kidx;
-    obj.payload = detail::dom_pack_children(first, vidx);
-  }
-  ++obj.count;
+  data_->append_child(obj, kidx, vidx);
   return {data_, vidx};
 }
 
@@ -2146,13 +2471,7 @@ auto DomRef::push_back(V&& value) const -> DomRef {
       data_->nodes[arr_idx].kind != DomKind::Array)
     return {};
   const auto idx = static_cast<std::uint32_t>(data_->nodes.size());
-  data_->nodes.push_back(detail::DomNode{
-      .kind = DomKind::Null,
-      .aux = 0,
-      .next_sibling = detail::kDomNullIdx,
-      .count = 0,
-      .payload = 0,
-  });
+  data_->nodes.push_back(detail::DomNode{.kind = DomKind::Null});
   // Character arrays use the same null-terminated string overload as pointers.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-array-to-pointer-decay)
   if (!DomRef(data_, idx).try_set(std::forward<V>(value))) {
@@ -2160,15 +2479,7 @@ auto DomRef::push_back(V&& value) const -> DomRef {
     return {};
   }
   auto& arr = data_->nodes[arr_idx];
-  const auto first = detail::dom_first_child(arr);
-  const auto last = detail::dom_last_child(arr);
-  if (arr.count == 0) {
-    arr.payload = detail::dom_pack_children(idx, idx);
-  } else {
-    data_->nodes[last].next_sibling = idx;
-    arr.payload = detail::dom_pack_children(first, idx);
-  }
-  ++arr.count;
+  data_->append_child(arr, idx, idx);
   return {data_, idx};
 }
 
@@ -2178,24 +2489,9 @@ inline auto DomRef::emplace_array() const -> DomRef {
       data_->nodes[arr_idx].kind != DomKind::Array)
     return {};
   const auto idx = static_cast<std::uint32_t>(data_->nodes.size());
-  data_->nodes.push_back(detail::DomNode{
-      .kind = DomKind::Array,
-      .aux = 0,
-      .next_sibling = detail::kDomNullIdx,
-      .count = 0,
-      .payload =
-          detail::dom_pack_children(detail::kDomNullIdx, detail::kDomNullIdx),
-  });
+  data_->nodes.push_back(detail::DomNode{.kind = DomKind::Array});
   auto& arr = data_->nodes[arr_idx];
-  const auto first = detail::dom_first_child(arr);
-  const auto last = detail::dom_last_child(arr);
-  if (arr.count == 0) {
-    arr.payload = detail::dom_pack_children(idx, idx);
-  } else {
-    data_->nodes[last].next_sibling = idx;
-    arr.payload = detail::dom_pack_children(first, idx);
-  }
-  ++arr.count;
+  data_->append_child(arr, idx, idx);
   return {data_, idx};
 }
 
@@ -2205,45 +2501,29 @@ inline auto DomRef::emplace_object() const -> DomRef {
       data_->nodes[arr_idx].kind != DomKind::Array)
     return {};
   const auto idx = static_cast<std::uint32_t>(data_->nodes.size());
-  data_->nodes.push_back(detail::DomNode{
-      .kind = DomKind::Object,
-      .aux = 0,
-      .next_sibling = detail::kDomNullIdx,
-      .count = 0,
-      .payload =
-          detail::dom_pack_children(detail::kDomNullIdx, detail::kDomNullIdx),
-  });
+  data_->nodes.push_back(detail::DomNode{.kind = DomKind::Object});
   auto& arr = data_->nodes[arr_idx];
-  const auto first = detail::dom_first_child(arr);
-  const auto last = detail::dom_last_child(arr);
-  if (arr.count == 0) {
-    arr.payload = detail::dom_pack_children(idx, idx);
-  } else {
-    data_->nodes[last].next_sibling = idx;
-    arr.payload = detail::dom_pack_children(first, idx);
-  }
-  ++arr.count;
+  data_->append_child(arr, idx, idx);
   return {data_, idx};
 }
 
 inline auto DomRef::erase(std::string_view key) const noexcept -> bool {
   if (empty() || data_->nodes[root_].kind != DomKind::Object) return false;
   auto& obj = data_->nodes[root_];
-  const std::string_view arena = data_->arena;
   std::uint32_t prev_val = detail::kDomNullIdx;
   for (std::uint32_t k = detail::dom_first_child(obj);
        k != detail::kDomNullIdx;) {
     const auto& kn = data_->nodes[k];
     const std::uint32_t v = kn.next_sibling;
     const std::uint32_t next_k = data_->nodes[v].next_sibling;
-    if (kn.kind == DomKind::String && detail::dom_string_at(arena, kn) == key) {
+    if (kn.kind == DomKind::String && data_->string_at(kn) == key) {
       const auto first = detail::dom_first_child(obj);
-      const auto last = detail::dom_last_child(obj);
+      const auto last = data_->last_child(obj);
       const auto new_first = (prev_val == detail::kDomNullIdx) ? next_k : first;
       if (prev_val != detail::kDomNullIdx)
         data_->nodes[prev_val].next_sibling = next_k;
       const auto new_last = (last == v) ? prev_val : last;
-      obj.payload = detail::dom_pack_children(new_first, new_last);
+      data_->set_children(obj, new_first, new_last);
       --obj.count;
       return true;
     }
@@ -2267,11 +2547,11 @@ inline auto DomRef::erase(std::size_t index) const noexcept -> bool {
   if (cur == detail::kDomNullIdx) return false;
   const auto next = data_->nodes[cur].next_sibling;
   const auto first = detail::dom_first_child(arr);
-  const auto last = detail::dom_last_child(arr);
+  const auto last = data_->last_child(arr);
   const auto new_first = (prev == detail::kDomNullIdx) ? next : first;
   if (prev != detail::kDomNullIdx) data_->nodes[prev].next_sibling = next;
   const auto new_last = (last == cur) ? prev : last;
-  arr.payload = detail::dom_pack_children(new_first, new_last);
+  data_->set_children(arr, new_first, new_last);
   --arr.count;
   return true;
 }
@@ -2281,8 +2561,7 @@ inline void DomRef::clear() const noexcept {
   auto& n = data_->nodes[root_];
   if (n.kind != DomKind::Array && n.kind != DomKind::Object) return;
   n.count = 0;
-  n.payload =
-      detail::dom_pack_children(detail::kDomNullIdx, detail::kDomNullIdx);
+  n.set_children(detail::kDomNullIdx, detail::kDomNullIdx);
 }
 
 inline DomArrayView::Iterator::Iterator(const detail::DomData* data,
@@ -2601,27 +2880,13 @@ inline auto Dom::null() -> Dom {
 
 inline auto Dom::array() -> Dom {
   detail::DomData data;
-  data.nodes.push_back(detail::DomNode{
-      .kind = DomKind::Array,
-      .aux = 0,
-      .next_sibling = detail::kDomNullIdx,
-      .count = 0,
-      .payload =
-          detail::dom_pack_children(detail::kDomNullIdx, detail::kDomNullIdx),
-  });
+  data.nodes.push_back(detail::DomNode{.kind = DomKind::Array});
   return Dom(std::move(data));
 }
 
 inline auto Dom::object() -> Dom {
   detail::DomData data;
-  data.nodes.push_back(detail::DomNode{
-      .kind = DomKind::Object,
-      .aux = 0,
-      .next_sibling = detail::kDomNullIdx,
-      .count = 0,
-      .payload =
-          detail::dom_pack_children(detail::kDomNullIdx, detail::kDomNullIdx),
-  });
+  data.nodes.push_back(detail::DomNode{.kind = DomKind::Object});
   return Dom(std::move(data));
 }
 
@@ -2749,14 +3014,7 @@ inline auto Dom::erase(std::size_t index) noexcept -> bool {
 
 inline void Dom::clear() noexcept { root().clear(); }
 
-inline void Dom::compact() {
-  if (empty()) return;
-  detail::DomData fresh;
-  fresh.nodes.reserve(data_.nodes.size());
-  fresh.arena.reserve(data_.arena.size());
-  (void)fresh.copy_subtree(data_, 0);
-  data_ = std::move(fresh);
-}
+inline void Dom::compact() { data_.compact(); }
 
 template <class Fn>
 void Dom::for_each_element(Fn&& fn) const {
@@ -2787,7 +3045,7 @@ inline auto DomInternalAccess::root(DomView view) noexcept -> std::uint32_t {
 }
 
 inline auto DomInternalAccess::arena(DomView view) noexcept -> std::string_view {
-  return view.data_ ? std::string_view(view.data_->arena) : std::string_view{};
+  return view.data_ ? view.data_->bytes() : std::string_view{};
 }
 
 }  // namespace hosq::detail
@@ -2864,7 +3122,8 @@ inline auto DomReader::current_token(const state_type& s) const -> const Token& 
 
 inline auto DomReader::input(const state_type& s) const -> BytesView {
   if (s.data == nullptr) return {nullptr, 0};
-  return {::hosq::detail::byte_data(s.data->arena.data()), s.data->arena.size()};
+  return {::hosq::detail::byte_data(s.data->bytes().data()),
+          s.data->bytes().size()};
 }
 
 inline void DomReader::report_error(const state_type& s, Error e) const {
@@ -2890,7 +3149,7 @@ inline auto DomReader::read_string_source(const state_type& s,
                      .detail = "expected DOM string"});
     return false;
   }
-  out = detail::dom_string_at(s.data->arena, *n);
+  out = s.data->string_at(*n);
   return true;
 }
 
@@ -2914,7 +3173,8 @@ inline auto DomReader::read_bytes(const state_type& s, BytesValue& out) const
   out.subtype = n->aux;
   out.value.resize(n->count);
   if (n->count != 0)
-    std::memcpy(out.value.data(), s.data->arena.data() + n->payload, n->count);
+    std::memcpy(out.value.data(), s.data->bytes().data() + n->offset(),
+                n->count);
   return true;
 }
 
@@ -2923,18 +3183,18 @@ inline auto DomReader::read_semantic(const state_type& s,
   const auto* n = current_node(s);
   if (!n) return false;
   if (n->kind == DomKind::Int64) {
-    const auto v = std::bit_cast<std::int64_t>(n->payload);
+    const auto v = std::bit_cast<std::int64_t>(n->bits());
     out.value = v;
     out.negative_integer = v < 0;
     return true;
   }
   if (n->kind == DomKind::Uint64) {
-    out.value = static_cast<std::uint64_t>(n->payload);
+    out.value = static_cast<std::uint64_t>(n->bits());
     out.negative_integer = false;
     return true;
   }
   if (n->kind == DomKind::Double) {
-    out.value = std::bit_cast<double>(n->payload);
+    out.value = std::bit_cast<double>(n->bits());
     out.negative_integer = false;
     return true;
   }
@@ -3027,7 +3287,8 @@ inline auto DomReader::read_semantic(const state_type& s,
   out.type = std::bit_cast<std::int8_t>(n->aux);
   out.payload.resize(n->count);
   if (n->count != 0)
-    std::memcpy(out.payload.data(), s.data->arena.data() + n->payload, n->count);
+    std::memcpy(out.payload.data(), s.data->bytes().data() + n->offset(),
+                n->count);
   return true;
 }
 
@@ -3041,7 +3302,7 @@ auto DomReader::read_pod_semantic(const state_type& s, T& out,
                      .detail = why});
     return false;
   }
-  out = detail::dom_read_pod<T>(s.data->arena, n->payload);
+  out = detail::dom_read_pod<T>(s.data->bytes(), n->offset());
   return true;
 }
 
@@ -3107,8 +3368,12 @@ inline auto DomReader::emit_node(state_type& s, std::uint32_t idx, bool is_root)
     return true;
   }
   s.next_idx = after;
+  // A Reader token exposes decoded bytes at its offset, including to custom
+  // steps which slice input() directly.
+  if (n.kind == DomKind::String && n.aux == detail::kDomDeferredString)
+    (void)s.data->string_at(n);
   const auto offset = (n.kind == DomKind::String || n.kind == DomKind::Binary)
-                          ? static_cast<std::size_t>(n.payload)
+                          ? static_cast<std::size_t>(n.offset())
                           : static_cast<std::size_t>(idx);
   const auto len = (n.kind == DomKind::String || n.kind == DomKind::Binary)
                        ? static_cast<std::size_t>(n.count)
@@ -3139,51 +3404,51 @@ auto encode_dom_node(DomView view, W& writer) -> bool {
     case DomKind::Bool:
       return encode_native_value(n.aux != 0, writer);
     case DomKind::Int64:
-      return encode_native_value(std::bit_cast<std::int64_t>(n.payload), writer);
+      return encode_native_value(std::bit_cast<std::int64_t>(n.bits()), writer);
     case DomKind::Uint64:
-      return encode_native_value(static_cast<std::uint64_t>(n.payload), writer);
+      return encode_native_value(static_cast<std::uint64_t>(n.bits()), writer);
     case DomKind::Double:
-      return encode_native_value(std::bit_cast<double>(n.payload), writer);
+      return encode_native_value(std::bit_cast<double>(n.bits()), writer);
     case DomKind::String:
-      return encode_native_value(dom_string_at(arena, n), writer);
+      return encode_native_value(DomInternalAccess::string_at(view, n), writer);
     case DomKind::Binary: {
       BytesValue bin;
       bin.subtype = n.aux;
       bin.value.resize(n.count);
       if (n.count != 0)
-        std::memcpy(bin.value.data(), arena.data() + n.payload, n.count);
+        std::memcpy(bin.value.data(), arena.data() + n.offset(), n.count);
       return encode_native_value(bin, writer);
     }
     case DomKind::Instant:
-      return encode_native_value(dom_read_pod<InstantValue>(arena, n.payload),
+      return encode_native_value(dom_read_pod<InstantValue>(arena, n.offset()),
                                  writer);
     case DomKind::LocalDate:
-      return encode_native_value(dom_read_pod<LocalDateValue>(arena, n.payload),
+      return encode_native_value(dom_read_pod<LocalDateValue>(arena, n.offset()),
                                  writer);
     case DomKind::LocalTime:
-      return encode_native_value(dom_read_pod<LocalTimeValue>(arena, n.payload),
+      return encode_native_value(dom_read_pod<LocalTimeValue>(arena, n.offset()),
                                  writer);
     case DomKind::LocalDateTime:
       return encode_native_value(
-          dom_read_pod<LocalDateTimeValue>(arena, n.payload), writer);
+          dom_read_pod<LocalDateTimeValue>(arena, n.offset()), writer);
     case DomKind::OffsetDateTime:
       return encode_native_value(
-          dom_read_pod<OffsetDateTimeValue>(arena, n.payload), writer);
+          dom_read_pod<OffsetDateTimeValue>(arena, n.offset()), writer);
     case DomKind::Decimal128:
-      return encode_native_value(dom_read_pod<Decimal128Value>(arena, n.payload),
-                                 writer);
+      return encode_native_value(
+          dom_read_pod<Decimal128Value>(arena, n.offset()), writer);
     case DomKind::ObjectId:
-      return encode_native_value(dom_read_pod<ObjectIdValue>(arena, n.payload),
+      return encode_native_value(dom_read_pod<ObjectIdValue>(arena, n.offset()),
                                  writer);
     case DomKind::BsonTimestamp:
       return encode_native_value(
-          dom_read_pod<BsonTimestampValue>(arena, n.payload), writer);
+          dom_read_pod<BsonTimestampValue>(arena, n.offset()), writer);
     case DomKind::Extension: {
       ExtensionValue ext;
       ext.type = std::bit_cast<std::int8_t>(n.aux);
       ext.payload.resize(n.count);
       if (n.count != 0)
-        std::memcpy(ext.payload.data(), arena.data() + n.payload, n.count);
+        std::memcpy(ext.payload.data(), arena.data() + n.offset(), n.count);
       return encode_native_value(ext, writer);
     }
     case DomKind::Array: {

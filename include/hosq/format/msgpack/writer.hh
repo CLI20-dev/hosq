@@ -849,7 +849,7 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
         *p++ = static_cast<char>(n.aux != 0 ? 0xc3 : 0xc2);
         return true;
       case DomKind::Int64: {
-        const auto v = std::bit_cast<std::int64_t>(n.payload);
+        const auto v = std::bit_cast<std::int64_t>(n.bits());
         if (v >= -32 && v <= 127) [[likely]] {
           *p++ = static_cast<char>(v);
         } else {
@@ -858,15 +858,15 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
         return true;
       }
       case DomKind::Uint64:
-        p += encode_int9(p, static_cast<std::uint64_t>(n.payload));
+        p += encode_int9(p, static_cast<std::uint64_t>(n.bits()));
         return true;
       case DomKind::Double:
         *p++ = static_cast<char>(0xcb);
-        detail::store_be<std::uint64_t>(p, n.payload);
+        detail::store_be<std::uint64_t>(p, n.bits());
         p += 8;
         return true;
       case DomKind::String: {
-        const auto s = ::hosq::detail::dom_string_at(arena, n);
+        const auto s = ::hosq::detail::DomInternalAccess::string_at(dom, n);
         put_str(p, s.data(), s.size());
         return true;
       }
@@ -885,7 +885,7 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
           p += 4;
         }
         if (len != 0) {
-          std::memcpy(p, arena.data() + n.payload, len);
+          std::memcpy(p, arena.data() + n.offset(), len);
           p += len;
         }
         return true;
@@ -928,7 +928,8 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
              k != ::hosq::detail::kDomNullIdx;) {
           const std::uint32_t v = nodes[k].next_sibling;
           if (nodes[k].kind == DomKind::String) [[likely]] {
-            const auto key = ::hosq::detail::dom_string_at(arena, nodes[k]);
+            const auto key =
+                ::hosq::detail::DomInternalAccess::string_at(dom, nodes[k]);
             put_str(p, key.data(), key.size());
           } else if (!self(self, k, cur_depth + 1, p)) {
             return false;

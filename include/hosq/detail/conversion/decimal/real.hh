@@ -74,10 +74,8 @@ HOSQ_ALWAYS_INLINE auto write_significand(char* out, std::uint64_t value)
 
 // Write a non-negative fixed-point magnitude below 10000. Keep one
 // digit after the decimal point even for a whole-valued real.
-HOSQ_ALWAYS_INLINE auto write_millionths(char* first, std::uint64_t rounded)
-    -> char* {
-  const auto whole = static_cast<unsigned>(rounded / 1000000);
-  const auto part = static_cast<unsigned>(rounded % 1000000);
+HOSQ_ALWAYS_INLINE auto write_decimal_parts(char* first, unsigned whole,
+                                            unsigned part) -> char* {
   const auto* pairs = ::hosq::detail::decimal_digit_pairs.data();
   if (whole >= 100) {
     const auto top = whole / 100;
@@ -93,6 +91,13 @@ HOSQ_ALWAYS_INLINE auto write_millionths(char* first, std::uint64_t rounded)
   auto* end = write_4_digits(first + 2, part % 10000);
   while (end > first + 1 && end[-1] == '0') --end;
   return end;
+}
+
+HOSQ_ALWAYS_INLINE auto write_millionths(char* first, std::uint64_t rounded)
+    -> char* {
+  const auto whole = static_cast<unsigned>(rounded / 1000000);
+  const auto part = static_cast<unsigned>(rounded % 1000000);
+  return write_decimal_parts(first, whole, part);
 }
 
 // Called for non-integral binary64 values. In this range fixed notation is

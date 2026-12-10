@@ -3405,11 +3405,8 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
       auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
                            std::uint64_t payload) -> auto {
         const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
-        data.nodes.push_back({.kind = kind,
-                              .aux = aux,
-                              .next_sibling = next,
-                              .count = count,
-                              .payload = payload});
+        data.nodes.push_back(
+            ::hosq::detail::DomNode::leaf(kind, aux, next, count, payload));
       };
 
       auto parse_basic_str = [&]() -> bool {
@@ -3553,8 +3550,8 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
           if (p < end && *p == ']') {
             ++p;
             data.nodes[cidx].count = 0;
-            data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
-                ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+            data.nodes[cidx].set_children(::hosq::detail::kDomNullIdx,
+                                          ::hosq::detail::kDomNullIdx);
             data.nodes[cidx].next_sibling = cidx + 1;
             return true;
           }
@@ -3581,8 +3578,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
           }
           data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
           data.nodes[cidx].count = count;
-          data.nodes[cidx].payload =
-              ::hosq::detail::dom_pack_children(cidx + 1, last);
+          data.nodes[cidx].set_children(cidx + 1, last);
           data.nodes[cidx].next_sibling =
               static_cast<std::uint32_t>(data.nodes.size());
           return true;
@@ -3599,8 +3595,8 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
           if (p < end && *p == '}') {
             ++p;
             data.nodes[cidx].count = 0;
-            data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
-                ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+            data.nodes[cidx].set_children(::hosq::detail::kDomNullIdx,
+                                          ::hosq::detail::kDomNullIdx);
             data.nodes[cidx].next_sibling = cidx + 1;
             return true;
           }
@@ -3617,7 +3613,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
                                      small_keys[j].second);
                 if (prev == ksv) return false;
               }
-              small_keys[count] = {kn.payload, kn.count};
+              small_keys[count] = {kn.offset(), kn.count};
             } else {
               return false;  // Wide inline table: fall back to full index.
             }
@@ -3643,8 +3639,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
           }
           data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
           data.nodes[cidx].count = count;
-          data.nodes[cidx].payload =
-              ::hosq::detail::dom_pack_children(cidx + 1, last);
+          data.nodes[cidx].set_children(cidx + 1, last);
           data.nodes[cidx].next_sibling =
               static_cast<std::uint32_t>(data.nodes.size());
           return true;
@@ -3694,7 +3689,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
                 data.arena.data() + root_keys[j].first, root_keys[j].second);
             if (prev == ksv) return {};
           }
-          root_keys[root_count] = {kn.payload, kn.count};
+          root_keys[root_count] = {kn.offset(), kn.count};
         } else {
           return {};  // Wide root table: fall back to full index.
         }
@@ -3709,13 +3704,12 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
       }
 
       if (root_count == 0) {
-        data.nodes[root_idx].payload = ::hosq::detail::dom_pack_children(
-            ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+        data.nodes[root_idx].set_children(::hosq::detail::kDomNullIdx,
+                                          ::hosq::detail::kDomNullIdx);
       } else {
         data.nodes[root_last].next_sibling = ::hosq::detail::kDomNullIdx;
         data.nodes[root_idx].count = root_count;
-        data.nodes[root_idx].payload =
-            ::hosq::detail::dom_pack_children(root_idx + 1, root_last);
+        data.nodes[root_idx].set_children(root_idx + 1, root_last);
       }
       data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
       return ::hosq::detail::DomInternalAccess::make(std::move(data));
@@ -3751,11 +3745,8 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
   auto push_leaf2 = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
                         std::uint64_t payload) -> auto {
     const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
-    data.nodes.push_back({.kind = kind,
-                          .aux = aux,
-                          .next_sibling = next,
-                          .count = count,
-                          .payload = payload});
+    data.nodes.push_back(
+        ::hosq::detail::DomNode::leaf(kind, aux, next, count, payload));
   };
 
   auto convert = [&](auto&& self, std::size_t node_idx,
@@ -3787,13 +3778,12 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
         ++count;
       }
       if (count == 0) {
-        data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
-            ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+        data.nodes[cidx].set_children(::hosq::detail::kDomNullIdx,
+                                      ::hosq::detail::kDomNullIdx);
       } else {
         data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
         data.nodes[cidx].count = count;
-        data.nodes[cidx].payload =
-            ::hosq::detail::dom_pack_children(cidx + 1, last);
+        data.nodes[cidx].set_children(cidx + 1, last);
       }
       data.nodes[cidx].next_sibling =
           static_cast<std::uint32_t>(data.nodes.size());
