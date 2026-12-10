@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -1843,6 +1845,34 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
     return ::hosq::detail::real_format::write_decimal_parts(dst, whole, part);
   };
 
+  auto write_array_integer = [](char* dst, std::int64_t value)
+                                 HOSQ_ALWAYS_INLINE_ATTR -> char* {
+    namespace decimal = ::hosq::detail::decimal_integer;
+    const bool negative = value < 0;
+    const auto bits = static_cast<std::uint64_t>(value);
+    const auto magnitude = negative ? std::uint64_t{0} - bits : bits;
+    *dst = '-';
+    dst += negative;
+    if (magnitude < 100'000'000) {
+      return decimal::u64_len_1_8(dst, static_cast<std::uint32_t>(magnitude));
+    }
+    if (magnitude <= std::numeric_limits<std::uint32_t>::max()) {
+      return decimal::u32_10(dst, static_cast<std::uint32_t>(magnitude));
+    }
+    if (magnitude < 1'000'000'000'000'000'000ull) [[unlikely]] {
+      return decimal::write_magnitude(dst, magnitude);
+    }
+    // A 19-digit signed magnitude has a three-digit leading group.
+    constexpr std::uint64_t base = 100'000'000;
+    const auto upper = decimal::div_1e8(magnitude);
+    const auto high = static_cast<std::uint32_t>(decimal::div_1e8(upper));
+    const auto middle = static_cast<std::uint32_t>(upper - high * base);
+    const auto low = static_cast<std::uint32_t>(magnitude - upper * base);
+    dst = decimal::u32_4(dst, high);
+    dst = decimal::u64_len_8(dst, middle);
+    return decimal::u64_len_8(dst, low);
+  };
+
   auto emit_scalar = [&](const ::hosq::detail::DomNode& n)
                          HOSQ_ALWAYS_INLINE_ATTR -> bool {
     buf.ensure(64);
@@ -1962,14 +1992,27 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
           const auto first_kind = nodes_ptr[pos].kind;
           if (first_kind == DomKind::Int64) {
             ensure_local(static_cast<std::size_t>(ctn_count) * 22 + 4);
+            // Walk adjacent siblings directly while the links confirm the
+            // next index. Keep the null sentinel out of the expected range.
+            if (ctn_count > 8 && ctn_count < ::hosq::detail::kDomNullIdx - pos) {
+              const auto* node = nodes_ptr + pos;
+              for (std::uint32_t next = pos + 1;
+                   node->kind == DomKind::Int64 && node->next_sibling == next;
+                   ++node, ++next) {
+                cur = write_array_integer(
+                    cur, std::bit_cast<std::int64_t>(node->bits()));
+                *cur++ = ',';
+              }
+              pos = static_cast<std::uint32_t>(node - nodes_ptr);
+            }
             for (;;) {
               const auto& n = nodes_ptr[pos];
               if (n.kind != DomKind::Int64) [[unlikely]] {
                 // The preceding element has already emitted the comma.
                 break;
               }
-              cur = ::hosq::detail::decimal_integer::write(
-                  cur, std::bit_cast<std::int64_t>(n.bits()));
+              cur = write_array_integer(cur,
+                                        std::bit_cast<std::int64_t>(n.bits()));
               pos = n.next_sibling;
               if (pos == ::hosq::detail::kDomNullIdx) [[unlikely]]
                 break;
@@ -1991,7 +2034,16 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
                   ok = false;
                   break;
                 }
-                cur = ::hosq::detail::format_real(cur, cur + 32, d).ptr;
+                // Inline fractional formatting inside the reserved array.
+                if (std::trunc(d) == d) {
+                  cur = ::hosq::detail::format_real(cur, cur + 32, d).ptr;
+                } else if (auto* next =
+                               ::hosq::detail::real_format::try_write_fraction(
+                                   cur, cur + 32, d)) {
+                  cur = next;
+                } else {
+                  cur = std::to_chars(cur, cur + 32, d).ptr;
+                }
               }
               pos = n.next_sibling;
               if (pos == ::hosq::detail::kDomNullIdx) [[unlikely]]

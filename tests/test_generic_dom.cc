@@ -507,6 +507,19 @@ TEST(GenericDom, NestedJsonArraysRetainSiblingAndAppendLinks) {
   EXPECT_EQ(fast, reference);
 }
 
+TEST(GenericDom, JsonWriterFollowsEditedIntegerArrayLinks) {
+  Dom dom;
+  ASSERT_FALSE(parse<json::Reader<>>(
+      dom, "[-9223372036854775808,-1000000000000000000,0,1,2,3,4,5,6,7,8]"));
+  ASSERT_TRUE(dom.erase(3));
+  dom.push_back("tail");
+  std::string out;
+  ASSERT_FALSE(dump<json::Writer<>>(dom, out));
+  EXPECT_EQ(
+      out,
+      R"([-9223372036854775808,-1000000000000000000,0,2,3,4,5,6,7,8,"tail"])");
+}
+
 TEST(GenericDom, JsonArrayDelimitersAndDepth) {
   for (const auto* input : {"[[1],]", "[[1,]]", "[[,]]", "[[] []]", "[[1]"}) {
     Dom dom;
