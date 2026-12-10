@@ -3522,16 +3522,14 @@ inline auto finish_string_in_place(char* start, char* cur, const char* end,
       for (;;) {
         std::uint64_t word{};
         std::memcpy(&word, cur, 8);
-        const auto outside = (word - 0x20 * ones) | (word + ones);
+        // Stop on control or non-ASCII bytes. DEL is valid unescaped JSON.
+        const auto outside = (word - 0x20 * ones) | word;
         const auto quote = (word ^ ('"' * ones)) - ones;
         const auto backslash = (word ^ ('\\' * ones)) - ones;
         const auto special = (outside | quote | backslash) & (0x80 * ones);
         if (special != 0) {
           const auto n = static_cast<unsigned>(std::countr_zero(special)) / 8;
-          if (n == 0) {
-            // DEL is valid JSON text but terminates a plain ASCII block.
-            *dst++ = *cur++;
-          } else {
+          if (n != 0) {
             if (n >= 4) {
               std::uint32_t w0{}, w1{};
               std::memcpy(&w0, cur, 4);
