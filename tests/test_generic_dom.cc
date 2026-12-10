@@ -775,6 +775,49 @@ TEST(GenericDom, JsonShortDecimalArraysMatchScalarDecoding) {
   }
 }
 
+TEST(GenericDom, RepeatedRecordsAndLongDecimalsKeepBinary64Precision) {
+  for (const std::string input :
+       {"[1844.6744073799999999,-1844.6744073709551616]",
+        R"([{"n":1.125},{"n":98765432101234.12345678}])",
+        R"([{"n":null,"tags":[0]},{"n":12345678.125,"tags":[1]}])"}) {
+    Dom expected;
+    ASSERT_FALSE(hosq::parse<json::SimpleReader>(expected, input));
+    Dom owned, borrowed;
+    std::string buffer(input);
+    ASSERT_FALSE(hosq::parse<json::Reader<>>(owned, input));
+    ASSERT_FALSE(
+        hosq::parse<json::Reader<>>(borrowed, buffer.data(), buffer.size()));
+    EXPECT_EQ(owned, expected);
+    EXPECT_EQ(borrowed, expected);
+  }
+}
+
+TEST(GenericDom, BorrowedEscapedUtf8AcrossBlockBoundaries) {
+  for (std::size_t n = 0; n <= 32; ++n) {
+    const auto prefix = std::string(R"({"text":"東\n)") + std::string(n, 'x');
+    auto input = prefix + R"(\uD83D\uDE80\\\"西\t終"})";
+    Dom expected, borrowed;
+    ASSERT_FALSE(hosq::parse<json::SimpleReader>(expected, input));
+    ASSERT_FALSE(
+        hosq::parse<json::Reader<>>(borrowed, input.data(), input.size()));
+    EXPECT_EQ(borrowed["text"].as<String>(), expected["text"].as<String>());
+    for (const char* bad : {"\\uDC00", "\\x", "\xc0\x80", "\x01"}) {
+      auto invalid = prefix + bad + R"("})";
+      Dom rejected;
+      EXPECT_TRUE(
+          hosq::parse<json::Reader<>>(rejected, invalid.data(), invalid.size()));
+    }
+  }
+}
+
+TEST(GenericDom, OwnedJsonKeepsDelBetweenAnEscapeAndPlainText) {
+  const std::string input =
+      R"({"text":"\n)" + std::string(1, '\x7f') + R"(xyz"})";
+  Dom doc;
+  ASSERT_FALSE(hosq::parse<json::Reader<>>(doc, input));
+  EXPECT_EQ(doc["text"].as<String>(), "\n\x7fxyz");
+}
+
 TEST(GenericDom, JsonDecimalRoundTripAndMutation) {
   constexpr std::string_view input =
       R"([0.00001,-0.0,0.001,-0.001001,1.0,1.20,12.3456,-123.45678,)"
