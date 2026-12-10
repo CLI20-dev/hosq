@@ -43,7 +43,7 @@ target_include_directories(hosq
 
 target_compile_features(hosq INTERFACE cxx_std_20)
 
-option(CXX_HOSQ_ENABLE_JSON_DOM_JIT "Specialize recurring JSON DOM member keys at runtime on ARM64" OFF)
+option(CXX_HOSQ_ENABLE_JSON_DOM_JIT "Specialize recurring JSON DOM records at runtime on AArch64 and x86-64" OFF)
 if(CXX_HOSQ_ENABLE_JSON_DOM_JIT)
   target_compile_definitions(hosq INTERFACE HOSQ_ENABLE_JSON_DOM_JIT=1)
 endif()
