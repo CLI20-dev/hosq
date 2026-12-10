@@ -1257,6 +1257,37 @@ TEST(GenericDom, NonStringMapKeysInCborAndMsgPack) {
   EXPECT_TRUE(json_writer.error().has_error());
 }
 
+TEST(GenericDom, OwnedJsonRestoresEscapedValuesOnlyOnAccess) {
+  using Access = detail::DomInternalAccess;
+  for (const auto key : {"name", R"(na\u006de)"}) {
+    const auto input =
+        std::string("{\"") + key + R"(": "a\u0000b\n", "other":"\u6771"})";
+    Dom doc;
+    ASSERT_FALSE(parse<json::Reader<>>(doc, std::string_view(input)));
+    const auto arena = Access::arena(doc.view());
+    if constexpr (detail::use_fast_paths)
+      ASSERT_NE(arena.find(R"(a\u0000b\n)"), arena.npos);
+    Dom copy = doc;
+    const auto other = arena.find(R"(\u6771)");
+    if constexpr (detail::use_fast_paths) ASSERT_NE(other, arena.npos);
+    EXPECT_EQ(doc.view()["name"], std::string_view("a\0b\n", 4));
+    if constexpr (detail::use_fast_paths)
+      EXPECT_EQ(arena.substr(other, 6), R"(\u6771)");
+    if constexpr (detail::use_fast_paths)
+      EXPECT_NE(Access::arena(copy.view()).find(R"(a\u0000b\n)"), arena.npos);
+    copy["extra"] = std::string(256, 'x');
+    copy.compact();
+    EXPECT_EQ(copy.view()["other"], "東");
+    EXPECT_EQ(copy.view()["name"], std::string_view("a\0b\n", 4));
+  }
+  Dom scalar;
+  ASSERT_FALSE(parse<json::Reader<>>(scalar, std::string_view(R"("a\tb")")));
+  if constexpr (detail::use_fast_paths)
+    EXPECT_NE(Access::arena(scalar.view()).find(R"(a\tb)"),
+              std::string_view::npos);
+  EXPECT_EQ(scalar.view(), "a\tb");
+}
+
 TEST(GenericDom, BorrowedJsonDecodesOnlyAccessedStringsInPlace) {
   std::string input =
       R"({"plain":"text","note":"a\u0000b\n","other":"\ud83d\ude03"})";
