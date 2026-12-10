@@ -1452,11 +1452,8 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
   auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
                        std::uint64_t payload) -> auto {
     const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
-    data.nodes.push_back({.kind = kind,
-                          .aux = aux,
-                          .next_sibling = next,
-                          .count = count,
-                          .payload = payload});
+    data.nodes.push_back(
+        ::hosq::detail::DomNode::leaf(kind, aux, next, count, payload));
   };
 
   auto push_valid_str = [&](std::string_view sv) -> bool {
@@ -1560,8 +1557,8 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
         const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
         data.nodes.push_back({.kind = DomKind::Object});
         if (len == 0) {
-          data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
-              ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+          data.nodes[cidx].set_children(::hosq::detail::kDomNullIdx,
+                                        ::hosq::detail::kDomNullIdx);
           data.nodes[cidx].next_sibling = cidx + 1;
           return true;
         }
@@ -1584,8 +1581,7 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
         }
         data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
         data.nodes[cidx].count = static_cast<std::uint32_t>(len);
-        data.nodes[cidx].payload =
-            ::hosq::detail::dom_pack_children(cidx + 1, last);
+        data.nodes[cidx].set_children(cidx + 1, last);
         data.nodes[cidx].next_sibling =
             static_cast<std::uint32_t>(data.nodes.size());
         return true;
@@ -1604,8 +1600,8 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
         const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
         data.nodes.push_back({.kind = DomKind::Array});
         if (len == 0) {
-          data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
-              ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+          data.nodes[cidx].set_children(::hosq::detail::kDomNullIdx,
+                                        ::hosq::detail::kDomNullIdx);
           data.nodes[cidx].next_sibling = cidx + 1;
           return true;
         }
@@ -1619,8 +1615,7 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
         }
         data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
         data.nodes[cidx].count = static_cast<std::uint32_t>(len);
-        data.nodes[cidx].payload =
-            ::hosq::detail::dom_pack_children(cidx + 1, last);
+        data.nodes[cidx].set_children(cidx + 1, last);
         data.nodes[cidx].next_sibling =
             static_cast<std::uint32_t>(data.nodes.size());
         return true;
@@ -1661,8 +1656,8 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
     return fallback();
 
   if (root_frame.len == 0) {
-    data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
-        ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+    data.nodes[cidx].set_children(::hosq::detail::kDomNullIdx,
+                                  ::hosq::detail::kDomNullIdx);
   } else {
     std::uint32_t last = ::hosq::detail::kDomNullIdx;
     ::hosq::detail::DomKeySet keys;
@@ -1689,7 +1684,7 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
     }
     data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
     data.nodes[cidx].count = static_cast<std::uint32_t>(root_frame.len);
-    data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(cidx + 1, last);
+    data.nodes[cidx].set_children(cidx + 1, last);
   }
   data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
 

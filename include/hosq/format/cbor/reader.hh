@@ -1671,11 +1671,8 @@ auto DecodeDom<cbor::Reader<N, StorageMode>>::capture(
   auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
                        std::uint64_t payload) -> auto {
     const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
-    data.nodes.push_back({.kind = kind,
-                          .aux = aux,
-                          .next_sibling = next,
-                          .count = count,
-                          .payload = payload});
+    data.nodes.push_back(
+        ::hosq::detail::DomNode::leaf(kind, aux, next, count, payload));
   };
 
   auto parse_text = [&](unsigned ai) -> bool {
@@ -1699,8 +1696,8 @@ auto DecodeDom<cbor::Reader<N, StorageMode>>::capture(
     const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
     data.nodes.push_back({.kind = obj ? DomKind::Object : DomKind::Array});
     if (count == 0) {
-      data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
-          ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+      data.nodes[cidx].set_children(::hosq::detail::kDomNullIdx,
+                                    ::hosq::detail::kDomNullIdx);
       data.nodes[cidx].next_sibling = cidx + 1;
       return true;
     }
@@ -1813,11 +1810,9 @@ auto DecodeDom<cbor::Reader<N, StorageMode>>::capture(
           const auto bits =
               ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
           p += 8;
-          dst[i] = {.kind = DomKind::Double,
-                    .aux = 0,
-                    .next_sibling = base_idx + static_cast<std::uint32_t>(i) + 1,
-                    .count = 0,
-                    .payload = bits};
+          dst[i] = ::hosq::detail::DomNode::leaf(
+              DomKind::Double, 0, base_idx + static_cast<std::uint32_t>(i) + 1,
+              0, bits);
         }
         if (i == count) {
           last = base_idx + static_cast<std::uint32_t>(count) - 1;
@@ -1846,7 +1841,7 @@ auto DecodeDom<cbor::Reader<N, StorageMode>>::capture(
 
     data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
     data.nodes[cidx].count = static_cast<std::uint32_t>(count);
-    data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(cidx + 1, last);
+    data.nodes[cidx].set_children(cidx + 1, last);
     data.nodes[cidx].next_sibling =
         static_cast<std::uint32_t>(data.nodes.size());
     return true;
