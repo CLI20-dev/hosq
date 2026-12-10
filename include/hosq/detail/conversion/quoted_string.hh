@@ -108,7 +108,8 @@ inline auto append_escaped_body(std::string& out, std::string_view value)
     -> void;
 
 // The leading byte selected N below. Reject non-canonical encodings,
-// surrogate code points and values beyond U+10FFFF before copying.
+// surrogate code points and values beyond U+10FFFF. A null output only
+// validates.
 template <std::size_t N>
 inline auto copy_utf8_sequence(char* out, const char* src, std::size_t remaining)
     -> bool;
@@ -511,7 +512,7 @@ inline auto copy_utf8_sequence(char* out, const char* src, std::size_t remaining
         return false;
     }
   }
-  std::memcpy(out, src, N);
+  if (out) std::memcpy(out, src, N);
   return true;
 }
 
