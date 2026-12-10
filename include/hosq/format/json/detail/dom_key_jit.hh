@@ -50,17 +50,15 @@ class DomKeyJit {
     if (page_ != nullptr) munmap(page_, page_bytes);
   }
 
-  // Estimate whether emitting native code pays off over many records with a
-  // recurring first member. This bounded byte sample is only a cost hint:
+  // Estimate whether emitting native code pays off over many compact records.
+  // Member order can vary. This bounded byte sample is only a cost hint:
   // strings may contain the same bytes; the parser validates every match.
   static auto worthwhile(const char* input, std::size_t bytes) noexcept -> bool {
     constexpr std::size_t sample = 4096;
     constexpr unsigned min_records = 1024;
     if (bytes < 65536) return false;
     const char* const end = input + sample;
-    const char* first_key = nullptr;
-    std::size_t first_length{};
-    unsigned records{}, repeats{};
+    unsigned records{};
     const char* p = input;
     while (end - p >= 16) {
       const void* found =
@@ -71,17 +69,9 @@ class DomKeyJit {
       // A nested last value rules out a record of scalar members.
       if (close != input && (close[-1] == ']' || close[-1] == '}')) continue;
       if (std::memcmp(p, ",{\"", 3) != 0) continue;
-      const char* key = p + 3;
       ++records;
-      if (first_key == nullptr) {
-        const void* quote = std::memchr(key, '"', 12);
-        if (quote == nullptr) continue;
-        first_key = key;
-        first_length = static_cast<const char*>(quote) - key + 1;
-      }
-      if (std::memcmp(key, first_key, first_length) == 0) ++repeats;
     }
-    return records >= 4 && repeats * 3 >= records * 2 &&
+    return records >= 4 &&
            records * static_cast<std::uint64_t>(bytes) >= min_records * sample;
   }
 

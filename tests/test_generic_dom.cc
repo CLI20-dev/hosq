@@ -1,10 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -688,6 +691,56 @@ TEST(GenericDom, RepeatedScalarRecordsCanChangeMidArray) {
     EXPECT_EQ(doc[1299]["station"].as<Int64>(), 42);
     doc.compact();
     EXPECT_EQ(doc[1301]["station"].as<Uint64>(), UINT64_MAX);
+  }
+}
+
+TEST(GenericDom, PermutedScalarRecordsPreserveWireOrderAndRejectDuplicates) {
+  std::array<std::string_view, 6> fields{
+      R"("id":123)",       R"("id_more":456)", R"("latitude":12.345)",
+      R"("name":"Tokyo")", R"("n":null)",      R"("ok":true)"};
+  // Reproduce the same permutations on every run.
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
+  std::mt19937 rng(23);
+  std::string prefix = "[";
+  for (unsigned i = 0; i < 1600; ++i) {
+    std::shuffle(fields.begin(), fields.end(), rng);
+    prefix += '{';
+    for (auto field : fields) {
+      prefix += field;
+      prefix += ',';
+    }
+    prefix.back() = '}';
+    prefix += ',';
+  }
+  const auto input =
+      prefix +
+      R"({"ok":true,"latitude":12.345,"name":"a,}\"b","id_more":456,"n":null,"id":123},)"
+      R"({"id":123,"ok":false},{"new":[1,2]}])";
+  Dom reference;
+  ASSERT_FALSE(hosq::parse<json::SimpleReader>(reference, input));
+  std::string expected;
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(reference, expected));
+  for (bool borrow : {false, true}) {
+    const auto parse = [borrow](Dom& doc, std::string& buffer) -> Error {
+      return borrow
+                 ? hosq::parse<json::Reader<>>(doc, buffer.data(), buffer.size())
+                 : hosq::parse<json::Reader<>>(doc, std::string_view(buffer));
+    };
+    auto buffer = input;
+    Dom doc;
+    ASSERT_FALSE(parse(doc, buffer));
+    std::string actual;
+    ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(doc, actual));
+    EXPECT_EQ(actual, expected);
+    for (auto tail :
+         {R"({"ok":true,"latitude":12.345,"name":"x","id":2,"n":null,"id":3}])",
+          R"({"id":2,"\u0069d":3}])", R"({"n":null,"ok":truex}])"}) {
+      auto invalid = prefix + tail;
+      invalid.append(64,
+                     ' ');  // Exercise the full-width scan on the last object.
+      Dom invalid_doc;
+      EXPECT_TRUE(parse(invalid_doc, invalid)) << tail;
+    }
   }
 }
 
