@@ -781,6 +781,68 @@ TEST(GenericDom, PermutedScalarRecordsPreserveWireOrderAndRejectDuplicates) {
   }
 }
 
+TEST(GenericDom, EightLongMemberKeysMatchSimpleReader) {
+  std::array<std::string_view, 8> fields{
+      R"("region_code":123)",          R"("display_name":"東京")",
+      R"("population":476312)",        R"("station_id":7)",
+      R"("latitude_deg":0.000051)",    R"("longitude":-99.123456)",
+      R"("timezone_id":"Asia/Tokyo")", R"("station_code":"TYO")"};
+  for (bool permuted : {false, true}) {
+    std::string input = "[";
+    for (int row = 0; row < 2048; ++row) {
+      if (permuted)
+        std::rotate(fields.begin(), fields.begin() + 1, fields.end());
+      input += '{';
+      for (auto field : fields) {
+        input += field;
+        input += ',';
+      }
+      input.back() = '}';
+      input += ',';
+    }
+    input.back() = ']';
+    Dom expected;
+    ASSERT_FALSE(parse<json::SimpleReader>(expected, input));
+    for (bool borrowed : {false, true}) {
+      auto buffer = input;
+      Dom actual;
+      const auto error =
+          borrowed ? parse<json::Reader<>>(actual, buffer.data(), buffer.size())
+                   : parse<json::Reader<>>(actual, std::string_view(buffer));
+      ASSERT_FALSE(error);
+      EXPECT_EQ(actual, expected);
+    }
+  }
+}
+
+TEST(GenericDom, ChangingScalarRecordsKeepUnknownKeysAndRejectDuplicates) {
+  std::string prefix = "[";
+  for (int row = 0; row < 2048; ++row) {
+    prefix += row % 2 == 0
+                  ? R"({"city":"London","same1":1,"same2":2,"zone":3},)"
+                  : R"({"zone":null,"same2":4,"city":"Tokyo","active":false},)";
+  }
+  for (const bool borrowed : {false, true}) {
+    auto read = [borrowed](Dom& doc, std::string& wire) {
+      return borrowed ? parse<json::Reader<>>(doc, wire.data(), wire.size())
+                      : parse<json::Reader<>>(doc, std::string_view(wire));
+    };
+    auto wire = prefix + R"({"same1":2,"unknown":"a\nb","more":[1]}])";
+    Dom doc;
+    ASSERT_FALSE(read(doc, wire));
+    EXPECT_EQ(doc[2048]["unknown"].as<String>(), "a\nb");
+    EXPECT_EQ(doc[2048]["more"][0].as<Int64>(), 1);
+    for (const auto tail :
+         {R"({"same1":1,"same2":2,"same1":3}])", R"({"unknown":1,"unknown":2}])",
+          R"({"city":1,"\u0063ity":2}])"}) {
+      auto invalid = prefix + tail;
+      invalid.append(32, ' ');
+      Dom rejected;
+      EXPECT_TRUE(read(rejected, invalid)) << tail;
+    }
+  }
+}
+
 TEST(GenericDom, PermutedMixedRecordsConsumeValuesInWireOrder) {
   // The two id keys collide in the prefix bucket. The string contains both
   // object and array delimiters, and the arrays change length between rows.

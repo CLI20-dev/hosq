@@ -29,6 +29,7 @@
 #include "hosq/entry.hh"
 #include "hosq/error.hh"
 #include "hosq/format/json/detail/dom_key_jit.hh"
+#include "hosq/format/json/detail/dom_row_jit.hh"
 #include "hosq/format/json/detail/scalar_codec.hh"
 #include "hosq/frame_storage.hh"
 #include "hosq/meta_match.hh"
@@ -3987,6 +3988,13 @@ struct DirectJsonDomParser {
     return false;
   }
 
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+  static_assert(sizeof(Node) == 16 && offsetof(Node, kind) == 0 &&
+                offsetof(Node, aux) == 1 && offsetof(Node, extra) == 2 &&
+                offsetof(Node, next_sibling) == 4 &&
+                offsetof(Node, count) == 8 && offsetof(Node, index) == 12);
+#endif
+
   struct RecordMember {
     std::uint64_t prefix{}, suffix{};
     std::uint64_t prefix_mask{}, suffix_mask{};
@@ -4492,6 +4500,17 @@ struct DirectJsonDomParser {
     const auto nibbles = vpaddq_u8(pairs(block), pairs(block + 32));
     return vget_lane_u64(
         vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(nibbles), 4)), 0);
+#elif defined(__SSE2__)
+    const auto mask16 = [](const char* p) -> std::uint64_t {
+      __m128i bytes;
+      std::memcpy(&bytes, p, sizeof(bytes));
+      const auto commas = _mm_cmpeq_epi8(bytes, _mm_set1_epi8(','));
+      const auto braces = _mm_cmpeq_epi8(bytes, _mm_set1_epi8('}'));
+      return static_cast<unsigned>(
+          _mm_movemask_epi8(_mm_or_si128(commas, braces)));
+    };
+    return mask16(block) | (mask16(block + 16) << 16) |
+           (mask16(block + 32) << 32) | (mask16(block + 48) << 48);
 #else
     std::uint64_t mask{};
     for (unsigned i = 0; i < 64; ++i)
@@ -4540,6 +4559,14 @@ struct DirectJsonDomParser {
       unsigned position{};
     };
 
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+    static_assert(sizeof(FieldSpan) == 24 &&
+                  offsetof(FieldSpan, position) == 16);
+    ::hosq::json::detail::DomRowJit native_row;
+    constexpr auto native_tail = decltype(native_row)::safe_tail_bytes;
+    const char* const native_start = cursor;
+    bool native_ready = false;
+#endif
     std::array<FieldSpan, 8> spans{};
     unsigned rows{};
     while (has_bytes(cursor, 2) && cursor[0] == ',' && cursor[1] == '{') {
@@ -4577,6 +4604,21 @@ struct DirectJsonDomParser {
         block += 64;
       }
       if (seen != (1U << size) - 1) return rows;
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+      if (native_row.worthwhile(rows, native_start, cursor, end)) {
+        native_ready =
+            native_row.prepare(members, size, RecordMember::hint, true);
+      }
+      if (native_ready && end - cursor >= native_tail &&
+          native_row.run(spans.data(), end - native_tail, nodes + count + 1,
+                         count + 2, base)) {
+        const std::uint32_t row_end = count + 1 + 2 * size;
+        finish_record(nodes, count, last, row_end, row_end - 1, size);
+        cursor = start;
+        ++rows;
+        continue;
+      }
+#endif
       // Decode in a stable type order, storing key/value siblings in wire order.
       for (unsigned i = 0; i < size; ++i) {
         const auto& span = spans[i];
@@ -4687,6 +4729,91 @@ struct DirectJsonDomParser {
     std::uint32_t last;
   };
 
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+  // Commit complete compact scalar objects in wire order. The kernel assigns
+  // each recognized spelling a distinct bit, and the ordinary spelling check
+  // handles unrecognized keys. An escaped key or a scalar outside this path
+  // leaves the row for the regular reader.
+  template <bool Training>
+  [[gnu::noinline]] auto read_adaptive_scalar_records(
+      RecordCursor& rc, ::hosq::json::detail::DomKeyJit& keys) -> unsigned {
+    unsigned rows{};
+    while (end - rc.cur >= 2 && rc.cur[0] == ',' && rc.cur[1] == '{') {
+      constexpr unsigned max_fields = 8;
+      if (rc.capacity - rc.count < 1 + max_fields * 2) [[unlikely]] {
+        const auto slab = grow_nodes_slab(rc.count);
+        rc.nodes = slab.nodes;
+        rc.capacity = slab.capacity;
+      }
+      char* wire = rc.cur + 2;
+      const auto first = rc.count + 1;
+      unsigned unknown{};
+      unsigned seen{};
+      for (unsigned i = 0; i < max_fields; ++i) {
+        if (end - wire < 17) return rows;
+        unsigned field{};
+        if constexpr (!Training) field = keys.match(wire);
+        unsigned len{};
+        auto* const nodes = rc.nodes;
+        const auto index = first + i * 2;
+        if (field == 0) {
+          if (wire[0] != '"') return rows;
+          len = static_cast<unsigned>(find_special_16(wire + 1));
+          if (len > 12 || wire[len + 1] != '"' || wire[len + 2] != ':')
+            return rows;
+          for (auto pending = unknown; pending != 0; pending &= pending - 1) {
+            const auto& key = nodes[first + 2 * std::countr_zero(pending)];
+            if (key.count == len &&
+                std::memcmp(base + key.offset(), wire + 1, len) == 0)
+              return rows;
+          }
+          unknown |= 1U << i;
+          if constexpr (Training) keys.observe(wire, len + 3);
+        } else {
+          len = (field & 15) - 3;
+          const auto bit = 1U << (field >> 4);
+          if (seen & bit) return rows;
+          seen |= bit;
+        }
+        nodes[index] =
+            Node{.kind = DomKind::String,
+                 .aux = RecordMember::hint,
+                 .next_sibling = index + 1,
+                 .count = len,
+                 .index = static_cast<std::uint32_t>(wire + 1 - base)};
+        wire += len + 3;
+        auto& value = nodes[index + 1];
+        const auto next = index + 2;
+        const auto c = static_cast<unsigned char>(*wire);
+        if (c - '0' <= 9u || c == '-') {
+          if (!record_integer(wire, value, next)) return rows;
+        } else if (c == '"') {
+          if (!record_string(wire, value, next)) return rows;
+        } else if (c == 't' || c == 'f') {
+          if (!record_literal(wire, value, next, DomKind::Bool)) return rows;
+        } else if (c == 'n') {
+          if (!record_literal(wire, value, next, DomKind::Null)) return rows;
+        } else {
+          return rows;
+        }
+        const auto sep = peek(wire);
+        if (sep == '}') {
+          finish_record(nodes, rc.count, rc.last, next, index + 1, i + 1);
+          rc.cur = wire + 1;
+          ++rows;
+          if constexpr (Training) {
+            if (rows == keys.training_rows) return rows;
+          }
+          break;
+        }
+        if (sep != ',' || i + 1 == max_fields) return rows;
+        ++wire;
+      }
+    }
+    return rows;
+  }
+#endif
+
   // Try complete adjacent objects in spare slots. Neither the input nor the
   // published nodes change until all members and the closing brace match
   // (unless an in-place string unescape runs, in which case a mid-row failure
@@ -4726,12 +4853,35 @@ struct DirectJsonDomParser {
     unsigned rows{};
     if (all_scalar) {
       if (has_bytes(cursor, 2) && cursor[0] == ',' && cursor[1] == '{') {
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+        ::hosq::json::detail::DomRowJit native_row;
+        constexpr auto native_tail = decltype(native_row)::safe_tail_bytes;
+        const char* const native_start = cursor;
+        bool native_ready = false;
+#endif
         while (has_bytes(cursor, 2) && cursor[0] == ',' && cursor[1] == '{') {
           if (capacity - count < 1 + 2 * size) [[unlikely]] {
             const auto slab = grow_nodes_slab(count);
             nodes = slab.nodes;
             capacity = slab.capacity;
           }
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+          if (native_row.worthwhile(rows, native_start, cursor, end)) {
+            native_ready =
+                native_row.prepare(members.data(), size, RecordMember::hint);
+          }
+          if (native_ready && end - cursor >= native_tail) {
+            if (auto* next =
+                    native_row.run(cursor + 2, end - native_tail,
+                                   nodes + count + 1, count + 2, base)) {
+              const auto row_end = count + 1 + 2 * size;
+              finish_record(nodes, count, last, row_end, row_end - 1, size);
+              cursor = next;
+              ++rows;
+              continue;
+            }
+          }
+#endif
           char* wire = cursor + 2;
           bool matched = true;
           for (unsigned i = 0; i < size; ++i) {
@@ -5471,34 +5621,6 @@ struct DirectJsonDomParser {
       const std::uint32_t key_idx = node_count_local;
       if (peek(cur) != '"') [[unlikely]]
         return false;
-#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
-      const char* const wire = cur;
-      // Train on records inside arrays. Compare at most 15 key bytes and
-      // inspect the following value tag, including on unpadded borrowed input.
-      const bool eligible =
-          Adaptive && sp != 0 && cur_count < 8 &&
-          stack[sp].large_hash_id != kEscapedKeys &&
-          nodes[stack[sp - 1].container_idx].kind == DomKind::Array &&
-          has_bytes(cur, 16);
-      if (eligible) {
-        if (!keys) keys.emplace();
-        if (cur_count == 0) keys->begin_object();
-        if (const auto* field = keys->match(cur)) {
-          const auto bit = std::uint64_t{1} << field->hash;
-          if ((cur_bloom & bit) == 0 &&
-              (field->kinds & keys->scalar_kind(cur[field->size])) != 0) {
-            const auto offset = static_cast<std::uint32_t>(cur + 1 - arena_base);
-            push_leaf(DomKind::String,
-                      Borrowed ? 0 : ::hosq::detail::kDomPlainJsonString,
-                      field->size - 3, offset);
-            stack[sp].small_idx[cur_count] = key_idx;
-            cur_bloom |= bit;
-            cur += field->size;
-            return true;
-          }
-        }
-      }
-#endif
       if (!parse_string()) [[unlikely]]
         return false;
       const auto& key_node = nodes[key_idx];
@@ -5533,15 +5655,6 @@ struct DirectJsonDomParser {
               return false;
           }
         }
-#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
-        // Learn compact member prefixes only after checking the key.
-        if (eligible && k_len >= 1 && k_len <= 12 && cur - wire == k_len + 2 &&
-            *cur == ':' &&
-            (Borrowed ||
-             nodes[key_idx].aux == ::hosq::detail::kDomPlainJsonString)) {
-          keys->observe(wire, k_len + 3, h6, keys->scalar_kind(cur[1]));
-        }
-#endif
         cur_bloom |= bit;
         stack[sp].small_idx[cur_count] = key_idx;
       } else if (stack[sp].large_hash_id == kInlineLargeId &&
@@ -5755,7 +5868,28 @@ struct DirectJsonDomParser {
             --probe_skip[sp];
           } else {
             RecordCursor rc{cur, nodes, node_count_local, capacity, cur_last};
-            const auto rows = read_records(rc);
+            unsigned rows{};
+            bool tried_records = false;
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+            if constexpr (Adaptive) {
+              if (!keys) {
+                // Let the existing fixed-shape specialization handle stable
+                // arrays before sampling a contiguous run of changing rows.
+                rows = read_records(rc);
+                tried_records = true;
+                if (end - rc.cur >= 2 && rc.cur[0] == ',' && rc.cur[1] == '{') {
+                  keys.emplace();
+                  const auto sampled =
+                      read_adaptive_scalar_records<true>(rc, *keys);
+                  rows += sampled;
+                  if (sampled == keys->training_rows) keys->publish();
+                }
+              }
+              if (keys && keys->ready())
+                rows += read_adaptive_scalar_records<false>(rc, *keys);
+            }
+#endif
+            if (rows == 0 && !tried_records) rows = read_records(rc);
             cur = rc.cur;
             nodes = rc.nodes;
             node_count_local = rc.count;

@@ -41,6 +41,7 @@ jobs:
               -DCMAKE_BUILD_TYPE=Debug \
               -DCMAKE_CXX_FLAGS_DEBUG="-O1 -g1" \
               -DCXX_HOSQ_ENABLE_TEST=ON \
+              -DCXX_HOSQ_ENABLE_JSON_DOM_JIT=ON \
               -DCXX_HOSQ_ENABLE_SANITIZERS=ON
             cmake --build build/test --target hosq_tests_cxx20 --parallel 2
             ./build/test/tests/hosq_tests_cxx20
