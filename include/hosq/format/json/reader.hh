@@ -3514,15 +3514,17 @@ inline void enable_deferred_strings(::hosq::detail::DomData& data) {
 
 // A map's escaped keys need semantic comparison even before the parse has
 // committed. Keep only those spellings in scratch storage, scoped to the map.
-struct BorrowedKeys {
+struct JsonObjectKeys {
   std::array<std::string_view, 8> small{};
   std::size_t used = 0;
   std::unordered_set<std::string_view> large;
   std::list<std::string> decoded;
 
   auto insert(const ::hosq::detail::DomData& data, std::uint32_t index) -> bool {
-    const auto& n = data.nodes[index];
-    const auto bytes = data.bytes();
+    return insert(data.nodes[index], data.bytes());
+  }
+
+  auto insert(const ::hosq::detail::DomNode& n, std::string_view bytes) -> bool {
     const auto* first = bytes.data() + n.offset();
     std::string_view key{first, n.count};
     if (n.aux == ::hosq::detail::kDomDeferredString) {
@@ -3579,6 +3581,9 @@ struct DirectJsonDomParser {
   std::uint32_t active_hashes = 0;
   bool inline_large_in_use = false;
   UninitLargeTab inline_large_tab{};
+
+  static constexpr auto kEscapedKeys = kNone - 1;
+  std::list<JsonObjectKeys> escaped_keys{};
 
   struct Frame {
     std::uint32_t container_idx;
@@ -3700,6 +3705,32 @@ struct DirectJsonDomParser {
       while (lh.tab[slot] != kNone) slot = (slot + 1) & lh.mask;
       lh.tab[slot] = f.small_idx[i];
     }
+  }
+
+  void release_key_table(std::uint32_t id) {
+    if (id == kInlineLargeId)
+      inline_large_in_use = false;
+    else if (id == kEscapedKeys)
+      escaped_keys.pop_back();
+    else if (id != kNone)
+      --active_hashes;
+  }
+
+  // Switch just this object to decoded-key comparison. Existing key nodes
+  // reference the arena, and escaped spellings stay untouched for error replay.
+  [[gnu::noinline]] auto insert_semantic_key(Frame& frame, const Node* nodes,
+                                             std::uint32_t object,
+                                             std::uint32_t key) -> bool {
+    const std::string_view bytes(base, static_cast<std::size_t>(end - base));
+    if (frame.large_hash_id != kEscapedKeys) {
+      release_key_table(frame.large_hash_id);
+      frame.large_hash_id = kEscapedKeys;
+      auto& set = escaped_keys.emplace_back();
+      for (auto i = object + 1; i < key;
+           i = nodes[nodes[i].next_sibling].next_sibling)
+        (void)set.insert(nodes[i], bytes);
+    }
+    return escaped_keys.back().insert(nodes[key], bytes);
   }
 
   HOSQ_COLD_NOINLINE auto insert_large_key(const Node* nodes, Frame& f,
@@ -5471,6 +5502,7 @@ struct DirectJsonDomParser {
       // inspect the following value tag, including on unpadded borrowed input.
       const bool eligible =
           Adaptive && sp != 0 && cur_count < 8 &&
+          stack[sp].large_hash_id != kEscapedKeys &&
           nodes[stack[sp - 1].container_idx].kind == DomKind::Array &&
           has_bytes(cur, 16);
       if (eligible) {
@@ -5497,9 +5529,11 @@ struct DirectJsonDomParser {
       const auto& key_node = nodes[key_idx];
       const auto k_off = key_node.offset();
       const auto k_len = key_node.count;
-      // Escaped keys need semantic comparison before accepting the object.
-      if (key_node.aux == ::hosq::detail::kDomDeferredString) return false;
-      if (cur_count < 8) [[likely]] {
+      if (key_node.aux == ::hosq::detail::kDomDeferredString ||
+          stack[sp].large_hash_id == kEscapedKeys) [[unlikely]] {
+        if (!insert_semantic_key(stack[sp], nodes, cur_ctn, key_idx))
+          return false;
+      } else if (cur_count < 8) [[likely]] {
         // Only key bytes may affect the filter.
         // The input arena has space for a four-byte load past a short key.
         std::uint32_t w{};
@@ -5720,10 +5754,7 @@ struct DirectJsonDomParser {
       }
       for (;;) {
         if (stack[sp].large_hash_id != kNone) [[unlikely]] {
-          if (stack[sp].large_hash_id == kInlineLargeId)
-            inline_large_in_use = false;
-          else
-            --active_hashes;
+          release_key_table(stack[sp].large_hash_id);
         }
         ++cur;
         if (cur_count != 0) nodes[cur_last].next_sibling = kNone;
@@ -5835,7 +5866,7 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode>>::
                                   token.offset);
     return true;
   };
-  if (!::hosq::detail::append_dom_tree<json_dom_detail::BorrowedKeys>(
+  if (!::hosq::detail::append_dom_tree<json_dom_detail::JsonObjectKeys>(
           data, reader, state, 0, 128, scalar) ||
       !::hosq::next_token<Expect::document_end>(reader, state) ||
       reader.current_token(state).type != TokenType::End || reader.error(state))
