@@ -3326,50 +3326,6 @@ inline auto inspect_escape(const char* p, const char* end,
   }
 }
 
-#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
-// After the first escape, validate UTF-8 once for the remaining spelling.
-// Structural positions stay valid when several escapes share one SIMD block.
-inline auto inspect_escaped_string(const char* start, const char* end,
-                                   const char* body, std::size_t saved,
-                                   std::uint32_t& length) -> const char* {
-  namespace codec = ::hosq::detail::string_codec;
-  const char* p = start;
-  while (p < end) {
-    const auto* block = p;
-    auto* limit = p + 1;
-    std::uint64_t mask = 1;
-    if (end - p >= 16) {
-      limit = p + 16;
-      const auto flags = codec::scan_plain_utf8_block(p);
-      const auto pairs = vshrn_n_u16(vreinterpretq_u16_u8(flags), 4);
-      mask =
-          vget_lane_u64(vreinterpret_u64_u8(pairs), 0) & 0x1111111111111111ULL;
-    }
-    while (mask) {
-      const auto* event = block + std::countr_zero(mask) / 4;
-      mask &= mask - 1;
-      if (event < p) continue;
-      if (*event == '"') {
-        const auto bytes = static_cast<std::size_t>(event - body) - saved;
-        if (!std::in_range<std::uint32_t>(bytes) ||
-            !codec::valid_string_tail(
-                {start, static_cast<std::size_t>(event - start)}))
-          return nullptr;
-        length = static_cast<std::uint32_t>(bytes);
-        return event + 1;
-      }
-      if (*event == '\\') {
-        p = inspect_escape(event, end, saved);
-        if (!p) return nullptr;
-      } else if (static_cast<unsigned char>(*event) < 0x20u)
-        return nullptr;
-    }
-    p = std::max(limit, p);
-  }
-  return nullptr;
-}
-#endif
-
 // A bounded scan counts decoded bytes without constructing the string.
 // All SIMD loads are limited to the caller's span, including its last byte.
 inline auto inspect_string(const char* body, const char* p, const char* end,
@@ -3378,29 +3334,71 @@ inline auto inspect_string(const char* body, const char* p, const char* end,
   namespace codec = ::hosq::detail::string_codec;
   std::size_t saved = 0;
   while (p != end) {
-    const auto room = static_cast<std::size_t>(end - p);
-    const auto ascii = codec::find_plain_prefix_simd<true>(p, room);
-    p += ascii;
-    if (p != end && static_cast<unsigned char>(*p) >= 0x80) {
+    p += codec::find_plain_prefix_simd<true>(p,
+                                             static_cast<std::size_t>(end - p));
+    if (p == end) return nullptr;
+    if (static_cast<unsigned char>(*p) >= 0x80) {
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
-      if (end - p >= 128 &&
-          !codec::has_special_byte(codec::scan_plain_utf8_block(p))) {
-        p += ::hosq::detail::plain_utf8_prefix<false>(
-            {p, static_cast<std::size_t>(end - p)}, nullptr);
+      while (end - p >= 16) {
+        const auto room = static_cast<std::size_t>(end - p);
+        if (room >= 128 &&
+            !codec::has_special_byte(codec::scan_plain_utf8_block(p))) {
+          const auto run =
+              ::hosq::detail::plain_utf8_prefix<false>({p, room}, nullptr);
+          if (run) {
+            p += run;
+            continue;
+          }
+        }
+        const auto bytes = vld1q_u8(::hosq::detail::byte_data(p));
+        if (static_cast<unsigned char>(p[15]) >= 0x80 ||
+            codec::has_special_byte(
+                codec::json_block_errors(bytes, vdupq_n_u8(0))))
+          break;
+        const auto positions = [](uint8x16_t flags) -> std::uint64_t {
+          const auto pairs = vshrn_n_u16(vreinterpretq_u16_u8(flags), 4);
+          return vget_lane_u64(vreinterpret_u64_u8(pairs), 0) &
+                 0x1111111111111111ULL;
+        };
+        const auto slash = positions(vceqq_u8(bytes, vdupq_n_u8('\\')));
+        const auto quote = positions(vceqq_u8(bytes, vdupq_n_u8('"')));
+        // Each byte occupies one nibble. In a pair of backslashes, only
+        // the first introduces an escape. Longer runs use the scalar path.
+        const auto pairs = slash & (slash << 4);
+        const auto leads = slash ^ pairs;
+        if ((pairs & (pairs << 4)) || (leads >> 60) ||
+            ((leads << 4) & ~(slash | quote)))
+          break;
+        const auto closing = quote & ~(leads << 4);
+        // Count only escape pairs belonging to the current string.
+        const auto escapes = leads & ((closing & -closing) - 1);
+        if (escapes) {
+          saved += std::popcount(escapes);
+          hint = ::hosq::detail::kDomDeferredString;
+        }
+        if (closing) {
+          p += std::countr_zero(closing) / 4;
+          break;
+        }
+        p += 16;
       }
+      if (p == end) return nullptr;
 #endif
-      const auto count = codec::find_plain_utf8_prefix_simd(
-          p, static_cast<std::size_t>(end - p));
-      if (!codec::valid_string_tail({p, count})) return nullptr;
-      p += count;
-#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
-      if (p != end && *p == '\\') {
-        hint = ::hosq::detail::kDomDeferredString;
-        return inspect_escaped_string(p, end, body, saved, length);
+      const auto c = static_cast<unsigned char>(*p);
+      if (c < 0x80) continue;
+      const auto remaining = static_cast<std::size_t>(end - p);
+      if (c < 0xe0) {
+        if (!codec::copy_utf8_sequence<2>(nullptr, p, remaining)) return nullptr;
+        p += 2;
+      } else if (c < 0xf0) {
+        if (!codec::copy_utf8_sequence<3>(nullptr, p, remaining)) return nullptr;
+        p += 3;
+      } else {
+        if (!codec::copy_utf8_sequence<4>(nullptr, p, remaining)) return nullptr;
+        p += 4;
       }
-#endif
+      continue;
     }
-    if (p == end) break;
     if (*p == '"') {
       auto size = static_cast<std::size_t>(p - body) - saved;
       if (!std::in_range<std::uint32_t>(size)) return nullptr;
@@ -3413,8 +3411,13 @@ inline auto inspect_string(const char* body, const char* p, const char* end,
       continue;
     }
     if (*p != '\\') return nullptr;
-    p = inspect_escape(p, end, saved);
-    if (!p) return nullptr;
+    if (end - p >= 2 && (p[1] == '"' || p[1] == '\\')) {
+      p += 2;
+      ++saved;
+    } else {
+      p = inspect_escape(p, end, saved);
+      if (!p) return nullptr;
+    }
     hint = ::hosq::detail::kDomDeferredString;
   }
   return nullptr;

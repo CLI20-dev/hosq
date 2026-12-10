@@ -810,6 +810,22 @@ TEST(GenericDom, BorrowedEscapedUtf8AcrossBlockBoundaries) {
   }
 }
 
+TEST(GenericDom, EscapedJsonRunsAcrossBlockBoundaries) {
+  for (std::size_t pad = 0; pad < 16; ++pad) {
+    for (std::size_t slashes = 1; slashes <= 6; ++slashes) {
+      const auto text = std::string(32 + pad, 'a') + std::string(slashes, '\\');
+      const auto tail = slashes % 2 ? R"("東\u0041)" : R"(東\u0041)";
+      auto input = R"([")" + text + tail + R"(","next"])";
+      Dom expected, owned, borrowed;
+      ASSERT_FALSE(parse<json::SimpleReader>(expected, input));
+      ASSERT_FALSE(parse<json::Reader<>>(owned, std::string_view(input)));
+      ASSERT_FALSE(parse<json::Reader<>>(borrowed, input.data(), input.size()));
+      EXPECT_EQ(owned, expected);
+      EXPECT_EQ(borrowed, expected);
+    }
+  }
+}
+
 TEST(GenericDom, OwnedJsonKeepsDelBetweenAnEscapeAndPlainText) {
   const std::string input =
       R"({"text":"\n)" + std::string(1, '\x7f') + R"(xyz"})";
