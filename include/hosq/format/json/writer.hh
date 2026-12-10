@@ -2077,6 +2077,16 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
           write_str_local(key, true);
           const auto& val = nodes_ptr[key.next_sibling];
           const std::uint32_t next_pos = val.next_sibling;
+          if (val.kind == DomKind::Array && val.count == 0) {
+            if (depth_ + sp + 1 >= MaxDepth) [[unlikely]] {
+              ok = false;
+              break;
+            }
+            *cur++ = '[';
+            *cur++ = ']';
+            pos = next_pos;
+            continue;
+          }
           if (val.kind == DomKind::Array || val.kind == DomKind::Object) {
             if (depth_ + sp + 1 >= MaxDepth) [[unlikely]] {
               ok = false;
