@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -534,6 +535,29 @@ TEST(GenericDom, JsonIntegerAccumulationBoundaries) {
   EXPECT_EQ(dom[8].as<Double>(), 1.0);
 }
 
+TEST(GenericDom, SignedIntegerBlocksKeepTheirBoundaries) {
+  const std::string values =
+      "[-0,0,-1,-123456,-1234567,-12345678,-12345678901234,"
+      "-123456789012345,-1234567890123456,-9223372036854775808]";
+  Dom expected;
+  ASSERT_FALSE(parse<json::SimpleReader>(expected, values));
+  for (const bool borrowed : {false, true}) {
+    auto read = [borrowed](Dom& doc, std::string& bytes) {
+      return borrowed ? parse<json::Reader<>>(doc, bytes.data(), bytes.size())
+                      : parse<json::Reader<>>(doc, std::string_view(bytes));
+    };
+    auto input = values;
+    Dom actual;
+    ASSERT_FALSE(read(actual, input));
+    EXPECT_EQ(actual, expected);
+    for (std::string invalid : {"[1,-,23456789]", "[1,-01,23456789]",
+                                "[1,-0000000,23456789]", "[1,+1,23456789]"}) {
+      Dom rejected;
+      EXPECT_TRUE(read(rejected, invalid)) << invalid;
+    }
+  }
+}
+
 TEST(GenericDom, CompactNodeOffsetsAndTailDistances) {
   using Node = hosq::detail::DomNode;
   constexpr auto offset = (std::uint64_t{1} << 42) + 17;
@@ -744,6 +768,42 @@ TEST(GenericDom, PermutedScalarRecordsPreserveWireOrderAndRejectDuplicates) {
   }
 }
 
+TEST(GenericDom, PermutedMixedRecordsConsumeValuesInWireOrder) {
+  // The two id keys collide in the prefix bucket. The string contains both
+  // object and array delimiters, and the arrays change length between rows.
+  const std::string compact =
+      R"([{"id":1,"id_more":[1,2],"s":"a","v":[1.25]},)"
+      R"({"v":[],"s":"x,}]","id_more":[3],"id":2},)"
+      R"({"id_more":[4,5,6],"v":[-2.75,0.5],"s":"b,]}","id":3},)";
+  // Alternating field widths send a stale lookahead into a string or array.
+  // Both id keys also share a bucket, so a hint cannot decide key identity.
+  const std::string varying =
+      R"({"v":[1.0],"id":17,"s":"some text ending in id_more","id_more":[]},)"
+      R"({"s":"x","id_more":[1,2,3,4,5,6,7,8],"v":[],"id":1777777},)";
+  for (const bool borrowed : {false, true}) {
+    auto input = compact + varying + varying +
+                 R"({"s":"end","v":[8.0],"id":4,"id_more":[7]}])";
+    Dom expected, doc;
+    ASSERT_FALSE(parse<json::SimpleReader>(expected, input));
+    auto read = [borrowed](Dom& out, std::string& bytes) {
+      return borrowed ? parse<json::Reader<>>(out, bytes.data(), bytes.size())
+                      : parse<json::Reader<>>(out, std::string_view(bytes));
+    };
+    ASSERT_FALSE(read(doc, input));
+    std::string actual, reference;
+    ASSERT_FALSE(dump<json::Writer<>>(doc, actual));
+    ASSERT_FALSE(dump<json::Writer<>>(expected, reference));
+    EXPECT_EQ(actual, reference);
+    for (const auto tail : {R"({"v":[1.0],"id_more":[2],"id":3,"id":4}])",
+                            R"({"v":[1.0],"id_more":[2,],"id":3,"s":"x"}])"}) {
+      auto invalid = compact + varying + varying + tail;
+      invalid.append(32, ' ');
+      Dom rejected;
+      EXPECT_TRUE(read(rejected, invalid));
+    }
+  }
+}
+
 TEST(GenericDom, JsonShortDecimalArraysMatchScalarDecoding) {
   constexpr std::string_view input =
       R"({"rows":[[-0.000000,999.999999],[-0.1],[0.01,12.123,123.1234,-45.12345],)"
@@ -789,6 +849,79 @@ TEST(GenericDom, RepeatedRecordsAndLongDecimalsKeepBinary64Precision) {
         hosq::parse<json::Reader<>>(borrowed, buffer.data(), buffer.size()));
     EXPECT_EQ(owned, expected);
     EXPECT_EQ(borrowed, expected);
+  }
+}
+
+TEST(GenericDom, FlatStringMapsCheckSpansAndDuplicateKeys) {
+  const auto entries = [](unsigned n, std::string_view last) {
+    std::string json = "{";
+    for (unsigned i = 0; i < n; ++i)
+      json += "\"entry_" + std::to_string(i) + "\": \"翻訳\",\n    ";
+    json += last;
+    json += '}';
+    return json;
+  };
+  for (const bool borrowed : {false, true}) {
+    const auto check = [&](std::string input) {
+      Dom expected, actual;
+      const auto reference = parse<json::SimpleReader>(expected, input);
+      const auto result =
+          borrowed ? parse<json::Reader<>>(actual, input.data(), input.size())
+                   : parse<json::Reader<>>(actual, std::string_view(input));
+      ASSERT_EQ(static_cast<bool>(result), static_cast<bool>(reference));
+      if (!result) {
+        std::string a, b;
+        ASSERT_FALSE(dump<json::Writer<>>(actual, a));
+        ASSERT_FALSE(dump<json::Writer<>>(expected, b));
+        EXPECT_EQ(a, b);
+      }
+    };
+    const auto dictionary = entries(64, R"("last":"value")");
+    check(R"({"lang":"ja","first":)" + dictionary + R"(,"second":)" +
+          dictionary + "}");
+    check(R"({"messages":)" + dictionary + R"(,"lang":"ja"})");
+    check(R"({"messages":)" + dictionary + R"(,"messages":"duplicate"})");
+    for (unsigned n : {8u, 64u, 127u, 128u}) {
+      for (auto last : {R"("k":"")", R"("k":"x,}y")", R"("k":"a\"b")",
+                        R"("abcdefghXijklmnop":"a","abcdefghYijklmnop":"b")",
+                        R"("k":"日本語")", R"("k":"😀")", R"("k":[1,2])",
+                        R"("entry_0":"duplicate")", R"("\u0065ntry_0":"x")",
+                        R"("k":"x",)", R"("k":"x"x)", R"("k":"unterminated)"})
+        check(entries(n, last));
+    }
+    for (auto bad : {"\x80", "\xed\xa0\x80", "\xe0\x80\x80", "\xe3\x81", "\x01"})
+      check(entries(16, std::string("\"k\":\"") + bad + "\""));
+  }
+}
+
+TEST(GenericDom, LongFractionRoundingBoundaries) {
+  // Cross 2^53 and 2^64 in the decimal significand, including a short
+  // second digit group after the first eight fractional digits.
+  const std::string row =
+      R"({"values":[9.007199254740991,9.007199254740992,9.007199254740993,-9.007199254740993,18446744073.709551615,18446744073.709551616,-0.000000000000000,1.234567891234567e-3]})";
+  constexpr std::array values{9.007199254740991,
+                              9.007199254740992,
+                              9.007199254740993,
+                              -9.007199254740993,
+                              18446744073.709551615,
+                              18446744073.709551616,
+                              -0.0,
+                              1.234567891234567e-3};
+  for (const bool borrowed : {false, true}) {
+    auto input = "[" + row + "," + row + "," + row + "]";
+    Dom doc;
+    const auto err = borrowed
+                         ? parse<json::Reader<>>(doc, input.data(), input.size())
+                         : parse<json::Reader<>>(doc, std::string_view(input));
+    ASSERT_FALSE(err) << err.detail;
+    for (unsigned i = 0; i < 3; ++i) {
+      for (std::size_t j = 0; j < values.size(); ++j) {
+        auto actual = doc[i]["values"][j].as<Double>();
+        ASSERT_TRUE(actual.has_value());
+        EXPECT_EQ(std::bit_cast<std::uint64_t>(*actual),
+                  std::bit_cast<std::uint64_t>(values[j]));
+      }
+    }
   }
 }
 
