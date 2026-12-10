@@ -1328,6 +1328,35 @@ TEST(GenericDom, BorrowedJsonDecodesOnlyAccessedStringsInPlace) {
   EXPECT_EQ(doc.view()["note"], std::string_view("a\0b\n", 4));
 }
 
+TEST(GenericDom, DirectJsonParserHandlesEscapedKeysWithoutReplay) {
+  const auto accepts = []<bool Borrowed>(std::string wire) -> bool {
+    const auto size = wire.size();
+    if constexpr (!Borrowed) wire.append(16, '\0');
+    detail::DomData data;
+    data.nodes.reserve(16);
+    ext::json_dom_detail::DirectJsonDomParser<json::Reader<>, Borrowed> parser{
+        .data = &data,
+        .base = wire.data(),
+        .end = wire.data() + size,
+        .max_depth = 128};
+    char* cursor = wire.data() + 1;
+    return parser.run(cursor, true) && cursor == parser.end;
+  };
+  for (const auto width : {0, 8, 16, 140}) {
+    std::string prefix = "{";
+    for (int i = 0; i < width; ++i)
+      prefix += R"("field)" + std::to_string(i) + R"(":[1,{"x":2}],)";
+    prefix += R"("a\u0000b":{"\u0061":1},"\uD83D\uDE03":2,)";
+    for (const auto tail :
+         {R"("plain":3})", R"("a\u0000\u0062":3})", R"("😃":3})"}) {
+      const auto wire = prefix + tail;
+      const bool valid = std::string_view(tail).starts_with(R"("plain")");
+      EXPECT_EQ(accepts.template operator()<false>(wire), valid);
+      EXPECT_EQ(accepts.template operator()<true>(wire), valid);
+    }
+  }
+}
+
 TEST(GenericDom, BorrowedJsonKeyEqualityCopyEditAndDump) {
   std::string input = R"({"\u006b":"one\ttwo","other":"\u0061"})";
   Dom doc;
