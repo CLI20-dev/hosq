@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <span>
 #include <utility>
 
 #include "hosq/bytes_view.hh"
@@ -45,6 +47,17 @@ template <ReaderConcept R>
 [[nodiscard]] auto parse(Dom& dom, typename R::input_type input,
                          DecodeOptions options = {}) -> Error;
 
+/// Borrow a writable input buffer for the lifetime of the DOM. The reader
+/// may overwrite consumed bytes, including on the first access to a string.
+/// Keep the buffer alive, at a stable address and exclusively available
+/// to this document until it is destroyed or compacted.
+template <ReaderConcept R>
+  requires requires(Dom& dom, std::span<char> input) {
+    ext::DecodeDom<R>::borrow(dom, input);
+  }
+[[nodiscard]] auto parse(Dom& dom, void* buffer, std::size_t size,
+                         DecodeOptions options = {}) -> Error;
+
 template <WriterConcept W>
 [[nodiscard]] auto dump(DomView dom, W& writer) -> Error;
 
@@ -66,6 +79,31 @@ auto parse(Dom& dom, typename R::input_type input, DecodeOptions options)
   if (auto err = decode_document_into<R>(root, input, options)) return err;
   dom = std::move(root.value());
   return Error::ok();
+}
+
+template <ReaderConcept R>
+  requires requires(Dom& dom, std::span<char> input) {
+    ext::DecodeDom<R>::borrow(dom, input);
+  }
+auto parse(Dom& dom, void* buffer, std::size_t size, DecodeOptions options)
+    -> Error {
+  auto* input = static_cast<char*>(buffer);
+  if (input == nullptr && size != 0)
+    return {.code = ErrorCode::invalid_state,
+            .offset = 0,
+            .detail = "null input buffer"};
+  if (ext::DecodeDom<R>::borrow(dom, {input, size})) return Error::ok();
+  // Capture only inspects the source before publishing. The normal decoder
+  // therefore reports its original error, offset and path on the cold path.
+  using BoundedReader = typename ext::DecodeDom<R>::BoundedReader;
+  Dom diagnostic;
+  auto error = parse<BoundedReader>(
+      diagnostic, typename BoundedReader::input_type{input ? input : "", size},
+      options);
+  if (error) return error;
+  return {.code = ErrorCode::invalid_state,
+          .offset = 0,
+          .detail = "could not build borrowed DOM"};
 }
 
 template <WriterConcept W>

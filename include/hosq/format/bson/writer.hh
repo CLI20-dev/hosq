@@ -1182,19 +1182,19 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
           if (key_len != 0) std::memcpy(buf.cur, key_ptr, key_len);
           buf.cur += key_len;
           *buf.cur++ = '\0';
-          store_le64(buf.cur, v.payload);
+          store_le64(buf.cur, v.bits());
           buf.cur += 8;
           return true;
         case DomKind::Uint64:
-          if (v.payload > static_cast<std::uint64_t>(
-                              std::numeric_limits<std::int64_t>::max()))
+          if (v.bits() > static_cast<std::uint64_t>(
+                             std::numeric_limits<std::int64_t>::max()))
             return false;
           buf.ensure(key_len + 10);
           *buf.cur++ = static_cast<char>(0x12);
           if (key_len != 0) std::memcpy(buf.cur, key_ptr, key_len);
           buf.cur += key_len;
           *buf.cur++ = '\0';
-          store_le64(buf.cur, v.payload);
+          store_le64(buf.cur, v.bits());
           buf.cur += 8;
           return true;
         case DomKind::Double:
@@ -1203,11 +1203,11 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
           if (key_len != 0) std::memcpy(buf.cur, key_ptr, key_len);
           buf.cur += key_len;
           *buf.cur++ = '\0';
-          store_le64(buf.cur, v.payload);
+          store_le64(buf.cur, v.bits());
           buf.cur += 8;
           return true;
         case DomKind::String: {
-          const auto s = ::hosq::detail::dom_string_at(arena, v);
+          const auto s = ::hosq::detail::DomInternalAccess::string_at(dom, v);
           if (s.size() >= 0x7fffffffULL) return false;
           buf.ensure(key_len + s.size() + 7);
           *buf.cur++ = static_cast<char>(0x02);
@@ -1232,7 +1232,7 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
           buf.cur += 4;
           *buf.cur++ = static_cast<char>(v.aux);
           if (v.count != 0)
-            std::memcpy(buf.cur, arena.data() + v.payload, v.count);
+            std::memcpy(buf.cur, arena.data() + v.offset(), v.count);
           buf.cur += v.count;
           return true;
         }
@@ -1256,7 +1256,8 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
            k != ::hosq::detail::kDomNullIdx;) {
         const std::uint32_t v = nodes[k].next_sibling;
         if (nodes[k].kind != DomKind::String) return false;
-        const auto key = ::hosq::detail::dom_string_at(arena, nodes[k]);
+        const auto key =
+            ::hosq::detail::DomInternalAccess::string_at(dom, nodes[k]);
         if (key.find('\0') != std::string_view::npos) return false;
         if (!emit_elem(v, key.data(), key.size())) return false;
         k = nodes[v].next_sibling;

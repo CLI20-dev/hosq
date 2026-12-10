@@ -1546,11 +1546,8 @@ auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
   auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
                        std::uint64_t payload) HOSQ_ALWAYS_INLINE_ATTR -> void {
     const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
-    data.nodes.push_back({.kind = kind,
-                          .aux = aux,
-                          .next_sibling = next,
-                          .count = count,
-                          .payload = payload});
+    data.nodes.push_back(
+        ::hosq::detail::DomNode::leaf(kind, aux, next, count, payload));
   };
 
   auto parse_doc = [&](auto&& self, bool obj, const char* p, const char* limit,
@@ -1558,8 +1555,8 @@ auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
     const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
     data.nodes.push_back({.kind = obj ? DomKind::Object : DomKind::Array});
     if (p == limit) {
-      data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(
-          ::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
+      data.nodes[cidx].set_children(::hosq::detail::kDomNullIdx,
+                                    ::hosq::detail::kDomNullIdx);
       data.nodes[cidx].next_sibling = cidx + 1;
       return true;
     }
@@ -1675,7 +1672,7 @@ auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
     if (p != limit) return false;
     data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
     data.nodes[cidx].count = count;
-    data.nodes[cidx].payload = ::hosq::detail::dom_pack_children(cidx + 1, last);
+    data.nodes[cidx].set_children(cidx + 1, last);
     data.nodes[cidx].next_sibling =
         static_cast<std::uint32_t>(data.nodes.size());
     return true;

@@ -964,24 +964,24 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
             Value{n.aux != 0 ? 1ULL : 0ULL, FType::Bool, BitWidth::W8});
         return true;
       case DomKind::Int64: {
-        const auto v = std::bit_cast<std::int64_t>(n.payload);
-        stack_.push_back(Value{n.payload, FType::Int, detail::width_i(v)});
+        const auto v = std::bit_cast<std::int64_t>(n.bits());
+        stack_.push_back(Value{n.bits(), FType::Int, detail::width_i(v)});
         return true;
       }
       case DomKind::Uint64:
         stack_.push_back(
-            Value{n.payload, FType::UInt, detail::width_u(n.payload)});
+            Value{n.bits(), FType::UInt, detail::width_u(n.bits())});
         return true;
       case DomKind::Double: {
-        const auto d = std::bit_cast<double>(n.payload);
-        stack_.push_back(Value{n.payload, FType::Float, detail::width_f(d)});
+        const auto d = std::bit_cast<double>(n.bits());
+        stack_.push_back(Value{n.bits(), FType::Float, detail::width_f(d)});
         return true;
       }
       case DomKind::String:
-        write_val_str(::hosq::detail::dom_string_at(arena, n));
+        write_val_str(::hosq::detail::DomInternalAccess::string_at(dom, n));
         return true;
       case DomKind::Binary: {
-        const std::string_view sv(arena.data() + n.payload, n.count);
+        const std::string_view sv(arena.data() + n.offset(), n.count);
         const BitWidth bw = detail::width_u(sv.size());
         const std::size_t w = detail::byte_width(bw);
         const std::size_t pad = (~this->output_.size() + 1) & (w - 1);
@@ -1021,7 +1021,8 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
           const std::uint32_t v = nodes[k].next_sibling;
           if (nodes[k].kind != DomKind::String) [[unlikely]]
             return false;
-          if (!write_key_str(::hosq::detail::dom_string_at(arena, nodes[k])))
+          if (!write_key_str(
+                  ::hosq::detail::DomInternalAccess::string_at(dom, nodes[k])))
             return false;
           if (!self(self, v, cur_depth + 1)) return false;
           k = nodes[v].next_sibling;

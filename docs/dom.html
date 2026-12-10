@@ -29,7 +29,7 @@
     </nav>
     <main id="content">
 <h1 id="reading-and-editing-a-dom">Reading and editing a DOM</h1>
-<p class="lead">Use <code>hosq::Dom</code> to inspect and edit documents whose shape is known only at runtime. It owns the decoded values, so the input buffer can go out of scope after parsing.</p>
+<p class="lead">Use <code>hosq::Dom</code> to inspect and edit documents whose shape is known only at runtime. Choose an owning DOM or let the JSON reader use a writable input buffer as its string arena.</p>
 <h2 id="parse-edit-and-write">Parse, edit and write</h2>
 <p>This program reads JSON, appends a role to an array, sets a nested field and writes the result to standard output.</p>
 <figure class="listing">
@@ -67,6 +67,17 @@
 </code></pre>
 </figure>
 <p><code>parse</code> checks one complete document and replaces the destination on success. To write a subtree, pass a <code>DomView</code> such as <code>doc.view()["profile"]</code> to <code>dump</code>. Pick a writer that supports the values and keys in that subtree. For example, CBOR and MessagePack can represent integer map keys. Writing those keys to JSON returns an encoding error.</p>
+<h2 id="writable-input">Use a writable JSON buffer</h2>
+<p>Pass a pointer and byte count to parse in place. The buffer needs no padding or null terminator. Keep it alive at a stable address and reserve it for the DOM until the document is destroyed or compacted.</p>
+<figure class="listing">
+<figcaption><span>Read one field from a borrowed buffer</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp">std::<span class="type">string</span> input = <span class="str">R"({"id":42,"note":"first\nsecond"})"</span>;
+hosq::<span class="type">Dom</span> doc;
+<span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;hosq::json::<span class="type">Reader</span>&lt;&gt;&gt;(doc, input.<span class="fn">data</span>(), input.<span class="fn">size</span>()))
+  <span class="kw">return</span> error;
+<span class="kw">auto</span> note = doc[<span class="str">"note"</span>].as&lt;std::<span class="type">string_view</span>&gt;();
+</code></pre></figure>
+<p>Parsing validates UTF-8, escapes and duplicate keys. Reading <code>note</code> for the first time decodes its newline in the original buffer. Subsequent lookups return the same bytes. Numeric values are available immediately. A DOM copy owns its data, and <code>doc.compact()</code> packs live keys and values into owned storage. It decodes unread strings directly into their final positions and skips erased subtrees. Once it returns, you can release or reuse the entire input buffer. Destroying the DOM also ends the borrow and skips decoding unread strings. Reacquire views after compaction. To let the input go out of scope immediately after parsing, pass a <code>std::string_view</code> to the owning overload.</p>
 <h2 id="look-up-values">Look up values</h2>
 <div class="table-scroll" tabindex="0" role="region" aria-label="DOM lookups">
 <table>
