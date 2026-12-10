@@ -3516,50 +3516,7 @@ inline auto finish_string_in_place(char* start, char* cur, const char* end,
         *dst++ = *cur++;
         continue;
       }
-      // Fast 8-byte SWAR scan + copy for short ASCII runs between escapes.
-      constexpr std::uint64_t ones = 0x0101010101010101ULL;
-      unsigned blocks = 0;
-      for (;;) {
-        std::uint64_t word{};
-        std::memcpy(&word, cur, 8);
-        // Stop on control or non-ASCII bytes. DEL is valid unescaped JSON.
-        const auto outside = (word - 0x20 * ones) | word;
-        const auto quote = (word ^ ('"' * ones)) - ones;
-        const auto backslash = (word ^ ('\\' * ones)) - ones;
-        const auto special = (outside | quote | backslash) & (0x80 * ones);
-        if (special != 0) {
-          const auto n = static_cast<unsigned>(std::countr_zero(special)) / 8;
-          if (n != 0) {
-            if (n >= 4) {
-              std::uint32_t w0{}, w1{};
-              std::memcpy(&w0, cur, 4);
-              std::memcpy(&w1, cur + n - 4, 4);
-              std::memcpy(dst, &w0, 4);
-              std::memcpy(dst + n - 4, &w1, 4);
-            } else {
-              for (unsigned i = 0; i < n; ++i) dst[i] = cur[i];
-            }
-            dst += n;
-            cur += n;
-          }
-          break;
-        }
-        std::memcpy(dst, &word, 8);
-        dst += 8;
-        cur += 8;
-        if (++blocks >= 2 && end - cur >= 64) {
-          const std::size_t run =
-              ::hosq::detail::string_codec::find_plain_prefix_simd<false>(
-                  cur, static_cast<std::size_t>(end - cur));
-          if (run >= 16) {
-            std::memmove(dst, cur, run);
-            dst += run;
-            cur += run;
-            break;
-          }
-        }
-      }
-#else
+#endif
       const auto flags = ::hosq::detail::string_codec::scan_plain_block(cur);
       const std::size_t run16 = std::min<std::size_t>(
           16, ::hosq::detail::string_codec::first_special_byte(flags));
@@ -3581,7 +3538,6 @@ inline auto finish_string_in_place(char* start, char* cur, const char* end,
           for (std::size_t i = 0; i < run16; ++i) *dst++ = *cur++;
         }
       }
-#endif
     } else if (c >= 0xe1u && c <= 0xefu && c != 0xedu) {
       if constexpr (std::endian::native == std::endian::little) {
         for (;;) {
