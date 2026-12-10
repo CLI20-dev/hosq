@@ -328,18 +328,18 @@ class DomNodeVector {
 
 struct DomData {
   DomNodeVector nodes;
-  std::string arena;
+  mutable std::string arena;
 
-  // A borrowed document keeps wire bytes in caller storage until an edit
-  // needs more arena space. The wire reader supplies the validated decoder.
-  struct Borrowed {
-    std::span<char> input;
+  // Escapes are restored in place on first access. An empty external span
+  // selects the owned arena, whose address may change on a move or append.
+  struct WireStrings {
+    std::span<char> external;
     void (*restore)(const char*, const char*, char*,
                     std::size_t) noexcept = nullptr;
     mutable std::mutex mutex{};
   };
 
-  std::unique_ptr<Borrowed> borrowed;
+  std::unique_ptr<WireStrings> wire;
 
   DomData() = default;
   DomData(DomData&&) noexcept = default;
@@ -349,24 +349,24 @@ struct DomData {
   ~DomData() = default;
 
   [[nodiscard]] auto bytes() const noexcept -> std::string_view {
-    return borrowed
-               ? std::string_view(borrowed->input.data(), borrowed->input.size())
+    return wire && !wire->external.empty()
+               ? std::string_view(wire->external.data(), wire->external.size())
                : std::string_view(arena);
   }
 
   [[nodiscard]] auto string_at(const DomNode& n) const noexcept
       -> std::string_view {
-    if (n.aux == kDomDeferredString && borrowed) [[unlikely]] {
-      auto* const body = borrowed->input.data() + n.offset();
-      const std::scoped_lock lock(borrowed->mutex);
-      borrowed->restore(body, borrowed->input.data() + borrowed->input.size(),
-                        body, n.count);
+    if (n.kind == DomKind::String && n.aux == kDomDeferredString) [[unlikely]] {
+      const std::scoped_lock lock(wire->mutex);
+      const std::span<char> storage =
+          wire->external.empty() ? std::span<char>(arena) : wire->external;
+      auto* const body = storage.data() + n.offset();
+      wire->restore(body, storage.data() + storage.size(), body, n.count);
       return {body, n.count};
     }
     return {bytes().data() + n.offset(), n.count};
   }
 
-  void copy_borrowed_bytes(const Borrowed& source);
   void detach();
   void compact();
   // For spans of 2^24 nodes or more, follow sibling links on a cache
@@ -1310,11 +1310,6 @@ auto dom_read_pod(std::string_view arena, std::uint64_t offset) noexcept -> T {
   return value;
 }
 
-inline auto dom_string_at(std::string_view arena, const DomNode& node) noexcept
-    -> std::string_view {
-  return {arena.data() + node.offset(), node.count};
-}
-
 struct DomInternalAccess {
   static auto make(DomData&& data) -> Dom;
 
@@ -1332,6 +1327,11 @@ struct DomInternalAccess {
     return view.data_->string_at(n);
   }
 
+  // A neighboring deferred string may be restored by another const reader.
+  static auto immutable_arena_size(DomView view) noexcept -> std::size_t {
+    return view.data_ && !view.data_->wire ? view.data_->arena.size() : 0;
+  }
+
   static auto arena(DomView view) noexcept -> std::string_view;
 };
 
@@ -1345,10 +1345,14 @@ inline DomData::DomData(const DomData& other)
     : nodes(other.nodes),
       cached_first(other.cached_first),
       cached_last(other.cached_last) {
-  if (other.borrowed)
-    copy_borrowed_bytes(*other.borrowed);
-  else
+  if (other.wire) {
+    const std::scoped_lock lock(other.wire->mutex);
+    arena.assign(other.bytes());
+    wire = std::make_unique<WireStrings>();
+    wire->restore = other.wire->restore;
+  } else {
     arena = other.arena;
+  }
 }
 
 inline auto DomData::operator=(const DomData& other) -> DomData& {
@@ -1356,24 +1360,10 @@ inline auto DomData::operator=(const DomData& other) -> DomData& {
   return *this;
 }
 
-inline void DomData::copy_borrowed_bytes(const Borrowed& source) {
-  {
-    const std::scoped_lock lock(source.mutex);
-    arena.assign(source.input.data(), source.input.size());
-  }
-  for (auto& n : nodes) {
-    if (n.kind == DomKind::String && n.aux == kDomDeferredString) {
-      source.restore(arena.data() + n.offset(), arena.data() + arena.size(),
-                     arena.data() + n.offset(), n.count);
-      n.aux = 0;
-    }
-  }
-}
-
 inline void DomData::detach() {
-  if (!borrowed) return;
-  copy_borrowed_bytes(*borrowed);
-  borrowed.reset();
+  if (!wire || wire->external.empty()) return;
+  arena.assign(wire->external.data(), wire->external.size());
+  wire->external = {};
 }
 
 inline void DomData::compact() {
@@ -1451,8 +1441,8 @@ inline void DomData::compact() {
       if (!has_bytes(n)) continue;
       const auto* src = source.data() + n.offset();
       if (n.kind == DomKind::String && n.aux == kDomDeferredString) {
-        borrowed->restore(src, source.data() + source.size(), output + offset,
-                          n.count);
+        wire->restore(src, source.data() + source.size(), output + offset,
+                      n.count);
         n.aux = 0;
       } else if (n.count) {
         std::memcpy(output + offset, src, n.count);
@@ -1474,7 +1464,7 @@ inline void DomData::compact() {
 
 inline auto DomData::append_bytes(const void* ptr, std::size_t size)
     -> std::uint64_t {
-  if (borrowed) detach();
+  detach();
   const auto offset = static_cast<std::uint64_t>(arena.size());
   if (size != 0) arena.append(static_cast<const char*>(ptr), size);
   return offset;
@@ -1487,7 +1477,7 @@ inline auto DomData::copy_subtree(const DomData& src, std::uint32_t src_idx)
     (void)tmp.copy_subtree(src, src_idx);
     return copy_subtree(tmp, 0);
   }
-  if (borrowed) detach();
+  detach();
   const auto& sn = src.nodes[src_idx];
   const auto dst_idx = static_cast<std::uint32_t>(nodes.size());
   nodes.push_back(sn);

@@ -1687,7 +1687,9 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
         return;
       }
       const auto* src = arena.data() + node.offset();
-      if (node.count <= 16 && arena.size() - node.offset() >= 16) {
+      if (node.count <= 16 &&
+          node.offset() + 16 <=
+              ::hosq::detail::DomInternalAccess::immutable_arena_size(dom)) {
         *cur++ = '"';
         std::memcpy(cur, src, 16);
       } else {
@@ -1827,7 +1829,8 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
 
   const auto* const nodes_ptr = nodes.data();
   const char* const arena_ptr = arena.data();
-  const std::size_t arena_size = arena.size();
+  const auto immutable_size =
+      ::hosq::detail::DomInternalAccess::immutable_arena_size(dom);
 
   // Only exact six-place decimal magnitudes below 4294 carry this hint.
   auto write_fixed = [](char* dst, double value)
@@ -1918,7 +1921,7 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
       if (node.aux == ::hosq::detail::kDomPlainJsonString) [[likely]] {
         const std::uint32_t len = node.count;
         const std::uint64_t off = node.offset();
-        if (len <= 16 && arena_size - off >= 16) [[likely]] {
+        if (len <= 16 && off + 16 <= immutable_size) [[likely]] {
           *cur++ = '"';
           std::memcpy(cur, arena_ptr + off, 16);
           cur += len;

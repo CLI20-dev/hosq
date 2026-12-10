@@ -411,8 +411,7 @@ class DomKeySet {
         if (current.kind == DomKind::String &&
             previous.kind == DomKind::String) {
           if (current.count == previous.count &&
-              dom_string_at(data.arena, current) ==
-                  dom_string_at(data.arena, previous))
+              data.string_at(current) == data.string_at(previous))
             return false;
         } else if (DomInternalAccess::equal_keys(data, small_[i], key))
           return false;
@@ -439,7 +438,7 @@ class DomKeySet {
       case DomKind::String:
       case DomKind::Binary:
       case DomKind::Extension:
-        return std::hash<std::string_view>{}(dom_string_at(data.arena, n));
+        return std::hash<std::string_view>{}(data.string_at(n));
       case DomKind::Int64:
       case DomKind::Uint64:
         return std::hash<std::uint64_t>{}(n.bits());

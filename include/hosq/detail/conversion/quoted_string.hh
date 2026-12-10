@@ -790,19 +790,25 @@ inline auto read_hex4(const char*& p, const char* end, std::uint32_t& code)
   return true;
 }
 
+inline auto read_escaped_codepoint(const char*& p, const char* end,
+                                   std::uint32_t& code) -> bool {
+  if (!read_hex4(p, end, code)) return false;
+  if (code >= 0xd800 && code <= 0xdbff) {
+    if (end - p < 6 || p[0] != '\\' || p[1] != 'u') return false;
+    p += 2;
+    std::uint32_t low{};
+    if (!read_hex4(p, end, low) || low < 0xdc00 || low > 0xdfff) return false;
+    code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
+  } else if (code >= 0xdc00 && code <= 0xdfff) {
+    return false;
+  }
+  return true;
+}
+
 inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
     -> DecodedEscape {
   std::uint32_t code{};
-  if (!read_hex4(p, end, code)) return {};
-  if (code >= 0xd800 && code <= 0xdbff) {
-    if (end - p < 6 || p[0] != '\\' || p[1] != 'u') return {};
-    p += 2;
-    std::uint32_t low{};
-    if (!read_hex4(p, end, low) || low < 0xdc00 || low > 0xdfff) return {};
-    code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
-  } else if (code >= 0xdc00 && code <= 0xdfff) {
-    return {};
-  }
+  if (!read_escaped_codepoint(p, end, code)) return {};
   if (code < 0x80) {
     *dst++ = static_cast<char>(code);
   } else {
