@@ -467,6 +467,24 @@ struct DomData {
     ++parent.count;
   }
 
+  auto append_member(std::uint32_t object, std::string_view key, DomKind kind)
+      -> std::uint32_t;
+
+  // An array element occupies one sibling. An object member ends at its
+  // value, so the previous and removed links both refer to values.
+  void unlink_child(DomNode& parent, std::uint32_t previous,
+                    std::uint32_t removed) noexcept {
+    const auto next = nodes[removed].next_sibling;
+    const auto last = next == kDomNullIdx ? previous : last_child(parent);
+    auto first = dom_first_child(parent);
+    if (previous == kDomNullIdx)
+      first = next;
+    else
+      nodes[previous].next_sibling = next;
+    set_children(parent, first, last);
+    --parent.count;
+  }
+
   auto append_bytes(const void* ptr, std::size_t size) -> std::uint64_t;
 
   auto copy_subtree(const DomData& src, std::uint32_t src_idx) -> std::uint32_t;
@@ -775,9 +793,8 @@ class DomRef {
   DomRef(detail::DomData* data, std::uint32_t pending_parent,
          std::vector<std::string> pending_keys) noexcept;
 
-  [[nodiscard]] auto find_member_value(std::uint32_t obj_idx,
-                                       std::string_view key) const noexcept
-      -> std::uint32_t;
+  auto ensure_container(std::string_view key, DomKind kind) const -> DomRef;
+  auto emplace_container(DomKind kind) const -> DomRef;
 
   [[nodiscard]] auto materialize_as(DomKind leaf_kind) const -> std::uint32_t;
 
@@ -1902,6 +1919,8 @@ inline auto DomView::at(std::size_t index) const noexcept
     -> std::optional<DomView> {
   if (empty() || node().kind != DomKind::Array || index >= node().count)
     return std::nullopt;
+  if (index == 0) return subview(detail::dom_first_child(node()));
+  if (index + 1 == node().count) return subview(data_->last_child(node()));
   std::uint32_t pos = detail::dom_first_child(node());
   for (std::size_t i = 0; i < index && pos != detail::kDomNullIdx; ++i)
     pos = data_->nodes[pos].next_sibling;
@@ -2143,20 +2162,18 @@ inline auto DomRef::contains(std::string_view key) const noexcept -> bool {
   return view().contains(key);
 }
 
-inline auto DomRef::find_member_value(std::uint32_t obj_idx,
-                                      std::string_view key) const noexcept
+inline auto detail::DomData::append_member(std::uint32_t object,
+                                           std::string_view key, DomKind kind)
     -> std::uint32_t {
-  if (data_ == nullptr || obj_idx >= data_->nodes.size() ||
-      data_->nodes[obj_idx].kind != DomKind::Object)
-    return detail::kDomNullIdx;
-  for (std::uint32_t k = detail::dom_first_child(data_->nodes[obj_idx]);
-       k != detail::kDomNullIdx;) {
-    const auto& kn = data_->nodes[k];
-    const std::uint32_t v = kn.next_sibling;
-    if (kn.kind == DomKind::String && data_->string_at(kn) == key) return v;
-    k = data_->nodes[v].next_sibling;
-  }
-  return detail::kDomNullIdx;
+  const auto off = append_bytes(key.data(), key.size());
+  const auto key_idx = static_cast<std::uint32_t>(nodes.size());
+  const auto value_idx = key_idx + 1;
+  nodes.push_back(DomNode::leaf(DomKind::String, 0, value_idx,
+                                static_cast<std::uint32_t>(key.size()), off));
+  nodes.push_back(DomNode{.kind = kind});
+  // Appending nodes can relocate the parent.
+  append_child(nodes[object], key_idx, value_idx);
+  return value_idx;
 }
 
 inline auto DomRef::materialize_as(DomKind leaf_kind) const -> std::uint32_t {
@@ -2168,23 +2185,13 @@ inline auto DomRef::materialize_as(DomKind leaf_kind) const -> std::uint32_t {
   for (std::size_t i = 0; i < pending_keys_.size(); ++i) {
     if (data_->nodes[cur].kind != DomKind::Object) return detail::kDomNullIdx;
     const std::string_view key = pending_keys_[i];
-    if (const auto existing = find_member_value(cur, key);
-        existing != detail::kDomNullIdx) {
-      cur = existing;
+    if (const auto existing = DomView(data_, cur).at(key)) {
+      cur = existing->root_;
       continue;
     }
-    const auto off = data_->append_bytes(key.data(), key.size());
-    const auto kidx = static_cast<std::uint32_t>(data_->nodes.size());
-    const auto vidx = kidx + 1;
-    const bool is_leaf = (i + 1 == pending_keys_.size());
-    const DomKind vkind = is_leaf ? leaf_kind : DomKind::Object;
-
-    data_->nodes.push_back(detail::DomNode::leaf(
-        DomKind::String, 0, vidx, static_cast<std::uint32_t>(key.size()), off));
-    data_->nodes.push_back(detail::DomNode{.kind = vkind});
-    auto& obj = data_->nodes[cur];
-    data_->append_child(obj, kidx, vidx);
-    cur = vidx;
+    const auto kind =
+        i + 1 == pending_keys_.size() ? leaf_kind : DomKind::Object;
+    cur = data_->append_member(cur, key, kind);
   }
   root_ = cur;
   pending_parent_ = detail::kDomNullIdx;
@@ -2194,22 +2201,16 @@ inline auto DomRef::materialize_as(DomKind leaf_kind) const -> std::uint32_t {
 
 inline auto DomRef::at(std::size_t index) const noexcept
     -> std::optional<DomRef> {
-  if (empty() || data_->nodes[root_].kind != DomKind::Array ||
-      index >= data_->nodes[root_].count)
-    return std::nullopt;
-  std::uint32_t pos = detail::dom_first_child(data_->nodes[root_]);
-  for (std::size_t i = 0; i < index && pos != detail::kDomNullIdx; ++i)
-    pos = data_->nodes[pos].next_sibling;
-  if (pos == detail::kDomNullIdx) return std::nullopt;
-  return DomRef(data_, pos);
+  const auto element = view().at(index);
+  if (!element) return std::nullopt;
+  return DomRef(data_, element->root_);
 }
 
 inline auto DomRef::at(std::string_view key) const noexcept
     -> std::optional<DomRef> {
-  if (empty()) return std::nullopt;
-  const auto v = find_member_value(root_, key);
-  if (v == detail::kDomNullIdx) return std::nullopt;
-  return DomRef(data_, v);
+  const auto member = view().at(key);
+  if (!member) return std::nullopt;
+  return DomRef(data_, member->root_);
 }
 
 template <std::integral I>
@@ -2226,9 +2227,7 @@ inline auto DomRef::operator[](std::string_view key) const -> DomRef {
   if (data_ == nullptr) return {};
   if (!empty()) {
     if (data_->nodes[root_].kind != DomKind::Object) return {};
-    if (const auto existing = find_member_value(root_, key);
-        existing != detail::kDomNullIdx)
-      return {data_, existing};
+    if (const auto existing = view().at(key)) return {data_, existing->root_};
     if (detail::invalid_utf8_offset(key) != key.size()) return {};
     std::vector<std::string> path;
     path.emplace_back(key);
@@ -2550,50 +2549,26 @@ auto DomRef::set(std::string_view key, V&& value) const -> bool {
   return (*this)[key].try_set(std::forward<V>(value));
 }
 
-inline auto DomRef::ensure_array(std::string_view key) const -> DomRef {
+inline auto DomRef::ensure_container(std::string_view key, DomKind kind) const
+    -> DomRef {
   if (detail::invalid_utf8_offset(key) != key.size()) return {};
-  const auto obj_idx = materialize_as(DomKind::Object);
-  if (obj_idx == detail::kDomNullIdx ||
-      data_->nodes[obj_idx].kind != DomKind::Object)
+  const auto object = materialize_as(DomKind::Object);
+  if (object == detail::kDomNullIdx ||
+      data_->nodes[object].kind != DomKind::Object)
     return {};
-  if (const auto existing = find_member_value(obj_idx, key);
-      existing != detail::kDomNullIdx) {
-    return data_->nodes[existing].kind == DomKind::Array
-               ? DomRef(data_, existing)
-               : DomRef{};
+  if (const auto existing = DomView(data_, object).at(key)) {
+    if (existing->kind() != kind) return {};
+    return {data_, existing->root_};
   }
-  const auto off = data_->append_bytes(key.data(), key.size());
-  const auto kidx = static_cast<std::uint32_t>(data_->nodes.size());
-  const auto vidx = kidx + 1;
-  data_->nodes.push_back(detail::DomNode::leaf(
-      DomKind::String, 0, vidx, static_cast<std::uint32_t>(key.size()), off));
-  data_->nodes.push_back(detail::DomNode{.kind = DomKind::Array});
-  auto& obj = data_->nodes[obj_idx];
-  data_->append_child(obj, kidx, vidx);
-  return {data_, vidx};
+  return {data_, data_->append_member(object, key, kind)};
+}
+
+inline auto DomRef::ensure_array(std::string_view key) const -> DomRef {
+  return ensure_container(key, DomKind::Array);
 }
 
 inline auto DomRef::ensure_object(std::string_view key) const -> DomRef {
-  if (detail::invalid_utf8_offset(key) != key.size()) return {};
-  const auto obj_idx = materialize_as(DomKind::Object);
-  if (obj_idx == detail::kDomNullIdx ||
-      data_->nodes[obj_idx].kind != DomKind::Object)
-    return {};
-  if (const auto existing = find_member_value(obj_idx, key);
-      existing != detail::kDomNullIdx) {
-    return data_->nodes[existing].kind == DomKind::Object
-               ? DomRef(data_, existing)
-               : DomRef{};
-  }
-  const auto off = data_->append_bytes(key.data(), key.size());
-  const auto kidx = static_cast<std::uint32_t>(data_->nodes.size());
-  const auto vidx = kidx + 1;
-  data_->nodes.push_back(detail::DomNode::leaf(
-      DomKind::String, 0, vidx, static_cast<std::uint32_t>(key.size()), off));
-  data_->nodes.push_back(detail::DomNode{.kind = DomKind::Object});
-  auto& obj = data_->nodes[obj_idx];
-  data_->append_child(obj, kidx, vidx);
-  return {data_, vidx};
+  return ensure_container(key, DomKind::Object);
 }
 
 template <class V>
@@ -2615,28 +2590,23 @@ auto DomRef::push_back(V&& value) const -> DomRef {
   return {data_, idx};
 }
 
-inline auto DomRef::emplace_array() const -> DomRef {
+inline auto DomRef::emplace_container(DomKind kind) const -> DomRef {
   const auto arr_idx = materialize_as(DomKind::Array);
   if (arr_idx == detail::kDomNullIdx ||
       data_->nodes[arr_idx].kind != DomKind::Array)
     return {};
   const auto idx = static_cast<std::uint32_t>(data_->nodes.size());
-  data_->nodes.push_back(detail::DomNode{.kind = DomKind::Array});
-  auto& arr = data_->nodes[arr_idx];
-  data_->append_child(arr, idx, idx);
+  data_->nodes.push_back(detail::DomNode{.kind = kind});
+  data_->append_child(data_->nodes[arr_idx], idx, idx);
   return {data_, idx};
 }
 
+inline auto DomRef::emplace_array() const -> DomRef {
+  return emplace_container(DomKind::Array);
+}
+
 inline auto DomRef::emplace_object() const -> DomRef {
-  const auto arr_idx = materialize_as(DomKind::Array);
-  if (arr_idx == detail::kDomNullIdx ||
-      data_->nodes[arr_idx].kind != DomKind::Array)
-    return {};
-  const auto idx = static_cast<std::uint32_t>(data_->nodes.size());
-  data_->nodes.push_back(detail::DomNode{.kind = DomKind::Object});
-  auto& arr = data_->nodes[arr_idx];
-  data_->append_child(arr, idx, idx);
-  return {data_, idx};
+  return emplace_container(DomKind::Object);
 }
 
 inline auto DomRef::erase(std::string_view key) const noexcept -> bool {
@@ -2649,14 +2619,7 @@ inline auto DomRef::erase(std::string_view key) const noexcept -> bool {
     const std::uint32_t v = kn.next_sibling;
     const std::uint32_t next_k = data_->nodes[v].next_sibling;
     if (kn.kind == DomKind::String && data_->string_at(kn) == key) {
-      const auto first = detail::dom_first_child(obj);
-      const auto last = data_->last_child(obj);
-      const auto new_first = (prev_val == detail::kDomNullIdx) ? next_k : first;
-      if (prev_val != detail::kDomNullIdx)
-        data_->nodes[prev_val].next_sibling = next_k;
-      const auto new_last = (last == v) ? prev_val : last;
-      data_->set_children(obj, new_first, new_last);
-      --obj.count;
+      data_->unlink_child(obj, prev_val, v);
       return true;
     }
     prev_val = v;
@@ -2677,14 +2640,7 @@ inline auto DomRef::erase(std::size_t index) const noexcept -> bool {
     cur = data_->nodes[cur].next_sibling;
   }
   if (cur == detail::kDomNullIdx) return false;
-  const auto next = data_->nodes[cur].next_sibling;
-  const auto first = detail::dom_first_child(arr);
-  const auto last = data_->last_child(arr);
-  const auto new_first = (prev == detail::kDomNullIdx) ? next : first;
-  if (prev != detail::kDomNullIdx) data_->nodes[prev].next_sibling = next;
-  const auto new_last = (last == cur) ? prev : last;
-  data_->set_children(arr, new_first, new_last);
-  --arr.count;
+  data_->unlink_child(arr, prev, cur);
   return true;
 }
 

@@ -599,6 +599,29 @@ TEST(GenericDom, AppendAndEraseAcrossLargeChildDistance) {
   EXPECT_EQ(doc[65537].as<String>(), "tail");
 }
 
+TEST(GenericDom, MutableAndConstLookupsFollowEditsToNestedSiblings) {
+  auto doc = Dom<>::object();
+  auto pending = doc["group"]["items"];
+  doc["group"]["name"] = "keep";
+  pending.emplace_object()["id"] = 1;
+  doc["group"]["items"].emplace_array().push_back(2);
+  auto items = doc["group"].ensure_array("items");
+  ASSERT_EQ(items.size(), 2u);
+  EXPECT_EQ(doc.view()["group"]["items"][1][0].as<Int64>(), 2);
+  ASSERT_TRUE(items.erase(1));
+  EXPECT_EQ(items[0]["id"].as<Int64>(), 1);
+  ASSERT_TRUE(doc["group"].erase("name"));
+  ASSERT_TRUE(items.erase(0));
+  items.emplace_array().push_back(3);
+  doc["group"].ensure_object("last")["id"] = 4;
+  ASSERT_TRUE(doc["group"].erase("last"));
+  doc["group"]["tail"] = 5;
+  doc.compact();
+  EXPECT_EQ(doc.view()["group"]["items"][0][0].as<Int64>(), 3);
+  EXPECT_EQ(doc["group"]["tail"].as<Int64>(), 5);
+  EXPECT_FALSE(doc["group"].contains("last"));
+}
+
 TEST(GenericDom, FullWidthPayloadsSurviveGrowthAndMutation) {
   Dom<> doc = Dom<>::array();
   for (int i = 0; i < 32; ++i) {
