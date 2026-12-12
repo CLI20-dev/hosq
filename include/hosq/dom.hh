@@ -66,6 +66,12 @@ class DomArrayView;
 class DomObjectView;
 class DomArrayRef;
 class DomObjectRef;
+
+enum class DomJit { Disable, Enable };
+inline constexpr auto JIT_DISABLE = DomJit::Disable;
+inline constexpr auto JIT_ENABLE = DomJit::Enable;
+
+template <DomJit Policy = JIT_ENABLE>
 class Dom;
 
 template <DomKind K>
@@ -187,7 +193,9 @@ class DomNodeVector {
 
   DomNodeVector() = default;
 
-  ~DomNodeVector() noexcept { ::operator delete(data_); }
+  ~DomNodeVector() noexcept {
+    if (owned_) ::operator delete(data_);
+  }
 
   DomNodeVector(const DomNodeVector& other) {
     if (other.size_ != 0) {
@@ -205,7 +213,8 @@ class DomNodeVector {
     if (other.size_ > cap_) {
       auto* next = static_cast<DomNode*>(::operator new(
           static_cast<std::size_t>(other.size_) * sizeof(DomNode)));
-      ::operator delete(data_);
+      if (owned_) ::operator delete(data_);
+      owned_ = true;
       data_ = next;
       cap_ = other.size_;
     }
@@ -218,7 +227,10 @@ class DomNodeVector {
   }
 
   DomNodeVector(DomNodeVector&& other) noexcept
-      : data_(other.data_), size_(other.size_), cap_(other.cap_) {
+      : owned_(other.owned_),
+        data_(other.data_),
+        size_(other.size_),
+        cap_(other.cap_) {
     other.data_ = nullptr;
     other.size_ = 0;
     other.cap_ = 0;
@@ -226,10 +238,11 @@ class DomNodeVector {
 
   auto operator=(DomNodeVector&& other) noexcept -> DomNodeVector& {
     if (this == &other) return *this;
-    ::operator delete(data_);
+    if (owned_) ::operator delete(data_);
     data_ = other.data_;
     size_ = other.size_;
     cap_ = other.cap_;
+    owned_ = other.owned_;
     other.data_ = nullptr;
     other.size_ = 0;
     other.cap_ = 0;
@@ -315,12 +328,18 @@ class DomNodeVector {
       std::memcpy(next, data_,
                   static_cast<std::size_t>(size_) * sizeof(DomNode));
     }
-    ::operator delete(data_);
+    if (owned_) ::operator delete(data_);
+    owned_ = true;
     data_ = next;
     cap_ = static_cast<std::uint32_t>(next_cap);
   }
 
  private:
+  friend struct DomData;
+
+  // The initial slots may share the arena's allocation. Growing then
+  // transfers just the live nodes, keeping all arena addresses stable.
+  bool owned_ = true;
   DomNode* data_ = nullptr;
   std::uint32_t size_ = 0;
   std::uint32_t cap_ = 0;
@@ -329,6 +348,49 @@ class DomNodeVector {
 struct DomData {
   DomNodeVector nodes;
   mutable std::string arena;
+
+  // Small documents start with one allocation. On the first byte append
+  // migrate to the growable string. The initial slots may still be live.
+  std::unique_ptr<std::byte[]> block;
+  std::uint32_t block_bytes = 0;
+  bool allow_jit = true;
+
+  // Use the prefix of a constructor reservation first. Bound new blocks
+  // so a dense input growing its nodes retains at most 16 KiB.
+  auto try_prepare_block(std::size_t bytes, std::size_t slots) -> char* {
+    if (block && !block_bytes && !nodes.owned_ && nodes.empty()) {
+      const auto space = reinterpret_cast<std::byte*>(nodes.data_) - block.get();
+      if (std::cmp_greater(bytes, space)) return nullptr;
+      block_bytes = static_cast<std::uint32_t>(bytes);
+      return reinterpret_cast<char*>(block.get());
+    }
+    if (bytes > 4096 || slots > 768 || nodes.data_ || block) return nullptr;
+    constexpr auto mask = alignof(DomNode) - std::size_t{1};
+    const auto offset = (bytes + mask) & ~mask;
+    block.reset(new std::byte[offset + slots * sizeof(DomNode)]);
+    block_bytes = static_cast<std::uint32_t>(bytes);
+    nodes.data_ = reinterpret_cast<DomNode*>(block.get() + offset);
+    nodes.cap_ = static_cast<std::uint32_t>(slots);
+    nodes.owned_ = false;
+    return reinterpret_cast<char*>(block.get());
+  }
+
+  void reserve_initial(std::size_t slots) {
+    // Leave room for a small input in the same allocation. Bound unused
+    // space for documents constructed via mutation or a borrowed buffer.
+    if (!slots) return;
+    if (slots >= 16 && try_prepare_block(slots < 64 ? slots * 8 : 512, slots)) {
+      block_bytes = 0;
+      return;
+    }
+    nodes.reserve(slots);
+  }
+
+  auto owned_bytes() const noexcept -> std::span<char> {
+    if (block && block_bytes)
+      return {reinterpret_cast<char*>(block.get()), block_bytes};
+    return std::span<char>(arena);
+  }
 
   // Escapes are restored in place on first access. An empty external span
   // selects the owned arena, whose address may change on a move or append.
@@ -349,9 +411,10 @@ struct DomData {
   ~DomData() = default;
 
   [[nodiscard]] auto bytes() const noexcept -> std::string_view {
-    return wire && !wire->external.empty()
-               ? std::string_view(wire->external.data(), wire->external.size())
-               : std::string_view(arena);
+    if (wire && !wire->external.empty())
+      return {wire->external.data(), wire->external.size()};
+    const auto storage = owned_bytes();
+    return {storage.data(), storage.size()};
   }
 
   [[nodiscard]] auto string_at(const DomNode& n) const noexcept
@@ -359,7 +422,7 @@ struct DomData {
     if (n.kind == DomKind::String && n.aux == kDomDeferredString) [[unlikely]] {
       const std::scoped_lock lock(wire->mutex);
       const std::span<char> storage =
-          wire->external.empty() ? std::span<char>(arena) : wire->external;
+          wire->external.empty() ? owned_bytes() : wire->external;
       auto* const body = storage.data() + n.offset();
       wire->restore(body, storage.data() + storage.size(), body, n.count);
       return {body, n.count};
@@ -469,8 +532,8 @@ class DomView {
   template <class Fn>
   void for_each_pair(Fn&& fn) const;
 
-  /// Materialize this subtree as an independent, compact hosq::Dom.
-  [[nodiscard]] auto clone() const -> Dom;
+  /// Materialize this subtree as an independent, compact hosq::Dom<>.
+  [[nodiscard]] auto clone() const -> Dom<>;
 
   friend auto operator==(DomView a, DomView b) -> bool { return equal(a, b); }
 
@@ -513,6 +576,7 @@ class DomView {
   }
 
  private:
+  template <DomJit>
   friend class Dom;
   friend class DomRef;
   friend class DomArrayView;
@@ -534,7 +598,7 @@ class DomView {
   std::uint32_t root_ = detail::kDomNullIdx;
 };
 
-/// Non-owning mutable handle to a node inside a hosq::Dom. Stores a node index
+/// Non-owning mutable handle to a node inside a hosq::Dom<>. Stores a node index
 /// rather than a raw pointer, so it remains valid across insertions that
 /// reallocate the node vector. Missing object keys accessed via `operator[]`
 /// are held lazily without mutating the DOM until a write occurs.
@@ -592,7 +656,7 @@ class DomRef {
   /// never mutates the DOM; the key path is only materialized on write.
   [[nodiscard]] auto operator[](std::string_view key) const -> DomRef;
 
-  [[nodiscard]] auto clone() const -> Dom;
+  [[nodiscard]] auto clone() const -> Dom<>;
 
   auto try_set(std::nullptr_t) const -> bool;
   auto try_set(bool value) const -> bool;
@@ -617,7 +681,8 @@ class DomRef {
   auto try_set(BsonTimestampValue value) const -> bool;
   auto try_set(const ExtensionValue& value) const -> bool;
   auto try_set(DomView value) const -> bool;
-  auto try_set(const Dom& value) const -> bool;
+  template <DomJit Policy>
+  auto try_set(const Dom<Policy>& value) const -> bool;
   auto try_set(const DomRef& value) const -> bool;
 
   // A const proxy writes through to the referenced DOM node.
@@ -645,7 +710,8 @@ class DomRef {
   auto operator=(BsonTimestampValue value) const -> const DomRef&;
   auto operator=(const ExtensionValue& value) const -> const DomRef&;
   auto operator=(DomView value) const -> const DomRef&;
-  auto operator=(const Dom& value) const -> const DomRef&;
+  template <DomJit Policy>
+  auto operator=(const Dom<Policy>& value) const -> const DomRef&;
   auto operator=(const DomRef& value) const -> const DomRef&;
   // NOLINTEND(cppcoreguidelines-c-copy-assignment-signature)
   auto operator=(const DomRef& value) -> DomRef&;
@@ -699,6 +765,7 @@ class DomRef {
   }
 
  private:
+  template <DomJit>
   friend class Dom;
   friend class DomArrayRef;
   friend class DomObjectRef;
@@ -1023,9 +1090,43 @@ class DomObjectRef {
 /// Format-independent DOM backed by an owned or borrowed arena and indexed node
 /// list. Supports fast read/write, zero-copy DomView traversal, and in-place
 /// mutation via DomRef.
+template <DomJit Policy>
 class Dom {
  public:
-  Dom() = default;
+  Dom() { data_.allow_jit = Policy == JIT_ENABLE; }
+
+  /// Preallocate node slots. Keys count as nodes. Capacity grows on demand.
+  explicit Dom(std::size_t initial_nodes) : Dom() {
+    data_.reserve_initial(initial_nodes);
+  }
+
+  [[nodiscard]] auto node_capacity() const noexcept -> std::size_t {
+    return data_.nodes.capacity();
+  }
+
+  Dom(const Dom&) = default;
+  Dom(Dom&&) noexcept = default;
+
+  auto operator=(const Dom& other) -> Dom& {
+    if (this != &other) *this = Dom(other);
+    return *this;
+  }
+
+  auto operator=(Dom&& other) noexcept -> Dom& {
+    if (this != &other) {
+      const bool allow = data_.allow_jit;
+      data_ = std::move(other.data_);
+      data_.allow_jit = allow;
+    }
+    return *this;
+  }
+
+  template <DomJit Other>
+  auto operator=(Dom<Other>&& other) noexcept -> Dom& {
+    data_ = std::move(other.data_);
+    data_.allow_jit = Policy == JIT_ENABLE;
+    return *this;
+  }
 
   explicit Dom(DomView view);
 
@@ -1141,12 +1242,14 @@ class Dom {
  private:
   friend struct detail::DomInternalAccess;
 
+  template <DomJit>
+  friend class Dom;
   explicit Dom(detail::DomData&& data) noexcept;
 
   detail::DomData data_;
 };
 
-/// Reader that replays any hosq::DomView (or hosq::Dom) through standard HOSQ
+/// Reader that replays any hosq::DomView (or hosq::Dom<>) through standard HOSQ
 /// pipelines.
 class DomReader : public ReaderBase<DomReader> {
   struct Frame {
@@ -1311,7 +1414,34 @@ auto dom_read_pod(std::string_view arena, std::uint64_t offset) noexcept -> T {
 }
 
 struct DomInternalAccess {
-  static auto make(DomData&& data) -> Dom;
+  static auto make(DomData&& data) -> Dom<>;
+
+  static auto storage(Dom<>& doc) noexcept -> DomData& { return doc.data_; }
+
+  static auto allow_jit(DomView view) noexcept -> bool {
+    return view.data_ && view.data_->allow_jit;
+  }
+
+  // Only an empty document can lend its slots without invalidating a
+  // published value on a failed parse.
+  template <DomJit Policy>
+  static void stage(Dom<Policy>& source, DomData& next) noexcept {
+    next.allow_jit = source.data_.allow_jit;
+    if (source.empty() && source.node_capacity()) {
+      next.nodes = std::move(source.data_.nodes);
+      next.block = std::move(source.data_.block);
+    }
+  }
+
+  template <DomJit Policy, DomJit Next>
+  static void stage(Dom<Policy>& source, Dom<Next>& next) noexcept {
+    stage(source, next.data_);
+  }
+
+  template <DomJit Policy>
+  static void restore_reservation(Dom<Policy>& out, std::size_t capacity) {
+    if (out.empty() && !out.node_capacity()) out.data_.reserve_initial(capacity);
+  }
 
   static auto equal_keys(const DomData& data, std::uint32_t a, std::uint32_t b)
       -> bool {
@@ -1329,7 +1459,8 @@ struct DomInternalAccess {
 
   // A neighboring deferred string may be restored by another const reader.
   static auto immutable_arena_size(DomView view) noexcept -> std::size_t {
-    return view.data_ && !view.data_->wire ? view.data_->arena.size() : 0;
+    return view.data_ && !view.data_->wire ? view.data_->owned_bytes().size()
+                                           : 0;
   }
 
   static auto arena(DomView view) noexcept -> std::string_view;
@@ -1343,6 +1474,7 @@ auto encode_dom_value(DomView dom, W& writer) -> bool;
 
 inline DomData::DomData(const DomData& other)
     : nodes(other.nodes),
+      allow_jit(other.allow_jit),
       cached_first(other.cached_first),
       cached_last(other.cached_last) {
   if (other.wire) {
@@ -1351,7 +1483,7 @@ inline DomData::DomData(const DomData& other)
     wire = std::make_unique<WireStrings>();
     wire->restore = other.wire->restore;
   } else {
-    arena = other.arena;
+    arena.assign(other.bytes());
   }
 }
 
@@ -1361,6 +1493,13 @@ inline auto DomData::operator=(const DomData& other) -> DomData& {
 }
 
 inline void DomData::detach() {
+  if (block && block_bytes) {
+    arena.assign(bytes());
+    block_bytes = 0;
+    // append_bytes may still be reading its source from this block,
+    // even if the nodes have already grown into a separate allocation.
+    return;
+  }
   if (!wire || wire->external.empty()) return;
   arena.assign(wire->external.data(), wire->external.size());
   wire->external = {};
@@ -1399,6 +1538,7 @@ inline void DomData::compact() {
   }
 
   DomData fresh;
+  fresh.allow_jit = allow_jit;
   if (live == nodes.size()) {
     // All indices are already valid. A bulk copy also trims spare node slots.
     fresh.nodes = nodes;
@@ -1832,7 +1972,7 @@ void DomView::for_each_pair(Fn&& fn) const {
   }
 }
 
-inline auto DomView::clone() const -> Dom { return Dom(*this); }
+inline auto DomView::clone() const -> Dom<> { return Dom<>(*this); }
 
 inline auto DomView::node() const noexcept -> const detail::DomNode& {
   return data_->nodes[root_];
@@ -2103,7 +2243,7 @@ inline auto DomRef::operator[](std::string_view key) const -> DomRef {
   return {};
 }
 
-inline auto DomRef::clone() const -> Dom { return Dom(view()); }
+inline auto DomRef::clone() const -> Dom<> { return Dom<>(view()); }
 
 template <class T>
 auto DomRef::try_set_pod(DomKind kind, const T& value) const -> bool {
@@ -2182,10 +2322,10 @@ inline auto DomRef::try_set(double value) const -> bool {
 inline auto DomRef::try_set(std::string_view value) const -> bool {
   if (data_ == nullptr || detail::invalid_utf8_offset(value) != value.size())
     return false;
+  const auto bytes = data_->bytes();
   if (!value.empty() &&
-      !std::less<const char*>{}(value.data(), data_->arena.data()) &&
-      !std::less<const char*>{}(data_->arena.data() + data_->arena.size(),
-                                value.data())) {
+      !std::less<const char*>{}(value.data(), bytes.data()) &&
+      !std::less<const char*>{}(bytes.data() + bytes.size(), value.data())) {
     const std::string copy(value);
     return try_set(std::string_view(copy));
   }
@@ -2276,7 +2416,8 @@ inline auto DomRef::try_set(DomView value) const -> bool {
   return true;
 }
 
-inline auto DomRef::try_set(const Dom& value) const -> bool {
+template <DomJit Policy>
+inline auto DomRef::try_set(const Dom<Policy>& value) const -> bool {
   return try_set(value.view());
 }
 
@@ -2386,7 +2527,8 @@ inline auto DomRef::operator=(DomView value) const -> const DomRef& {
   return *this;
 }
 
-inline auto DomRef::operator=(const Dom& value) const -> const DomRef& {
+template <DomJit Policy>
+inline auto DomRef::operator=(const Dom<Policy>& value) const -> const DomRef& {
   (void)try_set(value);
   return *this;
 }
@@ -2856,163 +2998,205 @@ inline DomObjectRef::operator DomObjectView() const noexcept {
   return {data_, root_};
 }
 
-inline Dom::Dom(detail::DomData&& data) noexcept : data_(std::move(data)) {}
+template <DomJit Policy>
+inline Dom<Policy>::Dom(detail::DomData&& data) noexcept : data_(std::move(data)) {
+  if constexpr (Policy == JIT_DISABLE) data_.allow_jit = false;
+}
 
-inline Dom::Dom(DomView view) {
+template <DomJit Policy>
+inline Dom<Policy>::Dom(DomView view) : Dom() {
   if (!view.empty()) (void)data_.copy_subtree(*view.data_, view.root_);
 }
 
-inline auto Dom::null() -> Dom {
+template <DomJit Policy>
+inline auto Dom<Policy>::null() -> Dom {
   detail::DomData data;
   data.nodes.push_back(detail::DomNode{.kind = DomKind::Null});
   return Dom(std::move(data));
 }
 
-inline auto Dom::array() -> Dom {
+template <DomJit Policy>
+inline auto Dom<Policy>::array() -> Dom {
   detail::DomData data;
   data.nodes.push_back(detail::DomNode{.kind = DomKind::Array});
   return Dom(std::move(data));
 }
 
-inline auto Dom::object() -> Dom {
+template <DomJit Policy>
+inline auto Dom<Policy>::object() -> Dom {
   detail::DomData data;
   data.nodes.push_back(detail::DomNode{.kind = DomKind::Object});
   return Dom(std::move(data));
 }
 
-inline auto Dom::view() const noexcept -> DomView {
+template <DomJit Policy>
+inline auto Dom<Policy>::view() const noexcept -> DomView {
   return data_.nodes.empty() ? DomView{} : DomView(&data_, 0);
 }
 
-inline Dom::operator DomView() const noexcept { return view(); }
+template <DomJit Policy>
+inline Dom<Policy>::operator DomView() const noexcept { return view(); }
 
-inline auto Dom::root() noexcept -> DomRef {
+template <DomJit Policy>
+inline auto Dom<Policy>::root() noexcept -> DomRef {
   return data_.nodes.empty() ? DomRef{} : DomRef(&data_, 0);
 }
 
-inline auto Dom::empty() const noexcept -> bool { return data_.nodes.empty(); }
+template <DomJit Policy>
+inline auto Dom<Policy>::empty() const noexcept -> bool { return data_.nodes.empty(); }
 
-inline auto Dom::exists() const noexcept -> bool { return !empty(); }
+template <DomJit Policy>
+inline auto Dom<Policy>::exists() const noexcept -> bool { return !empty(); }
 
-inline Dom::operator bool() const noexcept { return !empty(); }
+template <DomJit Policy>
+inline Dom<Policy>::operator bool() const noexcept { return !empty(); }
 
-inline auto Dom::kind() const noexcept -> DomKind { return view().kind(); }
+template <DomJit Policy>
+inline auto Dom<Policy>::kind() const noexcept -> DomKind { return view().kind(); }
 
+template <DomJit Policy>
 template <DomKind... Ks>
   requires(sizeof...(Ks) > 0)
-auto Dom::is() const noexcept -> bool {
-  return view().is<Ks...>();
+auto Dom<Policy>::is() const noexcept -> bool {
+  return view().template is<Ks...>();
 }
 
+template <DomJit Policy>
 template <class T>
-auto Dom::is() const noexcept -> bool {
-  return view().is<T>();
+auto Dom<Policy>::is() const noexcept -> bool {
+  return view().template is<T>();
 }
 
+template <DomJit Policy>
 template <DomKind K>
-auto Dom::as() const -> std::optional<DomKindValueT<K>> {
-  return view().as<K>();
+auto Dom<Policy>::as() const -> std::optional<DomKindValueT<K>> {
+  return view().template as<K>();
 }
 
+template <DomJit Policy>
 template <DomKind K>
-auto Dom::as() -> std::optional<detail::DomKindMutValueT<K>> {
-  return root().as<K>();
+auto Dom<Policy>::as() -> std::optional<detail::DomKindMutValueT<K>> {
+  return root().template as<K>();
 }
 
+template <DomJit Policy>
 template <class T>
-auto Dom::as() const -> std::optional<T> {
-  return view().as<T>();
+auto Dom<Policy>::as() const -> std::optional<T> {
+  return view().template as<T>();
 }
 
+template <DomJit Policy>
 template <class T>
-auto Dom::as() -> std::optional<T> {
-  return root().as<T>();
+auto Dom<Policy>::as() -> std::optional<T> {
+  return root().template as<T>();
 }
 
-inline auto Dom::size() const noexcept -> std::size_t { return view().size(); }
+template <DomJit Policy>
+inline auto Dom<Policy>::size() const noexcept -> std::size_t { return view().size(); }
 
-inline auto Dom::contains(std::string_view key) const noexcept -> bool {
+template <DomJit Policy>
+inline auto Dom<Policy>::contains(std::string_view key) const noexcept -> bool {
   return view().contains(key);
 }
 
-inline auto Dom::at(std::size_t index) const noexcept -> std::optional<DomView> {
+template <DomJit Policy>
+inline auto Dom<Policy>::at(std::size_t index) const noexcept -> std::optional<DomView> {
   return view().at(index);
 }
 
-inline auto Dom::at(std::string_view key) const noexcept
+template <DomJit Policy>
+inline auto Dom<Policy>::at(std::string_view key) const noexcept
     -> std::optional<DomView> {
   return view().at(key);
 }
 
-inline auto Dom::at(std::size_t index) noexcept -> std::optional<DomRef> {
+template <DomJit Policy>
+inline auto Dom<Policy>::at(std::size_t index) noexcept -> std::optional<DomRef> {
   return root().at(index);
 }
 
-inline auto Dom::at(std::string_view key) noexcept -> std::optional<DomRef> {
+template <DomJit Policy>
+inline auto Dom<Policy>::at(std::string_view key) noexcept -> std::optional<DomRef> {
   return root().at(key);
 }
 
+template <DomJit Policy>
 template <std::integral I>
   requires(!std::same_as<std::remove_cvref_t<I>, bool>)
-auto Dom::operator[](I index) const noexcept -> DomView {
+auto Dom<Policy>::operator[](I index) const noexcept -> DomView {
   return view()[index];
 }
 
-inline auto Dom::operator[](std::string_view key) const noexcept -> DomView {
+template <DomJit Policy>
+inline auto Dom<Policy>::operator[](std::string_view key) const noexcept -> DomView {
   return view()[key];
 }
 
+template <DomJit Policy>
 template <std::integral I>
   requires(!std::same_as<std::remove_cvref_t<I>, bool>)
-auto Dom::operator[](I index) noexcept -> DomRef {
+auto Dom<Policy>::operator[](I index) noexcept -> DomRef {
   return root()[index];
 }
 
-inline auto Dom::operator[](std::string_view key) -> DomRef {
+template <DomJit Policy>
+inline auto Dom<Policy>::operator[](std::string_view key) -> DomRef {
   return root()[key];
 }
 
+template <DomJit Policy>
 template <class V>
-auto Dom::set(std::string_view key, V&& value) -> bool {
+auto Dom<Policy>::set(std::string_view key, V&& value) -> bool {
   return root().set(key, std::forward<V>(value));
 }
 
-inline auto Dom::ensure_array(std::string_view key) -> DomRef {
+template <DomJit Policy>
+inline auto Dom<Policy>::ensure_array(std::string_view key) -> DomRef {
   return root().ensure_array(key);
 }
 
-inline auto Dom::ensure_object(std::string_view key) -> DomRef {
+template <DomJit Policy>
+inline auto Dom<Policy>::ensure_object(std::string_view key) -> DomRef {
   return root().ensure_object(key);
 }
 
+template <DomJit Policy>
 template <class V>
-auto Dom::push_back(V&& value) -> DomRef {
+auto Dom<Policy>::push_back(V&& value) -> DomRef {
   return root().push_back(std::forward<V>(value));
 }
 
-inline auto Dom::emplace_array() -> DomRef { return root().emplace_array(); }
+template <DomJit Policy>
+inline auto Dom<Policy>::emplace_array() -> DomRef { return root().emplace_array(); }
 
-inline auto Dom::emplace_object() -> DomRef { return root().emplace_object(); }
+template <DomJit Policy>
+inline auto Dom<Policy>::emplace_object() -> DomRef { return root().emplace_object(); }
 
-inline auto Dom::erase(std::string_view key) noexcept -> bool {
+template <DomJit Policy>
+inline auto Dom<Policy>::erase(std::string_view key) noexcept -> bool {
   return root().erase(key);
 }
 
-inline auto Dom::erase(std::size_t index) noexcept -> bool {
+template <DomJit Policy>
+inline auto Dom<Policy>::erase(std::size_t index) noexcept -> bool {
   return root().erase(index);
 }
 
-inline void Dom::clear() noexcept { root().clear(); }
+template <DomJit Policy>
+inline void Dom<Policy>::clear() noexcept { root().clear(); }
 
-inline void Dom::compact() { data_.compact(); }
+template <DomJit Policy>
+inline void Dom<Policy>::compact() { data_.compact(); }
 
+template <DomJit Policy>
 template <class Fn>
-void Dom::for_each_element(Fn&& fn) const {
+void Dom<Policy>::for_each_element(Fn&& fn) const {
   view().for_each_element(std::forward<Fn>(fn));
 }
 
+template <DomJit Policy>
 template <class Fn>
-void Dom::for_each_pair(Fn&& fn) const {
+void Dom<Policy>::for_each_pair(Fn&& fn) const {
   view().for_each_pair(std::forward<Fn>(fn));
 }
 
@@ -3020,8 +3204,8 @@ void Dom::for_each_pair(Fn&& fn) const {
 
 namespace hosq::detail {
 
-inline auto DomInternalAccess::make(DomData&& data) -> Dom {
-  return Dom(std::move(data));
+inline auto DomInternalAccess::make(DomData&& data) -> Dom<> {
+  return Dom<>(std::move(data));
 }
 
 inline auto DomInternalAccess::nodes(DomView view) noexcept

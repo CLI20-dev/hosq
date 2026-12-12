@@ -43,27 +43,27 @@ template <class R>
 struct DecodeDomDefault {
   template <class T, TryPhase Phase>
   auto operator()(const ObjectView&, DecodeContext<T, R, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom;
+                  std::size_t max_depth = 128) const -> Dom<>;
 
   template <class T, TryPhase Phase>
   auto operator()(const ArrayView&, DecodeContext<T, R, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom;
+                  std::size_t max_depth = 128) const -> Dom<>;
 
   template <class T, TryPhase Phase>
   auto operator()(const ScalarView&, DecodeContext<T, R, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom;
+                  std::size_t max_depth = 128) const -> Dom<>;
 
   template <class T, TryPhase Phase>
   auto operator()(const ScalarView&, const DecodeContext<T, R, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom;
+                  std::size_t max_depth = 128) const -> Dom<>;
 
   template <class T, TryPhase Phase>
   auto operator()(DecodeContext<T, R, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom;
+                  std::size_t max_depth = 128) const -> Dom<>;
 
  private:
   static auto capture(R& reader, typename R::state_type& state,
-                      std::size_t max_depth) -> Dom;
+                      std::size_t max_depth) -> Dom<>;
 };
 
 template <class R>
@@ -81,17 +81,17 @@ struct DecodeDomImpl {
              (!std::is_const_v<Context> &&
               (std::same_as<std::remove_cvref_t<View>, ObjectView> ||
                std::same_as<std::remove_cvref_t<View>, ArrayView>)))
-  auto operator()(const View& view, Context& ctx) const -> Dom;
+  auto operator()(const View& view, Context& ctx) const -> Dom<>;
 
   template <class Context>
     requires(!std::is_const_v<Context>)
-  auto operator()(Context& ctx) const -> Dom;
+  auto operator()(Context& ctx) const -> Dom<>;
 };
 
 }  // namespace detail
 
 /// Capture any value (or the value already checked by scan::object/array/scalar)
-/// into a format-independent hosq::Dom.
+/// into a format-independent hosq::Dom<>.
 inline constexpr auto dom = step<detail::DecodeDomImpl<128>>;
 
 template <std::size_t MaxDepth>
@@ -109,7 +109,7 @@ struct EncodeDomImpl {
 
 }  // namespace detail
 
-/// Encode a hosq::Dom or hosq::DomView value to any Writer.
+/// Encode a hosq::Dom<> or hosq::DomView value to any Writer.
 inline constexpr auto dom = step<detail::EncodeDomImpl>;
 
 }  // namespace encode
@@ -572,7 +572,7 @@ template <class R>
 template <class T, TryPhase Phase>
 auto DecodeDomDefault<R>::operator()(const ObjectView&,
                                      DecodeContext<T, R, Phase>& ctx,
-                                     std::size_t max_depth) const -> Dom {
+                                     std::size_t max_depth) const -> Dom<> {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
@@ -580,7 +580,7 @@ template <class R>
 template <class T, TryPhase Phase>
 auto DecodeDomDefault<R>::operator()(const ArrayView&,
                                      DecodeContext<T, R, Phase>& ctx,
-                                     std::size_t max_depth) const -> Dom {
+                                     std::size_t max_depth) const -> Dom<> {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
@@ -588,7 +588,7 @@ template <class R>
 template <class T, TryPhase Phase>
 auto DecodeDomDefault<R>::operator()(const ScalarView&,
                                      DecodeContext<T, R, Phase>& ctx,
-                                     std::size_t max_depth) const -> Dom {
+                                     std::size_t max_depth) const -> Dom<> {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
@@ -596,7 +596,7 @@ template <class R>
 template <class T, TryPhase Phase>
 auto DecodeDomDefault<R>::operator()(const ScalarView&,
                                      const DecodeContext<T, R, Phase>& ctx,
-                                     std::size_t max_depth) const -> Dom {
+                                     std::size_t max_depth) const -> Dom<> {
   auto& reader = const_cast<R&>(ctx.reader());
   auto& state = const_cast<typename R::state_type&>(ctx.reader_state());
   return capture(reader, state, max_depth);
@@ -605,14 +605,14 @@ auto DecodeDomDefault<R>::operator()(const ScalarView&,
 template <class R>
 template <class T, TryPhase Phase>
 auto DecodeDomDefault<R>::operator()(DecodeContext<T, R, Phase>& ctx,
-                                     std::size_t max_depth) const -> Dom {
+                                     std::size_t max_depth) const -> Dom<> {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
 template <class R>
 inline auto DecodeDomDefault<R>::capture(R& reader,
                                          typename R::state_type& state,
-                                         std::size_t max_depth) -> Dom {
+                                         std::size_t max_depth) -> Dom<> {
   if (::hosq::detail::reader_error(reader, state)) return {};
   ::hosq::detail::DomData data;
   const std::size_t input_size = reader.input(state).size();
@@ -643,7 +643,7 @@ template <class View, class Context>
             (std::same_as<std::remove_cvref_t<View>, ObjectView> ||
              std::same_as<std::remove_cvref_t<View>, ArrayView>)))
 auto DecodeDomImpl<MaxDepth>::operator()(const View& view, Context& ctx) const
-    -> Dom {
+    -> Dom<> {
   using R = typename std::remove_cvref_t<Context>::reader_type;
   return ActiveDecodeDom<R>{}(view, ctx, MaxDepth);
 }
@@ -651,7 +651,7 @@ auto DecodeDomImpl<MaxDepth>::operator()(const View& view, Context& ctx) const
 template <std::size_t MaxDepth>
 template <class Context>
   requires(!std::is_const_v<Context>)
-auto DecodeDomImpl<MaxDepth>::operator()(Context& ctx) const -> Dom {
+auto DecodeDomImpl<MaxDepth>::operator()(Context& ctx) const -> Dom<> {
   using R = typename std::remove_cvref_t<Context>::reader_type;
   return ActiveDecodeDom<R>{}(ctx, MaxDepth);
 }

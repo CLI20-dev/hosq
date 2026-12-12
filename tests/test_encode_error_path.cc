@@ -41,7 +41,7 @@ TYPED_TEST(EncodePath, DumpWritesTheSameDocumentFromSchemaDomAndView) {
   } record;
 
   *record.name = "Ada";
-  Dom dom;
+  Dom<> dom;
   ASSERT_FALSE(parse<json::Reader<>>(dom, R"({"record":{"name":"Ada"}})"));
 
   const auto view = dom.view()["record"];

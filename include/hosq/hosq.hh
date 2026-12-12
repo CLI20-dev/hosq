@@ -43,26 +43,26 @@
 namespace hosq {
 
 /// Parse one complete document into an owning, schema-free value.
-template <ReaderConcept R>
-[[nodiscard]] auto parse(Dom& dom, typename R::input_type input,
+template <ReaderConcept R, DomJit Policy>
+[[nodiscard]] auto parse(Dom<Policy>& dom, typename R::input_type input,
                          DecodeOptions options = {}) -> Error;
 
 /// Borrow a writable input buffer for the lifetime of the DOM. The reader
 /// may overwrite consumed bytes, including on the first access to a string.
 /// Keep the buffer alive, at a stable address and exclusively available
 /// to this document until it is destroyed or compacted.
-template <ReaderConcept R>
-  requires requires(Dom& dom, std::span<char> input) {
+template <ReaderConcept R, DomJit Policy>
+  requires requires(Dom<Policy>& dom, std::span<char> input) {
     ext::DecodeDom<R>::borrow(dom, input);
   }
-[[nodiscard]] auto parse(Dom& dom, void* buffer, std::size_t size,
+[[nodiscard]] auto parse(Dom<Policy>& dom, void* buffer, std::size_t size,
                          DecodeOptions options = {}) -> Error;
 
 template <WriterConcept W>
 [[nodiscard]] auto dump(DomView dom, W& writer) -> Error;
 
-template <WriterConcept W>
-[[nodiscard]] auto dump(const Dom& dom, W& writer) -> Error;
+template <WriterConcept W, DomJit Policy>
+[[nodiscard]] auto dump(const Dom<Policy>& dom, W& writer) -> Error;
 
 }  // namespace hosq
 
@@ -72,34 +72,42 @@ template <WriterConcept W>
 
 namespace hosq {
 
-template <ReaderConcept R>
-auto parse(Dom& dom, typename R::input_type input, DecodeOptions options)
+template <ReaderConcept R, DomJit Policy>
+auto parse(Dom<Policy>& dom, typename R::input_type input, DecodeOptions options)
     -> Error {
   Elem<decode::dom | store::assign, encode::dom> root;
-  if (auto err = decode_document_into<R>(root, input, options)) return err;
+  const auto capacity = dom.node_capacity();
+  detail::DomInternalAccess::stage(dom, root.value());
+  if (auto err = decode_document_into<R>(root, input, options)) {
+    detail::DomInternalAccess::restore_reservation(dom, capacity);
+    return err;
+  }
   dom = std::move(root.value());
   return Error::ok();
 }
 
-template <ReaderConcept R>
-  requires requires(Dom& dom, std::span<char> input) {
+template <ReaderConcept R, DomJit Policy>
+  requires requires(Dom<Policy>& dom, std::span<char> input) {
     ext::DecodeDom<R>::borrow(dom, input);
   }
-auto parse(Dom& dom, void* buffer, std::size_t size, DecodeOptions options)
+auto parse(Dom<Policy>& dom, void* buffer, std::size_t size, DecodeOptions options)
     -> Error {
   auto* input = static_cast<char*>(buffer);
   if (input == nullptr && size != 0)
     return {.code = ErrorCode::invalid_state,
             .offset = 0,
             .detail = "null input buffer"};
+  const auto capacity = dom.node_capacity();
   if (ext::DecodeDom<R>::borrow(dom, {input, size})) return Error::ok();
   // Capture only inspects the source before publishing. The normal decoder
   // therefore reports its original error, offset and path on the cold path.
   using BoundedReader = typename ext::DecodeDom<R>::BoundedReader;
-  Dom diagnostic;
+  Dom<Policy> diagnostic;
+  detail::DomInternalAccess::stage(dom, diagnostic);
   auto error = parse<BoundedReader>(
       diagnostic, typename BoundedReader::input_type{input ? input : "", size},
       options);
+  detail::DomInternalAccess::restore_reservation(dom, capacity);
   if (error) return error;
   return {.code = ErrorCode::invalid_state,
           .offset = 0,
@@ -117,8 +125,8 @@ auto dump(DomView dom, W& writer) -> Error {
   return writer.error();
 }
 
-template <WriterConcept W>
-auto dump(const Dom& dom, W& writer) -> Error {
+template <WriterConcept W, DomJit Policy>
+auto dump(const Dom<Policy>& dom, W& writer) -> Error {
   return dump(dom.view(), writer);
 }
 

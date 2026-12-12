@@ -102,7 +102,7 @@
 <tr><th scope="row"><code>decode::each&lt;KP, VP&gt;</code><br><code>decode::each&lt;KP, VP, N&gt;</code></th><td>Apply key and value pipelines to each map member, using separate key and value storage in <code>hosq::Map</code>.</td></tr>
 <tr><th scope="row"><code>decode::collect&lt;P&gt;</code><br><code>decode::collect&lt;P, N&gt;</code></th><td>Gather result values into a vector, or an array of exactly N elements. A rejected operand propagates its mismatch.</td></tr>
 <tr><th scope="row"><code>decode::collect&lt;KP, VP&gt;</code><br><code>decode::collect&lt;KP, VP, N&gt;</code></th><td>Gather key/value results as pairs in <code>MappingValue</code>, preserving order and duplicates. N requires exactly N pairs.</td></tr>
-<tr><th scope="row"><code>decode::dom</code><br><code>decode::dom_with_depth&lt;N&gt;</code></th><td>Capture a subtree as an owning Dom. The default depth limit is 128.</td></tr>
+<tr><th scope="row"><code>decode::dom</code><br><code>decode::dom_with_depth&lt;N&gt;</code></th><td>Capture a subtree as an owning Dom&lt;&gt;. The default depth limit is 128.</td></tr>
 <tr><th scope="row"><code>decode::skip</code></th><td>Consume the current input value and discard it.</td></tr>
 </tbody>
 </table></div>

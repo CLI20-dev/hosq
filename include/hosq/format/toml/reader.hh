@@ -580,27 +580,27 @@ struct DecodeDom<toml::Reader<N>> {
 
   template <class T, TryPhase Phase>
   auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom;
+                  std::size_t max_depth = 128) const -> Dom<>;
 
   template <class T, TryPhase Phase>
   auto operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom;
+                  std::size_t max_depth = 128) const -> Dom<>;
 
   template <class T, TryPhase Phase>
   auto operator()(const ScalarView&, DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom;
+                  std::size_t max_depth = 128) const -> Dom<>;
 
   template <class T, TryPhase Phase>
   auto operator()(const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom;
+                  std::size_t max_depth = 128) const -> Dom<>;
 
   template <class T, TryPhase Phase>
   auto operator()(DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom;
+                  std::size_t max_depth = 128) const -> Dom<>;
 
  private:
   static auto capture(Reader& reader, typename Reader::state_type& s,
-                      std::size_t max_depth) -> Dom;
+                      std::size_t max_depth) -> Dom<>;
 };
 
 // Opt in only constant unordered fields with exact built-in value pipelines.
@@ -709,7 +709,7 @@ struct EntryInput<toml::Reader<N>> {
 
   template <class T>
     requires(::hosq::detail::ElemT<T> &&
-             std::same_as<typename T::storage_type, Dom>)
+             std::same_as<typename T::storage_type, Dom<>>)
   auto prepare_document(Reader&, typename Reader::state_type& s,
                         std::string_view in) const -> bool;
 
@@ -3259,7 +3259,7 @@ auto UnescapeString<toml::Reader<Depth>, Format::toml>::operator()(
 template <std::size_t N>
 template <class T>
   requires(::hosq::detail::ElemT<T> &&
-           std::same_as<typename T::storage_type, Dom>)
+           std::same_as<typename T::storage_type, Dom<>>)
 auto EntryInput<toml::Reader<N>>::prepare_document(
     Reader&, typename Reader::state_type& s, std::string_view in) const -> bool {
   s = {};
@@ -3272,7 +3272,7 @@ template <std::size_t N>
 template <class T, TryPhase Phase>
 auto DecodeDom<toml::Reader<N>>::operator()(const ObjectView&,
                                             DecodeContext<T, Reader, Phase>& ctx,
-                                            std::size_t max_depth) const -> Dom {
+                                            std::size_t max_depth) const -> Dom<> {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
@@ -3280,7 +3280,7 @@ template <std::size_t N>
 template <class T, TryPhase Phase>
 auto DecodeDom<toml::Reader<N>>::operator()(const ArrayView&,
                                             DecodeContext<T, Reader, Phase>& ctx,
-                                            std::size_t max_depth) const -> Dom {
+                                            std::size_t max_depth) const -> Dom<> {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
@@ -3288,7 +3288,7 @@ template <std::size_t N>
 template <class T, TryPhase Phase>
 auto DecodeDom<toml::Reader<N>>::operator()(const ScalarView&,
                                             DecodeContext<T, Reader, Phase>& ctx,
-                                            std::size_t max_depth) const -> Dom {
+                                            std::size_t max_depth) const -> Dom<> {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
@@ -3296,7 +3296,7 @@ template <std::size_t N>
 template <class T, TryPhase Phase>
 auto DecodeDom<toml::Reader<N>>::operator()(
     const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx,
-    std::size_t max_depth) const -> Dom {
+    std::size_t max_depth) const -> Dom<> {
   auto& reader = const_cast<Reader&>(ctx.reader());
   auto& s = const_cast<typename Reader::state_type&>(ctx.reader_state());
   return capture(reader, s, max_depth);
@@ -3305,17 +3305,17 @@ auto DecodeDom<toml::Reader<N>>::operator()(
 template <std::size_t N>
 template <class T, TryPhase Phase>
 auto DecodeDom<toml::Reader<N>>::operator()(DecodeContext<T, Reader, Phase>& ctx,
-                                            std::size_t max_depth) const -> Dom {
+                                            std::size_t max_depth) const -> Dom<> {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
 template <std::size_t N>
 auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
                                          typename Reader::state_type& s,
-                                         std::size_t max_depth) -> Dom {
+                                         std::size_t max_depth) -> Dom<> {
   if (s.failure) return {};
 
-  auto fallback = [&]() -> Dom {
+  auto fallback = [&]() -> Dom<> {
     ::hosq::detail::DomData data;
     std::string scratch;
     if (!::hosq::detail::append_dom_value(data, reader, s, 0, max_depth,
@@ -3327,7 +3327,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
   if (s.dom_direct) {
     const std::string_view in = s.input;
     const std::size_t eff_max_depth = std::min(max_depth, N);
-    auto try_direct = [&]() -> Dom {
+    auto try_direct = [&]() -> Dom<> {
       if (eff_max_depth == 0) return {};
       if (::hosq::detail::invalid_utf8_offset(in) != in.size()) return {};
 
