@@ -15,7 +15,7 @@ using ReferenceWriter = flexbuffers_bench::FlatBuffersWriter;
 using Typed =
     HosqCodec<hosq::flexbuffers::Reader<>, hosq::flexbuffers::Writer<>, HosqDoc>;
 using Dom = HosqCodec<hosq::flexbuffers::Reader<>, hosq::flexbuffers::Writer<>,
-                      hosq::Dom>;
+                      hosq::Dom<>>;
 
 namespace workloads {
 
@@ -25,7 +25,7 @@ void register_case(const std::string& name, std::optional<std::uint32_t> seed) {
   using W = hosq::flexbuffers::Writer<>;
   const auto input = load<W>(name, "flexbuffers", seed);
   measure<HosqModel<R, W, Fields>, NativeFlex>(input, name, "hosq");
-  measure<HosqModel<R, W, hosq::Dom>, NativeFlex>(input, name, "hosq-dom");
+  measure<HosqModel<R, W, hosq::Dom<>>, NativeFlex>(input, name, "hosq-dom");
   measure<NativeFlex, NativeFlex>(input, name, "flatbuffers");
 }
 

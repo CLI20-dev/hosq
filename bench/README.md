@@ -12,6 +12,36 @@ Each document has a checked-in input under `read/<format>/<case>/` for all seven
 | translation-map | Locale metadata and 64 dynamic message keys mapped to Japanese strings |
 | route-network | Two collections containing 96 stops and 24 routes connected by stop codes |
 
+## JSON DOM benchmark priorities
+
+Use these priorities to guide performance investigations. They reflect how
+closely the inputs represent complete documents. Production traffic may
+justify a different order.
+
+| Priority | Inputs | What to check |
+|---|---|---|
+| P0 | Five primary documents above, Natural Earth and GeoNames | Compare fresh DOM reads and writes separately. Inspect regressions in each document, including small inputs. |
+| P1 | Seven controlled profiles below, compact variants of primary documents | Isolate costs such as UTF-8 validation, escaping, number parsing and whitespace handling. |
+| P2 | Synthetic JIT experiments such as 8,000 rows with rotating keys, constant columns or uniform code arrays | Test a specific optimization and its fallback. Raise the priority when a representative workload shows the same pattern. |
+
+For a JSON DOM comparison with yyjson, show the seven P0 documents first.
+Also report the complete 14 checked-in cases. Keep derived variants and
+synthetic experiments separate to avoid counting a document multiple times.
+For each case divide median yyjson time by median HOSQ time, so a ratio above
+one favors HOSQ. Use the unweighted geometric mean of these ratios within
+each group and identify whether the JIT was enabled.
+
+### Short stop codes
+
+For a diagnostic of string arrays, concatenate each route's `stops` array
+from [route-network](read/json/route-network/input.json) in input order.
+Keep duplicates. The 24 routes contain 204 references to 96 stops, starting
+with `["S000","S003","S006","S007","S010","S013","S016"]`. Two-space
+indentation and a trailing newline give 2,043 input bytes. A compact write
+from a prepared DOM produces 1,429 bytes. Time a fresh output buffer and
+its destruction. Also measure the full document because the original
+arrays contain only 3 to 14 codes each.
+
 ## Large JSON documents
 
 These JSON-only workloads use the same six adapters and semantic checks as the

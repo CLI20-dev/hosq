@@ -17,7 +17,7 @@ namespace hosq_bench {
 using Reference = bson_bench::LibbsonReader;
 using ReferenceWriter = bson_bench::LibbsonWriter;
 using Typed = HosqCodec<hosq::bson::Reader<>, hosq::bson::Writer<>, HosqDoc>;
-using Dom = HosqCodec<hosq::bson::Reader<>, hosq::bson::Writer<>, hosq::Dom>;
+using Dom = HosqCodec<hosq::bson::Reader<>, hosq::bson::Writer<>, hosq::Dom<>>;
 using GlazeTyped = GlazeCodec<glz::BSON, PlainDoc>;
 
 namespace workloads {
@@ -28,7 +28,7 @@ void register_case(const std::string& name, std::optional<std::uint32_t> seed) {
   using W = hosq::bson::Writer<>;
   const auto input = load<W>(name, "bson", seed);
   measure<HosqModel<R, W, Fields>, NativeBson>(input, name, "hosq");
-  measure<HosqModel<R, W, hosq::Dom>, NativeBson>(input, name, "hosq-dom");
+  measure<HosqModel<R, W, hosq::Dom<>>, NativeBson>(input, name, "hosq-dom");
   measure<GlazeModel<glz::BSON, Plain>, NativeBson>(input, name, "glaze");
   measure<NativeBson, NativeBson>(input, name, "libbson");
 }

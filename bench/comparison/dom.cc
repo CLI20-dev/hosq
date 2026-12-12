@@ -39,7 +39,7 @@ const auto queries = [] {
 }();
 
 struct HosqDom {
-  hosq::Dom dom;
+  hosq::Dom<> dom;
 
   HosqDom() {
     hosq::Elem<hosq::decode::dom | hosq::store::assign, hosq::encode::dom> elem;

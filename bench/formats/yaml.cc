@@ -18,7 +18,7 @@ namespace hosq_bench {
 using Reference = yaml_bench::RapidYamlReader;
 using ReferenceWriter = yaml_bench::RapidYamlWriter;
 using Typed = HosqCodec<hosq::yaml::Reader<>, hosq::yaml::Writer<>, HosqDoc>;
-using Dom = HosqCodec<hosq::yaml::Reader<>, hosq::yaml::Writer<>, hosq::Dom>;
+using Dom = HosqCodec<hosq::yaml::Reader<>, hosq::yaml::Writer<>, hosq::Dom<>>;
 using GlazeTyped = GlazeCodec<glz::YAML, PlainDoc>;
 using Generic = GlazeCodec<glz::YAML, glz::generic_u64>;
 
@@ -30,7 +30,7 @@ void register_case(const std::string& name, std::optional<std::uint32_t> seed) {
   using W = hosq::yaml::Writer<>;
   const auto input = load<W>(name, "yaml", seed);
   measure<HosqModel<R, W, Fields>, NativeYaml>(input, name, "hosq");
-  measure<HosqModel<R, W, hosq::Dom>, NativeYaml>(input, name, "hosq-dom");
+  measure<HosqModel<R, W, hosq::Dom<>>, NativeYaml>(input, name, "hosq-dom");
   measure<GlazeModel<glz::YAML, Plain>, NativeYaml>(input, name, "glaze");
   measure<GlazeModel<glz::YAML, glz::generic_u64>, NativeYaml>(input, name,
                                                                "glaze-generic");

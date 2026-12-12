@@ -19,7 +19,7 @@ using ReferenceWriter = msgpack_bench::MsgpackCxxWriter;
 using Typed =
     HosqCodec<hosq::msgpack::Reader<>, hosq::msgpack::Writer<>, HosqDoc>;
 using Dom =
-    HosqCodec<hosq::msgpack::Reader<>, hosq::msgpack::Writer<>, hosq::Dom>;
+    HosqCodec<hosq::msgpack::Reader<>, hosq::msgpack::Writer<>, hosq::Dom<>>;
 using GlazeTyped = GlazeCodec<glz::MSGPACK, PlainDoc>;
 using Generic = GlazeCodec<glz::MSGPACK, glz::generic_u64>;
 
@@ -31,7 +31,7 @@ void register_case(const std::string& name, std::optional<std::uint32_t> seed) {
   using W = hosq::msgpack::Writer<>;
   const auto input = load<W>(name, "msgpack", seed);
   measure<HosqModel<R, W, Fields>, NativeMsgpack>(input, name, "hosq");
-  measure<HosqModel<R, W, hosq::Dom>, NativeMsgpack>(input, name, "hosq-dom");
+  measure<HosqModel<R, W, hosq::Dom<>>, NativeMsgpack>(input, name, "hosq-dom");
   measure<GlazeModel<glz::MSGPACK, Plain>, NativeMsgpack>(input, name, "glaze");
   measure<GlazeModel<glz::MSGPACK, glz::generic_u64>, NativeMsgpack>(
       input, name, "glaze-generic");

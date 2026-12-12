@@ -369,11 +369,11 @@ also avoid allocation if the entire decode needs to be allocation-free.
 
 ## Reading and editing a DOM
 
-Parse into `hosq::Dom` to inspect a document without declaring a schema.
+Parse into `hosq::Dom<>` to inspect a document without declaring a schema.
 The DOM owns the decoded values and supports in-place edits.
 
 ```cpp
-hosq::Dom doc;
+hosq::Dom<> doc;
 if (auto error = hosq::parse<hosq::json::Reader<>>(doc, R"({"name":"Alice"})")) {
   return 1;
 }
