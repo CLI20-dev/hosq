@@ -26,6 +26,7 @@
 #include "hosq/dom.hh"
 #include "hosq/error.hh"
 #include "hosq/format/json/detail/compact_encode.hh"
+#include "hosq/format/json/detail/dom_array_jit.hh"
 #include "hosq/format/json/detail/token_writer.hh"
 #include "hosq/pipeline/typed_containers.hh"
 #include "hosq/reader_base.hh"
@@ -1150,17 +1151,6 @@ struct FastEmitter {
     }
   }
 
-  template <class E>
-  static HOSQ_ALWAYS_INLINE auto estimate_elem_size(
-      const typename E::storage_type& v) noexcept -> std::size_t {
-    using Val = typename E::storage_type;
-    if constexpr (::hosq::detail::IsMappingValue<Val>::value) {
-      return v.size() * 40 + 2;
-    } else {
-      return estimate_storage_size(v);
-    }
-  }
-
   template <class T>
   static HOSQ_ALWAYS_INLINE auto estimate_object_size(const T& obj) noexcept
       -> std::size_t {
@@ -1172,8 +1162,12 @@ struct FastEmitter {
              if constexpr (::hosq::detail::IsOmitAbsentField<Raw>::value) {
                if (!(*entry).has_value()) return 0;
              }
-             return Raw::key_literal.size() + 4 +
-                    estimate_elem_size<typename Raw::value_type>(*entry);
+             constexpr auto prefix = Raw::key_literal.size() + 4;
+             using Val = typename Raw::value_type::storage_type;
+             if constexpr (::hosq::detail::IsMappingValue<Val>::value)
+               return prefix + (*entry).size() * 40 + 2;
+             else
+               return prefix + estimate_storage_size(*entry);
            }()),
            ...);
         },
@@ -1274,47 +1268,26 @@ struct FastEmitter {
     }
   }
 
-  template <class E>
-  HOSQ_ALWAYS_INLINE auto emit_elem_value(const typename E::storage_type& v,
-                                          std::size_t depth) -> bool {
-    using Enc = typename E::encoder_type;
-    if constexpr (std::same_as<Enc, ValuePipeline>) {
-      return emit_storage(v, depth);
-    } else {
-      return emit_typed_container<Enc>(v, depth);
-    }
-  }
-
-  template <class Enc, class Val>
-  HOSQ_ALWAYS_INLINE auto emit_typed_container(const Val& v, std::size_t depth)
-      -> bool {
-    if constexpr (::hosq::detail::is_specialization_v<Val, std::optional>) {
-      if (!v.has_value()) return false;
-      return emit_storage(*v, depth);
-    } else if constexpr (::hosq::detail::is_specialization_v<Val, std::vector>) {
-      return emit_vector(v, depth);
-    } else if constexpr (::hosq::detail::IsMappingValue<Val>::value) {
-      if (depth >= MaxDepth) [[unlikely]]
-        return false;
-      if (::hosq::detail::duplicate_key_index(v.entries() | std::views::keys))
-          [[unlikely]]
-        return false;
-      const auto& entries = v.entries();
-      std::size_t est = 2 + entries.size() * 6;
-      for (const auto& kv : entries) est += kv.first.size() + kv.second.size();
-      buf.ensure(est + 68);
-      *buf.cur++ = '{';
-      for (std::size_t i = 0; i < entries.size(); ++i) {
-        if (i != 0) *buf.cur++ = ',';
-        if (!buf.write_string(entries[i].first)) return false;
-        *buf.cur++ = ':';
-        if (!buf.write_string(entries[i].second)) return false;
-      }
-      *buf.cur++ = '}';
-      return true;
-    } else {
+  template <class Val>
+  auto emit_mapping(const Val& v, std::size_t depth) -> bool {
+    if (depth >= MaxDepth) [[unlikely]]
       return false;
+    if (::hosq::detail::duplicate_key_index(v.entries() | std::views::keys))
+        [[unlikely]]
+      return false;
+    const auto& entries = v.entries();
+    std::size_t est = 2 + entries.size() * 6;
+    for (const auto& kv : entries) est += kv.first.size() + kv.second.size();
+    buf.ensure(est + 68);
+    *buf.cur++ = '{';
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+      if (i != 0) *buf.cur++ = ',';
+      if (!buf.write_string(entries[i].first)) return false;
+      *buf.cur++ = ':';
+      if (!buf.write_string(entries[i].second)) return false;
     }
+    *buf.cur++ = '}';
+    return true;
   }
 
   template <class T>
@@ -1364,6 +1337,7 @@ struct FastEmitter {
       return false;
     if constexpr (is_scalar_only_object<T>()) {
       constexpr std::size_t fixed = object_fixed_bound<T>();
+      auto tup = ::hosq::detail::as_tuple(obj);
       std::size_t str_bytes = 0;
       std::apply(
           [&](const auto&... entry) -> void {
@@ -1377,9 +1351,8 @@ struct FastEmitter {
              }()),
              ...);
           },
-          ::hosq::detail::as_tuple(obj));
+          tup);
       buf.ensure(fixed + str_bytes);
-      auto tup = ::hosq::detail::as_tuple(obj);
       constexpr std::size_t kCount = std::tuple_size_v<decltype(tup)>;
       char* cur = buf.cur;
       bool ok = true;
@@ -1459,7 +1432,16 @@ struct FastEmitter {
         std::memcpy(buf.cur, prefix.data() + skip, prefix.size() - skip);
         buf.cur += prefix.size() - skip;
         has_field = true;
-        return emit_elem_value<typename Raw::value_type>(*entry, depth + 1);
+        using Enc = typename Raw::value_type::encoder_type;
+        using Val = typename Raw::value_type::storage_type;
+        if constexpr (std::same_as<Enc, ValuePipeline> ||
+                      ::hosq::detail::is_specialization_v<Val, std::optional> ||
+                      ::hosq::detail::is_specialization_v<Val, std::vector>)
+          return emit_storage(*entry, depth + 1);
+        else if constexpr (::hosq::detail::IsMappingValue<Val>::value)
+          return emit_mapping(*entry, depth + 1);
+        else
+          return false;
       };
       const bool ok = std::apply(
           [&](const auto&... entry) -> bool {
@@ -1597,8 +1579,7 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
         grow(n);
     }
 
-    HOSQ_ALWAYS_INLINE void write_escaped_tail(const char* p,
-                                               const char* s_end) {
+    void write_escaped_tail(const char* p, const char* s_end) {
       ensure(static_cast<std::size_t>(s_end - p) * 6 + 68);
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
       const auto check16 = [](uint8x16_t v) noexcept -> uint8x16_t {
@@ -1677,31 +1658,6 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
         }
       }
       *cur++ = '"';
-    }
-
-    // The caller leaves space for a short string and a following colon.
-    HOSQ_ALWAYS_INLINE void write_node_string(
-        DomView dom, std::string_view arena, const ::hosq::detail::DomNode& node,
-        bool key) {
-      if (node.aux != ::hosq::detail::kDomPlainJsonString) {
-        write_string(::hosq::detail::DomInternalAccess::string_at(dom, node));
-        if (key) *cur++ = ':';
-        return;
-      }
-      const auto* src = arena.data() + node.offset();
-      if (node.count <= 16 &&
-          node.offset() + 16 <=
-              ::hosq::detail::DomInternalAccess::immutable_arena_size(dom)) {
-        *cur++ = '"';
-        std::memcpy(cur, src, 16);
-      } else {
-        ensure(static_cast<std::size_t>(node.count) + 3);
-        *cur++ = '"';
-        std::memcpy(cur, src, node.count);
-      }
-      cur += node.count;
-      *cur++ = '"';
-      if (key) *cur++ = ':';
     }
 
     void write_string(std::string_view s) {
@@ -1812,9 +1768,10 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
     }
   };
 
+  // The arena already includes the wire punctuation on a fresh parse.
+  // Allow for quotes and separators on edited or compacted documents.
   const std::size_t initial = std::max(
-      start + arena.size() + (arena.size() >> 2) + nodes.size() * 8 + 128,
-      output_.capacity());
+      start + arena.size() + nodes.size() * 3 + 128, output_.capacity());
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
   output_.resize_and_overwrite(
@@ -1873,50 +1830,6 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
     return decimal::u64_len_8(dst, low);
   };
 
-  auto emit_scalar = [&](const ::hosq::detail::DomNode& n)
-                         HOSQ_ALWAYS_INLINE_ATTR -> bool {
-    buf.ensure(64);
-    switch (n.kind) {
-      case DomKind::Null:
-        std::memcpy(buf.cur, "null", 4);
-        buf.cur += 4;
-        return true;
-      case DomKind::Bool:
-        if (n.aux != 0) {
-          std::memcpy(buf.cur, "true", 4);
-          buf.cur += 4;
-        } else {
-          std::memcpy(buf.cur, "false", 5);
-          buf.cur += 5;
-        }
-        return true;
-      case DomKind::Int64:
-        buf.cur =
-            write_record_integer(buf.cur, std::bit_cast<std::int64_t>(n.bits()));
-        return true;
-      case DomKind::Uint64:
-        buf.cur =
-            write_record_integer(buf.cur, static_cast<std::uint64_t>(n.bits()));
-        return true;
-      case DomKind::Double: {
-        const auto d = std::bit_cast<double>(n.bits());
-        if (n.aux != 0) {
-          buf.cur = write_fixed(buf.cur, d);
-          return true;
-        }
-        if (!std::isfinite(d)) [[unlikely]]
-          return false;
-        buf.cur = ::hosq::detail::format_real(buf.cur, buf.cur + 32, d).ptr;
-        return true;
-      }
-      case DomKind::String:
-        buf.write_node_string(dom, arena, n, false);
-        return true;
-      default:
-        return false;
-    }
-  };
-
   struct EmitFrame {
     std::uint32_t next_pos;
     bool is_object;
@@ -1930,53 +1843,126 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
 
   const auto root_idx = ::hosq::detail::DomInternalAccess::root(dom);
   const auto& root = nodes_ptr[root_idx];
-  bool ok = true;
-  if (root.kind != DomKind::Array && root.kind != DomKind::Object) {
-    ok = emit_scalar(root);
-  } else if (depth_ >= MaxDepth) {
-    ok = false;
-  } else {
-    char* cur = buf.cur;
-    char* end = buf.end;
-    auto ensure_local = [&](std::size_t need) HOSQ_ALWAYS_INLINE_ATTR -> void {
-      if (std::cmp_less(end - cur, need)) [[unlikely]] {
-        buf.cur = cur;
-        buf.grow(need);
-        cur = buf.cur;
-        end = buf.end;
-      }
-    };
-    auto write_str_local = [&](const ::hosq::detail::DomNode& node, bool is_key)
-                               HOSQ_ALWAYS_INLINE_ATTR -> void {
-      if (node.aux == ::hosq::detail::kDomPlainJsonString) [[likely]] {
-        const std::uint32_t len = node.count;
-        const std::uint64_t off = node.offset();
-        if (len <= 16 && off + 16 <= immutable_size) [[likely]] {
-          *cur++ = '"';
-          std::memcpy(cur, arena_ptr + off, 16);
-          cur += len;
-          *cur++ = '"';
-          if (is_key) *cur++ = ':';
-          return;
-        }
-        ensure_local(static_cast<std::size_t>(len) + 68);
+  char* cur = buf.cur;
+  char* end = buf.end;
+  auto ensure_local = [&](std::size_t need) HOSQ_ALWAYS_INLINE_ATTR -> void {
+    if (std::cmp_less(end - cur, need)) [[unlikely]] {
+      buf.cur = cur;
+      buf.grow(need);
+      cur = buf.cur;
+      end = buf.end;
+    }
+  };
+  auto write_str_local = [&](const ::hosq::detail::DomNode& node, bool is_key)
+                             HOSQ_ALWAYS_INLINE_ATTR -> void {
+    if (node.aux == ::hosq::detail::kDomPlainJsonString) [[likely]] {
+      const std::uint32_t len = node.count;
+      const std::uint64_t off = node.offset();
+      if (len <= 16 && off + 16 <= immutable_size) [[likely]] {
         *cur++ = '"';
-        std::memcpy(cur, arena_ptr + off, len);
+        std::memcpy(cur, arena_ptr + off, 16);
         cur += len;
         *cur++ = '"';
         if (is_key) *cur++ = ':';
         return;
       }
-      buf.cur = cur;
-      buf.write_string(::hosq::detail::DomInternalAccess::string_at(dom, node));
-      cur = buf.cur;
-      end = buf.end;
-      if (is_key) {
-        ensure_local(65);
-        *cur++ = ':';
+      // All value paths have at least 64 bytes available. Never read
+      // past the arena or across a string that can be decoded lazily.
+      if (!is_key && len <= 32 && off + 32 <= immutable_size) {
+        *cur++ = '"';
+        std::memcpy(cur, arena_ptr + off, 32);
+        cur += len;
+        *cur++ = '"';
+        return;
       }
-    };
+      ensure_local(static_cast<std::size_t>(len) + 68);
+      *cur++ = '"';
+      std::memcpy(cur, arena_ptr + off, len);
+      cur += len;
+      *cur++ = '"';
+      if (is_key) *cur++ = ':';
+      return;
+    }
+    buf.cur = cur;
+    buf.write_string(::hosq::detail::DomInternalAccess::string_at(dom, node));
+    cur = buf.cur;
+    end = buf.end;
+    if (is_key) {
+      ensure_local(65);
+      *cur++ = ':';
+    }
+  };
 
+  // Keys leave at least 64 bytes for the value. Array and root callers
+  // reserve that space explicitly.
+  auto emit_scalar = [&](const ::hosq::detail::DomNode& val, bool member)
+                         HOSQ_ALWAYS_INLINE_ATTR -> bool {
+    switch (val.kind) {
+      case DomKind::String:
+        write_str_local(val, false);
+        return true;
+      case DomKind::Int64:
+        cur = write_record_integer(cur, std::bit_cast<std::int64_t>(val.bits()));
+        return true;
+      case DomKind::Uint64:
+        cur = write_record_integer(cur, val.bits());
+        return true;
+      case DomKind::Double: {
+        const auto d = std::bit_cast<double>(val.bits());
+        if (val.aux != 0) {
+          cur = write_fixed(cur, d);
+          return true;
+        }
+        if (!std::isfinite(d)) [[unlikely]]
+          return false;
+        // Exact multiples of 2^-10 below 10000 have a decimal grid
+        // wider than one binary64 ULP. Trim their trailing zeroes.
+        const auto mag = std::abs(d);
+        if (member && mag >= 1 && mag < 10000) {
+          const auto scaled = mag * 1024;
+          const auto units = static_cast<std::uint32_t>(scaled);
+          const auto fraction = units & 1023u;
+          if (scaled == units && fraction) {
+            if (d < 0) *cur++ = '-';
+            namespace decimal = ::hosq::detail::decimal_integer;
+            cur = decimal::u64_len_1_8(cur, units >> 10);
+            *cur++ = '.';
+            // 10^10 / 2^10 = 5^10.
+            const auto digits = fraction * 9765625ULL;
+            const auto hi = static_cast<unsigned>(digits / 100000000);
+            std::memcpy(cur, ::hosq::detail::decimal_digit_pairs.data() + hi * 2,
+                        2);
+            cur = decimal::u64_len_8(
+                cur + 2, static_cast<std::uint32_t>(digits % 100000000));
+            cur -= std::countr_zero(fraction);
+            return true;
+          }
+        }
+        cur = ::hosq::detail::format_real(cur, cur + 32, d).ptr;
+        return true;
+      }
+      case DomKind::Bool:
+        cur =
+            val.aux ? std::copy_n("true", 4, cur) : std::copy_n("false", 5, cur);
+        return true;
+      case DomKind::Null:
+        cur = std::copy_n("null", 4, cur);
+        return true;
+      default:
+        return false;
+    }
+  };
+
+  bool ok = true;
+  if (root.kind != DomKind::Array && root.kind != DomKind::Object) {
+    ensure_local(64);
+    ok = emit_scalar(root, false);
+  } else if (depth_ >= MaxDepth) {
+    ok = false;
+  } else {
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS) && defined(__aarch64__)
+    detail::DomArrayWriterJit array_writer;
+#endif
     bool is_object = root.kind == DomKind::Object;
     std::uint32_t pos = ::hosq::detail::dom_first_child(root);
     std::uint32_t ctn_count = root.count;
@@ -1987,9 +1973,75 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
     for (;;) {
       bool descended = false;
       if (!is_object) {
-        // Fast path for homogeneous Int64/Double arrays: one ensure per array.
+        // Reserve once for a homogeneous array before writing its elements.
         if (first && pos != ::hosq::detail::kDomNullIdx) {
           const auto first_kind = nodes_ptr[pos].kind;
+          const bool short_codes =
+              first_kind == DomKind::String && nodes_ptr[pos].count == 4;
+          // In a run of adjacent four-byte strings, each output slot is
+          // seven bytes including the comma. Leave the final element and
+          // any nonmatching suffix to the ordinary loop below.
+          if constexpr (std::endian::native == std::endian::little &&
+                        sizeof(std::size_t) >= 8) {
+            if (short_codes && ctn_count >= 3 &&
+                ctn_count <= nodes.size() - pos && immutable_size >= 4) {
+              const auto last = pos + ctn_count - 1;
+              ensure_local(static_cast<std::size_t>(ctn_count) * 7);
+              // Comparing the first eight bytes checks the kind, the plain
+              // string hint, zero high offset bits and the sibling link.
+              using Node = ::hosq::detail::DomNode;
+              static_assert(offsetof(Node, kind) == 0 &&
+                            offsetof(Node, aux) == 1 &&
+                            offsetof(Node, extra) == 2 &&
+                            offsetof(Node, next_sibling) == 4);
+              constexpr auto tag = static_cast<unsigned>(DomKind::String) |
+                                   (::hosq::detail::kDomPlainJsonString << 8);
+              while (pos < last) {
+                const auto& node = nodes_ptr[pos];
+                std::uint64_t header;
+                std::memcpy(&header, &node, 8);
+                if (header != (tag | (std::uint64_t{pos + 1} << 32)) ||
+                    node.count != 4 || node.index > immutable_size - 4)
+                  break;
+                std::uint32_t word;
+                std::memcpy(&word, arena_ptr + node.index, 4);
+                // The eighth byte is overwritten by the following element.
+                const auto packed =
+                    (std::uint64_t{word} << 8) | 0x002c220000000022ULL;
+                std::memcpy(cur, &packed, 8);
+                cur += 7;
+                ++pos;
+              }
+            }
+          }
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS) && defined(__aarch64__)
+          if (first_kind == DomKind::String && !short_codes && ctn_count >= 16 &&
+              ::hosq::detail::DomInternalAccess::allow_jit(dom) &&
+              (ctn_count >= 1024 || nodes.size() >= 8192) &&
+              ctn_count <= nodes.size() - pos &&
+              nodes_ptr[pos].aux == ::hosq::detail::kDomPlainJsonString &&
+              nodes_ptr[pos].count <= 8) {
+            using Node = ::hosq::detail::DomNode;
+            static_assert(
+                sizeof(Node) == 16 && offsetof(Node, kind) == 0 &&
+                offsetof(Node, aux) == 1 && offsetof(Node, extra) == 2 &&
+                offsetof(Node, next_sibling) == 4 &&
+                offsetof(Node, count) == 8 && offsetof(Node, index) == 12);
+            // Only advance on success. A miss overwrites the speculative
+            // prefix through the ordinary loop, including non-adjacent nodes.
+            const auto width = nodes_ptr[pos].count;
+            const auto header = static_cast<unsigned>(DomKind::String) |
+                                (::hosq::detail::kDomPlainJsonString << 8) |
+                                (std::uint64_t{pos + 1} << 32);
+            ensure_local(static_cast<std::size_t>(ctn_count) * (width + 3) + 8);
+            if (auto* next = array_writer.write(cur, nodes_ptr + pos, arena_ptr,
+                                                immutable_size, header, width,
+                                                ctn_count - 1)) {
+              cur = next;
+              pos += ctn_count - 1;
+            }
+          }
+#endif
           if (first_kind == DomKind::Int64) {
             ensure_local(static_cast<std::size_t>(ctn_count) * 22 + 4);
             // Walk adjacent siblings directly while the links confirm the
@@ -2077,45 +2129,7 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
             break;
           }
           ensure_local(64);
-          switch (val.kind) {
-            case DomKind::String:
-              write_str_local(val, false);
-              break;
-            case DomKind::Int64:
-              cur = write_record_integer(
-                  cur, std::bit_cast<std::int64_t>(val.bits()));
-              break;
-            case DomKind::Uint64:
-              cur = write_record_integer(cur,
-                                         static_cast<std::uint64_t>(val.bits()));
-              break;
-            case DomKind::Double: {
-              const auto d = std::bit_cast<double>(val.bits());
-              if (val.aux != 0) {
-                cur = write_fixed(cur, d);
-              } else {
-                if (!std::isfinite(d)) [[unlikely]] {
-                  ok = false;
-                  break;
-                }
-                cur = ::hosq::detail::format_real(cur, cur + 32, d).ptr;
-              }
-              break;
-            }
-            case DomKind::Bool:
-              if (val.aux != 0) {
-                cur = std::copy_n("true", 4, cur);
-              } else {
-                cur = std::copy_n("false", 5, cur);
-              }
-              break;
-            case DomKind::Null:
-              cur = std::copy_n("null", 4, cur);
-              break;
-            default:
-              ok = false;
-              break;
-          }
+          ok = emit_scalar(val, false);
           if (!ok) break;
           pos = next_pos;
         }
@@ -2157,45 +2171,7 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
             descended = true;
             break;
           }
-          switch (val.kind) {
-            case DomKind::String:
-              write_str_local(val, false);
-              break;
-            case DomKind::Int64:
-              cur = write_record_integer(
-                  cur, std::bit_cast<std::int64_t>(val.bits()));
-              break;
-            case DomKind::Uint64:
-              cur = write_record_integer(cur,
-                                         static_cast<std::uint64_t>(val.bits()));
-              break;
-            case DomKind::Double: {
-              const auto d = std::bit_cast<double>(val.bits());
-              if (val.aux != 0) {
-                cur = write_fixed(cur, d);
-              } else {
-                if (!std::isfinite(d)) [[unlikely]] {
-                  ok = false;
-                  break;
-                }
-                cur = ::hosq::detail::format_real(cur, cur + 32, d).ptr;
-              }
-              break;
-            }
-            case DomKind::Bool:
-              if (val.aux != 0) {
-                cur = std::copy_n("true", 4, cur);
-              } else {
-                cur = std::copy_n("false", 5, cur);
-              }
-              break;
-            case DomKind::Null:
-              cur = std::copy_n("null", 4, cur);
-              break;
-            default:
-              ok = false;
-              break;
-          }
+          ok = emit_scalar(val, true);
           if (!ok) break;
           pos = next_pos;
         }
@@ -2212,14 +2188,12 @@ inline auto CompactWriter<MaxDepth>::write_dom(DomView dom) -> bool {
         first = false;
       }
     }
-    buf.cur = cur;
-    buf.end = end;
   }
   if (!ok) {
     output_.resize(start);
     return ::hosq::detail::encode_dom_node(dom, *this);
   }
-  output_.resize(static_cast<std::size_t>(buf.cur - output_.data()));
+  output_.resize(static_cast<std::size_t>(cur - output_.data()));
   after_value();
   return true;
 }

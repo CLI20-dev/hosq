@@ -28,20 +28,21 @@ class DomRowJit {
   using U = std::uint32_t;
   using Kernel = char* (*)(const void*, const char*, void*, U, const char*,
                            const void*);
-  void* page_{};
-  static constexpr unsigned page_bytes = 4096;
+  DomCodePage<DomRowJit> page_;
+  unsigned misses_{};
+  static constexpr unsigned page_bytes = DomCodePage<DomRowJit>::capacity;
 
 #if !defined(__x86_64__)
   struct Emitter {
-    // At most four guards and two literals per field. The largest kernel
-    // uses fewer than 32 instructions per field plus the scalar fragments.
+    // At most four guards and four literals per field. The largest kernel
+    // uses fewer than 40 instructions per field plus the scalar fragments.
     static constexpr unsigned max_fields = 8;
     U* words{};
     unsigned size{};
     std::array<unsigned, 4 * std::size_t{max_fields} + 1> guards{};
     unsigned guard_count{};
-    std::array<std::uint64_t, 2 * std::size_t{max_fields}> constants{};
-    std::array<unsigned, 2 * std::size_t{max_fields}> constant_references{};
+    std::array<std::uint64_t, 4 * std::size_t{max_fields}> constants{};
+    std::array<unsigned, 4 * std::size_t{max_fields}> constant_references{};
     unsigned constant_count{};
 
     void emit(U op) noexcept { words[size++] = op; }
@@ -57,7 +58,8 @@ class DomRowJit {
       emit(0x5800000au);  // ldr x10, pc-relative
     }
 
-    void match(std::uint64_t value, unsigned length, unsigned offset) noexcept {
+    void compare(std::uint64_t value, unsigned length,
+                 unsigned offset) noexcept {
       emit(0xf8400009u | (offset << 12));  // ldur x9,[x0,#offset]
       literal(value);
       if (length == 8) {
@@ -66,6 +68,10 @@ class DomRowJit {
         emit(0xca0a0129u);                             // eor x9,x9,x10
         emit(0xf240013fu | ((8 * length - 1) << 10));  // tst x9,low bits
       }
+    }
+
+    void match(std::uint64_t value, unsigned length, unsigned offset) noexcept {
+      compare(value, length, offset);
       guard(0x54000001u);  // b.ne miss
     }
 
@@ -346,29 +352,100 @@ class DomRowJit {
   DomRowJit(DomRowJit&&) = delete;
   auto operator=(DomRowJit&&) -> DomRowJit& = delete;
 
-  ~DomRowJit() {
-    if (page_) munmap(page_, page_bytes);
-  }
+  static constexpr unsigned training_rows = 16;
 
   static auto worthwhile(unsigned rows, const char* start, const char* cursor,
                          const char* end) noexcept -> bool {
-    constexpr unsigned training_rows = 16;
     constexpr unsigned target_rows = 1024;
     return rows == training_rows && end - cursor >= 65536 &&
            static_cast<std::uint64_t>(end - cursor) * training_rows >=
                static_cast<std::uint64_t>(cursor - start) * target_rows;
   }
 
+ private:
+  struct Constant {
+    std::uint64_t wire{};
+    std::uint64_t bits{};
+    unsigned size{};
+  };
+
+ public:
+  // The reader has committed training_rows consecutive fixed-order scalar
+  // objects. Each occupies one container and two nodes per field.
+  template <class Member, class Node>
+  auto prepare_ordered(const Member* members, unsigned count, unsigned hint,
+                       const Node* last, const char* base,
+                       const char* cursor) noexcept -> bool {
+#if defined(__aarch64__)
+    if (count < 4 || count > 8) return false;
+    using Kind = decltype(members->kind);
+    std::array<Constant, 8> constants{};
+    unsigned varying_strings = 0;
+    const auto stride = 1 + 2 * count;
+    for (unsigned i = 0; i < count; ++i) {
+      const auto& member = members[i];
+      const bool text = member.kind == Kind::String;
+      if (!text && member.kind != Kind::Int64) continue;
+      const auto* value = last + 2 + 2 * i;
+      // Key offsets point just past the opening quote. Exclude the comma
+      // before the next key or the closing brace after the last value.
+      const char* start = base + value[-1].offset() - 1 + member.length;
+      const char* stop =
+          i + 1 == count ? cursor - 1 : base + value[1].offset() - 2;
+      const auto len = stop - start;
+      bool stable = len >= 1 && len <= 8 &&
+                    (!text || (value->aux == hint && value->count + 2 == len));
+      unsigned negatives = 0;
+      for (unsigned r = 0; r < training_rows; ++r) {
+        const auto* prev = value - r * stride;
+        const char* wire = base + prev[-1].offset() - 1 + member.length;
+        // Include the delimiter so a common prefix is not a match.
+        if (stable &&
+            std::memcmp(wire, start, static_cast<unsigned>(len) + 1) != 0)
+          stable = false;
+        if (!text && *wire == '-') ++negatives;
+      }
+      if (stable) {
+        auto& c = constants[i];
+        c.size = static_cast<unsigned>(len);
+        c.bits = value->bits();
+        std::memcpy(&c.wire, start, c.size);
+      } else if (text) {
+        ++varying_strings;
+      } else if (negatives >= training_rows / 2) {
+        // The general ARM64 integer fragment only accepts unsigned digits.
+        return false;
+      }
+    }
+    // String-heavy variable rows favor the ordinary scanner.
+    if (varying_strings * 2 > count) return false;
+    return emit_row(members, count, hint, false, constants.data());
+#else
+    (void)last;
+    (void)base;
+    (void)cursor;
+    return prepare(members, count, hint);
+#endif
+  }
+
   template <class Member>
   auto prepare(const Member* members, unsigned count, unsigned string_hint,
                bool permuted = false) noexcept -> bool {
+    return emit_row(members, count, string_hint, permuted, nullptr);
+  }
+
+ private:
+  template <class Member>
+  auto emit_row(const Member* members, unsigned count, unsigned string_hint,
+                bool permuted,
+                [[maybe_unused]] const Constant* constants) noexcept -> bool {
     using Kind = decltype(members->kind);
     static_assert(static_cast<unsigned>(Kind::Int64) == 2);
     static_assert(static_cast<unsigned>(Kind::Double) == 4);
     static_assert(static_cast<unsigned>(Kind::String) == 5);
 #if !defined(__x86_64__)
-    static_assert((8 * 32 + 24 + integer.size() + decimal.size() + init.size() +
-                   string.size() + 8 * std::size_t{4}) *
+    static_assert((8 * 40 + 24 + integer.size() + decimal.size() + init.size() +
+                   string.size() + 8 * std::size_t{8}) *
                       sizeof(U) <=
                   page_bytes);
 #endif
@@ -385,9 +462,8 @@ class DomRowJit {
       if (members[i].length < 4 || members[i].length > 16u - prepend)
         return false;
     }
-    void* page = mmap(nullptr, page_bytes, PROT_READ | PROT_WRITE,
-                      MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (page == MAP_FAILED) return false;
+    std::array<U, page_bytes / sizeof(U)> image;
+    void* page = image.data();
 #if defined(__x86_64__)
     const auto code_bytes =
         DomRowJitX86::emit(page, members, count, string_attr, permuted);
@@ -426,6 +502,35 @@ class DomRowJit {
       e.key_store(permuted ? 0 : 32 * i, m.key_len, string_attr, 1 + prepend, i,
                   permuted);
       e.emit(0x91000000u | (length << 10));  // add x0,x0,#length
+      // Match the entire validated spelling. The next key or closing
+      // brace checks the delimiter. Always use the current string offset.
+      unsigned done = 0;
+      if (constants && constants[i].size) {
+        const auto& c = constants[i];
+        if (m.kind == Kind::String) {
+          // A category can change after training. Decode that field in
+          // place instead of discarding the specialization for other fields.
+          e.compare(c.wire, c.size, 0);
+          const auto slow = e.size;
+          e.emit(0);
+          e.emit(0x4b04000du);                        // sub w13,w0,w4
+          e.emit(0x110005adu);                        // add w13,w13,#1
+          e.emit(0x5280000eu | ((c.size - 2) << 5));  // mov w14,length
+          e.emit(0xaa0d81ceu);                        // orr x14,x14,x13,lsl #32
+          e.emit(0x91000000u | (c.size << 10));
+          done = e.size;
+          e.emit(0);
+          e.words[slow] = 0x54000001u | ((e.size - slow) << 5);  // b.ne decode
+        } else {
+          e.match(c.wire, c.size, 0);
+          e.literal(c.bits);
+          e.emit(0xaa0a03eeu);  // mov x14,x10
+          e.emit(0x5280004bu);  // mov w11,#2 (Int64)
+          e.emit(0x91000000u | (c.size << 10));
+          e.value_store(32 * i + 16, i + 1 == count, false);
+          continue;
+        }
+      }
       calls[i] = e.size;
       e.emit(0);
       if (permuted) {
@@ -434,6 +539,7 @@ class DomRowJit {
       } else {
         e.guard(0xb4000000u);  // cbz x0,miss
       }
+      if (done) e.words[done] = 0x14000000u | (e.size - done);  // b store
       if (m.kind == Kind::String)
         e.emit(0x5280000bu | (string_attr << 5));  // mov w11,string attrs
       e.value_store(permuted ? 16 : 32 * i + 16, !permuted && i + 1 == count,
@@ -450,6 +556,7 @@ class DomRowJit {
     const auto decimal_start = e.append(decimal);
     const auto string_start = e.append(string);
     for (unsigned i = 0; i < count; ++i) {
+      if (!calls[i]) continue;
       const auto kind = members[i].kind;
       const unsigned to = kind == Kind::String   ? string_start
                           : kind == Kind::Double ? decimal_start
@@ -459,15 +566,18 @@ class DomRowJit {
     e.finish_literals();
     const auto code_bytes = e.size * sizeof(U);
 #endif
-    // Publish W^X code only after all stores and relocations have completed.
-    if (mprotect(page, page_bytes, PROT_READ | PROT_EXEC) != 0) {
-      munmap(page, page_bytes);
-      return false;
-    }
-    __builtin___clear_cache(static_cast<char*>(page),
-                            static_cast<char*>(page) + code_bytes);
-    page_ = page;
-    return true;
+    return page_.publish(page, code_bytes);
+  }
+
+ public:
+  // A stable key sequence can still contain values the kernel cannot
+  // decode. Bound repeated speculation on such a run of records.
+  auto try_row(const void* wire, const char* safe, void* nodes, U index,
+               const char* base) noexcept -> char* {
+    if (misses_ >= 8) return nullptr;
+    auto* next = run(wire, safe, nodes, index, base);
+    misses_ = next ? 0 : misses_ + 1;
+    return next;
   }
 
 #if defined(__clang__)
@@ -483,8 +593,8 @@ class DomRowJit {
                                           std::uint64_t{0x4646464646464646}};
 #endif
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    return reinterpret_cast<Kernel>(page_)(wire, safe, nodes, index, base,
-                                           constants.data());
+    return reinterpret_cast<Kernel>(page_.get())(wire, safe, nodes, index, base,
+                                                 constants.data());
   }
 };
 

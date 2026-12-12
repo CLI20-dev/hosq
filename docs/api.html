@@ -34,9 +34,9 @@
 <p>Include <code>&lt;hosq/hosq.hh&gt;</code> and the reader or writer header for each wire format. Start with an empty output string for a standalone document. Both operations return <code>hosq::Error</code>. Test the result directly to enter the failure branch.</p><div class="table-scroll" tabindex="0" role="region" aria-label="Operation reference"><table>
 <thead><tr><th scope="col">Operation</th><th scope="col">Contract</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>hosq::parse&lt;R&gt;(value, input)</code></th><td>Read one complete document into a typed schema or an owning <code>hosq::Dom</code>. Trailing input is checked by the reader.</td></tr>
+<tr><th scope="row"><code>hosq::parse&lt;R&gt;(value, input)</code></th><td>Read one complete document into a typed schema or an owning <code>hosq::Dom&lt;&gt;</code>. Trailing input is checked by the reader.</td></tr>
 <tr><th scope="row"><code>hosq::parse&lt;json::Reader&lt;&gt;&gt;(dom, buffer, byte_count)</code></th><td>Borrow writable JSON bytes as the DOM string arena. Keep the buffer alive until destruction or compaction. See <a href="dom.html#writable-input">writable input</a>.</td></tr>
-<tr><th scope="row"><code>hosq::dump&lt;W&gt;(value, output)</code></th><td>Construct <code>W</code> on the supplied <code>std::string&amp;</code> and write one document. Accepts a typed schema, <code>hosq::Dom</code> or <code>hosq::DomView</code>. On failure the buffer can contain partial output.</td></tr>
+<tr><th scope="row"><code>hosq::dump&lt;W&gt;(value, output)</code></th><td>Construct <code>W</code> on the supplied <code>std::string&amp;</code> and write one document. Accepts a typed schema, <code>hosq::Dom&lt;&gt;</code> or <code>hosq::DomView</code>. On failure the buffer can contain partial output.</td></tr>
 <tr><th scope="row"><code>hosq::dump(value, writer)</code></th><td>Write through an existing writer, including a configured or custom writer.</td></tr>
 <tr><th scope="row"><code>hosq::decode_into&lt;R&gt;(value, input)</code></th><td>Read a typed root without the additional end-of-document check.</td></tr>
 <tr><th scope="row"><code>hosq::decode_document_into&lt;R&gt;(value, input)</code></th><td>The strict typed document operation also exposed as <code>parse&lt;R&gt;</code>.</td></tr>

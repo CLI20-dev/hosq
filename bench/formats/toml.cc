@@ -17,7 +17,7 @@ namespace hosq_bench {
 using Reference = toml_bench::TomlPlusPlusReader;
 using ReferenceWriter = toml_bench::TomlPlusPlusWriter;
 using Typed = HosqCodec<hosq::toml::Reader<>, hosq::toml::Writer<>, HosqDoc>;
-using Dom = HosqCodec<hosq::toml::Reader<>, hosq::toml::Writer<>, hosq::Dom>;
+using Dom = HosqCodec<hosq::toml::Reader<>, hosq::toml::Writer<>, hosq::Dom<>>;
 using GlazeTyped = GlazeCodec<glz::TOML, PlainDoc>;
 using Generic = GlazeCodec<glz::TOML, glz::generic_u64>;
 
@@ -29,7 +29,7 @@ void register_case(const std::string& name, std::optional<std::uint32_t> seed) {
   using W = hosq::toml::Writer<>;
   const auto input = load<W>(name, "toml", seed);
   measure<HosqModel<R, W, Fields>, NativeToml>(input, name, "hosq");
-  measure<HosqModel<R, W, hosq::Dom>, NativeToml>(input, name, "hosq-dom");
+  measure<HosqModel<R, W, hosq::Dom<>>, NativeToml>(input, name, "hosq-dom");
   measure<GlazeModel<glz::TOML, Plain>, NativeToml>(input, name, "glaze");
   measure<GlazeModel<glz::TOML, glz::generic_u64>, NativeToml>(input, name,
                                                                "glaze-generic");

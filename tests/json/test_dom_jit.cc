@@ -42,6 +42,54 @@ class JsonDomJit : public ::testing::Test {
   }
 };
 
+TEST_F(JsonDomJit, CachedProgramRequiresExactImageAndExclusiveOwnership) {
+  struct Slot {};
+
+  using Page = hosq::json::detail::DomCodePage<Slot>;
+  constexpr std::array<std::uint32_t, 2> words{1, 2};
+  void* address{};
+  {
+    Page first;
+    ASSERT_TRUE(first.publish(words.data(), sizeof(words)));
+    address = first.get();
+  }
+  {
+    Page reused;
+    ASSERT_TRUE(reused.publish(words.data(), sizeof(words)));
+    EXPECT_EQ(reused.get(), address);
+    Page nested;
+    ASSERT_TRUE(nested.publish(words.data(), sizeof(words)));
+    EXPECT_NE(nested.get(), address);
+    EXPECT_EQ(std::memcmp(address, words.data(), sizeof(words)), 0);
+  }
+  Page changed;
+  auto other = words;
+  other.back()++;
+  ASSERT_TRUE(changed.publish(other.data(), sizeof(other)));
+  EXPECT_NE(changed.get(), address);
+  EXPECT_EQ(std::memcmp(changed.get(), other.data(), sizeof(other)), 0);
+}
+
+TEST_F(JsonDomJit, PositionPredictionReturnsCanonicalKeyId) {
+  DomKeyJit jit;
+  std::array<char, 17> a{}, b{};
+  std::memcpy(a.data(), R"("key":)", 6);
+  std::memcpy(b.data(), R"("tag":)", 6);
+  for (unsigned i = 0; i < DomKeyJit::training_rows; ++i) {
+    jit.observe(a.data(), 6, 0);
+    jit.observe(b.data(), 6, 1);
+  }
+  jit.publish();
+  ASSERT_TRUE(jit.ready());
+  ASSERT_TRUE(jit.predictable());
+  for (auto* key : {a.data(), b.data()}) {
+    EXPECT_EQ(jit.predict(key, 0), jit.match(key));
+    EXPECT_EQ(jit.predict(key, 1), jit.match(key));
+  }
+  a[5] = ' ';
+  EXPECT_EQ(jit.predict(a.data(), 0), 0u);
+}
+
 TEST_F(JsonDomJit, KeyMatcherChecksFullWireSpelling) {
   constexpr std::array<std::string_view, 4> keys{
       R"("a":)", R"("record_label":)", R"("record_level":)", R"("rare":)"};
@@ -66,6 +114,53 @@ TEST_F(JsonDomJit, KeyMatcherChecksFullWireSpelling) {
                           std::string_view{R"("record_labels":)"},
                           std::string_view{R"("record_lever":)"}})
     EXPECT_EQ(match(miss), 0u) << miss;
+}
+
+TEST_F(JsonDomJit, SharedPrefixKeepsExactIdsAcrossLookupStrategies) {
+  // The last two suffixes share a first digit with key1. With only two
+  // candidates the native chain also has to reject a changed prefix.
+  for (unsigned count : {2u, 12u}) {
+    DomKeyJit jit;
+    std::array<std::string, 12> keys;
+    for (unsigned i = 0; i < count; ++i) {
+      keys[i] = "\"key" + std::to_string(i) + "\":";
+      for (unsigned row = 0; row < DomKeyJit::training_rows; ++row)
+        jit.observe(keys[i].data(), static_cast<unsigned>(keys[i].size()), i);
+    }
+    jit.publish();
+    ASSERT_TRUE(jit.ready());
+    for (unsigned i = 0; i < count; ++i) {
+      std::array<char, 17> wire;
+      wire.fill('9');
+      std::memcpy(wire.data(), keys[i].data(), keys[i].size());
+      const auto packed = keys[i].size() | (i << 4);
+      EXPECT_EQ(jit.match(wire.data()), packed);
+      EXPECT_EQ(jit.predict(wire.data(), 0), packed);
+      for (unsigned j = 0; j < keys[i].size(); ++j) {
+        const char saved = wire[j];
+        wire[j] = '!';
+        EXPECT_EQ(jit.match(wire.data()), 0u) << i << " at " << j;
+        wire[j] = saved;
+      }
+    }
+  }
+}
+
+TEST_F(JsonDomJit, IndistinguishableShortPrefixesFallBackToExactMatches) {
+  DomKeyJit jit;
+  constexpr std::array<std::string_view, 6> keys{
+      R"("abc":)",        R"("abcdefghi0":)", R"("abcdefghi1":)",
+      R"("abcdefghi2":)", R"("abcdefghi3":)", R"("abcdefghi4":)"};
+  for (const auto key : keys)
+    for (unsigned i = 0; i < DomKeyJit::training_rows; ++i)
+      jit.observe(key.data(), static_cast<unsigned>(key.size()));
+  jit.publish();
+  ASSERT_TRUE(jit.ready());
+  for (unsigned i = 0; i < keys.size(); ++i) {
+    std::array<char, 17> wire{};
+    std::memcpy(wire.data(), keys[i].data(), keys[i].size());
+    EXPECT_EQ(jit.match(wire.data()), keys[i].size() | (i << 4));
+  }
 }
 
 struct RowMember {
@@ -204,6 +299,18 @@ TEST_F(JsonDomJit, RowMatcherEmitsOrderedAndPermutedLeaves) {
     expect_miss(values[0], '0');
     expect_miss(values[2] + 1, '\x01');
     EXPECT_EQ(run(wire.data()), nullptr);
+    // Isolated misses must not disable the kernel. Persistent misses
+    // leave subsequent rows to the reader until this run ends.
+    const auto try_row = [&](const char* limit) {
+      return jit.try_row(input, limit, nodes.data(), first_value, wire.data());
+    };
+    for (int i = 0; i < 16; ++i) {
+      EXPECT_EQ(try_row(wire.data()), nullptr);
+      ASSERT_NE(try_row(safe), nullptr);
+    }
+    for (int i = 0; i < 16; ++i) EXPECT_EQ(try_row(wire.data()), nullptr);
+    EXPECT_EQ(try_row(safe), nullptr);
+    ASSERT_NE(run(safe), nullptr);
     if (permuted) {
       --spans[1].stop;
       EXPECT_EQ(run(safe), nullptr);
