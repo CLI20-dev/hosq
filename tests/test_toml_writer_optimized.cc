@@ -136,13 +136,13 @@ TEST(TomlWriterOptimized, StandardEscapesPreserveSpellingAndOutputLimits) {
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, RecordArraySnapshotsAliasedOutputBeforeWriting) {
   struct Row {
-    hosq::Field<"name", types::String> name;
+    hosq::Field<"name", types::OwnedString> name;
     hosq::Field<"id", types::Int64> id;
   };
 
   using Element =
       Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
-  using Pipeline = typename types::Array<Element>::encoder_type;
+  using Pipeline = typename types::Vector<Element>::encoder_type;
   for (const auto size : {std::size_t{5}, std::size_t{4096}}) {
     std::vector<Row> rows(2);
     *rows[0].id = 1;
@@ -188,7 +188,7 @@ TEST(TomlWriterOptimized, PackedConstantKeysKeepExactDuplicateChecks) {
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, WideIntsKeepEquivalentOutputAtEveryCapacity) {
   struct Data {
-    hosq::Field<"large", types::Array<types::Int64>> value;
+    hosq::Field<"large", types::Vector<types::Int64>> value;
   } data;
 
   const std::vector<std::int64_t> values{
@@ -219,8 +219,8 @@ TEST(TomlWriterOptimized, WideIntsKeepEquivalentOutputAtEveryCapacity) {
 }
 
 struct TomlRecord {
-  hosq::Field<"name", types::String> name;
-  hosq::Field<"items", types::Array<types::Int64>> items;
+  hosq::Field<"name", types::OwnedString> name;
+  hosq::Field<"items", types::Vector<types::Int64>> items;
 };
 
 template <class Row>
@@ -269,7 +269,7 @@ TEST(TomlWriterOptimized, TypedRecordArraysAlsoUseExactElementSemantics) {
       Elem<scan::object | decode::to<TomlRecord> | store::assign, encode::value>;
 
   struct Doc {
-    hosq::Field<"rows", types::Array<E>> rows;
+    hosq::Field<"rows", types::Vector<E>> rows;
   };
 
   Doc doc;
@@ -286,9 +286,9 @@ TEST(TomlWriterOptimized, TypedRecordArraysAlsoUseExactElementSemantics) {
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, RealRecordArraysRetainNativeSpellingAndErrors) {
   struct Row {
-    hosq::Field<"name", types::String> name;
+    hosq::Field<"name", types::OwnedString> name;
     hosq::Field<"ratio", types::Float64> ratio;
-    hosq::Field<"points", types::Array<types::Float64>> points;
+    hosq::Field<"points", types::Vector<types::Float64>> points;
   };
 
   std::vector<Row> rows;
@@ -304,7 +304,7 @@ TEST(TomlWriterOptimized, RealRecordArraysRetainNativeSpellingAndErrors) {
     }
   }
   using E = Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
-  using P = typename types::Array<E>::encoder_type;
+  using P = typename types::Vector<E>::encoder_type;
   for (const std::size_t capacity : {0U, 8192U, 256000U}) {
     std::string native, fast;
     fast.reserve(capacity);
@@ -384,7 +384,7 @@ TEST(TomlWriterOptimized, RecordsDoNotBypassCustomElementPipeline) {
            step<CountExplicitFieldWrites> | encode::value>;
 
   struct Row {
-    hosq::Field<"items", types::Array<Custom>> items;
+    hosq::Field<"items", types::Vector<Custom>> items;
   };
 
   struct Doc {

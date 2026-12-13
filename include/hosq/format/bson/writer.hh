@@ -22,6 +22,7 @@
 
 namespace hosq::bson {
 
+/// Not thread-safe. Use a separate writer and output buffer per thread.
 template <std::size_t MaxDepth = 64, std::size_t MaxOutput = 0x7fffffffULL>
 class Writer
     : public ::hosq::detail::BufferedBinaryWriter<Writer<MaxDepth, MaxOutput>,

@@ -18,7 +18,7 @@ namespace hosq_bench {
 using Reference = cbor_bench::LibcborReader;
 using ReferenceWriter = cbor_bench::LibcborWriter;
 using Typed = HosqCodec<hosq::cbor::Reader<>, hosq::cbor::Writer<>, HosqDoc>;
-using Dom = HosqCodec<hosq::cbor::Reader<>, hosq::cbor::Writer<>, hosq::Dom<>>;
+using Dom = HosqCodec<hosq::cbor::Reader<>, hosq::cbor::Writer<>, hosq::Dom>;
 
 struct GlazeTyped : GlazeCodec<glz::CBOR, PlainDoc> {
   static auto prepare(const PlainDoc& p) {
@@ -52,7 +52,7 @@ void register_case(const std::string& name, std::optional<std::uint32_t> seed) {
   using W = hosq::cbor::Writer<>;
   const auto input = load<W>(name, "cbor", seed);
   measure<HosqModel<R, W, Fields>, NativeCbor>(input, name, "hosq");
-  measure<HosqModel<R, W, hosq::Dom<>>, NativeCbor>(input, name, "hosq-dom");
+  measure<HosqModel<R, W, hosq::Dom>, NativeCbor>(input, name, "hosq-dom");
   measure<CborGlaze<Plain>, NativeCbor>(input, name, "glaze");
   measure<GlazeModel<glz::CBOR, glz::generic_u64>, NativeCbor>(input, name,
                                                                "glaze-generic");

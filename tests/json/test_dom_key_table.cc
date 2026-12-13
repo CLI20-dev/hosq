@@ -8,6 +8,10 @@
 
 namespace {
 
+using StrictReader =
+    hosq::json::Reader<hosq::json::enable<hosq::json::check_duplication> |
+                       hosq::json::disable<hosq::json::jit>>;
+
 TEST(JsonDomKeyTable, NestedGrowthCollisionAndEscapedDuplicates) {
   using namespace hosq;
   // The keys differ outside the sampled beginning, middle and end.
@@ -25,10 +29,10 @@ TEST(JsonDomKeyTable, NestedGrowthCollisionAndEscapedDuplicates) {
     const auto child = "{" + members + "}";
     const auto prefix = "{" + members + ",\"nested\":[" + child + ",{" + members;
     for (bool borrow : {false, true}) {
-      Dom<JIT_DISABLE> doc;
+      Dom doc;
       auto read = [&](std::string& input) {
-        return borrow ? parse<json::Reader<>>(doc, input.data(), input.size())
-                      : parse<json::Reader<>>(doc, std::string_view(input));
+        return borrow ? parse<StrictReader>(doc, input.data(), input.size())
+                      : parse<StrictReader>(doc, std::string_view(input));
       };
       auto input = prefix + "}],\"tail\":true}";
       ASSERT_FALSE(read(input)) << n;

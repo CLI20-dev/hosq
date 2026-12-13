@@ -41,12 +41,12 @@ auto bson_document(std::string_view elements) -> std::string {
 }
 
 struct TypedArrays {
-  hosq::Field<"readings", types::Array<types::Int32>> readings;
+  hosq::Field<"readings", types::Vector<types::Int32>> readings;
   hosq::Field<"id", types::Int32> id;
 };
 
 struct WritableArrays {
-  hosq::Field<"readings", types::Array<types::Int32>> readings;
+  hosq::Field<"readings", types::Vector<types::Int32>> readings;
   hosq::Field<"id", types::Int32> id;
 };
 
@@ -124,7 +124,7 @@ TEST(BsonTypedArrays, PreservesFallbackForMixedWidthsAndMalformedKeys) {
 
 TEST(BsonTypedArrays, PreservesBoundedPartialWritesAndStagingCrossings) {
   struct Value {
-    hosq::Field<"a", types::Array<types::Int32>> a;
+    hosq::Field<"a", types::Vector<types::Int32>> a;
   };
 
   Value short_input;
@@ -140,8 +140,8 @@ TEST(BsonTypedArrays, PreservesBoundedPartialWritesAndStagingCrossings) {
                                  bson_element('\x10', "0", little_endian(1))));
 
   struct Values {
-    hosq::Field<"s", types::String> s;
-    hosq::Field<"a", types::Array<types::Int32>> a;
+    hosq::Field<"s", types::OwnedString> s;
+    hosq::Field<"a", types::Vector<types::Int32>> a;
   };
 
   Values data;
@@ -167,8 +167,8 @@ auto int64_array(const std::vector<std::int64_t>& values) -> std::string {
 
 TEST(BsonTypedArrays, Int64WriterKeepsWireWidthAndBoundaries) {
   struct Record {
-    hosq::Field<"s", types::String> s;
-    hosq::Field<"a", types::Array<types::Int64>> a;
+    hosq::Field<"s", types::OwnedString> s;
+    hosq::Field<"a", types::Vector<types::Int64>> a;
   };
 
   constexpr std::array<std::int64_t, 5> extrema{
@@ -205,7 +205,7 @@ TEST(BsonTypedArrays, Int64WriterKeepsWireWidthAndBoundaries) {
 
 TEST(BsonTypedArrays, Int64WriterKeepsPartialOutputAtLimit) {
   struct Record {
-    hosq::Field<"a", types::Array<types::Int64>> a;
+    hosq::Field<"a", types::Vector<types::Int64>> a;
   };
 
   Record data;
@@ -223,7 +223,7 @@ TEST(BsonTypedArrays, Int64WriterKeepsPartialOutputAtLimit) {
 
 TEST(BsonTypedArrays, Int64ReaderChecksMixedWidthsAndCanonicalIndices) {
   struct Record {
-    hosq::Field<"readings", types::Array<types::Int64>> readings;
+    hosq::Field<"readings", types::Vector<types::Int64>> readings;
   };
 
   const auto into_doc = [](std::string_view body) -> auto {
@@ -258,7 +258,7 @@ TEST(BsonTypedArrays, Int64ReaderChecksMixedWidthsAndCanonicalIndices) {
 
 TEST(BsonTypedArrays, DoubleIndexBoundaryPreservesBitsAndRejectsWrongKey) {
   struct Record {
-    hosq::Field<"a", types::Array<types::Float64>> a;
+    hosq::Field<"a", types::Vector<types::Float64>> a;
   };
 
   constexpr std::array<std::uint64_t, 2> bits = {0x8000000000000000ULL,
@@ -287,14 +287,14 @@ TEST(BsonTypedArrays, DoubleIndexBoundaryPreservesBitsAndRejectsWrongKey) {
 
 TEST(BsonTypedArrays, NativeRecordsMatchFallbackAfterStagedPrefix) {
   struct Row {
-    hosq::Field<"name", types::String> name;
+    hosq::Field<"name", types::OwnedString> name;
     hosq::Field<"id", types::Uint64> id;
-    hosq::Field<"values", types::Array<types::Int64>> values;
+    hosq::Field<"values", types::Vector<types::Int64>> values;
   };
 
   struct Document {
     hosq::Field<"rows",
-                types::Array<Elem<scan::object | decode::to<Row> | store::assign,
+                types::Vector<Elem<scan::object | decode::to<Row> | store::assign,
                                   encode::value>>>
         rows;
   };

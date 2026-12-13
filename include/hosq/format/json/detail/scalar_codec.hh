@@ -80,11 +80,14 @@ struct StringSourceCodec {
 };
 
 struct UnescapeStringCodec {
+  static auto plain(std::string_view input) -> bool {
+    return ::hosq::detail::string_codec::copyable_prefix<false>(input) ==
+           input.size();
+  }
+
   template <class Context>
   auto operator()(std::string input, const Context& ctx) const -> std::string {
-    if (::hosq::detail::string_codec::copyable_prefix<false>(input) ==
-        input.size())
-      return input;
+    if (plain(input)) return input;
     std::string output;
     if (!::hosq::detail::string_codec::unescape_json_string(input, output)) {
       ::hosq::detail::report_reader_error(

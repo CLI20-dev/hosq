@@ -11,7 +11,7 @@ struct LineItem {
 };
 
 struct LineItemFields {
-  hosq::Field<"sku", t::String> sku;
+  hosq::Field<"sku", t::OwnedString> sku;
   hosq::Field<"quantity", t::Uint16> quantity;
   hosq::Field<"unit_cents", t::Int64> unit_cents;
 };
@@ -25,9 +25,9 @@ struct Order {
 
 struct OrderFields {
   hosq::Field<"order_number", t::Int64> order_number;
-  hosq::Field<"currency", t::String> currency;
+  hosq::Field<"currency", t::OwnedString> currency;
   hosq::Field<"paid", t::Bool> paid;
-  hosq::Field<"items", t::Array<Object<LineItemFields>>> items;
+  hosq::Field<"items", t::Vector<Object<LineItemFields>>> items;
 };
 
 struct OrderLedger {
@@ -36,8 +36,8 @@ struct OrderLedger {
 };
 
 struct OrderLedgerFields {
-  hosq::Field<"merchant", t::String> merchant;
-  hosq::Field<"orders", t::Array<Object<OrderFields>>> orders;
+  hosq::Field<"merchant", t::OwnedString> merchant;
+  hosq::Field<"orders", t::Vector<Object<OrderFields>>> orders;
 };
 
 }  // namespace hosq_bench::workloads

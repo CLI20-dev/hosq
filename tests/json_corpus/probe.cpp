@@ -13,10 +13,13 @@
 
 namespace {
 
+using StrictReader =
+    hosq::json::Reader<hosq::json::enable<hosq::json::check_duplication>>;
+
 template <class Element>
 auto encode_array(std::string_view input) -> std::optional<std::string> {
-  hosq::types::Array<Element> array;
-  if (hosq::decode_document_into<hosq::json::FastReader<>>(array, input))
+  hosq::types::Vector<Element> array;
+  if (hosq::decode_document_into<StrictReader>(array, input))
     return std::nullopt;
   std::string output;
   hosq::json::CompactWriter writer(output);
@@ -37,8 +40,7 @@ auto main(int argc, char** argv) -> int {
     }
     const std::string input{std::istreambuf_iterator<char>(file), {}};
     hosq::Elem<hosq::decode::dom | hosq::store::assign, hosq::encode::dom> dom;
-    const auto a =
-        hosq::decode_document_into<hosq::json::FastReader<>>(dom, input);
+    const auto a = hosq::decode_document_into<StrictReader>(dom, input);
     const auto name = path.filename().string();
     std::cout << name << '\t' << hosq::to_string(a.code) << '\t';
     if (a.is_ok() && name.starts_with("y_")) {

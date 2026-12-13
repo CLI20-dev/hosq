@@ -97,12 +97,12 @@ void compare_number(std::string_view input, bool resolve_first) {
 TEST(ReaderNumberView, NativeStringMatchesGenericResolution) {
   struct Row {
     hosq::Field<"id", types::Int64> id;
-    hosq::Field<"name", types::String> name;
+    hosq::Field<"name", types::OwnedString> name;
   };
 
   struct OrderedRow {
     hosq::Field<"id", types::Int64> id;
-    hosq::Field<"name", types::String> name;
+    hosq::Field<"name", types::OwnedString> name;
   };
 
   auto check = [](std::string_view input, std::string_view expected,
@@ -165,7 +165,7 @@ template <class Reader>
 void json_binary64_literals() {
   struct Mixed {
     hosq::Field<"ratio", types::Float64> ratio;
-    hosq::Field<"samples", types::Array<t::Float64>> samples;
+    hosq::Field<"samples", types::Vector<t::Float64>> samples;
   };
 
   for (
@@ -206,7 +206,7 @@ void json_binary64_literals() {
 TEST(ReaderNumberView, NestedNumericArraysUseLocalLengths) {
   struct Shape {
     hosq::Field<"id", t::Int64> id;
-    hosq::Field<"points", t::Array<t::Array<t::Float64>>> points;
+    hosq::Field<"points", t::Vector<t::Vector<t::Float64>>> points;
   };
 
   std::string input = R"({"id":7,"points":[[],[1.5, -2], [3)";
@@ -254,7 +254,7 @@ TEST(ReaderNumberView, ShortDecimalUsesBackendRoundingInTypedFields) {
     if (std::fesetround(mode) != 0) continue;
     Row row;
     const auto error = decode_document_into<R>(row, R"({"x":0.1})");
-    Dom<> dom;
+    Dom dom;
     const auto dom_error = hosq::parse<R>(dom, R"({"x":0.1})");
     constexpr std::string_view text = "0.1";
     double expected{};
@@ -269,6 +269,36 @@ TEST(ReaderNumberView, ShortDecimalUsesBackendRoundingInTypedFields) {
   }
 }
 #endif
+
+void compare_projected_double(std::string_view input) {
+  const char* first = input.data();
+  const char* end = first + input.size();
+  const char *a = nullptr, *b = nullptr;
+  double expected{}, actual{};
+  const bool ok =
+      R::try_parse_typed_number<double, true>(first, end, expected, a);
+  const bool projected =
+      ext::json_direct_detail::projected_number<R, double, true>(first, end,
+                                                                 actual, b);
+  ASSERT_EQ(projected, ok) << input;
+  if (!ok) return;
+  EXPECT_EQ(a, b) << input;
+  EXPECT_EQ(actual, expected) << input;
+  EXPECT_EQ(std::signbit(actual), std::signbit(expected)) << input;
+}
+
+TEST(ReaderNumberView, ProjectedFractionWidthsAndTerminators) {
+  for (auto prefix : {"0.", "-0.", "99999999.", "-9999999."}) {
+    for (int n = 0; n <= 9; ++n) {
+      for (auto suffix : {",", "]", " ", "}", "e-2,", "E+2]", "e+", "x", "."}) {
+        const auto number = std::string(prefix) + std::string(n, '9') + suffix;
+        compare_projected_double(number + "12345678901234567890");
+      }
+    }
+  }
+  compare_projected_double("-0.0000000,123456789");
+  compare_projected_double("0.0000001,123456789");
+}
 
 TEST(ReaderNumberView, PreservesValuesErrorsCacheAndPartialWrites) {
   for (std::string_view input : {"0",
@@ -332,7 +362,7 @@ TEST(ReaderNumberView,
                          store::assign,
                      noop_encoder>;
 
-  types::Array<types::Variant<Value>> value;
+  types::Vector<types::Variant<Value>> value;
 
   EXPECT_TRUE(decode_into<R>(value, "[123]").is_ok());
   EXPECT_EQ(std::get<0>(value->at(0)), 123);
@@ -440,6 +470,10 @@ TEST(ReaderNumberView, ScannersDoNotReadIntoGuardPage) {
     }
     std::memset(start, '1', length);
     compare_integer_parser<uint64_t>(std::string_view(start, length));
+    if (length >= 10) {
+      std::memcpy(start, "0.1234567,", 10);
+      compare_projected_double({start, static_cast<std::size_t>(length)});
+    }
   }
   EXPECT_EQ(munmap(memory, page * 2), 0);
 }

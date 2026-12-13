@@ -43,7 +43,7 @@ struct Coordinates {
 
 using UserField = Entry<Key<"user">, User>;
 static_assert(std::same_as<UserField::value_type, Object<User>>);
-static_assert(std::same_as<Entry<t::String, User>::key_type, t::String>);
+static_assert(std::same_as<Entry<t::OwnedString, User>::key_type, t::OwnedString>);
 static_assert(std::same_as<Entry<User, t::Int64>::value_type, t::Int64>);
 static_assert(std::same_as<Entry<User, User>::key_type, Object<User>>);
 static_assert(std::same_as<Entry<User, User>::value_type, Object<User>>);

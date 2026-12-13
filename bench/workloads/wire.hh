@@ -33,7 +33,7 @@ inline auto shuffled(const Json& node, std::mt19937& rng) -> Json {
 
 template <class Writer>
 auto encode_fixture(const Json& source) -> std::string {
-  hosq::Dom<> dom;
+  hosq::Dom dom;
   if (auto error = hosq::parse<hosq::json::Reader<>>(dom, source.dump()))
     throw std::runtime_error(std::string(error.detail));
   std::string out;

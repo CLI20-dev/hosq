@@ -38,7 +38,7 @@ struct Named {
   Entry<Key<"n">, Candidate> value;
 };
 
-using Choices = types::Array<types::Variant<Candidate, types::Int64>>;
+using Choices = types::Vector<types::Variant<Candidate, types::Int64>>;
 
 struct FalsePayload {
   auto operator()(int) const -> bool { return false; }

@@ -40,7 +40,7 @@
     hosq::encode::value&gt;;
 
 <span class="kw">struct</span> <span class="type">Endpoint</span> {
-  hosq::<span class="type">Field</span>&lt;<span class="str">&quot;host&quot;</span>, t::<span class="type">String</span>&gt; host;
+  hosq::<span class="type">Field</span>&lt;<span class="str">&quot;host&quot;</span>, t::<span class="type">OwnedString</span>&gt; host;
   hosq::<span class="type">Field</span>&lt;<span class="str">&quot;port&quot;</span>, <span class="type">Port</span>&gt; port;
 };
 </code></pre></figure><div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
@@ -94,7 +94,7 @@
 <div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
 <thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>decode::array&lt;E&gt;</code><br><code>decode::mapping&lt;K, V&gt;</code></th><td>Apply element schemas to an array or map. Mappings keep entries paired and reject duplicate keys.</td></tr>
+<tr><th scope="row"><code>decode::array&lt;E&gt;</code><br><code>decode::mapping&lt;K, V&gt;</code></th><td>Apply element schemas to an array or map. Mappings keep every pair the reader supplies in order, even if transformed keys compare equal.</td></tr>
 <tr><th scope="row"><code>decode::optional&lt;E&gt;</code></th><td>Read E into optional storage. Missing object members are handled by the enclosing field declaration.</td></tr>
 <tr><th scope="row"><code>decode::variant&lt;A, B, ...&gt;</code></th><td>Try candidate schemas in order and return the first successful alternative.</td></tr>
 <tr><th scope="row"><code>decode::to&lt;T&gt;</code></th><td>Decode a scanned object or array with schema T.</td></tr>
@@ -102,7 +102,7 @@
 <tr><th scope="row"><code>decode::each&lt;KP, VP&gt;</code><br><code>decode::each&lt;KP, VP, N&gt;</code></th><td>Apply key and value pipelines to each map member, using separate key and value storage in <code>hosq::Map</code>.</td></tr>
 <tr><th scope="row"><code>decode::collect&lt;P&gt;</code><br><code>decode::collect&lt;P, N&gt;</code></th><td>Gather result values into a vector, or an array of exactly N elements. A rejected operand propagates its mismatch.</td></tr>
 <tr><th scope="row"><code>decode::collect&lt;KP, VP&gt;</code><br><code>decode::collect&lt;KP, VP, N&gt;</code></th><td>Gather key/value results as pairs in <code>MappingValue</code>, preserving order and duplicates. N requires exactly N pairs.</td></tr>
-<tr><th scope="row"><code>decode::dom</code><br><code>decode::dom_with_depth&lt;N&gt;</code></th><td>Capture a subtree as an owning Dom&lt;&gt;. The default depth limit is 128.</td></tr>
+<tr><th scope="row"><code>decode::dom</code><br><code>decode::dom_with_depth&lt;N&gt;</code></th><td>Capture a subtree as an owning Dom. The default depth limit is 128.</td></tr>
 <tr><th scope="row"><code>decode::skip</code></th><td>Consume the current input value and discard it.</td></tr>
 </tbody>
 </table></div>
