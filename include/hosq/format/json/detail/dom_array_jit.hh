@@ -14,7 +14,8 @@ class DomArrayReaderJit {
   unsigned misses_{};
 
  public:
-  [[gnu::noinline]] void prepare(unsigned width, unsigned count) noexcept {
+  [[gnu::noinline]] void prepare(DomJitBudget& budget, unsigned width,
+                                 unsigned count) noexcept {
     if (!width || width > 15 || count < 8 || count > 4096) return;
     // x0 input, x1 destination nodes, x2 header, x3 length/offset,
     // w4 remaining elements. Reject quotes, escapes, controls and non-ASCII.
@@ -62,7 +63,7 @@ class DomArrayReaderJit {
         0xd2800000u,                            // mov x0, #0x0
         0xd65f03c0u,                            // ret
     };
-    if (page_.publish(image.data(), sizeof(image))) {
+    if (page_.publish(budget, image.data(), sizeof(image))) {
       count_ = count;
       width_ = width;
     }
@@ -98,8 +99,9 @@ class DomArrayReaderJit {
 // Emit a string-array prefix, leaving the final sibling to the ordinary
 // writer. Each node must have the expected link, width and immutable hint.
 class DomArrayWriterJit {
-  // Stick with one width per document to avoid repeated publications
-  // when consecutive arrays use different widths.
+  // Keep the first width's page for the entire write, including across
+  // arrays of other widths. A failed publication is never retried.
+  DomCodePage<DomArrayWriterJit> page_;
   unsigned width_{};
 
  public:
@@ -111,9 +113,19 @@ class DomArrayWriterJit {
                                unsigned width, unsigned count) noexcept
       -> char* {
     if (!width || width > 8 || size < 8 || !count) return nullptr;
-    if (width_ && width_ != width) return nullptr;
-    width_ = width;
-    DomCodePage<DomArrayWriterJit> page;
+    if (!width_) {
+      width_ = width;
+      prepare(width);
+    }
+    if (width_ != width || !page_.get()) return nullptr;
+    using Kernel = char* (*)(char*, const void*, const char*, std::size_t,
+                             std::uint64_t, unsigned);
+    return reinterpret_cast<Kernel>(page_.get())(out, nodes, arena, size - 8,
+                                                 header, count);
+  }
+
+ private:
+  void prepare(unsigned width) noexcept {
     // x0 output, x1 nodes, x2 immutable bytes, x3 last safe offset,
     // x4 expected header, w5 remaining elements.
     const std::array<std::uint32_t, 25> image{
@@ -144,14 +156,8 @@ class DomArrayWriterJit {
         0xd65f03c0u,                        // ret
     };
 
-    if (!page.publish(image.data(), sizeof(image))) {
-      width_ = 9;
-      return nullptr;
-    }
-    using Kernel = char* (*)(char*, const void*, const char*, std::size_t,
-                             std::uint64_t, unsigned);
-    return reinterpret_cast<Kernel>(page.get())(out, nodes, arena, size - 8,
-                                                header, count);
+    DomJitBudget budget;
+    page_.publish(budget, image.data(), sizeof(image));
   }
 };
 

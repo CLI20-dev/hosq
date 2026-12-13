@@ -21,15 +21,26 @@ namespace hosq::json::detail {
 
 // A leaf kernel speculates into spare DOM slots. The reader publishes an
 // entire object only after the kernel has matched and validated every field.
-// Code receives input and output addresses at invocation. Learned key bytes
-// are placed in immediate operands or a literal pool, never in opcodes.
+// The kernel receives the current matcher's data at invocation. Neither
+// observed key/value bytes nor pointers to them enter the cached image.
 
 class DomRowJit {
+  friend class DomObjectJit;
   using U = std::uint32_t;
   using Kernel = char* (*)(const void*, const char*, void*, U, const char*,
                            const void*);
   DomCodePage<DomRowJit> page_;
   unsigned misses_{};
+  // Only the prefix filled by a successful prepare is read. Each field
+  // needs at most two key words, a value spelling and its decoded bits.
+#if defined(__x86_64__)
+  static constexpr auto fixed = DomRowJitX86::constants;
+#else
+  static constexpr std::array fixed{std::bit_cast<std::uint64_t>(1000000.0),
+                                    std::uint64_t{0x4646464646464646}};
+#endif
+  std::array<std::uint64_t, fixed.size() + 4 * 8> data_;
+
   static constexpr unsigned page_bytes = DomCodePage<DomRowJit>::capacity;
 
 #if !defined(__x86_64__)
@@ -41,9 +52,8 @@ class DomRowJit {
     unsigned size{};
     std::array<unsigned, 4 * std::size_t{max_fields} + 4> guards{};
     unsigned guard_count{};
-    std::array<std::uint64_t, 4 * std::size_t{max_fields}> constants{};
-    std::array<unsigned, 4 * std::size_t{max_fields}> constant_references{};
-    unsigned constant_count{};
+    std::uint64_t* data{};
+    unsigned next = fixed.size();
 
     void emit(U op) noexcept { words[size++] = op; }
 
@@ -53,9 +63,8 @@ class DomRowJit {
     }
 
     void literal(std::uint64_t value) noexcept {
-      constants[constant_count] = value;
-      constant_references[constant_count++] = size;
-      emit(0x5800000au);  // ldr x10, pc-relative
+      data[next] = value;
+      emit(0xf94000aau | (next++ << 10));  // ldr x10,[x5,#8*index]
     }
 
     void compare(std::uint64_t value, unsigned length,
@@ -126,16 +135,6 @@ class DomRowJit {
       emit(0xd65f00e0u);  // ret x7
     }
 
-    void finish_literals() noexcept {
-      if ((size & 1) != 0) emit(0);
-      for (unsigned i = 0; i < constant_count; ++i) {
-        const unsigned at = constant_references[i];
-        words[at] |= (size - at) << 5;
-        emit(static_cast<U>(constants[i]));
-        emit(static_cast<U>(constants[i] >> 32));
-      }
-    }
-
     template <std::size_t N>
     auto append(const std::array<U, N>& fragment) noexcept -> unsigned {
       const unsigned offset = size;
@@ -148,7 +147,7 @@ class DomRowJit {
   // Position-independent scalar instruction fragments. The entry uses
   // x0 for the wire cursor, x1 for the last safe start address, x2 for the
   // first key output slot, w3 for its value index, x4 for the input base,
-  // and x5 for the shared constants. The entry saves LR in x7. Each
+  // and x5 for per-kernel data. The entry saves LR in x7. Each
   // fragment returns the separator address or null in x0 and produces
   // a node header in w11 and its 64-bit payload in x14. It preserves x1-x8
   // and x17. All used SIMD registers are caller-saved.
@@ -415,11 +414,11 @@ class DomRowJit {
   // The reader has committed training_rows consecutive fixed-order scalar
   // objects. Each occupies one container and two nodes per field.
   template <class Member, class Node>
-  auto prepare_ordered(const Member* members, unsigned count, unsigned hint,
-                       const Node* last, const char* base,
-                       const char* cursor) noexcept -> bool {
+  auto prepare_ordered(DomJitBudget& budget, const Member* members,
+                       unsigned count, unsigned hint, const Node* last,
+                       const char* base, const char* cursor) noexcept -> bool {
 #if defined(__aarch64__)
-    if (count < 4 || count > 8) return false;
+    if (!budget.attempts || count < 4 || count > 8) return false;
     using Kind = decltype(members->kind);
     std::array<Constant, 8> constants{};
     unsigned varying_strings = 0;
@@ -487,25 +486,25 @@ class DomRowJit {
     }
     // String-heavy variable rows favor the ordinary scanner.
     if (varying_strings * 2 > count) return false;
-    return emit_row(members, count, hint, false, constants.data());
+    return emit_row(budget, members, count, hint, false, constants.data());
 #else
     (void)last;
     (void)base;
     (void)cursor;
-    return prepare(members, count, hint);
+    return prepare(budget, members, count, hint);
 #endif
   }
 
   template <class Member>
-  auto prepare(const Member* members, unsigned count, unsigned string_hint,
-               bool permuted = false) noexcept -> bool {
-    return emit_row(members, count, string_hint, permuted, nullptr);
+  auto prepare(DomJitBudget& budget, const Member* members, unsigned count,
+               unsigned string_hint, bool permuted = false) noexcept -> bool {
+    return emit_row(budget, members, count, string_hint, permuted, nullptr);
   }
 
  private:
   template <class Member>
-  auto emit_row(const Member* members, unsigned count, unsigned string_hint,
-                bool permuted,
+  auto emit_row(DomJitBudget& budget, const Member* members, unsigned count,
+                unsigned string_hint, bool permuted,
                 [[maybe_unused]] const Constant* constants) noexcept -> bool {
     using Kind = decltype(members->kind);
     static_assert(static_cast<unsigned>(Kind::Int64) == 2);
@@ -513,14 +512,14 @@ class DomRowJit {
     static_assert(static_cast<unsigned>(Kind::String) == 5);
 #if !defined(__x86_64__)
     static_assert((8 * 62 + 80 + integer.size() + decimal.size() + init.size() +
-                   string.size() + 8 * std::size_t{8}) *
+                   string.size()) *
                       sizeof(U) <=
                   page_bytes);
 #endif
     const unsigned string_attr =
         static_cast<unsigned>(Kind::String) | (string_hint << 8);
     // Only repeated scalar shapes with enough work to amortize publication.
-    if (count < 4 || count > 8) return false;
+    if (!budget.attempts || count < 4 || count > 8) return false;
     for (unsigned i = 0; i < count; ++i) {
       const auto kind = members[i].kind;
       if (kind != Kind::Int64 && kind != Kind::Uint64 && kind != Kind::Double &&
@@ -530,13 +529,15 @@ class DomRowJit {
       if (members[i].length < 4 || members[i].length > 16u - prepend)
         return false;
     }
+    if (page_.get()) return false;
+    std::copy(fixed.begin(), fixed.end(), data_.begin());
     std::array<U, page_bytes / sizeof(U)> image;
     void* page = image.data();
 #if defined(__x86_64__)
-    const auto code_bytes =
-        DomRowJitX86::emit(page, members, count, string_attr, permuted);
+    const auto code_bytes = DomRowJitX86::emit(page, data_.data(), members,
+                                               count, string_attr, permuted);
 #else
-    Emitter e{.words = static_cast<U*>(page)};
+    Emitter e{.words = static_cast<U*>(page), .data = data_.data()};
     e.emit(0xd503245fu);  // bti c
     e.emit(0xaa1e03e7u);  // mov x7,x30
     e.append(init);
@@ -703,10 +704,9 @@ class DomRowJit {
                                                  : integer_start;
       e.words[calls[i]] = 0x94000000u | (to - calls[i]);
     }
-    e.finish_literals();
     const auto code_bytes = e.size * sizeof(U);
 #endif
-    return page_.publish(page, code_bytes);
+    return page_.publish(budget, page, code_bytes);
   }
 
  public:
@@ -726,11 +726,8 @@ class DomRowJit {
     if (misses_ >= 8 || !limit) return {nullptr, limit};
     using Batch = Progress (*)(const void*, const char*, void*, U, const char*,
                                const void*, U);
-    static constexpr std::array constants{
-        std::bit_cast<std::uint64_t>(1000000.0),
-        std::uint64_t{0x4646464646464646}};
     const auto done = reinterpret_cast<Batch>(page_.get())(
-        wire, safe, nodes, index, base, constants.data(), limit);
+        wire, safe, nodes, index, base, data_.data(), limit);
     misses_ = done.next ? 0 : misses_ + 1;
     return done;
   }
@@ -751,16 +748,9 @@ class DomRowJit {
 #endif
   auto run(const void* wire, const char* safe, void* nodes, U index,
            const char* base) const noexcept -> char* {
-#if defined(__x86_64__)
-    const auto& constants = DomRowJitX86::constants;
-#else
-    static constexpr auto million = std::bit_cast<std::uint64_t>(1000000.0);
-    static constexpr std::array constants{million,
-                                          std::uint64_t{0x4646464646464646}};
-#endif
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     return reinterpret_cast<Kernel>(page_.get())(wire, safe, nodes, index, base,
-                                                 constants.data());
+                                                 data_.data());
   }
 };
 
