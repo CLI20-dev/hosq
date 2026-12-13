@@ -5650,10 +5650,129 @@ struct DirectJsonDomParser {
     return run_loop<Pretty, StringScan::Direct>(cur_io, root_is_object, nullptr);
   }
 
+  static constexpr std::size_t kStackCap = 128;
+
+  // Only the owned, UTF-8 indexed loop keeps a document-local cache.
+  // Nodes refer to the original wire bytes until the DOM is published.
+  // Store indices so growing the node slab cannot invalidate an entry.
+  struct RepeatedObjects {
+    static constexpr unsigned kMinBytes = 128;
+    static constexpr unsigned kMissLimit = 64;
+
+    struct Entry {
+      std::uint32_t pos, bytes, root, count, depth;
+    };
+
+    Entry entries[128]{};
+    std::uint32_t starts[kStackCap];
+    std::uint32_t misses[kStackCap]{};
+    std::size_t budget;
+
+    explicit RepeatedObjects(std::size_t size) : budget(4 * size) {}
+
+    // Samples only select a candidate. Always verify the entire object.
+    auto slot(const char* p, unsigned depth) noexcept -> Entry& {
+      std::uint64_t a, b;
+      std::memcpy(&a, p + 12, 8);
+      std::memcpy(&b, p + 48, 8);
+      return entries[((a ^ b ^ depth) * 0x9e3779b185ebca87ULL) >> 57];
+    }
+
+    void remember(const char* base, std::uint32_t end, unsigned depth,
+                  std::uint32_t root, std::uint32_t count) noexcept {
+      const auto pos = starts[depth];
+      if (misses[depth] < kMissLimit && end - pos >= kMinBytes)
+        slot(base + pos, depth) = {pos, end - pos, root, count, depth};
+    }
+
+    static HOSQ_ALWAYS_INLINE void relocate(Node* nodes, std::uint32_t out,
+                                            const Entry& old,
+                                            std::uint32_t byte_delta) noexcept {
+      // Source and destination are disjoint. Relocate siblings, string
+      // offsets and first-child indices, preserving numeric payloads,
+      // null links and relative tail distances. Deferred strings point
+      // to their own copy of the wire bytes.
+      const auto node_delta = out - old.root;
+
+      unsigned i = 0;
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+      static_assert(sizeof(Node) == 16 && offsetof(Node, kind) == 0 &&
+                    offsetof(Node, next_sibling) == 4 &&
+                    offsetof(Node, index) == 12);
+      for (; i + 4 <= old.count; i += 4) {
+        std::uint32_t words[16];
+        std::memcpy(words, nodes + old.root + i, sizeof(words));
+        auto x = vld4q_u32(words);
+        auto kind = vandq_u32(x.val[0], vdupq_n_u32(255));
+        auto str =
+            vceqq_u32(kind, vdupq_n_u32(static_cast<unsigned>(DomKind::String)));
+        auto group = vorrq_u32(
+            vceqq_u32(kind, vdupq_n_u32(static_cast<unsigned>(DomKind::Array))),
+            vceqq_u32(kind,
+                      vdupq_n_u32(static_cast<unsigned>(DomKind::Object))));
+        auto move = vbslq_u32(str, vdupq_n_u32(byte_delta),
+                              vandq_u32(group, vdupq_n_u32(node_delta)));
+        x.val[3] = vaddq_u32(
+            x.val[3], vbicq_u32(move, vceqq_u32(x.val[3], vdupq_n_u32(kNone))));
+        x.val[1] = vaddq_u32(x.val[1],
+                             vbicq_u32(vdupq_n_u32(node_delta),
+                                       vceqq_u32(x.val[1], vdupq_n_u32(kNone))));
+        vst4q_u32(words, x);
+        std::memcpy(nodes + out + i, words, sizeof(words));
+      }
+#endif
+      for (; i < old.count; ++i) {
+        auto n = nodes[old.root + i];
+        if (n.next_sibling != kNone) n.next_sibling += node_delta;
+        if (n.kind == DomKind::String) n.index += byte_delta;
+        if ((n.kind == DomKind::Array || n.kind == DomKind::Object) && n.count)
+          n.index += node_delta;
+        nodes[out + i] = n;
+      }
+
+      // The original may have ended its parent. This parent will clear
+      // the link when it closes if this copy is also its last child.
+      nodes[out].next_sibling = out + old.count;
+    }
+
+    HOSQ_ALWAYS_INLINE auto try_copy(const char* base, const char* end,
+                                     char*& cur, unsigned depth, Node* nodes,
+                                     std::uint32_t& out,
+                                     std::uint32_t capacity) noexcept -> bool {
+      if (misses[depth] >= kMissLimit || end - cur < kMinBytes) return false;
+      ++misses[depth];
+      const auto& old = slot(cur, depth);
+      // Only closed objects at this depth have the same remaining depth
+      // limit. Depth zero is never probed and marks an unused entry.
+      if (old.depth != depth || end - cur < old.bytes ||
+          capacity - out < old.count || budget < old.bytes)
+        return false;
+      const char* src = base + old.pos;
+      if (std::memcmp(src + old.bytes - 8, cur + old.bytes - 8, 8) != 0)
+        return false;
+      // Bound the total full comparisons even for nested common prefixes.
+      budget -= old.bytes;
+      if (std::memcmp(src, cur, old.bytes) != 0) return false;
+      misses[depth] = 0;
+      relocate(nodes, out, old,
+               static_cast<std::uint32_t>(cur - base) - old.pos);
+      out += old.count;
+      cur += old.bytes;
+      return true;
+    }
+  };
+
   template <bool Pretty, StringScan Scan>
   auto run_loop(char*& cur_io, bool root_is_object,
                 [[maybe_unused]] const std::uint64_t* string_index) -> bool {
     constexpr bool dense = Scan == StringScan::ValidatedIndex;
+    struct Empty {};
+    [[maybe_unused]] auto repeated = [&] {
+      if constexpr (dense)
+        return RepeatedObjects(static_cast<std::size_t>(end - base));
+      else
+        return Empty{};
+    }();
     auto skip = [&](char* p, bool before_key = false)
                     HOSQ_ALWAYS_INLINE_ATTR -> char* {
       if constexpr (Pretty) {
@@ -5687,7 +5806,6 @@ struct DirectJsonDomParser {
         return skip_slow(p);
       return p;
     };
-    constexpr std::size_t kStackCap = 128;
     const std::size_t depth_limit = std::min(max_depth, kStackCap);
     // Initialize frames on descent and key slots on insertion. Clearing all
     // 128 frames here writes 8 KiB even for a single scalar member.
@@ -6207,9 +6325,20 @@ struct DirectJsonDomParser {
             }
           }
         } else if (c == '{' || c == '[') {
-          if (c != '[' || sp + 1 >= depth_limit ||
-              !read_short_decimal_array(cur, nodes, node_count_local, capacity))
+          if (c == '{') {
+            if constexpr (dense) {
+              if (sp + 1 >= depth_limit ||
+                  !repeated.try_copy(base, end, cur, sp + 1, nodes,
+                                     node_count_local, capacity))
+                return Step::Descend;
+            } else {
+              return Step::Descend;
+            }
+          } else if (sp + 1 >= depth_limit ||
+                     !read_short_decimal_array(cur, nodes, node_count_local,
+                                               capacity)) {
             return Step::Descend;
+          }
         } else if (c == 't') {
           if (!has_bytes(cur, 4) || std::memcmp(cur, "true", 4) != 0)
             return Step::Invalid;
@@ -6245,6 +6374,8 @@ struct DirectJsonDomParser {
       if (step == Step::Descend) {
         if (sp + 1 >= depth_limit) [[unlikely]]
           return false;
+        if constexpr (dense)
+          repeated.starts[sp + 1] = static_cast<std::uint32_t>(cur - base);
         auto& parent = stack[sp++];
         parent.container_idx = cur_ctn;
         parent.last_idx = cur_last;
@@ -6270,6 +6401,11 @@ struct DirectJsonDomParser {
         container.count = cur_count;
         container.set_children(cur_count == 0 ? kNone : cur_ctn + 1, cur_last);
         container.next_sibling = node_count_local;
+        if constexpr (dense) {
+          if (sp && cur_is_obj)
+            repeated.remember(base, static_cast<std::uint32_t>(cur - base), sp,
+                              cur_ctn, node_count_local - cur_ctn);
+        }
         if (sp == 0) {
           node_count = node_count_local;
           cur_io = cur;
