@@ -1,5 +1,10 @@
 # Read and write benchmarks
 
+The standalone typed readers return independently owned structures. Their
+schemas use `OwnedString` and `Vector` to preserve that measurement. Report
+`Document<T>` view timings separately and specify whether input preparation
+is timed. Keep the document alive through validation and encoding.
+
 The primary suite compares five independently typed, deterministic documents.
 The [schema headers](workloads/) define each Glaze model and its HOSQ fields.
 Each document has a checked-in input under `read/<format>/<case>/` for all seven formats.
@@ -30,6 +35,28 @@ synthetic experiments separate to avoid counting a document multiple times.
 For each case divide median yyjson time by median HOSQ time, so a ratio above
 one favors HOSQ. Use the unweighted geometric mean of these ratios within
 each group and identify whether the JIT was enabled.
+
+### JSON write buffer placement
+
+Keep the fresh-output timings above as the API comparison. To check how much
+the allocator's choice of address affects the result, build the optional
+`json_write_layout` target in the configured benchmark build directory.
+
+```sh
+cmake --build build/bench --target json_write_layout
+build/bench/json_write_layout > layout.csv
+```
+
+The diagnostic prepares ordinary owning DOMs for `long-unicode` and
+`long-ascii`. HOSQ appends to a reserved string and yyjson uses a pool in
+the same storage. Both start writing at the same byte for each offset from
+a 16 KiB boundary. The input arenas and node layouts remain library-specific.
+The runner checks each output against that writer's fresh output outside
+timing. Each of four rounds reverses the previous traversal and writer order.
+
+Compare the median CPU time per write across all 32 samples per document
+and writer. Also inspect the median at each of the eight offsets to spot
+placement sensitivity. Keep these results separate from fresh writes.
 
 ### Short stop codes
 
