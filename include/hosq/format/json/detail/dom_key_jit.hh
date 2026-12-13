@@ -54,7 +54,7 @@ class DomKeyJit {
   __attribute__((no_sanitize("function")))
 #endif
   [[nodiscard]] auto match(const char* key) const noexcept -> unsigned {
-    if (!direct_) return kernel_(key);
+    if (!direct_) return kernel_(key, fields_.data());
     const auto& entry = table_[index(key, first_, second_)];
     // The reader guarantees 17 readable bytes even for an unknown spelling.
     std::array<std::uint64_t, 2> input;
@@ -115,7 +115,8 @@ class DomKeyJit {
     return direct_ || kernel_ != nullptr;
   }
 
-  [[gnu::noinline]] void publish() noexcept {
+  [[gnu::noinline]] void publish(DomJitBudget& budget) noexcept {
+    if (!budget.attempts || ready()) return;
     static_assert(Emitter::max_entry_bytes +
                       max_active * Emitter::max_field_bytes <=
                   page_bytes);
@@ -149,13 +150,14 @@ class DomKeyJit {
     Emitter emitter{.words = image.data()};
     emitter.entry();
     const bool shared = common && active > 1;
-    if (shared) emitter.prefix(fields_[ids[0]]);
+    if (shared) emitter.prefix(ids[0]);
     for (unsigned j = 0; j < active; ++j) {
       const auto i = ids[j];
       emitter.field(fields_[i], i, shared);
     }
     emitter.miss();
-    if (!page_.publish(image.data(), emitter.used * sizeof(Emitter::Word)))
+    if (!page_.publish(budget, image.data(),
+                       emitter.used * sizeof(Emitter::Word)))
       return;
     // POSIX native code entry, using the platform's instruction ABI.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
@@ -163,7 +165,7 @@ class DomKeyJit {
   }
 
  private:
-  using kernel_type = unsigned (*)(const char*);
+  using kernel_type = unsigned (*)(const char*, const Field*);
   static constexpr unsigned threshold = 4;
   static constexpr unsigned max_active = 16;
   static constexpr std::size_t page_bytes = DomCodePage<DomKeyJit>::capacity;
@@ -220,18 +222,22 @@ class DomKeyJit {
   }
 
   // Emit overlapping four-byte comparisons, including the final quote and
-  // colon. Key bytes occur only in immediates. Branch offsets depend
-  // exclusively on the number of instructions emitted.
+  // colon. The second argument points at this matcher's observed fields.
+  // Only field indices, lengths and offsets enter the instruction image.
   struct Emitter {
 #if defined(__x86_64__)
     using Word = std::uint8_t;
-    static constexpr unsigned max_entry_bytes = 4 + 2 + 5 + 2 + 3 + 3;
-    static constexpr unsigned max_field_bytes = 4 * 9 + 6;
+    static constexpr unsigned max_entry_bytes = 4 + 2 + 6 + 2 + 3 + 3;
+    static constexpr unsigned max_field_bytes = 4 * (3 + 6 + 2) + 6;
 #else
     using Word = std::uint32_t;
     static constexpr unsigned max_entry_bytes = 10 * sizeof(Word);
     static constexpr unsigned max_field_bytes = (4 * 5 + 2) * sizeof(Word);
 #endif
+    static constexpr auto displacement(unsigned slot) noexcept -> unsigned {
+      return static_cast<unsigned>(slot * sizeof(Field) + offsetof(Field, wire));
+    }
+
     Word* words{};
     unsigned used = 0;
 
@@ -254,11 +260,10 @@ class DomKeyJit {
       put(0xc3);  // ret
     }
 
-    void prefix(const Field& spec) noexcept {
-      std::uint32_t value;
-      std::memcpy(&value, spec.wire.data(), sizeof(value));
-      put(0x3d);  // cmp eax,imm32
-      immediate(value);
+    void prefix(unsigned slot) noexcept {
+      put(0x3b);  // cmp eax,[rsi+disp32]
+      put(0x86);
+      immediate(displacement(slot));
       put(0x74);  // je past the miss return
       put(3);
       miss();
@@ -269,16 +274,14 @@ class DomKeyJit {
       unsigned count = 0;
       for (unsigned offset = shared ? 4 : 0;; offset += 4) {
         offset = std::min(offset, spec.size - 4);
-        std::uint32_t value{};
-        std::memcpy(&value, spec.wire.data() + offset, sizeof(value));
-        if (offset == 0) {
-          put(0x3d);  // cmp eax,imm32
-        } else {
-          put(0x81);  // cmp dword ptr [rdi+offset],imm32
-          put(0x7f);
+        if (offset) {
+          put(0x8b);  // mov ecx,[rdi+offset]
+          put(0x4f);
           put(static_cast<Word>(offset));
         }
-        immediate(value);
+        put(0x3b);  // cmp eax/ecx,[rsi+disp32]
+        put(offset ? 0x8e : 0x86);
+        immediate(displacement(slot) + offset);
         put(0x75);  // jne next field
         branches[count++] = used;
         put(0);
@@ -304,11 +307,9 @@ class DomKeyJit {
       put(0xd65f03c0u);  // ret
     }
 
-    void prefix(const Field& spec) noexcept {
-      std::uint32_t value;
-      std::memcpy(&value, spec.wire.data(), sizeof(value));
-      put(0x52800002u | ((value & 0xffffu) << 5));  // movz w2,lo
-      put(0x72a00002u | ((value >> 16) << 5));      // movk w2,hi,lsl #16
+    void prefix(unsigned slot) noexcept {
+      static_assert(sizeof(Field) % 4 == 0 && offsetof(Field, wire) == 0);
+      put(0xb9400022u | ((displacement(slot) / 4) << 10));  // ldr w2,[x1,#disp]
       put(0x6b02007fu);                             // cmp w3,w2
       put(0x54000060u);                             // b.eq past the miss return
       miss();
@@ -319,13 +320,15 @@ class DomKeyJit {
       unsigned count = 0;
       for (unsigned offset = shared ? 4 : 0;; offset += 4) {
         offset = std::min(offset, spec.size - 4);
-        std::uint32_t value{};
-        std::memcpy(&value, spec.wire.data() + offset, sizeof(value));
-        if (offset != 0)
-          put(0xb8400001u | (offset << 12));           // ldur w1,[x0,#offset]
-        put(0x52800002u | ((value & 0xffffu) << 5));   // movz w2,lo
-        put(0x72a00002u | ((value >> 16) << 5));       // movk w2,hi,lsl #16
-        put(offset == 0 ? 0x6b02007fu : 0x6b02003fu);  // cmp w3/w1,w2
+        if (offset) put(0xb8400004u | (offset << 12));  // ldur w4,[x0,#offset]
+        const auto disp = displacement(slot) + offset;
+        if (disp % 4 == 0) {
+          put(0xb9400022u | ((disp / 4) << 10));  // ldr w2,[x1,#disp]
+        } else {
+          put(0x91000022u | (disp << 10));  // add x2,x1,#disp
+          put(0xb9400042u);                 // ldr w2,[x2]
+        }
+        put(offset == 0 ? 0x6b02007fu : 0x6b02009fu);  // cmp w3/w4,w2
         branches[count++] = used;
         put(0);
         if (offset + 4 == spec.size) break;
