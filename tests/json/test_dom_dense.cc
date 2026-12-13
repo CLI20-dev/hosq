@@ -275,4 +275,69 @@ TEST(JsonDomDense, BorrowedSmallRootCloser) {
   }
 }
 
+TEST(JsonDomDense, UnindexedUtf8AndEscapedPairs) {
+  using namespace hosq;
+  for (int i = 0; i < 64; ++i) {
+    const auto gap = std::string(i, 'x');
+    const auto tail = std::string(140, 'y');
+    const auto start = R"(["雪\")" + gap;
+    auto input = start + R"(𐀀\\中\"\uD83D\uDE00)" + tail + R"(",1])";
+    Dom doc;
+    ASSERT_FALSE(parse<NoJitReader>(doc, std::string_view(input))) << i;
+    EXPECT_EQ(doc[0].as<DomKind::String>(), "雪\"" + gap + "𐀀\\中\"😀" + tail);
+    EXPECT_EQ(doc[1].as<DomKind::Int64>(), 1);
+    for (auto invalid : {"\xf0\x90\x80", "\xed\xa0\x80", "\x01", "\\q"}) {
+      auto bad = start + invalid + tail + "\"]";
+      Dom owned, borrowed;
+      auto a = parse<NoJitReader>(owned, std::string_view(bad));
+      auto b = parse<NoJitReader>(borrowed, bad.data(), bad.size());
+      ASSERT_TRUE(a) << i;
+      EXPECT_EQ(a.code, b.code);
+      EXPECT_EQ(a.offset, b.offset);
+      EXPECT_EQ(a.path, b.path);
+    }
+  }
+}
+
+TEST(JsonDomDense, IndentedStringMapFallback) {
+  using namespace hosq;
+  std::string head = "{\n";
+  for (int i = 0; i < 48; ++i) {
+    head += "  \"k" + std::to_string(i) + "\": \"日本語\",\n";
+  }
+  Dom doc;
+  auto input = head + R"(  "last": "終"})";
+  ASSERT_FALSE(parse<StrictReader>(doc, std::string_view(input)));
+  EXPECT_EQ(doc["k47"].as<DomKind::String>(), "日本語");
+  EXPECT_EQ(doc["last"].as<DomKind::String>(), "終");
+  auto duplicate = head + R"(  "\u006b0": "終"})";
+  EXPECT_EQ(parse<StrictReader>(doc, std::string_view(duplicate)).code,
+            ErrorCode::duplicate_member);
+  auto invalid = head + "  \"last\": \"\xe8\x80x\"}";
+  EXPECT_TRUE(parse<NoJitReader>(doc, std::string_view(invalid)));
+}
+
+TEST(JsonDomDense, LongFractionsAndDecimalRunFallback) {
+  using namespace hosq;
+  const auto head = std::string("[\n  1.125,\n  -123.456789,\n  ");
+  auto input = head + R"([0.9007199254740991,0.9007199254740992,
+    0.9007199254740993,-0.0000009007199254740992,0.00000009007199254740992],
+    false, 42])";
+  Dom doc;
+  ASSERT_FALSE(parse<NoJitReader>(doc, std::string_view(input)));
+  EXPECT_EQ(doc[0].as<DomKind::Double>(), 1.125);
+  EXPECT_EQ(doc[1].as<DomKind::Double>(), -123.456789);
+  EXPECT_EQ(doc[2][0].as<DomKind::Double>(), 0.9007199254740991);
+  EXPECT_EQ(doc[2][1].as<DomKind::Double>(), 0.9007199254740992);
+  EXPECT_EQ(doc[2][2].as<DomKind::Double>(), 0.9007199254740993);
+  EXPECT_EQ(doc[2][3].as<DomKind::Double>(), -0.0000009007199254740992);
+  EXPECT_EQ(doc[2][4].as<DomKind::Double>(), 0.00000009007199254740992);
+  EXPECT_EQ(doc[3].as<DomKind::Bool>(), false);
+  EXPECT_EQ(doc[4].as<DomKind::Int64>(), 42);
+  for (auto suffix : {"]", "0.5,]", "1.0e-]", "\v1.0]", "-123.456789"}) {
+    auto bad = head + suffix;
+    EXPECT_TRUE(parse<NoJitReader>(doc, std::string_view(bad))) << suffix;
+  }
+}
+
 }  // namespace

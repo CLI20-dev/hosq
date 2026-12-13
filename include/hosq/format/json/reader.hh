@@ -3685,6 +3685,101 @@ inline auto inspect_escape(const char* p, const char* end,
 }
 #endif
 
+#if HOSQ_X86_AVX2_AVAILABLE
+HOSQ_TARGET_AVX2 inline auto stop_bits(__m256i x) noexcept -> std::uint32_t {
+  const auto table = _mm256_broadcastsi128_si256(
+      _mm_setr_epi8(0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 92, 0, 0, 127));
+  const auto special = _mm256_or_si256(
+      _mm256_cmpeq_epi8(x, _mm256_shuffle_epi8(table, x)),
+      _mm256_cmpeq_epi8(x, _mm256_min_epu8(x, _mm256_set1_epi8(31))));
+  return static_cast<std::uint32_t>(_mm256_movemask_epi8(special));
+}
+
+HOSQ_TARGET_AVX2 inline auto check_chunk(const char* p, __m256i x) noexcept
+    -> __m256i {
+  using namespace ::hosq::detail::x86_avx2;
+  constexpr auto t = ::hosq::detail::utf8_pair_tables();
+  return utf8_check_block(x, load32(p - 1), load32(p - 2), load32(p - 3),
+                          _mm256_broadcastsi128_si256(load16(t[0].data())),
+                          _mm256_broadcastsi128_si256(load16(t[1].data())),
+                          _mm256_broadcastsi128_si256(load16(t[2].data())),
+                          _mm256_set1_epi8(15), _mm256_set1_epi8(-128));
+}
+
+// Resume at the start of a code point that crosses the last full vector.
+inline auto complete_prefix(const char* p) noexcept -> const char* {
+  if (static_cast<unsigned char>(p[-1]) >= 0xc0) return p - 1;
+  if (static_cast<unsigned char>(p[-2]) >= 0xe0) return p - 2;
+  if (static_cast<unsigned char>(p[-3]) >= 0xf0) return p - 3;
+  return p;
+}
+
+// The caller starts at a character boundary and supplies at least 32 bytes.
+// No preceding input is needed for the first UTF-8 check.
+[[gnu::noinline]] HOSQ_TARGET_AVX2 inline auto scan_text(
+    const char* p, const char* end, std::size_t& saved) noexcept -> const char* {
+  using namespace ::hosq::detail::x86_avx2;
+  auto x = load32(p);
+  if (!stop_bits(x)) {
+    if (end - p < 128) return p;
+    alignas(32) char head[64]{};
+    std::memcpy(head + 32, p, 32);
+    auto error = check_chunk(head + 32, x);
+    p += 32;
+    while (end - p >= 32) {
+      x = load32(p);
+      if (stop_bits(x)) break;
+      error = _mm256_or_si256(error, check_chunk(p, x));
+      p += 32;
+    }
+    if (!_mm256_testz_si256(error, error)) return nullptr;
+    return complete_prefix(p);
+  }
+  // Only escaped quotes and pairs of backslashes are handled here. Leave
+  // other escapes, longer runs and ambiguous boundaries to inspect_string.
+  auto prev = _mm256_setzero_si256();
+  const auto* start = p;
+  constexpr auto t = ::hosq::detail::utf8_pair_tables();
+  do {
+    x = load32(p);
+    const auto joins = _mm256_permute2x128_si256(prev, x, 0x21);
+    const auto bad = utf8_check_block(
+        x, _mm256_alignr_epi8(x, joins, 15), _mm256_alignr_epi8(x, joins, 14),
+        _mm256_alignr_epi8(x, joins, 13),
+        _mm256_broadcastsi128_si256(load16(t[0].data())),
+        _mm256_broadcastsi128_si256(load16(t[1].data())),
+        _mm256_broadcastsi128_si256(load16(t[2].data())), _mm256_set1_epi8(15),
+        _mm256_set1_epi8(-128));
+    const auto ctrl = _mm256_or_si256(
+        _mm256_cmpeq_epi8(x, _mm256_min_epu8(x, _mm256_set1_epi8(31))),
+        _mm256_cmpeq_epi8(x, _mm256_set1_epi8(127)));
+    const auto slash = static_cast<unsigned>(
+        _mm256_movemask_epi8(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('\\'))));
+    const auto quote = static_cast<unsigned>(
+        _mm256_movemask_epi8(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('"'))));
+    const auto pairs = slash & (slash << 1);
+    const auto leads = slash ^ pairs;
+    const auto closing = quote & ~(leads << 1);
+    const auto errors = _mm256_or_si256(bad, ctrl);
+    if (!_mm256_testz_si256(errors, errors) || (pairs & (pairs << 1)) ||
+        ((leads << 1) & ~(slash | quote)))
+      break;
+    if (closing) {
+      saved += std::popcount(leads & ((closing & -closing) - 1));
+      return p + std::countr_zero(closing);
+    }
+    saved += std::popcount(leads);
+    if (leads >> 31) {
+      --saved;
+      return p + 31;
+    }
+    p += 32;
+    prev = x;
+  } while (end - p >= 32);
+  return p == start ? p : complete_prefix(p);
+}
+#endif
+
 // A bounded scan counts decoded bytes without constructing the string.
 // All SIMD loads are limited to the caller's span, including its last byte.
 inline auto inspect_string(const char* body, const char* p, const char* end,
@@ -3755,6 +3850,16 @@ inline auto inspect_string(const char* body, const char* p, const char* end,
         p += 16;
       }
       if (p == end) return nullptr;
+#elif HOSQ_X86_AVX2_AVAILABLE
+      if (end - p >= 32 && ::hosq::detail::cpu_supports_avx2()) {
+        const auto* q = scan_text(p, end, saved);
+        if (!q) return nullptr;
+        if (saved) hint = ::hosq::detail::kDomDeferredString;
+        if (q != p) {
+          p = q;
+          continue;
+        }
+      }
 #endif
       const auto c = static_cast<unsigned char>(*p);
       if (c < 0x80) continue;
@@ -4026,9 +4131,9 @@ struct DirectJsonDomParser {
     std::uint32_t count;
   };
 
-  static constexpr std::array<double, 16> kPow10 = {
-      1e0, 1e1, 1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
-      1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+  static constexpr std::array<double, 23> kPow10 = {
+      1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+      1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
   };
 
   struct NodeSlab {
@@ -4198,6 +4303,15 @@ struct DirectJsonDomParser {
       ++p;
     }
     if (peek(p) == 'e' || peek(p) == 'E') return false;
+    // Both operands are exact in binary64 through 10^22 (5^22 fits in
+    // 53 bits). The reader checks round-to-nearest before entering here.
+    const auto places = static_cast<std::size_t>(p - first);
+    if (places < kPow10.size() &&
+        sig <= (std::uint64_t{1} << std::numeric_limits<double>::digits)) {
+      const double magnitude = static_cast<double>(sig) / kPow10[places];
+      value = negative ? -magnitude : magnitude;
+      return true;
+    }
     const auto rounded =
         fast_float::compute_float<fast_float::binary_format<double>>(first - p,
                                                                      sig);
@@ -4280,6 +4394,28 @@ struct DirectJsonDomParser {
                 .next_sibling = next};
     node.set_bits(std::bit_cast<std::uint64_t>(value));
     return true;
+  }
+
+  // Return the delimiter of the last complete number. A type mismatch or
+  // a full slab leaves the next element to the regular array loop.
+  struct DecimalRun {
+    char* stop;
+    std::uint32_t size;
+  };
+
+  [[gnu::noinline]] auto read_decimal_run(char* p, Node* nodes,
+                                          std::uint32_t pos,
+                                          std::uint32_t capacity) const noexcept
+      -> DecimalRun {
+    const auto first = pos;
+    char* stop = p;
+    while (pos < capacity && read_short_decimal(p, nodes[pos], pos + 1)) {
+      ++pos;
+      stop = p;
+      if (*p == ']') break;
+      p = skip_ws_ptr(p + 1);
+    }
+    return {stop, pos - first};
   }
 
   // Decode a complete pair into locals. Leave the cursor and the slab
@@ -4747,39 +4883,62 @@ struct DirectJsonDomParser {
       elem_kind = kind;
     }
     const std::uint32_t first = pos;
-    for (;;) {
-      if (pos >= capacity) [[unlikely]] {
-        const auto slab = grow_nodes_slab(pos);
-        nodes = slab.nodes;
-        capacity = slab.capacity;
+    auto read_many = [&]<DomKind K>() HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      for (;;) {
+        if (pos >= capacity) [[unlikely]] {
+          const auto slab = grow_nodes_slab(pos);
+          nodes = slab.nodes;
+          capacity = slab.capacity;
+        }
+        const std::uint32_t idx = pos;
+        bool ok = false;
+        if constexpr (K == DomKind::Int64 || K == DomKind::Uint64) {
+          ok = record_integer(p, nodes[idx], idx + 1);
+        } else if constexpr (K == DomKind::Double) {
+          ok = record_double(p, nodes[idx], idx + 1);
+        } else if constexpr (K == DomKind::String) {
+          ok = record_string<true>(p, nodes[idx], idx + 1);
+        } else {
+          return false;
+        }
+        if (!ok) return false;
+        ++pos;
+        if (peek(p) == ',') {
+          ++p;
+          if (static_cast<unsigned char>(peek(p)) <= 0x20) p = skip_ws_ptr(p);
+          continue;
+        }
+        if (static_cast<unsigned char>(peek(p)) <= 0x20) {
+          p = skip_ws_ptr(p);
+          if (peek(p) == ',') {
+            p = skip_ws_ptr(p + 1);
+            continue;
+          }
+        }
+        return peek(p) == ']';
       }
-      const std::uint32_t idx = pos;
-      bool ok = false;
-      if (kind == DomKind::Int64 || kind == DomKind::Uint64) {
-        ok = record_integer(p, nodes[idx], idx + 1);
-      } else if (kind == DomKind::Double) {
-        ok = record_double(p, nodes[idx], idx + 1);
-      } else if (kind == DomKind::String) {
-        ok = record_string<true>(p, nodes[idx], idx + 1);
-      } else {
+    };
+    switch (kind) {
+      case DomKind::Int64:
+      case DomKind::Uint64:
+        if (!read_many.template operator()<DomKind::Int64>()) return false;
+        break;
+      case DomKind::Double:
+        if (!read_many.template operator()<DomKind::Double>()) return false;
+        break;
+      case DomKind::String:
+        if (!read_many.template operator()<DomKind::String>()) return false;
+        break;
+      default:
         return false;
-      }
-      if (!ok) return false;
-      ++pos;
-      p = skip_ws_ptr(p);
-      if (peek(p) == ',') {
-        p = skip_ws_ptr(p + 1);
-        continue;
-      }
-      if (peek(p) != ']') return false;
-      nodes[pos - 1].next_sibling = kNone;
-      nodes[arr_idx] = Node{
-          .kind = DomKind::Array, .next_sibling = pos, .count = pos - first};
-      nodes[arr_idx].set_children(first, pos - 1);
-      wire = p + 1;
-      output_pos = pos;
-      return true;
     }
+    nodes[pos - 1].next_sibling = kNone;
+    nodes[arr_idx] =
+        Node{.kind = DomKind::Array, .next_sibling = pos, .count = pos - first};
+    nodes[arr_idx].set_children(first, pos - 1);
+    wire = p + 1;
+    output_pos = pos;
+    return true;
   }
 
   // Share the value decoder between ordered and permuted record loops.
@@ -4826,13 +4985,19 @@ struct DirectJsonDomParser {
     const auto next = pos;
     if (peek(wire) == 'n')
       return record_literal(wire, value, next, DomKind::Null);
-    if (member.kind == DomKind::String) return record_string(wire, value, next);
-    if (member.kind == DomKind::Double)
-      return record_double(wire, value, next);
-    if (member.kind == DomKind::Int64 || member.kind == DomKind::Uint64)
-      return record_integer(wire, value, next);
-    if (member.kind == DomKind::Bool)
-      return record_literal(wire, value, next, DomKind::Bool);
+    switch (member.kind) {
+      case DomKind::String:
+        return record_string(wire, value, next);
+      case DomKind::Double:
+        return record_double(wire, value, next);
+      case DomKind::Int64:
+      case DomKind::Uint64:
+        return record_integer(wire, value, next);
+      case DomKind::Bool:
+        return record_literal(wire, value, next, DomKind::Bool);
+      default:
+        break;
+    }
     // A template null can learn its first non-null scalar type.
     if (peek(wire) == '"') {
       if (!record_string(wire, value, next)) return false;
@@ -5619,7 +5784,8 @@ struct DirectJsonDomParser {
     return rows;
   }
 
-#if defined(__ARM_NEON) && defined(__AARCH64EL__)
+#if (defined(__ARM_NEON) && defined(__AARCH64EL__)) || \
+    (defined(__SSE2__) && defined(__x86_64__))
   // Plain ASCII or a short run of ordinary three-byte UTF-8 sequences.
   // All other spellings use the regular string decoder.
   static auto plain_map_value(const char* value, unsigned length,
@@ -5634,6 +5800,7 @@ struct DirectJsonDomParser {
     // Right-align whole triples at the closing quote. E1..EC take any two
     // continuation bytes; all other leads use the regular UTF-8 validator.
     if (value + length - base < 16 || length % 3 != 0) return false;
+#if defined(__ARM_NEON) && defined(__AARCH64EL__)
     const auto v = vld1q_u8(::hosq::detail::byte_data(value + length - 16));
     constexpr uint8x16_t lo = {128, 0xe1, 128,  128, 0xe1, 128,  128, 0xe1,
                                128, 128,  0xe1, 128, 128,  0xe1, 128, 128};
@@ -5646,12 +5813,28 @@ struct DirectJsonDomParser {
                bad, vcltq_u8(offsets,
                              vdupq_n_u8(static_cast<std::uint8_t>(length))))) ==
            0;
+#else
+    const auto v =
+        _mm_loadu_si128(reinterpret_cast<const __m128i_u*>(value + length - 16));
+    const auto lo = _mm_setr_epi8(-128, -31, -128, -128, -31, -128, -128, -31,
+                                  -128, -128, -31, -128, -128, -31, -128, -128);
+    const auto hi = _mm_setr_epi8(63, 11, 63, 63, 11, 63, 63, 11, 63, 63, 11, 63,
+                                  63, 11, 63, 63);
+    const auto bad = _mm_subs_epu8(_mm_sub_epi8(v, lo), hi);
+    const auto ok = static_cast<unsigned>(
+        _mm_movemask_epi8(_mm_cmpeq_epi8(bad, _mm_setzero_si128())));
+    return ((~ok & 65535u) >> (16 - length)) == 0;
+#endif
   }
 
   static auto map_plain_prefix(const char* p) noexcept -> unsigned {
+#if defined(__SSE2__) && defined(__x86_64__)
+    return static_cast<unsigned>(find_special_16(p));
+#else
     namespace codec = ::hosq::detail::string_codec;
     return static_cast<unsigned>(
         codec::first_special_byte(codec::scan_plain_block(p)));
+#endif
   }
 
   // Build a bounded object of plain string pairs. Uncommitted slots are
@@ -5767,6 +5950,7 @@ struct DirectJsonDomParser {
   // Sample 64 bytes for repeated string values before trying
   // the string-map decoder. The decoder validates every candidate itself.
   static auto looks_like_string_map(const char* p) noexcept -> bool {
+#if defined(__ARM_NEON) && defined(__AARCH64EL__)
     auto endings = [](const char* q) {
       const auto previous = vld1q_u8(::hosq::detail::byte_data(q - 1));
       const auto current = vld1q_u8(::hosq::detail::byte_data(q));
@@ -5776,6 +5960,20 @@ struct DirectJsonDomParser {
     auto pairs = vaddq_u8(vaddq_u8(endings(p), endings(p + 16)),
                           vaddq_u8(endings(p + 32), endings(p + 48)));
     return static_cast<std::uint8_t>(0 - vaddvq_u8(pairs)) >= 2;
+#else
+    unsigned count = 0;
+    for (unsigned i = 0; i < 64; i += 16) {
+      const auto before =
+          _mm_loadu_si128(reinterpret_cast<const __m128i_u*>(p + i - 1));
+      const auto current =
+          _mm_loadu_si128(reinterpret_cast<const __m128i_u*>(p + i));
+      const auto pairs =
+          _mm_and_si128(_mm_cmpeq_epi8(before, _mm_set1_epi8('"')),
+                        _mm_cmpeq_epi8(current, _mm_set1_epi8(',')));
+      count += std::popcount(static_cast<unsigned>(_mm_movemask_epi8(pairs)));
+    }
+    return count >= 2;
+#endif
   }
 
   [[gnu::noinline]] auto try_string_maps(char*& cursor) -> bool {
@@ -5801,6 +5999,25 @@ struct DirectJsonDomParser {
 #if defined(__ARM_NEON) && defined(__AARCH64EL__) &&  \
     defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
+  // Use the same sparse-input and escape-density heuristic as AVX2.
+  static bool prefer_index(const char* p, std::size_t n) noexcept {
+    unsigned slashes = 0, quotes = 0, high = 0;
+    for (unsigned j = 0; j < 8; ++j) {
+      const auto* q = ::hosq::detail::byte_data(p + j * (n / 8));
+      auto sc = vdupq_n_u8(0), qc = sc, hc = sc;
+      for (unsigned i = 0; i < 128; i += 16) {
+        const auto v = vld1q_u8(q + i);
+        sc = vsubq_u8(sc, vceqq_u8(v, vdupq_n_u8(92)));
+        qc = vsubq_u8(qc, vceqq_u8(v, vdupq_n_u8(34)));
+        hc = vaddq_u8(hc, vshrq_n_u8(v, 7));
+      }
+      slashes += vaddvq_u8(sc);
+      quotes += vaddvq_u8(qc);
+      high += vaddvq_u8(hc);
+    }
+    return slashes * 2 < quotes && (high >= 16 || quotes >= 128);
+  }
+
   // Emit one bit per quote, backslash, control or DEL while checking UTF-8.
   // A borrowed window starts with the previous vector so that a code point
   // crossing the boundary is checked by the next window.
@@ -5984,26 +6201,6 @@ struct DirectJsonDomParser {
     return slashes * 2 < quotes && (high >= 16 || quotes >= 128);
   }
 
-  HOSQ_TARGET_AVX2 static auto stop_bits(__m256i x) noexcept -> std::uint32_t {
-    const auto table = _mm256_broadcastsi128_si256(
-        _mm_setr_epi8(0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 92, 0, 0, 127));
-    const auto special = _mm256_or_si256(
-        _mm256_cmpeq_epi8(x, _mm256_shuffle_epi8(table, x)),
-        _mm256_cmpeq_epi8(x, _mm256_min_epu8(x, _mm256_set1_epi8(31))));
-    return static_cast<std::uint32_t>(_mm256_movemask_epi8(special));
-  }
-
-  HOSQ_TARGET_AVX2 static auto check_chunk(const char* p, __m256i x) noexcept
-      -> __m256i {
-    using namespace ::hosq::detail::x86_avx2;
-    constexpr auto t = ::hosq::detail::utf8_pair_tables();
-    return utf8_check_block(x, load32(p - 1), load32(p - 2), load32(p - 3),
-                            _mm256_broadcastsi128_si256(load16(t[0].data())),
-                            _mm256_broadcastsi128_si256(load16(t[1].data())),
-                            _mm256_broadcastsi128_si256(load16(t[2].data())),
-                            _mm256_set1_epi8(15), _mm256_set1_epi8(-128));
-  }
-
   // The caller has at least 64 KiB. Stage the boundary blocks once so
   // every interior vector can read the three previous bytes directly.
   HOSQ_TARGET_AVX2 static auto copy_stops(char* dst, char* bits, const char* src,
@@ -6122,9 +6319,17 @@ struct DirectJsonDomParser {
 
   auto run(char*& cur_io, bool root_is_object,
            const std::uint64_t* string_index = nullptr) -> bool {
-#if defined(__ARM_NEON) && defined(__AARCH64EL__)
+#if (defined(__ARM_NEON) && defined(__AARCH64EL__)) || \
+    (defined(__SSE2__) && defined(__x86_64__))
+    // Avoid a 64-byte sample for small objects where the probe costs more
+    // than it saves. Both compact and indented maps can qualify.
+#if defined(__SSE2__) && defined(__x86_64__)
+    constexpr auto min_map_size = 512;
+#else
+    constexpr auto min_map_size = 128;
+#endif
     const auto size = end - cur_io;
-    if (root_is_object && !string_index && size >= 128 &&
+    if (root_is_object && !string_index && size >= min_map_size &&
         looks_like_string_map(cur_io + size / 2 - 32) && try_string_maps(cur_io))
       return true;
 #endif
@@ -6907,6 +7112,24 @@ struct DirectJsonDomParser {
             cur = skip(cur + 2);
             continue;
           }
+#if defined(__SSE2__) && defined(__x86_64__)
+          if constexpr (Pretty && !dense) {
+            if (cur_count == 1 &&
+                (c == '-' || static_cast<unsigned char>(c - '0') <= 9u)) {
+              const auto run =
+                  read_decimal_run(cur, nodes, node_count_local, capacity);
+              if (run.size) {
+                node_count_local += run.size;
+                cur_last = node_count_local - 1;
+                cur_count += run.size - 1;
+                cur = run.stop;
+                if (*cur == ']') return Step::Close;
+                cur = skip(cur + 1);
+                continue;
+              }
+            }
+          }
+#endif
           // Fast path for homogeneous integer arrays (e.g. sensor series).
           if (cur_count == 1 &&
               (c == '-' || static_cast<unsigned char>(c - '0') <= 9u)) {
@@ -10362,10 +10585,9 @@ auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
     if (remaining >= Parser::kMinIndexedBytes &&
         Parser::index_bytes(remaining) <= Parser::kMaxIndexBytes
 #if HOSQ_X86_AVX2_AVAILABLE && defined(__x86_64__)
-        && ::hosq::detail::cpu_supports_avx2() &&
-        Parser::prefer_index(p, remaining)
+        && ::hosq::detail::cpu_supports_avx2()
 #endif
-    ) {
+        && Parser::prefer_index(p, remaining)) {
       if (!data.nodes.capacity()) data.nodes.reserve(remaining / 6 + 16);
       const auto* marks = Parser::build_stops(data.arena, p, remaining);
       char* cursor = data.arena.data();
