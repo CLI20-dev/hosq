@@ -14,8 +14,17 @@
 #include <emmintrin.h>
 #endif
 
+#if defined(__x86_64__) && defined(__SSSE3__)
+#include <tmmintrin.h>
+#endif
+
 #ifdef FASTFLOAT_NEON
 #include <arm_neon.h>
+#endif
+
+#if (defined(__aarch64__) && defined(__clang__)) || \
+    (defined(__x86_64__) && defined(__GNUC__))
+#define FASTFLOAT_HOSQ_SWAR_PREFIX 1
 #endif
 
 namespace fast_float {
@@ -145,6 +154,17 @@ parse_eight_digits_unrolled(uint64_t val) {
   uint64_t const mask = 0x000000FF000000FF;
   uint64_t const mul1 = 0x000F424000000064; // 100 + (1000000ULL << 32)
   uint64_t const mul2 = 0x0000271000000001; // 1 + (10000ULL << 32)
+#if defined(__x86_64__) && defined(__SSSE3__)
+  if (!cpp20_and_in_constexpr()) {
+    // Adjacent multiply-adds combine pairs, then groups of four and
+    // eight. The largest packed intermediate is 9999, so it fits int16.
+    auto d = _mm_cvtsi64_si128(static_cast<int64_t>(val - 0x3030303030303030));
+    auto pairs = _mm_maddubs_epi16(d, _mm_set1_epi16(0x010a));
+    auto quads = _mm_madd_epi16(pairs, _mm_set1_epi32(0x00010064));
+    return uint32_t(_mm_cvtsi128_si32(_mm_madd_epi16(
+        _mm_packs_epi32(quads, quads), _mm_set1_epi32(0x00012710))));
+  }
+#endif
   val -= 0x3030303030303030;
   val = (val * 10) + (val >> 8); // val = (val * 2561) >> 8;
   val = (((val & mask) * mul1) + (((val >> 16) & mask) * mul2)) >> 32;
@@ -242,23 +262,50 @@ bool simd_parse_if_eight_digits_unrolled(UC const *, uint64_t &) {
   return 0;
 }
 
+// True when a non-digit terminated the scan. Otherwise the caller
+// must still check for trailing digits.
 template <typename UC, FASTFLOAT_ENABLE_IF(!std::is_same<UC, char>::value) = 0>
-fastfloat_really_inline FASTFLOAT_CONSTEXPR20 void
+fastfloat_really_inline FASTFLOAT_CONSTEXPR20 bool
 loop_parse_if_eight_digits(UC const *&p, UC const *const pend, uint64_t &i) {
   if (!has_simd_opt<UC>()) {
-    return;
+    return false;
   }
   while ((std::distance(p, pend) >= 8) &&
          simd_parse_if_eight_digits_unrolled(
              p, i)) { // in rare cases, this will overflow, but that's ok
     p += 8;
   }
+  return false;
 }
 
-fastfloat_really_inline FASTFLOAT_CONSTEXPR20 void
+fastfloat_really_inline FASTFLOAT_CONSTEXPR20 bool
 loop_parse_if_eight_digits(char const *&p, char const *const pend,
                            uint64_t &i) {
   // optimizes better than parse_if_eight_digits_unrolled() for UC = char.
+#ifdef FASTFLOAT_HOSQ_SWAR_PREFIX
+  while (pend - p >= 8) {
+    uint64_t const word = read8_to_u64(p);
+    uint64_t const zeros = 0x3030303030303030;
+    uint64_t const bad = ((word + 0x4646464646464646) | (word - zeros)) &
+                         0x8080808080808080;
+    if (!bad) {
+      i = i * 100000000 + parse_eight_digits_unrolled(word);
+      p += 8;
+      continue;
+    }
+    // Earlier digits generate no carry or borrow, so the first marked
+    // byte is exact. Left-pad the numeric prefix with zeros.
+    if (!(bad & 0x80)) {
+      unsigned const n = __builtin_ctzll(bad) / 8;
+      constexpr uint32_t powers[] = {1, 10, 100, 1000, 10000, 100000,
+                                     1000000, 10000000};
+      uint64_t const padded = ((word - zeros) << (64 - 8 * n)) + zeros;
+      i = i * powers[n] + parse_eight_digits_unrolled(padded);
+      p += n;
+    }
+    return true;
+  }
+#else
   while ((std::distance(p, pend) >= 8) &&
          is_made_of_eight_digits_fast(read8_to_u64(p))) {
     i = i * 100000000 +
@@ -266,6 +313,7 @@ loop_parse_if_eight_digits(char const *&p, char const *const pend,
             p)); // in rare cases, this will overflow, but that's ok
     p += 8;
   }
+#endif
   // Consume a remaining 4-7 digit run in a single SWAR step instead of
   // byte-by-byte (reuses the existing 4-digit helpers). The parsed result is
   // identical either way. Gated to clang: on gcc the extra 4-digit check
@@ -281,6 +329,7 @@ loop_parse_if_eight_digits(char const *&p, char const *const pend,
     }
   }
 #endif
+  return false;
 }
 
 enum class parse_error {
@@ -430,9 +479,9 @@ parse_number_string(UC const *p, UC const *pend, parse_options_t<UC> options,
     UC const *before = p;
     // can occur at most twice without overflowing, but let it occur more, since
     // for integers with many digits, digit parsing is the primary bottleneck.
-    loop_parse_if_eight_digits(p, pend, i);
+    bool const done = loop_parse_if_eight_digits(p, pend, i);
 
-    while ((p != pend) && is_integer(*p)) {
+    while (!done && (p != pend) && is_integer(*p)) {
       uint8_t digit = uint8_t(*p - UC('0'));
       ++p;
       i = i * 10 + digit; // in rare cases, this will overflow, but that's ok
@@ -745,10 +794,8 @@ parse_int_string(UC const *p, UC const *pend, T &value,
   }
 
   uint64_t i = 0;
-  if (base == 10) {
-    loop_parse_if_eight_digits(p, pend, i); // use SIMD if possible
-  }
-  while (p != pend) {
+  bool const done = base == 10 && loop_parse_if_eight_digits(p, pend, i);
+  while (!done && p != pend) {
     uint8_t digit = ch_to_digit(*p);
     if (digit >= base) {
       break;
