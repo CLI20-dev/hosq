@@ -26,7 +26,7 @@ auto wire(const T& value) -> std::string {
 
 struct OptionalFields {
   hosq::Optional<"id", t::Uint64> id;
-  hosq::Optional<"nickname", t::String> nickname;
+  hosq::Optional<"nickname", t::OwnedString> nickname;
   hosq::Optional<"nil", t::Null> nil;
 };
 
@@ -34,7 +34,7 @@ template <class R, class W>
 void check_optional_presence() {
   Decoder<R> decoder;
   OptionalFields value;
-  t::Mapping<t::String, t::String> empty;
+  t::Mapping<t::OwnedString, t::OwnedString> empty;
   const auto missing = wire<W>(empty);
   ASSERT_TRUE(decoder.decode_document(value, missing).is_ok());
   EXPECT_FALSE(*value.nickname);
@@ -42,7 +42,7 @@ void check_optional_presence() {
   EXPECT_EQ(wire<W>(value), missing);
 
   struct Present {
-    hosq::Field<"nickname", t::String> nickname;
+    hosq::Field<"nickname", t::OwnedString> nickname;
   } present;
 
   *present.nickname = "a\nb";
@@ -101,7 +101,7 @@ TEST(OptionalPresence, MissingStorageAndExplicitNullRemainDifferent) {
 
 struct Row {
   hosq::Field<"id", t::Uint8> id;
-  hosq::Field<"nickname", t::String> nickname;
+  hosq::Field<"nickname", t::OwnedString> nickname;
   hosq::Field<"nil", t::Null> nil;
 };
 
@@ -109,7 +109,7 @@ using RowValue =
     Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
 
 struct NestedRows {
-  hosq::Optional<"rows", t::Array<RowValue>> rows;
+  hosq::Optional<"rows", t::Vector<RowValue>> rows;
 };
 
 TEST(OptionalPresence,

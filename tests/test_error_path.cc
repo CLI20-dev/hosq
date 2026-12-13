@@ -52,7 +52,7 @@ struct Leaf {
 };
 
 struct Root {
-  Entry<Key<"items">, t::Array<t::Mapping<t::String, Object<Leaf>>>> items;
+  Entry<Key<"items">, t::Vector<t::Mapping<t::OwnedString, Object<Leaf>>>> items;
 };
 
 using Value = Root;
@@ -143,7 +143,7 @@ TEST(ErrorPath, OriginalCustomReaderProtocolNeedsNoChanges) {
   };
 
   struct CustomRoot {
-    Entry<Key<"items">, t::Array<Object<CustomLeaf>>> items;
+    Entry<Key<"items">, t::Vector<Object<CustomLeaf>>> items;
   } value;
 
   const auto error =
@@ -257,8 +257,8 @@ void check_mapping_duplicate() {
 }
 
 TEST(ErrorPath, DuplicateEscapedMappingKeys) {
-  check_mapping_duplicate<json::SimpleReader>();
-  check_mapping_duplicate<json::FastReader<>>();
+  check_mapping_duplicate<json::CheckedReader<json::SimpleReader>>();
+  check_mapping_duplicate<json::Reader<json::enable<json::check_duplication>>>();
 }
 
 template <class R, class W>
@@ -268,7 +268,7 @@ void check_binary() {
   };
 
   struct WideRoot {
-    Entry<Key<"items">, t::Array<t::Mapping<t::String, Object<WideLeaf>>>> items;
+    Entry<Key<"items">, t::Vector<t::Mapping<t::OwnedString, Object<WideLeaf>>>> items;
   };
 
   WideRoot wide;
@@ -298,7 +298,7 @@ TEST(ErrorPath, BinaryAndTomlReadersKeepLocations) {
 }
 
 TEST(ErrorPath, NonTextMappingKeysAreOrdinalsWithoutValues) {
-  t::Mapping<t::Int64, t::Array<t::Int8>> value;
+  t::Mapping<t::Int64, t::Vector<t::Int8>> value;
   // {123456: [128]}: numeric key payload must not be copied into diagnostics.
   const std::string bytes("\x81\xce\x00\x01\xe2\x40\x91\xcc\x80", 9);
   auto error = decode_into<msgpack::Reader<>>(value, bytes);
@@ -307,7 +307,7 @@ TEST(ErrorPath, NonTextMappingKeysAreOrdinalsWithoutValues) {
 }
 
 TEST(ErrorPath, CompoundMessagePackKeysUseInputOrdinals) {
-  t::Mapping<t::Array<t::Int64>, t::Array<t::Int8>> value;
+  t::Mapping<t::Vector<t::Int64>, t::Vector<t::Int8>> value;
   // {[1, 2]: [128]}: the key is a container, not a scalar token.
   const std::string bytes("\x81\x92\x01\x02\x91\xcc\x80", 7);
   const auto error = decode_into<msgpack::Reader<>>(value, bytes);
@@ -358,21 +358,21 @@ template <class R>
 void check_legacy() {
   struct Legacy {
     t::Int8 first;
-    t::Array<t::Int8> second;
+    t::Vector<t::Int8> second;
   } legacy;
 
   auto error = decode_into<R>(legacy, "[1,[2,128]]");
   EXPECT_EQ(error.path, (ErrorPath{P::element(1), P::element(1)}));
 
   struct Named {
-    Entry<Key<"numbers">, t::Array<t::Int8>> numbers;
+    Entry<Key<"numbers">, t::Vector<t::Int8>> numbers;
   } named;
 
   error = decode_into<R>(named, R"({"numbers":[128]})");
   EXPECT_EQ(error.path, (ErrorPath{P::key("numbers"), P::element(0)}));
   using ToLeaf =
       Elem<scan::object | decode::to<Leaf> | store::assign, noop_encoder>;
-  t::Array<ToLeaf> to;
+  t::Vector<ToLeaf> to;
   error = decode_into<R>(to, R"([{"count":128}])");
   EXPECT_EQ(error.path, (ErrorPath{P::element(0), P::key("count")}));
 }
@@ -455,7 +455,7 @@ TEST(ErrorPath, EachInputOrdinalsDoNotDependOnExistingStorage) {
 }
 
 TEST(ErrorPath, EmptyTextKeyIsDistinctFromUnknownOrNonTextKey) {
-  t::Mapping<t::String, t::Int8> value;
+  t::Mapping<t::OwnedString, t::Int8> value;
   const auto error = decode_into<json::FastReader<>>(value, R"({"":128})");
   ASSERT_EQ(error.path.size(), 1U);
   EXPECT_EQ(error.path[0], P::key(""));
@@ -473,7 +473,7 @@ void check_unmatched() {
   EXPECT_EQ(error.code, EC::unknown_member);
   EXPECT_EQ(error.path, (ErrorPath{P::key("unknown", 1)}));
 
-  t::Mapping<t::String, t::Int8> dynamic;
+  t::Mapping<t::OwnedString, t::Int8> dynamic;
 
   error = decode_into<R>(dynamic, R"({"a":1,"b":128})");
   EXPECT_EQ(error.code, EC::out_of_range);
@@ -508,7 +508,7 @@ void check_array_syntax(E& value, std::string_view input) {
 template <class R>
 void check_array_boundaries() {
   constexpr auto number = scan::scalar | decode::number<int>;
-  t::Array<t::Int8> typed;
+  t::Vector<t::Int8> typed;
   Elem<scan::array | decode::each<number | store::assign>, noop_encoder> each;
   Elem<scan::array | decode::collect<number> | store::assign, noop_encoder>
       collect;
@@ -519,7 +519,7 @@ void check_array_boundaries() {
   }
 
   struct ArrayRecord {
-    Entry<Key<"items">, t::Array<t::Int8>> items;
+    Entry<Key<"items">, t::Vector<t::Int8>> items;
   };
 
   ArrayRecord record;
@@ -538,7 +538,7 @@ TEST(ErrorPath, MalformedNextArraySlotKeepsIndexAndOriginalReaderFailure) {
 
 template <class R, class E>
 void check_matching_container(E&) {
-  t::Array<t::Variant<E>> choices;
+  t::Vector<t::Variant<E>> choices;
 
   const auto error = decode_into<R>(choices, R"([[1,"bad"]])");
   EXPECT_EQ(error.code, EC::invalid_number);
@@ -561,7 +561,7 @@ void check_matching_containers() {
                        construct<std::string> | decode::json_unescape |
                        decode::toml_unescape | validate::utf8;
   auto object = [&]<class E>(E&) -> auto {
-    t::Array<t::Variant<E>> choices;
+    t::Vector<t::Variant<E>> choices;
     const auto error = decode_into<R>(choices, R"([{"ok":1,"next":"bad"}])");
     EXPECT_EQ(error.code, EC::invalid_number);
     EXPECT_EQ(error.path, (ErrorPath{P::element(0), P::key("next", 1)}));
@@ -594,7 +594,7 @@ void check_matching_containers() {
                store::assign,
            noop_encoder>;
 
-  t::Array<t::Variant<Rejected, Accepted>> siblings;
+  t::Vector<t::Variant<Rejected, Accepted>> siblings;
 
   const auto error = decode_into<R>(siblings, R"([[2],["bad"]])");
   EXPECT_EQ(error.code, EC::invalid_number);
@@ -654,7 +654,7 @@ struct SourceFailure {
 template <class R>
 void check_callback_and_cursor() {
   struct Record {
-    Entry<Key<"items">, t::Array<Elem<scan::scalar | decode::number<int> |
+    Entry<Key<"items">, t::Vector<Elem<scan::scalar | decode::number<int> |
                                           step<SourceFailure> | store::assign,
                                       noop_encoder>>>
         items;
@@ -758,17 +758,31 @@ struct UppercaseKey {
   }
 };
 
+using ConvertedKey =
+    Elem<scan::scalar | decode::string_source | construct<std::string> |
+             decode::json_unescape | step<UppercaseKey> | store::assign,
+         noop_encoder>;
+
+TEST(ErrorPath, CheckedReaderChecksWireNamesBeforeKeyTransformations) {
+  using R = json::Reader<json::enable<json::check_duplication>>;
+  t::Mapping<ConvertedKey, t::Int8> converted;
+  ASSERT_FALSE(decode_into<R>(converted, R"({"a":1,"A":2})"));
+  ASSERT_EQ(converted->size(), 2u);
+  EXPECT_EQ(converted->entries()[0].first, "A");
+  EXPECT_EQ(converted->entries()[1].first, "A");
+  EXPECT_EQ(converted->entries()[0].second, 1);
+  EXPECT_EQ(converted->entries()[1].second, 2);
+  EXPECT_EQ(decode_into<R>(converted, R"({"a":1,"\u0061":2})").code,
+            EC::duplicate_member);
+}
+
 template <class R>
 void check_source_keys() {
   struct Record {
     Entry<Key<"abc">, t::Int8> abc;
   } record;
 
-  t::Mapping<t::String, t::Int8> mapping;
-  using ConvertedKey =
-      Elem<scan::scalar | decode::string_source | construct<std::string> |
-               decode::json_unescape | step<UppercaseKey> | store::assign,
-           noop_encoder>;
+  t::Mapping<t::OwnedString, t::Int8> mapping;
   t::Mapping<ConvertedKey, t::Int8> converted;
   constexpr auto input = R"({"a\u0062c":128})";
   const auto expected = ErrorPath{P::key("abc")};

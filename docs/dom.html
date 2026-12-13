@@ -29,7 +29,7 @@
     </nav>
     <main id="content">
 <h1 id="reading-and-editing-a-dom">Reading and editing a DOM</h1>
-<p class="lead">Use <code>hosq::Dom&lt;&gt;</code> to inspect and edit documents whose shape is known only at runtime. Choose an owning DOM or let the JSON reader use a writable input buffer as its string arena.</p>
+<p class="lead">Use <code>hosq::Dom</code> to inspect and edit documents whose shape is known only at runtime. Choose an owning DOM or let the JSON reader use a writable input buffer as its string arena.</p>
 <h2 id="parse-edit-and-write">Parse, edit and write</h2>
 <p>This program reads JSON, appends a role to an array, sets a nested field and writes the result to standard output.</p>
 <figure class="listing">
@@ -42,7 +42,7 @@
 #include</span> <span class="str">&lt;hosq/hosq.hh&gt;</span><span class="directive">
 </span>
 <span class="type">int</span> <span class="fn">main</span>() {
-  hosq::<span class="type">Dom&lt;&gt;</span> doc;
+  hosq::<span class="type">Dom</span> doc;
   <span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;hosq::json::<span class="type">Reader</span>&lt;&gt;&gt;(
           doc, <span class="str">R"({"name":"Alice","roles":["reader"]})"</span>)) {
     std::cerr &lt;&lt; error.detail &lt;&lt; <span class="str">'\n'</span>;
@@ -67,26 +67,29 @@
 </code></pre>
 </figure>
 <p><code>parse</code> checks one complete document and replaces the destination on success. To write a subtree, pass a <code>DomView</code> such as <code>doc.view()["profile"]</code> to <code>dump</code>. Pick a writer that supports the values and keys in that subtree. For example, CBOR and MessagePack can represent integer map keys. Writing those keys to JSON returns an encoding error.</p>
-<h2 id="node-capacity">Reserve nodes and select a JIT policy</h2>
-<pre tabindex="0"><code class="language-cpp">hosq::Dom&lt;&gt; automatic;
-hosq::Dom&lt;&gt; reserved{128};
-hosq::Dom&lt;hosq::JIT_DISABLE&gt; doc{128};
-auto error = hosq::parse&lt;hosq::json::Reader&lt;&gt;&gt;(doc, input);
+<h2 id="node-capacity">Reserve nodes and select JSON options</h2>
+<pre tabindex="0"><code class="language-cpp">hosq::Dom automatic;
+hosq::Dom doc{128};
+using namespace hosq::json;
+using Strict = Reader&lt;enable&lt;check_duplication&gt; | disable&lt;jit&gt;&gt;;
+using Output = Writer&lt;disable&lt;jit&gt;&gt;;
+auto error = hosq::parse&lt;Strict&gt;(doc, input);
 </code></pre>
 <p>The constructor reserves space for at least the requested number of nodes on the heap. Keys, values and containers each use one node. <code>doc.node_capacity()</code> reports the current capacity. The array grows as needed. The JSON fast reader uses an empty document’s reservation for both owned and writable input. Parsing a replacement for an existing value builds a separate document so a failure preserves the original. Other readers may allocate their own storage.</p>
 <p>Without a reservation the reader estimates the capacity from the input. It can allocate the initial nodes and the owned input together for small documents. Explicit reservations of 16 to 768 nodes also leave up to 512 bytes for input in the same allocation. Longer inputs use separate storage. String decoding and key checking may require additional memory.</p>
-<p><code>hosq::Dom&lt;hosq::JIT_DISABLE&gt;</code> disables native specialization for JSON reads and writes through the document and its views. <code>hosq::Dom&lt;&gt;</code> and <code>hosq::Dom&lt;hosq::JIT_ENABLE&gt;</code> permit specialization when the build and platform support it. The policy stays with the destination on assignment.</p>
+<p>JSON readers and writers select native specialization independently. Both permit JIT when the build and platform support it. Use <code>disable&lt;jit&gt;</code> to opt out. Assignment and cloning carry only the document data. The same reader options can be written as <code>ReaderOptions{.jit = false, .check_duplication = true}</code>.</p>
+<p><strong>Thread safety.</strong> A DOM is not thread-safe. Even a read through a <code>const</code> reference, <code>DomView</code> or <code>DomRef</code> can decode a string in place. Synchronize all access to a shared document or use independent documents with separate writable buffers. The same rule applies to reader and writer instances.</p>
 <h2 id="writable-input">Use a writable JSON buffer</h2>
-<p>Pass a pointer and byte count to parse in place. The buffer needs no padding or null terminator. Keep it alive at a stable address and reserve it for the DOM until the document is destroyed or compacted.</p>
+<p>Pass a writable pointer and the exact JSON byte count. No padding or null terminator is required. The reader may temporarily save and overwrite the last bytes during parsing. It restores them before returning, including on error. Keep it alive at a stable address and reserve it for the DOM until the document is destroyed or compacted.</p>
 <figure class="listing">
 <figcaption><span>Read one field from a borrowed buffer</span><span class="language">C++</span></figcaption>
 <pre tabindex="0"><code class="language-cpp">std::<span class="type">string</span> input = <span class="str">R"({"id":42,"note":"first\nsecond"})"</span>;
-hosq::<span class="type">Dom&lt;&gt;</span> doc;
+hosq::<span class="type">Dom</span> doc;
 <span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;hosq::json::<span class="type">Reader</span>&lt;&gt;&gt;(doc, input.<span class="fn">data</span>(), input.<span class="fn">size</span>()))
   <span class="kw">return</span> error;
 <span class="kw">auto</span> note = doc[<span class="str">"note"</span>].as&lt;std::<span class="type">string_view</span>&gt;();
 </code></pre></figure>
-<p>Parsing validates UTF-8, escapes and duplicate keys. Reading <code>note</code> for the first time decodes its newline in the original buffer. Subsequent lookups return the same bytes. Numeric values are available immediately. A DOM copy owns its data, and <code>doc.compact()</code> packs live keys and values into owned storage. It decodes unread strings directly into their final positions and skips erased subtrees. Once it returns, you can release or reuse the entire input buffer. Destroying the DOM also ends the borrow and skips decoding unread strings. Reacquire views after compaction. Pass a <code>std::string_view</code> to let the input go out of scope immediately after parsing. The JSON reader keeps escaped string values in the DOM’s own storage and decodes them on first access.</p>
+<p>Parsing validates UTF-8 and escapes. JSON preserves repeated members in order. Lookup returns the first match. Use <code>hosq::parse&lt;Strict&gt;</code> with either overload to reject repeated decoded keys. Reading <code>note</code> for the first time decodes its newline in the original buffer. Subsequent lookups return the same bytes. Numeric values are available immediately. A DOM copy owns its data, and <code>doc.compact()</code> packs live keys and values into owned storage. It decodes unread strings directly into their final positions and skips erased subtrees. Once it returns, you can release or reuse the entire input buffer. Destroying the DOM also ends the borrow and skips decoding unread strings. Reacquire views after compaction. Pass a <code>std::string_view</code> to let the input go out of scope immediately after parsing. The JSON reader keeps escaped string values in the DOM’s own storage and decodes them on first access.</p>
 <p>On little-endian AArch64 or x86-64 (System V ABI) on macOS and Linux, enable the experimental JSON DOM record JIT with <code>-DCXX_HOSQ_ENABLE_JSON_DOM_JIT=ON</code> in CMake, or define <code>HOSQ_ENABLE_JSON_DOM_JIT=1</code> consistently when including the headers directly. It is off by default. For long runs of objects with the same scalar fields, the reader can generate code to validate the fields and write their DOM nodes in input order, including when key order varies. For compact objects with changing scalar members, a separate decoder learns frequent keys and handles additional keys in the same loop. The reader commits each complete row after validation and resumes ordinary parsing when a row falls outside the specialization. The AArch64 reader also specializes repeated short values and compact arrays of fixed-width ASCII strings in records. The compact writer can specialize contiguous arrays of short immutable strings on AArch64. Unsupported inputs and environments that disallow executable mappings use the ordinary implementations.</p>
 <p>Each thread caches up to one idle executable mapping per kernel type (four on AArch64, two on x86-64). A mapping can contain key spellings and short literal values from a previous document until replacement or thread exit. No pointers into the document are retained. Reuse requires an exact match of the generated instructions and literals. Leave the JIT disabled if input bytes must not remain cached after parsing.</p>
 <h2 id="look-up-values">Look up values</h2>
@@ -121,19 +124,19 @@ hosq::<span class="type">Dom&lt;&gt;</span> doc;
 <p>A chained lookup returns an empty handle when a key is missing or an array index is out of range. Reading a missing key leaves the object untouched. <code>as&lt;T&gt;()</code> returns an optional, so the caller can handle a missing value or an incompatible type. For text, <code>as&lt;std::string_view&gt;()</code> borrows the bytes and <code>as&lt;std::string&gt;()</code> makes a copy.</p>
 <p>To iterate in document order, use <code>as&lt;hosq::DomKind::Array&gt;()</code> or <code>as&lt;hosq::DomKind::Object&gt;()</code>. Each object entry exposes a key and value. The key is a <code>DomView</code>, which also lets you inspect non-string keys. Parsing a map with two equal keys reports <code>duplicate_member</code>. In CBOR and MessagePack, integer <code>1</code> and string <code>"1"</code> are distinct keys.</p>
 <h2 id="build-a-document-and-keep-a-subtree">Build a document and keep a subtree</h2>
-<p>Start with <code>Dom&lt;&gt;::object()</code>, <code>Dom&lt;&gt;::array()</code> or <code>Dom&lt;&gt;::null()</code> for a root of a known kind. A default-constructed <code>Dom&lt;&gt;</code> is empty. On an object, writing through a missing key path creates its intermediate objects. Use <code>try_set</code> when the caller needs to detect a rejected write, such as an invalid UTF-8 string.</p>
+<p>Start with <code>Dom::object()</code>, <code>Dom::array()</code> or <code>Dom::null()</code> for a root of a known kind. A default-constructed <code>Dom</code> is empty. On an object, writing through a missing key path creates its intermediate objects. Use <code>try_set</code> when the caller needs to detect a rejected write, such as an invalid UTF-8 string.</p>
 <figure class="listing">
 <figcaption><span>Clone a subtree</span><span class="language">C++</span></figcaption>
-<pre tabindex="0"><code class="language-cpp">hosq::<span class="type">Dom&lt;&gt;</span> doc = hosq::<span class="type">Dom&lt;&gt;</span>::<span class="fn">object</span>();
+<pre tabindex="0"><code class="language-cpp">hosq::<span class="type">Dom</span> doc = hosq::<span class="type">Dom</span>::<span class="fn">object</span>();
 doc[<span class="str">"profile"</span>][<span class="str">"name"</span>] = <span class="str">"Alice"</span>;
 doc.<span class="fn">ensure_array</span>(<span class="str">"roles"</span>).<span class="fn">push_back</span>(<span class="str">"reader"</span>);
 
-hosq::<span class="type">Dom&lt;&gt;</span> saved = doc[<span class="str">"profile"</span>].<span class="fn">clone</span>();
+hosq::<span class="type">Dom</span> saved = doc[<span class="str">"profile"</span>].<span class="fn">clone</span>();
 doc[<span class="str">"profile"</span>][<span class="str">"name"</span>] = <span class="str">"Bob"</span>;
 <span class="comment">// saved["name"] still holds "Alice".
 </span></code></pre>
 </figure>
-<p>A <code>DomView</code> is a read-only handle and a <code>DomRef</code> permits edits. Both borrow the owning <code>Dom&lt;&gt;</code>. Use <code>clone()</code> when a subtree must survive replacement or destruction of its owner. After many erases or replacements, <code>compact()</code> rebuilds the document from its reachable nodes. Reacquire handles after compaction and reacquire borrowed string views after edits that may grow the underlying storage.</p>
+<p>A <code>DomView</code> is a read-only handle and a <code>DomRef</code> permits edits. Both borrow the owning <code>Dom</code>. Use <code>clone()</code> when a subtree must survive replacement or destruction of its owner. After many erases or replacements, <code>compact()</code> rebuilds the document from its reachable nodes. Reacquire handles after compaction and reacquire borrowed string views after edits that may grow the underlying storage.</p>
 <h2 id="decode-a-subtree-into-a-schema">Decode a subtree into a schema</h2>
 <p>A <code>DomReader</code> feeds a subtree to the ordinary schema decoder. This example reads a typed profile directly from the edited document above.</p>
 <figure class="listing">
@@ -141,7 +144,7 @@ doc[<span class="str">"profile"</span>][<span class="str">"name"</span>] = <span
 <pre tabindex="0"><code class="language-cpp"><span class="kw">namespace</span> t = hosq::types;
 
 <span class="kw">struct</span> <span class="type">Profile</span> {
-  hosq::<span class="type">Field</span>&lt;<span class="str">"name"</span>, t::<span class="type">String</span>&gt; name;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"name"</span>, t::<span class="type">OwnedString</span>&gt; name;
 };
 
 <span class="type">Profile</span> profile;
@@ -161,7 +164,7 @@ doc[<span class="str">"profile"</span>][<span class="str">"name"</span>] = <span
                            hosq::encode::dom&gt;;
 
 <span class="kw">struct</span> <span class="type">Event</span> {
-  hosq::<span class="type">Field</span>&lt;<span class="str">"kind"</span>, t::<span class="type">String</span>&gt; kind;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"kind"</span>, t::<span class="type">OwnedString</span>&gt; kind;
   hosq::<span class="type">Field</span>&lt;<span class="str">"payload"</span>, <span class="type">Payload</span>&gt; payload;
 };
 </code></pre>

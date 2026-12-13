@@ -9,6 +9,11 @@
 
 namespace {
 
+using StrictReader =
+    hosq::json::Reader<hosq::json::enable<hosq::json::check_duplication> |
+                       hosq::json::disable<hosq::json::jit>>;
+using NoJitReader = hosq::json::Reader<hosq::json::disable<hosq::json::jit>>;
+
 using namespace hosq;
 
 std::string wide_object() {
@@ -20,7 +25,7 @@ std::string wide_object() {
   return row;
 }
 
-// Many wide objects select the indexed copy loop on supported machines.
+// The input length selects the indexed copy loop on supported machines.
 std::string wide_array_prefix(const std::string& row) {
   std::string input = "[";
   for (int i = 0; i < 180; ++i) input += row + ",";
@@ -33,9 +38,9 @@ TEST(JsonDomReuse, RelocatesChildLinksAndIndependentDeferredStrings) {
   auto input = wide_array_prefix(row) + "[" + row + "],[" + row +
                ",42],{\"a\":" + row + ",\"b\":" + row + "}]";
   ASSERT_GT(input.size(), 65536u);
-  Dom<> reference, actual;
+  Dom reference, actual;
   ASSERT_FALSE(parse<json::SimpleReader>(reference, input));
-  ASSERT_FALSE(parse<json::Reader<>>(actual, std::string_view(input)));
+  ASSERT_FALSE(parse<NoJitReader>(actual, std::string_view(input)));
   std::string{}.swap(input);
   EXPECT_EQ(actual[181][0]["note"].as<DomKind::String>(), "東京\nend");
   EXPECT_EQ(actual[180][0]["note"].as<DomKind::String>(), "東京\nend");
@@ -52,14 +57,14 @@ TEST(JsonDomReuse, ComparesMiddleBytesAndChecksParentDelimiter) {
   auto changed = row;
   changed.replace(changed.find(":19,"), 4, ":91,");
   auto input = prefix + changed + "," + row + "]";
-  Dom<JIT_DISABLE> doc;
-  ASSERT_FALSE(parse<json::Reader<>>(doc, std::string_view(input)));
+  Dom doc;
+  ASSERT_FALSE(parse<NoJitReader>(doc, std::string_view(input)));
   EXPECT_EQ(doc[180]["field19"].as<DomKind::Int64>(), 91);
   EXPECT_EQ(doc[181]["field19"].as<DomKind::Int64>(), 19);
 
   for (const auto* suffix : {"x]", ",]", " true]", "]false"}) {
     auto malformed = prefix + row + suffix;
-    EXPECT_TRUE(parse<json::Reader<>>(doc, std::string_view(malformed)));
+    EXPECT_TRUE(parse<NoJitReader>(doc, std::string_view(malformed)));
     EXPECT_EQ(doc[180]["field19"].as<DomKind::Int64>(), 91);
   }
 }
@@ -72,10 +77,64 @@ TEST(JsonDomReuse, RejectsEquivalentKeysInOtherwiseMatchingObject) {
   escaped.replace(escaped.find("field19"), 7, "field\\u0031\\u0038");
   for (const auto& last : {duplicate, escaped}) {
     auto input = wide_array_prefix(row) + last + "]";
-    Dom<> doc;
-    const auto error = parse<json::Reader<>>(doc, std::string_view(input));
+    Dom doc;
+    const auto error = parse<StrictReader>(doc, std::string_view(input));
     EXPECT_EQ(error.code, ErrorCode::duplicate_member);
     EXPECT_TRUE(doc.empty());
+  }
+}
+
+TEST(JsonDomReuse, ChangingSingleKeysKeepTheirSpellingAndScope) {
+  using Checked = json::CheckedReader<json::SimpleReader>;
+  for (const auto* row :
+       {R"({"ix":1})", R"({"":2})", R"({"abcdefghijklm":3})", R"({"語":"字"})",
+        R"({"\u0069d":4})", R"({"a":2,"b":3})", R"({"x":1,"\u0078":2})"}) {
+    const std::string wire =
+        std::string(R"([{"id":0},)") + row + R"(,{"id":5}])";
+    Dom reference;
+    const auto expected = parse<Checked>(reference, wire);
+    for (bool borrow : {false, true}) {
+      auto input = wire;
+      Dom doc;
+      const auto err = borrow
+                           ? parse<StrictReader>(doc, input.data(), input.size())
+                           : parse<StrictReader>(doc, std::string_view(input));
+      ASSERT_EQ(err.code, expected.code);
+      if (err) {
+        EXPECT_EQ(err.offset, expected.offset);
+        EXPECT_EQ(err.path, expected.path);
+        EXPECT_EQ(err.detail, expected.detail);
+      } else {
+        doc.compact();
+        input.clear();
+        EXPECT_EQ(doc, reference);
+      }
+    }
+  }
+}
+
+TEST(JsonDomReuse, OrderedScalarWidthAndFallback) {
+  for (int width : {8, 9, 16, 17}) {
+    std::string row = "{";
+    for (int k = 1; k < width; ++k)
+      row += "\"k" + std::to_string(k) + "\":" + std::to_string(k) + ",";
+    auto prefix = "[" + row + R"("end":0},)" + row + R"("end":1},)" + row;
+    for (const auto* last :
+         {R"("end":2)", R"("alt":"語\n")", R"("a":[42])", R"("k\u0031":3)"}) {
+      auto input = prefix + last + "}]";
+      Dom doc, reference;
+      auto expected =
+          parse<json::CheckedReader<json::SimpleReader>>(reference, input);
+      auto err = parse<StrictReader>(doc, std::string_view(input));
+      ASSERT_EQ(err.code, expected.code);
+      if (err) {
+        EXPECT_EQ(err.offset, expected.offset);
+        EXPECT_EQ(err.path, expected.path);
+        EXPECT_EQ(err.detail, expected.detail);
+      } else {
+        EXPECT_EQ(doc, reference);
+      }
+    }
   }
 }
 

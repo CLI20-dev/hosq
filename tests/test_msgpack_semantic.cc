@@ -28,7 +28,7 @@ auto msgpack_octets(std::initializer_list<unsigned> bytes) -> std::string {
 
 TEST(MessagePackReader, FixstrProjectionResumesAtFirstUnconsumedKey) {
   struct Doc {
-    hosq::Field<"a", types::String> a;
+    hosq::Field<"a", types::OwnedString> a;
     hosq::Field<"key", types::Int<int>> key;
   };
 
@@ -57,7 +57,7 @@ TEST(MessagePackReader, FixstrProjectionResumesAtFirstUnconsumedKey) {
 TEST(MessagePackReader,
      OwnedStringValidatesBeforePublishingAndReportsSourceOffset) {
   struct Doc {
-    hosq::Field<"s", types::String> s;
+    hosq::Field<"s", types::OwnedString> s;
   };
 
   const auto prefix = msgpack_octets({0x81, 0xa1, 's', 0xd9, 96});
@@ -159,8 +159,8 @@ TEST(MessagePackReader, LocalIntegerWidthsAndTruncation) {
 
 TEST(MessagePackReader, ShuffledTypedVectorsPreserveSizesAndBounds) {
   struct Payload {
-    hosq::Field<"label", types::String> label;
-    hosq::Field<"values", types::Array<types::Int32>> values;
+    hosq::Field<"label", types::OwnedString> label;
+    hosq::Field<"values", types::Vector<types::Int32>> values;
   };
 
   for (const auto length : {0U, 1U, 15U, 16U, 33U}) {
@@ -193,7 +193,7 @@ TEST(MessagePackReader, ShuffledTypedVectorsPreserveSizesAndBounds) {
 
 TEST(MessagePackReader, LargeTypedArrayHasSameValuesAndTypeErrors) {
   struct Payload {
-    hosq::Field<"values", types::Array<types::Int32>> values;
+    hosq::Field<"values", types::Vector<types::Int32>> values;
   };
 
   constexpr std::size_t count =
@@ -224,15 +224,15 @@ struct ObserveMsgpackArrayValue {
 
 TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
   struct Typed {
-    hosq::Field<"label", types::String> label;
-    hosq::Field<"values", types::Array<types::Int32>> values;
+    hosq::Field<"label", types::OwnedString> label;
+    hosq::Field<"values", types::Vector<types::Int32>> values;
   };
 
   using ObserveItem = decltype(scan::scalar | decode::integer<int> |
                                step<ObserveMsgpackArrayValue>);
 
   struct Custom {
-    hosq::Field<"label", types::String> label;
+    hosq::Field<"label", types::OwnedString> label;
     hosq::Entry<
         hosq::Key<"values">,
         Elem<scan::array | decode::collect<ObserveItem{}> | store::assign,
@@ -287,8 +287,8 @@ TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
 TEST(MessagePackReader, TypedIntArrayDeclineRestoresDestinationAndOffset) {
   using FastInput = hosq::ext::EntryInput<msgpack::Reader<>>;
   using Item = types::Int32;
-  types::Array<Item> assign;
-  using Once = hosq::Field<"values", types::Array<Item>>;
+  types::Vector<Item> assign;
+  using Once = hosq::Field<"values", types::Vector<Item>>;
   Once field;
   auto& once = hosq::detail::EntryAccess::value_elem(field);
   const auto probe = [](auto& dest, const std::string& bytes, bool success,
@@ -349,7 +349,7 @@ TEST(MessagePackReader, TypedIntArrayDeclineRestoresDestinationAndOffset) {
 
 TEST(MessagePackReader, TypedInt64UsesFullRangeAndReplaysMalformedElements) {
   struct Record {
-    hosq::Field<"values", types::Array<types::Int64>> values;
+    hosq::Field<"values", types::Vector<types::Int64>> values;
   };
 
   const auto prefix = msgpack_octets({0x81, 0xa6}) + std::string("values");
@@ -380,7 +380,7 @@ TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
   using Item = decltype(scan::scalar | decode::number<int>);
 
   struct Payload {
-    hosq::Field<"label", types::String> label;
+    hosq::Field<"label", types::OwnedString> label;
     hosq::Entry<hosq::Key<"values">,
                 Elem<scan::array | decode::collect<Item{}> | store::assign,
                      encode::value>>

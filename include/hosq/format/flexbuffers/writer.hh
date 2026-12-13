@@ -67,6 +67,7 @@ constexpr auto is_inline(Type t) noexcept -> bool;
 // FlatBuffers FlexBuffers wire-compatible writer. Writes strings/keys/blobs
 // immediately into the buffer and finalizes vectors/maps bottom-up with
 // lexicographically sorted map keys and minimum bit-width packing.
+/// Not thread-safe. Use a separate writer and output buffer per thread.
 template <std::size_t MaxDepth = 64,
           std::size_t MaxOutput = std::numeric_limits<std::size_t>::max()>
 class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>,

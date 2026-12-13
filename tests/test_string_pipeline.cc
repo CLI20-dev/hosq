@@ -92,13 +92,13 @@ TEST(StringPipeline, TomlConversionPreservesTheSecondInitialMultilineNewline) {
 
 TEST(StringPipeline, NativeRecordStringsDecodeLongRunsBetweenEscapes) {
   struct Row {
-    hosq::Field<"name", types::String> name;
+    hosq::Field<"name", types::OwnedString> name;
     hosq::Field<"id", types::Int64> id;
   };
 
   struct Doc {
     hosq::Field<"records",
-                types::Array<Elem<scan::object | decode::to<Row> | store::assign,
+                types::Vector<Elem<scan::object | decode::to<Row> | store::assign,
                                   encode::value>>>
         records;
   };
@@ -136,7 +136,7 @@ TEST(StringPipeline, JsonConversionIsANoopForMessagePackAndBson) {
   ASSERT_TRUE(decode_into<msgpack::Reader<>>(msgpack, bytes).is_ok());
   EXPECT_EQ(msgpack.value(), R"(\q)");
 
-  StringDocument<types::String> original;
+  StringDocument<types::OwnedString> original;
   *original.value = R"(\q\u0061)";
   std::string bson_wire;
   bson::Writer writer(bson_wire);

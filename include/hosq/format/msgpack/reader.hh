@@ -48,6 +48,7 @@ namespace hosq::msgpack {
 
 // All map key types remain traversable for decode::skip. Constant object
 // schemas require string keys. Binary and extension values are opaque scalars.
+/// Not thread-safe. Use a separate reader and state per thread.
 template <std::size_t MaxDepth = 64,
           FrameStorage Storage = FrameStorage::dynamic>
 class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
@@ -101,6 +102,7 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
       ::hosq::detail::FrameStack<PackedCountedFrame, MaxDepth, Storage>;
 
   struct state_type {
+    ::hosq::detail::DocumentStorage* document_storage{};
     std::string_view input;
     std::size_t pos = 0;
     bool started = false;
@@ -256,27 +258,27 @@ struct DecodeDom<msgpack::Reader<N, StorageMode>> {
 
   template <class T, TryPhase Phase>
   auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom<>;
+                  std::size_t max_depth = 128) const -> Dom;
 
   template <class T, TryPhase Phase>
   auto operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom<>;
+                  std::size_t max_depth = 128) const -> Dom;
 
   template <class T, TryPhase Phase>
   auto operator()(const ScalarView&, DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom<>;
+                  std::size_t max_depth = 128) const -> Dom;
 
   template <class T, TryPhase Phase>
   auto operator()(const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom<>;
+                  std::size_t max_depth = 128) const -> Dom;
 
   template <class T, TryPhase Phase>
   auto operator()(DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom<>;
+                  std::size_t max_depth = 128) const -> Dom;
 
  private:
   static auto capture(Reader& reader, typename Reader::state_type& s,
-                      std::size_t max_depth) -> Dom<>;
+                      std::size_t max_depth) -> Dom;
 };
 
 template <std::size_t N, FrameStorage StorageMode>
@@ -1719,7 +1721,7 @@ template <std::size_t N, FrameStorage StorageMode>
 template <class T, TryPhase Phase>
 auto DecodeDom<msgpack::Reader<N, StorageMode>>::operator()(
     const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
-    std::size_t max_depth) const -> Dom<> {
+    std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
@@ -1727,7 +1729,7 @@ template <std::size_t N, FrameStorage StorageMode>
 template <class T, TryPhase Phase>
 auto DecodeDom<msgpack::Reader<N, StorageMode>>::operator()(
     const ArrayView&, DecodeContext<T, Reader, Phase>& ctx,
-    std::size_t max_depth) const -> Dom<> {
+    std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
@@ -1735,7 +1737,7 @@ template <std::size_t N, FrameStorage StorageMode>
 template <class T, TryPhase Phase>
 auto DecodeDom<msgpack::Reader<N, StorageMode>>::operator()(
     const ScalarView&, DecodeContext<T, Reader, Phase>& ctx,
-    std::size_t max_depth) const -> Dom<> {
+    std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
@@ -1743,7 +1745,7 @@ template <std::size_t N, FrameStorage StorageMode>
 template <class T, TryPhase Phase>
 auto DecodeDom<msgpack::Reader<N, StorageMode>>::operator()(
     const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx,
-    std::size_t max_depth) const -> Dom<> {
+    std::size_t max_depth) const -> Dom {
   auto& reader = const_cast<Reader&>(ctx.reader());
   auto& s = const_cast<typename Reader::state_type&>(ctx.reader_state());
   return capture(reader, s, max_depth);
@@ -1752,17 +1754,17 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::operator()(
 template <std::size_t N, FrameStorage StorageMode>
 template <class T, TryPhase Phase>
 auto DecodeDom<msgpack::Reader<N, StorageMode>>::operator()(
-    DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth) const -> Dom<> {
+    DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
 template <std::size_t N, FrameStorage StorageMode>
 auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
     Reader& reader, typename Reader::state_type& s, std::size_t max_depth)
-    -> Dom<> {
+    -> Dom {
   if (s.failure) return {};
 
-  auto fallback = [&]() -> Dom<> {
+  auto fallback = [&]() -> Dom {
     ::hosq::detail::DomData data;
     std::string scratch;
     if (!::hosq::detail::append_dom_value(data, reader, s, 0, max_depth,

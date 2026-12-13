@@ -8,15 +8,19 @@
 
 namespace {
 
+using StrictReader =
+    hosq::json::Reader<hosq::json::enable<hosq::json::check_duplication> |
+                       hosq::json::disable<hosq::json::jit>>;
+
 TEST(JsonDomIndent, SpaceRunsAndTruncatedMembers) {
   using namespace hosq;
   for (int width = 0; width <= 33; ++width) {
     const std::string gap = "\n" + std::string(width, ' ');
     for (bool borrow : {false, true}) {
-      Dom<JIT_DISABLE> doc;
+      Dom doc;
       auto read = [&](std::string& input) {
-        return borrow ? parse<json::Reader<>>(doc, input.data(), input.size())
-                      : parse<json::Reader<>>(doc, std::string_view(input));
+        return borrow ? parse<StrictReader>(doc, input.data(), input.size())
+                      : parse<StrictReader>(doc, std::string_view(input));
       };
       auto prefix = "{\n  \"padding\":\"" + std::string(520, 'x') + "\"," + gap;
       auto input = prefix + "\t\r\n \"a\":" + gap + "[1," + gap + "2" + gap +

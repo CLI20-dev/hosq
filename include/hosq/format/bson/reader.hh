@@ -45,6 +45,7 @@
 
 namespace hosq::bson {
 
+/// Not thread-safe. Use a separate reader and state per thread.
 template <std::size_t MaxDepth = 64,
           FrameStorage Storage = FrameStorage::dynamic>
 class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
@@ -70,6 +71,7 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
   using Frames = ::hosq::detail::FrameStack<Frame, MaxDepth, Storage>;
 
   struct state_type {
+    ::hosq::detail::DocumentStorage* document_storage{};
     std::string_view input;
     std::size_t pos = 0;
     bool started = false;
@@ -228,7 +230,7 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
 template <std::size_t N, FrameStorage StorageMode>
 struct DecodeDom<bson::Reader<N, StorageMode>> {
   template <class Context>
-  auto operator()(Context& ctx, std::size_t max_depth) const -> Dom<>;
+  auto operator()(Context& ctx, std::size_t max_depth) const -> Dom;
 };
 
 }  // namespace ext
@@ -1503,11 +1505,11 @@ auto EntryInput<bson::Reader<N, StorageMode>>::decode_ordered_entries(
 template <std::size_t N, FrameStorage StorageMode>
 template <class Context>
 auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
-    Context& ctx, std::size_t max_depth) const -> Dom<> {
+    Context& ctx, std::size_t max_depth) const -> Dom {
   auto& reader = ctx.reader();
   auto& s = ctx.reader_state();
 
-  auto fallback = [&]() -> Dom<> {
+  auto fallback = [&]() -> Dom {
     ::hosq::detail::DomData data;
     std::string scratch;
     if (!::hosq::detail::append_dom_value(data, reader, s, 0, max_depth,

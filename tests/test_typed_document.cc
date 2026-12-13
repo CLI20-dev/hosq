@@ -44,7 +44,7 @@ TEST(TypedDocument, CompleteScalarAndNestedContainersConsumeOneDocument) {
   EXPECT_TRUE(
       decode_document_into<msgpack::Reader<>>(integer, std::string("\x01", 1))
           .is_ok());
-  types::Array<types::Array<types::Int<>>> arrays;
+  types::Vector<types::Vector<types::Int<>>> arrays;
   ASSERT_TRUE(
       decode_document_into<json::SimpleReader>(arrays, "[[1],[2,3]]").is_ok());
   EXPECT_EQ(arrays.value().size(), 2u);
@@ -79,7 +79,7 @@ auto check_shared_field_handlers() -> void {
 
   struct First {
     Field value;
-    hosq::Optional<"label", types::String> label;
+    hosq::Optional<"label", types::OwnedString> label;
   } first;
 
   struct Second {

@@ -21,6 +21,7 @@ namespace hosq {
 
 namespace json {
 
+/// Not thread-safe. Use a separate reader and state per thread.
 class SimpleReader : public ReaderBase<SimpleReader> {
  public:
   using input_type = std::string_view;
@@ -36,6 +37,7 @@ class SimpleReader : public ReaderBase<SimpleReader> {
   };
 
   struct state_type {
+    ::hosq::detail::DocumentStorage* document_storage{};
     std::string_view input = {};
     size_t pos = 0;
     bool end_flag = false;

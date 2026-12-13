@@ -123,8 +123,8 @@ TEST(EncodeJson, CanEncodeIntoExistingWriterStream) {
 namespace {
 
 struct IntegerArrayRecord {
-  hosq::Field<"name", types::String> name;
-  hosq::Field<"ints", types::Array<types::Int32>> ints;
+  hosq::Field<"name", types::OwnedString> name;
+  hosq::Field<"ints", types::Vector<types::Int32>> ints;
 };
 
 template <class Row>
@@ -203,7 +203,7 @@ TEST(EncodeJson, RecordArrayStillRunsCustomIntegerElementEncoder) {
            step<EncodeFortyTwo>>;
 
   struct Record {
-    hosq::Field<"ints", types::Array<Custom>> ints;
+    hosq::Field<"ints", types::Vector<Custom>> ints;
   };
 
   Rows<Record> rows;
@@ -228,8 +228,8 @@ TEST(EncodeJson, RecordArraySnapshotsStringAliasedWithOutput) {
 
 TEST(EncodeJson, RecordWriterIntegerPairsKeepSignsAndDecimalWidths) {
   struct Record {
-    hosq::Field<"signed", types::Array<types::Int32>> signed_values;
-    hosq::Field<"unsigned", types::Array<types::Uint64>> unsigned_values;
+    hosq::Field<"signed", types::Vector<types::Int32>> signed_values;
+    hosq::Field<"unsigned", types::Vector<types::Uint64>> unsigned_values;
   };
 
   Rows<Record> rows;
