@@ -13,6 +13,11 @@
 #include "hosq/format/json/detail/dom_key_jit.hh"
 #include "hosq/format/json/detail/dom_row_jit.hh"
 
+#if defined(__aarch64__)
+#include "hosq/format/json/reader.hh"
+#include "hosq/hosq.hh"
+#endif
+
 #if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
 #include <sys/mman.h>
 
@@ -319,6 +324,85 @@ TEST_F(JsonDomJit, RowMatcherEmitsOrderedAndPermutedLeaves) {
     }
   }
 }
+
+#if defined(__aarch64__)
+TEST_F(JsonDomJit, OrderedBatchCommitsOnlyCompleteRows) {
+  constexpr std::array<std::string_view, 6> keys{R"("name":)",  R"("copy":)",
+                                                 R"("group":)", R"("a":)",
+                                                 R"("b":)",     R"("c":)"};
+  constexpr unsigned stride = 1 + 2 * keys.size();
+  std::array<RowMember, keys.size()> members{};
+  for (unsigned i = 0; i < keys.size(); ++i) {
+    auto& m = members[i];
+    m.kind = i < 3 ? DomKind::String : DomKind::Double;
+    m.length = static_cast<unsigned>(keys[i].size());
+    m.key_len = m.length - 3;
+    std::memcpy(&m.prefix, keys[i].data(), keys[i].size());
+  }
+
+  // Two equal fields with varying values, and one repeated across rows.
+  std::string wire = "[";
+  for (unsigned i = 0; i < DomRowJit::training_rows; ++i) {
+    if (i) wire += ',';
+    const auto name = std::to_string(i);
+    wire += R"({"name":")" + name + R"(","copy":")" + name +
+            R"(","group":"east","a":1.0,"b":2.0,"c":3.0})";
+  }
+  hosq::Dom training;
+  using Plain = hosq::json::Reader<hosq::json::disable<hosq::json::jit>>;
+  ASSERT_FALSE(hosq::parse<Plain>(training, std::string_view(wire + "]")));
+  const auto nodes = hosq::detail::DomInternalAccess::nodes(training.view());
+  ASSERT_EQ(nodes.size(), 1 + stride * DomRowJit::training_rows);
+  DomRowJit jit;
+  ASSERT_TRUE(jit.prepare_ordered(members.data(), members.size(),
+                                  kDomPlainJsonString,
+                                  nodes.data() + nodes.size() - stride,
+                                  wire.data(), wire.data() + wire.size()));
+
+  const auto begin = wire.size() + 2;
+  wire +=
+      R"(,{"name":"猫","copy":"猫","group":"west","a":-0.0,"b":0.02,"c":-1.003})";
+  const auto first = wire.size();
+  wire +=
+      R"(,{"name":"12345678901234","copy":"123456789012345","group":"west","a":-2.3,"b":0.04,"c":0.005})";
+  const auto second = wire.size();
+  wire +=
+      R"(,{"name":"end","copy":"end","group":"west","a":null,"b":1.0,"c":2.0}])";
+  wire.append(DomRowJit::safe_tail_bytes, ' ');
+
+  std::array<DomNode, 3 * stride> out{};
+  auto run = [&](unsigned limit) {
+    return jit.try_batch(wire.data() + begin,
+                         wire.data() + wire.size() - DomRowJit::safe_tail_bytes,
+                         out.data() + 1, 2, wire.data(), limit);
+  };
+  EXPECT_EQ(run(0).next, nullptr);
+  EXPECT_EQ(run(1).next, wire.data() + first);
+  EXPECT_EQ(out[stride].kind, DomKind::Null);
+  const auto result = run(3);
+  ASSERT_EQ(result.next, wire.data() + second);
+  EXPECT_EQ(result.remaining, 1u);
+  EXPECT_EQ(out[2 * stride].kind, DomKind::Null);
+  for (unsigned root : {0u, stride}) {
+    EXPECT_EQ(out[root].kind, DomKind::Object);
+    EXPECT_EQ(out[root].count, keys.size());
+    EXPECT_EQ(out[root].index, root + 1);
+    EXPECT_EQ(out[root].next_sibling, root + stride);
+    EXPECT_EQ(out[root].tail_distance(), stride - 2);
+    EXPECT_EQ(out[root + stride - 1].next_sibling, kDomNullIdx);
+  }
+  auto spelling = [&](unsigned i) {
+    return std::string_view(wire).substr(out[i].offset(), out[i].count);
+  };
+  EXPECT_EQ(spelling(4), "猫");
+  EXPECT_EQ(spelling(stride + 4), "123456789012345");
+  EXPECT_EQ(spelling(stride + 6), "west");
+  EXPECT_NE(out[6].offset(), out[stride + 6].offset());
+  EXPECT_EQ(out[8].bits(), std::bit_cast<std::uint64_t>(-0.0));
+  EXPECT_EQ(out[10].bits(), std::bit_cast<std::uint64_t>(0.02));
+  EXPECT_EQ(out[12].bits(), std::bit_cast<std::uint64_t>(-1.003));
+}
+#endif
 
 }  // namespace
 #endif
