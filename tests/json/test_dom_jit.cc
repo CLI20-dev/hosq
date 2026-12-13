@@ -13,7 +13,7 @@
 #include "hosq/format/json/detail/dom_key_jit.hh"
 #include "hosq/format/json/detail/dom_row_jit.hh"
 
-#if defined(__aarch64__)
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
 #include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
 #endif
@@ -27,11 +27,14 @@ using hosq::DomKind;
 using hosq::detail::DomNode;
 using hosq::detail::kDomNullIdx;
 using hosq::detail::kDomPlainJsonString;
+using hosq::json::detail::DomJitBudget;
 using hosq::json::detail::DomKeyJit;
 using hosq::json::detail::DomRowJit;
 
 class JsonDomJit : public ::testing::Test {
  protected:
+  DomJitBudget budget;
+
   void SetUp() override {
     constexpr std::size_t size = 4096;
     void* page = mmap(nullptr, size, PROT_READ | PROT_WRITE,
@@ -47,6 +50,192 @@ class JsonDomJit : public ::testing::Test {
   }
 };
 
+#if defined(__aarch64__)
+TEST_F(JsonDomJit, ObjectImagesShareOnlyReservedSpace) {
+  struct Slot {};
+
+  using Page = hosq::json::detail::DomCodePage<Slot, true>;
+  static_assert(sizeof(hosq::json::detail::DomCodePage<Slot>) ==
+                sizeof(void*) + sizeof(std::size_t));
+  constexpr std::array<std::uint32_t, 2> first{11, 12}, second{21, 22};
+  Page page;
+  EXPECT_FALSE(page.has_second());
+  ASSERT_TRUE(page.publish(budget, first.data(), sizeof(first)));
+  const auto remaining = budget.mappings;
+  if (!page.has_second()) {
+    EXPECT_EQ(page.second(budget, second.data(), sizeof(second)), nullptr);
+    return;
+  }
+  auto* other = page.second(budget, second.data(), sizeof(second));
+  ASSERT_EQ(other, static_cast<char*>(page.get()) + Page::capacity);
+  EXPECT_EQ(budget.mappings, remaining);
+  EXPECT_EQ(std::memcmp(page.get(), first.data(), sizeof(first)), 0);
+  EXPECT_EQ(std::memcmp(other, second.data(), sizeof(second)), 0);
+  EXPECT_EQ(page.second(budget, second.data(), sizeof(second)), other);
+  budget.attempts = 0;
+  EXPECT_EQ(page.second(budget, first.data(), sizeof(first)), nullptr);
+}
+
+#endif
+
+#if defined(__aarch64__) || (defined(__x86_64__) && HOSQ_X86_AVX2_AVAILABLE)
+TEST_F(JsonDomJit, ObjectRunRetriesAfterTransientTypeChanges) {
+#if defined(__x86_64__)
+  if (!hosq::detail::cpu_supports_avx2()) GTEST_SKIP();
+#endif
+  using namespace hosq;
+  using Plain = json::Reader<json::disable<json::jit>>;
+  std::string row = "{";
+  for (unsigned j = 0; j < 16; ++j) {
+    if (j) row += ',';
+    row += "\"a" + std::to_string(j) + "\":1";
+  }
+  row += "}";
+  std::string input = "[" + row + "," + row + "]";
+  input.append(65536, ' ');
+  Dom sample;
+  ASSERT_FALSE(parse<Plain>(sample, std::string_view(input)));
+  const auto nodes = detail::DomInternalAccess::nodes(sample.view());
+  const auto wire = detail::DomInternalAccess::arena(sample.view());
+  ASSERT_GE(wire.size(), 65536u);
+  json::detail::DomObjectJit plan;
+  for (unsigned root : {1u, 34u}) {
+    ASSERT_EQ(nodes[root].count, 16u);
+    plan.observe(budget, nodes.data(), root, 16, wire.data(),
+                 wire.data() + wire.size());
+  }
+  ASSERT_EQ(plan.width(), 16u);
+  std::array<DomNode, 32> out{};
+  auto attempt = [&](std::string r) {
+    r.append(256, ' ');
+    return plan
+        .consume(r.data() + 1, r.data() + r.size(), r.data(), nullptr,
+                 out.data(), out.size(), 0, 0)
+        .matched;
+  };
+  auto changed = row;
+  changed.replace(changed.find(":1", 8) + 1, 1, "[]");
+  for (unsigned j = 0; j < 9; ++j) EXPECT_EQ(attempt(changed), 0u);
+  const auto before = budget.attempts;
+  unsigned hits = 0;
+  for (unsigned j = 0; j < 24; ++j) hits += attempt(row) == 16;
+  EXPECT_GT(hits, 0u);
+  EXPECT_EQ(before, budget.attempts);
+}
+
+#if defined(__x86_64__) && HOSQ_X86_AVX2_AVAILABLE
+TEST_F(JsonDomJit, ObjectWideKeyComparisonUsesEveryByte) {
+  using namespace hosq;
+  using Plain = json::Reader<json::disable<json::jit>>;
+  std::string row = "{";
+  for (unsigned i = 0; i < 16; ++i) {
+    if (i) row += ',';
+    row += "\"" + std::string(28 + i, 'a' + i) + "\":1";
+  }
+  row += "}";
+  auto input = "[" + row + "," + row + "]";
+  input.append(65536, ' ');
+  Dom doc;
+  ASSERT_FALSE(parse<Plain>(doc, std::string_view(input)));
+  const auto nodes = detail::DomInternalAccess::nodes(doc.view());
+  const auto wire = detail::DomInternalAccess::arena(doc.view());
+  json::detail::DomObjectJit plan;
+  for (unsigned root : {1u, 34u})
+    plan.observe(budget, nodes.data(), root, 16, wire.data(),
+                 wire.data() + wire.size());
+  if (!detail::cpu_supports_avx2()) {
+    EXPECT_EQ(plan.width(), 0u);
+    return;
+  }
+  ASSERT_EQ(plan.width(), 16u);
+  std::array<DomNode, 32> out{};
+  row.append(256, ' ');
+  auto match = [&]() {
+    return plan
+        .consume(row.data() + 1, row.data() + row.size(), row.data(), nullptr,
+                 out.data(), out.size(), 0, 0)
+        .matched;
+  };
+  const auto first = row.find('p');
+  ASSERT_NE(first, std::string::npos);
+  for (unsigned i = 0; i < 43; ++i) {
+    ASSERT_EQ(match(), 16u);
+    row[first + i] = 'x';
+    EXPECT_EQ(match(), 0u) << i;
+    row[first + i] = 'p';
+  }
+}
+#endif
+
+TEST_F(JsonDomJit, ObjectEscapesMaterializeAfterPlainTraining) {
+  using namespace hosq;
+  std::string input = "{";
+  for (unsigned i = 0; i < 400; ++i) {
+    if (i) input += ',';
+    input += "\"" + std::to_string(i) + "\":{\"label\":";
+    input += i == 42 ? R"("a\n\"b\\c")" : R"("plain")";
+    for (unsigned j = 1; j < 20; ++j)
+      input += ",\"field_" + std::to_string(j) + "\":" + std::to_string(i + j);
+    input += '}';
+  }
+  input += '}';
+  for (bool compact : {false, true}) {
+    Dom doc;
+    ASSERT_FALSE(parse<json::Reader<>>(doc, std::string_view(input)));
+    if (compact) doc.compact();
+    const auto text = doc.view()["42"]["label"].as<DomKind::String>();
+    ASSERT_TRUE(text);
+    EXPECT_EQ(*text, "a\n\"b\\c");
+  }
+}
+
+TEST_F(JsonDomJit, SecondRunRequiresConsistentPositionAndOwnSamples) {
+#if defined(__x86_64__)
+  if (!hosq::detail::cpu_supports_avx2()) GTEST_SKIP();
+#endif
+  using namespace hosq;
+  using Plain = json::Reader<json::disable<json::jit>>;
+  auto row = [](std::string prefix, unsigned fields) {
+    std::string out = "{" + prefix;
+    for (unsigned i = 0; i < fields; ++i) {
+      if (i) out += ',';
+      out += "\"field" + std::to_string(i) + "\":1";
+    }
+    return out + '}';
+  };
+  const auto wide = row("", 16);
+  std::string input = "[" + wide + "," + wide + "," + row("\"a\":[],", 8) + "," +
+                      row("\"a\":[],\"b\":[],", 8) + "," +
+                      row("\"a\":[],\"b\":[],", 8) + "]";
+  input.append(65536, ' ');
+  Dom sample;
+  ASSERT_FALSE(parse<Plain>(sample, std::string_view(input)));
+  const auto nodes = detail::DomInternalAccess::nodes(sample.view());
+  const auto wire = detail::DomInternalAccess::arena(sample.view());
+  json::detail::ObjectPlans plan;
+  auto observe = [&](json::detail::DomObjectJit& slot, unsigned root) {
+    slot.observe(budget, nodes.data(), root, nodes[root].count, wire.data(),
+                 wire.data() + wire.size());
+  };
+  observe(plan, 1);
+  const auto second = nodes[1].next_sibling;
+  observe(plan, second);
+  ASSERT_EQ(plan.width(), 16u);
+  if (!plan.can_extend()) return;
+  for (unsigned i = 0; i < 10; ++i) observe(plan.other, second);
+  EXPECT_FALSE(plan.other.done());
+  const auto third = nodes[second].next_sibling;
+  observe(plan.other, third);
+  const auto fourth = nodes[third].next_sibling;
+  observe(plan.other, fourth);
+  EXPECT_FALSE(plan.other.done());
+  EXPECT_EQ(plan.other.skip(), 0u);
+  observe(plan.other, nodes[fourth].next_sibling);
+  EXPECT_EQ(plan.other.width(), 8u);
+  EXPECT_EQ(plan.other.skip(), 2u);
+}
+#endif
+
 TEST_F(JsonDomJit, CachedProgramRequiresExactImageAndExclusiveOwnership) {
   struct Slot {};
 
@@ -55,24 +244,102 @@ TEST_F(JsonDomJit, CachedProgramRequiresExactImageAndExclusiveOwnership) {
   void* address{};
   {
     Page first;
-    ASSERT_TRUE(first.publish(words.data(), sizeof(words)));
+    ASSERT_TRUE(first.publish(budget, words.data(), sizeof(words)));
     address = first.get();
   }
   {
     Page reused;
-    ASSERT_TRUE(reused.publish(words.data(), sizeof(words)));
+    ASSERT_TRUE(reused.publish(budget, words.data(), sizeof(words)));
     EXPECT_EQ(reused.get(), address);
     Page nested;
-    ASSERT_TRUE(nested.publish(words.data(), sizeof(words)));
+    ASSERT_TRUE(nested.publish(budget, words.data(), sizeof(words)));
     EXPECT_NE(nested.get(), address);
     EXPECT_EQ(std::memcmp(address, words.data(), sizeof(words)), 0);
   }
   Page changed;
   auto other = words;
   other.back()++;
-  ASSERT_TRUE(changed.publish(other.data(), sizeof(other)));
+  ASSERT_TRUE(changed.publish(budget, other.data(), sizeof(other)));
   EXPECT_NE(changed.get(), address);
   EXPECT_EQ(std::memcmp(changed.get(), other.data(), sizeof(other)), 0);
+}
+
+TEST_F(JsonDomJit, LimitCountsHitsAndMappingAttemptsSeparately) {
+  struct Slot {};
+
+  using Page = hosq::json::detail::DomCodePage<Slot>;
+  constexpr std::uint32_t a = 1, b = 2;
+  DomJitBudget small{.attempts = 3, .mappings = 1};
+  {
+    Page first;
+    ASSERT_TRUE(first.publish(small, &a, sizeof(a)));
+  }
+  Page miss;
+  EXPECT_FALSE(miss.publish(small, &b, sizeof(b)));
+  EXPECT_EQ(miss.get(), nullptr);
+  {
+    Page cached;
+    ASSERT_TRUE(cached.publish(small, &a, sizeof(a)));
+  }
+  EXPECT_EQ(small.attempts, 0u);
+  EXPECT_EQ(small.mappings, 0u);
+  EXPECT_FALSE(miss.publish(small, &a, sizeof(a)));
+  EXPECT_TRUE(miss.publish(budget, &b, sizeof(b)));
+}
+
+TEST_F(JsonDomJit, CachedKeyMatcherUsesCurrentFields) {
+  constexpr std::array<const char*, 2> keys{R"("first":          )",
+                                            R"("other":          )"};
+  for (unsigned i = 0; i < 4; ++i) {
+    DomKeyJit jit;
+    const auto* key = keys[i % 2];
+    for (unsigned row = 0; row < DomKeyJit::training_rows; ++row)
+      jit.observe(key, 8);
+    jit.publish(budget);
+    ASSERT_TRUE(jit.ready());
+    EXPECT_EQ(jit.match(key), 8u);
+    EXPECT_EQ(jit.match(keys[1 - i % 2]), 0u);
+    budget.mappings = 0;  // The next matcher must use this exact image.
+  }
+}
+
+TEST_F(JsonDomJit, LaterArraysPreserveValuesAndDuplicateDiagnostics) {
+  using namespace hosq;
+  using Strict = json::Reader<json::enable<json::check_duplication>>;
+  using Plain = json::Reader<json::enable<json::check_duplication> |
+                             json::disable<json::jit>>;
+  std::string input = "[";
+  for (unsigned i = 0; i < 24; ++i) {
+    std::string row = "{";
+    for (unsigned j = 0; j < 4 + i % 5; ++j)
+      row += "\"key" + std::to_string(i) + "_" + std::to_string(j) +
+             "\":" + std::to_string(100 + i) + ",";
+    row.back() = '}';
+    input += '[';
+    for (unsigned n = 0; n < 128; ++n) input += row + ',';
+    input.back() = ']';
+    input += ',';
+  }
+  input.back() = ']';
+  Dom reference;
+  ASSERT_FALSE(parse<Plain>(reference, input));
+  for (bool borrow : {false, true}) {
+    auto copy = input;
+    Dom actual;
+    ASSERT_FALSE(borrow ? parse<Strict>(actual, copy.data(), copy.size())
+                        : parse<Strict>(actual, std::string_view(copy)));
+    EXPECT_EQ(actual, reference);
+    auto bad = input.substr(0, input.size() - 1) + R"(,{"a":1,"\u0061":2}])";
+    Dom temp;
+    const auto expected = parse<Plain>(temp, bad);
+    ASSERT_EQ(expected.code, ErrorCode::duplicate_member);
+    const auto err = borrow ? parse<Strict>(temp, bad.data(), bad.size())
+                            : parse<Strict>(temp, std::string_view(bad));
+    EXPECT_EQ(err.code, expected.code);
+    EXPECT_EQ(err.offset, expected.offset);
+    EXPECT_EQ(err.path, expected.path);
+    EXPECT_EQ(err.detail, expected.detail);
+  }
 }
 
 TEST_F(JsonDomJit, PositionPredictionReturnsCanonicalKeyId) {
@@ -84,7 +351,7 @@ TEST_F(JsonDomJit, PositionPredictionReturnsCanonicalKeyId) {
     jit.observe(a.data(), 6, 0);
     jit.observe(b.data(), 6, 1);
   }
-  jit.publish();
+  jit.publish(budget);
   ASSERT_TRUE(jit.ready());
   ASSERT_TRUE(jit.predictable());
   for (auto* key : {a.data(), b.data()}) {
@@ -105,7 +372,7 @@ TEST_F(JsonDomJit, KeyMatcherChecksFullWireSpelling) {
         jit.observe(key.data(), static_cast<unsigned>(key.size()));
     }
   }
-  jit.publish();
+  jit.publish(budget);
   ASSERT_TRUE(jit.ready());
 
   const auto match = [&](std::string_view key) -> unsigned {
@@ -132,7 +399,7 @@ TEST_F(JsonDomJit, SharedPrefixKeepsExactIdsAcrossLookupStrategies) {
       for (unsigned row = 0; row < DomKeyJit::training_rows; ++row)
         jit.observe(keys[i].data(), static_cast<unsigned>(keys[i].size()), i);
     }
-    jit.publish();
+    jit.publish(budget);
     ASSERT_TRUE(jit.ready());
     for (unsigned i = 0; i < count; ++i) {
       std::array<char, 17> wire;
@@ -159,7 +426,7 @@ TEST_F(JsonDomJit, IndistinguishableShortPrefixesFallBackToExactMatches) {
   for (const auto key : keys)
     for (unsigned i = 0; i < DomKeyJit::training_rows; ++i)
       jit.observe(key.data(), static_cast<unsigned>(key.size()));
-  jit.publish();
+  jit.publish(budget);
   ASSERT_TRUE(jit.ready());
   for (unsigned i = 0; i < keys.size(); ++i) {
     std::array<char, 17> wire{};
@@ -190,6 +457,38 @@ void expect_node(const DomNode& actual, const DomNode& expected) {
   EXPECT_EQ(actual.next_sibling, expected.next_sibling);
   EXPECT_EQ(actual.count, expected.count);
   EXPECT_EQ(actual.index, expected.index);
+}
+
+TEST_F(JsonDomJit, CachedRowUsesCurrentKeys) {
+  std::array<RowMember, 4> members{};
+  for (char initial : {'a', 'k', 'a'}) {
+    std::string input;
+    for (auto& m : members) {
+      if (!input.empty()) input += ',';
+      std::string key = std::string("\"") + initial++ + "long_name\":";
+      m.length = static_cast<unsigned>(key.size());
+      m.key_len = m.length - 3;
+      m.kind = DomKind::Int64;
+      std::memcpy(&m.prefix, key.data(), 8);
+      std::memcpy(&m.suffix, key.data() + 8, key.size() - 8);
+      input += key + "123";
+    }
+    input += '}';
+    const auto end = input.size();
+    input.append(DomRowJit::safe_tail_bytes, ' ');
+    DomRowJit jit;
+    ASSERT_TRUE(jit.prepare(budget, members.data(), members.size(),
+                            kDomPlainJsonString));
+    budget.mappings = 0;
+    std::array<DomNode, 8> nodes{};
+    const auto run = [&] {
+      return jit.run(input.data(), input.data() + end, nodes.data(), 2,
+                     input.data());
+    };
+    EXPECT_EQ(run(), input.data() + end);
+    input[1] = input[1] == 'a' ? 'k' : 'a';
+    EXPECT_EQ(run(), nullptr);
+  }
 }
 
 TEST_F(JsonDomJit, RowMatcherEmitsOrderedAndPermutedLeaves) {
@@ -262,8 +561,8 @@ TEST_F(JsonDomJit, RowMatcherEmitsOrderedAndPermutedLeaves) {
                   .position = pos};
     }
     DomRowJit jit;
-    ASSERT_TRUE(jit.prepare(members.data(), members.size(), kDomPlainJsonString,
-                            permuted));
+    ASSERT_TRUE(jit.prepare(budget, members.data(), members.size(),
+                            kDomPlainJsonString, permuted));
     std::array<DomNode, 2 * fields.size()> nodes{};
     const void* input =
         permuted ? static_cast<const void*>(spans.data()) : wire.data() + 1;
@@ -354,7 +653,7 @@ TEST_F(JsonDomJit, OrderedBatchCommitsOnlyCompleteRows) {
   const auto nodes = hosq::detail::DomInternalAccess::nodes(training.view());
   ASSERT_EQ(nodes.size(), 1 + stride * DomRowJit::training_rows);
   DomRowJit jit;
-  ASSERT_TRUE(jit.prepare_ordered(members.data(), members.size(),
+  ASSERT_TRUE(jit.prepare_ordered(budget, members.data(), members.size(),
                                   kDomPlainJsonString,
                                   nodes.data() + nodes.size() - stride,
                                   wire.data(), wire.data() + wire.size()));

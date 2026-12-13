@@ -230,6 +230,30 @@ TEST(JsonDomDense, BorrowedRootCloserAndIncompleteChildren) {
   }
 }
 
+TEST(JsonDomDense, DecimalPairBoundsAndFallback) {
+  using namespace hosq;
+  const auto prefix = "[" + std::string(1024, ' ');
+  const std::string pair = "[-123.123456,-999.999999]";
+  for (std::size_t n = 0; n <= pair.size(); ++n) {
+    auto input = prefix + pair.substr(0, n);
+    Dom owned, borrowed;
+    auto a = parse<NoJitReader>(owned, std::string_view(input));
+    auto b = parse<NoJitReader>(borrowed, input.data(), input.size());
+    ASSERT_TRUE(a) << n;
+    EXPECT_EQ(a.code, b.code);
+    EXPECT_EQ(a.offset, b.offset);
+    EXPECT_EQ(a.path, b.path);
+  }
+  auto wire = prefix + pair + ",[1.25,2.5,3.75],[4.0,false],7]";
+  Dom doc;
+  ASSERT_FALSE(parse<NoJitReader>(doc, wire.data(), wire.size()));
+  EXPECT_EQ(doc[0][0].as<DomKind::Double>(), -123.123456);
+  EXPECT_EQ(doc[0][1].as<DomKind::Double>(), -999.999999);
+  EXPECT_EQ(doc[1][2].as<DomKind::Double>(), 3.75);
+  EXPECT_EQ(doc[2][1].as<DomKind::Bool>(), false);
+  EXPECT_EQ(doc[3].as<DomKind::Int64>(), 7);
+}
+
 TEST(JsonDomDense, BorrowedSmallRootCloser) {
   using namespace hosq;
   for (std::size_t width : {510, 511, 512, 513, 520, 1024}) {
