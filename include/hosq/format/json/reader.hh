@@ -3294,6 +3294,10 @@ inline auto fast_key_hash(const char* p, std::uint32_t len) noexcept
     std::memcpy(&w0, p, 8);
     std::memcpy(&w1, p + len - 8, 8);
     h ^= w0 ^ (w1 * 0x9e3779b185ebca87ULL);
+    // Include interior differences when both ends share a common affix.
+    std::uint32_t middle;
+    std::memcpy(&middle, p + (len - 4) / 2, 4);
+    h ^= middle;
   } else if (len >= 4) {
     std::uint32_t w0 = 0;
     std::uint32_t w1 = 0;
@@ -3308,8 +3312,9 @@ inline auto fast_key_hash(const char* p, std::uint32_t len) noexcept
       w |= static_cast<std::uint64_t>(static_cast<unsigned char>(p[2])) << 16;
     h ^= w;
   }
+  // Feed high product bits into the low bits used by the table mask.
   h *= 0x9e3779b185ebca87ULL;
-  return static_cast<std::uint32_t>(h ^ (h >> 32));
+  return static_cast<std::uint32_t>((h >> 56) ^ (h >> 24));
 }
 
 // Validate an escape and count the bytes removed when it is eventually decoded.
@@ -3342,6 +3347,66 @@ inline auto inspect_escape(const char* p, const char* end,
   }
 }
 
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+// Continue a string with simple escapes across vector boundaries. On exit
+// leave any incomplete UTF-8 sequence or escape for the ordinary scanner.
+[[gnu::noinline]] inline auto scan_mixed_prefix(
+    const char* p, const char* end, std::size_t& saved) noexcept -> const char* {
+  namespace codec = ::hosq::detail::string_codec;
+  // One bit per high nibble (2, 6, 7). The low nibble selects the
+  // allowed set for JSON simple escapes. Adjacent backslashes fall back.
+  static constexpr uint8x16_t low = {0, 0, 13, 0, 8, 0, 4, 0,
+                                     0, 0, 0, 0, 0, 0, 4, 1};
+  static constexpr uint8x16_t high = {0, 0, 1, 0, 0, 0, 4, 8,
+                                      0, 0, 0, 0, 0, 0, 0, 0};
+  auto prev = vdupq_n_u8(0);
+  auto prev_slash = prev;
+  const auto* const start = p;
+  // Switch back to wide validation after two clean 64-byte blocks.
+  unsigned clean = 0;
+  while (end - p >= 16) {
+    const auto bytes = vld1q_u8(::hosq::detail::byte_data(p));
+    const auto slash = vceqq_u8(bytes, vdupq_n_u8('\\'));
+    const auto escaped = vextq_u8(prev_slash, slash, 15);
+    const auto simple = vtstq_u8(
+        vqtbl1q_u8(low, vandq_u8(bytes, vdupq_n_u8(15))),
+        vqtbl1q_u8(high, vshrq_n_u8(bytes, 4)));
+    const auto quote = vbicq_u8(vceqq_u8(bytes, vdupq_n_u8('"')), escaped);
+    const auto bad = vorrq_u8(codec::json_block_errors(bytes, prev),
+                               vbicq_u8(escaped, simple));
+    if (codec::has_special_byte(vorrq_u8(quote, bad))) {
+      // Bytes beyond the closing quote can belong to another token.
+      // Normalize nonzero UTF-8 errors before taking their positions.
+      const auto invalid = vtstq_u8(bad, bad);
+      const auto pos = codec::first_special_byte(quote);
+      if (pos < codec::first_special_byte(invalid)) {
+        const auto bits = vshrn_n_u16(vreinterpretq_u16_u8(slash), 4);
+        const auto mask = vget_lane_u64(vreinterpret_u64_u8(bits), 0);
+        saved += std::popcount(mask & ((1ULL << (4 * pos)) - 1)) / 4;
+        return p + pos;
+      }
+      break;
+    }
+    const auto count = vaddvq_u8(vshrq_n_u8(slash, 7));
+    saved += count;
+    clean = count ? 0 : clean + 1;
+    prev = bytes;
+    prev_slash = slash;
+    p += 16;
+    if (clean == 8) break;
+  }
+  if (p == start) return p;
+  if (p[-1] == '\\') {
+    --saved;
+    return p - 1;
+  }
+  if (static_cast<unsigned char>(p[-1]) >= 0xc0) return p - 1;
+  if (static_cast<unsigned char>(p[-2]) >= 0xe0) return p - 2;
+  if (static_cast<unsigned char>(p[-3]) >= 0xf0) return p - 3;
+  return p;
+}
+#endif
+
 // A bounded scan counts decoded bytes without constructing the string.
 // All SIMD loads are limited to the caller's span, including its last byte.
 inline auto inspect_string(const char* body, const char* p, const char* end,
@@ -3350,11 +3415,24 @@ inline auto inspect_string(const char* body, const char* p, const char* end,
   namespace codec = ::hosq::detail::string_codec;
   std::size_t saved = 0;
   while (p != end) {
-    p += codec::find_plain_prefix_simd<true>(p,
-                                             static_cast<std::size_t>(end - p));
+    // A previous block may already have stopped at a special byte.
+    // Only start a vector scan when the plain prefix is nonempty.
+    if (!codec::needs_escape_or_validation<false>(
+            static_cast<unsigned char>(*p))) {
+      p += codec::find_plain_prefix_simd<true>(
+          p, static_cast<std::size_t>(end - p));
+    }
     if (p == end) return nullptr;
     if (static_cast<unsigned char>(*p) >= 0x80) {
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+      // Use the decoded length adjustment as a proxy for escape density.
+      // Keep isolated escapes on the ordinary wide UTF-8 path.
+      if (saved >= 2 && static_cast<std::size_t>(p - body) / 64 < saved &&
+          end - p >= 32) {
+        p = scan_mixed_prefix(p, end, saved);
+        if (p == end) return nullptr;
+        if (*p == '"') continue;
+      }
       while (end - p >= 16) {
         const auto room = static_cast<std::size_t>(end - p);
         if (room >= 128 &&
@@ -3699,31 +3777,100 @@ struct DirectJsonDomParser {
     return cur;
   }
 
+#if defined(__aarch64__) && defined(__AARCH64EL__)
+  HOSQ_ALWAYS_INLINE static auto special_mask_8(const char* pos) noexcept
+      -> std::uint64_t {
+    std::uint64_t word{};
+    std::memcpy(&word, pos, sizeof(word));
+    constexpr std::uint64_t ones = 0x0101010101010101ULL;
+    // For printable ASCII, both range checks keep the high bit clear.
+    // A carry or borrow can affect later bytes only after a match, so
+    // the first flagged byte in little-endian order is exact.
+    const auto outside = (word - 0x20 * ones) | (word + ones);
+    const auto quote = (word ^ ('"' * ones)) - ones;
+    const auto backslash = (word ^ ('\\' * ones)) - ones;
+    return (outside | quote | backslash) & (0x80 * ones);
+  }
+#endif
+
   HOSQ_ALWAYS_INLINE static auto find_special_16(const char* s) noexcept
       -> std::size_t {
 #if defined(__aarch64__) && defined(__AARCH64EL__)
     // Start in scalar registers for short strings. The arena has 16 bytes
     // of padding, so both loads are safe even at the end of the document.
-    auto scan = [](const char* pos) noexcept -> std::uint64_t {
-      std::uint64_t word{};
-      std::memcpy(&word, pos, sizeof(word));
-      constexpr std::uint64_t ones = 0x0101010101010101ULL;
-      // For printable ASCII, both range checks keep the high bit clear.
-      // A carry or borrow can affect later bytes only after a match, so
-      // the first flagged byte in little-endian order is exact.
-      const auto outside = (word - 0x20 * ones) | (word + ones);
-      const auto quote = (word ^ ('"' * ones)) - ones;
-      const auto backslash = (word ^ ('\\' * ones)) - ones;
-      return (outside | quote | backslash) & (0x80 * ones);
-    };
-    const auto first = scan(s);
+    const auto first = special_mask_8(s);
     if (first != 0) return static_cast<std::size_t>(std::countr_zero(first)) / 8;
-    return 8 + static_cast<std::size_t>(std::countr_zero(scan(s + 8))) / 8;
+    return 8 + static_cast<std::size_t>(
+                   std::countr_zero(special_mask_8(s + 8))) / 8;
 #else
     namespace codec = ::hosq::detail::string_codec;
     const auto flags = codec::scan_plain_block(s);
     return std::min<std::size_t>(16, codec::first_special_byte(flags));
 #endif
+  }
+
+  // Each stack depth has an independent row. Keys in closed siblings
+  // precede the current owner, so their slots are immediately reusable.
+  struct KeyRow {
+    static constexpr unsigned kBits = 9;
+    static constexpr unsigned kSlots = 1u << kBits;
+    static constexpr unsigned kLimit = kSlots / 2;
+    static constexpr unsigned kDepths = 10;
+    std::uint32_t slots[kSlots];
+
+    // Only used on the owned, zero-padded arena. Ignore all bytes past
+    // short keys. The hash is a filter, never an equality test.
+    static HOSQ_ALWAYS_INLINE auto bucket(const char* key, std::uint32_t len)
+        -> std::uint32_t {
+      const auto reduce = [len](std::uint64_t word) -> std::uint32_t {
+        return ((word ^ len) * 0x9e3779b185ebca87ULL) >> (64 - kBits);
+      };
+      std::uint64_t h;
+      std::memcpy(&h, key, 8);
+      if (len < 8) return reduce(h & ((1ULL << (8 * len)) - 1));
+      std::uint64_t tail;
+      std::uint32_t mid;
+      std::memcpy(&tail, key + len - 8, 8);
+      std::memcpy(&mid, key + (len - 4) / 2, 4);
+      return reduce(h ^ std::rotl(tail, 13) ^ mid);
+    }
+
+    HOSQ_ALWAYS_INLINE auto insert(const Node* nodes, const char* arena,
+                                   std::uint32_t owner, std::uint32_t idx,
+                                   const char* key, std::uint32_t len) -> bool {
+      auto slot = bucket(key, len);
+      for (;;) {
+        const auto previous = slots[slot];
+        if (previous <= owner) [[likely]] {
+          slots[slot] = idx;
+          return true;
+        }
+        const auto& n = nodes[previous];
+        if (n.count == len &&
+            (!len || !std::memcmp(arena + n.offset(), key, len)))
+          return false;
+        slot = (slot + 1) & (kSlots - 1);
+      }
+    }
+  };
+
+  HOSQ_COLD_NOINLINE auto spill_row(const Node* nodes, Frame& f,
+                                    std::uint32_t owner, std::uint32_t key)
+      -> void {
+    const auto h = active_hashes++;
+    f.large_hash_id = h + 1;
+    if (h == large_hashes.size()) large_hashes.emplace_back();
+    auto& t = large_hashes[h];
+    constexpr auto capacity = 2 * KeyRow::kSlots;
+    t.mask = capacity - 1;
+    t.tab.assign(capacity, kNone);
+    for (auto i = owner + 1; i < key;
+         i = nodes[nodes[i].next_sibling].next_sibling) {
+      const auto& n = nodes[i];
+      auto b = fast_key_hash(base + n.offset(), n.count) & (capacity - 1);
+      while (t.tab[b] != kNone) b = (b + 1) & (capacity - 1);
+      t.tab[b] = i;
+    }
   }
 
   HOSQ_COLD_NOINLINE auto init_large_key_table(const Node* nodes, Frame& f)
@@ -3784,29 +3931,8 @@ struct DirectJsonDomParser {
     return escaped_keys.back().insert(nodes[key], bytes);
   }
 
-  HOSQ_COLD_NOINLINE auto insert_large_key(const Node* nodes, Frame& f,
-                                           std::uint32_t key_idx,
-                                           std::uint32_t k_off,
-                                           std::uint32_t k_len) -> bool {
-    if (f.large_hash_id == kNone) init_large_key_table(nodes, f);
+  HOSQ_COLD_NOINLINE void grow_key_table(const Node* nodes, Frame& f) {
     if (f.large_hash_id == kInlineLargeId) {
-      if (f.count * 2 < kInlineLargeCap) {
-        std::uint32_t slot =
-            fast_key_hash(base + k_off, k_len) & kInlineLargeMask;
-        for (;;) {
-          const std::uint32_t existing = inline_large_tab.slots[slot];
-          if (existing == kNone) {
-            inline_large_tab.slots[slot] = key_idx;
-            return true;
-          }
-          const auto& n = nodes[existing];
-          if (n.count == k_len &&
-              (k_len == 0 ||
-               std::memcmp(base + n.offset(), base + k_off, k_len) == 0))
-            return false;
-          slot = (slot + 1) & kInlineLargeMask;
-        }
-      }
       // Spill inline table to heap table of size 512.
       const std::uint32_t heap_idx = active_hashes++;
       f.large_hash_id = heap_idx + 1;
@@ -3839,21 +3965,6 @@ struct DirectJsonDomParser {
       }
       lh.tab = std::move(next_tab);
       lh.mask = new_mask;
-    }
-    std::uint32_t* tab = lh.tab.data();
-    std::uint32_t slot = fast_key_hash(base + k_off, k_len) & lh.mask;
-    for (;;) {
-      const std::uint32_t existing = tab[slot];
-      if (existing == kNone) {
-        tab[slot] = key_idx;
-        return true;
-      }
-      const auto& n = nodes[existing];
-      if (n.count == k_len &&
-          (k_len == 0 ||
-           std::memcmp(base + n.offset(), base + k_off, k_len) == 0))
-        return false;
-      slot = (slot + 1) & lh.mask;
     }
   }
 
@@ -5365,6 +5476,125 @@ struct DirectJsonDomParser {
     return skip_ws_ptr(p);
   }
 
+#if defined(__ARM_NEON) && defined(__AARCH64EL__) &&  \
+    defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+  // A density hint only. No offsets or apparent keys from this sample
+  // survive. A false positive just selects an alternative strict loop.
+  static bool wide_sample(const char* src, std::size_t size) noexcept {
+    if (size < 65536) return false;
+    // Spend at most about 1/32 of the input on the estimate. Require
+    // more than the small-table width in two separated windows.
+    unsigned wide = 0;
+    for (unsigned part = 1; part <= 4; ++part) {
+      const auto* p = src + size / 5 * part;
+      unsigned n = 0;
+      for (unsigned i = 0; i < std::min<std::size_t>(size / 128, 4096);
+           i += 16) {
+        auto x = vld1q_u8(reinterpret_cast<const uint8_t*>(p + i));
+        auto y = vld1q_u8(reinterpret_cast<const uint8_t*>(p + i + 1));
+        auto pair =
+            vandq_u8(vceqq_u8(x, vdupq_n_u8('"')), vceqq_u8(y, vdupq_n_u8(':')));
+        auto braces =
+            vorrq_u8(vceqq_u8(x, vdupq_n_u8('{')), vceqq_u8(x, vdupq_n_u8('}')));
+        if (vmaxvq_u8(braces)) {
+          n = 0;
+          continue;
+        }
+        n += vaddvq_u8(vshrq_n_u8(pair, 7));
+        if (n > 8) {
+          if (++wide == 2) return true;
+          break;
+        }
+      }
+      if (part == 3 && !wide) return false;
+    }
+    return false;
+  }
+
+  // Produce one stop bit per byte while copying the owned input. UTF-8
+  // crosses block boundaries, so the preceding vector is part of the state.
+  // An ASCII block can only be invalid if the previous block ended
+  // mid-codepoint.
+  static const std::uint64_t* copy_stops(::hosq::detail::DomData& data,
+                                         const char* src,
+                                         std::size_t remaining) {
+    if (!data.nodes.capacity()) data.nodes.reserve(remaining / 6 + 16);
+    const auto mark = ((remaining + 16 + 7) / 8) * 8;
+    const auto storage = mark + (remaining / 64 + 2) * 8;
+    bool good = false;
+    data.arena.resize_and_overwrite(storage, [=, &good](char* __restrict dst,
+                                                        std::size_t) noexcept {
+      using V = uint8x16_t;
+      const auto zero = vdupq_n_u8(0);
+      V prev = zero, error = zero;
+      constexpr auto tbl = ::hosq::detail::utf8_pair_tables();
+      const auto hi = vld1q_u8(tbl[0].data()), lo = vld1q_u8(tbl[1].data()),
+                 next = vld1q_u8(tbl[2].data());
+      auto check = [&](V v, V last) {
+        V one = vextq_u8(last, v, 15), two = vextq_u8(last, v, 14),
+          three = vextq_u8(last, v, 13);
+        V bad = vandq_u8(vqtbl1q_u8(hi, vshrq_n_u8(one, 4)),
+                         vandq_u8(vqtbl1q_u8(lo, vandq_u8(one, vdupq_n_u8(15))),
+                                  vqtbl1q_u8(next, vshrq_n_u8(v, 4))));
+        V more = vorrq_u8(vcgeq_u8(two, vdupq_n_u8(224)),
+                          vcgeq_u8(three, vdupq_n_u8(240)));
+        return veorq_u8(bad, vandq_u8(more, vdupq_n_u8(128)));
+      };
+      const auto scan = [&](const char* q, std::size_t i) {
+        auto* p = reinterpret_cast<const std::uint8_t*>(q);
+        auto* d = reinterpret_cast<std::uint8_t*>(dst + i);
+        V v0 = vld1q_u8(p), v1 = vld1q_u8(p + 16), v2 = vld1q_u8(p + 32),
+          v3 = vld1q_u8(p + 48);
+        vst1q_u8(d, v0);
+        vst1q_u8(d + 16, v1);
+        vst1q_u8(d + 32, v2);
+        vst1q_u8(d + 48, v3);
+        V high = vorrq_u8(vorrq_u8(v0, v1), vorrq_u8(v2, v3));
+        if (vmaxvq_u8(high) >= 128) {
+          auto err = vorrq_u8(vorrq_u8(check(v0, prev), check(v1, v0)),
+                              vorrq_u8(check(v2, v1), check(v3, v2)));
+          error = vorrq_u8(error, err);
+        } else
+          error = vorrq_u8(
+              error, vcgeq_u8(prev, V{255, 255, 255, 255, 255, 255, 255, 255,
+                                      255, 255, 255, 255, 255, 240, 224, 192}));
+        prev = v3;
+        const auto pick = [&](V v) {
+          constexpr V table = {0, 0, 34, 0, 0,  0, 0, 0,
+                               0, 0, 0,  0, 92, 0, 0, 127};
+          V e = vceqq_u8(v, vqtbl1q_u8(table, vandq_u8(v, vdupq_n_u8(15))));
+          return vandq_u8(vorrq_u8(vcltq_u8(v, vdupq_n_u8(32)), e),
+                          vreinterpretq_u8_u32(vdupq_n_u32(0x88442211)));
+        };
+        auto a = vpaddq_u8(pick(v0), pick(v1)),
+             b = vpaddq_u8(pick(v2), pick(v3));
+        auto word = vshrn_n_u16(vreinterpretq_u16_u8(vpaddq_u8(a, b)), 4);
+        vst1_u8(reinterpret_cast<std::uint8_t*>(dst + mark + i / 8), word);
+      };
+      auto stop = remaining & ~std::size_t{63};
+      for (std::size_t i = 0; i < stop; i += 64) scan(src + i, i);
+      std::memcpy(dst + stop, src + stop, remaining - stop);
+      std::memset(dst + remaining, 0, mark - remaining);
+      for (auto i = stop; i <= remaining; i += 16) {
+        auto v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(dst + i));
+        error = vorrq_u8(error, check(v, prev));
+        prev = v;
+      }
+      std::uint64_t tail = 0;
+      for (auto i = stop; i < remaining; ++i) {
+        auto b = static_cast<unsigned char>(src[i]);
+        if (b < 32 || b == 34 || b == 92 || b == 127) tail |= 1ULL << (i - stop);
+      }
+      std::memcpy(dst + mark + stop / 8, &tail, 8);
+      std::memset(dst + mark + stop / 8 + 8, 0, 8);
+      good = !vmaxvq_u8(error);
+      return storage;
+    });
+    if (!good) return nullptr;
+    return reinterpret_cast<const std::uint64_t*>(data.arena.data() + mark);
+  }
+#endif
   auto run(char*& cur_io, bool root_is_object) -> bool {
 #if defined(__ARM_NEON) && defined(__AARCH64EL__)
     const auto size = end - cur_io;
@@ -5385,17 +5615,72 @@ struct DirectJsonDomParser {
     }
   }
 
+  // Each bit names a quote, backslash, control byte or DEL. The last
+  // mask word is zero padded, so an unaligned load can cross its end.
+  static HOSQ_ALWAYS_INLINE auto next_mark(const std::uint64_t* marks,
+                                           const char* start, const char* finish,
+                                           std::uint32_t offset) -> const char* {
+    auto byte = offset / 8;
+    const auto* bits = reinterpret_cast<const char*>(marks);
+    std::uint64_t w;
+    std::memcpy(&w, bits + byte, 8);
+    w >>= offset % 8;
+    if (w) [[likely]]
+      return start + offset + std::countr_zero(w);
+    do {
+      byte += 8;
+      if (byte * 8 >= static_cast<std::size_t>(finish - start)) return nullptr;
+      std::memcpy(&w, bits + byte, 8);
+    } while (!w);
+    return start + byte * 8 + std::countr_zero(w);
+  }
+
+  enum class StringScan { Direct, ValidatedIndex };
+
+  auto run_dense(char* p, bool object, const std::uint64_t* marks) -> bool {
+    const bool ok =
+        ::hosq::json::detail::looks_pretty(p, end)
+            ? run_loop<true, StringScan::ValidatedIndex>(p, object, marks)
+            : run_loop<false, StringScan::ValidatedIndex>(p, object, marks);
+    return ok && (p == end || skip_ws_ptr(p) == end);
+  }
+
   template <bool Pretty>
   auto run_impl(char*& cur_io, bool root_is_object) -> bool {
-    auto skip = [&](char* p) HOSQ_ALWAYS_INLINE_ATTR -> char* {
+    return run_loop<Pretty, StringScan::Direct>(cur_io, root_is_object, nullptr);
+  }
+
+  template <bool Pretty, StringScan Scan>
+  auto run_loop(char*& cur_io, bool root_is_object,
+                [[maybe_unused]] const std::uint64_t* string_index) -> bool {
+    constexpr bool dense = Scan == StringScan::ValidatedIndex;
+    auto skip = [&](char* p, bool before_key = false)
+                    HOSQ_ALWAYS_INLINE_ATTR -> char* {
       if constexpr (Pretty) {
         if (peek(p) == '\n') {
           ++p;
-          if (has_bytes(p, 4) && p[0] == ' ' && p[1] == ' ') {
-            p += 2;
-            if (p[0] == ' ' && p[1] == ' ') p += 2;
+          // Dense documents use the same grouped scan on descent and
+          // after commas. Other layouts keep it limited to object keys.
+          if (dense || before_key) {
+            while (has_bytes(p, 4)) {
+              std::uint32_t spaces;
+              std::memcpy(&spaces, p, 4);
+              if (spaces != 0x20202020) break;
+              p += 4;
+            }
+            while (has_bytes(p, 2)) {
+              std::uint16_t pair;
+              std::memcpy(&pair, p, 2);
+              if (pair != 0x2020) break;
+              p += 2;
+            }
+          } else {
+            if (has_bytes(p, 4) && p[0] == ' ' && p[1] == ' ') {
+              p += 2;
+              if (p[0] == ' ' && p[1] == ' ') p += 2;
+            }
+            while (peek(p) == ' ') ++p;
           }
-          while (peek(p) == ' ') ++p;
         }
       }
       if (static_cast<unsigned char>(peek(p)) <= ' ') [[unlikely]]
@@ -5437,6 +5722,40 @@ struct DirectJsonDomParser {
     };
 
     auto parse_string = [&]() HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      if (dense) {
+        const char* body = cur + 1;
+        const auto offset = static_cast<std::uint32_t>(body - arena_base);
+        const char* q = next_mark(string_index, arena_base, arena_end, offset);
+        if (!q) return false;
+        std::uint8_t hint = RecordMember::hint;
+        std::size_t saved = 0;
+        if (*q != '"') [[unlikely]] {
+          do {
+            if (*q == '\\') {
+              q = inspect_escape(q, arena_end, saved);
+              if (!q) return false;
+              hint = ::hosq::detail::kDomDeferredString;
+            } else if (*q == 0x7f) {
+              if (hint == RecordMember::hint) hint = 0;
+              ++q;
+            } else
+              return false;
+            q = next_mark(string_index, arena_base, arena_end,
+                          static_cast<std::uint32_t>(q - arena_base));
+            if (!q) return false;
+          } while (*q != '"');
+          if (saved) enable_deferred_strings(*data);
+        }
+        nodes[node_count_local] =
+            Node{.kind = DomKind::String,
+                 .aux = hint,
+                 .next_sibling = node_count_local + 1,
+                 .count = static_cast<std::uint32_t>(q - body - saved),
+                 .index = offset};
+        ++node_count_local;
+        cur = arena_base + (q - arena_base) + 1;
+        return true;
+      }
       if (!record_string(cur, nodes[node_count_local], node_count_local + 1))
         return false;
       ++node_count_local;
@@ -5641,27 +5960,79 @@ struct DirectJsonDomParser {
     std::uint64_t cur_bloom = 0;
     bool cur_is_obj = root_is_object;
 
+    KeyRow key_rows[dense ? KeyRow::kDepths : 1];
+    if constexpr (dense) std::memset(key_rows, 0, sizeof(key_rows));
+
+    auto parse_key_string = [&]() HOSQ_ALWAYS_INLINE_ATTR -> bool {
+#if defined(__aarch64__) && defined(__AARCH64EL__)
+      if constexpr (!Borrowed && Scan == StringScan::Direct) {
+        const auto* key = cur + 1;
+        // Padded input ends with 16 zero bytes. Inspect up to four
+        // words and resume at the first exceptional byte.
+        if (*key == '\\' || static_cast<unsigned char>(*key) >= 0x80)
+          return parse_string();
+        const auto* stop = key;
+        for (;;) {
+          const auto mask = special_mask_8(stop);
+          if (mask != 0) {
+            stop += std::countr_zero(mask) / 8;
+            break;
+          }
+          stop += 8;
+          if (stop - key == 32) break;
+        }
+        auto length = static_cast<std::uint32_t>(stop - key);
+        std::uint8_t hint = RecordMember::hint;
+        if (*stop == '"') [[likely]] {
+          cur = base + (stop - base) + 1;
+
+        } else {
+          stop = inspect_string(key, stop, end, length, hint);
+          if (!stop) return false;
+          if (hint == ::hosq::detail::kDomDeferredString)
+            enable_deferred_strings(*data);
+          cur = base + (stop - base);
+        }
+        nodes[node_count_local] = Node{
+            .kind = DomKind::String,
+            .aux = hint,
+            .next_sibling = node_count_local + 1,
+            .count = length,
+            .index = static_cast<std::uint32_t>(key - arena_base)};
+        ++node_count_local;
+        return true;
+      }
+#endif
+      return parse_string();
+    };
+
     auto parse_key = [&]() HOSQ_ALWAYS_INLINE_ATTR -> bool {
       const std::uint32_t key_idx = node_count_local;
       if (peek(cur) != '"') [[unlikely]]
         return false;
-      if (!parse_string()) [[unlikely]]
+      const auto* key = cur + 1;
+      if (!parse_key_string()) [[unlikely]]
         return false;
-      const auto& key_node = nodes[key_idx];
-      const auto k_off = key_node.offset();
-      const auto k_len = key_node.count;
-      if (key_node.aux == ::hosq::detail::kDomDeferredString ||
+      // Unescaped keys occupy the bytes between the quotes. Escaped keys
+      // always use the decoded representation in insert_semantic_key.
+      const auto k_len = static_cast<std::uint32_t>(cur - key - 1);
+      if (nodes[key_idx].aux == ::hosq::detail::kDomDeferredString ||
           stack[sp].large_hash_id == kEscapedKeys) [[unlikely]] {
         if (!insert_semantic_key(stack[sp], nodes, cur_ctn, key_idx))
+          return false;
+      } else if (dense && sp < KeyRow::kDepths && cur_count < KeyRow::kLimit)
+          [[likely]] {
+        if (!key_rows[sp].insert(nodes, arena_base, cur_ctn, key_idx, key,
+                                 k_len))
           return false;
       } else if (cur_count < 8) [[likely]] {
         // Only key bytes may affect the filter.
         // The input arena has space for a four-byte load past a short key.
         std::uint32_t w{};
-        if (has_bytes(arena_base + k_off, sizeof(w)))
-          std::memcpy(&w, arena_base + k_off, sizeof(w));
+        if (has_bytes(key, sizeof(w)))
+          std::memcpy(&w, key, sizeof(w));
         else
-          std::memcpy(&w, arena_base + k_off, k_len);
+          std::memcpy(&w, key, k_len);
         if constexpr (std::endian::native == std::endian::little) {
           if (k_len < 4) w &= (1u << (8 * k_len)) - 1;
         } else if (k_len < 4)
@@ -5673,37 +6044,45 @@ struct DirectJsonDomParser {
           for (std::uint32_t i = 0; i < cur_count; ++i) {
             const auto& kn = nodes[stack[sp].small_idx[i]];
             if (kn.count == k_len &&
-                (k_len == 0 || std::memcmp(arena_base + kn.offset(),
-                                           arena_base + k_off, k_len) == 0))
-                [[unlikely]]
+                (k_len == 0 || std::memcmp(arena_base + kn.offset(), key,
+                                           k_len) == 0)) [[unlikely]]
               return false;
           }
         }
         cur_bloom |= bit;
         stack[sp].small_idx[cur_count] = key_idx;
-      } else if (stack[sp].large_hash_id == kInlineLargeId &&
-                 cur_count < kInlineLargeCap / 2) {
-        std::uint32_t slot =
-            fast_key_hash(arena_base + k_off, k_len) & kInlineLargeMask;
+      } else {
+        // Grow the depth-local table once. Deeper objects use the
+        // ordinary small filter and promotion from the first member.
+        if (dense && sp < KeyRow::kDepths && cur_count == KeyRow::kLimit)
+          spill_row(nodes, stack[sp], cur_ctn, key_idx);
+        if (stack[sp].large_hash_id == kNone)
+          init_large_key_table(nodes, stack[sp]);
+        const auto id = stack[sp].large_hash_id;
+        auto* heap = id == kInlineLargeId ? nullptr : &large_hashes[id - 1];
+        auto mask = heap ? heap->mask : kInlineLargeMask;
+        if (cur_count > mask / 2) [[unlikely]] {
+          stack[sp].count = cur_count;
+          // Growth may move the heap tables or spill the inline table.
+          grow_key_table(nodes, stack[sp]);
+          heap = &large_hashes[stack[sp].large_hash_id - 1];
+          mask = heap->mask;
+        }
+        auto* slots = heap ? heap->tab.data() : inline_large_tab.slots.data();
+        auto slot = fast_key_hash(key, k_len) & mask;
         for (;;) {
-          const std::uint32_t existing = inline_large_tab.slots[slot];
+          const std::uint32_t existing = slots[slot];
           if (existing == kNone) {
-            inline_large_tab.slots[slot] = key_idx;
+            slots[slot] = key_idx;
             break;
           }
           const auto& n = nodes[existing];
           if (n.count == k_len &&
-              (k_len == 0 || std::memcmp(arena_base + n.offset(),
-                                         arena_base + k_off, k_len) == 0))
-              [[unlikely]]
+              (k_len == 0 ||
+               std::memcmp(arena_base + n.offset(), key, k_len) == 0))
             return false;
-          slot = (slot + 1) & kInlineLargeMask;
+          slot = (slot + 1) & mask;
         }
-      } else {
-        stack[sp].count = cur_count;
-        if (!insert_large_key(nodes, stack[sp], key_idx, k_off, k_len))
-            [[unlikely]]
-          return false;
       }
       if (peek(cur) != ':') {
         cur = skip(cur);
@@ -5853,7 +6232,7 @@ struct DirectJsonDomParser {
           cur = skip(cur);
           if (peek(cur) != ',') break;
         }
-        cur = skip(cur + 1);
+        cur = skip(cur + 1, Object);
       }
       return peek(cur) == close ? Step::Close : Step::Invalid;
     };
@@ -5904,7 +6283,9 @@ struct DirectJsonDomParser {
           cur_bloom = pf.bloom;
           cur_is_obj = nodes[cur_ctn].kind == DomKind::Object;
         }
-        if (!cur_is_obj && nodes[cur_last].kind == DomKind::Object) {
+        if (!cur_is_obj && nodes[cur_last].kind == DomKind::Object &&
+            (!dense ||
+             (*cur == ',' && cur[1] == '{' && nodes[cur_last].count <= 8))) {
           if (probe_skip[sp] != 0) {
             --probe_skip[sp];
           } else {
@@ -8443,6 +8824,32 @@ auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode>>::
     // directly and leave existing documents to the transactional decoder.
     if (!out.value().empty()) return false;
     auto& data = ::hosq::detail::DomInternalAccess::storage(out.value());
+#if defined(__ARM_NEON) && defined(__AARCH64EL__) &&  \
+    defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+    if constexpr (Mode == json::WhitespaceMode::Auto) {
+      using Parser = json_dom_detail::DirectJsonDomParser<Reader>;
+      if (Parser::wide_sample(p, remaining)) {
+        const auto* marks = Parser::copy_stops(data, p, remaining);
+        char* cursor = data.arena.data();
+        Parser parser{.data = &data,
+                      .base = cursor,
+                      .end = cursor + remaining,
+                      .max_depth = std::min<std::size_t>(128, Depth)};
+        if (marks && parser.run_dense(cursor, root_is_obj, marks)) {
+          data.arena.resize(remaining + 16);
+          data.nodes.set_size_unchecked(parser.node_count);
+          data.nodes[0].next_sibling = Parser::kNone;
+          return true;
+        }
+        // Retry through the usual diagnostic parser on the original input.
+        const bool jit = data.allow_jit;
+        data = {};
+        data.allow_jit = jit;
+        return false;
+      }
+    }
+#endif
     char* const base = json_dom_detail::copy_dom_input(data, p, remaining);
     char* cur = base;
     json_dom_detail::DirectJsonDomParser<Reader> parser{

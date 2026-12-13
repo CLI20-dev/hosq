@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -516,17 +517,36 @@ inline auto plain_utf8_prefix(std::string_view input, char* out) noexcept
     };
     V s0 = take(0, x0), s1 = take(16, x1), s2 = take(32, x2), s3 = take(48, x3);
     auto mn = vminq_u8(vminq_u8(x0, x1), vminq_u8(x2, x3));
-    error = vorrq_u8(error, vcltq_u8(mn, vdupq_n_u8(32)));
+    const auto controls = vcltq_u8(mn, vdupq_n_u8(32));
     const auto any = vorrq_u8(vorrq_u8(s0, s1), vorrq_u8(s2, s3));
-    if (vmaxvq_u8(vorrq_u8(any, error))) {
+    if (vmaxvq_u8(vorrq_u8(any, vorrq_u8(controls, error)))) {
       test_next(s0, vextq_u8(x0, x1, 1));
       test_next(s1, vextq_u8(x1, x2, 1));
       test_next(s2, vextq_u8(x2, x3, 1));
       test_next(s3, vld1q_u8(p + 49));
-      if (vmaxvq_u8(vorrq_u8(error, extra))) {
+      if (vmaxvq_u8(vorrq_u8(controls, vorrq_u8(error, extra)))) {
         if constexpr (Copy) return restart(p);
-        // A closing quote is common here. Recheck this block in 16-byte
-        // chunks so the reader need only replay the final chunk.
+#if defined(__AARCH64EL__)
+        // Only trust the stop position if all UTF-8 checks succeeded.
+        // Each matching byte contributes four bits in little-endian order.
+        const auto bad = vorrq_u8(error, vbicq_u8(extra, vdupq_n_u8(escape)));
+        if (!vmaxvq_u8(bad)) {
+          const auto stops = [](V x, V flags) {
+            return vorrq_u8(vcltq_u8(x, vdupq_n_u8(32)),
+                            vtstq_u8(flags, vdupq_n_u8(escape)));
+          };
+          const auto offset = [&](std::size_t off, V mask) {
+            const auto bits = vshrn_n_u16(vreinterpretq_u16_u8(mask), 4);
+            const auto word = vget_lane_u64(vreinterpret_u64_u8(bits), 0);
+            return (p - d) + off + std::countr_zero(word) / 4;
+          };
+          if (const V a = stops(x0, s0); vmaxvq_u8(a)) return offset(0, a);
+          if (const V b = stops(x1, s1); vmaxvq_u8(b)) return offset(16, b);
+          if (const V c = stops(x2, s2); vmaxvq_u8(c)) return offset(32, c);
+          return offset(48, stops(x3, s3));
+        }
+#endif
+        // A bad sequence may precede or follow a quote. Replay in order.
         error = extra = z;
         break;
       }

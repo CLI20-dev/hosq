@@ -93,6 +93,16 @@ on a preorder tape and compares object names in the source on demand. yyjson
 uses its default allocator and read flags 0, builds an immutable DOM, and
 accepts duplicate object keys.
 
+## Full DOM stress comparison
+
+Use the [Twitter and record stress cases](../json_dom/weakness.md) to
+compare owned HOSQ with JIT disabled and enabled, padded simdjson with a
+reused parser, and yyjson. The standalone reader runs all three libraries
+on the same input. Summarize the paired blocks with
+`python3 bench/comparison/dom_weakness.py run1.csv run2.csv`.
+These files come from `bench/json_dom/run.py`, separate from the Google
+Benchmark pointer queries above.
+
 ## Measure writing
 
 ```sh
