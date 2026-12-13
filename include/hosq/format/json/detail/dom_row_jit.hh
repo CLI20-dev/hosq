@@ -35,11 +35,11 @@ class DomRowJit {
 #if !defined(__x86_64__)
   struct Emitter {
     // At most four guards and four literals per field. The largest kernel
-    // uses fewer than 40 instructions per field plus the scalar fragments.
+    // uses at most 62 instructions per field plus the scalar fragments.
     static constexpr unsigned max_fields = 8;
     U* words{};
     unsigned size{};
-    std::array<unsigned, 4 * std::size_t{max_fields} + 1> guards{};
+    std::array<unsigned, 4 * std::size_t{max_fields} + 4> guards{};
     unsigned guard_count{};
     std::array<std::uint64_t, 4 * std::size_t{max_fields}> constants{};
     std::array<unsigned, 4 * std::size_t{max_fields}> constant_references{};
@@ -106,12 +106,23 @@ class DomRowJit {
            (((offset + 8) / 8) << 10));  // str x14,[x2,#offset+8]
     }
 
-    void miss() noexcept {
+    void save_string(unsigned reg) noexcept {
+      emit(0xcb2e400du);              // sub x13,x0,w14,uxtw
+      emit(0x3cdfe1a0u | reg);        // ldur qN,[x13,#-2] (opening quote)
+      emit(0x1e2701c0u | (reg + 1));  // fmov s(N+1),w14
+    }
+
+    void miss(bool batch) noexcept {
       for (unsigned i = 0; i < guard_count; ++i) {
         const unsigned at = guards[i];
         words[at] |= (size - at) << 5;
       }
-      emit(0xaa1f03e0u);  // mov x0,xzr
+      if (batch) {
+        emit(0xaa1103e0u);  // mov x0,x17: end of last complete object
+        emit(0x2a0803e1u);  // mov w1,w8: remaining slots
+      } else {
+        emit(0xaa1f03e0u);  // mov x0,xzr
+      }
       emit(0xd65f00e0u);  // ret x7
     }
 
@@ -177,7 +188,7 @@ class DomRowJit {
       0xd2800000u,  // mov	x0, #0x0                // =0
       0xd65f03c0u,  // ret
   };
-  static constexpr std::array<U, 76> decimal{
+  static constexpr std::array<U, 102> decimal{
       0x39400009u,  // ldrb	w9, [x0]
       0x7100b53fu,  // cmp	w9, #0x2d
       0x1a9f17efu,  // cset	w15, eq
@@ -212,7 +223,7 @@ class DomRowJit {
       0x0b0b012bu,  // add	w11, w9, w11
       0x2a0b014au,  // orr	w10, w10, w11
       0x7201c15fu,  // tst	w10, #0x80808080
-      0x54000501u,  // b.ne	0x1b0 <decimal+0x128>
+      0x54000541u,  // b.ne short_digits
       0x1200cd29u,  // and	w9, w9, #0xf0f0f0f
       0x5280014bu,  // mov	w11, #0xa               // =10
       0x53087d2au,  // lsr	w10, w9, #8
@@ -237,6 +248,7 @@ class DomRowJit {
       0x54000062u,  // b.hs	0x174 <decimal+0xec>
       0x0b0a01adu,  // add	w13, w13, w10
       0x91000400u,  // add	x0, x0, #0x1
+      // combine: w12 is the integral part, w13 the millionths.
       0x52884810u,  // mov	w16, #0x4240            // =16960
       0x72a001f0u,  // movk	w16, #0xf, lsl #16
       0x1b10358eu,  // madd	w14, w12, w16, w13
@@ -254,6 +266,33 @@ class DomRowJit {
       0xd65f03c0u,  // ret
       0xd2800000u,  // mov	x0, #0x0                // =0
       0xd65f03c0u,  // ret
+      // short_digits: require one digit, then scale 1-3 digits to millionths.
+      0x3940000du,  // ldrb w13, [x0]
+      0x5100c1adu,  // sub w13, w13, #48
+      0x710025bfu,  // cmp w13, #9
+      0x54ffff68u,  // b.hi miss
+      0x91000400u,  // add x0, x0, #1
+      0x5280014bu,  // mov w11, #10
+      0x39400009u,  // ldrb w9, [x0]
+      0x5100c129u,  // sub w9, w9, #48
+      0x7100253fu,  // cmp w9, #9
+      0x54000168u,  // b.hi one
+      0x1b0b25adu,  // madd w13, w13, w11, w9
+      0x91000400u,  // add x0, x0, #1
+      0x39400009u,  // ldrb w9, [x0]
+      0x5100c129u,  // sub w9, w9, #48
+      0x7100253fu,  // cmp w9, #9
+      0x54000108u,  // b.hi two
+      0x1b0b25adu,  // madd w13, w13, w11, w9
+      0x91000400u,  // add x0, x0, #1
+      0x52807d0au,  // mov w10, #1000
+      0x14000005u,  // b scale
+      0x5290d40au,  // mov w10, #34464
+      0x72a0002au,  // movk w10, #1, lsl #16
+      0x14000002u,  // b scale
+      0x5284e20au,  // mov w10, #10000
+      0x1b0a7dadu,  // mul w13, w13, w10
+      0x17ffffd6u,  // b combine
   };
   static constexpr std::array<U, 4> init{
       0x4f01e450u,  // movi	v16.16b, #0x22
@@ -367,6 +406,9 @@ class DomRowJit {
     std::uint64_t wire{};
     std::uint64_t bits{};
     unsigned size{};
+    // Zero means no register. A field can reuse the previous row's value
+    // or the preceding field, and supply a value to the next field.
+    unsigned read{}, save{};
   };
 
  public:
@@ -417,6 +459,32 @@ class DomRowJit {
         return false;
       }
     }
+    // v20..v31 hold up to six pairs of (quoted bytes, payload length).
+    // The training window selects comparisons only. Each new spelling must
+    // match a fully validated string including both quotes, or be decoded.
+    unsigned reg = 20;
+    for (unsigned i = 0; i < count && reg < 32; ++i) {
+      if (members[i].kind != Kind::String) continue;
+      unsigned prev_hits = 0, peer_hits = 0;
+      for (unsigned r = 0; r < training_rows; ++r) {
+        const auto* v = last + 2 + 2 * i - r * stride;
+        if (v->count > 14 || v->aux != hint) continue;
+        auto same = [&](const Node* x) {
+          return x->aux == hint && x->count == v->count &&
+                 std::memcmp(base + x->offset(), base + v->offset(), v->count) ==
+                     0;
+        };
+        if (r + 1 < training_rows && same(v - stride)) ++prev_hits;
+        if (i && members[i - 1].kind == Kind::String && same(v - 2)) ++peer_hits;
+      }
+      if (prev_hits >= 10) {
+        constants[i].save = constants[i].read = reg;
+        reg += 2;
+      } else if (i && peer_hits >= 10 && !constants[i - 1].save) {
+        constants[i - 1].save = constants[i].read = reg;
+        reg += 2;
+      }
+    }
     // String-heavy variable rows favor the ordinary scanner.
     if (varying_strings * 2 > count) return false;
     return emit_row(members, count, hint, false, constants.data());
@@ -444,7 +512,7 @@ class DomRowJit {
     static_assert(static_cast<unsigned>(Kind::Double) == 4);
     static_assert(static_cast<unsigned>(Kind::String) == 5);
 #if !defined(__x86_64__)
-    static_assert((8 * 40 + 24 + integer.size() + decimal.size() + init.size() +
+    static_assert((8 * 62 + 80 + integer.size() + decimal.size() + init.size() +
                    string.size() + 8 * std::size_t{8}) *
                       sizeof(U) <=
                   page_bytes);
@@ -473,6 +541,21 @@ class DomRowJit {
     e.emit(0xaa1e03e7u);  // mov x7,x30
     e.append(init);
     if (permuted) e.emit(0xaa0003e8u);  // mov x8,x0 (the spans)
+    // x8 counts remaining complete rows in the slab. x17 is the cursor
+    // after the last committed row, or null before the first success.
+    const bool batch = constants != nullptr && !permuted;
+    if (batch) {
+      e.emit(0x52800209u);  // mov w9,16: impossible cached length
+      for (unsigned i = 0; i < count; ++i)
+        if (constants[i].read) {
+          const auto reg = constants[i].read;
+          e.emit(0x1e270120u | (reg + 1));  // fmov sN,w9
+          e.emit(0x4f00e400u | reg);        // movi vN.16b,#0
+        }
+      e.emit(0x2a0603e8u);  // mov w8,w6
+      e.emit(0xaa1f03f1u);  // mov x17,xzr
+    }
+    const unsigned loop = e.size;
     std::array<unsigned, 8> calls{};
     for (unsigned i = 0; i < count; ++i) {
       const auto& m = members[i];
@@ -505,7 +588,32 @@ class DomRowJit {
       // Match the entire validated spelling. The next key or closing
       // brace checks the delimiter. Always use the current string offset.
       unsigned done = 0;
-      if (constants && constants[i].size) {
+      if (batch && constants[i].read) {
+        // Compare both quotes and all validated payload bytes. A longer
+        // string cannot fit in a vector and takes the ordinary decoder.
+        const auto reg = constants[i].read;
+        e.emit(0x3dc00004u);                     // ldr q4, [x0]
+        e.emit(0x6e201c85u | (reg << 16));       // eor v5.16b, v4.16b, vN.16b
+        e.emit(0x4e2098a5u);                     // cmeq v5.16b, v5.16b, #0
+        e.emit(0x6e2058a5u);                     // mvn v5.16b, v5.16b
+        e.emit(0x0f0c84a5u);                     // shrn v5.8b, v5.8h, #4
+        e.emit(0x9e6600a9u);                     // fmov x9, d5
+        e.emit(0xdac00129u);                     // rbit x9, x9
+        e.emit(0xdac01129u);                     // clz x9, x9
+        e.emit(0x53027d29u);                     // lsr w9, w9, #2
+        e.emit(0x1e26000eu | ((reg + 1) << 5));  // fmov w14, s(N+1)
+        e.emit(0x110009cau);                     // add w10, w14, #2
+        e.emit(0x6b09015fu);                     // cmp w10, w9
+        const auto slow = e.size;
+        e.emit(0);
+        e.emit(0x4b04000du);  // sub w13, w0, w4
+        e.emit(0x110005adu);  // add w13, w13, #1
+        e.emit(0xaa0d81ceu);  // orr x14, x14, x13, lsl #32
+        e.emit(0x8b0a0000u);  // add x0, x0, x10
+        done = e.size;
+        e.emit(0);
+        e.words[slow] = 0x54000008u | ((e.size - slow) << 5);  // b.hi decode
+      } else if (constants && constants[i].size) {
         const auto& c = constants[i];
         if (m.kind == Kind::String) {
           // A category can change after training. Decode that field in
@@ -539,7 +647,13 @@ class DomRowJit {
       } else {
         e.guard(0xb4000000u);  // cbz x0,miss
       }
+      // Refresh a previous-row cache on a miss only. A peer needs the
+      // current spelling on both the fast and ordinary paths.
+      if (batch && constants[i].save && constants[i].save == constants[i].read)
+        e.save_string(constants[i].save);
       if (done) e.words[done] = 0x14000000u | (e.size - done);  // b store
+      if (batch && constants[i].save && constants[i].save != constants[i].read)
+        e.save_string(constants[i].save);
       if (m.kind == Kind::String)
         e.emit(0x5280000bu | (string_attr << 5));  // mov w11,string attrs
       e.value_store(permuted ? 16 : 32 * i + 16, !permuted && i + 1 == count,
@@ -550,8 +664,34 @@ class DomRowJit {
       e.emit(0x7101f53fu);  // cmp w9,#125
       e.guard(0x54000001u);
     }
-    e.emit(0xd65f00e0u);  // ret x7
-    e.miss();
+    if (batch) {
+      // Only complete objects consume capacity. The caller can resume at
+      // the last committed delimiter if any field in the next row fails.
+      static_assert(static_cast<unsigned>(Kind::Object) == 8);
+      const auto stride = 1 + 2 * count;
+      e.emit(0x52800109u);  // mov w9,#Object
+      e.emit(0x72a00009u | ((stride - 2) << 5));  // movk w9,distance,lsl #16
+      e.emit(0x1100006au | ((stride - 2) << 10));  // add w10,w3,#stride-2
+      e.emit(0x5280000bu | (count << 5));          // mov w11,count
+      e.emit(0x5100046cu);                         // sub w12,w3,#1
+      e.emit(0x293e2849u);                         // stp w9,w10,[x2,#-16]
+      e.emit(0x293f304bu);                         // stp w11,w12,[x2,#-8]
+      e.emit(0xaa0003f1u);                         // mov x17,x0
+      e.emit(0x91000042u | (stride << 14));        // add x2,x2,#16*stride
+      e.emit(0x11000063u | (stride << 10));        // add w3,w3,#stride
+      e.emit(0x71000508u);                         // subs w8,w8,#1
+      e.guard(0x54000000u);                        // b.eq exit
+      e.emit(0xeb01001fu);                         // cmp x0,x1
+      e.guard(0x54000008u);                        // b.hi exit
+      e.emit(0x79400009u);                         // ldrh w9,[x0]
+      e.emit(0x528f658au);                         // mov w10,#0x7b2c
+      e.emit(0x6b0a013fu);                         // cmp w9,w10
+      e.emit(0x91000800u);                         // add x0,x0,#2
+      e.emit(0x54000000u | (((loop - e.size) & 0x7ffffu) << 5));  // b.eq loop
+    } else {
+      e.emit(0xd65f00e0u);  // ret x7
+    }
+    e.miss(batch);
     const auto integer_start = e.append(integer);
     const auto decimal_start = e.append(decimal);
     const auto string_start = e.append(string);
@@ -570,6 +710,32 @@ class DomRowJit {
   }
 
  public:
+#if defined(__aarch64__)
+  // AArch64 returns this pair in x0 and x1. Only prepare_ordered emits
+  // this entry. The single-row and permuted matchers keep their original ABI.
+  struct Progress {
+    char* next;
+    std::uint64_t remaining;
+  };
+
+#if defined(__clang__)
+  __attribute__((no_sanitize("function")))
+#endif
+  auto try_batch(const void* wire, const char* safe, void* nodes, U index,
+                 const char* base, U limit) noexcept -> Progress {
+    if (misses_ >= 8 || !limit) return {nullptr, limit};
+    using Batch = Progress (*)(const void*, const char*, void*, U, const char*,
+                               const void*, U);
+    static constexpr std::array constants{
+        std::bit_cast<std::uint64_t>(1000000.0),
+        std::uint64_t{0x4646464646464646}};
+    const auto done = reinterpret_cast<Batch>(page_.get())(
+        wire, safe, nodes, index, base, constants.data(), limit);
+    misses_ = done.next ? 0 : misses_ + 1;
+    return done;
+  }
+#endif
+
   // A stable key sequence can still contain values the kernel cannot
   // decode. Bound repeated speculation on such a run of records.
   auto try_row(const void* wire, const char* safe, void* nodes, U index,

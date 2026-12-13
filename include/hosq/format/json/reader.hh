@@ -5394,12 +5394,30 @@ struct DirectJsonDomParser {
           }
 #if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
           if (Reader::options.jit &&
-              native_row.worthwhile(rows, native_start, cursor, end)) {
+              native_row.worthwhile(rows, native_start, cursor, end)) [[unlikely]] {
             native_ready = native_row.prepare_ordered(
                 members.data(), size, RecordMember::hint, nodes + last, base,
                 cursor);
           }
-          if (native_ready && end - cursor >= native_tail) {
+          if (native_ready && end - cursor >= native_tail) [[unlikely]] {
+#if defined(__aarch64__)
+            static_assert(sizeof(Node) == 16);
+            const unsigned stride = 1 + 2 * size;
+            const unsigned limit = (capacity - count) / stride;
+            const auto done = native_row.try_batch(
+                cursor + 2, end - native_tail, nodes + count + 1, count + 2,
+                base, limit);
+            if (done.next) {
+              const auto completed = limit - static_cast<unsigned>(done.remaining);
+              count += completed * stride;
+              last = count - stride;
+              cursor = done.next;
+              rows += completed;
+              // A partial batch already rejected the next row. Skip a
+              // second attempt at the same input and use the C++ reader.
+              if (!done.remaining || !starts_compact_record(cursor)) continue;
+            }
+#else
             if (auto* next =
                     native_row.try_row(cursor + 2, end - native_tail,
                                        nodes + count + 1, count + 2, base)) {
@@ -5409,6 +5427,7 @@ struct DirectJsonDomParser {
               ++rows;
               continue;
             }
+#endif
           }
 #endif
           char* wire = cursor + 2;
