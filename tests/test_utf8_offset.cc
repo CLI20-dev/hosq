@@ -207,6 +207,25 @@ TEST(Utf8Offset, JsonLongTextResumesAtCharacterBoundaries) {
 }
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
+#if defined(__AARCH64EL__)
+TEST(Utf8Offset, PlainPrefixStopsAtFirstJsonByteInValidatedBlocks) {
+  for (std::size_t pos = 16; pos < 144; ++pos) {
+    // Mixed widths keep this on the general UTF-8 path.
+    std::string text = "文é" + std::string(220, 'a');
+    text[pos + 1] = '"';
+    for (char stop : {'"', '\\', '\0', '\x1f', '\x7f'}) {
+      text[pos] = stop;
+      EXPECT_EQ(hosq::detail::plain_utf8_prefix<false>(text, nullptr), pos);
+    }
+    text[pos] = static_cast<char>(0xe2);
+    EXPECT_LE(hosq::detail::plain_utf8_prefix<false>(text, nullptr), pos);
+    text.replace(pos, 3, "\xed\xa0\x80");
+    text[pos + 3] = '"';
+    EXPECT_LE(hosq::detail::plain_utf8_prefix<false>(text, nullptr), pos);
+  }
+}
+#endif
+
 TEST(Utf8Offset, TwoByteScanStopsBeforeJsonDelimitersAndMalformedPairs) {
   for (std::size_t offset : {15u, 16u, 127u, 128u, 255u, 256u}) {
     const auto prefix = "é" + std::string(offset - 2, 'a');
