@@ -47,6 +47,9 @@ class Decoder<R> {
   auto operator=(const Decoder&) -> Decoder& = delete;
   auto operator=(Decoder&&) -> Decoder& = delete;
   Decoder() = default;
+
+  // Document supplies storage for the entire decode, including retries.
+  explicit Decoder(detail::DocumentStorage& storage) : storage_(&storage) {}
   ~Decoder() = default;
 
   using reader_type = R;
@@ -217,6 +220,7 @@ class Decoder<R> {
       -> detail::ErrorState;
 
  private:
+  detail::DocumentStorage* storage_{};
   reader_type reader_{};
   reader_state_type reader_state_{};
 };
@@ -274,6 +278,8 @@ template <class T>
 
 auto Decoder<R>::decode_document(T& t, input_type input, DecodeOptions options)
     -> Error {
+  if constexpr (requires { reader_state_.document_storage = storage_; })
+    reader_state_.document_storage = storage_;
   if constexpr (requires {
                   {
                     detail::ActiveEntryInput<R>{}.try_decode_document(
@@ -329,6 +335,8 @@ HOSQ_ALWAYS_INLINE auto Decoder<R>::decode_nested(
 template <ReaderConcept R>
 template <class T>
 auto Decoder<R>::decode_prepared(T& t, DecodeOptions options) -> Error {
+  if constexpr (requires { reader_state_.document_storage = storage_; })
+    reader_state_.document_storage = storage_;
   if (detail::reader_error(reader_, reader_state_))
     return reader_.error(reader_state_);
   if (!hosq::next_token<ReadPosition::value>(reader_, reader_state_))

@@ -42,7 +42,7 @@ FORMATS = {"json": "JSON", "toml": "TOML", "yaml": "YAML", "msgpack": "MessagePa
 NAMES = {"hosq": "HOSQ typed", "hosq-dom": "HOSQ DOM", "glaze": "Glaze typed",
          "glaze-generic": "Glaze generic", "reference": "Per-format library", "yyjson": "yyjson",
          "yyjson-typed": "yyjson + C++"}
-READ_TYPES = {"hosq": "HosqDocument", "hosq-dom": "hosq::Dom&lt;&gt;", "glaze": "GlazeDocument",
+READ_TYPES = {"hosq": "HosqDocument", "hosq-dom": "hosq::Dom", "glaze": "GlazeDocument",
               "glaze-generic": "glz::generic_u64", "yyjson": "yyjson_doc"}
 WRITE_TYPES = {**READ_TYPES, "hosq": "HosqDoc", "glaze": "PlainDoc", "reference": "PlainDoc"}
 REFERENCE_READ_TYPES = {"json": "nlohmann::json", "toml": "toml::table", "yaml": "ryml::Tree",

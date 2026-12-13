@@ -19,12 +19,12 @@ using ObjectValue =
                hosq::encode::value>;
 
 struct Address {
-  hosq::Field<"city", t::String> city;
+  hosq::Field<"city", t::OwnedString> city;
 };
 
 struct User {
   hosq::Field<"id", t::Uint64> id;
-  hosq::Field<"ids", t::Array<t::Uint64>> ids;
+  hosq::Field<"ids", t::Vector<t::Uint64>> ids;
   hosq::Entry<hosq::Key<"address">, ObjectValue<Address>> address;
 };
 
@@ -42,7 +42,7 @@ TEST(Ergonomics, DereferenceAndArrowReachStorage) {
 }
 
 struct WithNickname {
-  hosq::Optional<"nickname", t::String> nickname;
+  hosq::Optional<"nickname", t::OwnedString> nickname;
 };
 
 TEST(Ergonomics, OptionalFieldDereferencesToOptional) {
@@ -66,7 +66,7 @@ TEST(Ergonomics, MutationAndConstAccess) {
 }
 
 TEST(Ergonomics, ScalarElemArrow) {
-  t::String text;
+  t::OwnedString text;
   ASSERT_TRUE(
       hosq::decode_document_into<hosq::json::FastReader<>>(text, R"("abc")")
           .is_ok());
@@ -89,7 +89,7 @@ TEST(Ergonomics, FieldLookupByKey) {
   static_assert(std::is_const_v<
                 std::remove_reference_t<decltype(hosq::field<"id">(cuser))>>);
 
-  std::tuple<hosq::Field<"a", t::Int32>, hosq::Field<"b", t::String>> tup;
+  std::tuple<hosq::Field<"a", t::Int32>, hosq::Field<"b", t::OwnedString>> tup;
   *hosq::field<"a">(tup) = 5;
   EXPECT_EQ(*std::get<0>(tup), 5);
 }
@@ -103,7 +103,7 @@ TEST(Ergonomics, KeyIsAString) {
 }
 
 TEST(Ergonomics, DynamicKeyIsReadableAndWritable) {
-  hosq::Entry<t::String, t::Int64> entry;
+  hosq::Entry<t::OwnedString, t::Int64> entry;
   entry.key() = "k";
   *entry = 3;
   const auto& centry = entry;
@@ -113,8 +113,8 @@ TEST(Ergonomics, DynamicKeyIsReadableAndWritable) {
 
 struct Mixed {
   hosq::Field<"id", t::Uint64> id;
-  hosq::Optional<"nickname", t::String> nickname;
-  hosq::Field<"name", t::String> name;
+  hosq::Optional<"nickname", t::OwnedString> nickname;
+  hosq::Field<"name", t::OwnedString> name;
 };
 
 TEST(Ergonomics, FieldLookupFindsRequiredAndOptionalEntries) {
@@ -135,7 +135,7 @@ TEST(Ergonomics, FieldLookupOnEntryAndTuple) {
   *address->city = "Kyoto";
   EXPECT_EQ(*hosq::field<"city">(address), "Kyoto");
 
-  const std::tuple<hosq::Field<"a", t::Int32>, hosq::Field<"b", t::String>>
+  const std::tuple<hosq::Field<"a", t::Int32>, hosq::Field<"b", t::OwnedString>>
       tup{};
   static_assert(
       std::is_const_v<std::remove_reference_t<decltype(hosq::field<"b">(tup))>>);

@@ -8,6 +8,11 @@
 
 namespace {
 
+using StrictReader =
+    hosq::json::Reader<hosq::json::enable<hosq::json::check_duplication> |
+                       hosq::json::disable<hosq::json::jit>>;
+using NoJitReader = hosq::json::Reader<hosq::json::disable<hosq::json::jit>>;
+
 TEST(JsonDomKeyScan, WordBoundariesAndDecodedEquality) {
   using namespace hosq;
   for (int n : {0, 1, 7, 8, 9, 15, 16, 17, 23, 24, 25, 31, 32, 33, 63, 64,
@@ -16,10 +21,10 @@ TEST(JsonDomKeyScan, WordBoundariesAndDecodedEquality) {
     for (bool borrow : {false, true}) {
       auto check = [&](std::string wire, std::string decoded) {
         auto input = "[{\"" + prefix + wire + "\":42}]";
-        Dom<JIT_DISABLE> doc;
+        Dom doc;
         const auto err =
-            borrow ? parse<json::Reader<>>(doc, input.data(), input.size())
-                   : parse<json::Reader<>>(doc, std::string_view(input));
+            borrow ? parse<NoJitReader>(doc, input.data(), input.size())
+                   : parse<NoJitReader>(doc, std::string_view(input));
         ASSERT_FALSE(err) << n;
         if (!borrow) input.assign(input.size(), '#');
         EXPECT_EQ(doc[0][prefix + decoded].as<DomKind::Int64>(), 42) << n;
@@ -30,10 +35,10 @@ TEST(JsonDomKeyScan, WordBoundariesAndDecodedEquality) {
       check("\\\"", "\"");
       check("\x7f", "\x7f");
       auto pair = "[{\"" + prefix + "語\":1,\"" + prefix + "\\u8a9e\":2}]";
-      Dom<JIT_DISABLE> doc;
-      const auto err =
-          borrow ? parse<json::Reader<>>(doc, pair.data(), pair.size())
-                 : parse<json::Reader<>>(doc, std::string_view(pair));
+      Dom doc;
+      const auto err = borrow
+                           ? parse<StrictReader>(doc, pair.data(), pair.size())
+                           : parse<StrictReader>(doc, std::string_view(pair));
       EXPECT_EQ(err.code, ErrorCode::duplicate_member) << n;
     }
   }

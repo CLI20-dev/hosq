@@ -31,6 +31,7 @@ struct WriteRequest {
   std::uint8_t context;
 };
 
+/// Built-in writers are not thread-safe. Synchronize shared access.
 template <class T>
 concept WriterConcept =
     requires(T t, const T ct, const WriteRequest& request, std::size_t written) {

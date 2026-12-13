@@ -16,16 +16,16 @@ struct HosqRecord {
   hosq::Field<"active", t::Bool> active;
   hosq::Field<"count", t::Int64> count;
   hosq::Field<"id", t::Uint64> id;
-  hosq::Field<"name", t::String> name;
+  hosq::Field<"name", t::OwnedString> name;
   hosq::Field<"ratio", t::Float64> ratio;
-  hosq::Field<"samples", t::Array<t::Float64>> samples;
-  hosq::Field<"scores", t::Array<t::Int64>> scores;
+  hosq::Field<"samples", t::Vector<t::Float64>> samples;
+  hosq::Field<"scores", t::Vector<t::Int64>> scores;
 };
 
 struct HosqDocument {
   hosq::Field<
       "records",
-      t::Array<hosq::Elem<hosq::scan::object | hosq::decode::to<HosqRecord> |
+      t::Vector<hosq::Elem<hosq::scan::object | hosq::decode::to<HosqRecord> |
                               hosq::store::assign,
                           hosq::encode::value>>>
       records;

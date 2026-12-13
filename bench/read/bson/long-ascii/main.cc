@@ -7,7 +7,7 @@ namespace hosq_bench::read_bson::long_ascii {
 
 void register_reads(const Input& input) {
   register_read<HosqReader<HosqDocument>, NativeReader>(input, "hosq");
-  register_read<HosqReader<hosq::Dom<>>, NativeReader>(input, "hosq-dom");
+  register_read<HosqReader<hosq::Dom>, NativeReader>(input, "hosq-dom");
   register_read<GlazeReader<GlazeDocument>, NativeReader>(input, "glaze");
   register_read<NativeReader, NativeReader>(input, "libbson");
 }

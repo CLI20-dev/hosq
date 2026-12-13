@@ -6,7 +6,7 @@ namespace hosq_bench::read_flexbuffers::escaped_text {
 
 void register_reads(const Input& input) {
   register_read<HosqReader<HosqDocument>, NativeReader>(input, "hosq");
-  register_read<HosqReader<hosq::Dom<>>, NativeReader>(input, "hosq-dom");
+  register_read<HosqReader<hosq::Dom>, NativeReader>(input, "hosq-dom");
   register_read<NativeReader, NativeReader>(input, "flatbuffers");
 }
 

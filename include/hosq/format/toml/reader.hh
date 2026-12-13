@@ -25,6 +25,7 @@
 #include "hosq/element.hh"
 #include "hosq/entry.hh"
 #include "hosq/error.hh"
+#include "hosq/format/toml/detail/inline_keys.hh"
 #include "hosq/format/toml/string_codec.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/detail/typed_pipeline_traits.hh"
@@ -48,6 +49,7 @@ namespace hosq::toml {
 // TOML 1.0.0. A structural index reconciles dotted keys and out-of-order table
 // declarations before exposing the ordinary HOSQ token traversal. Scalar text
 // remains a span of the caller's input; no general-purpose value DOM is built.
+/// Not thread-safe. Use a separate reader and state per thread.
 template <std::size_t MaxDepth = 64>
 class Reader : public ReaderBase<Reader<MaxDepth>> {
   using Scalar =
@@ -163,6 +165,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>> {
   using input_type = std::string_view;
 
   struct state_type {
+    ::hosq::detail::DocumentStorage* document_storage{};
     std::string_view input;
     std::size_t pos = 0;
     bool started = false;
@@ -580,27 +583,27 @@ struct DecodeDom<toml::Reader<N>> {
 
   template <class T, TryPhase Phase>
   auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom<>;
+                  std::size_t max_depth = 128) const -> Dom;
 
   template <class T, TryPhase Phase>
   auto operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom<>;
+                  std::size_t max_depth = 128) const -> Dom;
 
   template <class T, TryPhase Phase>
   auto operator()(const ScalarView&, DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom<>;
+                  std::size_t max_depth = 128) const -> Dom;
 
   template <class T, TryPhase Phase>
   auto operator()(const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom<>;
+                  std::size_t max_depth = 128) const -> Dom;
 
   template <class T, TryPhase Phase>
   auto operator()(DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom<>;
+                  std::size_t max_depth = 128) const -> Dom;
 
  private:
   static auto capture(Reader& reader, typename Reader::state_type& s,
-                      std::size_t max_depth) -> Dom<>;
+                      std::size_t max_depth) -> Dom;
 };
 
 // Opt in only constant unordered fields with exact built-in value pipelines.
@@ -637,7 +640,7 @@ struct TomlFlatCollection<Pipeline<Scan, Collect, Store>> {
       info::value;
 };
 
-// A Field containing types::Array<Elem<object|to<Row>|assign>> stores
+// A Field containing types::Vector<Elem<object|to<Row>|assign>> stores
 // vector<Row>. Let its own typed step perform the once-store.
 template <auto Array, auto Store>
 struct TomlFlatCollection<Pipeline<Array, Store>> {
@@ -709,7 +712,7 @@ struct EntryInput<toml::Reader<N>> {
 
   template <class T>
     requires(::hosq::detail::ElemT<T> &&
-             std::same_as<typename T::storage_type, Dom<>>)
+             std::same_as<typename T::storage_type, Dom>)
   auto prepare_document(Reader&, typename Reader::state_type& s,
                         std::string_view in) const -> bool;
 
@@ -3259,7 +3262,7 @@ auto UnescapeString<toml::Reader<Depth>, Format::toml>::operator()(
 template <std::size_t N>
 template <class T>
   requires(::hosq::detail::ElemT<T> &&
-           std::same_as<typename T::storage_type, Dom<>>)
+           std::same_as<typename T::storage_type, Dom>)
 auto EntryInput<toml::Reader<N>>::prepare_document(
     Reader&, typename Reader::state_type& s, std::string_view in) const -> bool {
   s = {};
@@ -3272,7 +3275,7 @@ template <std::size_t N>
 template <class T, TryPhase Phase>
 auto DecodeDom<toml::Reader<N>>::operator()(const ObjectView&,
                                             DecodeContext<T, Reader, Phase>& ctx,
-                                            std::size_t max_depth) const -> Dom<> {
+                                            std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
@@ -3280,7 +3283,7 @@ template <std::size_t N>
 template <class T, TryPhase Phase>
 auto DecodeDom<toml::Reader<N>>::operator()(const ArrayView&,
                                             DecodeContext<T, Reader, Phase>& ctx,
-                                            std::size_t max_depth) const -> Dom<> {
+                                            std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
@@ -3288,7 +3291,7 @@ template <std::size_t N>
 template <class T, TryPhase Phase>
 auto DecodeDom<toml::Reader<N>>::operator()(const ScalarView&,
                                             DecodeContext<T, Reader, Phase>& ctx,
-                                            std::size_t max_depth) const -> Dom<> {
+                                            std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
@@ -3296,7 +3299,7 @@ template <std::size_t N>
 template <class T, TryPhase Phase>
 auto DecodeDom<toml::Reader<N>>::operator()(
     const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx,
-    std::size_t max_depth) const -> Dom<> {
+    std::size_t max_depth) const -> Dom {
   auto& reader = const_cast<Reader&>(ctx.reader());
   auto& s = const_cast<typename Reader::state_type&>(ctx.reader_state());
   return capture(reader, s, max_depth);
@@ -3305,17 +3308,17 @@ auto DecodeDom<toml::Reader<N>>::operator()(
 template <std::size_t N>
 template <class T, TryPhase Phase>
 auto DecodeDom<toml::Reader<N>>::operator()(DecodeContext<T, Reader, Phase>& ctx,
-                                            std::size_t max_depth) const -> Dom<> {
+                                            std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
 template <std::size_t N>
 auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
                                          typename Reader::state_type& s,
-                                         std::size_t max_depth) -> Dom<> {
+                                         std::size_t max_depth) -> Dom {
   if (s.failure) return {};
 
-  auto fallback = [&]() -> Dom<> {
+  auto fallback = [&]() -> Dom {
     ::hosq::detail::DomData data;
     std::string scratch;
     if (!::hosq::detail::append_dom_value(data, reader, s, 0, max_depth,
@@ -3327,7 +3330,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
   if (s.dom_direct) {
     const std::string_view in = s.input;
     const std::size_t eff_max_depth = std::min(max_depth, N);
-    auto try_direct = [&]() -> Dom<> {
+    auto try_direct = [&]() -> Dom {
       if (eff_max_depth == 0) return {};
       if (::hosq::detail::invalid_utf8_offset(in) != in.size()) return {};
 
@@ -4308,11 +4311,6 @@ struct DirectParser {
       return true;
     }
     out.reserve(16);
-    ::hosq::detail::LazyScalarKeyIndex key_index;
-    bool strictly_sorted = true;
-    auto get_key = [&](std::size_t i) -> const auto& {
-      return out.entries()[i].first;
-    };
     for (;;) {
       std::string_view ksv;
       if (!scan_key(ksv)) return false;
@@ -4321,30 +4319,11 @@ struct DirectParser {
       ++p;
       skip_hspace();
 
-      ::hosq::detail::LazyScalarKeyIndex::ProbeResult pr{};
-      if (strictly_sorted) {
-        if (!out.empty()) {
-          const auto& last = out.entries().back().first;
-          if (!(last < ksv)) {
-            if (last == ksv) return false;
-            strictly_sorted = false;
-            key_index.init_from_existing(out.size(), get_key);
-            pr = key_index.probe(ksv, out.size(), get_key);
-            if (pr.found) return false;
-          }
-        }
-      } else {
-        pr = key_index.probe(ksv, out.size(), get_key);
-        if (pr.found) return false;
-      }
-
       std::string_view vsv;
       if (!scan_plain_basic_string(vsv)) return false;
-      const std::size_t idx = out.size();
       auto& entry = out.entries().emplace_back();
       entry.first.assign(ksv.data(), ksv.size());
       entry.second.assign(vsv.data(), vsv.size());
-      if (!strictly_sorted) key_index.on_insert(idx, pr, get_key);
 
       skip_hspace();
       if (p >= end) return false;
@@ -4355,7 +4334,7 @@ struct DirectParser {
       }
       if (*p == '}') {
         ++p;
-        return true;
+        return ::hosq::toml::fast_doc_detail::distinct_inline_keys(out);
       }
       return false;
     }

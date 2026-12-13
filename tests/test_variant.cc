@@ -38,16 +38,16 @@ static_assert(ReaderStateConcept<CheckpointState<int>>);
 static_assert(ReaderStateConcept<CheckpointState<const int&>>);
 static_assert(!ReaderStateConcept<CheckpointState<int&&>>);
 
-using Id = t::Variant<t::String, t::Int64>;
+using Id = t::Variant<t::OwnedString, t::Int64>;
 static_assert(
     std::same_as<Id::storage_type, std::variant<std::string, std::int64_t>>);
 
 struct Request {
-  hosq::Field<"audience", t::Variant<t::Array<t::String>, t::String>> audience;
+  hosq::Field<"audience", t::Variant<t::Vector<t::OwnedString>, t::OwnedString>> audience;
 };
 
 struct TextMsg {
-  hosq::Field<"text", t::String> text;
+  hosq::Field<"text", t::OwnedString> text;
 };
 
 struct NumMsg {
@@ -96,7 +96,7 @@ TEST(Variant, SelectsStructByTagValue) {
 }
 
 TEST(Variant, ScalarVariantWorksWithoutManualPredicates) {
-  t::Array<Id> ids;
+  t::Vector<Id> ids;
   const auto err =
       parse<json::FastReader<>>(ids, R"(["007", 9007199254740993, "008", -42])");
   ASSERT_FALSE(err) << err.detail;
@@ -107,7 +107,7 @@ TEST(Variant, ScalarVariantWorksWithoutManualPredicates) {
   EXPECT_EQ(std::get<1>(ids->at(3)), -42LL);
 
   // Also verify with SimpleReader.
-  t::Array<Id> ids_simple;
+  t::Vector<Id> ids_simple;
   ASSERT_FALSE(parse<json::SimpleReader>(
       ids_simple, R"(["007", 9007199254740993, "008", -42])"));
   EXPECT_EQ(ids_simple.value(), ids.value());
@@ -220,7 +220,7 @@ TEST(Variant, ReportsCandidateRejectedAndEncodeErrorPath) {
 
   // Syntax errors inside a candidate preserve the deepest syntax error & offset
   // instead of collapsing to candidate_rejected at offset 0.
-  using ArrVariant = t::Variant<t::Array<t::String>, t::Array<t::Int64>>;
+  using ArrVariant = t::Variant<t::Vector<t::OwnedString>, t::Vector<t::Int64>>;
   ArrVariant fast_arr;
   const auto fast_syn = parse<json::FastReader<>>(fast_arr, "[1,2,]");
   EXPECT_EQ(fast_syn.code, ErrorCode::unexpected_token);

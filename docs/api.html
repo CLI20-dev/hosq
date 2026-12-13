@@ -34,9 +34,9 @@
 <p>Include <code>&lt;hosq/hosq.hh&gt;</code> and the reader or writer header for each wire format. Start with an empty output string for a standalone document. Both operations return <code>hosq::Error</code>. Test the result directly to enter the failure branch.</p><div class="table-scroll" tabindex="0" role="region" aria-label="Operation reference"><table>
 <thead><tr><th scope="col">Operation</th><th scope="col">Contract</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>hosq::parse&lt;R&gt;(value, input)</code></th><td>Read one complete document into a typed schema or an owning <code>hosq::Dom&lt;&gt;</code>. Trailing input is checked by the reader.</td></tr>
+<tr><th scope="row"><code>hosq::parse&lt;R&gt;(value, input)</code></th><td>Read one complete document into a typed schema or an owning <code>hosq::Dom</code>. Trailing input is checked by the reader.</td></tr>
 <tr><th scope="row"><code>hosq::parse&lt;json::Reader&lt;&gt;&gt;(dom, buffer, byte_count)</code></th><td>Borrow writable JSON bytes as the DOM string arena. Keep the buffer alive until destruction or compaction. See <a href="dom.html#writable-input">writable input</a>.</td></tr>
-<tr><th scope="row"><code>hosq::dump&lt;W&gt;(value, output)</code></th><td>Construct <code>W</code> on the supplied <code>std::string&amp;</code> and write one document. Accepts a typed schema, <code>hosq::Dom&lt;&gt;</code> or <code>hosq::DomView</code>. On failure the buffer can contain partial output.</td></tr>
+<tr><th scope="row"><code>hosq::dump&lt;W&gt;(value, output)</code></th><td>Construct <code>W</code> on the supplied <code>std::string&amp;</code> and write one document. Accepts a typed schema, <code>hosq::Dom</code> or <code>hosq::DomView</code>. On failure the buffer can contain partial output.</td></tr>
 <tr><th scope="row"><code>hosq::dump(value, writer)</code></th><td>Write through an existing writer, including a configured or custom writer.</td></tr>
 <tr><th scope="row"><code>hosq::decode_into&lt;R&gt;(value, input)</code></th><td>Read a typed root without the additional end-of-document check.</td></tr>
 <tr><th scope="row"><code>hosq::decode_document_into&lt;R&gt;(value, input)</code></th><td>The strict typed document operation also exposed as <code>parse&lt;R&gt;</code>.</td></tr>
@@ -57,6 +57,7 @@
 <tr><th scope="row">FlexBuffers</th><td><code>hosq::flexbuffers::Reader&lt;&gt;</code></td><td><code>hosq::flexbuffers::Writer&lt;&gt;</code></td></tr>
 </tbody></table></div>
 <p>JSON also provides <code>json::SimpleReader</code> and <code>json::SimpleWriter&lt;&gt;</code> for token-by-token processing. To decode a DOM subtree into a schema, use <code>hosq::DomReader</code>. To read command-line options into a schema, use <code>hosq::parse&lt;hosq::cli::Reader&gt;</code> with <code>&lt;hosq/format/cli/reader.hh&gt;</code>.</p>
+<p>Decode view fields with <code>hosq::Document&lt;T&gt;</code> and <code>hosq::parse&lt;R&gt;(doc)</code>. Keep the document or <code>doc.share()</code> alive. Use <code>OwnedString</code> and <code>Vector</code> recursively for standalone results.</p>
 <h2 id="fields">Fields and key lookup</h2>
 <figure class="listing"><figcaption><span>An account schema</span><span class="language">C++</span></figcaption>
 <pre tabindex="0"><code class="language-cpp"><span class="kw">namespace</span> t = hosq::types;
@@ -78,7 +79,8 @@
 <p>These names live in <code>hosq::types</code>. Use a value schema at the document root, inside a field, or as a container element. Integer schemas check range and reject floating-point input. For example, a JSON <code>1.0</code> fails an integer field.</p><div class="table-scroll" tabindex="0" role="region" aria-label="Schema type reference"><table>
 <thead><tr><th scope="col">Schema type</th><th scope="col">Stored C++ type</th><th scope="col">Meaning</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>t::String</code></th><td><code>std::string</code></td><td>Owned UTF-8 text with wire escapes resolved.</td></tr>
+<tr><th scope="row"><code>t::String</code></th><td><code>std::string_view</code></td><td>Document-backed decoded UTF-8.</td></tr>
+<tr><th scope="row"><code>t::OwnedString</code></th><td><code>std::string</code></td><td>Owned UTF-8 text with wire escapes resolved.</td></tr>
 <tr><th scope="row"><code>t::Bool</code></th><td><code>bool</code></td><td>A boolean value.</td></tr>
 <tr><th scope="row"><code>t::Null</code></th><td><code>std::nullptr_t</code></td><td>An explicit null value.</td></tr>
 <tr><th scope="row"><code>t::Bytes</code></th><td><code>hosq::BytesValue</code></td><td>Owned bytes and a BSON subtype. Subtype zero denotes generic binary data.</td></tr>
@@ -101,8 +103,9 @@
 <div class="table-scroll" tabindex="0" role="region" aria-label="Schema type reference"><table>
 <thead><tr><th scope="col">Schema type</th><th scope="col">Stored C++ type</th><th scope="col">Meaning</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>t::Array&lt;E&gt;</code></th><td><code>std::vector&lt;typename E::storage_type&gt;</code></td><td>Every input element must satisfy E.</td></tr>
-<tr><th scope="row"><code>t::Mapping&lt;K, V&gt;</code></th><td><code>hosq::MappingValue&lt;typename K::storage_type, typename V::storage_type&gt;</code></td><td>Ordered key/value pairs accessible with <code>entries()</code>. Duplicate semantic keys fail. The format controls which key types it supports.</td></tr>
+<tr><th scope="row"><code>t::Array&lt;E&gt;</code></th><td><code>std::span&lt;const typename E::storage_type&gt;</code></td><td>Document-backed sequence.</td></tr>
+<tr><th scope="row"><code>t::Vector&lt;E&gt;</code></th><td><code>std::vector&lt;typename E::storage_type&gt;</code></td><td>Every input element must satisfy E.</td></tr>
+<tr><th scope="row"><code>t::Mapping&lt;K, V&gt;</code></th><td><code>hosq::MappingValue&lt;typename K::storage_type, typename V::storage_type&gt;</code></td><td>Ordered key/value pairs accessible with <code>entries()</code>. Equal keys retain separate entries. The reader and writer control supported key types and duplicate policies.</td></tr>
 <tr><th scope="row"><code>t::Variant&lt;A, B, ...&gt;</code></th><td><code>std::variant</code> of candidate storage types</td><td>Tries element or aggregate schemas in declaration order and stores the first match.</td></tr>
 </tbody>
 </table></div><p>For a custom value schema, <code>hosq::Elem&lt;read_pipeline, write_pipeline&gt;</code> binds both directions. The read pipeline determines the storage type.</p>

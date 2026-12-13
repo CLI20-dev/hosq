@@ -8,6 +8,11 @@
 
 namespace {
 
+using StrictReader =
+    hosq::json::Reader<hosq::json::enable<hosq::json::check_duplication> |
+                       hosq::json::disable<hosq::json::jit>>;
+using NoJitReader = hosq::json::Reader<hosq::json::disable<hosq::json::jit>>;
+
 TEST(JsonDomString, AdjacentEscapesAndUtf8AtBlockEnds) {
   using namespace hosq;
   for (int n : {0, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 513}) {
@@ -15,10 +20,10 @@ TEST(JsonDomString, AdjacentEscapesAndUtf8AtBlockEnds) {
     const auto raw = prefix + R"(\n\r\t\"\\文\uD83D\uDE00é\n)";
     const auto decoded = prefix + "\n\r\t\"\\文😀é\n";
     for (bool borrow : {false, true}) {
-      Dom<JIT_DISABLE> doc;
+      Dom doc;
       auto read = [&](std::string& input) {
-        return borrow ? parse<json::Reader<>>(doc, input.data(), input.size())
-                      : parse<json::Reader<>>(doc, std::string_view(input));
+        return borrow ? parse<StrictReader>(doc, input.data(), input.size())
+                      : parse<StrictReader>(doc, std::string_view(input));
       };
       auto input = "{\"s\":\"" + raw + "\"}";
       ASSERT_FALSE(read(input)) << n;
@@ -33,6 +38,31 @@ TEST(JsonDomString, AdjacentEscapesAndUtf8AtBlockEnds) {
         auto invalid = "[\"" + raw + bad + "\"]";
         EXPECT_TRUE(read(invalid)) << n;
       }
+    }
+  }
+}
+
+TEST(JsonDomLiteral, CompleteSpellingInRecordsAndAtEndOfInput) {
+  using namespace hosq;
+  const auto prefix = std::string(R"([{"v":true},{"v":)");
+  const auto padding = R"(},")" + std::string(520, 'x') + R"(",)";
+  for (bool borrow : {false, true}) {
+    const auto read = [borrow](auto& doc, std::string& input) {
+      return borrow ? parse<NoJitReader>(doc, input.data(), input.size())
+                    : parse<NoJitReader>(doc, std::string_view(input));
+    };
+    auto input = prefix + "false" + padding + "null]";
+    Dom doc;
+    ASSERT_FALSE(read(doc, input));
+    EXPECT_EQ(doc[0]["v"].as<DomKind::Bool>(), true);
+    EXPECT_EQ(doc[1]["v"].as<DomKind::Bool>(), false);
+    EXPECT_TRUE(doc[3].is<DomKind::Null>());
+    for (const char* bad :
+         {"tru", "trux", "true0", "fals", "falsE", "nul", "nullx"}) {
+      auto row = prefix + bad + padding + "null]";
+      auto last = prefix + "false" + padding + bad + "]";
+      EXPECT_TRUE(read(doc, row)) << bad;
+      EXPECT_TRUE(read(doc, last)) << bad;
     }
   }
 }

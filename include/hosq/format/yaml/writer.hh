@@ -34,6 +34,7 @@ namespace hosq::yaml {
 
 // YAML 1.2 block writer. Emits clean block mappings/sequences with 2-space
 // indentation and flow {} / [] for empty containers.
+/// Not thread-safe. Use a separate writer and output buffer per thread.
 template <std::size_t MaxDepth = 64,
           std::size_t MaxOutput = std::numeric_limits<std::size_t>::max()>
 class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>,

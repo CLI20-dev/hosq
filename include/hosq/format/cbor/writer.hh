@@ -41,6 +41,7 @@ struct FastEmitter;
 
 // RFC 8949 CBOR writer with shortest-form integers, in-place small-container
 // backpatching, and zero-copy string/binary emission.
+/// Not thread-safe. Use a separate writer and output buffer per thread.
 template <std::size_t MaxDepth = 64,
           std::size_t MaxOutput = std::numeric_limits<std::size_t>::max()>
 class Writer
@@ -1168,9 +1169,6 @@ struct FastEmitter {
     using Val = typename E::storage_type;
     if constexpr (::hosq::detail::IsMappingValue<Val>::value) {
       if (depth >= MaxDepth) [[unlikely]]
-        return false;
-      if (::hosq::detail::duplicate_key_index(v.entries() | std::views::keys))
-          [[unlikely]]
         return false;
       buf.ensure(9);
       buf.cur += W::encode_head(buf.cur, 5, v.size());

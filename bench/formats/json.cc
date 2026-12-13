@@ -22,7 +22,7 @@ namespace hosq_bench {
 using Reference = json_bench::NlohmannReader;
 using ReferenceWriter = json_bench::NlohmannWriter;
 using Typed = HosqCodec<hosq::json::Reader<>, hosq::json::Writer<>, HosqDoc>;
-using Dom = HosqCodec<hosq::json::Reader<>, hosq::json::Writer<>, hosq::Dom<>>;
+using Dom = HosqCodec<hosq::json::Reader<>, hosq::json::Writer<>, hosq::Dom>;
 using GlazeTyped = GlazeCodec<glz::JSON, PlainDoc>;
 using Generic = GlazeCodec<glz::JSON, glz::generic_u64>;
 
@@ -34,7 +34,7 @@ void register_case(const std::string& name, std::optional<std::uint32_t> seed) {
   using W = hosq::json::Writer<>;
   const auto input = load<W>(name, "json", seed);
   measure<HosqModel<R, W, Fields>, NativeJson>(input, name, "hosq");
-  measure<HosqModel<R, W, hosq::Dom<>>, NativeJson>(input, name, "hosq-dom");
+  measure<HosqModel<R, W, hosq::Dom>, NativeJson>(input, name, "hosq-dom");
   measure<GlazeModel<glz::JSON, Plain>, NativeJson>(input, name, "glaze");
   measure<GlazeModel<glz::JSON, glz::generic_u64>, NativeJson>(input, name,
                                                                "glaze-generic");

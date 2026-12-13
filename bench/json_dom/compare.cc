@@ -43,19 +43,20 @@ int main(int argc, char** argv) {
   simdjson::padded_string padded(input);
   simdjson::dom::parser reused;
 
-  auto read_hosq = [&]<hosq::DomJit J>(bool borrow, bool check, int k) {
-    hosq::Dom<J> doc;
-    auto err =
-        borrow ? hosq::parse<hosq::json::Reader<>>(doc, borrowed.data(),
-                                                   borrowed.size())
-               : hosq::parse<hosq::json::Reader<>>(doc, std::string_view(input));
+  auto read_hosq = [&]<bool J>(bool borrow, bool check, int k) {
+    using Reader = hosq::json::Reader<hosq::json::ReaderOptions{.jit = J}>;
+    using Writer = hosq::json::Writer<hosq::json::WriterOptions{.jit = J}>;
+    hosq::Dom doc;
+    auto err = borrow
+                   ? hosq::parse<Reader>(doc, borrowed.data(), borrowed.size())
+                   : hosq::parse<Reader>(doc, std::string_view(input));
     if (err) {
       std::cerr << name << " hosq parse error\n";
       std::abort();
     }
     if (check) {
       std::string out;
-      if (hosq::dump<hosq::json::CompactWriter<>>(doc, out)) std::abort();
+      if (hosq::dump<Writer>(doc, out)) std::abort();
       std::ofstream(name + "." + labels[k] + ".json") << out;
     } else
       escape(&doc);
@@ -78,13 +79,13 @@ int main(int argc, char** argv) {
   auto run = [&](int k, bool check) {
     switch (k) {
       case 0:
-        read_hosq.template operator()<hosq::JIT_DISABLE>(false, check, k);
+        read_hosq.template operator()<false>(false, check, k);
         break;
       case 1:
-        read_hosq.template operator()<hosq::JIT_DISABLE>(true, check, k);
+        read_hosq.template operator()<false>(true, check, k);
         break;
       case 2:
-        read_hosq.template operator()<hosq::JIT_ENABLE>(false, check, k);
+        read_hosq.template operator()<true>(false, check, k);
         break;
       case 3:
       case 5: {
