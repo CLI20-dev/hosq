@@ -43,7 +43,8 @@ static_assert(
     std::same_as<Id::storage_type, std::variant<std::string, std::int64_t>>);
 
 struct Request {
-  hosq::Field<"audience", t::Variant<t::Vector<t::OwnedString>, t::OwnedString>> audience;
+  hosq::Field<"audience", t::Variant<t::Vector<t::OwnedString>, t::OwnedString>>
+      audience;
 };
 
 struct TextMsg {

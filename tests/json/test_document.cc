@@ -76,6 +76,7 @@ TEST(Document, TypedAndStrictPreserveDiagnostics) {
     struct {
       Field<"name", types::OwnedString> name;
     } original;
+
     auto expected = parse<Strict>(original, src);
     ASSERT_TRUE(expected);
     person.assign(src);

@@ -97,9 +97,10 @@ TEST(StringPipeline, NativeRecordStringsDecodeLongRunsBetweenEscapes) {
   };
 
   struct Doc {
-    hosq::Field<"records",
-                types::Vector<Elem<scan::object | decode::to<Row> | store::assign,
-                                  encode::value>>>
+    hosq::Field<
+        "records",
+        types::Vector<
+            Elem<scan::object | decode::to<Row> | store::assign, encode::value>>>
         records;
   };
 

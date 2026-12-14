@@ -92,7 +92,7 @@ auto parse(Dom& dom, typename R::input_type input, DecodeOptions options)
   const auto capacity = dom.node_capacity();
   using Backend = detail::ActiveEntryInput<R>;
   if constexpr (requires(detail::DomData& data) {
-    { Backend::try_decode_dom(input, data) } -> std::same_as<bool>;
+                  { Backend::try_decode_dom(input, data) } -> std::same_as<bool>;
                 }) {
     if (dom.empty() &&
         Backend::try_decode_dom(input, detail::DomInternalAccess::storage(dom)))

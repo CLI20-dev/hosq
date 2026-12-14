@@ -1316,7 +1316,8 @@ TEST(YamlReader, BorrowedStringViewRequiresCallerInputBacking) {
   EXPECT_EQ(esc_err.code, ErrorCode::unsupported_type);
 
   // decode::string_source borrows the raw slice inside caller's input buffer
-  // (never state.pool), while types::OwnedString resolves escapes into owned memory.
+  // (never state.pool), while types::OwnedString resolves escapes into owned
+  // memory.
   struct BorrowedSource {
     Entry<Key<"name">, Elem<scan::scalar | decode::string_source | store::assign,
                             noop_encoder>>

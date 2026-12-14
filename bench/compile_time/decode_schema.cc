@@ -14,10 +14,12 @@ namespace t = hosq::types;
 #if __has_include("hosq/field.hh")
 #if __has_include("hosq/detail/document_storage.hh")
 namespace v {
+
 using namespace hosq::types;
 using String = t::OwnedString;
 template <class E>
 using Array = t::Vector<E>;
+
 }  // namespace v
 #else
 namespace v = t;

@@ -1610,7 +1610,7 @@ inline auto CompactWriter<MaxDepth, Jit>::write_dom(DomView dom) -> bool {
     // Reverse the order of full blocks to reduce sensitivity to the relative
     // placement of long plain strings and the output on Apple Silicon.
     [[gnu::noinline]] static void copy_long_plain(char* dst, const char* src,
-                                                 std::size_t size) {
+                                                  std::size_t size) {
       do {
         size -= 128;
         std::memcpy(dst + size, src + size, 128);
