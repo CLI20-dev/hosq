@@ -164,7 +164,7 @@ def catalog(conditions, seeds, reps, min_time):
 <h2 id="other">Other benchmarks</h2>
 <ul><li><a href="{REPO}/tree/dev/bench/comparison">JSON-specific workloads</a>, including field selection, pretty input and DOM access.</li>
 <li><a href="{REPO}/tree/dev/bench/compile_time">Compile-time measurements</a> for schema decoding.</li>
-<li><a href="{REPO}/tree/dev/bench/performance">PR performance checks</a> for revision comparisons.</li>
+<li><a href="{REPO}/tree/dev/bench/performance">Local benchmarks</a> for revision comparisons.</li>
 <li>Earlier results from <a href="{REPO}/blob/dev/docs/benchmarks/format-comparison-2026-12-07.md">the seven-format comparison</a> (<a href="format-comparison-2026-12-07.csv">CSV</a>) and <a href="{REPO}/blob/dev/docs/benchmarks/fast-reader-2026-11-30.md">the JSON reader study</a>.</li></ul>'''
     return page("Format benchmarks", body, [("json-dom", "JSON DOM measurements"), ("formats", "Seven-format comparison"),
                 ("cases", "Document schemas"), ("real-json", "Large JSON documents"), ("types", "Controlled profiles"),
