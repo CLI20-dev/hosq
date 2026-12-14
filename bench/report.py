@@ -18,6 +18,39 @@ REFERENCES = {
 }
 LABELS = ("hosq", "hosq-dom", "glaze", "glaze-generic", "reference", "yyjson")
 UNITS = {"ns": .001, "us": 1, "ms": 1000, "s": 1_000_000}
+JSON_DOCUMENTS = ("service-config", "station-window", "order-ledger",
+                  "translation-map", "route-network", "natural-earth", "geonames")
+
+
+def compare_json_inputs(args):
+    """Keep a paired original/seeded control separate from the format matrix."""
+    raw = args.output / "raw" / "json-inputs"
+    raw.mkdir(parents=True, exist_ok=True)
+    pattern = "^(" + "|".join(JSON_DOCUMENTS) + ")/read-fresh/(hosq-dom|yyjson)$"
+    for seed in range(args.seeds):
+        for mode in (("original", "seeded") if seed % 2 == 0 else ("seeded", "original")):
+            env = os.environ.copy()
+            env.pop("HOSQ_BENCH_SEED", None)
+            if mode == "seeded":
+                env["HOSQ_BENCH_SEED"] = str(seed)
+            path = raw / f"{mode}-{seed}.json"
+            subprocess.run([
+                args.bin_dir.resolve() / "hosq_bench_json",
+                f"--benchmark_filter={pattern}", f"--benchmark_min_time={args.min_time}",
+                f"--benchmark_repetitions={args.repetitions}",
+                "--benchmark_enable_random_interleaving=true",
+                "--benchmark_report_aggregates_only=false",
+                f"--benchmark_out={path}", "--benchmark_out_format=json",
+            ], env=env, stdout=subprocess.DEVNULL, check=True)
+            counts = defaultdict(int)
+            for row in json.loads(path.read_text())["benchmarks"]:
+                if row.get("error_occurred"):
+                    raise ValueError(f"{path}: {row['error_message']}")
+                if row["run_type"] == "iteration":
+                    counts[row["run_name"]] += 1
+            if counts != {f"{case}/read-fresh/{lib}": args.repetitions
+                          for case in JSON_DOCUMENTS for lib in ("hosq-dom", "yyjson")}:
+                raise ValueError(f"{path}: unexpected JSON input control sample counts")
 
 
 def labels_for(case, mode):
@@ -119,10 +152,15 @@ def main():
     args = parser.parse_args()
     if min(args.seeds, args.repetitions) < 1:
         parser.error("seeds and repetitions must be positive")
-    root = Path(__file__).with_name("read")
-    cases = {fmt: sorted(p.parent.name for p in (root / fmt).glob(f"*/input.{fmt}"))
-             for fmt in REFERENCES}
+    # The executables read generated fixtures outside the source tree.
+    cases = {fmt: [] for fmt in REFERENCES}
+    for line in Path(__file__).with_name("inputs.sha256").read_text().splitlines():
+        fmt, case, filename = Path(line.split("  ", 1)[1]).parts
+        if filename != f"input.{fmt}" or case in cases[fmt]:
+            raise ValueError(f"Invalid fixture entry: {line}")
+        cases[fmt].append(case)
     summarize(args, cases, collect(args, cases))
+    compare_json_inputs(args)
 
 
 if __name__ == "__main__":
