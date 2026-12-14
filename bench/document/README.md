@@ -1,5 +1,7 @@
 # Document read benchmarks
 
+[Prepare the benchmark inputs](../README.md#benchmark-inputs) before running these commands.
+
 Run from the repository root with a C++23 compiler that supports GNU inline
 assembly. Use the same compiler, flags and input files for both revisions.
 Both include directories must implement the single-owner Document API.

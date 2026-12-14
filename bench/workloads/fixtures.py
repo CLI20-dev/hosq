@@ -1,8 +1,12 @@
-"""Recreate the five schema workloads' canonical JSON documents."""
+"""Recreate the benchmark inputs in the build tree and verify their exact bytes."""
+import hashlib
 import json
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1] / "read" / "json"
+BENCH = Path(__file__).resolve().parents[1]
 
 
 def documents():
@@ -42,8 +46,41 @@ def documents():
     }
 
 
-if __name__ == "__main__":
+def prepare(root, profiles, workloads):
+    names = []
     for name, doc in documents():
-        path = ROOT / name / "input.json"
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
+        names.append(name)
+        path = root / "json" / name / "input.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode())
+    for name in ("geonames", "natural-earth"):
+        relative = Path("json") / name / "input.json"
+        source = BENCH / "read" / relative
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, path)
+    subprocess.run([profiles, root], check=True)
+    subprocess.run([workloads, root, *names], check=True)
+
+
+def verify(root):
+    expected = {}
+    for line in (BENCH / "inputs.sha256").read_text().splitlines():
+        digest, name = line.split("  ", 1)
+        expected[name] = digest
+    actual = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in root.glob("*/*/input.*")}
+    drift = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
+    if drift:
+        raise SystemExit("Fixture mismatch. Use the pinned Nix generators or review the bytes before "
+                         "updating inputs.sha256.\n" + "\n".join(drift))
+    print(f"Verified {len(actual)} benchmark inputs")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) not in (2, 4):
+        raise SystemExit("usage: fixtures.py DIRECTORY [GENERATE_INPUTS GENERATE_WORKLOADS]")
+    root = Path(sys.argv[1])
+    if len(sys.argv) == 4:
+        prepare(root, *sys.argv[2:])
+    verify(root)

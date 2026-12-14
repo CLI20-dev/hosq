@@ -6,6 +6,7 @@ import gzip
 import io
 import json
 import math
+import os
 import re
 import shutil
 from html import escape
@@ -14,6 +15,7 @@ from pathlib import Path
 from report import REFERENCES, UNITS, labels_for, supported
 
 BENCH = Path(__file__).resolve().parent
+INPUTS = Path(os.environ.get("HOSQ_BENCH_READ_DIR", BENCH.parent / "build/read"))
 SITE = BENCH.parent / "docs" / "benchmarks"
 REPO = "https://github.com/CLI20-dev/hosq"
 SCHEMAS = {
@@ -217,7 +219,7 @@ def highlight_json(doc):
 
 
 def example(case):
-    path = BENCH / "read" / "json" / case / "input.json"
+    path = INPUTS / "json" / case / "input.json"
     doc = json.loads(path.read_text())
     notes = []
     if case == "natural-earth":
@@ -261,13 +263,18 @@ def example(case):
             notes.append(f"The scores array shows the first 8 of {len(scores)} integers.")
     else:
         notes.append("The example contains the complete configuration.")
-    formats = ", ".join(f'<a href="{REPO}/blob/dev/bench/read/{fmt}/{case}/input.{fmt}">{name}</a>'
-                        for fmt, name in formats_for(case).items())
+    if case in REAL_JSON:
+        source = f'<a href="{REPO}/blob/dev/bench/read/json/{case}/input.json">Full JSON fixture</a>'
+    else:
+        generator = "workloads/fixtures.py" if case in SCHEMAS else f"cases/{case}.hh"
+        source = (f'<a href="{REPO}/blob/dev/bench/{generator}">Input definition</a> · '
+                  f'<a href="{REPO}/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · '
+                  f'<a href="{REPO}/blob/dev/bench/inputs.sha256">SHA-256</a>')
     return f'''<h2 id="example">Document example</h2>
 <p>{"This workload runs only on JSON." if case in REAL_JSON else "The JSON fixture shows the document shape shared by all seven formats."} {" ".join(notes)}</p>
 <figure class="listing"><figcaption><span>{case}</span><span class="language">JSON</span></figcaption>
 <pre tabindex="0"><code class="language-json">{highlight_json(doc)}</code></pre></figure>
-<p>Full fixtures by wire format · {formats}</p>'''
+<p>{source}</p>'''
 
 
 def result(case, op, rows, conditions, sizes):
@@ -407,7 +414,7 @@ def main():
                 for case in CASES for fmt in formats_for(case) for op in ("read", "write")
                 for lib in labels_for(case, f"{op}-fresh") if not lib.startswith("yyjson") or supported(fmt, lib)}
     keys = {(r["format"], r["case"], r["operation"], r["library"]) for r in rows}
-    if keys != expected or len(keys) != len(rows) or set(CASES) != {p.parent.name for p in (BENCH / "read/json").glob("*/input.json")}:
+    if keys != expected or len(keys) != len(rows) or set(CASES) != {p.parent.name for p in (INPUTS / "json").glob("*/input.json")}:
         raise ValueError("Case or implementation coverage differs from the benchmark suite")
     for r in rows:
         fmt, lib = r["format"], r["library"]

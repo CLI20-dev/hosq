@@ -33,7 +33,7 @@ void generate(const std::filesystem::path& root, std::string_view format) {
 
 int main(int argc, char** argv) {
   if (argc != 2) {
-    std::cerr << "Usage: generate_inputs <bench/read directory>\n";
+    std::cerr << "Usage: generate_inputs <output directory>\n";
     return 2;
   }
   generate<hosq::json::Writer<>>(argv[1], "json");

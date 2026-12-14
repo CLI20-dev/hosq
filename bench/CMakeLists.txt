@@ -45,14 +45,45 @@ inline constexpr std::array case_specs{
 }
 " @ONLY)
 
-set(HOSQ_BENCH_READ_DIR "${CMAKE_CURRENT_SOURCE_DIR}/read" CACHE PATH "Directory containing read fixtures")
-
 add_executable(generate_inputs EXCLUDE_FROM_ALL generate_inputs.cc)
 target_include_directories(generate_inputs PRIVATE "${HOSQ_ROOT}/include" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+
+add_executable(generate_workloads EXCLUDE_FROM_ALL workloads/generate.cc)
+target_include_directories(generate_workloads PRIVATE "${HOSQ_ROOT}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(generate_workloads PRIVATE nlohmann_json::nlohmann_json ryml::ryml)
+
+set(HOSQ_BENCH_READ_DIR "" CACHE PATH "Use an existing fixture directory instead of generating inputs")
+# Older build trees cached the source directory as the default.
+if(NOT HOSQ_BENCH_READ_DIR OR HOSQ_BENCH_READ_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/read")
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set(HOSQ_BENCH_READ_DIR "${CMAKE_CURRENT_BINARY_DIR}/read")
+  set(manifest "${CMAKE_CURRENT_SOURCE_DIR}/inputs.sha256")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}")
+  file(STRINGS "${manifest}" entries)
+  set(fixtures "")
+  foreach(entry IN LISTS entries)
+    string(REGEX REPLACE "^[0-9a-f]+  " "" path "${entry}")
+    list(APPEND fixtures "${HOSQ_BENCH_READ_DIR}/${path}")
+  endforeach()
+  set(stamp "${CMAKE_CURRENT_BINARY_DIR}/inputs.verified")
+  add_custom_command(OUTPUT "${stamp}" ${fixtures}
+    COMMAND "${CMAKE_COMMAND}" -E rm -f "${stamp}"
+    COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/workloads/fixtures.py"
+      "${HOSQ_BENCH_READ_DIR}" $<TARGET_FILE:generate_inputs> $<TARGET_FILE:generate_workloads>
+    COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
+    DEPENDS generate_inputs generate_workloads workloads/fixtures.py inputs.sha256
+      read/json/geonames/input.json read/json/natural-earth/input.json
+    COMMENT "Generating and verifying benchmark inputs"
+    VERBATIM)
+  add_custom_target(bench_inputs DEPENDS "${stamp}" ${fixtures})
+endif()
 
 function(add_hosq_format_bench format)
   set(target "hosq_bench_${format}")
   add_library(${target}_dependencies INTERFACE)
+  if(TARGET bench_inputs)
+    add_dependencies(${target}_dependencies bench_inputs)
+  endif()
   target_include_directories(${target}_dependencies INTERFACE "${HOSQ_ROOT}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
   target_include_directories(${target}_dependencies SYSTEM INTERFACE "${HOSQ_BENCH_GLAZE_INCLUDE}")
@@ -103,7 +134,3 @@ add_hosq_format_bench(msgpack msgpack-cxx)
 add_hosq_format_bench(cbor PkgConfig::LIBCBOR)
 add_hosq_format_bench(bson PkgConfig::LIBBSON)
 add_hosq_format_bench(flexbuffers flatbuffers::flatbuffers)
-
-add_executable(generate_workloads EXCLUDE_FROM_ALL workloads/generate.cc)
-target_include_directories(generate_workloads PRIVATE "${HOSQ_ROOT}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(generate_workloads PRIVATE nlohmann_json::nlohmann_json ryml::ryml)

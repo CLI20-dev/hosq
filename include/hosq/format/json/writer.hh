@@ -945,24 +945,35 @@ struct IsFastElem {
   static constexpr bool value = check();
 };
 
+// Keep the typed and DOM emitters' independent string encoders, but use
+// the same storage and offset rules when a string grows.
+HOSQ_ALWAYS_INLINE void resize_output(std::string& out, std::size_t size) {
+#if defined(__cpp_lib_string_resize_and_overwrite) && \
+    __cpp_lib_string_resize_and_overwrite >= 202110L
+  out.resize_and_overwrite(
+      size, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
+#else
+  out.resize(size);
+#endif
+}
+
+template <class Buffer>
+HOSQ_ALWAYS_INLINE void grow_output(Buffer& buf, std::size_t need) {
+  const auto used = static_cast<std::size_t>(buf.cur - buf.out->data());
+  std::size_t next = buf.out->size() * 2;
+  if (next < used + need) next = used + need + 256;
+  resize_output(*buf.out, next);
+  buf.cur = buf.out->data() + used;
+  buf.end = buf.out->data() + buf.out->size();
+}
+
 struct FastBuf {
   std::string* out;
   char* cur;
   char* end;
 
   [[gnu::noinline]] void grow(std::size_t need) {
-    const auto used = static_cast<std::size_t>(cur - out->data());
-    std::size_t next = out->size() * 2;
-    if (next < used + need) next = used + need + 256;
-#if defined(__cpp_lib_string_resize_and_overwrite) && \
-    __cpp_lib_string_resize_and_overwrite >= 202110L
-    out->resize_and_overwrite(
-        next, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
-#else
-    out->resize(next);
-#endif
-    cur = out->data() + used;
-    end = out->data() + out->size();
+    fast_doc_detail::grow_output(*this, need);
   }
 
   HOSQ_ALWAYS_INLINE void ensure(std::size_t n) {
@@ -1522,13 +1533,7 @@ inline auto CompactWriter<MaxDepth, Jit>::try_encode_document(const T& value)
             value) +
         64;
     const std::size_t initial = std::max<std::size_t>(output_.capacity(), est);
-#if defined(__cpp_lib_string_resize_and_overwrite) && \
-    __cpp_lib_string_resize_and_overwrite >= 202110L
-    output_.resize_and_overwrite(
-        initial, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
-#else
-    output_.resize(initial);
-#endif
+    fast_doc_detail::resize_output(output_, initial);
     fast_doc_detail::FastEmitter<MaxDepth, Jit> emitter{
         .buf = {.out = &output_,
                 .cur = output_.data(),
@@ -1587,18 +1592,7 @@ inline auto CompactWriter<MaxDepth, Jit>::write_dom(DomView dom) -> bool {
     char* end;
 
     [[gnu::noinline]] void grow(std::size_t need) {
-      const auto used = static_cast<std::size_t>(cur - out->data());
-      std::size_t next = out->size() * 2;
-      if (next < used + need) next = used + need + 256;
-#if defined(__cpp_lib_string_resize_and_overwrite) && \
-    __cpp_lib_string_resize_and_overwrite >= 202110L
-      out->resize_and_overwrite(
-          next, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
-#else
-      out->resize(next);
-#endif
-      cur = out->data() + used;
-      end = out->data() + out->size();
+      fast_doc_detail::grow_output(*this, need);
     }
 
     HOSQ_ALWAYS_INLINE void ensure(std::size_t n) {
@@ -1812,13 +1806,7 @@ inline auto CompactWriter<MaxDepth, Jit>::write_dom(DomView dom) -> bool {
   // Allow for quotes and separators on edited or compacted documents.
   const std::size_t initial = std::max(
       start + arena.size() + nodes.size() * 3 + 128, output_.capacity());
-#if defined(__cpp_lib_string_resize_and_overwrite) && \
-    __cpp_lib_string_resize_and_overwrite >= 202110L
-  output_.resize_and_overwrite(
-      initial, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
-#else
-  output_.resize(initial);
-#endif
+  fast_doc_detail::resize_output(output_, initial);
   DomBuf buf{&output_, output_.data() + start, output_.data() + output_.size()};
 
   if (depth_ > 0 && frame().kind == FrameKind::array && frame().has_value) {
