@@ -33,6 +33,11 @@ The example checks storage at compile time, empty input arrays, ordered alternat
 
 ## Repeat the measurements
 
+The commands below use the report 02 source snapshot and its original input paths.
+With the current checkout, [generate the benchmark inputs](../../bench/README.md#benchmark-inputs)
+before running the experiment. It reads `$ROOT/build/read` by default.
+For another directory, set `HOSQ_BENCH_READ_DIR` to its absolute path.
+
 Use a supported ARM64 Mac, Clang 23.1.5, Python 3.10 or newer and an executable temporary directory. The compiler selected `apple-m3`. The indexed route requires NEON and standard-library support for `resize_and_overwrite`. The benchmark uses C++23. The library example above uses C++20.
 
 Set `D` to a directory containing the [simdjson 5.0.2 amalgamation](https://github.com/simdjson/simdjson/tree/v5.0.2/singleheader), the [pinned Twitter input](https://raw.githubusercontent.com/simdjson/simdjson/d809a72c15b21f1bea31da08134e5c7f66abf836/jsonexamples/twitter.json), and the [yyjson 0.5.1 sources](https://github.com/ibireme/yyjson/tree/0.5.1/src). Set `NEW` to the [yyjson 0.12.0 source directory](https://github.com/ibireme/yyjson/tree/0.12.0/src). Use absolute paths. Verify inputs against the manifests before comparing times.
@@ -40,6 +45,9 @@ Set `D` to a directory containing the [simdjson 5.0.2 amalgamation](https://gith
 ```sh
 set -e
 export ROOT="$PWD" D NEW
+if [ -f "$ROOT/bench/read/json/long-ascii/input.json" ]; then
+  export HOSQ_BENCH_READ_DIR="${HOSQ_BENCH_READ_DIR:-$ROOT/bench/read}"
+fi
 P="$ROOT/docs/whitepapers"
 shasum -a 256 -c "$P/inputs.sha256"
 (cd "$D" && shasum -a 256 -c "$P/dependencies.sha256")
