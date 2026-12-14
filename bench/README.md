@@ -10,9 +10,11 @@
 
 The [Document benchmarks](document/) measure fresh and reused DOMs over
 all seven formats and isolate key and value order on three binary formats.
-The typed record suite retains `OwnedString` and `Vector` fields. Each read
-prepares a document and includes input copying. Validation and encoding
-keep that document alive. Report view-based schemas separately.
+HOSQ typed reads copy the input into a fresh document and decode text
+and sequences as `String` (string view) and `Array` (read-only span).
+Glaze reads the same bytes into records with strings and vectors. Both
+results are destroyed inside the read timer. During writes the prepared
+document stays alive until encoding finishes.
 
 The primary suite compares five independently typed, deterministic documents.
 The [schema headers](workloads/) define each Glaze model and its HOSQ fields.
@@ -129,6 +131,49 @@ Glaze uses `glz::generic_u64` to preserve 64-bit integers.
 Glaze 9.1.0 lacks direct generic BSON I/O and a FlexBuffers codec. These
 entries appear as N/A. CBOR uses ordinary arrays for all adapters.
 
+The typed comparison checks UTF-8 in both JSON readers. For TOML, YAML,
+MessagePack, CBOR and BSON it uses `hosq-trusted` with
+`disable<check_utf8>` and the standard Glaze reader on valid text.
+The default HOSQ reader is timed separately for validation cost
+measurements. The policy is fixed per format before timing and never selects
+the faster result per workload.
+
+For DOM reads the matrix selects the UTF-8 policy per peer. yyjson and
+toml++ reject malformed text. rapidyaml, msgpack-cxx, libcbor and FlatBuffers
+accept our malformed text probes, so those columns use `hosq-dom-trusted`.
+Glaze generic follows Glaze typed, including trusted TOML. libbson 1.30.3
+rejects invalid keys but accepts invalid nested strings. The BSON read column
+uses `libbson-utf8`, which also walks string values with `bson_utf8_validate`.
+Workload pages include the original libbson time. libbson and FlatBuffers
+return borrowed views while HOSQ builds an owned DOM.
+
+The [DOM probes](../docs/benchmarks/data/dom-utf8-probes.csv) record
+0 for rejection and 1 for acceptance. Each zero-based offset identifies the
+byte replaced with `0xff` in a name or dictionary key. Offset −1 is the intact
+input. The native and matched columns differ only for BSON.
+
+For Glaze writes, both the typed and generic comparisons select the trusted
+HOSQ writer. [Writer probes](../docs/benchmarks/data/writer-utf8-probes.csv)
+test 5- and 4,096-byte keys and values with and without a malformed byte.
+Glaze 9.1.0 preserved that byte in all 264 invalid cases, including strings
+containing a quote. Benchmarks use
+valid text only. The standard HOSQ writer is also measured for all formats.
+The DOM fast paths can reuse previously validated text. [Profile writer probes](../docs/benchmarks/data/library-write-probes.csv)
+also support trusted HOSQ output against rapidyaml, msgpack-cxx, libcbor,
+libbson and FlatBuffers for the tested string values. The yyjson and toml++
+comparisons retain default timings with a validation mismatch label.
+
+[Encoding probes](../docs/benchmarks/data/utf8-probes.csv) record Glaze 9.1.0
+and HOSQ behavior separately from timing. For each shuffled seed (0–6), we
+replaced the first, middle or last byte of the first record's name in
+`long-unicode` and the lexicographically first message key in `translation-map`
+with `0xff`. The fingerprint identifies the original bytes. Both default
+readers rejected these mutations in JSON. Only HOSQ rejected them in the
+other five formats. This aligns UTF-8 work for the tested text paths without
+implying identical semantics on all inputs. HOSQ copies input into its
+document and Glaze reads directly. The translation dictionary uses
+`MappingValue` in HOSQ and `std::map` in Glaze.
+
 A write starts from prepared typed records or an already parsed dynamic
 document and creates a fresh output buffer. The reference implementation
 decodes writer output outside timing to verify all record values.
@@ -218,8 +263,8 @@ The report reads the case list from `inputs.sha256`. The publisher needs
 the generated inputs for the document examples.
 
 ```sh
-nix run .#bench-report -- ./build/bench-report --seeds 7 --repetitions 3 --min-time=0.01s
+nix run .#bench-report -- ./build/bench-report --seeds 7 --repetitions 3 --min-time=0.005s
 nix build .#bench-inputs --out-link ./build/bench-inputs
 export HOSQ_BENCH_READ_DIR="$PWD/build/bench-inputs"
-python3 bench/publish_docs.py ./build/bench-report --platform "macOS arm64" --min-time=0.01s
+python3 bench/publish_docs.py ./build/bench-report --platform "macOS arm64" --min-time=0.005s
 ```

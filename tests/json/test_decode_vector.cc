@@ -6,6 +6,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "../support/cursor_values.hh"
 #include "hosq/field.hh"
 #include "hosq/format/json/simple_reader.hh"
 #include "reader_test_types.hh"
@@ -254,7 +255,7 @@ TYPED_TEST(DecodeVectorTest, AggregatesMatchResultsAcrossMembers) {
 
 TEST(FastJsonTypedVector, DecodesAcrossInlinePrefixAndGrowthBoundaries) {
   struct VectorDocument {
-    hosq::Field<"ids", types::Vector<types::Int32>> ids;
+    hosq::Field<"ids", cursor_test::List<types::Int32>> ids;
     hosq::Field<"version", types::Int32> version;
   };
 

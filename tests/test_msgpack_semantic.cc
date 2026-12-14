@@ -14,6 +14,7 @@
 #include "hosq/format/msgpack/writer.hh"
 #include "hosq/hosq.hh"
 #include "hosq/types.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -28,7 +29,7 @@ auto msgpack_octets(std::initializer_list<unsigned> bytes) -> std::string {
 
 TEST(MessagePackReader, FixstrProjectionResumesAtFirstUnconsumedKey) {
   struct Doc {
-    hosq::Field<"a", types::OwnedString> a;
+    hosq::Field<"a", cursor_test::Text> a;
     hosq::Field<"key", types::Int<int>> key;
   };
 
@@ -57,7 +58,7 @@ TEST(MessagePackReader, FixstrProjectionResumesAtFirstUnconsumedKey) {
 TEST(MessagePackReader,
      OwnedStringValidatesBeforePublishingAndReportsSourceOffset) {
   struct Doc {
-    hosq::Field<"s", types::OwnedString> s;
+    hosq::Field<"s", cursor_test::Text> s;
   };
 
   const auto prefix = msgpack_octets({0x81, 0xa1, 's', 0xd9, 96});
@@ -82,7 +83,7 @@ TEST(MessagePackReader,
   const auto scalar = prefix.substr(3) + text;
   const auto* p = ::hosq::detail::byte_data(scalar.data());
   EXPECT_FALSE(ext::EntryInput<msgpack::Reader<>>::try_decode_local(
-      slot, p, p + scalar.size(), 1));
+      slot, p, p + scalar.size(), 1, nullptr));
   EXPECT_TRUE(slot.value().empty());
 }
 
@@ -161,8 +162,8 @@ TEST(MessagePackReader, LocalIntegerWidthsAndTruncation) {
 
 TEST(MessagePackReader, ShuffledTypedVectorsPreserveSizesAndBounds) {
   struct Payload {
-    hosq::Field<"label", types::OwnedString> label;
-    hosq::Field<"values", types::Vector<types::Int32>> values;
+    hosq::Field<"label", cursor_test::Text> label;
+    hosq::Field<"values", cursor_test::List<types::Int32>> values;
   };
 
   for (const auto length : {0U, 1U, 15U, 16U, 33U}) {
@@ -196,7 +197,7 @@ TEST(MessagePackReader, ShuffledTypedVectorsPreserveSizesAndBounds) {
 
 TEST(MessagePackReader, LargeTypedArrayHasSameValuesAndTypeErrors) {
   struct Payload {
-    hosq::Field<"values", types::Vector<types::Int32>> values;
+    hosq::Field<"values", cursor_test::List<types::Int32>> values;
   };
 
   constexpr std::size_t count =
@@ -227,15 +228,15 @@ struct ObserveMsgpackArrayValue {
 
 TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
   struct Typed {
-    hosq::Field<"label", types::OwnedString> label;
-    hosq::Field<"values", types::Vector<types::Int32>> values;
+    hosq::Field<"label", cursor_test::Text> label;
+    hosq::Field<"values", cursor_test::List<types::Int32>> values;
   };
 
   using ObserveItem = decltype(scan::scalar | decode::integer<int> |
                                step<ObserveMsgpackArrayValue>);
 
   struct Custom {
-    hosq::Field<"label", types::OwnedString> label;
+    hosq::Field<"label", cursor_test::Text> label;
     hosq::Entry<hosq::Key<"values">,
                 Elem<scan::array | decode::detail::collect<ObserveItem{}> |
                          store::assign,
@@ -292,8 +293,8 @@ TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
 TEST(MessagePackReader, TypedIntArrayDeclineRestoresDestinationAndOffset) {
   using FastInput = hosq::ext::EntryInput<msgpack::Reader<>>;
   using Item = types::Int32;
-  types::Vector<Item> assign;
-  using Once = hosq::Field<"values", types::Vector<Item>>;
+  cursor_test::List<Item> assign;
+  using Once = hosq::Field<"values", cursor_test::List<Item>>;
   Once field;
   auto& once = hosq::detail::EntryAccess::value_elem(field);
   const auto probe = [](auto& dest, const std::string& bytes, bool success,
@@ -301,8 +302,9 @@ TEST(MessagePackReader, TypedIntArrayDeclineRestoresDestinationAndOffset) {
     const std::vector<unsigned char> octets(bytes.begin(), bytes.end());
     const auto* first = octets.data();
     const auto* p = first;
-    EXPECT_EQ(FastInput::try_decode_local(dest, p, first + bytes.size(), 1),
-              success);
+    EXPECT_EQ(
+        FastInput::try_decode_local(dest, p, first + bytes.size(), 1, nullptr),
+        success);
     EXPECT_EQ(p, first + consumed);
   };
   const auto good = msgpack_octets({0x93, 0x7f, 0xff, 0xcd, 0x80, 0x01});
@@ -354,7 +356,7 @@ TEST(MessagePackReader, TypedIntArrayDeclineRestoresDestinationAndOffset) {
 
 TEST(MessagePackReader, TypedInt64UsesFullRangeAndReplaysMalformedElements) {
   struct Record {
-    hosq::Field<"values", types::Vector<types::Int64>> values;
+    hosq::Field<"values", cursor_test::List<types::Int64>> values;
   };
 
   const auto prefix = msgpack_octets({0x81, 0xa6}) + std::string("values");
@@ -386,7 +388,7 @@ TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
   using Item = decltype(scan::scalar | decode::detail::number<int>);
 
   struct Payload {
-    hosq::Field<"label", types::OwnedString> label;
+    hosq::Field<"label", cursor_test::Text> label;
     hosq::Entry<
         hosq::Key<"values">,
         Elem<scan::array | decode::detail::collect<Item{}> | store::assign,

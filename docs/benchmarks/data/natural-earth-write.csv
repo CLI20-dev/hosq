@@ -1,7 +1,9 @@
 format,case,operation,library,distinct_inputs,median_cpu_us
-json,natural-earth,write-fresh,hosq,7,1065.1538461539953
-json,natural-earth,write-fresh,hosq-dom,7,977.8461538461924
-json,natural-earth,write-fresh,glaze,7,1271.1666666667122
-json,natural-earth,write-fresh,glaze-generic,7,1759.7142857143565
-json,natural-earth,write-fresh,nlohmann-json,7,6882.000000000055
-json,natural-earth,write-fresh,yyjson,7,1446.4444444445155
+json,natural-earth,write-fresh,hosq,7,1042.4285714285554
+json,natural-earth,write-fresh,hosq-dom,7,917.7142857141567
+json,natural-earth,write-fresh,glaze,7,1249.4000000000228
+json,natural-earth,write-fresh,glaze-generic,7,1715.499999999981
+json,natural-earth,write-fresh,nlohmann-json,7,6884.000000000112
+json,natural-earth,write-fresh,yyjson,7,1448.3999999999498
+json,natural-earth,write-fresh,hosq-write-trusted,7,1046.4285714285434
+json,natural-earth,write-fresh,hosq-dom-write-trusted,7,927.4285714286583

@@ -19,26 +19,27 @@
 #include "hosq/format/yaml/reader.hh"
 #include "hosq/format/yaml/writer.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 namespace t = hosq::types;
 using hosq::ErrorCode;
 
 struct Record {
-  hosq::Field<"name", t::OwnedString> name;
+  hosq::Field<"name", cursor_test::Text> name;
   hosq::Field<"id", t::Int64> id;
-  hosq::Default<"note", t::OwnedString> note{""};
+  hosq::Default<"note", cursor_test::Text> note{""};
 };
 
 struct IdThenName {
   hosq::Field<"id", t::Int64> id;
-  hosq::Field<"name", t::OwnedString> name;
+  hosq::Field<"name", cursor_test::Text> name;
 };
 
 struct OptionalMiddle {
   hosq::Field<"id", t::Int64> id;
-  hosq::Default<"note", t::OwnedString> note{""};
-  hosq::Field<"name", t::OwnedString> name;
+  hosq::Default<"note", cursor_test::Text> note{""};
+  hosq::Field<"name", cursor_test::Text> name;
 };
 
 template <class R, class W>
@@ -73,7 +74,7 @@ void check_object_contract() {
   EXPECT_EQ(*same_schema.name, "Tokyo");
 
   struct Partial {
-    hosq::Field<"name", t::OwnedString> name;
+    hosq::Field<"name", cursor_test::Text> name;
   } partial;
 
   *partial.name = "Kyoto";
@@ -135,7 +136,7 @@ TEST(KeyOrder, OptionalAndEscapedAliases) {
 
   struct Aliased {
     hosq::Field<"id", t::Int64, t::alias<"i">> id;
-    hosq::Field<"name", t::OwnedString> name;
+    hosq::Field<"name", cursor_test::Text> name;
     hosq::Optional<"quiet", t::Bool> quiet;
   } aliased;
 
@@ -156,13 +157,14 @@ TEST(KeyOrder, OptionalAndEscapedAliases) {
 TEST(KeyOrder, TomlInlineRowPrefixKeepsEscapesAndRequiredKeys) {
   struct Row {
     hosq::Field<"id", t::Int64> id;
-    hosq::Field<"name", t::OwnedString> name;
+    hosq::Field<"name", cursor_test::Text> name;
     hosq::Field<"active", t::Bool> active;
   };
 
   struct Table {
-    hosq::Field<"records",
-                t::Vector<hosq::Elem<hosq::scan::object | hosq::decode::to<Row> |
+    hosq::Field<
+        "records",
+        cursor_test::List<hosq::Elem<hosq::scan::object | hosq::decode::to<Row> |
                                          hosq::store::assign,
                                      hosq::encode::value>>>
         records;

@@ -97,8 +97,8 @@ target_link_libraries(example PRIVATE hosq::hosq)
 <div class="table-scroll" tabindex="0" role="region" aria-label="Choose how to keep the result"><table>
 <thead><tr><th scope="col">Goal</th><th scope="col">What to use</th></tr></thead>
 <tbody>
-<tr><th scope="row">Read text as a view</th><td>Use <code>Document&lt;User&gt;</code> and <code>t::String</code> as above. Keep the document or <a href="#reload"><code>doc.share()</code></a> alive while using the <code>std::string_view</code>.</td></tr>
-<tr><th scope="row">Return a user independently</th><td>Use a document and move out a <a href="#standalone">standalone <code>User</code></a> with <code>t::OwnedString</code> for <code>std::string</code> storage.</td></tr>
+<tr><th scope="row">Read text as a view</th><td>Use <code>Document&lt;User&gt;</code> and <code>t::String</code> as above. Keep the document alive while using the <code>std::string_view</code>.</td></tr>
+<tr><th scope="row">Return a parsed user</th><td><a href="#standalone">Move the document</a> to keep all views alive.</td></tr>
 <tr><th scope="row">Explore unknown fields</th><td>Use <a href="dom.html"><code>hosq::Dom</code></a> to look up keys and edit values without a schema.</td></tr>
 </tbody></table></div>
 <h2 id="files">Read a file</h2>
@@ -148,21 +148,15 @@ target_link_libraries(example PRIVATE hosq::hosq)
 <p>Build this example with <code>c++ -std=c++20 -Iinclude reload.cc -o reload &amp;&amp; ./reload</code>. It exits silently on success. The second input omits the required <code>tags</code> key. The third supplies an empty array, which is valid.</p>
 <p><code>first</code> keeps Alice’s strings and array alive after Bob becomes the current user. Copying <code>*doc</code> alone copies the views. To write the current result, pass <code>*doc</code> to <code>dump&lt;W&gt;</code>.</p>
 <p>For a mutable tree, use <code>Document&lt;&gt;</code> and edit <code>*doc</code>.</p>
-<h2 id="standalone">Keep a standalone User</h2>
-<p>Use <code>t::OwnedString</code> for the name field and move the decoded value out of its document.</p>
+<h2 id="standalone">Keep the result alive</h2>
+<p>Return <code>hosq::Document&lt;User&gt;</code> from a function or move it to a new owner. Copying <code>User</code> only copies its views. If you need one name after resetting the document, copy that text first.</p>
 <figure class="listing">
-<figcaption><span>Inside main with OwnedString</span><span class="language">C++</span></figcaption>
-hosq::Document&lt;User&gt; owned;
-<span class="kw">constexpr</span> <span class="kw">auto</span> input = <span class="str">R"({"id":42,"display_name":"Alice","active":true})"</span>;
-owned.assign(input);
-if (auto error = hosq::parse&lt;hosq::json::Reader&lt;&gt;&gt;(owned)) {
-  std::cerr &lt;&lt; error.detail &lt;&lt; <span class="str">'\n'</span>;
-  <span class="kw">return</span> <span class="num">1</span>;
-}
-User user = std::move(*owned);
+<figcaption><span>After a successful parse</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp">std::string name(*doc-&gt;name);
+doc.reset();
+std::cout &lt;&lt; name &lt;&lt; '\n';
 </code></pre>
 </figure>
-<p>Use owning types recursively, including <code>Vector&lt;OwnedString&gt;</code> for a list of names.</p>
     </main>
     <aside class="outline"><nav aria-label="On this page">
       <p class="nav-label">On this page</p>

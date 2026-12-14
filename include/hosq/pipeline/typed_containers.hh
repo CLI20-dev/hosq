@@ -1,8 +1,9 @@
 #pragma once
 
-#include <array>
 #include <concepts>
 #include <cstddef>
+#include <iterator>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -13,11 +14,14 @@
 #include <vector>
 
 #include "hosq/detail/document_storage.hh"
+#include "hosq/detail/input_view.hh"
 #include "hosq/detail/type_traits.hh"
 #include "hosq/mapping_value.hh"
 #include "hosq/pipeline/decode.hh"
 #include "hosq/pipeline/detail/typed_value.hh"
 #include "hosq/pipeline/encode.hh"
+#include "hosq/pipeline/scan.hh"
+#include "hosq/pipeline/store.hh"
 #include "hosq/scalar_codec.hh"
 
 /*******************************************************************************
@@ -27,7 +31,7 @@
 namespace hosq::decode::detail {
 
 template <hosq::detail::ElemT E>
-struct TypedArrayImpl;
+struct SpanImpl;
 template <hosq::detail::ElemT K, hosq::detail::ElemT V>
 struct TypedMappingImpl;
 template <hosq::detail::ElemT E>
@@ -40,7 +44,7 @@ namespace hosq::decode {
 /// Value-returning strict container pipelines; append store::assign/once as
 /// needed.
 template <hosq::detail::ElemT E>
-inline constexpr auto array = step<detail::TypedArrayImpl<E>>;
+inline constexpr auto array = step<detail::SpanImpl<E>>;
 /// Preserve every pair supplied by the reader, including equal decoded keys.
 template <hosq::detail::ElemT K, hosq::detail::ElemT V>
 inline constexpr auto mapping = step<detail::TypedMappingImpl<K, V>>;
@@ -80,12 +84,9 @@ struct TypedArrayImpl {
   template <class Context>
     requires(!std::is_const_v<Context>)
   auto operator()(Context& ctx) const -> std::vector<typename E::storage_type> {
-    return read<std::vector<typename E::storage_type>, 0>(ctx);
-  }
-
-  template <class Result, std::size_t Reserve, class Context>
-  static auto read(Context& ctx) -> Result {
-    constexpr bool fixed = requires { typename std::tuple_size<Result>::type; };
+    using Item = typename E::storage_type;
+    using Result = std::vector<Item>;
+    using Reader = typename Context::reader_type;
     auto& reader = ctx.reader();
     auto& state = ctx.reader_state();
     Result result{};
@@ -93,51 +94,25 @@ struct TypedArrayImpl {
     if (reader.current_token(state).type != TokenType::ArrayBegin)
       return hosq::detail::container_error<Result>(ctx, ErrorCode::type_mismatch,
                                                    "typed array expected array");
-    if constexpr (!fixed) {
-      if constexpr (Reserve != 0) result.reserve(Reserve);
-      if constexpr (std::same_as<Result,
-                                 std::vector<typename E::storage_type>> &&
-                    ::hosq::detail::use_fast_paths && requires {
-                      ext::DecodeSemanticScalar<typename Context::reader_type>::
-                          template try_read_typed_array<E>(reader, state,
-                                                           result);
-                    }) {
-        if (ext::DecodeSemanticScalar<typename Context::reader_type>::
-                template try_read_typed_array<E>(reader, state, result)) {
-          // A backend may have replaced the vector with its own buffer.
-          if constexpr (Reserve != 0) result.reserve(Reserve);
-          return result;
-        }
-      }
-      using Reader = typename Context::reader_type;
-      using Item = typename E::storage_type;
-      if constexpr (Reserve == 0 && std::same_as<Result, std::vector<Item>> &&
-                    ::hosq::detail::use_fast_paths && requires {
-                      {
-                        ext::DecodeArraySizeHint<Reader, Item>{}(state)
-                      } -> std::same_as<std::size_t>;
-                    }) {
-        result.reserve(ext::DecodeArraySizeHint<Reader, Item>{}(state));
-      }
+    if constexpr (::hosq::detail::use_fast_paths && requires {
+                    ext::DecodeSemanticScalar<
+                        Reader>::template try_read_typed_array<E>(reader, state,
+                                                                  result);
+                  }) {
+      if (ext::DecodeSemanticScalar<Reader>::template try_read_typed_array<E>(
+              reader, state, result))
+        return result;
     }
-    [[maybe_unused]] std::size_t index = 0;
+    if constexpr (::hosq::detail::use_fast_paths && requires {
+                    {
+                      ext::DecodeArraySizeHint<Reader, Item>{}(state)
+                    } -> std::same_as<std::size_t>;
+                  }) {
+      result.reserve(ext::DecodeArraySizeHint<Reader, Item>{}(state));
+    }
     while (hosq::next_token<Expect::next_element_or_end>(reader, state)) {
-      if (reader.current_token(state).type == TokenType::ArrayEnd) {
-        if constexpr (fixed) {
-          if (index != result.size())
-            return hosq::detail::container_error<Result>(
-                ctx, ErrorCode::size_mismatch, "too few array elements");
-        }
-        break;
-      }
-      if constexpr (fixed) {
-        if (index == result.size())
-          return hosq::detail::container_error<Result>(
-              ctx, ErrorCode::size_mismatch, "too many array elements");
-        hosq::detail::decode_storage<E>(result[index++], reader, state);
-        if (::hosq::detail::reader_error(reader, state)) break;
-      } else if constexpr (hosq::detail::use_fast_paths &&
-                           !std::same_as<typename E::storage_type, bool>) {
+      if (reader.current_token(state).type == TokenType::ArrayEnd) break;
+      if constexpr (hosq::detail::use_fast_paths && !std::same_as<Item, bool>) {
         auto& slot = result.emplace_back();
         hosq::detail::decode_storage<E>(slot, reader, state);
         if (::hosq::detail::reader_error(reader, state)) {
@@ -156,6 +131,9 @@ struct TypedArrayImpl {
 
 template <hosq::detail::ElemT E>
 struct SpanImpl {
+  static_assert(hosq::detail::RequiredElemT<E>,
+                "typed Array elements cannot be matching pipelines; use a "
+                "variant candidate");
   using storage_independent_step = SpanImpl;
   using typed_producer = SpanImpl;
   using Result = std::span<const typename E::storage_type>;
@@ -167,22 +145,62 @@ struct SpanImpl {
     if (!storage)
       return hosq::detail::container_error<Result>(
           ctx, ErrorCode::invalid_state, "Array requires Document storage");
+    using Item = typename E::storage_type;
+    using Reader = typename Context::reader_type;
+    auto& state = ctx.reader_state();
+    auto& reader = ctx.reader();
+    // Reserving a large record block in the monotonic arena can inflate
+    // later allocations for its children. Keep large rows in a separate vector.
+    if constexpr (::hosq::detail::use_fast_paths &&
+                  std::is_trivially_destructible_v<Item> &&
+                  std::is_default_constructible_v<Item> &&
+                  (::hosq::detail::standard_decoder<typename E::decoder_type> ||
+                   (sizeof(Item) <= 64 && std::is_trivially_copyable_v<Item> &&
+                    requires {
+                      requires ::hosq::detail::ObjectSchemaT<Item>;
+                      requires std::same_as<
+                          typename E::decoder_type,
+                          std::remove_cvref_t<decltype(scan::object |
+                                                       decode::to<Item> |
+                                                       store::assign)>>;
+                    })) &&
+                  requires {
+                    ext::DecodeArraySizeHint<Reader, Item>{}(state);
+                  }) {
+      // A size hint can be capped or approximate. If it runs out, continue
+      // without replaying any element or user-defined transformation.
+      if (!::hosq::detail::reader_error(reader, state) &&
+          reader.current_token(state).type == TokenType::ArrayBegin) {
+        const auto n = ext::DecodeArraySizeHint<Reader, Item>{}(state);
+        if (n && n <= (1024u * 1024u) / sizeof(Item)) {
+          auto* slots = storage->template slots<Item>(n);
+          std::size_t used = 0;
+          std::vector<Item> overflow;
+          while (hosq::next_token<Expect::next_element_or_end>(reader, state)) {
+            if (reader.current_token(state).type == TokenType::ArrayEnd) {
+              if (overflow.empty()) return {slots, used};
+              return storage->keep(std::move(overflow));
+            }
+            if (used < n) {
+              auto* item = std::construct_at(slots + used++);
+              hosq::detail::decode_storage<E>(*item, reader, state);
+            } else {
+              if (overflow.empty())
+                overflow.assign(std::make_move_iterator(slots),
+                                std::make_move_iterator(slots + used));
+              overflow.push_back(
+                  hosq::detail::decode_container_element<E>(reader, state));
+            }
+            if (::hosq::detail::reader_error(reader, state)) return {};
+          }
+          return {};
+        }
+      }
+    }
     auto values = TypedArrayImpl<E>{}(ctx);
     if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
       return {};
     return storage->keep(std::move(values));
-  }
-};
-
-template <hosq::detail::ElemT E, class Result, std::size_t Reserve>
-struct ConfiguredArrayImpl : TypedArrayImpl<E> {
-  using storage_independent_step = ConfiguredArrayImpl;
-  using typed_producer = ConfiguredArrayImpl;
-
-  template <class Context>
-    requires(!std::is_const_v<Context>)
-  auto operator()(Context& ctx) const -> Result {
-    return TypedArrayImpl<E>::template read<Result, Reserve>(ctx);
   }
 };
 
@@ -278,9 +296,6 @@ struct TypedArrayImpl {
   }
 };
 
-template <hosq::detail::ElemT E>
-struct ConfiguredArrayImpl : TypedArrayImpl<E> {};
-
 template <hosq::detail::ElemT K, hosq::detail::ElemT V>
 struct TypedMappingImpl {
   using value_type =
@@ -290,9 +305,24 @@ struct TypedMappingImpl {
     requires(!std::is_const_v<Context>)
   auto operator()(const value_type& value, Context& ctx) const -> void {
     auto& writer = ctx.writer();
+    using W = std::remove_cvref_t<decltype(writer)>;
+    using KeyPipeline = ::hosq::ext::EncodePipeline<W, typename K::encoder_type>;
     if constexpr (::hosq::detail::use_fast_paths &&
-                  std::same_as<typename K::storage_type, std::string> &&
-                  std::same_as<typename V::storage_type, std::string> &&
+                  ((std::same_as<typename K::storage_type, std::string> &&
+                    std::same_as<typename V::storage_type, std::string>) ||
+                   (std::same_as<typename K::storage_type, std::string_view> &&
+                    std::same_as<typename V::storage_type, std::string_view> &&
+                    ::hosq::detail::IdentityInput<std::string_view> &&
+                    requires {
+                      requires std::same_as<
+                          typename KeyPipeline::default_pipeline, KeyPipeline>;
+                      requires std::same_as<
+                          typename ::hosq::ext::EncodeValue<W>::native_adapter,
+                          ::hosq::ext::EncodeValue<W>>;
+                      requires std::same_as<
+                          typename ::hosq::ext::EncodeValue<W>::native_encoder,
+                          ::hosq::ext::EncodeValue<W>>;
+                    })) &&
                   std::same_as<typename K::encoder_type,
                                std::remove_cvref_t<decltype(encode::value)>> &&
                   std::same_as<typename V::encoder_type,

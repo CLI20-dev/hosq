@@ -9,7 +9,7 @@ struct CrsProperties {
 };
 
 struct CrsPropertiesFields {
-  hosq::Field<"name", t::OwnedString> name;
+  hosq::Field<"name", t::String> name;
 };
 
 struct Crs {
@@ -18,7 +18,7 @@ struct Crs {
 };
 
 struct CrsFields {
-  hosq::Field<"type", t::OwnedString> type;
+  hosq::Field<"type", t::String> type;
   hosq::Field<"properties", Object<CrsPropertiesFields>> properties;
 };
 
@@ -30,7 +30,7 @@ struct LandProperties {
 
 struct LandPropertiesFields {
   hosq::Field<"scalerank", t::Int64> scalerank;
-  hosq::Field<"featurecla", t::OwnedString> featurecla;
+  hosq::Field<"featurecla", t::String> featurecla;
   hosq::Field<"min_zoom", t::Float64> min_zoom;
 };
 
@@ -40,8 +40,8 @@ struct Geometry {
 };
 
 struct GeometryFields {
-  hosq::Field<"type", t::OwnedString> type;
-  hosq::Field<"coordinates", t::Vector<t::Vector<t::Vector<t::Float64>>>>
+  hosq::Field<"type", t::String> type;
+  hosq::Field<"coordinates", t::Array<t::Array<t::Array<t::Float64>>>>
       coordinates;
 };
 
@@ -53,9 +53,9 @@ struct Feature {
 };
 
 struct FeatureFields {
-  hosq::Field<"type", t::OwnedString> type;
+  hosq::Field<"type", t::String> type;
   hosq::Field<"properties", Object<LandPropertiesFields>> properties;
-  hosq::Field<"bbox", t::Vector<t::Float64>> bbox;
+  hosq::Field<"bbox", t::Array<t::Float64>> bbox;
   hosq::Field<"geometry", Object<GeometryFields>> geometry;
 };
 
@@ -68,11 +68,11 @@ struct NaturalEarth {
 };
 
 struct NaturalEarthFields {
-  hosq::Field<"type", t::OwnedString> type;
-  hosq::Field<"name", t::OwnedString> name;
+  hosq::Field<"type", t::String> type;
+  hosq::Field<"name", t::String> name;
   hosq::Field<"crs", Object<CrsFields>> crs;
-  hosq::Field<"features", t::Vector<Object<FeatureFields>>> features;
-  hosq::Field<"bbox", t::Vector<t::Float64>> bbox;
+  hosq::Field<"features", t::Array<Object<FeatureFields>>> features;
+  hosq::Field<"bbox", t::Array<t::Float64>> bbox;
 };
 
 }  // namespace hosq_bench::workloads

@@ -21,6 +21,7 @@
 #include "hosq/detail/conversion/utf8.hh"
 #include "hosq/detail/type_traits.hh"
 #include "hosq/error.hh"
+#include "hosq/format/detail/map_reader_option.hh"
 #include "hosq/pipeline/decode.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/scalar_codec.hh"
@@ -34,6 +35,12 @@
  ******************************************************************************/
 
 namespace hosq::cli {
+
+using ReaderOptions = ::hosq::detail::option::TextOptions;
+using ::hosq::detail::option::check_utf8;
+using ::hosq::detail::option::disable;
+using ::hosq::detail::option::enable;
+using ::hosq::detail::option::max_depth;
 
 namespace detail {
 
@@ -101,8 +108,14 @@ auto help(std::string_view program, std::string_view summary = "")
 /// short option aliases (-p / -vj4), typed array coercion, and positional
 /// argument routing.
 /// Not thread-safe. Use a separate reader and state per thread.
-template <class Schema = void, std::size_t MaxDepth = 64>
-class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>> {
+template <class Schema = void, auto Config = ReaderOptions{}>
+class BasicReader : public ReaderBase<BasicReader<Schema, Config>> {
+ public:
+  static constexpr auto options =
+      ::hosq::detail::option::resolve_options<ReaderOptions, Config>();
+
+ private:
+  static constexpr auto MaxDepth = options.max_depth;
   using C = ::hosq::detail::NativeContext;
   using Traits = detail::SchemaTraits<Schema>;
   using Scalar =
@@ -224,8 +237,8 @@ class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>> {
   static void emit_node(const TreeNode& node, state_type& s, std::size_t depth);
 };
 
-template <class Schema = void>
-using Reader = BasicReader<Schema, 64>;
+template <class Schema = void, auto Config = 64>
+using Reader = BasicReader<Schema, Config>;
 
 }  // namespace hosq::cli
 
@@ -250,7 +263,7 @@ struct FieldAliases<cli::Field<E, S, P, D>> : FieldAliases<E> {};
 
 namespace hosq {
 
-template <class Schema, std::size_t N>
+template <class Schema, auto N>
 struct ReaderTraits<cli::BasicReader<Schema, N>> {
   using direct_collect_reader = cli::BasicReader<Schema, N>;
   static constexpr Format format = Format::cli;
@@ -259,19 +272,19 @@ struct ReaderTraits<cli::BasicReader<Schema, N>> {
 
 namespace ext {
 
-template <class Schema, std::size_t N>
+template <class Schema, auto N>
 struct DecodeNumber<cli::BasicReader<Schema, N>> {
   template <class T, class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> T;
 };
 
-template <class Schema, std::size_t N>
+template <class Schema, auto N>
 struct DecodeBoolean<cli::BasicReader<Schema, N>> {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> bool;
 };
 
-template <class Schema, std::size_t N>
+template <class Schema, auto N>
 struct DecodeStringView<cli::BasicReader<Schema, N>> {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const
@@ -290,7 +303,7 @@ static_assert(ReaderConcept<cli::Reader<>>);
 
 namespace hosq::detail {
 
-template <class Schema, std::size_t N>
+template <class Schema, auto N>
 struct ReaderErrorAccess<cli::BasicReader<Schema, N>> {
   template <class State>
   static auto get(const cli::BasicReader<Schema, N>&, const State& state)
@@ -309,38 +322,37 @@ struct ReaderErrorAccess<cli::BasicReader<Schema, N>> {
 
 namespace hosq::cli {
 
-template <class Schema, std::size_t MaxDepth>
-auto BasicReader<Schema, MaxDepth>::current_token(const state_type& s) const
+template <class Schema, auto Config>
+auto BasicReader<Schema, Config>::current_token(const state_type& s) const
     -> const Token& {
   return s.token;
 }
 
-template <class Schema, std::size_t MaxDepth>
-auto BasicReader<Schema, MaxDepth>::input(const state_type& s) const
-    -> BytesView {
+template <class Schema, auto Config>
+auto BasicReader<Schema, Config>::input(const state_type& s) const -> BytesView {
   return BytesView::from_string_view(s.input);
 }
 
-template <class Schema, std::size_t MaxDepth>
-void BasicReader<Schema, MaxDepth>::report_error(const state_type& s,
-                                                 Error e) const {
+template <class Schema, auto Config>
+void BasicReader<Schema, Config>::report_error(const state_type& s,
+                                               Error e) const {
   if (s.failure.is_ok()) s.failure = e;
 }
 
-template <class Schema, std::size_t MaxDepth>
-void BasicReader<Schema, MaxDepth>::clear_error(
+template <class Schema, auto Config>
+void BasicReader<Schema, Config>::clear_error(
     const state_type& s) const noexcept {
   s.failure = ::hosq::detail::ErrorInfo::ok();
 }
 
-template <class Schema, std::size_t MaxDepth>
-auto BasicReader<Schema, MaxDepth>::error(const state_type& s) const -> Error {
+template <class Schema, auto Config>
+auto BasicReader<Schema, Config>::error(const state_type& s) const -> Error {
   return static_cast<Error>(s.failure);
 }
 
-template <class Schema, std::size_t MaxDepth>
-auto BasicReader<Schema, MaxDepth>::read_semantic(const state_type& s,
-                                                  SemanticNumber& output) const
+template <class Schema, auto Config>
+auto BasicReader<Schema, Config>::read_semantic(const state_type& s,
+                                                SemanticNumber& output) const
     -> bool {
   if (s.failure) return false;
   bool numeric = false;
@@ -366,9 +378,9 @@ auto BasicReader<Schema, MaxDepth>::read_semantic(const state_type& s,
   return numeric;
 }
 
-template <class Schema, std::size_t MaxDepth>
-auto BasicReader<Schema, MaxDepth>::read_semantic(const state_type& s,
-                                                  bool& output) const -> bool {
+template <class Schema, auto Config>
+auto BasicReader<Schema, Config>::read_semantic(const state_type& s,
+                                                bool& output) const -> bool {
   if (s.failure) return false;
   if (s.token.type == TokenType::Scalar &&
       s.token.context ==
@@ -383,10 +395,9 @@ auto BasicReader<Schema, MaxDepth>::read_semantic(const state_type& s,
   return false;
 }
 
-template <class Schema, std::size_t MaxDepth>
-auto BasicReader<Schema, MaxDepth>::read_semantic(const state_type& s,
-                                                  std::nullptr_t&) const
-    -> bool {
+template <class Schema, auto Config>
+auto BasicReader<Schema, Config>::read_semantic(const state_type& s,
+                                                std::nullptr_t&) const -> bool {
   if (s.failure) return false;
   if (s.token.type == TokenType::Scalar &&
       s.token.context ==
@@ -397,15 +408,15 @@ auto BasicReader<Schema, MaxDepth>::read_semantic(const state_type& s,
   return false;
 }
 
-template <class Schema, std::size_t MaxDepth>
-void BasicReader<Schema, MaxDepth>::report_error_info(
+template <class Schema, auto Config>
+void BasicReader<Schema, Config>::report_error_info(
     const state_type& s, ::hosq::detail::ErrorInfo error) {
   if (s.failure.is_ok()) s.failure = error;
 }
 
-template <class Schema, std::size_t MaxDepth>
-auto BasicReader<Schema, MaxDepth>::fail(state_type& s, ErrorCode code,
-                                         std::string_view why) -> bool {
+template <class Schema, auto Config>
+auto BasicReader<Schema, Config>::fail(state_type& s, ErrorCode code,
+                                       std::string_view why) -> bool {
   if (s.failure.is_ok()) s.failure = ::hosq::detail::ErrorInfo{code, s.pos, why};
   s.token = {s.pos, 0, TokenType::Error, 0};
   return false;
@@ -415,7 +426,7 @@ auto BasicReader<Schema, MaxDepth>::fail(state_type& s, ErrorCode code,
 
 namespace hosq::ext {
 
-template <class Schema, std::size_t N>
+template <class Schema, auto N>
 template <class T, class Context>
 auto DecodeNumber<cli::BasicReader<Schema, N>>::operator()(
     const ScalarView&, const Context& ctx) const -> T {
@@ -460,7 +471,7 @@ auto DecodeNumber<cli::BasicReader<Schema, N>>::operator()(
   return out;
 }
 
-template <class Schema, std::size_t N>
+template <class Schema, auto N>
 template <class Context>
 auto DecodeBoolean<cli::BasicReader<Schema, N>>::operator()(
     const ScalarView&, const Context& ctx) const -> bool {
@@ -708,8 +719,8 @@ auto help(std::string_view program, std::string_view summary) -> std::string {
   return out;
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline auto BasicReader<Schema, MaxDepth>::TreeNode::get_or_add_member(
+template <class Schema, auto Config>
+inline auto BasicReader<Schema, Config>::TreeNode::get_or_add_member(
     std::string_view key, std::size_t off) -> TreeNode& {
   for (auto& [k, v] : members) {
     if (k == key) return v;
@@ -720,26 +731,27 @@ inline auto BasicReader<Schema, MaxDepth>::TreeNode::get_or_add_member(
   return members.back().second;
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline auto BasicReader<Schema, MaxDepth>::state_type::checkpoint() const
+template <class Schema, auto Config>
+inline auto BasicReader<Schema, Config>::state_type::checkpoint() const
     -> Checkpoint {
   return {cursor, current, token, scalar};
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline void BasicReader<Schema, MaxDepth>::state_type::rollback(Checkpoint c) {
+template <class Schema, auto Config>
+inline void BasicReader<Schema, Config>::state_type::rollback(Checkpoint c) {
   cursor = c.cursor;
   current = c.current;
   token = c.token;
   scalar = c.scalar;
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline void BasicReader<Schema, MaxDepth>::reset(state_type& s,
-                                                 input_type in) const {
+template <class Schema, auto Config>
+inline void BasicReader<Schema, Config>::reset(state_type& s,
+                                               input_type in) const {
   s = {};
   s.input = in;
-  const auto invalid = ::hosq::detail::invalid_utf8_offset(in);
+  const auto invalid =
+      options.check_utf8 ? ::hosq::detail::invalid_utf8_offset(in) : in.size();
   if (invalid != in.size()) {
     s.failure = ::hosq::detail::ErrorInfo{.code = ErrorCode::invalid_utf8,
                                           .offset = invalid,
@@ -886,8 +898,8 @@ inline void BasicReader<Schema, MaxDepth>::reset(state_type& s,
   emit_node(root, s, 0);
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline auto BasicReader<Schema, MaxDepth>::read_string_source(
+template <class Schema, auto Config>
+inline auto BasicReader<Schema, Config>::read_string_source(
     const state_type& s, std::string_view& output) const -> bool {
   output = {};
   if (s.failure) return false;
@@ -901,9 +913,9 @@ inline auto BasicReader<Schema, MaxDepth>::read_string_source(
   return true;
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline auto BasicReader<Schema, MaxDepth>::read_string(const state_type& s,
-                                                       std::string& output) const
+template <class Schema, auto Config>
+inline auto BasicReader<Schema, Config>::read_string(const state_type& s,
+                                                     std::string& output) const
     -> bool {
   output.clear();
   if (s.failure) return false;
@@ -918,8 +930,8 @@ inline auto BasicReader<Schema, MaxDepth>::read_string(const state_type& s,
   return true;
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline auto BasicReader<Schema, MaxDepth>::next_token_impl(state_type& s) const
+template <class Schema, auto Config>
+inline auto BasicReader<Schema, Config>::next_token_impl(state_type& s) const
     -> bool {
   if (s.failure) return false;
   if (s.cursor >= s.events.size()) {
@@ -935,8 +947,8 @@ inline auto BasicReader<Schema, MaxDepth>::next_token_impl(state_type& s) const
   return true;
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline auto BasicReader<Schema, MaxDepth>::current_string(
+template <class Schema, auto Config>
+inline auto BasicReader<Schema, Config>::current_string(
     const state_type& s) noexcept -> std::string_view {
   if (s.current < s.events.size() && s.events[s.current].from_pool) {
     const auto& ev = s.events[s.current];
@@ -945,8 +957,8 @@ inline auto BasicReader<Schema, MaxDepth>::current_string(
   return {s.input.data() + s.token.offset, s.token.length};
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline auto BasicReader<Schema, MaxDepth>::find_by_key(
+template <class Schema, auto Config>
+inline auto BasicReader<Schema, Config>::find_by_key(
     std::string_view key) noexcept -> const detail::FieldMeta* {
   for (std::size_t i = 0; i < Traits::count; ++i) {
     if (Traits::fields[i].key == key) return &Traits::fields[i];
@@ -957,8 +969,8 @@ inline auto BasicReader<Schema, MaxDepth>::find_by_key(
   return nullptr;
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline auto BasicReader<Schema, MaxDepth>::find_by_short(char c) noexcept
+template <class Schema, auto Config>
+inline auto BasicReader<Schema, Config>::find_by_short(char c) noexcept
     -> const detail::FieldMeta* {
   for (std::size_t i = 0; i < Traits::count; ++i) {
     if (Traits::fields[i].short_name == c) return &Traits::fields[i];
@@ -972,8 +984,8 @@ inline auto BasicReader<Schema, MaxDepth>::find_by_short(char c) noexcept
   return nullptr;
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline auto BasicReader<Schema, MaxDepth>::find_positional() noexcept
+template <class Schema, auto Config>
+inline auto BasicReader<Schema, Config>::find_positional() noexcept
     -> const detail::FieldMeta* {
   for (std::size_t i = 0; i < Traits::count; ++i) {
     if (Traits::fields[i].positional) return &Traits::fields[i];
@@ -981,17 +993,17 @@ inline auto BasicReader<Schema, MaxDepth>::find_positional() noexcept
   return nullptr;
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline auto BasicReader<Schema, MaxDepth>::looks_negative_number(
+template <class Schema, auto Config>
+inline auto BasicReader<Schema, Config>::looks_negative_number(
     std::string_view sv) noexcept -> bool {
   return sv.size() >= 2 && sv[0] == '-' &&
          ((sv[1] >= '0' && sv[1] <= '9') || sv[1] == '.');
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline auto BasicReader<Schema, MaxDepth>::tokenize(std::string_view in,
-                                                    std::vector<ArgTok>& out,
-                                                    state_type& s) -> bool {
+template <class Schema, auto Config>
+inline auto BasicReader<Schema, Config>::tokenize(std::string_view in,
+                                                  std::vector<ArgTok>& out,
+                                                  state_type& s) -> bool {
   std::size_t pos = 0;
   while (pos < in.size()) {
     while (pos < in.size() && (in[pos] == ' ' || in[pos] == '\t' ||
@@ -1046,8 +1058,8 @@ inline auto BasicReader<Schema, MaxDepth>::tokenize(std::string_view in,
   return true;
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline auto BasicReader<Schema, MaxDepth>::assign_path(
+template <class Schema, auto Config>
+inline auto BasicReader<Schema, Config>::assign_path(
     TreeNode& root, std::string_view key_path, std::string_view value,
     std::size_t offset, detail::ValueKind kind, detail::ValueKind elem_kind,
     state_type& s) -> bool {
@@ -1107,10 +1119,10 @@ inline auto BasicReader<Schema, MaxDepth>::assign_path(
   return true;
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline void BasicReader<Schema, MaxDepth>::emit_pool_str(state_type& s,
-                                                         std::size_t offset,
-                                                         std::string_view sv) {
+template <class Schema, auto Config>
+inline void BasicReader<Schema, Config>::emit_pool_str(state_type& s,
+                                                       std::size_t offset,
+                                                       std::string_view sv) {
   Event ev;
   ev.token = {offset, sv.size(), TokenType::Scalar,
               static_cast<std::uint8_t>(C::string)};
@@ -1121,9 +1133,9 @@ inline void BasicReader<Schema, MaxDepth>::emit_pool_str(state_type& s,
   s.events.push_back(ev);
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline void BasicReader<Schema, MaxDepth>::emit_scalar(const TreeNode& node,
-                                                       state_type& s) {
+template <class Schema, auto Config>
+inline void BasicReader<Schema, Config>::emit_scalar(const TreeNode& node,
+                                                     state_type& s) {
   const std::string_view text = node.scalar_text;
   if (node.hint == detail::ValueKind::String) {
     emit_pool_str(s, node.offset, text);
@@ -1199,10 +1211,10 @@ inline void BasicReader<Schema, MaxDepth>::emit_scalar(const TreeNode& node,
   emit_pool_str(s, node.offset, text);
 }
 
-template <class Schema, std::size_t MaxDepth>
-inline void BasicReader<Schema, MaxDepth>::emit_node(const TreeNode& node,
-                                                     state_type& s,
-                                                     std::size_t depth) {
+template <class Schema, auto Config>
+inline void BasicReader<Schema, Config>::emit_node(const TreeNode& node,
+                                                   state_type& s,
+                                                   std::size_t depth) {
   if (node.is_object) {
     s.events.push_back(Event{{node.offset, 0, TokenType::ObjectBegin, 0}, {}});
     if constexpr (!std::is_void_v<Schema>) {
@@ -1252,7 +1264,7 @@ inline void BasicReader<Schema, MaxDepth>::emit_node(const TreeNode& node,
 
 namespace hosq::ext {
 
-template <class Schema, std::size_t N>
+template <class Schema, auto N>
 template <class Context>
 auto DecodeStringView<cli::BasicReader<Schema, N>>::operator()(
     const ScalarView&, const Context& ctx) const -> std::string_view {

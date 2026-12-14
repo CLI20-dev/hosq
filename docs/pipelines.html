@@ -45,7 +45,7 @@
     hosq::encode::value&gt;;
 
 <span class="kw">struct</span> <span class="type">Endpoint</span> {
-  hosq::<span class="type">Field</span>&lt;<span class="str">"host"</span>, t::<span class="type">OwnedString</span>&gt; host;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"host"</span>, t::<span class="type">String</span>&gt; host;
   hosq::<span class="type">Field</span>&lt;<span class="str">"port"</span>, <span class="type">Port</span>&gt; port;
 };
 </code></pre></figure>
@@ -89,7 +89,7 @@
 <tbody>
 <tr><th scope="row"><code>decode::integer&lt;T&gt;</code><br><code>decode::unsigned_integer&lt;T&gt;</code><br><code>decode::floating&lt;T&gt;</code></th><td>Read a semantic number with checked category, range and narrowing. Defaults are int64_t, uint64_t and double respectively.</td></tr>
 <tr><th scope="row"><code>decode::typed_boolean</code><br><code>decode::null</code><br><code>decode::bytes</code></th><td>Read a semantic boolean, explicit null or owned binary payload.</td></tr>
-<tr><th scope="row"><code>decode::string_view</code></th><td>Return a borrowed representation. Wire escapes may still be present. For decoded text, use <a href="api.html#lifetime"><code>types::String</code> with a document</a> or <code>types::OwnedString</code> for independent storage.</td></tr>
+<tr><th scope="row"><code>decode::string_view</code></th><td>Return a borrowed representation. Wire escapes may still be present. For decoded text, use <a href="api.html#lifetime"><code>types::String</code> with a document</a>.</td></tr>
 <tr><th scope="row"><code>decode::string_source</code></th><td>Get the string source for the active reader. Use <code>construct&lt;std::string&gt;</code> to take ownership.</td></tr>
 <tr><th scope="row"><code>decode::custom&lt;F&gt;</code></th><td>Invoke the supplied callable on the previous step’s value and forward its result.</td></tr>
 </tbody>
@@ -113,7 +113,7 @@
 <div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
 <thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>decode::array&lt;E&gt;</code><br><code>decode::mapping&lt;K, V&gt;</code></th><td>Apply element schemas to an array or map. <code>decode::array&lt;E&gt;</code> produces vector storage like <code>types::Vector&lt;E&gt;</code>. See <a href="api.html#containers">array policies</a> for spans, fixed lengths and inline storage. Mappings keep every pair the reader supplies in order, even if transformed keys compare equal.</td></tr>
+<tr><th scope="row"><code>decode::array&lt;E&gt;</code><br><code>decode::mapping&lt;K, V&gt;</code></th><td>Apply element schemas to an array or map. <code>decode::array&lt;E&gt;</code> returns a document-backed span like <code>types::Array&lt;E&gt;</code>. See <a href="api.html#containers">array policies</a> for spans, fixed lengths and inline storage. Mappings keep every pair the reader supplies in order, even if transformed keys compare equal.</td></tr>
 <tr><th scope="row"><code>decode::optional&lt;E&gt;</code></th><td>Read E into optional storage. Missing object members are handled by the enclosing field declaration.</td></tr>
 <tr><th scope="row"><code>decode::variant&lt;A, B, ...&gt;</code></th><td>Try candidate schemas in order and return the first successful alternative.</td></tr>
 <tr><th scope="row"><code>decode::to&lt;T&gt;</code></th><td>Decode a scanned object or array with schema T.</td></tr>

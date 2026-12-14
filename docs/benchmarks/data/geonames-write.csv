@@ -1,7 +1,9 @@
 format,case,operation,library,distinct_inputs,median_cpu_us
-json,geonames,write-fresh,hosq,7,796.777777777782
-json,geonames,write-fresh,hosq-dom,7,1693.8888888888096
-json,geonames,write-fresh,glaze,7,883.3125000000108
-json,geonames,write-fresh,glaze-generic,7,2175.0000000001332
-json,geonames,write-fresh,nlohmann-json,7,7115.9999999999
-json,geonames,write-fresh,yyjson,7,1378.2222222222067
+json,geonames,write-fresh,hosq,7,772.4444444444521
+json,geonames,write-fresh,hosq-dom,7,1176.9999999999393
+json,geonames,write-fresh,glaze,7,881.1428571428502
+json,geonames,write-fresh,glaze-generic,7,2133.999999999858
+json,geonames,write-fresh,nlohmann-json,7,7041.000000000075
+json,geonames,write-fresh,yyjson,7,1368.5999999999865
+json,geonames,write-fresh,hosq-write-trusted,7,602.4545454545398
+json,geonames,write-fresh,hosq-dom-write-trusted,7,1209.6666666667015

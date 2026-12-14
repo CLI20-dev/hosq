@@ -22,6 +22,7 @@
 #include "hosq/format/yaml/reader.hh"
 #include "hosq/format/yaml/writer.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -38,17 +39,18 @@ static_assert(ReaderStateConcept<CheckpointState<int>>);
 static_assert(ReaderStateConcept<CheckpointState<const int&>>);
 static_assert(!ReaderStateConcept<CheckpointState<int&&>>);
 
-using Id = t::Variant<t::OwnedString, t::Int64>;
+using Id = t::Variant<cursor_test::Text, t::Int64>;
 static_assert(
     std::same_as<Id::storage_type, std::variant<std::string, std::int64_t>>);
 
 struct Request {
-  hosq::Field<"audience", t::Variant<t::Vector<t::OwnedString>, t::OwnedString>>
+  hosq::Field<"audience", t::Variant<cursor_test::List<cursor_test::Text>,
+                                     cursor_test::Text>>
       audience;
 };
 
 struct TextMsg {
-  hosq::Field<"text", t::OwnedString> text;
+  hosq::Field<"text", cursor_test::Text> text;
 };
 
 struct NumMsg {
@@ -102,7 +104,7 @@ TEST(Variant, SelectsStructByTagValue) {
 }
 
 TEST(Variant, ScalarVariantWorksWithoutManualPredicates) {
-  t::Vector<Id> ids;
+  cursor_test::List<Id> ids;
   const auto err = hosq::detail::parse_value<json::FastReader<>>(
       ids, R"(["007", 9007199254740993, "008", -42])");
   ASSERT_FALSE(err) << err.detail;
@@ -113,7 +115,7 @@ TEST(Variant, ScalarVariantWorksWithoutManualPredicates) {
   EXPECT_EQ(std::get<1>(ids->at(3)), -42LL);
 
   // Also verify with SimpleReader.
-  t::Vector<Id> ids_simple;
+  cursor_test::List<Id> ids_simple;
   ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(
       ids_simple, R"(["007", 9007199254740993, "008", -42])"));
   EXPECT_EQ(ids_simple.value(), ids.value());
@@ -229,7 +231,8 @@ TEST(Variant, ReportsCandidateRejectedAndEncodeErrorPath) {
 
   // Syntax errors inside a candidate preserve the deepest syntax error & offset
   // instead of collapsing to candidate_rejected at offset 0.
-  using ArrVariant = t::Variant<t::Vector<t::OwnedString>, t::Vector<t::Int64>>;
+  using ArrVariant = t::Variant<cursor_test::List<cursor_test::Text>,
+                                cursor_test::List<t::Int64>>;
   ArrVariant fast_arr;
   const auto fast_syn =
       hosq::detail::parse_value<json::FastReader<>>(fast_arr, "[1,2,]");

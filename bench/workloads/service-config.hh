@@ -11,7 +11,7 @@ struct Listener {
 };
 
 struct ListenerFields {
-  hosq::Field<"host", t::OwnedString> host;
+  hosq::Field<"host", t::String> host;
   hosq::Field<"port", t::Uint16> port;
   hosq::Field<"encrypted", t::Bool> encrypted;
 };
@@ -35,11 +35,11 @@ struct ServiceConfig {
 };
 
 struct ServiceConfigFields {
-  hosq::Field<"service", t::OwnedString> service;
+  hosq::Field<"service", t::String> service;
   hosq::Field<"listen", Object<ListenerFields>> listen;
   hosq::Field<"retry", Object<PolicyFields>> retry;
   hosq::Field<"enabled", t::Bool> enabled;
-  hosq::Field<"origins", t::Vector<t::OwnedString>> origins;
+  hosq::Field<"origins", t::Array<t::String>> origins;
 };
 
 }  // namespace hosq_bench::workloads

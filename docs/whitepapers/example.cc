@@ -14,14 +14,14 @@ constexpr auto one = integer | match::literal<1>;
 template <auto P>
 using Series = Elem<scan::array | decode::detail::collect<P> | store::assign,
                     encode::value>;
-using Batch = t::Vector<t::Variant<Series<one>, Series<integer>>>;
-using Reversed = t::Vector<t::Variant<Series<integer>, Series<one>>>;
+using Batch = t::Array<t::Variant<Series<one>, Series<integer>>>;
+using Reversed = t::Array<t::Variant<Series<integer>, Series<one>>>;
 static_assert(std::same_as<Series<one>::storage_type, std::vector<int>>);
 static_assert(std::same_as<Series<integer>::storage_type, std::vector<int>>);
 
 struct Reading {
   hosq::Field<"station", t::Uint64> id;
-  hosq::Field<"samples", t::Vector<t::Int32>> values;
+  hosq::Field<"samples", t::Array<t::Int32>> values;
 };
 
 int main() {

@@ -11,6 +11,7 @@
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/toml/reader.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -97,14 +98,14 @@ TEST(StringPipeline, TomlConversionPreservesTheSecondInitialMultilineNewline) {
 
 TEST(StringPipeline, NativeRecordStringsDecodeLongRunsBetweenEscapes) {
   struct Row {
-    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"name", cursor_test::Text> name;
     hosq::Field<"id", types::Int64> id;
   };
 
   struct Doc {
     hosq::Field<
         "records",
-        types::Vector<
+        cursor_test::List<
             Elem<scan::object | decode::to<Row> | store::assign, encode::value>>>
         records;
   };
@@ -145,7 +146,7 @@ TEST(StringPipeline, JsonConversionIsANoopForMessagePackAndBson) {
       hosq::detail::decode_into<msgpack::Reader<>>(msgpack, bytes).is_ok());
   EXPECT_EQ(msgpack.value(), R"(\q)");
 
-  StringDocument<types::OwnedString> original;
+  StringDocument<cursor_test::Text> original;
   *original.value = R"(\q\u0061)";
   std::string bson_wire;
   bson::Writer writer(bson_wire);

@@ -11,16 +11,36 @@
 
 namespace hosq_bench::bson_bench {
 
+// libbson 1.30.3 checks keys in bson_validate(), but accepts malformed
+// UTF-8 in nested string values. Visit the benchmark's string values too.
+inline auto valid_values(bson_iter_t& it) -> bool {
+  while (bson_iter_next(&it)) {
+    if (BSON_ITER_HOLDS_UTF8(&it)) {
+      std::uint32_t size{};
+      const char* text = bson_iter_utf8(&it, &size);
+      if (!bson_utf8_validate(text, size, true)) return false;
+    } else if (BSON_ITER_HOLDS_DOCUMENT(&it) || BSON_ITER_HOLDS_ARRAY(&it)) {
+      bson_iter_t child;
+      if (!bson_iter_recurse(&it, &child) || !valid_values(child)) return false;
+    }
+  }
+  return true;
+}
+
 // libbson keeps pointers into both the input and this handle.
 struct BsonView {
   bson_t document;
 
-  explicit BsonView(std::string_view wire) {
+  explicit BsonView(std::string_view wire, bool check_values = false) {
     if (!bson_init_static(&document,
                           reinterpret_cast<const std::uint8_t*>(wire.data()),
                           wire.size()) ||
         !bson_validate(&document, BSON_VALIDATE_NONE, nullptr))
       std::abort();
+    if (check_values) {
+      bson_iter_t it;
+      if (!bson_iter_init(&it, &document) || !valid_values(it)) std::abort();
+    }
   }
 
   BsonView(const BsonView&) = delete;

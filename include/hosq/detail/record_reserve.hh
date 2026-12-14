@@ -7,6 +7,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 
@@ -37,7 +38,8 @@ template <class T>
 auto has_long_text(const T& v) noexcept -> bool {
   if constexpr (::hosq::detail::is_specialization_v<T, std::optional>)
     return v && has_long_text(*v);
-  else if constexpr (std::same_as<T, std::string>)
+  else if constexpr (std::same_as<T, std::string> ||
+                     std::same_as<T, std::string_view>)
     return v.size() >= 1024;
   else
     return false;
@@ -69,7 +71,8 @@ struct RecordReserveHint {
   auto value(const T& v, std::size_t separation) noexcept -> bool {
     if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
       return !v || value(*v, separation);
-    } else if constexpr (std::same_as<T, std::string>) {
+    } else if constexpr (std::same_as<T, std::string> ||
+                         std::same_as<T, std::string_view>) {
       // Reserve modest space for occasional escapes. Dense escapes can
       // exceed this estimate and use the writer's ordinary growth policy.
       return add(v.size()) && (Binary || add(v.size() / 16)) && add(3);

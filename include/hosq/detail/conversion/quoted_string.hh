@@ -126,6 +126,11 @@ inline auto copy_quoted_blocks(char* out, std::string_view& tail,
                                std::size_t& room) -> char*;
 #endif
 
+// Trusted text still needs JSON control, quote and backslash escaping.
+// Only write complete runs that fit the unpublished staging window.
+inline auto copy_trusted_tail(char* out, std::string_view tail, std::size_t room)
+    -> char*;
+
 inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room)
     -> char*;
 
@@ -165,11 +170,12 @@ inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
 
 // Both the resolved scalar pipeline and the native field path use this
 // validated decoder. Only the end condition differs: quote or known length.
-template <bool Quoted, class Output>
+template <bool Quoted, bool CheckUtf8 = true, class Output>
 inline auto read_escaped_string(const char* start, const char* p,
                                 const char* end, Output& out) -> const char*;
 
 /// Strictly resolves one JSON string body, including UTF-16 surrogate pairs.
+template <bool CheckUtf8 = true>
 inline auto unescape_json_string(std::string_view body, std::string& out)
     -> bool;
 
@@ -629,6 +635,84 @@ inline auto copy_quoted_blocks(char* out, std::string_view& tail,
 }
 #endif
 
+// Narrow mode avoids reclassifying later lanes on clustered escapes.
+template <bool Wide>
+inline auto copy_trusted_blocks(char* out, std::string_view tail,
+                                std::size_t room) -> char* {
+  while (!tail.empty()) {
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+    // Copy clean lanes directly. On a hit keep the lanes before it.
+    while (Wide && tail.size() >= 64 && room >= 64) {
+      const char* p = tail.data();
+      const auto a = scan_plain_utf8_block(p);
+      const auto b = scan_plain_utf8_block(p + 16);
+      const auto c = scan_plain_utf8_block(p + 32);
+      const auto d = scan_plain_utf8_block(p + 48);
+      std::memcpy(out, p, 64);
+      if (has_special_byte(vorrq_u8(vorrq_u8(a, b), vorrq_u8(c, d)))) {
+        const auto done = has_special_byte(a)   ? 0u
+                          : has_special_byte(b) ? 16u
+                          : has_special_byte(c) ? 32u
+                                                : 48u;
+        tail.remove_prefix(done);
+        out += done;
+        room -= done;
+        break;
+      }
+      tail.remove_prefix(64);
+      out += 64;
+      room -= 64;
+    }
+    if (tail.empty()) break;
+    // At most 16 six-byte escapes and a final overlapping 16-byte copy.
+    // Bytes past the committed prefix stay inside the caller's scratch space.
+    if (tail.size() >= 32 && room >= 16 * 6 + 16) {
+      const char* p = tail.data();
+      const auto flags = scan_plain_utf8_block(p);
+      auto mask =
+          vget_lane_u64(
+              vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(flags), 4)),
+              0) &
+          0x1111111111111111ULL;
+      auto* start = out;
+      unsigned from = 0;
+      while (mask) {
+        const auto i = static_cast<unsigned>(std::countr_zero(mask) / 4);
+        std::memcpy(out, p + from, 16);
+        out += i - from;
+        out += write_escape(out, static_cast<unsigned char>(p[i]));
+        from = i + 1;
+        mask &= mask - 1;
+      }
+      std::memcpy(out, p + from, 16);
+      out += 16 - from;
+      room -= static_cast<std::size_t>(out - start);
+      tail.remove_prefix(16);
+      continue;
+    }
+#endif
+    const auto n = find_plain_utf8_prefix_simd(tail.data(), tail.size());
+    if (n > room) return nullptr;
+    std::memcpy(out, tail.data(), n);
+    out += n;
+    room -= n;
+    tail.remove_prefix(n);
+    if (tail.empty()) break;
+    if (room < 6) return nullptr;
+    const auto width =
+        write_escape(out, static_cast<unsigned char>(tail.front()));
+    room -= width;
+    out += width;
+    tail.remove_prefix(1);
+  }
+  return out;
+}
+
+inline auto copy_trusted_tail(char* out, std::string_view tail, std::size_t room)
+    -> char* {
+  return copy_trusted_blocks<true>(out, tail, room);
+}
+
 inline auto copy_escaped_tail(char* out, std::string_view tail, std::size_t room)
     -> char* {
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
@@ -866,7 +950,7 @@ inline auto decode_unicode_escape(const char* p, const char* end, char* dst)
 }
 #endif
 
-template <bool Quoted, class Output>
+template <bool Quoted, bool CheckUtf8, class Output>
 inline auto read_escaped_string(const char* start, const char* p,
                                 const char* end, Output& out) -> const char* {
   // Keep the staging buffer below 4 KiB to avoid stack-probe calls on Darwin.
@@ -939,6 +1023,8 @@ inline auto read_escaped_string(const char* start, const char* p,
       } else {
         *dst++ = static_cast<char>(c);
       }
+    } else if constexpr (!CheckUtf8) {
+      *dst++ = *p++;
     } else {
       const auto n = static_cast<std::size_t>(end - p);
 #if (defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE
@@ -975,12 +1061,13 @@ inline auto read_escaped_string(const char* start, const char* p,
   return end;
 }
 
+template <bool CheckUtf8>
 inline auto unescape_json_string(std::string_view body, std::string& out)
     -> bool {
   out.clear();
   if (body.empty()) return true;
-  if (read_escaped_string<false>(body.data(), body.data(),
-                                 body.data() + body.size(), out))
+  if (read_escaped_string<false, CheckUtf8>(body.data(), body.data(),
+                                            body.data() + body.size(), out))
     return true;
   out.clear();
   return false;
