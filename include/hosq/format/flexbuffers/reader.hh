@@ -17,9 +17,11 @@
 #include "hosq/context.hh"
 #include "hosq/detail/byte_data.hh"
 #include "hosq/detail/conversion/utf8.hh"
+#include "hosq/detail/document_storage.hh"
 #include "hosq/detail/frame_stack.hh"
 #include "hosq/entry.hh"
 #include "hosq/error.hh"
+#include "hosq/format/detail/map_reader_option.hh"
 #include "hosq/frame_storage.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
@@ -40,16 +42,31 @@
 
 namespace hosq::flexbuffers {
 
+using ReaderOptions = ::hosq::detail::option::BinaryOptions;
+using ::hosq::detail::option::check_duplication;
+using ::hosq::detail::option::check_utf8;
+using ::hosq::detail::option::disable;
+using ::hosq::detail::option::enable;
+using ::hosq::detail::option::frames;
+using ::hosq::detail::option::max_depth;
+
+namespace reader_impl {
+
 // FlatBuffers FlexBuffers wire-compatible reader. Traverses maps, vectors,
 // typed vectors, strings, blobs, and inline/indirect scalars directly from the
 // caller's buffer with O(1) container skipping and fast map projection.
 /// Not thread-safe. Use a separate reader and state per thread.
-template <std::size_t MaxDepth = 64,
-          FrameStorage Storage = FrameStorage::dynamic>
-class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+class Reader
+    : public ReaderBase<Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>> {
   using C = ::hosq::detail::NativeContext;
 
  public:
+  static constexpr ReaderOptions options{.check_duplication = CheckKeys,
+                                         .max_depth = MaxDepth,
+                                         .frames = Storage,
+                                         .check_utf8 = CheckUtf8};
   static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
 
   using input_type = std::string_view;
@@ -132,6 +149,18 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
   static auto fail(state_type& s, ErrorCode code, std::string_view why) -> bool;
 };
 
+template <ReaderOptions Options = ReaderOptions{}>
+using SelectedReader = Reader<Options.max_depth, Options.frames,
+                              Options.check_duplication, Options.check_utf8>;
+
+}  // namespace reader_impl
+
+/// Enable check_duplication to reject repeated keys during DOM capture.
+template <auto Config = ReaderOptions{},
+          FrameStorage Storage = FrameStorage::dynamic>
+using Reader = reader_impl::SelectedReader<
+    ::hosq::detail::option::binary_options<Config, Storage>()>;
+
 template <std::size_t MaxDepth>
 using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
 
@@ -139,37 +168,50 @@ using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
 
 namespace hosq {
 
-template <std::size_t N, FrameStorage StorageMode>
-struct ReaderTraits<flexbuffers::Reader<N, StorageMode>> {
-  using direct_collect_reader = flexbuffers::Reader<N, StorageMode>;
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct ReaderTraits<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+  using direct_collect_reader =
+      flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
+  static constexpr bool check_dom_keys = CheckKeys;
   static constexpr Format format = Format::flexbuffers;
   static constexpr bool is_binary_format = true;
 };
 
 namespace ext {
 
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumber<flexbuffers::Reader<N, StorageMode>> {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct DecodeNumber<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
   template <class T, class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> T;
 };
 
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeBoolean<flexbuffers::Reader<N, StorageMode>> {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct DecodeBoolean<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> bool;
 };
 
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeStringView<flexbuffers::Reader<N, StorageMode>> {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct DecodeStringView<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const
       -> std::string_view;
 };
 
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeSkipValue<flexbuffers::Reader<N, StorageMode>> {
-  using Reader = flexbuffers::Reader<N, StorageMode>;
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct DecodeSkipValue<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+  using Reader =
+      flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
 
   template <class T, TryPhase Phase>
   auto operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void;
@@ -187,9 +229,12 @@ struct DecodeSkipValue<flexbuffers::Reader<N, StorageMode>> {
       -> void;
 };
 
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeDom<flexbuffers::Reader<N, StorageMode>> {
-  using Reader = flexbuffers::Reader<N, StorageMode>;
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct DecodeDom<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+  using Reader =
+      flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
 
   template <class T, TryPhase Phase>
   auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
@@ -216,15 +261,19 @@ struct DecodeDom<flexbuffers::Reader<N, StorageMode>> {
                       std::size_t max_depth) -> Dom;
 };
 
-template <std::size_t N, FrameStorage StorageMode>
-struct EntryInput<flexbuffers::Reader<N, StorageMode>> {
-  using Reader = flexbuffers::Reader<N, StorageMode>;
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct EntryInput<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+  using Reader =
+      flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
   using State = typename Reader::state_type;
 
   template <class Value>
   static HOSQ_ALWAYS_INLINE auto try_decode_local(
       Value& value, const unsigned char* base, std::size_t size, std::size_t pos,
-      std::size_t parent_w, std::uint8_t packed, std::size_t depth) -> bool;
+      std::size_t parent_w, std::uint8_t packed, std::size_t depth,
+      ::hosq::detail::DocumentStorage* storage) -> bool;
 
   template <bool SkipUnknown = true, class... Entries>
   auto decode_projection_members(
@@ -249,16 +298,20 @@ static_assert(ReaderConcept<flexbuffers::Reader<>>);
 
 namespace hosq::detail {
 
-template <std::size_t N, FrameStorage StorageMode>
-struct ReaderErrorAccess<flexbuffers::Reader<N, StorageMode>> {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct ReaderErrorAccess<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
   template <class State>
-  static auto get(const flexbuffers::Reader<N, StorageMode>&, const State& state)
-      -> ErrorState {
+  static auto get(const flexbuffers::reader_impl::Reader<N, StorageMode,
+                                                         CheckKeys, CheckUtf8>&,
+                  const State& state) -> ErrorState {
     return {state.failure.code};
   }
 
   template <class State>
-  static void report(const flexbuffers::Reader<N, StorageMode>&,
+  static void report(const flexbuffers::reader_impl::Reader<
+                         N, StorageMode, CheckKeys, CheckUtf8>&,
                      const State& state, ErrorInfo error) {
     if (state.failure.is_ok()) state.failure = error;
   }
@@ -266,39 +319,47 @@ struct ReaderErrorAccess<flexbuffers::Reader<N, StorageMode>> {
 
 }  // namespace hosq::detail
 
-namespace hosq::flexbuffers {
+namespace hosq::flexbuffers::reader_impl {
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::current_token(const state_type& s) const
-    -> const Token& {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::current_token(
+    const state_type& s) const -> const Token& {
   return s.token;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::input(const state_type& s) const -> BytesView {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::input(
+    const state_type& s) const -> BytesView {
   return BytesView::from_string_view(s.input);
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-void Reader<MaxDepth, Storage>::report_error(const state_type& s,
-                                             Error e) const {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::report_error(
+    const state_type& s, Error e) const {
   if (s.failure.is_ok()) s.failure = e;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-void Reader<MaxDepth, Storage>::clear_error(const state_type& s) const noexcept {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::clear_error(
+    const state_type& s) const noexcept {
   s.failure = ::hosq::detail::ErrorInfo::ok();
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::error(const state_type& s) const -> Error {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::error(
+    const state_type& s) const -> Error {
   return static_cast<Error>(s.failure);
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
-                                              SemanticNumber& output) const
-    -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
+    const state_type& s, SemanticNumber& output) const -> bool {
   if (s.failure) return false;
   bool numeric = false;
   if (s.token.type == TokenType::Scalar &&
@@ -323,9 +384,10 @@ auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
   return numeric;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
-                                              bool& output) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
+    const state_type& s, bool& output) const -> bool {
   if (s.failure) return false;
   if (s.token.type == TokenType::Scalar &&
       s.token.context ==
@@ -340,9 +402,10 @@ auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
   return false;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
-                                              std::nullptr_t&) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
+    const state_type& s, std::nullptr_t&) const -> bool {
   if (s.failure) return false;
   if (s.token.type == TokenType::Scalar &&
       s.token.context ==
@@ -353,8 +416,9 @@ auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
   return false;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::read_string_source(
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_string_source(
     const state_type& s, std::string_view& output) const -> bool {
   output = {};
   if (s.failure) return false;
@@ -369,9 +433,10 @@ auto Reader<MaxDepth, Storage>::read_string_source(
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::read_string(const state_type& s,
-                                            std::string& output) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_string(
+    const state_type& s, std::string& output) const -> bool {
   output.clear();
   if (s.failure) return false;
   if (s.token.type != TokenType::Scalar ||
@@ -382,7 +447,8 @@ auto Reader<MaxDepth, Storage>::read_string(const state_type& s,
     return false;
   }
   const auto text = s.input.substr(s.token.offset, s.token.length);
-  const auto invalid = ::hosq::detail::invalid_utf8_offset(text);
+  const auto invalid =
+      CheckUtf8 ? ::hosq::detail::invalid_utf8_offset(text) : text.size();
   if (invalid != text.size()) {
     report_error_info(s, {ErrorCode::invalid_utf8, s.token.offset + invalid,
                           "invalid string UTF-8"});
@@ -392,9 +458,10 @@ auto Reader<MaxDepth, Storage>::read_string(const state_type& s,
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::read_bytes(const state_type& s,
-                                           BytesValue& output) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_bytes(
+    const state_type& s, BytesValue& output) const -> bool {
   output = {};
   if (s.failure) return false;
   if (s.token.type != TokenType::Scalar ||
@@ -412,28 +479,35 @@ auto Reader<MaxDepth, Storage>::read_bytes(const state_type& s,
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-void Reader<MaxDepth, Storage>::report_error_info(
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::report_error_info(
     const state_type& s, ::hosq::detail::ErrorInfo error) {
   if (s.failure.is_ok()) s.failure = error;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::fail(state_type& s, ErrorCode code,
-                                     std::string_view why) -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::fail(state_type& s,
+                                                           ErrorCode code,
+                                                           std::string_view why)
+    -> bool {
   if (s.failure.is_ok()) s.failure = ::hosq::detail::ErrorInfo{code, s.pos, why};
   s.token = {s.pos, 0, TokenType::Error, 0};
   return false;
 }
 
-}  // namespace hosq::flexbuffers
+}  // namespace hosq::flexbuffers::reader_impl
 
 namespace hosq::ext {
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class T, class Context>
-auto DecodeNumber<flexbuffers::Reader<N, StorageMode>>::operator()(
-    const ScalarView&, const Context& ctx) const -> T {
+auto DecodeNumber<flexbuffers::reader_impl::Reader<
+    N, StorageMode, CheckKeys, CheckUtf8>>::operator()(const ScalarView&,
+                                                       const Context& ctx) const
+    -> T {
   auto& s = ctx.reader_state();
   T out{};
   bool numeric = false;
@@ -475,10 +549,13 @@ auto DecodeNumber<flexbuffers::Reader<N, StorageMode>>::operator()(
   return out;
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class Context>
-auto DecodeBoolean<flexbuffers::Reader<N, StorageMode>>::operator()(
-    const ScalarView&, const Context& ctx) const -> bool {
+auto DecodeBoolean<flexbuffers::reader_impl::Reader<
+    N, StorageMode, CheckKeys, CheckUtf8>>::operator()(const ScalarView&,
+                                                       const Context& ctx) const
+    -> bool {
   auto& s = ctx.reader_state();
   if (s.token.context ==
       static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean))
@@ -489,10 +566,13 @@ auto DecodeBoolean<flexbuffers::Reader<N, StorageMode>>::operator()(
   return false;
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class Context>
-auto DecodeStringView<flexbuffers::Reader<N, StorageMode>>::operator()(
-    const ScalarView&, const Context& ctx) const -> std::string_view {
+auto DecodeStringView<flexbuffers::reader_impl::Reader<
+    N, StorageMode, CheckKeys, CheckUtf8>>::operator()(const ScalarView&,
+                                                       const Context& ctx) const
+    -> std::string_view {
   auto& s = ctx.reader_state();
   if (s.token.context ==
       static_cast<std::uint8_t>(::hosq::detail::NativeContext::string))
@@ -606,16 +686,20 @@ inline auto read_string_at(const unsigned char* base, std::size_t pos,
 
 }  // namespace hosq::flexbuffers::detail
 
-namespace hosq::flexbuffers {
+namespace hosq::flexbuffers::reader_impl {
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::state_type::checkpoint() const
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto
+Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::state_type::checkpoint() const
     -> Checkpoint {
   return {pos, started, flex_frames, token, scalar};
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline void Reader<MaxDepth, Storage>::state_type::rollback(Checkpoint c) {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline void Reader<MaxDepth, Storage, CheckKeys,
+                   CheckUtf8>::state_type::rollback(Checkpoint c) {
   pos = c.pos;
   started = c.started;
   flex_frames = std::move(c.flex_frames);
@@ -623,17 +707,19 @@ inline void Reader<MaxDepth, Storage>::state_type::rollback(Checkpoint c) {
   scalar = c.scalar;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline void Reader<MaxDepth, Storage>::reset(state_type& s,
-                                             input_type input) const {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::reset(
+    state_type& s, input_type input) const {
   s = {};
   s.input = input;
   s.flex_frames.clear();
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::next_token_impl(state_type& s) const
-    -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::next_token_impl(
+    state_type& s) const -> bool {
   if (s.failure) return false;
   const auto* base = ::hosq::detail::byte_data(s.input.data());
   const std::size_t size = s.input.size();
@@ -703,8 +789,9 @@ inline auto Reader<MaxDepth, Storage>::next_token_impl(state_type& s) const
   return decode_ref(s, base, size, elem_pos, f.elem_width, packed);
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::decode_ref(
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::decode_ref(
     state_type& s, const unsigned char* base, std::size_t size, std::size_t pos,
     std::size_t parent_w, std::uint8_t packed) -> bool {
   const unsigned ftype = packed >> 2;
@@ -896,14 +983,16 @@ inline auto Reader<MaxDepth, Storage>::decode_ref(
   }
 }
 
-}  // namespace hosq::flexbuffers
+}  // namespace hosq::flexbuffers::reader_impl
 
 namespace hosq::ext {
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeSkipValue<flexbuffers::Reader<N, StorageMode>>::operator()(
-    DecodeContext<T, Reader, Phase>& ctx) const -> void {
+auto DecodeSkipValue<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
   auto& reader = ctx.reader();
   auto& s = ctx.reader_state();
   if constexpr (Phase == TryPhase::normal) {
@@ -926,31 +1015,42 @@ auto DecodeSkipValue<flexbuffers::Reader<N, StorageMode>>::operator()(
        "FlexBuffers decode::skip expected scalar, array, or object"});
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeSkipValue<flexbuffers::Reader<N, StorageMode>>::operator()(
-    const ScalarView&, DecodeContext<T, Reader, Phase>&) const -> void {}
+auto DecodeSkipValue<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+operator()(const ScalarView&, DecodeContext<T, Reader, Phase>&) const -> void {}
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeSkipValue<flexbuffers::Reader<N, StorageMode>>::operator()(
-    const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const -> void {
+auto DecodeSkipValue<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const
+    -> void {
   (*this)(ctx);
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeSkipValue<flexbuffers::Reader<N, StorageMode>>::operator()(
-    const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const -> void {
+auto DecodeSkipValue<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const
+    -> void {
   (*this)(ctx);
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class Value>
-HOSQ_ALWAYS_INLINE auto
-EntryInput<flexbuffers::Reader<N, StorageMode>>::try_decode_local(
-    Value& value, const unsigned char* base, std::size_t size, std::size_t pos,
-    std::size_t parent_w, std::uint8_t packed, std::size_t depth) -> bool {
+HOSQ_ALWAYS_INLINE auto EntryInput<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+    try_decode_local(Value& value, const unsigned char* base, std::size_t size,
+                     std::size_t pos, std::size_t parent_w, std::uint8_t packed,
+                     std::size_t depth, ::hosq::detail::DocumentStorage* storage)
+        -> bool {
   using Dec = typename Value::decoder_type;
   using Storage = typename Value::storage_type;
   const unsigned ftype = packed >> 2;
@@ -979,21 +1079,38 @@ EntryInput<flexbuffers::Reader<N, StorageMode>>::try_decode_local(
     return false;
   };
 
-  if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
+  if constexpr (::hosq::detail::document_text<Dec>) {
+    std::string_view sv;
+    if (!storage ||
+        !(ftype == 5 && flexbuffers::detail::read_string_at(
+                            base, pos, parent_w, child_w, size, sv)) ||
+        (CheckUtf8 && !::hosq::detail::valid_binary_owned_utf8(sv)))
+      return false;
+    value.value() = sv;
+    return true;
+  } else if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
     if (ftype != 5) return false;
     std::string_view sv;
     if (!flexbuffers::detail::read_string_at(base, pos, parent_w, child_w, size,
                                              sv))
       return false;
     if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once) {
-      return ::hosq::detail::read_new_binary_owned_string(value.value(), sv);
+      return ::hosq::detail::read_new_binary_owned_string<CheckUtf8>(
+          value.value(), sv);
     } else {
-      if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
+      if (CheckUtf8 && ::hosq::detail::invalid_utf8_offset(sv) != sv.size())
+        return false;
       value.value().assign(sv.data(), sv.size());
       return true;
     }
-  } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
-    using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
+  } else if constexpr (::hosq::detail::DocumentArray<Dec>::value ||
+                       ::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
+    constexpr bool view = ::hosq::detail::DocumentArray<Dec>::value;
+    if constexpr (view)
+      if (!storage) return false;
+    using ArrayInfo =
+        std::conditional_t<view, ::hosq::detail::DocumentArray<Dec>,
+                           ::hosq::detail::TypedNumArrayPipelineInfo<Dec>>;
     using ElemT = typename ArrayInfo::elem_type;
     constexpr bool is_float = ArrayInfo::floating;
     if (depth >= N) return false;
@@ -1114,7 +1231,10 @@ EntryInput<flexbuffers::Reader<N, StorageMode>>::try_decode_local(
         }
       }
     }
-    value.value() = std::move(vec);
+    if constexpr (view)
+      value.value() = storage->keep(std::move(vec));
+    else
+      value.value() = std::move(vec);
     return true;
   }
 
@@ -1200,11 +1320,14 @@ EntryInput<flexbuffers::Reader<N, StorageMode>>::try_decode_local(
   return false;
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <bool SkipUnknown, class... Entries>
-auto EntryInput<flexbuffers::Reader<N, StorageMode>>::decode_projection_members(
-    std::tuple<Entries&...>& entries, Reader& reader, State& s,
-    ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool {
+auto EntryInput<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+    decode_projection_members(
+        std::tuple<Entries&...>& entries, Reader& reader, State& s,
+        ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool {
   if (s.failure || s.flex_frames.empty() ||
       s.flex_frames.back().end != TokenType::ObjectEnd ||
       !s.flex_frames.back().key_phase)
@@ -1231,7 +1354,7 @@ auto EntryInput<flexbuffers::Reader<N, StorageMode>>::decode_projection_members(
           DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
       if constexpr (std::is_void_v<decltype(val.decode(std::declval<Ctx&>()))>) {
         if (try_decode_local(val, base, size, elem_pos, frame.elem_width, packed,
-                             s.flex_frames.size())) {
+                             s.flex_frames.size(), s.document_storage)) {
           seen.set(I);
           return;
         }
@@ -1289,11 +1412,14 @@ auto EntryInput<flexbuffers::Reader<N, StorageMode>>::decode_projection_members(
   return true;
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class... Entries, class Fallback>
-auto EntryInput<flexbuffers::Reader<N, StorageMode>>::decode_ordered_entries(
-    std::tuple<Entries&...>& entries, Reader&, State& s, Fallback& fallback,
-    std::size_t* prefix) const -> bool {
+auto EntryInput<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+    decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&, State& s,
+                           Fallback& fallback, std::size_t* prefix) const
+    -> bool {
   if (s.failure || s.flex_frames.empty() ||
       s.flex_frames.back().end != TokenType::ObjectEnd ||
       !s.flex_frames.back().key_phase)
@@ -1323,7 +1449,7 @@ auto EntryInput<flexbuffers::Reader<N, StorageMode>>::decode_ordered_entries(
           const std::uint8_t packed = base[types_base + idx];
           auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
           if (try_decode_local(val, base, size, elem_pos, frame.elem_width,
-                               packed, depth)) {
+                               packed, depth, s.document_storage)) {
             ++idx;
             if (prefix) ++*prefix;
             return true;
@@ -1356,58 +1482,73 @@ auto EntryInput<flexbuffers::Reader<N, StorageMode>>::decode_ordered_entries(
   return false;
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::operator()(
-    const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
-    std::size_t max_depth) const -> Dom {
+auto DecodeDom<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
+           std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::operator()(
-    const ArrayView&, DecodeContext<T, Reader, Phase>& ctx,
-    std::size_t max_depth) const -> Dom {
+auto DecodeDom<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx,
+           std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::operator()(
-    const ScalarView&, DecodeContext<T, Reader, Phase>& ctx,
-    std::size_t max_depth) const -> Dom {
+auto DecodeDom<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+operator()(const ScalarView&, DecodeContext<T, Reader, Phase>& ctx,
+           std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::operator()(
-    const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx,
-    std::size_t max_depth) const -> Dom {
+auto DecodeDom<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+operator()(const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx,
+           std::size_t max_depth) const -> Dom {
   auto& reader = const_cast<Reader&>(ctx.reader());
   auto& s = const_cast<typename Reader::state_type&>(ctx.reader_state());
   return capture(reader, s, max_depth);
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::operator()(
-    DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth) const -> Dom {
+auto DecodeDom<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+operator()(DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth) const
+    -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <std::size_t N, FrameStorage StorageMode>
-auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
-    Reader& reader, typename Reader::state_type& s, std::size_t max_depth)
-    -> Dom {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+auto DecodeDom<
+    flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+    capture(Reader& reader, typename Reader::state_type& s,
+            std::size_t max_depth) -> Dom {
   if (s.failure) return {};
 
+  using Keys = ::hosq::detail::CaptureKeys<
+      flexbuffers::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>;
   auto fallback = [&]() -> Dom {
     ::hosq::detail::DomData data;
     std::string scratch;
-    if (!::hosq::detail::append_dom_value(data, reader, s, 0, max_depth,
-                                          scratch))
+    if (!::hosq::detail::append_dom_value<Keys>(data, reader, s, 0, max_depth,
+                                                scratch))
       return {};
     return ::hosq::detail::DomInternalAccess::make(std::move(data));
   };
@@ -1443,12 +1584,44 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
   };
 
   auto push_valid_str = [&](std::string_view sv) -> bool {
-    if (!::hosq::detail::valid_binary_owned_utf8(sv)) return false;
+    if (CheckUtf8 && !::hosq::detail::valid_binary_owned_utf8(sv)) return false;
     const auto off = ::hosq::detail::capture_slice(data, sv.data(), sv.size());
     push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(sv.size()), off);
     return true;
   };
 
+  // A signed byte <= 0 is either the terminator or non-ASCII. Only
+  // publish a key if the first such byte is NUL. Otherwise use the full
+  // bounded string and UTF-8 checks below.
+  auto push_key = [&](std::size_t pos) HOSQ_ALWAYS_INLINE_ATTR -> bool {
+    if constexpr (std::endian::native == std::endian::little) {
+      constexpr std::size_t width = 16;
+      if (pos <= size && size - pos >= width) {
+        const auto* p = base + pos;
+        std::uint64_t a = 0, b = 0;
+        std::memcpy(&a, p, 8);
+        std::memcpy(&b, p + 8, 8);
+        constexpr auto hi = 0x8080808080808080ULL;
+        constexpr auto one = 0x0101010101010101ULL;
+        const auto left = ((a - one) | a) & hi;
+        const auto right = ((b - one) | b) & hi;
+        const auto mask = left ? left : right;
+        if (mask) {
+          const auto n =
+              static_cast<unsigned>(std::countr_zero(mask)) / 8 + (left ? 0 : 8);
+          if (p[n] == 0) {
+            const auto off = ::hosq::detail::capture_slice(
+                data, ::hosq::detail::char_data(p), n);
+            push_leaf(DomKind::String, 0, n, off);
+            return true;
+          }
+        }
+      }
+    }
+    std::string_view ksv;
+    return flexbuffers::detail::cstring_view(base, pos, size, ksv) &&
+           push_valid_str(ksv);
+  };
   auto decode_value = [&](auto&& self, std::size_t pos, std::size_t parent_w,
                           std::uint8_t packed, std::size_t depth) -> bool {
     const unsigned ftype = packed >> 2;
@@ -1550,16 +1723,14 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
         }
         std::uint32_t last = ::hosq::detail::kDomNullIdx;
         const std::size_t types_base = mpos + len * child_w;
-        ::hosq::detail::DomKeySet keys;
+        Keys keys;
         for (std::size_t i = 0; i < len; ++i) {
           std::size_t kpos = 0;
-          std::string_view ksv;
           if (!flexbuffers::detail::indirect(base, keys_pos + i * kw, kw, size,
-                                             kpos) ||
-              !flexbuffers::detail::cstring_view(base, kpos, size, ksv))
+                                             kpos))
             return false;
           const auto key = static_cast<std::uint32_t>(data.nodes.size());
-          if (!push_valid_str(ksv) || !keys.insert(data, key)) return false;
+          if (!push_key(kpos) || !keys.insert(data, key)) return false;
           last = static_cast<std::uint32_t>(data.nodes.size());
           if (!self(self, mpos + i * child_w, child_w, base[types_base + i],
                     depth + 1))
@@ -1593,7 +1764,47 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
         }
         std::uint32_t last = ::hosq::detail::kDomNullIdx;
         const std::size_t types_base = vpos + len * child_w;
-        for (std::size_t i = 0; i < len; ++i) {
+        std::size_t i = 0;
+        // Inline numbers occupy the parent vector's width. Decode a uniform
+        // prefix directly, leaving any other tags to the recursive decoder.
+        if (len >= 4 && len <= ::hosq::detail::kDomNullIdx - data.nodes.size()) {
+          const auto kind = base[types_base] >> 2;
+          auto numbers = [&]<std::size_t Width, bool Real>() -> void {
+            auto index = static_cast<std::uint32_t>(data.nodes.size());
+            data.nodes.reserve(index + len);
+            auto* nodes = data.nodes.data();
+            for (; i < len && (base[types_base + i] >> 2) == kind; ++i) {
+              const auto* p = base + vpos + i * Width;
+              std::uint64_t bits = 0;
+              if constexpr (Real)
+                bits = std::bit_cast<std::uint64_t>(
+                    flexbuffers::detail::load_le_f(p, Width));
+              else
+                bits = std::bit_cast<std::uint64_t>(
+                    flexbuffers::detail::load_le_i(p, Width));
+              nodes[index] = ::hosq::detail::DomNode::leaf(
+                  Real ? DomKind::Double : DomKind::Int64, 0, index + 1, 0,
+                  bits);
+              ++index;
+            }
+            last = index - 1;
+            data.nodes.set_size_unchecked(index);
+          };
+          if (kind == 1) {
+            if (child_w == 8)
+              numbers.template operator()<8, false>();
+            else if (child_w == 4)
+              numbers.template operator()<4, false>();
+            else if (child_w == 2)
+              numbers.template operator()<2, false>();
+          } else if (kind == 3) {
+            if (child_w == 8)
+              numbers.template operator()<8, true>();
+            else if (child_w == 4)
+              numbers.template operator()<4, true>();
+          }
+        }
+        for (; i < len; ++i) {
           last = static_cast<std::uint32_t>(data.nodes.size());
           if (!self(self, vpos + i * child_w, child_w, base[types_base + i],
                     depth + 1))
@@ -1646,7 +1857,7 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
                                   ::hosq::detail::kDomNullIdx);
   } else {
     std::uint32_t last = ::hosq::detail::kDomNullIdx;
-    ::hosq::detail::DomKeySet keys;
+    Keys keys;
     for (std::size_t i = 0; i < root_frame.len; ++i) {
       const std::uint8_t packed = root_frame.fixed_type != 0
                                       ? root_frame.fixed_type

@@ -16,6 +16,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -28,10 +29,13 @@
 #include "hosq/detail/byte_data.hh"
 #include "hosq/detail/conversion/number_parse.hh"
 #include "hosq/detail/conversion/utf8.hh"
+#include "hosq/detail/document_storage.hh"
 #include "hosq/entry.hh"
 #include "hosq/error.hh"
+#include "hosq/format/detail/map_reader_option.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/detail/typed_pipeline_traits.hh"
+#include "hosq/pipeline/dom.hh"
 #include "hosq/pipeline/scan.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/string.hh"
@@ -48,12 +52,21 @@
 
 namespace hosq::yaml {
 
+using ReaderOptions = ::hosq::detail::option::MapOptions;
+using ::hosq::detail::option::check_duplication;
+using ::hosq::detail::option::check_utf8;
+using ::hosq::detail::option::disable;
+using ::hosq::detail::option::enable;
+using ::hosq::detail::option::max_depth;
+
+namespace reader_impl {
+
 // YAML 1.2 (Core Schema) reader. Builds a flat event stream backed by the
 // caller's input (and a single contiguous pool only for unescaped strings) so
 // HOSQ decoding and skipping run with minimal allocations.
 /// Not thread-safe. Use a separate reader and state per thread.
-template <std::size_t MaxDepth = 64>
-class Reader : public ReaderBase<Reader<MaxDepth>> {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+class Reader : public ReaderBase<Reader<MaxDepth, CheckKeys, CheckUtf8>> {
   using C = detail::NativeContext;
   using Scalar =
       std::variant<std::monostate, std::int64_t, std::uint64_t, double, bool>;
@@ -114,6 +127,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>> {
   };
 
  public:
+  static constexpr ReaderOptions options{.check_duplication = CheckKeys,
+                                         .max_depth = MaxDepth,
+                                         .check_utf8 = CheckUtf8};
   using input_type = std::string_view;
 
   struct state_type {
@@ -197,8 +213,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>> {
   void reset(state_type& s, input_type in) const;
 
   // Borrow the raw YAML source slice owned by the caller's input buffer (never
-  // state.pool). Owned types::OwnedString resolves escapes/folding via
-  // decode::yaml_unescape -> read_string().
+  // state.pool). Document-backed strings can also retain decoded scalars.
   auto read_string_source(const state_type& s, std::string_view& output) const
       -> bool;
 
@@ -225,50 +240,69 @@ class Reader : public ReaderBase<Reader<MaxDepth>> {
 
   static auto read_document(state_type& s, bool single) -> bool;
 
+  template <class, bool>
+  friend struct ::hosq::ext::DecodeDomDefault;
+  template <class Keys>
+  auto capture_document(state_type& s, std::size_t max_depth) const -> Dom;
+
   struct Parser;
 };
+
+template <ReaderOptions Options = ReaderOptions{}>
+using SelectedReader =
+    Reader<Options.max_depth, Options.check_duplication, Options.check_utf8>;
+
+}  // namespace reader_impl
+
+/// Enable check_duplication to reject repeated keys during DOM capture.
+template <auto Config = ReaderOptions{}>
+using Reader = reader_impl::SelectedReader<
+    ::hosq::detail::option::resolve_options<ReaderOptions, Config>()>;
 
 }  // namespace hosq::yaml
 
 namespace hosq {
 
-template <std::size_t N>
-struct ReaderTraits<yaml::Reader<N>> {
-  using direct_collect_reader = yaml::Reader<N>;
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
+struct ReaderTraits<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>> {
+  using direct_collect_reader =
+      yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>;
+  static constexpr bool check_dom_keys = CheckKeys;
   static constexpr Format format = Format::yaml;
   static constexpr bool is_binary_format = false;
 };
 
 namespace ext {
 
-template <std::size_t N>
-struct DecodeNumber<yaml::Reader<N>> {
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
+struct DecodeNumber<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>> {
   template <class T, class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> T;
 };
 
-template <std::size_t N>
-struct DecodeBoolean<yaml::Reader<N>> {
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
+struct DecodeBoolean<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>> {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> bool;
 };
 
-template <std::size_t N>
-struct UnescapeString<yaml::Reader<N>, Format::yaml> {
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
+struct UnescapeString<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>,
+                      Format::yaml> {
   template <class Context>
   auto operator()(std::string, const Context& ctx) const -> std::string;
 };
 
-template <std::size_t N>
-struct DecodeStringView<yaml::Reader<N>> {
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
+struct DecodeStringView<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>> {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const
       -> std::string_view;
 };
 
-template <std::size_t N>
-struct DecodeSkipValue<yaml::Reader<N>> {
-  using Reader = yaml::Reader<N>;
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
+struct DecodeSkipValue<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>> {
+  using Reader = yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>;
 
   template <class T, TryPhase Phase>
   auto operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void;
@@ -286,9 +320,9 @@ struct DecodeSkipValue<yaml::Reader<N>> {
       -> void;
 };
 
-template <std::size_t N>
-struct EntryInput<yaml::Reader<N>> {
-  using Reader = yaml::Reader<N>;
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
+struct EntryInput<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>> {
+  using Reader = yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>;
   using State = typename Reader::state_type;
   using C = detail::NativeContext;
 
@@ -311,9 +345,17 @@ struct EntryInput<yaml::Reader<N>> {
 
   template <class Value>
     requires(::hosq::detail::TypedNumArrayPipelineInfo<
-             typename Value::decoder_type>::value)
+                 typename Value::decoder_type>::value ||
+             ::hosq::detail::DocumentArray<typename Value::decoder_type>::text ||
+             ::hosq::detail::DocumentArray<typename Value::decoder_type>::value)
   HOSQ_ALWAYS_INLINE auto decode_named_match(Value& value, Reader&,
                                              State& s) const -> bool;
+
+  template <bool SkipUnknown, class... Entries>
+    requires(!SkipUnknown && sizeof...(Entries) > 0 && sizeof...(Entries) <= 8)
+  auto decode_projection_members(
+      std::tuple<Entries&...>& fields, Reader&, State& s,
+      ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool;
 
   template <class... Entries, class Fallback>
   auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&,
@@ -333,52 +375,58 @@ static_assert(ReaderConcept<yaml::Reader<>>);
 
 namespace hosq::detail {
 
-template <std::size_t N>
-struct ReaderErrorAccess<yaml::Reader<N>> {
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
+struct ReaderErrorAccess<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>> {
   template <class State>
-  static auto get(const yaml::Reader<N>&, const State& state) -> ErrorState {
+  static auto get(const yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>&,
+                  const State& state) -> ErrorState {
     return {state.failure.code};
   }
 
   template <class State>
-  static void report(const yaml::Reader<N>&, const State& state,
-                     ErrorInfo error) {
+  static void report(const yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>&,
+                     const State& state, ErrorInfo error) {
     if (state.failure.is_ok()) state.failure = error;
   }
 };
 
 }  // namespace hosq::detail
 
-namespace hosq::yaml {
+namespace hosq::yaml::reader_impl {
 
-template <std::size_t MaxDepth>
-auto Reader<MaxDepth>::current_token(const state_type& s) const -> const Token& {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, CheckKeys, CheckUtf8>::current_token(
+    const state_type& s) const -> const Token& {
   return s.token;
 }
 
-template <std::size_t MaxDepth>
-auto Reader<MaxDepth>::input(const state_type& s) const -> BytesView {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, CheckKeys, CheckUtf8>::input(const state_type& s) const
+    -> BytesView {
   return BytesView::from_string_view(s.input);
 }
 
-template <std::size_t MaxDepth>
-void Reader<MaxDepth>::report_error(const state_type& s, Error e) const {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+void Reader<MaxDepth, CheckKeys, CheckUtf8>::report_error(const state_type& s,
+                                                          Error e) const {
   if (s.failure.is_ok()) s.failure = e;
 }
 
-template <std::size_t MaxDepth>
-void Reader<MaxDepth>::clear_error(const state_type& s) const noexcept {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+void Reader<MaxDepth, CheckKeys, CheckUtf8>::clear_error(
+    const state_type& s) const noexcept {
   s.failure = ::hosq::detail::ErrorInfo::ok();
 }
 
-template <std::size_t MaxDepth>
-auto Reader<MaxDepth>::error(const state_type& s) const -> Error {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, CheckKeys, CheckUtf8>::error(const state_type& s) const
+    -> Error {
   return static_cast<Error>(s.failure);
 }
 
-template <std::size_t MaxDepth>
-auto Reader<MaxDepth>::read_semantic(const state_type& s,
-                                     SemanticNumber& output) const -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, CheckKeys, CheckUtf8>::read_semantic(
+    const state_type& s, SemanticNumber& output) const -> bool {
   if (s.failure) return false;
   bool numeric = false;
   if (s.token.type == TokenType::Scalar &&
@@ -403,8 +451,9 @@ auto Reader<MaxDepth>::read_semantic(const state_type& s,
   return numeric;
 }
 
-template <std::size_t MaxDepth>
-auto Reader<MaxDepth>::read_semantic(const state_type& s, bool& output) const
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, CheckKeys, CheckUtf8>::read_semantic(const state_type& s,
+                                                           bool& output) const
     -> bool {
   if (s.failure) return false;
   if (s.token.type == TokenType::Scalar &&
@@ -420,8 +469,9 @@ auto Reader<MaxDepth>::read_semantic(const state_type& s, bool& output) const
   return false;
 }
 
-template <std::size_t MaxDepth>
-auto Reader<MaxDepth>::read_semantic(const state_type& s, std::nullptr_t&) const
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, CheckKeys, CheckUtf8>::read_semantic(const state_type& s,
+                                                           std::nullptr_t&) const
     -> bool {
   if (s.failure) return false;
   if (s.token.type == TokenType::Scalar &&
@@ -433,28 +483,28 @@ auto Reader<MaxDepth>::read_semantic(const state_type& s, std::nullptr_t&) const
   return false;
 }
 
-template <std::size_t MaxDepth>
-void Reader<MaxDepth>::report_error_info(const state_type& s,
-                                         ::hosq::detail::ErrorInfo error) {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+void Reader<MaxDepth, CheckKeys, CheckUtf8>::report_error_info(
+    const state_type& s, ::hosq::detail::ErrorInfo error) {
   if (s.failure.is_ok()) s.failure = error;
 }
 
-template <std::size_t MaxDepth>
-auto Reader<MaxDepth>::fail(state_type& s, ErrorCode code, std::string_view why)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, CheckKeys, CheckUtf8>::fail(state_type& s, ErrorCode code,
+                                                  std::string_view why) -> bool {
   if (s.failure.is_ok()) s.failure = ::hosq::detail::ErrorInfo{code, s.pos, why};
   s.token = {s.pos, 0, TokenType::Error, 0};
   return false;
 }
 
-}  // namespace hosq::yaml
+}  // namespace hosq::yaml::reader_impl
 
 namespace hosq::ext {
 
-template <std::size_t N>
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
 template <class T, class Context>
-auto DecodeNumber<yaml::Reader<N>>::operator()(const ScalarView&,
-                                               const Context& ctx) const -> T {
+auto DecodeNumber<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>>::
+operator()(const ScalarView&, const Context& ctx) const -> T {
   auto& s = ctx.reader_state();
   T out{};
   bool numeric = false;
@@ -496,11 +546,10 @@ auto DecodeNumber<yaml::Reader<N>>::operator()(const ScalarView&,
   return out;
 }
 
-template <std::size_t N>
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
 template <class Context>
-auto DecodeBoolean<yaml::Reader<N>>::operator()(const ScalarView&,
-                                                const Context& ctx) const
-    -> bool {
+auto DecodeBoolean<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>>::
+operator()(const ScalarView&, const Context& ctx) const -> bool {
   auto& s = ctx.reader_state();
   if (s.token.context ==
       static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean))
@@ -513,10 +562,10 @@ auto DecodeBoolean<yaml::Reader<N>>::operator()(const ScalarView&,
 
 }  // namespace hosq::ext
 
-namespace hosq::yaml {
+namespace hosq::yaml::reader_impl {
 
-template <std::size_t MaxDepth>
-struct Reader<MaxDepth>::Parser {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+struct Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser {
   Parser(state_type& state, std::string_view input, std::size_t position);
 
   Parser(const Parser&) = delete;
@@ -628,6 +677,16 @@ struct Reader<MaxDepth>::Parser {
 
   auto valid_plain_start(std::size_t offset, bool flow) -> bool;
 
+  // Do not reserve a full tape for a single large scalar. Only expand the
+  // estimate once the initial block actually fills with dense events.
+  void emit(const Event& e) {
+    if (s.events.size() == 256 && s.events.capacity() == 256 &&
+        pos <= std::size_t{256} * 16) [[unlikely]] {
+      s.events.reserve(std::min<std::size_t>(in.size() / 7 + 12, 8192));
+    }
+    s.events.push_back(e);
+  }
+
   void emit_typed_plain(std::size_t offset, std::string_view text);
 
   static auto resolve_scalar(Event& ev, std::string_view text,
@@ -734,22 +793,25 @@ struct Reader<MaxDepth>::Parser {
   void parse_document(bool single);
 };
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Event::Span::set(Token value) noexcept {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::Event::Span::set(
+    Token value) noexcept {
   offset = value.offset;
   length = value.length;
   type = value.type;
   context = value.context;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Event::Span::get() const noexcept -> Token {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Event::Span::get()
+    const noexcept -> Token {
   return {.offset = offset, .length = length, .type = type, .context = context};
 }
 
-template <std::size_t MaxDepth>
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
 template <class T>
-consteval auto Reader<MaxDepth>::Event::kind_of() -> ScalarKind {
+consteval auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Event::kind_of()
+    -> ScalarKind {
   if constexpr (std::same_as<T, std::int64_t>) return ScalarKind::i64;
   if constexpr (std::same_as<T, std::uint64_t>) return ScalarKind::u64;
   if constexpr (std::same_as<T, double>) return ScalarKind::f64;
@@ -759,14 +821,16 @@ consteval auto Reader<MaxDepth>::Event::kind_of() -> ScalarKind {
   return ScalarKind::boolean;
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Event::clear_scalar() noexcept {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void
+Reader<MaxDepth, CheckKeys, CheckUtf8>::Event::clear_scalar() noexcept {
   token.kind = ScalarKind::none;
 }
 
-template <std::size_t MaxDepth>
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
 template <class T>
-void Reader<MaxDepth>::Event::set_scalar(T value) noexcept {
+void Reader<MaxDepth, CheckKeys, CheckUtf8>::Event::set_scalar(
+    T value) noexcept {
   token.kind = kind_of<T>();
   if constexpr (std::same_as<T, bool>)
     scalar_bits = value;
@@ -774,23 +838,26 @@ void Reader<MaxDepth>::Event::set_scalar(T value) noexcept {
     scalar_bits = std::bit_cast<std::uint64_t>(value);
 }
 
-template <std::size_t MaxDepth>
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
 template <class T>
-auto Reader<MaxDepth>::Event::is_scalar() const noexcept -> bool {
+auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Event::is_scalar() const noexcept
+    -> bool {
   return token.kind == kind_of<T>();
 }
 
-template <std::size_t MaxDepth>
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
 template <class T>
-auto Reader<MaxDepth>::Event::scalar_as() const noexcept -> T {
+auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Event::scalar_as() const noexcept
+    -> T {
   if constexpr (std::same_as<T, bool>)
     return scalar_bits != 0;
   else
     return std::bit_cast<T>(scalar_bits);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Event::scalar_value() const noexcept -> Scalar {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Event::scalar_value()
+    const noexcept -> Scalar {
   switch (token.kind) {
     case ScalarKind::i64:
       return scalar_as<std::int64_t>();
@@ -806,8 +873,9 @@ inline auto Reader<MaxDepth>::Event::scalar_value() const noexcept -> Scalar {
   return {};
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::TaggedNode::expand_into(std::string& tag) const {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::TaggedNode::expand_into(
+    std::string& tag) const {
   tag.assign(prefix);
   // Only shorthand suffixes escape YAML flow indicators and '!'.
   // URI escapes in the prefix or a verbatim tag retain their spelling.
@@ -830,13 +898,15 @@ inline void Reader<MaxDepth>::TaggedNode::expand_into(std::string& tag) const {
   tag.append(rest);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::state_type::checkpoint() const -> Checkpoint {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::state_type::checkpoint()
+    const -> Checkpoint {
   return {aliases, cursor, current, tag, token, scalar};
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::state_type::rollback(Checkpoint c) {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::state_type::rollback(
+    Checkpoint c) {
   aliases = std::move(c.aliases);
   cursor = c.cursor;
   current = c.current;
@@ -845,13 +915,14 @@ inline void Reader<MaxDepth>::state_type::rollback(Checkpoint c) {
   scalar = c.scalar;
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::reset_stream(state_type& s, input_type in) const {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::reset_stream(
+    state_type& s, input_type in) const {
   s = {};
   s.input = in;
   const std::size_t n = in.size();
   const char* data = in.data();
-  if (!::hosq::detail::valid_yaml_utf8_simd(in)) {
+  if (!::hosq::detail::valid_yaml_utf8_simd<CheckUtf8>(in)) {
     if (!validate_stream_scalar(s, in)) return;
   }
   if (n >= 3 && static_cast<unsigned char>(data[0]) == 0xEF &&
@@ -861,9 +932,11 @@ inline void Reader<MaxDepth>::reset_stream(state_type& s, input_type in) const {
   }
 }
 
-template <std::size_t MaxDepth>
-HOSQ_COLD_NOINLINE inline auto Reader<MaxDepth>::validate_stream_scalar(
-    state_type& s, input_type in) -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+HOSQ_COLD_NOINLINE inline auto
+Reader<MaxDepth, CheckKeys, CheckUtf8>::validate_stream_scalar(state_type& s,
+                                                               input_type in)
+    -> bool {
   const std::size_t n = in.size();
   const char* data = in.data();
   std::size_t i = 0;
@@ -886,6 +959,10 @@ HOSQ_COLD_NOINLINE inline auto Reader<MaxDepth>::validate_stream_scalar(
       if ((c < 0x20 && c != '\t' && c != '\n' && c != '\r') || c == 0x7F) {
         if (first_ctrl == n) first_ctrl = i;
       }
+      ++i;
+      continue;
+    }
+    if constexpr (!CheckUtf8) {
       ++i;
       continue;
     }
@@ -945,8 +1022,9 @@ HOSQ_COLD_NOINLINE inline auto Reader<MaxDepth>::validate_stream_scalar(
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::next_document(state_type& s) const -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::next_document(
+    state_type& s) const -> bool {
   if (s.failure) return false;
   s.events.clear();
   s.tags.clear();
@@ -962,18 +1040,18 @@ inline auto Reader<MaxDepth>::next_document(state_type& s) const -> bool {
   return read_document(s, false);
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::reset(state_type& s, input_type in) const {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::reset(state_type& s,
+                                                          input_type in) const {
   reset_stream(s, in);
   if (s.failure) return;
-  s.events.reserve(std::min<std::size_t>(in.size() / 16 + 8, 256));
+  s.events.reserve(std::min<std::size_t>(in.size() / 7 + 12, 256));
   (void)read_document(s, true);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::read_string_source(const state_type& s,
-                                                 std::string_view& output) const
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::read_string_source(
+    const state_type& s, std::string_view& output) const -> bool {
   output = {};
   if (s.failure) return false;
   if (s.token.type != TokenType::Scalar ||
@@ -992,9 +1070,9 @@ inline auto Reader<MaxDepth>::read_string_source(const state_type& s,
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::read_string(const state_type& s,
-                                          std::string& output) const -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::read_string(
+    const state_type& s, std::string& output) const -> bool {
   output.clear();
   std::string_view text;
   if (!read_decoded_string(s, text)) return false;
@@ -1002,10 +1080,9 @@ inline auto Reader<MaxDepth>::read_string(const state_type& s,
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::read_decoded_string(const state_type& s,
-                                                  std::string_view& output) const
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::read_decoded_string(
+    const state_type& s, std::string_view& output) const -> bool {
   if (s.failure) return false;
   if (s.token.type != TokenType::Scalar ||
       s.token.context != static_cast<std::uint8_t>(C::string)) {
@@ -1017,8 +1094,133 @@ inline auto Reader<MaxDepth>::read_decoded_string(const state_type& s,
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::next_token_impl(state_type& s) const -> bool {
+// The parser already resolved every scalar. For an exclusive document root,
+// emit its tape directly, without rebuilding Tokens and SemanticNumbers.
+// Never borrow a string from the transient decoded pool. Leave the reader
+// cursor untouched on a miss so ordinary decoding supplies diagnostics.
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+template <class Keys>
+auto Reader<MaxDepth, CheckKeys, CheckUtf8>::capture_document(
+    state_type& s, std::size_t max_depth) const -> Dom {
+  using namespace ::hosq::detail;
+  if (!s.document_storage || !s.document_storage->destination() ||
+      s.events.empty() || s.current != 0 || s.cursor != 1 || !s.tags.empty() ||
+      !s.aliases.empty() || s.events.size() >= kDomNullIdx ||
+      s.input.size() > std::numeric_limits<std::uint32_t>::max())
+    return {};
+  DomData data;
+  prepare_dom_capture(data, s, s.pool.empty());
+  if (data.wire.external.empty()) data.arena.reserve(s.input.size());
+  data.nodes.reserve(s.events.size());
+  // One node per scalar or opening event. Closing events consume no
+  // space, aliases fall back before they can expand beyond this bound.
+  auto* const nodes = data.nodes.data();
+  const auto* event = s.events.data();
+  const auto* const end = event + s.events.size();
+  std::uint32_t count = 0;
+  auto append = [&](auto&& self, std::size_t depth) -> bool {
+    if (event == end) return false;
+    const auto& e = *event++;
+    const auto& t = e.token;
+    if (t.is_alias) return false;
+    const auto i = count++;
+    auto& n = nodes[i];
+    if (t.type == TokenType::Scalar) {
+      switch (static_cast<C>(t.context)) {
+        case C::string: {
+          std::size_t length = t.length;
+          std::uint64_t off = t.offset;
+          if (t.from_pool) {
+            if (!data.wire.external.empty() ||
+                e.pool_len > std::numeric_limits<std::uint32_t>::max())
+              return false;
+            length = e.pool_len;
+            off = data.append_bytes(s.pool.data() + e.link, length);
+          } else if (data.wire.external.empty()) {
+            off = data.append_bytes(s.input.data() + t.offset, length);
+          }
+          n = DomNode::leaf(DomKind::String, 0, count,
+                            static_cast<std::uint32_t>(length), off);
+          break;
+        }
+        case C::number: {
+          using K = typename Event::ScalarKind;
+          auto kind = t.kind == K::f64 ? DomKind::Double
+                      : t.kind == K::u64 &&
+                              e.scalar_bits >
+                                  static_cast<std::uint64_t>(
+                                      std::numeric_limits<std::int64_t>::max())
+                          ? DomKind::Uint64
+                          : DomKind::Int64;
+          n = DomNode::leaf(kind, 0, count, 0, e.scalar_bits);
+          break;
+        }
+        case C::null:
+          n = DomNode::leaf(DomKind::Null, 0, count, 0, 0);
+          break;
+        case C::boolean:
+          n = DomNode::leaf(DomKind::Bool,
+                            static_cast<std::uint8_t>(e.scalar_bits), count, 0,
+                            0);
+          break;
+        default:
+          return false;
+      }
+      return true;
+    }
+    if (depth >= max_depth || e.link >= s.events.size()) return false;
+    const bool object = t.type == TokenType::ObjectBegin;
+    if (!object && t.type != TokenType::ArrayBegin) return false;
+    const auto* stop = s.events.data() + e.link;
+    auto last = kDomNullIdx;
+    std::uint32_t children = 0;
+    Keys keys;
+    while (event < stop) {
+      if (object) {
+        const auto key = count;
+        // A validated string key in the borrowed wire needs no recursive
+        // dispatch. Keep pooled strings and non-string keys on the usual path.
+        const auto& token = event->token;
+        if (!data.wire.external.empty() && !token.from_pool && !token.is_alias &&
+            token.type == TokenType::Scalar &&
+            static_cast<C>(token.context) == C::string) {
+          nodes[key] = DomNode::leaf(DomKind::String, 0, key + 1,
+                                     static_cast<std::uint32_t>(token.length),
+                                     token.offset);
+          ++event;
+          ++count;
+        } else if (!self(self, depth + 1)) {
+          return false;
+        }
+        if constexpr (!std::same_as<Keys, PreserveDomKeys>) {
+          data.nodes.set_size_unchecked(count);
+          if (!keys.insert(data, key)) return false;
+        }
+      }
+      last = count;
+      if (!self(self, depth + 1)) return false;
+      ++children;
+    }
+    if (event != stop) return false;
+    ++event;
+    n = {.kind = object ? DomKind::Object : DomKind::Array,
+         .next_sibling = count,
+         .count = children};
+    if (children) nodes[last].next_sibling = kDomNullIdx;
+    n.set_children(children ? i + 1 : kDomNullIdx, last);
+    return true;
+  };
+  if (!append(append, 0) || event != end) return {};
+  nodes[0].next_sibling = kDomNullIdx;
+  data.nodes.set_size_unchecked(count);
+  s.cursor = s.events.size() - 1;
+  (void)next_token_impl(s);
+  return DomInternalAccess::make(std::move(data));
+}
+
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::next_token_impl(
+    state_type& s) const -> bool {
   if (s.failure) return false;
   while (!s.aliases.empty() && s.cursor == s.aliases.back().after_target) {
     s.cursor = s.aliases.back().resume;
@@ -1050,19 +1252,19 @@ inline auto Reader<MaxDepth>::next_token_impl(state_type& s) const -> bool {
   return true;
 }
 
-template <std::size_t MaxDepth>
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
 template <class Handlers, class Scan, class Deferred>
-auto Reader<MaxDepth>::match_const_key(state_type& s, Handlers& handlers, Scan&&,
-                                       Deferred) const -> bool {
+auto Reader<MaxDepth, CheckKeys, CheckUtf8>::match_const_key(
+    state_type& s, Handlers& handlers, Scan&&, Deferred) const -> bool {
   if (s.token.type != TokenType::Scalar ||
       s.token.context != static_cast<std::uint8_t>(C::string))
     return false;
   return meta::match(current_string(s), handlers);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::current_string(const state_type& s) noexcept
-    -> std::string_view {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::current_string(
+    const state_type& s) noexcept -> std::string_view {
   if (s.current < s.events.size() && s.events[s.current].token.from_pool) {
     const auto& ev = s.events[s.current];
     return {s.pool.data() + ev.link, ev.pool_len};
@@ -1070,8 +1272,10 @@ inline auto Reader<MaxDepth>::current_string(const state_type& s) noexcept
   return {s.input.data() + s.token.offset, s.token.length};
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::read_document(state_type& s, bool single) -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::read_document(state_type& s,
+                                                                  bool single)
+    -> bool {
   Parser parser{s, s.input, s.pos};
   parser.parse_document(single);
   s.pos = parser.pos;
@@ -1080,27 +1284,27 @@ inline auto Reader<MaxDepth>::read_document(state_type& s, bool single) -> bool 
   return !s.failure && !s.events.empty();
 }
 
-template <std::size_t MaxDepth>
-inline Reader<MaxDepth>::Parser::Parser(state_type& state,
-                                        std::string_view input,
-                                        std::size_t position)
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::Parser(
+    state_type& state, std::string_view input, std::size_t position)
     : s(state), in(input), pos(position) {}
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::name_end(std::size_t start) const
-    -> std::size_t {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::name_end(
+    std::size_t start) const -> std::size_t {
   const auto end = in.find_first_of(" \t\r\n[]{},", start);
   return end == in.npos ? in.size() : end;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::at_property() const -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::at_property() const
+    -> bool {
   return peek() == '&' || peek() == '!';
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::property_end(std::size_t start) const
-    -> std::size_t {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::property_end(
+    std::size_t start) const -> std::size_t {
   if (in.size() - start < 2 || in[start] != '!' || in[start + 1] != '<')
     return name_end(start + 1);
   const auto end = in.find_first_of("> \t\r\n", start + 2);
@@ -1108,13 +1312,15 @@ inline auto Reader<MaxDepth>::Parser::property_end(std::size_t start) const
   return end + (in[end] == '>');
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::bindings() const -> Bindings {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::bindings() const
+    -> Bindings {
   return {anchor_nodes.size(), s.tags.size()};
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_property(Bindings first) -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_property(
+    Bindings first) -> bool {
   const auto index = s.events.size();
   const auto start = pos;
   if (peek() == '&') {
@@ -1163,9 +1369,9 @@ inline auto Reader<MaxDepth>::Parser::parse_property(Bindings first) -> bool {
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::valid_tag_prefix(std::string_view prefix,
-                                                       bool partial) -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::valid_tag_prefix(
+    std::string_view prefix, bool partial) -> bool {
   if (!valid_tag_chars(prefix, true)) return false;
   if (prefix.starts_with('!')) return true;
   const auto colon = prefix.find(':');
@@ -1174,9 +1380,9 @@ inline auto Reader<MaxDepth>::Parser::valid_tag_prefix(std::string_view prefix,
          prefix.substr(0, colon).find_first_not_of(scheme_chars) == prefix.npos;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::valid_tag_chars(std::string_view suffix,
-                                                      bool verbatim) -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::valid_tag_chars(
+    std::string_view suffix, bool verbatim) -> bool {
   constexpr std::string_view hex = "0123456789abcdefABCDEF";
   constexpr std::string_view punctuation = "-#;/?:@&=+$_.~*'()";
   if (suffix.empty()) return false;
@@ -1198,8 +1404,8 @@ inline auto Reader<MaxDepth>::Parser::valid_tag_chars(std::string_view suffix,
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Parser::resolve_tags() {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::resolve_tags() {
   std::string expanded;
   for (const auto& node : s.tags) {
     auto& ev = s.events[node.index];
@@ -1249,8 +1455,9 @@ inline void Reader<MaxDepth>::Parser::resolve_tags() {
   }
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_reference() -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_reference()
+    -> bool {
   const auto start = pos++;
   pos = name_end(pos);
   const auto name = in.substr(start + 1, pos - start - 1);
@@ -1286,13 +1493,13 @@ inline auto Reader<MaxDepth>::Parser::parse_reference() -> bool {
   ev.token.offset = start;
   ev.link = target;
   ev.token.is_alias = true;
-  s.events.push_back(ev);
+  emit(ev);
   has_alias = true;
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Parser::check_alias_depth() {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::check_alias_depth() {
   std::vector<std::size_t> heights;
   for (auto& ev : s.events) {
     std::size_t height = 0;
@@ -1319,9 +1526,9 @@ inline void Reader<MaxDepth>::Parser::check_alias_depth() {
   }
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::fail(ErrorCode code, std::string_view why,
-                                           std::size_t offset) -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::fail(
+    ErrorCode code, std::string_view why, std::size_t offset) -> bool {
   const auto at =
       offset == std::numeric_limits<std::size_t>::max() ? pos : offset;
   if (s.failure.is_ok())
@@ -1330,34 +1537,39 @@ inline auto Reader<MaxDepth>::Parser::fail(ErrorCode code, std::string_view why,
   return false;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::eof() const noexcept -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::eof() const noexcept
+    -> bool {
   return pos >= in.size();
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::peek(std::size_t delta) const noexcept
-    -> char {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::peek(
+    std::size_t delta) const noexcept -> char {
   return pos + delta < in.size() ? in[pos + delta] : '\0';
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::is_blank(char c) noexcept -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::is_blank(
+    char c) noexcept -> bool {
   return c == ' ' || c == '\t';
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::is_break(char c) noexcept -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::is_break(
+    char c) noexcept -> bool {
   return c == '\n' || c == '\r';
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Parser::skip_inline_spaces() noexcept {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void
+Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::skip_inline_spaces() noexcept {
   while (!eof() && is_blank(peek())) ++pos;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::finish_line() -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::finish_line()
+    -> bool {
   const auto start = pos;
   skip_inline_spaces();
   if (pos != start && peek() == '#') skip_to_eol();
@@ -1365,13 +1577,15 @@ inline auto Reader<MaxDepth>::Parser::finish_line() -> bool {
          fail(ErrorCode::unexpected_token, "expected end of YAML line");
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Parser::skip_to_eol() noexcept {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void
+Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::skip_to_eol() noexcept {
   while (pos < in.size() && in[pos] != '\n' && in[pos] != '\r') ++pos;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::consume_eol() noexcept -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto
+Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::consume_eol() noexcept -> bool {
   if (pos < in.size() && in[pos] == '\r') {
     ++pos;
     if (pos < in.size() && in[pos] == '\n') ++pos;
@@ -1384,8 +1598,10 @@ inline auto Reader<MaxDepth>::Parser::consume_eol() noexcept -> bool {
   return false;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::skip_trivia_and_indent() -> std::size_t {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto
+Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::skip_trivia_and_indent()
+    -> std::size_t {
   while (true) {
     std::size_t indent = 0;
     while (pos < in.size() && in[pos] == ' ') {
@@ -1407,8 +1623,9 @@ inline auto Reader<MaxDepth>::Parser::skip_trivia_and_indent() -> std::size_t {
   }
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::at_line_start() const noexcept -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::at_line_start()
+    const noexcept -> bool {
   if (pos == 0 || is_break(in[pos - 1])) return true;
   return pos >= 3 && static_cast<unsigned char>(in[pos - 3]) == 0xEF &&
          static_cast<unsigned char>(in[pos - 2]) == 0xBB &&
@@ -1416,8 +1633,8 @@ inline auto Reader<MaxDepth>::Parser::at_line_start() const noexcept -> bool {
          (pos == 3 || is_break(in[pos - 4]));
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::at_doc_marker(
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::at_doc_marker(
     std::string_view marker) const noexcept -> bool {
   if (!at_line_start()) return false;
   if (in.size() - pos < 3 || std::string_view(in.data() + pos, 3) != marker)
@@ -1427,75 +1644,77 @@ inline auto Reader<MaxDepth>::Parser::at_doc_marker(
   return next == ' ' || next == '\t' || next == '\r' || next == '\n';
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::at_document_boundary() const noexcept
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys,
+                   CheckUtf8>::Parser::at_document_boundary() const noexcept
     -> bool {
   const auto first = peek();
   return (first == '-' && at_doc_marker("---")) ||
          (first == '.' && at_doc_marker("..."));
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Parser::emit_null(std::size_t offset) {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::emit_null(
+    std::size_t offset) {
   Event ev;
   ev.token.set(
       {offset, 0, TokenType::Scalar, static_cast<std::uint8_t>(C::null)});
-  s.events.push_back(ev);
+  emit(ev);
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Parser::emit_pooled_span(std::size_t offset,
-                                                       std::size_t raw_len,
-                                                       std::size_t pool_start) {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::emit_pooled_span(
+    std::size_t offset, std::size_t raw_len, std::size_t pool_start) {
   Event ev;
   ev.token.set({offset, raw_len, TokenType::Scalar,
                 static_cast<std::uint8_t>(C::string)});
   ev.link = pool_start;
   ev.pool_len = s.pool.size() - pool_start;
   ev.token.from_pool = true;
-  s.events.push_back(ev);
+  emit(ev);
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Parser::emit_pool_string(
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::emit_pool_string(
     std::size_t offset, std::size_t raw_len, std::string_view decoded) {
   const auto start = s.pool.size();
   s.pool.append(decoded);
   emit_pooled_span(offset, raw_len, start);
 }
 
-template <std::size_t MaxDepth>
-inline Reader<MaxDepth>::Parser::PoolAppend::PoolAppend(std::string& out)
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::PoolAppend::PoolAppend(
+    std::string& out)
     : buffer(&out), start(out.size()) {}
 
-template <std::size_t MaxDepth>
-inline Reader<MaxDepth>::Parser::PoolAppend::~PoolAppend() {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline Reader<MaxDepth, CheckKeys,
+              CheckUtf8>::Parser::PoolAppend::~PoolAppend() {
   if (!committed) {
     while (buffer->size() > start) buffer->pop_back();
   }
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Parser::emit_raw_string(std::size_t offset,
-                                                      std::size_t len) {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::emit_raw_string(
+    std::size_t offset, std::size_t len) {
   Event ev;
   ev.token.set(
       {offset, len, TokenType::Scalar, static_cast<std::uint8_t>(C::string)});
-  s.events.push_back(ev);
+  emit(ev);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::plain_safe(std::size_t at,
-                                                 bool flow) const noexcept
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::plain_safe(
+    std::size_t at, bool flow) const noexcept -> bool {
   if (at >= in.size() || is_blank(in[at]) || is_break(in[at])) return false;
   return !flow ||
          std::string_view("[]{},").find(in[at]) == std::string_view::npos;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::valid_plain_start(std::size_t offset,
-                                                        bool flow) -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::valid_plain_start(
+    std::size_t offset, bool flow) -> bool {
   const char first = in[offset];
   if (static_cast<unsigned>((first | 0x20) - 'a') <= 'z' - 'a' ||
       static_cast<unsigned>(first - '0') <= 9)
@@ -1511,20 +1730,19 @@ inline auto Reader<MaxDepth>::Parser::valid_plain_start(std::size_t offset,
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Parser::emit_typed_plain(std::size_t offset,
-                                                       std::string_view text) {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::emit_typed_plain(
+    std::size_t offset, std::string_view text) {
   Event ev;
   const auto context = resolve_scalar(ev, text);
   ev.token.set({offset, text.size(), TokenType::Scalar,
                 static_cast<std::uint8_t>(context)});
-  s.events.push_back(ev);
+  emit(ev);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::resolve_scalar(Event& ev,
-                                                     std::string_view text,
-                                                     bool force_float) -> C {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::resolve_scalar(
+    Event& ev, std::string_view text, bool force_float) -> C {
   ev.clear_scalar();
   if (!text.empty()) {
     const auto lower = static_cast<unsigned char>(text.front()) | 0x20;
@@ -1623,9 +1841,9 @@ inline auto Reader<MaxDepth>::Parser::resolve_scalar(Event& ev,
   return C::string;
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Parser::append_utf8(std::string& out,
-                                                  std::uint32_t cp) {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::append_utf8(
+    std::string& out, std::uint32_t cp) {
   if (cp <= 0x7f) {
     out.push_back(static_cast<char>(cp));
   } else if (cp <= 0x7ff) {
@@ -1643,9 +1861,9 @@ inline void Reader<MaxDepth>::Parser::append_utf8(std::string& out,
   }
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_hex(unsigned digits,
-                                                std::uint32_t& out) -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_hex(
+    unsigned digits, std::uint32_t& out) -> bool {
   if (pos + digits > in.size())
     return fail(ErrorCode::invalid_escape, "truncated YAML unicode escape");
   std::uint32_t v = 0;
@@ -1666,9 +1884,9 @@ inline auto Reader<MaxDepth>::Parser::parse_hex(unsigned digits,
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::continuation_breaks(std::size_t min_indent)
-    -> std::size_t {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::continuation_breaks(
+    std::size_t min_indent) -> std::size_t {
   const auto saved = pos;
   std::size_t breaks = 0;
   while (consume_eol()) {
@@ -1685,20 +1903,18 @@ inline auto Reader<MaxDepth>::Parser::continuation_breaks(std::size_t min_indent
   return 0;
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Parser::append_fold(std::string& out,
-                                                  std::size_t breaks,
-                                                  bool escaped) {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::append_fold(
+    std::string& out, std::size_t breaks, bool escaped) {
   if (breaks == 1 && !escaped)
     out.push_back(' ');
   else
     out.append(breaks - 1, '\n');
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::fold_quoted(std::string& out,
-                                                  std::size_t min_indent,
-                                                  std::size_t keep, bool escaped)
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::fold_quoted(
+    std::string& out, std::size_t min_indent, std::size_t keep, bool escaped)
     -> bool {
   const auto breaks = continuation_breaks(min_indent);
   if (!breaks)
@@ -1710,10 +1926,9 @@ inline auto Reader<MaxDepth>::Parser::fold_quoted(std::string& out,
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_double_escape(std::string& out,
-                                                          std::size_t min_indent)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_double_escape(
+    std::string& out, std::size_t min_indent) -> bool {
   if (pos >= in.size())
     return fail(ErrorCode::invalid_escape, "truncated YAML escape");
   if (is_break(peek())) return fold_quoted(out, min_indent, out.size(), true);
@@ -1807,15 +2022,16 @@ inline auto Reader<MaxDepth>::Parser::parse_double_escape(std::string& out,
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::double_quoted_prefix(
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::double_quoted_prefix(
     std::string_view text) noexcept -> std::size_t {
   std::size_t i = 0;
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
   // Quote (0x22), backslash (0x5c), LF (0x0a), and CR (0x0d) all have
-  // distinct low nibbles (2, 12, 10, 13). 0xff never occurs in valid UTF-8.
+  // distinct low nibbles (2, 12, 10, 13). Unused slots must not match even
+  // unvalidated bytes.
   constexpr uint8x16_t lut = {0xff, 0xff, '"',  0xff, 0xff, 0xff, 0xff, 0xff,
-                              0xff, 0xff, '\n', 0xff, '\\', '\r', 0xff, 0xff};
+                              0xff, 0xff, '\n', 0xff, '\\', '\r', 0xff, 0xfe};
   const auto mask_lo = vdupq_n_u8(15);
   const auto match = [&](uint8x16_t x) -> auto {
     return vceqq_u8(x, vqtbl1q_u8(lut, vandq_u8(x, mask_lo)));
@@ -1900,9 +2116,9 @@ inline auto Reader<MaxDepth>::Parser::double_quoted_prefix(
   return i;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_double_quoted(std::size_t min_indent)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_double_quoted(
+    std::size_t min_indent) -> bool {
   const std::size_t start = pos++;
   const std::size_t body_start = pos;
   pos += double_quoted_prefix(in.substr(pos));
@@ -1945,9 +2161,9 @@ inline auto Reader<MaxDepth>::Parser::parse_double_quoted(std::size_t min_indent
   }
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_single_quoted(std::size_t min_indent)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_single_quoted(
+    std::size_t min_indent) -> bool {
   const std::size_t start = pos++;
   const std::size_t body_start = pos;
   bool has_escape = false;
@@ -1994,9 +2210,9 @@ inline auto Reader<MaxDepth>::Parser::parse_single_quoted(std::size_t min_indent
               "unterminated YAML single-quoted string");
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_block_scalar(std::size_t min_indent)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_block_scalar(
+    std::size_t min_indent) -> bool {
   const std::size_t start = pos;
   const bool folded = in[pos++] == '>';
   int chomp = 0;
@@ -2066,10 +2282,9 @@ inline auto Reader<MaxDepth>::Parser::parse_block_scalar(std::size_t min_indent)
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_flow_value(std::size_t depth,
-                                                       std::size_t min_indent)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_flow_value(
+    std::size_t depth, std::size_t min_indent) -> bool {
   if (eof())
     return fail(ErrorCode::unexpected_eof, "unexpected EOF in YAML flow");
   if (peek() == '*') return parse_reference();
@@ -2093,8 +2308,8 @@ inline auto Reader<MaxDepth>::Parser::parse_flow_value(std::size_t depth,
   return parse_plain(min_indent, true);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::try_emit_line_number(
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::try_emit_line_number(
     std::size_t min_indent) -> bool {
   const auto* const data = in.data();
   const auto* const end = data + in.size();
@@ -2129,14 +2344,14 @@ inline auto Reader<MaxDepth>::Parser::try_emit_line_number(
   }
   ev.token.set({pos, static_cast<std::size_t>(next - first), TokenType::Scalar,
                 static_cast<std::uint8_t>(C::number)});
-  s.events.push_back(ev);
+  emit(ev);
   pos = static_cast<std::size_t>(resume - data);
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_plain(std::size_t min_indent,
-                                                  bool flow) -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_plain(
+    std::size_t min_indent, bool flow) -> bool {
   const auto start = pos;
   if (!valid_plain_start(start, flow)) return false;
   std::string folded;
@@ -2185,9 +2400,9 @@ inline auto Reader<MaxDepth>::Parser::parse_plain(std::size_t min_indent,
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::skip_flow_ws(std::size_t min_indent)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::skip_flow_ws(
+    std::size_t min_indent) -> bool {
   while (!eof()) {
     if (is_blank(peek())) {
       ++pos;
@@ -2212,10 +2427,9 @@ inline auto Reader<MaxDepth>::Parser::skip_flow_ws(std::size_t min_indent)
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_pair_value(std::size_t depth,
-                                                       std::size_t min_indent,
-                                                       char close) -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_pair_value(
+    std::size_t depth, std::size_t min_indent, char close) -> bool {
   ++pos;  // consume ':'
   if (!skip_flow_ws(min_indent)) return false;
   if (peek() == ',' || peek() == close) {
@@ -2225,8 +2439,9 @@ inline auto Reader<MaxDepth>::Parser::parse_pair_value(std::size_t depth,
   return parse_flow_value(depth, min_indent);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::try_emit_flow_decimal() -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto
+Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::try_emit_flow_decimal() -> bool {
   const auto start = pos;
   std::size_t end = start;
   const bool negative = peek() == '-';
@@ -2252,13 +2467,13 @@ inline auto Reader<MaxDepth>::Parser::try_emit_flow_decimal() -> bool {
   ev.set_scalar(negative ? -magnitude : magnitude);
   ev.token.set({start, end - start, TokenType::Scalar,
                 static_cast<std::uint8_t>(C::number)});
-  s.events.push_back(ev);
+  emit(ev);
   pos = delimiter;
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_sequence_entry(
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_sequence_entry(
     std::size_t depth, std::size_t min_indent) -> bool {
   const auto start = pos;
   const auto begin = s.events.size();
@@ -2291,13 +2506,13 @@ inline auto Reader<MaxDepth>::Parser::parse_sequence_entry(
     emit_null(pos);
   }
   s.events[begin].link = s.events.size();
-  s.events.push_back(Event{{pos, 0, TokenType::ObjectEnd, 0}, {}});
+  emit(Event{{pos, 0, TokenType::ObjectEnd, 0}, {}});
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::valid_implicit_key(std::size_t start)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::valid_implicit_key(
+    std::size_t start) -> bool {
   const auto key = in.substr(start, pos - start);
   if (key.find_first_of("\r\n") != key.npos ||
       (key.size() > 1024 &&
@@ -2308,11 +2523,10 @@ inline auto Reader<MaxDepth>::Parser::valid_implicit_key(std::size_t start)
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::open_mapping_around_key(std::size_t start,
-                                                              std::size_t begin,
-                                                              std::size_t depth,
-                                                              Bindings first)
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto
+Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::open_mapping_around_key(
+    std::size_t start, std::size_t begin, std::size_t depth, Bindings first)
     -> bool {
   if (depth >= MaxDepth)
     return fail(ErrorCode::depth_limit_exceeded, "YAML container depth", start);
@@ -2343,19 +2557,18 @@ inline auto Reader<MaxDepth>::Parser::open_mapping_around_key(std::size_t start,
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_flow_seq(std::size_t depth,
-                                                     std::size_t min_indent)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_flow_seq(
+    std::size_t depth, std::size_t min_indent) -> bool {
   if (depth >= MaxDepth)
     return fail(ErrorCode::depth_limit_exceeded, "YAML container depth");
   const std::size_t start = pos++;
   const std::size_t begin_idx = s.events.size();
-  s.events.push_back(Event{{start, 1, TokenType::ArrayBegin, 0}, {}});
+  emit(Event{{start, 1, TokenType::ArrayBegin, 0}, {}});
   if (!skip_flow_ws(min_indent)) return false;
   if (pos < in.size() && in[pos] == ']') {
     s.events[begin_idx].link = s.events.size();
-    s.events.push_back(Event{{pos++, 1, TokenType::ArrayEnd, 0}, {}});
+    emit(Event{{pos++, 1, TokenType::ArrayEnd, 0}, {}});
     return true;
   }
   while (true) {
@@ -2367,14 +2580,14 @@ inline auto Reader<MaxDepth>::Parser::parse_flow_seq(std::size_t depth,
       if (!skip_flow_ws(min_indent)) return false;
       if (pos < in.size() && in[pos] == ']') {
         s.events[begin_idx].link = s.events.size();
-        s.events.push_back(Event{{pos++, 1, TokenType::ArrayEnd, 0}, {}});
+        emit(Event{{pos++, 1, TokenType::ArrayEnd, 0}, {}});
         return true;
       }
       continue;
     }
     if (pos < in.size() && in[pos] == ']') {
       s.events[begin_idx].link = s.events.size();
-      s.events.push_back(Event{{pos++, 1, TokenType::ArrayEnd, 0}, {}});
+      emit(Event{{pos++, 1, TokenType::ArrayEnd, 0}, {}});
       return true;
     }
     return fail(ErrorCode::unexpected_token,
@@ -2382,19 +2595,18 @@ inline auto Reader<MaxDepth>::Parser::parse_flow_seq(std::size_t depth,
   }
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_flow_map(std::size_t depth,
-                                                     std::size_t min_indent)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_flow_map(
+    std::size_t depth, std::size_t min_indent) -> bool {
   if (depth >= MaxDepth)
     return fail(ErrorCode::depth_limit_exceeded, "YAML container depth");
   const std::size_t start = pos++;
   const std::size_t begin_idx = s.events.size();
-  s.events.push_back(Event{{start, 1, TokenType::ObjectBegin, 0}, {}});
+  emit(Event{{start, 1, TokenType::ObjectBegin, 0}, {}});
   if (!skip_flow_ws(min_indent)) return false;
   if (pos < in.size() && in[pos] == '}') {
     s.events[begin_idx].link = s.events.size();
-    s.events.push_back(Event{{pos++, 1, TokenType::ObjectEnd, 0}, {}});
+    emit(Event{{pos++, 1, TokenType::ObjectEnd, 0}, {}});
     return true;
   }
   while (true) {
@@ -2426,14 +2638,14 @@ inline auto Reader<MaxDepth>::Parser::parse_flow_map(std::size_t depth,
       if (!skip_flow_ws(min_indent)) return false;
       if (pos < in.size() && in[pos] == '}') {
         s.events[begin_idx].link = s.events.size();
-        s.events.push_back(Event{{pos++, 1, TokenType::ObjectEnd, 0}, {}});
+        emit(Event{{pos++, 1, TokenType::ObjectEnd, 0}, {}});
         return true;
       }
       continue;
     }
     if (pos < in.size() && in[pos] == '}') {
       s.events[begin_idx].link = s.events.size();
-      s.events.push_back(Event{{pos++, 1, TokenType::ObjectEnd, 0}, {}});
+      emit(Event{{pos++, 1, TokenType::ObjectEnd, 0}, {}});
       return true;
     }
     return fail(ErrorCode::unexpected_token,
@@ -2441,8 +2653,10 @@ inline auto Reader<MaxDepth>::Parser::parse_flow_map(std::size_t depth,
   }
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::starts_flow_collection() const -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto
+Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::starts_flow_collection() const
+    -> bool {
   auto i = pos;
   while (i < in.size() && (in[i] == '&' || in[i] == '!')) {
     i = property_end(i);
@@ -2451,13 +2665,15 @@ inline auto Reader<MaxDepth>::Parser::starts_flow_collection() const -> bool {
   return i < in.size() && (in[i] == '[' || in[i] == '{');
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::at_value_indicator() const -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::at_value_indicator()
+    const -> bool {
   return peek() == ':' && !plain_safe(pos + 1, false);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::valid_block_collection_key(
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto
+Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::valid_block_collection_key(
     std::size_t start) -> bool {
   for (auto i = start; i && is_blank(in[i - 1]); --i)
     if (in[i - 1] == '\t')
@@ -2466,8 +2682,9 @@ inline auto Reader<MaxDepth>::Parser::valid_block_collection_key(
   return valid_implicit_key(start);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_block_flow_node(
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto
+Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_block_flow_node(
     std::size_t indent, std::size_t depth, std::size_t min_indent) -> bool {
   const auto start = pos;
   const auto begin = s.events.size();
@@ -2500,9 +2717,9 @@ inline auto Reader<MaxDepth>::Parser::parse_block_flow_node(
   return parse_block_map(indent, depth, begin);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::find_mapping_colon() const noexcept
-    -> std::size_t {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::find_mapping_colon()
+    const noexcept -> std::size_t {
   std::size_t i = pos;
   while (i < in.size() && (in[i] == '&' || in[i] == '!' || in[i] == '*')) {
     i = property_end(i);
@@ -2543,23 +2760,25 @@ inline auto Reader<MaxDepth>::Parser::find_mapping_colon() const noexcept
   return std::numeric_limits<std::size_t>::max();
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::at_block_map() const noexcept -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::at_block_map()
+    const noexcept -> bool {
   return at_explicit_key() ||
          (peek() != '[' && peek() != '{' &&
           find_mapping_colon() != std::numeric_limits<std::size_t>::max());
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::at_seq_item() const noexcept -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::at_seq_item()
+    const noexcept -> bool {
   if (pos >= in.size() || in[pos] != '-') return false;
   if (pos + 1 == in.size()) return true;
   const char next = in[pos + 1];
   return is_blank(next) || next == '\r' || next == '\n';
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_inline_node(
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_inline_node(
     std::size_t depth, std::size_t min_flow_indent, bool indentless_seq)
     -> bool {
   if (peek() == '*') return parse_reference() && finish_line();
@@ -2598,14 +2817,13 @@ inline auto Reader<MaxDepth>::Parser::parse_inline_node(
          parse_plain(min_flow_indent, false);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_block_seq(std::size_t seq_indent,
-                                                      std::size_t depth)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_block_seq(
+    std::size_t seq_indent, std::size_t depth) -> bool {
   if (depth >= MaxDepth)
     return fail(ErrorCode::depth_limit_exceeded, "YAML container depth");
   const std::size_t begin_idx = s.events.size();
-  s.events.push_back(Event{{pos, 1, TokenType::ArrayBegin, 0}, {}});
+  emit(Event{{pos, 1, TokenType::ArrayBegin, 0}, {}});
   bool first = true;
   while (true) {
     if (!first) {
@@ -2648,22 +2866,21 @@ inline auto Reader<MaxDepth>::Parser::parse_block_seq(std::size_t seq_indent,
     }
   }
   s.events[begin_idx].link = s.events.size();
-  s.events.push_back(Event{{pos, 0, TokenType::ArrayEnd, 0}, {}});
+  emit(Event{{pos, 0, TokenType::ArrayEnd, 0}, {}});
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::at_explicit_key() const noexcept -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::at_explicit_key()
+    const noexcept -> bool {
   return pos < in.size() && in[pos] == '?' &&
          (pos + 1 == in.size() || is_blank(in[pos + 1]) || in[pos + 1] == '\n' ||
           in[pos + 1] == '\r');
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_entry_node(std::size_t map_indent,
-                                                       std::size_t depth,
-                                                       bool compact_allowed)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_entry_node(
+    std::size_t map_indent, std::size_t depth, bool compact_allowed) -> bool {
   const auto indicator = pos++;
   skip_inline_spaces();
   if (pos < in.size() && in[pos] == '#') skip_to_eol();
@@ -2688,17 +2905,15 @@ inline auto Reader<MaxDepth>::Parser::parse_entry_node(std::size_t map_indent,
   return parse_node(map_indent + pos - indicator, depth + 1, map_indent + 1);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_block_map(std::size_t map_indent,
-                                                      std::size_t depth,
-                                                      std::size_t begin_idx)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_block_map(
+    std::size_t map_indent, std::size_t depth, std::size_t begin_idx) -> bool {
   if (depth >= MaxDepth)
     return fail(ErrorCode::depth_limit_exceeded, "YAML container depth");
   bool first = begin_idx == in.npos;
   if (first) {
     begin_idx = s.events.size();
-    s.events.push_back(Event{{pos, 0, TokenType::ObjectBegin, 0}, {}});
+    emit(Event{{pos, 0, TokenType::ObjectBegin, 0}, {}});
   } else if (!parse_entry_node(map_indent, depth, false)) {
     return false;
   }
@@ -2779,15 +2994,14 @@ inline auto Reader<MaxDepth>::Parser::parse_block_map(std::size_t map_indent,
     if (!parse_entry_node(map_indent, depth, explicit_key)) return false;
   }
   s.events[begin_idx].link = s.events.size();
-  s.events.push_back(Event{{pos, 0, TokenType::ObjectEnd, 0}, {}});
+  emit(Event{{pos, 0, TokenType::ObjectEnd, 0}, {}});
   return true;
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_node(std::size_t indent,
-                                                 std::size_t depth,
-                                                 std::size_t min_flow_indent,
-                                                 bool indentless_seq) -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_node(
+    std::size_t indent, std::size_t depth, std::size_t min_flow_indent,
+    bool indentless_seq) -> bool {
   if (eof()) return fail(ErrorCode::unexpected_eof, "unexpected YAML EOF");
   if (try_emit_line_number(min_flow_indent)) return true;
   if (at_seq_item()) return parse_block_seq(indent, depth);
@@ -2797,17 +3011,18 @@ inline auto Reader<MaxDepth>::Parser::parse_node(std::size_t indent,
   return parse_inline_node(depth, min_flow_indent, indentless_seq);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::directive_word() -> std::string_view {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::directive_word()
+    -> std::string_view {
   skip_inline_spaces();
   const auto start = pos;
   while (!eof() && !is_blank(peek()) && !is_break(peek())) ++pos;
   return in.substr(start, pos - start);
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::parse_directives(std::size_t& indent)
-    -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_directives(
+    std::size_t& indent) -> bool {
   bool version_seen = false;
   while (at_line_start() && peek() == '%') {
     const auto start = pos;
@@ -2864,14 +3079,16 @@ inline auto Reader<MaxDepth>::Parser::parse_directives(std::size_t& indent)
               "expected YAML document start after directives");
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::consume_document_end() -> bool {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto
+Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::consume_document_end() -> bool {
   pos += 3;
   return finish_line();
 }
 
-template <std::size_t MaxDepth>
-inline auto Reader<MaxDepth>::Parser::skip_stream_prefix() -> std::size_t {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::skip_stream_prefix()
+    -> std::size_t {
   auto skip_bom = [&]() -> auto {
     if (pos + 3 <= in.size() && static_cast<unsigned char>(in[pos]) == 0xEF &&
         static_cast<unsigned char>(in[pos + 1]) == 0xBB &&
@@ -2889,8 +3106,9 @@ inline auto Reader<MaxDepth>::Parser::skip_stream_prefix() -> std::size_t {
   return indent;
 }
 
-template <std::size_t MaxDepth>
-inline void Reader<MaxDepth>::Parser::parse_document(bool single) {
+template <std::size_t MaxDepth, bool CheckKeys, bool CheckUtf8>
+inline void Reader<MaxDepth, CheckKeys, CheckUtf8>::Parser::parse_document(
+    bool single) {
   std::size_t indent = skip_stream_prefix();
   if (s.failure) return;
   if (eof()) {
@@ -2934,13 +3152,14 @@ inline void Reader<MaxDepth>::Parser::parse_document(bool single) {
   }
 }
 
-}  // namespace hosq::yaml
+}  // namespace hosq::yaml::reader_impl
 
 namespace hosq::ext {
 
-template <std::size_t N>
-HOSQ_ALWAYS_INLINE auto EntryInput<yaml::Reader<N>>::read_scalar_double(
-    const auto& ev, double& out) noexcept -> bool {
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto EntryInput<yaml::reader_impl::Reader<
+    N, CheckKeys, CheckUtf8>>::read_scalar_double(const auto& ev,
+                                                  double& out) noexcept -> bool {
   if (ev.template is_scalar<double>()) {
     out = ev.template scalar_as<double>();
     return true;
@@ -2956,20 +3175,21 @@ HOSQ_ALWAYS_INLINE auto EntryInput<yaml::Reader<N>>::read_scalar_double(
   return false;
 }
 
-template <std::size_t N>
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
 template <class Context>
-auto UnescapeString<yaml::Reader<N>, Format::yaml>::operator()(
-    std::string, const Context& ctx) const -> std::string {
+auto UnescapeString<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>,
+                    Format::yaml>::operator()(std::string,
+                                              const Context& ctx) const
+    -> std::string {
   std::string out;
   (void)ctx.reader().read_string(ctx.reader_state(), out);
   return out;
 }
 
-template <std::size_t N>
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
 template <class Context>
-auto DecodeStringView<yaml::Reader<N>>::operator()(const ScalarView&,
-                                                   const Context& ctx) const
-    -> std::string_view {
+auto DecodeStringView<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>>::
+operator()(const ScalarView&, const Context& ctx) const -> std::string_view {
   const auto& s = ctx.reader_state();
   if (s.token.context !=
       static_cast<std::uint8_t>(detail::NativeContext::string)) {
@@ -2983,16 +3203,16 @@ auto DecodeStringView<yaml::Reader<N>>::operator()(const ScalarView&,
         ctx.reader(), s,
         {ErrorCode::unsupported_type, s.token.offset,
          "YAML string requiring decoding cannot be borrowed as string_view; "
-         "use types::OwnedString"});
+         "use types::String in a Document"});
     return {};
   }
   return {s.input.data() + s.token.offset, s.token.length};
 }
 
-template <std::size_t N>
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeSkipValue<yaml::Reader<N>>::operator()(
-    DecodeContext<T, Reader, Phase>& ctx) const -> void {
+auto DecodeSkipValue<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>>::
+operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
   auto& reader = ctx.reader();
   auto& s = ctx.reader_state();
   if constexpr (Phase == TryPhase::normal) {
@@ -3019,28 +3239,31 @@ auto DecodeSkipValue<yaml::Reader<N>>::operator()(
        "YAML decode::skip expected scalar, array, or object"});
 }
 
-template <std::size_t N>
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeSkipValue<yaml::Reader<N>>::operator()(
-    const ScalarView&, DecodeContext<T, Reader, Phase>&) const -> void {}
+auto DecodeSkipValue<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>>::
+operator()(const ScalarView&, DecodeContext<T, Reader, Phase>&) const -> void {}
 
-template <std::size_t N>
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeSkipValue<yaml::Reader<N>>::operator()(
-    const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const -> void {
+auto DecodeSkipValue<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>>::
+operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const
+    -> void {
   (*this)(ctx);
 }
 
-template <std::size_t N>
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeSkipValue<yaml::Reader<N>>::operator()(
-    const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const -> void {
+auto DecodeSkipValue<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>>::
+operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const
+    -> void {
   (*this)(ctx);
 }
 
-template <std::size_t N>
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
 template <class IntT>
-HOSQ_ALWAYS_INLINE auto EntryInput<yaml::Reader<N>>::read_scalar_int(
+HOSQ_ALWAYS_INLINE auto
+EntryInput<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>>::read_scalar_int(
     const auto& ev, IntT& out) noexcept -> bool {
   if (ev.template is_scalar<std::int64_t>()) {
     const auto v = ev.template scalar_as<std::int64_t>();
@@ -3057,17 +3280,19 @@ HOSQ_ALWAYS_INLINE auto EntryInput<yaml::Reader<N>>::read_scalar_int(
   return false;
 }
 
-template <std::size_t N>
-HOSQ_ALWAYS_INLINE auto EntryInput<yaml::Reader<N>>::event_string(
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto
+EntryInput<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>>::event_string(
     const State& s, std::size_t idx) noexcept -> std::string_view {
   const auto& ev = s.events[idx];
   if (ev.token.from_pool) return {s.pool.data() + ev.link, ev.pool_len};
   return {s.input.data() + ev.token.offset, ev.token.length};
 }
 
-template <std::size_t N>
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
 template <class Value>
-HOSQ_ALWAYS_INLINE auto EntryInput<yaml::Reader<N>>::try_decode_local(
+HOSQ_ALWAYS_INLINE auto
+EntryInput<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>>::try_decode_local(
     Value& value, const State& s, std::size_t& cur, std::size_t end_limit)
     -> bool {
   using Dec = typename Value::decoder_type;
@@ -3076,7 +3301,14 @@ HOSQ_ALWAYS_INLINE auto EntryInput<yaml::Reader<N>>::try_decode_local(
   const auto& ev = s.events[cur];
   if (ev.token.is_alias || ev.token.has_tag) return false;
 
-  if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::value) {
+  if constexpr (::hosq::detail::document_text<Dec>) {
+    if (!s.document_storage || ev.token.type != TokenType::Scalar ||
+        ev.token.context != static_cast<std::uint8_t>(C::string))
+      return false;
+    value.value() = s.document_storage->save(event_string(s, cur));
+    ++cur;
+    return true;
+  } else if constexpr (::hosq::detail::IsOwnedTypedStringPipeline<Dec>::value) {
     if (ev.token.type != TokenType::Scalar ||
         ev.token.context != static_cast<std::uint8_t>(C::string))
       return false;
@@ -3084,8 +3316,34 @@ HOSQ_ALWAYS_INLINE auto EntryInput<yaml::Reader<N>>::try_decode_local(
     value.value().assign(sv.data(), sv.size());
     ++cur;
     return true;
-  } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
-    using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
+  } else if constexpr (::hosq::detail::DocumentArray<Dec>::text) {
+    if (!s.document_storage || ev.token.type != TokenType::ArrayBegin ||
+        ev.link >= end_limit || ev.link <= cur)
+      return false;
+    const auto count = ev.link - cur - 1;
+    if (count > 4096) return false;
+    auto* dest =
+        count ? s.document_storage->template slots<std::string_view>(count)
+              : nullptr;
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto j = cur + 1 + i;
+      const auto& item = s.events[j].token;
+      if (item.is_alias || item.has_tag || item.type != TokenType::Scalar ||
+          item.context != static_cast<std::uint8_t>(C::string))
+        return false;
+      std::construct_at(dest + i, s.document_storage->save(event_string(s, j)));
+    }
+    value.value() = Storage(dest, count);
+    cur = ev.link + 1;
+    return true;
+  } else if constexpr (::hosq::detail::DocumentArray<Dec>::value ||
+                       ::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
+    constexpr bool view = ::hosq::detail::DocumentArray<Dec>::value;
+    if constexpr (view)
+      if (!s.document_storage) return false;
+    using ArrayInfo =
+        std::conditional_t<view, ::hosq::detail::DocumentArray<Dec>,
+                           ::hosq::detail::TypedNumArrayPipelineInfo<Dec>>;
     using ElemT = typename ArrayInfo::elem_type;
     constexpr bool is_float = ArrayInfo::floating;
     if (ev.token.type != TokenType::ArrayBegin) return false;
@@ -3113,7 +3371,10 @@ HOSQ_ALWAYS_INLINE auto EntryInput<yaml::Reader<N>>::try_decode_local(
         vec.push_back(v);
       }
     }
-    value.value() = std::move(vec);
+    if constexpr (view)
+      value.value() = s.document_storage->keep(std::move(vec));
+    else
+      value.value() = std::move(vec);
     cur = arr_end + 1;
     return true;
   } else {
@@ -3165,12 +3426,15 @@ HOSQ_ALWAYS_INLINE auto EntryInput<yaml::Reader<N>>::try_decode_local(
   return false;
 }
 
-template <std::size_t N>
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
 template <class Value>
   requires(::hosq::detail::TypedNumArrayPipelineInfo<
-           typename Value::decoder_type>::value)
-HOSQ_ALWAYS_INLINE auto EntryInput<yaml::Reader<N>>::decode_named_match(
-    Value& value, Reader&, State& s) const -> bool {
+               typename Value::decoder_type>::value ||
+           ::hosq::detail::DocumentArray<typename Value::decoder_type>::text ||
+           ::hosq::detail::DocumentArray<typename Value::decoder_type>::value)
+HOSQ_ALWAYS_INLINE auto EntryInput<yaml::reader_impl::Reader<
+    N, CheckKeys, CheckUtf8>>::decode_named_match(Value& value, Reader&,
+                                                  State& s) const -> bool {
   if (s.failure || !s.aliases.empty() || s.cursor >= s.events.size())
     return false;
   std::size_t after = s.cursor;
@@ -3183,11 +3447,62 @@ HOSQ_ALWAYS_INLINE auto EntryInput<yaml::Reader<N>>::decode_named_match(
   return true;
 }
 
-template <std::size_t N>
+// Resume at the first out-of-order key. Commit only whole built-in
+// fields so the token reader can handle aliases, tags and diagnostics.
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
+template <bool SkipUnknown, class... Entries>
+  requires(!SkipUnknown && sizeof...(Entries) > 0 && sizeof...(Entries) <= 8)
+auto EntryInput<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>>::
+    decode_projection_members(
+        std::tuple<Entries&...>& fields, Reader&, State& s,
+        ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool {
+  // Reserve the unordered fast path for nested objects. A single root
+  // mapping cannot amortize another field dispatcher over repeated rows.
+  if (s.current == 0) return false;
+  if (s.failure || !s.aliases.empty() || s.current >= s.events.size() ||
+      s.events[s.current].token.type != TokenType::ObjectBegin)
+    return false;
+  const auto end = s.events[s.current].link;
+  if (end >= s.events.size()) return false;
+  auto cur = s.cursor;
+  while (cur < end) {
+    const auto& tag = s.events[cur].token;
+    if (tag.is_alias || tag.has_tag || tag.type != TokenType::Scalar ||
+        tag.context != static_cast<std::uint8_t>(C::string))
+      break;
+    const auto key = event_string(s, cur);
+    auto next = cur + 1;
+    auto step = [&]<std::size_t I>() HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      using Field =
+          std::remove_cvref_t<std::tuple_element_t<I, std::tuple<Entries...>>>;
+      if (key != Field::key_literal.view() || seen[I]) return false;
+      auto& val = ::hosq::detail::EntryAccess::value_elem(std::get<I>(fields));
+      if (!try_decode_local(val, s, next, end)) return false;
+      seen.set(I);
+      return true;
+    };
+    if (![&]<std::size_t... I>(std::index_sequence<I...>) -> bool {
+          return (step.template operator()<I>() || ...);
+        }(std::index_sequence_for<Entries...>{}))
+      break;
+    cur = next;
+  }
+  s.cursor = cur;
+  if (cur != end) return false;
+  s.current = end;
+  s.cursor = end + 1;
+  s.token = s.events[end].token.get();
+  s.tag.clear();
+  s.scalar = {};
+  return true;
+}
+
+template <std::size_t N, bool CheckKeys, bool CheckUtf8>
 template <class... Entries, class Fallback>
-auto EntryInput<yaml::Reader<N>>::decode_ordered_entries(
-    std::tuple<Entries&...>& entries, Reader&, State& s, Fallback& fallback,
-    std::size_t* prefix) const -> bool {
+auto EntryInput<yaml::reader_impl::Reader<N, CheckKeys, CheckUtf8>>::
+    decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&, State& s,
+                           Fallback& fallback, std::size_t* prefix) const
+    -> bool {
   if (s.failure || !s.aliases.empty() || s.current >= s.events.size() ||
       s.events[s.current].token.type != TokenType::ObjectBegin) {
     (void)std::apply(

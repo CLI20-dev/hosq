@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "../support/cursor_values.hh"
 #include "hosq/decoder.hh"
 #include "hosq/encoder.hh"
 #include "hosq/field.hh"
@@ -14,8 +15,8 @@ namespace t = hosq::types;
 using Writer = hosq::json::SimpleWriter<>;
 
 struct Record {
-  hosq::Field<"name", t::OwnedString> name;
-  hosq::Field<"ids", t::Vector<t::Int64>> ids;
+  hosq::Field<"name", cursor_test::Text> name;
+  hosq::Field<"ids", cursor_test::List<t::Int64>> ids;
 };
 
 TEST(SimpleJson, RoundTripUsesTokenProtocol) {

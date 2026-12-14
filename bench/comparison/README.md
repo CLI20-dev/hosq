@@ -8,7 +8,7 @@ HOSQ and yyjson directly.
 |---|---|---|
 | `writer.cc` | `hosq_bench_writer` | Encode prebuilt records or an immutable yyjson DOM to a fresh JSON buffer |
 | `record_order.cc` | `hosq_bench_record_order` | Compare typed views, owned DOM and yyjson on random and declaration-order keys |
-| `typed_owned.cc` | `hosq_bench_typed_owned` | Decode owned `hosq::types::*` records vs yyjson materializing the same owned struct |
+| `typed_owned.cc` | `hosq_bench_typed_owned` | Decode document-backed records vs yyjson projecting the same views while its DOM lives |
 | `dom.cc` | `hosq_bench_dom` | Read and aggregate typed values, construct a DOM, and resolve JSON Pointers |
 | `id_only.cc` | `hosq_bench_id_only` | Decode only the top-level `id` field |
 | `partial_fields.cc` | `hosq_bench_partial_fields` | Decode five fields while ignoring two payload members |

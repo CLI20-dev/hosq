@@ -16,6 +16,9 @@ REFERENCES = {
     "msgpack": "msgpack-cxx", "bson": "libbson", "cbor": "libcbor",
     "flexbuffers": "flatbuffers",
 }
+# Fixed before timing. The other formats compare readers that both check text.
+DOM_TRUSTED = ("yaml", "msgpack", "cbor", "flexbuffers")
+DOM_PEERS = {**REFERENCES, "json": "yyjson", "bson": "libbson-utf8"}
 LABELS = ("hosq", "hosq-dom", "glaze", "glaze-generic", "reference", "yyjson")
 UNITS = {"ns": .001, "us": 1, "ms": 1000, "s": 1_000_000}
 JSON_DOCUMENTS = ("service-config", "station-window", "order-ledger",
@@ -56,15 +59,28 @@ def compare_json_inputs(args):
 def labels_for(case, mode):
     if case in ("natural-earth", "geonames") and mode == "read-fresh":
         return (*LABELS, "yyjson-typed")
-    return LABELS
+    if mode == "read-fresh":
+        return (*LABELS, "hosq-trusted", "hosq-dom-trusted", "libbson-utf8")
+    return (*LABELS, "hosq-write-trusted", "hosq-dom-write-trusted")
 
 
 def supported(fmt, label):
+    if label == "hosq-dom-trusted":
+        return fmt in DOM_TRUSTED or fmt == "toml"
+    if label == "libbson-utf8":
+        return fmt == "bson"
+    if label == "hosq-trusted":
+        return fmt in ("toml", "yaml", "msgpack", "cbor", "bson")
     if label in ("yyjson", "yyjson-typed"):
         return fmt == "json"
     if fmt == "flexbuffers":
         return label not in ("glaze", "glaze-generic")
     return (fmt, label) != ("bson", "glaze-generic")
+
+
+def include_column(fmt, label):
+    """Keep unsupported baseline cells as N/A and omit absent optional series."""
+    return label in ("glaze", "glaze-generic") or supported(fmt, label)
 
 
 def collect(args, cases):
@@ -121,7 +137,7 @@ def summarize(args, cases, samples):
                 lo, hi = lo * .98, hi * 1.02
                 bins = [lo * (hi / lo) ** (i / 32) for i in range(33)]
                 for color, (label, values) in zip(colors, groups.items()):
-                    if label.startswith("yyjson") and fmt != "json":
+                    if not include_column(fmt, label):
                         continue
                     rows.append((fmt, case, mode, ref if label == "reference" else label,
                                  len(values), statistics.median(values) if values else "N/A"))

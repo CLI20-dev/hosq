@@ -14,8 +14,8 @@ namespace hosq::toml::fast_doc_detail {
 
 // Direct string-map paths bypass the normal TOML table checks. Only
 // inspect complete entries so views remain valid while probing the table.
-inline auto distinct_inline_keys(
-    const MappingValue<std::string, std::string>& map) -> bool {
+template <class Text>
+inline auto distinct_inline_keys(const MappingValue<Text, Text>& map) -> bool {
   const auto& entries = map.entries();
   std::size_t i = 1;
   while (i < entries.size() && entries[i - 1].first < entries[i].first) ++i;

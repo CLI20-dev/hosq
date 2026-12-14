@@ -38,7 +38,7 @@ struct Named {
   Entry<Key<"n">, Candidate> value;
 };
 
-using Choices = types::Vector<types::Variant<Candidate, types::Int64>>;
+using Choices = types::Array<types::Variant<Candidate, types::Int64>>;
 
 struct FalsePayload {
   auto operator()(int) const -> bool { return false; }
@@ -50,10 +50,12 @@ static_assert(detail::RequiredDecoderAcceptableT<Choices>);
 
 template <class Reader>
 void check_required_and_candidate_boundaries() {
-  Choices choices;
-  ASSERT_TRUE(hosq::detail::parse_value<Reader>(choices, "[1,2]").is_ok());
-  EXPECT_EQ(std::get<0>(choices->at(0)), 1);
-  EXPECT_EQ(std::get<1>(choices->at(1)), 2);
+  Document<Choices> choices;
+  choices.assign("[1,2]");
+  ASSERT_FALSE(parse<Reader>(choices));
+  ASSERT_EQ(choices->value().size(), 2u);
+  EXPECT_EQ(std::get<0>(choices->value()[0]), 1);
+  EXPECT_EQ(std::get<1>(choices->value()[1]), 2);
 
   Validated value;
   ASSERT_TRUE(hosq::detail::parse_value<Reader>(value, "2").is_ok());

@@ -12,6 +12,7 @@
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -41,12 +42,12 @@ auto bson_document(std::string_view elements) -> std::string {
 }
 
 struct TypedArrays {
-  hosq::Field<"readings", types::Vector<types::Int32>> readings;
+  hosq::Field<"readings", cursor_test::List<types::Int32>> readings;
   hosq::Field<"id", types::Int32> id;
 };
 
 struct WritableArrays {
-  hosq::Field<"readings", types::Vector<types::Int32>> readings;
+  hosq::Field<"readings", cursor_test::List<types::Int32>> readings;
   hosq::Field<"id", types::Int32> id;
 };
 
@@ -61,7 +62,8 @@ auto int32_array(const std::vector<std::int32_t>& values) -> std::string {
 
 TEST(BsonTypedArrays, WireAndLengthBoundaries) {
   for (const auto size :
-       {0U, 1U, 9U, 10U, 11U, 99U, 100U, 101U, 210U, 499U, 999U, 1000U, 1001U}) {
+       {0U, 1U, 9U, 10U, 11U, 99U, 100U, 101U, 210U, 499U, 999U, 1000U, 1001U,
+        1099U, 1100U, 2048U, 9999U, 10000U, 10001U}) {
     SCOPED_TRACE(size);
     std::vector<std::int32_t> values(size);
     for (std::size_t i = 0; i < size; ++i)
@@ -124,7 +126,7 @@ TEST(BsonTypedArrays, PreservesFallbackForMixedWidthsAndMalformedKeys) {
 
 TEST(BsonTypedArrays, PreservesBoundedPartialWritesAndStagingCrossings) {
   struct Value {
-    hosq::Field<"a", types::Vector<types::Int32>> a;
+    hosq::Field<"a", cursor_test::List<types::Int32>> a;
   };
 
   Value short_input;
@@ -140,8 +142,8 @@ TEST(BsonTypedArrays, PreservesBoundedPartialWritesAndStagingCrossings) {
                                  bson_element('\x10', "0", little_endian(1))));
 
   struct Values {
-    hosq::Field<"s", types::OwnedString> s;
-    hosq::Field<"a", types::Vector<types::Int32>> a;
+    hosq::Field<"s", cursor_test::Text> s;
+    hosq::Field<"a", cursor_test::List<types::Int32>> a;
   };
 
   Values data;
@@ -167,8 +169,8 @@ auto int64_array(const std::vector<std::int64_t>& values) -> std::string {
 
 TEST(BsonTypedArrays, Int64WriterKeepsWireWidthAndBoundaries) {
   struct Record {
-    hosq::Field<"s", types::OwnedString> s;
-    hosq::Field<"a", types::Vector<types::Int64>> a;
+    hosq::Field<"s", cursor_test::Text> s;
+    hosq::Field<"a", cursor_test::List<types::Int64>> a;
   };
 
   constexpr std::array<std::int64_t, 5> extrema{
@@ -179,8 +181,9 @@ TEST(BsonTypedArrays, Int64WriterKeepsWireWidthAndBoundaries) {
       23,
   };
   for (const auto padding : {0U, 4000U}) {
-    for (const auto size : {0U, 1U, 9U, 10U, 11U, 99U, 100U, 101U, 210U, 499U,
-                            999U, 1000U, 1001U}) {
+    for (const auto size :
+         {0U, 1U, 9U, 10U, 11U, 99U, 100U, 101U, 210U, 499U, 999U, 1000U, 1001U,
+          1099U, 1100U, 2048U, 9999U, 10000U, 10001U}) {
       SCOPED_TRACE(padding);
       SCOPED_TRACE(size);
       Record data;
@@ -206,7 +209,7 @@ TEST(BsonTypedArrays, Int64WriterKeepsWireWidthAndBoundaries) {
 
 TEST(BsonTypedArrays, Int64WriterKeepsPartialOutputAtLimit) {
   struct Record {
-    hosq::Field<"a", types::Vector<types::Int64>> a;
+    hosq::Field<"a", cursor_test::List<types::Int64>> a;
   };
 
   Record data;
@@ -224,7 +227,7 @@ TEST(BsonTypedArrays, Int64WriterKeepsPartialOutputAtLimit) {
 
 TEST(BsonTypedArrays, Int64ReaderChecksMixedWidthsAndCanonicalIndices) {
   struct Record {
-    hosq::Field<"readings", types::Vector<types::Int64>> readings;
+    hosq::Field<"readings", cursor_test::List<types::Int64>> readings;
   };
 
   const auto into_doc = [](std::string_view body) -> auto {
@@ -259,9 +262,72 @@ TEST(BsonTypedArrays, Int64ReaderChecksMixedWidthsAndCanonicalIndices) {
   }
 }
 
+TEST(BsonTypedArrays, LargeFloatingArraysPreserveWireAndOutputLimits) {
+  auto exercise = []<class Number>() -> void {
+    using T = typename Number::storage_type;
+    struct Record {
+      hosq::Field<"a", cursor_test::List<Number>> a;
+    };
+    const std::array<T, 5> values = {T{-0.0}, T{0.25},
+                                     std::numeric_limits<T>::infinity(),
+                                     std::numeric_limits<T>::quiet_NaN(),
+                                     std::numeric_limits<T>::denorm_min()};
+    for (const auto size :
+         {100u, 101u, 999u, 1000u, 1001u, 2048u, 9999u, 10000u, 10001u}) {
+      SCOPED_TRACE(size);
+      Record data;
+      std::string items;
+      for (unsigned i = 0; i < size; ++i) {
+        auto v = values[i % values.size()];
+        data.a->push_back(v);
+        items += bson_element(
+            '\x01', std::to_string(i),
+            little_endian(std::bit_cast<std::uint64_t>(static_cast<double>(v)),
+                          8));
+      }
+      std::string out;
+      bson::Writer writer(out);
+      ASSERT_FALSE(dump(data, writer));
+      EXPECT_EQ(out,
+                bson_document(bson_element('\x04', "a", bson_document(items))));
+      std::string partial;
+      bson::Writer<64, 22> limited(partial);
+      EXPECT_TRUE(dump(data, limited));
+      EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
+      EXPECT_EQ(partial,
+                std::string(4, '\0') +
+                    bson_element('\x04', "a",
+                                 std::string(4, '\0') + items.substr(0, 11)));
+    }
+  };
+  exercise.template operator()<types::Float32>();
+  exercise.template operator()<types::Float64>();
+}
+
+TEST(BsonTypedArrays, FourDigitIndicesRequireBothPairsAndTerminator) {
+  struct Record {
+    hosq::Field<"a", cursor_test::List<types::Int32>> a;
+  };
+
+  Record data;
+  *data.a = std::vector<std::int32_t>(1102, -1);
+  std::string wire;
+  ASSERT_FALSE(dump<bson::Writer<>>(data, wire));
+  for (const auto key : {"1000", "1099", "1100", "1101"}) {
+    const auto pos = wire.find(key);
+    ASSERT_NE(pos, std::string::npos);
+    for (std::size_t byte = 0; byte <= 4; ++byte) {
+      auto invalid = wire;
+      invalid[pos + byte] ^= 1;
+      Record decoded;
+      EXPECT_TRUE(hosq::detail::parse_value<bson::Reader<>>(decoded, invalid));
+    }
+  }
+}
+
 TEST(BsonTypedArrays, DoubleIndexBoundaryPreservesBitsAndRejectsWrongKey) {
   struct Record {
-    hosq::Field<"a", types::Vector<types::Float64>> a;
+    hosq::Field<"a", cursor_test::List<types::Float64>> a;
   };
 
   constexpr std::array<std::uint64_t, 2> bits = {0x8000000000000000ULL,
@@ -290,15 +356,15 @@ TEST(BsonTypedArrays, DoubleIndexBoundaryPreservesBitsAndRejectsWrongKey) {
 
 TEST(BsonTypedArrays, NativeRecordsMatchFallbackAfterStagedPrefix) {
   struct Row {
-    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"name", cursor_test::Text> name;
     hosq::Field<"id", types::Uint64> id;
-    hosq::Field<"values", types::Vector<types::Int64>> values;
+    hosq::Field<"values", cursor_test::List<types::Int64>> values;
   };
 
   struct Document {
     hosq::Field<
         "rows",
-        types::Vector<
+        cursor_test::List<
             Elem<scan::object | decode::to<Row> | store::assign, encode::value>>>
         rows;
   };

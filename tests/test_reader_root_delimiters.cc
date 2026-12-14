@@ -4,6 +4,7 @@
 
 #include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -54,7 +55,7 @@ TEST(SimpleReaderRootDelimiters, PrefixDecodingAndStrictDocuments) {
 }
 
 TEST(SimpleReaderRootDelimiters, NestedAndCompleteDocumentsRemainValid) {
-  types::Vector<types::Int<>> array;
+  cursor_test::List<types::Int<>> array;
   EXPECT_TRUE(
       hosq::detail::parse_value<json::SimpleReader>(array, "[1,2,3]").is_ok());
   EXPECT_EQ(array.value().size(), 3u);

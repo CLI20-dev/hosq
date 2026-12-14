@@ -23,6 +23,7 @@ class BufferedBinaryWriter : public SemanticWriter<Derived, MaxOutput> {
  private:
   friend Derived;
 
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
   explicit BufferedBinaryWriter(std::string& output)
       : SemanticWriter<Derived, MaxOutput>(output) {}
 
@@ -112,7 +113,8 @@ class BufferedBinaryWriter : public SemanticWriter<Derived, MaxOutput> {
     return put_bytes_slow(data, n);
   }
 
-  std::array<char, 4096> buf_{};
+  // Only the prefix tracked by buf_len_ is ever read.
+  std::array<char, 4096> buf_;
   std::size_t buf_len_ = 0;
 };
 

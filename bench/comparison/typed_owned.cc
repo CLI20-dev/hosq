@@ -23,12 +23,12 @@ namespace typed_owned {
 const std::string input = comparison::make_compact_input(2048);
 
 struct HighPayload {
-  hosq::Field<"name", hosq::types::OwnedString> name;
+  hosq::Field<"name", hosq::types::String> name;
   hosq::Field<"count", hosq::types::Uint64> count;
   hosq::Field<"ratio", hosq::types::Float64> ratio;
   hosq::Field<"ok", hosq::types::Bool> ok;
   hosq::Field<"none", hosq::types::Null> none;
-  hosq::Field<"values", hosq::types::Vector<hosq::types::Uint64>> values;
+  hosq::Field<"values", hosq::types::Array<hosq::types::Uint64>> values;
 };
 
 using HighPayloadElem =
@@ -46,7 +46,7 @@ using HighRecordElem =
                    hosq::store::assign,
                hosq::encode::value>;
 
-using HighRoot = hosq::types::Vector<HighRecordElem>;
+using HighRoot = hosq::types::Array<HighRecordElem>;
 
 auto checksum_root(const HighRoot& root) -> std::array<std::uint64_t, 4> {
   std::array<std::uint64_t, 4> checksum{};
@@ -76,7 +76,11 @@ auto run_yyjson() -> std::array<std::uint64_t, 4> {
   if (!yyjson_is_arr(arr)) std::abort();
 
   HighRoot root;
-  auto& out = root.value();
+  // Keep the DOM and decoded arrays alive until the same typed traversal
+  // has consumed all views.
+  std::vector<HighRecord> out;
+  std::vector<std::vector<std::uint64_t>> arrays;
+  arrays.reserve(yyjson_arr_size(arr));
   out.reserve(yyjson_arr_size(arr));
 
   std::size_t index, count;
@@ -101,12 +105,12 @@ auto run_yyjson() -> std::array<std::uint64_t, 4> {
     auto& rec = out.emplace_back();
     *rec.id = yyjson_get_uint(id);
     HighPayload& hp = *rec.payload;
-    hp.name->assign(yyjson_get_str(name), yyjson_get_len(name));
+    *hp.name = {yyjson_get_str(name), yyjson_get_len(name)};
     *hp.count = yyjson_get_uint(number);
     *hp.ratio = yyjson_get_real(ratio);
     *hp.ok = yyjson_get_bool(ok);
     *hp.none = nullptr;
-    auto& dst_values = *hp.values;
+    auto& dst_values = arrays.emplace_back();
     dst_values.reserve(yyjson_arr_size(values));
     std::size_t vi, vn;
     yyjson_val* elem;
@@ -114,9 +118,12 @@ auto run_yyjson() -> std::array<std::uint64_t, 4> {
       if (!yyjson_is_uint(elem)) std::abort();
       dst_values.push_back(yyjson_get_uint(elem));
     }
+    *hp.values = dst_values;
   }
+  root.value() = out;
+  const auto checksum = checksum_root(root);
   yyjson_doc_free(document);
-  return checksum_root(root);
+  return checksum;
 }
 
 using Parser = std::array<std::uint64_t, 4> (*)();

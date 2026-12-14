@@ -59,9 +59,8 @@ void measure_read(const std::shared_ptr<const DocumentInput>& input,
 }
 
 template <class Codec, class Native>
-void measure(const std::shared_ptr<const DocumentInput>& input,
-             const std::string& name, std::string_view label) {
-  measure_read<Codec>(input, name, label);
+void measure_write(const std::shared_ptr<const DocumentInput>& input,
+                   const std::string& name, std::string_view label) {
   benchmark::RegisterBenchmark(
       (name + "/write-fresh/" + std::string(label)).c_str(),
       [input](benchmark::State& state) {
@@ -92,6 +91,13 @@ void measure(const std::shared_ptr<const DocumentInput>& input,
         state.SetBytesProcessed(state.iterations() * size);
       })
       ->Unit(benchmark::kMicrosecond);
+}
+
+template <class Codec, class Native>
+void measure(const std::shared_ptr<const DocumentInput>& input,
+             const std::string& name, std::string_view label) {
+  measure_read<Codec>(input, name, label);
+  measure_write<Codec, Native>(input, name, label);
 }
 
 template <class R, class W, class Doc>

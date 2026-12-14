@@ -17,6 +17,7 @@
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/dom.hh"
+#include "hosq/format/detail/map_reader_option.hh"
 #include "hosq/string_literal.hh"
 
 /*******************************************************************************
@@ -24,6 +25,13 @@
  ******************************************************************************/
 
 namespace hosq::flexbuffers {
+
+using WriterOptions = ::hosq::detail::option::TextOptions;
+using ::hosq::detail::option::check_utf8;
+using ::hosq::detail::option::disable;
+using ::hosq::detail::option::enable;
+using ::hosq::detail::option::max_depth;
+
 namespace detail {
 
 enum class Type : std::uint8_t {
@@ -68,10 +76,16 @@ constexpr auto is_inline(Type t) noexcept -> bool;
 // immediately into the buffer and finalizes vectors/maps bottom-up with
 // lexicographically sorted map keys and minimum bit-width packing.
 /// Not thread-safe. Use a separate writer and output buffer per thread.
-template <std::size_t MaxDepth = 64,
+template <auto Config = 64,
           std::size_t MaxOutput = std::numeric_limits<std::size_t>::max()>
-class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>,
+class Writer : public ::hosq::detail::SemanticWriter<Writer<Config, MaxOutput>,
                                                      MaxOutput> {
+ public:
+  static constexpr auto options =
+      ::hosq::detail::option::resolve_options<WriterOptions, Config>();
+
+ private:
+  static constexpr std::size_t MaxDepth = options.max_depth;
   using Base = ::hosq::detail::SemanticWriter<Writer, MaxOutput>;
   using FType = detail::Type;
   using BitWidth = detail::BitWidth;
@@ -186,7 +200,7 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<MaxDepth, MaxOutput>
 
 namespace hosq {
 
-template <std::size_t D, std::size_t O>
+template <auto D, std::size_t O>
 struct WriterTraits<flexbuffers::Writer<D, O>> {
   using native_record_traits = WriterTraits;
   static constexpr Format format = Format::flexbuffers;
@@ -203,7 +217,7 @@ static_assert(WriterConcept<flexbuffers::Writer<>>);
 
 namespace hosq::ext {
 
-template <std::size_t D, auto Step>
+template <auto D, auto Step>
   requires ::hosq::detail::semantic_record::RecordStep<
       std::remove_cvref_t<decltype(Step)>>
 struct EncodePipeline<flexbuffers::Writer<D>, Pipeline<Step>>
@@ -211,7 +225,7 @@ struct EncodePipeline<flexbuffers::Writer<D>, Pipeline<Step>>
   using default_pipeline = EncodePipeline;
 };
 
-template <std::size_t D, std::size_t O>
+template <auto D, std::size_t O>
 struct EncodeDom<flexbuffers::Writer<D, O>> {
   auto operator()(DomView dom, flexbuffers::Writer<D, O>& writer) const -> bool;
 };
@@ -262,8 +276,8 @@ constexpr auto is_inline(Type t) noexcept -> bool {
 
 namespace hosq::flexbuffers {
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::Value::elem_width(
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::Value::elem_width(
     std::size_t buf_size, std::size_t elem_index) const noexcept -> BitWidth {
   if (detail::is_inline(type)) return min_bit_width;
   // Offset is relative to the element's aligned position.
@@ -278,29 +292,28 @@ inline auto Writer<MaxDepth, MaxOutput>::Value::elem_width(
   return BitWidth::W64;
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::Value::packed_type(
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::Value::packed_type(
     BitWidth parent_bw) const noexcept -> std::uint8_t {
   return detail::pack_type(type,
                            detail::is_inline(type) ? parent_bw : min_bit_width);
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline Writer<MaxDepth, MaxOutput>::Writer(std::string& output) : Base(output) {
+template <auto Config, std::size_t MaxOutput>
+inline Writer<Config, MaxOutput>::Writer(std::string& output) : Base(output) {
   stack_.reserve(64);
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::check_string_size(std::size_t n)
-    -> bool {
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::check_string_size(std::size_t n) -> bool {
   if (n > MaxOutput)
     return this->fail(ErrorCode::output_too_large,
                       "FlexBuffers string exceeds output limit");
   return true;
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::write_string(std::string_view value)
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::write_string(std::string_view value)
     -> bool {
   if (!this->ready() || !check_string_size(value.size()) || !before_value())
     return false;
@@ -312,7 +325,8 @@ inline auto Writer<MaxDepth, MaxOutput>::write_string(std::string_view value)
     return write_string_value_fused(value);
   }
 #endif
-  if (::hosq::detail::invalid_utf8_offset(value) != value.size())
+  if ((options.check_utf8 &&
+       ::hosq::detail::invalid_utf8_offset(value) != value.size()))
     return this->fail(ErrorCode::invalid_utf8,
                       "writer string must be valid UTF-8");
   if (this->aliases_output(value)) [[unlikely]] {
@@ -322,14 +336,15 @@ inline auto Writer<MaxDepth, MaxOutput>::write_string(std::string_view value)
   return write_string_unaliased(value);
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <auto Config, std::size_t MaxOutput>
 template <StringLiteral Name>
-HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_const_key() -> bool {
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_const_key() -> bool {
   constexpr auto view = Name.view();
   if (!this->ready() || !check_string_size(view.size()) || !before_value())
       [[unlikely]]
     return false;
-  if constexpr (::hosq::detail::invalid_utf8_offset(view) != view.size()) {
+  if constexpr ((options.check_utf8 &&
+                 ::hosq::detail::invalid_utf8_offset(view) != view.size())) {
     return this->fail(ErrorCode::invalid_utf8,
                       "writer string must be valid UTF-8");
   }
@@ -362,10 +377,10 @@ HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_const_key() -> bool {
   return write_string_unaliased(view);
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <auto Config, std::size_t MaxOutput>
 template <std::integral T>
   requires(!std::same_as<T, bool>)
-HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_number(T value)
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number(T value)
     -> bool {
   if (!this->ready() || !before_value()) return false;
   if constexpr (sizeof(T) > 8)
@@ -382,9 +397,9 @@ HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_number(T value)
   return after_value();
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <auto Config, std::size_t MaxOutput>
 template <std::floating_point T>
-HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_number(T value)
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number(T value)
     -> bool {
   if (!this->ready() || !before_value()) return false;
   double converted = 0.0;
@@ -394,10 +409,10 @@ HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_number(T value)
   return after_value();
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <auto Config, std::size_t MaxOutput>
 template <std::integral T>
   requires(!std::same_as<T, bool> && sizeof(T) <= 8)
-HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_number_array(
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number_array(
     std::span<const T> values) -> bool {
   if (!this->ready() || !before_value()) [[unlikely]]
     return false;
@@ -447,23 +462,23 @@ HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_number_array(
   return after_value();
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-HOSQ_ALWAYS_INLINE auto Writer<MaxDepth, MaxOutput>::write_boolean(bool value)
+template <auto Config, std::size_t MaxOutput>
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_boolean(bool value)
     -> bool {
   if (!this->ready() || !before_value()) return false;
   push_value(Value{value ? 1ULL : 0ULL, FType::Bool, BitWidth::W8});
   return after_value();
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::write_null() -> bool {
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::write_null() -> bool {
   if (!this->ready() || !before_value()) return false;
   push_value(Value{0ULL, FType::Null, BitWidth::W8});
   return after_value();
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::write_binary(BytesView value) -> bool {
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::write_binary(BytesView value) -> bool {
   if (!this->ready() || !check_string_size(value.size()) || !before_value())
     return false;
   const auto sv = value.as_string_view();
@@ -474,9 +489,9 @@ inline auto Writer<MaxDepth, MaxOutput>::write_binary(BytesView value) -> bool {
   return write_blob_unaliased(sv);
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <auto Config, std::size_t MaxOutput>
 template <class Row>
-void Writer<MaxDepth, MaxOutput>::reserve_record_output(
+void Writer<Config, MaxOutput>::reserve_record_output(
     std::span<const Row> rows) {
   if (!this->ready() ||
       !::hosq::detail::record_encode::starts_with_long_text(rows))
@@ -490,8 +505,8 @@ void Writer<MaxDepth, MaxOutput>::reserve_record_output(
                                                            14);
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::align(BitWidth bw) -> bool {
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::align(BitWidth bw) -> bool {
   const std::size_t w = detail::byte_width(bw);
   const std::size_t pad = (~this->output_.size() + 1) & (w - 1);
   if (pad == 0) return true;
@@ -500,15 +515,15 @@ inline auto Writer<MaxDepth, MaxOutput>::align(BitWidth bw) -> bool {
   return true;
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::write_le(std::uint64_t v, BitWidth bw)
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::write_le(std::uint64_t v, BitWidth bw)
     -> bool {
   return this->integer_bytes(v, static_cast<unsigned>(detail::byte_width(bw)),
                              true);
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::write_any(const Value& val, BitWidth bw)
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::write_any(const Value& val, BitWidth bw)
     -> bool {
   if (val.type == FType::Float) {
     const auto d = std::bit_cast<double>(val.u);
@@ -526,9 +541,9 @@ inline auto Writer<MaxDepth, MaxOutput>::write_any(const Value& val, BitWidth bw
   return write_le(rel, bw);
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-constexpr auto Writer<MaxDepth, MaxOutput>::hash_key(
-    std::string_view sv) noexcept -> std::size_t {
+template <auto Config, std::size_t MaxOutput>
+constexpr auto Writer<Config, MaxOutput>::hash_key(std::string_view sv) noexcept
+    -> std::size_t {
   std::size_t h = 1469598103934665603ULL;
   for (unsigned char c : sv) {
     h ^= c;
@@ -537,10 +552,10 @@ constexpr auto Writer<MaxDepth, MaxOutput>::hash_key(
   return h;
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <auto Config, std::size_t MaxOutput>
 template <class F>
-HOSQ_ALWAYS_INLINE void Writer<MaxDepth, MaxOutput>::with_bit_width(BitWidth bw,
-                                                                    F&& f) {
+HOSQ_ALWAYS_INLINE void Writer<Config, MaxOutput>::with_bit_width(BitWidth bw,
+                                                                  F&& f) {
   switch (bw) {
     case BitWidth::W8:
       return std::forward<F>(f).template operator()<BitWidth::W8>();
@@ -553,9 +568,9 @@ HOSQ_ALWAYS_INLINE void Writer<MaxDepth, MaxOutput>::with_bit_width(BitWidth bw,
   }
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline void Writer<MaxDepth, MaxOutput>::store_le_raw(char* dst, std::uint64_t v,
-                                                      std::size_t w) noexcept {
+template <auto Config, std::size_t MaxOutput>
+inline void Writer<Config, MaxOutput>::store_le_raw(char* dst, std::uint64_t v,
+                                                    std::size_t w) noexcept {
   if constexpr (std::endian::native == std::endian::little) {
     std::memcpy(dst, &v, w);
   } else {
@@ -563,12 +578,12 @@ inline void Writer<MaxDepth, MaxOutput>::store_le_raw(char* dst, std::uint64_t v
   }
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline void Writer<MaxDepth, MaxOutput>::write_any_raw(char* dst,
-                                                       std::size_t cur_offset,
-                                                       const Value& val,
-                                                       BitWidth bw,
-                                                       std::size_t w) noexcept {
+template <auto Config, std::size_t MaxOutput>
+inline void Writer<Config, MaxOutput>::write_any_raw(char* dst,
+                                                     std::size_t cur_offset,
+                                                     const Value& val,
+                                                     BitWidth bw,
+                                                     std::size_t w) noexcept {
   if (val.type == FType::Float) {
     const auto d = std::bit_cast<double>(val.u);
     if (bw == BitWidth::W32) {
@@ -586,10 +601,10 @@ inline void Writer<MaxDepth, MaxOutput>::write_any_raw(char* dst,
   store_le_raw(dst, cur_offset - val.u, w);
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
+template <auto Config, std::size_t MaxOutput>
 template <class Fn>
-HOSQ_ALWAYS_INLINE void Writer<MaxDepth, MaxOutput>::append_raw(
-    std::size_t total, Fn&& fn) {
+HOSQ_ALWAYS_INLINE void Writer<Config, MaxOutput>::append_raw(std::size_t total,
+                                                              Fn&& fn) {
   const std::size_t old_size = this->output_.size();
 #if defined(__cpp_lib_string_resize_and_overwrite)
   this->output_.resize_and_overwrite(
@@ -605,8 +620,8 @@ HOSQ_ALWAYS_INLINE void Writer<MaxDepth, MaxOutput>::append_raw(
 
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     ((defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE)
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::write_string_value_fused(
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::write_string_value_fused(
     std::string_view sv) -> bool {
   const BitWidth bw = detail::width_u(sv.size());
   const std::size_t w = detail::byte_width(bw);
@@ -626,7 +641,9 @@ inline auto Writer<MaxDepth, MaxOutput>::write_string_value_fused(
         dst += w;
         if (!sv.empty()) {
           constexpr std::size_t kFusedMin = 64;
-          if (sv.size() >= kFusedMin) {
+          if (!options.check_utf8) {
+            std::memcpy(dst, sv.data(), sv.size());
+          } else if (sv.size() >= kFusedMin) {
             valid = ::hosq::detail::copy_valid_long_binary_utf8(sv, dst);
           } else {
             valid = ::hosq::detail::valid_binary_owned_utf8(sv);
@@ -646,8 +663,8 @@ inline auto Writer<MaxDepth, MaxOutput>::write_string_value_fused(
 }
 #endif
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::write_string_unaliased(
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::write_string_unaliased(
     std::string_view sv) -> bool {
   if (depth_ != 0 && frames_[depth_ - 1].map && frames_[depth_ - 1].key) {
     if (sv.find('\0') != std::string_view::npos)
@@ -692,9 +709,9 @@ inline auto Writer<MaxDepth, MaxOutput>::write_string_unaliased(
   return after_value();
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::write_blob_unaliased(
-    std::string_view sv) -> bool {
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::write_blob_unaliased(std::string_view sv)
+    -> bool {
   const BitWidth bw = detail::width_u(sv.size());
   if (!align(bw) || !write_le(sv.size(), bw)) return false;
   const std::size_t start = this->output_.size();
@@ -703,13 +720,13 @@ inline auto Writer<MaxDepth, MaxOutput>::write_blob_unaliased(
   return after_value();
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline void Writer<MaxDepth, MaxOutput>::push_value(Value v) {
+template <auto Config, std::size_t MaxOutput>
+inline void Writer<Config, MaxOutput>::push_value(Value v) {
   stack_.push_back(v);
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::before_value() -> bool {
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::before_value() -> bool {
   if (depth_ == 0 && root_)
     return this->fail(ErrorCode::invalid_state,
                       "FlexBuffers root already written");
@@ -718,8 +735,8 @@ inline auto Writer<MaxDepth, MaxOutput>::before_value() -> bool {
   return true;
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::after_value() -> bool {
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::after_value() -> bool {
   if (depth_ == 0) {
     root_ = true;
     return true;
@@ -729,8 +746,8 @@ inline auto Writer<MaxDepth, MaxOutput>::after_value() -> bool {
   return true;
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::create_vector(
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::create_vector(
     std::size_t start, std::size_t len, std::size_t step, bool typed, bool fixed,
     const Value* keys, Value& out) -> bool {
   const std::size_t base_size = this->output_.size();
@@ -793,8 +810,8 @@ inline auto Writer<MaxDepth, MaxOutput>::create_vector(
   return true;
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline void Writer<MaxDepth, MaxOutput>::write_structure(TokenType type) {
+template <auto Config, std::size_t MaxOutput>
+inline void Writer<Config, MaxOutput>::write_structure(TokenType type) {
   if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
     if (depth_ >= MaxDepth) {
       this->fail(ErrorCode::depth_limit_exceeded, "FlexBuffers writer depth");
@@ -890,8 +907,8 @@ inline void Writer<MaxDepth, MaxOutput>::write_structure(TokenType type) {
   this->fail(ErrorCode::invalid_token, "unexpected FlexBuffers writer token");
 }
 
-template <std::size_t MaxDepth, std::size_t MaxOutput>
-inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
+template <auto Config, std::size_t MaxOutput>
+inline auto Writer<Config, MaxOutput>::write_dom(DomView dom) -> bool {
   if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max()) {
     return ::hosq::detail::encode_dom_node(dom, *this);
   }
@@ -1083,7 +1100,7 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
 
 namespace hosq {
 
-template <std::size_t D, std::size_t O>
+template <auto D, std::size_t O>
 template <StringLiteral Name>
 HOSQ_ALWAYS_INLINE auto WriterTraits<flexbuffers::Writer<D, O>>::write_key(
     flexbuffers::Writer<D, O>& writer) -> bool {
@@ -1092,7 +1109,7 @@ HOSQ_ALWAYS_INLINE auto WriterTraits<flexbuffers::Writer<D, O>>::write_key(
 
 namespace ext {
 
-template <std::size_t D, std::size_t O>
+template <auto D, std::size_t O>
 auto EncodeDom<flexbuffers::Writer<D, O>>::operator()(
     DomView dom, flexbuffers::Writer<D, O>& writer) const -> bool {
   return writer.write_dom(dom);

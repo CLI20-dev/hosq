@@ -89,7 +89,7 @@ TEST(JsonDomReuse, RejectsEquivalentKeysInOtherwiseMatchingObject) {
 }
 
 TEST(JsonDomReuse, ChangingSingleKeysKeepTheirSpellingAndScope) {
-  using Checked = json::CheckedReader<json::SimpleReader>;
+  using Checked = json::detail::DuplicateCheckingReader<json::SimpleReader>;
   for (const auto* row :
        {R"({"ix":1})", R"({"":2})", R"({"abcdefghijklm":3})", R"({"語":"字"})",
         R"({"\u0069d":4})", R"({"a":2,"b":3})", R"({"x":1,"\u0078":2})"}) {
@@ -128,9 +128,9 @@ TEST(JsonDomReuse, OrderedScalarWidthAndFallback) {
          {R"("end":2)", R"("alt":"語\n")", R"("a":[42])", R"("k\u0031":3)"}) {
       auto input = prefix + last + "}]";
       Dom doc, reference;
-      auto expected =
-          hosq::detail::parse_value<json::CheckedReader<json::SimpleReader>>(
-              reference, input);
+      auto expected = hosq::detail::parse_value<
+          json::detail::DuplicateCheckingReader<json::SimpleReader>>(reference,
+                                                                     input);
       auto err =
           hosq::detail::parse_value<StrictReader>(doc, std::string_view(input));
       ASSERT_EQ(err.code, expected.code);

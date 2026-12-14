@@ -67,6 +67,9 @@ class DocumentStorage {
   [[nodiscard]] auto input() const noexcept -> std::span<char> { return input_; }
 
   DocumentStorage() = default;
+
+  explicit DocumentStorage(std::span<std::byte> scratch)
+      : arena_(scratch.data(), scratch.size()) {}
   DocumentStorage(const DocumentStorage&) = delete;
   DocumentStorage(DocumentStorage&&) = delete;
   auto operator=(const DocumentStorage&) -> DocumentStorage& = delete;

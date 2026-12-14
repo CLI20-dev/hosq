@@ -14,7 +14,7 @@
 
 namespace hosq::json {
 
-template <std::size_t, bool>
+template <std::size_t, bool, bool>
 class CompactWriter;
 
 }
@@ -321,7 +321,7 @@ class TokenWriter {
   }
 
  private:
-  template <std::size_t, bool>
+  template <std::size_t, bool, bool>
   friend class ::hosq::json::CompactWriter;
   std::string& output_;
 

@@ -43,25 +43,27 @@ auto root = tree.view();
 Use `hosq::Document<> doc(128);` to reserve space for 128 nodes, counting object
 keys and containers. The reservation can grow. `doc.view()` returns an empty
 view before parsing or after reset. Views of a published DOM stay valid when
-ownership moves to another document. Existing field types retain their
-conversion rules. The default string and dynamic array now expose views.
+ownership moves to another document. Typed text and array fields expose views into document storage.
 
-## Choose field storage
+## Field storage and lifetime
 
 | Schema | Field storage | Lifetime |
 | --- | --- | --- |
 | `types::String` | `std::string_view` | Decoded UTF-8 in the document |
 | `types::Array<E>` | `std::span<const E::storage_type>` | Contiguous elements in the document |
-| `types::OwnedString` | `std::string` | Independent |
-| `types::Vector<E>` | `std::vector<E::storage_type>` | Owns the sequence |
-| `types::Array<E, N>` | `std::array<E::storage_type, N>` | Exactly N elements |
-| `types::Vector<E, types::reserve<N>>` | Vector with an initial reservation | Owns the sequence |
-| `types::Vector<E, types::inline_capacity<N>>` | Small vector | Owns the sequence |
 | `types::Dom` | Mutable DOM field | Independent subtree |
 
-A vector owns its elements. Those elements may still contain views. To take
-a whole value out of the document use owning fields throughout, or explicitly
-copy the data you need. A copied `hosq::Dom` is independent. Moving out a DOM
+Move the document to transfer its views and backing storage together.
+Copying a view leaves its lifetime unchanged. Copy the text or elements you
+need before resetting the document. A shallow copy of an array of records
+can still contain views into the original document.
+
+The document stores the input once. Plain text can refer directly to those
+bytes. Decoded text and array elements can use the document arena. Some
+readers retain a temporary allocation when the final size becomes known
+only after decoding. A view does not guarantee zero heap allocation.
+
+A copied `hosq::Dom` is independent. Moving out a DOM
 can preserve references to the wire. Compact the DOM before moving it out
 if its backing bytes will disappear.
 
@@ -118,8 +120,8 @@ lengths, including embedded zeroes.
 ## Compare costs
 
 The [format benchmarks](benchmarks/index.html#summary) time a fresh document,
-including input copy, padding, parsing and destruction. Typed benchmark models
-use owning strings and vectors.
+including input copy, padding, parsing and destruction. HOSQ typed benchmarks
+use document-backed strings and spans.
 
 For [JSON DOM reads](benchmarks/index.html#lifecycle), choose the measurement
 that matches where your bytes come from.

@@ -31,6 +31,9 @@ struct ReaderOptions {
   InputPadding padding = InputPadding::none;
   WhitespaceMode whitespace = WhitespaceMode::Auto;
   FrameStorage frames = FrameStorage::dynamic;
+  // Disable only when the caller guarantees the input encoding.
+  // Escapes, surrogate pairs and control characters still follow JSON syntax.
+  bool check_utf8 = true;
 };
 
 namespace detail {

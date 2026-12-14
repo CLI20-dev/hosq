@@ -2,9 +2,13 @@
 
 #include <concepts>
 #include <cstddef>
+#include <span>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "hosq/detail/as_tuple.hh"
 #include "hosq/fwd.hh"
@@ -16,6 +20,17 @@ inline constexpr bool is_specialization_v = false;
 
 template <template <class...> class Template, class... Args>
 inline constexpr bool is_specialization_v<Template<Args...>, Template> = true;
+
+// Contiguous storage understood by the direct document writers.
+template <class T>
+inline constexpr bool is_writer_sequence_v = is_specialization_v<T, std::vector>;
+
+template <class T>
+inline constexpr bool is_writer_sequence_v<std::span<const T>> = true;
+
+template <class T>
+concept WriterText =
+    std::same_as<T, std::string> || std::same_as<T, std::string_view>;
 
 template <class T>
 concept Number = (std::integral<std::remove_cvref_t<T>> &&

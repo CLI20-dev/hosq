@@ -13,7 +13,8 @@ from statistics import geometric_mean, median
 from html import escape
 from pathlib import Path
 
-from report import JSON_DOCUMENTS, REFERENCES, UNITS, labels_for, supported
+from report import (DOM_PEERS, DOM_TRUSTED, JSON_DOCUMENTS, REFERENCES, UNITS,
+                    include_column, labels_for, supported)
 
 BENCH = Path(__file__).resolve().parent
 INPUTS = Path(os.environ.get("HOSQ_BENCH_READ_DIR", BENCH.parent / "build/read"))
@@ -44,7 +45,13 @@ FORMATS = {"json": "JSON", "toml": "TOML", "yaml": "YAML", "msgpack": "MessagePa
            "cbor": "CBOR", "bson": "BSON", "flexbuffers": "FlexBuffers"}
 NAMES = {"hosq": "HOSQ typed", "hosq-dom": "HOSQ DOM", "glaze": "Glaze typed",
          "glaze-generic": "Glaze generic", "reference": "Per-format library", "yyjson": "yyjson",
-         "yyjson-typed": "yyjson + C++"}
+         "yyjson-typed": "yyjson + C++", "hosq-trusted": "HOSQ typed · UTF-8 off",
+         "hosq-dom-trusted": "HOSQ DOM · UTF-8 off",
+         "hosq-write-trusted": "HOSQ typed · UTF-8 off",
+         "hosq-dom-write-trusted": "HOSQ DOM · UTF-8 off",
+         "libbson-utf8": "libbson + UTF-8"}
+CONTROLS = {"hosq-trusted", "hosq-dom-trusted", "libbson-utf8",
+            "hosq-write-trusted", "hosq-dom-write-trusted"}
 READ_TYPES = {"hosq": "HosqDocument", "hosq-dom": "hosq::Dom", "glaze": "GlazeDocument",
               "glaze-generic": "glz::generic_u64", "yyjson": "yyjson_doc"}
 WRITE_TYPES = {**READ_TYPES, "hosq": "HosqDoc", "glaze": "PlainDoc", "reference": "PlainDoc"}
@@ -122,6 +129,37 @@ def page(title, body, outline, case=None, op=None):
 '''
 
 
+def comparison(fmt, op, pair):
+    """Select by policy before looking at any time. Shared by both tables."""
+    subject = "hosq" if pair == "typed" else "hosq-dom"
+    library = "yyjson" if fmt == "json" else REFERENCES[fmt]
+    peer = {"native": library, "typed": "glaze", "generic": "glaze-generic", "internal": "hosq"}[pair]
+    policy = ""
+    if pair == "native" and op == "read":
+        peer = DOM_PEERS[fmt]
+        if fmt in DOM_TRUSTED:
+            subject = "hosq-dom-trusted"
+        policy = "Trusted UTF-8" if fmt in DOM_TRUSTED else "Both on"
+    elif pair == "native":
+        # Neither partial checking nor rewriting malformed bytes has a
+        # matching HOSQ switch. Keep those controls explicitly separate.
+        if fmt in ("json", "toml"):
+            policy = "UTF-8 differs"
+        else:
+            subject = "hosq-dom-write-trusted"
+            policy = "Trusted UTF-8"
+    elif pair in ("typed", "generic") and supported(fmt, peer):
+        if op == "write":
+            subject += "-write-trusted"
+            policy = "Trusted UTF-8"
+        elif fmt == "json":
+            policy = "Both on"
+        else:
+            subject += "-trusted"
+            policy = "Trusted UTF-8"
+    return dict(source=subject, peer=peer, policy=policy)
+
+
 def overview(times):
     rows = []
     for fmt, name in FORMATS.items():
@@ -132,13 +170,15 @@ def overview(times):
         for cases, label in groups:
             inputs = [c for c in cases if fmt in formats_for(c)]
             cells = []
-            for subject, peer in (("hosq", "glaze"), ("hosq-dom", "glaze-generic"), ("hosq-dom", reference)):
+            for pair in ("typed", "generic", "native"):
                 for op in ("read", "write"):
                     values = [times[f"{case}/{op}/{fmt}"] for case in inputs]
+                    pair_info = comparison(fmt, op, pair)
+                    source, peer = pair_info["source"], pair_info["peer"]
                     if peer not in values[0]:
                         cells.append("<td>—</td>")
                         continue
-                    ratio = geometric_mean(row[peer] / row[subject] for row in values)
+                    ratio = geometric_mean(row[peer] / row[source] for row in values)
                     cells.append(f"<td>{ratio:.2f}×</td>")
             view = " *" if fmt in ("bson", "flexbuffers") else ""
             rows.append(f'<tr><th scope="row">{label}<small>{len(inputs)} cases</small></th>'
@@ -250,6 +290,104 @@ def json_lifecycle_study():
 <p class="matrix-note">Separate experiment on 2026-12-14 · Apple M3 Max · Nix Clang 21.1.8 · C++23 -O3 · JSON JIT off · yyjson 0.12.0 · simdjson DOM 5.0.2. We checked decoded output and key order outside timing, then randomized reader order across seven seeds and two link orders (11 + 12 rounds per seed). The 161 measurements per cell exclude later traversal. Ownership and cache conditions vary across setups, so subtracting rows does not isolate copy time. <a href="{source}" download>Download elapsed times ↓</a></p>'''
 
 
+def dom_utf8_study(times):
+    """Keep fresh DOM construction in both HOSQ series."""
+    def row(fmt, case, title):
+        values = times[f"{case}/read/{fmt}"]
+        on, off, ref = (values[k] for k in ("hosq-dom", "hosq-dom-trusted", REFERENCES[fmt]))
+        cells = "".join(f"<td>{t:.{4 if t < 1 else 2}f}</td>" for t in (on, off, ref))
+        return (f'<tr><th scope="row">{title}</th>{cells}'
+                f'<td>{ref / on:.2f}×</td><td>{ref / off:.2f}×</td></tr>')
+
+    def table(label, rows):
+        return f'''<div class="table-scroll" tabindex="0" role="region" aria-label="{label} DOM reads">
+<table class="utf8-times"><thead><tr><th scope="col">{label}</th><th scope="col">HOSQ on</th>
+<th scope="col">HOSQ off</th><th scope="col">Library</th><th scope="col">Library / on</th>
+<th scope="col">Library / off</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'''
+
+    formats = [f for f in FORMATS if f in DOM_TRUSTED]
+    preview = table("long-unicode", [row(f, "long-unicode", FORMATS[f]) for f in formats])
+    details = []
+    for fmt in formats:
+        rows = [row(fmt, case, case) for case in (*SCHEMAS, *PROFILES)]
+        details.append(f'<details class="utf8-format"><summary>{FORMATS[fmt]} · {REFERENCES[fmt]} · all workloads</summary>'
+                       f'{table("Workload", rows)}</details>')
+    bson = times["long-unicode/read/bson"]
+    return f'''<h2 id="dom-utf8">UTF-8 validation in DOM reads</h2>
+<p>The main table matches text checks by library. JSON (yyjson) and TOML (toml++) check both keys and values. The four columns below assume valid UTF-8. HOSQ still copies input, builds a fresh DOM and releases it. The table uses the off column for those comparisons. Times are median CPU µs per document. Above 1× favors HOSQ.</p>
+{preview}
+<p>MessagePack uses msgpack-cxx to unpack a tree. FlexBuffers uses FlatBuffers to verify the buffer and return a borrowed root. Turning off text validation still leaves HOSQ with the cost of owning the buffer and building nodes.</p>
+{"".join(details)}
+<p><strong>BSON *</strong> · libbson 1.30.3 rejected malformed keys but accepted malformed nested values. The matched adapter adds a timed walk with <code>bson_utf8_validate</code> over string values after structural validation. This costs an extra traversal. For <code>long-unicode</code> the standard borrowed view takes {bson["libbson"]:.2f} µs, the checked view {bson["libbson-utf8"]:.2f} µs and the owned HOSQ DOM {bson["hosq-dom"]:.2f} µs. Each workload lists both libbson times.</p>
+<p>In a separate <a href="data/dom-utf8-probes.csv" download>text check</a>, the four libraries above accepted all 42 modified inputs per format. yyjson and toml++ rejected them. Glaze generic rejected them in JSON and accepted them in TOML, YAML, MessagePack and CBOR. The generic comparison follows those results. Default HOSQ rejected all 42 per format. HOSQ with validation off accepted them. We changed one byte to <code>0xff</code> at the beginning, middle or end of a name or dictionary key across seven seeds. Timings use only valid inputs.</p>'''
+
+
+def utf8_study(times):
+    """Use the main CPU medians for both settings and the shared Glaze series."""
+    formats = [f for f in FORMATS if supported(f, "hosq-trusted")]
+    cases = [*SCHEMAS, *PROFILES]
+    results = {}
+    for fmt in formats:
+        for case in cases:
+            row = times[f"{case}/read/{fmt}"]
+            on, off = row["hosq"], row["hosq-trusted"]
+            results[fmt, case] = on, off, row["glaze"], 100 * (off / on - 1)
+
+    def table(title, label, entries):
+        rows = []
+        for name, (on, off, glaze, change) in entries:
+            cells = "".join(f"<td>{t:.{4 if t < 1 else 2}f}</td>" for t in (on, off, glaze))
+            rows.append(f'<tr><th scope="row">{name}</th>{cells}<td>{change:+.2f}%</td></tr>')
+        return f'''<div class="table-scroll" tabindex="0" role="region" aria-label="{title}">
+<table class="utf8-times"><thead><tr><th scope="col">{label}</th><th scope="col">HOSQ on</th><th scope="col">HOSQ off</th>
+<th scope="col">Glaze</th><th scope="col">Off vs on</th></tr></thead>
+<tbody>{"".join(rows)}</tbody></table></div>'''
+
+    preview = table("Long Unicode text", "Format",
+                    [(FORMATS[f], results[f, "long-unicode"]) for f in formats])
+    full = []
+    for fmt in formats:
+        grid = table(FORMATS[fmt], "Workload", [(case, results[fmt, case]) for case in cases])
+        full.append(f'<details class="utf8-format"><summary>{FORMATS[fmt]} · all {len(cases)} workloads</summary>{grid}</details>')
+    return f'''<h2 id="utf8">UTF-8 validation in typed reads</h2>
+<p>Both JSON readers check text. For TOML, YAML, MessagePack, CBOR and BSON, the comparison uses valid input, HOSQ <code>disable&lt;check_utf8&gt;</code> and Glaze’s standard reader. FlexBuffers has no Glaze adapter. The tables below measure the cost of HOSQ validation separately.</p>
+<details class="utf8-format"><summary>How we checked the validation policies</summary>
+<p>We changed one byte to <code>0xff</code> at the start, middle or end of a text value and a dictionary key across seven seeds in a separate Glaze 9.1.0 check on 2026-12-15. HOSQ defaults rejected all 42 probes per format. Glaze 9.1.0 rejected 42 in JSON and zero in each of the other five formats. These probes cover the <code>long-unicode</code> value and <code>translation-map</code> key paths only. The readers can still differ on other errors, duplicate keys and how they store results. The earlier <a href="data/typed-utf8-2026-12-15.csv.gz" download>three-format elapsed-time study</a> used the previous string and vector model with a separate timer and contributes no samples to this table. Keep validation enabled for untrusted input.</p></details>
+<p><strong>Long Unicode strings</strong> · <code>long-unicode</code> · median CPU µs per document. A negative change means less time with the HOSQ check off. Percentages use unrounded medians.</p>
+{preview}
+{"".join(full)}
+<p><a href="index.html?op=read&amp;pair=typed#formats">Open typed reads →</a> · <a href="../api.html#utf8">Configure the reader</a> · <a href="data/utf8-probes.csv" download>Probe results ↓</a> · <a href="data/samples.csv.gz" download>CPU samples ↓</a></p>'''
+
+
+def writer_study(times):
+    def grid(pair, title):
+        rows = []
+        for fmt, name in FORMATS.items():
+            choice = comparison(fmt, "write", pair)
+            peer, source = choice["peer"], choice["source"]
+            row = times[f"long-unicode/write/{fmt}"]
+            if peer not in row:
+                continue
+            default = row[source.removesuffix("-write-trusted")]
+            off = row[source]
+            rows.append(f'<tr><th scope="row">{name}</th><td>{default:.2f}</td><td>{off:.2f}</td>'
+                        f'<td>{row[peer]:.2f}</td><td>{(off/default-1):+.1%}</td>'
+                        f'<td>{row[peer]/off:.2f}×</td></tr>')
+        return f'''<div class="table-scroll" tabindex="0" role="region" aria-label="{title} writes">
+<table class="utf8-times"><thead><tr><th scope="col">{title}</th><th scope="col">HOSQ default</th>
+<th scope="col">HOSQ off</th><th scope="col">Glaze</th><th scope="col">Change</th>
+<th scope="col">Glaze / off</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'''
+    return f'''<h2 id="writer-utf8">UTF-8 validation in writes</h2>
+<p>Glaze 9.1.0 preserved <code>0xff</code> in all 264 <a href="data/writer-utf8-probes.csv" download>invalid text probes</a>. We tested keys and values at three positions in 5- and 4,096-byte strings, with and without a quote, across six typed and five generic adapters. Only valid text enters timings. Both Glaze comparisons select <code>Writer&lt;disable&lt;check_utf8&gt;&gt;</code> for HOSQ, including JSON.</p>
+<p><strong>long-unicode</strong> · median CPU µs per document. Change compares HOSQ off with its default. Negative means less time. Both writers start with prepared data and allocate a fresh output buffer.</p>
+{grid("typed", "Typed")}
+<details class="utf8-format"><summary>DOM vs Glaze generic</summary>
+<p>HOSQ can already emit validated DOM strings without another check. Small changes between builds also reflect code layout and timing variation.</p>
+{grid("generic", "DOM")}</details>
+<p><strong>DOM vs format libraries.</strong> In a <a href="data/library-write-probes.csv" download>separate check on profile values</a>, rapidyaml, msgpack-cxx, libcbor, libbson and FlatBuffers each preserved the malformed byte in 12/12 probes. These columns select trusted HOSQ output. The probe covers profile values only. The document workloads can start from trees or views instead of records.</p>
+<p><strong>UTF-8 differs.</strong> The yyjson writer preserved the byte in plain strings but not in the quoted cases. We prepared its test DOM with invalid Unicode allowed for this probe only. toml++ escaped a malformed byte as <code>\u00FF</code>. The JSON and TOML library columns show default writer timings for context. Neither is a validation-matched comparison. <a href="../api.html#writer-utf8">Configure the writer →</a></p>'''
+
+
 def catalog(conditions, seeds, reps, min_time, rows, input_study):
     times = {}
     for r in rows:
@@ -257,6 +395,9 @@ def catalog(conditions, seeds, reps, min_time, rows, input_study):
             key = f'{r["case"]}/{r["operation"].removesuffix("-fresh")}/{r["format"]}'
             times.setdefault(key, {})[r["library"]] = float(r["median_cpu_us"])
     matrix = json.dumps(dict(formats=FORMATS, references=REFERENCES, names=NAMES, times=times,
+                             pairs={f"{op}/{pair}": {f: comparison(f, op, pair) for f in FORMATS}
+                                    for op in ("read", "write")
+                                    for pair in ("typed", "generic", "native", "internal")},
                              groups=[list(SCHEMAS), list(REAL_JSON), list(PROFILES)]),
                         separators=(",", ":")).replace("<", r"\u003c")
     entries = {}
@@ -274,7 +415,7 @@ def catalog(conditions, seeds, reps, min_time, rows, input_study):
 <a href="#json-inputs">Compare original files and shuffled JSON DOM reads →</a></p>
 <nav class="report-links" aria-label="Benchmark sections">
 <a href="#summary">Read &amp; write summary</a><a href="#cases">Workloads</a><a href="#method">Method</a><a href="#reproduce">Reproduce</a>
-<a href="#lifecycle">Fresh vs reused DOM</a><a href="#json-dom">JSON DOM studies</a><a href="data/samples.csv.gz" download>Raw samples ↓</a></nav>
+<a href="#dom-utf8">DOM UTF-8</a><a href="#utf8">Typed UTF-8</a><a href="#writer-utf8">Writer UTF-8</a><a href="#lifecycle">Fresh vs reused DOM</a><a href="#json-dom">JSON DOM studies</a><a href="data/samples.csv.gz" download>Raw samples ↓</a></nav>
 <section id="overview" aria-label="Benchmark comparison" hidden>
 <form id="controls" autocomplete="off">
 <fieldset><legend>Operation</legend>
@@ -294,7 +435,7 @@ def catalog(conditions, seeds, reps, min_time, rows, input_study):
 <div class="matrix-caption"><p id="interpret" aria-live="polite"></p>
 <div class="matrix-key"><span class="gain">Faster</span><span class="even">Within 1%</span><span class="loss">Slower</span></div></div>
 <div class="table-scroll" role="region" aria-label="All workloads by format" tabindex="0">
-<table id="matrix" aria-describedby="interpret"></table></div>
+<table id="matrix" aria-describedby="interpret caveat"></table></div>
 <p class="matrix-note" id="caveat"></p>
 <p class="matrix-note">Ratios use the geometric mean of per-workload ratios, with equal weight for each workload in a group. Counts show lower medians. Colors describe the observed times. Small differences can vary across runs. A dash means no measurement.</p>
 </section>
@@ -302,8 +443,11 @@ def catalog(conditions, seeds, reps, min_time, rows, input_study):
 <script src="compare.js" defer></script>
 {input_study}
 {json_lifecycle_study()}
+{dom_utf8_study(times)}
+{utf8_study(times)}
+{writer_study(times)}
 <h2 id="summary">Read and write summary</h2>
-<p>Each ratio is the geometric mean of competitor time divided by HOSQ time. Above 1× favors HOSQ. The JSON P0 subset contains the five document schemas and both geographic inputs. The full JSON row includes those seven plus the seven profiles.</p>
+<p>Reads match the observed UTF-8 policy of each peer. Both Glaze write comparisons use trusted UTF-8. Format-library writes select trusted HOSQ output except for JSON and TOML, where validation differs. Each ratio is the geometric mean of competitor time divided by HOSQ time. Above 1× favors HOSQ. The JSON P0 subset contains the five document schemas and both geographic inputs. The full JSON row includes those seven plus the seven profiles.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="Read and write ratios by format">
 <table class="summary-matrix">
 <thead><tr><th rowspan="2" scope="col">Format</th>
@@ -313,7 +457,7 @@ def catalog(conditions, seeds, reps, min_time, rows, input_study):
 <th rowspan="2" scope="col">Library</th></tr>
 <tr>{'<th scope="col">Read</th><th scope="col">Write</th>' * 3}</tr></thead>
 <tbody>{overview(times)}</tbody></table></div>
-<p class="matrix-note">* libbson and FlatBuffers read into borrowed views. Compare their costs with a full DOM only when either representation meets your needs. Dashes indicate unavailable adapters.</p>
+<p class="matrix-note">* libbson and FlatBuffers read into borrowed views. BSON reads include the additional value check described under <a href="#dom-utf8">DOM UTF-8</a>. Compare their costs with a full DOM only when either representation meets your needs. Dashes indicate unavailable adapters.</p>
 <h2 id="cases">Document schemas</h2>
 <p>These five synthetic workloads vary the document shape, field names, value types and size. Compare implementations within a row of one workload. Each result page includes its schema, a fixture excerpt and the timed operations.</p>
 <ul class="bench-cases">{"".join(entries[c] for c in SCHEMAS)}</ul>
@@ -328,9 +472,9 @@ def catalog(conditions, seeds, reps, min_time, rows, input_study):
 <p>These are steady-state, in-memory CPU times for one document. Each iteration uses a fresh result or output buffer. File I/O, fixture generation and subsequent application queries are outside the timed loop. Google Benchmark interleaves repetitions. The comparison is specific to these inputs and adapters.</p>
 <p>For each distinct wire input we take the median CPU time across repetitions, then the median across those inputs. Each result page also shows the distribution of per-input medians. Glaze 9.1.0 supports typed BSON. Generic BSON and both FlexBuffers adapters are unavailable in that version. The JSON comparison includes nlohmann/json and yyjson 0.12.0.</p>
 <h3 id="tradeoffs">What each reader builds</h3>
-<p>HOSQ typed and Glaze typed populate records. HOSQ DOM and Glaze generic build dynamic documents. The format libraries use their own representations. In particular, libbson and FlatBuffers validate borrowed bytes and return a view. A view can avoid building a tree. For writes, results depend on whether the adapter starts from records, a tree or a view. Open any workload for its exact contract.</p>
-<p>Each HOSQ read creates a fresh <code>Document&lt;T&gt;</code>. The timer includes copying the input, adding 64 zero bytes, parsing and destroying the document. The JSON DOM reader can use that padded storage directly. Later access to deferred values is outside timing. The DOM uses 16-byte nodes for containers, keys and scalar values. String bytes and spare capacity are additional. The JSON reader runs without JIT in this build. It preserves repeated members in order by default. Use <a href="../dom.html#node-capacity"><code>check_duplication</code></a> to reject duplicate keys. The CBOR and MessagePack DOM readers reject duplicate keys.</p>
-<p>With flags set to zero, <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.c">yyjson 0.12.0</a> copies the input, adds four zero bytes and allocates a separate value array. The timer includes <code>yyjson_doc_free</code>. Strings refer to the input copy. The typed adapters in this run built owning C++ strings and containers.</p>
+<p>Both typed readers start with the same bytes and destroy the result inside the timer. HOSQ copies input into a fresh <code>Document</code>. Its records expose <code>std::string_view</code> and <code>std::span</code>. Glaze reads the supplied input into records with <code>std::string</code> and <code>std::vector</code>. For <code>translation-map</code>, HOSQ builds a sequence of pairs and Glaze builds an ordered <code>std::map</code>. HOSQ DOM and Glaze generic build dynamic documents. The format libraries use their own representations. In particular, libbson and FlatBuffers validate borrowed bytes and return a view. A view can avoid building a tree. For writes, results depend on whether the adapter starts from records, a tree or a view. Open any workload for its exact contract.</p>
+<p>Each HOSQ read creates a fresh <code>Document&lt;T&gt;</code>. The timer includes copying the input, adding 64 zero bytes, parsing and destroying the document. The JSON DOM reader can use that padded storage directly. Later access to deferred values is outside timing. The DOM uses 16-byte nodes for containers, keys and scalar values. String bytes and spare capacity are additional. The JSON reader runs without JIT in this build. It preserves repeated members in order by default. Use <a href="../dom.html#node-capacity"><code>check_duplication</code></a> to reject duplicate keys. The default YAML, CBOR, MessagePack, BSON and FlexBuffers DOM readers also preserve repeated keys. TOML rejects redefinitions.</p>
+<p>With flags set to zero, <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.c">yyjson 0.12.0</a> copies the input, adds four zero bytes and allocates a separate value array. The timer includes <code>yyjson_doc_free</code>. Strings refer to the input copy.</p>
 <h2 id="json-dom">Separate JSON DOM studies</h2>
 <p>For a comparison with yyjson and simdjson, see the <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/json_dom/README.md">full-document results and methodology</a>. The archived comparison uses yyjson 0.5.1 and simdjson 5.0.2. The runner also supports separate fresh and reused parser runs.</p>
 <p>In a separate <a href="https://github.com/CLI20-dev/hosq/pull/49">Apple M3 Max experiment</a>, both HOSQ variants parsed the same 286-byte <code>service-config</code> document with a fixed reader and borrowed input. Times are nanoseconds per document. Lower is faster.</p>
@@ -351,7 +495,8 @@ def catalog(conditions, seeds, reps, min_time, rows, input_study):
 <li><a href="{REPO}/tree/dev/bench/compile_time">Compile-time measurements</a> for schema decoding.</li>
 <li><a href="{REPO}/tree/dev/bench/performance">Local benchmarks</a> for revision comparisons.</li>
 <li>Earlier results from <a href="{REPO}/blob/dev/docs/benchmarks/format-comparison-2026-12-07.md">the seven-format comparison</a> (<a href="format-comparison-2026-12-07.csv">CSV</a>) and <a href="{REPO}/blob/dev/docs/benchmarks/fast-reader-2026-11-30.md">the JSON reader study</a>.</li></ul>'''
-    return page("Format benchmarks", body, [("formats", "Overview"), ("json-inputs", "JSON layouts"), ("cases", "Workloads"),
+    return page("Format benchmarks", body, [("formats", "Overview"), ("json-inputs", "JSON layouts"),
+                ("dom-utf8", "DOM UTF-8"), ("utf8", "Typed UTF-8"), ("writer-utf8", "Writer UTF-8"), ("cases", "Workloads"),
                 ("method", "Method"), ("json-dom", "JSON DOM studies"),
                 ("reproduce", "Reproduce"), ("other", "Other benchmarks")])
 
@@ -477,11 +622,16 @@ def result(case, op, rows, conditions, sizes):
     if case == "translation-map":
         case_notes = "<p>Each dictionary key is a string. HOSQ stores key/value pairs in <code>hosq::MappingValue</code>, and the Glaze model uses <code>std::map&lt;std::string, std::string&gt;</code>. Read time includes constructing those containers.</p>"
     elif case == "station-window":
-        case_notes = "<p>The typed models own two integer vectors and one double vector. For CBOR, the Glaze writer exposes the same vector-backed data through a range that emits ordinary CBOR arrays.</p>"
+        case_notes = "<p>HOSQ exposes two integer spans and one double span. Glaze stores vectors. For CBOR, the Glaze writer exposes the same vector-backed data through a range that emits ordinary CBOR arrays.</p>"
     if case in REAL_JSON and op == "read":
         case_notes = (f'<p><strong>yyjson + C++</strong> includes parsing, copying all fields into the same '
                       f'owning C++ model as Glaze typed and freeing both results. The yyjson column measures '
                       f'only the immutable DOM, including its release. <a href="{REPO}/blob/dev/bench/workloads/yyjson_typed.hh">Extraction code</a></p>')
+    models["hosq-dom-trusted"] = models["hosq-dom"]
+    models["hosq-trusted"] = models["hosq"]
+    models["hosq-dom-write-trusted"] = models["hosq-dom"]
+    models["hosq-write-trusted"] = models["hosq"]
+    models["libbson-utf8"] = "BsonView"
     headers = []
     labels = labels_for(case, f"{op}-fresh")
     for label in labels:
@@ -495,7 +645,7 @@ def result(case, op, rows, conditions, sizes):
     peer = "write" if op == "read" else "read"
     table = []
     for fmt, name in formats_for(case).items():
-        fastest = min(value for (key, _), value in values.items() if key == fmt)
+        fastest = min(value for (key, lib), value in values.items() if key == fmt and lib not in CONTROLS)
         precision = time_precision(values, fmt)
         cells = []
         for label in labels:
@@ -505,7 +655,7 @@ def result(case, op, rows, conditions, sizes):
                 cells.append('<td aria-label="Unavailable">—</td>')
                 continue
             timing = f"{value:,.{precision}f}"
-            if value == fastest:
+            if label not in CONTROLS and value == fastest:
                 timing = f'<strong class="fastest">{timing}</strong>'
             library = f'<small>{library_name(lib)}</small>' if label == "reference" else ""
             if (op == "read" or schema) and label == "reference":
@@ -528,9 +678,18 @@ def result(case, op, rows, conditions, sizes):
                 "Writes serialize a prepared typed model or DOM and include output allocation and release.")
     routes = " ".join(f'<a href="{c}-{op}.html">{c}</a>' for c in CASES if c != case)
     basename = f"{case}-{op}"
-    layout_note = ""
+    layout_note = ('The <a href="index.html#writer-utf8">Glaze comparisons</a> use HOSQ UTF-8 off. '
+                   'Format-library writes select trusted HOSQ output except for JSON and TOML, '
+                   'where validation differs. Bold marks the lowest default time.')
     if op == "read":
-        layout_note = "The JSON input is compact with shuffled keys."
+        layout_note = ("The JSON input is compact with shuffled keys. "
+                       "HOSQ returns string views and read-only spans backed by the document. "
+                       "Glaze returns strings and vectors.")
+        if case not in REAL_JSON:
+            layout_note += (' <a href="index.html?pair=typed&amp;op=read#formats">Matched typed reads</a> '
+                            'use HOSQ typed for JSON and HOSQ typed · UTF-8 off for the other five Glaze formats. '
+                            'All HOSQ reads include the input copy and result destruction. The <a href="index.html#dom-utf8">DOM UTF-8 comparison</a> uses UTF-8 off for YAML, MessagePack, CBOR and FlexBuffers, and libbson + UTF-8 for BSON. Glaze generic follows the typed policy where supported. Bold marks the lowest default time. '
+                            '<a href="index.html#utf8">Validation policy</a>')
         if case in JSON_DOCUMENTS:
             layout_note += ' <a href="index.html#json-inputs">Compare the original file.</a>'
     body = f'''<nav class="case-links" aria-label="Benchmark navigation"><a href="index.html?op={op}#formats">All results</a><a href="{case}-{peer}.html">{peer.title()} this profile</a></nav>
@@ -604,7 +763,7 @@ def main():
         fields = reader.fieldnames
     expected = {(fmt, case, f"{op}-fresh", REFERENCES[fmt] if lib == "reference" else lib)
                 for case in CASES for fmt in formats_for(case) for op in ("read", "write")
-                for lib in labels_for(case, f"{op}-fresh") if not lib.startswith("yyjson") or supported(fmt, lib)}
+                for lib in labels_for(case, f"{op}-fresh") if include_column(fmt, lib)}
     keys = {(r["format"], r["case"], r["operation"], r["library"]) for r in rows}
     if keys != expected or len(keys) != len(rows) or set(CASES) != {p.parent.name for p in (INPUTS / "json").glob("*/input.json")}:
         raise ValueError("Case or implementation coverage differs from the benchmark suite")
