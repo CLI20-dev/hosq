@@ -474,12 +474,21 @@ struct PreserveDomKeys {
   static constexpr bool insert(const DomData&, std::uint32_t) { return true; }
 };
 
-template <class Keys, class R, class Scalar>
+template <class Keys, bool Fixed = false, class R, class Scalar>
 auto append_dom_tree(DomData& data, R& reader, typename R::state_type& state,
                      std::size_t depth, std::size_t max_depth, Scalar& scalar)
     -> bool {
   if (reader_error(reader, state)) return false;
   const auto tok = reader.current_token(state);
+  if constexpr (Fixed) {
+    if (data.nodes.size() == data.nodes.capacity()) {
+      report_reader_error(reader, state,
+                          {.code = ErrorCode::output_too_large,
+                           .offset = tok.offset,
+                           .detail = "DOM node capacity exceeded"});
+      return false;
+    }
+  }
   if (tok.type == TokenType::Scalar) {
     if (!scalar()) return false;
     if (depth == 0) data.nodes[0].next_sibling = kDomNullIdx;
@@ -510,10 +519,13 @@ auto append_dom_tree(DomData& data, R& reader, typename R::state_type& state,
 
   // Scalars are leaves and need no recursive container frame.
   auto append_child = [&]() -> bool {
-    if (reader_error(reader, state)) return false;
-    if (reader.current_token(state).type == TokenType::Scalar) return scalar();
-    return append_dom_tree<Keys>(data, reader, state, depth + 1, max_depth,
-                                 scalar);
+    // Fixed output checks the slot before every key, scalar and container.
+    if constexpr (!Fixed) {
+      if (reader_error(reader, state)) return false;
+      if (reader.current_token(state).type == TokenType::Scalar) return scalar();
+    }
+    return append_dom_tree<Keys, Fixed>(data, reader, state, depth + 1,
+                                        max_depth, scalar);
   };
   if (is_object) {
     Keys keys;

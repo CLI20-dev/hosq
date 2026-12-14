@@ -717,6 +717,23 @@ struct DecodeDom<
                              StorageMode, Jit>;
   static auto borrow(Dom& dom, std::span<char> input) -> bool;
 
+  static auto borrow_fixed(::hosq::detail::DomData& data, std::span<char> input)
+      -> Error
+    requires(StorageMode == FrameStorage::fixed && !CheckDuplication)
+  {
+    if (input.empty())
+      return {ErrorCode::unexpected_eof, 0, "expected JSON value"};
+    if (input.size() > std::numeric_limits<std::uint32_t>::max())
+      return {ErrorCode::input_too_large, 0, "static DOM input too large"};
+    if (borrow_direct<false, true>(data, input)) return Error::ok();
+    BoundedReader reader;
+    typename BoundedReader::state_type state{};
+    if (borrow_tokens<true>(data, input, reader, state)) return Error::ok();
+    if (auto error = reader.error(state)) return error;
+    return {ErrorCode::invalid_escape, reader.current_token(state).offset,
+            "invalid JSON string body"};
+  }
+
   using DocumentReader =
       json::FastReader<MaxDepth, json::InputPadding::zero_padded_8, Mode,
                        StorageMode, Jit>;
@@ -732,6 +749,15 @@ struct DecodeDom<
   }
 
  private:
+  template <bool Prepared, bool Fixed>
+  static auto borrow_direct(::hosq::detail::DomData& data, std::span<char> input)
+      -> bool;
+
+  template <bool Fixed>
+  static auto borrow_tokens(::hosq::detail::DomData& data, std::span<char> input,
+                            BoundedReader& reader,
+                            typename BoundedReader::state_type& state) -> bool;
+
   template <bool Prepared = false>
   static auto borrow_into(::hosq::detail::DomData& data, std::span<char> input)
       -> bool;
@@ -4110,7 +4136,8 @@ struct RecordCursor {
   std::uint32_t last;
 };
 
-template <class Reader, bool Bounded = false, bool CheckDuplication = false>
+template <class Reader, bool Bounded = false, bool CheckDuplication = false,
+          bool Fixed = false>
 struct DirectJsonDomParser {
   using Node = ::hosq::detail::DomNode;
   static constexpr std::uint32_t kNone = ::hosq::detail::kDomNullIdx;
@@ -4143,6 +4170,7 @@ struct DirectJsonDomParser {
 
   [[gnu::noinline]] auto grow_nodes_slab(std::uint32_t node_count_local)
       -> NodeSlab {
+    static_assert(!Fixed, "fixed DOMs cannot grow the node slab");
     data->nodes.set_size_unchecked(node_count_local);
     data->nodes.grow(static_cast<std::size_t>(node_count_local) + 2);
     Node* nodes = data->nodes.data();
@@ -7075,9 +7103,13 @@ struct DirectJsonDomParser {
         // The root reservation guarantees at least one slot. An object
         // needs a second slot for the value following its key.
         if (node_count_local >= capacity - (Object ? 1u : 0u)) [[unlikely]] {
-          const auto slab = grow_nodes_slab(node_count_local);
-          nodes = slab.nodes;
-          capacity = slab.capacity;
+          if constexpr (Fixed) {
+            return Step::Invalid;
+          } else {
+            const auto slab = grow_nodes_slab(node_count_local);
+            nodes = slab.nodes;
+            capacity = slab.capacity;
+          }
         }
         if constexpr (Object) {
           if (!parse_key()) return Step::Invalid;
@@ -7141,9 +7173,13 @@ struct DirectJsonDomParser {
               cur = skip(p + 1);
               for (;;) {
                 if (node_count_local >= capacity) [[unlikely]] {
-                  const auto slab = grow_nodes_slab(node_count_local);
-                  nodes = slab.nodes;
-                  capacity = slab.capacity;
+                  if constexpr (Fixed) {
+                    return Step::Invalid;
+                  } else {
+                    const auto slab = grow_nodes_slab(node_count_local);
+                    nodes = slab.nodes;
+                    capacity = slab.capacity;
+                  }
                 }
                 char* q = cur;
                 if (!record_integer(q, nodes[node_count_local],
@@ -7322,7 +7358,11 @@ struct DirectJsonDomParser {
           } else {
             RecordCursor rc{cur, nodes, node_count_local, capacity, cur_last};
             const auto rows = [&] {
-              if constexpr (Bounded)
+              // Record batches can reserve speculative nodes or publish JIT
+              // code.
+              if constexpr (Fixed)
+                return 0u;
+              else if constexpr (Bounded)
                 return read_record_prefix(rc);
               else
                 return read_records(rc);
@@ -7384,8 +7424,24 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>
                CheckDuplication>::borrow_into(::hosq::detail::DomData& data,
                                               std::span<char> input) -> bool {
   if (input.empty()) return false;
-  data.wire.restore = json_dom_detail::materialize_string;
   if (!data.nodes.capacity()) data.nodes.reserve(input.size() / 7 + 16);
+  if (borrow_direct<Prepared, false>(data, input)) return true;
+  BoundedReader reader;
+  typename BoundedReader::state_type state{};
+  return borrow_tokens<false>(data, input, reader, state);
+}
+
+template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckDuplication>
+template <bool Prepared, bool Fixed>
+auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>,
+               CheckDuplication>::borrow_direct(::hosq::detail::DomData& data,
+                                                std::span<char> input) -> bool {
+  data.wire.restore = json_dom_detail::materialize_string;
+  if constexpr (Fixed) {
+    if (!data.nodes.capacity()) return false;
+  }
   if (::hosq::detail::use_fast_paths && input.size() < (std::size_t{1} << 31) &&
       MaxDepth > 0 && Reader::is_round_to_nearest()) {
     auto root = input;
@@ -7398,7 +7454,7 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>
       auto parse_wire = [&]<bool Bounded>(char* base) {
         using Parser =
             json_dom_detail::DirectJsonDomParser<BoundedReader, Bounded,
-                                                 CheckDuplication>;
+                                                 CheckDuplication, Fixed>;
         Parser parser{.data = &data,
                       .base = base,
                       .end = base + wire.size(),
@@ -7421,10 +7477,23 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>
       }
     }
   }
-  // Token offsets on the general path refer to the full input.
+  return false;
+}
+
+// The token path emits exactly one node per key, scalar or container.
+// It needs neither speculative node writes nor generated code.
+template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckDuplication>
+template <bool Fixed>
+auto DecodeDom<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>,
+    CheckDuplication>::borrow_tokens(::hosq::detail::DomData& data,
+                                     std::span<char> input,
+                                     BoundedReader& reader,
+                                     typename BoundedReader::state_type& state)
+    -> bool {
   data.wire.external = input;
-  BoundedReader reader;
-  typename BoundedReader::state_type state{};
   reader.reset(state, {input.data(), input.size()});
   if (!reader.next_token(state)) return false;
   std::string scratch;
@@ -7451,8 +7520,8 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>
   using Keys =
       std::conditional_t<CheckDuplication, json_dom_detail::JsonTokenKeys,
                          ::hosq::detail::PreserveDomKeys>;
-  if (!::hosq::detail::append_dom_tree<Keys>(data, reader, state, 0, 128,
-                                             scalar) ||
+  if (!::hosq::detail::append_dom_tree<Keys, Fixed>(data, reader, state, 0, 128,
+                                                    scalar) ||
       !::hosq::next_token<Expect::document_end>(reader, state) ||
       reader.current_token(state).type != TokenType::End || reader.error(state))
     return false;
