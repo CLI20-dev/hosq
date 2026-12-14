@@ -84,7 +84,7 @@ void typed_roundtrip(const Value& original, unsigned marker,
   ASSERT_FALSE(dump(input, writer)) << writer.error().detail;
   EXPECT_EQ(encoded, document(member(marker, bytes)));
   Single<Alias> output;
-  const auto error = decode_into<bson::Reader<>>(output, encoded);
+  const auto error = hosq::detail::decode_into<bson::Reader<>>(output, encoded);
   ASSERT_TRUE(error.is_ok()) << error.detail;
   EXPECT_EQ(*output.v, original);
 }

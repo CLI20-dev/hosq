@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "hosq/document.hh"
 #include "hosq/hosq.hh"
 
 // This workload also builds against revisions predating the format directory.

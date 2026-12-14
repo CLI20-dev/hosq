@@ -11,8 +11,8 @@
 namespace {
 
 using namespace hosq;
-using Number =
-    Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>;
+using Number = Elem<scan::scalar | decode::detail::number<int> | store::assign,
+                    noop_encoder>;
 
 struct Named {
   Entry<hosq::Key<"id">, Number> id;
@@ -29,7 +29,7 @@ TYPED_TEST(ConstEntryTest, NamedConstantsAndQuotedNumbers) {
        {R"({"id":12,"count":34})", R"({ "id" : "12", "count" : 34 })",
         R"({"count":34,"id":12})"}) {
     Named out;
-    ASSERT_TRUE(decode_into<TypeParam>(out, input).is_ok());
+    ASSERT_TRUE(hosq::detail::decode_into<TypeParam>(out, input).is_ok());
     EXPECT_EQ(*out.id, 12);
     EXPECT_EQ(*out.count, 34);
   }
@@ -40,13 +40,15 @@ TYPED_TEST(ConstEntryTest, RejectsWrongKeysMissingValuesAndTruncation) {
        {R"({"idx":12,"count":34})", R"({"id":12})", R"({"id":12,"count":})",
         R"({"id" 12,"count":34})", R"({"id":12 "count":34})"}) {
     Named out;
-    EXPECT_FALSE(decode_into<TypeParam>(out, input).is_ok()) << input;
+    EXPECT_FALSE(hosq::detail::decode_into<TypeParam>(out, input).is_ok())
+        << input;
   }
   const std::string input = R"({"id":12,"count":34})";
   for (std::size_t n = 0; n < input.size(); ++n) {
     Named out;
-    EXPECT_FALSE(
-        decode_into<TypeParam>(out, std::string_view(input.data(), n)).is_ok())
+    EXPECT_FALSE(hosq::detail::decode_into<TypeParam>(
+                     out, std::string_view(input.data(), n))
+                     .is_ok())
         << n;
   }
 }
@@ -102,9 +104,10 @@ TEST(ConstEntryProbe, BoundedInputAtGuardPage) {
     char* begin = memory + page - n;
     std::memcpy(begin, input.data(), n);
     Named out;
-    EXPECT_EQ(
-        decode_into<json::FastReader<>>(out, std::string_view(begin, n)).is_ok(),
-        n == input.size());
+    EXPECT_EQ(hosq::detail::decode_into<json::FastReader<>>(
+                  out, std::string_view(begin, n))
+                  .is_ok(),
+              n == input.size());
   }
   EXPECT_EQ(munmap(memory, 2 * page), 0);
 }

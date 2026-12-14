@@ -1,9 +1,10 @@
 # Read and write benchmarks
 
-The standalone typed readers return independently owned structures. Their
-schemas use `OwnedString` and `Vector` to preserve that measurement. Report
-`Document<T>` view timings separately and specify whether input preparation
-is timed. Keep the document alive through validation and encoding.
+The [Document benchmarks](document/) measure fresh and reused DOMs over
+all seven formats and isolate key and value order on three binary formats.
+The typed record suite retains `OwnedString` and `Vector` fields. Each read
+prepares a document and includes input copying. Validation and encoding
+keep that document alive. Report view-based schemas separately.
 
 The primary suite compares five independently typed, deterministic documents.
 The [schema headers](workloads/) define each Glaze model and its HOSQ fields.

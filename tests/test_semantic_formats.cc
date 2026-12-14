@@ -34,10 +34,11 @@ void unsupported_encoding() {
 template <class Field>
 void json_rejects_semantic_type() {
   Field value;
-  EXPECT_EQ(decode_document_into<json::SimpleReader>(value, "null").code,
+  EXPECT_EQ(hosq::detail::parse_value<json::SimpleReader>(value, "null").code,
             ErrorCode::unsupported_type);
   EXPECT_EQ(
-      decode_document_into<json::SimpleReader>(value, "\"1970-01-01\"").code,
+      hosq::detail::parse_value<json::SimpleReader>(value, "\"1970-01-01\"")
+          .code,
       ErrorCode::unsupported_type);
   unsupported_encoding<Field, json::CompactWriter<>>();
 }
@@ -68,13 +69,13 @@ TEST(SemanticFormats, UnsupportedBinaryAndTomlTypesFailExplicitly) {
   unsupported_encoding<types::Extension, bson::Writer<>>();
   unsupported_encoding<types::Extension, toml::Writer<>>();
   Document<types::Decimal128> decimal;
-  EXPECT_EQ(decode_document_into<toml::Reader<>>(decimal, "v = 1.0").code,
+  EXPECT_EQ(hosq::detail::parse_value<toml::Reader<>>(decimal, "v = 1.0").code,
             ErrorCode::unsupported_type);
   types::ObjectId object_id;
-  EXPECT_EQ(
-      decode_document_into<msgpack::Reader<>>(object_id, std::string("\xc0", 1))
-          .code,
-      ErrorCode::unsupported_type);
+  EXPECT_EQ(hosq::detail::parse_value<msgpack::Reader<>>(object_id,
+                                                         std::string("\xc0", 1))
+                .code,
+            ErrorCode::unsupported_type);
 }
 
 template <class W, class R>
@@ -85,7 +86,7 @@ auto instant_roundtrip(const InstantValue& value) -> InstantValue {
   W writer(output);
   EXPECT_FALSE(dump(source, writer)) << writer.error().detail;
   Document<types::Instant> decoded;
-  EXPECT_TRUE(decode_document_into<R>(decoded, output).is_ok());
+  EXPECT_TRUE(hosq::detail::parse_value<R>(decoded, output).is_ok());
   return *decoded.v;
 }
 
@@ -106,17 +107,17 @@ TEST(SemanticFormats, InstantCrossesBsonMessagePackAndTomlWithoutLoss) {
 
 TEST(SemanticFormats, ExplicitOffsetTargetConversionNeverUsesLocalTimezone) {
   Document<types::Instant> instant;
-  ASSERT_TRUE(decode_document_into<toml::Reader<>>(instant,
-                                                   "v=1970-01-01T01:00:00+01:00")
+  ASSERT_TRUE(hosq::detail::parse_value<toml::Reader<>>(
+                  instant, "v=1970-01-01T01:00:00+01:00")
                   .is_ok());
   EXPECT_EQ(*instant.v, (InstantValue{0, 0}));
   EXPECT_FALSE(
-      decode_document_into<toml::Reader<>>(instant, "v=1970-01-01T01:00:00")
+      hosq::detail::parse_value<toml::Reader<>>(instant, "v=1970-01-01T01:00:00")
           .is_ok());
   Document<types::OffsetDateTime> offset;
-  ASSERT_TRUE(
-      decode_document_into<toml::Reader<>>(offset, "v=1970-01-01T01:00:00+01:00")
-          .is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<toml::Reader<>>(
+                  offset, "v=1970-01-01T01:00:00+01:00")
+                  .is_ok());
   EXPECT_EQ(offset.v->offset_minutes, 60);
 }
 

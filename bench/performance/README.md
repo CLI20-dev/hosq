@@ -10,6 +10,8 @@ commands, verification output, and every raw Benchmark JSON/log in OUTPUT.
 
 The eight 2048-record valid JSON workloads copy the generators, HOSQ schemas,
 `run_hosq` functions, and checksums from `bench/comparison`.
+Reads include preparing the input with `assign`, parsing and consuming the
+selected fields. Use revisions with the Document API for both runs.
 FNV-1a input hashes, byte counts, and parser checksums must agree across
 revisions before timing starts. This scope does not measure invalid-input safety
 or every API. Workload changes should be checked against the comparison sources.

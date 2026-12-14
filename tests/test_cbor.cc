@@ -150,7 +150,7 @@ TEST(CborWriter, RoundTripsRecordsLargeArraysAndBoundaries) {
   types::Vector<
       Elem<scan::object | decode::to<CborRecord> | store::assign, encode::value>>
       dst;
-  const auto err = decode_document_into<cbor::Reader<>>(dst, out);
+  const auto err = hosq::detail::parse_value<cbor::Reader<>>(dst, out);
   ASSERT_FALSE(err) << err.detail;
   ASSERT_EQ(dst.value().size(), 30U);
   EXPECT_EQ(*dst.value()[0].id, 0U);
@@ -297,7 +297,7 @@ TEST(CborReader, DecodesFloat16TagsAndIndefiniteContainers) {
   };
 
   Doc doc;
-  const auto err = decode_document_into<cbor::Reader<>>(doc, raw);
+  const auto err = hosq::detail::parse_value<cbor::Reader<>>(doc, raw);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_DOUBLE_EQ(*doc.h, 1.5);
   EXPECT_EQ(*doc.t, 42);
@@ -321,7 +321,7 @@ TEST(CborReader, OrderedNativePrefixResumesAtFirstUnconsumedKey) {
         std::string("\x62xs\x9f\xff")}) {
     Rows rows;
     const auto err =
-        decode_document_into<cbor::Reader<>>(rows, first + middle + last);
+        hosq::detail::parse_value<cbor::Reader<>>(rows, first + middle + last);
     ASSERT_FALSE(err) << err.detail;
     ASSERT_EQ(rows.value().size(), 1u);
     EXPECT_EQ(*rows.value()[0].id, 44);
@@ -330,11 +330,12 @@ TEST(CborReader, OrderedNativePrefixResumesAtFirstUnconsumedKey) {
   }
   const auto canonical = first + "\x62xs\x80" + last;
   Rows shallow;
-  const auto depth = decode_document_into<cbor::Reader<2>>(shallow, canonical);
+  const auto depth =
+      hosq::detail::parse_value<cbor::Reader<2>>(shallow, canonical);
   EXPECT_EQ(depth.code, ErrorCode::depth_limit_exceeded);
   EXPECT_EQ(depth.offset, 11u);
   Rows invalid;
-  const auto utf8 = decode_document_into<cbor::Reader<>>(
+  const auto utf8 = hosq::detail::parse_value<cbor::Reader<>>(
       invalid, first + "\x62xs\x80\x61s\x61\xff");
   EXPECT_TRUE(utf8);
   EXPECT_EQ(utf8.offset, 14u);
@@ -356,7 +357,7 @@ TEST(CborReader, TypedSignedArrayChecksBothIntegerLimits) {
       "\x3a\x7f\xff\xff\xff\x1a\x7f\xff\xff\xff\x20",
       18};
   Doc doc;
-  const auto err = decode_document_into<cbor::Reader<>>(doc, raw);
+  const auto err = hosq::detail::parse_value<cbor::Reader<>>(doc, raw);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*doc.other, 1);
   EXPECT_EQ(*doc.values, (std::vector<std::int32_t>{
@@ -368,19 +369,20 @@ TEST(CborReader, TypedSignedArrayChecksBothIntegerLimits) {
   above[13] = static_cast<char>(0x80);
   for (const auto& invalid : {below, above, raw.substr(0, 10)}) {
     Doc rejected;
-    EXPECT_TRUE(decode_document_into<cbor::Reader<>>(rejected, invalid));
+    EXPECT_TRUE(hosq::detail::parse_value<cbor::Reader<>>(rejected, invalid));
   }
 }
 
 TEST(CborReader, DynamicCollectAcceptsCountHintsWithoutChangingFallback) {
-  using Value =
-      Elem<scan::array | decode::collect<scan::scalar | decode::number<int>> |
-               store::assign,
-           noop_encoder>;
+  using Value = Elem<
+      scan::array |
+          decode::detail::collect<scan::scalar | decode::detail::number<int>> |
+          store::assign,
+      noop_encoder>;
   for (const auto raw : {std::string_view{"\x83\x01\x18\x19\x20", 5},
                          std::string_view{"\x9f\x01\x18\x19\x20\xff", 6}}) {
     Value decoded;
-    const auto error = decode_document_into<cbor::Reader<>>(decoded, raw);
+    const auto error = hosq::detail::parse_value<cbor::Reader<>>(decoded, raw);
     ASSERT_FALSE(error) << error.detail;
     EXPECT_EQ(decoded.value(), (std::vector<int>{1, 25, -1}));
   }
@@ -396,7 +398,8 @@ TEST(CborReader, DynamicCollectAcceptsCountHintsWithoutChangingFallback) {
   EXPECT_EQ(state.token.type, TokenType::ArrayBegin);
 
   Value decoded;
-  const auto error = decode_document_into<cbor::Reader<>>(decoded, oversized);
+  const auto error =
+      hosq::detail::parse_value<cbor::Reader<>>(decoded, oversized);
   EXPECT_EQ(error.code, ErrorCode::unexpected_eof);
   EXPECT_EQ(error.offset, oversized.size());
 }
@@ -418,13 +421,13 @@ TEST(CborReader, ReadsDefiniteTypedFloatArraysIntoShuffledFields) {
       "\xfb\xc0\x08\x00\x00\x00\x00\x00\x00",
       25};
   Doc doc;
-  const auto error = decode_document_into<cbor::Reader<>>(doc, raw);
+  const auto error = hosq::detail::parse_value<cbor::Reader<>>(doc, raw);
   ASSERT_FALSE(error) << error.detail;
   EXPECT_EQ(*doc.other, 25);
   EXPECT_EQ(*doc.values, (std::vector<double>{1.5, 2.5, -3.0}));
   Doc truncated;
   const auto truncated_error =
-      decode_document_into<cbor::Reader<>>(truncated, raw.substr(0, 24));
+      hosq::detail::parse_value<cbor::Reader<>>(truncated, raw.substr(0, 24));
   EXPECT_TRUE(truncated_error);
 }
 
@@ -445,22 +448,22 @@ TEST(CborReader, ProjectionSkipsUnknownNestedAndValidatesErrors) {
   }
 
   struct Proj {
-    Entry<Key<"id">,
-          Elem<scan::scalar | decode::number<std::uint64_t> | store::assign,
-               noop_encoder>>
+    Entry<Key<"id">, Elem<scan::scalar | decode::detail::number<std::uint64_t> |
+                              store::assign,
+                          noop_encoder>>
         id;
     Field<"extra", Elem<decode::skip, noop_encoder>> extra;
   };
 
   Proj proj;
-  const auto err = decode_document_into<cbor::Reader<>>(proj, raw);
+  const auto err = hosq::detail::parse_value<cbor::Reader<>>(proj, raw);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*proj.id, 77U);
 
   // Truncated and trailing data are rejected.
-  EXPECT_TRUE(decode_document_into<cbor::Reader<>>(proj, raw.substr(0, 3)));
-  EXPECT_TRUE(
-      decode_document_into<cbor::Reader<>>(proj, raw + std::string(1, '\0')));
+  EXPECT_TRUE(hosq::detail::parse_value<cbor::Reader<>>(proj, raw.substr(0, 3)));
+  EXPECT_TRUE(hosq::detail::parse_value<cbor::Reader<>>(
+      proj, raw + std::string(1, '\0')));
 }
 
 template <class Native, class Bounded>

@@ -26,6 +26,7 @@
 #include "hosq/entry.hh"
 #include "hosq/error.hh"
 #include "hosq/extended_value_types.hh"
+#include "hosq/format/detail/dom_number_run.hh"
 #include "hosq/frame_storage.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
@@ -205,12 +206,6 @@ template <std::size_t N, FrameStorage StorageMode>
 struct DecodeNumber<msgpack::Reader<N, StorageMode>> {
   template <class T, class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> T;
-};
-
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumberInto<msgpack::Reader<N, StorageMode>> {
-  template <class T, class Context>
-  void operator()(const ScalarView& view, const Context& ctx) const;
 };
 
 template <std::size_t N, FrameStorage StorageMode, class Element>
@@ -607,17 +602,6 @@ auto DecodeNumber<msgpack::Reader<N, StorageMode>>::operator()(
         {numeric ? ErrorCode::out_of_range : ErrorCode::type_mismatch,
          s.token.offset, "expected representable number"});
   return out;
-}
-
-template <std::size_t N, FrameStorage StorageMode>
-template <class T, class Context>
-void DecodeNumberInto<msgpack::Reader<N, StorageMode>>::operator()(
-    const ScalarView& view, const Context& ctx) const {
-  auto value =
-      DecodeNumber<msgpack::Reader<N, StorageMode>>{}.template operator()<T>(
-          view, ctx);
-  if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()).is_ok())
-    ctx.value() = value;
 }
 
 template <std::size_t N, FrameStorage StorageMode>
@@ -1281,7 +1265,7 @@ EntryInput<msgpack::Reader<N, StorageMode>>::read_owned_string(
   if constexpr (Once) {
     return ::hosq::detail::read_new_binary_owned_string(slot, sv);
   } else {
-    if (!::hosq::detail::valid_binary_owned_utf8(sv)) return false;
+    if (!::hosq::detail::valid_binary_text(sv)) return false;
     slot.assign(sv.data(), sv.size());
     return true;
   }
@@ -1793,10 +1777,11 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
   const auto* const end = base + s.input.size();
 
   ::hosq::detail::DomData data;
+  ::hosq::detail::prepare_dom_capture(data, s, true);
   const auto remaining = static_cast<std::size_t>(end - p);
   if (remaining >= 64) {
     data.nodes.reserve(remaining / 4 + 16);
-    data.arena.reserve(remaining);
+    if (data.wire.external.empty()) data.arena.reserve(remaining);
   }
 
   auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
@@ -1809,8 +1794,8 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
   auto push_str = [&](std::uint32_t len) -> bool {
     if (len > static_cast<std::size_t>(end - p)) return false;
     const std::string_view sv(::hosq::detail::char_data(p), len);
-    if (!::hosq::detail::valid_binary_owned_utf8(sv)) return false;
-    const auto off = data.append_bytes(sv.data(), sv.size());
+    if (!::hosq::detail::valid_binary_text(sv)) return false;
+    const auto off = ::hosq::detail::capture_slice(data, sv.data(), sv.size());
     p += len;
     push_leaf(DomKind::String, 0, len, off);
     return true;
@@ -1818,7 +1803,7 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
 
   auto push_bin = [&](std::uint32_t len) -> bool {
     if (len > static_cast<std::size_t>(end - p)) return false;
-    const auto off = data.append_bytes(p, len);
+    const auto off = ::hosq::detail::capture_slice(data, p, len);
     p += len;
     push_leaf(DomKind::Binary, 0, len, off);
     return true;
@@ -2016,31 +2001,9 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
 
     std::uint32_t last = ::hosq::detail::kDomNullIdx;
     if (!obj) {
-      if (count <= static_cast<std::size_t>(end - p))
-        data.nodes.reserve(data.nodes.size() + count);
-      std::uint32_t i = 0;
-      if (count >= 16 && p < end && *p == 0xcbu &&
-          static_cast<std::size_t>(end - p) >=
-              static_cast<std::size_t>(count) * 9ULL) {
-        const auto base_idx = static_cast<std::uint32_t>(data.nodes.size());
-        data.nodes.resize(base_idx + count);
-        auto* dst = data.nodes.data() + base_idx;
-        for (; i < count; ++i) {
-          if (*p != 0xcbu) [[unlikely]] {
-            data.nodes.resize(base_idx + i);
-            break;
-          }
-          ++p;
-          const auto bits =
-              ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
-          p += 8;
-          dst[i] = ::hosq::detail::DomNode::leaf(DomKind::Double, 0,
-                                                 base_idx + i + 1, 0, bits);
-        }
-        if (i == count) {
-          last = base_idx + count - 1;
-        }
-      }
+      auto i = ::hosq::detail::append_number_run<0xcb, 0xce>(
+          data.nodes, p, end, static_cast<std::uint32_t>(count));
+      if (i == count) last = static_cast<std::uint32_t>(data.nodes.size() - 1);
       for (; i < count; ++i) {
         last = static_cast<std::uint32_t>(data.nodes.size());
         if (!parse_val()) return false;

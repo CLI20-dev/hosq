@@ -24,6 +24,8 @@ void read_fresh(benchmark::State& state, const Input& input) {
       };
       return std::ranges::equal(sample.records, input.plain.records, {}, fields,
                                 fields);
+    } else if constexpr (requires { *sample->records; }) {
+      return matches(*sample, input.plain);
     } else if constexpr (requires { *sample.records; }) {
       return matches(sample, input.plain);
     } else {

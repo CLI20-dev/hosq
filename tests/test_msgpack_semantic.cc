@@ -38,7 +38,7 @@ TEST(MessagePackReader, FixstrProjectionResumesAtFirstUnconsumedKey) {
   for (const auto& rest : {fix, str8}) {
     for (const auto& bytes : {first + rest, rest + first}) {
       Doc doc;
-      ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(
+      ASSERT_FALSE(hosq::detail::parse_value<msgpack::Reader<>>(
           doc, msgpack_octets({0x82}) + bytes));
       EXPECT_EQ((*doc.a), "v");
       EXPECT_EQ((*doc.key), 7);
@@ -49,7 +49,7 @@ TEST(MessagePackReader, FixstrProjectionResumesAtFirstUnconsumedKey) {
   for (const auto& tail : {msgpack_octets({0xa3, 'k', 'e', 'z', 7}),
                            msgpack_octets({0xa3, 'k', 'e'}), first}) {
     Doc doc;
-    EXPECT_TRUE(decode_document_into<msgpack::Reader<>>(
+    EXPECT_TRUE(hosq::detail::parse_value<msgpack::Reader<>>(
         doc, msgpack_octets({0x82}) + first + tail));
   }
 }
@@ -64,13 +64,15 @@ TEST(MessagePackReader,
   std::string text(96, 'x');
   text.replace(63, 3, "\xe8\xa6\xb3");
   Doc good;
-  ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(good, prefix + text));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<msgpack::Reader<>>(good, prefix + text));
   EXPECT_EQ((*good.s), text);
 
   // A continuation crossing a SIMD block still reports its input offset.
   text[64] = '!';
   Doc bad;
-  const auto err = decode_document_into<msgpack::Reader<>>(bad, prefix + text);
+  const auto err =
+      hosq::detail::parse_value<msgpack::Reader<>>(bad, prefix + text);
   EXPECT_EQ(err.code, EC::invalid_utf8);
   EXPECT_EQ(err.offset, prefix.size() + 64);
   // Only assert rollback at the native probe: the destination as a whole is
@@ -180,15 +182,16 @@ TEST(MessagePackReader, ShuffledTypedVectorsPreserveSizesAndBounds) {
     }
     encoded += msgpack_octets({0xa5}) + "label" + msgpack_octets({0xa1}) + "x";
     Payload decoded;
-    ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(decoded, encoded));
+    ASSERT_FALSE(hosq::detail::parse_value<msgpack::Reader<>>(decoded, encoded));
     EXPECT_EQ(*decoded.values, expected);
     EXPECT_EQ(*decoded.label, "x");
   }
   const auto out_of_range = msgpack_octets({0x81, 0xa6}) + "values" +
                             msgpack_octets({0x91, 0xce, 0x80, 0, 0, 0});
   Payload decoded;
-  EXPECT_EQ(decode_document_into<msgpack::Reader<>>(decoded, out_of_range).code,
-            EC::out_of_range);
+  EXPECT_EQ(
+      hosq::detail::parse_value<msgpack::Reader<>>(decoded, out_of_range).code,
+      EC::out_of_range);
 }
 
 TEST(MessagePackReader, LargeTypedArrayHasSameValuesAndTypeErrors) {
@@ -202,14 +205,14 @@ TEST(MessagePackReader, LargeTypedArrayHasSameValuesAndTypeErrors) {
                       msgpack_octets({0xdd, 0, 4, 0, 1});
   auto input = prefix + std::string(count, '\x01');
   Payload decoded;
-  ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(decoded, input));
+  ASSERT_FALSE(hosq::detail::parse_value<msgpack::Reader<>>(decoded, input));
   ASSERT_EQ(decoded.values->size(), count);
   EXPECT_EQ(decoded.values->front(), 1);
   EXPECT_EQ(decoded.values->back(), 1);
 
   input[prefix.size()] = static_cast<char>(0xc3);
   Payload wrong_type;
-  EXPECT_EQ(decode_document_into<msgpack::Reader<>>(wrong_type, input).code,
+  EXPECT_EQ(hosq::detail::parse_value<msgpack::Reader<>>(wrong_type, input).code,
             EC::type_mismatch);
 }
 
@@ -233,10 +236,10 @@ TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
 
   struct Custom {
     hosq::Field<"label", types::OwnedString> label;
-    hosq::Entry<
-        hosq::Key<"values">,
-        Elem<scan::array | decode::collect<ObserveItem{}> | store::assign,
-             encode::value>>
+    hosq::Entry<hosq::Key<"values">,
+                Elem<scan::array | decode::detail::collect<ObserveItem{}> |
+                         store::assign,
+                     encode::value>>
         values;
   };
 
@@ -257,12 +260,13 @@ TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
     // One input's trailing label gives enough wire budget for every integer;
     // the shorter one exercises the checked loop instead.
     Typed typed;
-    ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(typed, input + footer));
+    ASSERT_FALSE(
+        hosq::detail::parse_value<msgpack::Reader<>>(typed, input + footer));
     EXPECT_EQ(*typed.values, expected);
     Custom custom;
     ObserveMsgpackArrayValue::values.clear();
     ASSERT_FALSE(
-        decode_document_into<msgpack::Reader<>>(custom, input + footer));
+        hosq::detail::parse_value<msgpack::Reader<>>(custom, input + footer));
     EXPECT_EQ(*custom.values, expected);
     EXPECT_EQ(ObserveMsgpackArrayValue::values, expected);
   }
@@ -273,13 +277,14 @@ TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
        }) {
     const auto invalid = prefix + msgpack_octets({0x92, 1}) + element + padded;
     Typed typed;
-    const auto error = decode_document_into<msgpack::Reader<>>(typed, invalid);
+    const auto error =
+        hosq::detail::parse_value<msgpack::Reader<>>(typed, invalid);
     EXPECT_EQ(error.code, code);
     EXPECT_NE(error.offset, 0ul);
   }
   Typed typed;
   const auto truncated = prefix + msgpack_octets({0x92, 1, 0xd3, 0, 1});
-  EXPECT_EQ(decode_document_into<msgpack::Reader<>>(typed, truncated).code,
+  EXPECT_EQ(hosq::detail::parse_value<msgpack::Reader<>>(typed, truncated).code,
             EC::unexpected_eof);
 }
 
@@ -359,7 +364,7 @@ TEST(MessagePackReader, TypedInt64UsesFullRangeAndReplaysMalformedElements) {
   const auto wide_record =
       prefix + msgpack_octets({0x94, 0x7f, 0xff}) + min64 + max64;
   Record out;
-  ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(out, wide_record));
+  ASSERT_FALSE(hosq::detail::parse_value<msgpack::Reader<>>(out, wide_record));
 
   const std::vector<std::int64_t> expected{
       127, -1, std::numeric_limits<std::int64_t>::min(),
@@ -369,21 +374,23 @@ TEST(MessagePackReader, TypedInt64UsesFullRangeAndReplaysMalformedElements) {
   const auto overflow = msgpack_octets({0xcf, 0x80, 0, 0, 0, 0, 0, 0, 0});
   const auto over_doc = prefix + msgpack_octets({0x92, 1}) + overflow;
   Record invalid;
-  EXPECT_EQ(decode_document_into<msgpack::Reader<>>(invalid, over_doc).code,
+  EXPECT_EQ(hosq::detail::parse_value<msgpack::Reader<>>(invalid, over_doc).code,
             EC::out_of_range);
   const auto truncated = prefix + msgpack_octets({0x92, 1}) + min64.substr(0, 8);
-  EXPECT_EQ(decode_document_into<msgpack::Reader<>>(invalid, truncated).code,
-            EC::unexpected_eof);
+  EXPECT_EQ(
+      hosq::detail::parse_value<msgpack::Reader<>>(invalid, truncated).code,
+      EC::unexpected_eof);
 }
 
 TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
-  using Item = decltype(scan::scalar | decode::number<int>);
+  using Item = decltype(scan::scalar | decode::detail::number<int>);
 
   struct Payload {
     hosq::Field<"label", types::OwnedString> label;
-    hosq::Entry<hosq::Key<"values">,
-                Elem<scan::array | decode::collect<Item{}> | store::assign,
-                     encode::value>>
+    hosq::Entry<
+        hosq::Key<"values">,
+        Elem<scan::array | decode::detail::collect<Item{}> | store::assign,
+             encode::value>>
         values;
   };
 
@@ -391,12 +398,13 @@ TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
   const auto label = msgpack_octets({0xa5}) + "label" + msgpack_octets({0xa0});
   Payload payload;
   const auto valid = prefix + msgpack_octets({0x93, 0x01, 0x02, 0x03}) + label;
-  ASSERT_FALSE(decode_document_into<msgpack::Reader<>>(payload, valid));
+  ASSERT_FALSE(hosq::detail::parse_value<msgpack::Reader<>>(payload, valid));
   EXPECT_EQ(*payload.values, (std::vector<int>{1, 2, 3}));
   const auto too_large = prefix + msgpack_octets({0xdd, 0xff, 0xff, 0xff, 0xff});
   Payload truncated_payload;
   EXPECT_EQ(
-      decode_document_into<msgpack::Reader<>>(truncated_payload, too_large).code,
+      hosq::detail::parse_value<msgpack::Reader<>>(truncated_payload, too_large)
+          .code,
       EC::unexpected_eof);
 }
 
@@ -619,7 +627,8 @@ TEST(MessagePackSemantic, PublicAliasesUseSemanticCodecs) {
   const auto timestamp =
       msgpack_octets({0xd7, 0xff, 0xee, 0x6b, 0x27, 0xfc, 0, 0, 0, 42});
   types::Instant instant;
-  ASSERT_TRUE(decode_into<msgpack::Reader<>>(instant, timestamp).is_ok());
+  ASSERT_TRUE(
+      hosq::detail::decode_into<msgpack::Reader<>>(instant, timestamp).is_ok());
   EXPECT_EQ(instant.value(), (InstantValue{42, 999999999}));
   std::string timestamp_copy;
   msgpack::Writer<> timestamp_writer(timestamp_copy);
@@ -628,7 +637,9 @@ TEST(MessagePackSemantic, PublicAliasesUseSemanticCodecs) {
 
   const auto opaque_wire = msgpack_octets({0xd6, 0x80, 0, 0xff, 0xc1, 42});
   types::Extension extension;
-  ASSERT_TRUE(decode_into<msgpack::Reader<>>(extension, opaque_wire).is_ok());
+  ASSERT_TRUE(
+      hosq::detail::decode_into<msgpack::Reader<>>(extension, opaque_wire)
+          .is_ok());
   EXPECT_EQ(extension.value(),
             extension_payload(-128, msgpack_octets({0, 0xff, 0xc1, 42})));
   std::string opaque_copy;
@@ -636,15 +647,17 @@ TEST(MessagePackSemantic, PublicAliasesUseSemanticCodecs) {
   ASSERT_FALSE(dump(extension, opaque_writer));
   EXPECT_EQ(opaque_copy, opaque_wire);
 
-  EXPECT_EQ(decode_into<msgpack::Reader<>>(instant, opaque_wire).code,
-            EC::type_mismatch);
   EXPECT_EQ(
-      decode_into<msgpack::Reader<>>(extension, msgpack_octets({0xc4, 1, 0}))
-          .code,
+      hosq::detail::decode_into<msgpack::Reader<>>(instant, opaque_wire).code,
       EC::type_mismatch);
-  types::Bytes bytes;
-  EXPECT_EQ(decode_into<msgpack::Reader<>>(bytes, opaque_wire).code,
+  EXPECT_EQ(hosq::detail::decode_into<msgpack::Reader<>>(
+                extension, msgpack_octets({0xc4, 1, 0}))
+                .code,
             EC::type_mismatch);
+  types::Bytes bytes;
+  EXPECT_EQ(
+      hosq::detail::decode_into<msgpack::Reader<>>(bytes, opaque_wire).code,
+      EC::type_mismatch);
 }
 
 TEST(MessagePackSemantic, ForgedExtensionTokensRejectInvalidPayloadBounds) {

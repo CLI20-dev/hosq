@@ -13,6 +13,12 @@
 #include <utility>
 #include <vector>
 
+namespace hosq {
+
+class Dom;
+
+}
+
 namespace hosq::detail {
 
 // Stable allocations outlive the decoded value. Large arrays keep their
@@ -45,7 +51,21 @@ class DocumentStorage {
     return node->values;
   }
 
+  // Set only for a top-level Document<Dom>. Nested DOM fields and
+  // user pipelines always produce independently owned values.
+  Dom* destination_{};
+  std::span<char> input_;
+
  public:
+  DocumentStorage(Dom& destination, std::span<char> input)
+      : destination_(&destination), input_(input) {}
+
+  [[nodiscard]] auto destination() const noexcept -> Dom* {
+    return destination_;
+  }
+
+  [[nodiscard]] auto input() const noexcept -> std::span<char> { return input_; }
+
   DocumentStorage() = default;
   DocumentStorage(const DocumentStorage&) = delete;
   DocumentStorage(DocumentStorage&&) = delete;
@@ -54,12 +74,16 @@ class DocumentStorage {
 
   void bind(std::string_view wire) { wire_ = wire; }
 
-  ~DocumentStorage() {
+  ~DocumentStorage() { reset(); }
+
+  void reset() noexcept {
     while (last_) {
       auto* node = last_;
       last_ = node->previous;
       node->destroy(node);
     }
+    wire_ = {};
+    arena_.release();
   }
 
   auto bytes(std::size_t n) -> char* {

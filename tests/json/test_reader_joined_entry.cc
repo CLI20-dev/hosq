@@ -142,7 +142,8 @@ TEST(ConstEntryJoinedPrefix, CompactWhitespaceEmptyAndLongKeysMatchOrdinary) {
 }
 
 using JoinedNumber =
-    Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>;
+    Elem<scan::scalar | decode::detail::number<int> | store::assign,
+         noop_encoder>;
 
 struct JoinedEscapedKeyRecord {
   Entry<hosq::Key<R"(a\b)">, JoinedNumber> escaped;
@@ -173,12 +174,13 @@ TEST(ConstEntryJoinedPrefix, ShortPrefixesAreImmutableAndEscapedKeysFallback) {
 
   JoinedEscapedKeyRecord matching;
   EXPECT_TRUE(
-      decode_into<json::FastReader<>>(matching, R"({"a\\b":12})").is_ok());
+      hosq::detail::decode_into<json::FastReader<>>(matching, R"({"a\\b":12})")
+          .is_ok());
   EXPECT_EQ(*matching.escaped, 12);
 
   JoinedEscapedKeyRecord mismatch;
   const auto mismatch_error =
-      decode_into<json::FastReader<>>(mismatch, R"({"a\\c":12})");
+      hosq::detail::decode_into<json::FastReader<>>(mismatch, R"({"a\\c":12})");
   EXPECT_EQ(mismatch_error.code, ErrorCode::unknown_member);
 }
 
@@ -188,7 +190,8 @@ TEST(ConstEntryJoinedPrefix, ResolvesUnicodeEscapesBeforeDispatch) {
   };
 
   Ordered ordered;
-  ASSERT_FALSE(parse<json::FastReader<>>(ordered, R"({"\u0069d":11})"));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(
+      ordered, R"({"\u0069d":11})"));
   EXPECT_EQ(*ordered.id, 11);
 
   struct Aliased {
@@ -196,7 +199,8 @@ TEST(ConstEntryJoinedPrefix, ResolvesUnicodeEscapesBeforeDispatch) {
   };
 
   Aliased aliased;
-  ASSERT_FALSE(parse<json::FastReader<>>(aliased, R"({"\uD83D\uDE00":13})"));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(
+      aliased, R"({"\uD83D\uDE00":13})"));
   EXPECT_EQ(*aliased.count, 13);
 }
 

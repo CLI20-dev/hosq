@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "compact_input.hh"
+#include "hosq/document.hh"
 #include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
 
@@ -61,11 +62,11 @@ auto checksum_root(const HighRoot& root) -> std::array<std::uint64_t, 4> {
 }
 
 auto run_hosq() -> std::array<std::uint64_t, 4> {
-  HighRoot root;
-  const auto result =
-      hosq::decode_document_into<hosq::json::FastReader<>>(root, input);
+  hosq::Document<HighRoot> root;
+  root.assign(input);
+  const auto result = hosq::parse<hosq::json::Reader<>>(root);
   if (!result.is_ok()) std::abort();
-  return checksum_root(root);
+  return checksum_root(*root);
 }
 
 auto run_yyjson() -> std::array<std::uint64_t, 4> {
@@ -75,7 +76,7 @@ auto run_yyjson() -> std::array<std::uint64_t, 4> {
   if (!yyjson_is_arr(arr)) std::abort();
 
   HighRoot root;
-  auto& out = root.storage();
+  auto& out = root.value();
   out.reserve(yyjson_arr_size(arr));
 
   std::size_t index, count;
@@ -100,7 +101,7 @@ auto run_yyjson() -> std::array<std::uint64_t, 4> {
     auto& rec = out.emplace_back();
     *rec.id = yyjson_get_uint(id);
     HighPayload& hp = *rec.payload;
-    (*hp.name).emplace(yyjson_get_str(name), yyjson_get_len(name));
+    hp.name->assign(yyjson_get_str(name), yyjson_get_len(name));
     *hp.count = yyjson_get_uint(number);
     *hp.ratio = yyjson_get_real(ratio);
     *hp.ok = yyjson_get_bool(ok);

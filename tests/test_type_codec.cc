@@ -55,7 +55,8 @@ TEST(TypeCodec, BsonBinarySubtypesRoundTripAndOwnPayload) {
     std::string input = document(5, binary);
     const std::string expected = input;
     Document<types::Bytes> decoded;
-    ASSERT_TRUE(decode_into<bson::Reader<>>(decoded, input).is_ok());
+    ASSERT_TRUE(
+        hosq::detail::decode_into<bson::Reader<>>(decoded, input).is_ok());
     const auto& bytes = *decoded.b;
     EXPECT_EQ(bytes.subtype, subtype);
     EXPECT_EQ(bytes.value, (std::vector<std::byte>{std::byte{0}, std::byte{255},
@@ -84,7 +85,8 @@ TEST(TypeCodec, BytesDoNotLoseBsonSubtypeWhenEncodingMessagePack) {
   ASSERT_FALSE(dump(bytes, generic_writer));
   EXPECT_EQ(generic, octets({0xc4, 2, 0, 255}));
   types::Bytes decoded;
-  ASSERT_TRUE(decode_into<msgpack::Reader<>>(decoded, generic).is_ok());
+  ASSERT_TRUE(
+      hosq::detail::decode_into<msgpack::Reader<>>(decoded, generic).is_ok());
   EXPECT_EQ(decoded.value().value, bytes.value().value);
   EXPECT_EQ(decoded.value().subtype, 0);
 }
@@ -107,24 +109,26 @@ TEST(TypeCodec, MessagePackSemanticTextRejectsInvalidUtf8) {
        {octets({0xa2, 0xc0, 0xaf}), octets({0xa1, 0x80}),
         octets({0xa3, 0xed, 0xa0, 0x80}), octets({0xa1, 0xc3})}) {
     types::OwnedString text;
-    const auto text_error = decode_into<msgpack::Reader<>>(text, input);
+    const auto text_error =
+        hosq::detail::decode_into<msgpack::Reader<>>(text, input);
     EXPECT_EQ(text_error.code, ErrorCode::invalid_utf8);
     EXPECT_EQ(text_error.offset, 1);
     // The original borrowed string pipeline retains its established behavior.
     Elem<scan::scalar | decode::string_view | store::assign, encode::value>
         legacy;
-    ASSERT_TRUE(decode_into<msgpack::Reader<>>(legacy, input).is_ok());
+    ASSERT_TRUE(
+        hosq::detail::decode_into<msgpack::Reader<>>(legacy, input).is_ok());
     EXPECT_EQ(legacy.value(), std::string_view(input).substr(1));
   }
   const auto valid = octets({0xa2, 0xc3, 0xa9});
   types::OwnedString text;
-  ASSERT_TRUE(decode_into<msgpack::Reader<>>(text, valid).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<msgpack::Reader<>>(text, valid).is_ok());
   EXPECT_EQ(text.value(), "é");
 
   types::Bytes bytes;
-  ASSERT_TRUE(
-      decode_into<msgpack::Reader<>>(bytes, octets({0xc4, 2, 0xc0, 0xaf}))
-          .is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<msgpack::Reader<>>(
+                  bytes, octets({0xc4, 2, 0xc0, 0xaf}))
+                  .is_ok());
   EXPECT_EQ(bytes.value().value,
             (std::vector<std::byte>{std::byte{0xc0}, std::byte{0xaf}}));
 }
@@ -139,8 +143,9 @@ TEST(TypeCodec, OpaqueBsonValuesAreNotBytesOrText) {
     const auto input = document(marker, payload);
     Document<types::Bytes> bytes;
     Document<types::OwnedString> text;
-    EXPECT_FALSE(decode_into<bson::Reader<>>(bytes, input).is_ok());
-    EXPECT_FALSE(decode_into<bson::Reader<>>(text, input).is_ok());
+    EXPECT_FALSE(
+        hosq::detail::decode_into<bson::Reader<>>(bytes, input).is_ok());
+    EXPECT_FALSE(hosq::detail::decode_into<bson::Reader<>>(text, input).is_ok());
   }
 }
 
@@ -148,12 +153,18 @@ TEST(TypeCodec, MessagePackExtensionsAndTomlDatetimeAreNotCommonScalars) {
   const auto extension = octets({0xd4, 1, 42});
   types::Bytes bytes;
   types::OwnedString text;
-  EXPECT_FALSE(decode_into<msgpack::Reader<>>(bytes, extension).is_ok());
-  EXPECT_FALSE(decode_into<msgpack::Reader<>>(text, extension).is_ok());
+  EXPECT_FALSE(
+      hosq::detail::decode_into<msgpack::Reader<>>(bytes, extension).is_ok());
+  EXPECT_FALSE(
+      hosq::detail::decode_into<msgpack::Reader<>>(text, extension).is_ok());
   Document<types::Bytes> date_bytes;
   Document<types::OwnedString> date_text;
-  EXPECT_FALSE(decode_into<toml::Reader<>>(date_bytes, "b=1979-05-27").is_ok());
-  EXPECT_FALSE(decode_into<toml::Reader<>>(date_text, "b=1979-05-27").is_ok());
+  EXPECT_FALSE(
+      hosq::detail::decode_into<toml::Reader<>>(date_bytes, "b=1979-05-27")
+          .is_ok());
+  EXPECT_FALSE(
+      hosq::detail::decode_into<toml::Reader<>>(date_text, "b=1979-05-27")
+          .is_ok());
 }
 
 TEST(TypeCodec, TomlTextResolvesStringsAcrossFormats) {
@@ -165,13 +176,15 @@ TEST(TypeCodec, TomlTextResolvesStringsAcrossFormats) {
            {"\"\"\"\na\\\n  b\"\"\"", "ab"}}) {
     const auto input = "b = " + literal;
     Document<types::OwnedString> semantic;
-    ASSERT_TRUE(decode_into<toml::Reader<>>(semantic, input).is_ok());
+    ASSERT_TRUE(
+        hosq::detail::decode_into<toml::Reader<>>(semantic, input).is_ok());
     EXPECT_EQ(*semantic.b, expected);
     std::string output;
     json::CompactWriter writer(output);
     ASSERT_FALSE(dump(semantic, writer)) << writer.error().detail;
     Document<types::OwnedString> decoded;
-    ASSERT_TRUE(decode_into<json::SimpleReader>(decoded, output).is_ok());
+    ASSERT_TRUE(
+        hosq::detail::decode_into<json::SimpleReader>(decoded, output).is_ok());
     EXPECT_EQ(*decoded.b, expected);
   }
 }
@@ -179,13 +192,15 @@ TEST(TypeCodec, TomlTextResolvesStringsAcrossFormats) {
 TEST(TypeCodec, JsonTextDoesNotDoubleEscapeInBinaryFormats) {
   const std::string input = R"("a\n\u65e5\\b")";
   types::OwnedString original;
-  ASSERT_TRUE(decode_into<json::SimpleReader>(original, input).is_ok());
+  ASSERT_TRUE(
+      hosq::detail::decode_into<json::SimpleReader>(original, input).is_ok());
   EXPECT_EQ(original.value(), "a\n日\\b");
   std::string output;
   msgpack::Writer writer(output);
   ASSERT_FALSE(dump(original, writer)) << writer.error().detail;
   types::OwnedString text;
-  ASSERT_TRUE(decode_into<msgpack::Reader<>>(text, output).is_ok());
+  ASSERT_TRUE(
+      hosq::detail::decode_into<msgpack::Reader<>>(text, output).is_ok());
   EXPECT_EQ(text.value(), original.value());
 }
 
@@ -229,7 +244,8 @@ TEST(TypeCodec, JsonFloat32RoundTripPreservesBinaryValue) {
     json::CompactWriter writer(output);
     ASSERT_FALSE(dump(original, writer));
     types::Float32 decoded;
-    ASSERT_TRUE(decode_into<json::SimpleReader>(decoded, output).is_ok())
+    ASSERT_TRUE(
+        hosq::detail::decode_into<json::SimpleReader>(decoded, output).is_ok())
         << output;
     EXPECT_EQ(decoded.value(), value);
     EXPECT_EQ(std::signbit(decoded.value()), std::signbit(value));
@@ -246,7 +262,8 @@ TEST(TypeCodec, ExplicitLongDoublePipelineChecksBinary64Conversion) {
   json::CompactWriter writer(output);
   ASSERT_FALSE(dump(exact, writer));
   Value decoded;
-  ASSERT_TRUE(decode_into<json::SimpleReader>(decoded, output).is_ok());
+  ASSERT_TRUE(
+      hosq::detail::decode_into<json::SimpleReader>(decoded, output).is_ok());
   EXPECT_EQ(decoded.value(), exact.value());
   if constexpr (std::numeric_limits<long double>::digits >
                 std::numeric_limits<double>::digits) {

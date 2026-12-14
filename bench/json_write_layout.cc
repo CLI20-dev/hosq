@@ -86,7 +86,7 @@ void run(const std::string& name) {
           us = measure([&] {
             output.resize(dst - base);
             Writer writer(output);
-            check(!hosq::dump(dom, writer));
+            check(!hosq::dump(*dom, writer));
           });
           check(output.data() == base &&
                 std::string_view(output).substr(dst - base) == reference);

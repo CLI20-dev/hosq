@@ -72,7 +72,8 @@ struct ResolvingScanScalar {
 
 template <class T, std::size_t N>
 inline constexpr auto fixed_numbers =
-    scan::array | decode::collect<scan::scalar | decode::number<T>, N>;
+    scan::array |
+    decode::detail::collect<scan::scalar | decode::detail::number<T>, N>;
 
 template <class Reader, class T, std::size_t N>
 auto invoke_fixed(Reader& reader, typename Reader::state_type& state)

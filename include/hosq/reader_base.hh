@@ -154,13 +154,13 @@ template <class Derived>
 // NOLINTNEXTLINE(bugprone-crtp-constructor-accessibility)
 struct ReaderBase {
   // Available only when the derived Reader supports the fused operation.
-  template <class T, bool Into = false, class State>
+  template <class T, class State>
     requires requires(const Derived& r, State& s, T& value) {
-      { r.template read_number_impl<T, Into>(s, value) } -> std::same_as<bool>;
+      { r.template read_number_impl<T>(s, value) } -> std::same_as<bool>;
     }
   HOSQ_ALWAYS_INLINE constexpr auto read_number(State& state, T& value) const
       noexcept(noexcept(std::declval<const Derived&>()
-                            .template read_number_impl<T, Into>(state, value)))
+                            .template read_number_impl<T>(state, value)))
           -> bool;
 
   template <auto... Hints, class State>
@@ -288,17 +288,16 @@ auto fail_reader(const R& reader, const State& state, ErrorInfo error)
 namespace hosq {
 
 template <class Derived>
-template <class T, bool Into, class State>
+template <class T, class State>
   requires requires(const Derived& r, State& s, T& value) {
-    { r.template read_number_impl<T, Into>(s, value) } -> std::same_as<bool>;
+    { r.template read_number_impl<T>(s, value) } -> std::same_as<bool>;
   }
 HOSQ_ALWAYS_INLINE constexpr auto ReaderBase<Derived>::read_number(
     State& state, T& value) const
     noexcept(noexcept(std::declval<const Derived&>()
-                          .template read_number_impl<T, Into>(state, value)))
-        -> bool {
-  return static_cast<const Derived&>(*this).template read_number_impl<T, Into>(
-      state, value);
+                          .template read_number_impl<T>(state, value))) -> bool {
+  return static_cast<const Derived&>(*this).template read_number_impl<T>(state,
+                                                                         value);
 }
 
 template <class Derived>

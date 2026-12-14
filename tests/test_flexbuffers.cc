@@ -58,7 +58,7 @@ TEST(FlexBuffersWriter, RoundTripsStructuredRecordsAndUnsortedKeys) {
   types::Vector<
       Elem<scan::object | decode::to<FlexRecord> | store::assign, encode::value>>
       dst;
-  const auto err = decode_document_into<flexbuffers::Reader<>>(dst, out);
+  const auto err = hosq::detail::parse_value<flexbuffers::Reader<>>(dst, out);
   ASSERT_FALSE(err) << err.detail;
   ASSERT_EQ(dst.value().size(), 16U);
   EXPECT_EQ(*dst.value()[0].id, 500U);
@@ -91,21 +91,22 @@ TEST(FlexBuffersReader, ProjectionSkipsUnknownNestedInConstantTime) {
 
   struct Proj {
     Entry<Key<"a_id">,
-          Elem<scan::scalar | decode::number<std::uint64_t> | store::assign,
+          Elem<scan::scalar | decode::detail::number<std::uint64_t> |
+                   store::assign,
                noop_encoder>>
         id;
     Field<"z_extra", Elem<decode::skip, noop_encoder>> z_extra;
   };
 
   Proj proj;
-  const auto err = decode_document_into<flexbuffers::Reader<>>(proj, raw);
+  const auto err = hosq::detail::parse_value<flexbuffers::Reader<>>(proj, raw);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*proj.id, 999U);
 
   // Truncated buffer is rejected cleanly.
   EXPECT_TRUE(
-      decode_document_into<flexbuffers::Reader<>>(proj, raw.substr(0, 2)));
-  EXPECT_TRUE(decode_document_into<flexbuffers::Reader<>>(proj, ""));
+      hosq::detail::parse_value<flexbuffers::Reader<>>(proj, raw.substr(0, 2)));
+  EXPECT_TRUE(hosq::detail::parse_value<flexbuffers::Reader<>>(proj, ""));
 }
 
 TEST(FlexBuffersReader, VariableSignedArrayBulkAndMixedFallback) {
@@ -122,7 +123,7 @@ TEST(FlexBuffersReader, VariableSignedArrayBulkAndMixedFallback) {
     flexbuffers::Writer<> writer(raw);
     ASSERT_FALSE(dump(src, writer));
     Doc dst;
-    const auto err = decode_document_into<flexbuffers::Reader<>>(dst, raw);
+    const auto err = hosq::detail::parse_value<flexbuffers::Reader<>>(dst, raw);
     ASSERT_FALSE(err) << err.detail;
     EXPECT_EQ(*dst.a, values);
   }
@@ -138,7 +139,7 @@ TEST(FlexBuffersReader, VariableSignedArrayBulkAndMixedFallback) {
   ASSERT_TRUE(writer.write({0, TokenType::ObjectEnd, 0}).empty());
   ASSERT_TRUE(writer.write({0, TokenType::End, 0}).empty());
   Doc mixed;
-  const auto err = decode_document_into<flexbuffers::Reader<>>(mixed, raw);
+  const auto err = hosq::detail::parse_value<flexbuffers::Reader<>>(mixed, raw);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*mixed.a,
             (std::vector<std::int32_t>{-4, -3, -2, -1, 0, 1, 2, 3, 99}));
@@ -166,10 +167,10 @@ TEST(FlexBuffersReader, ShortAndWideSignedArraysPreserveBounds) {
     flexbuffers::Writer<> wr(raw);
     ASSERT_FALSE(dump(src, wr));
     I64 dst;
-    EXPECT_FALSE(decode_document_into<flexbuffers::Reader<>>(dst, raw));
+    EXPECT_FALSE(hosq::detail::parse_value<flexbuffers::Reader<>>(dst, raw));
     EXPECT_EQ(*dst.a, wide);
     I32 narrow;
-    EXPECT_TRUE(decode_document_into<flexbuffers::Reader<>>(narrow, raw));
+    EXPECT_TRUE(hosq::detail::parse_value<flexbuffers::Reader<>>(narrow, raw));
   }
 }
 
@@ -190,7 +191,7 @@ TEST(FlexBuffersReader, MixedIntegerTagsContinueAfterSignedQuartet) {
     hosq::Field<"a", types::Vector<types::Int64>> a;
   } doc;
 
-  ASSERT_FALSE(decode_document_into<flexbuffers::Reader<>>(doc, raw));
+  ASSERT_FALSE(hosq::detail::parse_value<flexbuffers::Reader<>>(doc, raw));
   EXPECT_EQ(*doc.a,
             (std::vector<std::int64_t>{-4, -3, -2, -1, 11, 12, 13, 14, 15}));
 }
@@ -232,7 +233,7 @@ TEST(FlexBuffersWriter, BinaryBlobRoundTrip) {
   ASSERT_FALSE(dump(src, w));
 
   BlobDoc dst;
-  const auto err = decode_document_into<flexbuffers::Reader<>>(dst, raw);
+  const auto err = hosq::detail::parse_value<flexbuffers::Reader<>>(dst, raw);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(dst.bin->value, src.bin->value);
 }

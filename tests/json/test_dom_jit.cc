@@ -94,7 +94,8 @@ TEST_F(JsonDomJit, ObjectRunRetriesAfterTransientTypeChanges) {
   std::string input = "[" + row + "," + row + "]";
   input.append(65536, ' ');
   Dom sample;
-  ASSERT_FALSE(parse<Plain>(sample, std::string_view(input)));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<Plain>(sample, std::string_view(input)));
   const auto nodes = detail::DomInternalAccess::nodes(sample.view());
   const auto wire = detail::DomInternalAccess::arena(sample.view());
   ASSERT_GE(wire.size(), 65536u);
@@ -136,7 +137,7 @@ TEST_F(JsonDomJit, ObjectWideKeyComparisonUsesEveryByte) {
   auto input = "[" + row + "," + row + "]";
   input.append(65536, ' ');
   Dom doc;
-  ASSERT_FALSE(parse<Plain>(doc, std::string_view(input)));
+  ASSERT_FALSE(hosq::detail::parse_value<Plain>(doc, std::string_view(input)));
   const auto nodes = detail::DomInternalAccess::nodes(doc.view());
   const auto wire = detail::DomInternalAccess::arena(doc.view());
   json::detail::DomObjectJit plan;
@@ -181,7 +182,8 @@ TEST_F(JsonDomJit, ObjectEscapesMaterializeAfterPlainTraining) {
   input += '}';
   for (bool compact : {false, true}) {
     Dom doc;
-    ASSERT_FALSE(parse<json::Reader<>>(doc, std::string_view(input)));
+    ASSERT_FALSE(
+        hosq::detail::parse_value<json::Reader<>>(doc, std::string_view(input)));
     if (compact) doc.compact();
     const auto text = doc.view()["42"]["label"].as<DomKind::String>();
     ASSERT_TRUE(text);
@@ -209,7 +211,8 @@ TEST_F(JsonDomJit, SecondRunRequiresConsistentPositionAndOwnSamples) {
                       row("\"a\":[],\"b\":[],", 8) + "]";
   input.append(65536, ' ');
   Dom sample;
-  ASSERT_FALSE(parse<Plain>(sample, std::string_view(input)));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<Plain>(sample, std::string_view(input)));
   const auto nodes = detail::DomInternalAccess::nodes(sample.view());
   const auto wire = detail::DomInternalAccess::arena(sample.view());
   json::detail::ObjectPlans plan;
@@ -322,19 +325,22 @@ TEST_F(JsonDomJit, LaterArraysPreserveValuesAndDuplicateDiagnostics) {
   }
   input.back() = ']';
   Dom reference;
-  ASSERT_FALSE(parse<Plain>(reference, input));
+  ASSERT_FALSE(hosq::detail::parse_value<Plain>(reference, input));
   for (bool borrow : {false, true}) {
     auto copy = input;
     Dom actual;
-    ASSERT_FALSE(borrow ? parse<Strict>(actual, copy.data(), copy.size())
-                        : parse<Strict>(actual, std::string_view(copy)));
+    ASSERT_FALSE(
+        borrow
+            ? hosq::detail::parse_value<Strict>(actual, copy.data(), copy.size())
+            : hosq::detail::parse_value<Strict>(actual, std::string_view(copy)));
     EXPECT_EQ(actual, reference);
     auto bad = input.substr(0, input.size() - 1) + R"(,{"a":1,"\u0061":2}])";
     Dom temp;
-    const auto expected = parse<Plain>(temp, bad);
+    const auto expected = hosq::detail::parse_value<Plain>(temp, bad);
     ASSERT_EQ(expected.code, ErrorCode::duplicate_member);
-    const auto err = borrow ? parse<Strict>(temp, bad.data(), bad.size())
-                            : parse<Strict>(temp, std::string_view(bad));
+    const auto err =
+        borrow ? hosq::detail::parse_value<Strict>(temp, bad.data(), bad.size())
+               : hosq::detail::parse_value<Strict>(temp, std::string_view(bad));
     EXPECT_EQ(err.code, expected.code);
     EXPECT_EQ(err.offset, expected.offset);
     EXPECT_EQ(err.path, expected.path);
@@ -649,7 +655,8 @@ TEST_F(JsonDomJit, OrderedBatchCommitsOnlyCompleteRows) {
   }
   hosq::Dom training;
   using Plain = hosq::json::Reader<hosq::json::disable<hosq::json::jit>>;
-  ASSERT_FALSE(hosq::parse<Plain>(training, std::string_view(wire + "]")));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<Plain>(training, std::string_view(wire + "]")));
   const auto nodes = hosq::detail::DomInternalAccess::nodes(training.view());
   ASSERT_EQ(nodes.size(), 1 + stride * DomRowJit::training_rows);
   DomRowJit jit;

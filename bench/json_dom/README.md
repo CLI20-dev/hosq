@@ -48,7 +48,7 @@ during timing. Deferred string decoding on access is excluded.
   specialization. Thread-local code pages may survive warmup.
 - `hosq_reuse_owned`, `hosq_reuse_borrow` and `hosq_jit_reuse_owned` each
   keep a separate DOM. Warmup establishes capacity. Each timed iteration
-  calls `reset()` and parses the full input. The final destruction is
+  calls `reset()`, prepares the input and parses the full input. The final destruction is
   outside timing. Compare owned reads with `simd_reuse_copy` when both
   parsers should copy the input during timing.
 - simdjson uses preallocated padding (`*_pad`), `parse_unpadded`
@@ -67,18 +67,19 @@ MT19937 seed 504 and take the median of the 15 block averages.
 ## Reusing a DOM
 
 ```cpp
-hosq::Dom dom{64};  // Optional initial reservation in nodes, including keys.
+hosq::Document<> dom;
 for (std::string_view input : inputs) {
   dom.reset();
-  if (auto error = hosq::parse<hosq::json::Reader<>>(dom, input))
+  dom.assign(input);
+  if (auto error = hosq::parse<hosq::json::Reader<>>(dom))
     return error;
-  consume(dom.view());
+  consume(dom->view());
 }
 ```
 
 `reset()` discards the root and ends any input borrow. All previous handles
-and views become invalid. Skip the reset to keep the published value on
-parse failure. `clear()` keeps the root container. Storage can grow on demand
+and views become invalid. A parse failure also empties the document.
+`dom->clear()` keeps the root container. Storage can grow on demand
 and some reader paths may still allocate.
 
 ## Mac results (archived before the reuse variants)

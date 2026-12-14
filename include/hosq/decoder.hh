@@ -34,6 +34,14 @@ struct DecodeOptions {
   bool error_path = true;
 };
 
+}  // namespace hosq
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::detail {
+
 template <class R>
 class Decoder {
   static_assert(ReaderConcept<R>, "Decoder requires a ReaderConcept");
@@ -226,7 +234,7 @@ class Decoder<R> {
   reader_state_type reader_state_{};
 };
 
-/// Free-function convenience wrapper.
+/// Cursor-level operations for pipelines and backend tests.
 template <ReaderConcept R, class T>
   requires detail::RequiredDecoderAcceptableT<T>
 [[nodiscard]]
@@ -238,31 +246,8 @@ auto decode_into(T& t, typename R::input_type input, DecodeOptions options = {})
 template <ReaderConcept R, class T>
   requires detail::RequiredDecoderAcceptableT<T>
 [[nodiscard]]
-auto decode_document_into(T& t, typename R::input_type input,
-                          DecodeOptions options = {}) -> Error;
-
-/// Concise alias for decode_document_into.
-template <ReaderConcept R, class T>
-  requires detail::RequiredDecoderAcceptableT<T>
-[[nodiscard]]
-auto parse(T& t, typename R::input_type input, DecodeOptions options = {})
+auto parse_value(T& t, typename R::input_type input, DecodeOptions options = {})
     -> Error;
-
-/// Convenience overload for schema-parameterized readers (e.g.
-/// hosq::parse<cli::Reader>(target, input) deduces cli::Reader<T>).
-template <template <class...> class R, class T>
-  requires detail::RequiredDecoderAcceptableT<T> && ReaderConcept<R<T>>
-[[nodiscard]]
-auto parse(T& t, typename R<T>::input_type input, DecodeOptions options = {})
-    -> Error;
-
-}  // namespace hosq
-
-/*******************************************************************************
- * Implementation
- ******************************************************************************/
-
-namespace hosq {
 
 template <ReaderConcept R>
 template <class T>
@@ -789,25 +774,10 @@ auto decode_into(T& t, typename R::input_type input, DecodeOptions options)
 template <ReaderConcept R, class T>
   requires detail::RequiredDecoderAcceptableT<T>
 
-auto decode_document_into(T& t, typename R::input_type input,
-                          DecodeOptions options) -> Error {
+auto parse_value(T& t, typename R::input_type input, DecodeOptions options)
+    -> Error {
   Decoder<R> decoder;
   return decoder.decode_document(t, input, options);
 }
 
-template <ReaderConcept R, class T>
-  requires detail::RequiredDecoderAcceptableT<T>
-
-auto parse(T& t, typename R::input_type input, DecodeOptions options) -> Error {
-  return decode_document_into<R>(t, input, options);
-}
-
-template <template <class...> class R, class T>
-  requires detail::RequiredDecoderAcceptableT<T> && ReaderConcept<R<T>>
-
-auto parse(T& t, typename R<T>::input_type input, DecodeOptions options)
-    -> Error {
-  return decode_document_into<R<T>>(t, input, options);
-}
-
-}  // namespace hosq
+}  // namespace hosq::detail

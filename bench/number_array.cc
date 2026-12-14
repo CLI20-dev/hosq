@@ -16,10 +16,8 @@ using namespace hosq;
 
 template <class T>
 void run(const char* name, int low, int hi) {
-  using Array =
-      Elem<scan::array | decode::collect<scan::scalar | decode::number<T>> |
-               store::assign,
-           noop_encoder>;
+  using Array = types::Array<std::conditional_t<std::is_floating_point_v<T>,
+                                                types::Float64, types::Uint64>>;
   std::string data = "[";
   std::mt19937 rng(42);
   for (int n = 0; n < 16384; ++n) {
@@ -35,12 +33,11 @@ void run(const char* name, int low, int hi) {
   for (auto& time : t) {
     auto start = clock::now();
     for (int rep = 0; rep < 64; rep++) {
-      Array arr{};
-      if (!decode_into<json::FastReader<>>(arr, std::string_view(data))
-               .is_ok() ||
-          arr.value().size() != 16384)
+      Document<Array> arr;
+      arr.assign(data);
+      if (!parse<json::Reader<>>(arr).is_ok() || arr->value().size() != 16384)
         std::abort();
-      volatile T v = arr.value()[rep];
+      volatile T v = arr->value()[rep];
       (void)v;
     }
     time =

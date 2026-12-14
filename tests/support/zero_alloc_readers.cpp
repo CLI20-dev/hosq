@@ -138,18 +138,22 @@ void exercise() {
   const std::string_view truncated(bytes.data(), bytes.size() - 1);
   Document out, partial, too_deep;
   Error error{};
-  check(count_allocations([&]() -> auto { error = parse<R>(out, bytes); }) == 0,
+  check(count_allocations([&]() -> auto {
+          error = hosq::detail::parse_value<R>(out, bytes);
+        }) == 0,
         "full typed read allocated");
   check(!error && *out.child->number == 7, "typed output mismatch");
   check(count_allocations([&]() -> auto { checkpoint<R>(bytes); }) == 0,
         "checkpoint or rollback allocated");
-  check(count_allocations(
-            [&]() -> auto { error = parse<Shallow>(too_deep, bytes); }) == 0,
+  check(count_allocations([&]() -> auto {
+          error = hosq::detail::parse_value<Shallow>(too_deep, bytes);
+        }) == 0,
         "depth error allocated");
   check(error.code == ErrorCode::depth_limit_exceeded && error.path.empty(),
         "expected depth error with no allocating path");
-  check(count_allocations(
-            [&]() -> auto { error = parse<R>(partial, truncated); }) == 0,
+  check(count_allocations([&]() -> auto {
+          error = hosq::detail::parse_value<R>(partial, truncated);
+        }) == 0,
         "malformed input allocated");
   check(error.has_error() && error.path.empty(),
         "expected malformed-input error");
@@ -170,31 +174,32 @@ void test_static_dom() {
   for (int i = 1; i < 512; ++i) large += ",1";
   large += "]";
   check(count_allocations([&]() -> void {
-          StaticDom<5> doc;
-          check(!parse<Fixed>(doc, input.data(), input.size() - 1),
-                "static DOM read");
+          hosq::Document<StaticDom<5>> doc{};
+          doc.borrow(input.data(), input.size() - 1);
+          check(!hosq::parse<Fixed>(doc), "static DOM read");
           check(doc.view()["child"][0] == "a long string with a newline\nend",
                 "static DOM string");
-          check(parse<Fixed>(doc, full.data(), full.size() - 1).code ==
-                    ErrorCode::output_too_large,
+          check(doc.view()["child"][1] == 1.25, "static DOM number");
+          doc.borrow(full.data(), full.size() - 1);
+          check(hosq::parse<Fixed>(doc).code == ErrorCode::output_too_large &&
+                    !doc && !doc.prepared(),
                 "static DOM overflow");
-          check(doc.view()["child"][1] == 1.25, "lost previous value");
-          check(!parse<Fixed>(doc, replacement.data(), replacement.size() - 1),
-                "static DOM replacement");
-          doc.reset();
-          check(parse<Fixed>(doc, malformed.data(), malformed.size() - 1)
-                    .has_error(),
+          doc.borrow(replacement.data(), replacement.size() - 1);
+          check(!hosq::parse<Fixed>(doc), "static DOM reuse after failure");
+          doc.borrow(malformed.data(), malformed.size() - 1);
+          check(hosq::parse<Fixed>(doc).has_error() && !doc,
                 "static DOM invalid string");
-          check(parse<Fixed>(doc, deep.data(), deep.size() - 1).code ==
-                    ErrorCode::depth_limit_exceeded,
+          doc.borrow(deep.data(), deep.size() - 1);
+          check(hosq::parse<Fixed>(doc).code == ErrorCode::depth_limit_exceeded,
                 "static DOM depth limit");
-          StaticDom<512> short_by_one;
-          check(parse<Fixed>(short_by_one, large.data(), large.size()).code ==
+          hosq::Document<StaticDom<512>> short_by_one;
+          short_by_one.borrow(large);
+          check(hosq::parse<Fixed>(short_by_one).code ==
                     ErrorCode::output_too_large,
                 "integer run must not grow");
-          StaticDom<513> exact;
-          check(!parse<Fixed>(exact, large.data(), large.size()),
-                "integer run exact fit");
+          hosq::Document<StaticDom<513>> exact;
+          exact.borrow(large);
+          check(!hosq::parse<Fixed>(exact), "integer run exact fit");
         }) == 0,
         "static DOM allocated");
 }
@@ -205,8 +210,9 @@ void test_json() {
   constexpr std::string_view malformed = R"({"ch\u0069ld":{"number":)}})";
   Document doc;
   Error error{};
-  check(count_allocations([&]() -> auto { error = parse<Fixed>(doc, valid); }) ==
-            0,
+  check(count_allocations([&]() -> auto {
+          error = hosq::detail::parse_value<Fixed>(doc, valid);
+        }) == 0,
         "JSON escaped key allocated");
   check(!error && *doc.child->number == 7, "JSON escaped key mismatch");
   check(count_allocations([&]() -> auto { checkpoint<Fixed>(valid); }) == 0,
@@ -235,19 +241,22 @@ void test_json() {
        std::pair{R"([{"number":0,"child":{"number":1,"number":2}},{}])",
                  ErrorCode::duplicate_member}}) {
     Pair pair;
-    check(count_allocations(
-              [&]() -> auto { error = parse<Fixed>(pair, input); }) == 0,
+    check(count_allocations([&]() -> auto {
+            error = hosq::detail::parse_value<Fixed>(pair, input);
+          }) == 0,
           "per-object write tracking allocated");
     check(error.code == expected, "nested write tracking result");
     if (!error) check(*pair.second->number == 2, "second object value");
   }
   Document partial;
-  check(count_allocations(
-            [&]() -> auto { error = parse<Fixed>(partial, malformed); }) == 0,
+  check(count_allocations([&]() -> auto {
+          error = hosq::detail::parse_value<Fixed>(partial, malformed);
+        }) == 0,
         "JSON malformed input allocated");
   check(error.has_error() && error.path.empty(), "JSON malformed input result");
   check(count_allocations([&]() -> auto {
-          error = parse<json::ZeroAllocReader<1>>(partial, valid);
+          error = hosq::detail::parse_value<json::ZeroAllocReader<1>>(partial,
+                                                                      valid);
         }) == 0,
         "JSON depth error allocated");
   check(error.code == ErrorCode::depth_limit_exceeded, "JSON depth error");
@@ -260,7 +269,7 @@ void test_special_cbor() {
   Error error{};
   Document value;
   check(count_allocations([&]() -> auto {
-          error = parse<cbor::ZeroAllocReader<4>>(
+          error = hosq::detail::parse_value<cbor::ZeroAllocReader<4>>(
               value, std::string_view(indefinite.data(), indefinite.size()));
         }) == 0,
         "CBOR indefinite map failure allocated");

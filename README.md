@@ -59,9 +59,10 @@ int main() {
 ```
 
 `String` exposes decoded UTF-8 as `std::string_view` and `Array<E>` exposes
-`std::span<const E::storage_type>`. Keep the [document](docs/document.md) or
-a handle returned by `doc.share()` alive while using these views. For standalone
-`parse<R>(value, input)`, use `OwnedString` and `Vector<E>` throughout the schema. `Uint64` checks the integer category and range; it does not accept
+`std::span<const E::storage_type>`. Keep the [document](docs/document.md)
+alive and avoid resetting or reparsing it while using these views. Use
+`OwnedString` and `Vector<E>` to retain their storage independently.
+`Uint64` checks the integer category and range. It rejects
 `42.0` or `"42"` as an integer. Required fields hold their decoded value directly.
 
 ### Reading fields
@@ -126,7 +127,7 @@ int main() {
 `*profile.address` is the stored `Address`, and `profile.address->city` reaches
 its members. Existing Elem arguments retain their exact
 types. An array-shaped aggregate schema uses `scan::array` instead. Accepted
-schemas follow the existing Decoder contract: their fields must be Elems or
+schemas follow the same rules. Their fields must be Elems or
 Entries. Plain C++ data structures
 such as `struct { int n; }` do not acquire automatic parsing rules.
 
@@ -139,11 +140,10 @@ missing-field or omission policy.
 To collect an array of structures, compose the traversal directly:
 
 ```cpp
-using Users = hosq::Elem<
-    hosq::scan::array
-    | hosq::decode::collect<hosq::scan::object | hosq::decode::to<User>>
-    | hosq::store::assign,
+using Item = hosq::Elem<
+    hosq::scan::object | hosq::decode::to<User> | hosq::store::assign,
     hosq::encode::value>;
+using Users = hosq::types::Vector<Item>;
 ```
 
 Its storage is `std::vector<User>`. The nested `User` keeps the decoding and
@@ -171,8 +171,9 @@ representation and rejects values that its format cannot represent.
 | `Array<E>` | Document-backed `std::span<const E::storage_type>` |
 | `Vector<E>` | `std::vector<E::storage_type>` |
 | `Array<E, N>` | `std::array<E::storage_type, N>` requiring exactly N elements |
-| `Array<E, t::reserve<N>>` | A vector that reserves at least N slots when decoding an array |
-| `Array<E, t::inline_capacity<N>>` | `hosq::SmallVector<E::storage_type, N>` with inline storage for the first N elements |
+| `Vector<E, t::reserve<N>>` | A vector that reserves at least N slots during decoding |
+| `Vector<E, t::inline_capacity<N>>` | A `hosq::SmallVector` with room for N inline elements |
+| `Dom` | An independent `hosq::Dom` subtree inside a typed schema |
 | `Mapping<K, V>` | `hosq::MappingValue<K::storage_type, V::storage_type>` with paired entries |
 | `Instant` | `InstantValue`: Unix seconds and a nonnegative nanosecond remainder |
 | `OffsetDateTime` | `OffsetDateTimeValue`: local date/time and offset in minutes |
@@ -190,8 +191,8 @@ namespace t = hosq::types;
 
 struct Observation {
   hosq::Field<"position", t::Array<t::Float64, 3>> position;
-  hosq::Field<"samples", t::Array<t::Float64, t::inline_capacity<5>>> samples;
-  hosq::Field<"ids", t::Array<t::Int64, t::reserve<16>>> ids;
+  hosq::Field<"samples", t::Vector<t::Float64, t::inline_capacity<5>>> samples;
+  hosq::Field<"ids", t::Vector<t::Int64, t::reserve<16>>> ids;
 };
 ```
 
@@ -226,10 +227,6 @@ backslash in a member name is written once in a C++ raw string, as in
 `Key<R"(a\b)">` for the JSON member `"a\\b"`.
 
 Numeric encoders pass their arithmetic storage directly to `encode::value`.
-The existing `decode::number<T>` and `encode::number<T>` retain their previous
-behavior: in particular, native
-`number<int>` may accept an integral floating-point value and must not be used
-as a strict integer category check.
 
 `Float` accepts floating-point wire values only, except that JSON `Float64`
 (the default `Float<>`) accepts any JSON number. For example, `1` and `1.0`
@@ -242,43 +239,12 @@ silently rounding it. NaN payload bits are not preserved. Decimal text is
 rounded to binary64 during parsing, so this is not an arbitrary precision
 decimal codec.
 
-`t::OwnedString` stores an owned `std::string`. Its convenience behavior comes from independently composable steps:
+Both `t::String` and `t::OwnedString` expose decoded UTF-8. The reader handles
+wire-specific escapes. `encode::value` escapes the stored content once for
+the destination format. Use `t::OwnedString` to retain text independently.
 
-```cpp
-using OwnedString = hosq::Elem<
-    hosq::scan::scalar
-    | hosq::decode::string_source
-    | hosq::construct<std::string>
-    | hosq::decode::json_unescape
-    | hosq::decode::toml_unescape
-    | hosq::decode::yaml_unescape
-    | hosq::validate::utf8
-    | hosq::store::assign,
-    hosq::encode::value>;
-```
-
-`decode::string_source` checks the string category and returns a borrowed
-`std::string_view`: a JSON string body, a complete quoted TOML literal (or a
-bare key), or a BSON/MessagePack string payload. The input must remain alive and
-unchanged while that view is used. `construct<std::string>` makes an owned copy;
-it performs no unescaping or character encoding conversion.
-
-`decode::json_unescape` resolves JSON escapes and UTF-16 surrogate pairs only
-for JSON Readers; it passes strings through unchanged for other Readers.
-`decode::toml_unescape` independently handles TOML quotation, escapes, multiline
-newlines and continuations, and is a no-op for other Readers. Each conversion
-processes its pipeline input. `validate::utf8` is a separate validation step.
-To retain source bytes, omit those conversions and validation; to borrow them,
-also omit `construct<std::string>`. Storage types themselves do not perform
-these transformations. `encode::value` escapes stored string content once for
-the destination format.
-
-`t::Mapping<K, V>` and object `decode::collect<KeyPipe, ValuePipe>` keep
-every pair supplied by the reader in input order, including repeated keys.
-Both use `hosq::MappingValue`. Its `entries()` returns a
-`std::vector<std::pair<K, V>>`, or a `std::array<std::pair<K, V>, N>` for
-`decode::collect<KeyPipe, ValuePipe, N>`. Object `decode::each` uses
-`hosq::Map` for the separate storage of its key and value pipelines.
+`t::Mapping<K, V>` keeps every pair supplied by the reader in input order,
+including repeated keys. Access the vector of pairs with `entries()`.
 
 Built-in named fields use `store::once`. A second write to the same field
 within an input object reports `duplicate_member`, including writes through an
@@ -365,28 +331,18 @@ are deliberately deferred.
 
 ## Decoding complete documents
 
-Use `decode_document_into<R>` (or `Decoder<R>::decode_document`) to require
-the schema to consume one complete document and reject trailing values.
-Reader depth and format checks apply during decoding. A decode error may leave
-partially updated storage; only use the result after checking
-`error.is_ok()` or `!error`.
-
-With the `User` schema and `user` variable from the quick start:
+Prepare one input with `assign`, `read` or a supported `borrow`.
+`hosq::parse<R>(doc)` consumes it and requires a complete document.
+A parse error resets the result and consumes the pending input. To keep a
+previous result on failure, parse into a separate document.
 
 ```cpp
-const auto trailing = hosq::decode_document_into<hosq::json::Reader<>>(
-    user, R"({"id":42,"name":"Ada"} true)");
-assert(trailing.code == hosq::ErrorCode::trailing_data);
-
-const auto wrong_type = hosq::decode_document_into<hosq::json::Reader<>>(
-    user, R"({"id":42.0,"name":"Ada"})");
-assert(wrong_type.code == hosq::ErrorCode::type_mismatch);
+hosq::Document<User> doc;
+doc.assign(R"({"id":42,"name":"Ada"} true)");
+auto error = hosq::parse<hosq::json::Reader<>>(doc);
+assert(error.code == hosq::ErrorCode::trailing_data);
+assert(!doc && !doc.prepared());
 ```
-
-`decode_into` and `Decoder::decode_nested` retain their cursor contract. A
-custom pipeline may observe or consume only part of the input; successful
-partial decoding does not establish that the entire document is valid. See
-[Advanced: custom pipelines](#advanced-custom-pipelines).
 
 ### Fixed-capacity Readers
 
@@ -405,10 +361,10 @@ every value each occupy one node. A container counts once, plus its children.
 
 ```cpp
 char input[] = R"({"name":"Ada","scores":[1,2]})";
-hosq::StaticDom<7> doc;
+hosq::Document<hosq::StaticDom<7>> doc;
+doc.borrow(input, sizeof(input) - 1);
 using Reader = hosq::json::ZeroAllocReader<16>;
-if (auto error = hosq::parse<Reader>(doc, input, sizeof(input) - 1))
-  return 1;
+if (auto error = hosq::parse<Reader>(doc)) return 1;
 auto name = doc.view()["name"].as<hosq::DomKind::String>();
 ```
 
@@ -419,11 +375,8 @@ The fixed path preserves repeated members and does not generate JIT code.
 It reports `ErrorCode::output_too_large` when the nodes run out, without
 growing the array. The reader depth and node count are independent limits.
 
-Call `doc.reset()` to end the borrow and invalidate all views before reusing
-the buffer. Parsing another buffer into a populated DOM uses a temporary
-`StaticDom<N>` on the stack to keep the old value intact on failure. Reset
-first to avoid that extra storage. Output conversion or serialization may
-allocate separately.
+Call `doc.reset()` to end the borrow before reusing the buffer. A new parse
+discards the previous tree even if it fails. Serialization may allocate separately.
 
 ## Thread safety
 
@@ -435,15 +388,13 @@ time can modify the underlying buffer.
 
 ## Reading and editing a DOM
 
-Parse into `hosq::Dom` to inspect a document without declaring a schema.
-The DOM owns the decoded values and supports in-place edits.
+Use `hosq::Document<>` for a mutable, schema-free tree.
 
 ```cpp
-hosq::Dom doc;
-if (auto error = hosq::parse<hosq::json::Reader<>>(doc, R"({"name":"Alice"})")) {
-  return 1;
-}
-doc["name"] = "Bob";
+hosq::Document<> doc;
+doc.assign(R"({"name":"Alice"})");
+if (auto error = hosq::parse<hosq::json::Reader<>>(doc)) return 1;
+(*doc)["name"] = "Bob";
 ```
 
 JSON DOM parsing keeps repeated members in input order. Lookup returns the
@@ -458,8 +409,9 @@ constexpr auto checks = enable<check_duplication> | disable<jit>;
 using Strict = Reader<checks | max_depth<64>>;
 using Output = Writer<disable<jit>>;
 
-hosq::Dom doc;
-auto error = hosq::parse<Strict>(doc, input);
+hosq::Document<> doc;
+doc.assign(input);
+auto error = hosq::parse<Strict>(doc);
 ```
 
 `Strict` is the same type as
@@ -490,15 +442,14 @@ Replace the duplication argument on `parse` or `decode::checked_dom` with
 
 For in-situ JSON parsing, pass a writable pointer and the exact byte count.
 No padding or null terminator is required. Keep the buffer alive, stable
-and exclusive until `doc.compact()` or destruction. The reader can temporarily
+and exclusive until `doc.reset()`, `doc->compact()` or destruction. The reader can temporarily
 overwrite bytes during parsing and decodes escaped strings in place on access.
 
 ```cpp
 std::string buffer = R"({"name":"Alice"})";
-hosq::Dom doc;
-if (auto error = hosq::parse<hosq::json::Reader<>>(doc, buffer.data(), buffer.size())) {
-  return 1;
-}
+hosq::Document<> doc;
+doc.borrow(buffer.data(), buffer.size());
+if (auto error = hosq::parse<hosq::json::Reader<>>(doc)) return 1;
 ```
 
 The [DOM guide](docs/dom.html) covers lookup, mutation, writing to another format
@@ -525,22 +476,19 @@ an input reconstructible from the Reader's byte view. No Reader protocol
 methods are added.
 
 ```cpp
-const auto error = hosq::decode_document_into<hosq::json::Reader<>>(
-    user, R"({"id":42.0,"name":"Ada"})");
+hosq::Document<User> doc;
+doc.assign(R"({"id":42.0,"name":"Ada"})");
+const auto error = hosq::parse<hosq::json::Reader<>>(doc);
 assert(error.path[0] == hosq::PathSegment::key("id"));
 
-// Skip the diagnostic traversal even when decoding fails.
-const auto plain = hosq::decode_document_into<hosq::json::Reader<>>(
-    user, R"({"id":42.0,"name":"Ada"})",
-    hosq::DecodeOptions{.error_path = false});
+doc.assign(R"({"id":42.0,"name":"Ada"})");
+const auto plain = hosq::parse<hosq::json::Reader<>>(
+    doc, hosq::DecodeOptions{.error_path = false});
 assert(plain.path.empty());
 ```
 
-`DecodeOptions` is also accepted by `decode_into`, `Decoder::decode`,
-`decode_document`, and `decode_nested`. Built-in Readers retain only code,
-offset, and detail when `report_error` is called; a supplied public path is not
-an internal error carrier. Prefailed Readers return immediately without a
-diagnostic pass. A custom Reader's existing nonempty public path is preserved.
+Pass `DecodeOptions` to `parse` to control diagnostic path collection.
+The error owns its path and stays usable after the document resets.
 
 Arrays use `PathSegment::element(index)`. Objects use `PathSegment::key(name,
 ordinal)`, with the input's zero-based member ordinal. The path is identical
@@ -596,12 +544,11 @@ int main() {
     // Discard partial output on failure.
     return 1;
   }
-  User decoded;
-  const auto error = hosq::parse<hosq::msgpack::Reader<>>(
-      decoded, output);
-  if (error) return 1;
-  assert(*decoded.name == "Ada");
-  assert(*decoded.id == 42);
+  hosq::Document<User> decoded;
+  decoded.assign(output);
+  if (auto error = hosq::parse<hosq::msgpack::Reader<>>(decoded)) return 1;
+  assert(*decoded->name == "Ada");
+  assert(*decoded->id == 42);
 }
 ```
 
@@ -615,10 +562,7 @@ depth is 64; BSON's default output limit is INT32_MAX, while MessagePack/TOML
 default to the string's addressable size. Output limits include any bytes
 already in the supplied string. JSON's `CompactWriter<MaxDepth>` has a default
 depth of 1024 and no separate output-size template argument.
-For token-by-token JSON, include `<hosq/format/json/simple_reader.hh>` for
-`json::SimpleReader` or `<hosq/format/json/simple_writer.hh>` for `json::SimpleWriter<>`.
-Each can be used independently. `json::Reader<>` and `json::Writer<>` select
-the optimized implementations.
+Use `json::Reader<>` and `json::Writer<>` for JSON.
 
 Like `parse`, `dump` returns a `hosq::Error` that tests true on failure.
 It constructs the writer on the supplied buffer. Start with an empty string for a standalone document.
@@ -729,7 +673,7 @@ API as the JSON readers:
 | TOML 1.0 | `hosq/format/toml/reader.hh` (`hosq::toml::Reader<>`) | `hosq/format/toml/writer.hh` (`hosq::toml::Writer<>`) | UTF-8 `std::string_view` |
 | YAML 1.2 | `hosq/format/yaml/reader.hh` (`hosq::yaml::Reader<>`) | `hosq/format/yaml/writer.hh` (`hosq::yaml::Writer<>`) | UTF-8 `std::string_view` |
 
-For example, replace `json::Reader<>` in `decode_document_into` with
+For example, replace `json::Reader<>` in `parse` with
 `msgpack::Reader<>` to decode a MessagePack object into the same schema.
 The optional template argument limits container depth (default: 64).
 `t::OwnedString` and `t::Bytes` own their data. Borrowed `string_view` values require
@@ -791,63 +735,20 @@ validation, and storage. The common aliases are compositions of these same
 steps; most schemas can start with aliases and introduce custom elements only
 where needed.
 
-The following hand-written pipelines preserve the legacy `decode::number<T>`,
-`decode::string_view`, and `decode::boolean` behavior. Native `Number<int>` may
-accept an integral floating-point value; JSON `Reader` rejects a floating
-literal for it. Strict `t::Int<int>` is therefore not a drop-in replacement.
-The legacy `String` copies raw string bytes without resolving escapes.
-`decode_into` here uses the partial cursor API.
+For a checked integer field you can specify the steps directly.
 
 ```cpp
-#include <cassert>
-#include <string>
-#include <hosq/hosq.hh>
-#include <hosq/format/json/reader.hh>
-#include <hosq/format/json/simple_reader.hh>
-#include <hosq/format/msgpack/writer.hh>
-
-using namespace hosq;
-namespace t = hosq::types;
-
-template <class T>
-using Number = Elem<scan::scalar | decode::number<T> | store::assign,
-                    encode::value>;
-using String = Elem<scan::scalar | decode::string_view | construct<std::string> |
-                        store::once,
-                    encode::value>;
-using Boolean = Elem<scan::scalar | decode::boolean | store::assign,
-                     encode::value>;
-
-struct CustomRecord {
-  hosq::Entry<hosq::Key<"n">, Number<int>> n;
-  hosq::Entry<hosq::Key<"name">, String> name;
-  hosq::Entry<hosq::Key<"ok">, Boolean> ok;
+using Count = hosq::Elem<
+    hosq::scan::scalar | hosq::decode::integer<int> | hosq::store::assign,
+    hosq::encode::value>;
+struct Counter {
+  hosq::Field<"count", Count> count;
 };
-
-int main() {
-  CustomRecord record;
-  const auto error = decode_into<json::Reader<>>(
-      record, R"({"ok":true,"name":"Ada","n":42})");
-  if (error) return 1;
-  assert(*record.n == 42);
-  assert(*record.name == "Ada");
-  assert(*record.ok);
-  std::string output;
-  if (dump<msgpack::Writer<>>(record, output)) return 1;
-}
+hosq::Document<Counter> doc;
+doc.assign(R"({"count":42})");
+auto error = hosq::parse<hosq::json::Reader<>>(doc);
 ```
 
-`Decoder<R>::decode_nested(value, reader, state)` returns an existing Reader
-error immediately, before dispatching or decoding any schema. It preserves
-the error's code, offset and detail, the Reader position, and the destination
-storage. This check happens when decoding starts; it does not interrupt the
-remaining steps of a pipeline that has already started.
-
-To start reading a new input with the same Reader and state, call
-`reader.reset(state, input)`. Reset discards the previous error and parsing
-state; invalid new input may produce a new error. `Decoder::decode` and
-`Decoder::decode_document` reset their internal Reader for each new input, as
-do the `decode_into` and `decode_document_into` convenience functions.
 
 ### Variant candidates
 
@@ -862,28 +763,13 @@ candidate. Storage outside the candidate and effects of callbacks are not
 rolled back. Ordinary fields require a non-matching pipeline. Use
 `validate::match<V>` to report a validation error on those fields.
 
-`decode::each` and `decode::collect` propagate rejection from their operands.
-For example, the following schema selects a candidate for every input array.
-
-```cpp
-namespace t = hosq::types;
-
-using Ones = Elem<
-    scan::array | decode::collect<scan::scalar | decode::integer<int> | match::literal<1>>
-    | store::assign, encode::value>;
-using Integers = t::Vector<t::Int32>;
-t::Vector<t::Variant<Ones, Integers>> choices;
-auto error = parse<json::SimpleReader>(choices, "[[1,1],[1,2]]");
-// choices->at(0).index() == 0 and choices->at(1).index() == 1
-```
-
-Ordinary collect operands retain their data types, including bool. A bool
-returned by `decode::custom` is data; use `match::predicate` when that bool is
-intended to control candidate selection. Elem decoder terminals must be void
-(ordinary decoding) or MatchResult (candidate decoding).
+For a sequence of strings or integers, use
+`t::Array<t::Variant<t::String, t::Int64>>`. Each element selects a candidate
+independently. A boolean returned by `decode::custom` is data. Use
+`match::predicate` for candidate selection.
 
 `encode::value` is a terminal encoder for semantic storage values. It uses
-`ext::EncodeValue<W>` and writer-specific scalar operations, while `Encoder`
+`ext::EncodeValue<W>` and writer-specific scalar operations, while the encoder
 traverses `Elem`, `Entry`, and aggregate/tuple schemas. Pass numeric
 storage directly: formatting a number into a string first intentionally
 encodes a string value. Existing text adapters (`encode::number`,
@@ -891,7 +777,7 @@ encodes a string value. Existing text adapters (`encode::number`,
 custom element can use `noop_encoder`, but it must gain an encoder pipeline
 before it can be encoded.
 
-For a constant field name, `Encoder` uses `ext::EncodeValue<W>::key<Name>(writer)`
+For a constant field name, the encoder uses `ext::EncodeValue<W>::key<Name>(writer)`
 when the adapter provides it, otherwise it encodes the name as a string through
 the same adapter. JSON's `CompactWriter` writes plain ASCII names and their
 punctuation in a single append. Dynamic names still use the key element's
@@ -947,21 +833,6 @@ Use `parse<yaml::Reader<>>` for exactly one document. To read a stream, call
 positions the reader before the first token of one document and starts a fresh
 anchor and tag-handle scope. The input buffer must stay alive during traversal.
 
-```cpp
-namespace t = hosq::types;
-using Reader = hosq::yaml::Reader<>;
-Reader reader;
-Reader::state_type state;
-reader.reset_stream(state, "--- 10\n--- 20\n");
-while (reader.next_document(state)) {
-  t::Int<int> value;
-  if (!reader.next_token(state)) return reader.error(state);
-  if (auto err = hosq::Decoder<Reader>::decode_nested(value, reader, state))
-    return err;
-  // Consume value.value() here.
-}
-return reader.error(state);  // Success at end of stream, including an empty stream.
-```
 
 The YAML reader folds multiline plain and quoted scalars and supports explicit
 indentation and chomping on literal and folded block scalars. In flow mappings,

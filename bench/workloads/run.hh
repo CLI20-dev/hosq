@@ -96,9 +96,9 @@ void measure(const std::shared_ptr<const DocumentInput>& input,
 
 template <class R, class W, class Doc>
 struct HosqModel : HosqCodec<R, W, Doc> {
-  static auto semantic(const Doc& doc) {
+  static auto semantic(const hosq::Document<Doc>& doc) {
     std::string bytes;
-    if (auto error = hosq::dump<hosq::json::Writer<>>(doc, bytes))
+    if (auto error = hosq::dump<hosq::json::Writer<>>(*doc, bytes))
       throw std::runtime_error(std::string(error.detail));
     return nlohmann::json::parse(bytes);
   }

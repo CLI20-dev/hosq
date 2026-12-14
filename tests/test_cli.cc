@@ -41,7 +41,7 @@ struct FullApp {
 
 TEST(CliReader, ParseSchemalessLongOptionsAndRepeatedArray) {
   SimpleConfig cfg;
-  const auto err = hosq::parse<cli::Reader<>>(
+  const auto err = hosq::detail::parse_value<cli::Reader<>>(
       cfg, "--host=localhost --port 8080 --verbose --include a --include b");
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*cfg.host, "localhost");
@@ -52,7 +52,7 @@ TEST(CliReader, ParseSchemalessLongOptionsAndRepeatedArray) {
 
 TEST(CliReader, ParseSchemaAwareShortOptionsClustersAndPositionals) {
   FullApp app;
-  const auto err = hosq::parse<cli::Reader<FullApp>>(
+  const auto err = hosq::detail::parse_value<cli::Reader<FullApp>>(
       app, "-H 0.0.0.0 -p 9000 -vj4 a.json b.json");
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*app.host, "0.0.0.0");
@@ -67,7 +67,7 @@ TEST(CliReader, HandlesNegatedFlagQuotesDoubleDashAndFromArgv) {
   const std::array argv = {"mytool", "--no-verbose", "--host", "127.0.0.1",
                            "--",     "-weird name",  ""};
   const std::string line = cli::from_argv(argv.size(), argv.data());
-  const auto err = hosq::parse<cli::Reader<FullApp>>(app, line);
+  const auto err = hosq::detail::parse_value<cli::Reader<FullApp>>(app, line);
   ASSERT_FALSE(err) << err.detail << " line=" << line;
   EXPECT_EQ(*app.verbose, false);
   EXPECT_EQ(*app.host, "127.0.0.1");
@@ -76,7 +76,7 @@ TEST(CliReader, HandlesNegatedFlagQuotesDoubleDashAndFromArgv) {
 
 TEST(CliReader, SameSchemaDecodesFromTomlAndCli) {
   FullApp from_toml;
-  const auto err1 = hosq::parse<toml::Reader<>>(
+  const auto err1 = hosq::detail::parse_value<toml::Reader<>>(
       from_toml, "host = \"10.0.0.1\"\nport = 3000\njobs = 8\n");
   ASSERT_FALSE(err1) << err1.detail;
   EXPECT_EQ(*from_toml.host, "10.0.0.1");
@@ -84,8 +84,8 @@ TEST(CliReader, SameSchemaDecodesFromTomlAndCli) {
   EXPECT_EQ(*from_toml.jobs, 8);
 
   FullApp from_cli;
-  const auto err2 =
-      hosq::parse<cli::Reader<FullApp>>(from_cli, "-H 10.0.0.1 -p3000 -j 8");
+  const auto err2 = hosq::detail::parse_value<cli::Reader<FullApp>>(
+      from_cli, "-H 10.0.0.1 -p3000 -j 8");
   ASSERT_FALSE(err2) << err2.detail;
   EXPECT_EQ(*from_cli.host, "10.0.0.1");
   EXPECT_EQ(*from_cli.port, 3000U);
@@ -105,8 +105,8 @@ TEST(CliReader, SupportsDottedNestedOptionsAndHelpGeneration) {
   };
 
   Nested n;
-  const auto err =
-      hosq::parse<cli::Reader<Nested>>(n, "--db.host db.local --db.port 5432");
+  const auto err = hosq::detail::parse_value<cli::Reader<Nested>>(
+      n, "--db.host db.local --db.port 5432");
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*n.db->host, "db.local");
   EXPECT_EQ(*n.db->port, 5432U);
@@ -126,7 +126,7 @@ TEST(CliReader, PlainRequiredTypesWorkAcrossJsonTomlAndCli) {
   };
 
   PlainConfig from_json;
-  ASSERT_FALSE(hosq::parse<json::FastReader<>>(
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(
       from_json,
       R"({"host":"127.0.0.1","port":8080,"verbose":true,"files":["a.txt"]})"));
   EXPECT_EQ(*from_json.host, "127.0.0.1");
@@ -135,16 +135,16 @@ TEST(CliReader, PlainRequiredTypesWorkAcrossJsonTomlAndCli) {
   EXPECT_EQ(*from_json.files, (std::vector<std::string>{"a.txt"}));
 
   PlainConfig from_toml;
-  ASSERT_FALSE(
-      hosq::parse<toml::Reader<>>(from_toml,
-                                  "host = \"127.0.0.1\"\nport = 8080\nverbose = "
-                                  "true\nfiles = [\"a.txt\"]\n"));
+  ASSERT_FALSE(hosq::detail::parse_value<toml::Reader<>>(
+      from_toml,
+      "host = \"127.0.0.1\"\nport = 8080\nverbose = "
+      "true\nfiles = [\"a.txt\"]\n"));
   EXPECT_EQ(*from_toml.host, "127.0.0.1");
   EXPECT_EQ(*from_toml.port, 8080U);
 
   // Out-of-order CLI flags are emitted in schema declaration order.
   PlainConfig from_cli;
-  const auto err = hosq::parse<cli::Reader<PlainConfig>>(
+  const auto err = hosq::detail::parse_value<cli::Reader<PlainConfig>>(
       from_cli, "-v -p 8080 a.txt --host 127.0.0.1");
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*from_cli.host, "127.0.0.1");
@@ -161,8 +161,8 @@ TEST(CliReader, UnifiedFieldAliasWorksAcrossJsonTomlYamlAndCli) {
 
   // JSON accepts canonical keys or any alias, and always encodes canonical keys.
   User from_json;
-  ASSERT_FALSE(
-      hosq::parse<json::FastReader<>>(from_json, R"({"i":42,"n":"alice"})"));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(
+      from_json, R"({"i":42,"n":"alice"})"));
   EXPECT_EQ(*from_json.id, 42U);
   EXPECT_EQ(*from_json.name, "alice");
 
@@ -173,25 +173,29 @@ TEST(CliReader, UnifiedFieldAliasWorksAcrossJsonTomlYamlAndCli) {
 
   // TOML accepts aliases too.
   User from_toml;
-  ASSERT_FALSE(hosq::parse<toml::Reader<>>(from_toml, "uid = 7\nn = \"bob\"\n"));
+  ASSERT_FALSE(hosq::detail::parse_value<toml::Reader<>>(
+      from_toml, "uid = 7\nn = \"bob\"\n"));
   EXPECT_EQ(*from_toml.id, 7U);
   EXPECT_EQ(*from_toml.name, "bob");
 
   // YAML accepts aliases too.
   User from_yaml;
-  ASSERT_FALSE(hosq::parse<yaml::Reader<>>(from_yaml, "i: 99\nname: carol\n"));
+  ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(
+      from_yaml, "i: 99\nname: carol\n"));
   EXPECT_EQ(*from_yaml.id, 99U);
   EXPECT_EQ(*from_yaml.name, "carol");
 
   // CLI deduces cli::Reader<User>, treats 1-char alias as -i/-n and multi-char
   // alias as --uid, in any order.
   User from_cli_short;
-  ASSERT_FALSE(hosq::parse<cli::Reader>(from_cli_short, "-n dave -i 123"));
+  ASSERT_FALSE(hosq::detail::parse_value<cli::Reader<User>>(from_cli_short,
+                                                            "-n dave -i 123"));
   EXPECT_EQ(*from_cli_short.id, 123U);
   EXPECT_EQ(*from_cli_short.name, "dave");
 
   User from_cli_long;
-  ASSERT_FALSE(hosq::parse<cli::Reader>(from_cli_long, "--uid=55 --name eve"));
+  ASSERT_FALSE(hosq::detail::parse_value<cli::Reader<User>>(
+      from_cli_long, "--uid=55 --name eve"));
   EXPECT_EQ(*from_cli_long.id, 55U);
   EXPECT_EQ(*from_cli_long.name, "eve");
 
@@ -207,25 +211,30 @@ TEST(CliReader, OptionalAliasRejectsDuplicateCanonicalAndAliasKey) {
   };
 
   OptUser u;
-  ASSERT_FALSE(hosq::parse<json::FastReader<>>(u, R"({"n":"zoe"})"));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<json::FastReader<>>(u, R"({"n":"zoe"})"));
   EXPECT_FALSE(u.id->has_value());
   EXPECT_EQ(*u.name, "zoe");
 
   OptUser dup;
-  EXPECT_TRUE(hosq::parse<json::FastReader<>>(dup, R"({"id":1,"i":2})"));
+  EXPECT_TRUE(
+      hosq::detail::parse_value<json::FastReader<>>(dup, R"({"id":1,"i":2})"));
 
   OptUser from_cli;
-  ASSERT_FALSE(hosq::parse<cli::Reader>(from_cli, "-i 9"));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<cli::Reader<OptUser>>(from_cli, "-i 9"));
   EXPECT_EQ(*from_cli.id, 9U);
   EXPECT_FALSE(from_cli.name->has_value());
 }
 
 TEST(CliReader, RejectsMalformedInputs) {
   FullApp app;
-  EXPECT_TRUE(hosq::parse<cli::Reader<FullApp>>(app, "--host \"unterminated"));
-  EXPECT_TRUE(hosq::parse<cli::Reader<FullApp>>(app, "--port"));
-  EXPECT_TRUE(hosq::parse<cli::Reader<FullApp>>(app, "-z"));
-  EXPECT_TRUE(hosq::parse<cli::Reader<FullApp>>(app, "--port notanumber"));
+  EXPECT_TRUE(hosq::detail::parse_value<cli::Reader<FullApp>>(
+      app, "--host \"unterminated"));
+  EXPECT_TRUE(hosq::detail::parse_value<cli::Reader<FullApp>>(app, "--port"));
+  EXPECT_TRUE(hosq::detail::parse_value<cli::Reader<FullApp>>(app, "-z"));
+  EXPECT_TRUE(
+      hosq::detail::parse_value<cli::Reader<FullApp>>(app, "--port notanumber"));
 }
 
 }  // namespace

@@ -79,9 +79,9 @@ TEST(BsonTypedArrays, WireAndLengthBoundaries) {
 
     TypedArrays decoded;
     // Opposite field order, not an ordered-layout shortcut.
-    ASSERT_TRUE(
-        decode_document_into<bson::Reader<>>(decoded, bson_document(id + arr))
-            .is_ok());
+    ASSERT_TRUE(hosq::detail::parse_value<bson::Reader<>>(
+                    decoded, bson_document(id + arr))
+                    .is_ok());
 
     EXPECT_EQ((*decoded.readings), values);
     EXPECT_EQ(*decoded.id, 23);
@@ -97,8 +97,8 @@ TEST(BsonTypedArrays, PreservesFallbackForMixedWidthsAndMalformedKeys) {
                          bson_element('\x10', "id", little_endian(23)));
   };
   TypedArrays decoded;
-  ASSERT_TRUE(
-      decode_document_into<bson::Reader<>>(decoded, into_doc(mixed)).is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<bson::Reader<>>(decoded, into_doc(mixed))
+                  .is_ok());
 
   ASSERT_EQ(decoded.readings->size(), 17U);
   EXPECT_EQ((*decoded.readings)[0], 4);
@@ -110,15 +110,15 @@ TEST(BsonTypedArrays, PreservesFallbackForMixedWidthsAndMalformedKeys) {
     const auto wrong =
         bson_element(marker, "1", little_endian(4, marker == '\x10' ? 4 : 8));
     EXPECT_EQ(
-        decode_document_into<bson::Reader<>>(bad_key, into_doc(wrong)).code,
+        hosq::detail::parse_value<bson::Reader<>>(bad_key, into_doc(wrong)).code,
         ErrorCode::invalid_token);
     TypedArrays invalid_utf8;
     const auto bad_utf8 =
         bson_element(marker, "\xff", little_endian(4, marker == '\x10' ? 4 : 8));
-    EXPECT_EQ(
-        decode_document_into<bson::Reader<>>(invalid_utf8, into_doc(bad_utf8))
-            .code,
-        ErrorCode::invalid_utf8);
+    EXPECT_EQ(hosq::detail::parse_value<bson::Reader<>>(invalid_utf8,
+                                                        into_doc(bad_utf8))
+                  .code,
+              ErrorCode::invalid_utf8);
   }
 }
 
@@ -197,7 +197,8 @@ TEST(BsonTypedArrays, Int64WriterKeepsWireWidthAndBoundaries) {
                                  little_endian(padding + 1) + (*data.s) + '\0') +
                     bson_element('\x04', "a", int64_array(values))));
       Record decoded;
-      ASSERT_TRUE(decode_document_into<bson::Reader<>>(decoded, out).is_ok());
+      ASSERT_TRUE(
+          hosq::detail::parse_value<bson::Reader<>>(decoded, out).is_ok());
       EXPECT_EQ(*decoded.a, values);
     }
   }
@@ -244,15 +245,17 @@ TEST(BsonTypedArrays, Int64ReaderChecksMixedWidthsAndCanonicalIndices) {
     }
     Record decoded;
     ASSERT_TRUE(
-        decode_document_into<bson::Reader<>>(decoded, into_doc(wire)).is_ok());
+        hosq::detail::parse_value<bson::Reader<>>(decoded, into_doc(wire))
+            .is_ok());
 
     EXPECT_EQ((*decoded.readings), expected);
     // The malformed path still reports the native array-index diagnostic,
     // regardless of whether this byte span is eligible for local collection.
     auto bad = wire + bson_element('\x12', "9999", little_endian(5, 8));
     Record rejected;
-    EXPECT_EQ(decode_document_into<bson::Reader<>>(rejected, into_doc(bad)).code,
-              ErrorCode::invalid_token);
+    EXPECT_EQ(
+        hosq::detail::parse_value<bson::Reader<>>(rejected, into_doc(bad)).code,
+        ErrorCode::invalid_token);
   }
 }
 
@@ -272,7 +275,7 @@ TEST(BsonTypedArrays, DoubleIndexBoundaryPreservesBitsAndRejectsWrongKey) {
     const auto wire =
         bson_document(bson_element('\x04', "a", bson_document(items)));
     Record out;
-    const auto err = decode_document_into<bson::Reader<>>(out, wire);
+    const auto err = hosq::detail::parse_value<bson::Reader<>>(out, wire);
     if (wrong_key) {
       EXPECT_EQ(err.code, ErrorCode::invalid_token);
     } else {

@@ -40,11 +40,16 @@ template <class S>
 using Object =
     hosq::Elem<hosq::scan::object | hosq::decode::to<S> | hosq::store::assign,
                hosq::encode::value>;
+#if __has_include("hosq/detail/dom_parse.hh")
+using Json = t::Dom;
+using Number = t::Float64;
+#else
 using Json =
     hosq::Elem<hosq::decode::dom | hosq::store::assign, hosq::encode::dom>;
 using Number = hosq::Elem<hosq::scan::scalar | hosq::decode::number<double> |
                               hosq::store::assign,
                           hosq::encode::value>;
+#endif
 
 struct Position {
   Optional<"x", Number> x;
@@ -130,6 +135,23 @@ struct Link {
   Optional<"external", v::String> external;
 };
 
+#if __has_include("hosq/detail/dom_parse.hh")
+template <class T>
+auto Decode(std::string_view text, hosq::Document<T>& output) -> hosq::Error {
+  hosq::Document<> dom;
+  dom.assign(text);
+  if (auto e = hosq::parse<hosq::json::Reader<>>(dom)) return e;
+  output.assign(dom->view());
+  return hosq::parse<hosq::DomReader>(output);
+}
+
+template auto Decode(std::string_view, hosq::Document<Project>&) -> hosq::Error;
+template auto Decode(std::string_view, hosq::Document<Layout>&) -> hosq::Error;
+template auto Decode(std::string_view, hosq::Document<Definition>&)
+    -> hosq::Error;
+template auto Decode(std::string_view, hosq::Document<Metadata>&) -> hosq::Error;
+template auto Decode(std::string_view, hosq::Document<Link>&) -> hosq::Error;
+#else
 template <class T>
 auto Decode(std::string_view text, T& output) -> hosq::Error {
   Json dom;
@@ -144,5 +166,6 @@ template auto Decode(std::string_view, Layout&) -> hosq::Error;
 template auto Decode(std::string_view, Definition&) -> hosq::Error;
 template auto Decode(std::string_view, Metadata&) -> hosq::Error;
 template auto Decode(std::string_view, Link&) -> hosq::Error;
+#endif
 
 }  // namespace compile_time

@@ -21,7 +21,7 @@ struct Record {
 TEST(SimpleJson, RoundTripUsesTokenProtocol) {
   const std::string input = R"({"name":"a\n\"b","ids":[1,-2]})";
   Record row;
-  ASSERT_FALSE(hosq::parse<hosq::json::SimpleReader>(row, input));
+  ASSERT_FALSE(hosq::detail::parse_value<hosq::json::SimpleReader>(row, input));
   std::string output;
   Writer writer(output);
   ASSERT_FALSE(hosq::dump(row, writer)) << writer.error().detail;

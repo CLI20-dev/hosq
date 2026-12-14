@@ -25,30 +25,36 @@ concept StepCallable =
     requires(Step step, View view, Args... args) { step(view, args...); };
 
 using ArrayCollectPipeline =
-    decltype(scan::array | decode::collect<scan::scalar | decode::number<int>>);
+    decltype(scan::array | decode::detail::collect<scan::scalar |
+                                                   decode::detail::number<int>>);
 
 using ArrayEachPipeline =
     decltype(scan::array |
-             decode::each<scan::scalar | decode::number_into<int>>);
+             decode::detail::each<scan::scalar | decode::detail::number<int> |
+                                  store::assign>);
 
 using ObjectCollectPipeline =
-    decltype(scan::object | decode::collect<scan::scalar | decode::string_view,
-                                            scan::scalar | decode::number<int>>);
+    decltype(scan::object |
+             decode::detail::collect<scan::scalar | decode::string_view,
+                                     scan::scalar |
+                                         decode::detail::number<int>>);
 
 using ObjectEachPipeline =
     decltype(scan::object |
-             decode::each<scan::scalar | decode::string_view | store::assign,
-                          scan::scalar | decode::number<int> |
-                              match::predicate<[](int) constexpr -> bool {
-                                return true;
-                              }>>);
+             decode::detail::each<
+                 scan::scalar | decode::string_view | store::assign,
+                 scan::scalar | decode::detail::number<int> |
+                     match::predicate<[](int) constexpr -> bool {
+                       return true;
+                     }>>);
 
 using ArrayEachStep =
-    decode::detail::EachImpl<scan::scalar | decode::number_into<int>>;
+    decode::detail::EachImpl<scan::scalar | decode::detail::number<int> |
+                             store::assign>;
 
 using ObjectCollectStep =
     decode::detail::CollectImpl<scan::scalar | decode::string_view,
-                                scan::scalar | decode::number<int>>;
+                                scan::scalar | decode::detail::number<int>>;
 
 template <class Reader>
 struct StaticChecks {

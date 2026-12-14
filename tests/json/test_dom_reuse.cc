@@ -39,8 +39,9 @@ TEST(JsonDomReuse, RelocatesChildLinksAndIndependentDeferredStrings) {
                ",42],{\"a\":" + row + ",\"b\":" + row + "}]";
   ASSERT_GT(input.size(), 65536u);
   Dom reference, actual;
-  ASSERT_FALSE(parse<json::SimpleReader>(reference, input));
-  ASSERT_FALSE(parse<NoJitReader>(actual, std::string_view(input)));
+  ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(reference, input));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<NoJitReader>(actual, std::string_view(input)));
   std::string{}.swap(input);
   EXPECT_EQ(actual[181][0]["note"].as<DomKind::String>(), "東京\nend");
   EXPECT_EQ(actual[180][0]["note"].as<DomKind::String>(), "東京\nend");
@@ -58,13 +59,15 @@ TEST(JsonDomReuse, ComparesMiddleBytesAndChecksParentDelimiter) {
   changed.replace(changed.find(":19,"), 4, ":91,");
   auto input = prefix + changed + "," + row + "]";
   Dom doc;
-  ASSERT_FALSE(parse<NoJitReader>(doc, std::string_view(input)));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<NoJitReader>(doc, std::string_view(input)));
   EXPECT_EQ(doc[180]["field19"].as<DomKind::Int64>(), 91);
   EXPECT_EQ(doc[181]["field19"].as<DomKind::Int64>(), 19);
 
   for (const auto* suffix : {"x]", ",]", " true]", "]false"}) {
     auto malformed = prefix + row + suffix;
-    EXPECT_TRUE(parse<NoJitReader>(doc, std::string_view(malformed)));
+    EXPECT_TRUE(hosq::detail::parse_value<NoJitReader>(
+        doc, std::string_view(malformed)));
     EXPECT_EQ(doc[180]["field19"].as<DomKind::Int64>(), 91);
   }
 }
@@ -78,7 +81,8 @@ TEST(JsonDomReuse, RejectsEquivalentKeysInOtherwiseMatchingObject) {
   for (const auto& last : {duplicate, escaped}) {
     auto input = wide_array_prefix(row) + last + "]";
     Dom doc;
-    const auto error = parse<StrictReader>(doc, std::string_view(input));
+    const auto error =
+        hosq::detail::parse_value<StrictReader>(doc, std::string_view(input));
     EXPECT_EQ(error.code, ErrorCode::duplicate_member);
     EXPECT_TRUE(doc.empty());
   }
@@ -92,13 +96,14 @@ TEST(JsonDomReuse, ChangingSingleKeysKeepTheirSpellingAndScope) {
     const std::string wire =
         std::string(R"([{"id":0},)") + row + R"(,{"id":5}])";
     Dom reference;
-    const auto expected = parse<Checked>(reference, wire);
+    const auto expected = hosq::detail::parse_value<Checked>(reference, wire);
     for (bool borrow : {false, true}) {
       auto input = wire;
       Dom doc;
-      const auto err = borrow
-                           ? parse<StrictReader>(doc, input.data(), input.size())
-                           : parse<StrictReader>(doc, std::string_view(input));
+      const auto err = borrow ? hosq::detail::parse_value<StrictReader>(
+                                    doc, input.data(), input.size())
+                              : hosq::detail::parse_value<StrictReader>(
+                                    doc, std::string_view(input));
       ASSERT_EQ(err.code, expected.code);
       if (err) {
         EXPECT_EQ(err.offset, expected.offset);
@@ -124,8 +129,10 @@ TEST(JsonDomReuse, OrderedScalarWidthAndFallback) {
       auto input = prefix + last + "}]";
       Dom doc, reference;
       auto expected =
-          parse<json::CheckedReader<json::SimpleReader>>(reference, input);
-      auto err = parse<StrictReader>(doc, std::string_view(input));
+          hosq::detail::parse_value<json::CheckedReader<json::SimpleReader>>(
+              reference, input);
+      auto err =
+          hosq::detail::parse_value<StrictReader>(doc, std::string_view(input));
       ASSERT_EQ(err.code, expected.code);
       if (err) {
         EXPECT_EQ(err.offset, expected.offset);

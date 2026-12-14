@@ -22,9 +22,10 @@ TEST(JsonDomKeyScan, WordBoundariesAndDecodedEquality) {
       auto check = [&](std::string wire, std::string decoded) -> void {
         auto input = "[{\"" + prefix + wire + "\":42}]";
         Dom doc;
-        const auto err =
-            borrow ? parse<NoJitReader>(doc, input.data(), input.size())
-                   : parse<NoJitReader>(doc, std::string_view(input));
+        const auto err = borrow ? hosq::detail::parse_value<NoJitReader>(
+                                      doc, input.data(), input.size())
+                                : hosq::detail::parse_value<NoJitReader>(
+                                      doc, std::string_view(input));
         ASSERT_FALSE(err) << n;
         if (!borrow) input.assign(input.size(), '#');
         EXPECT_EQ(doc[0][prefix + decoded].as<DomKind::Int64>(), 42) << n;
@@ -36,9 +37,10 @@ TEST(JsonDomKeyScan, WordBoundariesAndDecodedEquality) {
       check("\x7f", "\x7f");
       auto pair = "[{\"" + prefix + "語\":1,\"" + prefix + "\\u8a9e\":2}]";
       Dom doc;
-      const auto err = borrow
-                           ? parse<StrictReader>(doc, pair.data(), pair.size())
-                           : parse<StrictReader>(doc, std::string_view(pair));
+      const auto err = borrow ? hosq::detail::parse_value<StrictReader>(
+                                    doc, pair.data(), pair.size())
+                              : hosq::detail::parse_value<StrictReader>(
+                                    doc, std::string_view(pair));
       EXPECT_EQ(err.code, ErrorCode::duplicate_member) << n;
     }
   }
