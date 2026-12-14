@@ -154,6 +154,7 @@ profile.<span class="fn">assign</span>(doc.<span class="fn">view</span>()[<span 
 </code></pre>
 </figure>
 <h2 id="reuse">Reuse storage between parses</h2>
+<p>For a stream of independent messages, keep one document and call <code>reset()</code> after consuming each result. The next <code>assign</code> can reuse input capacity and the reader can reuse node storage. The <a href="benchmarks/index.html#lifecycle">JSON DOM benchmarks</a> measure fresh documents, reuse with a copy, and parsing already prepared input separately.</p>
 <p>A parse failure empties the document. To keep a previous result, prepare and parse a separate document.</p>
 <figure class="listing">
 <figcaption><span>reuse.cc</span><span class="language">C++</span></figcaption>
