@@ -15,7 +15,7 @@ using StrictReader =
 TEST(JsonDomKeyTable, NestedGrowthCollisionAndEscapedDuplicates) {
   using namespace hosq;
   // The keys differ outside the sampled beginning, middle and end.
-  const auto key = [](int i) {
+  const auto key = [](int i) -> std::string {
     return "abcdefgh" + std::to_string(1000 + i) + std::string(32, 'x');
   };
   std::string members;
@@ -30,7 +30,7 @@ TEST(JsonDomKeyTable, NestedGrowthCollisionAndEscapedDuplicates) {
     const auto prefix = "{" + members + ",\"nested\":[" + child + ",{" + members;
     for (bool borrow : {false, true}) {
       Dom doc;
-      auto read = [&](std::string& input) {
+      auto read = [&](std::string& input) -> Error {
         return borrow ? parse<StrictReader>(doc, input.data(), input.size())
                       : parse<StrictReader>(doc, std::string_view(input));
       };

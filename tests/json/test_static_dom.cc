@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
-#include <cstring>
 #include <memory>
 #include <new>
 #include <string>
@@ -29,10 +29,11 @@ static_assert(!std::is_copy_constructible_v<StaticDom<8>>);
 static_assert(!std::is_move_constructible_v<StaticDom<8>>);
 
 TEST(JsonStaticDom, ExactFitAndLazyStrings) {
-  char input[] = R"({"\u006b":["a\nb",18446744073709551615],"k":true})";
+  auto input =
+      std::to_array(R"({"\u006b":["a\nb",18446744073709551615],"k":true})");
   StaticDom<7> doc;
   EXPECT_TRUE(doc.empty());
-  ASSERT_FALSE(parse<Fixed>(doc, input, sizeof(input) - 1));
+  ASSERT_FALSE(parse<Fixed>(doc, input.data(), input.size() - 1));
   EXPECT_EQ(doc.node_capacity(), 7u);
   EXPECT_EQ(doc.view().size(), 2u);
   EXPECT_EQ(doc.view()["k"][0], "a\nb");
@@ -46,7 +47,7 @@ TEST(JsonStaticDom, ExactFitAndLazyStrings) {
 
 TEST(JsonStaticDom, CapacityIncludesKeysAndContainers) {
   auto check = []<std::size_t N>(StaticDom<N>& doc, std::string input,
-                                 std::size_t offset) {
+                                 std::size_t offset) -> auto {
     auto error = parse<Fixed>(doc, input.data(), input.size());
     EXPECT_EQ(error.code, ErrorCode::output_too_large);
     EXPECT_EQ(error.offset, offset);
@@ -61,27 +62,27 @@ TEST(JsonStaticDom, CapacityIncludesKeysAndContainers) {
   StaticDom<2> two;
   check(two, R"({"k":[]})", 5);
   check(two, "[1,2]", 3);
-  char ok[] = "[0]";
-  ASSERT_FALSE(parse<Fixed>(two, ok, sizeof(ok) - 1));
+  auto ok = std::to_array("[0]");
+  ASSERT_FALSE(parse<Fixed>(two, ok.data(), ok.size() - 1));
   EXPECT_EQ(two.view()[0], 0);
 }
 
 TEST(JsonStaticDom, FreshAndResetDoNotDependOnUnusedSlotContents) {
   using Document = StaticDom<64>;
-  alignas(Document) std::byte storage[sizeof(Document)];
-  char second[] = R"({"k":[]})";
+  alignas(Document) std::array<std::byte, sizeof(Document)> storage{};
+  auto second = std::to_array(R"({"k":[]})");
   for (int pattern : {0x55, 0xaa}) {
-    char first[] = R"({"a":[1,false,null,{}],"b":"x\ny"})";
-    std::memset(storage, pattern, sizeof(storage));
-    auto* doc =
-        pattern == 0x55 ? ::new (storage) Document : ::new (storage) Document{};
+    auto first = std::to_array(R"({"a":[1,false,null,{}],"b":"x\ny"})");
+    storage.fill(static_cast<std::byte>(pattern));
+    auto* doc = pattern == 0x55 ? ::new (storage.data()) Document
+                                : ::new (storage.data()) Document{};
     EXPECT_TRUE(doc->empty());
-    EXPECT_FALSE(parse<Fixed>(*doc, first, sizeof(first) - 1));
+    EXPECT_FALSE(parse<Fixed>(*doc, first.data(), first.size() - 1));
     std::string out;
     EXPECT_FALSE(dump<json::Writer<>>(doc->view(), out));
     EXPECT_EQ(out, R"({"a":[1,false,null,{}],"b":"x\ny"})");
     doc->reset();
-    EXPECT_FALSE(parse<Fixed>(*doc, second, sizeof(second) - 1));
+    EXPECT_FALSE(parse<Fixed>(*doc, second.data(), second.size() - 1));
     EXPECT_EQ(doc->view().size(), 1u);
     EXPECT_EQ(doc->view()["k"].size(), 0u);
     std::destroy_at(doc);
@@ -89,17 +90,17 @@ TEST(JsonStaticDom, FreshAndResetDoNotDependOnUnusedSlotContents) {
 }
 
 TEST(JsonStaticDom, FailedReplacementKeepsPublishedBorrow) {
-  char first[] = R"({"k":"x\ty"})";
-  char second[] = "[1,2]";
+  auto first = std::to_array(R"({"k":"x\ty"})");
+  auto second = std::to_array("[1,2]");
   StaticDom<3> doc;
-  ASSERT_FALSE(parse<Fixed>(doc, first, sizeof(first) - 1));
+  ASSERT_FALSE(parse<Fixed>(doc, first.data(), first.size() - 1));
   auto old = doc.view();
   for (std::string bad : {"[1,2,3]", "[1,]", R"("\uD800")", "1 2"}) {
     EXPECT_TRUE(parse<Fixed>(doc, bad.data(), bad.size()));
     EXPECT_EQ(old["k"], "x\ty");
     EXPECT_EQ(doc.view()["k"], "x\ty");
   }
-  ASSERT_FALSE(parse<Fixed>(doc, second, sizeof(second) - 1));
+  ASSERT_FALSE(parse<Fixed>(doc, second.data(), second.size() - 1));
   EXPECT_EQ(doc.view()[1], 2);
 }
 

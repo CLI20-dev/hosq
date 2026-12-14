@@ -471,7 +471,7 @@ TEST(ReaderNumberView, ScannersDoNotReadIntoGuardPage) {
     std::memset(start, '1', length);
     compare_integer_parser<uint64_t>(std::string_view(start, length));
     if (length >= 10) {
-      std::memcpy(start, "0.1234567,", 10);
+      std::string_view("0.1234567,").copy(start, 10);
       compare_projected_double({start, static_cast<std::size_t>(length)});
     }
   }

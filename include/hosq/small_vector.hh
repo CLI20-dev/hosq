@@ -51,7 +51,7 @@ class SmallVector {
       return old;
     }
 
-    bool operator==(const Iterator&) const = default;
+    auto operator==(const Iterator&) const -> bool = default;
   };
 
  public:
@@ -63,9 +63,13 @@ class SmallVector {
 
   auto end() noexcept -> iterator { return {this, size()}; }
 
-  auto begin() const noexcept -> const_iterator { return {this, 0}; }
+  [[nodiscard]] auto begin() const noexcept -> const_iterator {
+    return {this, 0};
+  }
 
-  auto end() const noexcept -> const_iterator { return {this, size()}; }
+  [[nodiscard]] auto end() const noexcept -> const_iterator {
+    return {this, size()};
+  }
 
   [[nodiscard]] auto size() const noexcept -> std::size_t {
     return used_ + extra_.size();
@@ -86,6 +90,8 @@ class SmallVector {
     if constexpr (plain)
       return local_[i];
     else
+      // Valid indices below N belong to the engaged prefix.
+      // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
       return *local_[i];
   }
 
@@ -94,16 +100,18 @@ class SmallVector {
     if constexpr (plain)
       return local_[i];
     else
+      // Valid indices below N belong to the engaged prefix.
+      // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
       return *local_[i];
   }
 
   auto front() -> T& { return (*this)[0]; }
 
-  auto front() const -> const T& { return (*this)[0]; }
+  [[nodiscard]] auto front() const -> const T& { return (*this)[0]; }
 
   auto back() -> T& { return (*this)[size() - 1]; }
 
-  auto back() const -> const T& { return (*this)[size() - 1]; }
+  [[nodiscard]] auto back() const -> const T& { return (*this)[size() - 1]; }
   template <class... Args>
   auto emplace_back(Args&&... args) -> T&;
 
@@ -128,7 +136,7 @@ class SmallVector {
       while (used_) pop_back();
   }
 
-  friend bool operator==(const SmallVector& a, const SmallVector& b) {
+  friend auto operator==(const SmallVector& a, const SmallVector& b) -> bool {
     if (a.size() != b.size()) return false;
     for (std::size_t i = 0; i < a.size(); ++i)
       if (!(a[i] == b[i])) return false;

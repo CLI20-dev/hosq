@@ -182,7 +182,7 @@ TEST(DocumentViews, OptionalAndVariantRetainViewsAcrossFallback) {
 TEST(DocumentViews, ArraysCanOwnNontrivialElements) {
   Document<t::Array<t::OwnedString>> doc;
   std::string s(512, 'z');
-  doc.assign("[\"" + s + "\",\"ok\"]");
+  doc.assign("[\"" + s + R"(","ok"])");
   ASSERT_FALSE(parse<R>(doc));
   auto handle = doc.share();
   doc = {};
@@ -191,7 +191,7 @@ TEST(DocumentViews, ArraysCanOwnNontrivialElements) {
 }
 
 TEST(DocumentViews, ExplicitEmptyArrayReplacesDefault) {
-  static constexpr std::int64_t fallback[]{9};
+  static constexpr std::array<std::int64_t, 1> fallback{9};
 
   struct Defaults {
     Default<"numbers", t::Array<t::Int64>> numbers{
@@ -264,7 +264,7 @@ TEST(DocumentViews, NestedDecimalPairsAndFallback) {
   for (std::string bad :
        {"01.25,3.0", "1.,3.0", "0.0,-", "1.0,2.0,", "1.0,2.0x"}) {
     doc.assign("{\"points\":[[" + bad +
-               "]],\"tag\":\"enough bytes for two numbers\"}");
+               R"(]],"tag":"enough bytes for two numbers"})");
     EXPECT_TRUE(parse<R>(doc)) << bad;
     EXPECT_EQ(doc.share(), pin);
   }
@@ -333,7 +333,7 @@ TEST(DocumentViews, ReorderedSpanBlocksKeepEarlierRowsAlive) {
   std::string wire = "[";
   for (int i = 0; i < 96; ++i) {
     if (i) wire += ',';
-    auto values = [&](int sign) {
+    auto values = [&](int sign) -> std::string {
       std::string s = "[";
       for (int j = 0; j < lengths[i % lengths.size()]; ++j) {
         if (j) s += ',';

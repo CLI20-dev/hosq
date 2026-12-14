@@ -347,30 +347,45 @@ struct DomData {
 
   // Small documents start with one allocation. On the first byte append
   // migrate to the growable string. The initial slots may still be live.
+  // One uninitialized allocation shared by the bytes and aligned nodes.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
   std::unique_ptr<std::byte[]> block;
   std::uint32_t block_bytes = 0;
   // A successful direct parse emits exactly the reachable nodes. An edit
   // can leave detached nodes in this vector, even if its size stays fixed.
   bool all_reachable = false;
 
+  // Both the inline slab and a dynamic block supply aligned raw storage.
+  static auto node_storage(void* bytes) noexcept -> DomNode* {
+    return std::launder(static_cast<DomNode*>(bytes));
+  }
+
+  auto block_data() const noexcept -> char* {
+    void* bytes = block.get();
+    return static_cast<char*>(bytes);
+  }
+
   // Use the prefix of a constructor reservation first. Bound new blocks
   // so a dense input growing its nodes retains at most 16 KiB.
   auto try_prepare_block(std::size_t bytes, std::size_t slots) -> char* {
     if (block && !block_bytes && !nodes.owned_ && nodes.empty()) {
-      const auto space = reinterpret_cast<std::byte*>(nodes.data_) - block.get();
+      const auto space =
+          std::as_writable_bytes(std::span(nodes.data_, nodes.capacity()))
+              .data() -
+          block.get();
       if (std::cmp_greater(bytes, space)) return nullptr;
       block_bytes = static_cast<std::uint32_t>(bytes);
-      return reinterpret_cast<char*>(block.get());
+      return block_data();
     }
     if (bytes > 4096 || slots > 768 || nodes.data_ || block) return nullptr;
     constexpr auto mask = alignof(DomNode) - std::size_t{1};
     const auto offset = (bytes + mask) & ~mask;
     block.reset(new std::byte[offset + slots * sizeof(DomNode)]);
     block_bytes = static_cast<std::uint32_t>(bytes);
-    nodes.data_ = reinterpret_cast<DomNode*>(block.get() + offset);
+    nodes.data_ = node_storage(block.get() + offset);
     nodes.cap_ = static_cast<std::uint32_t>(slots);
     nodes.owned_ = false;
-    return reinterpret_cast<char*>(block.get());
+    return block_data();
   }
 
   void reserve_initial(std::size_t slots) {
@@ -385,9 +400,8 @@ struct DomData {
   }
 
   auto owned_bytes() const noexcept -> std::span<char> {
-    if (block && block_bytes)
-      return {reinterpret_cast<char*>(block.get()), block_bytes};
-    return std::span<char>(arena);
+    if (block && block_bytes) return {block_data(), block_bytes};
+    return {arena.data(), arena.size()};
   }
 
   // Escapes are restored in place on first access. An empty external span
@@ -398,6 +412,9 @@ struct DomData {
                     std::size_t) noexcept = nullptr;
 
     WireStrings() = default;
+    ~WireStrings() = default;
+    WireStrings(const WireStrings&) = delete;
+    auto operator=(const WireStrings&) -> WireStrings& = delete;
 
     WireStrings(WireStrings&& other) noexcept
         : external(std::exchange(other.external, {})),
@@ -1129,6 +1146,7 @@ class DomObjectRef {
 class Dom {
  public:
   Dom() = default;
+  ~Dom() = default;
 
   /// Preallocate node slots. Keys count as nodes. Capacity grows on demand.
   explicit Dom(std::size_t initial_nodes) : Dom() {
@@ -1283,11 +1301,12 @@ template <std::size_t N>
 class StaticDom {
  public:
   // A user-provided constructor also avoids zeroing unused slots for {}.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
   StaticDom() noexcept
-      : data_(N ? std::launder(reinterpret_cast<detail::DomNode*>(slots_))
-                : nullptr,
+      : data_(N ? detail::DomData::node_storage(&slots_[0]) : nullptr,
               static_cast<std::uint32_t>(N)) {}
 
+  ~StaticDom() = default;
   StaticDom(const StaticDom&) = delete;
   auto operator=(const StaticDom&) -> StaticDom& = delete;
   StaticDom(StaticDom&&) = delete;
@@ -1323,6 +1342,7 @@ class StaticDom {
 
   // The byte array implicitly creates storage for the DomNode array in C++20.
   // Parsers write each node before publishing it, just as in try_prepare_block.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
   alignas(detail::DomNode) std::byte slots_[N ? N * sizeof(detail::DomNode) : 1];
   detail::DomData data_;
 };
@@ -2140,7 +2160,7 @@ inline auto DomView::equal(DomView a, DomView b, bool as_key) -> bool {
         if (!equal(a.subview(ka), b.subview(kb), true)) {
           // The common prefix is paired. In the remaining members, match
           // the nth occurrence of each key to its nth occurrence in b.
-          const auto next = [](DomView obj, std::uint32_t key) {
+          const auto next = [](DomView obj, std::uint32_t key) -> std::uint32_t {
             const auto value = obj.data_->nodes[key].next_sibling;
             return obj.data_->nodes[value].next_sibling;
           };

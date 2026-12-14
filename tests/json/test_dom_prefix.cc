@@ -21,11 +21,11 @@ TEST(JsonDomString, AdjacentEscapesAndUtf8AtBlockEnds) {
     const auto decoded = prefix + "\n\r\t\"\\文😀é\n";
     for (bool borrow : {false, true}) {
       Dom doc;
-      auto read = [&](std::string& input) {
+      auto read = [&](std::string& input) -> Error {
         return borrow ? parse<StrictReader>(doc, input.data(), input.size())
                       : parse<StrictReader>(doc, std::string_view(input));
       };
-      auto input = "{\"s\":\"" + raw + "\"}";
+      auto input = R"({"s":")" + raw + "\"}";
       ASSERT_FALSE(read(input)) << n;
       if (!borrow) input.assign(input.size(), '#');
       for (int i = 0; i != 2; ++i)
@@ -47,7 +47,7 @@ TEST(JsonDomLiteral, CompleteSpellingInRecordsAndAtEndOfInput) {
   const auto prefix = std::string(R"([{"v":true},{"v":)");
   const auto padding = R"(},")" + std::string(520, 'x') + R"(",)";
   for (bool borrow : {false, true}) {
-    const auto read = [borrow](auto& doc, std::string& input) {
+    const auto read = [borrow](auto& doc, std::string& input) -> auto {
       return borrow ? parse<NoJitReader>(doc, input.data(), input.size())
                     : parse<NoJitReader>(doc, std::string_view(input));
     };

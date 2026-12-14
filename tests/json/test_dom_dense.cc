@@ -13,7 +13,7 @@ using StrictReader =
                        hosq::json::disable<hosq::json::jit>>;
 using NoJitReader = hosq::json::Reader<hosq::json::disable<hosq::json::jit>>;
 
-std::string wide_prefix() {
+auto wide_prefix() -> std::string {
   std::string row = "{";
   for (int i = 0; i < 40; ++i) {
     if (i) row += ',';
@@ -26,7 +26,7 @@ std::string wide_prefix() {
 
 TEST(JsonDomDense, OwnershipAndStopsAcrossBlocks) {
   using namespace hosq;
-  auto prefix = wide_prefix() + "{\"text\":\"";
+  auto prefix = wide_prefix() + R"({"text":")";
   ASSERT_GT(prefix.size(), 65536u);
   for (int i = 0; i < 64; ++i) {
     const auto start = prefix + std::string(i, ' ');
@@ -49,7 +49,7 @@ TEST(JsonDomDense, OwnershipAndStopsAcrossBlocks) {
 
 TEST(JsonDomDense, CollisionScopeGrowthAndDecodedEquality) {
   using namespace hosq;
-  const auto key = [](int i) {
+  const auto key = [](int i) -> std::string {
     return "abcdefgh" + std::to_string(1000 + i) + std::string(32, 'z');
   };
   const auto prefix = wide_prefix();
@@ -201,7 +201,7 @@ TEST(JsonDomDense, BorrowedRootCloserAndIncompleteChildren) {
   for (const auto& start :
        {prefix, "{\"a\":" + prefix.substr(0, prefix.size() - 1) + "],\"b\":"}) {
     const char close = start.front() == '[' ? ']' : '}';
-    for (const auto* value : {"0", "true", "null", "\"a\\nb\"", "[]", "{}",
+    for (const auto* value : {"0", "true", "null", R"("a\nb")", "[]", "{}",
                               "[123.456789]", "[1,2,3,4]", "1e", "-", "[0",
                               "{\"x\":1", "[{}", "[1,2,", "[", "\"", "false,"}) {
       for (const auto* tail : {"", " \t\n\r", "x\n", "\v "}) {
@@ -259,7 +259,7 @@ TEST(JsonDomDense, BorrowedSmallRootCloser) {
   for (std::size_t width : {510, 511, 512, 513, 520, 1024}) {
     for (const auto* suffix :
          {"]", "1] \r\n", "[0,1,2,3]]", "true,{}]\t", "[123]", "[1.234567]",
-          "\"abc]", "false,]", "{\"a\":1}", "{\"a\":2,\"\\u0061\":3}]"}) {
+          "\"abc]", "false,]", "{\"a\":1}", R"({"a":2,"\u0061":3}])"}) {
       auto input = "[" + std::string(width, ' ') + suffix;
       auto original = input;
       Dom owned, borrowed;

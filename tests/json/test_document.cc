@@ -53,6 +53,8 @@ TEST(Document, MoveAndCopyKeepPendingAndPublishedStorageAlive) {
   d.assign(std::move(source));
   auto other = d;
   auto moved = std::move(d);
+  // The moved-from document must report no pending input.
+  // NOLINTNEXTLINE(bugprone-use-after-move)
   EXPECT_FALSE(d.prepared());
   ASSERT_FALSE(parse<R>(moved));
   ASSERT_FALSE(parse<R>(other));
@@ -105,8 +107,9 @@ TEST(Document, LogicalEndIsIndependentOfZeroPadding) {
     std::string result;
     ASSERT_FALSE(dump<json::Writer<>>(*d, result));
     EXPECT_EQ(result, s);
-    for (const std::string& bad : {s.substr(0, n - 1), s + char(0), s + "x",
-                                   s.substr(0, n - 2) + "\xF0\x9F\x98\"}"}) {
+    for (const std::string& bad :
+         {s.substr(0, n - 1), s + static_cast<char>(0), s + "x",
+          s.substr(0, n - 2) + "\xF0\x9F\x98\"}"}) {
       Dom ref;
       auto expected = parse<R>(ref, bad);
       ASSERT_TRUE(expected);

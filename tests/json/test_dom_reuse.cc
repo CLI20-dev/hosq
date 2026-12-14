@@ -16,7 +16,7 @@ using NoJitReader = hosq::json::Reader<hosq::json::disable<hosq::json::jit>>;
 
 using namespace hosq;
 
-std::string wide_object() {
+auto wide_object() -> std::string {
   std::string row = "{";
   for (int i = 0; i < 32; ++i)
     row += "\"field" + std::to_string(i) + "\":" + std::to_string(i) + ",";
@@ -26,7 +26,7 @@ std::string wide_object() {
 }
 
 // The input length selects the indexed copy loop on supported machines.
-std::string wide_array_prefix(const std::string& row) {
+auto wide_array_prefix(const std::string& row) -> std::string {
   std::string input = "[";
   for (int i = 0; i < 180; ++i) input += row + ",";
   return input;

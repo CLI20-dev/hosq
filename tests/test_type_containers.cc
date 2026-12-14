@@ -80,7 +80,7 @@ struct ArrayFields {
 };
 
 TEST(TypeContainers, ArrayPoliciesKeepShapeAndCapacitySeparate) {
-  auto check = []<class R>() {
+  auto check = []<class R>() -> auto {
     Pair p;
     EXPECT_EQ(read<R>(p, "[1]").code, EC::size_mismatch);
     EXPECT_EQ(read<R>(p, "[1,2,3]").code, EC::size_mismatch);
@@ -111,7 +111,7 @@ TEST(TypeContainers, ArrayPoliciesRoundTrip) {
                   doc, R"({"scores":[1,2,3],"pair":[1,2],"samples":[0.5]})")
                   .is_ok());
   EXPECT_GE(doc.value().samples->capacity(), 16u);
-  auto check = [&]<class W, class R>() {
+  auto check = [&]<class W, class R>() -> auto {
     ObjectValue<ArrayFields> decoded;
     auto wire = write<W>(doc);
     auto error = read<R>(decoded, wire);
@@ -158,7 +158,7 @@ TEST(TypeContainers, NumericRecordRowsCommitOnlyCompleteArrays) {
     text += i % 2 ? R"({"pair":[-123,456],"scores":[7,8,9],"samples":[-0.25]})"
                   : R"({"samples":[],"scores":[],"pair":[0,-7654321]})";
   }
-  auto check = []<class R>(std::string_view wire) {
+  auto check = []<class R>(std::string_view wire) -> auto {
     Rows rows;
     ASSERT_TRUE(read<R>(rows, wire).is_ok());
     ASSERT_EQ(rows.value().size(), 20u);
