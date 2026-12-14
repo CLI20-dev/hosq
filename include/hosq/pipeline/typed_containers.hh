@@ -85,7 +85,7 @@ struct TypedArrayImpl {
 
   template <class Result, std::size_t Reserve, class Context>
   static auto read(Context& ctx) -> Result {
-    constexpr bool fixed = requires { std::tuple_size<Result>::value; };
+    constexpr bool fixed = requires { typename std::tuple_size<Result>::type; };
     auto& reader = ctx.reader();
     auto& state = ctx.reader_state();
     Result result{};

@@ -471,7 +471,9 @@ class DomKeySet {
 };
 
 struct PreserveDomKeys {
-  static constexpr bool insert(const DomData&, std::uint32_t) { return true; }
+  static constexpr auto insert(const DomData&, std::uint32_t) -> bool {
+    return true;
+  }
 };
 
 template <class Keys, bool Fixed = false, class R, class Scalar>

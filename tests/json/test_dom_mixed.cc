@@ -20,8 +20,8 @@ TEST(JsonDomMixedString, EscapeAndUtf8AcrossBlocks) {
     const std::string prefix = "語" + std::string(13 + i, 'a');
     const auto tail = std::string(39, 'x') + "🎶";
     for (bool borrow : {false, true}) {
-      auto check = [&](std::string wire, std::string expected) {
-        auto input = "[\"\\r\\n" + prefix + wire + tail + "\"]";
+      auto check = [&](std::string wire, std::string expected) -> void {
+        auto input = R"(["\r\n)" + prefix + wire + tail + "\"]";
         Dom doc;
         const auto err =
             borrow ? parse<NoJitReader>(doc, input.data(), input.size())
@@ -38,7 +38,7 @@ TEST(JsonDomMixedString, EscapeAndUtf8AcrossBlocks) {
     }
     for (const auto* bad : {"\\q", "\\uD800", "\x01", "\xc0\x80", "\xed\xa0\x80",
                             "\xf4\x90\x80\x80", "\xe3\x80"}) {
-      const auto input = "[\"\\r\\n" + prefix + bad + tail + "\"]";
+      const auto input = R"(["\r\n)" + prefix + bad + tail + "\"]";
       Dom doc;
       EXPECT_TRUE(parse<NoJitReader>(doc, std::string_view(input)));
     }

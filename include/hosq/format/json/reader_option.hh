@@ -42,6 +42,8 @@ struct ReaderSetting {
 
 }  // namespace detail
 
+// Clang-tidy 23 diagnoses enum template arguments as casts on instantiation.
+// NOLINTBEGIN(modernize-avoid-c-style-cast)
 template <InputPadding Padding>
 inline constexpr auto padding =
     detail::Overrides<detail::ReaderSetting<&ReaderOptions::padding, Padding>>{};
@@ -53,6 +55,8 @@ inline constexpr auto whitespace =
 template <FrameStorage Storage>
 inline constexpr auto frames =
     detail::Overrides<detail::ReaderSetting<&ReaderOptions::frames, Storage>>{};
+
+// NOLINTEND(modernize-avoid-c-style-cast)
 
 /*******************************************************************************
  * Implementation
