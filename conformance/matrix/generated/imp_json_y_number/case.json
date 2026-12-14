@@ -1,0 +1,16 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_number",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_number.json",
+  "description": "Imported from nst/JSONTestSuite (y_number.json)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "float64"
+    }
+  },
+  "data": [
+    1.23e+67
+  ]
+}

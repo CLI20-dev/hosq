@@ -1,0 +1,37 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_array_mixed_int_array",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/array/mixed-int-array.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/array/mixed-int-array.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "arrays-and-ints",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "int64"
+            },
+            {
+              "type": "array",
+              "elem": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "arrays-and-ints": [
+      1,
+      [
+        "Arrays are not integers."
+      ]
+    ]
+  }
+}

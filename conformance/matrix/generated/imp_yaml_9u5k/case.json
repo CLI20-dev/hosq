@@ -1,0 +1,41 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_9u5k",
+  "suite": "yaml-suite",
+  "source_file": "9U5K/in.json",
+  "description": "Imported from yaml/yaml-test-suite (9U5K)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "object",
+      "fields": [
+        {
+          "key": "item",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "key": "quantity",
+          "schema": {
+            "type": "int64"
+          }
+        }
+      ]
+    }
+  },
+  "data": [
+    {
+      "item": "Super Hoop",
+      "quantity": 1
+    },
+    {
+      "item": "Basketball",
+      "quantity": 4
+    },
+    {
+      "item": "Big Shoes",
+      "quantity": 1
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_3r3p",
+  "suite": "yaml-suite",
+  "source_file": "3R3P/in.json",
+  "description": "Imported from yaml/yaml-test-suite (3R3P)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "string"
+    }
+  },
+  "data": [
+    "a"
+  ]
+}

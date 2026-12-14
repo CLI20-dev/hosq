@@ -1,0 +1,21 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_ukk6_01",
+  "suite": "yaml-suite",
+  "source_file": "UKK6/01/in.json",
+  "description": "Imported from yaml/yaml-test-suite (UKK6/01)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": ":",
+        "schema": {
+          "type": "null"
+        }
+      }
+    ]
+  },
+  "data": {
+    ":": null
+  }
+}

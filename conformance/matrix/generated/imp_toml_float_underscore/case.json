@@ -1,0 +1,35 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_float_underscore",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/float/underscore.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/float/underscore.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "before",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "after",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "exponent",
+        "schema": {
+          "type": "float64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "before": 3141.5927,
+    "after": 3141.5927,
+    "exponent": 300000000000000.0
+  }
+}

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <functional>
 #include <new>
+#include <optional>
 #include <span>
 #include <string>
 #include <tuple>
@@ -12,6 +13,7 @@
 #include "hosq/detail/record_encode.hh"
 
 namespace hosq::detail::record_encode {
+
 // In-place patterns can use a string object that is itself a row field as
 // the destination. Check the row objects, not their strings' character data.
 template <class Row>
@@ -33,7 +35,7 @@ inline auto record_batch_room(const std::string& output,
 
 template <class T>
 auto has_long_text(const T& v) noexcept -> bool {
-  if constexpr (IsEncodeOptional<T>::value)
+  if constexpr (::hosq::detail::is_specialization_v<T, std::optional>)
     return v && has_long_text(*v);
   else if constexpr (std::same_as<T, std::string>)
     return v.size() >= 1024;
@@ -43,18 +45,19 @@ auto has_long_text(const T& v) noexcept -> bool {
 
 template <class Row>
 auto starts_with_long_text(std::span<const Row> rows) noexcept -> bool {
-  return rows.size() >= 32 &&
-         std::apply(
-             [](const auto&... field) { return (has_long_text(*field) || ...); },
-             ::hosq::detail::as_tuple(rows.front()));
+  return rows.size() >= 32 && std::apply(
+                                  [](const auto&... field) -> auto {
+                                    return (has_long_text(*field) || ...);
+                                  },
+                                  ::hosq::detail::as_tuple(rows.front()));
 }
 
 // This is a hint, not a validation limit or a second encoding pass. A
 // heuristic is useful when payload bytes dominate key/scalar overhead.
 template <bool Binary>
 struct RecordReserveHint {
-  static constexpr std::size_t kLimit = 64 * 1024 * 1024;
-  std::size_t bytes = 32 * 1024;
+  static constexpr std::size_t kLimit = std::size_t{64} * 1024 * 1024;
+  std::size_t bytes = std::size_t{32} * 1024;
 
   auto add(std::size_t n, std::size_t width = 1) noexcept -> bool {
     if (n > (kLimit - bytes) / width) return false;
@@ -64,7 +67,7 @@ struct RecordReserveHint {
 
   template <class T>
   auto value(const T& v, std::size_t separation) noexcept -> bool {
-    if constexpr (IsEncodeOptional<T>::value) {
+    if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
       return !v || value(*v, separation);
     } else if constexpr (std::same_as<T, std::string>) {
       // Reserve modest space for occasional escapes. Dense escapes can
@@ -85,7 +88,7 @@ struct RecordReserveHint {
 
   template <class F>
   auto field(const F& f, std::size_t separation) noexcept -> bool {
-    using Field = record_field_t<F>;
+    using Field = std::remove_cvref_t<F>;
     if constexpr (IsOmitAbsentField<Field>::value)
       if (!(*f).has_value()) return true;
     return add(Field::key_literal.view().size(), 2) && add(separation) &&
@@ -99,10 +102,11 @@ template <bool Binary = false, class Row>
                                            std::size_t separation) {
   RecordReserveHint<Binary> hint;
   for (const auto& row : rows) {
-    if (!hint.add(8) ||
-        !std::apply(
-            [&](const auto&... f) { return (hint.field(f, separation) && ...); },
-            ::hosq::detail::as_tuple(row)))
+    if (!hint.add(8) || !std::apply(
+                            [&](const auto&... f) -> auto {
+                              return (hint.field(f, separation) && ...);
+                            },
+                            ::hosq::detail::as_tuple(row)))
       return;
   }
   if (hint.bytes <= output.capacity() - output.size() ||
@@ -115,7 +119,9 @@ template <bool Binary = false, class Row>
 #if defined(__cpp_exceptions)
   } catch (const std::bad_alloc&) {
     // A hint must not replace the original error or allocation behavior.
+    return;
   }
 #endif
 }
+
 }  // namespace hosq::detail::record_encode

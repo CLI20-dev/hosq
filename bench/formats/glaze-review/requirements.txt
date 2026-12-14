@@ -1,4 +1,0 @@
-cbor2==5.8.0
-msgpack==1.1.2
-pymongo==4.16.0
-PyYAML==6.0.3

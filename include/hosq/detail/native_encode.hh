@@ -14,10 +14,11 @@
 #include <variant>
 
 #include "hosq/bytes_view.hh"
-#include "hosq/detail/decimal_fraction.hh"
-#include "hosq/detail/input_view.hh"
+#include "hosq/detail/byte_data.hh"
+#include "hosq/detail/compiler.hh"
+#include "hosq/detail/conversion/decimal/real.hh"
+#include "hosq/detail/conversion/utf8.hh"
 #include "hosq/detail/type_traits.hh"
-#include "hosq/detail/utf8.hh"
 #include "hosq/extended_value_types.hh"
 #include "hosq/fwd.hh"
 #include "hosq/map.hh"
@@ -27,29 +28,19 @@
 #include "hosq/writer_base.hh"
 
 namespace hosq::detail {
-template <class T>
-struct IsEncodeOptional : std::false_type {};
-template <class T>
-struct IsEncodeOptional<std::optional<T>> : std::true_type {};
-template <class T>
-struct IsEncodeVariant : std::false_type {};
-template <class... T>
-struct IsEncodeVariant<std::variant<T...>> : std::true_type {};
-template <class T>
-struct IsEncodeMap : std::false_type {};
-template <class K, class V>
-struct IsEncodeMap<Map<K, V>> : std::true_type {};
 
 template <class W>
 auto encode_error(W& writer, ErrorCode code, std::string_view why) -> bool {
   report_writer_error(writer, {code, writer.output().size(), why});
   return false;
 }
+
 template <class W>
 auto encode_token(W& writer, TokenType type) -> bool {
   (void)writer.write({0, type, 0});
   return ::hosq::detail::writer_error(writer).is_ok();
 }
+
 // Legacy JSON writers accept encoded bytes through WriteRequest. This fallback
 // leaves encode::number/boolean/string_view and custom pipelines unchanged.
 template <class W>
@@ -62,6 +53,7 @@ auto encode_json_scalar(W& writer, std::string_view value, bool string) -> bool 
   if (!value.empty()) std::memcpy(buffer.data(), value.data(), value.size());
   return writer.commit(value.size());
 }
+
 // A formatted literal is backed by the conversion buffer or a string literal.
 template <class W>
 auto encode_json_literal(W& writer, std::string_view text) -> bool {
@@ -70,8 +62,9 @@ auto encode_json_literal(W& writer, std::string_view text) -> bool {
   else
     return encode_json_scalar(writer, text, false);
 }
+
 inline auto escaped_string_body(std::string_view value) -> std::string {
-  static constexpr char hex[] = "0123456789abcdef";
+  static constexpr std::string_view hex = "0123456789abcdef";
   std::string out;
   out.reserve(value.size());
   for (unsigned char c : value) {
@@ -111,55 +104,24 @@ inline auto escaped_string_body(std::string_view value) -> std::string {
   return out;
 }
 
-// The caller reserves two extra characters after last for the real suffix.
-inline auto format_json_real(char* first, char* last, double value)
-    -> std::to_chars_result {
-  const bool whole = std::trunc(value) == value;
-  if (whole && std::abs(value) < 0x1p53) {
-    const auto magnitude = static_cast<std::uint64_t>(std::abs(value));
-    // Up to four digits, or with no trailing zero, fixed decimal is always
-    // shorter than scientific notation. Preserve to_chars' choice elsewhere.
-    if (magnitude < 10000 || magnitude % 10 != 0) {
-      if (std::signbit(value)) *first++ = '-';
-      auto result = std::to_chars(first, last, magnitude);
-      if (result.ec == std::errc{}) {
-        *result.ptr++ = '.';
-        *result.ptr++ = '0';
-      }
-      return result;
-    }
-  }
-  if (!whole) {
-    if (char* end = json::compact_detail::try_write_fraction(first, last, value))
-      return {end, {}};
-  }
-  auto result = std::to_chars(first, last, value);
-  if (result.ec == std::errc{} && whole) {
-    const std::string_view text(first, result.ptr - first);
-    if (text.find_first_of(".eE") == text.npos) {
-      *result.ptr++ = '.';
-      *result.ptr++ = '0';
-    }
-  }
-  return result;
-}
-
 template <class T, class W>
 HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
   using V = std::remove_cvref_t<T>;
   if (::hosq::detail::writer_error(writer)) return false;
-  if constexpr (IsEncodeOptional<V>::value) {
+  if constexpr (::hosq::detail::is_specialization_v<V, std::optional>) {
     if (!value)
       return encode_error(
           writer, ErrorCode::invalid_object_state,
           "empty optional is not an encoded value; use nullptr for null");
     return encode_native_value(*value, writer);
-  } else if constexpr (IsEncodeVariant<V>::value) {
+  } else if constexpr (::hosq::detail::is_specialization_v<V, std::variant>) {
     if (value.valueless_by_exception())
       return encode_error(writer, ErrorCode::invalid_object_state,
                           "valueless variant cannot be encoded");
     return std::visit(
-        [&](const auto& item) { return encode_native_value(item, writer); },
+        [&](const auto& item) -> auto {
+          return encode_native_value(item, writer);
+        },
         value);
   } else if constexpr (std::same_as<V, std::nullptr_t>) {
     if constexpr (requires { writer.write_null(); })
@@ -177,9 +139,8 @@ HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
     return encode_error(writer, ErrorCode::unsupported_type,
                         "this format has no codec for this semantic type");
   } else if constexpr (std::same_as<V, BytesValue>) {
-    const BytesView bytes(
-        reinterpret_cast<const std::uint8_t*>(value.value.data()),
-        value.value.size());
+    const BytesView bytes(::hosq::detail::byte_data(value.value.data()),
+                          value.value.size());
     if constexpr (requires { writer.write_binary(bytes, value.subtype); })
       return writer.write_binary(bytes, value.subtype);
     else if constexpr (requires { writer.write_binary(bytes); }) {
@@ -208,14 +169,14 @@ HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
                 "floating value is not representable as binary64");
       }
       // Leave room for the real-number suffix when to_chars emits an integer.
-      std::array<char, 130> buffer;
-      const auto result = [&] {
+      std::array<char, 130> buffer{};
+      const auto result = [&]() -> auto {
         // Common floating schemas decode JSON's numeric value as binary64.
         // Promote float before formatting to retain its exact value there.
         if constexpr (std::floating_point<V>)
-          return format_json_real(buffer.data(),
-                                  buffer.data() + buffer.size() - 2,
-                                  static_cast<double>(value));
+          return ::hosq::detail::format_real(buffer.data(),
+                                             buffer.data() + buffer.size() - 2,
+                                             static_cast<double>(value));
         else
           return std::to_chars(buffer.data(), buffer.data() + buffer.size() - 2,
                                value);
@@ -254,14 +215,15 @@ HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
     std::size_t ordinal = 0;
     for (const auto& [key, item] : value.entries()) {
       if (!encode_mapping_member(
-              writer, ordinal, [&] { return mapping_key_segment(key, ordinal); },
-              [&] { return encode_native_value(key, writer); },
-              [&] { return encode_native_value(item, writer); }))
+              writer, ordinal,
+              [&]() -> auto { return mapping_key_segment(key, ordinal); },
+              [&]() -> auto { return encode_native_value(key, writer); },
+              [&]() -> auto { return encode_native_value(item, writer); }))
         return false;
       ++ordinal;
     }
     return encode_token(writer, TokenType::ObjectEnd);
-  } else if constexpr (IsEncodeMap<V>::value) {
+  } else if constexpr (::hosq::detail::is_specialization_v<V, Map>) {
     if constexpr (std::ranges::sized_range<decltype(value.keys())> &&
                   std::ranges::sized_range<decltype(value.values())>) {
       if (std::ranges::size(value.keys()) != std::ranges::size(value.values()))
@@ -275,26 +237,26 @@ HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
         const auto& name = *key;
         if (!encode_mapping_member(
                 writer, ordinal,
-                [&] { return mapping_key_segment(name, ordinal); },
-                [&] { return encode_native_value(name, writer); },
-                [&] { return encode_native_value(*item, writer); }))
+                [&]() -> auto { return mapping_key_segment(name, ordinal); },
+                [&]() -> auto { return encode_native_value(name, writer); },
+                [&]() -> auto { return encode_native_value(*item, writer); }))
           return false;
       }
       return encode_token(writer, TokenType::ObjectEnd);
     } else
       return encode_error(writer, ErrorCode::unsupported_type,
                           "map encoding requires range key/value storages");
-  } else if constexpr (ElemT<V> || AsEntryTupleT<V> || AsNamedEntryTupleT<V> ||
-                       AsTryEntryTupleT<V> || AsElemTupleT<V> ||
-                       AsTryElemTupleT<V>) {
+  } else if constexpr (requires { hosq_encode_custom_value(value, writer); }) {
+    return hosq_encode_custom_value(value, writer);
+  } else if constexpr (ElemT<V> || ObjectSchemaT<V> || AsElemTupleT<V>) {
     return Encoder<W>::encode_to_writer(value, writer);
   } else if constexpr (std::ranges::input_range<const V>) {
     if (!encode_token(writer, TokenType::ArrayBegin)) return false;
     std::size_t index = 0;
     for (const auto& item : value) {
       if (!encode_at(
-              writer, [&] { return PathSegment::element(index); },
-              [&] { return encode_native_value(item, writer); }))
+              writer, [&]() -> auto { return PathSegment::element(index); },
+              [&]() -> auto { return encode_native_value(item, writer); }))
         return false;
       ++index;
     }
@@ -303,9 +265,11 @@ HOSQ_ALWAYS_INLINE auto encode_native_value(const T& value, W& writer) -> bool {
   return encode_error(writer, ErrorCode::unsupported_type,
                       "no encoding for this value type or writer");
 }
+
 }  // namespace hosq::detail
 
 namespace hosq::ext {
+
 // Writer-specific value conversion is an optional extension, mirroring the
 // reader's scalar conversion extensions without changing WriterConcept.
 template <WriterConcept W>
@@ -318,9 +282,11 @@ struct EncodeValue {
   auto key(W& writer) const -> bool {
     return writer_traits_t<W>::template write_key<Name>(writer);
   }
+
   template <class T>
   auto operator()(const T& value, W& writer) const -> bool {
     return detail::encode_native_value(value, writer);
   }
 };
+
 }  // namespace hosq::ext

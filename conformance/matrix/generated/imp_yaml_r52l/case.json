@@ -1,0 +1,53 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_r52l",
+  "suite": "yaml-suite",
+  "source_file": "R52L/in.json",
+  "description": "Imported from yaml/yaml-test-suite (R52L)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "top1",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "key2",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ]
+        }
+      },
+      {
+        "key": "top2",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "top1": [
+      "item1",
+      {
+        "key2": "value2"
+      },
+      "item3"
+    ],
+    "top2": "value2"
+  }
+}

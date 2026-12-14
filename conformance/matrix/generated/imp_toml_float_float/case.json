@@ -1,0 +1,49 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_float_float",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/float/float.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/float/float.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "pi",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "pospi",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "negpi",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "zero-intpart",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "leading-zero-fractional",
+        "schema": {
+          "type": "float64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "pi": 3.14,
+    "pospi": 3.14,
+    "negpi": -3.14,
+    "zero-intpart": 0.123,
+    "leading-zero-fractional": 0.0123
+  }
+}

@@ -1,0 +1,22 @@
+users:
+- id: 1
+  name: alice
+  scores:
+  - 10
+  - 20
+  - 30
+- id: 2
+  name: bob
+  scores: []
+- id: 3
+  name: carol
+  scores:
+  - -5
+  - 0
+  - 99
+matrix:
+- - 1
+  - 2
+- - 3
+  - 4
+- []

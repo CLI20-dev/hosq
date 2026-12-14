@@ -4,7 +4,7 @@
 
 namespace hosq {
 
-/// Per-object/map storage shared by key and value pipelines.
+/// Separate storage for the key and value pipelines of object decode::each.
 ///
 /// This is not a key-value container. `keys` and `values` are the storages
 /// declared by the key pipeline and value pipeline respectively. They may be
@@ -15,10 +15,12 @@ struct Map {
   using values_type = Values;
 
   auto keys() noexcept -> Keys& { return keys_; }
-  auto keys() const noexcept -> const Keys& { return keys_; }
+
+  [[nodiscard]] auto keys() const noexcept -> const Keys& { return keys_; }
 
   auto values() noexcept -> Values& { return values_; }
-  auto values() const noexcept -> const Values& { return values_; }
+
+  [[nodiscard]] auto values() const noexcept -> const Values& { return values_; }
 
   auto clear() noexcept -> void {
     if constexpr (requires(Keys& k) { k.clear(); }) {

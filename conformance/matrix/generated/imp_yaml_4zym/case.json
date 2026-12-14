@@ -1,0 +1,35 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_4zym",
+  "suite": "yaml-suite",
+  "source_file": "4ZYM/in.json",
+  "description": "Imported from yaml/yaml-test-suite (4ZYM)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "plain",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "quoted",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "block",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "plain": "text lines",
+    "quoted": "text lines",
+    "block": "text\n \tlines\n"
+  }
+}

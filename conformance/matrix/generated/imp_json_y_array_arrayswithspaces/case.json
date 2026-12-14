@@ -1,0 +1,19 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_array_arrayswithspaces",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_array_arraysWithSpaces.json",
+  "description": "Imported from nst/JSONTestSuite (y_array_arraysWithSpaces.json)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "array",
+      "elem": {
+        "type": "int64"
+      }
+    }
+  },
+  "data": [
+    []
+  ]
+}

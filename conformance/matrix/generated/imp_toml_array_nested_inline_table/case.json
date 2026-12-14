@@ -1,0 +1,42 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_array_nested_inline_table",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/array/nested-inline-table.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/array/nested-inline-table.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "b",
+                "schema": {
+                  "type": "mapping",
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "int64"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": [
+      {
+        "b": {}
+      }
+    ]
+  }
+}

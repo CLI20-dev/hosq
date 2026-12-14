@@ -7,77 +7,77 @@
 #include <variant>
 #include <vector>
 
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
 
 namespace {
+
 using namespace hosq;
 constexpr auto integer = scan::scalar | decode::integer<int>;
 constexpr auto one = integer | match::literal<1>;
 constexpr auto text = scan::scalar | decode::string_view;
 constexpr auto key_a =
-    text | match::predicate<[](std::string_view key) { return key == "a"; }>;
+    text |
+    match::predicate<[](std::string_view key) -> auto { return key == "a"; }>;
 using Plain =
-    Elem<scan::array | decode::collect<integer> | store::assign, noop_encoder>;
+    Elem<scan::array | decode::detail::collect<integer> | store::assign,
+         noop_encoder>;
 using PlainObject =
-    Elem<scan::object | decode::collect<text, integer> | store::assign,
+    Elem<scan::object | decode::detail::collect<text, integer> | store::assign,
          noop_encoder>;
 
 template <class E, class F>
-struct Choices {
-  Try<E> candidate;
-  Try<F> fallback;
-};
+using Choices = types::Vector<types::Variant<E, F>>;
 
 template <class R>
 void check_fixed_each() {
-  using Fixed =
-      Elem<scan::array | decode::each<one | store::assign, 2>, noop_encoder>;
+  using Fixed = Elem<scan::array | decode::detail::each<one | store::assign, 2>,
+                     noop_encoder>;
   Choices<Fixed, Plain> values;
-  ASSERT_TRUE(decode_document_into<R>(values, "[[1,1],[1,2]]").is_ok());
-  EXPECT_EQ(values.candidate.value(), (std::array<int, 2>{1, 1}));
-  EXPECT_EQ(values.fallback.value(), (std::vector<int>{1, 2}));
-  for (auto input : {"[[1]]", "[[1,1,1]]", "[[1,\"x\"]]"}) {
-    Choices<Fixed, Plain> invalid;
-    EXPECT_FALSE(decode_document_into<R>(invalid, input).is_ok());
-    EXPECT_TRUE(invalid.fallback.value().empty());
+  ASSERT_TRUE(hosq::detail::parse_value<R>(values, "[[1,1],[1,2]]").is_ok());
+  EXPECT_EQ(std::get<0>(values->at(0)), (std::array<int, 2>{1, 1}));
+  EXPECT_EQ(std::get<1>(values->at(1)), (std::vector<int>{1, 2}));
+  for (const auto input : {"[[1]]", "[[1,1,1]]"}) {
+    Choices<Fixed, Plain> fallback;
+    ASSERT_TRUE(hosq::detail::parse_value<R>(fallback, input).is_ok());
+    EXPECT_EQ(fallback->at(0).index(), 1U);
   }
-  using Empty =
-      Elem<scan::array | decode::each<one | store::assign, 0>, noop_encoder>;
+  Choices<Fixed, Plain> invalid;
+  EXPECT_FALSE(hosq::detail::parse_value<R>(invalid, R"([[1,"x"]])").is_ok());
+  using Empty = Elem<scan::array | decode::detail::each<one | store::assign, 0>,
+                     noop_encoder>;
   Choices<Empty, Plain> empty;
-  EXPECT_TRUE(decode_document_into<R>(empty, "[[]]").is_ok());
-  EXPECT_EQ(decode_document_into<R>(empty, "[[1]]").code,
-            ErrorCode::invalid_length);
-  EXPECT_TRUE(empty.fallback.value().empty());
+  EXPECT_TRUE(hosq::detail::parse_value<R>(empty, "[[]]").is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<R>(empty, "[[1]]").is_ok());
+  EXPECT_EQ(empty->at(0).index(), 1U);
 
   using DynamicObject =
       Elem<scan::object |
-               decode::each<key_a | store::assign, one | store::assign>,
+               decode::detail::each<key_a | store::assign, one | store::assign>,
            noop_encoder>;
   using FixedObject =
-      Elem<scan::object |
-               decode::each<key_a | store::assign, one | store::assign, 1>,
+      Elem<scan::object | decode::detail::each<key_a | store::assign,
+                                               one | store::assign, 1>,
            noop_encoder>;
-  auto check_object = []<class E>() {
+  auto check_object = []<class E>() -> auto {
     Choices<E, PlainObject> object;
-    ASSERT_TRUE(decode_document_into<R>(object, R"([{"a":1}])").is_ok());
-    ASSERT_EQ(object.candidate.value().keys().size(), 1U);
-    ASSERT_EQ(object.candidate.value().values().size(), 1U);
-    EXPECT_EQ(object.candidate.value().keys()[0], "a");
-    EXPECT_EQ(object.candidate.value().values()[0], 1);
+    ASSERT_TRUE(hosq::detail::parse_value<R>(object, R"([{"a":1}])").is_ok());
+    ASSERT_EQ(std::get<0>(object->at(0)).keys().size(), 1U);
+    ASSERT_EQ(std::get<0>(object->at(0)).values().size(), 1U);
+    EXPECT_EQ(std::get<0>(object->at(0)).keys().at(0), "a");
+    EXPECT_EQ(std::get<0>(object->at(0)).values().at(0), 1);
     Choices<E, PlainObject> rejected;
-    ASSERT_TRUE(decode_document_into<R>(rejected, R"([{"b":2}])").is_ok());
-    ASSERT_EQ(rejected.fallback.value().keys().size(), 1U);
-    ASSERT_EQ(rejected.fallback.value().values().size(), 1U);
-    EXPECT_EQ(rejected.fallback.value().keys()[0], "b");
-    EXPECT_EQ(rejected.fallback.value().values()[0], 2);
+    ASSERT_TRUE(hosq::detail::parse_value<R>(rejected, R"([{"b":2}])").is_ok());
+    ASSERT_EQ(std::get<1>(rejected->at(0)).size(), 1U);
+    EXPECT_EQ(std::get<1>(rejected->at(0)).entries().at(0).first, "b");
+    EXPECT_EQ(std::get<1>(rejected->at(0)).entries().at(0).second, 2);
   };
   check_object.template operator()<DynamicObject>();
   check_object.template operator()<FixedObject>();
 }
 
-TEST(MatchCoreAudit, EachMatchingReachesTryWithoutBoolTerminals) {
+TEST(MatchCoreAudit, EachMatchingReachesVariantWithoutBoolTerminals) {
   check_fixed_each<json::SimpleReader>();
   check_fixed_each<json::FastReader<>>();
 }
@@ -93,25 +93,29 @@ struct ElementContextTerminal {
 };
 
 TEST(MatchCoreAudit, FixedEachAnalyzesTheElementContextItInvokes) {
-  constexpr auto inner =
-      scan::scalar | decode::number_into<int> | step<ElementContextTerminal>;
-  using E = Elem<scan::array | decode::each<inner, 1>, noop_encoder>;
+  constexpr auto inner = scan::scalar | decode::detail::number<int> |
+                         store::assign | step<ElementContextTerminal>;
+  using E = Elem<scan::array | decode::detail::each<inner, 1>, noop_encoder>;
   E value;
-  ASSERT_TRUE(decode_document_into<json::SimpleReader>(value, "[7]").is_ok());
+  ASSERT_TRUE(
+      hosq::detail::parse_value<json::SimpleReader>(value, "[7]").is_ok());
   EXPECT_EQ(value.value()[0], 7);
-  ASSERT_TRUE(decode_document_into<json::FastReader<>>(value, "[8]").is_ok());
+  ASSERT_TRUE(
+      hosq::detail::parse_value<json::FastReader<>>(value, "[8]").is_ok());
   EXPECT_EQ(value.value()[0], 8);
 }
 
 struct ConstMatchingTerminal {
   template <class>
   using storage_type = std::monostate;
+
   template <class C>
     requires(!std::is_const_v<C>)
   void operator()(C&) const {}
+
   template <class C>
   auto operator()(const C& ctx) const {
-    return match::predicate<[] { return false; }>.invoke(ctx);
+    return match::predicate<[]() -> auto { return false; }>.invoke(ctx);
   }
 };
 
@@ -126,24 +130,29 @@ TEST(MatchCoreAudit, SelectedConstOverloadPreservesItsMatchingTerminal) {
   EXPECT_FALSE(value.decode(ctx).matched());
   EXPECT_FALSE(value.decode(std::as_const(ctx)).matched());
 
-  Choices<E, types::value::Int64> choices;
-  ASSERT_TRUE(decode_document_into<json::SimpleReader>(choices, "[7]").is_ok());
-  EXPECT_EQ(choices.fallback.value(), 7);
+  Choices<E, types::Int64> choices;
+  ASSERT_TRUE(
+      hosq::detail::parse_value<json::SimpleReader>(choices, "[7]").is_ok());
+  EXPECT_EQ(std::get<1>(choices->at(0)), 7);
 }
 
 TEST(MatchCoreAudit, CoreInvocationAndAnalysisAgreeForFalseDataAndNoInputMatch) {
   struct Context {
     int calls = 0;
   } ctx;
+
   const Context const_ctx;
-  constexpr auto yes = match::predicate<[] { return true; }>;
-  constexpr auto no = match::predicate<[] { return false; }>;
-  constexpr auto produce_false = action<void, bool, [] { return false; }>;
-  constexpr auto accept_false = match::predicate<[](bool x) { return !x; }>;
-  constexpr auto consume = mutable_action<bool, void, [](bool x, Context& c) {
-    EXPECT_FALSE(x);
-    ++c.calls;
-  }>;
+  constexpr auto yes = match::predicate<[]() -> auto { return true; }>;
+  constexpr auto no = match::predicate<[]() -> auto { return false; }>;
+  constexpr auto produce_false =
+      action<void, bool, []() -> auto { return false; }>;
+  constexpr auto accept_false =
+      match::predicate<[](bool x) -> auto { return !x; }>;
+  constexpr auto consume =
+      mutable_action<bool, void, [](bool x, Context& c) -> auto {
+        EXPECT_FALSE(x);
+        ++c.calls;
+      }>;
   constexpr auto pipeline = produce_false | accept_false | consume;
   using P = decltype(pipeline);
   static_assert(std::same_as<P::final_output_type<void, Context>,
@@ -158,10 +167,12 @@ TEST(MatchCoreAudit, CoreInvocationAndAnalysisAgreeForFalseDataAndNoInputMatch) 
                              MatchResult<bool>>);
   EXPECT_TRUE(false_payload.matched());
   EXPECT_FALSE(false_payload.value());
-  const auto transformed = (match::literal<false> |
-                            action<bool, int, [](bool x) { return x ? 1 : 2; }>)
-                               .invoke(false, const_ctx);
+  const auto transformed =
+      (match::literal<false> |
+       action<bool, int, [](bool x) -> auto { return x ? 1 : 2; }>)
+          .invoke(false, const_ctx);
   EXPECT_TRUE(transformed.matched());
   EXPECT_EQ(transformed.value(), 2);
 }
+
 }  // namespace

@@ -1,0 +1,218 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_table_names",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/table/names.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/table/names.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "b",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "c",
+                    "schema": {
+                      "type": "mapping",
+                      "key": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "int64"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "key": "b.c",
+              "schema": {
+                "type": "mapping",
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "int64"
+                }
+              }
+            },
+            {
+              "key": "d.e",
+              "schema": {
+                "type": "mapping",
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "int64"
+                }
+              }
+            },
+            {
+              "key": " x ",
+              "schema": {
+                "type": "mapping",
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "int64"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "d",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "e",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "f",
+                    "schema": {
+                      "type": "mapping",
+                      "key": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "int64"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "g",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "h",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "i",
+                    "schema": {
+                      "type": "mapping",
+                      "key": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "int64"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "j",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "ʞ",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "l",
+                    "schema": {
+                      "type": "mapping",
+                      "key": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "int64"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "x",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "1",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "2",
+                    "schema": {
+                      "type": "mapping",
+                      "key": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "int64"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": {
+      "b": {
+        "c": {}
+      },
+      "b.c": {},
+      "d.e": {},
+      " x ": {}
+    },
+    "d": {
+      "e": {
+        "f": {}
+      }
+    },
+    "g": {
+      "h": {
+        "i": {}
+      }
+    },
+    "j": {
+      "ʞ": {
+        "l": {}
+      }
+    },
+    "x": {
+      "1": {
+        "2": {}
+      }
+    }
+  }
+}

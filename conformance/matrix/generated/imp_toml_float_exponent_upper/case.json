@@ -1,0 +1,70 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_float_exponent_upper",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/float/exponent-upper.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/float/exponent-upper.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "exp",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "pos-exp",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "neg-exp",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "zero-exp",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "frac",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "neg",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "zero",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "zero-plus",
+        "schema": {
+          "type": "float64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "exp": 300.0,
+    "pos-exp": 300.0,
+    "neg-exp": 0.03,
+    "zero-exp": 3.0,
+    "frac": 310.0,
+    "neg": -0.1,
+    "zero": 0.0,
+    "zero-plus": 0.0
+  }
+}

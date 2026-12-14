@@ -1,0 +1,7 @@
+format,case,operation,library,distinct_inputs,median_cpu_us
+json,geonames,write-fresh,hosq,3,751.4444444444774
+json,geonames,write-fresh,hosq-dom,3,1625.7499999999814
+json,geonames,write-fresh,glaze,3,849.3749999999856
+json,geonames,write-fresh,glaze-generic,3,2083.666666666891
+json,geonames,write-fresh,nlohmann-json,3,7051.000000000585
+json,geonames,write-fresh,yyjson,3,1345.799999999997

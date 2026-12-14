@@ -1,0 +1,56 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_j7pz",
+  "suite": "yaml-suite",
+  "source_file": "J7PZ/in.json",
+  "description": "Imported from yaml/yaml-test-suite (J7PZ)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "Mark McGwire",
+            "schema": {
+              "type": "int64"
+            }
+          }
+        ]
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "Sammy Sosa",
+            "schema": {
+              "type": "int64"
+            }
+          }
+        ]
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "Ken Griffy",
+            "schema": {
+              "type": "int64"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    {
+      "Mark McGwire": 65
+    },
+    {
+      "Sammy Sosa": 63
+    },
+    {
+      "Ken Griffy": 58
+    }
+  ]
+}

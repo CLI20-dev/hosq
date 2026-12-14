@@ -1,0 +1,16 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_array_empty_string",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_array_empty-string.json",
+  "description": "Imported from nst/JSONTestSuite (y_array_empty-string.json)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "string"
+    }
+  },
+  "data": [
+    ""
+  ]
+}

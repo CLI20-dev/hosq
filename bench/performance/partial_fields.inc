@@ -25,26 +25,22 @@ auto make_input(std::size_t rows) -> std::string {
 
 std::string input = make_input(2048);
 
-template <class T>
-using HosqNumber = hosq::Elem<hosq::scan::scalar | hosq::decode::number<T> |
-                                  hosq::store::assign,
-                              hosq::noop_encoder>;
-using HosqString = hosq::Elem<hosq::scan::scalar | hosq::decode::string_view |
-                                  hosq::store::assign,
-                              hosq::noop_encoder>;
-using HosqBool =
-    hosq::Elem<hosq::scan::scalar | hosq::decode::boolean | hosq::store::assign,
-               hosq::noop_encoder>;
-using HosqSkipKey =
-    hosq::Elem<hosq::scan::scalar | hosq::decode::skip, hosq::noop_encoder>;
-using HosqSkipValue = hosq::Elem<hosq::decode::skip, hosq::noop_encoder>;
+using HosqString = hosq::types::String;
+using HosqBool = hosq::types::Bool;
 
 struct HosqPayload {
-  hosq::Try<hosq::Entry<hosq::Key<"name">, HosqString>> name;
-  hosq::Try<hosq::Entry<hosq::Key<"count">, HosqNumber<std::uint64_t>>> count;
-  hosq::Try<hosq::Entry<hosq::Key<"ratio">, HosqNumber<double>>> ratio;
-  hosq::Try<hosq::Entry<hosq::Key<"ok">, HosqBool>> ok;
-  hosq::Try<hosq::Entry<HosqSkipKey, HosqSkipValue>> skip;
+  hosq::Entry<hosq::Key<"name">, HosqString> name;
+  hosq::Entry<hosq::Key<"count">, hosq::types::Uint64> count;
+  hosq::Entry<hosq::Key<"ratio">, hosq::types::Float64> ratio;
+  hosq::Entry<hosq::Key<"ok">, HosqBool> ok;
+  hosq::Entry<
+      hosq::Key<"none">,
+      hosq::Elem<hosq::scan::scalar | hosq::decode::skip, hosq::noop_encoder>>
+      none;
+  hosq::Entry<
+      hosq::Key<"values">,
+      hosq::Elem<hosq::scan::array | hosq::decode::skip, hosq::noop_encoder>>
+      values;
 };
 
 using HosqPayloadValue =
@@ -53,26 +49,22 @@ using HosqPayloadValue =
                hosq::noop_encoder>;
 
 struct HosqRecord {
-  hosq::Try<hosq::Entry<hosq::Key<"id">, HosqNumber<std::uint64_t>>> id;
-  hosq::Try<hosq::Entry<hosq::Key<"payload">, HosqPayloadValue>> payload;
-  hosq::Try<hosq::Entry<HosqSkipKey, HosqSkipValue>> skip;
+  hosq::Entry<hosq::Key<"id">, hosq::types::Uint64> id;
+  hosq::Entry<hosq::Key<"payload">, HosqPayloadValue> payload;
 };
 
-using HosqRoot =
-    hosq::Elem<hosq::scan::array |
-                   hosq::decode::collect<hosq::scan::object |
-                                         hosq::decode::to<HosqRecord>> |
-                   hosq::store::assign,
-               hosq::noop_encoder>;
+using HosqRoot = hosq::types::Array<hosq::Elem<
+    hosq::scan::object | hosq::decode::to<HosqRecord> | hosq::store::assign,
+    hosq::noop_encoder>>;
 
 auto run_hosq() -> std::array<std::uint64_t, 4> {
-  HosqRoot root;
-  const auto result =
-      hosq::decode_into<hosq::json::FastReader<>>(root, std::string_view{input});
+  hosq::Document<HosqRoot> root;
+  root.assign(input);
+  const auto result = hosq::parse<hosq::json::Reader<>>(root);
   if (!result.is_ok()) std::abort();
 
   std::array<std::uint64_t, 4> checksum{};
-  for (const auto& row : root.value()) {
+  for (const auto& row : root->value()) {
     const auto& payload = *row.payload;
     checksum[0] += *row.id + *payload.count;
     checksum[1] += std::bit_cast<std::uint64_t>(*payload.ratio);

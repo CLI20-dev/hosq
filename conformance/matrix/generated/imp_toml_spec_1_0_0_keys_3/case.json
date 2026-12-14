@@ -1,0 +1,62 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_spec_1_0_0_keys_3",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/spec-1.0.0/keys-3.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/spec-1.0.0/keys-3.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "name",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "physical",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "color",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "shape",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "site",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "google.com",
+              "schema": {
+                "type": "bool"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "name": "Orange",
+    "physical": {
+      "color": "orange",
+      "shape": "round"
+    },
+    "site": {
+      "google.com": true
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "kind": "wire-invalid",
+  "id": "wire_cbor_trailing_byte",
+  "format": "cbor",
+  "source_file": "handcrafted"
+}

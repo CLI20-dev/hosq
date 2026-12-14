@@ -1,0 +1,113 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_7bmt",
+  "suite": "yaml-suite",
+  "source_file": "7BMT/in.json",
+  "description": "Imported from yaml/yaml-test-suite (7BMT)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "top1",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "key1",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "top2",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "key2",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "top3",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "key3",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "top4",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "key4",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "top5",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "key5",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "top6",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "top7",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "top1": {
+      "key1": "one"
+    },
+    "top2": {
+      "key2": "two"
+    },
+    "top3": {
+      "key3": "three"
+    },
+    "top4": {
+      "key4": "four"
+    },
+    "top5": {
+      "key5": "five"
+    },
+    "top6": "six",
+    "top7": "seven"
+  }
+}

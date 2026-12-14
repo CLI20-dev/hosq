@@ -1,8 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <cstring>
+#include <hosq/format/json/reader.hh>
 #include <hosq/hosq.hh>
-#include <hosq/json/reader.hh>
 #include <random>
 #include <string>
 #include <type_traits>
@@ -12,7 +12,9 @@
 #endif
 
 namespace {
+
 using B = hosq::json::FastReader<>;
+
 template <class Padding>
 class ReaderPadding : public ::testing::Test {
  protected:
@@ -20,6 +22,7 @@ class ReaderPadding : public ::testing::Test {
   static constexpr auto padding = P::padding_bytes;
   static_assert(hosq::ReaderConcept<P>);
   static_assert(sizeof(B::state_type) == sizeof(typename P::state_type));
+
   static void compare(std::string_view text) {
     B b;
     P p;
@@ -41,23 +44,27 @@ class ReaderPadding : public ::testing::Test {
     FAIL() << "token loop did not finish";
   }
 };
+
 using PaddingWidths = ::testing::Types<
     std::integral_constant<hosq::json::InputPadding,
                            hosq::json::InputPadding::zero_padded_4>,
     std::integral_constant<hosq::json::InputPadding,
                            hosq::json::InputPadding::zero_padded_8>>;
 TYPED_TEST_SUITE(ReaderPadding, PaddingWidths);
+
 TYPED_TEST(ReaderPadding, TokenAndErrorEquivalence) {
+  // Fixed seed keeps this regression corpus reproducible.
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 random(20260910);
   for (int i = 0; i < 5000; ++i) {
     const auto length = random() % 128;
     std::string text(length, ' ');
-    for (auto& c : text) c = char(random() % 256);
+    for (auto& c : text) c = static_cast<char>(random() % 256);
     text.append(TestFixture::padding, '\0');
     TestFixture::compare(std::string_view(text.data(), length));
   }
-  for (std::string text : {"", "    ", "[1,2,3]", "{\"a\":true,\"b\":null}",
-                           "[\"abc\\\"def\",-123.5e20]", "[123",
+  for (std::string text : {"", "    ", "[1,2,3]", R"({"a":true,"b":null})",
+                           R"(["abc\"def",-123.5e20])", "[123",
                            "{\"a\":", "[1,]", "[\"unfinished"}) {
     auto length = text.size();
     text.append(TestFixture::padding, '\0');
@@ -105,26 +112,31 @@ TYPED_TEST(ReaderPadding, PipelineAndScalarResolution) {
   using P = typename TestFixture::P;
   using namespace hosq;
   for (std::string text :
-       {"123", "\"123\"", "123x", "-1", "1e9999", "\"x\\\"y\""}) {
+       {"123", "\"123\"", "123x", "-1", "1e9999", R"("x\"y")"}) {
     auto n = text.size();
     text.append(TestFixture::padding, '\0');
     auto input = std::string_view(text.data(), n);
-    Elem<scan::scalar | decode::number<double> | store::assign, noop_encoder> a,
-        b;
-    auto ea = decode_into<B>(a, input), eb = decode_into<P>(b, input);
+    Elem<scan::scalar | decode::detail::number<double> | store::assign,
+         noop_encoder>
+        a, b;
+    auto ea = hosq::detail::decode_into<B>(a, input),
+         eb = hosq::detail::decode_into<P>(b, input);
     EXPECT_EQ(ea.code, eb.code);
     EXPECT_EQ(ea.offset, eb.offset);
     EXPECT_EQ(a.value(), b.value());
     Elem<scan::scalar | decode::string_view | store::assign, noop_encoder> sa,
         sb;
-    ea = decode_into<B>(sa, input);
-    eb = decode_into<P>(sb, input);
+    ea = hosq::detail::decode_into<B>(sa, input);
+    eb = hosq::detail::decode_into<P>(sb, input);
     EXPECT_EQ(ea.code, eb.code);
     EXPECT_EQ(sa.value(), sb.value());
   }
 }
+
 TYPED_TEST(ReaderPadding, IntegerBoundaryAndOverflowEquivalence) {
   using P = typename TestFixture::P;
+  // Fixed seed keeps this regression corpus reproducible.
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937_64 rng(20260911);
   for (int i = 0; i < 5000; ++i) {
     std::string text = (i % 2 ? "-" : "") + std::to_string(rng());
@@ -140,4 +152,5 @@ TYPED_TEST(ReaderPadding, IntegerBoundaryAndOverflowEquivalence) {
     EXPECT_EQ(a, b);
   }
 }
+
 }  // namespace

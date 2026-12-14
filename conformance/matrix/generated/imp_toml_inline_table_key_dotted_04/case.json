@@ -1,0 +1,95 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_inline_table_key_dotted_04",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/inline-table/key-dotted-04.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/inline-table/key-dotted-04.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "arr",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "t",
+                "schema": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "key": "a",
+                      "schema": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "key": "b",
+                            "schema": {
+                              "type": "int64"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "key": "T",
+                "schema": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "key": "a",
+                      "schema": {
+                        "type": "object",
+                        "fields": [
+                          {
+                            "key": "b",
+                            "schema": {
+                              "type": "int64"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "arr": [
+      {
+        "t": {
+          "a": {
+            "b": 1
+          }
+        },
+        "T": {
+          "a": {
+            "b": 1
+          }
+        }
+      },
+      {
+        "t": {
+          "a": {
+            "b": 2
+          }
+        },
+        "T": {
+          "a": {
+            "b": 2
+          }
+        }
+      }
+    ]
+  }
+}

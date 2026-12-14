@@ -1,0 +1,221 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_inline_table_nest",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/inline-table/nest.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/inline-table/nest.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "tbl_tbl_empty",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "tbl_0",
+              "schema": {
+                "type": "mapping",
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "int64"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "tbl_tbl_val",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "tbl_1",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "one",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "tbl_arr_tbl",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "arr_tbl",
+              "schema": {
+                "type": "array",
+                "elem": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "key": "one",
+                      "schema": {
+                        "type": "int64"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "arr_tbl_tbl",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "tbl",
+                "schema": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "key": "one",
+                      "schema": {
+                        "type": "int64"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "key": "arr_arr_tbl_empty",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "array",
+            "elem": {
+              "type": "mapping",
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "type": "int64"
+              }
+            }
+          }
+        }
+      },
+      {
+        "key": "arr_arr_tbl_val",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "array",
+            "elem": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "one",
+                  "schema": {
+                    "type": "int64"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "key": "arr_arr_tbls",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "tuple",
+            "elems": [
+              {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "one",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "two",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "tbl_tbl_empty": {
+      "tbl_0": {}
+    },
+    "tbl_tbl_val": {
+      "tbl_1": {
+        "one": 1
+      }
+    },
+    "tbl_arr_tbl": {
+      "arr_tbl": [
+        {
+          "one": 1
+        }
+      ]
+    },
+    "arr_tbl_tbl": [
+      {
+        "tbl": {
+          "one": 1
+        }
+      }
+    ],
+    "arr_arr_tbl_empty": [
+      [
+        {}
+      ]
+    ],
+    "arr_arr_tbl_val": [
+      [
+        {
+          "one": 1
+        }
+      ]
+    ],
+    "arr_arr_tbls": [
+      [
+        {
+          "one": 1
+        },
+        {
+          "two": 2
+        }
+      ]
+    ]
+  }
+}

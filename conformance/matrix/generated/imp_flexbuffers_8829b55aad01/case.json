@@ -1,0 +1,39 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_8829b55aad01",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_nested_vectors",
+  "description": "Imported from google/flatbuffers (EncoderTest.test_nested_vectors)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "int64"
+      },
+      {
+        "type": "array",
+        "elem": {
+          "type": "int64"
+        }
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "data": [
+    "begin",
+    42,
+    [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "end"
+  ]
+}

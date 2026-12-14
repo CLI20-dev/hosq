@@ -1,0 +1,42 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_6jwb",
+  "suite": "yaml-suite",
+  "source_file": "6JWB/in.json",
+  "description": "Imported from yaml/yaml-test-suite (6JWB)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "foo",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "key",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "foo": [
+      "a",
+      {
+        "key": "value"
+      }
+    ]
+  }
+}

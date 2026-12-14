@@ -1,0 +1,49 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_93jh",
+  "suite": "yaml-suite",
+  "source_file": "93JH/in.json",
+  "description": "Imported from yaml/yaml-test-suite (93JH)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "key",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "key2",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "key3",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    {
+      "key": "value",
+      "key2": "value2"
+    },
+    {
+      "key3": "value3"
+    }
+  ]
+}

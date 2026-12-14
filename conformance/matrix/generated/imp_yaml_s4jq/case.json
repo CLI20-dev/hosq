@@ -1,0 +1,26 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_s4jq",
+  "suite": "yaml-suite",
+  "source_file": "S4JQ/in.json",
+  "description": "Imported from yaml/yaml-test-suite (S4JQ)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "int64"
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "data": [
+    "12",
+    12,
+    "12"
+  ]
+}

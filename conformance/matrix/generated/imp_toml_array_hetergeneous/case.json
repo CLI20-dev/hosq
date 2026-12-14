@@ -1,0 +1,54 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_array_hetergeneous",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/array/hetergeneous.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/array/hetergeneous.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "mixed",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "array",
+              "elem": {
+                "type": "int64"
+              }
+            },
+            {
+              "type": "array",
+              "elem": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "array",
+              "elem": {
+                "type": "float64"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "mixed": [
+      [
+        1,
+        2
+      ],
+      [
+        "a",
+        "b"
+      ],
+      [
+        1.1,
+        2.1
+      ]
+    ]
+  }
+}

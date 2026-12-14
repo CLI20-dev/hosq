@@ -1,0 +1,164 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_inline_table_empty",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/inline-table/empty.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/inline-table/empty.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "empty1",
+        "schema": {
+          "type": "mapping",
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "empty2",
+        "schema": {
+          "type": "mapping",
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "empty_in_array",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "not_empty",
+                  "schema": {
+                    "type": "int64"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "mapping",
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "empty_in_array2",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "mapping",
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "type": "int64"
+              }
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "not_empty",
+                  "schema": {
+                    "type": "int64"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "key": "many_empty",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "mapping",
+            "key": {
+              "type": "string"
+            },
+            "value": {
+              "type": "int64"
+            }
+          }
+        }
+      },
+      {
+        "key": "nested_empty",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "empty",
+              "schema": {
+                "type": "mapping",
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "int64"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "with_cmt",
+        "schema": {
+          "type": "mapping",
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "int64"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "empty1": {},
+    "empty2": {},
+    "empty_in_array": [
+      {
+        "not_empty": 1
+      },
+      {}
+    ],
+    "empty_in_array2": [
+      {},
+      {
+        "not_empty": 1
+      }
+    ],
+    "many_empty": [
+      {},
+      {},
+      {}
+    ],
+    "nested_empty": {
+      "empty": {}
+    },
+    "with_cmt": {}
+  }
+}

@@ -10,29 +10,31 @@
 #include <string_view>
 #include <vector>
 
-#include "hosq/cbor/reader.hh"
-#include "hosq/cbor/writer.hh"
+#include "hosq/detail/byte_data.hh"
+#include "hosq/format/cbor/reader.hh"
+#include "hosq/format/cbor/writer.hh"
+#include "hosq/format/msgpack/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/msgpack/writer.hh"
 
 namespace {
+
 using namespace hosq;
 
 struct CborPayload {
-  types::String<"name"> name;
-  types::Int64<"neg"> neg;
-  types::Uint64<"big"> big;
-  types::Float64<"ratio"> ratio;
-  types::Bool<"ok"> ok;
-  types::Null<"none"> none;
-  types::Array<"values", types::value::Int64> values;
+  hosq::Field<"name", types::OwnedString> name;
+  hosq::Field<"neg", types::Int64> neg;
+  hosq::Field<"big", types::Uint64> big;
+  hosq::Field<"ratio", types::Float64> ratio;
+  hosq::Field<"ok", types::Bool> ok;
+  hosq::Field<"none", types::Null> none;
+  hosq::Field<"values", types::Vector<types::Int64>> values;
 };
 
 struct CborRecord {
-  types::Uint64<"id"> id;
-  types::Field<"payload",
-               Elem<scan::object | decode::to<CborPayload> | store::assign,
-                    encode::value>>
+  hosq::Field<"id", types::Uint64> id;
+  hosq::Entry<hosq::Key<"payload">,
+              Elem<scan::object | decode::to<CborPayload> | store::assign,
+                   encode::value>>
       payload;
 };
 
@@ -51,16 +53,18 @@ TEST(CborReader, Binary16WideningMatchesTheReferenceForEveryBitPattern) {
                           : std::numeric_limits<double>::infinity();
     }
     if (bits & 0x8000) expected = -expected;
-    const auto actual = cbor::detail::decode_half(static_cast<std::uint16_t>(bits));
+    const auto actual =
+        cbor::detail::decode_half(static_cast<std::uint16_t>(bits));
     ASSERT_EQ(std::bit_cast<std::uint64_t>(actual),
-              std::bit_cast<std::uint64_t>(expected)) << bits;
+              std::bit_cast<std::uint64_t>(expected))
+        << bits;
   }
 }
 
 TEST(CborReader, SignedAlternativeCanReuseInputAfterUnsignedDeclines) {
   // Major type 1 encodes -1 - n, including INT64_MIN.
-  const std::array<unsigned char, 9> wire{
-      0x3b, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+  const std::array<unsigned char, 9> wire{0x3b, 0x7f, 0xff, 0xff, 0xff,
+                                          0xff, 0xff, 0xff, 0xff};
   for (std::size_t size = 0; size <= wire.size(); ++size) {
     const unsigned char* cursor = wire.data();
     const auto* end = cursor + size;
@@ -85,19 +89,24 @@ TEST(CborWriter, CountsOnlyCompletedMapPairsIncludingNestedValues) {
   for (unsigned pairs : {0u, 1u, 23u, 24u, 255u, 256u}) {
     std::string out;
     cbor::Writer<> writer(out);
-    (void)writer.write({0, TokenType::ObjectBegin, 0});
+    (void)writer.write(
+        {.length = 0, .type = TokenType::ObjectBegin, .context = 0});
     for (unsigned i = 0; i < pairs; ++i) {
       ASSERT_TRUE(writer.write_number(i));
-      (void)writer.write({0, TokenType::ArrayBegin, 0});
+      (void)writer.write(
+          {.length = 0, .type = TokenType::ArrayBegin, .context = 0});
       ASSERT_TRUE(writer.write_boolean(true));
-      (void)writer.write({0, TokenType::ArrayEnd, 0});
+      (void)writer.write(
+          {.length = 0, .type = TokenType::ArrayEnd, .context = 0});
     }
-    (void)writer.write({0, TokenType::ObjectEnd, 0});
-    (void)writer.write({0, TokenType::End, 0});
+    (void)writer.write(
+        {.length = 0, .type = TokenType::ObjectEnd, .context = 0});
+    (void)writer.write({.length = 0, .type = TokenType::End, .context = 0});
     ASSERT_TRUE(writer.error().is_ok());
     ASSERT_FALSE(out.empty());
-    EXPECT_EQ(static_cast<unsigned char>(out[0]),
-              pairs <= 23 ? 0xa0 + pairs : pairs <= 255 ? 0xb8 : 0xb9);
+    EXPECT_EQ(static_cast<unsigned char>(out[0]), pairs <= 23    ? 0xa0 + pairs
+                                                  : pairs <= 255 ? 0xb8
+                                                                 : 0xb9);
     if (pairs >= 24 && pairs <= 255)
       EXPECT_EQ(static_cast<unsigned char>(out[1]), pairs);
     if (pairs == 256) {
@@ -107,15 +116,16 @@ TEST(CborWriter, CountsOnlyCompletedMapPairsIncludingNestedValues) {
   }
   std::string partial;
   cbor::Writer<> writer(partial);
-  (void)writer.write({0, TokenType::ObjectBegin, 0});
+  (void)writer.write(
+      {.length = 0, .type = TokenType::ObjectBegin, .context = 0});
   ASSERT_TRUE(writer.write_number(7));
-  (void)writer.write({0, TokenType::ObjectEnd, 0});
+  (void)writer.write({.length = 0, .type = TokenType::ObjectEnd, .context = 0});
   EXPECT_EQ(writer.error().code, ErrorCode::invalid_state);
   EXPECT_EQ(partial, std::string("\xa0\x07", 2));
 }
 
 TEST(CborWriter, RoundTripsRecordsLargeArraysAndBoundaries) {
-  types::value::Array<
+  types::Vector<
       Elem<scan::object | decode::to<CborRecord> | store::assign, encode::value>>
       src;
   for (std::size_t i = 0; i < 30; ++i) {
@@ -135,12 +145,12 @@ TEST(CborWriter, RoundTripsRecordsLargeArraysAndBoundaries) {
 
   std::string out;
   cbor::Writer<> writer(out);
-  ASSERT_TRUE(encode_into(src, writer));
+  ASSERT_FALSE(dump(src, writer));
 
-  types::value::Array<
+  types::Vector<
       Elem<scan::object | decode::to<CborRecord> | store::assign, encode::value>>
       dst;
-  const auto err = decode_document_into<cbor::Reader<>>(dst, out);
+  const auto err = hosq::detail::parse_value<cbor::Reader<>>(dst, out);
   ASSERT_FALSE(err) << err.detail;
   ASSERT_EQ(dst.value().size(), 30U);
   EXPECT_EQ(*dst.value()[0].id, 0U);
@@ -148,9 +158,9 @@ TEST(CborWriter, RoundTripsRecordsLargeArraysAndBoundaries) {
   EXPECT_EQ(*dst.value()[29].payload->name, "item_29");
   EXPECT_EQ(*dst.value()[29].payload->neg, -2901);
   EXPECT_EQ(*dst.value()[29].payload->big, std::uint64_t{1} << 62);
-  EXPECT_EQ((*dst.value()[0].payload->values)->front(),
+  EXPECT_EQ(dst.value()[0].payload->values->front(),
             std::numeric_limits<std::int64_t>::min());
-  EXPECT_EQ((*dst.value()[0].payload->values)->back(),
+  EXPECT_EQ(dst.value()[0].payload->values->back(),
             std::numeric_limits<std::int64_t>::max());
 }
 
@@ -226,7 +236,7 @@ TEST(CborWriter, ShortStringsMatchAcrossStagingAndOutputLimits) {
   EXPECT_EQ(out, std::string("\x82\x60", 2) + suffix);
 
   const std::string binary(4091, 'x');
-  const BytesView payload{reinterpret_cast<const std::uint8_t*>(binary.data()),
+  const BytesView payload{::hosq::detail::byte_data(binary.data()),
                           binary.size()};
   std::string crossing;
   cbor::Writer crossing_writer(crossing);
@@ -281,35 +291,37 @@ TEST(CborReader, DecodesFloat16TagsAndIndefiniteContainers) {
   raw.push_back(static_cast<char>(0xff));  // break map
 
   struct Doc {
-    types::Float64<"h"> h;
-    types::Int64<"t"> t;
-    types::Array<"arr", types::value::Int64> arr;
+    hosq::Field<"h", types::Float64> h;
+    hosq::Field<"t", types::Int64> t;
+    hosq::Field<"arr", types::Vector<types::Int64>> arr;
   };
+
   Doc doc;
-  const auto err = decode_document_into<cbor::Reader<>>(doc, raw);
+  const auto err = hosq::detail::parse_value<cbor::Reader<>>(doc, raw);
   ASSERT_FALSE(err) << err.detail;
-  EXPECT_DOUBLE_EQ((*doc.h).value(), 1.5);
+  EXPECT_DOUBLE_EQ(*doc.h, 1.5);
   EXPECT_EQ(*doc.t, 42);
   EXPECT_EQ(*doc.arr, (std::vector<std::int64_t>{1, 2}));
 }
 
 TEST(CborReader, OrderedNativePrefixResumesAtFirstUnconsumedKey) {
   struct Row {
-    types::Int64<"id"> id;
-    types::Array<"xs", types::value::Int64> xs;
-    types::String<"s"> name;
+    hosq::Field<"id", types::Int64> id;
+    hosq::Field<"xs", types::Vector<types::Int64>> xs;
+    hosq::Field<"s", types::OwnedString> name;
   };
-  using Rows = types::value::Array<
+
+  using Rows = types::Vector<
       Elem<scan::object | decode::to<Row> | store::assign, encode::value>>;
   // [ { id:44, xs:[], s:"ok" } ]; the alternatives are non-preferred but valid.
   const std::string first = "\x81\xa3\x62id\x18\x2c";
-  const std::string last = "\x61s\x62ok";
+  const std::string last = R"(asbok)";
   for (const std::string& middle :
        {std::string("\x62xs\x80"), std::string("\x78\x02xs\x98\x00", 6),
         std::string("\x62xs\x9f\xff")}) {
     Rows rows;
     const auto err =
-        decode_document_into<cbor::Reader<>>(rows, first + middle + last);
+        hosq::detail::parse_value<cbor::Reader<>>(rows, first + middle + last);
     ASSERT_FALSE(err) << err.detail;
     ASSERT_EQ(rows.value().size(), 1u);
     EXPECT_EQ(*rows.value()[0].id, 44);
@@ -318,11 +330,12 @@ TEST(CborReader, OrderedNativePrefixResumesAtFirstUnconsumedKey) {
   }
   const auto canonical = first + "\x62xs\x80" + last;
   Rows shallow;
-  const auto depth = decode_document_into<cbor::Reader<2>>(shallow, canonical);
+  const auto depth =
+      hosq::detail::parse_value<cbor::Reader<2>>(shallow, canonical);
   EXPECT_EQ(depth.code, ErrorCode::depth_limit_exceeded);
   EXPECT_EQ(depth.offset, 11u);
   Rows invalid;
-  const auto utf8 = decode_document_into<cbor::Reader<>>(
+  const auto utf8 = hosq::detail::parse_value<cbor::Reader<>>(
       invalid, first + "\x62xs\x80\x61s\x61\xff");
   EXPECT_TRUE(utf8);
   EXPECT_EQ(utf8.offset, 14u);
@@ -330,9 +343,10 @@ TEST(CborReader, OrderedNativePrefixResumesAtFirstUnconsumedKey) {
 
 TEST(CborReader, TypedSignedArrayChecksBothIntegerLimits) {
   struct Doc {
-    types::Try<types::Array<"a", types::value::Int32>> values;
-    types::Try<types::Int32<"b">> other;
+    hosq::Field<"a", types::Vector<types::Int32>> values;
+    hosq::Field<"b", types::Int32> other;
   };
+
   // Opposite schema order; [INT32_MIN, INT32_MAX, -1] and a separate field.
   const std::string raw{
       "\xa2\x61"
@@ -343,7 +357,7 @@ TEST(CborReader, TypedSignedArrayChecksBothIntegerLimits) {
       "\x3a\x7f\xff\xff\xff\x1a\x7f\xff\xff\xff\x20",
       18};
   Doc doc;
-  const auto err = decode_document_into<cbor::Reader<>>(doc, raw);
+  const auto err = hosq::detail::parse_value<cbor::Reader<>>(doc, raw);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*doc.other, 1);
   EXPECT_EQ(*doc.values, (std::vector<std::int32_t>{
@@ -355,19 +369,20 @@ TEST(CborReader, TypedSignedArrayChecksBothIntegerLimits) {
   above[13] = static_cast<char>(0x80);
   for (const auto& invalid : {below, above, raw.substr(0, 10)}) {
     Doc rejected;
-    EXPECT_TRUE(decode_document_into<cbor::Reader<>>(rejected, invalid));
+    EXPECT_TRUE(hosq::detail::parse_value<cbor::Reader<>>(rejected, invalid));
   }
 }
 
 TEST(CborReader, DynamicCollectAcceptsCountHintsWithoutChangingFallback) {
-  using Value =
-      Elem<scan::array | decode::collect<scan::scalar | decode::number<int>> |
-               store::assign,
-           noop_encoder>;
+  using Value = Elem<
+      scan::array |
+          decode::detail::collect<scan::scalar | decode::detail::number<int>> |
+          store::assign,
+      noop_encoder>;
   for (const auto raw : {std::string_view{"\x83\x01\x18\x19\x20", 5},
                          std::string_view{"\x9f\x01\x18\x19\x20\xff", 6}}) {
     Value decoded;
-    const auto error = decode_document_into<cbor::Reader<>>(decoded, raw);
+    const auto error = hosq::detail::parse_value<cbor::Reader<>>(decoded, raw);
     ASSERT_FALSE(error) << error.detail;
     EXPECT_EQ(decoded.value(), (std::vector<int>{1, 25, -1}));
   }
@@ -383,16 +398,18 @@ TEST(CborReader, DynamicCollectAcceptsCountHintsWithoutChangingFallback) {
   EXPECT_EQ(state.token.type, TokenType::ArrayBegin);
 
   Value decoded;
-  const auto error = decode_document_into<cbor::Reader<>>(decoded, oversized);
+  const auto error =
+      hosq::detail::parse_value<cbor::Reader<>>(decoded, oversized);
   EXPECT_EQ(error.code, ErrorCode::unexpected_eof);
   EXPECT_EQ(error.offset, oversized.size());
 }
 
 TEST(CborReader, ReadsDefiniteTypedFloatArraysIntoShuffledFields) {
   struct Doc {
-    types::Try<types::Array<"a", types::value::Float64>> values;
-    types::Try<types::Int32<"b">> other;
+    hosq::Field<"a", types::Vector<types::Float64>> values;
+    hosq::Field<"b", types::Int32> other;
   };
+
   // Each IEEE width exercises a distinct fast path, followed by a check
   // that the cursor must still return the full document to the pipeline.
   const std::string_view raw{
@@ -404,13 +421,13 @@ TEST(CborReader, ReadsDefiniteTypedFloatArraysIntoShuffledFields) {
       "\xfb\xc0\x08\x00\x00\x00\x00\x00\x00",
       25};
   Doc doc;
-  const auto error = decode_document_into<cbor::Reader<>>(doc, raw);
+  const auto error = hosq::detail::parse_value<cbor::Reader<>>(doc, raw);
   ASSERT_FALSE(error) << error.detail;
   EXPECT_EQ(*doc.other, 25);
   EXPECT_EQ(*doc.values, (std::vector<double>{1.5, 2.5, -3.0}));
   Doc truncated;
   const auto truncated_error =
-      decode_document_into<cbor::Reader<>>(truncated, raw.substr(0, 24));
+      hosq::detail::parse_value<cbor::Reader<>>(truncated, raw.substr(0, 24));
   EXPECT_TRUE(truncated_error);
 }
 
@@ -429,38 +446,44 @@ TEST(CborReader, ProjectionSkipsUnknownNestedAndValidatesErrors) {
     ASSERT_TRUE(w.write({0, TokenType::ObjectEnd, 0}).empty());
     ASSERT_TRUE(w.write({0, TokenType::End, 0}).empty());
   }
+
   struct Proj {
-    Try<Entry<Key<"id">,
-              Elem<scan::scalar | decode::number<std::uint64_t> | store::assign,
-                   noop_encoder>>>
+    Entry<Key<"id">, Elem<scan::scalar | decode::detail::number<std::uint64_t> |
+                              store::assign,
+                          noop_encoder>>
         id;
-    Try<Entry<Elem<scan::scalar | decode::skip, noop_encoder>,
-              Elem<decode::skip, noop_encoder>>>
-        unknown;
+    Field<"extra", Elem<decode::skip, noop_encoder>> extra;
   };
+
   Proj proj;
-  const auto err = decode_document_into<cbor::Reader<>>(proj, raw);
+  const auto err = hosq::detail::parse_value<cbor::Reader<>>(proj, raw);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*proj.id, 77U);
 
   // Truncated and trailing data are rejected.
-  EXPECT_TRUE(decode_document_into<cbor::Reader<>>(proj, raw.substr(0, 3)));
-  EXPECT_TRUE(
-      decode_document_into<cbor::Reader<>>(proj, raw + std::string(1, '\0')));
+  EXPECT_TRUE(hosq::detail::parse_value<cbor::Reader<>>(proj, raw.substr(0, 3)));
+  EXPECT_TRUE(hosq::detail::parse_value<cbor::Reader<>>(
+      proj, raw + std::string(1, '\0')));
 }
 
 template <class Native, class Bounded>
 void check_reserved_binary_rows() {
   struct Row {
-    types::String<"name"> name;
-    types::Array<"values", types::value::Int64> values;
+    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"values", types::Vector<types::Int64>> values;
   };
+
   struct Document {
-    types::Array<"rows", Elem<scan::object | decode::to<Row> | store::assign,
-                              encode::value>> rows;
+    hosq::Field<
+        "rows",
+        types::Vector<
+            Elem<scan::object | decode::to<Row> | store::assign, encode::value>>>
+        rows;
   };
+
   Document doc;
-  auto& rows = (*doc.rows).emplace(40);
+  auto& rows = *doc.rows;
+  rows.resize(40);
   std::string text;
   for (int i = 0; i < 1024; ++i) text += "観!";
   for (auto& row : rows) {
@@ -468,17 +491,17 @@ void check_reserved_binary_rows() {
     *row.values = std::vector<std::int64_t>{1, -10000, 3};
   }
   for (bool invalid : {false, true}) {
-    if (invalid) (**rows.back().name).back() = '\xff';
+    if (invalid) (*rows.back().name).back() = '\xff';
     std::string actual, expected;
     Error a, b;
     {
       Native writer(actual);
-      EXPECT_EQ(bool(encode_into(doc, writer)), !invalid);
+      EXPECT_EQ(dump(doc, writer).is_ok(), !invalid);
       a = writer.error();
     }
     {
       Bounded writer(expected);
-      EXPECT_EQ(bool(encode_into(doc, writer)), !invalid);
+      EXPECT_EQ(dump(doc, writer).is_ok(), !invalid);
       b = writer.error();
     }
     EXPECT_EQ(actual, expected);
@@ -497,4 +520,5 @@ TEST(CountedBinaryWriter, ReservedMessagePackBatchPreservesBytesAndErrors) {
   check_reserved_binary_rows<msgpack::Writer<>,
                              msgpack::Writer<64, (1u << 24)>>();
 }
+
 }  // namespace

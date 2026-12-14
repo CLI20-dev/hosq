@@ -1,0 +1,30 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_2auy",
+  "suite": "yaml-suite",
+  "source_file": "2AUY/in.json",
+  "description": "Imported from yaml/yaml-test-suite (2AUY)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "int64"
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "data": [
+    "a",
+    "b",
+    42,
+    "d"
+  ]
+}

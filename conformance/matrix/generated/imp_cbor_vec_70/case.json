@@ -1,0 +1,49 @@
+{
+  "kind": "valid",
+  "id": "imp_cbor_vec_70",
+  "suite": "cbor-suite",
+  "source_file": "appendix_a.json[70]",
+  "description": "Imported from cbor/test-vectors appendix_a.json[70]",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "b",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "c",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "d",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "e",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": "A",
+    "b": "B",
+    "c": "C",
+    "d": "D",
+    "e": "E"
+  }
+}

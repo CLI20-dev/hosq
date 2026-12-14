@@ -1,0 +1,60 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_lp6e",
+  "suite": "yaml-suite",
+  "source_file": "LP6E/in.json",
+  "description": "Imported from yaml/yaml-test-suite (LP6E)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "array",
+        "elem": {
+          "type": "string"
+        }
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "a",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "c",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "key": "e",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "type": "array",
+        "elem": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": [
+    [
+      "a",
+      "b",
+      "c"
+    ],
+    {
+      "a": "b",
+      "c": "d",
+      "e": "f"
+    },
+    []
+  ]
+}

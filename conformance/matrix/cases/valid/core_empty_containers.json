@@ -1,0 +1,42 @@
+{
+  "id": "core_empty_containers",
+  "suite": "core",
+  "description": "Empty strings, empty arrays, and empty string-keyed mappings",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "empty_str",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "empty_ints",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      },
+      {
+        "key": "empty_map",
+        "schema": {
+          "type": "mapping",
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "int64"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "empty_str": "",
+    "empty_ints": [],
+    "empty_map": {}
+  }
+}

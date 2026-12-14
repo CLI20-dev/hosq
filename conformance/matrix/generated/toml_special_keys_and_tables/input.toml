@@ -1,0 +1,4 @@
+"simple-key" = "ok"
+"key with spaces" = 77
+"dotted.key" = false
+"nested" = {"日本語キーA" = "値", "count" = 3}

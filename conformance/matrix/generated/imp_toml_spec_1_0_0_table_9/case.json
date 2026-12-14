@@ -1,0 +1,75 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_spec_1_0_0_table_9",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/spec-1.0.0/table-9.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/spec-1.0.0/table-9.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "fruit",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "apple",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "color",
+                    "schema": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "key": "taste",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "sweet",
+                          "schema": {
+                            "type": "bool"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "key": "texture",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "smooth",
+                          "schema": {
+                            "type": "bool"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "fruit": {
+      "apple": {
+        "color": "red",
+        "taste": {
+          "sweet": true
+        },
+        "texture": {
+          "smooth": true
+        }
+      }
+    }
+  }
+}

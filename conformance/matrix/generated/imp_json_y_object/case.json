@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_object",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_object.json",
+  "description": "Imported from nst/JSONTestSuite (y_object.json)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "asd",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "dfg",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "asd": "sdf",
+    "dfg": "fgh"
+  }
+}

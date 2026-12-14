@@ -1,0 +1,46 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_w42u",
+  "suite": "yaml-suite",
+  "source_file": "W42U/in.json",
+  "description": "Imported from yaml/yaml-test-suite (W42U)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "null"
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "array",
+        "elem": {
+          "type": "string"
+        }
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "one",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    null,
+    "block node\n",
+    [
+      "one",
+      "two"
+    ],
+    {
+      "one": "two"
+    }
+  ]
+}

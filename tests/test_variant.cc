@@ -6,60 +6,105 @@
 #include <variant>
 #include <vector>
 
-#include "hosq/bson/reader.hh"
-#include "hosq/bson/writer.hh"
-#include "hosq/cbor/reader.hh"
-#include "hosq/cbor/writer.hh"
-#include "hosq/flexbuffers/reader.hh"
-#include "hosq/flexbuffers/writer.hh"
+#include "hosq/format/bson/reader.hh"
+#include "hosq/format/bson/writer.hh"
+#include "hosq/format/cbor/reader.hh"
+#include "hosq/format/cbor/writer.hh"
+#include "hosq/format/flexbuffers/reader.hh"
+#include "hosq/format/flexbuffers/writer.hh"
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/writer.hh"
+#include "hosq/format/msgpack/reader.hh"
+#include "hosq/format/msgpack/writer.hh"
+#include "hosq/format/toml/reader.hh"
+#include "hosq/format/toml/writer.hh"
+#include "hosq/format/yaml/reader.hh"
+#include "hosq/format/yaml/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
-#include "hosq/msgpack/reader.hh"
-#include "hosq/msgpack/writer.hh"
-#include "hosq/toml/reader.hh"
-#include "hosq/toml/writer.hh"
-#include "hosq/yaml/reader.hh"
-#include "hosq/yaml/writer.hh"
 
 namespace {
+
 using namespace hosq;
 namespace t = hosq::types;
-namespace v = t::value;
 
-using Id = v::Variant<v::String, v::Int64>;
+template <class RollbackArg>
+struct CheckpointState {
+  [[nodiscard]] auto checkpoint() const -> int;
+  void rollback(RollbackArg);
+};
+
+static_assert(ReaderStateConcept<CheckpointState<int>>);
+static_assert(ReaderStateConcept<CheckpointState<const int&>>);
+static_assert(!ReaderStateConcept<CheckpointState<int&&>>);
+
+using Id = t::Variant<t::OwnedString, t::Int64>;
 static_assert(
     std::same_as<Id::storage_type, std::variant<std::string, std::int64_t>>);
 
 struct Request {
-  t::Variant<"audience", v::Array<v::String>, v::String> audience;
+  hosq::Field<"audience", t::Variant<t::Vector<t::OwnedString>, t::OwnedString>>
+      audience;
 };
 
 struct TextMsg {
-  t::String<"text"> text;
+  hosq::Field<"text", t::OwnedString> text;
 };
 
 struct NumMsg {
-  t::Int64<"num"> num;
+  hosq::Field<"num", t::Int64> num;
 };
 
 struct Envelope {
-  t::Variant<"payload", TextMsg, NumMsg> payload;
+  hosq::Field<"payload", t::Variant<TextMsg, NumMsg>> payload;
 };
 
 template <class Reader, class Writer, class Schema>
 auto roundtrip(const Schema& src, Schema& dst) -> Error {
   std::string wire;
   Writer writer(wire);
-  if (!encode_into(src, writer)) return writer.error();
-  return parse<Reader>(dst, wire);
+  if (auto error = dump(src, writer)) return error;
+  return hosq::detail::parse_value<Reader>(dst, wire);
+}
+
+template <StringLiteral Tag>
+using TagValue =
+    Elem<scan::scalar | decode::string_source | construct<std::string> |
+             decode::detail::json_unescape | validate::match<Tag> |
+             store::assign,
+         encode::value>;
+
+template <StringLiteral Tag>
+struct Message {
+  Field<"type", TagValue<Tag>> type;
+  Field<"value", t::Int64> value;
+};
+
+TEST(Variant, SelectsStructByTagValue) {
+  auto check = []<class Reader>() -> void {
+    using Value = t::Variant<Message<"name">, Message<"id">>;
+    Value name;
+    ASSERT_FALSE(
+        hosq::detail::parse_value<Reader>(name, R"({"type":"name","value":7})"));
+    EXPECT_EQ(*std::get<0>(*name).value, 7);
+    Value id;
+    ASSERT_FALSE(
+        hosq::detail::parse_value<Reader>(id, R"({"value":8,"type":"id"})"));
+    EXPECT_EQ(*std::get<1>(*id).value, 8);
+    Value unknown;
+    EXPECT_EQ(hosq::detail::parse_value<Reader>(unknown,
+                                                R"({"type":"other","value":9})")
+                  .code,
+              ErrorCode::candidate_rejected);
+  };
+  check.template operator()<json::SimpleReader>();
+  check.template operator()<json::FastReader<>>();
 }
 
 TEST(Variant, ScalarVariantWorksWithoutManualPredicates) {
-  v::Array<Id> ids;
-  const auto err =
-      parse<json::FastReader<>>(ids, R"(["007", 9007199254740993, "008", -42])");
+  t::Vector<Id> ids;
+  const auto err = hosq::detail::parse_value<json::FastReader<>>(
+      ids, R"(["007", 9007199254740993, "008", -42])");
   ASSERT_FALSE(err) << err.detail;
   ASSERT_EQ(ids->size(), 4U);
   EXPECT_EQ(std::get<0>(ids->at(0)), "007");
@@ -68,14 +113,14 @@ TEST(Variant, ScalarVariantWorksWithoutManualPredicates) {
   EXPECT_EQ(std::get<1>(ids->at(3)), -42LL);
 
   // Also verify with SimpleReader.
-  v::Array<Id> ids_simple;
-  ASSERT_FALSE(parse<json::SimpleReader>(
+  t::Vector<Id> ids_simple;
+  ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(
       ids_simple, R"(["007", 9007199254740993, "008", -42])"));
   EXPECT_EQ(ids_simple.value(), ids.value());
 
   std::string encoded;
   json::CompactWriter<> writer(encoded);
-  ASSERT_TRUE(encode_into(ids, writer));
+  ASSERT_FALSE(dump(ids, writer));
   EXPECT_EQ(encoded, R"(["007",9007199254740993,"008",-42])");
 }
 
@@ -86,17 +131,17 @@ TEST(Variant, NamedFieldAudienceArrayOrStringAcrossAllFormats) {
   Request string_req;
   *string_req.audience = std::string("single-service");
 
-  auto check_codec = [&]<class R, class W>() {
+  auto check_codec = [&]<class R, class W>() -> auto {
     Request dst_arr;
     ASSERT_FALSE((roundtrip<R, W>(array_req, dst_arr)));
-    ASSERT_EQ(dst_arr.audience->value().index(), 0U);
-    EXPECT_EQ(std::get<0>(dst_arr.audience->value()),
+    ASSERT_EQ(dst_arr.audience->index(), 0U);
+    EXPECT_EQ(std::get<0>((*dst_arr.audience)),
               (std::vector<std::string>{"client", "service"}));
 
     Request dst_str;
     ASSERT_FALSE((roundtrip<R, W>(string_req, dst_str)));
-    ASSERT_EQ(dst_str.audience->value().index(), 1U);
-    EXPECT_EQ(std::get<1>(dst_str.audience->value()), "single-service");
+    ASSERT_EQ(dst_str.audience->index(), 1U);
+    EXPECT_EQ(std::get<1>((*dst_str.audience)), "single-service");
   };
 
   check_codec.template operator()<json::FastReader<>, json::CompactWriter<>>();
@@ -120,16 +165,16 @@ TEST(Variant, AggregateStructCandidatesAcrossAllFormats) {
   *nm.num = 12345;
   *num_env.payload = nm;
 
-  auto check_codec = [&]<class R, class W>() {
+  auto check_codec = [&]<class R, class W>() -> auto {
     Envelope dst_t;
     ASSERT_FALSE((roundtrip<R, W>(text_env, dst_t)));
-    ASSERT_EQ(dst_t.payload->value().index(), 0U);
-    EXPECT_EQ(*std::get<0>(dst_t.payload->value()).text, "hello");
+    ASSERT_EQ(dst_t.payload->index(), 0U);
+    EXPECT_EQ(*std::get<0>((*dst_t.payload)).text, "hello");
 
     Envelope dst_n;
     ASSERT_FALSE((roundtrip<R, W>(num_env, dst_n)));
-    ASSERT_EQ(dst_n.payload->value().index(), 1U);
-    EXPECT_EQ(*std::get<1>(dst_n.payload->value()).num, 12345);
+    ASSERT_EQ(dst_n.payload->index(), 1U);
+    EXPECT_EQ(*std::get<1>((*dst_n.payload)).num, 12345);
   };
 
   check_codec.template operator()<json::FastReader<>, json::CompactWriter<>>();
@@ -143,50 +188,57 @@ TEST(Variant, AggregateStructCandidatesAcrossAllFormats) {
 }
 
 TEST(Variant, NullableAndWideIntegerFallbackAndOptionalAlias) {
-  using NullableInt = v::Variant<v::Null, v::Int64>;
+  using NullableInt = t::Variant<t::Null, t::Int64>;
   NullableInt n1;
-  ASSERT_FALSE(parse<json::FastReader<>>(n1, "null"));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(n1, "null"));
   EXPECT_EQ(n1->index(), 0U);
 
   NullableInt n2;
-  ASSERT_FALSE(parse<json::FastReader<>>(n2, "-7"));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(n2, "-7"));
   ASSERT_EQ(n2->index(), 1U);
   EXPECT_EQ(std::get<1>(*n2), -7);
 
-  using WideInt = v::Variant<v::Int64, v::Uint64>;
+  using WideInt = t::Variant<t::Int64, t::Uint64>;
   WideInt w;
-  ASSERT_FALSE(parse<json::FastReader<>>(w, "18446744073709551615"));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<json::FastReader<>>(w, "18446744073709551615"));
   ASSERT_EQ(w->index(), 1U);
   EXPECT_EQ(std::get<1>(*w), std::numeric_limits<std::uint64_t>::max());
 
   struct OptAliased {
-    t::Optional<"val", Id, t::alias<"v">> val;
+    hosq::Optional<"val", Id, t::alias<"v">> val;
   };
+
   OptAliased a;
-  ASSERT_FALSE(parse<json::FastReader<>>(a, R"({"v":"ok"})"));
-  ASSERT_TRUE(a.val->has_value());
-  EXPECT_EQ(std::get<0>(a.val->value()), "ok");
+  ASSERT_FALSE(
+      hosq::detail::parse_value<json::FastReader<>>(a, R"({"v":"ok"})"));
+  const auto& selected = *a.val;
+  if (!selected) FAIL() << "expected a selected variant";
+  EXPECT_EQ(std::get<0>(*selected), "ok");
 
   OptAliased empty;
-  ASSERT_FALSE(parse<json::FastReader<>>(empty, "{}"));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(empty, "{}"));
   EXPECT_FALSE(empty.val->has_value());
 }
 
 TEST(Variant, ReportsCandidateRejectedAndEncodeErrorPath) {
   Request req;
-  const auto err = parse<json::FastReader<>>(req, R"({"audience": 123})");
+  const auto err =
+      hosq::detail::parse_value<json::FastReader<>>(req, R"({"audience": 123})");
   EXPECT_EQ(err.code, ErrorCode::candidate_rejected);
 
   // Syntax errors inside a candidate preserve the deepest syntax error & offset
   // instead of collapsing to candidate_rejected at offset 0.
-  using ArrVariant = v::Variant<v::Array<v::String>, v::Array<v::Int64>>;
+  using ArrVariant = t::Variant<t::Vector<t::OwnedString>, t::Vector<t::Int64>>;
   ArrVariant fast_arr;
-  const auto fast_syn = parse<json::FastReader<>>(fast_arr, "[1,2,]");
+  const auto fast_syn =
+      hosq::detail::parse_value<json::FastReader<>>(fast_arr, "[1,2,]");
   EXPECT_EQ(fast_syn.code, ErrorCode::unexpected_token);
   EXPECT_EQ(fast_syn.offset, 5U);
 
   ArrVariant simple_arr;
-  const auto simple_syn = parse<json::SimpleReader>(simple_arr, "[1,2,]");
+  const auto simple_syn =
+      hosq::detail::parse_value<json::SimpleReader>(simple_arr, "[1,2,]");
   EXPECT_EQ(simple_syn.code, ErrorCode::unexpected_token);
   EXPECT_EQ(simple_syn.offset, 5U);
 
@@ -194,9 +246,10 @@ TEST(Variant, ReportsCandidateRejectedAndEncodeErrorPath) {
   *bad.audience = std::vector<std::string>{"ok", "bad\xff"};
   std::string out;
   json::CompactWriter<> writer(out);
-  ASSERT_FALSE(encode_into(bad, writer));
+  ASSERT_TRUE(dump(bad, writer));
   EXPECT_EQ(writer.error().code, ErrorCode::invalid_utf8);
   EXPECT_EQ(format_encode_error(writer.error()),
             R"($["audience"][1]: invalid UTF-8)");
 }
+
 }  // namespace

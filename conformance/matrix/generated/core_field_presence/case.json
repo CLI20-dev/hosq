@@ -1,0 +1,77 @@
+{
+  "kind": "valid",
+  "id": "core_field_presence",
+  "suite": "core",
+  "description": "Each array element checks required, optional and defaulted fields independently.",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "users",
+        "presence": "required",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "id",
+                "presence": "required",
+                "schema": {
+                  "type": "int64"
+                }
+              },
+              {
+                "key": "name",
+                "presence": "default",
+                "default": "guest",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              {
+                "key": "active",
+                "presence": "optional",
+                "schema": {
+                  "type": "bool"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "users": [
+      {
+        "id": 1
+      },
+      {
+        "id": 2,
+        "name": "",
+        "active": false
+      },
+      {
+        "id": 3
+      }
+    ]
+  },
+  "typed_expected": {
+    "users": [
+      {
+        "id": 1,
+        "name": "guest"
+      },
+      {
+        "id": 2,
+        "name": "",
+        "active": false
+      },
+      {
+        "id": 3,
+        "name": "guest"
+      }
+    ]
+  }
+}

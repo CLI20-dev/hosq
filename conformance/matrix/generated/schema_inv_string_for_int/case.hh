@@ -1,0 +1,9 @@
+#pragma once
+
+#include "../core_flat_primitives/case.hh"
+
+namespace matrix_cases::schema_inv_string_for_int {
+
+using Schema = matrix_cases::core_flat_primitives::Schema;
+
+}  // namespace matrix_cases::schema_inv_string_for_int

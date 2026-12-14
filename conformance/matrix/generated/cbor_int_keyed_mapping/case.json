@@ -1,0 +1,39 @@
+{
+  "kind": "valid",
+  "id": "cbor_int_keyed_mapping",
+  "suite": "cbor-suite",
+  "description": "Non-string (int64) keyed mapping (COSE/CBOR/MsgPack/YAML style)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "codes",
+        "schema": {
+          "type": "mapping",
+          "key": {
+            "type": "int64"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "codes": [
+      [
+        1,
+        "one"
+      ],
+      [
+        -2,
+        "minus-two"
+      ],
+      [
+        200,
+        "ok"
+      ]
+    ]
+  }
+}

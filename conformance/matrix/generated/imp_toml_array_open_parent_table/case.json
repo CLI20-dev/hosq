@@ -1,0 +1,50 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_array_open_parent_table",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/array/open-parent-table.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/array/open-parent-table.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "parent-table",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "arr",
+              "schema": {
+                "type": "array",
+                "elem": {
+                  "type": "mapping",
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "int64"
+                  }
+                }
+              }
+            },
+            {
+              "key": "not-arr",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "parent-table": {
+      "arr": [
+        {},
+        {}
+      ],
+      "not-arr": 1
+    }
+  }
+}

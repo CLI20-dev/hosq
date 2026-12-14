@@ -1,0 +1,11 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_2d0c2328a243",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_indirect_int",
+  "description": "Imported from google/flatbuffers (DecoderTest.test_indirect_int)",
+  "schema": {
+    "type": "int64"
+  },
+  "data": 0
+}

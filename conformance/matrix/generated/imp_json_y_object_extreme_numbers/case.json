@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_object_extreme_numbers",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_object_extreme_numbers.json",
+  "description": "Imported from nst/JSONTestSuite (y_object_extreme_numbers.json)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "min",
+        "schema": {
+          "type": "float64"
+        }
+      },
+      {
+        "key": "max",
+        "schema": {
+          "type": "float64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "min": -1e+28,
+    "max": 1e+28
+  }
+}
