@@ -46,7 +46,7 @@
 
 <span class="kw">struct</span> <span class="type">User</span> {
   hosq::<span class="type">Field</span>&lt;<span class="str">"id"</span>, t::<span class="type">Uint64</span>&gt; id;
-  hosq::<span class="type">Field</span>&lt;<span class="str">"display_name"</span>, t::<span class="type">String</span>&gt; name;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"display_name"</span>, t::<span class="type">OwnedString</span>&gt; name;
   hosq::<span class="type">Field</span>&lt;<span class="str">"active"</span>, t::<span class="type">Bool</span>&gt; active;
 };
 

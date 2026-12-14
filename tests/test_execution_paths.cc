@@ -48,13 +48,13 @@ consteval auto check_all() -> bool {
 }
 
 static_assert(
-    check_all<t::String, t::Int8, t::Int16, t::Int32, t::Int64, t::Uint8,
+    check_all<t::OwnedString, t::Int8, t::Int16, t::Int32, t::Int64, t::Uint8,
               t::Uint16, t::Uint32, t::Uint64, t::Float32, t::Float64, t::Bool,
               t::Null, t::Bytes, t::Instant, t::OffsetDateTime, t::LocalDateTime,
               t::LocalDate, t::LocalTime, t::Decimal128, t::ObjectId,
-              t::BsonTimestamp, t::Extension, t::Array<t::String>,
-              t::Mapping<t::String, t::Array<t::Bool>>,
-              t::Variant<t::Int32, t::String>>());
+              t::BsonTimestamp, t::Extension, t::Vector<t::OwnedString>,
+              t::Mapping<t::OwnedString, t::Vector<t::Bool>>,
+              t::Variant<t::Int32, t::OwnedString>>());
 
 using Reader = hosq::json::Reader<>;
 static_assert(
@@ -100,9 +100,9 @@ static_assert(HasEncoder<MissingSpecialization>);
 
 TEST(ExecutionPaths, NestedValuesAndEscapedKeys) {
   struct Record {
-    hosq::Field<"names", t::Array<t::String>> names;
+    hosq::Field<"names", t::Vector<t::OwnedString>> names;
     hosq::Optional<"value", t::Variant<t::Int32, t::Bool>> value;
-    hosq::Default<"label", t::String> label{"guest"};
+    hosq::Default<"label", t::OwnedString> label{"guest"};
   };
 
   Record value;

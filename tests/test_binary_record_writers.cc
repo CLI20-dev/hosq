@@ -14,10 +14,10 @@ void check_record_writer() {
   constexpr auto unlimited = std::numeric_limits<std::size_t>::max();
 
   struct Row {
-    hosq::Field<"s", types::String, types::alias<"old">> text;
+    hosq::Field<"s", types::OwnedString, types::alias<"old">> text;
     hosq::Field<"flag", types::Bool> flag;
-    hosq::Field<"v", types::Array<types::Float64>> samples;
-    hosq::Optional<"n", types::Array<types::Int64>> numbers;
+    hosq::Field<"v", types::Vector<types::Float64>> samples;
+    hosq::Optional<"n", types::Vector<types::Int64>> numbers;
   };
 
   using Pipe = std::remove_cv_t<decltype(encode::value)>;
@@ -75,7 +75,7 @@ void check_record_writer() {
 
 TEST(BinaryRecordWriter, SmallTextValidatesEveryByteBeforePublishingTheRow) {
   struct Row {
-    hosq::Field<"s", types::String> text;
+    hosq::Field<"s", types::OwnedString> text;
   };
   const auto check = []<class W>(const std::string& input) -> auto {
     std::vector<Row> rows(1);
@@ -117,7 +117,7 @@ TEST(BinaryRecordWriter, CborStagingAndDiagnostics) {
 
 TEST(BinaryRecordWriter, KnownArrayHeaderReplaysFailuresAtTheOriginalOffset) {
   struct Row {
-    hosq::Field<"text", types::String> text;
+    hosq::Field<"text", types::OwnedString> text;
   };
 
   using Pipe = std::remove_cv_t<decltype(encode::value)>;
@@ -164,8 +164,8 @@ TEST(BinaryRecordWriter, KnownArrayHeaderReplaysFailuresAtTheOriginalOffset) {
 
 TEST(BinaryRecordWriter, LongTextWithTrailingFieldsMatchesScalarAndReplays) {
   struct Row {
-    hosq::Field<"text", types::String> text;
-    hosq::Field<"numbers", types::Array<types::Int64>> numbers;
+    hosq::Field<"text", types::OwnedString> text;
+    hosq::Field<"numbers", types::Vector<types::Int64>> numbers;
   };
 
   using Pipe = std::remove_cv_t<decltype(encode::value)>;
@@ -215,7 +215,7 @@ TEST(BinaryRecordWriter, LongTextWithTrailingFieldsMatchesScalarAndReplays) {
 
 TEST(BinaryRecordWriter, ColdReplayDoesNotReenterTheEnclosingOperation) {
   struct Row {
-    hosq::Field<"text", types::String> text;
+    hosq::Field<"text", types::OwnedString> text;
   };
 
   using Pipe = std::remove_cv_t<decltype(encode::value)>;

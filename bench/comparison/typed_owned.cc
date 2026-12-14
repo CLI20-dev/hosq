@@ -22,12 +22,12 @@ namespace typed_owned {
 const std::string input = comparison::make_compact_input(2048);
 
 struct HighPayload {
-  hosq::Field<"name", hosq::types::String> name;
+  hosq::Field<"name", hosq::types::OwnedString> name;
   hosq::Field<"count", hosq::types::Uint64> count;
   hosq::Field<"ratio", hosq::types::Float64> ratio;
   hosq::Field<"ok", hosq::types::Bool> ok;
   hosq::Field<"none", hosq::types::Null> none;
-  hosq::Field<"values", hosq::types::Array<hosq::types::Uint64>> values;
+  hosq::Field<"values", hosq::types::Vector<hosq::types::Uint64>> values;
 };
 
 using HighPayloadElem =
@@ -45,7 +45,7 @@ using HighRecordElem =
                    hosq::store::assign,
                hosq::encode::value>;
 
-using HighRoot = hosq::types::Array<HighRecordElem>;
+using HighRoot = hosq::types::Vector<HighRecordElem>;
 
 auto checksum_root(const HighRoot& root) -> std::array<std::uint64_t, 4> {
   std::array<std::uint64_t, 4> checksum{};

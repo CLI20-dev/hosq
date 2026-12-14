@@ -244,7 +244,7 @@ TYPED_TEST(DecodeVectorTest, AggregatesMatchResultsAcrossMembers) {
 
 TEST(FastJsonTypedVector, DecodesAcrossInlinePrefixAndGrowthBoundaries) {
   struct Document {
-    hosq::Field<"ids", types::Array<types::Int32>> ids;
+    hosq::Field<"ids", types::Vector<types::Int32>> ids;
     hosq::Field<"version", types::Int32> version;
   };
 

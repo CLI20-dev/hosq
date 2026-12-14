@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include "generated/cases.hh"
+#include "hosq/document.hh"
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/cbor/reader.hh"
@@ -27,15 +28,16 @@ using namespace hosq;
 
 template <class Reader, class Writer, class Schema>
 auto run_roundtrip(std::string_view input) -> int {
-  Schema doc{};
-  const auto err = hosq::parse<Reader>(doc, input);
+  hosq::Document<Schema> doc;
+  doc.assign(input);
+  const auto err = hosq::parse<Reader>(doc);
   if (err) {
     std::cerr << "decode error: " << hosq::to_string(err.code) << ": "
               << err.detail << " (offset=" << err.offset << ")\n";
     return 2;
   }
   std::string out;
-  if (auto error = hosq::dump<Writer>(doc, out)) {
+  if (auto error = hosq::dump<Writer>(*doc, out)) {
     std::cerr << "encode error: " << error.detail << "\n";
     return 3;
   }

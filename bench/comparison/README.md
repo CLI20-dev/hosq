@@ -7,6 +7,7 @@ HOSQ and yyjson directly.
 | Source | Executable | Operation |
 |---|---|---|
 | `writer.cc` | `hosq_bench_writer` | Encode prebuilt records or an immutable yyjson DOM to a fresh JSON buffer |
+| `record_order.cc` | `hosq_bench_record_order` | Compare typed views, owned DOM and yyjson on random and declaration-order keys |
 | `typed_owned.cc` | `hosq_bench_typed_owned` | Decode owned `hosq::types::*` records vs yyjson materializing the same owned struct |
 | `dom.cc` | `hosq_bench_dom` | Read and aggregate typed values, construct a DOM, and resolve JSON Pointers |
 | `id_only.cc` | `hosq_bench_id_only` | Decode only the top-level `id` field |
@@ -93,6 +94,16 @@ on a preorder tape and compares object names in the source on demand. yyjson
 uses its default allocator and read flags 0, builds an immutable DOM, and
 accepts duplicate object keys.
 
+## Full DOM stress comparison
+
+Use the [Twitter and record stress cases](../json_dom/weakness.md) to
+compare owned HOSQ with JIT disabled and enabled, padded simdjson with a
+reused parser, and yyjson. The standalone reader runs all three libraries
+on the same input. Summarize the paired blocks with
+`python3 bench/comparison/dom_weakness.py run1.csv run2.csv`.
+These files come from `bench/json_dom/run.py`, separate from the Google
+Benchmark pointer queries above.
+
 ## Measure writing
 
 ```sh
@@ -150,3 +161,28 @@ with `error_on_unknown_keys = false` and the default `validate_skipped = false`.
 yyjson materializes the complete DOM.
 It is an end-to-end application comparison, not a parser-only or conformance
 claim.
+
+## JSON record key order
+
+Run `hosq_bench_record_order bench/read/json > record-order.csv` from the repo
+root. This standalone comparison reports both layouts for `mixed-types` and
+`sparse-short` separately, outside the standard aggregate. The checked-in
+`random` inputs contain 512 records with 487 distinct key orders each.
+`declared` uses the same records in HOSQ field declaration order. Before
+timing, the benchmark checks equal byte counts, different layouts and equal
+values after decoding and re-encoding. It interleaves both layouts and all
+three readers in each block, with one warm-up and 21 measured blocks of 32
+fresh reads. Times include input ownership and result destruction. Typed
+fields use Document-backed string views and spans.
+
+To build just this comparison with Clang and yyjson 0.12.0, set `YYJSON_SRC`
+to its `src` directory and run from the repo root.
+
+```sh
+build=$(mktemp -d)
+clang -O3 -DNDEBUG -mcpu=native -c "$YYJSON_SRC/yyjson.c" -o "$build/yyjson.o"
+clang++ -std=c++23 -O3 -DNDEBUG -mcpu=native -DHOSQ_ENABLE_JSON_DOM_JIT=1 \
+  -Iinclude -I"$YYJSON_SRC" bench/comparison/record_order.cc "$build/yyjson.o" \
+  -o "$build/hosq_bench_record_order"
+"$build/hosq_bench_record_order" bench/read/json > record-order.csv
+```

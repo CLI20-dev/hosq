@@ -486,6 +486,10 @@ integer_times_pow10(Int mantissa, int decimal_exponent) noexcept {
 }
 
 template <typename T, typename UC>
+#ifdef FASTFLOAT_HOSQ_SWAR_PREFIX
+// Keep the decimal base constant after adding the variable-length SWAR path.
+fastfloat_really_inline
+#endif
 FASTFLOAT_CONSTEXPR20 from_chars_result_t<UC>
 from_chars_int_advanced(UC const *first, UC const *last, T &value,
                         parse_options_t<UC> options) noexcept {

@@ -18,6 +18,12 @@
 
 namespace hosq {
 
+namespace detail {
+
+class DocumentStorage;
+
+}
+
 namespace ext {
 
 // Execute a decoding scope with a concrete Reader. A specialization may select
@@ -38,6 +44,7 @@ concept ReaderStateConcept = requires(
   { state.rollback(saved) } -> std::same_as<void>;
 };
 
+/// Built-in readers are not thread-safe. Synchronize shared access.
 template <class T>
 concept ReaderConcept = requires(      //
     T& r,                              //

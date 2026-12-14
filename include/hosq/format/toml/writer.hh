@@ -33,6 +33,7 @@
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/semantic_writer.hh"
 #include "hosq/dom.hh"
+#include "hosq/format/toml/detail/inline_keys.hh"
 #include "hosq/pipeline/typed_containers.hh"
 #include "hosq/string_literal.hh"
 
@@ -51,6 +52,7 @@ struct FastEmitter;
 
 // Canonical TOML 1.0: one assignment per root member; nested tables and arrays
 // of tables use their equivalent inline forms. Keys are always quoted.
+/// Not thread-safe. Use a separate writer and output buffer per thread.
 template <std::size_t MaxDepth = 64,
           std::size_t MaxOutput = std::numeric_limits<std::size_t>::max()>
 class Writer
@@ -2101,9 +2103,7 @@ struct FastEmitter {
     } else if constexpr (::hosq::detail::IsMappingValue<Val>::value) {
       if (depth >= MaxDepth) [[unlikely]]
         return false;
-      if (::hosq::detail::duplicate_key_index(v.entries() | std::views::keys))
-          [[unlikely]]
-        return false;
+      if (!::hosq::toml::fast_doc_detail::distinct_inline_keys(v)) return false;
       buf.ensure(2);
       *buf.cur++ = '{';
       const auto& entries = v.entries();

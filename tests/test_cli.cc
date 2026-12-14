@@ -19,14 +19,15 @@ namespace t = hosq::types;
 namespace cli = hosq::cli;
 
 struct SimpleConfig {
-  hosq::Optional<"host", t::String> host;
+  hosq::Optional<"host", t::OwnedString> host;
   hosq::Optional<"port", t::Uint16> port;
   hosq::Optional<"verbose", t::Bool> verbose;
-  hosq::Optional<"include", t::Array<t::String>> include;
+  hosq::Optional<"include", t::Vector<t::OwnedString>> include;
 };
 
 struct FullApp {
-  cli::Desc<"Bind address", cli::Short<'H', hosq::Optional<"host", t::String>>>
+  cli::Desc<"Bind address",
+            cli::Short<'H', hosq::Optional<"host", t::OwnedString>>>
       host;
   cli::Desc<"Listen port", cli::Short<'p', hosq::Optional<"port", t::Uint16>>>
       port;
@@ -35,7 +36,7 @@ struct FullApp {
       verbose;
   cli::Desc<"Worker count", cli::Short<'j', hosq::Optional<"jobs", t::Int32>>>
       jobs;
-  cli::Positional<hosq::Optional<"files", t::Array<t::String>>> files;
+  cli::Positional<hosq::Optional<"files", t::Vector<t::OwnedString>>> files;
 };
 
 TEST(CliReader, ParseSchemalessLongOptionsAndRepeatedArray) {
@@ -93,7 +94,7 @@ TEST(CliReader, SameSchemaDecodesFromTomlAndCli) {
 
 TEST(CliReader, SupportsDottedNestedOptionsAndHelpGeneration) {
   struct Db {
-    hosq::Optional<"host", t::String> host;
+    hosq::Optional<"host", t::OwnedString> host;
     hosq::Optional<"port", t::Uint16> port;
   };
 
@@ -118,10 +119,10 @@ TEST(CliReader, SupportsDottedNestedOptionsAndHelpGeneration) {
 
 TEST(CliReader, PlainRequiredTypesWorkAcrossJsonTomlAndCli) {
   struct PlainConfig {
-    cli::Short<'H', hosq::Field<"host", t::String>> host;
+    cli::Short<'H', hosq::Field<"host", t::OwnedString>> host;
     cli::Short<'p', hosq::Field<"port", t::Uint16>> port;
     cli::Short<'v', hosq::Field<"verbose", t::Bool>> verbose;
-    cli::Positional<hosq::Field<"files", t::Array<t::String>>> files;
+    cli::Positional<hosq::Field<"files", t::Vector<t::OwnedString>>> files;
   };
 
   PlainConfig from_json;
@@ -155,7 +156,7 @@ TEST(CliReader, PlainRequiredTypesWorkAcrossJsonTomlAndCli) {
 TEST(CliReader, UnifiedFieldAliasWorksAcrossJsonTomlYamlAndCli) {
   struct User {
     hosq::Field<"id", t::Uint64, t::alias<"i", "uid">> id;
-    hosq::Field<"name", t::String, t::alias<"n">> name;
+    hosq::Field<"name", t::OwnedString, t::alias<"n">> name;
   };
 
   // JSON accepts canonical keys or any alias, and always encodes canonical keys.
@@ -202,7 +203,7 @@ TEST(CliReader, UnifiedFieldAliasWorksAcrossJsonTomlYamlAndCli) {
 TEST(CliReader, OptionalAliasRejectsDuplicateCanonicalAndAliasKey) {
   struct OptUser {
     hosq::Optional<"id", t::Uint64, t::alias<"i">> id;
-    hosq::Optional<"name", t::String, t::alias<"n">> name;
+    hosq::Optional<"name", t::OwnedString, t::alias<"n">> name;
   };
 
   OptUser u;

@@ -57,6 +57,27 @@ TEST(Utf8Offset, UnicodeRangesAndFirstErrorsAcrossBlockBoundaries) {
   }
 }
 
+TEST(Utf8Offset, LongMultibyteRunsPreserveFirstErrorsAndWidthChanges) {
+  for (const auto unit : {"éa", "東", "🌏", "\xe0\xa0\x80", "\xed\x9f\xbf",
+                          "\xf0\x90\x80\x80", "\xf4\x8f\xbf\xbf"}) {
+    std::string text;
+    while (text.size() < 520) text += unit;
+    text += "é/東京/🌏";
+    EXPECT_EQ(hosq::detail::invalid_utf8_offset(text), text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+      const char saved = text[i];
+      for (unsigned byte : {0u, 0x7fu, 0x80u, 0x90u, 0xa0u, 0xc0u, 0xc1u, 0xe0u,
+                            0xedu, 0xf0u, 0xf4u, 0xf5u, 0xffu}) {
+        text[i] = static_cast<char>(byte);
+        EXPECT_EQ(hosq::detail::invalid_utf8_offset(text),
+                  hosq::detail::invalid_utf8_impl<false>(text))
+            << i << " / " << byte;
+      }
+      text[i] = saved;
+    }
+  }
+}
+
 TEST(Utf8Offset, LongAsciiPrefixPreservesTheFirstMalformedByte) {
   for (std::size_t offset :
        {63u, 64u, 65u, 95u, 96u, 97u, 255u, 256u, 257u, 4095u, 4096u, 4097u}) {
@@ -186,6 +207,40 @@ TEST(Utf8Offset, JsonLongTextResumesAtCharacterBoundaries) {
 }
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
+#if defined(__AARCH64EL__)
+TEST(Utf8Offset, PlainPrefixStopsAtFirstJsonByteInValidatedBlocks) {
+  for (std::size_t pos = 16; pos < 144; ++pos) {
+    // Mixed widths keep this on the general UTF-8 path.
+    std::string text = "文é" + std::string(220, 'a');
+    text[pos + 1] = '"';
+    for (char stop : {'"', '\\', '\0', '\x1f', '\x7f'}) {
+      text[pos] = stop;
+      EXPECT_EQ(hosq::detail::plain_utf8_prefix<false>(text, nullptr), pos);
+    }
+    text[pos] = static_cast<char>(0xe2);
+    EXPECT_LE(hosq::detail::plain_utf8_prefix<false>(text, nullptr), pos);
+    text.replace(pos, 3, "\xed\xa0\x80");
+    text[pos + 3] = '"';
+    EXPECT_LE(hosq::detail::plain_utf8_prefix<false>(text, nullptr), pos);
+  }
+}
+#endif
+
+TEST(Utf8Offset, TwoByteScanStopsBeforeJsonDelimitersAndMalformedPairs) {
+  for (std::size_t offset : {15u, 16u, 127u, 128u, 255u, 256u}) {
+    const auto prefix = "é" + std::string(offset - 2, 'a');
+    const auto suffix = std::string(300, 'b');
+    for (const auto* stop :
+         {"\"", "\\", "\x1f", "\x7f", "\xc0\x80", "\xc1\xbf", "\xc2!", "\x80"}) {
+      const auto text = prefix + stop + suffix;
+      EXPECT_LE(hosq::detail::plain_utf8_prefix<false>(text, nullptr), offset);
+    }
+    const auto valid = prefix + "é" + suffix;
+    const auto n = hosq::detail::plain_utf8_prefix<false>(valid, nullptr);
+    EXPECT_NE(n, offset + 1);
+  }
+}
+
 TEST(Utf8Offset, CertifiedRangesCheckEveryByteAndResumeAtACharacter) {
   // Repeated character widths, not repeated bytes.
   std::string text;

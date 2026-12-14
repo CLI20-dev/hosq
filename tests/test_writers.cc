@@ -217,7 +217,7 @@ auto expect_wire(const T& value, const std::string& expected) -> void {
 
 TEST(EncodeFormats, DerivedJsonWriterReceivesConstantKeyAndStringValue) {
   struct Fields {
-    hosq::Field<"name", types::String> name;
+    hosq::Field<"name", types::OwnedString> name;
   } fields;
 
   *fields.name = "value";
@@ -229,7 +229,7 @@ TEST(EncodeFormats, DerivedJsonWriterReceivesConstantKeyAndStringValue) {
 }
 
 TEST(EncodeFormats, CompactWriterBorrowsOwnedStringEvenWhenItIsTheOutput) {
-  types::String field;
+  types::OwnedString field;
   field.value() = std::string(120, 'a') + "\n";
   const auto original = field.value();
   json::CompactWriter writer(field.value());
@@ -294,21 +294,21 @@ TEST(EncodeFormats, JsonRealPreservesShortestNotationAndTheRealTag) {
 
 TEST(EncodeFormats, NumericArraysWriteDecimalNumbersAndArraySeparators) {
   using namespace types;
-  Array<Int64> signed_values;
+  Vector<Int64> signed_values;
   signed_values.value() = {INT64_MIN, 0, INT64_MAX};
   expect_wire<json::CompactWriter<>>(
       signed_values, "[-9223372036854775808,0,9223372036854775807]");
-  Array<Array<Uint64>> nested;
+  Vector<Vector<Uint64>> nested;
   nested.value() = {{}, {UINT64_MAX}, {}};
   expect_wire<json::CompactWriter<>>(nested, "[[],[18446744073709551615],[]]");
-  Array<Null> nulls;
+  Vector<Null> nulls;
   nulls.value() = {nullptr, nullptr};
   expect_wire<json::CompactWriter<>>(nulls, "[null,null]");
 
-  Array<Float32> floats;
+  Vector<Float32> floats;
   floats.value() = {-0.0F, 0.1F};
   expect_wire<json::CompactWriter<>>(floats, "[-0.0,0.10000000149011612]");
-  Array<Float64> doubles;
+  Vector<Float64> doubles;
   doubles.value() = {0.0,
                      -0.0,
                      0.125,
@@ -333,7 +333,7 @@ TEST(EncodeFormats, NumericArraysWriteDecimalNumbersAndArraySeparators) {
 }
 
 TEST(EncodeFormats, FractionArraysPreserveShortestBytesAtRoundingBoundaries) {
-  types::Array<types::Float64> numbers;
+  types::Vector<types::Float64> numbers;
   std::string expected = "[";
   auto append_neighborhood = [&](double center) -> auto {
     for (double value : {std::nextafter(center, 0.0), center,
@@ -369,7 +369,7 @@ TEST(EncodeFormats, NonfiniteArrayElementsPreserveTheWrittenPrefix) {
                      -std::numeric_limits<double>::infinity(),
                      std::numeric_limits<double>::quiet_NaN()}) {
     for (std::size_t valid_count : {0u, 1u, 2048u}) {
-      types::Array<types::Float64> values;
+      types::Vector<types::Float64> values;
       values.value().assign(valid_count, 0.5);
       values.value().push_back(bad);
       values.value().push_back(1.0);
@@ -392,10 +392,10 @@ TEST(EncodeFormats, NumericArraysHonorElementPipelinesAndDerivedWriters) {
   using Adjusted =
       Elem<step<Slot<int>>,
            Pipeline<[](int n) -> auto { return n + 10; }>{} | encode::value>;
-  types::Array<Adjusted> adjusted;
+  types::Vector<Adjusted> adjusted;
   adjusted.value() = {-4, 2};
   expect_wire<json::CompactWriter<>>(adjusted, "[6,12]");
-  types::Array<types::Uint32> plain;
+  types::Vector<types::Uint32> plain;
   plain.value() = {4, 2};
   std::string output;
   CountingJsonWriter writer(output);
@@ -403,15 +403,15 @@ TEST(EncodeFormats, NumericArraysHonorElementPipelinesAndDerivedWriters) {
   EXPECT_EQ(output, "[4,2]");
   EXPECT_EQ(writer.scalar_writes, 2u);
 
-  types::Array<types::Float64> reals;
+  types::Vector<types::Float64> reals;
   reals.value() = {-1.0, 2.5};
   expect_wire<json::CompactWriter<73>>(reals, "[0.0,3.5]");
 }
 
 TEST(EncodeFormats, MixedRealRecordArraysPreserveBytesAndErrors) {
   struct Row {
-    hosq::Optional<"samples", types::Array<types::Float64>> samples;
-    hosq::Optional<"small", types::Array<types::Float32>> small;
+    hosq::Optional<"samples", types::Vector<types::Float64>> samples;
+    hosq::Optional<"small", types::Vector<types::Float32>> small;
   };
 
   static_assert(json::compact_detail::is_record<json::CompactWriter<>, Row>());
@@ -456,7 +456,7 @@ TEST(EncodeFormats, MixedRealRecordArraysPreserveBytesAndErrors) {
 
 TEST(EncodeFormats, RecordArrayCanAppendToAStringInALaterRow) {
   struct Row {
-    hosq::Field<"name", types::String> name;
+    hosq::Field<"name", types::OwnedString> name;
   };
 
   Leaf<std::vector<Row>> rows;
@@ -473,7 +473,7 @@ TEST(EncodeFormats, RecordArrayCanAppendToAStringInALaterRow) {
 TEST(EncodeFormats, PlainRecordArraysMatchTokenWritesAcrossFallbacks) {
   struct Row {
     hosq::Field<"id", types::Uint64> id;
-    hosq::Optional<"name", types::String> name;
+    hosq::Optional<"name", types::OwnedString> name;
     hosq::Field<"score", types::Float64> score;
     hosq::Field<"ok", types::Bool> ok;
   };
@@ -551,7 +551,7 @@ TEST(EncodeFormats, RecordArraySnapshotsRowsWithMutableCustomFieldPipelines) {
 TEST(EncodeFormats, CompactWriterEscapesAtBlockBoundaries) {
   for (std::size_t i = 0; i < 40; ++i) {
     const std::string prefix(i, 'a');
-    types::String field;
+    types::OwnedString field;
     field.value() = prefix + "日\n" + prefix + "\x7f" + prefix + "\"" + prefix;
     expect_wire<json::CompactWriter<>>(field, '"' + prefix + R"(日\n)" + prefix +
                                                   R"(\u007f)" + prefix +
@@ -560,8 +560,8 @@ TEST(EncodeFormats, CompactWriterEscapesAtBlockBoundaries) {
 }
 
 struct StringRow {
-  hosq::Field<"a", types::String> a;
-  hosq::Field<"b", types::String> b;
+  hosq::Field<"a", types::OwnedString> a;
+  hosq::Field<"b", types::OwnedString> b;
 };
 
 TEST(EncodeFormats, RecordStringsKeepEveryByteAcrossBlockBoundaries) {
@@ -650,9 +650,9 @@ TEST(EncodeFormats, InvalidUtf8InEitherRecordStringPreservesTheTokenPrefix) {
 
 TEST(EncodeFormats, CompactWriterPreservesEscapesInConstantKeysAndValues) {
   struct Fields {
-    hosq::Field<"", types::String> empty;
-    hosq::Field<"a\0b", types::String> nul;
-    hosq::Field<"\x7f日本語\n\"\\", types::String> escaped;
+    hosq::Field<"", types::OwnedString> empty;
+    hosq::Field<"a\0b", types::OwnedString> nul;
+    hosq::Field<"\x7f日本語\n\"\\", types::OwnedString> escaped;
   } fields;
 
   *fields.empty = "";

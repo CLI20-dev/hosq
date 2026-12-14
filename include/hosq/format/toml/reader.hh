@@ -25,6 +25,7 @@
 #include "hosq/element.hh"
 #include "hosq/entry.hh"
 #include "hosq/error.hh"
+#include "hosq/format/toml/detail/inline_keys.hh"
 #include "hosq/format/toml/string_codec.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/detail/typed_pipeline_traits.hh"
@@ -48,6 +49,7 @@ namespace hosq::toml {
 // TOML 1.0.0. A structural index reconciles dotted keys and out-of-order table
 // declarations before exposing the ordinary HOSQ token traversal. Scalar text
 // remains a span of the caller's input; no general-purpose value DOM is built.
+/// Not thread-safe. Use a separate reader and state per thread.
 template <std::size_t MaxDepth = 64>
 class Reader : public ReaderBase<Reader<MaxDepth>> {
   using Scalar =
@@ -163,6 +165,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>> {
   using input_type = std::string_view;
 
   struct state_type {
+    ::hosq::detail::DocumentStorage* document_storage{};
     std::string_view input;
     std::size_t pos = 0;
     bool started = false;
@@ -637,7 +640,7 @@ struct TomlFlatCollection<Pipeline<Scan, Collect, Store>> {
       info::value;
 };
 
-// A Field containing types::Array<Elem<object|to<Row>|assign>> stores
+// A Field containing types::Vector<Elem<object|to<Row>|assign>> stores
 // vector<Row>. Let its own typed step perform the once-store.
 template <auto Array, auto Store>
 struct TomlFlatCollection<Pipeline<Array, Store>> {
@@ -4308,11 +4311,6 @@ struct DirectParser {
       return true;
     }
     out.reserve(16);
-    ::hosq::detail::LazyScalarKeyIndex key_index;
-    bool strictly_sorted = true;
-    auto get_key = [&](std::size_t i) -> const auto& {
-      return out.entries()[i].first;
-    };
     for (;;) {
       std::string_view ksv;
       if (!scan_key(ksv)) return false;
@@ -4321,30 +4319,11 @@ struct DirectParser {
       ++p;
       skip_hspace();
 
-      ::hosq::detail::LazyScalarKeyIndex::ProbeResult pr{};
-      if (strictly_sorted) {
-        if (!out.empty()) {
-          const auto& last = out.entries().back().first;
-          if (!(last < ksv)) {
-            if (last == ksv) return false;
-            strictly_sorted = false;
-            key_index.init_from_existing(out.size(), get_key);
-            pr = key_index.probe(ksv, out.size(), get_key);
-            if (pr.found) return false;
-          }
-        }
-      } else {
-        pr = key_index.probe(ksv, out.size(), get_key);
-        if (pr.found) return false;
-      }
-
       std::string_view vsv;
       if (!scan_plain_basic_string(vsv)) return false;
-      const std::size_t idx = out.size();
       auto& entry = out.entries().emplace_back();
       entry.first.assign(ksv.data(), ksv.size());
       entry.second.assign(vsv.data(), vsv.size());
-      if (!strictly_sorted) key_index.on_insert(idx, pr, get_key);
 
       skip_hspace();
       if (p >= end) return false;
@@ -4355,7 +4334,7 @@ struct DirectParser {
       }
       if (*p == '}') {
         ++p;
-        return true;
+        return ::hosq::toml::fast_doc_detail::distinct_inline_keys(out);
       }
       return false;
     }

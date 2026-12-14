@@ -51,7 +51,7 @@ Where `hosq` or `hosq-dom` still takes longer than `yyjson` (notably `translatio
 
 ### 1. `yyjson` Omits Duplicate Object Key Checking (Correctness Trade-Off)
 - `yyjson_read(..., 0)` performs **no duplicate-key detection** on JSON objects; duplicate keys are silently kept in the linked list of members. In security-sensitive applications (e.g., auth policies, API gateways, financial ledgers), silently accepting duplicate keys is a well-known source of parser-differential vulnerabilities.
-- `hosq::Dom` and `t::Mapping` **strictly reject duplicate keys on every object** (verified by `tests/test_dom_validation.cc`). Even with a 64-bit Bloom filter and stack hash table, checking every key in every object adds unavoidable hashing/comparison work on object-dense inputs like `order-ledger`, `translation-map`, and `mixed-types`.
+- `hosq::Dom<>` and `t::Mapping` **strictly reject duplicate keys on every object** (verified by `tests/test_dom_validation.cc`). Even with a 64-bit Bloom filter and stack hash table, checking every key in every object adds unavoidable hashing/comparison work on object-dense inputs like `order-ledger`, `translation-map`, and `mixed-types`.
 
 ### 2. Owned C++ Containers (`std::string` / `std::vector`) vs Single-Slab C DOM
 - `yyjson` allocates **one** contiguous C slab (`malloc(len + 4 + AST_est)`) and stores strings as non-owning `const char*` pointers into that copied input buffer — **zero** per-string allocations and **zero** destructors.

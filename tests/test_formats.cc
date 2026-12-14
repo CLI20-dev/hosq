@@ -630,7 +630,7 @@ TEST(Toml, OwnedDynamicKeysResolveEscapesAndSurviveReaderState) {
 }
 
 TEST(Toml, TypedMappingOwnsResolvedKeysAndKeepsEntriesPaired) {
-  using Mapping = types::Mapping<types::String, types::Int<int>>;
+  using Mapping = types::Mapping<types::OwnedString, types::Int<int>>;
   Mapping value;
   std::string input = "\"\\u006e\"=42\n'raw\\n'=7";
   ASSERT_TRUE(decode_into<toml::Reader<>>(value, input).is_ok());

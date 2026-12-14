@@ -71,7 +71,7 @@ static_assert(
 static_assert(std::same_as<Plain::decoder_terminal, void>);
 
 template <class Candidate, class Fallback>
-using Choices = types::Array<types::Variant<Candidate, Fallback>>;
+using Choices = types::Vector<types::Variant<Candidate, Fallback>>;
 
 struct FalsePayload {
   auto operator()(int) const -> bool { return false; }

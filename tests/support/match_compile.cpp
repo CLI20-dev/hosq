@@ -134,13 +134,13 @@ int main() {
 
   (void)decode_into<Reader>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 9
-  t::Array<Candidate> value;
+  t::Vector<Candidate> value;
   (void)decode_into<Reader>(value, "[1]");
 #elif HOSQ_MATCH_CASE == 10
   t::Mapping<KeyCandidate, t::Int64> value;
   (void)decode_into<Reader>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 11
-  t::Mapping<t::String, Candidate> value;
+  t::Mapping<t::OwnedString, Candidate> value;
   (void)decode_into<Reader>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 13
   Elem<decode::optional<Candidate> | store::assign, encode::value> value;
@@ -270,7 +270,7 @@ int main() {
 
   (void)decode_into<json::FastReader<>>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 35
-  t::Array<ReaderSpecificValue> value;
+  t::Vector<ReaderSpecificValue> value;
   (void)decode_into<json::FastReader<>>(value, "[1]");
 #elif HOSQ_MATCH_CASE == 36
   using E = Elem<scan::array |
@@ -396,7 +396,7 @@ int main() {
   E value;
   (void)decode_document_into<Reader>(value, "1");
 #elif HOSQ_MATCH_CASE == 100
-  t::Array<t::Variant<Candidate, t::Int64>> value;
+  t::Vector<t::Variant<Candidate, t::Int64>> value;
 
   const auto error = decode_document_into<Reader>(value, "[1,2]");
   return !error.is_ok() || std::get<0>(value->at(0)) != 1 ||
@@ -419,7 +419,7 @@ int main() {
   return !error.is_ok() ||
          value.value() != std::vector<bool>{false, true, false};
 #elif HOSQ_MATCH_CASE == 103
-  t::Array<t::Variant<EachCandidate>> value;
+  t::Vector<t::Variant<EachCandidate>> value;
 
   const auto error = decode_document_into<Reader>(value, "[[1,1]]");
   return !error.is_ok() || std::get<0>(value->at(0)) != std::vector<int>{1, 1};
@@ -521,7 +521,7 @@ int main() {
                store::assign,
            noop_encoder>;
 
-  t::Array<t::Variant<Ones, Any>> value;
+  t::Vector<t::Variant<Ones, Any>> value;
 
   const auto error = decode_document_into<Reader>(value, "[[1,1],[1,2]]");
   return !error.is_ok() || std::get<0>(value->at(0)) != std::vector<int>{1, 1} ||
@@ -535,7 +535,7 @@ int main() {
                        store::assign,
                    noop_encoder>;
 
-  t::Array<t::Variant<Ones, Any>> value;
+  t::Vector<t::Variant<Ones, Any>> value;
 
   const auto error =
       decode_document_into<json::FastReader<>>(value, "[[1,1],[1,2]]");
@@ -550,7 +550,7 @@ int main() {
   using Any = Elem<scan::object | decode::collect<text, number> | store::assign,
                    noop_encoder>;
 
-  t::Array<t::Variant<Matched, Any>> value;
+  t::Vector<t::Variant<Matched, Any>> value;
 
   const auto error =
       decode_document_into<Reader>(value, R"([{"n":1},{"other":2}])");
@@ -568,7 +568,7 @@ int main() {
       Elem<scan::object | decode::collect<text, number, 1> | store::assign,
            noop_encoder>;
 
-  t::Array<t::Variant<Matched, Any>> value;
+  t::Vector<t::Variant<Matched, Any>> value;
 
   const auto error = decode_document_into<json::FastReader<>>(
       value, R"([{"n":1},{"other":2},{"n":2}])");
@@ -585,7 +585,7 @@ int main() {
   using Any =
       Elem<scan::array | decode::collect<plain> | store::assign, noop_encoder>;
 
-  t::Array<t::Variant<Matched, Any>> value;
+  t::Vector<t::Variant<Matched, Any>> value;
 
   const auto error =
       decode_document_into<Reader>(value, "[[[1],[1]],[[1],[2]]]");
@@ -597,7 +597,7 @@ int main() {
                store::assign,
            noop_encoder>;
 
-  t::Array<t::Variant<Matched>> value;
+  t::Vector<t::Variant<Matched>> value;
 
   const auto error = decode_document_into<Reader>(value, "[[1,1]]");
   return !error.is_ok() ||
@@ -611,7 +611,7 @@ int main() {
                store::assign,
            noop_encoder>;
 
-  t::Array<t::Variant<Fixed, Any>> value;
+  t::Vector<t::Variant<Fixed, Any>> value;
 
   const auto error =
       decode_document_into<json::FastReader<>>(value, "[[1,1],[1,2]]");
@@ -636,7 +636,7 @@ int main() {
 #elif HOSQ_MATCH_CASE == 122
   using E = Elem<step<ConstMatchingTerminal>, noop_encoder>;
 
-  t::Array<t::Variant<E, t::Int64>> value;
+  t::Vector<t::Variant<E, t::Int64>> value;
 
   const auto error = decode_document_into<json::FastReader<>>(value, "[1]");
   return !error.is_ok() || std::get<1>(value->at(0)) != 1;

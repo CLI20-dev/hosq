@@ -51,6 +51,7 @@ namespace hosq::yaml {
 // YAML 1.2 (Core Schema) reader. Builds a flat event stream backed by the
 // caller's input (and a single contiguous pool only for unescaped strings) so
 // HOSQ decoding and skipping run with minimal allocations.
+/// Not thread-safe. Use a separate reader and state per thread.
 template <std::size_t MaxDepth = 64>
 class Reader : public ReaderBase<Reader<MaxDepth>> {
   using C = detail::NativeContext;
@@ -116,6 +117,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>> {
   using input_type = std::string_view;
 
   struct state_type {
+    ::hosq::detail::DocumentStorage* document_storage{};
     std::string_view input;
     std::size_t pos = 0;
     bool started = false;
@@ -195,7 +197,7 @@ class Reader : public ReaderBase<Reader<MaxDepth>> {
   void reset(state_type& s, input_type in) const;
 
   // Borrow the raw YAML source slice owned by the caller's input buffer (never
-  // state.pool). Owned types::String resolves escapes/folding via
+  // state.pool). Owned types::OwnedString resolves escapes/folding via
   // decode::yaml_unescape -> read_string().
   auto read_string_source(const state_type& s, std::string_view& output) const
       -> bool;
@@ -2984,7 +2986,7 @@ auto DecodeStringView<yaml::Reader<N>>::operator()(const ScalarView&,
         ctx.reader(), s,
         {ErrorCode::unsupported_type, s.token.offset,
          "YAML string requiring decoding cannot be borrowed as string_view; "
-         "use owned types::String"});
+         "use types::OwnedString"});
     return {};
   }
   return {s.input.data() + s.token.offset, s.token.length};

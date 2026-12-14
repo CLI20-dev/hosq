@@ -11,9 +11,9 @@ struct TranslationMap {
 };
 
 struct TranslationMapFields {
-  hosq::Field<"locale", t::String> locale;
-  hosq::Field<"fallback_locale", t::String> fallback_locale;
-  hosq::Field<"messages", t::Mapping<t::String, t::String>> messages;
+  hosq::Field<"locale", t::OwnedString> locale;
+  hosq::Field<"fallback_locale", t::OwnedString> fallback_locale;
+  hosq::Field<"messages", t::Mapping<t::OwnedString, t::OwnedString>> messages;
 };
 
 }  // namespace hosq_bench::workloads

@@ -106,7 +106,7 @@ TEST(TypeCodec, MessagePackSemanticTextRejectsInvalidUtf8) {
   for (const std::string& input :
        {octets({0xa2, 0xc0, 0xaf}), octets({0xa1, 0x80}),
         octets({0xa3, 0xed, 0xa0, 0x80}), octets({0xa1, 0xc3})}) {
-    types::String text;
+    types::OwnedString text;
     const auto text_error = decode_into<msgpack::Reader<>>(text, input);
     EXPECT_EQ(text_error.code, ErrorCode::invalid_utf8);
     EXPECT_EQ(text_error.offset, 1);
@@ -117,7 +117,7 @@ TEST(TypeCodec, MessagePackSemanticTextRejectsInvalidUtf8) {
     EXPECT_EQ(legacy.value(), std::string_view(input).substr(1));
   }
   const auto valid = octets({0xa2, 0xc3, 0xa9});
-  types::String text;
+  types::OwnedString text;
   ASSERT_TRUE(decode_into<msgpack::Reader<>>(text, valid).is_ok());
   EXPECT_EQ(text.value(), "é");
 
@@ -138,7 +138,7 @@ TEST(TypeCodec, OpaqueBsonValuesAreNotBytesOrText) {
            {0x0d, little(2) + "x" + '\0'}}) {
     const auto input = document(marker, payload);
     Document<types::Bytes> bytes;
-    Document<types::String> text;
+    Document<types::OwnedString> text;
     EXPECT_FALSE(decode_into<bson::Reader<>>(bytes, input).is_ok());
     EXPECT_FALSE(decode_into<bson::Reader<>>(text, input).is_ok());
   }
@@ -147,11 +147,11 @@ TEST(TypeCodec, OpaqueBsonValuesAreNotBytesOrText) {
 TEST(TypeCodec, MessagePackExtensionsAndTomlDatetimeAreNotCommonScalars) {
   const auto extension = octets({0xd4, 1, 42});
   types::Bytes bytes;
-  types::String text;
+  types::OwnedString text;
   EXPECT_FALSE(decode_into<msgpack::Reader<>>(bytes, extension).is_ok());
   EXPECT_FALSE(decode_into<msgpack::Reader<>>(text, extension).is_ok());
   Document<types::Bytes> date_bytes;
-  Document<types::String> date_text;
+  Document<types::OwnedString> date_text;
   EXPECT_FALSE(decode_into<toml::Reader<>>(date_bytes, "b=1979-05-27").is_ok());
   EXPECT_FALSE(decode_into<toml::Reader<>>(date_text, "b=1979-05-27").is_ok());
 }
@@ -164,13 +164,13 @@ TEST(TypeCodec, TomlTextResolvesStringsAcrossFormats) {
            {"'''\na\nb'''", "a\nb"},
            {"\"\"\"\na\\\n  b\"\"\"", "ab"}}) {
     const auto input = "b = " + literal;
-    Document<types::String> semantic;
+    Document<types::OwnedString> semantic;
     ASSERT_TRUE(decode_into<toml::Reader<>>(semantic, input).is_ok());
     EXPECT_EQ(*semantic.b, expected);
     std::string output;
     json::CompactWriter writer(output);
     ASSERT_FALSE(dump(semantic, writer)) << writer.error().detail;
-    Document<types::String> decoded;
+    Document<types::OwnedString> decoded;
     ASSERT_TRUE(decode_into<json::SimpleReader>(decoded, output).is_ok());
     EXPECT_EQ(*decoded.b, expected);
   }
@@ -178,13 +178,13 @@ TEST(TypeCodec, TomlTextResolvesStringsAcrossFormats) {
 
 TEST(TypeCodec, JsonTextDoesNotDoubleEscapeInBinaryFormats) {
   const std::string input = R"("a\n\u65e5\\b")";
-  types::String original;
+  types::OwnedString original;
   ASSERT_TRUE(decode_into<json::SimpleReader>(original, input).is_ok());
   EXPECT_EQ(original.value(), "a\n日\\b");
   std::string output;
   msgpack::Writer writer(output);
   ASSERT_FALSE(dump(original, writer)) << writer.error().detail;
-  types::String text;
+  types::OwnedString text;
   ASSERT_TRUE(decode_into<msgpack::Reader<>>(text, output).is_ok());
   EXPECT_EQ(text.value(), original.value());
 }
