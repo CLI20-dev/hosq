@@ -196,4 +196,32 @@ TEST(JsonDomDuplication, ReorderedRecordMissesResumeAtTheOriginalRow) {
   }
 }
 
+TEST(JsonDomDuplication, NestedDelimiterHintsDoNotSplitStringsOrNumbers) {
+  // The second row permutes the child keys. A brace or comma in a string
+  // can appear before the real separator in the first 64 bytes.
+  const std::string first = R"({"items":[{"text":"ok","n":1}]})";
+  const std::string second = R"({"items":[{"n":2,"text":"ok"}]})";
+  for (int width : {0, 1, 14, 15, 16, 31, 32, 44, 45, 46, 62, 63, 64, 65, 80}) {
+    auto text = std::string(width, 'x') + R"(,}\"界)";
+    auto input = "[" + first + "," + second + R"(,{"items":[{"n":0,"text":")" +
+                 text +
+                 R"("},{"text":"x","n":99999},{"n":100000,"text":"y"},)"
+                 R"({"n":-25,"text":"z"},{"n":123456789012345678,"text":"u"}]})"
+                 "," +
+                 second + "]";
+    for (bool borrow : {false, true}) {
+      Document<> doc(1);
+      auto wire = input;
+      if (borrow)
+        doc.borrow(wire);
+      else
+        doc.assign(wire);
+      ASSERT_FALSE(parse<StrictReader>(doc)) << width;
+      std::string out;
+      ASSERT_FALSE(dump<json::CompactWriter<>>(*doc, out));
+      EXPECT_EQ(out, input);
+    }
+  }
+}
+
 }  // namespace

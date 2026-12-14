@@ -5100,7 +5100,8 @@ struct DirectJsonDomParser {
   }
 
   // Compact rows can fall back to the full decimal reader on a miss.
-  template <bool Compact = true, bool KeyMatched = false>
+  template <bool Compact = true, bool KeyMatched = false,
+            bool NestedPermutation = false>
   HOSQ_ALWAYS_INLINE auto read_scalar_field(char*& wire, Node* nodes,
                                             std::uint32_t index,
                                             const RecordMember& member,
@@ -5129,14 +5130,23 @@ struct DirectJsonDomParser {
       return record_double(wire, value, next);
     }
     if (member.kind == DomKind::Int64 || member.kind == DomKind::Uint64) {
-      // A single digit followed by a delimiter needs no multi-digit reduction.
-      // The caller checks the separator before committing the row.
+      // A cheap bound keeps long integers on the word-at-a-time path.
+      // The caller checks the delimiter before publishing the row.
+      constexpr unsigned limit = NestedPermutation ? 4 : 1;
       const unsigned digit = static_cast<unsigned char>(peek(wire)) - '0';
-      if (digit <= 9u && has_bytes(wire, 2) &&
-          static_cast<unsigned char>(wire[1]) - '0' > 9u) {
+      if (digit <= 9 && has_bytes(wire, limit + 1) &&
+          static_cast<unsigned char>(wire[limit]) - '0' > 9u) {
+        unsigned number = digit;
+        unsigned n = 1;
+        for (; n < limit; ++n) {
+          const unsigned d = static_cast<unsigned char>(wire[n]) - '0';
+          if (d > 9) break;
+          if (!digit) return false;
+          number = number * 10 + d;
+        }
         value = Node{.kind = DomKind::Int64, .next_sibling = next};
-        value.set_bits(digit);
-        ++wire;
+        value.set_bits(number);
+        wire += n;
         return true;
       }
       return record_integer(wire, value, next);
@@ -5166,11 +5176,20 @@ struct DirectJsonDomParser {
   };
 
   // The caller reserves the whole object and commits it only after '}'.
-  template <bool Compact = false, bool Permuted = false>
+  template <bool Compact = false, bool Permuted = false,
+            bool NestedPermutation = false>
   HOSQ_ALWAYS_INLINE auto read_scalar_members(
       char*& wire, Node* nodes, std::uint32_t first, const RecordMember* members,
       unsigned size, const RecordOrder* order = nullptr) const -> bool {
     unsigned seen{};
+    // In a reordered child, find candidate separators independently of
+    // key lookup and value decoding. Only probe the first complete block
+    // immediately after the opening brace.
+    char* const block = wire;
+    std::uint64_t bits{};
+    if constexpr (NestedPermutation) {
+      if (wire[-1] == '{' && end - wire >= 64) bits = record_delimiters(wire);
+    }
     for (unsigned i = 0; i < size; ++i) {
       if (!has_bytes(wire, 16)) return false;
       unsigned m = i;
@@ -5179,10 +5198,24 @@ struct DirectJsonDomParser {
         if (m == kNone) return false;
         seen |= 1U << m;
       }
-      if (!read_scalar_field<Compact, Permuted>(wire, nodes, first + 2 * i,
-                                                members[m], size == 1))
+      if (!read_scalar_field<Compact, Permuted, NestedPermutation>(
+              wire, nodes, first + 2 * i, members[m], size == 1))
         return false;
       const char delimiter = i + 1 == size ? '}' : ',';
+      if constexpr (NestedPermutation) {
+        if (bits) {
+          // A string can contain either punctuation byte. Trust the hint
+          // only when the decoder ended there and the next token is valid.
+          auto* stop = block + std::countr_zero(bits);
+          bits &= bits - 1;
+          if (wire == stop && *stop == delimiter &&
+              (i + 1 == size || peek(stop + 1) == '"')) {
+            wire = stop + 1;
+            continue;
+          }
+          bits = 0;
+        }
+      }
       if (peek(wire) != delimiter) {
         if constexpr (Compact) return false;
         wire = skip_ws_ptr(wire);
@@ -5760,9 +5793,9 @@ struct DirectJsonDomParser {
                                                  sub_members.data(), sub_size)) {
           if (!scalar_order) scalar_order.emplace(sub_members.data(), sub_size);
           p = start;
-          if (!read_scalar_members<false, true>(p, nodes, pos + 1,
-                                                sub_members.data(), sub_size,
-                                                &*scalar_order))
+          if (!read_scalar_members<false, true, true>(p, nodes, pos + 1,
+                                                      sub_members.data(),
+                                                      sub_size, &*scalar_order))
             return false;
         }
         const auto row_end = pos + 1 + 2 * sub_size;
