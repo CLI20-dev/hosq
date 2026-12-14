@@ -15,21 +15,24 @@ using namespace hosq;
 
 namespace {
 
-using IntArrayValue =
-    Elem<scan::array | decode::collect<scan::scalar | decode::number<int>> |
-             store::assign,
-         noop_encoder>;
+using IntArrayValue = Elem<
+    scan::array |
+        decode::detail::collect<scan::scalar | decode::detail::number<int>> |
+        store::assign,
+    noop_encoder>;
 
 using IntArrayEachValue =
-    Elem<scan::array | decode::each<scan::scalar | decode::number_into<int>>,
+    Elem<scan::array |
+             decode::detail::each<scan::scalar | decode::detail::number<int> |
+                                  store::assign>,
          noop_encoder>;
 
-using NumberObjectValue =
-    Elem<scan::object |
-             decode::collect<scan::scalar | decode::string_view,
-                             scan::scalar | decode::number<int>> |
-             store::assign,
-         noop_encoder>;
+using NumberObjectValue = Elem<
+    scan::object |
+        decode::detail::collect<scan::scalar | decode::string_view,
+                                scan::scalar | decode::detail::number<int>> |
+        store::assign,
+    noop_encoder>;
 
 struct EvenPushImpl {
   template <class Input, class Context>
@@ -67,7 +70,7 @@ auto invoke_pipeline(std::string_view input) {
   return std::remove_cvref_t<decltype(Pipeline)>::invoke(ctx);
 }
 
-struct Document {
+struct VectorDocument {
   Entry<Key<"ids">, IntArrayValue> ids;
 };
 
@@ -81,7 +84,7 @@ TYPED_TEST_SUITE(DecodeVectorTest, test::RuntimeReaderTypes);
 TYPED_TEST(DecodeVectorTest, CollectsTopLevelArrayValues) {
   auto ids = IntArrayValue{};
 
-  const auto result = decode_into<TypeParam>(ids, "[1,2,3]"sv);
+  const auto result = hosq::detail::decode_into<TypeParam>(ids, "[1,2,3]"sv);
 
   ASSERT_TRUE(result.is_ok());
   ASSERT_EQ(ids.value().size(), 3U);
@@ -93,7 +96,7 @@ TYPED_TEST(DecodeVectorTest, CollectsTopLevelArrayValues) {
 TYPED_TEST(DecodeVectorTest, EachStoresTopLevelArrayValues) {
   auto ids = IntArrayEachValue{};
 
-  const auto result = decode_into<TypeParam>(ids, "[4,5,6]"sv);
+  const auto result = hosq::detail::decode_into<TypeParam>(ids, "[4,5,6]"sv);
 
   ASSERT_TRUE(result.is_ok());
   ASSERT_EQ(ids.value().size(), 3U);
@@ -103,9 +106,10 @@ TYPED_TEST(DecodeVectorTest, EachStoresTopLevelArrayValues) {
 }
 
 TYPED_TEST(DecodeVectorTest, DecodesObjectMemberArrayValues) {
-  auto document = Document{};
+  auto document = VectorDocument{};
 
-  const auto result = decode_into<TypeParam>(document, R"({"ids":[4,5]})"sv);
+  const auto result =
+      hosq::detail::decode_into<TypeParam>(document, R"({"ids":[4,5]})"sv);
 
   ASSERT_TRUE(result.is_ok());
   ASSERT_EQ(document.ids->size(), 2U);
@@ -117,14 +121,15 @@ TYPED_TEST(DecodeVectorTest, DecodesObjectMemberArrayValuesWithReorderedKeys) {
   struct WithArrayAndScalar {
     Entry<Key<"ids">, IntArrayValue> ids;
     Entry<Key<"version">,
-          Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>>
+          Elem<scan::scalar | decode::detail::number<int> | store::assign,
+               noop_encoder>>
         version;
   };
 
   auto document = WithArrayAndScalar{};
 
-  const auto result =
-      decode_into<TypeParam>(document, R"({"version":2,"ids":[7,8]})"sv);
+  const auto result = hosq::detail::decode_into<TypeParam>(
+      document, R"({"version":2,"ids":[7,8]})"sv);
 
   ASSERT_TRUE(result.is_ok());
   EXPECT_EQ(*document.version, 2);
@@ -136,7 +141,7 @@ TYPED_TEST(DecodeVectorTest, DecodesObjectMemberArrayValuesWithReorderedKeys) {
 TYPED_TEST(DecodeVectorTest, RequiresArrayBegin) {
   auto ids = IntArrayValue{};
 
-  const auto result = decode_into<TypeParam>(ids, "1"sv);
+  const auto result = hosq::detail::decode_into<TypeParam>(ids, "1"sv);
 
   ASSERT_FALSE(result.is_ok());
   EXPECT_EQ(result.code, ErrorCode::type_mismatch);
@@ -146,7 +151,7 @@ TYPED_TEST(DecodeVectorTest, RequiresArrayBegin) {
 TYPED_TEST(DecodeVectorTest, RejectsInvalidElement) {
   auto ids = IntArrayValue{};
 
-  const auto result = decode_into<TypeParam>(ids, R"([1,"x"])"sv);
+  const auto result = hosq::detail::decode_into<TypeParam>(ids, R"([1,"x"])"sv);
 
   ASSERT_FALSE(result.is_ok());
   EXPECT_EQ(result.code, ErrorCode::invalid_number);
@@ -156,7 +161,7 @@ TYPED_TEST(DecodeVectorTest, RejectsInvalidElement) {
 TYPED_TEST(DecodeVectorTest, CollectsEmptyArrayValues) {
   auto ids = IntArrayValue{};
 
-  const auto result = decode_into<TypeParam>(ids, "[]"sv);
+  const auto result = hosq::detail::decode_into<TypeParam>(ids, "[]"sv);
 
   ASSERT_TRUE(result.is_ok());
   EXPECT_TRUE(ids.value().empty());
@@ -164,7 +169,9 @@ TYPED_TEST(DecodeVectorTest, CollectsEmptyArrayValues) {
 
 TYPED_TEST(DecodeVectorTest, EachAggregatesMatchResultsAcrossElements) {
   constexpr auto pipeline =
-      scan::array | decode::each<scan::scalar | decode::number<int> | even_push>;
+      scan::array |
+      decode::detail::each<scan::scalar | decode::detail::number<int> |
+                           even_push>;
 
   auto values = std::vector<int>{};
   const auto result =
@@ -178,7 +185,9 @@ TYPED_TEST(DecodeVectorTest, EachAggregatesMatchResultsAcrossElements) {
 
 TYPED_TEST(DecodeVectorTest, EachMatchesEmptyArray) {
   constexpr auto pipeline =
-      scan::array | decode::each<scan::scalar | decode::number<int> | even_push>;
+      scan::array |
+      decode::detail::each<scan::scalar | decode::detail::number<int> |
+                           even_push>;
 
   auto values = std::vector<int>{};
   const auto result = invoke_pipeline<TypeParam, pipeline>("[]"sv, values);
@@ -190,10 +199,10 @@ TYPED_TEST(DecodeVectorTest, EachMatchesEmptyArray) {
 TYPED_TEST(DecodeVectorTest, CollectCanReturnBoolValues) {
   constexpr auto pipeline =
       scan::array |
-      decode::collect<scan::scalar | decode::number<int> |
-                      decode::custom<[](int value) constexpr -> bool {
-                        return value % 2 == 0;
-                      }>>;
+      decode::detail::collect<scan::scalar | decode::detail::number<int> |
+                              decode::custom<[](int value) constexpr -> bool {
+                                return value % 2 == 0;
+                              }>>;
 
   const auto result = invoke_pipeline<TypeParam, pipeline>("[2,3,4]"sv);
 
@@ -206,7 +215,8 @@ TYPED_TEST(DecodeVectorTest, CollectCanReturnBoolValues) {
 TYPED_TEST(DecodeVectorTest, CollectsKeysAndValues) {
   auto object = NumberObjectValue{};
 
-  const auto result = decode_into<TypeParam>(object, R"({"x":1,"y":2,"z":3})"sv);
+  const auto result =
+      hosq::detail::decode_into<TypeParam>(object, R"({"x":1,"y":2,"z":3})"sv);
 
   ASSERT_TRUE(result.is_ok());
   EXPECT_EQ(object.value().entries(),
@@ -217,7 +227,7 @@ TYPED_TEST(DecodeVectorTest, CollectsKeysAndValues) {
 TYPED_TEST(DecodeVectorTest, CollectsEmptyObject) {
   auto object = NumberObjectValue{};
 
-  const auto result = decode_into<TypeParam>(object, "{}"sv);
+  const auto result = hosq::detail::decode_into<TypeParam>(object, "{}"sv);
 
   ASSERT_TRUE(result.is_ok());
   EXPECT_TRUE(object.value().empty());
@@ -226,11 +236,11 @@ TYPED_TEST(DecodeVectorTest, CollectsEmptyObject) {
 TYPED_TEST(DecodeVectorTest, AggregatesMatchResultsAcrossMembers) {
   constexpr auto pipeline =
       scan::object |
-      decode::each<scan::scalar | decode::string_view | store::assign,
-                   scan::scalar | decode::number<int> |
-                       match::predicate<[](int value) constexpr -> bool {
-                         return value > 0;
-                       }>>;
+      decode::detail::each<scan::scalar | decode::string_view | store::assign,
+                           scan::scalar | decode::detail::number<int> |
+                               match::predicate<[](int value) constexpr -> bool {
+                                 return value > 0;
+                               }>>;
 
   auto object_state =
       Map<std::vector<std::string_view>, std::vector<detail::NoStorage>>{};
@@ -243,7 +253,7 @@ TYPED_TEST(DecodeVectorTest, AggregatesMatchResultsAcrossMembers) {
 }
 
 TEST(FastJsonTypedVector, DecodesAcrossInlinePrefixAndGrowthBoundaries) {
-  struct Document {
+  struct VectorDocument {
     hosq::Field<"ids", types::Vector<types::Int32>> ids;
     hosq::Field<"version", types::Int32> version;
   };
@@ -259,18 +269,19 @@ TEST(FastJsonTypedVector, DecodesAcrossInlinePrefixAndGrowthBoundaries) {
     }
     auto fallback = raw;
     raw += "]}";
-    Document compact;
-    ASSERT_TRUE(decode_document_into<json::FastReader<>>(compact, raw).is_ok());
+    VectorDocument compact;
+    ASSERT_TRUE(
+        hosq::detail::parse_value<json::FastReader<>>(compact, raw).is_ok());
     EXPECT_EQ(*compact.version, 2);
     EXPECT_EQ(*compact.ids, expected);
     if (size == 0) continue;
     fallback += ",2147483648]}";
-    Document fast_error;
-    Document simple_error;
+    VectorDocument fast_error;
+    VectorDocument simple_error;
     const auto actual =
-        decode_document_into<json::FastReader<>>(fast_error, fallback);
+        hosq::detail::parse_value<json::FastReader<>>(fast_error, fallback);
     const auto reference =
-        decode_document_into<json::SimpleReader>(simple_error, fallback);
+        hosq::detail::parse_value<json::SimpleReader>(simple_error, fallback);
     EXPECT_FALSE(actual.is_ok());
     EXPECT_EQ(actual.code, reference.code);
     EXPECT_EQ(actual.offset, reference.offset);

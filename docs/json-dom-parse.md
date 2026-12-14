@@ -1,80 +1,53 @@
 # How the JSON reader builds a DOM
 
-Start at the two [parse overloads](../include/hosq/hosq.hh). Both use the
-[JSON reader](../include/hosq/format/json/reader.hh). Input ownership and
-the choice of parser loop are separate decisions.
+[Document](document.md) prepares the input. The [JSON reader](../include/hosq/format/json/reader.hh)
+chooses a loop after `parse<json::Reader<>>(doc)` starts.
 
 ## Input and ownership
 
 ```mermaid
 flowchart TD
-  I["parse with json::Reader"] --> O["Copy · string_view"]
-  I --> B["In situ · writable buffer and size"]
-  O --> Q{"Direct root eligible?"}
-  Q -->|yes| W{"64 KiB or more and bitmap fits?"}
-  Q -->|no| F["Reader tokens and DOM capture"]
-  B --> T{"Direct root and safe input bounds?"}
-  T -->|yes| B1{"Small scratch or final root delimiter present?"}
-  B1 -->|yes| U{"At least 64 KiB after opener?"}
-  B1 -->|no| G
-  U -->|yes| J["Start with an empty StopWindow"]
-  U -->|no| H["Read bounded bytes or use small scratch"]
-  T -->|no| G["Bounded tokens and borrowed tree"]
-  W -->|no| C["copy_dom_input · own bytes + 16 zero bytes"]
-  W -->|yes| D["build_stops · copy and index in one scan"]
-  C -->|below 64 KiB| R["run · writable input"]
-  C -->|larger copy| Z{"Final root delimiter present?"}
-  Z -->|yes| U
-  Z -->|no| F
-  H --> R
-  R --> M{"String map accepted?"}
+  I["Document of Dom"] --> O["assign / read · owned, 64 zero bytes"]
+  I --> B["borrow · writable span"]
+  O --> P["parse · consume prepared input"]
+  B --> P
+  P --> T{"Direct object or array eligible?"}
+  T -->|no| G["Token reader and DOM capture"]
+  T -->|yes| C{"Document padding available?"}
+  C -->|yes| D["Parse resident bytes"]
+  C -->|no| H["Bounded reads or small stack scratch"]
+  H --> D
+  D --> U{"Use window index?"}
+  U -->|yes| J["parse_indexed · validate windows on demand"]
+  U -->|no| M{"String map accepted?"}
   M -->|no| L["run_loop · Direct or SmallIndex"]
-  D -->|valid UTF-8| V["parse_indexed → run_loop · ValidatedIndex"]
-  J --> V
-  M -->|yes| E["Require only whitespace after the root"]
+  M -->|yes| E["Check root end and trailing whitespace"]
   L --> E
-  V --> E
-  E -->|success| P["Publish complete DOM"]
-  F -->|success| P
-  G -->|success| P
-  D -. failure .-> F
-  E -. owned miss .-> F
-  E -. borrowed miss .-> G
-  F -->|invalid| X["Return diagnostic and keep the previous DOM"]
-  G -->|invalid| X
-  classDef dense fill:#ddf6ef,stroke:#16816f,color:#123f3a
-  class D,J,V dense
+  J --> E
+  E -->|success| V["Mutable DOM backed by document or loan"]
+  E -. miss .-> G
+  G -->|success| V
+  G -->|invalid| X["Return diagnostic and reset document"]
 ```
 
-* The ordinary copy and in-situ routes meet in `parse_in_place`. The copy provides its
-  own padding. The borrowed document requires stable, exclusively available
-  writable bytes until destruction or compaction. A caller need not add padding.
-* The direct route needs an object or array root, enabled fast paths, a
-  positive depth limit, round-to-nearest and input below 2 GiB. The bounded
-  loop checks the expected last delimiter after excluding JSON whitespace.
-  With at most 512 bytes after the opener, the borrowed path can scan
-  padded stack scratch while keeping all string offsets in caller storage.
-  Scalars and other misses can still succeed through the token reader.
-* With automatic whitespace selection, little-endian ARM NEON and
-  `resize_and_overwrite`, the indexed loop starts at 65,536 bytes after
-  the opener. The parser does not sample object widths. For a fresh owned
-  destination, Copy builds a bitmap while copying when the bitmap including
-  padding fits in 128 KiB. This bounds the extra storage in the owned arena.
-* Larger copies, already copied buffers and in-situ inputs use the same
-  bounded loop for indexed parsing. When a string needs a new 8 KiB window,
-  the reader checks UTF-8 and marks quotes, backslashes, controls and DEL in a 1 KiB
-  bitmap on the stack, with 16 bytes of bitmap padding. The preceding 16
-  input bytes provide context for split code points. At most 63 trailing
-  input bytes need staging. Neither caller padding nor a document-sized
-  temporary allocation is required for these lookups.
-* The window can skip ranges already consumed by exact object comparisons
-  or other validating paths. On dense strings it may still scan every
-  window. The grammar also reads input bytes, so this single forward pass
-  does not imply a single load of each byte.
-* The diagram groups direct failures, including invalid syntax inside a loop,
-  with end checks. Owned capture can retry the ordinary copied loop before
-  building from tokens. Borrowed failures use a bounded diagnostic replay.
-  No failed speculative tree is published.
+* The normal owned path prepares padding once and calls `borrow_into<true>`
+  on the document's storage. It does not copy the wire again. Caller-owned
+  writable spans require no padding. Keep a loan stable and exclusive until
+  reset, compaction or destruction.
+* The direct path needs an object or array, enabled fast paths, a positive
+  depth limit, round-to-nearest and fewer than 2 GiB. On unpadded input the
+  bounded loop checks the final delimiter. Up to 512 bytes after the opener
+  can use padded stack scratch with offsets into the original bytes.
+* On little-endian NEON builds with `resize_and_overwrite` and automatic
+  whitespace handling, the window path starts at 65,536 bytes after the
+  opener. For padded input the estimated index must fit the 128 KiB cap.
+  A window marks quotes, escapes, controls and DEL and validates UTF-8.
+  It can skip ranges consumed by exact object comparisons.
+* Independent DOM capture (such as a typed subtree) can instead copy and
+  build a full stop bitmap in one pass where supported and selected by
+  `prefer_index`. This work is separate from `Document::assign`.
+* A failed direct attempt can retry token capture. No failed speculative
+  tree is published.
 
 ## Inside the two loops
 
@@ -116,7 +89,7 @@ The grammar still checks nesting and complete consumption. In the bounded indexe
 an eight-byte indentation check after a newline also covers the smaller loads within that
 block. Short tails use bounded whitespace handling.
 
-**Key checks.** Both `parse` overloads and `decode::dom` preserve repeated
+**Key checks.** DOM parsing and `decode::dom` preserve repeated
 JSON members by default. The duplicate table and its probes compile out.
 Use `json::Reader<json::enable<json::check_duplication>>` to reject duplicates,
 including escape-equivalent names. This also covers typed fields and skipped

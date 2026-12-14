@@ -155,12 +155,6 @@ struct DecodeNumber<flexbuffers::Reader<N, StorageMode>> {
 };
 
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumberInto<flexbuffers::Reader<N, StorageMode>> {
-  template <class T, class Context>
-  void operator()(const ScalarView& view, const Context& ctx) const;
-};
-
-template <std::size_t N, FrameStorage StorageMode>
 struct DecodeBoolean<flexbuffers::Reader<N, StorageMode>> {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> bool;
@@ -479,17 +473,6 @@ auto DecodeNumber<flexbuffers::Reader<N, StorageMode>>::operator()(
         {numeric ? ErrorCode::out_of_range : ErrorCode::type_mismatch,
          s.token.offset, "expected representable number"});
   return out;
-}
-
-template <std::size_t N, FrameStorage StorageMode>
-template <class T, class Context>
-void DecodeNumberInto<flexbuffers::Reader<N, StorageMode>>::operator()(
-    const ScalarView& view, const Context& ctx) const {
-  auto value =
-      DecodeNumber<flexbuffers::Reader<N, StorageMode>>{}.template operator()<T>(
-          view, ctx);
-  if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()).is_ok())
-    ctx.value() = value;
 }
 
 template <std::size_t N, FrameStorage StorageMode>
@@ -1446,9 +1429,10 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
   const std::size_t size = s.input.size();
 
   ::hosq::detail::DomData data;
+  ::hosq::detail::prepare_dom_capture(data, s, true);
   if (size >= 64) {
     data.nodes.reserve(size / 6 + 16);
-    data.arena.reserve(size);
+    if (data.wire.external.empty()) data.arena.reserve(size);
   }
 
   auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
@@ -1460,7 +1444,7 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
 
   auto push_valid_str = [&](std::string_view sv) -> bool {
     if (!::hosq::detail::valid_binary_owned_utf8(sv)) return false;
-    const auto off = data.append_bytes(sv.data(), sv.size());
+    const auto off = ::hosq::detail::capture_slice(data, sv.data(), sv.size());
     push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(sv.size()), off);
     return true;
   };
@@ -1631,8 +1615,8 @@ auto DecodeDom<flexbuffers::Reader<N, StorageMode>>::capture(
             flexbuffers::detail::load_le_u(base + bpos - child_w, child_w);
         if (len > size - bpos || len > std::numeric_limits<std::uint32_t>::max())
           return false;
-        const auto off =
-            data.append_bytes(base + bpos, static_cast<std::size_t>(len));
+        const auto off = ::hosq::detail::capture_slice(
+            data, base + bpos, static_cast<std::size_t>(len));
         push_leaf(DomKind::Binary, 0, static_cast<std::uint32_t>(len), off);
         return true;
       }

@@ -64,7 +64,7 @@ auto wire(const T& value) -> std::string {
 
 template <class R, class T>
 auto read(T& value, std::string_view input) -> Error {
-  return decode_document_into<R>(value, input);
+  return hosq::detail::parse_value<R>(value, input);
 }
 
 template <class W, class R>
@@ -221,7 +221,8 @@ void check_prefailed() {
   reader.report_error(state, original);
   const auto position = state.pos;
   const auto token = reader.current_token(state);
-  const auto error = Decoder<R>::decode_nested(document, reader, state);
+  const auto error =
+      hosq::detail::Decoder<R>::decode_nested(document, reader, state);
   EXPECT_EQ(error.code, original.code);
   EXPECT_EQ(error.offset, original.offset);
   EXPECT_EQ(error.detail, original.detail);

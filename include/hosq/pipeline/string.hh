@@ -78,6 +78,9 @@ namespace hosq::decode {
 /// Borrow the original string representation; its input must remain alive.
 /// No escape conversion or ownership transfer happens at this step.
 inline constexpr auto string_source = step<detail::StringSourceImpl>;
+
+namespace detail {
+
 /// Resolve a JSON string body into an owned string. Other formats pass through.
 /// Use construct<std::string> to own a borrowed source before this step.
 inline constexpr auto json_unescape =
@@ -90,6 +93,8 @@ inline constexpr auto toml_unescape =
 /// formats pass through.
 inline constexpr auto yaml_unescape =
     step<detail::UnescapeStringImpl<Format::yaml>>;
+
+}  // namespace detail
 
 }  // namespace hosq::decode
 

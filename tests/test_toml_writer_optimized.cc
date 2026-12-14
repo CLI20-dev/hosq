@@ -225,7 +225,7 @@ struct TomlRecord {
 
 template <class Row>
 using RecordRows =
-    Elem<scan::array | decode::collect<scan::object | decode::to<Row>> |
+    Elem<scan::array | decode::detail::collect<scan::object | decode::to<Row>> |
              store::assign,
          encode::value>;
 
@@ -380,7 +380,7 @@ struct CountExplicitFieldWrites {
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, RecordsDoNotBypassCustomElementPipeline) {
   using Custom =
-      Elem<scan::scalar | decode::number<std::int32_t> | store::assign,
+      Elem<scan::scalar | decode::detail::number<std::int32_t> | store::assign,
            step<CountExplicitFieldWrites> | encode::value>;
 
   struct Row {

@@ -18,8 +18,9 @@ using namespace hosq;
 using Fixed = json::ZeroAllocReader<8>;
 
 template <class R>
-concept CanBorrowStatic =
-    requires(StaticDom<4>& doc, char* data) { parse<R>(doc, data, 4); };
+concept CanBorrowStatic = requires(StaticDom<4>& doc, char* data) {
+  hosq::detail::parse_value<R>(doc, data, 4);
+};
 
 static_assert(CanBorrowStatic<Fixed>);
 static_assert(!CanBorrowStatic<json::Reader<>>);
@@ -33,7 +34,8 @@ TEST(JsonStaticDom, ExactFitAndLazyStrings) {
       std::to_array(R"({"\u006b":["a\nb",18446744073709551615],"k":true})");
   StaticDom<7> doc;
   EXPECT_TRUE(doc.empty());
-  ASSERT_FALSE(parse<Fixed>(doc, input.data(), input.size() - 1));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<Fixed>(doc, input.data(), input.size() - 1));
   EXPECT_EQ(doc.node_capacity(), 7u);
   EXPECT_EQ(doc.view().size(), 2u);
   EXPECT_EQ(doc.view()["k"][0], "a\nb");
@@ -48,7 +50,8 @@ TEST(JsonStaticDom, ExactFitAndLazyStrings) {
 TEST(JsonStaticDom, CapacityIncludesKeysAndContainers) {
   auto check = []<std::size_t N>(StaticDom<N>& doc, std::string input,
                                  std::size_t offset) -> auto {
-    auto error = parse<Fixed>(doc, input.data(), input.size());
+    auto error =
+        hosq::detail::parse_value<Fixed>(doc, input.data(), input.size());
     EXPECT_EQ(error.code, ErrorCode::output_too_large);
     EXPECT_EQ(error.offset, offset);
     EXPECT_TRUE(error.path.empty());
@@ -63,7 +66,7 @@ TEST(JsonStaticDom, CapacityIncludesKeysAndContainers) {
   check(two, R"({"k":[]})", 5);
   check(two, "[1,2]", 3);
   auto ok = std::to_array("[0]");
-  ASSERT_FALSE(parse<Fixed>(two, ok.data(), ok.size() - 1));
+  ASSERT_FALSE(hosq::detail::parse_value<Fixed>(two, ok.data(), ok.size() - 1));
   EXPECT_EQ(two.view()[0], 0);
 }
 
@@ -77,31 +80,39 @@ TEST(JsonStaticDom, FreshAndResetDoNotDependOnUnusedSlotContents) {
     auto* doc = pattern == 0x55 ? ::new (storage.data()) Document
                                 : ::new (storage.data()) Document{};
     EXPECT_TRUE(doc->empty());
-    EXPECT_FALSE(parse<Fixed>(*doc, first.data(), first.size() - 1));
+    EXPECT_FALSE(
+        hosq::detail::parse_value<Fixed>(*doc, first.data(), first.size() - 1));
     std::string out;
     EXPECT_FALSE(dump<json::Writer<>>(doc->view(), out));
     EXPECT_EQ(out, R"({"a":[1,false,null,{}],"b":"x\ny"})");
     doc->reset();
-    EXPECT_FALSE(parse<Fixed>(*doc, second.data(), second.size() - 1));
+    EXPECT_FALSE(hosq::detail::parse_value<Fixed>(*doc, second.data(),
+                                                  second.size() - 1));
     EXPECT_EQ(doc->view().size(), 1u);
     EXPECT_EQ(doc->view()["k"].size(), 0u);
     std::destroy_at(doc);
   }
 }
 
-TEST(JsonStaticDom, FailedReplacementKeepsPublishedBorrow) {
-  auto first = std::to_array(R"({"k":"x\ty"})");
-  auto second = std::to_array("[1,2]");
-  StaticDom<3> doc;
-  ASSERT_FALSE(parse<Fixed>(doc, first.data(), first.size() - 1));
-  auto old = doc.view();
+TEST(JsonStaticDom, FailedParseDiscardsResultAndAllowsReuse) {
+  Document<StaticDom<3>> doc{};
   for (std::string bad : {"[1,2,3]", "[1,]", R"("\uD800")", "1 2"}) {
-    EXPECT_TRUE(parse<Fixed>(doc, bad.data(), bad.size()));
-    EXPECT_EQ(old["k"], "x\ty");
+    auto first = std::to_array(R"({"k":"x\ty"})");
+    doc.borrow(first.data(), first.size() - 1);
+    ASSERT_FALSE(parse<Fixed>(doc));
+    doc.borrow(bad);
     EXPECT_EQ(doc.view()["k"], "x\ty");
+    EXPECT_TRUE(parse<Fixed>(doc));
+    EXPECT_TRUE(doc.view().empty());
+    EXPECT_FALSE(doc.prepared());
   }
-  ASSERT_FALSE(parse<Fixed>(doc, second.data(), second.size() - 1));
+  auto second = std::to_array("[1,2]");
+  doc.borrow(second.data(), second.size() - 1);
+  ASSERT_FALSE(parse<Fixed>(doc));
   EXPECT_EQ(doc.view()[1], 2);
+  doc.borrow(nullptr, 1);
+  EXPECT_EQ(parse<Fixed>(doc).code, ErrorCode::invalid_state);
+  EXPECT_FALSE(doc);
 }
 
 TEST(JsonStaticDom, LargeUnpaddedInputAndLateOverflow) {
@@ -113,11 +124,13 @@ TEST(JsonStaticDom, LargeUnpaddedInputAndLateOverflow) {
   records += ']';
   constexpr auto count = 1 + 24 * 11;
   StaticDom<count - 1> small;
-  auto error = parse<Fixed>(small, records.data(), records.size());
+  auto error =
+      hosq::detail::parse_value<Fixed>(small, records.data(), records.size());
   EXPECT_EQ(error.code, ErrorCode::output_too_large);
   EXPECT_TRUE(small.empty());
   StaticDom<count> doc;
-  ASSERT_FALSE(parse<Fixed>(doc, records.data(), records.size()));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<Fixed>(doc, records.data(), records.size()));
   EXPECT_EQ(doc.view()[23]["items"][1], 2);
   EXPECT_EQ(doc.view()[0]["name"], "abc\ndef");
   EXPECT_EQ(doc.view()[23]["name"], "abc\ndef");
@@ -131,8 +144,9 @@ TEST(JsonStaticDom, MatchesBorrowedDiagnostics) {
         R"(["\uD800"])", "[\"\xc0\x80\"]", "{\"a\":", "[1,]", "[\"\n\"]"}) {
     std::string ref = bad;
     Dom dynamic;
-    auto expected = parse<Reader>(dynamic, ref.data(), ref.size());
-    auto actual = parse<Reader>(doc, bad.data(), bad.size());
+    auto expected =
+        hosq::detail::parse_value<Reader>(dynamic, ref.data(), ref.size());
+    auto actual = hosq::detail::parse_value<Reader>(doc, bad.data(), bad.size());
     ASSERT_TRUE(expected);
     EXPECT_EQ(expected.code, actual.code) << bad;
     EXPECT_EQ(expected.offset, actual.offset) << bad;
@@ -140,8 +154,10 @@ TEST(JsonStaticDom, MatchesBorrowedDiagnostics) {
     EXPECT_TRUE(actual.path.empty());
     EXPECT_TRUE(doc.empty());
   }
-  EXPECT_EQ(parse<Reader>(doc, nullptr, 1).code, ErrorCode::invalid_state);
-  EXPECT_EQ(parse<Reader>(doc, nullptr, 0).code, ErrorCode::unexpected_eof);
+  EXPECT_EQ(hosq::detail::parse_value<Reader>(doc, nullptr, 1).code,
+            ErrorCode::invalid_state);
+  EXPECT_EQ(hosq::detail::parse_value<Reader>(doc, nullptr, 0).code,
+            ErrorCode::unexpected_eof);
 }
 
 }  // namespace

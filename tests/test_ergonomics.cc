@@ -33,7 +33,7 @@ constexpr auto kJson = R"({"id":42,"ids":[1,2],"address":{"city":"Tokyo"}})";
 TEST(Ergonomics, DereferenceAndArrowReachStorage) {
   ObjectValue<User> user;
   ASSERT_TRUE(
-      hosq::decode_document_into<hosq::json::FastReader<>>(user, kJson).is_ok());
+      hosq::detail::parse_value<hosq::json::FastReader<>>(user, kJson).is_ok());
 
   EXPECT_EQ(*user->id, 42U);
 
@@ -68,7 +68,7 @@ TEST(Ergonomics, MutationAndConstAccess) {
 TEST(Ergonomics, ScalarElemArrow) {
   t::OwnedString text;
   ASSERT_TRUE(
-      hosq::decode_document_into<hosq::json::FastReader<>>(text, R"("abc")")
+      hosq::detail::parse_value<hosq::json::FastReader<>>(text, R"("abc")")
           .is_ok());
   EXPECT_EQ(text->size(), 3U);
 }
@@ -76,7 +76,7 @@ TEST(Ergonomics, ScalarElemArrow) {
 TEST(Ergonomics, FieldLookupByKey) {
   ObjectValue<User> user;
   ASSERT_TRUE(
-      hosq::decode_document_into<hosq::json::FastReader<>>(user, kJson).is_ok());
+      hosq::detail::parse_value<hosq::json::FastReader<>>(user, kJson).is_ok());
   EXPECT_EQ(*hosq::field<"id">(user), 42U);
   EXPECT_EQ(*hosq::field<"city">(*hosq::field<"address">(user)), "Tokyo");
   EXPECT_EQ(*hosq::field<"city">(hosq::field<"address">(user)), "Tokyo");

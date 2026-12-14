@@ -116,16 +116,18 @@ TYPED_TEST(ReaderPadding, PipelineAndScalarResolution) {
     auto n = text.size();
     text.append(TestFixture::padding, '\0');
     auto input = std::string_view(text.data(), n);
-    Elem<scan::scalar | decode::number<double> | store::assign, noop_encoder> a,
-        b;
-    auto ea = decode_into<B>(a, input), eb = decode_into<P>(b, input);
+    Elem<scan::scalar | decode::detail::number<double> | store::assign,
+         noop_encoder>
+        a, b;
+    auto ea = hosq::detail::decode_into<B>(a, input),
+         eb = hosq::detail::decode_into<P>(b, input);
     EXPECT_EQ(ea.code, eb.code);
     EXPECT_EQ(ea.offset, eb.offset);
     EXPECT_EQ(a.value(), b.value());
     Elem<scan::scalar | decode::string_view | store::assign, noop_encoder> sa,
         sb;
-    ea = decode_into<B>(sa, input);
-    eb = decode_into<P>(sb, input);
+    ea = hosq::detail::decode_into<B>(sa, input);
+    eb = hosq::detail::decode_into<P>(sb, input);
     EXPECT_EQ(ea.code, eb.code);
     EXPECT_EQ(sa.value(), sb.value());
   }

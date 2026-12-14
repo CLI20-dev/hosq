@@ -36,6 +36,11 @@
  ******************************************************************************/
 
 namespace hosq {
+namespace detail {
+
+class DocumentStorage;
+
+}
 
 enum class DomKind : std::uint8_t {
   Null = 0,
@@ -1360,6 +1365,7 @@ class DomReader : public ReaderBase<DomReader> {
   using input_type = DomView;
 
   struct state_type {
+    detail::DocumentStorage* document_storage{};
     const detail::DomData* data = nullptr;
     std::uint32_t root_idx = detail::kDomNullIdx;
     std::uint32_t next_idx = detail::kDomNullIdx;

@@ -203,6 +203,9 @@ class Reader : public ReaderBase<Reader<MaxDepth>> {
       -> bool;
 
   auto read_string(const state_type& s, std::string& output) const -> bool;
+  // The event already refers to validated input or the decoded scalar pool.
+  auto read_decoded_string(const state_type& s, std::string_view& output) const
+      -> bool;
 
   auto next_token_impl(state_type& s) const -> bool;
 
@@ -242,12 +245,6 @@ template <std::size_t N>
 struct DecodeNumber<yaml::Reader<N>> {
   template <class T, class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> T;
-};
-
-template <std::size_t N>
-struct DecodeNumberInto<yaml::Reader<N>> {
-  template <class T, class Context>
-  void operator()(const ScalarView& view, const Context& ctx) const;
 };
 
 template <std::size_t N>
@@ -497,15 +494,6 @@ auto DecodeNumber<yaml::Reader<N>>::operator()(const ScalarView&,
         {numeric ? ErrorCode::out_of_range : ErrorCode::type_mismatch,
          s.token.offset, "expected representable number"});
   return out;
-}
-
-template <std::size_t N>
-template <class T, class Context>
-void DecodeNumberInto<yaml::Reader<N>>::operator()(const ScalarView& view,
-                                                   const Context& ctx) const {
-  auto value = DecodeNumber<yaml::Reader<N>>{}.template operator()<T>(view, ctx);
-  if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()).is_ok())
-    ctx.value() = value;
 }
 
 template <std::size_t N>
@@ -1008,6 +996,16 @@ template <std::size_t MaxDepth>
 inline auto Reader<MaxDepth>::read_string(const state_type& s,
                                           std::string& output) const -> bool {
   output.clear();
+  std::string_view text;
+  if (!read_decoded_string(s, text)) return false;
+  output.assign(text);
+  return true;
+}
+
+template <std::size_t MaxDepth>
+inline auto Reader<MaxDepth>::read_decoded_string(const state_type& s,
+                                                  std::string_view& output) const
+    -> bool {
   if (s.failure) return false;
   if (s.token.type != TokenType::Scalar ||
       s.token.context != static_cast<std::uint8_t>(C::string)) {
@@ -1015,8 +1013,7 @@ inline auto Reader<MaxDepth>::read_string(const state_type& s,
         s, {ErrorCode::type_mismatch, s.token.offset, "expected string"});
     return false;
   }
-  const auto sv = current_string(s);
-  output.assign(sv.data(), sv.size());
+  output = current_string(s);
   return true;
 }
 

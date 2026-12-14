@@ -48,8 +48,8 @@ nix run .#generate-cases
 Commit the resulting `matrix/generated/` changes with the source change. Each case has its own directory containing `case.hh`, `case.json` (the expected values or rejection and provenance), and `input.<format>` for each applicable format. Binary inputs are stored as raw bytes. Schema-invalid headers use the target case’s schema. Wire-invalid headers select the reader for syntax validation.
 
 The matrix runner compiles these headers and reads the checked-in inputs directly.
-Each valid input also passes through `hosq::parse<Reader>(dom, input)` with a bare
-`hosq::Dom`. An independent decoder checks its serialized value against the
+Each valid input also passes through `hosq::parse<Reader>(doc)` after
+`doc.assign(input)` on a `hosq::Document<>`. An independent decoder checks its serialized value against the
 original input. Schema-invalid inputs round-trip through the DOM, while malformed
 wire inputs must fail both the wire validator and DOM parse. DOM round-trips also cover non-string map keys for formats that support them.
  To verify reproducibility independently of the tests, generate into an empty directory with `nix run .#generate-cases -- --output-dir <directory>` and compare it with `conformance/matrix/generated/`.

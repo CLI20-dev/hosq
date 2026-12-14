@@ -51,7 +51,7 @@ void check_object_contract() {
   ASSERT_FALSE(hosq::dump(source, writer)) << writer.error().detail;
 
   Record unordered;
-  const auto read = hosq::parse<R>(unordered, wire);
+  const auto read = hosq::detail::parse_value<R>(unordered, wire);
   ASSERT_FALSE(read) << read.detail;
   EXPECT_EQ(*unordered.id, 4);
   EXPECT_EQ(*unordered.name, "Tokyo");
@@ -60,14 +60,14 @@ void check_object_contract() {
   OptionalMiddle prefix;
   // The input matches the initial field, then skips the optional field.
   // Resuming dispatch must not read id a second time (store::once).
-  const auto prefix_read = hosq::parse<R>(prefix, wire);
+  const auto prefix_read = hosq::detail::parse_value<R>(prefix, wire);
   ASSERT_FALSE(prefix_read) << prefix_read.detail;
   EXPECT_EQ(*prefix.id, 4);
   EXPECT_EQ(*prefix.name, "Tokyo");
   EXPECT_TRUE(prefix.note->empty());
 
   IdThenName same_schema;
-  const auto read_same = hosq::parse<R>(same_schema, wire);
+  const auto read_same = hosq::detail::parse_value<R>(same_schema, wire);
   ASSERT_FALSE(read_same) << read_same.detail;
   EXPECT_EQ(*same_schema.id, 4);
   EXPECT_EQ(*same_schema.name, "Tokyo");
@@ -83,7 +83,7 @@ void check_object_contract() {
   // Old destination values are not evidence that a required key was present.
   Record reused;
   *reused.id = 99;
-  const auto missing = hosq::parse<R>(reused, partial_wire);
+  const auto missing = hosq::detail::parse_value<R>(reused, partial_wire);
   EXPECT_EQ(missing.code, ErrorCode::missing_required) << missing.detail;
   EXPECT_EQ(missing.detail, "missing required object member: id");
 }
@@ -121,12 +121,13 @@ TEST(KeyOrder, Yaml) {
 TEST(KeyOrder, OptionalAndEscapedAliases) {
   using Reader = hosq::json::Reader<>;
   OptionalMiddle absent;
-  ASSERT_FALSE(hosq::parse<Reader>(absent, R"({"id":5,"name":"N"})"));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<Reader>(absent, R"({"id":5,"name":"N"})"));
   EXPECT_TRUE(absent.note->empty());
   for (const auto wire : {R"({"id":5,"note":"detail","name":"N"})",
                           R"({"id":5,"name":"N","note":"detail"})"}) {
     OptionalMiddle present;
-    ASSERT_FALSE(hosq::parse<Reader>(present, wire));
+    ASSERT_FALSE(hosq::detail::parse_value<Reader>(present, wire));
     EXPECT_EQ(*present.id, 5);
     EXPECT_EQ(*present.name, "N");
     EXPECT_EQ(*present.note, "detail");
@@ -138,15 +139,18 @@ TEST(KeyOrder, OptionalAndEscapedAliases) {
     hosq::Optional<"quiet", t::Bool> quiet;
   } aliased;
 
-  EXPECT_FALSE(hosq::parse<Reader>(aliased, R"({"name":"N","\u0069":5})"));
+  EXPECT_FALSE(
+      hosq::detail::parse_value<Reader>(aliased, R"({"name":"N","\u0069":5})"));
   EXPECT_EQ(*aliased.id, 5);
   Record fallback;
-  EXPECT_FALSE(hosq::parse<Reader>(fallback, R"({"name":"N","\u0069d":5})"));
+  EXPECT_FALSE(hosq::detail::parse_value<Reader>(fallback,
+                                                 R"({"name":"N","\u0069d":5})"));
   EXPECT_EQ(*fallback.id, 5);
   Record unknown;
-  EXPECT_EQ(
-      hosq::parse<Reader>(unknown, R"({"name":"N","id":5,"extra":0})").code,
-      ErrorCode::unknown_member);
+  EXPECT_EQ(hosq::detail::parse_value<Reader>(unknown,
+                                              R"({"name":"N","id":5,"extra":0})")
+                .code,
+            ErrorCode::unknown_member);
 }
 
 TEST(KeyOrder, TomlInlineRowPrefixKeepsEscapesAndRequiredKeys) {
@@ -166,7 +170,7 @@ TEST(KeyOrder, TomlInlineRowPrefixKeepsEscapesAndRequiredKeys) {
 
   using Reader = hosq::toml::Reader<>;
   Table p;
-  const auto error = hosq::parse<Reader>(
+  const auto error = hosq::detail::parse_value<Reader>(
       p, R"(records = [{id = 5, name = "京都\t東京", active = true},
                         {id = 6, active = false, name = "大阪"}])");
   ASSERT_FALSE(error) << error.detail;
@@ -178,10 +182,10 @@ TEST(KeyOrder, TomlInlineRowPrefixKeepsEscapesAndRequiredKeys) {
   EXPECT_EQ(*rows[1].name, "大阪");
 
   Table missing;
-  EXPECT_EQ(
-      hosq::parse<Reader>(missing, R"(records = [{id = 5, active = true}])")
-          .code,
-      ErrorCode::missing_required);
+  EXPECT_EQ(hosq::detail::parse_value<Reader>(
+                missing, R"(records = [{id = 5, active = true}])")
+                .code,
+            ErrorCode::missing_required);
 }
 
 }  // namespace

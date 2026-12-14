@@ -187,12 +187,6 @@ struct DecodeNumber<bson::Reader<N, StorageMode>> {
 };
 
 template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumberInto<bson::Reader<N, StorageMode>> {
-  template <class T, class Context>
-  void operator()(const ScalarView& view, const Context& ctx) const;
-};
-
-template <std::size_t N, FrameStorage StorageMode>
 struct DecodeBoolean<bson::Reader<N, StorageMode>> {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> bool;
@@ -526,17 +520,6 @@ auto DecodeNumber<bson::Reader<N, StorageMode>>::operator()(
 }
 
 template <std::size_t N, FrameStorage StorageMode>
-template <class T, class Context>
-void DecodeNumberInto<bson::Reader<N, StorageMode>>::operator()(
-    const ScalarView& view, const Context& ctx) const {
-  auto value =
-      DecodeNumber<bson::Reader<N, StorageMode>>{}.template operator()<T>(view,
-                                                                          ctx);
-  if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()).is_ok())
-    ctx.value() = value;
-}
-
-template <std::size_t N, FrameStorage StorageMode>
 template <class Context>
 auto DecodeBoolean<bson::Reader<N, StorageMode>>::operator()(
     const ScalarView&, const Context& ctx) const -> bool {
@@ -568,14 +551,20 @@ auto DecodeStringView<bson::Reader<N, StorageMode>>::operator()(
 
 namespace hosq::bson::detail {
 
-inline auto match_array_index(const char*& p, const char* limit,
-                              std::size_t index) noexcept -> bool {
-  if (index < array_index::kTable.size()) [[likely]] {
-    const auto& e = array_index::kTable[index];
-    const std::size_t n = static_cast<std::size_t>(e.len) + 1;
-    if (std::cmp_less(limit - p, n) || std::memcmp(p, e.text.data(), n) != 0)
+[[gnu::noinline]] inline auto match_long_array_index(const char*& p,
+                                                     const char* limit,
+                                                     std::size_t index) noexcept
+    -> bool {
+  // Beyond the three-digit table, compare two decimal pairs without
+  // allocating a larger table. Adding 100 preserves a leading zero.
+  if (index < 10000) {
+    if (limit - p < 5 || p[4] != '\0') return false;
+    const auto& high = array_index::kTable[index / 100].text;
+    const auto& low = array_index::kTable[100 + index % 100].text;
+    if (std::memcmp(p, high.data(), 2) != 0 ||
+        std::memcmp(p + 2, low.data() + 1, 2) != 0)
       return false;
-    p += n;
+    p += 5;
     return true;
   }
   std::array<char, 32> digits{};
@@ -587,6 +576,19 @@ inline auto match_array_index(const char*& p, const char* limit,
     return false;
   p += n;
   return true;
+}
+
+inline auto match_array_index(const char*& p, const char* limit,
+                              std::size_t index) noexcept -> bool {
+  if (index < array_index::kTable.size()) [[likely]] {
+    const auto& e = array_index::kTable[index];
+    const std::size_t n = static_cast<std::size_t>(e.len) + 1;
+    if (std::cmp_less(limit - p, n) || std::memcmp(p, e.text.data(), n) != 0)
+      return false;
+    p += n;
+    return true;
+  }
+  return match_long_array_index(p, limit, index);
 }
 
 inline auto load_le32(const char* p) noexcept -> std::uint32_t {
@@ -1542,8 +1544,9 @@ auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
   const auto total_bytes = static_cast<std::size_t>(root_end - root_start);
 
   ::hosq::detail::DomData data;
+  ::hosq::detail::prepare_dom_capture(data, s, true);
   data.nodes.reserve(total_bytes / 12 + 16);
-  data.arena.reserve(total_bytes / 2 + 64);
+  if (data.wire.external.empty()) data.arena.reserve(total_bytes / 2 + 64);
 
   auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
                        std::uint64_t payload) HOSQ_ALWAYS_INLINE_ATTR -> void {
@@ -1577,9 +1580,9 @@ auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
         const auto klen = static_cast<std::size_t>(nul - p);
         if (klen > std::numeric_limits<std::uint32_t>::max()) return false;
         const std::string_view ksv(p, klen);
-        if (!::hosq::detail::valid_binary_owned_utf8(ksv)) return false;
+        if (!::hosq::detail::valid_binary_text(ksv)) return false;
         const auto key_idx = static_cast<std::uint32_t>(data.nodes.size());
-        const auto koff = data.append_bytes(p, klen);
+        const auto koff = ::hosq::detail::capture_slice(data, p, klen);
         push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(klen), koff);
         if (!keys.insert(data, key_idx)) return false;
         p = nul + 1;
@@ -1604,9 +1607,9 @@ auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
           if (slen < 1 || limit - p < slen) return false;
           const auto n = static_cast<std::size_t>(slen - 1);
           if (p[n] != '\0') return false;
-          if (!::hosq::detail::valid_binary_owned_utf8(std::string_view(p, n)))
+          if (!::hosq::detail::valid_binary_text(std::string_view(p, n)))
             return false;
-          const auto off = data.append_bytes(p, n);
+          const auto off = ::hosq::detail::capture_slice(data, p, n);
           p += static_cast<std::size_t>(slen);
           push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(n), off);
           break;
@@ -1633,7 +1636,7 @@ auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
           p += 5;
           if (blen < 0 || limit - p < blen || subtype == 2) return false;
           const auto n = static_cast<std::size_t>(blen);
-          const auto off = data.append_bytes(p, n);
+          const auto off = ::hosq::detail::capture_slice(data, p, n);
           p += n;
           push_leaf(DomKind::Binary, subtype, static_cast<std::uint32_t>(n),
                     off);

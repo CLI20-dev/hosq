@@ -128,38 +128,41 @@ static_assert(ReaderConcept<OpaqueReader>);
 
 TEST(ScalarCodecBoundary, PrivateReaderStateProvidesAllCommonScalars) {
   types::Int64 integer;
-  ASSERT_TRUE(decode_into<OpaqueReader>(integer, "answer").is_ok());
+  ASSERT_TRUE(
+      hosq::detail::decode_into<OpaqueReader>(integer, "answer").is_ok());
   EXPECT_EQ(integer.value(), 42);
   types::Bool boolean;
-  ASSERT_TRUE(decode_into<OpaqueReader>(boolean, "yes").is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<OpaqueReader>(boolean, "yes").is_ok());
   EXPECT_TRUE(boolean.value());
   types::Null null;
-  EXPECT_TRUE(decode_into<OpaqueReader>(null, "nothing").is_ok());
+  EXPECT_TRUE(hosq::detail::decode_into<OpaqueReader>(null, "nothing").is_ok());
   types::OwnedString text;
   const std::string source = "opaque\n日";
-  ASSERT_TRUE(decode_into<OpaqueReader>(text, source).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<OpaqueReader>(text, source).is_ok());
   EXPECT_EQ(text.value(), source);
   types::Bytes bytes;
-  ASSERT_TRUE(decode_into<OpaqueReader>(bytes, "bytes").is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<OpaqueReader>(bytes, "bytes").is_ok());
   EXPECT_EQ(bytes.value().value,
             (std::vector<std::byte>{std::byte{0}, std::byte{255}}));
 }
 
 TEST(ScalarCodecBoundary, CommonChecksEnforceCategoryRangeAndPrecision) {
   types::Int64 integer;
-  EXPECT_EQ(decode_into<OpaqueReader>(integer, "fraction").code,
+  EXPECT_EQ(hosq::detail::decode_into<OpaqueReader>(integer, "fraction").code,
             ErrorCode::type_mismatch);
-  EXPECT_EQ(decode_into<OpaqueReader>(integer, "wide").code,
+  EXPECT_EQ(hosq::detail::decode_into<OpaqueReader>(integer, "wide").code,
             ErrorCode::out_of_range);
   types::Uint64 unsigned_integer;
-  ASSERT_TRUE(decode_into<OpaqueReader>(unsigned_integer, "wide").is_ok());
+  ASSERT_TRUE(
+      hosq::detail::decode_into<OpaqueReader>(unsigned_integer, "wide").is_ok());
   EXPECT_EQ(unsigned_integer.value(), std::numeric_limits<std::uint64_t>::max());
   types::Float<float> floating;
-  EXPECT_EQ(decode_into<OpaqueReader>(floating, "answer").code,
+  EXPECT_EQ(hosq::detail::decode_into<OpaqueReader>(floating, "answer").code,
             ErrorCode::type_mismatch);
-  EXPECT_EQ(decode_into<OpaqueReader>(floating, "fraction").code,
+  EXPECT_EQ(hosq::detail::decode_into<OpaqueReader>(floating, "fraction").code,
             ErrorCode::out_of_range);
-  ASSERT_TRUE(decode_into<OpaqueReader>(floating, "minus zero").is_ok());
+  ASSERT_TRUE(
+      hosq::detail::decode_into<OpaqueReader>(floating, "minus zero").is_ok());
   EXPECT_TRUE(std::signbit(floating.value()));
 }
 
@@ -170,17 +173,19 @@ class CodecLessReader : public OpaqueReader {
 
 TEST(ScalarCodecBoundary, MissingCodecReportsUnsupportedWithoutGuessingSyntax) {
   types::Int64 integer;
-  EXPECT_EQ(decode_into<CodecLessReader>(integer, "42").code,
+  EXPECT_EQ(hosq::detail::decode_into<CodecLessReader>(integer, "42").code,
             ErrorCode::unsupported_type);
 }
 
 TEST(ScalarCodecBoundary, LegacyNumberStillAcceptsNativeIntegralFloats) {
   const std::string input("\xcb\x40\x45\x00\x00\x00\x00\x00\x00", 9);
-  Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder> legacy;
-  ASSERT_TRUE(decode_into<msgpack::Reader<>>(legacy, input).is_ok());
+  Elem<scan::scalar | decode::detail::number<int> | store::assign, noop_encoder>
+      legacy;
+  ASSERT_TRUE(
+      hosq::detail::decode_into<msgpack::Reader<>>(legacy, input).is_ok());
   EXPECT_EQ(legacy.value(), 42);
   types::Int64 strict;
-  EXPECT_EQ(decode_into<msgpack::Reader<>>(strict, input).code,
+  EXPECT_EQ(hosq::detail::decode_into<msgpack::Reader<>>(strict, input).code,
             ErrorCode::type_mismatch);
 }
 
@@ -197,14 +202,14 @@ void check_text_round_trips() {
   SourceWriter source_writer(source);
   ASSERT_FALSE(dump(original, source_writer));
   TextDocument<types::OwnedString> text;
-  ASSERT_TRUE(decode_into<SourceReader>(text, source).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<SourceReader>(text, source).is_ok());
   EXPECT_EQ(*text.value, *original.value);
   auto destination = [&]<class Reader, class Writer>() -> auto {
     std::string output;
     Writer writer(output);
     ASSERT_FALSE(dump(text, writer)) << writer.error().detail;
     TextDocument<types::OwnedString> decoded;
-    ASSERT_TRUE(decode_into<Reader>(decoded, output).is_ok());
+    ASSERT_TRUE(hosq::detail::decode_into<Reader>(decoded, output).is_ok());
     EXPECT_EQ(*decoded.value, *original.value);
   };
   destination.template operator()<json::SimpleReader, json::CompactWriter<>>();
@@ -223,9 +228,9 @@ TEST(ScalarCodecBoundary, TextResolvesSameAndCrossFormats) {
 
 TEST(ScalarCodecBoundary, StrictUnsignedJsonRetainsNegativeIntegerZero) {
   types::Uint64 value;
-  EXPECT_EQ(decode_into<json::SimpleReader>(value, "-0").code,
+  EXPECT_EQ(hosq::detail::decode_into<json::SimpleReader>(value, "-0").code,
             ErrorCode::out_of_range);
-  EXPECT_EQ(decode_into<json::FastReader<>>(value, "-0").code,
+  EXPECT_EQ(hosq::detail::decode_into<json::FastReader<>>(value, "-0").code,
             ErrorCode::out_of_range);
 }
 
@@ -238,8 +243,9 @@ TEST(ScalarCodecBoundary, FastIntegerShortcutPreservesJsonGrammarAndRange) {
     auto compare = [&]<class T>() -> auto {
       T expected, actual;
       const auto reference =
-          decode_document_into<json::SimpleReader>(expected, input);
-      const auto fast = decode_document_into<json::FastReader<>>(actual, input);
+          hosq::detail::parse_value<json::SimpleReader>(expected, input);
+      const auto fast =
+          hosq::detail::parse_value<json::FastReader<>>(actual, input);
       EXPECT_EQ(reference.code, fast.code);
       EXPECT_EQ(reference.offset, fast.offset);
       EXPECT_EQ(reference.detail, fast.detail);

@@ -35,9 +35,9 @@ struct YamlRecord {
 };
 
 struct ProjectedRecord {
-  Entry<Key<"id">,
-        Elem<scan::scalar | decode::number<std::uint64_t> | store::assign,
-             noop_encoder>>
+  Entry<Key<"id">, Elem<scan::scalar | decode::detail::number<std::uint64_t> |
+                            store::assign,
+                        noop_encoder>>
       id;
   Entry<Key<"name">,
         Elem<scan::scalar | decode::string_view | store::assign, noop_encoder>>
@@ -63,7 +63,7 @@ payload:
 ...
 )";
   YamlRecord rec;
-  const auto err = decode_document_into<yaml::Reader<>>(rec, input);
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(rec, input);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*rec.id, 42U);
   EXPECT_EQ(*rec.payload->name, "hello\nworld");
@@ -85,7 +85,7 @@ TEST(YamlReader, FlowSyntaxAndQuotedStrings) {
   const std::string_view input =
       R"({single: 'it''s fine', unicode: "\u3042\uD83D\uDE00", nums: [1, 0o10, -5], flag: False})";
   FlowDoc doc;
-  const auto err = decode_document_into<yaml::Reader<>>(doc, input);
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(doc, input);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*doc.single, "it's fine");
   EXPECT_EQ(*doc.unicode, "\xE3\x81\x82\xF0\x9F\x98\x80");
@@ -105,7 +105,7 @@ nums: [+01, -0, -999999999999999999, 9223372036854775807,
 label: row
 )";
   Doc doc;
-  const auto err = decode_document_into<yaml::Reader<>>(doc, input);
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(doc, input);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*doc.label, "row");
   EXPECT_EQ(
@@ -115,13 +115,13 @@ label: row
           std::numeric_limits<std::int64_t>::min(), 8, 19, 20, 20}));
 
   Doc simple, empty, rejected;
-  ASSERT_FALSE(decode_document_into<yaml::Reader<>>(
+  ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(
       simple, "nums: [1 , +2, -3, 004 ]\nlabel: after\n"));
   EXPECT_EQ(*simple.label, "after");
   EXPECT_EQ(*simple.nums, (std::vector<std::int64_t>{1, 2, -3, 4}));
-  ASSERT_FALSE(decode_document_into<yaml::Reader<>>(empty, "nums: []\n"));
+  ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(empty, "nums: []\n"));
   EXPECT_TRUE(empty.nums->empty());
-  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(
+  EXPECT_TRUE(hosq::detail::parse_value<yaml::Reader<>>(
       rejected, "nums: [1, 9223372036854775808]\n"));
 }
 
@@ -129,7 +129,7 @@ TEST(YamlReader, CompactFlowPairsPreserveKeyBindings) {
   using Strings = types::OwnedString;
   using Pair = types::Mapping<Strings, Strings>;
   types::Vector<Pair> pairs;
-  const auto err = parse<yaml::Reader<>>(
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(
       pairs, R"([&k !!str false: *k, *k : again, "quoted":adjacent])");
   ASSERT_FALSE(err) << err.detail;
   ASSERT_EQ(pairs.value().size(), 3U);
@@ -140,7 +140,8 @@ TEST(YamlReader, CompactFlowPairsPreserveKeyBindings) {
     EXPECT_EQ(pairs.value()[i].entries().front(), expected[i]);
   }
   types::Vector<Strings> plain;
-  ASSERT_FALSE(parse<yaml::Reader<>>(plain, "[a:b, https://example.com]"));
+  ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(
+      plain, "[a:b, https://example.com]"));
   EXPECT_EQ(plain.value(),
             (std::vector<std::string>{"a:b", "https://example.com"}));
 }
@@ -194,7 +195,7 @@ TEST(YamlReader, ResolvesCoreTagsBeforeTypedDecode) {
   };
 
   Doc doc;
-  const auto err = parse<yaml::Reader<>>(doc, R"(!!map
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(doc, R"(!!map
 label: &label !!str false
 alias: *label
 count: !!int "\x34\x32"
@@ -260,12 +261,12 @@ struct ReadTaggedInteger {
 };
 
 TEST(YamlReader, PipelineCanReadOrIgnoreNonCoreTags) {
-  using Tagged = Elem<scan::scalar | decode::number<int> |
+  using Tagged = Elem<scan::scalar | decode::detail::number<int> |
                           step<ReadTaggedInteger> | store::assign,
                       noop_encoder>;
   constexpr std::string_view input = "[&d !meter 3, *d, 4, !!int 5, !!units 6]";
   types::Vector<Tagged> tagged;
-  ASSERT_FALSE(parse<yaml::Reader<>>(tagged, input));
+  ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(tagged, input));
   EXPECT_EQ(tagged.value(), (std::vector<std::pair<std::string, int>>{
                                 {"!meter", 3},
                                 {"!meter", 3},
@@ -273,25 +274,25 @@ TEST(YamlReader, PipelineCanReadOrIgnoreNonCoreTags) {
                                 {"tag:yaml.org,2002:int", 5},
                                 {"tag:yaml.org,2002:units", 6}}));
   types::Vector<types::Int<int>> plain;
-  ASSERT_FALSE(parse<yaml::Reader<>>(plain, input));
+  ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(plain, input));
   EXPECT_EQ(plain.value(), (std::vector<int>{3, 3, 4, 5, 6}));
 }
 
 TEST(YamlReader, PipelineReceivesExpandedTagsFromDocumentHandles) {
-  using Tagged = Elem<scan::scalar | decode::number<int> |
+  using Tagged = Elem<scan::scalar | decode::detail::number<int> |
                           step<ReadTaggedInteger> | store::assign,
                       noop_encoder>;
   types::Vector<Tagged> items;
-  const auto err =
-      parse<yaml::Reader<>>(items,
-                            "%YAML 1.2\r\n"
-                            "%TAG !u! urn:units: # Named handle\r\n"
-                            "%TAG ! !app-\r\n"
-                            "%TAG !! urn:custom:\r\n"
-                            "%TAG !core! tag:yaml.org,2002:\r\n"
-                            "--- [&m !u!m%2Fs 3, *m, !speed 4, !!str 5, "
-                            "!core!int '6', !<urn:units:m%2Fs> 7, !u!m%21 8, "
-                            "!<urn:units:m%21> 9]");
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(
+      items,
+      "%YAML 1.2\r\n"
+      "%TAG !u! urn:units: # Named handle\r\n"
+      "%TAG ! !app-\r\n"
+      "%TAG !! urn:custom:\r\n"
+      "%TAG !core! tag:yaml.org,2002:\r\n"
+      "--- [&m !u!m%2Fs 3, *m, !speed 4, !!str 5, "
+      "!core!int '6', !<urn:units:m%2Fs> 7, !u!m%21 8, "
+      "!<urn:units:m%21> 9]");
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(items.value(), (std::vector<std::pair<std::string, int>>{
                                {"urn:units:m%2Fs", 3},
@@ -321,7 +322,8 @@ TEST(YamlReader, DecodesOneTypedValuePerStreamDocument) {
   while (reader.next_document(state)) {
     types::Int<int> value;
     ASSERT_TRUE(reader.next_token(state));
-    ASSERT_FALSE(Decoder<Reader>::decode_nested(value, reader, state));
+    ASSERT_FALSE(
+        hosq::detail::Decoder<Reader>::decode_nested(value, reader, state));
     values.push_back(value.value());
     ASSERT_TRUE(reader.next_token(state));
     EXPECT_EQ(state.token.type, TokenType::End);
@@ -485,13 +487,13 @@ TEST(YamlReader, ProjectsAnchoredValuesWithTheirOriginalBindings) {
   };
 
   Doc doc;
-  const auto err =
-      parse<yaml::Reader<>>(doc,
-                            "first: &id 7\n"
-                            "row: &row {id: *id, name: \"two\\nlines\"}\n"
-                            "ignored: *row\n"
-                            "replacement: &id 9\n"
-                            "result: *row\n");
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(
+      doc,
+      "first: &id 7\n"
+      "row: &row {id: *id, name: \"two\\nlines\"}\n"
+      "ignored: *row\n"
+      "replacement: &id 9\n"
+      "result: *row\n");
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*doc.result->id, 7U);
   EXPECT_EQ(*doc.result->name, "two\nlines");
@@ -525,7 +527,8 @@ TEST(YamlReader, CheckpointRestoresNestedAliasCursors) {
 
 TEST(YamlReader, RejectsUndefinedCyclicAndOverDepthAliases) {
   types::Vector<types::Vector<types::Int64>> rows;
-  const auto err = parse<yaml::Reader<2>>(rows, "[&a [1], *a]");
+  const auto err =
+      hosq::detail::parse_value<yaml::Reader<2>>(rows, "[&a [1], *a]");
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(rows.value(), (std::vector<std::vector<std::int64_t>>{{1}, {1}}));
   yaml::Reader<2> reader;
@@ -550,11 +553,12 @@ TEST(YamlReader, ExplicitKeysPreserveSiblingIndentation) {
   types::Vector<
       Elem<scan::object | decode::to<Row> | store::assign, encode::value>>
       rows;
-  const auto err = parse<yaml::Reader<>>(rows,
-                                         "- ? missing\n"
-                                         "  # no value for missing\n"
-                                         "  ? 'present'\n"
-                                         "  : 42\n");
+  const auto err =
+      hosq::detail::parse_value<yaml::Reader<>>(rows,
+                                                "- ? missing\n"
+                                                "  # no value for missing\n"
+                                                "  ? 'present'\n"
+                                                "  : 42\n");
   ASSERT_FALSE(err) << err.detail;
   ASSERT_EQ(rows.value().size(), 1U);
   EXPECT_EQ(*rows.value()[0].missing, nullptr);
@@ -565,14 +569,15 @@ TEST(YamlReader, ReadsBlockCollectionKeysIntoTypedMappings) {
   using List = types::Vector<types::OwnedString>;
   using Row = types::Mapping<List, List>;
   types::Vector<Row> rows;
-  const auto err = parse<yaml::Reader<>>(rows,
-                                         "- &outer\n"
-                                         "  &key [&leaf a, *leaf]: *key\n"
-                                         "  [b]: [*leaf]\n"
-                                         "  ?\n"
-                                         "  - c\n"
-                                         "  : [d]\n"
-                                         "- *outer\n");
+  const auto err =
+      hosq::detail::parse_value<yaml::Reader<>>(rows,
+                                                "- &outer\n"
+                                                "  &key [&leaf a, *leaf]: *key\n"
+                                                "  [b]: [*leaf]\n"
+                                                "  ?\n"
+                                                "  - c\n"
+                                                "  : [d]\n"
+                                                "- *outer\n");
   ASSERT_FALSE(err) << err.detail;
   ASSERT_EQ(rows.value().size(), 2U);
   for (const auto& row : rows.value()) {
@@ -610,7 +615,7 @@ TEST(YamlReader, DistinguishesCollectionKeysFromStandaloneNodes) {
 
 TEST(YamlReader, EmptyExplicitKeyAtEndOfInput) {
   types::Mapping<types::Null, types::Null> mapping;
-  ASSERT_FALSE(parse<yaml::Reader<>>(mapping, "?"));
+  ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(mapping, "?"));
   EXPECT_EQ(mapping.value().size(), 1U);
 }
 
@@ -631,7 +636,7 @@ TEST(YamlReader, BlockScalarsLiteralAndFolded) {
       "  hello\n"
       "  world\n";
   BlockDoc doc;
-  const auto err = decode_document_into<yaml::Reader<>>(doc, input);
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(doc, input);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*doc.lit, "line1\nline2\n");
   EXPECT_EQ(*doc.strip, "no_newline");
@@ -647,7 +652,7 @@ TEST(YamlReader, NumericLinesRespectFoldingAndRoundToEven) {
     hosq::Field<"suffix", types::OwnedString> suffix;
   } doc;
 
-  const auto err = parse<yaml::Reader<>>(
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(
       doc,
       "halfway: 1.00000000000000011102230246251565404236316680908203125\n"
       "negative_zero: -0.0\n"
@@ -671,7 +676,7 @@ TEST(YamlReader, FoldsScalarContinuationsWithoutConsumingSiblings) {
   };
 
   Doc doc;
-  const auto err = parse<yaml::Reader<>>(
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(
       doc,
       "plain: false\r\n  alarm\r\n\r\n  again # comment\r\n"
       "quoted: &q \"a\\ \t\r\n  b\\\r\n  c\"\r\n"
@@ -686,13 +691,14 @@ TEST(YamlReader, FoldsScalarContinuationsWithoutConsumingSiblings) {
 
 TEST(YamlReader, BlockScalarIndentationAndChomping) {
   types::Vector<types::OwnedString> values;
-  const auto err = parse<yaml::Reader<>>(
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(
       values, "- |2-\n    a\n  b\n- >+2\n  a\n  b\n\n- |+\n   ");
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(values.value(),
             (std::vector<std::string>{"  a\nb", "a b\n\n", "\n"}));
   types::OwnedString root;
-  ASSERT_FALSE(parse<yaml::Reader<>>(root, "--- |\na\nb\n...\n"));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<yaml::Reader<>>(root, "--- |\na\nb\n...\n"));
   EXPECT_EQ(root.value(), "a\nb\n");
   for (const auto input :
        {"x: |\n\t\ny: 1", "x: |02\n  text", "x: |-+\n  text"}) {
@@ -717,7 +723,7 @@ TEST(YamlReader, DirectiveWarningsAreDocumentScoped) {
     hosq::Field<"enabled", types::Null> enabled;
   } options;
 
-  ASSERT_FALSE(parse<yaml::Reader<>>(options, input));
+  ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(options, input));
   EXPECT_EQ(*options.enabled, nullptr);
   reader.reset(state, "%YAML 01.02\n--- null");
   ASSERT_FALSE(state.failure);
@@ -742,7 +748,7 @@ TEST(YamlReader, BlockScalarBreaksAndIndentedLines) {
       "literal: |+\r\n\r\n  a\r\n   \r\n  b\r\n\r\n"
       "folded: >-\n  a\n  b\n\n  c\n    indented\n  d\n\n";
   Text doc;
-  const auto err = decode_document_into<yaml::Reader<>>(doc, input);
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(doc, input);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*doc.literal, "\na\n \nb\n\n");
   EXPECT_EQ(*doc.folded, "a b\nc\n  indented\nd");
@@ -758,11 +764,11 @@ TEST(YamlReader, CompactSequenceOfMappingsAndProjectionSkip) {
       "  ignored: 12345\n"
       "  id: 2\n";
   Elem<scan::array |
-           decode::collect<scan::object | decode::to<ProjectedRecord>> |
+           decode::detail::collect<scan::object | decode::to<ProjectedRecord>> |
            store::assign,
        noop_encoder>
       rows;
-  const auto err = decode_document_into<yaml::Reader<>>(rows, input);
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(rows, input);
   ASSERT_FALSE(err) << err.detail;
   ASSERT_EQ(rows.value().size(), 2U);
   EXPECT_EQ(*rows.value()[0].id, 1U);
@@ -804,7 +810,7 @@ TEST(YamlWriter, RoundTripsStructuredRecordsAndEmptyContainers) {
   types::Vector<
       Elem<scan::object | decode::to<YamlRecord> | store::assign, encode::value>>
       dst;
-  const auto err = decode_document_into<yaml::Reader<>>(dst, out);
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(dst, out);
   ASSERT_FALSE(err) << err.detail << "\nYAML:\n" << out;
   ASSERT_EQ(dst.value().size(), 2U);
   EXPECT_EQ(*dst.value()[0].id, 101U);
@@ -1203,7 +1209,7 @@ TEST(YamlWriter, ShortQuotedStringsMatchBoundedWriter) {
   ASSERT_FALSE(dump(values, reference_writer));
   EXPECT_EQ(fast, reference);
   types::Vector<types::OwnedString> decoded;
-  ASSERT_FALSE(decode_document_into<yaml::Reader<>>(decoded, fast));
+  ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(decoded, fast));
   EXPECT_EQ(decoded.value(), samples);
 
   for (const std::size_t n : {0, 7, 8, 15, 62}) {
@@ -1266,7 +1272,7 @@ TEST(YamlWriter, NonFiniteFloatsAndSpecialKeys) {
   ASSERT_FALSE(dump(src, writer));
 
   SpecialDoc dst;
-  const auto err = decode_document_into<yaml::Reader<>>(dst, out);
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(dst, out);
   ASSERT_FALSE(err) << err.detail << "\nYAML:\n" << out;
   EXPECT_TRUE(std::isinf(*dst.pos_inf) && *dst.pos_inf > 0);
   EXPECT_TRUE(std::isinf(*dst.neg_inf) && *dst.neg_inf < 0);
@@ -1280,15 +1286,16 @@ TEST(YamlReader, RejectsMalformedInputsAndDepthLimit) {
   };
 
   Tiny t;
-  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(t, ""));
-  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(t, "\xff\xfe"));
-  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(t, "a: \"unterminated"));
-  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(t, "\ta: 1\n"));
-  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(t, "{a: 1"));
-  EXPECT_TRUE(decode_document_into<yaml::Reader<>>(t, "a: 1\n...\nextra: 2\n"));
+  EXPECT_TRUE(hosq::detail::parse_value<yaml::Reader<>>(t, ""));
+  EXPECT_TRUE(hosq::detail::parse_value<yaml::Reader<>>(t, "\xff\xfe"));
+  EXPECT_TRUE(hosq::detail::parse_value<yaml::Reader<>>(t, "a: \"unterminated"));
+  EXPECT_TRUE(hosq::detail::parse_value<yaml::Reader<>>(t, "\ta: 1\n"));
+  EXPECT_TRUE(hosq::detail::parse_value<yaml::Reader<>>(t, "{a: 1"));
+  EXPECT_TRUE(
+      hosq::detail::parse_value<yaml::Reader<>>(t, "a: 1\n...\nextra: 2\n"));
 
   Elem<decode::skip, noop_encoder> any;
-  EXPECT_TRUE(decode_document_into<yaml::Reader<2>>(any, "[[[1]]]"));
+  EXPECT_TRUE(hosq::detail::parse_value<yaml::Reader<2>>(any, "[[[1]]]"));
 }
 
 TEST(YamlReader, BorrowedStringViewRequiresCallerInputBacking) {
@@ -1301,7 +1308,7 @@ TEST(YamlReader, BorrowedStringViewRequiresCallerInputBacking) {
   // Plain unescaped scalar borrows directly from caller's input buffer.
   const std::string plain_input = "name: alice\n";
   Borrowed plain;
-  const auto ok = decode_document_into<yaml::Reader<>>(plain, plain_input);
+  const auto ok = hosq::detail::parse_value<yaml::Reader<>>(plain, plain_input);
   ASSERT_FALSE(ok) << ok.detail;
   EXPECT_EQ(*plain.name, "alice");
   EXPECT_GE(plain.name->data(), plain_input.data());
@@ -1311,8 +1318,8 @@ TEST(YamlReader, BorrowedStringViewRequiresCallerInputBacking) {
   // Escaped or folded strings live in reader state's temporary pool and must
   // not escape as dangling string_views; owned types::OwnedString handles them.
   Borrowed escaped;
-  const auto esc_err =
-      decode_document_into<yaml::Reader<>>(escaped, "name: \"hello\\nworld\"\n");
+  const auto esc_err = hosq::detail::parse_value<yaml::Reader<>>(
+      escaped, "name: \"hello\\nworld\"\n");
   EXPECT_EQ(esc_err.code, ErrorCode::unsupported_type);
 
   // decode::string_source borrows the raw slice inside caller's input buffer
@@ -1326,7 +1333,7 @@ TEST(YamlReader, BorrowedStringViewRequiresCallerInputBacking) {
 
   const std::string esc_input = "name: \"hello\\nworld\"\n";
   BorrowedSource src;
-  const auto src_err = decode_document_into<yaml::Reader<>>(src, esc_input);
+  const auto src_err = hosq::detail::parse_value<yaml::Reader<>>(src, esc_input);
   ASSERT_FALSE(src_err) << src_err.detail;
   EXPECT_EQ(*src.name, "\"hello\\nworld\"");
   EXPECT_GE(src.name->data(), esc_input.data());
@@ -1338,12 +1345,12 @@ TEST(YamlReader, BorrowedStringViewRequiresCallerInputBacking) {
   };
 
   OwnedDoc owned;
-  ASSERT_FALSE(decode_document_into<yaml::Reader<>>(owned, esc_input));
+  ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(owned, esc_input));
   EXPECT_EQ(*owned.name, "hello\nworld");
 
   Borrowed block;
-  const auto blk_err =
-      decode_document_into<yaml::Reader<>>(block, "name: |\n  line1\n  line2\n");
+  const auto blk_err = hosq::detail::parse_value<yaml::Reader<>>(
+      block, "name: |\n  line1\n  line2\n");
   EXPECT_EQ(blk_err.code, ErrorCode::unsupported_type);
 
   // Constant schema keys still match decoded escaped keys via match_const_key.
@@ -1353,7 +1360,7 @@ TEST(YamlReader, BorrowedStringViewRequiresCallerInputBacking) {
 
   EscapedKeyDoc kd;
   const auto kd_err =
-      decode_document_into<yaml::Reader<>>(kd, "\"a\\nb\": 42\n");
+      hosq::detail::parse_value<yaml::Reader<>>(kd, "\"a\\nb\": 42\n");
   ASSERT_FALSE(kd_err) << kd_err.detail;
   EXPECT_EQ(*kd.val, 42);
 }
@@ -1374,7 +1381,7 @@ TEST(YamlReader, ErrorPathReportsTailOverflowOnWideDocument) {
     input += "k" + std::to_string(i) + ": " + (i == 255 ? "999" : "1") + "\n";
   }
   types::Mapping<types::OwnedString, types::Uint8> doc;
-  const auto err = decode_document_into<yaml::Reader<>>(doc, input);
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(doc, input);
   ASSERT_TRUE(err);
   ASSERT_EQ(err.path.size(), 1U);
   EXPECT_EQ(err.path[0].name, "k255");
@@ -1389,7 +1396,7 @@ TEST(YamlReader, StripsUtf8BomAndRejectsRawControlCharacters) {
   const std::string bom_input =
       "\xEF\xBB\xBF"
       "port: 80\n";
-  const auto err = decode_document_into<yaml::Reader<>>(cfg, bom_input);
+  const auto err = hosq::detail::parse_value<yaml::Reader<>>(cfg, bom_input);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*cfg.port, 80U);
 
@@ -1402,7 +1409,8 @@ TEST(YamlReader, StripsUtf8BomAndRejectsRawControlCharacters) {
       "val: a\x01"
       "b\n",
       9);
-  const auto ctrl_err = decode_document_into<yaml::Reader<>>(bad, ctrl_input);
+  const auto ctrl_err =
+      hosq::detail::parse_value<yaml::Reader<>>(bad, ctrl_input);
   EXPECT_EQ(ctrl_err.code, ErrorCode::invalid_token);
 }
 

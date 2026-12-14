@@ -95,7 +95,7 @@ TEST(GenericDom, ScanObjectDecodeDomAndDownstreamDecode) {
       R"({"kind":"user","payload":{"id":42,"name":"alice","tags":["a","b"]}})";
 
   EnvelopeWithObjectDom env;
-  const auto err = decode_into<json::FastReader<>>(env, input);
+  const auto err = hosq::detail::decode_into<json::FastReader<>>(env, input);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*env.kind, "user");
   ASSERT_TRUE((*env.payload).is<Object>());
@@ -108,7 +108,7 @@ TEST(GenericDom, ScanObjectDecodeDomAndDownstreamDecode) {
 
   // Downstream typed decode from captured hosq::Dom via DomReader.
   TypedPayload typed;
-  const auto dom_err = decode_into<DomReader>(typed, *env.payload);
+  const auto dom_err = hosq::detail::decode_into<DomReader>(typed, *env.payload);
   ASSERT_FALSE(dom_err) << dom_err.detail;
   EXPECT_EQ(*typed.id, 42);
   EXPECT_EQ(*typed.name, "alice");
@@ -120,7 +120,7 @@ TEST(GenericDom, ScanObjectDecodeDomAndDownstreamDecode) {
 TEST(GenericDom, ScanObjectDecodeDomFeedsDownstreamPipelineStep) {
   constexpr std::string_view input = R"({"meta":{"title":"hello","n":1}})";
   EnvelopeWithTransform env;
-  const auto err = decode_into<json::FastReader<>>(env, input);
+  const auto err = hosq::detail::decode_into<json::FastReader<>>(env, input);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*env.title, "hello");
 }
@@ -128,19 +128,20 @@ TEST(GenericDom, ScanObjectDecodeDomFeedsDownstreamPipelineStep) {
 TEST(GenericDom, ScanTypeChecksRejectMismatchedKinds) {
   {
     EnvelopeWithObjectDom env;
-    const auto err =
-        decode_into<json::FastReader<>>(env, R"({"kind":"x","payload":[1,2]})");
+    const auto err = hosq::detail::decode_into<json::FastReader<>>(
+        env, R"({"kind":"x","payload":[1,2]})");
     EXPECT_EQ(err.code, ErrorCode::type_mismatch);
   }
   {
     EnvelopeWithArrayDom env;
-    const auto err =
-        decode_into<json::FastReader<>>(env, R"({"items":{"a":1}})");
+    const auto err = hosq::detail::decode_into<json::FastReader<>>(
+        env, R"({"items":{"a":1}})");
     EXPECT_EQ(err.code, ErrorCode::type_mismatch);
   }
   {
     EnvelopeWithScalarDom env;
-    const auto err = decode_into<json::FastReader<>>(env, R"({"value":[1]})");
+    const auto err =
+        hosq::detail::decode_into<json::FastReader<>>(env, R"({"value":[1]})");
     EXPECT_EQ(err.code, ErrorCode::type_mismatch);
   }
 }
@@ -148,7 +149,7 @@ TEST(GenericDom, ScanTypeChecksRejectMismatchedKinds) {
 TEST(GenericDom, ScanArrayAndScalarCapture) {
   {
     EnvelopeWithArrayDom env;
-    const auto err = decode_into<json::SimpleReader>(
+    const auto err = hosq::detail::decode_into<json::SimpleReader>(
         env, R"({"items":[1,true,"hi",null,3.5]})");
     ASSERT_FALSE(err) << err.detail;
     const auto& arr = *env.items;
@@ -181,8 +182,8 @@ TEST(GenericDom, ScanArrayAndScalarCapture) {
   }
   {
     EnvelopeWithScalarDom env;
-    const auto err =
-        decode_into<json::FastReader<>>(env, R"({"value":"line1\nline2"})");
+    const auto err = hosq::detail::decode_into<json::FastReader<>>(
+        env, R"({"value":"line1\nline2"})");
     ASSERT_FALSE(err) << err.detail;
     EXPECT_EQ((*env.value).as<String>(), "line1\nline2");
   }
@@ -195,11 +196,12 @@ void expect_cross_format_roundtrip(const Dom& original) {
 
   std::string encoded;
   Writer writer(encoded);
-  Encoder<Writer> enc(writer);
+  hosq::detail::Encoder<Writer> enc(writer);
   ASSERT_TRUE(enc.encode(out_elem)) << writer.error().detail;
 
   Elem<decode::dom | store::assign, encode::value> in_elem;
-  const auto dec_err = decode_into<Reader>(in_elem, std::string_view(encoded));
+  const auto dec_err =
+      hosq::detail::decode_into<Reader>(in_elem, std::string_view(encoded));
   ASSERT_FALSE(dec_err) << dec_err.detail;
   EXPECT_EQ(in_elem.value(), original);
 }
@@ -209,7 +211,8 @@ TEST(GenericDom, CrossFormatRoundTripAcrossAllSevenFormats) {
       R"({"flag":true,"neg":-7,"pos":42,"real":2.5,"text":"hello\nworld","nums":[1,2,3],"nested":{"ok":false}})";
 
   Elem<decode::dom | store::assign, encode::value> root;
-  const auto err = decode_into<json::FastReader<>>(root, json_input);
+  const auto err =
+      hosq::detail::decode_into<json::FastReader<>>(root, json_input);
   ASSERT_FALSE(err) << err.detail;
   ASSERT_TRUE(root.value().is<Object>());
 
@@ -241,12 +244,12 @@ TEST(GenericDom, PreservesExtendedTypesAndBinary) {
 
     std::string wire;
     msgpack::Writer<> writer(wire);
-    Encoder<msgpack::Writer<>> enc(writer);
+    hosq::detail::Encoder<msgpack::Writer<>> enc(writer);
     ASSERT_TRUE(enc.encode(src)) << writer.error().detail;
 
     Elem<decode::dom | store::assign, encode::dom> dom_elem;
-    ASSERT_FALSE(
-        decode_into<msgpack::Reader<>>(dom_elem, std::string_view(wire)));
+    ASSERT_FALSE(hosq::detail::decode_into<msgpack::Reader<>>(
+        dom_elem, std::string_view(wire)));
 
     const auto& d = dom_elem.value();
     ASSERT_TRUE(d.is<Object>());
@@ -256,7 +259,7 @@ TEST(GenericDom, PreservesExtendedTypesAndBinary) {
 
     // Replay back to typed MsgPackDoc via DomReader.
     MsgPackDoc dst;
-    ASSERT_FALSE(decode_into<DomReader>(dst, d));
+    ASSERT_FALSE(hosq::detail::decode_into<DomReader>(dst, d));
     EXPECT_EQ(*dst.bin, *src.bin);
     EXPECT_EQ(*dst.ts, *src.ts);
     EXPECT_EQ(*dst.ext, *src.ext);
@@ -270,7 +273,8 @@ TEST(GenericDom, PreservesExtendedTypesAndBinary) {
         "dt = 2026-12-07T12:34:56\n"
         "odt = 2026-12-07T12:34:56+09:00\n";
     Elem<decode::dom | store::assign, encode::dom> dom_elem;
-    const auto err = decode_into<toml::Reader<>>(dom_elem, toml_input);
+    const auto err =
+        hosq::detail::decode_into<toml::Reader<>>(dom_elem, toml_input);
     ASSERT_FALSE(err) << err.detail;
     const auto& d = dom_elem.value();
     EXPECT_TRUE(d["d"].is<LocalDate>());
@@ -280,12 +284,12 @@ TEST(GenericDom, PreservesExtendedTypesAndBinary) {
 
     std::string reencoded;
     toml::Writer<> writer(reencoded);
-    Encoder<toml::Writer<>> enc(writer);
+    hosq::detail::Encoder<toml::Writer<>> enc(writer);
     ASSERT_TRUE(enc.encode(dom_elem)) << writer.error().detail;
 
     Elem<decode::dom | store::assign, encode::dom> dom_elem2;
-    ASSERT_FALSE(
-        decode_into<toml::Reader<>>(dom_elem2, std::string_view(reencoded)));
+    ASSERT_FALSE(hosq::detail::decode_into<toml::Reader<>>(
+        dom_elem2, std::string_view(reencoded)));
     EXPECT_EQ(dom_elem2.value(), d);
   }
 }
@@ -293,14 +297,15 @@ TEST(GenericDom, PreservesExtendedTypesAndBinary) {
 TEST(GenericDom, DepthLimitAndEmptyDomErrors) {
   {
     Elem<decode::dom_with_depth<2> | store::assign, encode::dom> elem;
-    const auto err = decode_into<json::FastReader<>>(elem, R"([[[1]]])");
+    const auto err =
+        hosq::detail::decode_into<json::FastReader<>>(elem, R"([[[1]]])");
     EXPECT_EQ(err.code, ErrorCode::depth_limit_exceeded);
   }
   {
     Elem<decode::dom | store::assign, encode::dom> elem;
     std::string out;
     json::Writer<> writer(out);
-    Encoder<json::Writer<>> enc(writer);
+    hosq::detail::Encoder<json::Writer<>> enc(writer);
     EXPECT_FALSE(enc.encode(elem));
     EXPECT_EQ(writer.error().code, ErrorCode::invalid_state);
   }
@@ -311,7 +316,7 @@ TEST(GenericDom, OperatorBracketChainingAndMissingLookups) {
       R"({"users":[{"id":1,"name":"alice","tags":["dev"]},{"id":2,"name":"bob","tags":["qa","ops"]}],"nil":null})";
 
   Elem<decode::dom | store::assign, encode::dom> root;
-  ASSERT_FALSE(decode_into<json::FastReader<>>(root, input));
+  ASSERT_FALSE(hosq::detail::decode_into<json::FastReader<>>(root, input));
   const Dom& dom = root.value();
 
   EXPECT_EQ(dom["users"][0]["name"].as<String>(), "alice");
@@ -343,7 +348,7 @@ TEST(GenericDom, ArrayViewAndObjectViewIterationAndPositionalAccess) {
       R"({"arr":[10,20,30],"empty_arr":[],"obj":{"first":1,"second":"two","third":[true,false]},"empty_obj":{}})";
 
   Elem<decode::dom | store::assign, encode::dom> root;
-  ASSERT_FALSE(decode_into<json::FastReader<>>(root, input));
+  ASSERT_FALSE(hosq::detail::decode_into<json::FastReader<>>(root, input));
   const DomView v = root.value();
 
   const auto arr = v["arr"].as<Array>();
@@ -410,14 +415,14 @@ TEST(GenericDom, SubDomViewReplayAndReencode) {
       R"({"wrap":{"payload":{"id":99,"name":"carol","tags":["x","y"]}}})";
 
   Elem<decode::dom | store::assign, encode::dom> root;
-  ASSERT_FALSE(decode_into<json::FastReader<>>(root, input));
+  ASSERT_FALSE(hosq::detail::decode_into<json::FastReader<>>(root, input));
 
   const DomView sub = root.value()["wrap"]["payload"];
   ASSERT_TRUE(sub.is<Object>());
 
   // Decode directly from a subDOM DomView via DomReader.
   TypedPayload typed;
-  const auto dom_err = decode_into<DomReader>(typed, sub);
+  const auto dom_err = hosq::detail::decode_into<DomReader>(typed, sub);
   ASSERT_FALSE(dom_err) << dom_err.detail;
   EXPECT_EQ(*typed.id, 99);
   EXPECT_EQ(*typed.name, "carol");
@@ -497,8 +502,8 @@ TEST(GenericDom, NestedJsonArraysRetainSiblingAndAppendLinks) {
   input += R"(2],3],4], {"items":[[],[5]]},6])";
   Dom fast;
   Dom reference;
-  ASSERT_FALSE(hosq::parse<json::FastReader<>>(fast, input));
-  ASSERT_FALSE(hosq::parse<json::SimpleReader>(reference, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(fast, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(reference, input));
   ASSERT_EQ(fast, reference);
   fast[0].push_back(7);
   fast[1][1][1].push_back(8);
@@ -515,7 +520,7 @@ TEST(GenericDom, JsonWriterCopiesLongPlainKeysAndValuesAtBlockBoundaries) {
     for (int i = 0; i < size; ++i) text += static_cast<char>('a' + i % 23);
     const auto wire = "{\"" + text + "\":\"" + text + R"(","end":42})";
     Dom dom;
-    ASSERT_FALSE(parse<json::Reader<>>(dom, wire));
+    ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(dom, wire));
     std::string out;
     ASSERT_FALSE(dump<json::Writer<>>(dom, out));
     EXPECT_EQ(out, wire) << size;
@@ -524,7 +529,7 @@ TEST(GenericDom, JsonWriterCopiesLongPlainKeysAndValuesAtBlockBoundaries) {
 
 TEST(GenericDom, JsonWriterFollowsEditedIntegerArrayLinks) {
   Dom dom;
-  ASSERT_FALSE(parse<json::Reader<>>(
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(
       dom, "[-9223372036854775808,-1000000000000000000,0,1,2,3,4,5,6,7,8]"));
   ASSERT_TRUE(dom.erase(3));
   dom.push_back("tail");
@@ -538,10 +543,12 @@ TEST(GenericDom, JsonWriterFollowsEditedIntegerArrayLinks) {
 TEST(GenericDom, JsonArrayDelimitersAndDepth) {
   for (const auto* input : {"[[1],]", "[[1,]]", "[[,]]", "[[] []]", "[[1]"}) {
     Dom dom;
-    EXPECT_TRUE(hosq::parse<json::FastReader<>>(dom, input)) << input;
+    EXPECT_TRUE(hosq::detail::parse_value<json::FastReader<>>(dom, input))
+        << input;
   }
   Elem<decode::dom_with_depth<3> | store::assign, encode::dom> elem;
-  ASSERT_FALSE(decode_into<json::FastReader<>>(elem, "[[[]],[[1]],[]]"));
+  ASSERT_FALSE(
+      hosq::detail::decode_into<json::FastReader<>>(elem, "[[[]],[[1]],[]]"));
 }
 
 TEST(GenericDom, JsonIntegerAccumulationBoundaries) {
@@ -551,7 +558,7 @@ TEST(GenericDom, JsonIntegerAccumulationBoundaries) {
       "18446744073709551616e0,123456789012345678901234567890e0,"
       "1000000000000000000e-18]";
   Dom dom;
-  ASSERT_FALSE(hosq::parse<json::FastReader<>>(dom, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(dom, input));
   EXPECT_EQ(dom[0].as<Int64>(), INT64_MIN);
   EXPECT_EQ(dom[1].as<Int64>(), INT64_MAX);
   EXPECT_EQ(dom[2].as<Uint64>(), 9223372036854775808ULL);
@@ -568,11 +575,13 @@ TEST(GenericDom, SignedIntegerBlocksKeepTheirBoundaries) {
       "[-0,0,-1,-123456,-1234567,-12345678,-12345678901234,"
       "-123456789012345,-1234567890123456,-9223372036854775808]";
   Dom expected;
-  ASSERT_FALSE(parse<json::SimpleReader>(expected, values));
+  ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(expected, values));
   for (const bool borrowed : {false, true}) {
     auto read = [borrowed](Dom& doc, std::string& bytes) -> Error {
-      return borrowed ? parse<json::Reader<>>(doc, bytes.data(), bytes.size())
-                      : parse<json::Reader<>>(doc, std::string_view(bytes));
+      return borrowed ? hosq::detail::parse_value<json::Reader<>>(
+                            doc, bytes.data(), bytes.size())
+                      : hosq::detail::parse_value<json::Reader<>>(
+                            doc, std::string_view(bytes));
     };
     auto input = values;
     Dom actual;
@@ -665,7 +674,7 @@ TEST(GenericDom, JsonMixedNumericArraysResumeAfterTypeChange) {
       R"([9,8,7,6,{"x":5}],[1,2,3,4,56],[0,1,2,3,-4],)"
       R"([12345,123456,12345678901234,-1234567890123456789]])";
   Dom dom;
-  ASSERT_FALSE(hosq::parse<json::FastReader<>>(dom, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(dom, input));
   std::string out;
   ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(dom, out));
   EXPECT_EQ(out, input);
@@ -677,7 +686,8 @@ TEST(GenericDom, JsonMixedNumericArraysResumeAfterTypeChange) {
        {"[1,]", "[1,02]", "[[0],]", "[1, 2,,3]", "[0,1,2,3,]", "[0,1,2,3,",
         "[0,1,2,:,4]", "[0,1,/,3,4]", "[0,1,2,3,04]"}) {
     Dom rejected;
-    EXPECT_TRUE(hosq::parse<json::FastReader<>>(rejected, invalid));
+    EXPECT_TRUE(
+        hosq::detail::parse_value<json::FastReader<>>(rejected, invalid));
   }
 }
 
@@ -695,9 +705,9 @@ TEST(GenericDom, JsonFractionLengthsAndArrayBoundaries) {
   Numbers typed;
   Numbers reference;
   Dom dom;
-  ASSERT_FALSE(hosq::parse<json::SimpleReader>(reference, input));
-  ASSERT_FALSE(hosq::parse<json::FastReader<>>(typed, input));
-  ASSERT_FALSE(hosq::parse<json::FastReader<>>(dom, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(reference, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(typed, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(dom, input));
   ASSERT_EQ(*typed.rows, *reference.rows);
   for (std::size_t i = 0; i < reference.rows->size(); ++i) {
     const auto& row = (*reference.rows)[i];
@@ -714,26 +724,25 @@ TEST(GenericDom, CompactStringBoundariesAndFreshParseFailures) {
     for (const auto* suffix : {"\"}", "\\n\"}", "日本語\"}"}) {
       Dom doc, reference;
       const auto input = prefix + suffix;
-      ASSERT_FALSE(parse<json::Reader<>>(doc, input));
-      ASSERT_FALSE(parse<json::SimpleReader>(reference, input));
+      ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, input));
+      ASSERT_FALSE(
+          hosq::detail::parse_value<json::SimpleReader>(reference, input));
       EXPECT_EQ(doc, reference);
     }
     for (const auto& input :
          {prefix, prefix + "\x80\"}", prefix + "\",\"" + key + "\":0}"}) {
       Dom fresh, existing{16};
-      ASSERT_FALSE(parse<json::Reader<>>(existing, "[42]"));
-      const auto error =
-          parse<json::Reader<json::enable<json::check_duplication>>>(fresh,
-                                                                     input);
-      const auto staged =
-          parse<json::Reader<json::enable<json::check_duplication>>>(existing,
-                                                                     input);
+      ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(existing, "[42]"));
+      const auto error = hosq::detail::parse_value<
+          json::Reader<json::enable<json::check_duplication>>>(fresh, input);
+      const auto staged = hosq::detail::parse_value<
+          json::Reader<json::enable<json::check_duplication>>>(existing, input);
       ASSERT_TRUE(error);
       EXPECT_EQ(error.code, staged.code);
       EXPECT_EQ(error.offset, staged.offset);
       EXPECT_TRUE(fresh.empty());
       EXPECT_EQ(existing.view()[0], 42);
-      ASSERT_FALSE(parse<json::Reader<>>(fresh, "[0]"));
+      ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(fresh, "[0]"));
     }
   }
 }
@@ -746,10 +755,11 @@ TEST(GenericDom, RepeatedIntegerFieldsWithMixedIndentation) {
          {"0", "7", "10", "-1", "1.25", "2e3", "01", "9x", ""}) {
       auto input = prefix + number + ",\"v\":3}]";
       Dom doc, borrowed, reference;
-      const auto error = parse<json::SimpleReader>(reference, input);
-      const auto owned = parse<json::Reader<>>(doc, input);
-      const auto in_place =
-          parse<json::Reader<>>(borrowed, input.data(), input.size());
+      const auto error =
+          hosq::detail::parse_value<json::SimpleReader>(reference, input);
+      const auto owned = hosq::detail::parse_value<json::Reader<>>(doc, input);
+      const auto in_place = hosq::detail::parse_value<json::Reader<>>(
+          borrowed, input.data(), input.size());
       ASSERT_EQ(owned.has_error(), error.has_error());
       ASSERT_EQ(in_place.has_error(), error.has_error());
       if (!error) {
@@ -770,15 +780,16 @@ TEST(GenericDom, RecurringJsonKeysKeepScalarAndDuplicateSemantics) {
   const auto input = prefix + R"({"names":4,"extra":[5],"name":"last"}]})";
   Dom reference;
   ASSERT_FALSE(
-      (hosq::parse<json::CheckedReader<json::SimpleReader>>(reference, input)));
+      (hosq::detail::parse_value<json::CheckedReader<json::SimpleReader>>(
+          reference, input)));
   for (const bool borrow : {false, true}) {
     std::string buffer(input);
     Dom doc;
     const auto parse = [borrow](Dom& target, std::string& bytes) -> Error {
-      return borrow ? hosq::parse<
+      return borrow ? hosq::detail::parse_value<
                           json::Reader<json::enable<json::check_duplication>>>(
                           target, bytes.data(), bytes.size())
-                    : hosq::parse<
+                    : hosq::detail::parse_value<
                           json::Reader<json::enable<json::check_duplication>>>(
                           target, std::string_view(bytes));
     };
@@ -808,13 +819,14 @@ TEST(GenericDom, RepeatedScalarRecordsCanChangeMidArray) {
   for (int i = 0; i < 100; ++i) input += row;
   input.back() = ']';
   Dom reference;
-  ASSERT_FALSE(hosq::parse<json::SimpleReader>(reference, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(reference, input));
   for (bool borrow : {false, true}) {
     std::string buffer(input);
     Dom doc;
-    const auto error =
-        borrow ? hosq::parse<json::Reader<>>(doc, buffer.data(), buffer.size())
-               : hosq::parse<json::Reader<>>(doc, std::string_view(buffer));
+    const auto error = borrow ? hosq::detail::parse_value<json::Reader<>>(
+                                    doc, buffer.data(), buffer.size())
+                              : hosq::detail::parse_value<json::Reader<>>(
+                                    doc, std::string_view(buffer));
     ASSERT_FALSE(error);
     EXPECT_EQ(doc, reference);
     EXPECT_EQ(doc[1300]["note"].as<String>(), "line\nend");
@@ -843,15 +855,18 @@ TEST(GenericDom, RepeatedConstantsStillCheckEveryValueAndDelimiter) {
     const auto value = start + row.rfind(':') + 1;
     for (const bool borrowed : {false, true}) {
       auto read = [borrowed](Dom& doc, std::string& bytes) -> Error {
-        return borrowed ? parse<json::Reader<>>(doc, bytes.data(), bytes.size())
-                        : parse<json::Reader<>>(doc, std::string_view(bytes));
+        return borrowed ? hosq::detail::parse_value<json::Reader<>>(
+                              doc, bytes.data(), bytes.size())
+                        : hosq::detail::parse_value<json::Reader<>>(
+                              doc, std::string_view(bytes));
       };
       for (auto suffix : {"", "0", "0.5"}) {
         auto bytes = input;
         bytes.insert(start + row.size() - 1, suffix);
         if (row == text) bytes.replace(start + row.find("ABC"), 3, "xyz");
         Dom expected, actual;
-        ASSERT_FALSE(parse<json::SimpleReader>(expected, bytes));
+        ASSERT_FALSE(
+            hosq::detail::parse_value<json::SimpleReader>(expected, bytes));
         ASSERT_FALSE(read(actual, bytes));
         EXPECT_EQ(actual, expected);
       }
@@ -880,8 +895,10 @@ TEST(GenericDom, RepeatedStringArraysValidateEachRowAndEditedSibling) {
   const auto offset = 80 * (row.size() + 1) + 1 + row.find("C003");
   for (const bool borrow : {false, true}) {
     auto parse_doc = [borrow](Dom& doc, std::string& wire) -> Error {
-      return borrow ? parse<json::Reader<>>(doc, wire.data(), wire.size())
-                    : parse<json::Reader<>>(doc, std::string_view(wire));
+      return borrow ? hosq::detail::parse_value<json::Reader<>>(doc, wire.data(),
+                                                                wire.size())
+                    : hosq::detail::parse_value<json::Reader<>>(
+                          doc, std::string_view(wire));
     };
     for (const auto value : {"C003", "東京", R"(x\ny)", R"(a","b)"}) {
       std::string wire = input;
@@ -896,7 +913,7 @@ TEST(GenericDom, RepeatedStringArraysValidateEachRowAndEditedSibling) {
       out.clear();
       ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
       Dom copy;
-      ASSERT_FALSE(parse<json::SimpleReader>(copy, out));
+      ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(copy, out));
       EXPECT_EQ(copy, doc);
     }
     for (char bad : {'"', '\x01', static_cast<char>(0x80)}) {
@@ -916,7 +933,7 @@ TEST(GenericDom, PredictedKeyOrderCanChangeAndDuplicate) {
   }
   auto input = wire + R"({"tag":"x","value":7,"other":0}])";
   Dom doc;
-  ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, input));
   EXPECT_EQ(doc[3000]["value"].as<Int64>(), 7);
   for (auto tail :
        {R"({"tag":1,"value":2,"tag":3}])", R"({"value":1,"value":2,"tag":3}])",
@@ -924,8 +941,9 @@ TEST(GenericDom, PredictedKeyOrderCanChangeAndDuplicate) {
     Dom invalid;
     auto bad = wire + tail;
     bad.append(64, ' ');
-    EXPECT_TRUE((parse<json::Reader<json::enable<json::check_duplication>>>(
-        invalid, bad)));
+    EXPECT_TRUE(
+        (hosq::detail::parse_value<
+            json::Reader<json::enable<json::check_duplication>>>(invalid, bad)));
   }
 }
 
@@ -953,15 +971,16 @@ TEST(GenericDom, PermutedScalarRecordsPreserveWireOrderAndRejectDuplicates) {
       R"({"id":123,"ok":false},{"new":[1,2]}])";
   Dom reference;
   ASSERT_FALSE(
-      (hosq::parse<json::CheckedReader<json::SimpleReader>>(reference, input)));
+      (hosq::detail::parse_value<json::CheckedReader<json::SimpleReader>>(
+          reference, input)));
   std::string expected;
   ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(reference, expected));
   for (bool borrow : {false, true}) {
     const auto parse = [borrow](Dom& doc, std::string& buffer) -> Error {
-      return borrow ? hosq::parse<
+      return borrow ? hosq::detail::parse_value<
                           json::Reader<json::enable<json::check_duplication>>>(
                           doc, buffer.data(), buffer.size())
-                    : hosq::parse<
+                    : hosq::detail::parse_value<
                           json::Reader<json::enable<json::check_duplication>>>(
                           doc, std::string_view(buffer));
     };
@@ -1003,13 +1022,14 @@ TEST(GenericDom, EightLongMemberKeysMatchSimpleReader) {
     }
     input.back() = ']';
     Dom expected;
-    ASSERT_FALSE(parse<json::SimpleReader>(expected, input));
+    ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(expected, input));
     for (bool borrowed : {false, true}) {
       auto buffer = input;
       Dom actual;
-      const auto error =
-          borrowed ? parse<json::Reader<>>(actual, buffer.data(), buffer.size())
-                   : parse<json::Reader<>>(actual, std::string_view(buffer));
+      const auto error = borrowed ? hosq::detail::parse_value<json::Reader<>>(
+                                        actual, buffer.data(), buffer.size())
+                                  : hosq::detail::parse_value<json::Reader<>>(
+                                        actual, std::string_view(buffer));
       ASSERT_FALSE(error);
       EXPECT_EQ(actual, expected);
     }
@@ -1025,11 +1045,12 @@ TEST(GenericDom, ChangingScalarRecordsKeepUnknownKeysAndRejectDuplicates) {
   }
   for (const bool borrowed : {false, true}) {
     auto read = [borrowed](Dom& doc, std::string& wire) -> Error {
-      return borrowed
-                 ? parse<json::Reader<json::enable<json::check_duplication>>>(
-                       doc, wire.data(), wire.size())
-                 : parse<json::Reader<json::enable<json::check_duplication>>>(
-                       doc, std::string_view(wire));
+      return borrowed ? hosq::detail::parse_value<
+                            json::Reader<json::enable<json::check_duplication>>>(
+                            doc, wire.data(), wire.size())
+                      : hosq::detail::parse_value<
+                            json::Reader<json::enable<json::check_duplication>>>(
+                            doc, std::string_view(wire));
     };
     auto wire = prefix + R"({"same1":2,"unknown":"a\nb","more":[1]}])";
     Dom doc;
@@ -1053,15 +1074,18 @@ TEST(GenericDom, LongStringRecordsKeepValidationAfterKeyReordering) {
                       R"({"v":[],"s":")" + text + R"("},)";
   for (bool borrow : {false, true}) {
     auto read = [borrow](Dom& doc, std::string& input) -> Error {
-      return borrow ? parse<json::Reader<json::enable<json::check_duplication>>>(
+      return borrow ? hosq::detail::parse_value<
+                          json::Reader<json::enable<json::check_duplication>>>(
                           doc, input.data(), input.size())
-                    : parse<json::Reader<json::enable<json::check_duplication>>>(
+                    : hosq::detail::parse_value<
+                          json::Reader<json::enable<json::check_duplication>>>(
                           doc, std::string_view(input));
     };
     auto input = prefix + R"({"s":"end","v":[3]}])";
     Dom doc, expected;
     ASSERT_FALSE(
-        (parse<json::CheckedReader<json::SimpleReader>>(expected, input)));
+        (hosq::detail::parse_value<json::CheckedReader<json::SimpleReader>>(
+            expected, input)));
     ASSERT_FALSE(read(doc, input));
     EXPECT_EQ(doc, expected);
     for (auto bad : {prefix + R"({"s":"x","s":"y"}])",
@@ -1089,13 +1113,14 @@ TEST(GenericDom, PermutedMixedRecordsConsumeValuesInWireOrder) {
     auto input = compact + varying + varying +
                  R"({"s":"end","v":[8.0],"id":4,"id_more":[7]}])";
     Dom expected, doc;
-    ASSERT_FALSE(parse<json::SimpleReader>(expected, input));
+    ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(expected, input));
     auto read = [borrowed](Dom& out, std::string& bytes) -> Error {
-      return borrowed
-                 ? parse<json::Reader<json::enable<json::check_duplication>>>(
-                       out, bytes.data(), bytes.size())
-                 : parse<json::Reader<json::enable<json::check_duplication>>>(
-                       out, std::string_view(bytes));
+      return borrowed ? hosq::detail::parse_value<
+                            json::Reader<json::enable<json::check_duplication>>>(
+                            out, bytes.data(), bytes.size())
+                      : hosq::detail::parse_value<
+                            json::Reader<json::enable<json::check_duplication>>>(
+                            out, std::string_view(bytes));
     };
     ASSERT_FALSE(read(doc, input));
     std::string actual, reference;
@@ -1117,13 +1142,14 @@ TEST(GenericDom, JsonShortDecimalArraysMatchScalarDecoding) {
       R"({"rows":[[-0.000000,999.999999],[-0.1],[0.01,12.123,123.1234,-45.12345],)"
       R"([1.2,2.3,3.4,4.5,5.6],[9.99,2e-8],[1.1, 2.2],[3.3,{"k":4}]],"tail":true})";
   Dom reference;
-  ASSERT_FALSE(hosq::parse<json::SimpleReader>(reference, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(reference, input));
   for (const bool borrow : {false, true}) {
     std::string buffer(input);
     Dom doc;
-    const auto error = borrow ? hosq::parse<json::FastReader<>>(
-                                    doc, buffer.data(), buffer.size())
-                              : hosq::parse<json::FastReader<>>(doc, input);
+    const auto error =
+        borrow ? hosq::detail::parse_value<json::FastReader<>>(
+                     doc, buffer.data(), buffer.size())
+               : hosq::detail::parse_value<json::FastReader<>>(doc, input);
     ASSERT_FALSE(error);
     EXPECT_EQ(doc, reference);
     const auto zero = doc["rows"][0][0].as<Double>();
@@ -1137,9 +1163,10 @@ TEST(GenericDom, JsonShortDecimalArraysMatchScalarDecoding) {
   for (std::string invalid : {"[[0.123456,]]", "[[1.23456,02.5],123456]",
                               "[[0.1,2.],123456]", "[[1.2,3.456789x],123456]"}) {
     Dom doc;
-    EXPECT_TRUE(
-        hosq::parse<json::FastReader<>>(doc, invalid.data(), invalid.size()));
-    EXPECT_TRUE(hosq::parse<json::FastReader<>>(doc, std::string_view(invalid)));
+    EXPECT_TRUE(hosq::detail::parse_value<json::FastReader<>>(
+        doc, invalid.data(), invalid.size()));
+    EXPECT_TRUE(hosq::detail::parse_value<json::FastReader<>>(
+        doc, std::string_view(invalid)));
   }
 }
 
@@ -1149,12 +1176,12 @@ TEST(GenericDom, RepeatedRecordsAndLongDecimalsKeepBinary64Precision) {
         R"([{"n":1.125},{"n":98765432101234.12345678}])",
         R"([{"n":null,"tags":[0]},{"n":12345678.125,"tags":[1]}])"}) {
     Dom expected;
-    ASSERT_FALSE(hosq::parse<json::SimpleReader>(expected, input));
+    ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(expected, input));
     Dom owned, borrowed;
     std::string buffer(input);
-    ASSERT_FALSE(hosq::parse<json::Reader<>>(owned, input));
-    ASSERT_FALSE(
-        hosq::parse<json::Reader<>>(borrowed, buffer.data(), buffer.size()));
+    ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(owned, input));
+    ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(
+        borrowed, buffer.data(), buffer.size()));
     EXPECT_EQ(owned, expected);
     EXPECT_EQ(borrowed, expected);
   }
@@ -1170,13 +1197,15 @@ TEST(GenericDom, CompactRowsResumeAfterLongDecimalsAndEscapedCodes) {
       R"({"a":["\nxy","ab\t","last"]}])";
   for (const auto& input : {rows, arrays}) {
     Dom reference;
-    ASSERT_FALSE(parse<json::SimpleReader>(reference, input));
+    ASSERT_FALSE(
+        hosq::detail::parse_value<json::SimpleReader>(reference, input));
     for (bool borrow : {false, true}) {
       auto wire = input;
       Dom actual;
-      const auto error =
-          borrow ? parse<json::Reader<>>(actual, wire.data(), wire.size())
-                 : parse<json::Reader<>>(actual, std::string_view(wire));
+      const auto error = borrow ? hosq::detail::parse_value<json::Reader<>>(
+                                      actual, wire.data(), wire.size())
+                                : hosq::detail::parse_value<json::Reader<>>(
+                                      actual, std::string_view(wire));
       ASSERT_FALSE(error) << error.detail;
       EXPECT_EQ(actual, reference);
     }
@@ -1195,13 +1224,15 @@ TEST(GenericDom, NestedScalarRowsShareWhitespaceAndFallbackRules) {
           R"({"id":"B002","v":1.2e+}]}])"}) {
       const auto input = prefix + tail;
       Dom expected;
-      const auto ref = parse<json::SimpleReader>(expected, input);
+      const auto ref =
+          hosq::detail::parse_value<json::SimpleReader>(expected, input);
       for (bool borrow : {false, true}) {
         auto wire = input;
         Dom actual;
-        const auto err =
-            borrow ? parse<json::Reader<>>(actual, wire.data(), wire.size())
-                   : parse<json::Reader<>>(actual, std::string_view(wire));
+        const auto err = borrow ? hosq::detail::parse_value<json::Reader<>>(
+                                      actual, wire.data(), wire.size())
+                                : hosq::detail::parse_value<json::Reader<>>(
+                                      actual, std::string_view(wire));
         ASSERT_EQ(err.code, ref.code) << input;
         if (ref) {
           EXPECT_EQ(err.offset, ref.offset);
@@ -1221,15 +1252,18 @@ TEST(GenericDom, RecordFallbackPreservesMalformedInputErrors) {
                             "bc\",\"more\"]}]"}) {
     Dom expected;
     const auto ref =
-        parse<json::CheckedReader<json::SimpleReader>>(expected, input);
+        hosq::detail::parse_value<json::CheckedReader<json::SimpleReader>>(
+            expected, input);
     ASSERT_TRUE(ref);
     for (bool borrow : {false, true}) {
       auto wire = input;
       auto actual = Dom::null();
       const auto error =
-          borrow ? parse<json::Reader<json::enable<json::check_duplication>>>(
+          borrow ? hosq::detail::parse_value<
+                       json::Reader<json::enable<json::check_duplication>>>(
                        actual, wire.data(), wire.size())
-                 : parse<json::Reader<json::enable<json::check_duplication>>>(
+                 : hosq::detail::parse_value<
+                       json::Reader<json::enable<json::check_duplication>>>(
                        actual, std::string_view(wire));
       ASSERT_TRUE(error);
       EXPECT_EQ(error.code, ref.code);
@@ -1244,7 +1278,7 @@ TEST(GenericDom, SparseInputEstimateStillAllowsDenseTails) {
   for (int i = 0; i < 33000; ++i) wire += ",0";
   wire += "]";
   Dom doc;
-  ASSERT_FALSE(parse<json::Reader<>>(doc, wire));
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, wire));
   ASSERT_EQ(doc.size(), 33001u);
   EXPECT_EQ(doc.view()[0], std::string(2048, 'x'));
   EXPECT_EQ(doc.view()[33000], 0);
@@ -1252,7 +1286,7 @@ TEST(GenericDom, SparseInputEstimateStillAllowsDenseTails) {
   ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
   EXPECT_EQ(out, wire);
   wire.back() = '}';
-  EXPECT_TRUE(parse<json::Reader<>>(doc, wire));
+  EXPECT_TRUE(hosq::detail::parse_value<json::Reader<>>(doc, wire));
   EXPECT_EQ(doc.size(), 33001u);
 }
 
@@ -1263,12 +1297,12 @@ TEST(GenericDom, ShortCodeWriterResumesAtEditedSiblings) {
     for (int i = 1; i < n; ++i) input += R"(,"B123")";
     input += "]";
     Dom doc;
-    ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+    ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, input));
     auto check = [&](const Dom& value) -> void {
       std::string out;
       ASSERT_FALSE(dump<Writer>(value, out));
       Dom copy;
-      ASSERT_FALSE(parse<json::SimpleReader>(copy, out));
+      ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(copy, out));
       EXPECT_EQ(copy, value);
     };
     std::string exact;
@@ -1283,7 +1317,7 @@ TEST(GenericDom, ShortCodeWriterResumesAtEditedSiblings) {
     check(doc);
   }
   Dom mixed;
-  ASSERT_FALSE(parse<json::Reader<>>(
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(
       mixed, R"([["AAAA","BBBB",0,["ABCD","EFGH","IJKL"]],"end"])"));
   std::string out;
   ASSERT_FALSE(dump<Writer>(mixed, out));
@@ -1328,8 +1362,9 @@ TEST(GenericDom, ChangingKeysKeepDuplicatesAndIntegerBoundariesChecked) {
         R"({"key1":123,"key\u0031":456}])", R"({"key1":123/,"key2":456}])"}) {
     const auto input = prefix + tail + std::string(32, ' ');
     Dom doc, reference;
-    const auto expected = parse<json::SimpleReader>(reference, input);
-    const auto actual = parse<json::Reader<>>(doc, input);
+    const auto expected =
+        hosq::detail::parse_value<json::SimpleReader>(reference, input);
+    const auto actual = hosq::detail::parse_value<json::Reader<>>(doc, input);
     ASSERT_EQ(bool(actual), bool(expected)) << tail;
     if (!expected) EXPECT_EQ(doc, reference);
   }
@@ -1346,14 +1381,16 @@ TEST(GenericDom, ChangingRowsCheckEveryDigitAndSeparator) {
   ASSERT_NE(pos, std::string::npos);
   for (bool borrow : {false, true}) {
     auto read = [borrow](Dom& doc, std::string& wire) -> Error {
-      return borrow ? parse<json::Reader<>>(doc, wire.data(), wire.size())
-                    : parse<json::Reader<>>(doc, wire);
+      return borrow ? hosq::detail::parse_value<json::Reader<>>(doc, wire.data(),
+                                                                wire.size())
+                    : hosq::detail::parse_value<json::Reader<>>(doc, wire);
     };
     for (auto token : {"1000", "9999", "1.25", "1e03", "-123", "123 "}) {
       auto wire = input;
       wire.replace(pos, 4, token);
       Dom doc, reference;
-      ASSERT_FALSE(parse<json::SimpleReader>(reference, wire));
+      ASSERT_FALSE(
+          hosq::detail::parse_value<json::SimpleReader>(reference, wire));
       ASSERT_FALSE(read(doc, wire));
       EXPECT_EQ(doc, reference);
     }
@@ -1372,7 +1409,7 @@ TEST(GenericDom, PlainStringCopiesRespectArenaAndOutputBounds) {
     const auto input = "{\"" + text + "\":[\"" + text + "\",\"" + text +
                        R"("],"tail":")" + text + "\"}";
     Dom doc;
-    ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+    ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, input));
     std::string out;
     ASSERT_FALSE(dump<json::Writer<>>(doc, out));
     EXPECT_EQ(out, input);
@@ -1380,7 +1417,7 @@ TEST(GenericDom, PlainStringCopiesRespectArenaAndOutputBounds) {
     ASSERT_FALSE(dump<json::Writer<>>(doc, out));
     ASSERT_TRUE(out.starts_with(input));
     Dom roundtrip;
-    ASSERT_FALSE(parse<json::SimpleReader>(
+    ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(
         roundtrip, std::string_view(out).substr(input.size())));
     EXPECT_EQ(roundtrip, doc);
   }
@@ -1398,10 +1435,12 @@ TEST(GenericDom, FlatStringMapsCheckSpansAndDuplicateKeys) {
   for (const bool borrowed : {false, true}) {
     const auto check = [&](std::string input) -> void {
       Dom expected, actual;
-      const auto reference = parse<json::SimpleReader>(expected, input);
-      const auto result =
-          borrowed ? parse<json::Reader<>>(actual, input.data(), input.size())
-                   : parse<json::Reader<>>(actual, std::string_view(input));
+      const auto reference =
+          hosq::detail::parse_value<json::SimpleReader>(expected, input);
+      const auto result = borrowed ? hosq::detail::parse_value<json::Reader<>>(
+                                         actual, input.data(), input.size())
+                                   : hosq::detail::parse_value<json::Reader<>>(
+                                         actual, std::string_view(input));
       ASSERT_EQ(static_cast<bool>(result), static_cast<bool>(reference));
       if (!result) {
         std::string a, b;
@@ -1444,9 +1483,10 @@ TEST(GenericDom, LongFractionRoundingBoundaries) {
   for (const bool borrowed : {false, true}) {
     auto input = "[" + row + "," + row + "," + row + "]";
     Dom doc;
-    const auto err = borrowed
-                         ? parse<json::Reader<>>(doc, input.data(), input.size())
-                         : parse<json::Reader<>>(doc, std::string_view(input));
+    const auto err = borrowed ? hosq::detail::parse_value<json::Reader<>>(
+                                    doc, input.data(), input.size())
+                              : hosq::detail::parse_value<json::Reader<>>(
+                                    doc, std::string_view(input));
     ASSERT_FALSE(err) << err.detail;
     for (unsigned i = 0; i < 3; ++i) {
       for (std::size_t j = 0; j < values.size(); ++j) {
@@ -1464,15 +1504,15 @@ TEST(GenericDom, BorrowedEscapedUtf8AcrossBlockBoundaries) {
     const auto prefix = std::string(R"({"text":"東\n)") + std::string(n, 'x');
     auto input = prefix + R"(\uD83D\uDE80\\\"西\t終"})";
     Dom expected, borrowed;
-    ASSERT_FALSE(hosq::parse<json::SimpleReader>(expected, input));
-    ASSERT_FALSE(
-        hosq::parse<json::Reader<>>(borrowed, input.data(), input.size()));
+    ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(expected, input));
+    ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(
+        borrowed, input.data(), input.size()));
     EXPECT_EQ(borrowed["text"].as<String>(), expected["text"].as<String>());
     for (const char* bad : {"\\uDC00", "\\x", "\xc0\x80", "\x01"}) {
       auto invalid = prefix + bad + R"("})";
       Dom rejected;
-      EXPECT_TRUE(
-          hosq::parse<json::Reader<>>(rejected, invalid.data(), invalid.size()));
+      EXPECT_TRUE(hosq::detail::parse_value<json::Reader<>>(
+          rejected, invalid.data(), invalid.size()));
     }
   }
 }
@@ -1484,9 +1524,12 @@ TEST(GenericDom, EscapedJsonRunsAcrossBlockBoundaries) {
       const auto tail = slashes % 2 ? R"("東\u0041)" : R"(東\u0041)";
       auto input = R"([")" + text + tail + R"(","next"])";
       Dom expected, owned, borrowed;
-      ASSERT_FALSE(parse<json::SimpleReader>(expected, input));
-      ASSERT_FALSE(parse<json::Reader<>>(owned, std::string_view(input)));
-      ASSERT_FALSE(parse<json::Reader<>>(borrowed, input.data(), input.size()));
+      ASSERT_FALSE(
+          hosq::detail::parse_value<json::SimpleReader>(expected, input));
+      ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(
+          owned, std::string_view(input)));
+      ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(
+          borrowed, input.data(), input.size()));
       EXPECT_EQ(owned, expected);
       EXPECT_EQ(borrowed, expected);
     }
@@ -1497,7 +1540,7 @@ TEST(GenericDom, OwnedJsonKeepsDelBetweenAnEscapeAndPlainText) {
   const std::string input =
       R"({"text":"\n)" + std::string(1, '\x7f') + R"(xyz"})";
   Dom doc;
-  ASSERT_FALSE(hosq::parse<json::Reader<>>(doc, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, input));
   EXPECT_EQ(doc["text"].as<String>(), "\n\x7fxyz");
 }
 
@@ -1507,8 +1550,8 @@ TEST(GenericDom, JsonDecimalRoundTripAndMutation) {
       R"(1000.000000,4293.999999,4294.999999,1.2345678,12.3456e-4])";
   Dom fast;
   Dom reference;
-  ASSERT_FALSE(hosq::parse<json::FastReader<>>(fast, input));
-  ASSERT_FALSE(hosq::parse<json::SimpleReader>(reference, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(fast, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(reference, input));
   Dom copy(fast.view());
   std::string expected;
   std::string actual;
@@ -1527,13 +1570,13 @@ TEST(GenericDom, JsonShortStringBoundaries) {
     const auto key = prefix + R"(\u0022)";
     const auto value = prefix + R"(\\)" + "東";
     Dom doc;
-    ASSERT_FALSE(hosq::parse<json::FastReader<>>(
+    ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(
         doc, "{\"" + key + "\":\"" + value + "\"}"));
     EXPECT_EQ(doc[prefix + "\""].as<String>(), prefix + "\\東");
     for (const auto byte : {'\x00', '\x1f', '\x80', '\xff'}) {
       Dom invalid;
-      EXPECT_TRUE(hosq::parse<json::FastReader<>>(invalid,
-                                                  "[\"" + prefix + byte + "\"]"))
+      EXPECT_TRUE(hosq::detail::parse_value<json::FastReader<>>(
+          invalid, "[\"" + prefix + byte + "\"]"))
           << length;
     }
   }
@@ -1541,13 +1584,14 @@ TEST(GenericDom, JsonShortStringBoundaries) {
 
 TEST(GenericDom, JsonControlAndUtf8Boundaries) {
   Dom dom;
-  ASSERT_FALSE(hosq::parse<json::FastReader<>>(
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(
       dom, "[\"a\x7f\",\"\\t\x7f\",\"東 京\",\"0123456789abcdef\x7f\"]"));
   std::string out;
   ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(dom, out));
   EXPECT_EQ(out, R"(["a\u007f","\t\u007f","東 京","0123456789abcdef\u007f"])");
   Dom invalid;
-  EXPECT_TRUE(hosq::parse<json::FastReader<>>(invalid, "[\"\xc3\x28\"]"));
+  EXPECT_TRUE(
+      hosq::detail::parse_value<json::FastReader<>>(invalid, "[\"\xc3\x28\"]"));
 }
 
 TEST(GenericDom, Utf8AcrossJsonBlockBoundaries) {
@@ -1556,12 +1600,13 @@ TEST(GenericDom, Utf8AcrossJsonBlockBoundaries) {
     const auto suffix = std::string(160, 'y');
     const auto text = prefix + "🌏" + suffix;
     Dom valid;
-    ASSERT_FALSE(hosq::parse<json::FastReader<>>(valid, "[\"" + text + "\"]"));
+    ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(
+        valid, "[\"" + text + "\"]"));
     EXPECT_EQ(valid[0].as<String>(), text);
     for (const auto* invalid : {"\xc3\x28", "\xe0\x80\x80", "\xed\xa0\x80",
                                 "\xf4\x90\x80\x80", "\xf0\x9f\x8c", "\x80"}) {
       Dom rejected;
-      EXPECT_TRUE(hosq::parse<json::FastReader<>>(
+      EXPECT_TRUE(hosq::detail::parse_value<json::FastReader<>>(
           rejected, "[\"" + prefix + invalid + suffix + "\"]"))
           << offset;
     }
@@ -1576,7 +1621,8 @@ TEST(GenericDom, LongUtf8StringEndsAndEscapesWithinScanBlock) {
     const auto input = "[\"" + text + "\",\"" + text + R"(\\end",")" +
                        std::string(128, 'y') + "\"]";
     Dom dom;
-    ASSERT_FALSE(hosq::parse<json::FastReader<>>(dom, input)) << offset;
+    ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(dom, input))
+        << offset;
     EXPECT_EQ(dom[0].as<String>(), text);
     EXPECT_EQ(dom[1].as<String>(), text + "\\end");
   }
@@ -1584,7 +1630,7 @@ TEST(GenericDom, LongUtf8StringEndsAndEscapesWithinScanBlock) {
 
 TEST(GenericDom, JsonStringEscapingAfterCopyAndMutation) {
   Dom dom;
-  ASSERT_FALSE(hosq::parse<json::FastReader<>>(
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(
       dom,
       R"({"short":"hello","long":"0123456789abcdefghi","escaped":"a\\b","x\"y":"\u007f"})"));
   Dom copy(dom.view());
@@ -1602,7 +1648,7 @@ TEST(GenericDom, MutableDomReadModifyWriteAcrossFormats) {
       R"({"flag":true,"count":10,"drop":"bye","nums":[1,2,3,4],"nested":{"a":"old","b":2}})";
 
   Elem<decode::dom | store::assign, encode::dom> elem;
-  ASSERT_FALSE(decode_into<json::FastReader<>>(elem, input));
+  ASSERT_FALSE(hosq::detail::decode_into<json::FastReader<>>(elem, input));
   Dom& dom = elem.value();
 
   // Overwrite existing values, insert new key, erase key.
@@ -1650,7 +1696,7 @@ TEST(GenericDom, MutableDomCloneSubtreeSelfAliasAndCompact) {
       R"({"wrap":{"payload":{"id":7,"name":"alice","tags":["a","b"]}},"other":1})";
 
   Elem<decode::dom | store::assign, encode::dom> elem;
-  ASSERT_FALSE(decode_into<json::FastReader<>>(elem, input));
+  ASSERT_FALSE(hosq::detail::decode_into<json::FastReader<>>(elem, input));
   Dom& dom = elem.value();
 
   // Extract a specific key's object as an independent Dom.
@@ -1711,7 +1757,7 @@ TEST(GenericDom, MutableDomReplayWithDomReader) {
   constexpr std::string_view input = R"({"id":1,"name":"old","tags":["a"]})";
 
   Elem<decode::dom | store::assign, encode::dom> elem;
-  ASSERT_FALSE(decode_into<json::FastReader<>>(elem, input));
+  ASSERT_FALSE(hosq::detail::decode_into<json::FastReader<>>(elem, input));
   Dom& dom = elem.value();
 
   dom["id"] = 42;
@@ -1721,7 +1767,7 @@ TEST(GenericDom, MutableDomReplayWithDomReader) {
   EXPECT_TRUE(dom.erase("extra"));
 
   TypedPayload typed;
-  const auto err = decode_into<DomReader>(typed, dom);
+  const auto err = hosq::detail::decode_into<DomReader>(typed, dom);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(*typed.id, 42);
   EXPECT_EQ(*typed.name, "bob");
@@ -1836,7 +1882,7 @@ void expect_duplicate(std::string_view input) {
   using R = std::conditional_t<ReaderTraits<Reader>::format == Format::json,
                                json::CheckedReader<Reader>, Reader>;
   Elem<decode::dom | store::assign, encode::dom> elem;
-  const auto error = decode_into<R>(elem, input);
+  const auto error = hosq::detail::decode_into<R>(elem, input);
   EXPECT_EQ(error.code, ErrorCode::duplicate_member) << error.detail;
 }
 
@@ -1849,8 +1895,8 @@ TEST(GenericDom, JsonDuplicateIndexAcrossSiblingAndNestedObjects) {
   const auto child = "{" + members + "}";
   const auto prefix = "{" + members + ",\"children\":[" + child + "," + child;
   Dom result;
-  ASSERT_FALSE(
-      hosq::parse<json::FastReader<>>(result, prefix + "],\"tail\":1}"));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(
+      result, prefix + "],\"tail\":1}"));
   EXPECT_EQ(result["children"][1]["139"].as<Int64>(), 0);
   EXPECT_EQ(result["tail"].as<Int64>(), 1);
   expect_duplicate<json::FastReader<>>(prefix + R"(],"\u0031":2})");
@@ -1886,7 +1932,7 @@ TEST(GenericDom, DistinguishesIntegerAndStringKeysWithinEachMap) {
   using namespace std::string_view_literals;
   // [{1: 0, "1": 1}, {1: 2}]
   Elem<decode::dom | store::assign, encode::dom> elem;
-  const auto err = decode_into<cbor::Reader<>>(
+  const auto err = hosq::detail::decode_into<cbor::Reader<>>(
       elem, "\x82\xa2\x01\x00\x61\x31\x01\xa1\x01\x02"sv);
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(elem.value()[0].size(), 2U);
@@ -1918,8 +1964,8 @@ TEST(GenericDom, NonStringMapKeysInCborAndMsgPack) {
   };
 
   Elem<decode::dom | store::assign, encode::dom> elem;
-  const auto err =
-      decode_into<cbor::Reader<>>(elem, std::string_view(cbor_wire));
+  const auto err = hosq::detail::decode_into<cbor::Reader<>>(
+      elem, std::string_view(cbor_wire));
   ASSERT_FALSE(err) << err.detail;
   const Dom& dom = elem.value();
   ASSERT_TRUE(dom.is<Object>());
@@ -1962,7 +2008,8 @@ TEST(GenericDom, OwnedJsonRestoresEscapedValuesOnlyOnAccess) {
     const auto input =
         std::string("{\"") + key + R"(": "a\u0000b\n", "other":"\u6771"})";
     Dom doc;
-    ASSERT_FALSE(parse<json::Reader<>>(doc, std::string_view(input)));
+    ASSERT_FALSE(
+        hosq::detail::parse_value<json::Reader<>>(doc, std::string_view(input)));
     const auto arena = Access::arena(doc.view());
     if constexpr (detail::use_fast_paths)
       ASSERT_NE(arena.find(R"(a\u0000b\n)"), arena.npos);
@@ -1980,7 +2027,8 @@ TEST(GenericDom, OwnedJsonRestoresEscapedValuesOnlyOnAccess) {
     EXPECT_EQ(copy.view()["name"], std::string_view("a\0b\n", 4));
   }
   Dom scalar;
-  ASSERT_FALSE(parse<json::Reader<>>(scalar, std::string_view(R"("a\tb")")));
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(
+      scalar, std::string_view(R"("a\tb")")));
   if constexpr (detail::use_fast_paths)
     EXPECT_NE(Access::arena(scalar.view()).find(R"(a\tb)"),
               std::string_view::npos);
@@ -2004,8 +2052,10 @@ TEST(GenericDom, BorrowedJsonRestoresExactLengthRecordTails) {
       auto bytes = std::make_unique<char[]>(input.size());
       std::ranges::copy(input, bytes.get());
       Dom doc, expected;
-      const auto reference = parse<R>(expected, std::string_view(input));
-      const auto result = parse<R>(doc, bytes.get(), input.size());
+      const auto reference =
+          hosq::detail::parse_value<R>(expected, std::string_view(input));
+      const auto result =
+          hosq::detail::parse_value<R>(doc, bytes.get(), input.size());
       ASSERT_EQ(std::string_view(bytes.get(), input.size()), input);
       ASSERT_EQ(result.code, reference.code);
       ASSERT_EQ(result.offset, reference.offset);
@@ -2029,8 +2079,9 @@ TEST(GenericDom, BorrowedJsonShortCodesResumeAtMixedOrInvalidTail) {
                     "\n  \"abcd\"x]", "\n  \"a\001bc\"]"}) {
     auto wire = prefix + last;
     Dom doc, expected;
-    auto ref = parse<json::SimpleReader>(expected, wire);
-    auto result = parse<json::Reader<>>(doc, wire.data(), wire.size());
+    auto ref = hosq::detail::parse_value<json::SimpleReader>(expected, wire);
+    auto result =
+        hosq::detail::parse_value<json::Reader<>>(doc, wire.data(), wire.size());
     ASSERT_EQ(result.has_error(), ref.has_error());
     if (!result) EXPECT_EQ(doc, expected);
   }
@@ -2043,11 +2094,11 @@ TEST(GenericDom, BorrowedJsonMovesAndCopiesKeepIndependentDecodeState) {
       R"({"note":"a\nb","other":"\u65e5"})";
   const auto original = input;
   Dom doc;
-  ASSERT_FALSE(parse<R>(doc, input.data(), input.size()));
+  ASSERT_FALSE(hosq::detail::parse_value<R>(doc, input.data(), input.size()));
   Dom copy = doc;
   Dom moved;
   moved = std::move(doc);
-  ASSERT_FALSE(parse<R>(doc, R"({"note":"new"})"));
+  ASSERT_FALSE(hosq::detail::parse_value<R>(doc, R"({"note":"new"})"));
   EXPECT_EQ(copy.view()["note"], "a\nb");
   EXPECT_EQ(input, original);
   const auto offset = input.find("a\\nb");
@@ -2073,9 +2124,11 @@ TEST(GenericDom, CompactObjectStringIndexHandlesBlockAndInputBoundaries) {
                       'x') +
           tail;
       Dom reference, owned, borrowed;
-      const auto error = parse<json::SimpleReader>(reference, input);
-      const auto a = parse<json::Reader<>>(owned, input);
-      const auto b = parse<json::Reader<>>(borrowed, input.data(), input.size());
+      const auto error =
+          hosq::detail::parse_value<json::SimpleReader>(reference, input);
+      const auto a = hosq::detail::parse_value<json::Reader<>>(owned, input);
+      const auto b = hosq::detail::parse_value<json::Reader<>>(
+          borrowed, input.data(), input.size());
       ASSERT_EQ(a.has_error(), error.has_error());
       ASSERT_EQ(b.has_error(), error.has_error());
       if (!error) {
@@ -2093,7 +2146,8 @@ TEST(GenericDom, BorrowedJsonDecodesOnlyAccessedStringsInPlace) {
   const auto note_offset = input.find("a\\u");
   const auto other_offset = input.find("\\ud83d");
   Dom doc;
-  ASSERT_FALSE(parse<json::Reader<>>(doc, input.data(), input.size()));
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, input.data(),
+                                                         input.size()));
   EXPECT_EQ(input, wire);
   const auto plain = doc["plain"].as<String>();
   ASSERT_TRUE(plain);
@@ -2163,14 +2217,15 @@ TEST(GenericDom, DirectJsonParserHandlesEscapedKeysWithoutReplay) {
 TEST(GenericDom, BorrowedJsonKeyEqualityCopyEditAndDump) {
   std::string input = R"({"\u006b":"one\ttwo","other":"\u0061"})";
   Dom doc;
-  ASSERT_FALSE(parse<json::Reader<>>(doc, input.data(), input.size()));
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, input.data(),
+                                                         input.size()));
   const auto original = input;
   Dom copy = doc;
   EXPECT_EQ(input, original);
   std::string encoded;
   ASSERT_FALSE(dump<msgpack::Writer<>>(doc, encoded));
   Dom decoded;
-  ASSERT_FALSE(parse<msgpack::Reader<>>(decoded, encoded));
+  ASSERT_FALSE(hosq::detail::parse_value<msgpack::Reader<>>(decoded, encoded));
   EXPECT_EQ(decoded.view()["k"], "one\ttwo");
   doc["extra"] = "new";
   input.clear();
@@ -2182,7 +2237,8 @@ TEST(GenericDom, BorrowedJsonKeyEqualityCopyEditAndDump) {
 TEST(GenericDom, BorrowedJsonReplaysDecodedTokenBytes) {
   std::string wire = R"({"na\u006de":"a\nb"})";
   Dom doc;
-  ASSERT_FALSE(parse<json::Reader<>>(doc, wire.data(), wire.size()));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<json::Reader<>>(doc, wire.data(), wire.size()));
   DomReader reader;
   DomReader::state_type state;
   reader.reset(state, doc.view());
@@ -2202,12 +2258,12 @@ TEST(GenericDom, BorrowedJsonRejectsMalformedOrDuplicateInputBeforeAccess) {
         "[\"\xc0\xaf\"]", "[1,]", "[1", "[false", "{\"x\": 1.2", "[]x", "{"}) {
     Dom doc = Dom::null();
     Dom expected;
-    const auto diagnostic =
-        parse<json::Reader<json::enable<json::check_duplication>>>(
-            expected, std::string_view(wire));
-    const auto error =
-        parse<json::Reader<json::enable<json::check_duplication>>>(
-            doc, wire.data(), wire.size());
+    const auto diagnostic = hosq::detail::parse_value<
+        json::Reader<json::enable<json::check_duplication>>>(
+        expected, std::string_view(wire));
+    const auto error = hosq::detail::parse_value<
+        json::Reader<json::enable<json::check_duplication>>>(doc, wire.data(),
+                                                             wire.size());
     ASSERT_TRUE(diagnostic) << wire;
     EXPECT_EQ(error.code, diagnostic.code) << wire;
     EXPECT_EQ(error.offset, diagnostic.offset) << wire;
@@ -2220,8 +2276,9 @@ TEST(GenericDom, ShortStringRunsResumeAtWhitespaceAndInvalidBytes) {
   using R = json::Reader<>;
   for (const bool borrow : {false, true}) {
     auto read = [&](Dom& doc, std::string& input) -> Error {
-      return borrow ? parse<R>(doc, input.data(), input.size())
-                    : parse<R>(doc, input);
+      return borrow
+                 ? hosq::detail::parse_value<R>(doc, input.data(), input.size())
+                 : hosq::detail::parse_value<R>(doc, input);
     };
     std::string input = R"(["a", "ABCD","1234",
     "WXYZ","a\nb","日本",null,{"ok":true}])";
@@ -2272,10 +2329,11 @@ TEST(GenericDom, ReservedNodesGrowAcrossReaderPolicies) {
   hosq::Dom doc{128};
   ASSERT_TRUE(doc.empty());
   ASSERT_EQ(doc.node_capacity(), 128u);
-  EXPECT_TRUE((parse<json::CheckedReader<R>>(doc, R"({"x":1,"x":2})")));
+  EXPECT_TRUE((hosq::detail::parse_value<json::CheckedReader<R>>(
+      doc, R"({"x":1,"x":2})")));
   EXPECT_TRUE(doc.empty());
   EXPECT_EQ(doc.node_capacity(), 128u);
-  ASSERT_FALSE(parse<R>(doc, R"({"x":1})"));
+  ASSERT_FALSE(hosq::detail::parse_value<R>(doc, R"({"x":1})"));
   if constexpr (detail::use_fast_paths) EXPECT_EQ(doc.node_capacity(), 128u);
   for (int i = 0; i < 100; ++i) ASSERT_TRUE(doc.set(std::to_string(i), i));
   EXPECT_GT(doc.node_capacity(), 128u);
@@ -2284,10 +2342,10 @@ TEST(GenericDom, ReservedNodesGrowAcrossReaderPolicies) {
   auto copy = doc;
   EXPECT_EQ(copy, doc);
   doc = Dom::array();
-  ASSERT_FALSE(parse<R>(doc, "[true]"));
-  EXPECT_TRUE(parse<R>(doc, "[false]x"));
+  ASSERT_FALSE(hosq::detail::parse_value<R>(doc, "[true]"));
+  EXPECT_TRUE(hosq::detail::parse_value<R>(doc, "[false]x"));
   EXPECT_EQ(doc.view()[0], true);
-  ASSERT_FALSE(parse<json::Reader<>>(doc, "[]"));
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, "[]"));
   EXPECT_EQ(doc.size(), 0u);
 }
 
@@ -2296,10 +2354,10 @@ TEST(GenericDom, InitialNodeCapacityAppliesToBorrowedAndOwnedJson) {
     std::string short_input = R"({"key":"value"})";
     hosq::Dom doc{128};
     if (borrow) {
-      ASSERT_FALSE(
-          parse<json::Reader<>>(doc, short_input.data(), short_input.size()));
+      ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(
+          doc, short_input.data(), short_input.size()));
     } else {
-      ASSERT_FALSE(parse<json::Reader<>>(doc, short_input));
+      ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, short_input));
     }
     if (borrow || detail::use_fast_paths) EXPECT_EQ(doc.node_capacity(), 128u);
     EXPECT_EQ(doc.view()["key"], "value");
@@ -2309,9 +2367,10 @@ TEST(GenericDom, InitialNodeCapacityAppliesToBorrowedAndOwnedJson) {
     dense += "]";
     Dom small{32};
     if (borrow) {
-      ASSERT_FALSE(parse<json::Reader<>>(small, dense.data(), dense.size()));
+      ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(small, dense.data(),
+                                                             dense.size()));
     } else {
-      ASSERT_FALSE(parse<json::Reader<>>(small, dense));
+      ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(small, dense));
     }
     EXPECT_EQ(small.size(), 160u);
     EXPECT_GE(small.node_capacity(), 161u);
@@ -2324,7 +2383,7 @@ TEST(GenericDom, ReservedInputPrefixBoundariesAndAliasedKeys) {
     const std::string text(length, 'x');
     const std::string input = R"({"k":")" + text + R"("})";
     hosq::Dom doc{128};
-    ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+    ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, input));
     EXPECT_EQ(doc.view()["k"], text);
     if constexpr (detail::use_fast_paths) EXPECT_EQ(doc.node_capacity(), 128u);
     const auto alias = doc["k"].as<String>();
@@ -2337,7 +2396,7 @@ TEST(GenericDom, ReservedInputPrefixBoundariesAndAliasedKeys) {
   for (int i = 0; i < 90; ++i) input += ",1";
   input += "]}";
   Dom doc{32};
-  ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, input));
   ASSERT_GT(doc.node_capacity(), 32u);
   const auto alias = doc["name"].as<String>();
   ASSERT_TRUE(alias.has_value());
@@ -2351,11 +2410,12 @@ TEST(GenericDom, OwnedJsonGrowthCopyMoveAndByteAppend) {
     for (int i = 0; i < count; ++i) input += ",0";
     input += "]";
     Dom doc;
-    ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+    ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, input));
     input.assign(input.size(), 'x');
     Dom copy = doc;
     Dom moved = std::move(doc);
-    ASSERT_FALSE(parse<json::Reader<>>(doc, R"({"new":true})"));
+    ASSERT_FALSE(
+        hosq::detail::parse_value<json::Reader<>>(doc, R"({"new":true})"));
     EXPECT_EQ(copy.view()[1], "a b");
     EXPECT_EQ(moved.view()[0], "first");
     for (int i = 0; i < 96; ++i) moved.push_back(i);
@@ -2369,7 +2429,8 @@ TEST(GenericDom, OwnedJsonGrowthCopyMoveAndByteAppend) {
     moved.compact();
     EXPECT_EQ(moved.view()[0], "edited");
     EXPECT_EQ(moved.view()[1], "a b");
-    EXPECT_TRUE((parse<json::Reader<json::enable<json::check_duplication>>>(
+    EXPECT_TRUE((hosq::detail::parse_value<
+                 json::Reader<json::enable<json::check_duplication>>>(
         moved, R"({"x":1,"x":2})")));
     EXPECT_EQ(moved.view()[0], "edited");
   }
@@ -2379,7 +2440,8 @@ TEST(GenericDom, CompactPacksOnlyLiveBytesAndReleasesBorrowedInput) {
   std::string wire =
       R"({"gone":{"payload":"never\u0020used"},"keep":["a\u0000b","read\nfirst","",42]})";
   Dom doc;
-  ASSERT_FALSE(parse<json::Reader<>>(doc, wire.data(), wire.size()));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<json::Reader<>>(doc, wire.data(), wire.size()));
   ASSERT_TRUE(doc.erase("gone"));
   EXPECT_EQ(doc.view()["keep"][1], "read\nfirst");
   const auto before = wire;
@@ -2404,7 +2466,7 @@ TEST(GenericDom, CompactPreservesContainerKeysAndBinaryPayloadsAfterErase) {
   // A CBOR map with an array key and a byte string containing an embedded NUL.
   constexpr std::string_view input{"\xa2\x81\x01\x43x\0y\x61z\x01", 10};
   Dom doc;
-  ASSERT_FALSE(parse<cbor::Reader<>>(doc, input));
+  ASSERT_FALSE(hosq::detail::parse_value<cbor::Reader<>>(doc, input));
   ASSERT_TRUE(doc.erase("z"));
   const auto previous = doc;
   doc.compact();

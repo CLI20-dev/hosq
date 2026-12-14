@@ -42,7 +42,8 @@ TYPED_TEST(EncodePath, DumpWritesTheSameDocumentFromSchemaDomAndView) {
 
   *record.name = "Ada";
   Dom dom;
-  ASSERT_FALSE(parse<json::Reader<>>(dom, R"({"record":{"name":"Ada"}})"));
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(
+      dom, R"({"record":{"name":"Ada"}})"));
 
   const auto view = dom.view()["record"];
   std::string expected;
@@ -113,7 +114,8 @@ TYPED_TEST(EncodePath, DynamicEntriesTuplesAndStickyFirstFailure) {
   record.entry.key() = "";
   std::string output;
   TypeParam writer(output);
-  EXPECT_FALSE(Encoder<TypeParam>::encode_to_writer(record, writer));
+  EXPECT_FALSE(
+      hosq::detail::Encoder<TypeParam>::encode_to_writer(record, writer));
   const auto original = writer.error();
   EXPECT_EQ(original.code, ErrorCode::invalid_object_state);
   EXPECT_EQ(original.path, (ErrorPath{P::key("", 1), P::element(1)}));
@@ -188,8 +190,8 @@ TEST(EncodeErrorPath, DomReplayComposesWithSchemaTraversal) {
   } wrapper;
 
   DomElem captured;
-  ASSERT_TRUE(decode_into<json::FastReader<>>(captured,
-                                              R"({"a":[0,{"secret":"unused"}]})")
+  ASSERT_TRUE(hosq::detail::decode_into<json::FastReader<>>(
+                  captured, R"({"a":[0,{"secret":"unused"}]})")
                   .is_ok());
   *wrapper.payload = std::move(captured.value());
   auto error = failure<json::CompactWriter<3>>(wrapper);

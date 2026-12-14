@@ -166,8 +166,7 @@ struct SpanImpl {
     auto* storage = ::hosq::detail::document_storage(ctx.reader_state());
     if (!storage)
       return hosq::detail::container_error<Result>(
-          ctx, ErrorCode::invalid_state,
-          "Array requires Document (use Vector for standalone decoding)");
+          ctx, ErrorCode::invalid_state, "Array requires Document storage");
     auto values = TypedArrayImpl<E>{}(ctx);
     if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
       return {};

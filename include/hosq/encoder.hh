@@ -20,6 +20,28 @@
 
 namespace hosq {
 
+template <WriterConcept W, class T>
+  requires(detail::DecoderAcceptableT<T>)
+[[nodiscard]]
+auto dump(const T& t, W& writer) -> Error;
+
+/// Write one document using a writer constructed on the supplied buffer.
+template <WriterConcept W, class T>
+  requires std::constructible_from<W, std::string&> &&
+           requires(const T& value, W& writer) {
+             { dump(value, writer) } -> std::same_as<Error>;
+           }
+[[nodiscard]] auto dump(const T& value, std::string& output) -> Error;
+
+}  // namespace hosq
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq {
+namespace detail {
+
 template <class W>
 class Encoder;
 
@@ -81,27 +103,6 @@ class Encoder<W> {
 
   std::reference_wrapper<W> writer_ref_;
 };
-
-template <WriterConcept W, class T>
-  requires(detail::DecoderAcceptableT<T>)
-[[nodiscard]]
-auto dump(const T& t, W& writer) -> Error;
-
-/// Write one document using a writer constructed on the supplied buffer.
-template <WriterConcept W, class T>
-  requires std::constructible_from<W, std::string&> &&
-           requires(const T& value, W& writer) {
-             { dump(value, writer) } -> std::same_as<Error>;
-           }
-[[nodiscard]] auto dump(const T& value, std::string& output) -> Error;
-
-}  // namespace hosq
-
-/*******************************************************************************
- * Implementation
- ******************************************************************************/
-
-namespace hosq {
 
 template <WriterConcept W>
 inline Encoder<W>::Encoder(W& writer) : writer_ref_(writer) {}
@@ -271,11 +272,13 @@ HOSQ_ALWAYS_INLINE auto Encoder<W>::encode_entry_value(const Entry& entry)
   return encode_element(::hosq::detail::EntryAccess::value_elem(entry));
 }
 
+}  // namespace detail
+
 template <WriterConcept W, class T>
   requires(detail::DecoderAcceptableT<T>)
 
 auto dump(const T& t, W& writer) -> Error {
-  Encoder<W> encoder{writer};
+  detail::Encoder<W> encoder{writer};
   if (!encoder.encode(t)) return detail::dump_error(writer);
   return Error::ok();
 }

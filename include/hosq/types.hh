@@ -11,6 +11,7 @@
 #include "hosq/entry.hh"
 #include "hosq/field.hh"
 #include "hosq/pipeline/detail/scalar_value.hh"
+#include "hosq/pipeline/dom.hh"
 #include "hosq/pipeline/extended_decode.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/typed_containers.hh"
@@ -45,6 +46,7 @@ using Float32 = Float<float>;
 using Float64 = Float<double>;
 using Bool = detail::ScalarValue<decode::typed_boolean>;
 using Null = detail::ScalarValue<decode::null>;
+using Dom = Elem<decode::dom | store::assign, encode::dom>;
 using Bytes = detail::ScalarValue<decode::bytes>;
 
 using Instant = detail::ScalarValue<decode::instant>;
@@ -69,6 +71,8 @@ struct InlineCapacity {};
 
 template <class E, auto Policy>
 struct ArrayType;
+template <class E, auto Policy>
+struct VectorType;
 
 }  // namespace detail
 
@@ -80,10 +84,9 @@ inline constexpr detail::Reserve<N> reserve{};
 template <std::size_t N>
 inline constexpr detail::InlineCapacity<N> inline_capacity{};
 
-/// Owning, independently resizable storage.
-template <hosq::detail::ElemT E>
-using Vector = Elem<decode::array<E> | store::assign,
-                    step<encode::detail::TypedArrayImpl<E>>>;
+/// Independently resizable storage, optionally reserved or inline.
+template <hosq::detail::ElemT E, auto Policy = detail::DynamicArray{}>
+using Vector = typename detail::VectorType<E, Policy>::type;
 
 /// A document-backed span by default. An integer extent requires exactly that
 /// many values.
@@ -119,6 +122,12 @@ struct ArrayType<E, DynamicArray{}> {
                     step<encode::detail::TypedArrayImpl<E>>>;
 };
 
+template <class E>
+struct VectorType<E, DynamicArray{}> {
+  using type = Elem<decode::array<E> | store::assign,
+                    step<encode::detail::TypedArrayImpl<E>>>;
+};
+
 template <class E, class Result, std::size_t N = 0>
 using ConfiguredArray =
     Elem<step<decode::detail::ConfiguredArrayImpl<E, Result, N>> | store::assign,
@@ -132,12 +141,12 @@ struct ArrayType<E, N> {
 };
 
 template <class E, std::size_t N, Reserve<N> P>
-struct ArrayType<E, P> {
+struct VectorType<E, P> {
   using type = ConfiguredArray<E, std::vector<typename E::storage_type>, N>;
 };
 
 template <class E, std::size_t N, InlineCapacity<N> P>
-struct ArrayType<E, P> {
+struct VectorType<E, P> {
   using type = ConfiguredArray<E, SmallVector<typename E::storage_type, N>>;
 };
 

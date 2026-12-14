@@ -106,8 +106,8 @@ TEST(ExecutionPaths, NestedValuesAndEscapedKeys) {
   };
 
   Record value;
-  ASSERT_FALSE(
-      hosq::parse<Reader>(value, R"({"value":true,"n\u0061mes":["A\nB","C"]})"));
+  ASSERT_FALSE(hosq::detail::parse_value<Reader>(
+      value, R"({"value":true,"n\u0061mes":["A\nB","C"]})"));
   EXPECT_EQ(value.names->at(0), "A\nB");
   std::string out;
   ASSERT_FALSE(hosq::dump<hosq::json::Writer<>>(value, out));

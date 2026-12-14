@@ -123,8 +123,8 @@ struct Slot {
 template <class T>
 using Leaf = Elem<step<Slot<T>>, encode::value>;
 template <class T>
-using Number =
-    Elem<scan::scalar | decode::number<T> | store::assign, encode::value>;
+using Number = Elem<scan::scalar | decode::detail::number<T> | store::assign,
+                    encode::value>;
 
 struct ReadOwned {
   template <class Context>
@@ -145,7 +145,7 @@ struct ReadOwned {
 
 using Text = Elem<scan::scalar | step<ReadOwned> | store::assign, encode::value>;
 using Boolean =
-    Elem<scan::scalar | decode::boolean | store::assign, encode::value>;
+    Elem<scan::scalar | decode::detail::boolean | store::assign, encode::value>;
 
 struct Child {
   Entry<Key<"n">, Number<int>> n;
@@ -154,7 +154,8 @@ struct Child {
 using ChildValue =
     Elem<scan::object | decode::to<Child> | store::assign, encode::value>;
 using Children =
-    Elem<scan::array | decode::collect<scan::object | decode::to<Child>> |
+    Elem<scan::array |
+             decode::detail::collect<scan::object | decode::to<Child>> |
              store::assign,
          encode::value>;
 
@@ -185,7 +186,7 @@ void roundtrip(const Record& original = sample()) {
   W writer(output);
   ASSERT_FALSE(dump(original, writer)) << writer.error().detail;
   Record decoded;
-  ASSERT_TRUE(decode_into<R>(decoded, output).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<R>(decoded, output).is_ok());
   EXPECT_EQ(*decoded.n, 42);
   EXPECT_EQ(*decoded.text, *original.text);
   EXPECT_TRUE(*decoded.ok);
@@ -1050,7 +1051,7 @@ TEST(EncodeFormats, NonFiniteAndExtremeFloatRoundTrips) {
       W writer(out);
       ASSERT_FALSE(dump(doc, writer));
       FloatDoc decoded;
-      ASSERT_TRUE(decode_into<R>(decoded, out).is_ok());
+      ASSERT_TRUE(hosq::detail::decode_into<R>(decoded, out).is_ok());
       if (std::isnan(value))
         EXPECT_TRUE(std::isnan(*decoded.x));
       else {
@@ -1256,7 +1257,8 @@ TEST(EncodeFormats, UnsupportedValuesAndPrecisionLossAreErrors) {
 
 TEST(EncodeFormats, ReaderOnlyNoopFieldsCannotSilentlyShiftMemberValues) {
   using ReaderOnly =
-      Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>;
+      Elem<scan::scalar | decode::detail::number<int> | store::assign,
+           noop_encoder>;
 
   struct Only {
     Entry<Key<"a">, ReaderOnly> a;
@@ -1326,17 +1328,17 @@ template <class R, class W>
 void fixture_roundtrip(std::string_view name, std::string_view invalid) {
   const auto input = fixture(name);
   Record first;
-  ASSERT_TRUE(decode_into<R>(first, input).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<R>(first, input).is_ok());
   expect_fixture(first);
   std::string output;
   W writer(output);
   ASSERT_FALSE(dump(first, writer)) << writer.error().detail;
   Record second;
-  ASSERT_TRUE(decode_into<R>(second, output).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<R>(second, output).is_ok());
   expect_fixture(second);
   Record rejected;
   const auto bad = fixture(invalid);
-  EXPECT_FALSE(decode_into<R>(rejected, bad).is_ok());
+  EXPECT_FALSE(hosq::detail::decode_into<R>(rejected, bad).is_ok());
 }
 
 TEST(FileSmoke, JsonDecodeEncodeDecode) {

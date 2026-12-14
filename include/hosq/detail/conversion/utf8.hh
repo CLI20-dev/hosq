@@ -1171,6 +1171,18 @@ inline auto valid_binary_owned_utf8(std::string_view input) -> bool {
   return invalid_binary_utf8_offset(input) == input.size();
 }
 
+// Two overlapping loads cover 4..8 bytes without reading past the slice.
+// A high bit anywhere requires full validation, including overlong sequences.
+inline auto valid_binary_text(std::string_view input) -> bool {
+  if (input.size() >= 4 && input.size() <= 8) {
+    std::uint32_t first, last;
+    std::memcpy(&first, input.data(), sizeof(first));
+    std::memcpy(&last, input.data() + input.size() - sizeof(last), sizeof(last));
+    if (((first | last) & 0x80808080u) == 0) return true;
+  }
+  return valid_binary_owned_utf8(input);
+}
+
 #if (HOSQ_X86_AVX2_AVAILABLE ||                        \
      (defined(__aarch64__) && defined(__ARM_NEON))) && \
     defined(__cpp_lib_string_resize_and_overwrite)

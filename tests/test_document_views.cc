@@ -58,7 +58,7 @@ void round_trip() {
   d.assign(wire);
   auto e = parse<Reader>(d);
   ASSERT_FALSE(e) << e.detail << " " << e.offset;
-  auto handle = d.share();
+  auto handle = std::move(d);
   d = {};
   EXPECT_EQ(*handle->name, "a\nb");
   ASSERT_EQ(handle->labels->size(), 2u);
@@ -87,11 +87,11 @@ TEST(DocumentViews, NestedAndRetained) {
   Document<t::Array<t::Array<t::String>>> doc;
   doc.assign(R"([["plain","a\u0000b"],[],["\uD83D\uDE00"]])");
   ASSERT_FALSE(parse<R>(doc));
-  auto keep = doc.share();
-  auto moved = std::move(doc);
+  auto keep = std::move(doc);
+  decltype(doc) moved;
   moved.assign(R"([["\uD800"]])");
   EXPECT_TRUE(parse<R>(moved));
-  EXPECT_EQ(keep, moved.share());
+  EXPECT_FALSE(moved);
   moved.assign("[]");
   ASSERT_FALSE(parse<R>(moved));
   EXPECT_TRUE(moved->value().empty());
@@ -106,9 +106,11 @@ TEST(DocumentViews, NestedAndRetained) {
 
 TEST(DocumentViews, RejectMissingOwner) {
   t::String s;
-  EXPECT_EQ(parse<R>(s, R"("hello")").code, ErrorCode::invalid_state);
+  EXPECT_EQ(hosq::detail::parse_value<R>(s, R"("hello")").code,
+            ErrorCode::invalid_state);
   t::Array<t::Int32> a;
-  EXPECT_EQ(parse<R>(a, "[1]").code, ErrorCode::invalid_state);
+  EXPECT_EQ(hosq::detail::parse_value<R>(a, "[1]").code,
+            ErrorCode::invalid_state);
 }
 
 TEST(DocumentViews, NumericPrefixAndMalformedInput) {
@@ -134,14 +136,13 @@ TEST(DocumentViews, NumericPrefixAndMalformedInput) {
     ASSERT_EQ(row.x->size(), static_cast<std::size_t>(n));
     for (int i = 0; i < n; ++i) EXPECT_EQ((*row.x)[i], i);
   }
-  auto pinned = doc.share();
   for (std::string s :
        {R"([{"x":[1,],"s":"a"}])", R"([{"s":"\q","x":[]}])",
         R"([{"s":"\uD800","x":[]}])", "[{\"s\":\"\xc0\x80\",\"x\":[]}]",
         R"([{"x":[],"s":"a","s":"b"}])"}) {
     doc.assign(s);
     EXPECT_TRUE(parse<R>(doc));
-    EXPECT_EQ(doc.share(), pinned);
+    EXPECT_FALSE(doc);
   }
 }
 
@@ -150,7 +151,8 @@ TEST(DocumentViews, MappingAndPinnedInput) {
   Document<Map> doc;
   doc.assign(R"({"x":"value","\u0078":"two"})");
   ASSERT_FALSE(parse<R>(doc));
-  auto pinned = doc.share();
+  auto pinned = std::move(doc);
+  doc = {};
   ASSERT_EQ(pinned->value().entries().size(), 2u);
   EXPECT_EQ(pinned->value().entries()[1].first, "x");
   doc.assign(R"({"x":"value","\u0078":"two"})");
@@ -168,15 +170,17 @@ TEST(DocumentViews, OptionalAndVariantRetainViewsAcrossFallback) {
   Document<Choices> doc;
   doc.assign(R"({"labels":["one","a\nb"],"values":[12,13]})");
   ASSERT_FALSE(parse<R>(doc));
-  auto saved = doc.share();
-  ASSERT_TRUE(*saved->labels);
-  EXPECT_EQ((**saved->labels)[1], "a\nb");
+  auto saved = std::move(doc);
+  doc = {};
+  const auto& labels = *saved->labels;
+  if (!labels) FAIL() << "missing labels";
+  EXPECT_EQ((*labels)[1], "a\nb");
   EXPECT_EQ(std::get<1>(*saved->values)[1], 13);
   doc.assign(R"({"values":["new"]})");
   ASSERT_FALSE(parse<R>(doc));
   EXPECT_FALSE(*doc->labels);
   EXPECT_EQ(std::get<0>(*doc->values)[0], "new");
-  EXPECT_EQ((**saved->labels)[1], "a\nb");
+  EXPECT_EQ((*labels)[1], "a\nb");
 }
 
 TEST(DocumentViews, ArraysCanOwnNontrivialElements) {
@@ -184,7 +188,7 @@ TEST(DocumentViews, ArraysCanOwnNontrivialElements) {
   std::string s(512, 'z');
   doc.assign("[\"" + s + R"(","ok"])");
   ASSERT_FALSE(parse<R>(doc));
-  auto handle = doc.share();
+  auto handle = std::move(doc);
   doc = {};
   EXPECT_EQ(handle->value()[0], s);
   EXPECT_EQ(handle->value()[1], "ok");
@@ -226,14 +230,13 @@ TEST(DocumentViews, UnorderedKeysAfterPrefix) {
     ASSERT_EQ(doc->items->size(), 2u);
     EXPECT_EQ(doc->items->back(), 2);
   }
-  const auto pinned = doc.share();
   for (const char* wire :
        {R"({"id":4,"items":[],"id":3})", R"({"id":4,"items":[],"itemx":"x"})",
         R"({"id":4,"items":[],"item" "x"})", R"({"id":4,"items":[],"ite)",
         R"({"id":4,"items":[],"item")", R"({"id":4,"items":[],"item":})"}) {
     doc.assign(wire);
     EXPECT_TRUE(parse<R>(doc)) << wire;
-    EXPECT_EQ(doc.share(), pinned);
+    EXPECT_FALSE(doc);
   }
 }
 
@@ -260,13 +263,12 @@ TEST(DocumentViews, NestedDecimalPairsAndFallback) {
   EXPECT_EQ(points[3][2], 4.);
   EXPECT_TRUE(points[4].empty());
   EXPECT_EQ(points[5].size(), 1u);
-  const auto pin = doc.share();
   for (std::string bad :
        {"01.25,3.0", "1.,3.0", "0.0,-", "1.0,2.0,", "1.0,2.0x"}) {
     doc.assign("{\"points\":[[" + bad +
                R"(]],"tag":"enough bytes for two numbers"})");
     EXPECT_TRUE(parse<R>(doc)) << bad;
-    EXPECT_EQ(doc.share(), pin);
+    EXPECT_FALSE(doc);
   }
 }
 
@@ -350,11 +352,12 @@ TEST(DocumentViews, ReorderedSpanBlocksKeepEarlierRowsAlive) {
   Document<t::Array<Item>> doc;
   doc.assign(wire);
   ASSERT_FALSE(parse<R>(doc));
-  auto pin = doc.share();
+  auto pin = std::move(doc);
+  doc = {};
   wire.replace(wire.rfind("95.25"), 5, "95e+");
   doc.assign(wire);
   EXPECT_TRUE(parse<R>(doc));
-  EXPECT_EQ(doc.share(), pin);
+  EXPECT_FALSE(doc);
   doc = {};
   ASSERT_EQ(pin->value().size(), 96u);
   for (int i = 0; i < 96; ++i) {
