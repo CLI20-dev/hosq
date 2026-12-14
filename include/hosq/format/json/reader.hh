@@ -5100,14 +5100,15 @@ struct DirectJsonDomParser {
   }
 
   // Compact rows can fall back to the full decimal reader on a miss.
-  template <bool Compact = true>
+  template <bool Compact = true, bool KeyMatched = false,
+            bool NestedPermutation = false>
   HOSQ_ALWAYS_INLINE auto read_scalar_field(char*& wire, Node* nodes,
                                             std::uint32_t index,
                                             const RecordMember& member,
                                             bool single = false) const -> bool {
     auto key_len = member.key_len;
     auto length = member.length;
-    if (!member.matches(wire)) {
+    if (!KeyMatched && !member.matches(wire)) {
       // A one-member object cannot contain a duplicate. Read its actual
       // plain key and require the closing brace before publishing the row.
       if (!single || !has_bytes(wire, 17) || !plain_record_key(wire, key_len))
@@ -5129,14 +5130,23 @@ struct DirectJsonDomParser {
       return record_double(wire, value, next);
     }
     if (member.kind == DomKind::Int64 || member.kind == DomKind::Uint64) {
-      // A single digit followed by a delimiter needs no multi-digit reduction.
-      // The caller checks the separator before committing the row.
+      // A cheap bound keeps long integers on the word-at-a-time path.
+      // The caller checks the delimiter before publishing the row.
+      constexpr unsigned limit = NestedPermutation ? 4 : 1;
       const unsigned digit = static_cast<unsigned char>(peek(wire)) - '0';
-      if (digit <= 9u && has_bytes(wire, 2) &&
-          static_cast<unsigned char>(wire[1]) - '0' > 9u) {
+      if (digit <= 9 && has_bytes(wire, limit + 1) &&
+          static_cast<unsigned char>(wire[limit]) - '0' > 9u) {
+        unsigned number = digit;
+        unsigned n = 1;
+        for (; n < limit; ++n) {
+          const unsigned d = static_cast<unsigned char>(wire[n]) - '0';
+          if (d > 9) break;
+          if (!digit) return false;
+          number = number * 10 + d;
+        }
         value = Node{.kind = DomKind::Int64, .next_sibling = next};
-        value.set_bits(digit);
-        ++wire;
+        value.set_bits(number);
+        wire += n;
         return true;
       }
       return record_integer(wire, value, next);
@@ -5144,24 +5154,79 @@ struct DirectJsonDomParser {
     return record_literal(wire, value, next, member.kind);
   }
 
+  // The first byte only selects a candidate. Compare the whole key even on
+  // the common path. The seen mask belongs to a single object.
+  struct RecordOrder {
+    std::array<unsigned char, 32> slots{};
+
+    explicit RecordOrder(const RecordMember* members, unsigned size) {
+      for (unsigned i = 0; i < size; ++i)
+        slots[(members[i].prefix >> 8) & 31] = static_cast<unsigned char>(i);
+    }
+
+    auto select(const char* wire, const RecordMember* members,
+                unsigned size) const noexcept -> unsigned {
+      const auto m = slots[wire[1] & 31];
+      if (members[m].matches(wire)) [[likely]]
+        return m;
+      for (unsigned i = 0; i < size; ++i)
+        if (members[i].matches(wire)) return i;
+      return kNone;
+    }
+  };
+
   // The caller reserves the whole object and commits it only after '}'.
-  template <bool Compact = false>
-  HOSQ_ALWAYS_INLINE auto read_scalar_members(char*& wire, Node* nodes,
-                                              std::uint32_t first,
-                                              const RecordMember* members,
-                                              unsigned size) const -> bool {
+  template <bool Compact = false, bool Permuted = false,
+            bool NestedPermutation = false>
+  HOSQ_ALWAYS_INLINE auto read_scalar_members(
+      char*& wire, Node* nodes, std::uint32_t first, const RecordMember* members,
+      unsigned size, const RecordOrder* order = nullptr) const -> bool {
+    unsigned seen{};
+    // In a reordered child, find candidate separators independently of
+    // key lookup and value decoding. Only probe the first complete block
+    // immediately after the opening brace.
+    char* const block = wire;
+    std::uint64_t bits{};
+    if constexpr (NestedPermutation) {
+      if (wire[-1] == '{' && end - wire >= 64) bits = record_delimiters(wire);
+    }
     for (unsigned i = 0; i < size; ++i) {
-      if (!has_bytes(wire, 16) ||
-          !read_scalar_field<Compact>(wire, nodes, first + 2 * i, members[i],
-                                      size == 1))
+      if (!has_bytes(wire, 16)) return false;
+      unsigned m = i;
+      if constexpr (Permuted) {
+        m = order->select(wire, members, size);
+        if (m == kNone) return false;
+        seen |= 1U << m;
+      }
+      if (!read_scalar_field<Compact, Permuted, NestedPermutation>(
+              wire, nodes, first + 2 * i, members[m], size == 1))
         return false;
-      if constexpr (!Compact) wire = skip_ws_ptr(wire);
-      if (peek(wire) != (i + 1 == size ? '}' : ',')) return false;
+      const char delimiter = i + 1 == size ? '}' : ',';
+      if constexpr (NestedPermutation) {
+        if (bits) {
+          // A string can contain either punctuation byte. Trust the hint
+          // only when the decoder ended there and the next token is valid.
+          auto* stop = block + std::countr_zero(bits);
+          bits &= bits - 1;
+          if (wire == stop && *stop == delimiter &&
+              (i + 1 == size || peek(stop + 1) == '"')) {
+            wire = stop + 1;
+            continue;
+          }
+          bits = 0;
+        }
+      }
+      if (peek(wire) != delimiter) {
+        if constexpr (Compact) return false;
+        wire = skip_ws_ptr(wire);
+        if (peek(wire) != delimiter) return false;
+      }
       ++wire;
       if constexpr (!Compact) {
-        if (i + 1 < size) wire = skip_ws_ptr(wire);
+        if (i + 1 < size && peek(wire) != '"') wire = skip_ws_ptr(wire);
       }
     }
+    if constexpr (Permuted) return seen == (1U << size) - 1;
     return true;
   }
 
@@ -5594,6 +5659,8 @@ struct DirectJsonDomParser {
         k_idx = nodes[v_idx].next_sibling;
       }
     }
+    // Keep the ordered scan inline. Switch only the failing layout.
+    std::optional<RecordOrder> scalar_order;
     unsigned rows{};
     if (all_scalar) {
       if (starts_compact_record(cursor)) {
@@ -5674,8 +5741,15 @@ struct DirectJsonDomParser {
           nodes = slab.nodes;
           capacity = slab.capacity;
         }
-        if (!read_scalar_members(wire, nodes, count + 1, members.data(), size))
-          return rows;
+        auto* start = wire;
+        if (scalar_order ||
+            !read_scalar_members(wire, nodes, count + 1, members.data(), size)) {
+          if (!scalar_order) scalar_order.emplace(members.data(), size);
+          wire = start;
+          if (!read_scalar_members<false, true>(
+                  wire, nodes, count + 1, members.data(), size, &*scalar_order))
+            return rows;
+        }
         const std::uint32_t row_end = count + 1 + 2 * size;
         finish_record(nodes, count, last, row_end, row_end - 1, size);
         cursor = wire;
@@ -5714,9 +5788,16 @@ struct DirectJsonDomParser {
           nodes = slab.nodes;
           capacity = slab.capacity;
         }
-        if (!read_scalar_members(p, nodes, pos + 1, sub_members.data(),
-                                 sub_size))
-          return false;
+        auto* start = p;
+        if (scalar_order || !read_scalar_members(p, nodes, pos + 1,
+                                                 sub_members.data(), sub_size)) {
+          if (!scalar_order) scalar_order.emplace(sub_members.data(), sub_size);
+          p = start;
+          if (!read_scalar_members<false, true, true>(p, nodes, pos + 1,
+                                                      sub_members.data(),
+                                                      sub_size, &*scalar_order))
+            return false;
+        }
         const auto row_end = pos + 1 + 2 * sub_size;
         finish_record(nodes, pos, last_obj, row_end, row_end - 1, sub_size);
         ++obj_count;
@@ -5734,6 +5815,7 @@ struct DirectJsonDomParser {
         return true;
       }
     };
+    std::optional<RecordOrder> parent_order;
     for (;;) {
       if (peek(cursor) != ',') break;
       char* wire = skip_ws_ptr(cursor + 1);
@@ -5746,32 +5828,43 @@ struct DirectJsonDomParser {
       }
       std::uint32_t pos = count + 1;
       std::uint32_t last_val_idx = pos;
+      unsigned seen{};
       for (unsigned i = 0; i < size; ++i) {
+        if (!has_bytes(wire, 16)) return rows;
+        unsigned m = i;
+        if (sub_field >= 0 && (parent_order || !members[i].matches(wire))) {
+          if (!parent_order) [[unlikely]] {
+            // Earlier keys already matched their original positions.
+            parent_order.emplace(members.data(), size);
+            seen = (1U << i) - 1;
+          }
+          m = parent_order->select(wire, members.data(), size);
+          if (m == kNone) return rows;
+          seen |= 1U << m;
+        }
         last_val_idx = pos + 1;
         bool ok_field = false;
-        if (std::cmp_equal(i, sub_field)) {
-          if (has_bytes(wire, 16) && members[i].matches(wire)) {
-            if (capacity - pos < 2) [[unlikely]] {
-              const auto slab = grow_nodes_slab(pos);
-              nodes = slab.nodes;
-              capacity = slab.capacity;
-            }
-            const std::uint32_t key_idx = pos;
-            const std::uint32_t val_idx = pos + 1;
-            nodes[key_idx] =
-                Node{.kind = DomKind::String,
-                     .aux = RecordMember::hint,
-                     .next_sibling = val_idx,
-                     .count = members[i].key_len,
-                     .index = static_cast<std::uint32_t>(wire + 1 - base)};
-            wire += members[i].length;
-            pos = val_idx;
-            ok_field = read_sub_object_array(wire, pos);
+        if (std::cmp_equal(m, sub_field)) {
+          if (capacity - pos < 2) [[unlikely]] {
+            const auto slab = grow_nodes_slab(pos);
+            nodes = slab.nodes;
+            capacity = slab.capacity;
           }
+          const std::uint32_t key_idx = pos;
+          const std::uint32_t val_idx = pos + 1;
+          nodes[key_idx] =
+              Node{.kind = DomKind::String,
+                   .aux = RecordMember::hint,
+                   .next_sibling = val_idx,
+                   .count = members[m].key_len,
+                   .index = static_cast<std::uint32_t>(wire + 1 - base)};
+          wire += members[m].length;
+          pos = val_idx;
+          ok_field = read_sub_object_array(wire, pos);
         } else {
           ok_field =
-              has_bytes(wire, 16) && members[i].matches(wire) &&
-              read_matched_record_field(wire, nodes, pos, capacity, members[i]);
+              (sub_field >= 0 || members[m].matches(wire)) &&
+              read_matched_record_field(wire, nodes, pos, capacity, members[m]);
         }
         if (ok_field) wire = skip_ws_ptr(wire);
         if (!ok_field || peek(wire) != (i + 1 == size ? '}' : ',')) {
@@ -5784,6 +5877,7 @@ struct DirectJsonDomParser {
         ++wire;
         if (i + 1 < size) wire = skip_ws_ptr(wire);
       }
+      if (parent_order && seen != (1U << size) - 1) return rows;
       finish_record(nodes, count, last, pos, last_val_idx, size);
       cursor = wire;
       ++rows;

@@ -139,4 +139,89 @@ TEST(JsonDomDuplication, EqualityPairsOccurrencesWhenKeysAreReordered) {
   EXPECT_NE(b, a);
 }
 
+TEST(JsonDomDuplication, IndependentParentAndChildKeyOrders) {
+  // Colliding initials and identical prefixes must still compare in full.
+  const std::string a =
+      R"({"item":1,"items":[{"code":2,"cost":3,"id":"あ"}],"flag":false})";
+  const std::string b =
+      R"({"items":[{"code":4,"cost":5,"id":"x"}],"flag":true,"item":2})";
+  const std::string c =
+      R"({"item":3,"items":[{"cost":6,"id":"y","code":7}],"flag":false})";
+  const std::string e = R"({"flag":true,"item":4,"items":[]})";
+  const std::string f =
+      R"({"flag":true,"items":[{"id":"z","cost":8,"code":9}],"item":5})";
+  std::string input = "[" + a;
+  for (int i = 0; i < 24; ++i) input += "," + b + "," + c + "," + e + "," + f;
+  input += R"(,{"item":6,"items":[{"code":true}],"new":null}])";
+  for (bool borrow : {false, true}) {
+    auto wire = input;
+    Document<> doc(2);
+    if (borrow)
+      doc.borrow(wire);
+    else
+      doc.assign(wire);
+    ASSERT_FALSE(parse<StrictReader>(doc));
+    std::string out;
+    ASSERT_FALSE(dump<json::CompactWriter<>>(*doc, out));
+    EXPECT_EQ(out, input);
+    doc->compact();
+    out.clear();
+    ASSERT_FALSE(dump<json::CompactWriter<>>(*doc, out));
+    EXPECT_EQ(out, input);
+  }
+}
+
+TEST(JsonDomDuplication, ReorderedRecordMissesResumeAtTheOriginalRow) {
+  const std::string prefix =
+      R"([{"id":0,"rows":[{"a":1,"b":2}]},{"rows":[{"b":3,"a":4}],"id":1},)";
+  for (const auto* row : {R"({"rows":[{"b":5,"b":6}],"id":2})",
+                          R"({"rows":[{"b":5,"\u0062":6}],"id":2})",
+                          R"({"rows":[],"rows":[{"b":5,"a":6}]})"}) {
+    auto text = prefix + row + "]";
+    Document<> doc;
+    doc.assign(text);
+    EXPECT_EQ(parse<StrictReader>(doc).code, ErrorCode::duplicate_member);
+    doc.assign(text);
+    ASSERT_FALSE(parse<Reader>(doc));
+    EXPECT_EQ(doc.view().size(), 3u);
+  }
+  for (const auto* row : {R"({"rows":[{"b":5,"a":01}],"id":2})",
+                          R"({"rows":[{"b":5,"a":6},],"id":2})",
+                          R"({"rows":[{"b":5,"a":6}],"id":2,})"}) {
+    auto text = prefix + row + "]";
+    Document<> doc;
+    doc.assign(text);
+    EXPECT_TRUE(parse<Reader>(doc));
+    EXPECT_FALSE(doc);
+  }
+}
+
+TEST(JsonDomDuplication, NestedDelimiterHintsDoNotSplitStringsOrNumbers) {
+  // The second row permutes the child keys. A brace or comma in a string
+  // can appear before the real separator in the first 64 bytes.
+  const std::string first = R"({"items":[{"text":"ok","n":1}]})";
+  const std::string second = R"({"items":[{"n":2,"text":"ok"}]})";
+  for (int width : {0, 1, 14, 15, 16, 31, 32, 44, 45, 46, 62, 63, 64, 65, 80}) {
+    auto text = std::string(width, 'x') + R"(,}\"界)";
+    auto input = "[" + first + "," + second + R"(,{"items":[{"n":0,"text":")" +
+                 text +
+                 R"("},{"text":"x","n":99999},{"n":100000,"text":"y"},)"
+                 R"({"n":-25,"text":"z"},{"n":123456789012345678,"text":"u"}]})"
+                 "," +
+                 second + "]";
+    for (bool borrow : {false, true}) {
+      Document<> doc(1);
+      auto wire = input;
+      if (borrow)
+        doc.borrow(wire);
+      else
+        doc.assign(wire);
+      ASSERT_FALSE(parse<StrictReader>(doc)) << width;
+      std::string out;
+      ASSERT_FALSE(dump<json::CompactWriter<>>(*doc, out));
+      EXPECT_EQ(out, input);
+    }
+  }
+}
+
 }  // namespace

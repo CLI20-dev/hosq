@@ -1,5 +1,13 @@
 # Read and write benchmarks
 
+| To compare | Start here |
+|---|---|
+| Seven formats, fresh documents and output buffers | [Interactive overview](../docs/benchmarks/index.html) · [Median times in µs](../docs/benchmarks/data/summary.csv) |
+| JSON DOM input preparation | [Fresh, reused and prepared](../docs/benchmarks/index.html#lifecycle) · [Elapsed times](../docs/benchmarks/data/json-lifecycle-2026-12-14.csv.gz) |
+| JSON DOM against yyjson and simdjson | [Full-document comparison](json_dom/README.md) |
+| Fresh versus reused documents | [Document benchmarks](document/README.md) |
+| Revisions with compatible APIs | [Local comparison](performance/README.md) |
+
 The [Document benchmarks](document/) measure fresh and reused DOMs over
 all seven formats and isolate key and value order on three binary formats.
 The typed record suite retains `OwnedString` and `Vector` fields. Each read
@@ -183,15 +191,35 @@ is the median CPU time in µs/document for a distinct wire input. Raw reports
 contain wire fingerprints for identifying identical inputs across seeds.
 Set `HOSQ_BENCH_SEED` to replay a seed with an individual executable.
 
+The format matrix uses re-encoded inputs. For JSON this changes both key
+order and whitespace. The report also runs a separate seven-document
+JSON DOM comparison against yyjson with the same executable. It alternates
+the original file (seed unset) and the compact shuffle (seed set, including
+zero) in successive rounds, with both readers timed on identical bytes.
+See `raw/json-inputs/` and the published `data/json-inputs.csv`. These
+measurements stay out of the format aggregates.
+
+The separate JSON lifecycle table is a dated experiment. Publishing the
+suite reads its archived samples without mixing them into the CPU-time
+matrix. The CSV identifies the two HOSQ revisions, the order in which their
+object files were linked, the input layout, shuffle seed and round. Group
+by case, mode and reader, then take the median of `elapsed_us` for rows with
+`input=shuffle`. Original files and compact files in original key order are
+included as controls.
+
 The [compile-time workload](compile_time/README.md) measures compiler costs.
-The existing [PR performance workflow](performance/README.md) uses its pinned
-JSON workloads for revision comparisons.
+The [local performance runner](performance/README.md) uses its pinned
+JSON workloads for manual revision comparisons.
 
 To refresh the [benchmark pages](../docs/benchmarks/index.html), run
 `bench/publish_docs.py` with the report directory, measurement platform and
 the minimum time used for that run. Use Python with Matplotlib installed.
+The report reads the case list from `inputs.sha256`. The publisher needs
+the generated inputs for the document examples.
 
 ```sh
 nix run .#bench-report -- ./build/bench-report --seeds 7 --repetitions 3 --min-time=0.01s
+nix build .#bench-inputs --out-link ./build/bench-inputs
+export HOSQ_BENCH_READ_DIR="$PWD/build/bench-inputs"
 python3 bench/publish_docs.py ./build/bench-report --platform "macOS arm64" --min-time=0.01s
 ```

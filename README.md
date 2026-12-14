@@ -982,8 +982,13 @@ variable or CMake cache path. The conformance shell sets it automatically.
 
 ## Benchmarks
 
-The [read and write benchmarks](docs/benchmarks/index.html) compare typed and dynamic
-documents across seven formats using five distinct schemas and seven controlled record profiles.
+The [benchmark overview](docs/benchmarks/index.html) compares read and write
+times across seven formats. Switch between typed records and DOMs, or view
+the [summary table](docs/benchmarks/index.html#summary). Five schemas and seven
+controlled profiles run on every format. JSON adds GeoNames and Natural Earth.
+The [median times](docs/benchmarks/data/summary.csv) are in µs per document.
+For JSON DOM reads, compare [original and shuffled keys](docs/benchmarks/index.html#json-inputs)
+or [fresh, reused and prepared documents](docs/benchmarks/index.html#lifecycle).
 The [suite guide](bench/README.md) describes the input fixtures, model types, validation and commands.
 See [correctness and representation trade-offs](docs/benchmarks/index.html#tradeoffs) and the
 [ARM64 / x86_64 optimization analysis](docs/benchmarks/optimization-analysis-2026-12-09.md) for a
