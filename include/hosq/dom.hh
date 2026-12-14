@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -67,6 +66,9 @@ class DomArrayRef;
 class DomObjectRef;
 
 class Dom;
+
+template <std::size_t N>
+class StaticDom;
 
 template <DomKind K>
 struct DomKindValueType;
@@ -407,6 +409,13 @@ struct DomData {
   } wire;
 
   DomData() = default;
+
+  DomData(DomNode* slots, std::uint32_t capacity) noexcept {
+    nodes.owned_ = false;
+    nodes.data_ = slots;
+    nodes.cap_ = capacity;
+  }
+
   DomData(DomData&&) noexcept = default;
   auto operator=(DomData&&) noexcept -> DomData& = default;
   DomData(const DomData& other);
@@ -606,6 +615,9 @@ class DomView {
   friend class DomObjectRef;
   friend class DomReader;
   friend struct detail::DomInternalAccess;
+
+  template <std::size_t>
+  friend class StaticDom;
 
   DomView(const detail::DomData* data, std::uint32_t root) noexcept;
 
@@ -1262,6 +1274,56 @@ class Dom {
   detail::DomData data_;
 };
 
+/// Read-only DOM with N inline node slots, including keys and containers.
+/// Strings borrow writable input. Keep it alive and exclusive until reset,
+/// successful replacement or destruction. Views do not extend this lifetime.
+template <std::size_t N>
+class StaticDom {
+ public:
+  // A user-provided constructor also avoids zeroing unused slots for {}.
+  StaticDom() noexcept
+      : data_(N ? std::launder(reinterpret_cast<detail::DomNode*>(slots_))
+                : nullptr,
+              static_cast<std::uint32_t>(N)) {}
+  StaticDom(const StaticDom&) = delete;
+  auto operator=(const StaticDom&) -> StaticDom& = delete;
+  StaticDom(StaticDom&&) = delete;
+  auto operator=(StaticDom&&) -> StaticDom& = delete;
+
+  [[nodiscard]] static constexpr auto node_capacity() noexcept -> std::size_t {
+    return N;
+  }
+
+  [[nodiscard]] auto empty() const noexcept -> bool {
+    return data_.nodes.empty();
+  }
+
+  [[nodiscard]] auto view() const& noexcept -> DomView {
+    return empty() ? DomView{} : DomView(&data_, 0);
+  }
+
+  auto view() const&& -> DomView = delete;
+
+  /// End the input borrow and invalidate all views.
+  void reset() noexcept {
+    data_.nodes.clear();
+    data_.wire = {};
+  }
+
+ private:
+  friend struct detail::DomInternalAccess;
+
+  static_assert(N <= detail::kDomNullIdx);
+  static_assert(N <= std::numeric_limits<std::size_t>::max() /
+                         sizeof(detail::DomNode));
+  static_assert(std::is_trivially_destructible_v<detail::DomNode>);
+
+  // The byte array implicitly creates storage for the DomNode array in C++20.
+  // Parsers write each node before publishing it, just as in try_prepare_block.
+  alignas(detail::DomNode) std::byte slots_[N ? N * sizeof(detail::DomNode) : 1];
+  detail::DomData data_;
+};
+
 /// Reader that replays any hosq::DomView (or hosq::Dom) through standard HOSQ
 /// pipelines.
 /// Not thread-safe. Use independent readers and documents across threads.
@@ -1431,6 +1493,11 @@ struct DomInternalAccess {
   static auto make(DomData&& data) -> Dom;
 
   static auto storage(Dom& doc) noexcept -> DomData& { return doc.data_; }
+
+  template <std::size_t N>
+  static auto storage(StaticDom<N>& doc) noexcept -> DomData& {
+    return doc.data_;
+  }
 
   // Only an empty document can lend its slots without invalidating a
   // published value on a failed parse.

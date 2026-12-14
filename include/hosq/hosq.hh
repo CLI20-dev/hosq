@@ -61,6 +61,15 @@ template <ReaderConcept R>
 [[nodiscard]] auto parse(Dom& dom, void* buffer, std::size_t size,
                          DecodeOptions options = {}) -> Error;
 
+/// Borrow a writable buffer with fixed reader and node capacity.
+/// Reset first to avoid a temporary N-node array when replacing a live value.
+template <ReaderConcept R, std::size_t N>
+  requires requires(detail::DomData& data, std::span<char> input) {
+    { ext::DecodeDom<R>::borrow_fixed(data, input) } -> std::same_as<Error>;
+  }
+[[nodiscard]] auto parse(StaticDom<N>& dom, void* buffer, std::size_t size)
+    -> Error;
+
 template <WriterConcept W>
 [[nodiscard]] auto dump(DomView dom, W& writer) -> Error;
 
@@ -125,6 +134,38 @@ auto parse(Dom& dom, void* buffer, std::size_t size, DecodeOptions options)
   return {.code = ErrorCode::invalid_state,
           .offset = 0,
           .detail = "could not build borrowed DOM"};
+}
+
+namespace detail {
+
+// Preserve a published value on failure. Only this path needs a second slab.
+template <class Backend, std::size_t N>
+[[gnu::noinline]] auto replace_static_dom(StaticDom<N>& dom,
+                                          std::span<char> input) -> Error {
+  StaticDom<N> next;
+  auto& source = DomInternalAccess::storage(next);
+  if (auto error = Backend::borrow_fixed(source, input)) return error;
+  auto& target = DomInternalAccess::storage(dom);
+  target.nodes = source.nodes;
+  target.wire = std::move(source.wire);
+  return Error::ok();
+}
+
+}  // namespace detail
+
+template <ReaderConcept R, std::size_t N>
+  requires requires(detail::DomData& data, std::span<char> input) {
+    { ext::DecodeDom<R>::borrow_fixed(data, input) } -> std::same_as<Error>;
+  }
+auto parse(StaticDom<N>& dom, void* buffer, std::size_t size) -> Error {
+  if (!buffer && size) return {ErrorCode::invalid_state, 0, "null input buffer"};
+  using Backend = ext::DecodeDom<R>;
+  std::span<char> input(static_cast<char*>(buffer), size);
+  if (!dom.empty()) return detail::replace_static_dom<Backend>(dom, input);
+  auto& data = detail::DomInternalAccess::storage(dom);
+  auto error = Backend::borrow_fixed(data, input);
+  if (error) dom.reset();
+  return error;
 }
 
 template <WriterConcept W>

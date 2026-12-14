@@ -397,6 +397,34 @@ error without heap fallback. Errors retain their code, byte offset and detail,
 but omit the reconstructed path. Output types and custom pipelines must
 also avoid allocation if the entire decode needs to be allocation-free.
 
+### Fixed-capacity JSON DOM
+
+Use `StaticDom<N>` with a fixed-frame JSON reader and a writable buffer
+when parsing must fit in caller-provided storage. The root, every key and
+every value each occupy one node. A container counts once, plus its children.
+
+```cpp
+char input[] = R"({"name":"Ada","scores":[1,2]})";
+hosq::StaticDom<7> doc;
+using Reader = hosq::json::ZeroAllocReader<16>;
+if (auto error = hosq::parse<Reader>(doc, input, sizeof(input) - 1))
+  return 1;
+auto name = doc.view()["name"].as<hosq::DomKind::String>();
+```
+
+The DOM stores its nodes inline and exposes a read-only `DomView`. Keep the
+input at a stable address and exclusively available to the DOM. Reading an
+escaped string can decode it in place. The DOM cannot be copied or moved.
+The fixed path preserves repeated members and does not generate JIT code.
+It reports `ErrorCode::output_too_large` when the nodes run out, without
+growing the array. The reader depth and node count are independent limits.
+
+Call `doc.reset()` to end the borrow and invalidate all views before reusing
+the buffer. Parsing another buffer into a populated DOM uses a temporary
+`StaticDom<N>` on the stack to keep the old value intact on failure. Reset
+first to avoid that extra storage. Output conversion or serialization may
+allocate separately.
+
 ## Thread safety
 
 HOSQ readers, writers and DOMs are **not thread-safe**. Use independent
