@@ -89,7 +89,7 @@ class Document {
   /// Empty until a successful parse, including after reset.
   [[nodiscard]] auto view() const& noexcept -> DomView
     requires std::same_as<T, Dom>;
-  auto view() const&& -> DomView
+  [[nodiscard]] auto view() const&& -> DomView
     requires std::same_as<T, Dom>
   = delete;
 
@@ -141,7 +141,10 @@ template <std::size_t N>
 class Document<StaticDom<N>> {
  public:
   // User-provided so Document{} does not zero all N unused node slots.
+  // NOLINTNEXTLINE(modernize-use-equals-default)
   Document() noexcept {}
+
+  ~Document() = default;
 
   Document(const Document&) = delete;
   auto operator=(const Document&) -> Document& = delete;
