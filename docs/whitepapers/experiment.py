@@ -7,8 +7,9 @@ D=Path(os.environ['D'])
 f=Path('hosq/format/json/reader.hh')
 s=(Path('include')/f).read_text()
 fixtures={'twitter':(D/'twitter.json').read_bytes()}
+inputs = Path(os.environ.get('HOSQ_BENCH_READ_DIR') or Path(os.environ['ROOT']) / 'build/read')
 for name in ['long-ascii','geonames','long-unicode']:
-    fixtures[name]=(Path(os.environ.get('HOSQ_BENCH_READ_DIR',Path(os.environ['ROOT'])/'bench/read'))/'json'/name/'input.json').read_bytes()
+    fixtures[name] = (inputs / 'json' / name / 'input.json').read_bytes()
 for n in [64,8192]:
     fixtures['rows'+str(n)]=json.dumps([dict(sensor=i,reading=i+7,minute=i%60,hour=i%24,source=i+100,epoch=i+1000) for i in range(n)],separators=(',',':')).encode()
 with open('ablation.csv','w') as out:
