@@ -37,13 +37,21 @@ class DocumentStorage {
     using Node = Buffer<T>;
     auto* node = std::construct_at(
         static_cast<Node*>(arena_.allocate(sizeof(Node), alignof(Node))),
-        Node{{last_, [](Cleanup* n) { std::destroy_at(static_cast<Node*>(n)); }},
-             std::move(values)});
+        Node{
+            {last_,
+             [](Cleanup* n) -> auto { std::destroy_at(static_cast<Node*>(n)); }},
+            std::forward<T>(values)});
     last_ = node;
     return node->values;
   }
 
  public:
+  DocumentStorage() = default;
+  DocumentStorage(const DocumentStorage&) = delete;
+  DocumentStorage(DocumentStorage&&) = delete;
+  auto operator=(const DocumentStorage&) -> DocumentStorage& = delete;
+  auto operator=(DocumentStorage&&) -> DocumentStorage& = delete;
+
   void bind(std::string_view wire) { wire_ = wire; }
 
   ~DocumentStorage() {
@@ -86,17 +94,17 @@ class DocumentStorage {
     if (values.empty()) return {};
     auto* p = static_cast<T*>(arena_.allocate(values.size_bytes(), alignof(T)));
     std::memcpy(p, values.data(), values.size_bytes());
-    return {p, values.size()};
+    return std::span(p, values.size());
   }
 
   template <class T>
-  auto keep(std::vector<T>&& values) -> std::span<const T> {
+  auto keep(std::vector<T> values) -> std::span<const T> {
     if (values.empty()) return {};
     if constexpr (std::same_as<T, bool>) {
       auto* p = static_cast<bool*>(
           arena_.allocate(values.size() * sizeof(bool), alignof(bool)));
       std::uninitialized_copy(values.begin(), values.end(), p);
-      return {p, values.size()};
+      return std::span(p, values.size());
     } else {
       return retain(std::move(values));
     }

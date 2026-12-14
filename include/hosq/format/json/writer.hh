@@ -1977,7 +1977,9 @@ inline auto CompactWriter<MaxDepth, Jit>::write_dom(DomView dom) -> bool {
             // 10^10 / 2^10 = 5^10.
             const auto digits = fraction * 9765625ULL;
             const auto hi = static_cast<unsigned>(digits / 100000000);
-            std::memcpy(cur, ::hosq::detail::decimal_digit_pairs.data() + hi * 2,
+            std::memcpy(cur,
+                        ::hosq::detail::decimal_digit_pairs.data() +
+                            static_cast<std::size_t>(hi) * 2,
                         2);
             cur = decimal::u64_len_8(
                 cur + 2, static_cast<std::uint32_t>(digits % 100000000));
@@ -2045,12 +2047,12 @@ inline auto CompactWriter<MaxDepth, Jit>::write_dom(DomView dom) -> bool {
                                    (::hosq::detail::kDomPlainJsonString << 8);
               while (pos < last) {
                 const auto& node = nodes_ptr[pos];
-                std::uint64_t header;
+                std::uint64_t header{};
                 std::memcpy(&header, &node, 8);
                 if (header != (tag | (std::uint64_t{pos + 1} << 32)) ||
                     node.count != 4 || node.index > immutable_size - 4)
                   break;
-                std::uint32_t word;
+                std::uint32_t word{};
                 std::memcpy(&word, arena_ptr + node.index, 4);
                 // The eighth byte is overwritten by the following element.
                 const auto packed =

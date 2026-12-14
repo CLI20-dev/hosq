@@ -19,7 +19,7 @@ TEST(JsonDomKeyScan, WordBoundariesAndDecodedEquality) {
        {0, 1, 7, 8, 9, 15, 16, 17, 23, 24, 25, 31, 32, 33, 63, 64, 65, 255}) {
     const std::string prefix(n, 'a');
     for (bool borrow : {false, true}) {
-      auto check = [&](std::string wire, std::string decoded) {
+      auto check = [&](std::string wire, std::string decoded) -> void {
         auto input = "[{\"" + prefix + wire + "\":42}]";
         Dom doc;
         const auto err =

@@ -50,11 +50,14 @@ struct Overrides {
 
 }  // namespace detail
 
+// Clang-tidy 23 diagnoses enum template arguments as casts on instantiation.
+// NOLINTBEGIN(modernize-avoid-c-style-cast)
 template <Feature Flag>
 inline constexpr auto enable = detail::Overrides<detail::Toggle<Flag, true>>{};
 
 template <Feature Flag>
 inline constexpr auto disable = detail::Overrides<detail::Toggle<Flag, false>>{};
+// NOLINTEND(modernize-avoid-c-style-cast)
 
 template <std::size_t Depth>
 inline constexpr auto max_depth =

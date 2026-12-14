@@ -18,7 +18,7 @@ TEST(JsonDomIndent, SpaceRunsAndTruncatedMembers) {
     const std::string gap = "\n" + std::string(width, ' ');
     for (bool borrow : {false, true}) {
       Dom doc;
-      auto read = [&](std::string& input) {
+      auto read = [&](std::string& input) -> Error {
         return borrow ? parse<StrictReader>(doc, input.data(), input.size())
                       : parse<StrictReader>(doc, std::string_view(input));
       };
@@ -27,7 +27,7 @@ TEST(JsonDomIndent, SpaceRunsAndTruncatedMembers) {
                    "]" + gap + "}";
       ASSERT_FALSE(read(input)) << width;
       EXPECT_EQ(doc["a"][1].as<DomKind::Int64>(), 2);
-      auto duplicate = prefix + "\"a\":1," + gap + "\"\\u0061\":2}";
+      auto duplicate = prefix + "\"a\":1," + gap + R"("\u0061":2})";
       EXPECT_EQ(read(duplicate).code, ErrorCode::duplicate_member);
       auto invalid = prefix + "\v\"a\":0}";
       EXPECT_TRUE(read(invalid));

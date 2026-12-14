@@ -158,7 +158,10 @@ template <ReaderConcept R, std::size_t N>
     { ext::DecodeDom<R>::borrow_fixed(data, input) } -> std::same_as<Error>;
   }
 auto parse(StaticDom<N>& dom, void* buffer, std::size_t size) -> Error {
-  if (!buffer && size) return {ErrorCode::invalid_state, 0, "null input buffer"};
+  if (!buffer && size)
+    return {.code = ErrorCode::invalid_state,
+            .offset = 0,
+            .detail = "null input buffer"};
   using Backend = ext::DecodeDom<R>;
   std::span<char> input(static_cast<char*>(buffer), size);
   if (!dom.empty()) return detail::replace_static_dom<Backend>(dom, input);

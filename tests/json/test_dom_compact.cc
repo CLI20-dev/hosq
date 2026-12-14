@@ -29,8 +29,9 @@ TEST(JsonDomCompact, DirectAndBorrowedStorage) {
     EXPECT_EQ(moved, copy);
     EXPECT_EQ(moved["b"].as<DomKind::String>(), "a\nb");
     EXPECT_EQ(moved["c"].as<DomKind::String>(), "");
-    EXPECT_EQ(std::bit_cast<std::uint64_t>(*moved["a"][0].as<double>()),
-              1ULL << 63);
+    const auto negative_zero = moved["a"][0].as<double>();
+    ASSERT_TRUE(negative_zero.has_value());
+    EXPECT_EQ(std::bit_cast<std::uint64_t>(*negative_zero), 1ULL << 63);
     EXPECT_EQ(moved["a"][1].as<double>(), 1.2345678901234567);
     EXPECT_EQ(moved["a"][2].as<std::uint64_t>(), UINT64_MAX);
     moved.compact();
@@ -131,7 +132,7 @@ TEST(JsonDomCompact, ResetOptsOutOfPreservingThePreviousValue) {
     Dom doc{64};
     ASSERT_FALSE(parse<Reader>(doc, R"({"old":1})"));
     for (std::string bad : {R"({"a":0,"\u0061":2})", R"({"x":[1,]})"}) {
-      auto decode = [&] {
+      auto decode = [&]() -> Error {
         return borrow ? parse<Strict>(doc, bad.data(), bad.size())
                       : parse<Strict>(doc, std::string_view(bad));
       };

@@ -25,6 +25,8 @@ namespace hosq {
 /// Own a prepared input and the last successfully decoded value. Copying a
 /// parsed document shares its lifetime. Views alone do not extend it.
 template <class T = Dom>
+// Assignment by value handles both copy and move.
+// NOLINTNEXTLINE(cppcoreguidelines-special-member-functions)
 class Document {
  public:
   static constexpr std::size_t padding_bytes = 64;
@@ -106,7 +108,7 @@ template <class S>
   requires std::same_as<S, std::string>
 void Document<T>::assign(S&& input) {
   input.append(padding_bytes, '\0');
-  pending_ = std::move(input);
+  pending_ = std::forward<S>(input);
 }
 
 template <class T>
@@ -139,7 +141,7 @@ auto Document<T>::load(std::istream& stream, std::size_t hint)
     -> std::error_code {
   std::string bytes;
   bytes.swap(pending_);
-  constexpr std::size_t chunk = 64 * 1024;
+  constexpr std::size_t chunk = 65536;
   std::size_t n = 0;
   bool failed = false;
   for (;;) {
@@ -217,7 +219,10 @@ auto Document<T>::operator->() const& -> const T* {
 
 template <ReaderConcept R, class T>
 auto parse(Document<T>& doc, DecodeOptions options) -> Error {
-  if (!doc.prepared()) return {ErrorCode::invalid_state, 0, "no prepared input"};
+  if (!doc.prepared())
+    return {.code = ErrorCode::invalid_state,
+            .offset = 0,
+            .detail = "no prepared input"};
   auto next = std::make_shared<typename Document<T>::State>(doc.pending_);
   auto& storage = next->storage;
   std::string_view input{storage.data(),

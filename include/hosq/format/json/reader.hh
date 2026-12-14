@@ -421,14 +421,14 @@ class CheckedReader : public ReaderBase<CheckedReader<Base>> {
   static_assert(ReaderTraits<Base>::format == Format::json);
 
   struct Frame {
-    bool object;
-    bool key;
+    bool object{};
+    bool key{};
     std::unordered_set<std::string> names;
   };
 
  public:
   using input_type = typename Base::input_type;
-  static constexpr ReaderOptions options = [] {
+  static constexpr ReaderOptions options = []() -> auto {
     ReaderOptions result;
     if constexpr (requires { Base::options; }) result = Base::options;
     result.check_duplication = true;
@@ -451,15 +451,16 @@ class CheckedReader : public ReaderBase<CheckedReader<Base>> {
   void reset(state_type& state, input_type input);
   auto next_token_impl(state_type& state) -> bool;
 
-  auto current_token(const state_type& state) const -> const Token& {
+  [[nodiscard]] auto current_token(const state_type& state) const
+      -> const Token& {
     return base_.current_token(state.cursor);
   }
 
-  auto input(const state_type& state) const -> BytesView {
+  [[nodiscard]] auto input(const state_type& state) const -> BytesView {
     return base_.input(state.cursor);
   }
 
-  auto error(const state_type& state) const -> Error {
+  [[nodiscard]] auto error(const state_type& state) const -> Error {
     return base_.error(state.cursor);
   }
 
@@ -722,9 +723,13 @@ struct DecodeDom<
     requires(StorageMode == FrameStorage::fixed && !CheckDuplication)
   {
     if (input.empty())
-      return {ErrorCode::unexpected_eof, 0, "expected JSON value"};
+      return {.code = ErrorCode::unexpected_eof,
+              .offset = 0,
+              .detail = "expected JSON value"};
     if (input.size() > std::numeric_limits<std::uint32_t>::max())
-      return {ErrorCode::input_too_large, 0, "static DOM input too large"};
+      return {.code = ErrorCode::input_too_large,
+              .offset = 0,
+              .detail = "static DOM input too large"};
     if (borrow_direct<false, true>(data, input)) return Error::ok();
     BoundedReader reader;
     typename BoundedReader::state_type state{};
@@ -3599,7 +3604,7 @@ inline auto fast_key_hash(const char* p, std::uint32_t len) noexcept
     std::memcpy(&w1, p + len - 8, 8);
     h ^= w0 ^ (w1 * 0x9e3779b185ebca87ULL);
     // Include interior differences when both ends share a common affix.
-    std::uint32_t middle;
+    std::uint32_t middle{};
     std::memcpy(&middle, p + (len - 4) / 2, 4);
     h ^= middle;
   } else if (len >= 4) {
@@ -3749,9 +3754,9 @@ inline auto complete_prefix(const char* p) noexcept -> const char* {
   auto x = load32(p);
   if (!stop_bits(x)) {
     if (end - p < 128) return p;
-    alignas(32) char head[64]{};
-    std::memcpy(head + 32, p, 32);
-    auto error = check_chunk(head + 32, x);
+    alignas(32) std::array<char, 64> head{};
+    std::memcpy(head.data() + 32, p, 32);
+    auto error = check_chunk(head.data() + 32, x);
     p += 32;
     while (end - p >= 32) {
       x = load32(p);
@@ -3767,7 +3772,7 @@ inline auto complete_prefix(const char* p) noexcept -> const char* {
   auto prev = _mm256_setzero_si256();
   const auto* start = p;
   constexpr auto t = ::hosq::detail::utf8_pair_tables();
-  do {
+  while (end - p >= 32) {
     x = load32(p);
     const auto joins = _mm256_permute2x128_si256(prev, x, 0x21);
     const auto bad = utf8_check_block(
@@ -3802,7 +3807,7 @@ inline auto complete_prefix(const char* p) noexcept -> const char* {
     }
     p += 32;
     prev = x;
-  } while (end - p >= 32);
+  }
   return p == start ? p : complete_prefix(p);
 }
 #endif
@@ -4078,7 +4083,9 @@ struct JsonObjectKeys {
     for (auto index : old) {
       if (index <= owner) continue;
       const auto key = text(nodes[index], wire, previous);
-      auto pos = fast_key_hash(key.data(), nodes[index].count) & mask;
+      auto pos =
+          fast_key_hash(key.data(), static_cast<std::uint32_t>(key.size())) &
+          mask;
       while (next[pos]) pos = (pos + 1) & mask;
       next[pos] = index;
     }
@@ -4095,7 +4102,8 @@ struct JsonObjectKeys {
     }
     const auto key = text(nodes[index], wire, current);
     const auto mask = slots.size() - 1;
-    auto pos = fast_key_hash(key.data(), nodes[index].count) & mask;
+    auto pos =
+        fast_key_hash(key.data(), static_cast<std::uint32_t>(key.size())) & mask;
     while (slots[pos] > owner) {
       const auto& candidate = nodes[slots[pos]];
       if (candidate.count == key.size() &&
@@ -4140,6 +4148,13 @@ struct RecordCursor {
 template <class Reader, bool Bounded = false, bool CheckDuplication = false,
           bool Fixed = false>
 struct DirectJsonDomParser {
+#if defined(__SSE2__) && defined(__x86_64__)
+  static auto load_unaligned_16(const char* p) noexcept -> __m128i {
+    __m128i value{};
+    std::memcpy(&value, p, sizeof(value));
+    return value;
+  }
+#endif
   using Node = ::hosq::detail::DomNode;
   static constexpr std::uint32_t kNone = ::hosq::detail::kDomNullIdx;
 
@@ -4194,7 +4209,7 @@ struct DirectJsonDomParser {
   HOSQ_ALWAYS_INLINE auto skip_ws_ptr(char* cur) const noexcept -> char* {
     if constexpr (std::endian::native == std::endian::little) {
       if (peek(cur) == '\n' && has_bytes(cur + 1, 8)) {
-        std::uint64_t word;
+        std::uint64_t word{};
         ++cur;
         std::memcpy(&word, cur, sizeof(word));
         // Full words of indentation need no bit scan. Consume the next
@@ -4267,7 +4282,7 @@ struct DirectJsonDomParser {
                                         std::uint64_t block,
                                         double& value) const noexcept -> bool {
     // Largest prefix to which any suffix of the given width can be appended.
-    static constexpr auto max_prefix = [] {
+    static constexpr auto max_prefix = []() -> auto {
       std::array<std::uint64_t, 9> limits{};
       for (unsigned i = 1; i < limits.size(); ++i) {
         const auto scale = kPow10U64[i];
@@ -4415,8 +4430,8 @@ struct DirectJsonDomParser {
     if constexpr (std::endian::native != std::endian::little) return false;
     // Optional sign, three integral digits, point, six digits, delimiter.
     if (!has_bytes(cursor, 12)) return false;
-    double value;
-    std::uint32_t millionths;
+    double value{};
+    std::uint32_t millionths{};
     if (!short_decimal(cursor, value, millionths, close)) return false;
     node = Node{.kind = DomKind::Double,
                 .aux = static_cast<std::uint8_t>(millionths >= 1000),
@@ -4456,11 +4471,12 @@ struct DirectJsonDomParser {
     // Opening bracket plus two signed decimals with their delimiters.
     if (capacity - count < 3 || !has_bytes(cur, 1 + 2 * 12)) return false;
     char* p = cur + 1;
-    double x, y;
-    std::uint32_t a, b;
-    if (!short_decimal(p, x, a, ']') || *p++ != ',' ||
-        !short_decimal(p, y, b, ']') || *p++ != ']')
-      return false;
+    double x{}, y{};
+    std::uint32_t a{}, b{};
+    if (!short_decimal(p, x, a, ']') || *p != ',') return false;
+    ++p;
+    if (!short_decimal(p, y, b, ']') || *p != ']') return false;
+    ++p;
 
     const auto first = count + 1;
     nodes[count] =
@@ -4548,7 +4564,7 @@ struct DirectJsonDomParser {
     if constexpr (std::endian::native != std::endian::little) return 0;
     const auto size = nodes[root].count;
     if (size == 0 || size > members.size()) return 0;
-    const auto byte_mask = [](unsigned bytes) {
+    const auto byte_mask = [](unsigned bytes) -> auto {
       return bytes >= 8 ? ~std::uint64_t{}
                         : (std::uint64_t{1} << (8 * bytes)) - 1;
     };
@@ -4685,9 +4701,11 @@ struct DirectJsonDomParser {
   // Test four printable ASCII bytes together. A borrow between lanes
   // can only occur after a byte already failed the range or equality test.
   static HOSQ_ALWAYS_INLINE auto plain_word(const char* p) noexcept -> bool {
-    std::uint32_t w;
+    std::uint32_t w{};
     std::memcpy(&w, p, sizeof(w));
-    const auto zero = [](std::uint32_t x) { return (x - 0x01010101u) & ~x; };
+    const auto zero = [](std::uint32_t x) -> auto {
+      return (x - 0x01010101u) & ~x;
+    };
     return ((w | (w - 0x20202020u) | (w + 0x01010101u) | zero(w ^ 0x22222222u) |
              zero(w ^ 0x5c5c5c5cu)) &
             0x80808080u) == 0;
@@ -4846,10 +4864,13 @@ struct DirectJsonDomParser {
   }
 
   template <std::size_t N>
+  // Deduce the length from the literal, including its terminator.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
   HOSQ_ALWAYS_INLINE auto consume_literal(char*& p, const char (&word)[N]) const
       -> bool {
     constexpr auto length = N - 1;
-    if (!has_bytes(p, length) || std::memcmp(p, word, length) != 0) return false;
+    if (!has_bytes(p, length) || std::memcmp(p, &word[0], length) != 0)
+      return false;
     p += length;
     return true;
   }
@@ -5348,12 +5369,13 @@ struct DirectJsonDomParser {
           if (!bit) return rows;
           if (!member->matches(wire)) {
             auto others = bucket->others;
-            do {
+            while (true) {
               if (!others) return rows;
               bit = others & (0U - others);
               member = &members[std::countr_zero(bit)];
               others ^= bit;
-            } while (!member->matches(wire));
+              if (member->matches(wire)) break;
+            }
           }
         }
         // Use the last observed width to look up the next candidate while the
@@ -5485,15 +5507,17 @@ struct DirectJsonDomParser {
   [[gnu::noinline]] auto read_record_prefix(RecordCursor& rc) -> unsigned {
     if (end - rc.cur < 64) return 0;
 
+    // A local scope guard restores the borrowed bytes on every return.
+    // NOLINTNEXTLINE(cppcoreguidelines-special-member-functions)
     struct Tail {
       char* ptr;
-      char saved[16];
+      std::array<char, 16> saved;
 
-      ~Tail() { std::memcpy(ptr, saved, sizeof(saved)); }
+      ~Tail() { std::memcpy(ptr, saved.data(), saved.size()); }
     } tail{rc.cur + (end - rc.cur - 16), {}};
 
-    std::memcpy(tail.saved, tail.ptr, sizeof(tail.saved));
-    std::memset(tail.ptr, 0, sizeof(tail.saved));
+    std::memcpy(tail.saved.data(), tail.ptr, tail.saved.size());
+    std::memset(tail.ptr, 0, tail.saved.size());
     DirectJsonDomParser<Reader, false, CheckDuplication> prefix{
         .data = data, .base = base, .end = tail.ptr, .max_depth = max_depth};
 #if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
@@ -5845,8 +5869,7 @@ struct DirectJsonDomParser {
                              vdupq_n_u8(static_cast<std::uint8_t>(length))))) ==
            0;
 #else
-    const auto v =
-        _mm_loadu_si128(reinterpret_cast<const __m128i_u*>(value + length - 16));
+    const auto v = load_unaligned_16(value + length - 16);
     const auto lo = _mm_setr_epi8(-128, -31, -128, -128, -31, -128, -128, -31,
                                   -128, -128, -31, -128, -128, -31, -128, -128);
     const auto hi = _mm_setr_epi8(63, 11, 63, 63, 11, 63, 63, 11, 63, 63, 11, 63,
@@ -5936,8 +5959,8 @@ struct DirectJsonDomParser {
                                    close[-1] == '\t' || close[-1] == '\r'))
             --close;
         }
-        if (close - value < 2 || *value++ != '"' || close[-1] != '"')
-          return false;
+        if (close - value < 2 || *value != '"' || close[-1] != '"') return false;
+        ++value;
         const auto size = static_cast<unsigned>(close - 1 - value);
         if (!plain_map_value(value, size, base, end)) return false;
         nodes[out + 1] = Node{.kind = DomKind::String,
@@ -5994,10 +6017,8 @@ struct DirectJsonDomParser {
 #else
     unsigned count = 0;
     for (unsigned i = 0; i < 64; i += 16) {
-      const auto before =
-          _mm_loadu_si128(reinterpret_cast<const __m128i_u*>(p + i - 1));
-      const auto current =
-          _mm_loadu_si128(reinterpret_cast<const __m128i_u*>(p + i));
+      const auto before = load_unaligned_16(p + i - 1);
+      const auto current = load_unaligned_16(p + i);
       const auto pairs =
           _mm_and_si128(_mm_cmpeq_epi8(before, _mm_set1_epi8('"')),
                         _mm_cmpeq_epi8(current, _mm_set1_epi8(',')));
@@ -6056,7 +6077,7 @@ struct DirectJsonDomParser {
   static constexpr std::size_t kMinIndexedBytes = 65536;
   // Limit the fused copy bitmap and keep the same scan choice for
   // documents that are already padded.
-  static constexpr std::size_t kMaxIndexBytes = 128 * 1024;
+  static constexpr std::size_t kMaxIndexBytes = std::size_t{128} * 1024;
 
   static constexpr auto index_bytes(std::size_t n) noexcept -> std::size_t {
     return (n / 64 + 2) * sizeof(std::uint64_t);
@@ -6172,7 +6193,7 @@ struct DirectJsonDomParser {
     HOSQ_ALWAYS_INLINE auto find(const char* start, const char* finish,
                                  std::uint32_t offset) -> const char* {
       const auto local = offset % kWindow;
-      std::uint64_t w;
+      std::uint64_t w{};
       std::memcpy(&w, reinterpret_cast<const char*>(words) + local / 8, 8);
       w >>= local % 8;
       if ((offset & ~(kWindow - 1)) == first && w) [[likely]]
@@ -6206,7 +6227,7 @@ struct DirectJsonDomParser {
     defined(__cpp_lib_string_resize_and_overwrite) &&   \
     __cpp_lib_string_resize_and_overwrite >= 202110L
   static constexpr std::size_t kMinIndexedBytes = 65536;
-  static constexpr std::size_t kMaxIndexBytes = 128 * 1024;
+  static constexpr std::size_t kMaxIndexBytes = std::size_t{128} * 1024;
 
   static constexpr auto index_bytes(std::size_t n) noexcept -> std::size_t {
     return (n / 64 + 2) * sizeof(std::uint64_t);
@@ -6215,8 +6236,8 @@ struct DirectJsonDomParser {
   // Sampling affects only parser selection. A high escape density
   // makes indexed string decoding expensive. Prefer direct parsing for
   // sparse ASCII input as well.
-  HOSQ_TARGET_AVX2 static bool prefer_index(const char* p,
-                                            std::size_t n) noexcept {
+  HOSQ_TARGET_AVX2 static auto prefer_index(const char* p,
+                                            std::size_t n) noexcept -> bool {
     unsigned slashes = 0, quotes = 0, high = 0;
     for (std::size_t j = 0; j < 8; ++j) {
       const auto at = j * (n / 8);
@@ -6238,10 +6259,10 @@ struct DirectJsonDomParser {
                                           std::size_t n) noexcept -> bool {
     using namespace ::hosq::detail::x86_avx2;
     const auto stop = n & ~std::size_t{63};
-    alignas(32) char edge[96]{};
-    std::memcpy(edge + 32, src, 32);
+    alignas(32) std::array<char, 96> edge{};
+    std::memcpy(edge.data() + 32, src, 32);
     auto prev = load32(src + 32);
-    auto error = _mm256_or_si256(check_chunk(edge + 32, load32(src)),
+    auto error = _mm256_or_si256(check_chunk(edge.data() + 32, load32(src)),
                                  check_chunk(src + 32, prev));
     std::memcpy(dst, src, 64);
     auto word = stop_bits(load32(src)) | (std::uint64_t{stop_bits(prev)} << 32);
@@ -6249,8 +6270,8 @@ struct DirectJsonDomParser {
     for (std::size_t i = 64; i < stop; i += 64) {
       const auto x = load32(src + i);
       const auto y = load32(src + i + 32);
-      _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(dst + i), x);
-      _mm256_storeu_si256(reinterpret_cast<__m256i_u*>(dst + i + 32), y);
+      std::memcpy(dst + i, &x, sizeof(x));
+      std::memcpy(dst + i + 32, &y, sizeof(y));
       if (_mm256_movemask_epi8(_mm256_or_si256(prev, _mm256_or_si256(x, y)))) {
         error = _mm256_or_si256(error,
                                 _mm256_or_si256(check_chunk(src + i, x),
@@ -6262,17 +6283,18 @@ struct DirectJsonDomParser {
     }
     // Even when n is an exact multiple of 64, verify termination.
     const auto left = n - stop;
-    std::memset(edge + 32, 0, 64);
-    std::memcpy(edge + 29, src + stop - 3, left + 3);
-    const auto a = load32(edge + 32);
-    const auto b = load32(edge + 64);
-    error = _mm256_or_si256(error, _mm256_or_si256(check_chunk(edge + 32, a),
-                                                   check_chunk(edge + 64, b)));
+    std::memset(edge.data() + 32, 0, 64);
+    std::memcpy(edge.data() + 29, src + stop - 3, left + 3);
+    const auto a = load32(edge.data() + 32);
+    const auto b = load32(edge.data() + 64);
+    error = _mm256_or_si256(error,
+                            _mm256_or_si256(check_chunk(edge.data() + 32, a),
+                                            check_chunk(edge.data() + 64, b)));
     word = (stop_bits(a) | (std::uint64_t{stop_bits(b)} << 32)) &
            ((std::uint64_t{1} << left) - 1);
     std::memcpy(bits + stop / 8, &word, 8);
     std::memset(bits + stop / 8 + 8, 0, 8);
-    std::memcpy(dst + stop, edge + 32, left);
+    std::memcpy(dst + stop, edge.data() + 32, left);
     std::memset(dst + n, 0, bits - (dst + n));
     return _mm256_testz_si256(error, error);
   }
@@ -6282,12 +6304,13 @@ struct DirectJsonDomParser {
     const auto mark = ((remaining + 23) / 8) * 8;
     const auto storage = mark + index_bytes(remaining);
     bool ok = false;
-    buffer.resize_and_overwrite(storage, [&](char* dst, std::size_t) noexcept {
-      ok = copy_stops(dst, dst + mark, src, remaining);
-      return storage;
-    });
-    return ok ? reinterpret_cast<const std::uint64_t*>(buffer.data() + mark)
-              : nullptr;
+    buffer.resize_and_overwrite(
+        storage, [&](char* dst, std::size_t) noexcept -> std::size_t {
+          ok = copy_stops(dst, dst + mark, src, remaining);
+          return storage;
+        });
+    const void* marks = buffer.data() + mark;
+    return ok ? static_cast<const std::uint64_t*>(marks) : nullptr;
   }
 #endif
   // The opening delimiter is already consumed. Both storage modes parse
@@ -6391,18 +6414,18 @@ struct DirectJsonDomParser {
   static HOSQ_ALWAYS_INLINE auto next_mark(const std::uint64_t* marks,
                                            const char* start, const char* finish,
                                            std::uint32_t offset) -> const char* {
-    auto byte = offset / 8;
-    const auto* bits = reinterpret_cast<const char*>(marks);
-    std::uint64_t w;
+    std::size_t byte = offset / 8;
+    const auto* bits = ::hosq::detail::char_data(marks);
+    std::uint64_t w{};
     std::memcpy(&w, bits + byte, 8);
     w >>= offset % 8;
     if (w) [[likely]]
       return start + offset + std::countr_zero(w);
-    do {
+    while (!w) {
       byte += 8;
       if (byte * 8 >= static_cast<std::size_t>(finish - start)) return nullptr;
       std::memcpy(&w, bits + byte, 8);
-    } while (!w);
+    }
     return start + byte * 8 + std::countr_zero(w);
   }
 
@@ -6456,16 +6479,18 @@ struct DirectJsonDomParser {
       std::uint32_t pos, bytes, root, count, depth;
     };
 
-    Entry entries[128]{};
-    std::uint32_t starts[kStackCap];
-    std::uint32_t misses[kStackCap]{};
+    std::array<Entry, 128> entries{};
+    std::array<std::uint32_t, kStackCap> starts;
+    std::array<std::uint32_t, kStackCap> misses{};
     std::size_t budget;
 
+    // Each start is written on container entry before its matching exit.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
     explicit RepeatedObjects(std::size_t size) : budget(4 * size) {}
 
     // Samples only select a candidate. Always verify the entire object.
     auto slot(const char* p, unsigned depth) noexcept -> Entry& {
-      std::uint64_t a, b;
+      std::uint64_t a{}, b{};
       std::memcpy(&a, p + 12, 8);
       std::memcpy(&b, p + 48, 8);
       return entries[((a ^ b ^ depth) * 0x9e3779b185ebca87ULL) >> 57];
@@ -6479,14 +6504,15 @@ struct DirectJsonDomParser {
     }
 
 #if HOSQ_X86_AVX2_AVAILABLE
-    HOSQ_TARGET_AVX2 static unsigned relocate_pairs(Node* to, const Node* from,
-                                                    unsigned n, unsigned bytes,
-                                                    unsigned delta) noexcept {
+    HOSQ_TARGET_AVX2 static auto relocate_pairs(Node* to, const Node* from,
+                                                unsigned n, unsigned bytes,
+                                                unsigned delta) noexcept
+        -> unsigned {
       static_assert(sizeof(Node) == 16 && offsetof(Node, next_sibling) == 4 &&
                     offsetof(Node, index) == 12);
       using K = DomKind;
-      const auto node = _mm256_set1_epi32(delta);
-      const auto wire = _mm256_set1_epi32(bytes);
+      const auto node = _mm256_set1_epi32(std::bit_cast<int>(delta));
+      const auto wire = _mm256_set1_epi32(std::bit_cast<int>(bytes));
       const auto none = _mm256_set1_epi32(-1);
       unsigned i = 0;
       for (; i + 2 <= n; i += 2) {
@@ -6494,10 +6520,12 @@ struct DirectJsonDomParser {
         std::memcpy(&x, from + i, sizeof(x));
         auto k =
             _mm256_and_si256(_mm256_shuffle_epi32(x, 0), _mm256_set1_epi32(255));
-        auto str = _mm256_cmpeq_epi32(k, _mm256_set1_epi32(int(K::String)));
+        auto str = _mm256_cmpeq_epi32(
+            k, _mm256_set1_epi32(static_cast<int>(K::String)));
         auto group = _mm256_or_si256(
-            _mm256_cmpeq_epi32(k, _mm256_set1_epi32(int(K::Array))),
-            _mm256_cmpeq_epi32(k, _mm256_set1_epi32(int(K::Object))));
+            _mm256_cmpeq_epi32(k, _mm256_set1_epi32(static_cast<int>(K::Array))),
+            _mm256_cmpeq_epi32(k,
+                               _mm256_set1_epi32(static_cast<int>(K::Object))));
         auto count = _mm256_shuffle_epi32(x, 0xaa);
         group = _mm256_andnot_si256(
             _mm256_cmpeq_epi32(count, _mm256_setzero_si256()), group);
@@ -6612,7 +6640,7 @@ struct DirectJsonDomParser {
         jit_other = ~0u,
         learn_min = ::hosq::json::detail::DomObjectJit::primary_min;
 #endif
-    [[maybe_unused]] auto repeated = [&] {
+    [[maybe_unused]] auto repeated = [&]() -> auto {
       if constexpr (dense)
         return RepeatedObjects(static_cast<std::size_t>(end - base));
       else
@@ -6627,8 +6655,7 @@ struct DirectJsonDomParser {
           ++p;
 #if defined(__SSE2__) && defined(__x86_64__)
           if constexpr (dense && !Bounded) {
-            const auto b =
-                _mm_loadu_si128(reinterpret_cast<const __m128i_u*>(p));
+            const auto b = load_unaligned_16(p);
             const auto eq = _mm_cmpeq_epi8(b, _mm_set1_epi8(' '));
             p += std::countr_zero(~static_cast<unsigned>(_mm_movemask_epi8(eq)));
           } else
@@ -6640,7 +6667,7 @@ struct DirectJsonDomParser {
                 for (;;) {
                   if (!has_bytes(p, 8)) [[unlikely]]
                     return skip_slow(p);
-                  std::uint64_t spaces;
+                  std::uint64_t spaces{};
                   std::memcpy(&spaces, p, 8);
                   if (spaces != 0x2020202020202020ULL) break;
                   p += 8;
@@ -6649,13 +6676,13 @@ struct DirectJsonDomParser {
               // In the bounded dense loop, the last eight readable bytes
               // contain a non-space. Neither smaller load can pass that block.
               while (dense || has_bytes(p, 4)) {
-                std::uint32_t spaces;
+                std::uint32_t spaces{};
                 std::memcpy(&spaces, p, 4);
                 if (spaces != 0x20202020) break;
                 p += 4;
               }
               while (dense || has_bytes(p, 2)) {
-                std::uint16_t pair;
+                std::uint16_t pair{};
                 std::memcpy(&pair, p, 2);
                 if (pair != 0x2020) break;
                 p += 2;
@@ -6709,7 +6736,7 @@ struct DirectJsonDomParser {
     __cpp_lib_string_resize_and_overwrite >= 202110L
     [[maybe_unused]] std::conditional_t<windowed, StopWindow, Empty> window;
 #endif
-    auto find_stop = [&](std::uint32_t offset) HOSQ_ALWAYS_INLINE_ATTR {
+    auto find_stop = [&](std::uint32_t offset) HOSQ_ALWAYS_INLINE_ATTR -> auto {
 #if defined(__ARM_NEON) && defined(__AARCH64EL__) &&  \
     defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
@@ -6727,7 +6754,7 @@ struct DirectJsonDomParser {
         std::uint8_t hint = RecordMember::hint;
         std::size_t saved = 0;
         if (*q != '"') [[unlikely]] {
-          do {
+          while (*q != '"') {
             if (*q == '\\') {
               q = inspect_escape(q, arena_end, saved);
               if (!q) return false;
@@ -6739,7 +6766,7 @@ struct DirectJsonDomParser {
               return false;
             q = find_stop(static_cast<std::uint32_t>(q - arena_base));
             if (!q) return false;
-          } while (*q != '"');
+          }
           if (saved) data->wire.restore = materialize_string;
         }
         nodes[node_count_local] =
@@ -7359,8 +7386,12 @@ struct DirectJsonDomParser {
           if (probe_skip[sp] != 0) {
             --probe_skip[sp];
           } else {
-            RecordCursor rc{cur, nodes, node_count_local, capacity, cur_last};
-            const auto rows = [&] {
+            RecordCursor rc{.cur = cur,
+                            .nodes = nodes,
+                            .count = node_count_local,
+                            .capacity = capacity,
+                            .last = cur_last};
+            const auto rows = [&]() -> auto {
               // Record batches can reserve speculative nodes or publish JIT
               // code.
               if constexpr (Fixed)
@@ -7454,7 +7485,7 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>
     if (!root.empty() && (root.front() == '{' || root.front() == '[')) {
       data.wire.external = root.subspan(1);
       auto wire = data.wire.external;
-      auto parse_wire = [&]<bool Bounded>(char* base) {
+      auto parse_wire = [&]<bool Bounded>(char* base) -> auto {
         using Parser =
             json_dom_detail::DirectJsonDomParser<BoundedReader, Bounded,
                                                  CheckDuplication, Fixed>;
@@ -7471,10 +7502,12 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>
         // to the caller's original bytes by offset.
         constexpr std::size_t limit = 512;
         if (wire.size() <= limit) {
-          alignas(16) char scratch[limit + 16];
-          std::memcpy(scratch, wire.data(), wire.size());
-          std::memset(scratch + wire.size(), 0, 16);
-          if (parse_wire.template operator()<false>(scratch)) return true;
+          // Only the copied prefix and its 16 padding bytes are read.
+          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
+          alignas(16) std::array<char, limit + 16> scratch;
+          std::memcpy(scratch.data(), wire.data(), wire.size());
+          std::memset(scratch.data() + wire.size(), 0, 16);
+          if (parse_wire.template operator()<false>(scratch.data())) return true;
         } else if (parse_wire.template operator()<true>(wire.data()))
           return true;
       }
@@ -7977,10 +8010,11 @@ inline auto read_string_tail(std::string& out, const char* body, const char* p,
   if (hint == ::hosq::detail::kDomDeferredString) {
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
-    out.resize_and_overwrite(length, [&](char* dst, std::size_t) noexcept {
-      json_dom_detail::restore_string<true>(body, stop, dst, length);
-      return length;
-    });
+    out.resize_and_overwrite(
+        length, [&](char* dst, std::size_t) noexcept -> std::size_t {
+          json_dom_detail::restore_string<true>(body, stop, dst, length);
+          return length;
+        });
 #else
     out.resize(length);
     json_dom_detail::restore_string<true>(body, stop, out.data(), length);
@@ -8235,7 +8269,7 @@ HOSQ_ALWAYS_INLINE auto projected_number(const char* p, const char* end,
   if constexpr (!Floating && std::numeric_limits<T>::digits10 >= 7 &&
                 std::endian::native == std::endian::little) {
     if (end - p >= 8) {
-      std::uint64_t word;
+      std::uint64_t word{};
       std::memcpy(&word, p, sizeof(word));
       constexpr std::uint64_t lanes = 0x0101010101010101ULL;
       const bool negative = std::is_signed_v<T> && *p == '-';
@@ -8258,7 +8292,7 @@ HOSQ_ALWAYS_INLINE auto projected_number(const char* p, const char* end,
       // Use the second word's delimiter instead of rescanning the first.
       if constexpr (std::numeric_limits<T>::digits10 >= 15) {
         if (end - p >= 16 && p[negative] != '0') {
-          std::uint64_t tail;
+          std::uint64_t tail{};
           std::memcpy(&tail, p + 8, sizeof(tail));
           const auto last =
               ((tail - lanes * '0') | (tail + lanes * 0x46)) & (lanes * 0x80);
@@ -8471,9 +8505,11 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
       if (!storage) return false;
     using Result =
         std::conditional_t<span, std::vector<T>, typename Value::storage_type>;
-    constexpr bool fixed = requires { std::tuple_size<Result>::value; };
+    constexpr bool fixed = requires { typename std::tuple_size<Result>::type; };
     constexpr bool direct = Fresh && span && std::same_as<Block, std::span<T>>;
     constexpr std::size_t staged = 32;
+    // Only the parsed prefix is copied to the final storage.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
     std::array<T, configured || direct ? 0 : staged> local;
     std::span<T> prefix{local};
     if constexpr (direct) {
@@ -9893,10 +9929,11 @@ struct DirectJsonParser {
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
           if (out.capacity() >= 16) {
-            out.resize_and_overwrite(16, [&](char* dst, std::size_t) noexcept {
-              std::memcpy(dst, body, 16);
-              return n;
-            });
+            out.resize_and_overwrite(
+                16, [&](char* dst, std::size_t) noexcept -> std::size_t {
+                  std::memcpy(dst, body, 16);
+                  return n;
+                });
           } else
 #endif
           {
@@ -9974,7 +10011,7 @@ struct DirectJsonParser {
       using Val = typename Vec::value_type;
       // Use only the byte count already known. Nested arrays may have many
       // unrelated siblings, so keep their initial allocation small.
-      const auto reserve = [&] {
+      const auto reserve = [&]() -> auto {
         const auto remaining = static_cast<std::size_t>(end - p);
         constexpr auto width = std::integral<Val> ? 2 : 6;
         out.reserve(depth == 1
@@ -9990,16 +10027,18 @@ struct DirectJsonParser {
           using Numbers =
               json_dom_detail::DirectJsonDomParser<json::FastReader<>>;
           const char* q = p;
-          double x, y;
-          std::uint32_t millionths;
-          if (Numbers::short_decimal(q, x, millionths, ']') && *q++ == ',' &&
-              Numbers::short_decimal(q, y, millionths, ']') && *q == ']') {
-            double* data = storage->slots<double>(2);
-            std::construct_at(data, x);
-            std::construct_at(data + 1, y);
-            *view = {data, 2};
-            p = q + 1;
-            return true;
+          double x{}, y{};
+          std::uint32_t millionths{};
+          if (Numbers::short_decimal(q, x, millionths, ']') && *q == ',') {
+            ++q;
+            if (Numbers::short_decimal(q, y, millionths, ']') && *q == ']') {
+              auto* data = storage->slots<double>(2);
+              std::construct_at(data, x);
+              std::construct_at(data + 1, y);
+              *view = {data, 2};
+              p = q + 1;
+              return true;
+            }
           }
         }
         std::array<double, 2> prefix{};
@@ -10100,12 +10139,12 @@ struct DirectJsonParser {
       ++q;
     const auto stride = q - p;
     const auto mask = ~std::uint64_t{0} >> ((8 - (q - sep)) * 8);
-    std::uint64_t separator;
+    std::uint64_t separator{};
     std::memcpy(&separator, sep, 8);
     separator &= mask;
     const auto high = 0x8080808080808080ULL >> ((8 - width) * 8);
     while (end - p >= 16) {
-      std::uint64_t tail;
+      std::uint64_t tail{};
       std::memcpy(&tail, p + width, 8);
       if ((tail & mask) != separator) break;
       if (width == 1) {
@@ -10113,7 +10152,7 @@ struct DirectJsonParser {
         if (digit > 9u) break;
         out.push_back(static_cast<typename Vec::value_type>(digit));
       } else {
-        std::uint64_t word;
+        std::uint64_t word{};
         std::memcpy(&word, p, 8);
         if (*p == '0' ||
             (((word + 0x4646464646464646ULL) | (word - 0x3030303030303030ULL)) &
@@ -10247,45 +10286,47 @@ struct DirectJsonParser {
   template <class E>
   static consteval auto array_row() -> bool {
     using Row = typename E::storage_type;
-    constexpr bool object = []<auto... Steps>(Pipeline<Steps...>*) {
+    constexpr bool object = []<auto... Steps>(Pipeline<Steps...>*) -> auto {
       return sizeof...(Steps) == 3 &&
              (std::same_as<std::remove_cvref_t<decltype(Steps)>,
                            scan::detail::ScanObject> ||
               ...);
     }(static_cast<typename E::decoder_type*>(nullptr));
-    if constexpr (!object || !std::is_aggregate_v<Row>)
+    if constexpr (!object || !std::is_aggregate_v<Row> ||
+                  !::hosq::detail::AsNamedEntryTupleT<Row>) {
       return false;
-    else if constexpr (!::hosq::detail::AsNamedEntryTupleT<Row>)
-      return false;
-    else if constexpr (!std::same_as<
-                           typename E::decoder_type,
-                           std::remove_cvref_t<decltype(scan::object |
-                                                        decode::to<Row> |
-                                                        store::assign)>>)
-      return false;
-    else {
-      using Tuple = decltype(::hosq::detail::as_tuple(std::declval<Row&>()));
-      if constexpr (::hosq::detail::tuple_has_aliases_v<Tuple>) return false;
-      return []<class... F>(std::tuple<F...>*) {
-        constexpr std::array keys{std::remove_cvref_t<F>::key_literal.view()...};
-        if (keys.size() > 64) return false;
-        for (std::size_t i = 0; i < keys.size(); ++i) {
-          if (::hosq::detail::string_codec::copyable_prefix<false>(keys[i]) !=
-              keys[i].size())
-            return false;
-          for (std::size_t j = 0; j < i; ++j)
-            if (keys[i] == keys[j]) return false;
-        }
-        return ((!::hosq::detail::IsOptionalField<
-                    std::remove_cvref_t<F>>::value) &&
-                ...) &&
-               ((row_storage<F>) || ...) &&
-               ((row_storage<F> ||
-                 (is_direct_entry<F>() &&
-                  Local::template is_local_value_pipeline<
-                      typename std::remove_cvref_t<F>::value_type>())) &&
-                ...);
-      }(static_cast<Tuple*>(nullptr));
+    } else {
+      // Only instantiate decode::to for a supported aggregate.
+      if constexpr (!std::same_as<typename E::decoder_type,
+                                  std::remove_cvref_t<decltype(scan::object |
+                                                               decode::to<Row> |
+                                                               store::assign)>>)
+        return false;
+      else {
+        using Tuple = decltype(::hosq::detail::as_tuple(std::declval<Row&>()));
+        if constexpr (::hosq::detail::tuple_has_aliases_v<Tuple>) return false;
+        return []<class... F>(std::tuple<F...>*) -> auto {
+          constexpr std::array keys{
+              std::remove_cvref_t<F>::key_literal.view()...};
+          if (keys.size() > 64) return false;
+          for (std::size_t i = 0; i < keys.size(); ++i) {
+            if (::hosq::detail::string_codec::copyable_prefix<false>(keys[i]) !=
+                keys[i].size())
+              return false;
+            for (std::size_t j = 0; j < i; ++j)
+              if (keys[i] == keys[j]) return false;
+          }
+          return ((!::hosq::detail::IsOptionalField<
+                      std::remove_cvref_t<F>>::value) &&
+                  ...) &&
+                 ((row_storage<F>) || ...) &&
+                 ((row_storage<F> ||
+                   (is_direct_entry<F>() &&
+                    Local::template is_local_value_pipeline<
+                        typename std::remove_cvref_t<F>::value_type>())) &&
+                  ...);
+        }(static_cast<Tuple*>(nullptr));
+      }
     }
   }
 
@@ -10298,8 +10339,8 @@ struct DirectJsonParser {
     // order changes. Only the Document retains the allocated elements.
     using Row = typename Vec::value_type;
     using Fields = decltype(::hosq::detail::as_tuple(std::declval<Row&>()));
-    auto blocks = []<class... F>(std::tuple<F...>*) {
-      auto block = []<class Field>() {
+    auto blocks = []<class... F>(std::tuple<F...>*) -> auto {
+      auto block = []<class Field>() -> auto {
         if constexpr (field_kind<Field> == 10) {
           using Pipe = typename Field::value_type::decoder_type;
           return std::span<
@@ -10345,25 +10386,28 @@ struct DirectJsonParser {
     constexpr bool local_only = !std::same_as<Blocks, std::nullptr_t>;
     std::uint64_t seen = (std::uint64_t{1} << done) - 1;
     bool ok = false;
-    auto make = [&]<std::size_t I>() {
+    auto make = [&]<std::size_t I>() -> auto {
       using E = std::remove_cvref_t<std::tuple_element_t<I, decltype(fields)>>;
-      return meta::make_handler<E::key_literal>([&]() HOSQ_ALWAYS_INLINE_ATTR {
-        constexpr auto bit = std::uint64_t{1} << I;
-        if (seen & bit) return;
-        p += E::key_literal.size() + 1;
-        if (local_only && p < end && *p == ':') {
-          ++p;
-          if (p < end && static_cast<unsigned char>(*p) <= ' ') skip_ws();
-        } else {
-          skip_ws();
-          if (p == end || *p++ != ':') return;
-          skip_ws();
-        }
-        seen |= bit;
-        ok = record_value<I>(std::get<I>(fields), depth, blocks);
-      });
+      return meta::make_handler<E::key_literal>(
+          [&]() HOSQ_ALWAYS_INLINE_ATTR -> auto {
+            constexpr auto bit = std::uint64_t{1} << I;
+            if (seen & bit) return;
+            p += E::key_literal.size() + 1;
+            if (local_only && p < end && *p == ':') {
+              ++p;
+              if (p < end && static_cast<unsigned char>(*p) <= ' ') skip_ws();
+            } else {
+              skip_ws();
+              if (p == end) return;
+              const auto delimiter = *p++;
+              if (delimiter != ':') return;
+              skip_ws();
+            }
+            seen |= bit;
+            ok = record_value<I>(std::get<I>(fields), depth, blocks);
+          });
     };
-    auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) {
+    auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
       return std::tuple{make.template operator()<I>()...};
     }(std::make_index_sequence<count>{});
     for (; done < count; ++done) {
@@ -10372,19 +10416,24 @@ struct DirectJsonParser {
         p += 2;
       else {
         skip_ws();
-        if (p == end || *p++ != (done ? ',' : '{')) return false;
+        if (p == end) return false;
+        const auto opening = *p++;
+        if (opening != (done ? ',' : '{')) return false;
         skip_ws();
-        if (p == end || *p++ != '"') return false;
+        if (p == end) return false;
+        const auto delimiter = *p++;
+        if (delimiter != '"') return false;
       }
       ok = false;
       if (!meta::match_terminated<'"'>(
               std::string_view(p, static_cast<std::size_t>(end - p)), handlers,
-              [](std::size_t) {}) ||
+              [](std::size_t) -> auto {}) ||
           !ok)
         return false;
     }
     skip_ws();
-    return p != end && *p++ == '}';
+    if (p == end) return false;
+    return *p++ == '}';
   }
 
   // Like the DOM record loop, compare the delimiter, quoted key and
@@ -10399,7 +10448,7 @@ struct DirectJsonParser {
       auto& field = std::get<I>(fields);
       using E = std::remove_cvref_t<decltype(field)>;
       static constexpr auto key = E::key_literal;
-      static constexpr auto prefix = [] {
+      static constexpr auto prefix = []() -> auto {
         std::array<char, key.size() + 4> pat{};
         pat[0] = I == 0 ? '{' : ',';
         pat[1] = '"';
@@ -10417,11 +10466,12 @@ struct DirectJsonParser {
       return record_value<I>(field, depth, blocks);
     };
     return [&]<std::size_t... I>(std::index_sequence<I...>)
-               HOSQ_ALWAYS_INLINE_ATTR {
+               HOSQ_ALWAYS_INLINE_ATTR -> auto {
                  if (!(member.template operator()<I>() && ...))
                    return done != count && record_tail(obj, depth, done, blocks);
                  if (p != end && *p != '}') skip_ws();
-                 return p != end && *p++ == '}';
+                 if (p == end) return false;
+                 return *p++ == '}';
                }(std::make_index_sequence<count>{});
   }
 
@@ -10432,7 +10482,7 @@ struct DirectJsonParser {
     else {
       using Tuple = decltype(::hosq::detail::as_tuple(std::declval<Row&>()));
       if constexpr (::hosq::detail::tuple_has_aliases_v<Tuple>) return false;
-      return []<class... Fields>(std::tuple<Fields...>*) {
+      return []<class... Fields>(std::tuple<Fields...>*) -> auto {
         constexpr std::array keys{
             std::remove_cvref_t<Fields>::key_literal.view()...};
         for (std::size_t i = 0; i < keys.size(); ++i)
@@ -10583,9 +10633,12 @@ struct DirectJsonParser {
     // closing quote together instead of scanning to find the key length.
     // Unknown or escaped names fall back to the normal reader.
     for (;;) {
-      if (end - p < 2 || *p++ != '"') return false;
+      if (end - p < 2) return false;
+      const auto delimiter = *p++;
+      if (delimiter != '"') return false;
       bool field_ok = false;
-      [&]<std::size_t... I>(std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR {
+      [&]<std::size_t... I>(
+          std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR -> auto {
         auto try_one = [&]<std::size_t Idx>() HOSQ_ALWAYS_INLINE_ATTR -> bool {
           auto& entry = std::get<Idx>(tup);
           using Raw = std::remove_cvref_t<decltype(entry)>;
@@ -10602,7 +10655,9 @@ struct DirectJsonParser {
           seen |= bit;
           p += key.size() + 1;
           if (p != end && *p != ':') skip_ws();
-          if (p == end || *p++ != ':') return true;
+          if (p == end) return true;
+          const auto delimiter = *p++;
+          if (delimiter != ':') return true;
           if (p != end && static_cast<unsigned char>(*p) <= ' ') skip_ws();
           using ValElem = typename Raw::value_type;
           field_ok = parse_elem_storage<typename ValElem::decoder_type>(
