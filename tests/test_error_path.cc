@@ -431,6 +431,29 @@ void check_pipelines() {
   error =
       hosq::detail::decode_into<R>(fixed_each_map, R"({"ok":1,"next":"bad"})");
   EXPECT_EQ(error.path, (ErrorPath{P::key("next", 1)}));
+  EXPECT_TRUE(each.value().empty());
+  EXPECT_TRUE(each_map.value().keys().empty());
+  EXPECT_TRUE(each_map.value().values().empty());
+  EXPECT_EQ(fixed_each.value()[0], 1);
+  EXPECT_EQ(fixed_each_map.value().values()[0], 1);
+
+  error = hosq::detail::decode_into<R>(fixed_each, "[7]");
+  EXPECT_EQ(error.code, EC::invalid_length);
+  EXPECT_EQ(error.offset, 2u);
+  EXPECT_EQ(error.detail, "fixed-size decode::each array ended early");
+  error = hosq::detail::decode_into<R>(fixed_each_map, R"({"a":1,"b":2,"c":3})");
+  EXPECT_EQ(error.code, EC::invalid_length);
+  EXPECT_EQ(error.detail, "fixed-size decode::each object has extra member");
+  EXPECT_EQ(fixed_each_map.value().values()[1], 2);
+
+  Elem<scan::array | decode::detail::each<number | store::assign, 0>,
+       noop_encoder>
+      zero;
+  EXPECT_FALSE(hosq::detail::decode_into<R>(zero, "[]"));
+  error = hosq::detail::decode_into<R>(zero, "[0]");
+  EXPECT_EQ(error.code, EC::invalid_length);
+  EXPECT_EQ(error.offset, 1u);
+  EXPECT_EQ(error.detail, "fixed-size decode::each array has extra element");
   constexpr auto object = scan::object | decode::to<Leaf>;
   Elem<scan::array | decode::detail::collect<object> | store::assign,
        noop_encoder>

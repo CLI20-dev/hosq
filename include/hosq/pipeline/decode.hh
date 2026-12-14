@@ -298,12 +298,58 @@ auto invoke_each(DecodeContext<Value, R, TryPhase::first>& ctx) -> bool {
   }
 }
 
-template <auto Pipeline>
-  requires(::hosq::detail::PipelineObject<decltype(Pipeline)>)
-struct EachImpl<Pipeline> {
-  static_assert(hosq::detail::PipelineObject<decltype(Pipeline)>,
-                "decode::each<P> requires P to be a hosq::Pipeline");
+template <class T, std::size_t N>
+using EachSequence = std::conditional_t<N == std::dynamic_extent, std::vector<T>,
+                                        std::array<T, N>>;
 
+template <std::size_t N, class Sequence>
+auto each_slot(Sequence& values, std::size_t index) -> decltype(auto) {
+  if constexpr (N == std::dynamic_extent)
+    return values.emplace_back();
+  else
+    return values[index];
+}
+
+// Read one token per entry plus the closing token, even for extent zero.
+// A failed dynamic decode discards its entries. Fixed storage keeps the
+// decoded prefix and reports the first unexpected token at its wire offset.
+template <std::size_t N, class View, class Context, class Decode>
+auto read_each(Context& ctx, Decode decode) -> bool {
+  constexpr bool object = std::same_as<View, ObjectView>;
+  constexpr auto expect =
+      object ? Expect::next_member_or_end : Expect::next_element_or_end;
+  constexpr auto end = object ? TokenType::ObjectEnd : TokenType::ArrayEnd;
+  auto& reader = ctx.reader();
+  auto& state = ctx.reader_state();
+  std::size_t index = 0;
+  while (hosq::next_token<expect>(reader, state)) {
+    const auto& tok = reader.current_token(state);
+    const bool ended = tok.type == end;
+    if constexpr (N != std::dynamic_extent) {
+      if (ended != (index == N)) {
+        const auto* message =
+            object ? (ended ? "fixed-size decode::each object ended early"
+                            : "fixed-size decode::each object has extra member")
+                   : (ended ? "fixed-size decode::each array ended early"
+                            : "fixed-size decode::each array has extra element");
+        ::hosq::detail::report_reader_error(reader, state,
+                                            {.code = ErrorCode::invalid_length,
+                                             .offset = tok.offset,
+                                             .detail = message});
+        break;
+      }
+    }
+    if (ended) return true;
+    if (!decode(index)) break;
+    ++index;
+  }
+  if constexpr (N == std::dynamic_extent) ctx.value().clear();
+  return false;
+}
+
+template <auto Pipeline, size_t N>
+  requires(::hosq::detail::PipelineObject<decltype(Pipeline)>)
+struct EachImpl<Pipeline, N> {
   using pipeline_type = std::remove_cvref_t<decltype(Pipeline)>;
 
   using info = ::hosq::detail::pipeline_analysis_t<
@@ -315,7 +361,7 @@ struct EachImpl<Pipeline> {
   using terminal_type = ::hosq::detail::pipeline_terminal_t<info>;
 
   template <class Input>
-  using storage_type = std::vector<::hosq::detail::pipeline_storage_t<info>>;
+  using storage_type = EachSequence<::hosq::detail::pipeline_storage_t<info>, N>;
 
   using pipeline_output_type =
       std::conditional_t<hosq::detail::MatchResultT<terminal_type>,
@@ -326,116 +372,74 @@ struct EachImpl<Pipeline> {
       -> pipeline_output_type {
     auto& reader = ctx.reader();
     auto& state = ctx.reader_state();
-    using expected_storage_type = storage_type<ArrayView>;
-    static_assert(
-        std::same_as<Storage, expected_storage_type>,
-        "decode::each<P> context storage must be std::vector<PipelineStorage>");
-
-    while (true) {
-      if (!hosq::next_token<Expect::next_element_or_end>(reader, state))
-          [[unlikely]] {
-        ctx.value().clear();
-        return completion(false);
-      }
-
-      const auto& tok = reader.current_token(state);
-      if (tok.type == TokenType::ArrayEnd) {
-        return completion(true);
-      }
-
-      ctx.value().emplace_back();
-
-      auto elem_ctx =
-          DecodeContext<typename Storage::value_type, R, TryPhase::first>{
-              ctx.value().back(), reader, state};
-
-      if (!invoke_each<pipeline_type, info>(elem_ctx)) {
-        ctx.value().clear();
-        return completion(false);
-      }
-    }
-  }
-
- private:
-  static auto completion(bool matched) -> pipeline_output_type {
+    const bool matched =
+        read_each<N, ArrayView>(ctx, [&](std::size_t i) -> bool {
+          auto elem_ctx =
+              DecodeContext<typename Storage::value_type, R, TryPhase::first>{
+                  each_slot<N>(ctx.value(), i), reader, state};
+          return invoke_each<pipeline_type, info>(elem_ctx);
+        });
     if constexpr (!std::same_as<pipeline_output_type, void>)
       return pipeline_output_type{matched};
   }
 };
 
-template <auto Pipeline, size_t N>
+template <auto Pipeline>
   requires(::hosq::detail::PipelineObject<decltype(Pipeline)>)
-struct EachImpl<Pipeline, N> {
-  static_assert(hosq::detail::PipelineObject<decltype(Pipeline)>,
-                "decode::each<P> requires P to be a hosq::Pipeline");
+struct EachImpl<Pipeline> : EachImpl<Pipeline, std::dynamic_extent> {};
 
-  using pipeline_type = std::remove_cvref_t<decltype(Pipeline)>;
+template <auto KeyPipeline, auto ValuePipeline, size_t N>
+  requires(::hosq::detail::PipelineObject<decltype(KeyPipeline)> &&
+           ::hosq::detail::PipelineObject<decltype(ValuePipeline)>)
+struct EachImpl<KeyPipeline, ValuePipeline, N> {
+  using key_pipeline_type = std::remove_cvref_t<decltype(KeyPipeline)>;
+  using value_pipeline_type = std::remove_cvref_t<decltype(ValuePipeline)>;
 
-  using info = ::hosq::detail::pipeline_analysis_t<
+  using key_info = ::hosq::detail::pipeline_analysis_t<
       ::hosq::detail::PipelineVerificationMode::at_most_one_storage,
-      DecodeContext<void, ::hosq::detail::PipelineAnalysisReader,
-                    TryPhase::first>,
-      void, pipeline_type>;
+      ::hosq::detail::PipelineDecodeAnalysisContext, void, key_pipeline_type>;
+  using value_info = ::hosq::detail::pipeline_analysis_t<
+      ::hosq::detail::PipelineVerificationMode::at_most_one_storage,
+      ::hosq::detail::PipelineDecodeAnalysisContext, void, value_pipeline_type>;
 
-  using terminal_type = ::hosq::detail::pipeline_terminal_t<info>;
+  using key_terminal_type = ::hosq::detail::pipeline_terminal_t<key_info>;
+  using value_terminal_type = ::hosq::detail::pipeline_terminal_t<value_info>;
+
+  using key_storage_type = ::hosq::detail::pipeline_storage_t<key_info>;
+  using value_storage_type = ::hosq::detail::pipeline_storage_t<value_info>;
 
   template <class Input>
-  using storage_type = std::array<::hosq::detail::pipeline_storage_t<info>, N>;
+  using storage_type = ::hosq::Map<EachSequence<key_storage_type, N>,
+                                   EachSequence<value_storage_type, N>>;
 
   using pipeline_output_type =
-      std::conditional_t<hosq::detail::MatchResultT<terminal_type>,
+      std::conditional_t<hosq::detail::MatchResultT<key_terminal_type> ||
+                             hosq::detail::MatchResultT<value_terminal_type>,
                          MatchResult<void>, void>;
 
-  template <ReaderConcept R, TryPhase Phase, class Storage>
-  auto operator()(const ArrayView&, DecodeContext<Storage, R, Phase>& ctx) const
+  template <class Storage, ReaderConcept R, TryPhase Phase>
+  auto operator()(const ObjectView&, DecodeContext<Storage, R, Phase>& ctx) const
       -> pipeline_output_type {
+    using expected_storage_type = storage_type<ObjectView>;
+    static_assert(std::same_as<Storage, expected_storage_type>,
+                  "decode::each<KeyP, ValueP> context storage must be "
+                  "hosq::Map<KeyStorage, ValueStorage>");
+
     auto& reader = ctx.reader();
     auto& state = ctx.reader_state();
-    size_t index = 0;
-    while (index < N) {
-      if (!hosq::next_token<Expect::next_element_or_end>(reader, state))
-          [[unlikely]] {
-        return completion(false);
-      }
-      const auto& tok = reader.current_token(state);
-      if (tok.type == TokenType::ArrayEnd) {
-        ::hosq::detail::report_reader_error(
-            reader, state,
-            ::hosq::detail::ErrorInfo{
-                .code = ErrorCode::invalid_length,
-                .offset = tok.offset,
-                .detail = "fixed-size decode::each array ended early",
-            });
-        return completion(false);
-      }
-      auto elem_ctx =
-          DecodeContext<typename Storage::value_type, R, TryPhase::first>{
-              ctx.value()[index], reader, state};
-      if (!invoke_each<pipeline_type, info>(elem_ctx)) {
-        return completion(false);
-      }
-      index++;
-    }
-    if (!hosq::next_token<Expect::next_element_or_end>(reader, state))
-        [[unlikely]] {
-      return completion(false);
-    }
-    const auto& tok = reader.current_token(state);
-    if (tok.type == TokenType::ArrayEnd) {
-      return completion(true);
-    }
-    ::hosq::detail::report_reader_error(
-        reader, state,
-        ::hosq::detail::ErrorInfo{
-            .code = ErrorCode::invalid_length,
-            .offset = reader.current_token(state).offset,
-            .detail = "fixed-size decode::each array has extra element",
-        });
-    return completion(false);
-  }
 
- private:
-  static auto completion(bool matched) -> pipeline_output_type {
+    const bool matched =
+        read_each<N, ObjectView>(ctx, [&](std::size_t i) -> bool {
+          auto key_ctx = DecodeContext<key_storage_type, R, TryPhase::first>{
+              each_slot<N>(ctx.value().keys(), i), reader, state};
+          if (!invoke_each<key_pipeline_type, key_info, true>(key_ctx))
+            return false;
+          if (!hosq::next_token<Expect::member_value>(reader, state))
+            return false;
+          auto value_ctx = DecodeContext<value_storage_type, R, TryPhase::first>{
+              each_slot<N>(ctx.value().values(), i), reader, state};
+          return invoke_each<value_pipeline_type, value_info, true>(value_ctx);
+        });
     if constexpr (!std::same_as<pipeline_output_type, void>)
       return pipeline_output_type{matched};
   }
@@ -444,187 +448,8 @@ struct EachImpl<Pipeline, N> {
 template <auto KeyPipeline, auto ValuePipeline>
   requires(::hosq::detail::PipelineObject<decltype(KeyPipeline)> &&
            ::hosq::detail::PipelineObject<decltype(ValuePipeline)>)
-struct EachImpl<KeyPipeline, ValuePipeline> {
-  static_assert(hosq::detail::PipelineObject<decltype(KeyPipeline)> &&
-                    hosq::detail::PipelineObject<decltype(ValuePipeline)>,
-                "decode::each<KeyP, ValueP> requires hosq::Pipeline operands");
-
-  using key_pipeline_type = std::remove_cvref_t<decltype(KeyPipeline)>;
-  using value_pipeline_type = std::remove_cvref_t<decltype(ValuePipeline)>;
-
-  using key_info = ::hosq::detail::pipeline_analysis_t<
-      ::hosq::detail::PipelineVerificationMode::at_most_one_storage,
-      ::hosq::detail::PipelineDecodeAnalysisContext, void, key_pipeline_type>;
-  using value_info = ::hosq::detail::pipeline_analysis_t<
-      ::hosq::detail::PipelineVerificationMode::at_most_one_storage,
-      ::hosq::detail::PipelineDecodeAnalysisContext, void, value_pipeline_type>;
-
-  using key_terminal_type = ::hosq::detail::pipeline_terminal_t<key_info>;
-  using value_terminal_type = ::hosq::detail::pipeline_terminal_t<value_info>;
-
-  using key_storage_type = ::hosq::detail::pipeline_storage_t<key_info>;
-  using value_storage_type = ::hosq::detail::pipeline_storage_t<value_info>;
-
-  template <class Input>
-  using storage_type = ::hosq::Map<std::vector<key_storage_type>,
-                                   std::vector<value_storage_type>>;
-
-  using pipeline_output_type =
-      std::conditional_t<hosq::detail::MatchResultT<key_terminal_type> ||
-                             hosq::detail::MatchResultT<value_terminal_type>,
-                         MatchResult<void>, void>;
-
-  template <class Storage, ReaderConcept R, TryPhase Phase>
-  auto operator()(const ObjectView&, DecodeContext<Storage, R, Phase>& ctx) const
-      -> pipeline_output_type {
-    using expected_storage_type = storage_type<ObjectView>;
-    static_assert(std::same_as<Storage, expected_storage_type>,
-                  "decode::each<KeyP, ValueP> context storage must be "
-                  "hosq::Map<KeyStorage, ValueStorage>");
-
-    auto& reader = ctx.reader();
-    auto& state = ctx.reader_state();
-
-    while (true) {
-      if (!hosq::next_token<Expect::next_member_or_end>(reader, state))
-          [[unlikely]] {
-        ctx.value().clear();
-        return completion(false);
-      }
-      const auto& tok = reader.current_token(state);
-      if (tok.type == TokenType::ObjectEnd) {
-        return completion(true);
-      }
-      ctx.value().keys().emplace_back();
-      auto key_ctx = DecodeContext<key_storage_type, R, TryPhase::first>{
-          ctx.value().keys().back(), reader, state};
-
-      if (!invoke_each<key_pipeline_type, key_info, true>(key_ctx)) {
-        ctx.value().clear();
-        return completion(false);
-      }
-      if (!hosq::next_token<Expect::member_value>(reader, state)) [[unlikely]] {
-        ctx.value().clear();
-        return completion(false);
-      }
-      ctx.value().values().emplace_back();
-      auto value_ctx = DecodeContext<value_storage_type, R, TryPhase::first>{
-          ctx.value().values().back(), reader, state};
-      if (!invoke_each<value_pipeline_type, value_info, true>(value_ctx)) {
-        ctx.value().clear();
-        return completion(false);
-      }
-    }
-  }
-
- private:
-  static auto completion(bool matched) -> pipeline_output_type {
-    if constexpr (!std::same_as<pipeline_output_type, void>)
-      return pipeline_output_type{matched};
-  }
-};
-
-template <auto KeyPipeline, auto ValuePipeline, size_t N>
-  requires(::hosq::detail::PipelineObject<decltype(KeyPipeline)> &&
-           ::hosq::detail::PipelineObject<decltype(ValuePipeline)>)
-struct EachImpl<KeyPipeline, ValuePipeline, N> {
-  static_assert(hosq::detail::PipelineObject<decltype(KeyPipeline)> &&
-                    hosq::detail::PipelineObject<decltype(ValuePipeline)>,
-                "decode::each<KeyP, ValueP> requires hosq::Pipeline operands");
-
-  using key_pipeline_type = std::remove_cvref_t<decltype(KeyPipeline)>;
-  using value_pipeline_type = std::remove_cvref_t<decltype(ValuePipeline)>;
-
-  using key_info = ::hosq::detail::pipeline_analysis_t<
-      ::hosq::detail::PipelineVerificationMode::at_most_one_storage,
-      ::hosq::detail::PipelineDecodeAnalysisContext, void, key_pipeline_type>;
-  using value_info = ::hosq::detail::pipeline_analysis_t<
-      ::hosq::detail::PipelineVerificationMode::at_most_one_storage,
-      ::hosq::detail::PipelineDecodeAnalysisContext, void, value_pipeline_type>;
-
-  using key_terminal_type = ::hosq::detail::pipeline_terminal_t<key_info>;
-  using value_terminal_type = ::hosq::detail::pipeline_terminal_t<value_info>;
-
-  using key_storage_type = ::hosq::detail::pipeline_storage_t<key_info>;
-  using value_storage_type = ::hosq::detail::pipeline_storage_t<value_info>;
-
-  template <class Input>
-  using storage_type = ::hosq::Map<std::array<key_storage_type, N>,
-                                   std::array<value_storage_type, N>>;
-
-  using pipeline_output_type =
-      std::conditional_t<hosq::detail::MatchResultT<key_terminal_type> ||
-                             hosq::detail::MatchResultT<value_terminal_type>,
-                         MatchResult<void>, void>;
-
-  template <class Storage, ReaderConcept R, TryPhase Phase>
-  auto operator()(const ObjectView&, DecodeContext<Storage, R, Phase>& ctx) const
-      -> pipeline_output_type {
-    using expected_storage_type = storage_type<ObjectView>;
-    static_assert(std::same_as<Storage, expected_storage_type>,
-                  "decode::each<KeyP, ValueP> context storage must be "
-                  "hosq::Map<KeyStorage, ValueStorage>");
-
-    auto& reader = ctx.reader();
-    auto& state = ctx.reader_state();
-
-    size_t index = 0;
-    while (index < N) {
-      if (!hosq::next_token<Expect::next_member_or_end>(reader, state))
-          [[unlikely]] {
-        return completion(false);
-      }
-      const auto& tok = reader.current_token(state);
-      if (tok.type == TokenType::ObjectEnd) {
-        ::hosq::detail::report_reader_error(
-            reader, state,
-            ::hosq::detail::ErrorInfo{
-                .code = ErrorCode::invalid_length,
-                .offset = tok.offset,
-                .detail = "fixed-size decode::each object ended early",
-            });
-        return completion(false);
-      }
-      auto key_ctx = DecodeContext<key_storage_type, R, TryPhase::first>{
-          ctx.value().keys()[index], reader, state};
-
-      if (!invoke_each<key_pipeline_type, key_info, true>(key_ctx)) {
-        return completion(false);
-      }
-      if (!hosq::next_token<Expect::member_value>(reader, state)) [[unlikely]] {
-        return completion(false);
-      }
-      auto value_ctx = DecodeContext<value_storage_type, R, TryPhase::first>{
-          ctx.value().values()[index], reader, state};
-      if (!invoke_each<value_pipeline_type, value_info, true>(value_ctx)) {
-        return completion(false);
-      }
-      index++;
-    }
-    if (!hosq::next_token<Expect::next_member_or_end>(reader, state))
-        [[unlikely]] {
-      return completion(false);
-    }
-    const auto& tok = reader.current_token(state);
-    if (tok.type == TokenType::ObjectEnd) {
-      return completion(true);
-    }
-    ::hosq::detail::report_reader_error(
-        reader, state,
-        ::hosq::detail::ErrorInfo{
-            .code = ErrorCode::invalid_length,
-            .offset = tok.offset,
-            .detail = "fixed-size decode::each object has extra member",
-        });
-    return completion(false);
-  }
-
- private:
-  static auto completion(bool matched) -> pipeline_output_type {
-    if constexpr (!std::same_as<pipeline_output_type, void>)
-      return pipeline_output_type{matched};
-  }
-};
+struct EachImpl<KeyPipeline, ValuePipeline>
+    : EachImpl<KeyPipeline, ValuePipeline, std::dynamic_extent> {};
 
 template <class T>
 struct CollectPayload {

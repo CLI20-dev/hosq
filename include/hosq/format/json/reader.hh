@@ -3546,27 +3546,6 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>
 
 namespace json_dom_detail {
 
-inline auto hash_key_bytes(const char* p, std::size_t len) noexcept
-    -> std::uint64_t {
-  std::uint64_t h = 14695981039346656037ULL ^ len;
-  while (len >= 8) {
-    std::uint64_t w = 0;
-    std::memcpy(&w, p, 8);
-    h = (h ^ w) * 1099511628211ULL;
-    p += 8;
-    len -= 8;
-  }
-  if (len != 0) {
-    std::uint64_t tail = 0;
-    std::memcpy(&tail, p, len);
-    h = (h ^ tail) * 1099511628211ULL;
-  }
-  h ^= h >> 33;
-  h *= 0xff51afd7ed558ccdULL;
-  h ^= h >> 33;
-  return h;
-}
-
 inline auto fast_key_hash(const char* p, std::uint32_t len) noexcept
     -> std::uint32_t {
   std::uint64_t h = len;
