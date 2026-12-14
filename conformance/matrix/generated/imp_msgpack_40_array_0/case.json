@@ -1,0 +1,14 @@
+{
+  "kind": "valid",
+  "id": "imp_msgpack_40_array_0",
+  "suite": "msgpack-suite",
+  "source_file": "src/40.array.yaml[0]",
+  "description": "Imported from kawanet/msgpack-test-suite (40.array.yaml[0])",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "int64"
+    }
+  },
+  "data": []
+}

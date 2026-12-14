@@ -1,0 +1,14 @@
+#pragma once
+
+#include <hosq.hh>
+
+#include "hosq/format/toml/reader.hh"
+#include "hosq/format/toml/writer.hh"
+
+namespace hosq_bench::read_toml::mixed_types {
+
+using HosqDocument = HosqDoc;
+template <class T>
+using HosqReader = HosqCodec<hosq::toml::Reader<>, hosq::toml::Writer<>, T>;
+
+}  // namespace hosq_bench::read_toml::mixed_types

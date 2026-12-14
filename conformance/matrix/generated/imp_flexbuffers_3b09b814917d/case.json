@@ -1,0 +1,26 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_3b09b814917d",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_vector2",
+  "description": "Imported from google/flatbuffers (DecoderTest.test_vector2)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "int64"
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "bool"
+      }
+    ]
+  },
+  "data": [
+    1984,
+    "August",
+    true
+  ]
+}

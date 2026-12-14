@@ -1,0 +1,83 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_8ba1438724bc",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_map_python",
+  "description": "Imported from google/flatbuffers (EncoderTest.test_map_python)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "address",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "city",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "lines",
+              "schema": {
+                "type": "tuple",
+                "elems": [
+                  {
+                    "type": "int64"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            {
+              "key": "zip",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "name",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "string"
+          }
+        }
+      },
+      {
+        "key": "note",
+        "schema": {
+          "type": "null"
+        }
+      },
+      {
+        "key": "valid",
+        "schema": {
+          "type": "bool"
+        }
+      }
+    ]
+  },
+  "data": {
+    "address": {
+      "city": "San Francisco",
+      "lines": [
+        175,
+        "Alhambra"
+      ],
+      "zip": 94123
+    },
+    "name": [
+      "John",
+      "Smith"
+    ],
+    "note": null,
+    "valid": true
+  }
+}

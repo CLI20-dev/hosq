@@ -1,0 +1,152 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_c4hz",
+  "suite": "yaml-suite",
+  "source_file": "C4HZ/in.json",
+  "description": "Imported from yaml/yaml-test-suite (C4HZ)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "center",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "x",
+                  "schema": {
+                    "type": "int64"
+                  }
+                },
+                {
+                  "key": "y",
+                  "schema": {
+                    "type": "int64"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "key": "radius",
+            "schema": {
+              "type": "int64"
+            }
+          }
+        ]
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "start",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "x",
+                  "schema": {
+                    "type": "int64"
+                  }
+                },
+                {
+                  "key": "y",
+                  "schema": {
+                    "type": "int64"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "key": "finish",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "x",
+                  "schema": {
+                    "type": "int64"
+                  }
+                },
+                {
+                  "key": "y",
+                  "schema": {
+                    "type": "int64"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "start",
+            "schema": {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "x",
+                  "schema": {
+                    "type": "int64"
+                  }
+                },
+                {
+                  "key": "y",
+                  "schema": {
+                    "type": "int64"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "key": "color",
+            "schema": {
+              "type": "int64"
+            }
+          },
+          {
+            "key": "text",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "data": [
+    {
+      "center": {
+        "x": 73,
+        "y": 129
+      },
+      "radius": 7
+    },
+    {
+      "start": {
+        "x": 73,
+        "y": 129
+      },
+      "finish": {
+        "x": 89,
+        "y": 102
+      }
+    },
+    {
+      "start": {
+        "x": 73,
+        "y": 129
+      },
+      "color": 16772795,
+      "text": "Pretty vector drawing."
+    }
+  ]
+}

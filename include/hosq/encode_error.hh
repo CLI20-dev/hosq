@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 #include "hosq/error.hh"
 
@@ -20,7 +21,7 @@ enum class MappingKeyDisplay { ordinal, name };
       result += "[\"";
       for (unsigned char c : part.name) {
         if (c < 0x20 || c >= 0x7f) {
-          constexpr char hex[] = "0123456789abcdef";
+          constexpr std::string_view hex = "0123456789abcdef";
           result += "\\x";
           result += hex[c >> 4];
           result += hex[c & 15];

@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_key_numeric_08",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/key/numeric-08.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/key/numeric-08.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "1",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "01",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "1": "one",
+    "01": "zero one"
+  }
+}

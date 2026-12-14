@@ -1,0 +1,36 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_87e4",
+  "suite": "yaml-suite",
+  "source_file": "87E4/in.json",
+  "description": "Imported from yaml/yaml-test-suite (87E4)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "implicit block key",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "implicit flow key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "implicit block key": [
+      {
+        "implicit flow key": "value"
+      }
+    ]
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_table_without_super_with_values",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/table/without-super-with-values.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/table/without-super-with-values.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "x",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "y",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "z",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "w",
+                          "schema": {
+                            "type": "object",
+                            "fields": [
+                              {
+                                "key": "a",
+                                "schema": {
+                                  "type": "int64"
+                                }
+                              },
+                              {
+                                "key": "b",
+                                "schema": {
+                                  "type": "int64"
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "key": "c",
+              "schema": {
+                "type": "int64"
+              }
+            },
+            {
+              "key": "d",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "x": {
+      "y": {
+        "z": {
+          "w": {
+            "a": 1,
+            "b": 2
+          }
+        }
+      },
+      "c": 3,
+      "d": 4
+    }
+  }
+}

@@ -1,0 +1,8 @@
+format,case,operation,library,distinct_inputs,median_cpu_us
+json,geonames,read-fresh,hosq,3,1754.5000000001032
+json,geonames,read-fresh,hosq-dom,3,952.1428571428459
+json,geonames,read-fresh,glaze,3,2398.666666666512
+json,geonames,read-fresh,glaze-generic,3,9167.000000001479
+json,geonames,read-fresh,nlohmann-json,3,16331.000000000095
+json,geonames,read-fresh,yyjson,3,1688.7500000002387
+json,geonames,read-fresh,yyjson-typed,3,3290.0000000002374

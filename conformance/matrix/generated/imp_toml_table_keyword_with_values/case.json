@@ -1,0 +1,82 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_table_keyword_with_values",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/table/keyword-with-values.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/table/keyword-with-values.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "true",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "k",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "false",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "k",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "inf",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "k",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "nan",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "k",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "true": {
+      "k": 1
+    },
+    "false": {
+      "k": 2
+    },
+    "inf": {
+      "k": 3
+    },
+    "nan": {
+      "k": 4
+    }
+  }
+}

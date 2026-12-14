@@ -1,0 +1,31 @@
+{
+  "kind": "valid",
+  "id": "imp_bson_binary_13",
+  "suite": "bson-suite",
+  "source_file": "source/bson-corpus/tests/binary.json[valid:13]",
+  "description": "Imported from mongodb/specifications (binary.json: $type query operator (conflicts with legacy $binary form with $type field))",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "x",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "$type",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "x": {
+      "$type": 2
+    }
+  }
+}

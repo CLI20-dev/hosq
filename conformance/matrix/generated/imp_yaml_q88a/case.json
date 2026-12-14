@@ -1,0 +1,50 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_q88a",
+  "suite": "yaml-suite",
+  "source_file": "Q88A/in.json",
+  "description": "Imported from yaml/yaml-test-suite (Q88A)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "array",
+        "elem": {
+          "type": "string"
+        }
+      },
+      {
+        "type": "object",
+        "fields": [
+          {
+            "key": "a",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "string"
+      },
+      {
+        "type": "string"
+      }
+    ]
+  },
+  "data": [
+    [
+      "a",
+      "b"
+    ],
+    {
+      "a": "b"
+    },
+    "a",
+    "b",
+    "c"
+  ]
+}

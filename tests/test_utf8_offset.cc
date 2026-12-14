@@ -6,43 +6,46 @@
 #include <string>
 #include <string_view>
 
-#include "hosq/detail/native_reader.hh"
-#include "hosq/detail/utf8.hh"
-#include "hosq/json/string_codec.hh"
+#include "hosq/detail/conversion/quoted_string.hh"
+#include "hosq/detail/conversion/utf8.hh"
 
 namespace {
+
 TEST(Utf8Offset, UnicodeRangesAndFirstErrorsAcrossBlockBoundaries) {
   struct Example {
     std::string_view bytes;
     std::size_t first_error;
   };
+
   constexpr auto ok = std::string_view::npos;
-  const Example examples[]{{"\xc2\x80", ok},
-                           {"\xdf\xbf", ok},
-                           {"\xe0\xa0\x80", ok},
-                           {"\xed\x9f\xbf", ok},
-                           {"\xf0\x90\x80\x80", ok},
-                           {"\xf4\x8f\xbf\xbf", ok},
-                           {"\xc0\x80", 0},
-                           {"\xff", 0},
-                           {"\xe0\x9f\xbf", 0},
-                           {"\xed\xa0\x80", 0},
-                           {"\xf0\x8f\xbf\xbf", 0},
-                           {"\xf4\x90\x80\x80", 0},
-                           {"\xf5\x80\x80\x80", 0},
-                           {"\x80", 0},
-                           {"\xc2!", 1},
-                           {"\xe1\x80!", 2},
-                           {"\xf1\x80\x80!", 3},
-                           {"\xe0\x80!", 2},
-                           {"\xf4\xa0\x80!", 3}};
+  const auto examples =
+      std::to_array<Example>({{.bytes = "\xc2\x80", .first_error = ok},
+                              {.bytes = "\xdf\xbf", .first_error = ok},
+                              {.bytes = "\xe0\xa0\x80", .first_error = ok},
+                              {.bytes = "\xed\x9f\xbf", .first_error = ok},
+                              {.bytes = "\xf0\x90\x80\x80", .first_error = ok},
+                              {.bytes = "\xf4\x8f\xbf\xbf", .first_error = ok},
+                              {.bytes = "\xc0\x80", .first_error = 0},
+                              {.bytes = "\xff", .first_error = 0},
+                              {.bytes = "\xe0\x9f\xbf", .first_error = 0},
+                              {.bytes = "\xed\xa0\x80", .first_error = 0},
+                              {.bytes = "\xf0\x8f\xbf\xbf", .first_error = 0},
+                              {.bytes = "\xf4\x90\x80\x80", .first_error = 0},
+                              {.bytes = "\xf5\x80\x80\x80", .first_error = 0},
+                              {.bytes = "\x80", .first_error = 0},
+                              {.bytes = "\xc2!", .first_error = 1},
+                              {.bytes = "\xe1\x80!", .first_error = 2},
+                              {.bytes = "\xf1\x80\x80!", .first_error = 3},
+                              {.bytes = "\xe0\x80!", .first_error = 2},
+                              {.bytes = "\xf4\xa0\x80!", .first_error = 3}});
   for (std::size_t offset = 48; offset < 112; ++offset) {
-    for (const auto& e : examples) for (const auto suffix : {41, 97}) {
-      const auto text =
-          std::string(offset, 'a') + std::string(e.bytes) + std::string(suffix, 'b');
-      EXPECT_EQ(hosq::detail::invalid_utf8_offset(text),
-                e.first_error == ok ? text.size() : offset + e.first_error);
-    }
+    for (const auto& e : examples)
+      for (const auto suffix : {41, 97}) {
+        const auto text = std::string(offset, 'a') + std::string(e.bytes) +
+                          std::string(suffix, 'b');
+        EXPECT_EQ(hosq::detail::invalid_utf8_offset(text),
+                  e.first_error == ok ? text.size() : offset + e.first_error);
+      }
     for (const auto bytes : {"\xc2", "\xe1", "\xe1\x80", "\xf0", "\xf0\x90",
                              "\xf0\x90\x80", "\xf0!"}) {
       const auto text = std::string(offset, 'a') + bytes;
@@ -53,9 +56,31 @@ TEST(Utf8Offset, UnicodeRangesAndFirstErrorsAcrossBlockBoundaries) {
     }
   }
 }
+
+TEST(Utf8Offset, LongMultibyteRunsPreserveFirstErrorsAndWidthChanges) {
+  for (const auto unit : {"éa", "東", "🌏", "\xe0\xa0\x80", "\xed\x9f\xbf",
+                          "\xf0\x90\x80\x80", "\xf4\x8f\xbf\xbf"}) {
+    std::string text;
+    while (text.size() < 520) text += unit;
+    text += "é/東京/🌏";
+    EXPECT_EQ(hosq::detail::invalid_utf8_offset(text), text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+      const char saved = text[i];
+      for (unsigned byte : {0u, 0x7fu, 0x80u, 0x90u, 0xa0u, 0xc0u, 0xc1u, 0xe0u,
+                            0xedu, 0xf0u, 0xf4u, 0xf5u, 0xffu}) {
+        text[i] = static_cast<char>(byte);
+        EXPECT_EQ(hosq::detail::invalid_utf8_offset(text),
+                  hosq::detail::invalid_utf8_impl<false>(text))
+            << i << " / " << byte;
+      }
+      text[i] = saved;
+    }
+  }
+}
+
 TEST(Utf8Offset, LongAsciiPrefixPreservesTheFirstMalformedByte) {
-  for (std::size_t offset : {63u, 64u, 65u, 95u, 96u, 97u, 255u, 256u, 257u,
-                             4095u, 4096u, 4097u}) {
+  for (std::size_t offset :
+       {63u, 64u, 65u, 95u, 96u, 97u, 255u, 256u, 257u, 4095u, 4096u, 4097u}) {
     std::string text(offset, 'a');
     EXPECT_EQ(hosq::detail::invalid_utf8_offset(text), offset);
     text += "\xf0\x90\x80\x80";
@@ -64,6 +89,7 @@ TEST(Utf8Offset, LongAsciiPrefixPreservesTheFirstMalformedByte) {
     EXPECT_EQ(hosq::detail::invalid_utf8_offset(text), offset + 6);
   }
 }
+
 TEST(Utf8Offset, BinaryOwnedStringsAtTheLongAsciiBoundary) {
   for (std::size_t size : {1023u, 1024u, 1025u, 4096u}) {
     std::string text(size, 'a');
@@ -77,12 +103,13 @@ TEST(Utf8Offset, BinaryOwnedStringsAtTheLongAsciiBoundary) {
     EXPECT_FALSE(hosq::detail::valid_binary_owned_utf8(text));
   }
 }
+
 TEST(Utf8Offset, BinaryMultibyteValidationPreservesErrorsAcrossLanes) {
-  for (std::size_t offset : {13u, 14u, 15u, 16u, 29u, 30u, 31u, 32u,
-                             62u, 63u, 64u, 65u}) {
+  for (std::size_t offset :
+       {13u, 14u, 15u, 16u, 29u, 30u, 31u, 32u, 62u, 63u, 64u, 65u}) {
     const auto prefix = std::string("\xc2\xa2") + std::string(offset - 2, 'a');
     for (std::string_view bytes : {"\xf0\x90\x80\x80", "\xf0\x8f\x80\x80",
-                                  "\xed\xa0\x80", "\xe2!", "\x80"}) {
+                                   "\xed\xa0\x80", "\xe2!", "\x80"}) {
       const auto text = prefix + std::string(bytes) + std::string(96, 'b');
       EXPECT_EQ(hosq::detail::invalid_binary_utf8_offset(text),
                 hosq::detail::invalid_utf8_offset(text));
@@ -94,6 +121,7 @@ TEST(Utf8Offset, BinaryMultibyteValidationPreservesErrorsAcrossLanes) {
     EXPECT_EQ(hosq::detail::invalid_binary_utf8_offset(cut), length - 2);
   }
 }
+
 TEST(Utf8Offset, BinaryBlockTailChecksEveryAlignment) {
   constexpr std::string_view scalar = "\xf0\x90\x80\x80";
   for (std::size_t length = 64; length < 128; ++length) {
@@ -122,32 +150,31 @@ TEST(Utf8Offset, FreshBinaryStringCopiesOnlyValidInput) {
          std::array<std::size_t, 7>{14, 15, 30, 31, 62, 63, length - 4}) {
       std::string bytes(length, 'a');
       bytes.replace(at, 4, "\xf0\x90\x80\x80");
-      std::optional<std::string> value;
+      std::string value;
       ASSERT_TRUE(read_new_binary_owned_string(value, bytes));
       ASSERT_EQ(value, bytes);
-      EXPECT_FALSE(read_new_binary_owned_string(value, "replacement"));
-      EXPECT_EQ(value, bytes);
-      value.reset();
+
       bytes[at + 3] = '!';
       EXPECT_FALSE(read_new_binary_owned_string(value, bytes));
-      EXPECT_FALSE(value.has_value());
+      bytes[at + 3] = static_cast<char>(0x80);
+      EXPECT_EQ(value, bytes);
     }
     std::string truncated(length - 2, 'a');
     truncated += "\xf0\x90";
-    std::optional<std::string> value;
+    std::string value;
     EXPECT_FALSE(read_new_binary_owned_string(value, truncated));
-    EXPECT_FALSE(value.has_value());
+    EXPECT_TRUE(value.empty());
   }
 }
 
 TEST(Utf8Offset, LongQuotedPrefixStopsAtTheFirstSpecialByte) {
-  using hosq::json::string_codec::copy_record_prefix;
+  using hosq::detail::string_codec::copy_record_prefix;
   for (std::size_t length : {255u, 256u, 257u, 511u, 512u, 513u}) {
     std::string input(length, 'a'), output(length, 'z');
     EXPECT_EQ(copy_record_prefix(output.data(), input), length);
     EXPECT_EQ(output, input);
-    for (std::size_t offset :
-         std::array<std::size_t, 10>{0, 15, 16, 31, 32, 47, 48, 63, 64, length - 1}) {
+    for (std::size_t offset : std::array<std::size_t, 10>{
+             0, 15, 16, 31, 32, 47, 48, 63, 64, length - 1}) {
       for (char c : {'"', '\\', '\n', '\x7f', '\xc2'}) {
         input[offset] = c;
         EXPECT_EQ(copy_record_prefix(output.data(), input), offset);
@@ -159,7 +186,7 @@ TEST(Utf8Offset, LongQuotedPrefixStopsAtTheFirstSpecialByte) {
 }
 
 TEST(Utf8Offset, JsonLongTextResumesAtCharacterBoundaries) {
-  using hosq::json::string_codec::copy_record_escaped_tail;
+  using hosq::detail::string_codec::copy_record_escaped_tail;
   for (std::size_t at : {14u, 15u, 16u, 77u, 78u, 79u, 80u, 1021u, 1022u}) {
     auto prefix = std::string("é") + std::string(at - 2, 'a');
     for (std::string_view cp : {"é", "観", "💡"}) {
@@ -173,17 +200,52 @@ TEST(Utf8Offset, JsonLongTextResumesAtCharacterBoundaries) {
       EXPECT_EQ(std::string_view(out.data(), end - out.data()), expected);
       // A missing continuation before an ASCII byte must not be published.
       input[at + cp.size() - 1] = '!';
-      EXPECT_EQ(copy_record_escaped_tail(out.data(), input, out.size()), nullptr);
+      EXPECT_EQ(copy_record_escaped_tail(out.data(), input, out.size()),
+                nullptr);
     }
   }
 }
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
+#if defined(__AARCH64EL__)
+TEST(Utf8Offset, PlainPrefixStopsAtFirstJsonByteInValidatedBlocks) {
+  for (std::size_t pos = 16; pos < 144; ++pos) {
+    // Mixed widths keep this on the general UTF-8 path.
+    std::string text = "文é" + std::string(220, 'a');
+    text[pos + 1] = '"';
+    for (char stop : {'"', '\\', '\0', '\x1f', '\x7f'}) {
+      text[pos] = stop;
+      EXPECT_EQ(hosq::detail::plain_utf8_prefix<false>(text, nullptr), pos);
+    }
+    text[pos] = static_cast<char>(0xe2);
+    EXPECT_LE(hosq::detail::plain_utf8_prefix<false>(text, nullptr), pos);
+    text.replace(pos, 3, "\xed\xa0\x80");
+    text[pos + 3] = '"';
+    EXPECT_LE(hosq::detail::plain_utf8_prefix<false>(text, nullptr), pos);
+  }
+}
+#endif
+
+TEST(Utf8Offset, TwoByteScanStopsBeforeJsonDelimitersAndMalformedPairs) {
+  for (std::size_t offset : {15u, 16u, 127u, 128u, 255u, 256u}) {
+    const auto prefix = "é" + std::string(offset - 2, 'a');
+    const auto suffix = std::string(300, 'b');
+    for (const auto* stop :
+         {"\"", "\\", "\x1f", "\x7f", "\xc0\x80", "\xc1\xbf", "\xc2!", "\x80"}) {
+      const auto text = prefix + stop + suffix;
+      EXPECT_LE(hosq::detail::plain_utf8_prefix<false>(text, nullptr), offset);
+    }
+    const auto valid = prefix + "é" + suffix;
+    const auto n = hosq::detail::plain_utf8_prefix<false>(valid, nullptr);
+    EXPECT_NE(n, offset + 1);
+  }
+}
+
 TEST(Utf8Offset, CertifiedRangesCheckEveryByteAndResumeAtACharacter) {
   // Repeated character widths, not repeated bytes.
   std::string text;
   for (std::size_t j = 0; j < 1024; ++j)
-    text += j % 3 == 0 ? "観a" : j % 3 == 1 ? "字b" : "表c";
+    text += std::array<std::string_view, 3>{"観a", "字b", "表c"}[j % 3];
   std::string out(text.size(), '\0');
   auto view = std::string_view(text);
   ASSERT_TRUE(hosq::detail::copy_valid_long_binary_utf8(view, out.data()));
@@ -205,7 +267,7 @@ TEST(Utf8Offset, CertifiedRangesCheckEveryByteAndResumeAtACharacter) {
   EXPECT_EQ(std::string_view(out).substr(0, plain), view.substr(0, plain));
 
   std::string escaped(text.size() * 6, '\0');
-  const auto* end = hosq::json::string_codec::copy_record_escaped_tail(
+  const auto* end = hosq::detail::string_codec::copy_record_escaped_tail(
       escaped.data(), view, escaped.size());
   ASSERT_NE(end, nullptr);
   text.insert(changed + 3, 1, '\\');
@@ -218,7 +280,7 @@ TEST(Utf8Offset, FusedPlainTextChecksAllAsciiBytesAtBlockBoundaries) {
       std::string input(269, 'a'), output(input.size(), 'z');
       input[offset] = static_cast<char>(c);
       const bool plain =
-          !hosq::json::string_codec::needs_escape_or_validation<true>(c);
+          !hosq::detail::string_codec::needs_escape_or_validation<true>(c);
       const bool valid =
           hosq::detail::valid_utf8_blocks<true, true>(input, output.data());
       EXPECT_EQ(valid, plain);
@@ -227,4 +289,5 @@ TEST(Utf8Offset, FusedPlainTextChecksAllAsciiBytesAtBlockBoundaries) {
   }
 }
 #endif
+
 }  // namespace

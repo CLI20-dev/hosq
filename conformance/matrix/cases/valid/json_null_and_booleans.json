@@ -1,0 +1,46 @@
+{
+  "id": "json_null_and_booleans",
+  "suite": "json-suite",
+  "description": "Null fields alongside booleans and nested nullable-free struct",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "nothing",
+        "schema": {
+          "type": "null"
+        }
+      },
+      {
+        "key": "yes",
+        "schema": {
+          "type": "bool"
+        }
+      },
+      {
+        "key": "no",
+        "schema": {
+          "type": "bool"
+        }
+      },
+      {
+        "key": "nulls",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "null"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "nothing": null,
+    "yes": true,
+    "no": false,
+    "nulls": [
+      null,
+      null
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_5kje",
+  "suite": "yaml-suite",
+  "source_file": "5KJE/in.json",
+  "description": "Imported from yaml/yaml-test-suite (5KJE)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "array",
+      "elem": {
+        "type": "string"
+      }
+    }
+  },
+  "data": [
+    [
+      "one",
+      "two"
+    ],
+    [
+      "three",
+      "four"
+    ]
+  ]
+}

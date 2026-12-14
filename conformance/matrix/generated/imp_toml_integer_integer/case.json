@@ -1,0 +1,42 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_integer_integer",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/integer/integer.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/integer/integer.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "answer",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "posanswer",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "neganswer",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "zero",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "answer": 42,
+    "posanswer": 42,
+    "neganswer": -42,
+    "zero": 0
+  }
+}

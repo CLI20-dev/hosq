@@ -1,0 +1,28 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_fup4",
+  "suite": "yaml-suite",
+  "source_file": "FUP4/in.json",
+  "description": "Imported from yaml/yaml-test-suite (FUP4)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "string"
+      },
+      {
+        "type": "array",
+        "elem": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": [
+    "a",
+    [
+      "b",
+      "c"
+    ]
+  ]
+}

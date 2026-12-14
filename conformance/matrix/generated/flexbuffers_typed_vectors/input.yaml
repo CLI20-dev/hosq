@@ -1,0 +1,19 @@
+ints:
+- -100
+- 0
+- 100
+- 100000
+floats:
+- -1.5
+- 0.0
+- 2.5
+- 10000000000.0
+bools:
+- true
+- false
+- true
+strings:
+- ''
+- a
+- hello world
+- 日本語

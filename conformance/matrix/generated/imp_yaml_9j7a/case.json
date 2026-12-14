@@ -1,0 +1,31 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_9j7a",
+  "suite": "yaml-suite",
+  "source_file": "9J7A/in.json",
+  "description": "Imported from yaml/yaml-test-suite (9J7A)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "foo",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "bar",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "foo": {
+      "bar": "baz"
+    }
+  }
+}

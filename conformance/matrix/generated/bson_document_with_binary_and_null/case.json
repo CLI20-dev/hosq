@@ -1,0 +1,60 @@
+{
+  "kind": "valid",
+  "id": "bson_document_with_binary_and_null",
+  "suite": "bson-suite",
+  "description": "BSON-style nested document with binary subtype, null, int64, and floats",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "id",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "raw",
+        "schema": {
+          "type": "bytes"
+        }
+      },
+      {
+        "key": "deleted_at",
+        "schema": {
+          "type": "null"
+        }
+      },
+      {
+        "key": "meta",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "score",
+              "schema": {
+                "type": "float64"
+              }
+            },
+            {
+              "key": "ok",
+              "schema": {
+                "type": "bool"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "id": 9007199254740993,
+    "raw": {
+      "$bytes": "cafebabe00ff"
+    },
+    "deleted_at": null,
+    "meta": {
+      "score": -0.125,
+      "ok": true
+    }
+  }
+}

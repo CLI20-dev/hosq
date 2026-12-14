@@ -1,0 +1,38 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_kmk3",
+  "suite": "yaml-suite",
+  "source_file": "KMK3/in.json",
+  "description": "Imported from yaml/yaml-test-suite (KMK3)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "foo",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "bar",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "baz",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "foo": {
+      "bar": 1
+    },
+    "baz": 2
+  }
+}

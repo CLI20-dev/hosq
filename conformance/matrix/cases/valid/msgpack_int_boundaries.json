@@ -1,0 +1,39 @@
+{
+  "id": "msgpack_int_boundaries",
+  "suite": "msgpack-suite",
+  "description": "Signed int64 min/max and fixint/int8/int16/int32/int64 boundary values",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "values",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "int64"
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "values": [
+      -9223372036854775808,
+      -2147483649,
+      -32769,
+      -129,
+      -33,
+      -32,
+      -1,
+      0,
+      127,
+      128,
+      255,
+      256,
+      65535,
+      65536,
+      2147483647,
+      9223372036854775807
+    ]
+  }
+}

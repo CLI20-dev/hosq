@@ -1,0 +1,18 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_96514bc1486a",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_typed_vector_key",
+  "description": "Imported from google/flatbuffers (DecoderTest.test_typed_vector_key)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "string"
+    }
+  },
+  "data": [
+    "red",
+    "green",
+    "blue"
+  ]
+}

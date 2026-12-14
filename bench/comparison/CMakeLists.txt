@@ -33,6 +33,8 @@ endif()
 
 add_comparison_case(writer writer)
 add_comparison_case(typed_owned typed_owned)
+add_comparison_case(record_order record_order)
+target_compile_definitions(hosq_bench_record_order PRIVATE HOSQ_ENABLE_JSON_DOM_JIT=1)
 
 set(GLAZE_SOURCE_DIR "" CACHE PATH "Path to Glaze 8.3.0")
 if(NOT EXISTS "${GLAZE_SOURCE_DIR}/include/glaze/glaze.hpp")

@@ -1,0 +1,149 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_inline_table_key_dotted_01",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/inline-table/key-dotted-01.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/inline-table/key-dotted-01.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "a",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "b",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "b",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "a",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "b",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "c",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "a",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "b",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "d",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "a",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "b",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "key": "e",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "a",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "b",
+                    "schema": {
+                      "type": "int64"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": {
+      "a": {
+        "b": 1
+      }
+    },
+    "b": {
+      "a": {
+        "b": 1
+      }
+    },
+    "c": {
+      "a": {
+        "b": 1
+      }
+    },
+    "d": {
+      "a": {
+        "b": 1
+      }
+    },
+    "e": {
+      "a": {
+        "b": 1
+      }
+    }
+  }
+}

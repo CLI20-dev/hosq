@@ -1,0 +1,21 @@
+{
+  "kind": "valid",
+  "id": "imp_bson_double_0",
+  "suite": "bson-suite",
+  "source_file": "source/bson-corpus/tests/double.json[valid:0]",
+  "description": "Imported from mongodb/specifications (double.json: +1.0)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "d",
+        "schema": {
+          "type": "float64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "d": 1.0
+  }
+}

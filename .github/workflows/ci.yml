@@ -20,12 +20,14 @@ jobs:
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
       - name: Check formatting
         run: nix fmt -- --ci
+      - name: Run clang-tidy
+        run: nix run .#build -- --target clang-tidy
       - name: Run pinned format corpora and interoperability checks
         run: nix build --no-link -L .#checks.x86_64-linux.format-conformance
 
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
@@ -39,6 +41,7 @@ jobs:
               -DCMAKE_BUILD_TYPE=Debug \
               -DCMAKE_CXX_FLAGS_DEBUG="-O1 -g1" \
               -DCXX_HOSQ_ENABLE_TEST=ON \
+              -DCXX_HOSQ_ENABLE_JSON_DOM_JIT=ON \
               -DCXX_HOSQ_ENABLE_SANITIZERS=ON
             cmake --build build/test --target hosq_tests_cxx20 --parallel 2
             ./build/test/tests/hosq_tests_cxx20

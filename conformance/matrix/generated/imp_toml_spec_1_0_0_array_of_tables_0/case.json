@@ -1,0 +1,83 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_spec_1_0_0_array_of_tables_0",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/spec-1.0.0/array-of-tables-0.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/spec-1.0.0/array-of-tables-0.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "products",
+        "schema": {
+          "type": "tuple",
+          "elems": [
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "name",
+                  "schema": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "key": "sku",
+                  "schema": {
+                    "type": "int64"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "mapping",
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "type": "int64"
+              }
+            },
+            {
+              "type": "object",
+              "fields": [
+                {
+                  "key": "name",
+                  "schema": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "key": "sku",
+                  "schema": {
+                    "type": "int64"
+                  }
+                },
+                {
+                  "key": "color",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "products": [
+      {
+        "name": "Hammer",
+        "sku": 738594937
+      },
+      {},
+      {
+        "name": "Nail",
+        "sku": 284758393,
+        "color": "gray"
+      }
+    ]
+  }
+}

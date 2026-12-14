@@ -1,0 +1,13 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_ccbd2757808f",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::DecoderTest.test_blob",
+  "description": "Imported from google/flatbuffers (DecoderTest.test_blob)",
+  "schema": {
+    "type": "bytes"
+  },
+  "data": {
+    "$bytes": ""
+  }
+}

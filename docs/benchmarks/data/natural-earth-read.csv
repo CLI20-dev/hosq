@@ -1,0 +1,8 @@
+format,case,operation,library,distinct_inputs,median_cpu_us
+json,natural-earth,read-fresh,hosq,3,2398.999999999892
+json,natural-earth,read-fresh,hosq-dom,3,843.749999999921
+json,natural-earth,read-fresh,glaze,3,4582.5000000001555
+json,natural-earth,read-fresh,glaze-generic,3,12239.999999999807
+json,natural-earth,read-fresh,nlohmann-json,3,15913.99999999954
+json,natural-earth,read-fresh,yyjson,3,1091.500000000023
+json,natural-earth,read-fresh,yyjson-typed,3,2569.000000000118

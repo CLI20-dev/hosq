@@ -1,0 +1,23 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_int_min_max_values",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::INT_MIN_MAX_VALUES",
+  "description": "Imported from google/flatbuffers (INT_MIN_MAX_VALUES)",
+  "schema": {
+    "type": "array",
+    "elem": {
+      "type": "int64"
+    }
+  },
+  "data": [
+    -128,
+    127,
+    -32768,
+    32767,
+    -2147483648,
+    2147483647,
+    -9223372036854775808,
+    9223372036854775807
+  ]
+}

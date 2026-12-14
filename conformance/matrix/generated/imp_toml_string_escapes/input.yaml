@@ -1,0 +1,15 @@
+backspace: "|\b."
+tab: "|\t."
+newline: '|
+
+  .'
+formfeed: "|\f."
+carriage: "|\r."
+quote: '|".'
+backslash: '|\.'
+delete: "|\x7F."
+unitseparator: "|\x1F."
+notunicode1: '|\u.'
+notunicode2: '|\u.'
+notunicode3: '|\u0075.'
+notunicode4: '|\u.'

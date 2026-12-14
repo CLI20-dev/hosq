@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "clangd": {
+      "command": "/nix/var/nix/profiles/default/bin/nix",
+      "cwd": "${PLUGIN_ROOT}/../../..",
+      "args": [
+        "shell",
+        "--inputs-from",
+        ".",
+        "nixpkgs#mcp-language-server",
+        "nixpkgs-tidy#llvmPackages_23.clang-tools",
+        "--command",
+        "mcp-language-server",
+        "--workspace",
+        ".",
+        "--lsp",
+        "clangd",
+        "--",
+        "--clang-tidy"
+      ]
+    }
+  }
+}

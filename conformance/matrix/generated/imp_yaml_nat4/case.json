@@ -1,0 +1,70 @@
+{
+  "kind": "valid",
+  "id": "imp_yaml_nat4",
+  "suite": "yaml-suite",
+  "source_file": "NAT4/in.json",
+  "description": "Imported from yaml/yaml-test-suite (NAT4)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "b",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "c",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "d",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "e",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "f",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "g",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "key": "h",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": " ",
+    "b": " ",
+    "c": " ",
+    "d": " ",
+    "e": "\n",
+    "f": "\n",
+    "g": "\n\n",
+    "h": "\n\n"
+  }
+}

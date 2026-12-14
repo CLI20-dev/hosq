@@ -1,0 +1,35 @@
+{
+  "kind": "valid",
+  "id": "imp_flexbuffers_0533f10fe369",
+  "suite": "flexbuffers-suite",
+  "source_file": "tests/py_flexbuffers_test.py::EncoderTest.test_map_python",
+  "description": "Imported from google/flatbuffers (EncoderTest.test_map_python)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "x",
+        "schema": {
+          "type": "null"
+        }
+      },
+      {
+        "key": "y",
+        "schema": {
+          "type": "int64"
+        }
+      },
+      {
+        "key": "z",
+        "schema": {
+          "type": "int64"
+        }
+      }
+    ]
+  },
+  "data": {
+    "x": null,
+    "y": 3400,
+    "z": -7040
+  }
+}

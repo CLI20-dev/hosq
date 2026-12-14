@@ -1,0 +1,1 @@
+{"endpoints": {"api": {"port": 443, "secure": true}, "metrics": {"port": 9090, "secure": false}}}

@@ -1,0 +1,51 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_array_array_subtables",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/array/array-subtables.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/array/array-subtables.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "arr",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "subtab",
+                "schema": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "key": "val",
+                      "schema": {
+                        "type": "int64"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "arr": [
+      {
+        "subtab": {
+          "val": 1
+        }
+      },
+      {
+        "subtab": {
+          "val": 2
+        }
+      }
+    ]
+  }
+}

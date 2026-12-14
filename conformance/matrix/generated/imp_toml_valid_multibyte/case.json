@@ -1,0 +1,110 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_valid_multibyte",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/multibyte.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/multibyte.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "𝐭𝐛𝐥",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "string",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "key": "sub",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "𝕒𝕣𝕣𝕒𝕪",
+                    "schema": {
+                      "type": "array",
+                      "elem": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "key": "𝕒𝕣𝕣𝕒𝕪𝟚",
+                    "schema": {
+                      "type": "array",
+                      "elem": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "key": "another_test_string",
+                    "schema": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "key": "escapes",
+                    "schema": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "key": "βïƭ#",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "ωλáƭ?",
+                          "schema": {
+                            "type": "string"
+                          }
+                        },
+                        {
+                          "key": "multi_line_array",
+                          "schema": {
+                            "type": "array",
+                            "elem": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "𝐭𝐛𝐥": {
+      "string": "𝓼𝓽𝓻𝓲𝓷𝓰 - #",
+      "sub": {
+        "𝕒𝕣𝕣𝕒𝕪": [
+          "] ",
+          " # "
+        ],
+        "𝕒𝕣𝕣𝕒𝕪𝟚": [
+          "Tèƨƭ #11 ]ƥřôƲèδ ƭλáƭ",
+          "Éжƥèřï₥èñƭ #9 ωáƨ á ƨúççèƨƨ"
+        ],
+        "another_test_string": "§á₥è ƭλïñϱ, βúƭ ωïƭλ á ƨƭřïñϱ #",
+        "escapes": " Âñδ ωλèñ \"'ƨ ářè ïñ ƭλè ƨƭřïñϱ, áℓôñϱ ωïƭλ # \"",
+        "βïƭ#": {
+          "ωλáƭ?": "Ýôú δôñ'ƭ ƭλïñƙ ƨô₥è úƨèř ωôñ'ƭ δô ƭλáƭ?",
+          "multi_line_array": [
+            "]"
+          ]
+        }
+      }
+    }
+  }
+}

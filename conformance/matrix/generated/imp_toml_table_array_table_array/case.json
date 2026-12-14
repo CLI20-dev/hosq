@@ -1,0 +1,66 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_table_array_table_array",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/table/array-table-array.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/table/array-table-array.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "b",
+                "schema": {
+                  "type": "array",
+                  "elem": {
+                    "type": "object",
+                    "fields": [
+                      {
+                        "key": "c",
+                        "schema": {
+                          "type": "object",
+                          "fields": [
+                            {
+                              "key": "d",
+                              "schema": {
+                                "type": "string"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": [
+      {
+        "b": [
+          {
+            "c": {
+              "d": "val0"
+            }
+          },
+          {
+            "c": {
+              "d": "val1"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

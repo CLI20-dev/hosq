@@ -1,0 +1,46 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_table_array_implicit",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/table/array-implicit.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/table/array-implicit.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "albums",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "songs",
+              "schema": {
+                "type": "array",
+                "elem": {
+                  "type": "object",
+                  "fields": [
+                    {
+                      "key": "name",
+                      "schema": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "albums": {
+      "songs": [
+        {
+          "name": "Glory Days"
+        }
+      ]
+    }
+  }
+}

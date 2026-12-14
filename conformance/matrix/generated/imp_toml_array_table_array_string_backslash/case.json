@@ -1,0 +1,36 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_array_table_array_string_backslash",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/array/table-array-string-backslash.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/array/table-array-string-backslash.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "foo",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "bar",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "foo": [
+      {
+        "bar": "\"{{baz}}\""
+      }
+    ]
+  }
+}

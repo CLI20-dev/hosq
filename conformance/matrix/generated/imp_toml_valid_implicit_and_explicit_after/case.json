@@ -1,0 +1,58 @@
+{
+  "kind": "valid",
+  "id": "imp_toml_valid_implicit_and_explicit_after",
+  "suite": "toml-suite",
+  "source_file": "tests/valid/implicit-and-explicit-after.toml",
+  "description": "Imported from toml-lang/toml-test (tests/valid/implicit-and-explicit-after.toml)",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "a",
+        "schema": {
+          "type": "object",
+          "fields": [
+            {
+              "key": "b",
+              "schema": {
+                "type": "object",
+                "fields": [
+                  {
+                    "key": "c",
+                    "schema": {
+                      "type": "object",
+                      "fields": [
+                        {
+                          "key": "answer",
+                          "schema": {
+                            "type": "int64"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "key": "better",
+              "schema": {
+                "type": "int64"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "data": {
+    "a": {
+      "b": {
+        "c": {
+          "answer": 42
+        }
+      },
+      "better": 43
+    }
+  }
+}

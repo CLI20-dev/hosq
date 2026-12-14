@@ -1,3 +1,13 @@
+option(HOSQ_TEST_ONLY_FAST_PATH "Require specialized execution for standard pipelines" OFF)
+option(HOSQ_TEST_ONLY_SLOW_PATH "Exercise generic pipeline execution" OFF)
+if(HOSQ_TEST_ONLY_FAST_PATH AND HOSQ_TEST_ONLY_SLOW_PATH)
+  message(FATAL_ERROR "Select only one HOSQ test path")
+elseif(HOSQ_TEST_ONLY_FAST_PATH)
+  add_compile_definitions(HOSQ_TEST_ONLY_FAST_PATH)
+elseif(HOSQ_TEST_ONLY_SLOW_PATH)
+  add_compile_definitions(HOSQ_TEST_ONLY_SLOW_PATH)
+endif()
+
 find_package(GTest QUIET)
 if(NOT GTest_FOUND)
   include(FetchContent)
@@ -20,7 +30,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 function(add_hosq_tests suffix cxx_std)
   set(target_name hosq_tests${suffix})
   add_executable(${target_name} ${TEST_SOURCES})
-  set_target_properties(${target_name} PROPERTIES CXX_CLANG_TIDY "")
   target_compile_definitions(${target_name} PRIVATE HOSQ_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
   target_link_libraries(${target_name} PRIVATE hosq GTest::gtest GTest::gtest_main)
   string(REGEX REPLACE "cxx_std_" "" cxx_std_num ${cxx_std})
@@ -47,7 +56,8 @@ function(add_hosq_tests suffix cxx_std)
       --source ${CMAKE_CURRENT_SOURCE_DIR}/support/match_compile.cpp
       --include ${PROJECT_SOURCE_DIR}/include
       --fast-float $<BOOL:${CXX_HOSQ_USE_FAST_FLOAT}>)
-  set_tests_properties("${test_prefix}/match-boundaries" PROPERTIES TIMEOUT 180)
+  # Each control and misuse case compiles a separate translation unit.
+  set_tests_properties("${test_prefix}/match-boundaries" PROPERTIES TIMEOUT 600)
 endfunction()
 
 add_hosq_tests("_cxx20" cxx_std_20)
@@ -66,6 +76,5 @@ endif()
 
 # Standalone so the allocation hook never affects the GoogleTest executable.
 add_executable(hosq_zero_alloc_readers support/zero_alloc_readers.cpp)
-set_target_properties(hosq_zero_alloc_readers PROPERTIES CXX_CLANG_TIDY "")
 target_link_libraries(hosq_zero_alloc_readers PRIVATE hosq)
 add_test(NAME readers/zero-allocation COMMAND hosq_zero_alloc_readers)

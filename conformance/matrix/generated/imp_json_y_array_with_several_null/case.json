@@ -1,0 +1,34 @@
+{
+  "kind": "valid",
+  "id": "imp_json_y_array_with_several_null",
+  "suite": "json-suite",
+  "source_file": "test_parsing/y_array_with_several_null.json",
+  "description": "Imported from nst/JSONTestSuite (y_array_with_several_null.json)",
+  "schema": {
+    "type": "tuple",
+    "elems": [
+      {
+        "type": "int64"
+      },
+      {
+        "type": "null"
+      },
+      {
+        "type": "null"
+      },
+      {
+        "type": "null"
+      },
+      {
+        "type": "int64"
+      }
+    ]
+  },
+  "data": [
+    1,
+    null,
+    null,
+    null,
+    2
+  ]
+}
