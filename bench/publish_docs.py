@@ -127,6 +127,17 @@ def catalog(conditions, seeds, reps, min_time):
                        f'<div class="case-links">{routes}</div></li>')
     body = f'''<h1>Format benchmarks</h1>
 <p class="lead">Choose an input profile and an operation to compare HOSQ, Glaze and format-specific libraries across seven wire formats.</p>
+<h2 id="json-dom">JSON DOM measurements</h2>
+<p>For a comparison with yyjson and simdjson, see the <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/json_dom/README.md">full-document results and methodology</a>. The archived comparison uses yyjson 0.5.1 and simdjson 5.0.2. The runner also supports separate fresh and reused parser runs.</p>
+<p>In a separate <a href="https://github.com/CLI20-dev/hosq/pull/49">Apple M3 Max experiment</a>, both HOSQ variants parsed the same 286-byte <code>service-config</code> document with a fixed reader and borrowed input. Times are nanoseconds per document. Lower is faster.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="JSON DOM construction time"><table>
+<thead><tr><th scope="col">Storage</th><th scope="col">Fresh</th><th scope="col">Reused</th></tr></thead>
+<tbody>
+<tr><th scope="row"><a href="../dom.html#static-dom"><code>StaticDom&lt;64&gt;</code></a></th><td>117.83 ns</td><td>115.35 ns</td></tr>
+<tr><th scope="row"><a href="../dom.html#reuse"><code>Dom</code></a></th><td>142.87 ns</td><td>117.81 ns</td></tr>
+</tbody></table></div>
+<p>Reuse calls <code>reset()</code> before parsing. The dynamic reuse case reserves 64 nodes before timing. Each figure is the median of 12 process medians. Results depend on the input. The dynamic DOM was faster on the larger GeoNames control.</p>
+<h2 id="formats">Seven-format comparison</h2>
 <p class="conditions">{conditions}</p>
 <h2 id="cases">Document schemas</h2>
 <p>These five synthetic workloads vary the document shape, field names, value types and size. Compare implementations within a row of one workload. Each result page includes its schema, a fixture excerpt and the timed operations.</p>
@@ -141,6 +152,8 @@ def catalog(conditions, seeds, reps, min_time):
 <p>Each seed shuffles object keys in the seven document workloads and record fields in the seven controlled profiles while preserving values and array order. Readers for a given format share the same input bytes. Typed writers emit schema order. Correctness checks run outside timing.</p>
 <p>These are steady-state, in-memory CPU times for one document. Each iteration uses a fresh result or output buffer. File I/O, fixture generation and subsequent application queries are outside the timed loop. Google Benchmark interleaves repetitions. The comparison is specific to these inputs and adapters.</p>
 <p>For each distinct wire input we take the median CPU time across repetitions, then the median across those inputs. Each result page also shows the distribution of per-input medians. Glaze 9.1.0 supports typed BSON. Generic BSON and both FlexBuffers adapters are unavailable in that version. The JSON comparison includes nlohmann/json and yyjson 0.12.0.</p>
+<p>HOSQ reads into a fresh <code>Document&lt;T&gt;</code> including the input copy. The DOM uses 16-byte nodes for containers, keys and scalar values. String bytes and spare capacity are additional. The JSON reader runs without JIT in this build. It preserves repeated members in order by default. Use <a href="../dom.html#node-capacity"><code>check_duplication</code></a> to reject duplicate keys. The CBOR and MessagePack DOM readers reject duplicate keys.</p>
+<p>With flags set to zero, <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.c">yyjson 0.12.0</a> keeps the padded input copy and value array in separate allocations. Strings refer to the input copy. The typed adapters in this run built owning C++ strings and containers.</p>
 <h2 id="reproduce">Reproduce the run</h2>
 <figure class="listing"><figcaption><span>All formats and input profiles</span><span class="language">Shell</span></figcaption>
 <pre tabindex="0"><code class="language-sh"><span class="fn">nix</span> run .#bench-report -- ./build/bench-report \\
@@ -151,7 +164,8 @@ def catalog(conditions, seeds, reps, min_time):
 <li><a href="{REPO}/tree/dev/bench/compile_time">Compile-time measurements</a> for schema decoding.</li>
 <li><a href="{REPO}/tree/dev/bench/performance">PR performance checks</a> for revision comparisons.</li>
 <li>Earlier results from <a href="{REPO}/blob/dev/docs/benchmarks/format-comparison-2026-12-07.md">the seven-format comparison</a> (<a href="format-comparison-2026-12-07.csv">CSV</a>) and <a href="{REPO}/blob/dev/docs/benchmarks/fast-reader-2026-11-30.md">the JSON reader study</a>.</li></ul>'''
-    return page("Format benchmarks", body, [("cases", "Document schemas"), ("real-json", "Large JSON documents"), ("types", "Controlled profiles"),
+    return page("Format benchmarks", body, [("json-dom", "JSON DOM measurements"), ("formats", "Seven-format comparison"),
+                ("cases", "Document schemas"), ("real-json", "Large JSON documents"), ("types", "Controlled profiles"),
                 ("method", "Measurement method"), ("reproduce", "Reproduce the run"), ("other", "Other benchmarks")])
 
 

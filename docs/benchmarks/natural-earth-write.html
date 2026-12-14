@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Write · natural-earth · HOSQ benchmarks</title>
+  <link rel="stylesheet" href="../stylesheets/hosq.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead"><div class="mast-inner">
+    <a class="brand" href="../index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+    <a class="doc-link" href="../index.html">Documentation</a>
+    <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+  </div></header>
+  <div class="shell">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul><li><a href="../index.html">Overview</a></li>
+          <li><a href="../getting-started.html">Getting started</a></li>
+          <li><a href="../dom.html">DOM guide</a></li>
+          <li><a href="../api.html">Basic API and types</a></li>
+          <li><a href="../pipelines.html">Pipeline reference</a></li>
+          <li><a href="index.html">Benchmarks</a><ul class="bench-tree"><li><span>service-config</span><a href="service-config-read.html" aria-label="Read service-config">Read</a><a href="service-config-write.html" aria-label="Write service-config">Write</a></li><li><span>station-window</span><a href="station-window-read.html" aria-label="Read station-window">Read</a><a href="station-window-write.html" aria-label="Write station-window">Write</a></li><li><span>order-ledger</span><a href="order-ledger-read.html" aria-label="Read order-ledger">Read</a><a href="order-ledger-write.html" aria-label="Write order-ledger">Write</a></li><li><span>translation-map</span><a href="translation-map-read.html" aria-label="Read translation-map">Read</a><a href="translation-map-write.html" aria-label="Write translation-map">Write</a></li><li><span>route-network</span><a href="route-network-read.html" aria-label="Read route-network">Read</a><a href="route-network-write.html" aria-label="Write route-network">Write</a></li><li><span>natural-earth</span><a href="natural-earth-read.html" aria-label="Read natural-earth">Read</a><a href="natural-earth-write.html" aria-label="Write natural-earth" aria-current="page">Write</a></li><li><span>geonames</span><a href="geonames-read.html" aria-label="Read geonames">Read</a><a href="geonames-write.html" aria-label="Write geonames">Write</a></li><li class="profile-start"><span>mixed-types</span><a href="mixed-types-read.html" aria-label="Read mixed-types">Read</a><a href="mixed-types-write.html" aria-label="Write mixed-types">Write</a></li><li><span>sparse-short</span><a href="sparse-short-read.html" aria-label="Read sparse-short">Read</a><a href="sparse-short-write.html" aria-label="Write sparse-short">Write</a></li><li><span>long-mixed64</span><a href="long-mixed64-read.html" aria-label="Read long-mixed64">Read</a><a href="long-mixed64-write.html" aria-label="Write long-mixed64">Write</a></li><li><span>escaped-text</span><a href="escaped-text-read.html" aria-label="Read escaped-text">Read</a><a href="escaped-text-write.html" aria-label="Write escaped-text">Write</a></li><li><span>long-ascii</span><a href="long-ascii-read.html" aria-label="Read long-ascii">Read</a><a href="long-ascii-write.html" aria-label="Write long-ascii">Write</a></li><li><span>long-escaped</span><a href="long-escaped-read.html" aria-label="Read long-escaped">Read</a><a href="long-escaped-write.html" aria-label="Write long-escaped">Write</a></li><li><span>long-unicode</span><a href="long-unicode-read.html" aria-label="Read long-unicode">Read</a><a href="long-unicode-write.html" aria-label="Write long-unicode">Write</a></li></ul></li></ul>
+    </nav>
+    <main id="content">
+<nav class="case-links" aria-label="Benchmark navigation"><a href="index.html#cases">All profiles</a><a href="natural-earth-read.html">Read this profile</a></nav>
+<h1>Write · natural-earth</h1>
+<p class="lead">Natural Earth land polygons with 60,636 coordinate pairs in 1,419 features.</p><p class="conditions">Apple M3 Max · macOS 27.2.1 · Nix Clang 21.1.8 · C++23 -O3 · 3 seeds × 3 repetitions · 2026-12-14</p>
+<h2 id="example">Document example</h2>
+<p>This workload runs only on JSON. The example shows one complete polygon. The bounding box at the root covers the original collection.</p>
+<figure class="listing"><figcaption><span>natural-earth</span><span class="language">JSON</span></figcaption>
+<pre tabindex="0"><code class="language-json">{
+  <span class="key">"type"</span>: <span class="str">"FeatureCollection"</span>,
+  <span class="key">"name"</span>: <span class="str">"ne_50m_land"</span>,
+  <span class="key">"crs"</span>: {
+    <span class="key">"type"</span>: <span class="str">"name"</span>,
+    <span class="key">"properties"</span>: {
+      <span class="key">"name"</span>: <span class="str">"urn:ogc:def:crs:OGC:1.3:CRS84"</span>
+    }
+  },
+  <span class="key">"features"</span>: [
+    {
+      <span class="key">"type"</span>: <span class="str">"Feature"</span>,
+      <span class="key">"properties"</span>: {
+        <span class="key">"scalerank"</span>: <span class="num">0</span>,
+        <span class="key">"featurecla"</span>: <span class="str">"Land"</span>,
+        <span class="key">"min_zoom"</span>: <span class="num">4</span>
+      },
+      <span class="key">"bbox"</span>: [
+        <span class="num">179.984668</span>,
+        <span class="num">-16.541211</span>,
+        <span class="num">180</span>,
+        <span class="num">-16.488867</span>
+      ],
+      <span class="key">"geometry"</span>: {
+        <span class="key">"type"</span>: <span class="str">"Polygon"</span>,
+        <span class="key">"coordinates"</span>: [
+          [
+            [
+              <span class="num">180</span>,
+              <span class="num">-16.540039</span>
+            ],
+            [
+              <span class="num">179.987207</span>,
+              <span class="num">-16.541211</span>
+            ],
+            [
+              <span class="num">179.984668</span>,
+              <span class="num">-16.522168</span>
+            ],
+            [
+              <span class="num">180</span>,
+              <span class="num">-16.488867</span>
+            ],
+            [
+              <span class="num">180</span>,
+              <span class="num">-16.540039</span>
+            ]
+          ]
+        ]
+      }
+    }
+  ],
+  <span class="key">"bbox"</span>: [
+    <span class="num">-180</span>,
+    <span class="num">-89.99892578125</span>,
+    <span class="num">180</span>,
+    <span class="num">83.599609375</span>
+  ]
+}</code></pre></figure>
+<p>Full fixtures by wire format · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/read/json/natural-earth/input.json">JSON</a></p>
+
+<h2 id="comparison">Write time by format</h2>
+<figure class="chart"><figcaption>Median CPU time in µs per document · log scale · faster to the left</figcaption>
+<div class="plot-legend"><span><i class="dot hosq"></i>HOSQ typed</span><span><i class="dot hosq-dom"></i>HOSQ DOM</span><span><i class="dot glaze"></i>Glaze typed</span><span><i class="dot glaze-generic"></i>Glaze generic</span><span><i class="dot reference"></i>Per-format library</span><span><i class="dot yyjson"></i>yyjson</span></div><div class="dotplot" aria-hidden="true"><div class="format-name"><strong>JSON</strong><small><i class="dot reference"></i>nlohmann/json</small></div><div class="plot-track"><i class="gridline" style="left:10.866%"></i><i class="gridline" style="left:40.603%"></i><i class="gridline" style="left:79.914%"></i><i title="JSON · HOSQ typed · 1,019.7 µs" class="dot hosq" style="left:11.704%;top:10.0%"></i><i title="JSON · HOSQ DOM · 922.6 µs" class="dot hosq-dom" style="left:7.409%;top:26.0%"></i><i title="JSON · Glaze typed · 1,233.2 µs" class="dot glaze" style="left:19.859%;top:42.0%"></i><i title="JSON · Glaze generic · 1,732.5 µs" class="dot glaze-generic" style="left:34.444%;top:58.0%"></i><i title="JSON · nlohmann/json · 6,719.0 µs" class="dot reference" style="left:92.591%;top:74.0%"></i><i title="JSON · yyjson · 1,407.3 µs" class="dot yyjson" style="left:25.523%;top:90.0%"></i></div><div></div><div class="plot-axis"><span style="left:10.866%">1,000</span><span style="left:40.603%">2,000</span><span style="left:79.914%">5,000</span></div></div></figure>
+<h2 id="measurements">Measurements</h2><p>Writes serialize a prepared typed model or DOM and include output allocation and release. The size under each format is the input byte count for seed 0.</p>
+<div class="table-scroll" role="region" tabindex="0" aria-label="Write times in microseconds per document"><table class="bench-matrix">
+<caption>Median write time (µs per document) · input types</caption>
+<thead><tr><th scope="col">Format<small>Input size</small></th><th scope="col">HOSQ typed<small><code>NaturalEarthFields</code></small></th><th scope="col">HOSQ DOM<small><code>hosq::Dom</code></small></th><th scope="col">Glaze typed<small><code>NaturalEarth</code></small></th><th scope="col">Glaze generic<small><code>glz::generic_u64</code></small></th><th scope="col">Per-format library</th><th scope="col">yyjson<small><code>yyjson_doc</code></small></th></tr></thead>
+<tbody><tr><th scope="row">JSON<small>1,635,255 B</small></th><td>1,019.7</td><td><strong class="fastest">922.6</strong></td><td>1,233.2</td><td>1,732.5</td><td>6,719.0<small>nlohmann/json</small><small><code>nlohmann::json</code></small></td><td>1,407.3</td></tr></tbody></table></div>
+<p><a href="data/natural-earth-write.csv" download>Download write times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/workloads/natural-earth.hh">Input profile source</a></p>
+<p>yyjson starts with a prepared immutable <code>yyjson_doc</code>. Each timed iteration serializes it with <code>yyjson_write</code> and frees the output buffer.</p>
+<h2 id="distribution">Variation across inputs</h2>
+<details><summary>Show the write histogram</summary>
+<figure class="distribution"><img loading="lazy" src="plots/natural-earth-write.png" width="1260" height="420" alt="Histograms by format. The horizontal axis gives CPU time and the vertical axis counts distinct inputs at each time."></figure></details>
+<h2 id="profiles">More write benchmarks</h2>
+<nav class="case-links" aria-label="Other write profiles"><a href="service-config-write.html">service-config</a> <a href="station-window-write.html">station-window</a> <a href="order-ledger-write.html">order-ledger</a> <a href="translation-map-write.html">translation-map</a> <a href="route-network-write.html">route-network</a> <a href="geonames-write.html">geonames</a> <a href="mixed-types-write.html">mixed-types</a> <a href="sparse-short-write.html">sparse-short</a> <a href="long-mixed64-write.html">long-mixed64</a> <a href="escaped-text-write.html">escaped-text</a> <a href="long-ascii-write.html">long-ascii</a> <a href="long-escaped-write.html">long-escaped</a> <a href="long-unicode-write.html">long-unicode</a></nav>
+    </main>
+    <aside class="outline"><nav aria-label="On this page"><p class="nav-label">On this page</p>
+      <ul><li><a href="#example">Document example</a></li>
+<li><a href="#comparison">Write time by format</a></li>
+<li><a href="#measurements">Measurements</a></li>
+<li><a href="#distribution">Variation across inputs</a></li>
+<li><a href="#profiles">More profiles</a></li></ul>
+    </nav></aside>
+  </div>
+</body>
+</html>
