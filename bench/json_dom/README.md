@@ -41,15 +41,20 @@ preserving array order and distinguishing booleans from numbers. Object
 order and numeric spelling are ignored. No fields are selected or visited
 during timing. Deferred string decoding on access is excluded.
 
-- HOSQ constructs a fresh DOM from a string view (owned) or a writable
-  buffer (borrowed). Neither needs caller padding. The borrowed input is
-  restored after verification and checked after timing. Only
-  `hosq_jit_owned` permits native specialization. The build enables JIT
-  support for all runs and the policy controls its use. Thread-local code
-  pages may survive warmup.
-- simdjson uses DOM parse with 64 bytes of preallocated padding or
-  `parse_unpadded` with any required copying timed. The reused parser
-  retains its capacity across calls and both padding modes.
+- HOSQ runs fresh and reused DOMs separately. Owned reads copy the input
+  from a string view. Borrowed reads take a writable buffer. Neither
+  requires caller padding. Borrowed inputs are restored after verification
+  and checked after timing. The two `hosq_jit_*` variants permit native
+  specialization. Thread-local code pages may survive warmup.
+- `hosq_reuse_owned`, `hosq_reuse_borrow` and `hosq_jit_reuse_owned` each
+  keep a separate DOM. Warmup establishes capacity. Each timed iteration
+  calls `reset()` and parses the full input. The final destruction is
+  outside timing. Compare owned reads with `simd_reuse_copy` when both
+  parsers should copy the input during timing.
+- simdjson uses preallocated padding (`*_pad`), `parse_unpadded`
+  (`*_unpad`), or `parse(data, size, true)` (`*_copy`). The latter copies
+  into the parser's padded buffer. The reused parser retains capacity
+  across calls in all three modes.
 - yyjson uses `yyjson_read` with flags zero and frees each document.
   No in-situ mode, pool or caller padding is used.
 
@@ -59,7 +64,24 @@ input bytes, rounded down and clamped to 24–4,000. Warmup takes half that
 many iterations. We shuffle variant order in each of 15 blocks with
 MT19937 seed 504 and take the median of the 15 block averages.
 
-## Mac results
+## Reusing a DOM
+
+```cpp
+hosq::Dom dom{64};  // Optional initial reservation in nodes, including keys.
+for (std::string_view input : inputs) {
+  dom.reset();
+  if (auto error = hosq::parse<hosq::json::Reader<>>(dom, input))
+    return error;
+  consume(dom.view());
+}
+```
+
+`reset()` discards the root and ends any input borrow. All previous handles
+and views become invalid. Skip the reset to keep the published value on
+parse failure. `clear()` keeps the root container. Storage can grow on demand
+and some reader paths may still allocate.
+
+## Mac results (archived before the reuse variants)
 
 The 7 and 14 columns are unweighted geometric means of the per-document
 ratio of yyjson median time to variant median time. Above 1 favors the
