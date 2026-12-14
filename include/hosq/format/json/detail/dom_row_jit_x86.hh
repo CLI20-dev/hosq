@@ -139,7 +139,7 @@ struct DomRowJitX86 {
       }
       data[next] = wire;
       mem(0x3b, ax, r9, 8 * next++, wide);  // cmp eax/rax,[r9+disp]
-      guard(0x85);  // jne miss
+      guard(0x85);                          // jne miss
     }
 
     void key_store(Reg nodes, unsigned offset, unsigned key_len, unsigned attr,

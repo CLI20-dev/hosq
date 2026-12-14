@@ -26,8 +26,8 @@ struct HosqDocument {
   hosq::Field<
       "records",
       t::Vector<hosq::Elem<hosq::scan::object | hosq::decode::to<HosqRecord> |
-                              hosq::store::assign,
-                          hosq::encode::value>>>
+                               hosq::store::assign,
+                           hosq::encode::value>>>
       records;
 };
 

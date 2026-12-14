@@ -61,7 +61,8 @@ TYPED_TEST(EncodePath, DumpWritesTheSameDocumentFromSchemaDomAndView) {
 
 TYPED_TEST(EncodePath, NestedFieldsIndicesAndOwnedTextKeys) {
   struct Record {
-    hosq::Field<"groups", t::Mapping<t::OwnedString, t::Vector<t::OwnedString>>> groups;
+    hosq::Field<"groups", t::Mapping<t::OwnedString, t::Vector<t::OwnedString>>>
+        groups;
   } record;
 
   auto& groups = *record.groups;
@@ -147,11 +148,12 @@ struct MaskKey {
   }
 };
 
-using MaskedKey = Elem<t::OwnedString::decoder_type{}, step<MaskKey> | encode::value>;
+using MaskedKey =
+    Elem<t::OwnedString::decoder_type{}, step<MaskKey> | encode::value>;
 
 TYPED_TEST(EncodePath, CustomKeyEncoderDoesNotExposeItsInput) {
-  t::Mapping<MaskedKey,
-             Elem<decode::optional<t::OwnedString> | store::assign, encode::value>>
+  t::Mapping<MaskedKey, Elem<decode::optional<t::OwnedString> | store::assign,
+                             encode::value>>
       mapping;
   mapping->emplace_back("private source", std::nullopt);
   EXPECT_EQ(failure<TypeParam>(mapping).path, (ErrorPath{P::key_at(0)}));

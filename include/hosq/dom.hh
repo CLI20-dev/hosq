@@ -398,9 +398,11 @@ struct DomData {
                     std::size_t) noexcept = nullptr;
 
     WireStrings() = default;
+
     WireStrings(WireStrings&& other) noexcept
         : external(std::exchange(other.external, {})),
           restore(std::exchange(other.restore, nullptr)) {}
+
     auto operator=(WireStrings&& other) noexcept -> WireStrings& {
       external = std::exchange(other.external, {});
       restore = std::exchange(other.restore, nullptr);
@@ -1285,6 +1287,7 @@ class StaticDom {
       : data_(N ? std::launder(reinterpret_cast<detail::DomNode*>(slots_))
                 : nullptr,
               static_cast<std::uint32_t>(N)) {}
+
   StaticDom(const StaticDom&) = delete;
   auto operator=(const StaticDom&) -> StaticDom& = delete;
   StaticDom(StaticDom&&) = delete;
@@ -2399,8 +2402,7 @@ inline auto DomRef::try_set(std::string_view value) const -> bool {
   if (data_ == nullptr || detail::invalid_utf8_offset(value) != value.size())
     return false;
   const auto bytes = data_->bytes();
-  if (!value.empty() &&
-      !std::less<const char*>{}(value.data(), bytes.data()) &&
+  if (!value.empty() && !std::less<const char*>{}(value.data(), bytes.data()) &&
       !std::less<const char*>{}(bytes.data() + bytes.size(), value.data())) {
     const std::string copy(value);
     return try_set(std::string_view(copy));

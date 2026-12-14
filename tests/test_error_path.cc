@@ -268,7 +268,8 @@ void check_binary() {
   };
 
   struct WideRoot {
-    Entry<Key<"items">, t::Vector<t::Mapping<t::OwnedString, Object<WideLeaf>>>> items;
+    Entry<Key<"items">, t::Vector<t::Mapping<t::OwnedString, Object<WideLeaf>>>>
+        items;
   };
 
   WideRoot wide;
@@ -655,8 +656,8 @@ template <class R>
 void check_callback_and_cursor() {
   struct Record {
     Entry<Key<"items">, t::Vector<Elem<scan::scalar | decode::number<int> |
-                                          step<SourceFailure> | store::assign,
-                                      noop_encoder>>>
+                                           step<SourceFailure> | store::assign,
+                                       noop_encoder>>>
         items;
   } value;
 

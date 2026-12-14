@@ -45,9 +45,10 @@ static_assert(
                               hosq::decode::unsigned_integer<std::uint64_t> |
                               hosq::store::once)>>);
 static_assert(
-    std::same_as<hosq::Field<"k", t::Vector<t::OwnedString>>::value_type::decoder_type,
-                 std::remove_cvref_t<decltype(hosq::decode::array<t::OwnedString> |
-                                              hosq::store::once)>>);
+    std::same_as<
+        hosq::Field<"k", t::Vector<t::OwnedString>>::value_type::decoder_type,
+        std::remove_cvref_t<decltype(hosq::decode::array<t::OwnedString> |
+                                     hosq::store::once)>>);
 
 template <class S>
 using ObjectValue =
@@ -85,8 +86,8 @@ static_assert(std::same_as<OmittedName::value_type::storage_type,
 
 static_assert(hosq::detail::EntryT<Nickname>);
 static_assert(hosq::detail::IsOptionalField<Nickname>::value);
-static_assert(
-    !hosq::detail::IsOptionalField<hosq::Field<"nickname", t::OwnedString>>::value);
+static_assert(!hosq::detail::IsOptionalField<
+              hosq::Field<"nickname", t::OwnedString>>::value);
 
 template <class Writer, class E>
 auto encode(const E& value) -> std::string {

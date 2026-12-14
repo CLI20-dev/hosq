@@ -15,8 +15,8 @@ using NoJitReader = hosq::json::Reader<hosq::json::disable<hosq::json::jit>>;
 
 TEST(JsonDomKeyScan, WordBoundariesAndDecodedEquality) {
   using namespace hosq;
-  for (int n : {0, 1, 7, 8, 9, 15, 16, 17, 23, 24, 25, 31, 32, 33, 63, 64,
-                65, 255}) {
+  for (int n :
+       {0, 1, 7, 8, 9, 15, 16, 17, 23, 24, 25, 31, 32, 33, 63, 64, 65, 255}) {
     const std::string prefix(n, 'a');
     for (bool borrow : {false, true}) {
       auto check = [&](std::string wire, std::string decoded) {

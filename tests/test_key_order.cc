@@ -159,8 +159,8 @@ TEST(KeyOrder, TomlInlineRowPrefixKeepsEscapesAndRequiredKeys) {
   struct Table {
     hosq::Field<"records",
                 t::Vector<hosq::Elem<hosq::scan::object | hosq::decode::to<Row> |
-                                        hosq::store::assign,
-                                    hosq::encode::value>>>
+                                         hosq::store::assign,
+                                     hosq::encode::value>>>
         records;
   };
 

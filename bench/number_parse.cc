@@ -1,17 +1,18 @@
 // clang++ -O3 -std=c++20 -Iinclude bench/number_parse.cc -o /tmp/number_parse
-#include <algorithm>
-#include <chrono>
-#include <cstdio>
-#include <cstdlib>
-#include <cstdint>
-#include <type_traits>
-#include <utility>
-#include <random>
-#include <string>
-#include <vector>
 #include <hosq/third_party/fast_float/fast_float.h>
 
-template<class T>
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+template <class T>
 void measure(const char* name, int low, int high, bool exact) {
   std::mt19937 rng(42);
   std::string data;
@@ -41,8 +42,9 @@ void measure(const char* name, int low, int high, bool exact) {
         sum += value;
       }
     }
-    time = std::chrono::duration<double, std::nano>(clock::now() - start).count()
-           / (64 * (offsets.size() - 1));
+    time =
+        std::chrono::duration<double, std::nano>(clock::now() - start).count() /
+        (64 * (offsets.size() - 1));
     volatile T sink = sum;
     (void)sink;
   }

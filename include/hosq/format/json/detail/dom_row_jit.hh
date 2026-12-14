@@ -670,8 +670,8 @@ class DomRowJit {
       // the last committed delimiter if any field in the next row fails.
       static_assert(static_cast<unsigned>(Kind::Object) == 8);
       const auto stride = 1 + 2 * count;
-      e.emit(0x52800109u);  // mov w9,#Object
-      e.emit(0x72a00009u | ((stride - 2) << 5));  // movk w9,distance,lsl #16
+      e.emit(0x52800109u);                         // mov w9,#Object
+      e.emit(0x72a00009u | ((stride - 2) << 5));   // movk w9,distance,lsl #16
       e.emit(0x1100006au | ((stride - 2) << 10));  // add w10,w3,#stride-2
       e.emit(0x5280000bu | (count << 5));          // mov w11,count
       e.emit(0x5100046cu);                         // sub w12,w3,#1

@@ -50,6 +50,7 @@ class Decoder<R> {
 
   // Document supplies storage for the entire decode, including retries.
   explicit Decoder(detail::DocumentStorage& storage) : storage_(&storage) {}
+
   ~Decoder() = default;
 
   using reader_type = R;

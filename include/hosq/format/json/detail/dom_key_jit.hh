@@ -310,8 +310,8 @@ class DomKeyJit {
     void prefix(unsigned slot) noexcept {
       static_assert(sizeof(Field) % 4 == 0 && offsetof(Field, wire) == 0);
       put(0xb9400022u | ((displacement(slot) / 4) << 10));  // ldr w2,[x1,#disp]
-      put(0x6b02007fu);                             // cmp w3,w2
-      put(0x54000060u);                             // b.eq past the miss return
+      put(0x6b02007fu);                                     // cmp w3,w2
+      put(0x54000060u);  // b.eq past the miss return
       miss();
     }
 
