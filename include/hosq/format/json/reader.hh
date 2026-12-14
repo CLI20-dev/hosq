@@ -3654,13 +3654,14 @@ inline auto inspect_escape(const char* p, const char* end,
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
 // Continue a string with simple escapes across vector boundaries. On exit
 // leave any incomplete UTF-8 sequence or escape for the ordinary scanner.
-[[gnu::noinline]] inline auto scan_mixed_prefix(
-    const char* p, const char* end, std::size_t& saved) noexcept -> const char* {
+[[gnu::noinline]] inline auto scan_mixed_prefix(const char* p, const char* end,
+                                                std::size_t& saved) noexcept
+    -> const char* {
   namespace codec = ::hosq::detail::string_codec;
   // One bit per high nibble (2, 6, 7). The low nibble selects the
   // allowed set for JSON simple escapes. Adjacent backslashes fall back.
   static constexpr uint8x16_t low = {0, 0, 13, 0, 8, 0, 4, 0,
-                                     0, 0, 0, 0, 0, 0, 4, 1};
+                                     0, 0, 0,  0, 0, 0, 4, 1};
   static constexpr uint8x16_t high = {0, 0, 1, 0, 0, 0, 4, 8,
                                       0, 0, 0, 0, 0, 0, 0, 0};
   auto prev = vdupq_n_u8(0);
@@ -3672,12 +3673,12 @@ inline auto inspect_escape(const char* p, const char* end,
     const auto bytes = vld1q_u8(::hosq::detail::byte_data(p));
     const auto slash = vceqq_u8(bytes, vdupq_n_u8('\\'));
     const auto escaped = vextq_u8(prev_slash, slash, 15);
-    const auto simple = vtstq_u8(
-        vqtbl1q_u8(low, vandq_u8(bytes, vdupq_n_u8(15))),
-        vqtbl1q_u8(high, vshrq_n_u8(bytes, 4)));
+    const auto simple =
+        vtstq_u8(vqtbl1q_u8(low, vandq_u8(bytes, vdupq_n_u8(15))),
+                 vqtbl1q_u8(high, vshrq_n_u8(bytes, 4)));
     const auto quote = vbicq_u8(vceqq_u8(bytes, vdupq_n_u8('"')), escaped);
     const auto bad = vorrq_u8(codec::json_block_errors(bytes, prev),
-                               vbicq_u8(escaped, simple));
+                              vbicq_u8(escaped, simple));
     if (codec::has_special_byte(vorrq_u8(quote, bad))) {
       // Bytes beyond the closing quote can belong to another token.
       // Normalize nonzero UTF-8 errors before taking their positions.
@@ -4237,8 +4238,8 @@ struct DirectJsonDomParser {
     // of padding, so both loads are safe even at the end of the document.
     const auto first = special_mask_8(s);
     if (first != 0) return static_cast<std::size_t>(std::countr_zero(first)) / 8;
-    return 8 + static_cast<std::size_t>(
-                   std::countr_zero(special_mask_8(s + 8))) / 8;
+    return 8 +
+           static_cast<std::size_t>(std::countr_zero(special_mask_8(s + 8))) / 8;
 #else
     namespace codec = ::hosq::detail::string_codec;
     const auto flags = codec::scan_plain_block(s);
@@ -5634,7 +5635,8 @@ struct DirectJsonDomParser {
           }
 #if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
           if (Reader::options.jit &&
-              native_row.worthwhile(rows, native_start, cursor, end)) [[unlikely]] {
+              native_row.worthwhile(rows, native_start, cursor, end))
+              [[unlikely]] {
             native_ready = native_row.prepare_ordered(
                 jit_budget, members.data(), size, RecordMember::hint,
                 nodes + last, base, cursor);
@@ -5644,11 +5646,12 @@ struct DirectJsonDomParser {
             static_assert(sizeof(Node) == 16);
             const unsigned stride = 1 + 2 * size;
             const unsigned limit = (capacity - count) / stride;
-            const auto done = native_row.try_batch(
-                cursor + 2, end - native_tail, nodes + count + 1, count + 2,
-                base, limit);
+            const auto done =
+                native_row.try_batch(cursor + 2, end - native_tail,
+                                     nodes + count + 1, count + 2, base, limit);
             if (done.next) {
-              const auto completed = limit - static_cast<unsigned>(done.remaining);
+              const auto completed =
+                  limit - static_cast<unsigned>(done.remaining);
               count += completed * stride;
               last = count - stride;
               cursor = done.next;
@@ -6366,10 +6369,10 @@ struct DirectJsonDomParser {
     using ::hosq::json::WhitespaceMode;
 #if defined(__aarch64__) && defined(__AARCH64EL__)
     // Keep the indexed small-object path independent of the unindexed loop.
-    if constexpr (!Bounded && Reader::whitespace_mode != WhitespaceMode::Pretty) {
-      if (string_index &&
-          (Reader::whitespace_mode != WhitespaceMode::Auto ||
-           !::hosq::json::detail::looks_pretty(cur_io, end)))
+    if constexpr (!Bounded &&
+                  Reader::whitespace_mode != WhitespaceMode::Pretty) {
+      if (string_index && (Reader::whitespace_mode != WhitespaceMode::Auto ||
+                           !::hosq::json::detail::looks_pretty(cur_io, end)))
         return run_impl<false, true>(cur_io, root_is_object, string_index);
     }
 #endif
@@ -7011,12 +7014,12 @@ struct DirectJsonDomParser {
             data->wire.restore = materialize_string;
           cur = base + (stop - base);
         }
-        nodes[node_count_local] = Node{
-            .kind = DomKind::String,
-            .aux = hint,
-            .next_sibling = node_count_local + 1,
-            .count = length,
-            .index = static_cast<std::uint32_t>(key - arena_base)};
+        nodes[node_count_local] =
+            Node{.kind = DomKind::String,
+                 .aux = hint,
+                 .next_sibling = node_count_local + 1,
+                 .count = length,
+                 .index = static_cast<std::uint32_t>(key - arena_base)};
         ++node_count_local;
         return true;
       }
@@ -10364,7 +10367,8 @@ struct DirectJsonParser {
       return std::tuple{make.template operator()<I>()...};
     }(std::make_index_sequence<count>{});
     for (; done < count; ++done) {
-      if (local_only && end - p >= 2 && p[0] == (done ? ',' : '{') && p[1] == '"')
+      if (local_only && end - p >= 2 && p[0] == (done ? ',' : '{') &&
+          p[1] == '"')
         p += 2;
       else {
         skip_ws();
@@ -10516,53 +10520,53 @@ struct DirectJsonParser {
     std::uint64_t seen = 0;
     bool ordered_ok = true;
     const char* resume_p = p;
-    [&]<std::size_t... I>(
-        std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR -> auto {
-      auto step_ordered = [&]<std::size_t Idx>()
-                              HOSQ_ALWAYS_INLINE_ATTR -> bool {
-        auto& entry = std::get<Idx>(tup);
-        using Raw = std::remove_cvref_t<decltype(entry)>;
-        if constexpr (Idx > 0) {
-          skip_ws();
-          if (p >= end || *p != ',') {
-            ordered_ok = false;
-            return false;
-          }
-          ++p;
-          skip_ws();
-        }
-        resume_p = p;
-        static constexpr auto key = Raw::key_literal;
-        static constexpr auto pat = []() -> auto {
-          std::array<char, key.size() + 3> b{};
-          b[0] = '"';
-          std::copy_n(key.data(), key.size(), b.data() + 1);
-          b[key.size() + 1] = '"';
-          b[key.size() + 2] = ':';
-          return b;
-        }();
-        if (static_cast<std::size_t>(end - p) < pat.size() ||
-            std::memcmp(p, pat.data(), pat.size()) != 0) {
-          ordered_ok = false;
-          return false;
-        }
-        p += pat.size();
-        if (p < end && *p == ' ')
-          ++p;
-        else
-          skip_ws();
-        using ValElem = typename Raw::value_type;
-        if (!parse_elem_storage<typename ValElem::decoder_type>(*entry,
-                                                                depth + 1)) {
-          ordered_ok = false;
-          p = end;  // signal hard error
-          return false;
-        }
-        seen |= (std::uint64_t{1} << Idx);
-        return true;
-      };
-      (void)(step_ordered.template operator()<I>() && ...);
-    }(std::make_index_sequence<kCount>{});
+    [&]<std::size_t... I>(std::index_sequence<I...>)
+        HOSQ_ALWAYS_INLINE_ATTR -> auto {
+          auto step_ordered = [&]<std::size_t Idx>()
+                                  HOSQ_ALWAYS_INLINE_ATTR -> bool {
+            auto& entry = std::get<Idx>(tup);
+            using Raw = std::remove_cvref_t<decltype(entry)>;
+            if constexpr (Idx > 0) {
+              skip_ws();
+              if (p >= end || *p != ',') {
+                ordered_ok = false;
+                return false;
+              }
+              ++p;
+              skip_ws();
+            }
+            resume_p = p;
+            static constexpr auto key = Raw::key_literal;
+            static constexpr auto pat = []() -> auto {
+              std::array<char, key.size() + 3> b{};
+              b[0] = '"';
+              std::copy_n(key.data(), key.size(), b.data() + 1);
+              b[key.size() + 1] = '"';
+              b[key.size() + 2] = ':';
+              return b;
+            }();
+            if (static_cast<std::size_t>(end - p) < pat.size() ||
+                std::memcmp(p, pat.data(), pat.size()) != 0) {
+              ordered_ok = false;
+              return false;
+            }
+            p += pat.size();
+            if (p < end && *p == ' ')
+              ++p;
+            else
+              skip_ws();
+            using ValElem = typename Raw::value_type;
+            if (!parse_elem_storage<typename ValElem::decoder_type>(*entry,
+                                                                    depth + 1)) {
+              ordered_ok = false;
+              p = end;  // signal hard error
+              return false;
+            }
+            seen |= (std::uint64_t{1} << Idx);
+            return true;
+          };
+          (void)(step_ordered.template operator()<I>() && ...);
+        }(std::make_index_sequence<kCount>{});
 
     if (ordered_ok) [[likely]] {
       skip_ws();

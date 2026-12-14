@@ -563,8 +563,8 @@ TEST(TypeContainers, ValidationFailuresCannotBecomeDefaultValues) {
 }
 
 TEST(TypeContainers, MappingStorageSupportsValueEncoderAcrossFormats) {
-  using Custom =
-      Elem<decode::mapping<t::OwnedString, t::Int64> | store::assign, encode::value>;
+  using Custom = Elem<decode::mapping<t::OwnedString, t::Int64> | store::assign,
+                      encode::value>;
   Custom root;
   ASSERT_TRUE(read<json::SimpleReader>(root, R"({"x":42,"y":43})").is_ok());
   Custom round;

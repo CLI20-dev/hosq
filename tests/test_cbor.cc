@@ -471,9 +471,10 @@ void check_reserved_binary_rows() {
   };
 
   struct Document {
-    hosq::Field<"rows",
-                types::Vector<Elem<scan::object | decode::to<Row> | store::assign,
-                                  encode::value>>>
+    hosq::Field<
+        "rows",
+        types::Vector<
+            Elem<scan::object | decode::to<Row> | store::assign, encode::value>>>
         rows;
   };
 

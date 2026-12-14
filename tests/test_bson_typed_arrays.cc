@@ -293,9 +293,10 @@ TEST(BsonTypedArrays, NativeRecordsMatchFallbackAfterStagedPrefix) {
   };
 
   struct Document {
-    hosq::Field<"rows",
-                types::Vector<Elem<scan::object | decode::to<Row> | store::assign,
-                                  encode::value>>>
+    hosq::Field<
+        "rows",
+        types::Vector<
+            Elem<scan::object | decode::to<Row> | store::assign, encode::value>>>
         rows;
   };
 

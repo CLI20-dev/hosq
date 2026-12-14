@@ -73,8 +73,8 @@ TEST(JsonStaticDom, FreshAndResetDoNotDependOnUnusedSlotContents) {
   for (int pattern : {0x55, 0xaa}) {
     char first[] = R"({"a":[1,false,null,{}],"b":"x\ny"})";
     std::memset(storage, pattern, sizeof(storage));
-    auto* doc = pattern == 0x55 ? ::new (storage) Document
-                                : ::new (storage) Document{};
+    auto* doc =
+        pattern == 0x55 ? ::new (storage) Document : ::new (storage) Document{};
     EXPECT_TRUE(doc->empty());
     EXPECT_FALSE(parse<Fixed>(*doc, first, sizeof(first) - 1));
     std::string out;

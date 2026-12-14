@@ -26,7 +26,8 @@ struct SimpleConfig {
 };
 
 struct FullApp {
-  cli::Desc<"Bind address", cli::Short<'H', hosq::Optional<"host", t::OwnedString>>>
+  cli::Desc<"Bind address",
+            cli::Short<'H', hosq::Optional<"host", t::OwnedString>>>
       host;
   cli::Desc<"Listen port", cli::Short<'p', hosq::Optional<"port", t::Uint16>>>
       port;
