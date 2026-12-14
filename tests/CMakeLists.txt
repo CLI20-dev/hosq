@@ -56,7 +56,8 @@ function(add_hosq_tests suffix cxx_std)
       --source ${CMAKE_CURRENT_SOURCE_DIR}/support/match_compile.cpp
       --include ${PROJECT_SOURCE_DIR}/include
       --fast-float $<BOOL:${CXX_HOSQ_USE_FAST_FLOAT}>)
-  set_tests_properties("${test_prefix}/match-boundaries" PROPERTIES TIMEOUT 180)
+  # Each control and misuse case compiles a separate translation unit.
+  set_tests_properties("${test_prefix}/match-boundaries" PROPERTIES TIMEOUT 600)
 endfunction()
 
 add_hosq_tests("_cxx20" cxx_std_20)
