@@ -31,8 +31,10 @@ TEST(JsonDomKeyTable, NestedGrowthCollisionAndEscapedDuplicates) {
     for (bool borrow : {false, true}) {
       Dom doc;
       auto read = [&](std::string& input) -> Error {
-        return borrow ? parse<StrictReader>(doc, input.data(), input.size())
-                      : parse<StrictReader>(doc, std::string_view(input));
+        return borrow ? hosq::detail::parse_value<StrictReader>(
+                            doc, input.data(), input.size())
+                      : hosq::detail::parse_value<StrictReader>(
+                            doc, std::string_view(input));
       };
       auto input = prefix + "}],\"tail\":true}";
       ASSERT_FALSE(read(input)) << n;

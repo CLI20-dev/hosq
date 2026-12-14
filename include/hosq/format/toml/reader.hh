@@ -539,12 +539,6 @@ struct DecodeNumber<toml::Reader<N>> {
 };
 
 template <std::size_t N>
-struct DecodeNumberInto<toml::Reader<N>> {
-  template <class T, class Context>
-  void operator()(const ScalarView& view, const Context& ctx) const;
-};
-
-template <std::size_t N>
 struct DecodeBoolean<toml::Reader<N>> {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> bool;
@@ -676,9 +670,10 @@ inline constexpr bool toml_flat_builtin =
     std::same_as<
         Pipe, std::remove_cvref_t<decltype(scan::scalar | decode::typed_boolean |
                                            store::once)>> ||
-    std::same_as<Pipe, std::remove_cvref_t<decltype(scan::scalar |
-                                                    decode::number<double> |
-                                                    store::assign)>>;
+    std::same_as<Pipe,
+                 std::remove_cvref_t<decltype(scan::scalar |
+                                              decode::detail::number<double> |
+                                              store::assign)>>;
 
 template <class Pipe>
 struct TomlFlatOnce : std::false_type {};
@@ -908,15 +903,6 @@ auto DecodeNumber<toml::Reader<N>>::operator()(const ScalarView&,
         {numeric ? ErrorCode::out_of_range : ErrorCode::type_mismatch,
          s.token.offset, "expected representable number"});
   return out;
-}
-
-template <std::size_t N>
-template <class T, class Context>
-void DecodeNumberInto<toml::Reader<N>>::operator()(const ScalarView& view,
-                                                   const Context& ctx) const {
-  auto value = DecodeNumber<toml::Reader<N>>{}.template operator()<T>(view, ctx);
-  if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()).is_ok())
-    ctx.value() = value;
 }
 
 template <std::size_t N>
@@ -3184,7 +3170,8 @@ HOSQ_ALWAYS_INLINE auto EntryInput<toml::Reader<N>>::decode_ordered_entries(
       handled = this->template decode<Field::key_literal>(value, reader, s);
     if (!handled) {
       if (!reader.template try_read_const_member<key>(s)) return false;
-      auto ctx = Decoder<Reader>::make_decode_context(value, reader, s);
+      auto ctx =
+          ::hosq::detail::Decoder<Reader>::make_decode_context(value, reader, s);
       (void)detail::invoke_required_decode(value, ctx);
     }
     if (s.failure) return false;
@@ -3215,8 +3202,8 @@ auto EntryInput<toml::Reader<N>>::decode_named_match(
       while (reader.next_token(s)) {
         if (s.token.type == TokenType::ArrayEnd) return true;
         auto& row = rows.emplace_back();
-        const auto error = Decoder<Reader>::decode_nested(row, reader, s,
-                                                          {.error_path = false});
+        const auto error = ::hosq::detail::Decoder<Reader>::decode_nested(
+            row, reader, s, {.error_path = false});
         if (error) {
           if (!s.failure) reader.report_error(s, error);
           return true;
@@ -3320,6 +3307,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
 
   auto fallback = [&]() -> Dom {
     ::hosq::detail::DomData data;
+    ::hosq::detail::prepare_dom_capture(data, s);
     std::string scratch;
     if (!::hosq::detail::append_dom_value(data, reader, s, 0, max_depth,
                                           scratch))
@@ -3335,9 +3323,15 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
       if (::hosq::detail::invalid_utf8_offset(in) != in.size()) return {};
 
       ::hosq::detail::DomData data;
+      // Do not modify the source during tentative parsing. Escaped text
+      // needs an independent decoded arena for exact key comparisons.
+      ::hosq::detail::prepare_dom_capture(
+          data, s,
+          s.document_storage && s.document_storage->destination() &&
+              in.find('\\') == std::string_view::npos);
       if (in.size() >= 64) {
         data.nodes.reserve(in.size() / 8 + 16);
-        data.arena.reserve(in.size() / 2);
+        if (data.wire.external.empty()) data.arena.reserve(in.size() / 2);
       }
 
       const char* p = in.data();
@@ -3416,9 +3410,18 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
         const std::size_t off = data.arena.size();
         toml::string_codec::Cursor cur{
             .input = in, .pos = static_cast<std::size_t>(p - base)};
-        if (!toml::string_codec::try_basic_string(cur, &data.arena))
+        const bool direct = !data.wire.external.empty();
+        if (!toml::string_codec::try_basic_string(
+                cur, direct ? nullptr : &data.arena))
           return false;
         p = base + cur.pos;
+        if (direct) {
+          if (!cur.verbatim) return false;
+          push_leaf(DomKind::String, 0,
+                    static_cast<std::uint32_t>(cur.token.length),
+                    cur.token.offset);
+          return true;
+        }
         const std::size_t len = data.arena.size() - off;
         push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(len),
                   static_cast<std::uint64_t>(off));
@@ -3428,18 +3431,16 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
       auto parse_key = [&]() -> std::pair<bool, std::string_view> {
         if (p >= end) return {false, {}};
         if (*p == '"') {
-          const std::size_t off = data.arena.size();
           if (!parse_basic_str()) return {false, {}};
-          return {true, std::string_view(data.arena.data() + off,
-                                         data.arena.size() - off)};
+          return {true, data.string_at(data.nodes[data.nodes.size() - 1])};
         }
         const char* start = p;
         while (p < end && is_bare_key_char(static_cast<unsigned char>(*p))) ++p;
         if (p == start) return {false, {}};
         const auto len = static_cast<std::size_t>(p - start);
-        const auto off = data.append_bytes(start, len);
+        const auto off = ::hosq::detail::capture_slice(data, start, len);
         push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(len), off);
-        return {true, std::string_view(data.arena.data() + off, len)};
+        return {true, std::string_view(data.bytes().data() + off, len)};
       };
 
       auto is_val_delim = [](char c) noexcept -> bool {
@@ -3612,7 +3613,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
               const auto& kn = data.nodes[kidx];
               for (std::uint32_t j = 0; j < count; ++j) {
                 const auto prev =
-                    std::string_view(data.arena.data() + small_keys[j].first,
+                    std::string_view(data.bytes().data() + small_keys[j].first,
                                      small_keys[j].second);
                 if (prev == ksv) return false;
               }
@@ -3689,7 +3690,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
           const auto& kn = data.nodes[kidx];
           for (std::uint32_t j = 0; j < root_count; ++j) {
             const auto prev = std::string_view(
-                data.arena.data() + root_keys[j].first, root_keys[j].second);
+                data.bytes().data() + root_keys[j].first, root_keys[j].second);
             if (prev == ksv) return {};
           }
           root_keys[root_count] = {kn.offset(), kn.count};
@@ -3739,6 +3740,7 @@ auto DecodeDom<toml::Reader<N>>::capture(Reader& reader,
     return fallback();
 
   ::hosq::detail::DomData data;
+  ::hosq::detail::prepare_dom_capture(data, s);
   if (s.nodes.size() >= 16) {
     data.nodes.reserve(s.nodes.size() + 16);
     data.arena.reserve(s.input.size() / 2);

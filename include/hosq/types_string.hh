@@ -32,8 +32,7 @@ struct DocumentText {
       ::hosq::detail::report_reader_error(
           ctx.reader(), state,
           {ErrorCode::invalid_state, ctx.reader().current_token(state).offset,
-           "String requires Document (use OwnedString for standalone "
-           "decoding)"});
+           "String requires Document storage"});
       return {};
     }
     using Codec = ext::UnescapeString<R, reader_traits_t<R>::format>;
@@ -59,8 +58,9 @@ struct DocumentText {
 };
 
 inline constexpr auto string_decoder =
-    decode::string_source | construct<std::string> | decode::json_unescape |
-    decode::toml_unescape | decode::yaml_unescape | validate::utf8;
+    decode::string_source | construct<std::string> |
+    decode::detail::json_unescape | decode::detail::toml_unescape |
+    decode::detail::yaml_unescape | validate::utf8;
 
 }  // namespace hosq::types::detail
 

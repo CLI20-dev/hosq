@@ -38,8 +38,8 @@ static_assert(std::same_as<json::Writer<12>, CompactWriter<12>>);
 static_assert(!Strict::options.jit && json::Writer<>::options.jit);
 
 struct Row {
-  Field<"id",
-        Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>>
+  Field<"id", Elem<scan::scalar | decode::detail::number<int> | store::assign,
+                   noop_encoder>>
       id;
   Field<"ignored", Elem<decode::skip, noop_encoder>> ignored;
 };
@@ -48,13 +48,13 @@ TEST(JsonReaderOption, TypedSkipChecksDecodedKeysInEachObject) {
   Row row;
   constexpr std::string_view good =
       R"({"\u0069d":7,"ignored":[{"id":1},{"id":2}]})";
-  ASSERT_FALSE(decode_into<Strict>(row, good));
+  ASSERT_FALSE(hosq::detail::decode_into<Strict>(row, good));
   EXPECT_EQ(*row.id, 7);
   constexpr std::string_view bad = R"({"id":7,"ignored":[{"x":1,"\u0078":2}]})";
   Row plain;
-  ASSERT_FALSE(decode_into<json::Reader<>>(plain, bad));
+  ASSERT_FALSE(hosq::detail::decode_into<json::Reader<>>(plain, bad));
   Row checked;
-  auto err = decode_into<Strict>(checked, bad);
+  auto err = hosq::detail::decode_into<Strict>(checked, bad);
   EXPECT_EQ(err.code, ErrorCode::duplicate_member);
   EXPECT_EQ(err.offset, bad.find(R"(\u0078)"));
   EXPECT_FALSE(err.path.empty());
@@ -63,8 +63,8 @@ TEST(JsonReaderOption, TypedSkipChecksDecodedKeysInEachObject) {
 TEST(JsonReaderOption, TruncatedStringPreservesDomDiagnostics) {
   const std::string_view wire = R"({"meta":{"id":"unfinished})";
   Dom doc;
-  const auto expected = parse<json::Reader<>>(doc, wire);
-  const auto actual = parse<Strict>(doc, wire);
+  const auto expected = hosq::detail::parse_value<json::Reader<>>(doc, wire);
+  const auto actual = hosq::detail::parse_value<Strict>(doc, wire);
   ASSERT_EQ(expected.code, ErrorCode::unexpected_eof);
   EXPECT_EQ(actual.code, expected.code);
   EXPECT_EQ(actual.detail, expected.detail);
@@ -74,13 +74,13 @@ TEST(JsonReaderOption, TruncatedStringPreservesDomDiagnostics) {
 
 TEST(JsonReaderOption, ChecksReservedDocumentsAndDepthLimits) {
   Dom doc{128};
-  ASSERT_FALSE(parse<Strict>(doc, R"({"id":1})"));
+  ASSERT_FALSE(hosq::detail::parse_value<Strict>(doc, R"({"id":1})"));
   if constexpr (hosq::detail::use_fast_paths)
     EXPECT_EQ(doc.node_capacity(), 128u);
   using Shallow = json::Reader<checks | max_depth<2>>;
-  EXPECT_TRUE(parse<Shallow>(doc, "[[[0]]]"));
+  EXPECT_TRUE(hosq::detail::parse_value<Shallow>(doc, "[[[0]]]"));
   EXPECT_EQ(doc.view()["id"], 1);
-  ASSERT_FALSE(parse<Shallow>(doc, "[[0]]"));
+  ASSERT_FALSE(hosq::detail::parse_value<Shallow>(doc, "[[0]]"));
 }
 
 TEST(JsonReaderOption, RestoresKeysOnRollbackAndReset) {
@@ -103,10 +103,11 @@ TEST(JsonReaderOption, RestoresKeysOnRollbackAndReset) {
 TEST(JsonReaderOption, OneDocumentAcceptsIndependentReadersAndWriters) {
   std::string input = R"({"a":1,"\u0061":2})";
   Dom doc;
-  ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, input));
   for (bool borrow : {true, false}) {
-    const auto err = borrow ? parse<Strict>(doc, input.data(), input.size())
-                            : parse<Strict>(doc, input);
+    const auto err = borrow ? hosq::detail::parse_value<Strict>(
+                                  doc, input.data(), input.size())
+                            : hosq::detail::parse_value<Strict>(doc, input);
     ASSERT_EQ(err.code, ErrorCode::duplicate_member);
     EXPECT_EQ(err.offset, 8u);
     EXPECT_EQ(doc.size(), 2u);

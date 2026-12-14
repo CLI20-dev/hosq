@@ -237,8 +237,8 @@ TEST(Construct, JsonStringsRetainRawEscapeSemanticsAndOwnedStorage) {
     auto compare = [&]<class R>() -> auto {
       Elem<optimized, noop_encoder> actual;
       Elem<baseline, noop_encoder> expected;
-      const auto a = decode_into<R>(actual, text);
-      const auto b = decode_into<R>(expected, text);
+      const auto a = hosq::detail::decode_into<R>(actual, text);
+      const auto b = hosq::detail::decode_into<R>(expected, text);
       ASSERT_TRUE(a.is_ok());
       EXPECT_EQ(a.code, b.code);
       EXPECT_EQ(actual.value(), expected.value());

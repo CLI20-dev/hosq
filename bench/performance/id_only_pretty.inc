@@ -32,10 +32,7 @@ auto make_input(std::size_t rows) -> std::string {
 
 std::string input = make_input(2048);
 
-using HosqId =
-    hosq::Elem<hosq::scan::scalar | hosq::decode::number<std::uint64_t> |
-                   hosq::store::assign,
-               hosq::noop_encoder>;
+using HosqId = hosq::types::Uint64;
 
 struct HosqRecord {
   hosq::Entry<hosq::Key<"id">, HosqId> id;
@@ -45,21 +42,18 @@ struct HosqRecord {
       payload;
 };
 
-using HosqRoot =
-    hosq::Elem<hosq::scan::array |
-                   hosq::decode::collect<hosq::scan::object |
-                                         hosq::decode::to<HosqRecord>> |
-                   hosq::store::assign,
-               hosq::noop_encoder>;
+using HosqRoot = hosq::types::Array<hosq::Elem<
+    hosq::scan::object | hosq::decode::to<HosqRecord> | hosq::store::assign,
+    hosq::noop_encoder>>;
 
 auto run_hosq() -> std::uint64_t {
-  HosqRoot root;
-  const auto result =
-      hosq::decode_into<hosq::json::FastReader<>>(root, std::string_view{input});
+  hosq::Document<HosqRoot> root;
+  root.assign(input);
+  const auto result = hosq::parse<hosq::json::Reader<>>(root);
   if (!result.is_ok()) std::abort();
 
   std::uint64_t checksum{};
-  for (const auto& row : root.value()) checksum += *row.id;
+  for (const auto& row : root->value()) checksum += *row.id;
   return checksum;
 }
 

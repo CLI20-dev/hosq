@@ -54,19 +54,20 @@ auto read(std::string_view input, std::vector<TT>* tokens = nullptr) -> Error {
 
 template <class R, class T>
 auto scalar(std::string_view input, T& output) -> Error {
-  Elem<scan::scalar | decode::number<T> | store::assign, noop_encoder> value;
-  auto result = decode_into<R>(value, input);
+  Elem<scan::scalar | decode::detail::number<T> | store::assign, noop_encoder>
+      value;
+  auto result = hosq::detail::decode_into<R>(value, input);
   output = value.value();
   return result;
 }
 template <class T>
 using Number =
-    Elem<scan::scalar | decode::number<T> | store::assign, noop_encoder>;
+    Elem<scan::scalar | decode::detail::number<T> | store::assign, noop_encoder>;
 using String = Elem<scan::scalar | decode::string_view | construct<std::string> |
                         store::once,
                     noop_encoder>;
 using Boolean =
-    Elem<scan::scalar | decode::boolean | store::assign, noop_encoder>;
+    Elem<scan::scalar | decode::detail::boolean | store::assign, noop_encoder>;
 
 struct Record {
   Entry<Key<"n">, Number<int>> n;
@@ -77,7 +78,7 @@ struct Record {
 template <class R>
 void record(std::string_view input) {
   Record value;
-  const auto result = decode_into<R>(value, input);
+  const auto result = hosq::detail::decode_into<R>(value, input);
   ASSERT_TRUE(result.is_ok())
       << static_cast<int>(result.code) << ' ' << result.detail;
   EXPECT_EQ(*value.n, 42);
@@ -273,7 +274,9 @@ TEST(Formats, CheckpointFirstErrorAndReset) {
 }
 
 using IntArray =
-    Elem<scan::array | decode::each<scan::scalar | decode::number_into<int>>,
+    Elem<scan::array |
+             decode::detail::each<scan::scalar | decode::detail::number<int> |
+                                  store::assign>,
          noop_encoder>;
 
 struct Nested {
@@ -292,7 +295,7 @@ struct Collection {
 template <class R>
 void collection(std::string_view input) {
   Collection value;
-  const auto result = decode_into<R>(value, input);
+  const auto result = hosq::detail::decode_into<R>(value, input);
   ASSERT_TRUE(result.is_ok())
       << static_cast<int>(result.code) << ' ' << result.detail;
   EXPECT_EQ(*value.values, (std::vector<int>{1, 2, 3}));
@@ -318,8 +321,10 @@ TEST(Formats, StringAndBooleanRejectOtherScalarTypes) {
   auto verify = []<class R>(std::string_view input) -> auto {
     String string;
     Boolean boolean;
-    EXPECT_EQ(decode_into<R>(string, input).code, EC::type_mismatch);
-    EXPECT_EQ(decode_into<R>(boolean, input).code, EC::type_mismatch);
+    EXPECT_EQ(hosq::detail::decode_into<R>(string, input).code,
+              EC::type_mismatch);
+    EXPECT_EQ(hosq::detail::decode_into<R>(boolean, input).code,
+              EC::type_mismatch);
   };
   verify.template operator()<msgpack::Reader<>>(bytes({42}));
   // BSON and TOML roots are objects, so verify the scalar adapters directly.
@@ -412,7 +417,9 @@ TEST(Toml, DottedAssignmentsAndEscapedConstantKeysDecode) {
       "ignored.date = 1979-05-27T07:32:00Z\nvalues = [1,2,3]\nmeta . "
       "\"\\u006e\" = 42\n");
   Nested value;
-  ASSERT_TRUE(decode_into<toml::Reader<>>(value, "\"\\u006e\" = 42").is_ok());
+  ASSERT_TRUE(
+      hosq::detail::decode_into<toml::Reader<>>(value, "\"\\u006e\" = 42")
+          .is_ok());
   EXPECT_EQ(*value.n, 42);
   EXPECT_EQ(read<toml::Reader<>>("a = 1\n\"\\u0061\" = 2").code,
             EC::duplicate_member);
@@ -423,7 +430,8 @@ TEST(Toml, DottedAssignmentsAndEscapedConstantKeysDecode) {
 }
 
 using TableArray =
-    Elem<scan::array | decode::collect<scan::object | decode::to<Nested>> |
+    Elem<scan::array |
+             decode::detail::collect<scan::object | decode::to<Nested>> |
              store::assign,
          noop_encoder>;
 
@@ -433,9 +441,9 @@ struct TableList {
 
 TEST(Toml, ArraysOfTablesDecodeAndRejectConflicts) {
   TableList value;
-  ASSERT_TRUE(
-      decode_into<toml::Reader<>>(value, "[[items]]\nn=1\n[[items]]\nn=2")
-          .is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<toml::Reader<>>(
+                  value, "[[items]]\nn=1\n[[items]]\nn=2")
+                  .is_ok());
   ASSERT_EQ(value.items->size(), 2u);
   EXPECT_EQ(*(*value.items)[0].n, 1);
   EXPECT_EQ(*(*value.items)[1].n, 2);
@@ -460,15 +468,16 @@ TEST(Toml, MultilineStringsKeepBorrowedRawSemantics) {
   for (auto input : {std::string("x=\"\"\"\nhello\nworld\"\"\""),
                      std::string("x='''\nhello\nworld'''")}) {
     Text text;
-    ASSERT_TRUE(decode_into<toml::Reader<>>(text, input).is_ok());
+    ASSERT_TRUE(hosq::detail::decode_into<toml::Reader<>>(text, input).is_ok());
     EXPECT_EQ(*text.x, "hello\nworld");
   }
   EXPECT_TRUE(read<toml::Reader<>>(
                   "x=\"\"\"The quick brown \\\n  fox jumps \\\n over\"\"\"")
                   .is_ok());
   Text quotes;
-  ASSERT_TRUE(
-      decode_into<toml::Reader<>>(quotes, "x=\"\"\"\"quoted\"\"\"\"").is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<toml::Reader<>>(
+                  quotes, "x=\"\"\"\"quoted\"\"\"\"")
+                  .is_ok());
   EXPECT_EQ(*quotes.x, "\"quoted\"");
   for (auto input : {R"(x="""unterminated)", R"(x="""bad\q""")",
                      R"("""key"""=1)", R"(x="""bad"""""")"})
@@ -516,7 +525,7 @@ TEST(Bson, CodeWithScopeIsValidatedAndSkipped) {
   const auto code = scoped_code("return x", scope);
   const auto input = doc(element(15, "code", code) + element(16, "n", le(42)));
   SkipRecord record;
-  ASSERT_TRUE(decode_into<bson::Reader<>>(record, input).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<bson::Reader<>>(record, input).is_ok());
   EXPECT_EQ(*record.n, 42);
   EXPECT_TRUE(
       read<bson::Reader<>>(
@@ -560,13 +569,16 @@ TEST(MessagePack, NonStringKeysRemainTraversableAndSkippable) {
   SkipRecord record;
   const auto input = bytes({0x82, 0xa7}) + "ignored" + arbitrary +
                      bytes({0xa1}) + "n" + bytes({42});
-  ASSERT_TRUE(decode_into<msgpack::Reader<>>(record, input).is_ok());
+  ASSERT_TRUE(
+      hosq::detail::decode_into<msgpack::Reader<>>(record, input).is_ok());
   EXPECT_EQ(*record.n, 42);
   Nested strict;
   // Preserve the reader's non-string-key type error instead of masking it as
   // an unknown member during constant-key dispatch.
-  EXPECT_EQ(decode_into<msgpack::Reader<>>(strict, bytes({0x81, 1, 2})).code,
-            EC::type_mismatch);
+  EXPECT_EQ(
+      hosq::detail::decode_into<msgpack::Reader<>>(strict, bytes({0x81, 1, 2}))
+          .code,
+      EC::type_mismatch);
   EXPECT_EQ(read<msgpack::Reader<>>(bytes({0x81, 0x91})).code,
             EC::unexpected_eof);
 }
@@ -608,22 +620,25 @@ TEST(Toml, OwnedStringsResolveEscapesAndMultilineContinuations) {
            {R"(x="\r\n")", "\r\n"},
            {R"(x="""one "" two""""")", R"(one "" two"")"}}) {
     OwnedText value;
-    ASSERT_TRUE(decode_into<toml::Reader<>>(value, input).is_ok()) << input;
+    ASSERT_TRUE(hosq::detail::decode_into<toml::Reader<>>(value, input).is_ok())
+        << input;
     EXPECT_EQ(*value.x, expected) << input;
   }
   OwnedText bad;
-  EXPECT_EQ(decode_into<toml::Reader<>>(bad, "x=42").code, EC::type_mismatch);
+  EXPECT_EQ(hosq::detail::decode_into<toml::Reader<>>(bad, "x=42").code,
+            EC::type_mismatch);
 }
 
 TEST(Toml, OwnedDynamicKeysResolveEscapesAndSurviveReaderState) {
-  using Mapping = Elem<scan::object |
-                           decode::collect<scan::scalar | step<OwnedTomlString>,
-                                           scan::scalar | decode::number<int>> |
-                           store::assign,
-                       noop_encoder>;
+  using Mapping = Elem<
+      scan::object |
+          decode::detail::collect<scan::scalar | step<OwnedTomlString>,
+                                  scan::scalar | decode::detail::number<int>> |
+          store::assign,
+      noop_encoder>;
   Mapping value;
   std::string input = "\"\\u006e\"=42\n'raw\\n'=7";
-  ASSERT_TRUE(decode_into<toml::Reader<>>(value, input).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<toml::Reader<>>(value, input).is_ok());
   input.assign(input.size(), 'x');
   EXPECT_EQ(value.value().entries(), (std::vector<std::pair<std::string, int>>{
                                          {"n", 42}, {"raw\\n", 7}}));
@@ -633,7 +648,7 @@ TEST(Toml, TypedMappingOwnsResolvedKeysAndKeepsEntriesPaired) {
   using Mapping = types::Mapping<types::OwnedString, types::Int<int>>;
   Mapping value;
   std::string input = "\"\\u006e\"=42\n'raw\\n'=7";
-  ASSERT_TRUE(decode_into<toml::Reader<>>(value, input).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<toml::Reader<>>(value, input).is_ok());
   input.assign(input.size(), 'x');
   EXPECT_EQ(value.value().entries(), (std::vector<std::pair<std::string, int>>{
                                          {"n", 42}, {"raw\\n", 7}}));

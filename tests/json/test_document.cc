@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -31,37 +32,38 @@ TEST(Document, FileAndStreamPrepareBeforeReaderSelection) {
   ASSERT_FALSE(parse<Strict>(d));
   EXPECT_FALSE(d.prepared());
   EXPECT_EQ(d->view()["text"], "日本語");
-  auto copy = d;
-  auto pinned = d.share();
+  auto copy = std::make_shared<Document<>>(std::move(d));
+  auto pinned = copy;
+  d = {};
   std::istringstream stream(R"({"name":"a\nb"})");
   ASSERT_FALSE(d.read(stream));
   ASSERT_FALSE(parse<R>(d));
   EXPECT_EQ(d->view()["name"], "a\nb");
-  EXPECT_EQ(copy->view()["text"], "日本語");
-  EXPECT_EQ((*pinned).view()["text"], "日本語");
+  EXPECT_EQ((*copy)->view()["text"], "日本語");
+  EXPECT_EQ((*pinned)->view()["text"], "日本語");
   d.assign("null");
   EXPECT_TRUE(d.read(dir / "missing-file"));
   EXPECT_FALSE(d.prepared());
   EXPECT_EQ(parse<R>(d).code, ErrorCode::invalid_state);
-  EXPECT_EQ(d->view()["name"], "a\nb");
+  EXPECT_FALSE(d);
 }
 
-TEST(Document, MoveAndCopyKeepPendingAndPublishedStorageAlive) {
+TEST(Document, MoveKeepsPendingAndPublishedStorageAlive) {
   Document<> d;
   std::string source = R"({"first":"a\nb","second":"\uD83D\uDE00"})";
   source.reserve(source.size() + Document<>::padding_bytes);
   d.assign(std::move(source));
-  auto other = d;
+  static_assert(!std::is_copy_constructible_v<Document<>>);
   auto moved = std::move(d);
   // The moved-from document must report no pending input.
   // NOLINTNEXTLINE(bugprone-use-after-move)
   EXPECT_FALSE(d.prepared());
   ASSERT_FALSE(parse<R>(moved));
-  ASSERT_FALSE(parse<R>(other));
-  auto pinned = moved.share();
+  auto pinned = std::move(moved);
+  moved = {};
   moved.assign("[]");
   ASSERT_FALSE(parse<R>(moved));
-  EXPECT_EQ(other->view()["first"], "a\nb");
+  EXPECT_EQ(pinned->view()["first"], "a\nb");
   EXPECT_EQ(pinned->view()["second"], "😀");
   EXPECT_EQ(pinned->view()["first"], "a\nb");
 }
@@ -79,7 +81,7 @@ TEST(Document, TypedAndStrictPreserveDiagnostics) {
       Field<"name", types::OwnedString> name;
     } original;
 
-    auto expected = parse<Strict>(original, src);
+    auto expected = hosq::detail::parse_value<Strict>(original, src);
     ASSERT_TRUE(expected);
     person.assign(src);
     auto actual = parse<Strict>(person);
@@ -87,7 +89,7 @@ TEST(Document, TypedAndStrictPreserveDiagnostics) {
     EXPECT_EQ(actual.offset, expected.offset);
     EXPECT_EQ(actual.detail, expected.detail);
     EXPECT_EQ(actual.path.size(), expected.path.size());
-    EXPECT_EQ(*person->name, "ok");
+    EXPECT_FALSE(person);
   }
   Document<> doc;
   doc.assign(R"({"x":1,"\u0078":2})");
@@ -111,7 +113,7 @@ TEST(Document, LogicalEndIsIndependentOfZeroPadding) {
          {s.substr(0, n - 1), s + static_cast<char>(0), s + "x",
           s.substr(0, n - 2) + "\xF0\x9F\x98\"}"}) {
       Dom ref;
-      auto expected = parse<R>(ref, bad);
+      auto expected = hosq::detail::parse_value<R>(ref, bad);
       ASSERT_TRUE(expected);
       d.assign(bad);
       auto error = parse<R>(d);
@@ -153,7 +155,7 @@ TEST(Document, PreparedInputSupportsBorrowedTypedFields) {
   Document<View> doc;
   doc.assign(std::string(R"({"name":"Ada"})"));
   ASSERT_FALSE(parse<R>(doc));
-  auto handle = doc.share();
+  auto handle = std::move(doc);
   doc = {};
   EXPECT_EQ(*handle->name, "Ada");
 }
@@ -176,13 +178,13 @@ TEST(Document, IndexedWindowBoundaries) {
       EXPECT_EQ(doc->view()["k"], expected);
       input[pos + split] = 'x';
       Dom reference;
-      auto error = parse<Strict>(reference, input);
+      auto error = hosq::detail::parse_value<Strict>(reference, input);
       ASSERT_TRUE(error);
       doc.assign(input);
       auto actual = parse<Strict>(doc);
       EXPECT_EQ(actual.code, error.code);
       EXPECT_EQ(actual.offset, error.offset);
-      EXPECT_EQ(doc->view()["k"], expected);
+      EXPECT_FALSE(doc);
     }
   }
 }
@@ -196,7 +198,7 @@ TEST(Document, ReplacePendingInputAndReadEmptyStream) {
   std::istringstream empty;
   ASSERT_FALSE(doc.read(empty));
   EXPECT_TRUE(parse<R>(doc));
-  EXPECT_TRUE(doc);
+  EXPECT_FALSE(doc);
 }
 
 }  // namespace

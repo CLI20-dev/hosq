@@ -49,24 +49,27 @@ int main(int argc, char** argv) {
   simdjson::dom::parser reused;
 
   std::string reuse_buffer(input);
-  hosq::Dom reuse_owned, reuse_borrow, reuse_jit;
+  hosq::Document<> reuse_owned, reuse_borrow, reuse_jit;
 
-  auto read_hosq = [&]<bool J>(hosq::Dom& doc, std::string* buffer, bool check,
-                               int k) {
+  auto read_hosq = [&]<bool J>(hosq::Document<>& doc, std::string* buffer,
+                               bool check, int k) {
     using Reader = hosq::json::Reader<hosq::json::ReaderOptions{.jit = J}>;
     using Writer = hosq::json::Writer<hosq::json::WriterOptions{.jit = J}>;
-    auto err = buffer ? hosq::parse<Reader>(doc, buffer->data(), buffer->size())
-                      : hosq::parse<Reader>(doc, std::string_view(input));
+    if (buffer)
+      doc.borrow(*buffer);
+    else
+      doc.assign(input);
+    auto err = hosq::parse<Reader>(doc);
     if (err) {
       std::cerr << name << " hosq parse error\n";
       std::abort();
     }
     if (check) {
       std::string out;
-      if (hosq::dump<Writer>(doc, out)) std::abort();
+      if (hosq::dump<Writer>(*doc, out)) std::abort();
       std::ofstream(name + "." + labels[k] + ".json") << out;
     } else
-      escape(&doc);
+      escape(&*doc);
   };
 
   auto read_simd = [&](simdjson::dom::parser& p, bool check, int k) {
@@ -93,7 +96,7 @@ int main(int argc, char** argv) {
       case 0:
       case 1:
       case 2: {
-        hosq::Dom doc;
+        hosq::Document<> doc;
         if (k == 2)
           read_hosq.template operator()<true>(doc, nullptr, check, k);
         else

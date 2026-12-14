@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "compact_input.hh"
+#include "hosq/document.hh"
 #include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
 
@@ -58,21 +59,13 @@ struct glz::meta<partial_fields::GlazeRecord> {
 
 namespace partial_fields {
 
-template <class T>
-using HosqNumber = hosq::Elem<hosq::scan::scalar | hosq::decode::number<T> |
-                                  hosq::store::assign,
-                              hosq::noop_encoder>;
-using HosqString = hosq::Elem<hosq::scan::scalar | hosq::decode::string_view |
-                                  hosq::store::assign,
-                              hosq::noop_encoder>;
-using HosqBool =
-    hosq::Elem<hosq::scan::scalar | hosq::decode::boolean | hosq::store::assign,
-               hosq::noop_encoder>;
+using HosqString = hosq::types::String;
+using HosqBool = hosq::types::Bool;
 
 struct HosqPayload {
   hosq::Entry<hosq::Key<"name">, HosqString> name;
-  hosq::Entry<hosq::Key<"count">, HosqNumber<std::uint64_t>> count;
-  hosq::Entry<hosq::Key<"ratio">, HosqNumber<double>> ratio;
+  hosq::Entry<hosq::Key<"count">, hosq::types::Uint64> count;
+  hosq::Entry<hosq::Key<"ratio">, hosq::types::Float64> ratio;
   hosq::Entry<hosq::Key<"ok">, HosqBool> ok;
   hosq::Entry<
       hosq::Key<"none">,
@@ -90,16 +83,13 @@ using HosqPayloadValue =
                hosq::noop_encoder>;
 
 struct HosqRecord {
-  hosq::Entry<hosq::Key<"id">, HosqNumber<std::uint64_t>> id;
+  hosq::Entry<hosq::Key<"id">, hosq::types::Uint64> id;
   hosq::Entry<hosq::Key<"payload">, HosqPayloadValue> payload;
 };
 
-using HosqRoot =
-    hosq::Elem<hosq::scan::array |
-                   hosq::decode::collect<hosq::scan::object |
-                                         hosq::decode::to<HosqRecord>> |
-                   hosq::store::assign,
-               hosq::noop_encoder>;
+using HosqRoot = hosq::types::Array<hosq::Elem<
+    hosq::scan::object | hosq::decode::to<HosqRecord> | hosq::store::assign,
+    hosq::noop_encoder>>;
 
 auto run_glaze() -> std::array<std::uint64_t, 4> {
   std::vector<GlazeRecord> rows;
@@ -119,13 +109,13 @@ auto run_glaze() -> std::array<std::uint64_t, 4> {
 }
 
 auto run_hosq() -> std::array<std::uint64_t, 4> {
-  HosqRoot root;
-  const auto result =
-      hosq::decode_into<hosq::json::FastReader<>>(root, std::string_view{input});
+  hosq::Document<HosqRoot> root;
+  root.assign(input);
+  const auto result = hosq::parse<hosq::json::Reader<>>(root);
   if (!result.is_ok()) std::abort();
 
   std::array<std::uint64_t, 4> checksum{};
-  for (const auto& row : root.value()) {
+  for (const auto& row : root->value()) {
     const auto& payload = *row.payload;
     checksum[0] += *row.id + *payload.count;
     checksum[1] += std::bit_cast<std::uint64_t>(*payload.ratio);

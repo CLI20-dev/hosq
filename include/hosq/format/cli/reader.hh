@@ -87,7 +87,7 @@ template <StringLiteral Description, class Entry>
 using Desc = Field<Entry, '\0', false, Description>;
 
 /// Convert OS argv[1..argc-1] into a shell-quoted std::string that can be
-/// passed directly to hosq::parse<hosq::cli::Reader<...>> without losing
+/// assigned to a Document before parse<cli::Reader> without losing
 /// spaces, quotes, backslashes, or empty arguments.
 inline auto from_argv(int argc, const char* const* argv) -> std::string;
 
@@ -263,12 +263,6 @@ template <class Schema, std::size_t N>
 struct DecodeNumber<cli::BasicReader<Schema, N>> {
   template <class T, class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> T;
-};
-
-template <class Schema, std::size_t N>
-struct DecodeNumberInto<cli::BasicReader<Schema, N>> {
-  template <class T, class Context>
-  void operator()(const ScalarView& view, const Context& ctx) const;
 };
 
 template <class Schema, std::size_t N>
@@ -464,17 +458,6 @@ auto DecodeNumber<cli::BasicReader<Schema, N>>::operator()(
         {numeric ? ErrorCode::out_of_range : ErrorCode::type_mismatch,
          s.token.offset, "expected representable number"});
   return out;
-}
-
-template <class Schema, std::size_t N>
-template <class T, class Context>
-void DecodeNumberInto<cli::BasicReader<Schema, N>>::operator()(
-    const ScalarView& view, const Context& ctx) const {
-  auto value =
-      DecodeNumber<cli::BasicReader<Schema, N>>{}.template operator()<T>(view,
-                                                                         ctx);
-  if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()).is_ok())
-    ctx.value() = value;
 }
 
 template <class Schema, std::size_t N>

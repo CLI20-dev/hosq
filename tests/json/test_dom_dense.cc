@@ -32,7 +32,9 @@ TEST(JsonDomDense, OwnershipAndStopsAcrossBlocks) {
     const auto start = prefix + std::string(i, ' ');
     auto wire = start + "𐀀\\n\\\"中\\uD800\\uDC00\"}]";
     Dom doc;
-    ASSERT_FALSE(parse<NoJitReader>(doc, std::string_view(wire))) << i;
+    ASSERT_FALSE(
+        hosq::detail::parse_value<NoJitReader>(doc, std::string_view(wire)))
+        << i;
     wire.assign(wire.size(), '#');
     EXPECT_EQ(doc[160]["text"].as<DomKind::String>(),
               std::string(i, ' ') + "𐀀\n\"中𐀀");
@@ -42,7 +44,9 @@ TEST(JsonDomDense, OwnershipAndStopsAcrossBlocks) {
                          "\\q", "\xc0\x80", "\xe2"}) {
       auto bad = start + invalid + std::string(80, 'a') + "\"}]";
       Dom other;
-      EXPECT_TRUE(parse<NoJitReader>(other, std::string_view(bad))) << i;
+      EXPECT_TRUE(
+          hosq::detail::parse_value<NoJitReader>(other, std::string_view(bad)))
+          << i;
     }
   }
 }
@@ -61,13 +65,16 @@ TEST(JsonDomDense, CollisionScopeGrowthAndDecodedEquality) {
     auto head = prefix + "{" + fields + ",\"nested\":{" + fields + "}";
     auto valid = head + "}]";
     Dom doc;
-    ASSERT_FALSE((parse<StrictReader>(doc, std::string_view(valid))));
+    ASSERT_FALSE(
+        (hosq::detail::parse_value<StrictReader>(doc, std::string_view(valid))));
     EXPECT_EQ(doc[160]["nested"][key(i)].as<DomKind::Int64>(), i);
     for (auto duplicate : {key(0), "\\u0061" + key(i).substr(1)}) {
       auto bad = head + ",\"" + duplicate + "\":0}]";
       Dom other;
-      EXPECT_EQ((parse<StrictReader>(other, std::string_view(bad))).code,
-                ErrorCode::duplicate_member);
+      EXPECT_EQ(
+          (hosq::detail::parse_value<StrictReader>(other, std::string_view(bad)))
+              .code,
+          ErrorCode::duplicate_member);
     }
   }
 }
@@ -81,11 +88,15 @@ TEST(JsonDomDense, IndentationOnDescentAndBetweenArrayValues) {
     auto head = prefix + gap + "{" + gap + "\"a\": [" + gap + "0," + gap;
     auto input = head + "\t\r\n 1" + gap + "]" + gap + "}" + gap + "]";
     Dom doc;
-    ASSERT_FALSE(parse<NoJitReader>(doc, std::string_view(input))) << width;
+    ASSERT_FALSE(
+        hosq::detail::parse_value<NoJitReader>(doc, std::string_view(input)))
+        << width;
     EXPECT_EQ(doc[160]["a"][1].as<DomKind::Int64>(), 1);
     auto invalid = head + "\v1]}]";
     Dom other;
-    EXPECT_TRUE(parse<NoJitReader>(other, std::string_view(invalid))) << width;
+    EXPECT_TRUE(
+        hosq::detail::parse_value<NoJitReader>(other, std::string_view(invalid)))
+        << width;
   }
 }
 
@@ -98,7 +109,8 @@ TEST(JsonDomDense, BorrowedRepeatsReferenceTheirOwnWireBytes) {
   const auto second = text.rfind("晴れ");
   ASSERT_NE(first, second);
   Dom doc;
-  ASSERT_FALSE(parse<NoJitReader>(doc, text.data() + 1, text.size() - 2));
+  ASSERT_FALSE(hosq::detail::parse_value<NoJitReader>(doc, text.data() + 1,
+                                                      text.size() - 2));
   auto b = doc[161]["note"].as<DomKind::String>();
   auto a = doc[160]["note"].as<DomKind::String>();
   ASSERT_TRUE(a);
@@ -123,7 +135,8 @@ TEST(JsonDomDense, BorrowedShortFinalKeysAndErrors) {
     const auto key = std::string(n, 'k');
     auto input = prefix + "{\"" + key + "\":0}]";
     Dom doc;
-    ASSERT_FALSE(parse<NoJitReader>(doc, input.data(), input.size()));
+    ASSERT_FALSE(
+        hosq::detail::parse_value<NoJitReader>(doc, input.data(), input.size()));
     EXPECT_EQ(doc[160][key].as<DomKind::Int64>(), 0);
   }
   for (const auto* tail : {R"({"k":0,"\u006b":1}])", R"({"x":"\uD800"}])",
@@ -131,8 +144,10 @@ TEST(JsonDomDense, BorrowedShortFinalKeysAndErrors) {
                            "{\"k\"}", "{\"k\":true} \n", "{\"x\":0}]"}) {
     auto bytes = prefix + tail;
     Dom owned, borrowed;
-    auto a = parse<StrictReader>(owned, std::string_view(bytes));
-    auto b = parse<StrictReader>(borrowed, bytes.data(), bytes.size());
+    auto a =
+        hosq::detail::parse_value<StrictReader>(owned, std::string_view(bytes));
+    auto b = hosq::detail::parse_value<StrictReader>(borrowed, bytes.data(),
+                                                     bytes.size());
     EXPECT_EQ(a.code, b.code);
     EXPECT_EQ(a.offset, b.offset);
     EXPECT_EQ(a.detail, b.detail);
@@ -152,8 +167,10 @@ TEST(JsonDomDense, BorrowedWindowBoundaries) {
     for (const auto* token : {"😃", "\\uD83D\\uDE03", "\\n", "\\\""}) {
       auto input = prefix + pad + token + "雪\"}]";
       Dom owned, borrowed;
-      ASSERT_FALSE(parse<NoJitReader>(owned, std::string_view(input)));
-      ASSERT_FALSE(parse<NoJitReader>(borrowed, input.data(), input.size()));
+      ASSERT_FALSE(hosq::detail::parse_value<NoJitReader>(
+          owned, std::string_view(input)));
+      ASSERT_FALSE(hosq::detail::parse_value<NoJitReader>(borrowed, input.data(),
+                                                          input.size()));
       EXPECT_EQ(owned, borrowed);
     }
     for (const auto* tail :
@@ -161,8 +178,10 @@ TEST(JsonDomDense, BorrowedWindowBoundaries) {
           "\x1f\"}]", R"(","\u0074ext":0}])", "]"}) {
       auto input = prefix + pad + tail;
       Dom owned, borrowed;
-      auto a = parse<StrictReader>(owned, std::string_view(input));
-      auto b = parse<StrictReader>(borrowed, input.data(), input.size());
+      auto a = hosq::detail::parse_value<StrictReader>(owned,
+                                                       std::string_view(input));
+      auto b = hosq::detail::parse_value<StrictReader>(borrowed, input.data(),
+                                                       input.size());
       ASSERT_TRUE(a);
       EXPECT_EQ(a.code, b.code);
       EXPECT_EQ(a.offset, b.offset);
@@ -182,8 +201,10 @@ TEST(JsonDomDense, BorrowedMemberSeparators) {
                              " 1}]", ": ", ":", ": 5,\"x\":6}]"}) {
       auto input = head + tail;
       Dom owned, borrowed;
-      auto a = parse<NoJitReader>(owned, std::string_view(input));
-      auto b = parse<NoJitReader>(borrowed, input.data(), input.size());
+      auto a =
+          hosq::detail::parse_value<NoJitReader>(owned, std::string_view(input));
+      auto b = hosq::detail::parse_value<NoJitReader>(borrowed, input.data(),
+                                                      input.size());
       EXPECT_EQ(a.code, b.code);
       EXPECT_EQ(a.offset, b.offset);
       EXPECT_EQ(a.detail, b.detail);
@@ -208,8 +229,10 @@ TEST(JsonDomDense, BorrowedRootCloserAndIncompleteChildren) {
         auto input = start + value + close + tail;
         auto original = input;
         Dom owned, borrowed;
-        auto a = parse<NoJitReader>(owned, std::string_view(original));
-        auto b = parse<NoJitReader>(borrowed, input.data(), input.size());
+        auto a = hosq::detail::parse_value<NoJitReader>(
+            owned, std::string_view(original));
+        auto b = hosq::detail::parse_value<NoJitReader>(borrowed, input.data(),
+                                                        input.size());
         EXPECT_EQ(input, original);
         EXPECT_EQ(a.code, b.code);
         EXPECT_EQ(a.offset, b.offset);
@@ -223,9 +246,11 @@ TEST(JsonDomDense, BorrowedRootCloserAndIncompleteChildren) {
     auto input =
         prefix + repeated + ",\n" + std::string(n, ' ') + repeated + "\n";
     Dom doc;
-    EXPECT_TRUE(parse<NoJitReader>(doc, input.data(), input.size()));
+    EXPECT_TRUE(
+        hosq::detail::parse_value<NoJitReader>(doc, input.data(), input.size()));
     input += "] \t\r\n";
-    ASSERT_FALSE(parse<NoJitReader>(doc, input.data(), input.size()));
+    ASSERT_FALSE(
+        hosq::detail::parse_value<NoJitReader>(doc, input.data(), input.size()));
     EXPECT_EQ(doc[161]["s"].as<DomKind::String>(), std::string(192, 'x'));
   }
 }
@@ -237,8 +262,10 @@ TEST(JsonDomDense, DecimalPairBoundsAndFallback) {
   for (std::size_t n = 0; n <= pair.size(); ++n) {
     auto input = prefix + pair.substr(0, n);
     Dom owned, borrowed;
-    auto a = parse<NoJitReader>(owned, std::string_view(input));
-    auto b = parse<NoJitReader>(borrowed, input.data(), input.size());
+    auto a =
+        hosq::detail::parse_value<NoJitReader>(owned, std::string_view(input));
+    auto b = hosq::detail::parse_value<NoJitReader>(borrowed, input.data(),
+                                                    input.size());
     ASSERT_TRUE(a) << n;
     EXPECT_EQ(a.code, b.code);
     EXPECT_EQ(a.offset, b.offset);
@@ -246,7 +273,8 @@ TEST(JsonDomDense, DecimalPairBoundsAndFallback) {
   }
   auto wire = prefix + pair + ",[1.25,2.5,3.75],[4.0,false],7]";
   Dom doc;
-  ASSERT_FALSE(parse<NoJitReader>(doc, wire.data(), wire.size()));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<NoJitReader>(doc, wire.data(), wire.size()));
   EXPECT_EQ(doc[0][0].as<DomKind::Double>(), -123.123456);
   EXPECT_EQ(doc[0][1].as<DomKind::Double>(), -999.999999);
   EXPECT_EQ(doc[1][2].as<DomKind::Double>(), 3.75);
@@ -263,8 +291,10 @@ TEST(JsonDomDense, BorrowedSmallRootCloser) {
       auto input = "[" + std::string(width, ' ') + suffix;
       auto original = input;
       Dom owned, borrowed;
-      auto a = parse<NoJitReader>(owned, std::string_view(original));
-      auto b = parse<NoJitReader>(borrowed, input.data(), input.size());
+      auto a = hosq::detail::parse_value<NoJitReader>(
+          owned, std::string_view(original));
+      auto b = hosq::detail::parse_value<NoJitReader>(borrowed, input.data(),
+                                                      input.size());
       EXPECT_EQ(input, original);
       EXPECT_EQ(a.code, b.code);
       EXPECT_EQ(a.offset, b.offset);
@@ -283,14 +313,18 @@ TEST(JsonDomDense, UnindexedUtf8AndEscapedPairs) {
     const auto start = R"(["雪\")" + gap;
     auto input = start + R"(𐀀\\中\"\uD83D\uDE00)" + tail + R"(",1])";
     Dom doc;
-    ASSERT_FALSE(parse<NoJitReader>(doc, std::string_view(input))) << i;
+    ASSERT_FALSE(
+        hosq::detail::parse_value<NoJitReader>(doc, std::string_view(input)))
+        << i;
     EXPECT_EQ(doc[0].as<DomKind::String>(), "雪\"" + gap + "𐀀\\中\"😀" + tail);
     EXPECT_EQ(doc[1].as<DomKind::Int64>(), 1);
     for (auto invalid : {"\xf0\x90\x80", "\xed\xa0\x80", "\x01", "\\q"}) {
       auto bad = start + invalid + tail + "\"]";
       Dom owned, borrowed;
-      auto a = parse<NoJitReader>(owned, std::string_view(bad));
-      auto b = parse<NoJitReader>(borrowed, bad.data(), bad.size());
+      auto a =
+          hosq::detail::parse_value<NoJitReader>(owned, std::string_view(bad));
+      auto b = hosq::detail::parse_value<NoJitReader>(borrowed, bad.data(),
+                                                      bad.size());
       ASSERT_TRUE(a) << i;
       EXPECT_EQ(a.code, b.code);
       EXPECT_EQ(a.offset, b.offset);
@@ -307,14 +341,18 @@ TEST(JsonDomDense, IndentedStringMapFallback) {
   }
   Dom doc;
   auto input = head + R"(  "last": "終"})";
-  ASSERT_FALSE(parse<StrictReader>(doc, std::string_view(input)));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<StrictReader>(doc, std::string_view(input)));
   EXPECT_EQ(doc["k47"].as<DomKind::String>(), "日本語");
   EXPECT_EQ(doc["last"].as<DomKind::String>(), "終");
   auto duplicate = head + R"(  "\u006b0": "終"})";
-  EXPECT_EQ(parse<StrictReader>(doc, std::string_view(duplicate)).code,
-            ErrorCode::duplicate_member);
+  EXPECT_EQ(
+      hosq::detail::parse_value<StrictReader>(doc, std::string_view(duplicate))
+          .code,
+      ErrorCode::duplicate_member);
   auto invalid = head + "  \"last\": \"\xe8\x80x\"}";
-  EXPECT_TRUE(parse<NoJitReader>(doc, std::string_view(invalid)));
+  EXPECT_TRUE(
+      hosq::detail::parse_value<NoJitReader>(doc, std::string_view(invalid)));
 }
 
 TEST(JsonDomDense, LongFractionsAndDecimalRunFallback) {
@@ -324,7 +362,8 @@ TEST(JsonDomDense, LongFractionsAndDecimalRunFallback) {
     0.9007199254740993,-0.0000009007199254740992,0.00000009007199254740992],
     false, 42])";
   Dom doc;
-  ASSERT_FALSE(parse<NoJitReader>(doc, std::string_view(input)));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<NoJitReader>(doc, std::string_view(input)));
   EXPECT_EQ(doc[0].as<DomKind::Double>(), 1.125);
   EXPECT_EQ(doc[1].as<DomKind::Double>(), -123.456789);
   EXPECT_EQ(doc[2][0].as<DomKind::Double>(), 0.9007199254740991);
@@ -336,7 +375,9 @@ TEST(JsonDomDense, LongFractionsAndDecimalRunFallback) {
   EXPECT_EQ(doc[4].as<DomKind::Int64>(), 42);
   for (auto suffix : {"]", "0.5,]", "1.0e-]", "\v1.0]", "-123.456789"}) {
     auto bad = head + suffix;
-    EXPECT_TRUE(parse<NoJitReader>(doc, std::string_view(bad))) << suffix;
+    EXPECT_TRUE(
+        hosq::detail::parse_value<NoJitReader>(doc, std::string_view(bad)))
+        << suffix;
   }
 }
 

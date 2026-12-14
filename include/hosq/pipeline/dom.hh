@@ -17,6 +17,7 @@
 
 #include "hosq/context.hh"
 #include "hosq/detail/conversion/utf8.hh"
+#include "hosq/detail/document_storage.hh"
 #include "hosq/dom.hh"
 #include "hosq/error.hh"
 #include "hosq/extended_value_types.hh"
@@ -165,6 +166,31 @@ auto decode_dom_string_scalar(R& reader, typename R::state_type& state,
   }
 }
 
+// Only an exclusive root can donate storage. A failed speculative
+// capture may fall back to an ordinary owning capture.
+template <class State>
+void prepare_dom_capture(DomData& data, const State& state,
+                         bool direct = false) {
+  auto* doc = document_storage(state);
+  if (!doc || !doc->destination()) return;
+  auto& source = DomInternalAccess::storage(*doc->destination());
+  data.nodes = std::move(source.nodes);
+  data.block = std::move(source.block);
+  if (direct && doc->input().size() < (std::uint64_t{1} << 48))
+    data.wire.external = doc->input();
+  else
+    data.arena.swap(source.arena);
+}
+
+// Binary backends pass only validated, contiguous slices of the wire here.
+// A nested or standalone capture must own its payload independently.
+inline auto capture_slice(DomData& data, const void* ptr, std::size_t size)
+    -> std::uint64_t {
+  if (data.wire.external.empty()) return data.append_bytes(ptr, size);
+  return static_cast<std::uint64_t>(static_cast<const char*>(ptr) -
+                                    data.wire.external.data());
+}
+
 inline void push_dom_leaf(DomData& data, DomKind kind, std::uint8_t aux,
                           std::uint32_t count, std::uint64_t payload) {
   const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
@@ -176,6 +202,19 @@ template <class R>
 auto append_dom_string_node(DomData& data, R& reader,
                             typename R::state_type& state, std::string& scratch)
     -> bool {
+  if constexpr (::hosq::detail::use_fast_paths &&
+                requires(std::string_view& text) {
+                  {
+                    reader.read_decoded_string(state, text)
+                  } -> std::same_as<bool>;
+                }) {
+    std::string_view text;
+    if (!reader.read_decoded_string(state, text)) return false;
+    const auto off = data.append_bytes(text.data(), text.size());
+    push_dom_leaf(data, DomKind::String, 0,
+                  static_cast<std::uint32_t>(text.size()), off);
+    return true;
+  }
   // Fast path for binary/native formats whose strings are unescaped UTF-8 slices
   // in the input buffer: validate directly and append into arena without
   // intermediate std::string allocations.
@@ -406,6 +445,19 @@ class DomKeySet {
   auto insert(const DomData& data, std::uint32_t key) -> bool {
     if (size_ < small_.size()) {
       const auto& current = data.nodes[key];
+      // Equal strings have the same length and final byte. A clear bit
+      // proves absence. On collision compare the actual keys as before.
+      if (current.kind == DomKind::String) {
+        const auto name = data.string_at(current);
+        const unsigned tail =
+            name.empty() ? 0u : static_cast<unsigned char>(name.back());
+        const auto bit = std::uint64_t{1} << ((name.size() * 13 + tail) & 63);
+        if (!(string_bits_ & bit)) {
+          string_bits_ |= bit;
+          small_[size_++] = key;
+          return true;
+        }
+      }
       for (std::size_t i = 0; i < size_; ++i) {
         const auto& previous = data.nodes[small_[i]];
         if (current.kind == DomKind::String &&
@@ -465,6 +517,7 @@ class DomKeySet {
     }
   }
 
+  std::uint64_t string_bits_{};
   std::array<std::uint32_t, 8> small_{};
   std::size_t size_{};
   std::unordered_multimap<std::size_t, std::uint32_t> buckets_;
@@ -631,6 +684,7 @@ inline auto DecodeDomDefault<R, CheckDuplication>::capture(
     R& reader, typename R::state_type& state, std::size_t max_depth) -> Dom {
   if (::hosq::detail::reader_error(reader, state)) return {};
   ::hosq::detail::DomData data;
+  ::hosq::detail::prepare_dom_capture(data, state);
   const std::size_t input_size = reader.input(state).size();
   if (input_size >= 64) {
     data.nodes.reserve(input_size / 8 + 16);

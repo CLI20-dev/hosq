@@ -51,23 +51,24 @@ static_assert(detail::RequiredDecoderAcceptableT<Choices>);
 template <class Reader>
 void check_required_and_candidate_boundaries() {
   Choices choices;
-  ASSERT_TRUE(decode_document_into<Reader>(choices, "[1,2]").is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<Reader>(choices, "[1,2]").is_ok());
   EXPECT_EQ(std::get<0>(choices->at(0)), 1);
   EXPECT_EQ(std::get<1>(choices->at(1)), 2);
 
   Validated value;
-  ASSERT_TRUE(decode_document_into<Reader>(value, "2").is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<Reader>(value, "2").is_ok());
   EXPECT_EQ(value.value(), 2);
-  EXPECT_EQ(decode_document_into<Reader>(value, "0").code,
+  EXPECT_EQ(hosq::detail::parse_value<Reader>(value, "0").code,
             ErrorCode::out_of_range);
 
   using Bools =
-      Elem<scan::array | decode::collect<scan::scalar | decode::typed_boolean> |
+      Elem<scan::array |
+               decode::detail::collect<scan::scalar | decode::typed_boolean> |
                store::assign,
            encode::value>;
   Bools booleans;
   ASSERT_TRUE(
-      decode_document_into<Reader>(booleans, "[false,true,false]").is_ok());
+      hosq::detail::parse_value<Reader>(booleans, "[false,true,false]").is_ok());
   EXPECT_EQ(booleans.value(), (std::vector<bool>{false, true, false}));
 }
 

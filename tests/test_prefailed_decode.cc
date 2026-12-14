@@ -190,7 +190,8 @@ void check_prefailed(Value& value, Shape shape, Storage storage) {
     const auto before_position = state.pos;
     const Token before_token = reader.current_token(state);
 
-    expect_original_error(Decoder<R>::decode_nested(value, reader, state));
+    expect_original_error(
+        hosq::detail::Decoder<R>::decode_nested(value, reader, state));
     expect_original_error(reader.error(state));
     EXPECT_EQ(storage(value), before_storage);
     EXPECT_EQ(ObserveValue::calls, 0u);
@@ -200,7 +201,8 @@ void check_prefailed(Value& value, Shape shape, Storage storage) {
     reader.reset(state, valid_input);
     ASSERT_TRUE(reader.error(state).is_ok());
     ASSERT_TRUE(advance_to_value(reader, state, shape != Shape::object));
-    const auto result = Decoder<R>::decode_nested(value, reader, state);
+    const auto result =
+        hosq::detail::Decoder<R>::decode_nested(value, reader, state);
     ASSERT_TRUE(result.is_ok()) << result.detail;
     EXPECT_TRUE(reader.error(state).is_ok());
     EXPECT_EQ(ObserveValue::calls, 1u);
@@ -246,7 +248,7 @@ TYPED_TEST(PrefailedDecode, TypedArrayPreservesErrorAndStorage) {
 }
 
 TYPED_TEST(PrefailedDecode, NewInputResetsErrorForReusableDecoderEntrypoints) {
-  Decoder<TypeParam> decoder;
+  hosq::detail::Decoder<TypeParam> decoder;
   const auto bad_input = input<TypeParam>(Payload::string);
   const auto good_input = input<TypeParam>(Payload::integer);
   ObjectFields value;
@@ -285,7 +287,8 @@ TEST(PrefailedDecodeDispatch, ReturnsBeforeCallingReaderDispatchHook) {
   reader.report_error(state, original_error);
   const auto before_position = state.pos;
   const Token before_token = reader.current_token(state);
-  expect_original_error(Decoder<R>::decode_nested(value, reader, state));
+  expect_original_error(
+      hosq::detail::Decoder<R>::decode_nested(value, reader, state));
   expect_original_error(reader.error(state));
   EXPECT_EQ(reader.dispatch_calls, 0u);
   EXPECT_EQ(ObserveValue::calls, 0u);
@@ -296,7 +299,8 @@ TEST(PrefailedDecodeDispatch, ReturnsBeforeCallingReaderDispatchHook) {
   reader.reset(state, "7");
   ASSERT_TRUE(reader.error(state).is_ok());
   ASSERT_TRUE(reader.next_token(state));
-  ASSERT_TRUE(Decoder<R>::decode_nested(value, reader, state).is_ok());
+  ASSERT_TRUE(
+      hosq::detail::Decoder<R>::decode_nested(value, reader, state).is_ok());
   EXPECT_EQ(reader.dispatch_calls, 1u);
   EXPECT_EQ(ObserveValue::calls, 1u);
   EXPECT_EQ(value.value(), 7);
@@ -305,7 +309,7 @@ TEST(PrefailedDecodeDispatch, ReturnsBeforeCallingReaderDispatchHook) {
 TEST(PrefailedDecodeDispatch, ResetErrorStopsEveryNewInputEntrypoint) {
   using R = prefailed_decode_test::ResetErrorReader;
   Elem<step<ProduceSeven> | store::assign, noop_encoder> value;
-  Decoder<R> decoder;
+  hosq::detail::Decoder<R> decoder;
   auto check = [&](auto decode) -> auto {
     value.value() = 91;
     ObserveValue::calls = 0;
@@ -322,8 +326,8 @@ TEST(PrefailedDecodeDispatch, ResetErrorStopsEveryNewInputEntrypoint) {
   };
   check([&]() -> auto { return decoder.decode(value, "7"); });
   check([&]() -> auto { return decoder.decode_document(value, "7"); });
-  check([&]() -> auto { return decode_into<R>(value, "7"); });
-  check([&]() -> auto { return decode_document_into<R>(value, "7"); });
+  check([&]() -> auto { return hosq::detail::decode_into<R>(value, "7"); });
+  check([&]() -> auto { return hosq::detail::parse_value<R>(value, "7"); });
 }
 
 }  // namespace

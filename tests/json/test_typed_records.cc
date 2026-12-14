@@ -38,7 +38,7 @@ TEST(JsonTypedRecords, CompactRowsOwnTheirStrings) {
     for (int i = 0; i < 12; ++i) input += row + ",";
     input += R"({"id":9,"name":"語\n\uD83D\uDE00","value":1.5,"ok":false}]})";
     Document doc;
-    ASSERT_FALSE(hosq::parse<R>(doc, input));
+    ASSERT_FALSE(hosq::detail::parse_value<R>(doc, input));
     input.assign(input.size(), '#');
     ASSERT_EQ(doc.items->size(), 13u);
     for (int i = 0; i < 12; ++i) {
@@ -58,7 +58,7 @@ TEST(JsonTypedRecords, LateMismatchUsesNormalRules) {
   for (int i = 0; i < 16; ++i)
     prefix += R"({"id":1,"name":"abc","value":0,"ok":true},)";
   Document doc;
-  ASSERT_FALSE(hosq::parse<R>(
+  ASSERT_FALSE(hosq::detail::parse_value<R>(
       doc, prefix + R"({"ok":true,"value":5e-9,"name":"x","id":2}]})"));
   ASSERT_EQ(doc.items->size(), 17u);
   EXPECT_EQ(*doc.items->back().id, 2);
@@ -73,13 +73,13 @@ TEST(JsonTypedRecords, LateMismatchUsesNormalRules) {
         R"({"id":2,"name":"x","value":1,"ok":true})",
         "{\"id\":2,\"name\":\"\xC0\xAF\",\"value\":1,\"ok\":true}]}"}) {
     Document invalid;
-    EXPECT_TRUE(hosq::parse<R>(invalid, prefix + tail)) << tail;
+    EXPECT_TRUE(hosq::detail::parse_value<R>(invalid, prefix + tail)) << tail;
   }
   Document shallow;
-  EXPECT_TRUE(hosq::parse<hj::Reader<hj::max_depth<2>>>(
+  EXPECT_TRUE(hosq::detail::parse_value<hj::Reader<hj::max_depth<2>>>(
       shallow, prefix + R"({"id":2,"name":"x","value":1,"ok":true}]})"));
   Document strict;
-  auto err = hosq::parse<Strict>(
+  auto err = hosq::detail::parse_value<Strict>(
       strict,
       prefix + R"({"id":2,"name":"x","value":1,"ok":true,"\u0069d":3}]})");
   EXPECT_EQ(err.code, hosq::ErrorCode::duplicate_member);
@@ -96,8 +96,8 @@ TEST(JsonTypedRecords, NumericDelimitersAndLongFractions) {
         "0.00000000000000000123456789", "-0.000000000000000000"}) {
     auto input = std::string(R"({"samples":[)") + literal + ",\n    3,\r\n\t4]}";
     Samples actual, reference;
-    ASSERT_FALSE(hosq::parse<R>(actual, input));
-    ASSERT_FALSE(hosq::parse<Strict>(reference, input));
+    ASSERT_FALSE(hosq::detail::parse_value<R>(actual, input));
+    ASSERT_FALSE(hosq::detail::parse_value<Strict>(reference, input));
     ASSERT_EQ(actual.samples->size(), 3u);
     ASSERT_EQ(reference.samples->size(), 3u);
     EXPECT_EQ(std::bit_cast<std::uint64_t>(actual.samples->front()),
@@ -106,7 +106,8 @@ TEST(JsonTypedRecords, NumericDelimitersAndLongFractions) {
   for (auto bad : {"0.123456789012345678901", "0.123456789012345678901x]}",
                    "0.00000000000000e]}", "-01.0000000000000]}", "1,\n    ]}"}) {
     Samples doc;
-    EXPECT_TRUE(hosq::parse<R>(doc, std::string(R"({"samples":[)") + bad));
+    EXPECT_TRUE(
+        hosq::detail::parse_value<R>(doc, std::string(R"({"samples":[)") + bad));
   }
 }
 
@@ -123,7 +124,7 @@ TEST(JsonTypedRecords, IntegerRunsValidateEveryTokenAndSeparator) {
       for (int n = 0; n < 23; ++n) head += digits + sep;
       auto tail = sep + digits + ",-19,0,2147483647]}";
       Columns good;
-      ASSERT_FALSE(hosq::parse<R>(good, head + digits + tail));
+      ASSERT_FALSE(hosq::detail::parse_value<R>(good, head + digits + tail));
       ASSERT_EQ(good.data->size(), 28u);
       EXPECT_EQ(good.data->front(), std::stoi(digits));
       EXPECT_EQ((*good.data)[23], std::stoi(digits));
@@ -132,13 +133,14 @@ TEST(JsonTypedRecords, IntegerRunsValidateEveryTokenAndSeparator) {
       for (std::string bad :
            {"00", "1x", "2147483648", "-", "3,\v4", "3 4", "9,"}) {
         Columns invalid;
-        EXPECT_TRUE(hosq::parse<R>(invalid, head + bad + tail));
+        EXPECT_TRUE(hosq::detail::parse_value<R>(invalid, head + bad + tail));
       }
       for (int i = 0; i < width; ++i) {
         auto corrupt = digits;
         corrupt[i] = ':';
         Columns invalid;
-        EXPECT_TRUE(hosq::parse<R>(invalid, head + corrupt + tail));
+        EXPECT_TRUE(
+            hosq::detail::parse_value<R>(invalid, head + corrupt + tail));
       }
     }
   }
@@ -151,7 +153,7 @@ TEST(JsonTypedRecords, PermutationsResumeAfterTheOrderedPrefix) {
   for (auto head : {first, normal}) {
     auto prefix = R"({"items":[)" + head + "," + normal + "," + late + ",";
     Document doc;
-    ASSERT_FALSE(hosq::parse<R>(doc, prefix + first + "]}"));
+    ASSERT_FALSE(hosq::detail::parse_value<R>(doc, prefix + first + "]}"));
     ASSERT_EQ(doc.items->size(), 4u);
     EXPECT_EQ(*doc.items->front().id, head == first ? 7 : 8);
     EXPECT_TRUE(*(*doc.items)[1].ok);
@@ -165,7 +167,7 @@ TEST(JsonTypedRecords, PermutationsResumeAfterTheOrderedPrefix) {
                       R"({"ok" true,"name":"x","id":7,"value":1})",
                       R"({"ok":true,"name":"x","id":7,"value":"bad"})"}) {
       Document invalid;
-      EXPECT_TRUE(hosq::parse<R>(invalid, prefix + tail + "]}"));
+      EXPECT_TRUE(hosq::detail::parse_value<R>(invalid, prefix + tail + "]}"));
     }
   }
 }

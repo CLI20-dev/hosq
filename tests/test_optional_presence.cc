@@ -32,7 +32,7 @@ struct OptionalFields {
 
 template <class R, class W>
 void check_optional_presence() {
-  Decoder<R> decoder;
+  hosq::detail::Decoder<R> decoder;
   OptionalFields value;
   t::Mapping<t::OwnedString, t::OwnedString> empty;
   const auto missing = wire<W>(empty);
@@ -114,7 +114,7 @@ struct NestedRows {
 
 TEST(OptionalPresence,
      NestedArrayEncodesAfterMissingAndRecoversAfterRangeFailure) {
-  Decoder<json::FastReader<>> decoder;
+  hosq::detail::Decoder<json::FastReader<>> decoder;
   NestedRows value;
   const auto input =
       R"({"rows":[{"id":1,"nickname":"a\nb","nil":null},{"id":2,"nickname":"","nil":null}]})";
@@ -126,11 +126,12 @@ TEST(OptionalPresence,
 
   const auto msgpack = wire<msgpack::Writer<>>(value);
   NestedRows from_msgpack;
-  ASSERT_TRUE(
-      decode_document_into<msgpack::Reader<>>(from_msgpack, msgpack).is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<msgpack::Reader<>>(from_msgpack, msgpack)
+                  .is_ok());
   const auto bson = wire<bson::Writer<>>(from_msgpack);
   NestedRows from_bson;
-  ASSERT_TRUE(decode_document_into<bson::Reader<>>(from_bson, bson).is_ok());
+  ASSERT_TRUE(
+      hosq::detail::parse_value<bson::Reader<>>(from_bson, bson).is_ok());
   EXPECT_EQ(wire<json::CompactWriter<>>(from_bson), input);
 
   value.rows->reset();

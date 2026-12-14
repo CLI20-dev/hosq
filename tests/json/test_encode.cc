@@ -65,7 +65,7 @@ using StringValue = Elem<scan::scalar | decode::string_view | store::once,
                          encode::string_view | step<WriteJsonString>>;
 
 template <class T>
-using NumberValue = Elem<scan::scalar | decode::number<T> | store::once,
+using NumberValue = Elem<scan::scalar | decode::detail::number<T> | store::once,
                          encode::number<T> | step<WriteJsonLiteral>>;
 
 struct User {
@@ -111,7 +111,8 @@ TEST(EncodeJson, CanEncodeIntoExistingWriterStream) {
 
   (void)writer.write({.length = 0, .type = TT::ArrayBegin, .context = 0});
   ASSERT_FALSE(writer.error().has_error());
-  ASSERT_TRUE(Encoder<json::CompactWriter<>>::encode_to_writer(user, writer));
+  ASSERT_TRUE(hosq::detail::Encoder<json::CompactWriter<>>::encode_to_writer(
+      user, writer));
   (void)writer.write({.length = 0, .type = TT::ArrayEnd, .context = 0});
   ASSERT_FALSE(writer.error().has_error());
   (void)writer.write({.length = 0, .type = TT::End, .context = 0});
@@ -128,9 +129,10 @@ struct IntegerArrayRecord {
 };
 
 template <class Row>
-using Rows = Elem<scan::array | decode::collect<scan::object | decode::to<Row>> |
-                      store::assign,
-                  encode::value>;
+using Rows =
+    Elem<scan::array | decode::detail::collect<scan::object | decode::to<Row>> |
+             store::assign,
+         encode::value>;
 
 struct EncodeFortyTwo {
   template <class Ctx>
@@ -199,7 +201,7 @@ TEST(EncodeJson, RecordIntegerArrayRetainsInvalidStringAndFailurePath) {
 
 TEST(EncodeJson, RecordArrayStillRunsCustomIntegerElementEncoder) {
   using Custom =
-      Elem<scan::scalar | decode::number<std::int32_t> | store::assign,
+      Elem<scan::scalar | decode::detail::number<std::int32_t> | store::assign,
            step<EncodeFortyTwo>>;
 
   struct Record {

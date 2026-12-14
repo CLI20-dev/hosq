@@ -19,8 +19,10 @@ TEST(JsonDomIndent, SpaceRunsAndTruncatedMembers) {
     for (bool borrow : {false, true}) {
       Dom doc;
       auto read = [&](std::string& input) -> Error {
-        return borrow ? parse<StrictReader>(doc, input.data(), input.size())
-                      : parse<StrictReader>(doc, std::string_view(input));
+        return borrow ? hosq::detail::parse_value<StrictReader>(
+                            doc, input.data(), input.size())
+                      : hosq::detail::parse_value<StrictReader>(
+                            doc, std::string_view(input));
       };
       auto prefix = "{\n  \"padding\":\"" + std::string(520, 'x') + "\"," + gap;
       auto input = prefix + "\t\r\n \"a\":" + gap + "[1," + gap + "2" + gap +

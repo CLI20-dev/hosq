@@ -22,8 +22,10 @@ TEST(JsonDomString, AdjacentEscapesAndUtf8AtBlockEnds) {
     for (bool borrow : {false, true}) {
       Dom doc;
       auto read = [&](std::string& input) -> Error {
-        return borrow ? parse<StrictReader>(doc, input.data(), input.size())
-                      : parse<StrictReader>(doc, std::string_view(input));
+        return borrow ? hosq::detail::parse_value<StrictReader>(
+                            doc, input.data(), input.size())
+                      : hosq::detail::parse_value<StrictReader>(
+                            doc, std::string_view(input));
       };
       auto input = R"({"s":")" + raw + "\"}";
       ASSERT_FALSE(read(input)) << n;
@@ -48,8 +50,10 @@ TEST(JsonDomLiteral, CompleteSpellingInRecordsAndAtEndOfInput) {
   const auto padding = R"(},")" + std::string(520, 'x') + R"(",)";
   for (bool borrow : {false, true}) {
     const auto read = [borrow](auto& doc, std::string& input) -> auto {
-      return borrow ? parse<NoJitReader>(doc, input.data(), input.size())
-                    : parse<NoJitReader>(doc, std::string_view(input));
+      return borrow ? hosq::detail::parse_value<NoJitReader>(doc, input.data(),
+                                                             input.size())
+                    : hosq::detail::parse_value<NoJitReader>(
+                          doc, std::string_view(input));
     };
     auto input = prefix + "false" + padding + "null]";
     Dom doc;

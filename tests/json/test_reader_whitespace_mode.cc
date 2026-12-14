@@ -119,21 +119,22 @@ void check_skip(std::string_view input) {
   EXPECT_EQ(state.pos, state.end);
 }
 
-using Number = hosq::Elem<hosq::scan::scalar | hosq::decode::number<int> |
-                              hosq::store::assign,
-                          hosq::noop_encoder>;
+using Number =
+    hosq::Elem<hosq::scan::scalar | hosq::decode::detail::number<int> |
+                   hosq::store::assign,
+               hosq::noop_encoder>;
 using Text = hosq::Elem<hosq::scan::scalar | hosq::decode::string_view |
                             hosq::store::assign,
                         hosq::noop_encoder>;
-using Boolean =
-    hosq::Elem<hosq::scan::scalar | hosq::decode::boolean | hosq::store::assign,
-               hosq::noop_encoder>;
-using Numbers =
-    hosq::Elem<hosq::scan::array |
-                   hosq::decode::collect<
-                       hosq::scan::scalar | hosq::decode::number<int>, 3> |
-                   hosq::store::assign,
-               hosq::noop_encoder>;
+using Boolean = hosq::Elem<hosq::scan::scalar | hosq::decode::detail::boolean |
+                               hosq::store::assign,
+                           hosq::noop_encoder>;
+using Numbers = hosq::Elem<
+    hosq::scan::array |
+        hosq::decode::detail::collect<
+            hosq::scan::scalar | hosq::decode::detail::number<int>, 3> |
+        hosq::store::assign,
+    hosq::noop_encoder>;
 
 struct Fields {
   hosq::Entry<hosq::Key<"number">, Number> number;
@@ -148,7 +149,7 @@ void check_typed_pipeline(std::string input) {
   input.append(8, '\0');
   Fields fields;
   const auto result =
-      hosq::decode_into<hosq::json::FastReader<128, Padding, Mode>>(
+      hosq::detail::decode_into<hosq::json::FastReader<128, Padding, Mode>>(
           fields, std::string_view{input.data(), length});
   ASSERT_TRUE(result.is_ok());
   EXPECT_EQ(*fields.number, 7);
@@ -298,7 +299,7 @@ TEST(ReaderWhitespaceMode,
   using Probe =
       hosq::Elem<hosq::step<ObserveConcreteReader> | hosq::store::assign,
                  hosq::noop_encoder>;
-  hosq::Decoder<hosq::json::FastReader<>> decoder;
+  hosq::detail::Decoder<hosq::json::FastReader<>> decoder;
   for (const auto& [input, expected] : {
            std::pair{"{}", WhitespaceMode::Compact},
            std::pair{"{ \"x\": 1}", WhitespaceMode::Compact},

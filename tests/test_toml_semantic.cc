@@ -24,7 +24,7 @@ struct TemporalDocument {
 template <class Value>
 auto decode_temporal(TemporalDocument<Value>& document, std::string_view text)
     -> Error {
-  return decode_document_into<toml::Reader<>>(
+  return hosq::detail::parse_value<toml::Reader<>>(
       document, std::string("value = ") + std::string(text));
 }
 
@@ -37,7 +37,8 @@ void expect_round_trip(std::string_view text, std::string_view canonical) {
   ASSERT_FALSE(dump(document, writer)) << writer.error().detail;
   EXPECT_EQ(output, std::string("\"value\" = ") + std::string(canonical) + '\n');
   TemporalDocument<Value> decoded;
-  ASSERT_TRUE(decode_document_into<toml::Reader<>>(decoded, output).is_ok());
+  ASSERT_TRUE(
+      hosq::detail::parse_value<toml::Reader<>>(decoded, output).is_ok());
   EXPECT_EQ(*decoded.value, *document.value);
 }
 
@@ -281,7 +282,7 @@ TEST(TomlSemantic, TypedIntegerArrayKeepsShuffledKeysAndNextToken) {
   };
 
   Doc doc;
-  ASSERT_TRUE(decode_document_into<toml::Reader<>>(
+  ASSERT_TRUE(hosq::detail::parse_value<toml::Reader<>>(
                   doc,
                   "enabled = true\narray = [ -2147483648, # min\n"
                   "0x12, 1_000, +4, 2147483647, ]\nlabel = 'ok'")
@@ -294,7 +295,7 @@ TEST(TomlSemantic, TypedIntegerArrayKeepsShuffledKeysAndNextToken) {
   EXPECT_EQ(*doc.label, "ok");
 
   Doc empty;
-  ASSERT_TRUE(decode_document_into<toml::Reader<>>(
+  ASSERT_TRUE(hosq::detail::parse_value<toml::Reader<>>(
                   empty, "enabled = false\narray = []\nlabel = 'empty'")
                   .is_ok());
 
@@ -332,7 +333,8 @@ template <class Row>
 struct FlatDocument {
   hosq::Default<"version", types::OwnedString> version{""};
   Entry<Key<"rows">,
-        Elem<scan::array | decode::collect<scan::object | decode::to<Row>> |
+        Elem<scan::array |
+                 decode::detail::collect<scan::object | decode::to<Row>> |
                  store::assign,
              encode::value>>
       rows;
@@ -351,10 +353,10 @@ struct ObserveInt {
   auto operator()(int value) const -> int { return value; }
 };
 
-using CustomId =
-    hosq::Entry<hosq::Key<"id">, Elem<scan::scalar | decode::number<int> |
-                                          step<ObserveInt> | store::assign,
-                                      encode::value>>;
+using CustomId = hosq::Entry<hosq::Key<"id">,
+                             Elem<scan::scalar | decode::detail::number<int> |
+                                      step<ObserveInt> | store::assign,
+                                  encode::value>>;
 static_assert(CanPrepareToml<PlainRows>);
 static_assert(!CanPrepareToml<FlatDocument<FlatRow<CustomId>>>);
 
@@ -378,8 +380,8 @@ TEST(TomlSemantic, FlatTableArrayStreamsWithoutIndexedEvents) {
   EXPECT_TRUE(state.events.empty());
 
   PlainRows fast, slow;
-  ASSERT_TRUE(decode_document_into<FlatReader>(fast, input).is_ok());
-  ASSERT_TRUE(decode_into<FlatReader>(slow, input).is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<FlatReader>(fast, input).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<FlatReader>(slow, input).is_ok());
   ASSERT_EQ(fast.rows->size(), 2U);
   ASSERT_EQ(fast.rows->size(), slow.rows->size());
   EXPECT_EQ(*fast.version, *slow.version);
@@ -408,8 +410,8 @@ TEST(TomlSemantic, FlatTableArrayFallsBackWithoutChangingErrorPrecedence) {
     EXPECT_FALSE(r.prepare_flat_document(state, input));
 
     PlainRows fast, slow;
-    const auto ef = decode_document_into<FlatReader>(fast, input);
-    const auto es = decode_into<FlatReader>(slow, input);
+    const auto ef = hosq::detail::parse_value<FlatReader>(fast, input);
+    const auto es = hosq::detail::decode_into<FlatReader>(slow, input);
     EXPECT_EQ(ef.code, es.code);
     EXPECT_EQ(ef.offset, es.offset);
     EXPECT_EQ(ef.detail, es.detail);
@@ -452,8 +454,8 @@ TEST(TomlSemantic, InlineRowsKeepExactIndexedTokenSpansAndRollback) {
   }
 
   PlainRows a, b;
-  ASSERT_TRUE(decode_document_into<FlatReader>(a, input).is_ok());
-  ASSERT_TRUE(decode_into<FlatReader>(b, input).is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<FlatReader>(a, input).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<FlatReader>(b, input).is_ok());
   EXPECT_EQ(*a.version, *b.version);
   ASSERT_EQ(a.rows->size(), 2U);
   ASSERT_EQ(b.rows->size(), a.rows->size());
@@ -491,8 +493,8 @@ TEST(TomlSemantic, MalformedInlineRowsReportSyntaxAndDocumentRemainsValid) {
     FlatDocument<InlineEffectRow> a, b;
     *a.version = *b.version = "old";
     InlineEffectRow::constructed = 0;
-    const auto actual = decode_document_into<FlatReader>(a, input);
-    const auto reference = decode_into<FlatReader>(b, input);
+    const auto actual = hosq::detail::parse_value<FlatReader>(a, input);
+    const auto reference = hosq::detail::decode_into<FlatReader>(b, input);
     EXPECT_FALSE(actual.is_ok());
     EXPECT_EQ(actual.code, reference.code);
     EXPECT_EQ(actual.offset, reference.offset);
@@ -504,16 +506,16 @@ TEST(TomlSemantic, MalformedInlineRowsReportSyntaxAndDocumentRemainsValid) {
   }
   FlatDocument<InlineEffectRow> a;
   InlineEffectRow::constructed = 0;
-  ASSERT_TRUE(
-      decode_document_into<FlatReader>(a, "version='new'\nrows=[{id=1},{id=2}]")
-          .is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<FlatReader>(
+                  a, "version='new'\nrows=[{id=1},{id=2}]")
+                  .is_ok());
   EXPECT_EQ(InlineEffectRow::constructed, 2U);
 }
 
 TEST(TomlSemantic, InlineRowsConstructEachValidRowOnce) {
   InlineEffectRow::constructed = 0;
   FlatDocument<InlineEffectRow> good;
-  ASSERT_TRUE(decode_document_into<FlatReader>(
+  ASSERT_TRUE(hosq::detail::parse_value<FlatReader>(
                   good, "version='v1'\nrows=[{id=7},{id=-2},]")
                   .is_ok());
   EXPECT_EQ(InlineEffectRow::constructed, 2U);
@@ -525,7 +527,7 @@ TEST(TomlSemantic, InlineRowsConstructEachValidRowOnce) {
 TEST(TomlSemantic, InlineRowsReadFullRangeAndRejectOverflow) {
   using Wide = FlatDocument<FlatRow<hosq::Field<"id", types::Int64>>>;
   Wide result;
-  ASSERT_TRUE(decode_document_into<FlatReader>(
+  ASSERT_TRUE(hosq::detail::parse_value<FlatReader>(
                   result,
                   "version='v1'\nrows=[{id=-9223372036854775808},"
                   "{id=+9223372036854775807}, {id=0x7f}]")
@@ -539,7 +541,7 @@ TEST(TomlSemantic, InlineRowsReadFullRangeAndRejectOverflow) {
         "rows=[{id=01}]"}) {
     SCOPED_TRACE(bad);
     Wide destination;
-    const auto error = decode_document_into<FlatReader>(destination, bad);
+    const auto error = hosq::detail::parse_value<FlatReader>(destination, bad);
     EXPECT_FALSE(error.is_ok());
     FlatReader reader;
     FlatReader::state_type state;
@@ -577,11 +579,11 @@ TEST(TomlSemantic, ColdContinuationEntersQuotedRowsAndDottedTableSuffix) {
     SCOPED_TRACE(input);
     InlineEffectRow::constructed = 0;
     Doc candidate;
-    const auto actual = decode_document_into<FlatReader>(candidate, input);
+    const auto actual = hosq::detail::parse_value<FlatReader>(candidate, input);
     ASSERT_TRUE(actual.is_ok()) << actual.detail;
     EXPECT_EQ(InlineEffectRow::constructed, 2U);
     Doc reference;
-    ASSERT_TRUE(decode_into<FlatReader>(reference, input).is_ok());
+    ASSERT_TRUE(hosq::detail::decode_into<FlatReader>(reference, input).is_ok());
     EXPECT_EQ(InlineEffectRow::constructed, 4U);
     EXPECT_EQ(*candidate.version, *reference.version);
     ASSERT_EQ(candidate.rows->size(), 2U);
@@ -603,7 +605,7 @@ struct StreamObserveOnce {
 
 TEST(TomlSemantic, ColdInlineContinuationDoesNotRepeatTypedMemberCallbacks) {
   using Id = hosq::Entry<hosq::Key<"id">,
-                         Elem<scan::scalar | decode::number<int> |
+                         Elem<scan::scalar | decode::detail::number<int> |
                                   step<StreamObserveOnce> | store::assign,
                               encode::value>>;
   using Row = FlatRow<Id>;
@@ -612,7 +614,7 @@ TEST(TomlSemantic, ColdInlineContinuationDoesNotRepeatTypedMemberCallbacks) {
       "version = 'v1'\nrows=[{id=3, label='normal'},"
       "{id=4, 'label'='tail'}]";
   StreamObserveOnce::calls = 0;
-  ASSERT_TRUE(decode_document_into<FlatReader>(doc, in).is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<FlatReader>(doc, in).is_ok());
   EXPECT_EQ(StreamObserveOnce::calls, 2U);
   ASSERT_EQ(doc.rows->size(), 2U);
   EXPECT_EQ(*doc.rows->at(0).id, 3);
@@ -658,8 +660,8 @@ TEST(TomlSemantic, OrdinaryApiStreamsOnlyMechanicallyEligibleSchemas) {
   EXPECT_TRUE(state.nodes.empty());
   EXPECT_TRUE(state.events.empty());
   PlainRows actual, reference;
-  ASSERT_TRUE(decode_document_into<FlatReader>(actual, mixed).is_ok());
-  ASSERT_TRUE(decode_into<FlatReader>(reference, mixed).is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<FlatReader>(actual, mixed).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<FlatReader>(reference, mixed).is_ok());
   ASSERT_EQ(actual.rows->size(), 2U);
   EXPECT_EQ(*actual.rows->at(0).id, 1);
   EXPECT_EQ(*actual.rows->at(1).label, "tail");
@@ -718,8 +720,8 @@ TEST(TomlSemantic, OrdinaryStreamKeyLookupKeepsExactIdentityAndDuplicates) {
         "version='foo'\nrows=[{id=1}]\n[version]\nextra=0"}) {
     SCOPED_TRACE(input);
     FlatDocument<Row> actual, reference;
-    const auto first = decode_document_into<FlatReader>(actual, input);
-    const auto second = decode_into<FlatReader>(reference, input);
+    const auto first = hosq::detail::parse_value<FlatReader>(actual, input);
+    const auto second = hosq::detail::decode_into<FlatReader>(reference, input);
     ASSERT_EQ(first.code, second.code);
     EXPECT_EQ(first.offset, second.offset);
     EXPECT_EQ(first.detail, second.detail);
@@ -773,8 +775,8 @@ TEST(TomlSemantic, OrdinaryTypedIntegerArrayHandlesFull32BitWidth) {
   constexpr std::string_view valid =
       "rows=[{id=0,values=[-2147483648, +2147483647, 1_000_000_000, 0x10, 0]}]";
   PlainRows actual, reference;
-  EXPECT_TRUE(decode_document_into<FlatReader>(actual, valid).is_ok());
-  EXPECT_TRUE(decode_into<FlatReader>(reference, valid).is_ok());
+  EXPECT_TRUE(hosq::detail::parse_value<FlatReader>(actual, valid).is_ok());
+  EXPECT_TRUE(hosq::detail::decode_into<FlatReader>(reference, valid).is_ok());
   ASSERT_EQ(actual.rows->size(), 1U);
   ASSERT_EQ(reference.rows->size(), 1U);
   EXPECT_EQ(*actual.rows->front().values, *reference.rows->front().values);
@@ -784,8 +786,8 @@ TEST(TomlSemantic, OrdinaryTypedIntegerArrayHandlesFull32BitWidth) {
         "rows=[{values=[2147483648]},{id=1,}]"}) {
     SCOPED_TRACE(invalid);
     PlainRows fast, indexed;
-    const auto first = decode_document_into<FlatReader>(fast, invalid);
-    const auto second = decode_into<FlatReader>(indexed, invalid);
+    const auto first = hosq::detail::parse_value<FlatReader>(fast, invalid);
+    const auto second = hosq::detail::decode_into<FlatReader>(indexed, invalid);
     EXPECT_FALSE(first.is_ok());
     EXPECT_EQ(first.code, second.code);
     EXPECT_EQ(first.offset, second.offset);
@@ -803,8 +805,8 @@ TEST(TomlSemantic, OrdinaryStreamKeepsNativeFailurePrecedence) {
         "[[parent.arr]]\n[[parent.arr]]\n[parent]\nnot_arr=1"}) {
     SCOPED_TRACE(input);
     WithEffects actual, reference;
-    const auto first = decode_document_into<FlatReader>(actual, input);
-    const auto second = decode_into<FlatReader>(reference, input);
+    const auto first = hosq::detail::parse_value<FlatReader>(actual, input);
+    const auto second = hosq::detail::decode_into<FlatReader>(reference, input);
     ASSERT_FALSE(first.is_ok());
     EXPECT_EQ(first.code, second.code);
     EXPECT_EQ(first.offset, second.offset);
@@ -836,8 +838,8 @@ TEST(TomlSemantic, FlatTableArraySemanticFailureRetainsExactDiagnostics) {
 
     PlainRows fast, slow;
     *fast.version = *slow.version = "old";
-    const auto ef = decode_document_into<FlatReader>(fast, input);
-    const auto es = decode_into<FlatReader>(slow, input);
+    const auto ef = hosq::detail::parse_value<FlatReader>(fast, input);
+    const auto es = hosq::detail::decode_into<FlatReader>(slow, input);
     EXPECT_FALSE(ef.is_ok());
     EXPECT_EQ(ef.code, es.code);
     EXPECT_EQ(ef.offset, es.offset);
@@ -917,7 +919,7 @@ TEST(TomlSemantic, SignedArrayWriterKeepsBytesAcrossStagingBoundaries) {
   ASSERT_FALSE(dump(source, limited));
   EXPECT_EQ(bounded, out);
   Document decoded;
-  ASSERT_TRUE(decode_document_into<toml::Reader<>>(decoded, out).is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<toml::Reader<>>(decoded, out).is_ok());
   EXPECT_EQ(*decoded.values, *source.values);
   EXPECT_EQ(*decoded.date, *source.date);
 }
@@ -933,11 +935,11 @@ TEST(TomlSemantic, TemporalArraysAndInlineTablesKeepWriterStructure) {
     Entry<Key<"nested">, Nested> nested;
   } document;
 
-  ASSERT_TRUE(
-      decode_document_into<toml::Reader<>>(document,
-                                           "dates = [2000-01-01, 2001-01-01]\n"
-                                           "nested = { value = 12:34:56.5 }\n")
-          .is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<toml::Reader<>>(
+                  document,
+                  "dates = [2000-01-01, 2001-01-01]\n"
+                  "nested = { value = 12:34:56.5 }\n")
+                  .is_ok());
   std::string output;
   toml::Writer writer(output);
   ASSERT_FALSE(dump(document, writer)) << writer.error().detail;
@@ -991,7 +993,7 @@ TEST(TomlSemantic, WideTablePreservesOrderAndRejectsDuplicates) {
     input += "k" + std::to_string(i) + " = " + std::to_string(i) + "\n";
   }
   types::Mapping<types::OwnedString, types::Int64> doc;
-  const auto err = decode_document_into<toml::Reader<>>(doc, input);
+  const auto err = hosq::detail::parse_value<toml::Reader<>>(doc, input);
   ASSERT_FALSE(err) << err.detail;
   ASSERT_EQ(doc.value().size(), 512U);
   EXPECT_EQ(doc.value().entries().front().first, "k0");
@@ -1001,7 +1003,7 @@ TEST(TomlSemantic, WideTablePreservesOrderAndRejectsDuplicates) {
 
   const std::string dup_input = input + "k0 = 999\n";
   types::Mapping<types::OwnedString, types::Int64> dup;
-  const auto dup_err = decode_document_into<toml::Reader<>>(dup, dup_input);
+  const auto dup_err = hosq::detail::parse_value<toml::Reader<>>(dup, dup_input);
   EXPECT_EQ(dup_err.code, ErrorCode::duplicate_member);
 }
 
@@ -1131,8 +1133,8 @@ line'''}])",
        }) {
     SCOPED_TRACE(text);
     Document streaming, indexed;
-    const auto fast = parse<toml::Reader<>>(streaming, text);
-    Decoder<toml::Reader<>> oracle;
+    const auto fast = hosq::detail::parse_value<toml::Reader<>>(streaming, text);
+    hosq::detail::Decoder<toml::Reader<>> oracle;
     const auto normal = oracle.decode(indexed, text);
     EXPECT_EQ(fast.code, normal.code);
     EXPECT_EQ(fast.offset, normal.offset);
@@ -1168,10 +1170,10 @@ TEST(TomlSemantic, TypedRowsDoNotReconstructThePrefixDuringColdContinuation) {
     };
     auto fast = make_document(), indexed = make_document();
     InlineEffectRow::constructed = 0;
-    const auto actual = parse<toml::Reader<>>(fast, text);
+    const auto actual = hosq::detail::parse_value<toml::Reader<>>(fast, text);
     const auto actual_count = InlineEffectRow::constructed;
     InlineEffectRow::constructed = 0;
-    Decoder<toml::Reader<>> reader;
+    hosq::detail::Decoder<toml::Reader<>> reader;
     const auto reference = reader.decode(indexed, text);
     EXPECT_EQ(actual.code, reference.code);
     EXPECT_EQ(actual.offset, reference.offset);
@@ -1253,8 +1255,8 @@ TEST(TomlSemantic, StreamedRealArraysPreserveNumericCategoryAndBinary64Bits) {
     const std::string wire =
         R"("rows" = [{"samples" = [)" + std::string(payload) + "]}]";
     Document fast, reference;
-    const auto got = parse<toml::Reader<>>(fast, wire);
-    Decoder<toml::Reader<>> decoder;
+    const auto got = hosq::detail::parse_value<toml::Reader<>>(fast, wire);
+    hosq::detail::Decoder<toml::Reader<>> decoder;
     const auto want = decoder.decode(reference, wire);
     ASSERT_EQ(got.code, want.code);
     EXPECT_EQ(got.detail, want.detail);

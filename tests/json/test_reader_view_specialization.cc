@@ -114,8 +114,9 @@ void compare_member(std::string_view text) {
   bool started = fast.next_token(a);
   ASSERT_EQ(started, plain.next_token(b));
   if (started) {
-    auto ae = Decoder<Fast>::decode_nested(x, fast, a);
-    auto be = Decoder<OrdinaryReader<P>>::decode_nested(y, plain, b);
+    auto ae = hosq::detail::Decoder<Fast>::decode_nested(x, fast, a);
+    auto be =
+        hosq::detail::Decoder<OrdinaryReader<P>>::decode_nested(y, plain, b);
     EXPECT_EQ(ae.code, be.code);
     EXPECT_EQ(ae.offset, be.offset);
     EXPECT_EQ(ae.detail, be.detail);
@@ -146,10 +147,10 @@ TEST(ReaderViewSpecialization, MemberValuesErrorsAndStateAtEveryPrefix) {
   for (auto v : {"0", "-0", "1.25", "1e309", "1e-999", "18446744073709551615",
                  "-9223372036854775809", "1xyz", "null", "true", "false",
                  "\"123\"", R"("1\u0032")", R"("a\"b")", "\"\"", "[]", "{}"}) {
-    all_padding<scan::scalar | decode::number<double>>(v);
-    all_padding<scan::scalar | decode::number<std::int64_t>>(v);
-    all_padding<scan::scalar | decode::number<std::uint64_t>>(v);
-    all_padding<scan::scalar | decode::boolean>(v);
+    all_padding<scan::scalar | decode::detail::number<double>>(v);
+    all_padding<scan::scalar | decode::detail::number<std::int64_t>>(v);
+    all_padding<scan::scalar | decode::detail::number<std::uint64_t>>(v);
+    all_padding<scan::scalar | decode::detail::boolean>(v);
     all_padding<scan::scalar | decode::string_view>(v);
   }
 }
@@ -167,7 +168,7 @@ struct Observer {
 TEST(ReaderViewSpecialization, GenericUserStepSeesOrdinaryTypeAndResolvedState) {
   using E = Elem<scan::scalar | step<Observer> | store::assign, noop_encoder>;
   E e;
-  EXPECT_TRUE(decode_into<json::FastReader<>>(e, "123").is_ok());
+  EXPECT_TRUE(hosq::detail::decode_into<json::FastReader<>>(e, "123").is_ok());
   EXPECT_EQ(e.value(), 19);
 }
 
@@ -195,7 +196,9 @@ TEST(ReaderViewSpecialization, MemberStringPreservesConstOverloadSelection) {
                  noop_encoder>;
   Record<V> e;
   OverloadedStore::const_calls = OverloadedStore::mutable_calls = 0;
-  EXPECT_TRUE(decode_into<json::FastReader<>>(e, R"({"id":"text"})").is_ok());
+  EXPECT_TRUE(
+      hosq::detail::decode_into<json::FastReader<>>(e, R"({"id":"text"})")
+          .is_ok());
   EXPECT_EQ(*e.id, "text");
   EXPECT_EQ(OverloadedStore::const_calls, 1);
   EXPECT_EQ(OverloadedStore::mutable_calls, 0);
@@ -214,30 +217,35 @@ struct CustomNumber : decode::detail::NumberImpl<double> {
 
 TEST(ReaderViewSpecialization, DerivedUserStepIsNotMistakenForBuiltinNumber) {
   using V =
-      Elem<scan::array | decode::collect<scan::scalar | step<CustomNumber>, 2> |
+      Elem<scan::array |
+               decode::detail::collect<scan::scalar | step<CustomNumber>, 2> |
                store::assign,
            noop_encoder>;
   V v;
   CustomNumber::calls = 0;
-  EXPECT_TRUE(decode_into<json::FastReader<>>(v, "[1,2]").is_ok());
+  EXPECT_TRUE(hosq::detail::decode_into<json::FastReader<>>(v, "[1,2]").is_ok());
   EXPECT_EQ(v.value(), (std::array<double, 2>{17, 17}));
   EXPECT_EQ(CustomNumber::calls, 2);
   using M =
       Elem<scan::scalar | step<CustomNumber> | store::assign, noop_encoder>;
   Record<M> member;
-  EXPECT_TRUE(decode_into<json::FastReader<>>(member, "{\"id\":123}").is_ok());
+  EXPECT_TRUE(
+      hosq::detail::decode_into<json::FastReader<>>(member, "{\"id\":123}")
+          .is_ok());
   EXPECT_EQ(*member.id, 17);
   EXPECT_EQ(CustomNumber::calls, 3);
 }
 
 TEST(ReaderViewSpecialization, CustomReaderNumberExtensionStillRuns) {
-  using V =
-      Elem<scan::scalar | decode::number<int> | store::assign, noop_encoder>;
+  using V = Elem<scan::scalar | decode::detail::number<int> | store::assign,
+                 noop_encoder>;
   V v;
-  EXPECT_TRUE(decode_into<CustomNumberReader>(v, "12").is_ok());
+  EXPECT_TRUE(hosq::detail::decode_into<CustomNumberReader>(v, "12").is_ok());
   EXPECT_EQ(v.value(), 77);
   Record<V> member;
-  EXPECT_TRUE(decode_into<CustomNumberReader>(member, "{\"id\":12}").is_ok());
+  EXPECT_TRUE(
+      hosq::detail::decode_into<CustomNumberReader>(member, "{\"id\":12}")
+          .is_ok());
   EXPECT_EQ(*member.id, 77);
 }
 
@@ -264,9 +272,9 @@ void guarded_members() {
       std::memcpy(begin, text.data(), n);
       std::memset(begin + n, 0, padding);
       std::string_view input(begin, n);
-      compare_member<scan::scalar | decode::boolean, P>(input);
+      compare_member<scan::scalar | decode::detail::boolean, P>(input);
       compare_member<scan::scalar | decode::string_view, P>(input);
-      compare_member<scan::scalar | decode::number<double>, P>(input);
+      compare_member<scan::scalar | decode::detail::number<double>, P>(input);
     }
   }
   EXPECT_EQ(munmap(memory, page * 2), 0);
@@ -305,7 +313,7 @@ namespace {
 
 TEST(ReaderViewSpecialization, CallabilityStillRejectsWrongInputTypes) {
   using Ctx = DecodeContext<int, json::FastReader<>>;
-  using Number = std::remove_cvref_t<decltype(decode::number<int>)>;
+  using Number = std::remove_cvref_t<decltype(decode::detail::number<int>)>;
   static_assert(
       Number::template callable_with_mutable_context<Ctx, ScalarView>());
   static_assert(
@@ -348,10 +356,10 @@ TEST(ReaderViewSpecialization, MemberPrefixFallbacksPreserveState) {
        {"{\"other\":1}", R"({"i\u0064":1})", "{ \"id\" : 1 }", "{\"id\" 1}",
         "{\"id\":}", "{\"id\":xyz}", R"({"id":"true"})", "{\"id\":falsex}",
         "{\"id\":1e9999}", R"({"id":"unterminated})"}) {
-    compare_member<scan::scalar | decode::number<double>,
+    compare_member<scan::scalar | decode::detail::number<double>,
                    json::InputPadding::none>(text);
-    compare_member<scan::scalar | decode::boolean, json::InputPadding::none>(
-        text);
+    compare_member<scan::scalar | decode::detail::boolean,
+                   json::InputPadding::none>(text);
     compare_member<scan::scalar | decode::string_view, json::InputPadding::none>(
         text);
   }
@@ -370,13 +378,16 @@ struct CountMemberTail {
 };
 
 TEST(ReaderViewSpecialization, FailedKeyNeverExecutesValueTail) {
-  using V = Elem<scan::scalar | decode::number<int> | step<CountMemberTail>,
-                 noop_encoder>;
+  using V =
+      Elem<scan::scalar | decode::detail::number<int> | step<CountMemberTail>,
+           noop_encoder>;
   Record<V> r;
   CountMemberTail::calls = 0;
-  EXPECT_FALSE(decode_into<json::FastReader<>>(r, "{\"other\":1}").is_ok());
+  EXPECT_FALSE(
+      hosq::detail::decode_into<json::FastReader<>>(r, "{\"other\":1}").is_ok());
   EXPECT_EQ(CountMemberTail::calls, 0);
-  EXPECT_TRUE(decode_into<json::FastReader<>>(r, "{\"id\":1}").is_ok());
+  EXPECT_TRUE(
+      hosq::detail::decode_into<json::FastReader<>>(r, "{\"id\":1}").is_ok());
   EXPECT_EQ(CountMemberTail::calls, 1);
 }
 
@@ -385,7 +396,8 @@ TEST(ReaderViewSpecialization, FailedKeyNeverExecutesValueTail) {
 namespace {
 
 TEST(ReaderViewSpecialization, MemberNumberIntoPreservesOutputOnFailure) {
-  using V = Elem<scan::scalar | decode::number_into<double>, noop_encoder>;
+  using V = Elem<scan::scalar | decode::detail::number<double> | store::assign,
+                 noop_encoder>;
   using Fast = json::FastReader<>;
   for (std::string_view input :
        {"{\"id\":1.25}", "{\"id\":1e9999}", "{\"id\":null}", R"({"id":"12"})",
@@ -399,8 +411,9 @@ TEST(ReaderViewSpecialization, MemberNumberIntoPreservesOutputOnFailure) {
     plain.reset(b, input);
     ASSERT_TRUE(fast.next_token(a));
     ASSERT_TRUE(plain.next_token(b));
-    auto ae = Decoder<Fast>::decode_nested(x, fast, a);
-    auto be = Decoder<OrdinaryReader<>>::decode_nested(y, plain, b);
+    auto ae = hosq::detail::Decoder<Fast>::decode_nested(x, fast, a);
+    auto be =
+        hosq::detail::Decoder<OrdinaryReader<>>::decode_nested(y, plain, b);
     EXPECT_EQ(ae.code, be.code);
     same_value(*x.id, *y.id);
     same_state(a, b);

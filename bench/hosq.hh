@@ -66,9 +66,10 @@ struct HosqCodec {
     return doc;
   }
 
-  static auto read(std::string_view wire) -> Doc {
-    Doc doc;
-    if (auto e = hosq::parse<R>(doc, wire)) {
+  static auto read(std::string_view wire) -> hosq::Document<Doc> {
+    hosq::Document<Doc> doc;
+    doc.assign(wire);
+    if (auto e = hosq::parse<R>(doc)) {
       std::cerr << e.detail << '\n';
       std::abort();
     }
@@ -78,6 +79,10 @@ struct HosqCodec {
   static auto make_buffer() -> std::string { return {}; }
 
   static auto bytes(const std::string& out) -> std::string_view { return out; }
+
+  static void write(const hosq::Document<Doc>& doc, std::string& out) {
+    write(*doc, out);
+  }
 
   static void write(const Doc& doc, std::string& out) {
     out.clear();

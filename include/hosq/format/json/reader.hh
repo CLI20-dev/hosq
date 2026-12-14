@@ -285,12 +285,12 @@ class FastReader
   // pointer as the token boundary. No preliminary scalar-length pass is needed.
   // Resolved tokens, invalid prefixes and escapes keep the original path so
   // error details, partial writes and cached token lengths remain unchanged.
-  template <class T, bool Into>
+  template <class T>
   HOSQ_ALWAYS_INLINE auto read_number_impl(const state_type& st, T& value) const
       -> bool;
 
  private:
-  template <class T, bool Into>
+  template <class T>
   HOSQ_COLD_NOINLINE auto read_number_fallback(const state_type& st,
                                                T& value) const -> bool;
 
@@ -908,30 +908,6 @@ struct DecodeNumber<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>
   template <class T, class Context>
   HOSQ_ALWAYS_INLINE auto operator()(const input_type&, const Context& ctx) const
       -> std::remove_cvref_t<T>;
-};
-
-template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-struct DecodeNumberInto<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>
-    : DecodeNumberIntoDefault<
-          json::FastReader<Depth, Padding, Mode, StorageMode, Jit>> {
-  using Reader = json::FastReader<Depth, Padding, Mode, StorageMode, Jit>;
-  using input_type = json::detail::ScalarInput<Reader>;
-  using DecodeNumberIntoDefault<Reader>::operator();
-
-  template <class T, StringLiteral Key, class Context>
-  HOSQ_COLD_NOINLINE auto decode_member_fallback(
-      json::detail::MemberInput<Reader, Key, true> input, Context& ctx) const
-      -> void;
-
-  template <class T, StringLiteral Key, class Context>
-  HOSQ_ALWAYS_INLINE auto operator()(
-      json::detail::MemberInput<Reader, Key, true> input, Context& ctx) const
-      -> void;
-
-  template <class T, class Context>
-  HOSQ_ALWAYS_INLINE auto operator()(const input_type&, const Context& ctx) const
-      -> void;
 };
 
 template <std::size_t Depth, json::InputPadding Padding,
@@ -2418,7 +2394,7 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_parse_typed_number(
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
           FrameStorage StorageMode, bool Jit>
-template <class T, bool Into>
+template <class T>
 HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
                                    Jit>::read_number_impl(const state_type& st,
                                                           T& value) const
@@ -2444,20 +2420,17 @@ HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
       }
     }
   }
-  return read_number_fallback<T, Into>(st, value);
+  return read_number_fallback<T>(st, value);
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
           FrameStorage StorageMode, bool Jit>
-template <class T, bool Into>
+template <class T>
 HOSQ_COLD_NOINLINE auto
 FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::read_number_fallback(
     const state_type& st, T& value) const -> bool {
   (void)ext::ScanScalar<FastReader>::resolved(*this, st);
-  if constexpr (Into)
-    ext::DecodeNumberIntoDefault<FastReader>::read(*this, st, value);
-  else
-    value = ext::DecodeNumberDefault<FastReader>::template read<T>(*this, st);
+  value = ext::DecodeNumberDefault<FastReader>::template read<T>(*this, st);
   return hosq::detail::reader_error(*this, st).is_ok();
 }
 
@@ -7716,42 +7689,6 @@ operator()(const input_type&, const Context& ctx) const
   std::remove_cvref_t<T> value{};
   ctx.reader().template read_number<T>(ctx.reader_state(), value);
   return value;
-}
-
-template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-template <class T, StringLiteral Key, class Context>
-HOSQ_COLD_NOINLINE auto
-DecodeNumberInto<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
-    decode_member_fallback(json::detail::MemberInput<Reader, Key, true> input,
-                           Context& ctx) const -> void {
-  using ScalarInputTag = json::detail::ScalarInput<Reader>;
-  ctx.reader().materialize_scalar_member(input.state(ctx));
-  (*this).template operator()<T>(ScalarInputTag{}, ctx);
-}
-
-template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-template <class T, StringLiteral Key, class Context>
-HOSQ_ALWAYS_INLINE auto
-DecodeNumberInto<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
-operator()(json::detail::MemberInput<Reader, Key, true> input,
-           Context& ctx) const -> void {
-  std::remove_cvref_t<T> value{};
-  if (ctx.reader().try_read_member_number(input.state(ctx), value)) [[likely]] {
-    ctx.value() = value;
-    return;
-  }
-  decode_member_fallback<T>(input, ctx);
-}
-
-template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-template <class T, class Context>
-HOSQ_ALWAYS_INLINE auto
-DecodeNumberInto<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
-operator()(const input_type&, const Context& ctx) const -> void {
-  ctx.reader().template read_number<T, true>(ctx.reader_state(), ctx.value());
 }
 
 template <std::size_t Depth, json::InputPadding Padding,

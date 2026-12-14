@@ -48,10 +48,14 @@ struct DecodeContext;
 template <class T, class W>
 struct EncodeContext;
 
+namespace detail {
+
 template <class R>
 class Decoder;
 
 template <class W>
 class Encoder;
+
+}  // namespace detail
 
 }  // namespace hosq

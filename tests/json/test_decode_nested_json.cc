@@ -15,7 +15,7 @@ using StringValue =
 
 template <class T>
 using NumberValue =
-    Elem<scan::scalar | decode::number<T> | store::assign, noop_encoder>;
+    Elem<scan::scalar | decode::detail::number<T> | store::assign, noop_encoder>;
 
 struct Address {
   Entry<Key<"city">, StringValue> city;
@@ -69,7 +69,7 @@ TYPED_TEST_SUITE(DecodeNestedJsonTest, test::RuntimeReaderTypes);
 TYPED_TEST(DecodeNestedJsonTest, DecodesNestedObjectValue) {
   auto user = User{};
 
-  const auto result = decode_into<TypeParam>(
+  const auto result = hosq::detail::decode_into<TypeParam>(
       user,
       R"({"id":7,"name":"Alice","address":{"city":"Tokyo","zip":100},"profile":{"display_name":"alice"}})"sv);
 
@@ -84,7 +84,7 @@ TYPED_TEST(DecodeNestedJsonTest, DecodesNestedObjectValue) {
 TYPED_TEST(DecodeNestedJsonTest, DecodesNestedFieldsInReverseOrder) {
   auto user = User{};
 
-  const auto result = decode_into<TypeParam>(
+  const auto result = hosq::detail::decode_into<TypeParam>(
       user,
       R"({"profile":{"display_name":"bob"},"address":{"zip":150,"city":"Osaka"},"name":"Bob","id":8})"sv);
 
@@ -99,7 +99,7 @@ TYPED_TEST(DecodeNestedJsonTest, DecodesNestedFieldsInReverseOrder) {
 TYPED_TEST(DecodeNestedJsonTest, DecodesMultipleNestedObjectLevels) {
   auto company = Company{};
 
-  const auto result = decode_into<TypeParam>(
+  const auto result = hosq::detail::decode_into<TypeParam>(
       company,
       R"({"name":"Acme","owner":{"id":1,"name":"Carol","address":{"city":"Kyoto","zip":600},"profile":{"display_name":"ceo"}}})"sv);
 
@@ -115,7 +115,7 @@ TYPED_TEST(DecodeNestedJsonTest, DecodesMultipleNestedObjectLevels) {
 TYPED_TEST(DecodeNestedJsonTest, RejectsUnknownNestedField) {
   auto envelope = AddressEnvelope{};
 
-  const auto result = decode_into<TypeParam>(
+  const auto result = hosq::detail::decode_into<TypeParam>(
       envelope, R"({"address":{"city":"Tokyo","extra":1,"zip":100}})"sv);
 
   ASSERT_FALSE(result.is_ok());
@@ -125,7 +125,7 @@ TYPED_TEST(DecodeNestedJsonTest, RejectsUnknownNestedField) {
 TYPED_TEST(DecodeNestedJsonTest, NestedObjectTypeMismatch) {
   auto user = User{};
 
-  const auto result = decode_into<TypeParam>(
+  const auto result = hosq::detail::decode_into<TypeParam>(
       user,
       R"({"id":7,"name":"Alice","address":true,"profile":{"display_name":"alice"}})"sv);
 
@@ -136,7 +136,7 @@ TYPED_TEST(DecodeNestedJsonTest, NestedObjectTypeMismatch) {
 TYPED_TEST(DecodeNestedJsonTest, SkipIgnoresUnknownScalarObjectAndArrayValues) {
   auto user = UserWithSkip{};
 
-  const auto result = decode_into<TypeParam>(
+  const auto result = hosq::detail::decode_into<TypeParam>(
       user,
       R"({"ignored_scalar":1,"name":"Alice","ignored_object":{"a":[1,2,3]},"id":7,"ignored_array":[{"x":1},2,3]})"sv);
 

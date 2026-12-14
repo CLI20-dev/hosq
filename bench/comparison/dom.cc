@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "compact_input.hh"
+#include "hosq/document.hh"
 #include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
 #include "hosq/types.hh"
@@ -39,13 +40,11 @@ const auto queries = [] {
 }();
 
 struct HosqDom {
-  hosq::Dom dom;
+  hosq::Document<> dom;
 
   HosqDom() {
-    hosq::Elem<hosq::decode::dom | hosq::store::assign, hosq::encode::dom> elem;
-    if (hosq::decode_document_into<hosq::json::FastReader<>>(elem, input))
-      std::abort();
-    dom = std::move(elem.value());
+    dom.assign(input);
+    if (hosq::parse<hosq::json::Reader<>>(dom)) std::abort();
   }
 
   auto lookup(std::string_view path) const -> hosq::DomView {
@@ -54,7 +53,7 @@ struct HosqDom {
     std::size_t row{};
     const auto [suffix, ec] = std::from_chars(path.data() + 1, end, row);
     if (ec != std::errc{} || suffix == end || *suffix != '/') return {};
-    return dom[row]["payload"]["count"];
+    return (*dom)[row]["payload"]["count"];
   }
 
   auto contains(std::string_view path) const -> bool {

@@ -89,10 +89,12 @@ struct LegacySimpleReader : hosq::json::SimpleReader {
 TEST(ReaderDispatch, DecoderAcceptsLegacyReaderWithoutTemplateAPI) {
   using namespace hosq;
   using Values =
-      Elem<scan::array | decode::each<scan::scalar | decode::number_into<int>>,
+      Elem<scan::array |
+               decode::detail::each<scan::scalar | decode::detail::number<int> |
+                                    store::assign>,
            noop_encoder>;
   Values values;
-  auto error = decode_into<LegacySimpleReader>(values, "[1,2,3]");
+  auto error = hosq::detail::decode_into<LegacySimpleReader>(values, "[1,2,3]");
   ASSERT_TRUE(error.is_ok());
   EXPECT_EQ(values.storage(), (std::vector<int>{1, 2, 3}));
 }

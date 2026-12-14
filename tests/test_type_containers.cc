@@ -28,7 +28,7 @@ using EC = ErrorCode;
 
 template <class R, class E>
 auto read(E& value, std::string_view input) -> Error {
-  Decoder<R> decoder;
+  hosq::detail::Decoder<R> decoder;
   return decoder.decode(value, input);
 }
 
@@ -67,8 +67,8 @@ static_assert(
                  MappingValue<std::string, int>>);
 
 using Pair = t::Array<t::Int32, 2>;
-using Reserved = t::Array<t::Float64, t::reserve<16>>;
-using Short = t::Array<t::Int32, t::inline_capacity<2>>;
+using Reserved = t::Vector<t::Float64, t::reserve<16>>;
+using Short = t::Vector<t::Int32, t::inline_capacity<2>>;
 static_assert(std::same_as<Pair::storage_type, std::array<std::int32_t, 2>>);
 static_assert(std::same_as<Reserved::storage_type, std::vector<double>>);
 static_assert(std::same_as<Short::storage_type, SmallVector<std::int32_t, 2>>);
@@ -191,7 +191,7 @@ TEST(TypeContainers, NumericRecordRowsCommitOnlyCompleteArrays) {
 }
 
 TEST(TypeContainers, InlineArraysOwnNestedValues) {
-  t::Array<t::Array<t::OwnedString, t::inline_capacity<1>>, 2> a;
+  t::Array<t::Vector<t::OwnedString, t::inline_capacity<1>>, 2> a;
   ASSERT_TRUE(read<json::Reader<>>(a, R"([["a","b"],[]])").is_ok());
   auto b = a.value();
   a.value()[0].clear();
@@ -200,7 +200,7 @@ TEST(TypeContainers, InlineArraysOwnNestedValues) {
   b[0].pop_back();
   b[0].push_back("c");
   EXPECT_EQ(b[0][1], "c");
-  t::Array<t::Bool, t::inline_capacity<0>> flags;
+  t::Vector<t::Bool, t::inline_capacity<0>> flags;
   ASSERT_TRUE(read<json::Reader<>>(flags, "[true,false]").is_ok());
   EXPECT_TRUE(flags.value()[0]);
   EXPECT_FALSE(flags.value()[1]);
@@ -224,7 +224,7 @@ TEST(TypeContainers, DirectNumericArraysPreserveValuesAndErrors) {
     }
     auto src = R"({"values":[)" + values + R"(],"ids":[)" + ids + "]}";
     Input doc;
-    ASSERT_FALSE(parse<json::Reader<>>(doc, src));
+    ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, src));
     ASSERT_EQ(doc.ids->size(), static_cast<std::size_t>(n));
     ASSERT_EQ(doc.values->size(), static_cast<std::size_t>(n));
     for (int i = 0; i < n; ++i) {
@@ -236,7 +236,7 @@ TEST(TypeContainers, DirectNumericArraysPreserveValuesAndErrors) {
        {R"({"values":[0,1,2,],"ids":[]})", R"({"values":[1e],"ids":[]})",
         R"({"values":[],"ids":[1,02]})", R"({"values":[],"ids":[1,2)"}) {
     Input doc;
-    EXPECT_TRUE(parse<json::Reader<>>(doc, src));
+    EXPECT_TRUE(hosq::detail::parse_value<json::Reader<>>(doc, src));
   }
 }
 
@@ -316,28 +316,32 @@ TEST(TypeContainers, JsonStringMappingKeepsInputPairsUnlessReaderChecksKeys) {
   for (auto input : {R"({"messages":{"a":"1","b":"2","a":"3"}})",
                      R"({"messages":{"a":"1","b":"2","\u0061":"3"}})"}) {
     Doc doc;
-    ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+    ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, input));
     EXPECT_EQ(doc.messages->entries(),
               (std::vector<std::pair<std::string, std::string>>{
                   {"a", "1"}, {"b", "2"}, {"a", "3"}}));
     EXPECT_EQ(write<json::Writer<>>(doc),
               R"({"messages":{"a":"1","b":"2","a":"3"}})");
     Doc checked;
-    EXPECT_EQ(parse<Checked>(checked, input).code, EC::duplicate_member);
+    EXPECT_EQ(hosq::detail::parse_value<Checked>(checked, input).code,
+              EC::duplicate_member);
   }
   Messages root;
-  ASSERT_FALSE(parse<json::Reader<>>(root, R"({"a":"1","a":"2"})"));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<json::Reader<>>(root, R"({"a":"1","a":"2"})"));
   EXPECT_EQ(write<json::Writer<>>(root), R"({"a":"1","a":"2"})");
   Doc repeated;
-  EXPECT_EQ(
-      parse<json::Reader<>>(repeated, R"({"messages":{},"messages":{}})").code,
-      EC::duplicate_member);
+  EXPECT_EQ(hosq::detail::parse_value<json::Reader<>>(
+                repeated, R"({"messages":{},"messages":{}})")
+                .code,
+            EC::duplicate_member);
 }
 
 TEST(TypeContainers, RepeatedKeysDoNotSkipValidationOfLaterValues) {
   using Strings = t::Mapping<t::OwnedString, t::OwnedString>;
   Strings values;
-  auto err = parse<json::Reader<>>(values, R"({"a":"ok","a":"bad\q"})");
+  auto err = hosq::detail::parse_value<json::Reader<>>(
+      values, R"({"a":"ok","a":"bad\q"})");
   EXPECT_EQ(err.code, EC::invalid_escape);
   EXPECT_EQ(err.path, (ErrorPath{PathSegment::key("a", 1)}));
 }
@@ -354,12 +358,12 @@ TEST(TypeContainers, TomlInlineTablesKeepFormatLevelUniqueness) {
       text += "k" + std::to_string(i) + " = \"a\"";
     }
     Doc valid;
-    ASSERT_FALSE(parse<toml::Reader<>>(valid, text + "}"));
+    ASSERT_FALSE(hosq::detail::parse_value<toml::Reader<>>(valid, text + "}"));
     ASSERT_EQ(valid.messages->size(), static_cast<std::size_t>(n));
     std::string output;
     ASSERT_FALSE(dump<toml::Writer<>>(valid, output));
     Doc invalid;
-    EXPECT_EQ(parse<toml::Reader<>>(
+    EXPECT_EQ(hosq::detail::parse_value<toml::Reader<>>(
                   invalid, text + ", k" + std::to_string(n) + " = \"b\"}")
                   .code,
               EC::duplicate_member);

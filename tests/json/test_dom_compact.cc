@@ -19,8 +19,10 @@ TEST(JsonDomCompact, DirectAndBorrowedStorage) {
     std::string input =
         R"({"a":[-0.0000000000000000,1.2345678901234567,18446744073709551615],"b":"a\nb","c":""})";
     Dom doc;
-    ASSERT_FALSE(borrow ? parse<Reader>(doc, input.data(), input.size())
-                        : parse<Reader>(doc, std::string_view(input)));
+    ASSERT_FALSE(
+        borrow
+            ? hosq::detail::parse_value<Reader>(doc, input.data(), input.size())
+            : hosq::detail::parse_value<Reader>(doc, std::string_view(input)));
     auto copy = doc;
     auto moved = std::move(doc);
     moved.compact();
@@ -44,7 +46,7 @@ TEST(JsonDomCompact, EditsAndDetachedNodes) {
   const std::string_view input =
       R"({"x":[{"k":"gone"}],"y":["keep","drop"],"z":["wipe"]})";
   for (int pass = 0; pass < 2; ++pass) {
-    ASSERT_FALSE(parse<Reader>(doc, input));
+    ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, input));
     if (pass) doc.compact();
     doc["x"] = 42;
     doc.compact();
@@ -76,7 +78,7 @@ TEST(JsonDomCompact, ResetDiscardsRootAndReusesOwnedStorage) {
   for (const auto length : {16, 6000}) {
     const std::string text(length, 'x');
     const auto input = R"({"key":")" + text + R"(","array":[1,2]})";
-    ASSERT_FALSE(parse<Reader>(doc, input));
+    ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, input));
     const auto* nodes = Access::nodes(doc.view()).data();
     const auto* bytes = Access::arena(doc.view()).data();
     const auto capacity = doc.node_capacity();
@@ -87,7 +89,7 @@ TEST(JsonDomCompact, ResetDiscardsRootAndReusesOwnedStorage) {
     EXPECT_TRUE(doc.empty());
     EXPECT_EQ(doc.node_capacity(), capacity);
     doc.reset();
-    ASSERT_FALSE(parse<Reader>(doc, input));
+    ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, input));
     EXPECT_EQ(doc, copy);
     if constexpr (detail::use_fast_paths) {
       EXPECT_EQ(Access::nodes(doc.view()).data(), nodes);
@@ -102,7 +104,8 @@ TEST(JsonDomCompact, ResetEndsBorrowAndKeepsGrownNodes) {
   std::string input = R"({"items":[0)";
   for (int i = 0; i < 80; ++i) input += ",1";
   input += R"(],"k":"a\nb"})";
-  ASSERT_FALSE(parse<Reader>(doc, input.data(), input.size()));
+  ASSERT_FALSE(
+      hosq::detail::parse_value<Reader>(doc, input.data(), input.size()));
   const auto* nodes = Access::nodes(doc.view()).data();
   const auto capacity = doc.node_capacity();
   EXPECT_GT(capacity, 16u);
@@ -110,19 +113,19 @@ TEST(JsonDomCompact, ResetEndsBorrowAndKeepsGrownNodes) {
   input.assign(input.size(), '#');
   EXPECT_TRUE(Access::storage(doc).wire.external.empty());
   EXPECT_FALSE(Access::storage(doc).wire.restore);
-  ASSERT_FALSE(parse<Reader>(doc, R"({"key":"a\tb"})"));
+  ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, R"({"key":"a\tb"})"));
   EXPECT_EQ(doc.view()["key"], "a\tb");
   if constexpr (detail::use_fast_paths)
     EXPECT_EQ(Access::nodes(doc.view()).data(), nodes);
   const auto* owned_nodes = Access::nodes(doc.view()).data();
   doc.reset();
   std::string next = R"(["a\nb",3])";
-  ASSERT_FALSE(parse<Reader>(doc, next.data(), next.size()));
+  ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, next.data(), next.size()));
   EXPECT_EQ(doc.view()[0], "a\nb");
   EXPECT_EQ(Access::nodes(doc.view()).data(), owned_nodes);
   doc.compact();
   doc.reset();
-  ASSERT_FALSE(parse<Reader>(doc, "true"));
+  ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, "true"));
   EXPECT_EQ(doc.view(), true);
 }
 
@@ -130,11 +133,13 @@ TEST(JsonDomCompact, ResetOptsOutOfPreservingThePreviousValue) {
   using Strict = json::Reader<json::enable<json::check_duplication>>;
   for (bool borrow : {false, true}) {
     Dom doc{64};
-    ASSERT_FALSE(parse<Reader>(doc, R"({"old":1})"));
+    ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, R"({"old":1})"));
     for (std::string bad : {R"({"a":0,"\u0061":2})", R"({"x":[1,]})"}) {
       auto decode = [&]() -> Error {
-        return borrow ? parse<Strict>(doc, bad.data(), bad.size())
-                      : parse<Strict>(doc, std::string_view(bad));
+        return borrow ? hosq::detail::parse_value<Strict>(doc, bad.data(),
+                                                          bad.size())
+                      : hosq::detail::parse_value<Strict>(doc,
+                                                          std::string_view(bad));
       };
       const auto before = decode();
       ASSERT_TRUE(before);
@@ -149,7 +154,7 @@ TEST(JsonDomCompact, ResetOptsOutOfPreservingThePreviousValue) {
       EXPECT_EQ(after.path, before.path);
       EXPECT_TRUE(doc.empty());
       EXPECT_EQ(doc.node_capacity(), capacity);
-      ASSERT_FALSE(parse<Reader>(doc, R"({"old":1})"));
+      ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, R"({"old":1})"));
     }
   }
 }

@@ -19,8 +19,11 @@ int main() {
 }
 ```
 
-Use `hosq::Document<>` for `hosq::Document<hosq::Dom>`. After parsing,
-`doc->view()` gives access to the DOM. Existing field types retain their
+Use `hosq::Document<>` for `hosq::Document<hosq::Dom>`. Use
+`hosq::Document<> doc(128);` to reserve space for 128 nodes, counting object
+keys and containers. The reservation can grow. `doc.view()` returns an empty
+view before parsing or after reset. Views of a published DOM stay valid when
+ownership moves to another document. Existing field types retain their
 conversion rules. The default string and dynamic array now expose views.
 
 ## Migrating typed schemas
@@ -31,53 +34,55 @@ conversion rules. The default string and dynamic array now expose views.
 | `types::Array<E>` | `std::span<const E::storage_type>` | Contiguous elements in the document |
 | `types::OwnedString` | `std::string` | Independent |
 | `types::Vector<E>` | `std::vector<E::storage_type>` | Owns the sequence |
+| `types::Array<E, N>` | `std::array<E::storage_type, N>` | Exactly N elements |
+| `types::Vector<E, types::reserve<N>>` | Vector with an initial reservation | Owns the sequence |
+| `types::Vector<E, types::inline_capacity<N>>` | Small vector | Owns the sequence |
+| `types::Dom` | Mutable DOM field | Independent subtree |
 
-Keep a copy of `doc` or `auto user = doc.share()` when retaining a result.
-A subsequent successful parse replaces the published value. Copying a view or
-a struct containing one does not pin the old result. A default value or a
-manually assigned view still requires its own backing storage.
+A vector owns its elements. Those elements may still contain views. To take
+a whole value out of the document use owning fields throughout, or explicitly
+copy the data you need. A copied `hosq::Dom` is independent. Moving out a DOM
+can preserve references to the wire. Compact the DOM before moving it out
+if its backing bytes will disappear.
 
-Use the owning types recursively with standalone `parse<R>(value, input)`,
-DOM subtree conversion and CLI decoding. Decoding a view without document
-storage reports `invalid_state`. Existing integer extents, `reserve<N>` and
-`inline_capacity<N>` keep their explicit array storage policies.
+## Ownership and reuse
 
-JSON can reference plain text directly. Escapes are resolved before the
-view is published. Reader scratch and decoded text are retained or copied
-when required. Numeric arrays require typed storage. The JSON reader can
-place short sequences in a document arena and retain a growable buffer
-for longer sequences. This API does not promise zero allocations.
+An ordinary document has a single owner. Moving the document transfers its
+state without relocating decoded views. If multiple owners are needed, use
+`std::shared_ptr<hosq::Document<T>>` and synchronize access, including lazy
+string reads. The result is mutable. A manually assigned string view or span
+still depends on its own backing storage.
 
-## Input and lifetime
+* `assign(std::string_view)` copies bytes. Passing an rvalue string permits
+  storage transfer. `read(path)` and `read(stream)` prepare bytes with the same
+  64-byte zero padding, excluded from the logical input length.
+* `prepared()` reports pending input. Preparing another input or failing
+  to read a file leaves the published result intact. An I/O error cancels
+  the pending input.
+* `parse<R>(doc)` consumes one prepared input. It discards the previous result
+  and invalidates its views even on failure. On error the document is empty.
+  `if (doc)` tests for a result. Dereference only after success.
+* `reset()` drops the input, result and any borrow. It allows reuse of input
+  capacity and dynamic DOM nodes. Typed fields may allocate again.
 
-- `doc.read(path)` reads a regular file in binary mode. `doc.read(stream)` reads
-  from the current position to EOF. Both return a `std::error_code`.
-- `doc.assign(view)` copies bytes. `doc.assign(std::move(text))` transfers a
-  `std::string`. If its capacity is insufficient, appending the padding can
-  relocate the input. Do not retain pointers into the transferred string.
-- Each successful preparation supplies 64 zero bytes outside the logical
-  input. JSON can read the padded tail directly. Embedded zeros are input,
-  so trailing garbage and truncated values still fail.
-- `doc.prepared()` indicates pending input. Parsing consumes it once. A failed
-  read clears pending input. A failed read or parse preserves the last
-  successful result. Check the error before using the result.
-- `bool(doc)` indicates a published result. Only then use `*doc` or `doc->`.
-  Copying a document shares its published state and copies pending bytes.
-  Moving transfers both. `doc.share()` returns a `std::shared_ptr<const T>`
-  that keeps the value and its backing bytes alive across later parses.
-  A view or a copy of a struct containing views cannot do this on its own.
-- A shared JSON DOM can decode escapes on first access, including through a
-  const view. Do not access the same state concurrently. The document and
-  parser may allocate memory for the published state and DOM nodes.
+## Other inputs
 
-## JSON DOM scanning
+For in-situ JSON use `Document<>` and `doc.borrow(buffer.data(), buffer.size())`.
+Keep the exact writable range stable and exclusive through the last use or
+reset. Caller padding is unnecessary. In-place string decoding can change bytes.
+For fixed storage use `Document<StaticDom<N>>` with `json::ZeroAllocReader<Depth>`.
+It accepts only borrowed input and holds the nodes inline. It cannot be moved.
 
-On little-endian ARM64 with C++23 string overwrite support, the default JSON
-reader can index quotes, escapes and control bytes while checking UTF-8.
-For prepared input it reuses a stack bitmap covering 8 KiB at a time. Small
-inputs and inputs above the full-index budget use other string scanners.
-The ordinary copying DOM overload can still build its bitmap during the copy.
+Project a DOM into a schema by snapshotting a subtree. The original document
+may be destroyed after `assign`.
 
-The raw mutable-buffer DOM overload still accepts unpadded memory and retains
-its bounded parser. Use that overload when the caller manages the lifetime
-and cannot transfer ownership.
+```cpp
+hosq::Document<User> user;
+user.assign(tree->view()["user"]);
+auto error = hosq::parse<hosq::DomReader>(user);
+```
+
+For command-line input, prepare bytes with `doc.assign(hosq::cli::from_argv(argc, argv))`
+and use `hosq::parse<hosq::cli::Reader>(doc)`. The reader infers the schema from
+the document. Binary formats can use the same string input with explicit byte
+lengths, including embedded zeroes.

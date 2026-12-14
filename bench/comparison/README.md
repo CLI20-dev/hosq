@@ -87,12 +87,9 @@ Other cases isolate the costs of DOM construction and pointer resolution:
   across the array, and destruction.
 
 Input generation and pointer-string construction are outside the timed loops.
-The HOSQ DOMs copy the input and validate it, including duplicate-key
-detection. GenericDom indexes each container's direct children during
-construction. DeferredDom follows subtree links and sparse array checkpoints
-on a preorder tape and compares object names in the source on demand. yyjson
-uses its default allocator and read flags 0, builds an immutable DOM, and
-accepts duplicate object keys.
+The HOSQ case constructs a fresh `Document<>`, copies the bytes with
+`assign` and parses the full DOM. The default JSON reader preserves duplicate
+members. yyjson uses its default allocator and read flags 0.
 
 ## Full DOM stress comparison
 
@@ -111,7 +108,7 @@ build/comparison/hosq_bench_writer --benchmark_repetitions=5 --benchmark_min_tim
 ```
 
 The writer measures time from an in-memory representation to a complete compact
-JSON buffer. Both HOSQ revisions use `Encoder::encode` on typed values and yyjson uses
+JSON buffer. Both HOSQ revisions use `hosq::dump` on typed values and yyjson uses
 `yyjson_write` with flags 0 on a prebuilt immutable DOM. Both results must
 match the independent JSON fixture byte for byte before timing. Parsing and
 input construction are outside the timer. Each iteration allocates a fresh

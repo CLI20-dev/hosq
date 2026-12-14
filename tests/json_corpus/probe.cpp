@@ -19,8 +19,7 @@ using StrictReader =
 template <class Element>
 auto encode_array(std::string_view input) -> std::optional<std::string> {
   hosq::types::Vector<Element> array;
-  if (hosq::decode_document_into<StrictReader>(array, input))
-    return std::nullopt;
+  if (hosq::detail::parse_value<StrictReader>(array, input)) return std::nullopt;
   std::string output;
   hosq::json::CompactWriter writer(output);
   if (auto error = hosq::dump(array, writer))
@@ -40,7 +39,7 @@ auto main(int argc, char** argv) -> int {
     }
     const std::string input{std::istreambuf_iterator<char>(file), {}};
     hosq::Elem<hosq::decode::dom | hosq::store::assign, hosq::encode::dom> dom;
-    const auto a = hosq::decode_document_into<StrictReader>(dom, input);
+    const auto a = hosq::detail::parse_value<StrictReader>(dom, input);
     const auto name = path.filename().string();
     std::cout << name << '\t' << hosq::to_string(a.code) << '\t';
     if (a.is_ok() && name.starts_with("y_")) {

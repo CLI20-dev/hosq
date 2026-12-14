@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "hosq/document.hh"
 #include "hosq/hosq.hh"
 
 // This workload also builds against revisions predating the format directory.
@@ -57,11 +58,9 @@ struct Row {
   hosq::Entry<hosq::Key<"ok">, Scalar<hosq::decode::typed_boolean>> ok;
 };
 
-using Records = hosq::Elem<
-    hosq::scan::array |
-        hosq::decode::collect<hosq::scan::object | hosq::decode::to<Row>> |
-        hosq::store::assign,
-    hosq::encode::value>;
+using Records = hosq::types::Vector<
+    hosq::Elem<hosq::scan::object | hosq::decode::to<Row> | hosq::store::assign,
+               hosq::encode::value>>;
 
 enum class Names { plain, escaped, mixed };
 
@@ -110,8 +109,7 @@ template <class Document>
 auto encode_document(const Document& records) -> std::string {
   std::string output;
   hosq::json::CompactWriter writer{output};
-  hosq::Encoder<decltype(writer)> encoder(writer);
-  if (!encoder.encode(records)) std::abort();
+  if (hosq::dump(records, writer)) std::abort();
   return output;
 }
 
@@ -135,9 +133,9 @@ auto measure_output(benchmark::State& state, std::size_t size, Encode encode)
 
 template <class Document>
 auto register_case(std::string_view label, const std::string& input) -> bool {
-  auto records = std::make_shared<Document>();
-  if (hosq::decode_document_into<hosq::json::FastReader<>>(*records, input))
-    return false;
+  auto records = std::make_shared<hosq::Document<Document>>();
+  records->assign(input);
+  if (hosq::parse<hosq::json::Reader<>>(*records)) return false;
   std::shared_ptr<yyjson_doc> doc(yyjson_read(input.data(), input.size(), 0),
                                   yyjson_doc_free);
   if (!doc) return false;
@@ -145,13 +143,13 @@ auto register_case(std::string_view label, const std::string& input) -> bool {
   std::unique_ptr<char, decltype(&std::free)> expected(
       yyjson_write(doc.get(), 0, &size), std::free);
   if (!expected || std::string_view(expected.get(), size) != input ||
-      encode_document(*records) != input)
+      encode_document(**records) != input)
     return false;
   const std::string prefix = "encode/" + std::string(label);
   benchmark::RegisterBenchmark(
       (prefix + "/CompactWriter").c_str(),
       [records, size](benchmark::State& state) {
-        measure_output(state, size, [&] { return encode_document(*records); });
+        measure_output(state, size, [&] { return encode_document(**records); });
       });
   benchmark::RegisterBenchmark(
       (prefix + "/yyjson").c_str(), [doc, size](benchmark::State& state) {

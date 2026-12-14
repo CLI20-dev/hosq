@@ -60,7 +60,7 @@ using Value = Root;
 template <class R>
 void check_nested() {
   Value value;
-  Decoder<R> decoder;
+  hosq::detail::Decoder<R> decoder;
   const auto ok = decoder.decode_document(
       value, R"({"items":[{"a":{"count":1}},{"a\u002fb~c":{"count":2}}]})");
   ASSERT_TRUE(ok.is_ok()) << ok.detail;
@@ -136,9 +136,9 @@ static_assert(ReaderConcept<CustomReader>);
 
 TEST(ErrorPath, OriginalCustomReaderProtocolNeedsNoChanges) {
   struct CustomLeaf {
-    Entry<Key<"count">,
-          Elem<scan::scalar | decode::number<std::int8_t> | store::assign,
-               noop_encoder>>
+    Entry<Key<"count">, Elem<scan::scalar | decode::detail::number<std::int8_t> |
+                                 store::assign,
+                             noop_encoder>>
         count;
   };
 
@@ -146,8 +146,8 @@ TEST(ErrorPath, OriginalCustomReaderProtocolNeedsNoChanges) {
     Entry<Key<"items">, t::Vector<Object<CustomLeaf>>> items;
   } value;
 
-  const auto error =
-      decode_into<CustomReader>(value, R"({"items":[{"count":128}]})");
+  const auto error = hosq::detail::decode_into<CustomReader>(
+      value, R"({"items":[{"count":128}]})");
   EXPECT_EQ(error.code, EC::out_of_range);
   EXPECT_EQ(error.path, (ErrorPath{P::key_at(0), P::element(0), P::key_at(0)}));
 }
@@ -249,7 +249,7 @@ TEST(ErrorPath, InheritedWritersHonorIndividualPublicErrorOverrides) {
 template <class R>
 void check_mapping_duplicate() {
   Value value;
-  const auto error = decode_into<R>(
+  const auto error = hosq::detail::decode_into<R>(
       value, R"({"items":[{"x":{"count":1},"\u0078":{"count":2}}]})");
   EXPECT_EQ(error.code, EC::duplicate_member);
   EXPECT_EQ(error.path,
@@ -281,7 +281,7 @@ void check_binary() {
   W writer(bytes);
   ASSERT_FALSE(dump(wide, writer));
   Value value;
-  const auto error = decode_into<R>(value, bytes);
+  const auto error = hosq::detail::decode_into<R>(value, bytes);
   EXPECT_EQ(error.code, EC::out_of_range);
   EXPECT_EQ(error.path, (ErrorPath{P::key("items"), P::element(0),
                                    P::key("binary"), P::key("count")}));
@@ -291,7 +291,7 @@ TEST(ErrorPath, BinaryAndTomlReadersKeepLocations) {
   check_binary<msgpack::Reader<>, msgpack::Writer<>>();
   check_binary<bson::Reader<>, bson::Writer<>>();
   Value value;
-  const auto error = decode_into<toml::Reader<>>(
+  const auto error = hosq::detail::decode_into<toml::Reader<>>(
       value, "items = [{\"a/b\" = { count = 128 }}]\n");
   EXPECT_EQ(error.code, EC::out_of_range);
   EXPECT_EQ(error.path, (ErrorPath{P::key("items"), P::element(0), P::key("a/b"),
@@ -302,7 +302,7 @@ TEST(ErrorPath, NonTextMappingKeysAreOrdinalsWithoutValues) {
   t::Mapping<t::Int64, t::Vector<t::Int8>> value;
   // {123456: [128]}: numeric key payload must not be copied into diagnostics.
   const std::string bytes("\x81\xce\x00\x01\xe2\x40\x91\xcc\x80", 9);
-  auto error = decode_into<msgpack::Reader<>>(value, bytes);
+  auto error = hosq::detail::decode_into<msgpack::Reader<>>(value, bytes);
   EXPECT_EQ(error.code, EC::out_of_range);
   EXPECT_EQ(error.path, (ErrorPath{P::key_at(0), P::element(0)}));
 }
@@ -311,7 +311,7 @@ TEST(ErrorPath, CompoundMessagePackKeysUseInputOrdinals) {
   t::Mapping<t::Vector<t::Int64>, t::Vector<t::Int8>> value;
   // {[1, 2]: [128]}: the key is a container, not a scalar token.
   const std::string bytes("\x81\x92\x01\x02\x91\xcc\x80", 7);
-  const auto error = decode_into<msgpack::Reader<>>(value, bytes);
+  const auto error = hosq::detail::decode_into<msgpack::Reader<>>(value, bytes);
   EXPECT_EQ(error.code, EC::out_of_range);
   EXPECT_EQ(error.path, (ErrorPath{P::key_at(0), P::element(0)}));
 }
@@ -336,7 +336,7 @@ TEST(ErrorPath, TomlTraversalDoesNotRequireIncreasingSourceOffsets) {
   } value;
 
   // Traversal finishes a.more, whose source is after b.count, before visiting b.
-  const auto error = decode_into<toml::Reader<>>(
+  const auto error = hosq::detail::decode_into<toml::Reader<>>(
       value, "[a]\nfirst=1\n[b]\ncount=128\n[a.more]\nvalue=7\n");
   EXPECT_EQ(error.code, EC::out_of_range);
   EXPECT_EQ(error.path, (ErrorPath{P::key("b", 1), P::key("count", 0)}));
@@ -351,9 +351,9 @@ struct Observe {
   }
 };
 
-using Observed =
-    Elem<scan::scalar | decode::number<int> | step<Observe> | store::assign,
-         noop_encoder>;
+using Observed = Elem<scan::scalar | decode::detail::number<int> |
+                          step<Observe> | store::assign,
+                      noop_encoder>;
 
 template <class R>
 void check_legacy() {
@@ -362,19 +362,19 @@ void check_legacy() {
     t::Vector<t::Int8> second;
   } legacy;
 
-  auto error = decode_into<R>(legacy, "[1,[2,128]]");
+  auto error = hosq::detail::decode_into<R>(legacy, "[1,[2,128]]");
   EXPECT_EQ(error.path, (ErrorPath{P::element(1), P::element(1)}));
 
   struct Named {
     Entry<Key<"numbers">, t::Vector<t::Int8>> numbers;
   } named;
 
-  error = decode_into<R>(named, R"({"numbers":[128]})");
+  error = hosq::detail::decode_into<R>(named, R"({"numbers":[128]})");
   EXPECT_EQ(error.path, (ErrorPath{P::key("numbers"), P::element(0)}));
   using ToLeaf =
       Elem<scan::object | decode::to<Leaf> | store::assign, noop_encoder>;
   t::Vector<ToLeaf> to;
-  error = decode_into<R>(to, R"([{"count":128}])");
+  error = hosq::detail::decode_into<R>(to, R"([{"count":128}])");
   EXPECT_EQ(error.path, (ErrorPath{P::element(0), P::key("count")}));
 }
 
@@ -385,53 +385,61 @@ TEST(ErrorPath, LegacyTuplesAndDecodeToPreserveNestedLocations) {
 
 template <class R>
 void check_pipelines() {
-  constexpr auto number = scan::scalar | decode::number<int>;
-  Elem<scan::array | decode::collect<number> | store::assign, noop_encoder>
+  constexpr auto number = scan::scalar | decode::detail::number<int>;
+  Elem<scan::array | decode::detail::collect<number> | store::assign,
+       noop_encoder>
       collect;
-  auto error = decode_into<R>(collect, "[1,\"bad\"]");
+  auto error = hosq::detail::decode_into<R>(collect, "[1,\"bad\"]");
   EXPECT_EQ(error.path, (ErrorPath{P::element(1)}));
-  Elem<scan::array | decode::each<number | store::assign>, noop_encoder> each;
-  error = decode_into<R>(each, "[1,\"bad\"]");
+  Elem<scan::array | decode::detail::each<number | store::assign>, noop_encoder>
+      each;
+  error = hosq::detail::decode_into<R>(each, "[1,\"bad\"]");
   EXPECT_EQ(error.path, (ErrorPath{P::element(1)}));
-  Elem<scan::array | decode::collect<number, 2> | store::assign, noop_encoder>
+  Elem<scan::array | decode::detail::collect<number, 2> | store::assign,
+       noop_encoder>
       fixed;
-  error = decode_into<R>(fixed, "[1,\"bad\"]");
+  error = hosq::detail::decode_into<R>(fixed, "[1,\"bad\"]");
   EXPECT_EQ(error.path, (ErrorPath{P::element(1)}));
   constexpr auto key = scan::scalar | decode::string_source |
-                       construct<std::string> | decode::json_unescape |
-                       decode::toml_unescape | validate::utf8;
-  Elem<scan::object | decode::collect<key, number> | store::assign, noop_encoder>
+                       construct<std::string> | decode::detail::json_unescape |
+                       decode::detail::toml_unescape | validate::utf8;
+  Elem<scan::object | decode::detail::collect<key, number> | store::assign,
+       noop_encoder>
       map;
-  error = decode_into<R>(map, R"({"a\u002fb":"bad"})");
+  error = hosq::detail::decode_into<R>(map, R"({"a\u002fb":"bad"})");
   EXPECT_EQ(error.path, (ErrorPath{P::key("a/b")}));
-  Elem<scan::object | decode::each<key | store::assign, number | store::assign>,
+  Elem<scan::object |
+           decode::detail::each<key | store::assign, number | store::assign>,
        noop_encoder>
       each_map;
-  error = decode_into<R>(each_map, R"({"a\u002fb":"bad"})");
+  error = hosq::detail::decode_into<R>(each_map, R"({"a\u002fb":"bad"})");
   EXPECT_EQ(error.path, (ErrorPath{P::key("a/b")}));
-  Elem<scan::array | decode::each<number | store::assign, 2>, noop_encoder>
+  Elem<scan::array | decode::detail::each<number | store::assign, 2>,
+       noop_encoder>
       fixed_each;
-  error = decode_into<R>(fixed_each, "[1,\"bad\"]");
+  error = hosq::detail::decode_into<R>(fixed_each, "[1,\"bad\"]");
   EXPECT_EQ(error.path, (ErrorPath{P::element(1)}));
-  Elem<scan::object | decode::collect<key, number, 2> | store::assign,
+  Elem<scan::object | decode::detail::collect<key, number, 2> | store::assign,
        noop_encoder>
       fixed_map;
-  error = decode_into<R>(fixed_map, R"({"ok":1,"next":"bad"})");
+  error = hosq::detail::decode_into<R>(fixed_map, R"({"ok":1,"next":"bad"})");
   EXPECT_EQ(error.path, (ErrorPath{P::key("next", 1)}));
   Elem<scan::object |
-           decode::each<key | store::assign, number | store::assign, 2>,
+           decode::detail::each<key | store::assign, number | store::assign, 2>,
        noop_encoder>
       fixed_each_map;
-  error = decode_into<R>(fixed_each_map, R"({"ok":1,"next":"bad"})");
+  error =
+      hosq::detail::decode_into<R>(fixed_each_map, R"({"ok":1,"next":"bad"})");
   EXPECT_EQ(error.path, (ErrorPath{P::key("next", 1)}));
   constexpr auto object = scan::object | decode::to<Leaf>;
-  Elem<scan::array | decode::collect<object> | store::assign, noop_encoder>
+  Elem<scan::array | decode::detail::collect<object> | store::assign,
+       noop_encoder>
       nested_collect;
-  error = decode_into<R>(nested_collect, R"([{"count":128}])");
+  error = hosq::detail::decode_into<R>(nested_collect, R"([{"count":128}])");
   EXPECT_EQ(error.path, (ErrorPath{P::element(0), P::key("count")}));
-  Elem<scan::array | decode::each<object | store::assign>, noop_encoder>
+  Elem<scan::array | decode::detail::each<object | store::assign>, noop_encoder>
       nested_each;
-  error = decode_into<R>(nested_each, R"([{"count":128}])");
+  error = hosq::detail::decode_into<R>(nested_each, R"([{"count":128}])");
   EXPECT_EQ(error.path, (ErrorPath{P::element(0), P::key("count")}));
 }
 
@@ -441,23 +449,30 @@ TEST(ErrorPath, ExistingEachAndCollectPipelinesKeepLocations) {
 }
 
 TEST(ErrorPath, EachInputOrdinalsDoNotDependOnExistingStorage) {
-  constexpr auto number = scan::scalar | decode::number<int> | store::assign;
-  Elem<scan::array | decode::each<number>, noop_encoder> each;
-  ASSERT_TRUE(decode_into<json::FastReader<>>(each, "[7,8,9]").is_ok());
-  auto error = decode_into<json::FastReader<>>(each, "[1,]");
+  constexpr auto number =
+      scan::scalar | decode::detail::number<int> | store::assign;
+  Elem<scan::array | decode::detail::each<number>, noop_encoder> each;
+  ASSERT_TRUE(
+      hosq::detail::decode_into<json::FastReader<>>(each, "[7,8,9]").is_ok());
+  auto error = hosq::detail::decode_into<json::FastReader<>>(each, "[1,]");
   EXPECT_EQ(error.path, (ErrorPath{P::element(1)}));
   constexpr auto key = scan::scalar | decode::string_source |
-                       construct<std::string> | decode::json_unescape |
-                       decode::toml_unescape | validate::utf8 | store::assign;
-  Elem<scan::object | decode::each<key, number>, noop_encoder> object;
-  ASSERT_TRUE(decode_into<json::FastReader<>>(object, R"({"old":1})").is_ok());
-  error = decode_into<json::FastReader<>>(object, R"({"new":"bad"})");
+                       construct<std::string> | decode::detail::json_unescape |
+                       decode::detail::toml_unescape | validate::utf8 |
+                       store::assign;
+  Elem<scan::object | decode::detail::each<key, number>, noop_encoder> object;
+  ASSERT_TRUE(
+      hosq::detail::decode_into<json::FastReader<>>(object, R"({"old":1})")
+          .is_ok());
+  error =
+      hosq::detail::decode_into<json::FastReader<>>(object, R"({"new":"bad"})");
   EXPECT_EQ(error.path, (ErrorPath{P::key("new", 0)}));
 }
 
 TEST(ErrorPath, EmptyTextKeyIsDistinctFromUnknownOrNonTextKey) {
   t::Mapping<t::OwnedString, t::Int8> value;
-  const auto error = decode_into<json::FastReader<>>(value, R"({"":128})");
+  const auto error =
+      hosq::detail::decode_into<json::FastReader<>>(value, R"({"":128})");
   ASSERT_EQ(error.path.size(), 1U);
   EXPECT_EQ(error.path[0], P::key(""));
   EXPECT_TRUE(error.path[0].has_name);
@@ -470,13 +485,13 @@ void check_unmatched() {
     Entry<Key<"n">, t::Int8> number;
   } object;
 
-  auto error = decode_into<R>(object, R"({"n":1,"unknown":2})");
+  auto error = hosq::detail::decode_into<R>(object, R"({"n":1,"unknown":2})");
   EXPECT_EQ(error.code, EC::unknown_member);
   EXPECT_EQ(error.path, (ErrorPath{P::key("unknown", 1)}));
 
   t::Mapping<t::OwnedString, t::Int8> dynamic;
 
-  error = decode_into<R>(dynamic, R"({"a":1,"b":128})");
+  error = hosq::detail::decode_into<R>(dynamic, R"({"a":1,"b":128})");
   EXPECT_EQ(error.code, EC::out_of_range);
   EXPECT_EQ(error.path, (ErrorPath{P::key("b", 1)}));
 }
@@ -499,7 +514,7 @@ void check_array_syntax(E& value, std::string_view input) {
   value.decode(context);
   const auto original = reader.error(state);
   ASSERT_TRUE(original.has_error());
-  const auto error = decode_into<R>(value, input);
+  const auto error = hosq::detail::decode_into<R>(value, input);
   EXPECT_EQ(error.code, original.code);
   EXPECT_EQ(error.offset, original.offset);
   EXPECT_EQ(error.detail, original.detail);
@@ -508,10 +523,12 @@ void check_array_syntax(E& value, std::string_view input) {
 
 template <class R>
 void check_array_boundaries() {
-  constexpr auto number = scan::scalar | decode::number<int>;
+  constexpr auto number = scan::scalar | decode::detail::number<int>;
   t::Vector<t::Int8> typed;
-  Elem<scan::array | decode::each<number | store::assign>, noop_encoder> each;
-  Elem<scan::array | decode::collect<number> | store::assign, noop_encoder>
+  Elem<scan::array | decode::detail::each<number | store::assign>, noop_encoder>
+      each;
+  Elem<scan::array | decode::detail::collect<number> | store::assign,
+       noop_encoder>
       collect;
   for (const auto input : {"[1,]", "[1,}", "[1,"}) {
     check_array_syntax<R>(typed, input);
@@ -526,7 +543,7 @@ void check_array_boundaries() {
   ArrayRecord record;
   for (const auto input : {R"({"items":[1,]})", R"({"items":[1,})",
                            R"({"items":[1,)", R"({"items":[1,@]})"}) {
-    const auto error = decode_into<R>(record, input);
+    const auto error = hosq::detail::decode_into<R>(record, input);
     EXPECT_TRUE(error.has_error());
     EXPECT_EQ(error.path, (ErrorPath{P::key("items"), P::element(1)}));
   }
@@ -541,42 +558,52 @@ template <class R, class E>
 void check_matching_container(E&) {
   t::Vector<t::Variant<E>> choices;
 
-  const auto error = decode_into<R>(choices, R"([[1,"bad"]])");
+  const auto error = hosq::detail::decode_into<R>(choices, R"([[1,"bad"]])");
   EXPECT_EQ(error.code, EC::invalid_number);
   EXPECT_EQ(error.path, (ErrorPath{P::element(0), P::element(1)}));
 }
 
 template <class R>
 void check_matching_containers() {
-  constexpr auto number = scan::scalar | decode::number<int> |
+  constexpr auto number = scan::scalar | decode::detail::number<int> |
                           match::predicate<[](int) -> auto { return true; }>;
-  Elem<scan::array | decode::collect<number> | store::assign, noop_encoder> a;
-  Elem<scan::array | decode::collect<number, 2> | store::assign, noop_encoder> b;
-  Elem<scan::array | decode::each<number | store::assign>, noop_encoder> c;
-  Elem<scan::array | decode::each<number | store::assign, 2>, noop_encoder> d;
+  Elem<scan::array | decode::detail::collect<number> | store::assign,
+       noop_encoder>
+      a;
+  Elem<scan::array | decode::detail::collect<number, 2> | store::assign,
+       noop_encoder>
+      b;
+  Elem<scan::array | decode::detail::each<number | store::assign>, noop_encoder>
+      c;
+  Elem<scan::array | decode::detail::each<number | store::assign, 2>,
+       noop_encoder>
+      d;
   check_matching_container<R>(a);
   check_matching_container<R>(b);
   check_matching_container<R>(c);
   check_matching_container<R>(d);
   constexpr auto key = scan::scalar | decode::string_source |
-                       construct<std::string> | decode::json_unescape |
-                       decode::toml_unescape | validate::utf8;
+                       construct<std::string> | decode::detail::json_unescape |
+                       decode::detail::toml_unescape | validate::utf8;
   auto object = [&]<class E>(E&) -> auto {
     t::Vector<t::Variant<E>> choices;
-    const auto error = decode_into<R>(choices, R"([{"ok":1,"next":"bad"}])");
+    const auto error =
+        hosq::detail::decode_into<R>(choices, R"([{"ok":1,"next":"bad"}])");
     EXPECT_EQ(error.code, EC::invalid_number);
     EXPECT_EQ(error.path, (ErrorPath{P::element(0), P::key("next", 1)}));
   };
-  Elem<scan::object | decode::collect<key, number> | store::assign, noop_encoder>
+  Elem<scan::object | decode::detail::collect<key, number> | store::assign,
+       noop_encoder>
       e;
-  Elem<scan::object | decode::collect<key, number, 2> | store::assign,
+  Elem<scan::object | decode::detail::collect<key, number, 2> | store::assign,
        noop_encoder>
       f;
-  Elem<scan::object | decode::each<key | store::assign, number | store::assign>,
+  Elem<scan::object |
+           decode::detail::each<key | store::assign, number | store::assign>,
        noop_encoder>
       g;
   Elem<scan::object |
-           decode::each<key | store::assign, number | store::assign, 2>,
+           decode::detail::each<key | store::assign, number | store::assign, 2>,
        noop_encoder>
       h;
   object(e);
@@ -585,19 +612,21 @@ void check_matching_containers() {
   object(h);
   // A rejected candidate consumed a nested value before fallback. Its path
   // must be discarded before a later sibling produces a hard error.
-  using Rejected = Elem<scan::array |
-                            decode::collect<scan::scalar | decode::number<int> |
-                                            match::literal<1>> |
-                            store::assign,
-                        noop_encoder>;
-  using Accepted =
-      Elem<scan::array | decode::collect<scan::scalar | decode::number<int>> |
-               store::assign,
-           noop_encoder>;
+  using Rejected = Elem<
+      scan::array |
+          decode::detail::collect<scan::scalar | decode::detail::number<int> |
+                                  match::literal<1>> |
+          store::assign,
+      noop_encoder>;
+  using Accepted = Elem<
+      scan::array |
+          decode::detail::collect<scan::scalar | decode::detail::number<int>> |
+          store::assign,
+      noop_encoder>;
 
   t::Vector<t::Variant<Rejected, Accepted>> siblings;
 
-  const auto error = decode_into<R>(siblings, R"([[2],["bad"]])");
+  const auto error = hosq::detail::decode_into<R>(siblings, R"([[2],["bad"]])");
   EXPECT_EQ(error.code, EC::invalid_number);
   EXPECT_EQ(error.path, (ErrorPath{P::element(1), P::element(0)}));
 }
@@ -619,7 +648,8 @@ void check_prefailed_reader() {
   reader.report_error(state, original);
   const auto position = state.pos;
   const auto token = reader.current_token(state);
-  const auto error = Decoder<R>::decode_nested(value, reader, state);
+  const auto error =
+      hosq::detail::Decoder<R>::decode_nested(value, reader, state);
   EXPECT_EQ(error.code, original.code);
   EXPECT_EQ(error.offset, original.offset);
   EXPECT_EQ(error.detail, original.detail);
@@ -655,9 +685,10 @@ struct SourceFailure {
 template <class R>
 void check_callback_and_cursor() {
   struct Record {
-    Entry<Key<"items">, t::Vector<Elem<scan::scalar | decode::number<int> |
-                                           step<SourceFailure> | store::assign,
-                                       noop_encoder>>>
+    Entry<Key<"items">,
+          t::Vector<Elem<scan::scalar | decode::detail::number<int> |
+                             step<SourceFailure> | store::assign,
+                         noop_encoder>>>
         items;
   } value;
 
@@ -668,7 +699,8 @@ void check_callback_and_cursor() {
   ASSERT_TRUE(reader.next_token(state));
   SourceFailure::calls = 0;
   SourceFailure::seed_path = false;
-  const auto error = Decoder<R>::decode_nested(value, reader, state);
+  const auto error =
+      hosq::detail::Decoder<R>::decode_nested(value, reader, state);
   EXPECT_EQ(SourceFailure::calls, 1);
   EXPECT_EQ(error.code, EC::validation_failed);
   EXPECT_EQ(error.offset, 10U);
@@ -683,9 +715,9 @@ void check_callback_and_cursor() {
   baseline_reader.reset(baseline_state, input);
   ASSERT_TRUE(baseline_reader.next_token(baseline_state));
   SourceFailure::calls = 0;
-  const auto plain =
-      Decoder<R>::decode_nested(baseline, baseline_reader, baseline_state,
-                                DecodeOptions{.error_path = false});
+  const auto plain = hosq::detail::Decoder<R>::decode_nested(
+      baseline, baseline_reader, baseline_state,
+      DecodeOptions{.error_path = false});
   EXPECT_EQ(SourceFailure::calls, 1);
   EXPECT_TRUE(plain.path.empty());
   EXPECT_EQ(plain.code, error.code);
@@ -697,7 +729,7 @@ void check_callback_and_cursor() {
 
   SourceFailure::calls = 0;
   SourceFailure::seed_path = true;
-  const auto seeded = decode_into<R>(value, input);
+  const auto seeded = hosq::detail::decode_into<R>(value, input);
   EXPECT_EQ(SourceFailure::calls, 1);
   // Public paths are constructed from the failing input at the API boundary.
   // report_error retains only code, offset, and detail in a built-in reader.
@@ -706,7 +738,7 @@ void check_callback_and_cursor() {
   EXPECT_EQ(seeded.offset, error.offset);
   EXPECT_EQ(seeded.detail, error.detail);
   SourceFailure::seed_path = false;
-  Decoder<R> decoder;
+  hosq::detail::Decoder<R> decoder;
   auto check_public = [&](auto invoke) -> auto {
     SourceFailure::calls = 0;
     const auto wrapped = invoke();
@@ -719,7 +751,8 @@ void check_callback_and_cursor() {
   };
   check_public([&]() -> auto { return decoder.decode(value, input); });
   check_public([&]() -> auto { return decoder.decode_document(value, input); });
-  check_public([&]() -> auto { return decode_document_into<R>(value, input); });
+  check_public(
+      [&]() -> auto { return hosq::detail::parse_value<R>(value, input); });
 }
 
 TEST(ErrorPath, SourceCallbacksRunOnceAndReaderCursorIsUnchanged) {
@@ -732,13 +765,14 @@ void check_opt_out() {
   Root value;
   constexpr auto input = R"({"items":[{"abc":{"count":128}}]})";
   const DecodeOptions options{.error_path = false};
-  Decoder<R> decoder;
+  hosq::detail::Decoder<R> decoder;
   const auto original = decoder.decode(value, input);
   ASSERT_TRUE(original.has_error());
-  for (const auto error : {decoder.decode(value, input, options),
-                           decoder.decode_document(value, input, options),
-                           decode_into<R>(value, input, options),
-                           decode_document_into<R>(value, input, options)}) {
+  for (const auto error :
+       {decoder.decode(value, input, options),
+        decoder.decode_document(value, input, options),
+        hosq::detail::decode_into<R>(value, input, options),
+        hosq::detail::parse_value<R>(value, input, options)}) {
     EXPECT_TRUE(error.path.empty());
     EXPECT_EQ(error.code, original.code);
     EXPECT_EQ(error.offset, original.offset);
@@ -761,20 +795,21 @@ struct UppercaseKey {
 
 using ConvertedKey =
     Elem<scan::scalar | decode::string_source | construct<std::string> |
-             decode::json_unescape | step<UppercaseKey> | store::assign,
+             decode::detail::json_unescape | step<UppercaseKey> | store::assign,
          noop_encoder>;
 
 TEST(ErrorPath, CheckedReaderChecksWireNamesBeforeKeyTransformations) {
   using R = json::Reader<json::enable<json::check_duplication>>;
   t::Mapping<ConvertedKey, t::Int8> converted;
-  ASSERT_FALSE(decode_into<R>(converted, R"({"a":1,"A":2})"));
+  ASSERT_FALSE(hosq::detail::decode_into<R>(converted, R"({"a":1,"A":2})"));
   ASSERT_EQ(converted->size(), 2u);
   EXPECT_EQ(converted->entries()[0].first, "A");
   EXPECT_EQ(converted->entries()[1].first, "A");
   EXPECT_EQ(converted->entries()[0].second, 1);
   EXPECT_EQ(converted->entries()[1].second, 2);
-  EXPECT_EQ(decode_into<R>(converted, R"({"a":1,"\u0061":2})").code,
-            EC::duplicate_member);
+  EXPECT_EQ(
+      hosq::detail::decode_into<R>(converted, R"({"a":1,"\u0061":2})").code,
+      EC::duplicate_member);
 }
 
 template <class R>
@@ -787,9 +822,9 @@ void check_source_keys() {
   t::Mapping<ConvertedKey, t::Int8> converted;
   constexpr auto input = R"({"a\u0062c":128})";
   const auto expected = ErrorPath{P::key("abc")};
-  EXPECT_EQ(decode_into<R>(record, input).path, expected);
-  EXPECT_EQ(decode_into<R>(mapping, input).path, expected);
-  EXPECT_EQ(decode_into<R>(converted, input).path, expected);
+  EXPECT_EQ(hosq::detail::decode_into<R>(record, input).path, expected);
+  EXPECT_EQ(hosq::detail::decode_into<R>(mapping, input).path, expected);
+  EXPECT_EQ(hosq::detail::decode_into<R>(converted, input).path, expected);
 }
 
 TEST(ErrorPath, InputKeysDoNotDependOnSchemaOrKeyTransformations) {
@@ -804,7 +839,8 @@ TEST(ErrorPath, TupleFailureStopsBeforeLaterSibling) {
   } value;
 
   Observe::calls = 0;
-  const auto error = decode_into<json::SimpleReader>(value, "[128,7]");
+  const auto error =
+      hosq::detail::decode_into<json::SimpleReader>(value, "[128,7]");
   EXPECT_EQ(error.code, EC::out_of_range);
   EXPECT_EQ(error.path, (ErrorPath{P::element(0)}));
   EXPECT_EQ(Observe::calls, 0);
@@ -814,14 +850,15 @@ TEST(ErrorPath, ReplayOccursOnlyForEnabledFailures) {
   Root value;
   CustomReader::resets = 0;
   CustomReader::advances = 0;
-  ASSERT_TRUE(decode_into<CustomReader>(value, R"({"items":[]})").is_ok());
+  ASSERT_TRUE(
+      hosq::detail::decode_into<CustomReader>(value, R"({"items":[]})").is_ok());
   EXPECT_EQ(CustomReader::resets, 1);
   EXPECT_GT(CustomReader::advances, 0);
 
   constexpr auto input = R"({"items":[{"abc":{"count":128}}]})";
   CustomReader::resets = 0;
   CustomReader::advances = 0;
-  const auto plain = decode_into<CustomReader>(
+  const auto plain = hosq::detail::decode_into<CustomReader>(
       value, input, DecodeOptions{.error_path = false});
   ASSERT_TRUE(plain.has_error());
   EXPECT_EQ(CustomReader::resets, 1);
@@ -829,7 +866,7 @@ TEST(ErrorPath, ReplayOccursOnlyForEnabledFailures) {
 
   CustomReader::resets = 0;
   CustomReader::advances = 0;
-  const auto located = decode_into<CustomReader>(value, input);
+  const auto located = hosq::detail::decode_into<CustomReader>(value, input);
   EXPECT_EQ(located.code, plain.code);
   EXPECT_EQ(located.offset, plain.offset);
   EXPECT_EQ(located.detail, plain.detail);
@@ -843,10 +880,11 @@ TEST(ErrorPath, RootErrorsAndOldInitializersHaveEmptyPaths) {
   EXPECT_TRUE(positional.path.empty());
   EXPECT_TRUE(designated.path.empty());
   Value value;
-  EXPECT_TRUE(decode_into<json::SimpleReader>(value, "[]").path.empty());
   EXPECT_TRUE(
-      decode_document_into<json::FastReader<>>(value, R"({"items":[]} false)")
-          .path.empty());
+      hosq::detail::decode_into<json::SimpleReader>(value, "[]").path.empty());
+  EXPECT_TRUE(hosq::detail::parse_value<json::FastReader<>>(
+                  value, R"({"items":[]} false)")
+                  .path.empty());
 }
 
 }  // namespace

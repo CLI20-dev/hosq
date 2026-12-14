@@ -66,20 +66,7 @@ struct DecodeNumberDefault {
 };
 
 template <ReaderConcept R>
-struct DecodeNumberIntoDefault {
-  template <class T, class Context>
-  auto operator()(const ScalarView&, const Context& ctx) const -> void;
-
-  template <class T>
-  static auto read(const R& reader, const typename R::state_type& state,
-                   T& value) -> void;
-};
-
-template <ReaderConcept R>
 struct DecodeNumber : DecodeNumberDefault<R> {};
-
-template <ReaderConcept R>
-struct DecodeNumberInto : DecodeNumberIntoDefault<R> {};
 
 template <ReaderConcept R>
 struct DecodeBoolean;
@@ -129,9 +116,6 @@ using ::hosq::detail::Number;
 
 template <Number T>
 struct NumberImpl;
-
-template <Number T>
-struct NumberIntoImpl;
 
 template <auto F>
 struct CustomImpl;
@@ -187,18 +171,14 @@ template <class T>
   requires ::hosq::detail::DecoderAcceptableT<T>
 struct ToImpl;
 
-}  // namespace detail
-   //
-
 /// Parses a numeric string_view into arithmetic type T using std::from_chars.
 template <detail::Number T>
 inline constexpr auto number = step<detail::NumberImpl<T>>;
 
-template <detail::Number T>
-inline constexpr auto number_into = step<detail::NumberIntoImpl<T>>;
-
 /// Converts "true"/"false" to bool; returns type_mismatch for anything else.
 inline constexpr auto boolean = step<detail::BooleanImpl>;
+
+}  // namespace detail
 
 /// Passes string_view through unchanged; escape resolution is left to the
 /// caller.
@@ -213,12 +193,15 @@ inline constexpr auto skip = step<detail::SkipImpl>;
 template <auto F>
 inline constexpr auto custom = step<detail::CustomImpl<F>>;
 
+namespace detail {
+
 template <auto... Pipelines>
 inline constexpr auto each = step<detail::EachImpl<Pipelines...>>;
 
 template <auto... Pipelines>
 inline constexpr auto collect = step<detail::CollectImpl<Pipelines...>>;
 
+}  // namespace detail
 template <class T>
 inline constexpr auto to = step<detail::ToImpl<T>>;
 
@@ -1060,28 +1043,6 @@ struct NumberImpl {
   }
 };
 
-template <Number T>
-struct NumberIntoImpl {
-  using view_step = NumberIntoImpl;
-  template <class Context>
-  using input_type = hosq::detail::extension_input_t<
-      ext::DecodeNumberInto<typename std::remove_cvref_t<Context>::reader_type>,
-      ScalarView>;
-
-  template <class Input>
-  using storage_type = T;
-
-  template <class Storage, ReaderConcept R, TryPhase Phase, class View>
-    requires requires(const View& input, DecodeContext<Storage, R, Phase>& ctx) {
-      ext::DecodeNumberInto<R>{}.template operator()<T>(input, ctx);
-    }
-  HOSQ_ALWAYS_INLINE auto operator()(const View& input,
-                                     DecodeContext<Storage, R, Phase>& ctx) const
-      -> void {
-    ext::DecodeNumberInto<R>{}.template operator()<T>(input, ctx);
-  }
-};
-
 template <auto F>
 struct CustomImpl {
   template <class T>
@@ -1102,7 +1063,7 @@ struct ToImpl {
 
     T value{};
 
-    const auto error = ::hosq::Decoder<reader_type>::decode_value(
+    const auto error = ::hosq::detail::Decoder<reader_type>::decode_value(
         value, ctx.reader(), ctx.reader_state());
 
     if (error.has_error()) return T{};
@@ -1117,7 +1078,7 @@ struct ToImpl {
 
     T value{};
 
-    const auto error = ::hosq::Decoder<reader_type>::decode_value(
+    const auto error = ::hosq::detail::Decoder<reader_type>::decode_value(
         value, ctx.reader(), ctx.reader_state());
 
     if (error.has_error()) return T{};
@@ -1245,47 +1206,6 @@ auto DecodeNumberDefault<R>::read(const R& reader,
   }
 
   return value;
-}
-
-template <ReaderConcept R>
-template <class T, class Context>
-auto DecodeNumberIntoDefault<R>::operator()(const ScalarView&,
-                                            const Context& ctx) const -> void {
-  read(ctx.reader(), ctx.reader_state(), ctx.value());
-}
-
-template <ReaderConcept R>
-template <class T>
-auto DecodeNumberIntoDefault<R>::read(const R& reader,
-                                      const typename R::state_type& state,
-                                      T& value) -> void {
-  const Token& tok = reader.current_token(state);
-  const BytesView bytes = reader.input(state);
-  const char* first = bytes.as_string_view().data() + tok.offset;
-  const char* last = bytes.as_string_view().data() + tok.offset + tok.length;
-
-  const auto result = hosq::detail::number_from_chars(first, last, value);
-
-  if (result.ec == std::errc::result_out_of_range) [[unlikely]] {
-    ::hosq::detail::report_reader_error(
-        reader, state,
-        ::hosq::detail::ErrorInfo{
-            .code = ErrorCode::out_of_range,
-            .offset = reader.current_token(state).offset,
-            .detail = "decode::number_into result out of range",
-        });
-    return;
-  }
-  if (result.ec != std::errc{} || result.ptr != last) [[unlikely]] {
-    ::hosq::detail::report_reader_error(
-        reader, state,
-        ::hosq::detail::ErrorInfo{
-            .code = ErrorCode::invalid_number,
-            .offset = reader.current_token(state).offset,
-            .detail = "decode::number_into could not consume scalar token",
-        });
-    return;
-  }
 }
 
 }  // namespace hosq::ext
