@@ -35,6 +35,14 @@ struct DocumentText {
            "String requires Document storage"});
       return {};
     }
+    // Some readers have already resolved escapes in their scalar pool.
+    if constexpr (requires(std::string_view& text) {
+                    ctx.reader().read_decoded_string(state, text);
+                  }) {
+      std::string_view text;
+      if (!ctx.reader().read_decoded_string(state, text)) return {};
+      return storage->save(text);
+    }
     using Codec = ext::UnescapeString<R, reader_traits_t<R>::format>;
     if constexpr (requires { Codec::plain(source); }) {
       if (Codec::plain(source)) return storage->save(source);
@@ -57,11 +65,6 @@ struct DocumentText {
   }
 };
 
-inline constexpr auto string_decoder =
-    decode::string_source | construct<std::string> |
-    decode::detail::json_unescape | decode::detail::toml_unescape |
-    decode::detail::yaml_unescape | validate::utf8;
-
 }  // namespace hosq::types::detail
 
 /*******************************************************************************
@@ -70,10 +73,9 @@ inline constexpr auto string_decoder =
 
 namespace hosq::types {
 
-/// Independently owned, decoded UTF-8 text.
-using OwnedString = detail::ScalarValue<detail::string_decoder>;
 /// Decoded UTF-8 text held by the enclosing Document.
-using String = detail::ScalarValue<decode::string_source |
-                                   step<detail::DocumentText> | validate::utf8>;
+using String =
+    detail::ScalarValue<decode::string_source | step<detail::DocumentText> |
+                        step<validate::detail::ReaderUtf8Impl>>;
 
 }  // namespace hosq::types

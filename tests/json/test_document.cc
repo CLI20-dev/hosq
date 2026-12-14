@@ -8,6 +8,7 @@
 #include <string_view>
 #include <utility>
 
+#include "../support/cursor_values.hh"
 #include "hosq/document.hh"
 #include "hosq/format/json/reader.hh"
 #include "hosq/format/json/writer.hh"
@@ -78,7 +79,7 @@ TEST(Document, TypedAndStrictPreserveDiagnostics) {
        {R"({"name":"\uD800"})", R"({"name":123})", R"({"name":"x"}false)",
         R"({"name":"a","\u006eame":"b"})"}) {
     struct {
-      Field<"name", types::OwnedString> name;
+      Field<"name", cursor_test::Text> name;
     } original;
 
     auto expected = hosq::detail::parse_value<Strict>(original, src);

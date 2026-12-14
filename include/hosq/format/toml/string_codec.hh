@@ -35,7 +35,9 @@ constexpr auto short_escape(char c) -> char;
 // the original span on plain strings; copy contiguous runs between escapes.
 // When output is null, validates and advances the cursor without copying.
 // Other TOML escapes, multiline forms and exact diagnostics stay in parse.
-inline auto try_basic_string(Cursor& cursor, std::string* output) -> bool;
+// A document reader can accept a slice instead of copying a plain string.
+inline auto try_basic_string(Cursor& cursor, std::string* output,
+                             std::string_view* slice = nullptr) -> bool;
 
 inline auto try_basic_string(Cursor& cursor, std::string& output) -> bool;
 
@@ -90,7 +92,8 @@ constexpr auto short_escape(char c) -> char {
   }
 }
 
-inline auto try_basic_string(Cursor& cursor, std::string* output) -> bool {
+inline auto try_basic_string(Cursor& cursor, std::string* output,
+                             std::string_view* slice) -> bool {
   const auto start = cursor.pos;
   const auto input = cursor.input;
   if (start >= input.size() || input[start] != '"' ||
@@ -102,7 +105,10 @@ inline auto try_basic_string(Cursor& cursor, std::string* output) -> bool {
   p += plain;
   if (p == input.size()) return false;
   if (input[p] == '"') {
-    if (output) output->append(input.data() + start + 1, plain);
+    if (slice)
+      *slice = input.substr(start + 1, plain);
+    else if (output)
+      output->append(input.data() + start + 1, plain);
     cursor.token = {.offset = start + 1,
                     .length = plain,
                     .type = TokenType::Scalar,

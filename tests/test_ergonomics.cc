@@ -9,6 +9,7 @@
 
 #include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 namespace t = hosq::types;
@@ -19,12 +20,12 @@ using ObjectValue =
                hosq::encode::value>;
 
 struct Address {
-  hosq::Field<"city", t::OwnedString> city;
+  hosq::Field<"city", cursor_test::Text> city;
 };
 
 struct User {
   hosq::Field<"id", t::Uint64> id;
-  hosq::Field<"ids", t::Vector<t::Uint64>> ids;
+  hosq::Field<"ids", cursor_test::List<t::Uint64>> ids;
   hosq::Entry<hosq::Key<"address">, ObjectValue<Address>> address;
 };
 
@@ -42,7 +43,7 @@ TEST(Ergonomics, DereferenceAndArrowReachStorage) {
 }
 
 struct WithNickname {
-  hosq::Optional<"nickname", t::OwnedString> nickname;
+  hosq::Optional<"nickname", cursor_test::Text> nickname;
 };
 
 TEST(Ergonomics, OptionalFieldDereferencesToOptional) {
@@ -66,7 +67,7 @@ TEST(Ergonomics, MutationAndConstAccess) {
 }
 
 TEST(Ergonomics, ScalarElemArrow) {
-  t::OwnedString text;
+  cursor_test::Text text;
   ASSERT_TRUE(
       hosq::detail::parse_value<hosq::json::FastReader<>>(text, R"("abc")")
           .is_ok());
@@ -89,7 +90,8 @@ TEST(Ergonomics, FieldLookupByKey) {
   static_assert(std::is_const_v<
                 std::remove_reference_t<decltype(hosq::field<"id">(cuser))>>);
 
-  std::tuple<hosq::Field<"a", t::Int32>, hosq::Field<"b", t::OwnedString>> tup;
+  std::tuple<hosq::Field<"a", t::Int32>, hosq::Field<"b", cursor_test::Text>>
+      tup;
   *hosq::field<"a">(tup) = 5;
   EXPECT_EQ(*std::get<0>(tup), 5);
 }
@@ -103,7 +105,7 @@ TEST(Ergonomics, KeyIsAString) {
 }
 
 TEST(Ergonomics, DynamicKeyIsReadableAndWritable) {
-  hosq::Entry<t::OwnedString, t::Int64> entry;
+  hosq::Entry<cursor_test::Text, t::Int64> entry;
   entry.key() = "k";
   *entry = 3;
   const auto& centry = entry;
@@ -113,8 +115,8 @@ TEST(Ergonomics, DynamicKeyIsReadableAndWritable) {
 
 struct Mixed {
   hosq::Field<"id", t::Uint64> id;
-  hosq::Optional<"nickname", t::OwnedString> nickname;
-  hosq::Field<"name", t::OwnedString> name;
+  hosq::Optional<"nickname", cursor_test::Text> nickname;
+  hosq::Field<"name", cursor_test::Text> name;
 };
 
 TEST(Ergonomics, FieldLookupFindsRequiredAndOptionalEntries) {
@@ -135,7 +137,8 @@ TEST(Ergonomics, FieldLookupOnEntryAndTuple) {
   *address->city = "Kyoto";
   EXPECT_EQ(*hosq::field<"city">(address), "Kyoto");
 
-  const std::tuple<hosq::Field<"a", t::Int32>, hosq::Field<"b", t::OwnedString>>
+  const std::tuple<hosq::Field<"a", t::Int32>,
+                   hosq::Field<"b", cursor_test::Text>>
       tup{};
   static_assert(
       std::is_const_v<std::remove_reference_t<decltype(hosq::field<"b">(tup))>>);

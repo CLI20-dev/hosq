@@ -14,6 +14,7 @@
 #include "hosq/format/toml/writer.hh"
 #include "hosq/format/yaml/writer.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -37,7 +38,7 @@ TYPED_TEST_SUITE(EncodePath, Writers);
 
 TYPED_TEST(EncodePath, DumpWritesTheSameDocumentFromSchemaDomAndView) {
   struct Record {
-    Field<"name", t::OwnedString> name;
+    Field<"name", cursor_test::Text> name;
   } record;
 
   *record.name = "Ada";
@@ -62,7 +63,8 @@ TYPED_TEST(EncodePath, DumpWritesTheSameDocumentFromSchemaDomAndView) {
 
 TYPED_TEST(EncodePath, NestedFieldsIndicesAndOwnedTextKeys) {
   struct Record {
-    hosq::Field<"groups", t::Mapping<t::OwnedString, t::Vector<t::OwnedString>>>
+    hosq::Field<"groups", t::Mapping<cursor_test::Text,
+                                     cursor_test::List<cursor_test::Text>>>
         groups;
   } record;
 
@@ -83,7 +85,7 @@ TYPED_TEST(EncodePath, NestedFieldsIndicesAndOwnedTextKeys) {
 }
 
 TYPED_TEST(EncodePath, InvalidKeysUseTheFailingOrdinal) {
-  t::Mapping<t::OwnedString, t::Int64> mapping;
+  t::Mapping<cursor_test::Text, t::Int64> mapping;
   mapping->emplace_back("first", 10);
   mapping->emplace_back("secret\xff", 20);
   auto error = failure<TypeParam>(mapping);
@@ -92,7 +94,7 @@ TYPED_TEST(EncodePath, InvalidKeysUseTheFailingOrdinal) {
 }
 
 TEST(EncodePath, TomlStillRejectsRepeatedMappingKeys) {
-  t::Mapping<t::OwnedString, t::Int64> mapping;
+  t::Mapping<cursor_test::Text, t::Int64> mapping;
   mapping->emplace_back("first", 10);
   mapping->emplace_back("first", 20);
   const auto error = failure<toml::Writer<>>(mapping);
@@ -103,12 +105,13 @@ TEST(EncodePath, TomlStillRejectsRepeatedMappingKeys) {
 TYPED_TEST(EncodePath, DynamicEntriesTuplesAndStickyFirstFailure) {
   struct Pair {
     t::Bool first;
-    Elem<decode::optional<t::OwnedString> | store::assign, encode::value> second;
+    Elem<decode::optional<cursor_test::Text> | store::assign, encode::value>
+        second;
   };
 
   struct Record {
     hosq::Field<"id", t::Int64> id;
-    Entry<t::OwnedString, Pair> entry;
+    Entry<cursor_test::Text, Pair> entry;
   } record;
 
   record.entry.key() = "";
@@ -151,10 +154,10 @@ struct MaskKey {
 };
 
 using MaskedKey =
-    Elem<t::OwnedString::decoder_type{}, step<MaskKey> | encode::value>;
+    Elem<cursor_test::Text::decoder_type{}, step<MaskKey> | encode::value>;
 
 TYPED_TEST(EncodePath, CustomKeyEncoderDoesNotExposeItsInput) {
-  t::Mapping<MaskedKey, Elem<decode::optional<t::OwnedString> | store::assign,
+  t::Mapping<MaskedKey, Elem<decode::optional<cursor_test::Text> | store::assign,
                              encode::value>>
       mapping;
   mapping->emplace_back("private source", std::nullopt);

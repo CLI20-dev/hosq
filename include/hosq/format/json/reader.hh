@@ -58,14 +58,6 @@
 
 namespace hosq::json::detail {
 
-template <class Pipe>
-inline constexpr bool is_document_text =
-    std::same_as<Pipe, types::String::decoder_type> ||
-    std::same_as<
-        Pipe, std::remove_cvref_t<decltype(scan::scalar | decode::string_source |
-                                           step<types::detail::DocumentText> |
-                                           validate::utf8 | store::once)>>;
-
 constexpr auto plain_member_key(std::string_view key) -> bool;
 
 template <class Reader, StringLiteral Key, bool Scanned = false>
@@ -145,9 +137,11 @@ struct JsonFastReaderState {
 /// Not thread-safe. Use a separate reader and state per thread.
 template <std::size_t MaxDepth = 128, InputPadding Padding = InputPadding::none,
           WhitespaceMode Mode = WhitespaceMode::Auto,
-          FrameStorage StorageMode = FrameStorage::dynamic, bool Jit = true>
+          FrameStorage StorageMode = FrameStorage::dynamic, bool Jit = true,
+          bool CheckUtf8 = true>
 class FastReader
-    : public ReaderBase<FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>> {
+    : public ReaderBase<
+          FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>> {
  public:
   static constexpr bool zero_allocation_reader =
       StorageMode == FrameStorage::fixed;
@@ -155,7 +149,8 @@ class FastReader
                                          .max_depth = MaxDepth,
                                          .padding = Padding,
                                          .whitespace = Mode,
-                                         .frames = StorageMode};
+                                         .frames = StorageMode,
+                                         .check_utf8 = CheckUtf8};
   static constexpr auto input_padding = Padding;
   static constexpr auto whitespace_mode = Mode;
   static constexpr std::size_t padding_bytes = static_cast<std::size_t>(Padding);
@@ -413,11 +408,14 @@ class FastReader
                                               Token& out) const noexcept -> bool;
 };
 
+namespace detail {
+
 // The checked token reader also covers typed fields and skipped subtrees.
 // It owns no cursor outside its state. Speculative decodes restore both the
 // token stream and the keys already observed in each open object.
 template <ReaderConcept Base>
-class CheckedReader : public ReaderBase<CheckedReader<Base>> {
+class DuplicateCheckingReader
+    : public ReaderBase<DuplicateCheckingReader<Base>> {
   static_assert(ReaderTraits<Base>::format == Format::json);
 
   struct Frame {
@@ -482,8 +480,6 @@ class CheckedReader : public ReaderBase<CheckedReader<Base>> {
   Base base_;
 };
 
-namespace detail {
-
 // Preserve positional Reader<Depth, Padding, Mode, Storage> spelling.
 template <auto Config, InputPadding P, WhitespaceMode M, FrameStorage S>
 consteval auto reader_options() -> ReaderOptions {
@@ -504,10 +500,11 @@ consteval auto reader_options() -> ReaderOptions {
 template <ReaderOptions Options>
 using SelectedReader = std::conditional_t<
     Options.check_duplication,
-    CheckedReader<FastReader<Options.max_depth, Options.padding,
-                             Options.whitespace, Options.frames, Options.jit>>,
+    DuplicateCheckingReader<
+        FastReader<Options.max_depth, Options.padding, Options.whitespace,
+                   Options.frames, Options.jit, Options.check_utf8>>,
     FastReader<Options.max_depth, Options.padding, Options.whitespace,
-               Options.frames, Options.jit>>;
+               Options.frames, Options.jit, Options.check_utf8>>;
 
 }  // namespace detail
 
@@ -525,7 +522,7 @@ using ZeroAllocReader = FastReader<MaxDepth, Padding, Mode, FrameStorage::fixed>
 }  // namespace json
 
 template <ReaderConcept Base>
-struct ReaderTraits<json::CheckedReader<Base>> {
+struct ReaderTraits<json::detail::DuplicateCheckingReader<Base>> {
   static constexpr Format format = Format::json;
   static constexpr bool is_binary_format = false;
 };
@@ -533,17 +530,18 @@ struct ReaderTraits<json::CheckedReader<Base>> {
 namespace detail {
 
 template <ReaderConcept Base>
-struct DiagnosticReplayReader<json::CheckedReader<Base>>
+struct DiagnosticReplayReader<json::detail::DuplicateCheckingReader<Base>>
     : DiagnosticReplayReader<Base> {};
 
 }  // namespace detail
 
 template <std::size_t MaxDepth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 struct ReaderTraits<
-    json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>> {
+    json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>> {
   using direct_collect_reader =
-      json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>;
+      json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>;
   static constexpr Format format = Format::json;
   static constexpr bool is_binary_format = false;
 };
@@ -552,19 +550,24 @@ namespace detail {
 
 // Diagnostics compare byte spans, so resolve lazy scalars on the replay cursor.
 template <std::size_t MaxDepth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 struct DiagnosticReplayReader<
-    json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>> {
-  using type = json::FastReader<MaxDepth>;
+    json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>> {
+  using type = json::FastReader<MaxDepth, json::InputPadding::none,
+                                json::WhitespaceMode::Auto,
+                                FrameStorage::dynamic, true, CheckUtf8>;
 
   static auto next_token(type& reader, typename type::state_type& state) -> bool;
 };
 
 template <std::size_t MaxDepth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 struct ReaderErrorAccess<
-    json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>> {
-  using Reader = json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>;
+    json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>> {
+  using Reader =
+      json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>;
 
   static auto get(const Reader&, const typename Reader::state_type& state)
       -> ErrorState;
@@ -584,13 +587,13 @@ static_assert(ReaderConcept<json::FastReader<>>);
 namespace hosq::ext {
 
 template <std::size_t Depth, json::InputPadding Padding,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 struct ReaderDispatch<json::FastReader<
-    Depth, Padding, json::WhitespaceMode::Auto, StorageMode, Jit>> {
+    Depth, Padding, json::WhitespaceMode::Auto, StorageMode, Jit, CheckUtf8>> {
   template <class Function>
   HOSQ_ALWAYS_INLINE auto operator()(
       json::FastReader<Depth, Padding, json::WhitespaceMode::Auto, StorageMode,
-                       Jit>& reader,
+                       Jit, CheckUtf8>& reader,
       json::JsonFastReaderState<Depth, StorageMode>& state,
       Function&& function) const -> decltype(auto);
 };
@@ -599,11 +602,12 @@ template <ReaderConcept R>
 struct DecodeSkipValue;
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-struct ScanScalar<
-    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>> {
-  using Reader =
-      hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>;
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+struct ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode,
+                                         Jit, CheckUtf8>> {
+  using Reader = hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode,
+                                        Jit, CheckUtf8>;
   using State = typename Reader::state_type;
   using member_skip_reader = Reader;  // Opt in only the builtin adapter.
 
@@ -633,11 +637,12 @@ struct ScanScalar<
 };
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-struct DecodeSkipValue<
-    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>> {
-  using Reader =
-      hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>;
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+struct DecodeSkipValue<hosq::json::FastReader<MaxDepth, Padding, Mode,
+                                              StorageMode, Jit, CheckUtf8>> {
+  using Reader = hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode,
+                                        Jit, CheckUtf8>;
   using State = typename Reader::state_type;
   using member_skip_reader = Reader;  // Opt in only the builtin adapter.
 
@@ -686,12 +691,12 @@ struct DecodeSkipValue<
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          bool CheckDuplication>
+          bool CheckUtf8, bool CheckDuplication>
 struct DecodeDom<
-    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>,
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
     CheckDuplication> {
-  using Reader =
-      hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>;
+  using Reader = hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode,
+                                        Jit, CheckUtf8>;
 
   template <class T, TryPhase Phase>
   auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
@@ -715,7 +720,7 @@ struct DecodeDom<
 
   using BoundedReader =
       hosq::json::FastReader<MaxDepth, hosq::json::InputPadding::none, Mode,
-                             StorageMode, Jit>;
+                             StorageMode, Jit, CheckUtf8>;
   static auto borrow(Dom& dom, std::span<char> input) -> bool;
 
   static auto borrow_fixed(::hosq::detail::DomData& data, std::span<char> input)
@@ -741,7 +746,7 @@ struct DecodeDom<
 
   using DocumentReader =
       json::FastReader<MaxDepth, json::InputPadding::zero_padded_8, Mode,
-                       StorageMode, Jit>;
+                       StorageMode, Jit, CheckUtf8>;
 
   // The document owns storage through the last DOM access. The suffix is
   // initialized and excluded from the logical JSON length.
@@ -778,26 +783,28 @@ struct DecodeDom<
 };
 
 template <ReaderConcept Base>
-struct DecodeSemanticScalar<json::CheckedReader<Base>>
+struct DecodeSemanticScalar<json::detail::DuplicateCheckingReader<Base>>
     : json::detail::SemanticScalarCodec {};
 
 template <ReaderConcept Base>
-struct DecodeStringSource<json::CheckedReader<Base>>
+struct DecodeStringSource<json::detail::DuplicateCheckingReader<Base>>
     : json::detail::StringSourceCodec {};
 
 template <ReaderConcept Base>
-struct UnescapeString<json::CheckedReader<Base>, Format::json>
+struct UnescapeString<json::detail::DuplicateCheckingReader<Base>, Format::json>
     : json::detail::UnescapeStringCodec {};
 
 // Keep direct DOM parsing on its own checked node-index table. The token
 // reader handles typed, nested and diagnostic paths without a prepass.
 template <ReaderConcept Base>
   requires requires { typename DecodeDom<Base, true>::BoundedReader; }
-struct DecodeDom<json::CheckedReader<Base>>
-    : DecodeDomDefault<json::CheckedReader<Base>> {
+struct DecodeDom<json::detail::DuplicateCheckingReader<Base>>
+    : DecodeDomDefault<json::detail::DuplicateCheckingReader<Base>> {
   using Backend = DecodeDom<Base, true>;
-  using BoundedReader = json::CheckedReader<typename Backend::BoundedReader>;
-  using DocumentReader = json::CheckedReader<typename Backend::DocumentReader>;
+  using BoundedReader =
+      json::detail::DuplicateCheckingReader<typename Backend::BoundedReader>;
+  using DocumentReader =
+      json::detail::DuplicateCheckingReader<typename Backend::DocumentReader>;
 
   template <std::size_t PaddingBytes>
   static auto document(Dom& dom, std::span<char> storage) -> bool {
@@ -813,8 +820,8 @@ template <ReaderConcept Base>
   requires requires(std::string_view in, ::hosq::detail::DomData& data) {
     EntryInput<Base>::template try_decode_dom<true>(in, data);
   }
-struct EntryInput<json::CheckedReader<Base>> {
-  using Reader = json::CheckedReader<Base>;
+struct EntryInput<json::detail::DuplicateCheckingReader<Base>> {
+  using Reader = json::detail::DuplicateCheckingReader<Base>;
 
   static auto try_decode_dom(std::string_view in, ::hosq::detail::DomData& data)
       -> bool {
@@ -887,11 +894,14 @@ struct InputView<json::detail::MemberInput<R, Key, true>>
                                     ScalarView, json::detail::ScalarInput<R>> {};
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-struct DecodeNumber<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+struct DecodeNumber<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>
     : DecodeNumberDefault<
-          json::FastReader<Depth, Padding, Mode, StorageMode, Jit>> {
-  using Reader = json::FastReader<Depth, Padding, Mode, StorageMode, Jit>;
+          json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>> {
+  using Reader =
+      json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>;
   using input_type = json::detail::ScalarInput<Reader>;
   using DecodeNumberDefault<Reader>::operator();
 
@@ -911,11 +921,14 @@ struct DecodeNumber<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>
 };
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-struct DecodeStringView<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+struct DecodeStringView<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>
     : DecodeStringViewDefault<
-          json::FastReader<Depth, Padding, Mode, StorageMode, Jit>> {
-  using Reader = json::FastReader<Depth, Padding, Mode, StorageMode, Jit>;
+          json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>> {
+  using Reader =
+      json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>;
   using input_type = json::detail::ScalarInput<Reader>;
   using DecodeStringViewDefault<Reader>::operator();
 
@@ -936,11 +949,14 @@ struct DecodeStringView<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>
 };
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-struct DecodeBoolean<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+struct DecodeBoolean<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>
     : DecodeBooleanDefault<
-          json::FastReader<Depth, Padding, Mode, StorageMode, Jit>> {
-  using Reader = json::FastReader<Depth, Padding, Mode, StorageMode, Jit>;
+          json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>> {
+  using Reader =
+      json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>;
   using input_type = json::detail::ScalarInput<Reader>;
   using DecodeBooleanDefault<Reader>::operator();
 
@@ -961,9 +977,12 @@ struct DecodeBoolean<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>
 };
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-struct ScanArray<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>> {
-  using Reader = json::FastReader<Depth, Padding, Mode, StorageMode, Jit>;
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+struct ScanArray<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>> {
+  using Reader =
+      json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>;
 
   template <class Storage, TryPhase Phase>
   HOSQ_ALWAYS_INLINE static auto resolved(
@@ -976,19 +995,21 @@ struct ScanArray<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>> {
 
 template <std::size_t Depth, json::InputPadding Padding,
           json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          auto Scan, auto Number, std::size_t N>
+          bool CheckUtf8, auto Scan, auto Number, std::size_t N>
   requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
                         scan::detail::ScanScalar> &&
            requires {
              typename json::detail::NumberValue<
                  std::remove_cvref_t<decltype(Number)>>::type;
            })
-struct DecodeCollect<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>,
-                     Pipeline<Scan, Number>, N>
+struct DecodeCollect<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
+    Pipeline<Scan, Number>, N>
     : DecodeCollectDefault<
-          json::FastReader<Depth, Padding, Mode, StorageMode, Jit>,
+          json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
           Pipeline<Scan, Number>, N> {
-  using Reader = json::FastReader<Depth, Padding, Mode, StorageMode, Jit>;
+  using Reader =
+      json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>;
   using input_type = json::detail::ArrayInput<Reader>;
   using Base = DecodeCollectDefault<Reader, Pipeline<Scan, Number>, N>;
   using Base::operator();
@@ -1005,9 +1026,12 @@ struct DecodeCollect<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>,
 };
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>> {
-  using Reader = json::FastReader<Depth, Padding, Mode, StorageMode, Jit>;
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+struct EntryInput<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>> {
+  using Reader =
+      json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>;
 
   template <auto First, auto... Rest>
   static consteval auto accepts(Pipeline<First, Rest...>*) -> bool;
@@ -1192,13 +1216,6 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>> {
   template <class Step>
   struct ArrayPolicy : std::false_type {};
 
-  template <class E, class Result, std::size_t Reserve>
-  struct ArrayPolicy<decode::detail::ConfiguredArrayImpl<E, Result, Reserve>>
-      : hosq::detail::TypedNumScalarPipeInfo<typename E::decoder_type> {
-    static constexpr int kind = 9;  // configured numeric array
-    static constexpr auto initial_capacity = Reserve;
-  };
-
   template <auto Arr, auto Store>
     requires(ArrayPolicy<std::remove_cvref_t<decltype(Arr)>>::value &&
              IsSimpleStore<std::remove_cvref_t<decltype(Store)>>::value)
@@ -1343,11 +1360,13 @@ struct EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>> {
 };
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 struct DecodeSemanticScalar<
-    json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>
     : json::detail::SemanticScalarCodec {
-  using Reader = json::FastReader<Depth, Padding, Mode, StorageMode, Jit>;
+  using Reader =
+      json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>;
   using input_type = json::detail::ScalarInput<Reader>;
   using json::detail::SemanticScalarCodec::operator();
 
@@ -1391,11 +1410,13 @@ struct DecodeSemanticScalar<
 };
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 struct DecodeStringSource<
-    json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>
     : json::detail::StringSourceCodec {
-  using Reader = json::FastReader<Depth, Padding, Mode, StorageMode, Jit>;
+  using Reader =
+      json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>;
   using input_type = json::detail::ScalarInput<Reader>;
   using json::detail::StringSourceCodec::operator();
 
@@ -1415,9 +1436,11 @@ struct DecodeStringSource<
 };
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-struct UnescapeString<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>,
-                      Format::json> : json::detail::UnescapeStringCodec {};
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+struct UnescapeString<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
+    Format::json> : json::detail::UnescapeStringCodec {};
 
 }  // namespace hosq::ext
 
@@ -1537,34 +1560,34 @@ inline auto JsonFastReaderState<MaxDepth, StorageMode>::rollback(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <class Function>
   requires(Mode == WhitespaceMode::Auto)
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::with_reader(state_type& state,
-                                                     Function&& function) const
-    -> decltype(auto) {
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::with_reader(
+    state_type& state, Function&& function) const -> decltype(auto) {
   const char* p = state.begin;
   const char* end = state.end;
   while (p != end && is_ws(*p)) ++p;
   const bool pretty =
       p != end && (*p == '{' || *p == '[') && detail::looks_pretty(p + 1, end);
   if (pretty) {
-    FastReader<MaxDepth, Padding, WhitespaceMode::Pretty, StorageMode, Jit>
+    FastReader<MaxDepth, Padding, WhitespaceMode::Pretty, StorageMode, Jit,
+               CheckUtf8>
         reader;
     return std::forward<Function>(function)(&reader);
   }
-  FastReader<MaxDepth, Padding, WhitespaceMode::Compact, StorageMode, Jit>
+  FastReader<MaxDepth, Padding, WhitespaceMode::Compact, StorageMode, Jit,
+             CheckUtf8>
       reader;
   return std::forward<Function>(function)(&reader);
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::reset(state_type& st,
-                                               input_type input) const noexcept
-    -> void {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::reset(
+    state_type& st, input_type input) const noexcept -> void {
   st.begin = input.data();
   st.pos = input.data();
   st.end = input.data() + input.size();
@@ -1582,10 +1605,10 @@ HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::next_token_impl(
-    state_type& st) const noexcept -> bool {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                                   CheckUtf8>::next_token_impl(state_type& st)
+    const noexcept -> bool {
   if (st.error_flag) [[unlikely]]
     return false;
   Token tok{};
@@ -1598,11 +1621,11 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::next_token_impl(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <Expect E, JsonTokenContext Kind>
-HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::next_token_impl(
-    state_type& st) const noexcept -> bool {
+HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                                   CheckUtf8>::next_token_impl(state_type& st)
+    const noexcept -> bool {
   if (st.error_flag) [[unlikely]]
     return false;
   Token tok{};
@@ -1641,11 +1664,11 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::next_token_impl(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <ReadPosition Position>
-HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::next_token_impl(
-    state_type& st) const noexcept -> bool {
+HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                                   CheckUtf8>::next_token_impl(state_type& st)
+    const noexcept -> bool {
   if (st.error_flag) [[unlikely]]
     return false;
   Token tok{};
@@ -1662,10 +1685,10 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::next_token_impl(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE void
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::clear_success_error(
-    state_type& st) noexcept {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::clear_success_error(state_type& st) noexcept {
   const auto canonical = hosq::detail::ErrorInfo::ok();
   if (st.last_error.code == canonical.code) [[likely]] {
     return;
@@ -1674,11 +1697,13 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::clear_success_error(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <StringLiteral Key, int CommaHint>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::const_member_start(
-    const state_type& st, const char** key_end) const -> const char* {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::const_member_start(const state_type& st,
+                                          const char** key_end) const -> const
+    char* {
   if constexpr (!detail::plain_member_key(Key.view())) return nullptr;
   if (st.error_flag || !in_object(st)) return nullptr;
   const char* p = st.pos;
@@ -1765,10 +1790,9 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::const_member_start(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-consteval auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::builtin_member_skip()
-    -> bool {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+consteval auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                          CheckUtf8>::builtin_member_skip() -> bool {
   if constexpr (requires {
                   typename ext::ScanScalar<FastReader>::member_skip_reader;
                   typename ext::DecodeSkipValue<FastReader>::member_skip_reader;
@@ -1783,10 +1807,11 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::builtin_member_skip()
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::select_projection_key(
-    state_type& st, const char* first, std::size_t length) const -> void {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::select_projection_key(state_type& st, const char* first,
+                                             std::size_t length) const -> void {
   st.current = make_tok(off(st, first), length, TokenType::Scalar, kStrCtx);
   st.pos = first + length + 1;
   st.expect = JsonFastExpect::colon_delimiter;
@@ -1794,11 +1819,11 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::select_projection_key(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <StringLiteral Key, int CommaHint>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_read_const_member(
-    state_type& st) const -> bool {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::try_read_const_member(state_type& st) const -> bool {
   const char* p = const_member_start<Key, CommaHint>(st);
   if (!p) return false;
   const char c = *p;
@@ -1824,11 +1849,11 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_read_const_member(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <StringLiteral Key, bool Projected, int CommaHint>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::begin_const_scalar_member(
-    state_type& st) const -> bool {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::begin_const_scalar_member(state_type& st) const -> bool {
   const char* key_end{};
   const char* p =
       const_member_start<Key, CommaHint>(st, Projected ? &key_end : nullptr);
@@ -1844,9 +1869,12 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::begin_const_scalar_member
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::
-    begin_projection_scalar_member(state_type& st, const char* p) const -> bool {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::begin_projection_scalar_member(state_type& st,
+                                                      const char* p) const
+    -> bool {
   if constexpr (Mode == WhitespaceMode::Compact) {
     if (st.end - p >= 2 && *p == ':') {
       const char c = p[1];
@@ -1866,9 +1894,11 @@ HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::
-    begin_projection_container_member(state_type& st, const char* p) const
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::begin_projection_container_member(state_type& st,
+                                                         const char* p) const
     -> bool {
   if constexpr (Mode == WhitespaceMode::Compact) {
     if (st.end - p >= 2 && *p == ':') {
@@ -1905,10 +1935,10 @@ HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE void
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::materialize_scalar_member(
-    state_type& st) const {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::materialize_scalar_member(state_type& st) const {
   const bool string = *st.pos == '"';
   st.pos += string ? 1 : 0;
   st.current = lazy_scalar(off(st, st.pos), string ? kStrCtx : kLitCtx);
@@ -1917,9 +1947,11 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::materialize_scalar_member
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::
-    try_read_member_string_view(state_type& st, std::string_view& value) const
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::try_read_member_string_view(state_type& st,
+                                                   std::string_view& value) const
     -> bool {
   const char* p = st.pos;
 
@@ -1951,10 +1983,11 @@ HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_read_member_boolean(
-    state_type& st, bool& value) const -> bool {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::try_read_member_boolean(state_type& st, bool& value) const
+    -> bool {
   const char* p = st.pos;
 
   const bool string = *p == '"';
@@ -1992,11 +2025,11 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_read_member_boolean(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <class T>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::try_read_member_number(state_type& st,
-                                                                T& value) const
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::try_read_member_number(state_type& st, T& value) const
     -> bool {
   const char* p = st.pos;
   const bool string = *p == '"';
@@ -2020,12 +2053,14 @@ HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <class T, std::size_t N>
   requires decode::detail::Number<T>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_read_number_array(
-    state_type& st, std::array<T, N>& value) const -> bool {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::try_read_number_array(state_type& st,
+                                             std::array<T, N>& value) const
+    -> bool {
   if (st.error_flag || st.expect != JsonFastExpect::value_or_end ||
       st.ctx_size == 0 || st.ctx_stack[st.ctx_size - 1] != 0 ||
       st.current.type != TokenType::ArrayBegin) {
@@ -2074,12 +2109,15 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_read_number_array(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <class... Handlers, class ScanKey, bool DeferredKey>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::match_const_key(
-    state_type& st, std::tuple<Handlers...>& handlers, ScanKey scan_key,
-    std::bool_constant<DeferredKey>) const -> bool {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::match_const_key(state_type& st,
+                                       std::tuple<Handlers...>& handlers,
+                                       ScanKey scan_key,
+                                       std::bool_constant<DeferredKey>) const
+    -> bool {
   constexpr bool plain_keys =
       (detail::plain_member_key(Handlers::view()) && ...);
   if constexpr (plain_keys) {
@@ -2136,7 +2174,7 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::match_const_key(
       }
     } unescaped;
 
-    if (!::hosq::detail::string_codec::read_escaped_string<false>(
+    if (!::hosq::detail::string_codec::read_escaped_string<false, CheckUtf8>(
             raw.data(), raw.data(), raw.data() + raw.size(), unescaped)) {
       report_error(st, {ErrorCode::invalid_escape, st.current.offset,
                         "invalid JSON member name"});
@@ -2147,7 +2185,8 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::match_const_key(
                        handlers);
   } else {
     std::string unescaped;
-    if (!::hosq::detail::string_codec::unescape_json_string(raw, unescaped)) {
+    if (!::hosq::detail::string_codec::unescape_json_string<CheckUtf8>(
+            raw, unescaped)) {
       report_error(st, {ErrorCode::invalid_escape, st.current.offset,
                         "invalid JSON member name"});
       return false;
@@ -2157,9 +2196,10 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::match_const_key(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::is_round_to_nearest() noexcept -> bool {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                                   CheckUtf8>::is_round_to_nearest() noexcept
+    -> bool {
 #if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
   std::uint64_t fpcr = 0;
   asm volatile("mrs %0, fpcr" : "=r"(fpcr));
@@ -2178,11 +2218,13 @@ HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_parse_short_decimal(
-    const char* first, const char* end, double& out,
-    const char*& parsed_end) noexcept -> bool {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::try_parse_short_decimal(const char* first,
+                                               const char* end, double& out,
+                                               const char*& parsed_end) noexcept
+    -> bool {
   static constexpr std::array<double, 16> kPow10 = {
       1e0, 1e1, 1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
       1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15};
@@ -2236,12 +2278,11 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_parse_short_decimal(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <class T>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::parse_number(const char* first,
-                                                      const char* end, T& out)
-    -> std::from_chars_result {
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::parse_number(
+    const char* first, const char* end, T& out) -> std::from_chars_result {
   if constexpr (std::integral<T> && sizeof(T) <= sizeof(uint64_t)) {
     const char* p = first;
     bool negative = false;
@@ -2332,10 +2373,11 @@ HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_read_binary64(
-    const char* first, const char* end, double& out, const char*& parsed_end)
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::try_read_binary64(const char* first, const char* end,
+                                         double& out, const char*& parsed_end)
     -> bool {
   double value{};
   const auto result = json::detail::binary64_prefix(first, end, value);
@@ -2351,11 +2393,12 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_read_binary64(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <class T, bool Floating>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_parse_typed_number(
-    const char* first, const char* end, T& out, const char*& parsed_end)
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::try_parse_typed_number(const char* first, const char* end,
+                                              T& out, const char*& parsed_end)
     -> bool {
   if constexpr (!Floating) {
     if (first >= end) return false;
@@ -2393,11 +2436,11 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_parse_typed_number(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <class T>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::read_number_impl(const state_type& st,
-                                                          T& value) const
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::read_number_impl(const state_type& st, T& value) const
     -> bool {
   const auto& tok = current_token(st);
   if (tok.type == TokenType::Scalar && tok.length == unresolved_length &&
@@ -2424,21 +2467,22 @@ HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <class T>
 HOSQ_COLD_NOINLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::read_number_fallback(
-    const state_type& st, T& value) const -> bool {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::read_number_fallback(const state_type& st, T& value) const
+    -> bool {
   (void)ext::ScanScalar<FastReader>::resolved(*this, st);
   value = ext::DecodeNumberDefault<FastReader>::template read<T>(*this, st);
   return hosq::detail::reader_error(*this, st).is_ok();
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_COLD_NOINLINE void inline FastReader<
-    MaxDepth, Padding, Mode, StorageMode,
-    Jit>::report_error(const state_type& st, Error err) const noexcept {
+    MaxDepth, Padding, Mode, StorageMode, Jit,
+    CheckUtf8>::report_error(const state_type& st, Error err) const noexcept {
   if (!st.error_flag) {
     st.last_error = err;
     st.error_flag = true;
@@ -2446,17 +2490,18 @@ HOSQ_COLD_NOINLINE void inline FastReader<
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-inline void FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::clear_error(
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+inline void
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::clear_error(
     const state_type& st) const noexcept {
   st.error_flag = false;
   st.last_error = Error::ok();
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::current_token(
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::current_token(
     const state_type& st) const noexcept -> const Token& {
   if (st.error_flag) [[unlikely]]
     return st.error_token;
@@ -2464,9 +2509,9 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::current_token(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::current_token(
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::current_token(
     state_type& st) const noexcept -> Token& {
   if (st.error_flag) [[unlikely]]
     return st.error_token;
@@ -2474,27 +2519,26 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::current_token(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::error(
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::error(
     const state_type& st) const noexcept -> Error {
   return st.last_error;
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::input(
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::input(
     const state_type& st) const noexcept -> BytesView {
   return BytesView::from_string_view(st.input_view);
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::string_end(const char* p,
-                                                    const char* end) noexcept
-    -> const char* {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::string_end(
+    const char* p, const char* end) noexcept -> const char* {
   constexpr std::size_t width = 16;
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
   while (end - p >= static_cast<std::ptrdiff_t>(width)) {
@@ -2574,9 +2618,9 @@ HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::resolve_skip(
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::resolve_skip(
     state_type& st) const noexcept -> bool {
   if (st.current.length != unresolved_length) return true;
   if (st.current.context ==
@@ -2609,18 +2653,22 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::resolve_skip(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-inline auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::plain_key_end(
-    const char* first, const char* end) noexcept -> const char* {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+inline auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                       CheckUtf8>::plain_key_end(const char* first,
+                                                 const char* end) noexcept
+    -> const char* {
   return first + ::hosq::detail::string_codec::find_plain_prefix_simd<true>(
                      first, static_cast<std::size_t>(end - first));
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_skip_scalar_member(
-    state_type& st, const char* p) const noexcept -> bool {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::try_skip_scalar_member(state_type& st,
+                                              const char* p) const noexcept
+    -> bool {
   if (!skip_whitespace(p, st.end) || *p != ':') return false;
   ++p;
   if (!skip_whitespace(p, st.end)) return false;
@@ -2648,18 +2696,18 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::try_skip_scalar_member(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::is_ws(char c) noexcept
-    -> bool {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                                   CheckUtf8>::is_ws(char c) noexcept -> bool {
   return (detail::fast_byte_classes[static_cast<unsigned char>(c)] & 1) != 0;
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::skip_ws_generic(
-    const char*& p, const char* end) noexcept -> bool {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::skip_ws_generic(const char*& p, const char* end) noexcept
+    -> bool {
   if constexpr (Padding != InputPadding::none) {
     while (is_ws(*p)) ++p;
   } else {
@@ -2669,10 +2717,10 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::skip_ws_generic(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-inline auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                       Jit>::skip_ws_pretty_slow(const char*& p,
-                                                 const char* end) noexcept
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+inline auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                       CheckUtf8>::skip_ws_pretty_slow(const char*& p,
+                                                       const char* end) noexcept
     -> bool {
   if constexpr (Padding != InputPadding::none) {
     if (*p == '\n') ++p;
@@ -2700,11 +2748,10 @@ inline auto FastReader<MaxDepth, Padding, Mode, StorageMode,
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::skip_ws_pretty(const char*& p,
-                                                        const char* end) noexcept
-    -> bool {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::skip_ws_pretty(
+    const char*& p, const char* end) noexcept -> bool {
   if (!is_ws(*p)) return true;
   if (*p == ' ' && p + 1 < end && !is_ws(p[1])) {
     ++p;
@@ -2714,10 +2761,11 @@ HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::skip_whitespace(
-    const char*& p, const char* end) noexcept -> bool {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::skip_whitespace(const char*& p, const char* end) noexcept
+    -> bool {
   if (p >= end) return false;
   if constexpr (Mode == WhitespaceMode::Compact) {
     return is_ws(*p) ? skip_ws_generic(p, end) : true;
@@ -2730,44 +2778,43 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::skip_whitespace(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::off(const state_type& st,
-                                             const char* p) noexcept
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                                   CheckUtf8>::off(const state_type& st,
+                                                   const char* p) noexcept
     -> std::size_t {
   return static_cast<std::size_t>(p - st.begin);
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::is_num_start(char c) noexcept -> bool {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                                   CheckUtf8>::is_num_start(char c) noexcept
+    -> bool {
   return c == '-' || (c >= '0' && c <= '9');
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::make_tok(std::size_t o, std::size_t len,
-                                                  TokenType type,
-                                                  std::uint8_t ctx) noexcept
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::make_tok(
+    std::size_t o, std::size_t len, TokenType type, std::uint8_t ctx) noexcept
     -> Token {
   return {.offset = o, .length = len, .type = type, .context = ctx};
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::lazy_scalar(std::size_t content_off,
-                                                     std::uint8_t ctx) noexcept
-    -> Token {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::lazy_scalar(
+    std::size_t content_off, std::uint8_t ctx) noexcept -> Token {
   return make_tok(content_off, unresolved_length, TokenType::Scalar, ctx);
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::push_ctx(
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::push_ctx(
     state_type& st, std::uint8_t kind, std::size_t err_off) const noexcept
     -> bool {
   if (st.ctx_size >= MaxDepth) [[unlikely]] {
@@ -2782,26 +2829,27 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::push_ctx(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::pop_ctx(state_type& st) const noexcept
-    -> void {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::pop_ctx(
+    state_type& st) const noexcept -> void {
   if (st.ctx_size > 0) --st.ctx_size;
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::in_object(
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::in_object(
     const state_type& st) const noexcept -> bool {
   return st.ctx_size > 0 && st.ctx_stack[st.ctx_size - 1] == 1;
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-inline auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::read_one(
-    state_type& st, Token& out) const noexcept -> bool {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+inline auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                       CheckUtf8>::read_one(state_type& st,
+                                            Token& out) const noexcept -> bool {
   switch (st.expect)
     [[likely]] {
       case JsonFastExpect::value:
@@ -2822,12 +2870,11 @@ inline auto FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::read_one(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <JsonTokenContext Kind>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::read_value(state_type& st,
-                                                    Token& out) const noexcept
-    -> bool {
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::read_value(
+    state_type& st, Token& out) const noexcept -> bool {
   const char* p = st.pos;
 
   if (!skip_whitespace(p, st.end)) [[unlikely]] {
@@ -2911,11 +2958,13 @@ HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <JsonTokenContext Kind>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::read_value_or_array_end(
-    state_type& st, Token& out) const noexcept -> bool {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::read_value_or_array_end(state_type& st,
+                                               Token& out) const noexcept
+    -> bool {
   const char* p = st.pos;
   if (!skip_whitespace(p, st.end)) [[unlikely]] {
     st.pos = p;
@@ -2937,11 +2986,10 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::read_value_or_array_end(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                   Jit>::read_key(state_type& st, bool allow_end,
-                                                  Token& out) const noexcept
-    -> bool {
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>::read_key(
+    state_type& st, bool allow_end, Token& out) const noexcept -> bool {
   const char* p = st.pos;
   if (!skip_whitespace(p, st.end)) [[unlikely]] {
     st.pos = p;
@@ -2979,11 +3027,12 @@ HOSQ_ALWAYS_INLINE auto FastReader<MaxDepth, Padding, Mode, StorageMode,
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <JsonTokenContext Kind>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::read_colon_then_value(
-    state_type& st, Token& out) const noexcept -> bool {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::read_colon_then_value(state_type& st,
+                                             Token& out) const noexcept -> bool {
   if (st.current.length == unresolved_length) {
     if (!resolve_skip(st)) [[unlikely]]
       return false;
@@ -3012,11 +3061,12 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::read_colon_then_value(
 }
 
 template <std::size_t MaxDepth, InputPadding Padding, WhitespaceMode Mode,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <JsonTokenContext Kind>
 HOSQ_ALWAYS_INLINE auto
-FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::read_comma_or_close(
-    state_type& st, Token& out) const noexcept -> bool {
+FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+           CheckUtf8>::read_comma_or_close(state_type& st,
+                                           Token& out) const noexcept -> bool {
   if (st.current.length == unresolved_length) {
     if (!resolve_skip(st)) [[unlikely]]
       return false;
@@ -3101,9 +3151,10 @@ FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>::read_comma_or_close(
 namespace hosq::detail {
 
 template <std::size_t MaxDepth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 inline auto DiagnosticReplayReader<
-    json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
+    json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     next_token(type& reader, typename type::state_type& state) -> bool {
   return reader.next_token(state) &&
          (reader.current_token(state).type != TokenType::Scalar ||
@@ -3111,17 +3162,19 @@ inline auto DiagnosticReplayReader<
 }
 
 template <std::size_t MaxDepth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-inline auto
-ReaderErrorAccess<json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+inline auto ReaderErrorAccess<
+    json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     get(const Reader&, const typename Reader::state_type& state) -> ErrorState {
   return {state.last_error.code};
 }
 
 template <std::size_t MaxDepth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-inline void
-ReaderErrorAccess<json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+inline void ReaderErrorAccess<
+    json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     report(const Reader&, const typename Reader::state_type& state,
            ErrorInfo error) {
   if (!state.error_flag) {
@@ -3135,51 +3188,56 @@ ReaderErrorAccess<json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
 namespace hosq::ext {
 
 template <std::size_t Depth, json::InputPadding Padding,
-          FrameStorage StorageMode, bool Jit>
+          FrameStorage StorageMode, bool Jit, bool CheckUtf8>
 template <class Function>
 HOSQ_ALWAYS_INLINE auto ReaderDispatch<json::FastReader<
-    Depth, Padding, json::WhitespaceMode::Auto, StorageMode, Jit>>::
+    Depth, Padding, json::WhitespaceMode::Auto, StorageMode, Jit, CheckUtf8>>::
 operator()(json::FastReader<Depth, Padding, json::WhitespaceMode::Auto,
-                            StorageMode, Jit>& reader,
+                            StorageMode, Jit, CheckUtf8>& reader,
            json::JsonFastReaderState<Depth, StorageMode>& state,
            Function&& function) const -> decltype(auto) {
   return reader.with_reader(state, std::forward<Function>(function));
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, class Context>
-HOSQ_ALWAYS_INLINE auto
-ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto ScanScalar<hosq::json::FastReader<
+    MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
 operator()(json::detail::MemberInput<Reader, Key>, Context&) const
     -> json::detail::MemberInput<Reader, Key, true> {
   return {};
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-HOSQ_ALWAYS_INLINE auto
-ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
-operator()(const DecodeContext<T, Reader, Phase>&) const
+HOSQ_ALWAYS_INLINE auto ScanScalar<hosq::json::FastReader<
+    MaxDepth, Padding, Mode, StorageMode, Jit,
+    CheckUtf8>>::operator()(const DecodeContext<T, Reader, Phase>&) const
     -> json::detail::ScalarInput<Reader> {
   return {};
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-HOSQ_ALWAYS_INLINE auto
-ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto ScanScalar<hosq::json::FastReader<
+    MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     resolved(const DecodeContext<T, Reader, Phase>& ctx) -> ScalarView {
   return resolved(ctx.reader(), ctx.reader_state());
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto ScanScalar<hosq::json::FastReader<
-    MaxDepth, Padding, Mode, StorageMode, Jit>>::resolved(const Reader& reader,
-                                                          const State& st)
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto
+ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                                  CheckUtf8>>::resolved(const Reader& reader,
+                                                        const State& st)
     -> ScalarView {
   auto& tok = reader.current_token(st);
 
@@ -3202,10 +3260,13 @@ HOSQ_ALWAYS_INLINE auto ScanScalar<hosq::json::FastReader<
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
-    advance_resolved(const State& st, const Token& tok) -> void {
+ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                                  CheckUtf8>>::advance_resolved(const State& st,
+                                                                const Token& tok)
+    -> void {
   if (tok.context == static_cast<std::uint8_t>(JsonTokenContext::string)) {
     st.pos = st.begin + tok.offset + tok.length + 1;
     return;
@@ -3214,11 +3275,14 @@ ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto
-ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
-    resolve_scalar(const Reader& reader, const State& st, const Token& tok)
-        -> void {
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto ScanScalar<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                           CheckUtf8>>::resolve_scalar(const Reader& reader,
+                                                       const State& st,
+                                                       const Token& tok)
+    -> void {
   if (tok.context == static_cast<std::uint8_t>(JsonTokenContext::string)) {
     const char* const content = st.begin + tok.offset;
     const char* p = Reader::string_end(content, st.end);
@@ -3259,38 +3323,42 @@ ScanScalar<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-HOSQ_ALWAYS_INLINE auto DecodeSkipValue<
-    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeSkipValue<hosq::json::FastReader<
+    MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
 operator()(const ScalarView&, DecodeContext<T, Reader, Phase>&) const -> void {}
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-HOSQ_ALWAYS_INLINE auto DecodeSkipValue<
-    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeSkipValue<hosq::json::FastReader<
+    MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
 operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const
     -> void {
   skip_container(ctx, TokenType::ObjectBegin, '}');
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-HOSQ_ALWAYS_INLINE auto DecodeSkipValue<
-    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeSkipValue<hosq::json::FastReader<
+    MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
 operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const
     -> void {
   skip_container(ctx, TokenType::ArrayBegin, ']');
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-HOSQ_ALWAYS_INLINE auto DecodeSkipValue<
-    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
-operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
+HOSQ_ALWAYS_INLINE auto DecodeSkipValue<hosq::json::FastReader<
+    MaxDepth, Padding, Mode, StorageMode, Jit,
+    CheckUtf8>>::operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
   auto& reader = ctx.reader();
   auto& st = ctx.reader_state();
   if constexpr (Phase == TryPhase::normal) {
@@ -3321,12 +3389,12 @@ operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto
-DecodeSkipValue<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode,
-                                       Jit>>::skip_scalar(const Reader& reader,
-                                                          State& st,
-                                                          const Token& tok)
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto DecodeSkipValue<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                           CheckUtf8>>::skip_scalar(const Reader& reader,
+                                                    State& st, const Token& tok)
     -> void {
   if (tok.length == unresolved_length) {
     (void)reader.resolve_skip(st);
@@ -3340,21 +3408,24 @@ DecodeSkipValue<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode,
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-inline void DecodeSkipValue<hosq::json::FastReader<
-    MaxDepth, Padding, Mode, StorageMode, Jit>>::skip_error(State& st,
-                                                            ErrorCode code,
-                                                            std::size_t offset,
-                                                            const char* detail) {
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+inline void DecodeSkipValue<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                           CheckUtf8>>::skip_error(State& st, ErrorCode code,
+                                                   std::size_t offset,
+                                                   const char* detail) {
   st.last_error =
       hosq::detail::ErrorInfo{.code = code, .offset = offset, .detail = detail};
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
-HOSQ_ALWAYS_INLINE auto DecodeSkipValue<hosq::json::FastReader<
-    MaxDepth, Padding, Mode, StorageMode, Jit>>::next_bracket(const char* p,
-                                                              const char* end)
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
+HOSQ_ALWAYS_INLINE auto
+DecodeSkipValue<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
+                                       CheckUtf8>>::next_bracket(const char* p,
+                                                                 const char* end)
     -> const char* {
   const auto bracket = [](unsigned char c) -> auto {
     const auto folded = c | 0x20;
@@ -3420,10 +3491,11 @@ HOSQ_ALWAYS_INLINE auto DecodeSkipValue<hosq::json::FastReader<
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
-          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class T, TryPhase Phase>
-HOSQ_ALWAYS_INLINE auto DecodeSkipValue<
-    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeSkipValue<hosq::json::FastReader<
+    MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     skip_container(DecodeContext<T, Reader, Phase>& ctx, TokenType expected_type,
                    char expected_close) -> void {
   auto& reader = ctx.reader();
@@ -3480,53 +3552,49 @@ HOSQ_ALWAYS_INLINE auto DecodeSkipValue<
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          bool CheckDuplication>
+          bool CheckUtf8, bool CheckDuplication>
 template <class T, TryPhase Phase>
-auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>,
-               CheckDuplication>::operator()(const ObjectView&,
-                                             DecodeContext<T, Reader, Phase>&
-                                                 ctx,
-                                             std::size_t max_depth) const
-    -> Dom {
+auto DecodeDom<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
+    CheckDuplication>::operator()(const ObjectView&,
+                                  DecodeContext<T, Reader, Phase>& ctx,
+                                  std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth, destination(ctx));
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          bool CheckDuplication>
+          bool CheckUtf8, bool CheckDuplication>
 template <class T, TryPhase Phase>
-auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>,
-               CheckDuplication>::operator()(const ArrayView&,
-                                             DecodeContext<T, Reader, Phase>&
-                                                 ctx,
-                                             std::size_t max_depth) const
-    -> Dom {
+auto DecodeDom<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
+    CheckDuplication>::operator()(const ArrayView&,
+                                  DecodeContext<T, Reader, Phase>& ctx,
+                                  std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth, destination(ctx));
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          bool CheckDuplication>
+          bool CheckUtf8, bool CheckDuplication>
 template <class T, TryPhase Phase>
-auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>,
-               CheckDuplication>::operator()(const ScalarView&,
-                                             DecodeContext<T, Reader, Phase>&
-                                                 ctx,
-                                             std::size_t max_depth) const
-    -> Dom {
+auto DecodeDom<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
+    CheckDuplication>::operator()(const ScalarView&,
+                                  DecodeContext<T, Reader, Phase>& ctx,
+                                  std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth, destination(ctx));
 }
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          bool CheckDuplication>
+          bool CheckUtf8, bool CheckDuplication>
 template <class T, TryPhase Phase>
-auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>,
-               CheckDuplication>::operator()(const ScalarView&,
-                                             const DecodeContext<T, Reader,
-                                                                 Phase>& ctx,
-                                             std::size_t max_depth) const
-    -> Dom {
+auto DecodeDom<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
+    CheckDuplication>::operator()(const ScalarView&,
+                                  const DecodeContext<T, Reader, Phase>& ctx,
+                                  std::size_t max_depth) const -> Dom {
   auto& reader = const_cast<Reader&>(ctx.reader());
   auto& st = const_cast<typename Reader::state_type&>(ctx.reader_state());
   return capture(reader, st, max_depth, destination(ctx));
@@ -3534,13 +3602,12 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          bool CheckDuplication>
+          bool CheckUtf8, bool CheckDuplication>
 template <class T, TryPhase Phase>
-auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>,
-               CheckDuplication>::operator()(DecodeContext<T, Reader, Phase>&
-                                                 ctx,
-                                             std::size_t max_depth) const
-    -> Dom {
+auto DecodeDom<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
+    CheckDuplication>::operator()(DecodeContext<T, Reader, Phase>& ctx,
+                                  std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth, destination(ctx));
 }
 
@@ -3766,6 +3833,7 @@ inline auto complete_prefix(const char* p) noexcept -> const char* {
 
 // A bounded scan counts decoded bytes without constructing the string.
 // All SIMD loads are limited to the caller's span, including its last byte.
+template <bool CheckUtf8 = true>
 inline auto inspect_string(const char* body, const char* p, const char* end,
                            std::uint32_t& length, std::uint8_t& hint) noexcept
     -> const char* {
@@ -3774,13 +3842,16 @@ inline auto inspect_string(const char* body, const char* p, const char* end,
   while (p != end) {
     // A previous block may already have stopped at a special byte.
     // Only start a vector scan when the plain prefix is nonempty.
-    if (!codec::needs_escape_or_validation<false>(
-            static_cast<unsigned char>(*p))) {
+    if constexpr (!CheckUtf8) {
+      p += codec::find_plain_utf8_prefix_simd(p,
+                                              static_cast<std::size_t>(end - p));
+    } else if (!codec::needs_escape_or_validation<false>(
+                   static_cast<unsigned char>(*p))) {
       p += codec::find_plain_prefix_simd<true>(
           p, static_cast<std::size_t>(end - p));
     }
     if (p == end) return nullptr;
-    if (static_cast<unsigned char>(*p) >= 0x80) {
+    if (CheckUtf8 && static_cast<unsigned char>(*p) >= 0x80) {
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
       // Use the decoded length adjustment as a proxy for escape density.
       // Keep isolated escapes on the ordinary wide UTF-8 path.
@@ -4100,6 +4171,7 @@ struct RecordCursor {
 template <class Reader, bool Bounded = false, bool CheckDuplication = false,
           bool Fixed = false>
 struct DirectJsonDomParser {
+  static constexpr bool CheckUtf8 = ::hosq::detail::checks_utf8<Reader>;
 #if defined(__SSE2__) && defined(__x86_64__)
   static auto load_unaligned_16(const char* p) noexcept -> __m128i {
     __m128i value{};
@@ -4703,7 +4775,7 @@ struct DirectJsonDomParser {
           break;
         stop += 64;
       }
-    } else if (stop == body && stop != end &&
+    } else if (CheckUtf8 && stop == body && stop != end &&
                static_cast<unsigned char>(*stop) >= 0xe0u) {
       // A short run of three-byte UTF-8 code points often ends at the quote.
       for (unsigned i = 0; i < 8 && has_bytes(stop, 4); ++i) {
@@ -4722,7 +4794,7 @@ struct DirectJsonDomParser {
       length = static_cast<std::uint32_t>(stop - body);
       ++stop;
     } else {
-      stop = inspect_string(body, stop, end, length, hint);
+      stop = inspect_string<CheckUtf8>(body, stop, end, length, hint);
       if (!stop) return false;
     }
     if constexpr (!Bounded) {
@@ -6186,7 +6258,7 @@ struct DirectJsonDomParser {
         // Pad the bitmap, never the input. A full window can end
         // inside a code point. A valid container ends in ASCII.
         std::memset(dst + kWindow / 8, 0, 8);
-        return !vmaxvq_u8(error);
+        return !CheckUtf8 || !vmaxvq_u8(error);
       }
     }
     // Include a zero vector boundary to catch truncated code points.
@@ -6211,7 +6283,7 @@ struct DirectJsonDomParser {
     }
     std::memcpy(dst + mark + stop / 8, &tail, 8);
     std::memset(dst + mark + stop / 8 + 8, 0, 8);
-    return !vmaxvq_u8(error);
+    return !CheckUtf8 || !vmaxvq_u8(error);
   }
 
   // Copy directly into the owned arena, with the full index after its padding.
@@ -6342,7 +6414,7 @@ struct DirectJsonDomParser {
     std::memset(bits + stop / 8 + 8, 0, 8);
     std::memcpy(dst + stop, edge.data() + 32, left);
     std::memset(dst + n, 0, bits - (dst + n));
-    return _mm256_testz_si256(error, error);
+    return !CheckUtf8 || _mm256_testz_si256(error, error);
   }
 
   static auto build_stops(std::string& buffer, const char* src,
@@ -7082,7 +7154,7 @@ struct DirectJsonDomParser {
           cur = base + (stop - base) + 1;
 
         } else {
-          stop = inspect_string(key, stop, end, length, hint);
+          stop = inspect_string<CheckUtf8>(key, stop, end, length, hint);
           if (!stop) return false;
           if (hint == ::hosq::detail::kDomDeferredString)
             data->wire.restore = materialize_string;
@@ -7479,10 +7551,10 @@ struct DirectJsonDomParser {
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          bool CheckDuplication>
-auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>,
-               CheckDuplication>::borrow(Dom& dom, std::span<char> input)
-    -> bool {
+          bool CheckUtf8, bool CheckDuplication>
+auto DecodeDom<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
+    CheckDuplication>::borrow(Dom& dom, std::span<char> input) -> bool {
   using Access = ::hosq::detail::DomInternalAccess;
   if (dom.empty()) {
     auto& data = Access::storage(dom);
@@ -7499,11 +7571,12 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          bool CheckDuplication>
+          bool CheckUtf8, bool CheckDuplication>
 template <bool Prepared>
-auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>,
-               CheckDuplication>::borrow_into(::hosq::detail::DomData& data,
-                                              std::span<char> input) -> bool {
+auto DecodeDom<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
+    CheckDuplication>::borrow_into(::hosq::detail::DomData& data,
+                                   std::span<char> input) -> bool {
   if (input.empty()) return false;
   if (!data.nodes.capacity()) data.nodes.reserve(input.size() / 7 + 16);
   if (borrow_direct<Prepared, false>(data, input)) return true;
@@ -7514,11 +7587,12 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          bool CheckDuplication>
+          bool CheckUtf8, bool CheckDuplication>
 template <bool Prepared, bool Fixed>
-auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>,
-               CheckDuplication>::borrow_direct(::hosq::detail::DomData& data,
-                                                std::span<char> input) -> bool {
+auto DecodeDom<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
+    CheckDuplication>::borrow_direct(::hosq::detail::DomData& data,
+                                     std::span<char> input) -> bool {
   data.wire.restore = json_dom_detail::materialize_string;
   if constexpr (Fixed) {
     if (!data.nodes.capacity()) return false;
@@ -7567,10 +7641,10 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>
 // It needs neither speculative node writes nor generated code.
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          bool CheckDuplication>
+          bool CheckUtf8, bool CheckDuplication>
 template <bool Fixed>
 auto DecodeDom<
-    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>,
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
     CheckDuplication>::borrow_tokens(::hosq::detail::DomData& data,
                                      std::span<char> input,
                                      BoundedReader& reader,
@@ -7594,7 +7668,8 @@ auto DecodeDom<
     const auto* end = first + token.length + 1;
     std::uint32_t length{};
     std::uint8_t hint{};
-    if (json_dom_detail::inspect_string(first, first, end, length, hint) != end)
+    if (json_dom_detail::inspect_string<CheckUtf8>(first, first, end, length,
+                                                   hint) != end)
       return false;
     ::hosq::detail::push_dom_leaf(data, DomKind::String, hint, length,
                                   token.offset);
@@ -7613,12 +7688,11 @@ auto DecodeDom<
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding,
           hosq::json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          bool CheckDuplication>
-auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>,
-               CheckDuplication>::capture(Reader& reader,
-                                          typename Reader::state_type& st,
-                                          std::size_t max_depth, Dom* target)
-    -> Dom {
+          bool CheckUtf8, bool CheckDuplication>
+auto DecodeDom<
+    hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
+    CheckDuplication>::capture(Reader& reader, typename Reader::state_type& st,
+                               std::size_t max_depth, Dom* target) -> Dom {
   if (::hosq::detail::reader_error(reader, st)) return {};
 
   auto fallback = [&]() -> Dom {
@@ -7638,8 +7712,8 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>
           const char* end = body + token.length + 1;
           std::uint32_t length{};
           std::uint8_t hint = ::hosq::detail::kDomPlainJsonString;
-          if (json_dom_detail::inspect_string(body, body, end, length, hint) ==
-              end) {
+          if (json_dom_detail::inspect_string<CheckUtf8>(body, body, end, length,
+                                                         hint) == end) {
             if (hint == ::hosq::detail::kDomDeferredString) {
               data.wire.restore = json_dom_detail::materialize_string;
               const auto offset = data.append_bytes(body - 1, token.length + 2);
@@ -7728,10 +7802,11 @@ HOSQ_ALWAYS_INLINE auto NativeInputView<Native, Ordinary, Accepted>::get(
 namespace hosq::ext {
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class T, StringLiteral Key, class Context>
-HOSQ_COLD_NOINLINE auto
-DecodeNumber<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_COLD_NOINLINE auto DecodeNumber<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_member_fallback(json::detail::MemberInput<Reader, Key, true> input,
                            Context& ctx) const -> std::remove_cvref_t<T> {
   using ScalarInputTag = json::detail::ScalarInput<Reader>;
@@ -7740,10 +7815,11 @@ DecodeNumber<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class T, StringLiteral Key, class Context>
-HOSQ_ALWAYS_INLINE auto
-DecodeNumber<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeNumber<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
 operator()(json::detail::MemberInput<Reader, Key, true> input,
            Context& ctx) const -> std::remove_cvref_t<T> {
   std::remove_cvref_t<T> value{};
@@ -7754,11 +7830,13 @@ operator()(json::detail::MemberInput<Reader, Key, true> input,
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class T, class Context>
 HOSQ_ALWAYS_INLINE auto
-DecodeNumber<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
-operator()(const input_type&, const Context& ctx) const
+DecodeNumber<json::FastReader<Depth, Padding, Mode, StorageMode, Jit,
+                              CheckUtf8>>::operator()(const input_type&,
+                                                      const Context& ctx) const
     -> std::remove_cvref_t<T> {
   std::remove_cvref_t<T> value{};
   ctx.reader().template read_number<T>(ctx.reader_state(), value);
@@ -7766,10 +7844,11 @@ operator()(const input_type&, const Context& ctx) const
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, class Context>
-HOSQ_COLD_NOINLINE auto
-DecodeStringView<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_COLD_NOINLINE auto DecodeStringView<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_member_fallback(json::detail::MemberInput<Reader, Key, true> input,
                            Context& ctx) const -> std::string_view {
   using ScalarInputTag = json::detail::ScalarInput<Reader>;
@@ -7778,10 +7857,11 @@ DecodeStringView<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, class Context>
-HOSQ_ALWAYS_INLINE auto
-DecodeStringView<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeStringView<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
 operator()(json::detail::MemberInput<Reader, Key, true> input,
            Context& ctx) const -> std::string_view {
   std::string_view value{};
@@ -7793,10 +7873,11 @@ operator()(json::detail::MemberInput<Reader, Key, true> input,
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class Storage, TryPhase Phase>
-HOSQ_ALWAYS_INLINE auto
-DecodeStringView<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeStringView<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
 operator()(const input_type&,
            const DecodeContext<Storage, Reader, Phase>& ctx) const
     -> std::string_view {
@@ -7805,10 +7886,11 @@ operator()(const input_type&,
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, class Context>
-HOSQ_COLD_NOINLINE auto
-DecodeBoolean<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_COLD_NOINLINE auto DecodeBoolean<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_member_fallback(json::detail::MemberInput<Reader, Key, true> input,
                            Context& ctx) const -> bool {
   using ScalarInputTag = json::detail::ScalarInput<Reader>;
@@ -7817,10 +7899,11 @@ DecodeBoolean<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, class Context>
-HOSQ_ALWAYS_INLINE auto
-DecodeBoolean<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeBoolean<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
 operator()(json::detail::MemberInput<Reader, Key, true> input,
            Context& ctx) const -> bool {
   bool value{};
@@ -7831,10 +7914,11 @@ operator()(json::detail::MemberInput<Reader, Key, true> input,
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class Storage, TryPhase Phase>
-HOSQ_ALWAYS_INLINE auto
-DecodeBoolean<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeBoolean<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
 operator()(const input_type&, DecodeContext<Storage, Reader, Phase>& ctx) const
     -> bool {
   auto& st = ctx.reader_state();
@@ -7869,11 +7953,12 @@ operator()(const input_type&, DecodeContext<Storage, Reader, Phase>& ctx) const
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class Storage, TryPhase Phase>
 HOSQ_ALWAYS_INLINE auto
-ScanArray<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::resolved(
-    const DecodeContext<Storage, Reader, Phase>& ctx) -> ArrayView {
+ScanArray<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
+    resolved(const DecodeContext<Storage, Reader, Phase>& ctx) -> ArrayView {
   const auto& tok = ctx.reader().current_token(ctx.reader_state());
   if (tok.type != TokenType::ArrayBegin) [[unlikely]]
     hosq::detail::report_reader_error(
@@ -7885,11 +7970,12 @@ ScanArray<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::resolved(
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class Storage, TryPhase Phase>
 HOSQ_ALWAYS_INLINE auto
-ScanArray<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::operator()(
-    DecodeContext<Storage, Reader, Phase>& ctx) const
+ScanArray<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
+operator()(DecodeContext<Storage, Reader, Phase>& ctx) const
     -> json::detail::ArrayInput<Reader> {
   (void)resolved(ctx);
   return {};
@@ -7897,7 +7983,7 @@ ScanArray<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::operator()(
 
 template <std::size_t Depth, json::InputPadding Padding,
           json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          auto Scan, auto Number, std::size_t N>
+          bool CheckUtf8, auto Scan, auto Number, std::size_t N>
   requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
                         scan::detail::ScanScalar> &&
            requires {
@@ -7906,7 +7992,7 @@ template <std::size_t Depth, json::InputPadding Padding,
            })
 template <class Storage, TryPhase Phase>
 HOSQ_COLD_NOINLINE auto DecodeCollect<
-    json::FastReader<Depth, Padding, Mode, StorageMode, Jit>,
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
     Pipeline<Scan, Number>,
     N>::decode_array_fallback(DecodeContext<Storage, Reader, Phase>& ctx) const
     -> std::array<typename Base::terminal_type, N> {
@@ -7916,7 +8002,7 @@ HOSQ_COLD_NOINLINE auto DecodeCollect<
 
 template <std::size_t Depth, json::InputPadding Padding,
           json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
-          auto Scan, auto Number, std::size_t N>
+          bool CheckUtf8, auto Scan, auto Number, std::size_t N>
   requires(std::same_as<std::remove_cvref_t<decltype(Scan)>,
                         scan::detail::ScanScalar> &&
            requires {
@@ -7924,11 +8010,11 @@ template <std::size_t Depth, json::InputPadding Padding,
                  std::remove_cvref_t<decltype(Number)>>::type;
            })
 template <class Storage, TryPhase Phase>
-HOSQ_ALWAYS_INLINE auto
-DecodeCollect<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>,
-              Pipeline<Scan, Number>,
-              N>::operator()(const input_type&,
-                             DecodeContext<Storage, Reader, Phase>& ctx) const
+HOSQ_ALWAYS_INLINE auto DecodeCollect<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>,
+    Pipeline<Scan, Number>, N>::operator()(const input_type&,
+                                           DecodeContext<Storage, Reader, Phase>&
+                                               ctx) const
     -> std::array<typename Base::terminal_type, N> {
   std::array<typename Base::terminal_type, N> values{};
   if (ctx.reader().try_read_number_array(ctx.reader_state(), values)) [[likely]]
@@ -7937,21 +8023,23 @@ DecodeCollect<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>,
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <auto First, auto... Rest>
 consteval auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::accepts(
-    Pipeline<First, Rest...>*) -> bool {
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
+    accepts(Pipeline<First, Rest...>*) -> bool {
   return std::same_as<std::remove_cvref_t<decltype(First)>,
                       scan::detail::ScanScalar>;
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, TryPhase Phase, class Value>
-consteval auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode,
-                                           Jit>>::supports_scalar_fast_path()
-    -> bool {
+consteval auto
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit,
+                            CheckUtf8>>::supports_scalar_fast_path() -> bool {
   using Pipe = typename Value::decoder_type;
   if constexpr (IsOwnedJsonStringPipeline<Pipe>::value) {
     return true;
@@ -7974,6 +8062,7 @@ consteval auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode,
 
 namespace json_direct_detail {
 
+template <bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto read_document_string(
     std::string_view& out, const char*& p, const char* end,
     ::hosq::detail::DocumentStorage* storage) -> bool {
@@ -7989,8 +8078,9 @@ HOSQ_ALWAYS_INLINE auto read_document_string(
   }
   if (q != end && *q == '\\') {
     std::string decoded;
-    const auto* next = ::hosq::detail::string_codec::read_escaped_string<true>(
-        body, q, end, decoded);
+    const auto* next =
+        ::hosq::detail::string_codec::read_escaped_string<true, CheckUtf8>(
+            body, q, end, decoded);
     if (!next) return false;
     out = storage->keep(std::move(decoded));
     p = next;
@@ -7998,7 +8088,8 @@ HOSQ_ALWAYS_INLINE auto read_document_string(
   }
   std::uint32_t length{};
   auto hint = ::hosq::detail::kDomPlainJsonString;
-  const char* next = json_dom_detail::inspect_string(body, q, end, length, hint);
+  const char* next =
+      json_dom_detail::inspect_string<CheckUtf8>(body, q, end, length, hint);
   if (!next) return false;
   if (hint == ::hosq::detail::kDomDeferredString) {
     auto* dst = storage->bytes(length);
@@ -8012,11 +8103,13 @@ HOSQ_ALWAYS_INLINE auto read_document_string(
 
 // Resume after the validated ASCII prefix. Keep typed strings owning and
 // eagerly decoded, even when the DOM would defer materialization.
+template <bool CheckUtf8>
 inline auto read_string_tail(std::string& out, const char* body, const char* p,
                              const char* end) -> const char* {
   std::uint32_t length{};
   auto hint = ::hosq::detail::kDomPlainJsonString;
-  const char* stop = json_dom_detail::inspect_string(body, p, end, length, hint);
+  const char* stop =
+      json_dom_detail::inspect_string<CheckUtf8>(body, p, end, length, hint);
   if (!stop) return nullptr;
   if (hint == ::hosq::detail::kDomDeferredString) {
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
@@ -8038,10 +8131,11 @@ inline auto read_string_tail(std::string& out, const char* body, const char* p,
 }  // namespace json_direct_detail
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <bool Record, class Value>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     try_read_owned_string(Value& value, const char* first, const char* end)
         -> const char* {
   namespace codec = ::hosq::detail::string_codec;
@@ -8071,9 +8165,11 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class Value>
-auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+auto EntryInput<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     read_owned_escaped_string(Value& value, const char* first,
                               const char* special, const char* end) -> const
     char* {
@@ -8081,23 +8177,24 @@ auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
   // strings can instead use the DOM validator and one exact-size copy.
   if (static_cast<unsigned char>(*special) >= 0x80 && end - special >= 128 &&
       !std::memchr(special, '\\', 64)) {
-    return json_direct_detail::read_string_tail(value.storage(), first, special,
-                                                end);
+    return json_direct_detail::read_string_tail<CheckUtf8>(value.storage(),
+                                                           first, special, end);
   }
   std::string decoded;
   const char* const next =
-      ::hosq::detail::string_codec::read_escaped_string<true>(first, special,
-                                                              end, decoded);
+      ::hosq::detail::string_codec::read_escaped_string<true, CheckUtf8>(
+          first, special, end, decoded);
   if (!next) return nullptr;
   value.storage() = std::move(decoded);
   return next;
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, TryPhase Phase, class Value>
 HOSQ_COLD_NOINLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_owned_string_fallback(Value& value, Reader& reader,
                                  typename Reader::state_type& state) -> void {
   using Pipe = typename Value::decoder_type;
@@ -8108,10 +8205,11 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, TryPhase Phase, class Value, class Prepare>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_scalar(Value& value, Reader& reader,
                   typename Reader::state_type& state, Prepare prepare) -> bool {
   using Pipe = typename Value::decoder_type;
@@ -8157,12 +8255,13 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, class Value>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::decode(
-    Value& value, Reader& reader, typename Reader::state_type& state) const
-    -> bool {
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
+    decode(Value& value, Reader& reader,
+           typename Reader::state_type& state) const -> bool {
   return decode_scalar<Key, TryPhase::normal>(
       value, reader, state, [&]() HOSQ_ALWAYS_INLINE_ATTR -> auto {
         return reader.template begin_const_scalar_member<Key>(state);
@@ -8170,9 +8269,10 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::decode(
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 HOSQ_COLD_NOINLINE auto inline EntryInput<
-    json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     prepare_matched_member_slow(Reader& reader,
                                 typename Reader::state_type& state,
                                 const char* first, std::size_t key_len) -> bool {
@@ -8181,10 +8281,11 @@ HOSQ_COLD_NOINLINE auto inline EntryInput<
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, class Value>
 HOSQ_COLD_NOINLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_matched_member_fallback(Value& value, Reader& reader,
                                    typename Reader::state_type& state,
                                    const char* first) -> bool {
@@ -8200,10 +8301,11 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <bool Matched, int CommaHint, class Item>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_projected_member(Item& item, Reader& reader,
                             typename Reader::state_type& state,
                             const char* first) -> bool {
@@ -8253,20 +8355,21 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class Value>
-consteval auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode,
-                                           Jit>>::is_local_value_pipeline()
-    -> bool {
+consteval auto
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit,
+                            CheckUtf8>>::is_local_value_pipeline() -> bool {
   using Pipe = typename Value::decoder_type;
-  return ::hosq::json::detail::is_document_text<Pipe> ||
+  return ::hosq::detail::document_text<Pipe> ||
          IsOwnedJsonStringPipeline<Pipe>::value ||
          LocalValueTraits<Pipe>::kind != 0;
 }
 
 namespace json_direct_detail {
 
-template <std::size_t MaxDepth>
+template <std::size_t MaxDepth, bool CheckUtf8>
 struct DirectJsonParser;
 
 // Reuse the DOM's eight-digit groups for long decimals. An exponent,
@@ -8386,18 +8489,19 @@ HOSQ_ALWAYS_INLINE auto projected_number(const char* p, const char* end,
 }  // namespace json_direct_detail
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <bool Fresh, class Value, class Block>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     try_decode_local_value(Value& value, const char*& p, const char* end,
                            bool can_nest,
                            ::hosq::detail::DocumentStorage* storage,
                            Block* block) -> bool {
   using Pipe = typename Value::decoder_type;
-  if constexpr (::hosq::json::detail::is_document_text<Pipe>) {
-    return json_direct_detail::read_document_string(value.storage(), p, end,
-                                                    storage);
+  if constexpr (::hosq::detail::document_text<Pipe>) {
+    return json_direct_detail::read_document_string<CheckUtf8>(value.storage(),
+                                                               p, end, storage);
   } else if constexpr (IsOwnedJsonStringPipeline<Pipe>::value) {
     if (p >= end || *p != '"') return false;
     if (const char* next = try_read_owned_string<Fresh>(value, p + 1, end)) {
@@ -8499,7 +8603,6 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
     p = q;
     return true;
   } else if constexpr (LocalValueTraits<Pipe>::kind == 8 ||
-                       LocalValueTraits<Pipe>::kind == 9 ||
                        LocalValueTraits<Pipe>::kind == 10) {
     using T = typename LocalValueTraits<Pipe>::elem_type;
     constexpr bool Floating = LocalValueTraits<Pipe>::floating;
@@ -8510,18 +8613,16 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
     if (!Reader::skip_whitespace(q, end)) return false;
     // A fresh record can stage a numeric span in document storage. Other
     // spans and vectors keep their local prefix until the closing bracket.
-    constexpr bool configured = LocalValueTraits<Pipe>::kind == 9;
     constexpr bool span = LocalValueTraits<Pipe>::kind == 10;
     if constexpr (span)
       if (!storage) return false;
     using Result =
         std::conditional_t<span, std::vector<T>, typename Value::storage_type>;
-    constexpr bool fixed = requires { typename std::tuple_size<Result>::type; };
     constexpr bool direct = Fresh && span && std::same_as<Block, std::span<T>>;
     constexpr std::size_t staged = 32;
     // Only the parsed prefix is copied to the final storage.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
-    std::array<T, configured || direct ? 0 : staged> local;
+    std::array<T, direct ? 0 : staged> local;
     std::span<T> prefix{local};
     if constexpr (direct) {
       if (*q == ']') {
@@ -8548,11 +8649,7 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
       else
         return temporary;
     }();
-    if constexpr (Fresh && !fixed) parsed.clear();
-    if constexpr (configured && !fixed) {
-      constexpr auto n = LocalValueTraits<Pipe>::initial_capacity;
-      if constexpr (n != 0) parsed.reserve(n);
-    }
+    if constexpr (Fresh) parsed.clear();
     // Stage short sequences without testing for a spill on every value.
     // At capacity the next iteration must still parse a value after the comma.
     auto next_number = [&](T& val) HOSQ_ALWAYS_INLINE_ATTR -> bool {
@@ -8567,41 +8664,33 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
       return Reader::skip_whitespace(q, end);
     };
     if (*q != ']') {
-      if constexpr (!configured) {
-        for (;;) {
-          if constexpr (direct) {
-            T element;
-            if (!next_number(element)) return false;
-            std::construct_at(prefix.data() + prefix_size, element);
-          } else if (!next_number(prefix[prefix_size]))
-            return false;
-          ++prefix_size;
-          if (*q == ']') break;
-          if (!comma()) return false;
-          if (prefix_size == prefix.size()) {
-            parsed.reserve(prefix.size() * 2);
-            parsed.assign(prefix.begin(), prefix.end());
-            break;
-          }
+      for (;;) {
+        if constexpr (direct) {
+          T element;
+          if (!next_number(element)) return false;
+          std::construct_at(prefix.data() + prefix_size, element);
+        } else if (!next_number(prefix[prefix_size]))
+          return false;
+        ++prefix_size;
+        if (*q == ']') break;
+        if (!comma()) return false;
+        if (prefix_size == prefix.size()) {
+          parsed.reserve(prefix.size() * 2);
+          parsed.assign(prefix.begin(), prefix.end());
+          break;
         }
       }
-      if (configured || !parsed.empty()) {
+      if (!parsed.empty()) {
         for (;;) {
           T val{};
           if (!next_number(val)) return false;
-          if constexpr (fixed) {
-            if (prefix_size == parsed.size()) return false;
-            parsed[prefix_size++] = val;
-          } else
             parsed.push_back(val);
           if (*q == ']') break;
           if (!comma()) return false;
         }
       }
     }
-    if constexpr (fixed) {
-      if (prefix_size != parsed.size()) return false;
-    } else if constexpr (direct) {
+    if constexpr (direct) {
       if (parsed.empty()) {
         value.storage() = prefix.first(prefix_size);
         *block = block->subspan(prefix_size);
@@ -8612,7 +8701,7 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
       value.storage() = parsed.empty()
                             ? storage->copy<T>({prefix.data(), prefix_size})
                             : storage->keep(std::move(parsed));
-    } else if constexpr (!configured) {
+    } else {
       if (parsed.empty() && prefix_size)
         parsed.assign(prefix.data(), prefix.data() + prefix_size);
     }
@@ -8624,10 +8713,11 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class Item>
 HOSQ_COLD_NOINLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_projected_member_cold(Item& item, Reader& reader,
                                  typename Reader::state_type& state,
                                  const char* first) -> bool {
@@ -8635,9 +8725,10 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     ProjectionCursor::record_local_value(const char* val_start,
                                          const char* val_end) -> void {
   last_val_start = val_start;
@@ -8654,9 +8745,10 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     ProjectionCursor::sync_state(Reader& reader,
                                  typename Reader::state_type& state) -> void {
   if (dirty) {
@@ -8685,9 +8777,10 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     ProjectionCursor::reload_state(const typename Reader::state_type& state)
         -> void {
   p = state.pos;
@@ -8696,16 +8789,18 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     ProjectionNoCommit::operator()(std::size_t) const noexcept -> void {}
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <std::size_t Idx, class Item>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_ordered_prefix_item(Item& item, Reader& reader,
                                typename Reader::state_type& state,
                                ProjectionCursor& cur) -> bool {
@@ -8776,9 +8871,10 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     next_projection_key(const ProjectionCursor& cur) -> const char* {
   const char* q = cur.p;
   if (cur.has_comma) {
@@ -8797,9 +8893,11 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <bool SkipUnknown, class... Entries>
-auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+auto EntryInput<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_projection_members(
         std::tuple<Entries&...>& entries, Reader& reader,
         typename Reader::state_type& state,
@@ -8938,10 +9036,11 @@ auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class... Entries, class Fallback>
 HOSQ_COLD_NOINLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     resume_ordered_entries_cold(std::tuple<Entries&...>& entries,
                                 std::size_t done, Fallback& fallback) -> void {
   [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
@@ -8950,14 +9049,15 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class... Entries, class Fallback>
   requires((hosq::detail::ConstKeyEntryT<std::remove_cvref_t<Entries>> && ...) &&
            (json::detail::plain_member_key(
                 std::remove_cvref_t<Entries>::key_literal.view()) &&
             ...))
 HOSQ_ALWAYS_INLINE auto
-EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_ordered_entries(std::tuple<Entries&...>& entries, Reader& reader,
                            typename Reader::state_type& state,
                            Fallback fallback) const -> bool {
@@ -9008,13 +9108,14 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class E, class Result>
-HOSQ_ALWAYS_INLINE auto
-DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeSemanticScalar<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     try_read_typed_array(Reader&, typename Reader::state_type& st, Result& out)
         -> bool {
-  using Parser = json_direct_detail::DirectJsonParser<Depth>;
+  using Parser = json_direct_detail::DirectJsonParser<Depth, CheckUtf8>;
   if constexpr (Parser::template array_row<E>()) {
     // Speculate only on built-in fields. On a miss, the reader still points
     // at the opening bracket for normal validation and error reporting.
@@ -9101,10 +9202,11 @@ DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class K, class V, class Result>
-HOSQ_ALWAYS_INLINE auto
-DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeSemanticScalar<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     try_read_typed_mapping(Reader&, typename Reader::state_type& st, Result& out)
         -> bool {
   if constexpr (hosq::detail::IsOwnedTypedStringPipeline<
@@ -9243,10 +9345,11 @@ DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class T, bool Floating, StringLiteral Key, class Context>
-HOSQ_ALWAYS_INLINE auto
-DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeSemanticScalar<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_typed_number(json::detail::MemberInput<Reader, Key, true> input,
                         const Context& ctx, T& out) const -> bool {
   auto& st = input.state(ctx);
@@ -9271,10 +9374,11 @@ DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class T, bool Floating, class Context>
-HOSQ_ALWAYS_INLINE auto
-DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeSemanticScalar<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_typed_number(const input_type&, const Context& ctx, T& out) const
     -> bool {
   auto& st = const_cast<typename Reader::state_type&>(ctx.reader_state());
@@ -9299,10 +9403,11 @@ DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, class Context, class T>
-HOSQ_COLD_NOINLINE auto
-DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_COLD_NOINLINE auto DecodeSemanticScalar<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_member_fallback(json::detail::MemberInput<Reader, Key, true> input,
                            const Context& ctx, T& output) const -> bool {
   auto view = input.materialize(ctx);
@@ -9310,10 +9415,11 @@ DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, class Context, class T>
-HOSQ_ALWAYS_INLINE auto
-DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeSemanticScalar<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
 operator()(json::detail::MemberInput<Reader, Key, true> input,
            const Context& ctx, T& output) const -> bool {
   auto& st = input.state(ctx);
@@ -9341,25 +9447,27 @@ operator()(json::detail::MemberInput<Reader, Key, true> input,
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class Context, class T>
-HOSQ_ALWAYS_INLINE auto DecodeSemanticScalar<json::FastReader<
-    Depth, Padding, Mode, StorageMode, Jit>>::operator()(const input_type&,
-                                                         const Context& ctx,
-                                                         T& output) const
+HOSQ_ALWAYS_INLINE auto
+DecodeSemanticScalar<json::FastReader<Depth, Padding, Mode, StorageMode, Jit,
+                                      CheckUtf8>>::operator()(const input_type&,
+                                                              const Context& ctx,
+                                                              T& output) const
     -> bool {
   auto view = input_type::materialize(ctx);
   return (*this)(view, ctx, output);
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class Context>
-auto DecodeSemanticScalar<json::FastReader<
-    Depth, Padding, Mode, StorageMode, Jit>>::operator()(const ScalarView& view,
-                                                         const Context& ctx,
-                                                         SemanticNumber& output)
-    const -> bool {
+auto DecodeSemanticScalar<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
+operator()(const ScalarView& view, const Context& ctx,
+           SemanticNumber& output) const -> bool {
   const auto& state = ctx.reader_state();
   const auto& token = ctx.reader().current_token(state);
   if (output.requested == SemanticNumber::Category::integer &&
@@ -9422,10 +9530,11 @@ auto DecodeSemanticScalar<json::FastReader<
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, class Context>
-HOSQ_COLD_NOINLINE auto
-DecodeStringSource<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_COLD_NOINLINE auto DecodeStringSource<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     decode_member_fallback(json::detail::MemberInput<Reader, Key, true> input,
                            const Context& ctx, std::string_view& output) const
     -> bool {
@@ -9434,10 +9543,11 @@ DecodeStringSource<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <StringLiteral Key, class Context>
-HOSQ_ALWAYS_INLINE auto
-DecodeStringSource<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeStringSource<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
 operator()(json::detail::MemberInput<Reader, Key, true> input,
            const Context& ctx, std::string_view& output) const -> bool {
   auto& st = input.state(ctx);
@@ -9448,10 +9558,11 @@ operator()(json::detail::MemberInput<Reader, Key, true> input,
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class Context>
-HOSQ_ALWAYS_INLINE auto
-DecodeStringSource<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+HOSQ_ALWAYS_INLINE auto DecodeStringSource<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
 operator()(const input_type&, const Context& ctx, std::string_view& output) const
     -> bool {
   auto view = input_type::materialize(ctx);
@@ -9525,8 +9636,8 @@ struct DirectStepInfo<decode::detail::TypedMappingImpl<K, V>>
           (detail::IsOwnedTypedStringPipeline<typename K::decoder_type>::value &&
            detail::IsOwnedTypedStringPipeline<
                typename V::decoder_type>::value) ||
-          (::hosq::json::detail::is_document_text<typename K::decoder_type> &&
-           ::hosq::json::detail::is_document_text<typename V::decoder_type>)> {
+          (::hosq::detail::document_text<typename K::decoder_type> &&
+           ::hosq::detail::document_text<typename V::decoder_type>)> {
   using kind = decode::detail::TypedMappingImpl<K, V>;
 };
 
@@ -9588,7 +9699,7 @@ template <class Pipe>
 struct IsDirectPipe {
   static constexpr bool value =
       detail::TypedNumScalarPipeInfo<Pipe, true>::value ||
-      ::hosq::json::detail::is_document_text<Pipe> ||
+      ::hosq::detail::document_text<Pipe> ||
       detail::IsOwnedTypedStringPipeline<Pipe>::value ||
       is_direct_bool_pipe<Pipe> || IsDirectContainerPipe<Pipe>::value ||
       IsDirectObjectPipe<Pipe>::value;
@@ -9635,7 +9746,7 @@ struct IsDirectObject {
   static constexpr bool value = check();
 };
 
-template <std::size_t MaxDepth>
+template <std::size_t MaxDepth, bool CheckUtf8>
 struct DirectJsonParser {
   const char* p{};
   const char* end{};
@@ -9926,8 +10037,8 @@ struct DirectJsonParser {
         return parse_float(out);
       else
         return parse_int(out);
-    } else if constexpr (::hosq::json::detail::is_document_text<Pipe>) {
-      return read_document_string(out, p, end, storage);
+    } else if constexpr (::hosq::detail::document_text<Pipe>) {
+      return read_document_string<CheckUtf8>(out, p, end, storage);
     } else if constexpr (detail::IsOwnedTypedStringPipeline<Pipe>::value) {
       if (p == end || *p != '"') return false;
       const char* body = ++p;
@@ -9960,7 +10071,7 @@ struct DirectJsonParser {
         ++p;
         return true;
       }
-      const auto* next = read_string_tail(out, body, p, end);
+      const auto* next = read_string_tail<CheckUtf8>(out, body, p, end);
       if (!next) return false;
       p = next;
       return true;
@@ -10279,7 +10390,8 @@ struct DirectJsonParser {
   }
 
   // This cursor only knows the logical end, even for padded input.
-  using Local = EntryInput<json::FastReader<>>;
+  using Local =
+      EntryInput<json::Reader<json::ReaderOptions{.check_utf8 = CheckUtf8}>>;
 
   template <class F>
   static constexpr int field_kind = Local::template LocalValueTraits<
@@ -10289,7 +10401,7 @@ struct DirectJsonParser {
   static constexpr bool row_storage =
       field_kind<std::remove_cvref_t<F>> == 9 ||
       field_kind<std::remove_cvref_t<F>> == 10 ||
-      ::hosq::json::detail::is_document_text<
+      ::hosq::detail::document_text<
           typename std::remove_cvref_t<F>::value_type::decoder_type>;
 
   // No user pipeline, aliases, optional fields or nested object decoders.
@@ -10505,7 +10617,7 @@ struct DirectJsonParser {
              std::same_as<
                  typename std::remove_cvref_t<Fields>::value_type::storage_type,
                  std::string> ||
-             ::hosq::json::detail::is_document_text<typename std::remove_cvref_t<
+             ::hosq::detail::document_text<typename std::remove_cvref_t<
                  Fields>::value_type::decoder_type>) &&
             ...);
       }(static_cast<Tuple*>(nullptr));
@@ -10698,9 +10810,11 @@ struct DirectJsonParser {
 }  // namespace json_direct_detail
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <bool CheckDuplication>
-auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+auto EntryInput<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     try_decode_dom(std::string_view in, ::hosq::detail::DomData& data) -> bool {
   if (!::hosq::detail::use_fast_paths || in.empty() ||
       in.size() >= (std::size_t{1} << 31) || Depth == 0 ||
@@ -10756,9 +10870,11 @@ auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 }
 
 template <std::size_t Depth, json::InputPadding Padding,
-          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit>
+          json::WhitespaceMode Mode, FrameStorage StorageMode, bool Jit,
+          bool CheckUtf8>
 template <class T>
-auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
+auto EntryInput<
+    json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>::
     try_decode_document(Reader&, typename Reader::state_type& state,
                         std::string_view in, T& out) const -> bool {
   if constexpr (std::same_as<
@@ -10791,14 +10907,14 @@ auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
     return false;
   } else if constexpr (is_single_array_root) {
     if (in.empty() || !Reader::is_round_to_nearest()) return false;
-    json_direct_detail::DirectJsonParser<Depth> parser{
+    json_direct_detail::DirectJsonParser<Depth, CheckUtf8> parser{
         in.data(), in.data() + in.size(), state.document_storage};
     return parser.flat_document(std::get<0>(::hosq::detail::as_tuple(out)));
   } else {
     // Short decimals use hardware division only under round-to-nearest.
     if (!Reader::is_round_to_nearest()) [[unlikely]]
       return false;
-    json_direct_detail::DirectJsonParser<Depth> parser{
+    json_direct_detail::DirectJsonParser<Depth, CheckUtf8> parser{
         in.data(), in.data() + in.size(), state.document_storage};
     parser.skip_ws();
     if (parser.parse_object(out, 0)) {
@@ -10815,14 +10931,16 @@ auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit>>::
 namespace hosq::json {
 
 template <ReaderConcept Base>
-void CheckedReader<Base>::reset(state_type& state, input_type input) {
+void detail::DuplicateCheckingReader<Base>::reset(state_type& state,
+                                                  input_type input) {
   state.stack.clear();
   state.name.clear();
   base_.reset(state.cursor, input);
 }
 
 template <ReaderConcept Base>
-auto CheckedReader<Base>::next_token_impl(state_type& state) -> bool {
+auto detail::DuplicateCheckingReader<Base>::next_token_impl(state_type& state)
+    -> bool {
   if (!base_.next_token(state.cursor)) return false;
   const auto& token = current_token(state);
   if (token.type == TokenType::ObjectEnd || token.type == TokenType::ArrayEnd) {
@@ -10839,7 +10957,8 @@ auto CheckedReader<Base>::next_token_impl(state_type& state) -> bool {
     if (frame.key) {
       const auto raw =
           input(state).as_string_view().substr(token.offset, token.length);
-      if (!::hosq::detail::string_codec::unescape_json_string(raw, state.name)) {
+      if (!::hosq::detail::string_codec::unescape_json_string<
+              options.check_utf8>(raw, state.name)) {
         report_error(state, {ErrorCode::invalid_escape, token.offset,
                              "invalid JSON string body"});
         return false;

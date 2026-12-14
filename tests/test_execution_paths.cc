@@ -7,6 +7,7 @@
 #include "hosq/format/json/writer.hh"
 #include "hosq/hosq.hh"
 #include "hosq/types.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -48,13 +49,14 @@ consteval auto check_all() -> bool {
 }
 
 static_assert(
-    check_all<t::OwnedString, t::Int8, t::Int16, t::Int32, t::Int64, t::Uint8,
+    check_all<cursor_test::Text, t::Int8, t::Int16, t::Int32, t::Int64, t::Uint8,
               t::Uint16, t::Uint32, t::Uint64, t::Float32, t::Float64, t::Bool,
               t::Null, t::Bytes, t::Instant, t::OffsetDateTime, t::LocalDateTime,
               t::LocalDate, t::LocalTime, t::Decimal128, t::ObjectId,
-              t::BsonTimestamp, t::Extension, t::Vector<t::OwnedString>,
-              t::Mapping<t::OwnedString, t::Vector<t::Bool>>,
-              t::Variant<t::Int32, t::OwnedString>>());
+              t::BsonTimestamp, t::Extension,
+              cursor_test::List<cursor_test::Text>,
+              t::Mapping<cursor_test::Text, cursor_test::List<t::Bool>>,
+              t::Variant<t::Int32, cursor_test::Text>>());
 
 using Reader = hosq::json::Reader<>;
 static_assert(
@@ -100,9 +102,9 @@ static_assert(HasEncoder<MissingSpecialization>);
 
 TEST(ExecutionPaths, NestedValuesAndEscapedKeys) {
   struct Record {
-    hosq::Field<"names", t::Vector<t::OwnedString>> names;
+    hosq::Field<"names", cursor_test::List<cursor_test::Text>> names;
     hosq::Optional<"value", t::Variant<t::Int32, t::Bool>> value;
-    hosq::Default<"label", t::OwnedString> label{"guest"};
+    hosq::Default<"label", cursor_test::Text> label{"guest"};
   };
 
   Record value;

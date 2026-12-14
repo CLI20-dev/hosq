@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -33,6 +34,25 @@ inline auto short_ascii_key(const unsigned char* p, const unsigned char* end,
   if (length == 0 || length > 8 || end - p < 9) return false;
   const auto word = wire_integer::load<std::uint64_t>(p + 1, false);
   return (word & (0x8080808080808080ULL << (64 - 8 * length))) == 0;
+}
+
+// Once a short key is validated, a fixed-width scalar can commit both
+// nodes together. Leave the cursor and node count unchanged on a miss.
+inline auto append_scalar_pair(DomNodeVector& nodes, const unsigned char*& p,
+                               const unsigned char* end,
+                               const std::array<ScalarTag, 256>& specs,
+                               std::uint64_t offset, unsigned length,
+                               std::uint32_t& last) -> bool {
+  if (end - p < 9 || nodes.capacity() - nodes.size() < 2) return false;
+  const auto tag = specs[*p];
+  if (!tag.width) return false;
+  const auto key = static_cast<std::uint32_t>(nodes.size());
+  last = key + 1;
+  nodes[key] = DomNode::leaf(DomKind::String, 0, last, length, offset);
+  nodes[last] = DomNode::leaf(tag.kind, tag.aux, key + 2, 0, tag.bits(p + 1));
+  nodes.set_size_unchecked(key + 2);
+  p += tag.width;
+  return true;
 }
 
 // Both binary readers use a one-byte tag followed by big-endian payloads.

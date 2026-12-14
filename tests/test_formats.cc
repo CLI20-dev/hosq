@@ -644,18 +644,21 @@ TEST(Toml, OwnedDynamicKeysResolveEscapesAndSurviveReaderState) {
                                          {"n", 42}, {"raw\\n", 7}}));
 }
 
-TEST(Toml, TypedMappingOwnsResolvedKeysAndKeepsEntriesPaired) {
-  using Mapping = types::Mapping<types::OwnedString, types::Int<int>>;
-  Mapping value;
+TEST(Toml, DocumentRetainsResolvedKeysAndKeepsEntriesPaired) {
+  using Mapping = types::Mapping<types::String, types::Int<int>>;
+  hosq::Document<Mapping> doc;
   std::string input = "\"\\u006e\"=42\n'raw\\n'=7";
-  ASSERT_TRUE(hosq::detail::decode_into<toml::Reader<>>(value, input).is_ok());
+  doc.assign(input);
+  ASSERT_FALSE(hosq::parse<toml::Reader<>>(doc));
+  auto& value = *doc;
   input.assign(input.size(), 'x');
-  EXPECT_EQ(value.value().entries(), (std::vector<std::pair<std::string, int>>{
-                                         {"n", 42}, {"raw\\n", 7}}));
+  EXPECT_EQ(
+      value.value().entries(),
+      (std::vector<std::pair<std::string_view, int>>{{"n", 42}, {"raw\\n", 7}}));
   value.value().entries().erase(value.value().begin());
   ASSERT_EQ(value.value().size(), 1u);
   EXPECT_EQ(value.value().entries()[0],
-            (std::pair<std::string, int>{"raw\\n", 7}));
+            (std::pair<std::string_view, int>{"raw\\n", 7}));
 }
 
 TEST(Bson, ReservedBinarySubtypesAndRegexOptionOrderAreRejected) {

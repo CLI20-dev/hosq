@@ -68,6 +68,21 @@ struct Utf8Impl {
   auto operator()(T&& value, Context& ctx) const -> decltype(auto);
 };
 
+// The built-in text types follow the reader. An explicit validate::utf8
+// in a user pipeline remains unconditional.
+struct ReaderUtf8Impl {
+  using collect_scalar_step = ReaderUtf8Impl;
+  using storage_independent_step = ReaderUtf8Impl;
+
+  template <class T, class Context>
+  auto operator()(T&& value, Context& ctx) const -> decltype(auto) {
+    if constexpr (::hosq::detail::checks_utf8<typename Context::reader_type>)
+      return Utf8Impl{}(std::forward<T>(value), ctx);
+    else
+      return std::forward<T>(value);
+  }
+};
+
 struct IdentityImpl {
   template <class T>
   auto operator()(T&& value) const -> decltype(auto);

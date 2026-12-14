@@ -17,6 +17,7 @@
 #include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
 #include "hosq/types.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -108,7 +109,7 @@ TEST(TypeCodec, MessagePackSemanticTextRejectsInvalidUtf8) {
   for (const std::string& input :
        {octets({0xa2, 0xc0, 0xaf}), octets({0xa1, 0x80}),
         octets({0xa3, 0xed, 0xa0, 0x80}), octets({0xa1, 0xc3})}) {
-    types::OwnedString text;
+    cursor_test::Text text;
     const auto text_error =
         hosq::detail::decode_into<msgpack::Reader<>>(text, input);
     EXPECT_EQ(text_error.code, ErrorCode::invalid_utf8);
@@ -121,7 +122,7 @@ TEST(TypeCodec, MessagePackSemanticTextRejectsInvalidUtf8) {
     EXPECT_EQ(legacy.value(), std::string_view(input).substr(1));
   }
   const auto valid = octets({0xa2, 0xc3, 0xa9});
-  types::OwnedString text;
+  cursor_test::Text text;
   ASSERT_TRUE(hosq::detail::decode_into<msgpack::Reader<>>(text, valid).is_ok());
   EXPECT_EQ(text.value(), "é");
 
@@ -142,7 +143,7 @@ TEST(TypeCodec, OpaqueBsonValuesAreNotBytesOrText) {
            {0x0d, little(2) + "x" + '\0'}}) {
     const auto input = document(marker, payload);
     Document<types::Bytes> bytes;
-    Document<types::OwnedString> text;
+    Document<cursor_test::Text> text;
     EXPECT_FALSE(
         hosq::detail::decode_into<bson::Reader<>>(bytes, input).is_ok());
     EXPECT_FALSE(hosq::detail::decode_into<bson::Reader<>>(text, input).is_ok());
@@ -152,13 +153,13 @@ TEST(TypeCodec, OpaqueBsonValuesAreNotBytesOrText) {
 TEST(TypeCodec, MessagePackExtensionsAndTomlDatetimeAreNotCommonScalars) {
   const auto extension = octets({0xd4, 1, 42});
   types::Bytes bytes;
-  types::OwnedString text;
+  cursor_test::Text text;
   EXPECT_FALSE(
       hosq::detail::decode_into<msgpack::Reader<>>(bytes, extension).is_ok());
   EXPECT_FALSE(
       hosq::detail::decode_into<msgpack::Reader<>>(text, extension).is_ok());
   Document<types::Bytes> date_bytes;
-  Document<types::OwnedString> date_text;
+  Document<cursor_test::Text> date_text;
   EXPECT_FALSE(
       hosq::detail::decode_into<toml::Reader<>>(date_bytes, "b=1979-05-27")
           .is_ok());
@@ -175,14 +176,14 @@ TEST(TypeCodec, TomlTextResolvesStringsAcrossFormats) {
            {"'''\na\nb'''", "a\nb"},
            {"\"\"\"\na\\\n  b\"\"\"", "ab"}}) {
     const auto input = "b = " + literal;
-    Document<types::OwnedString> semantic;
+    Document<cursor_test::Text> semantic;
     ASSERT_TRUE(
         hosq::detail::decode_into<toml::Reader<>>(semantic, input).is_ok());
     EXPECT_EQ(*semantic.b, expected);
     std::string output;
     json::CompactWriter writer(output);
     ASSERT_FALSE(dump(semantic, writer)) << writer.error().detail;
-    Document<types::OwnedString> decoded;
+    Document<cursor_test::Text> decoded;
     ASSERT_TRUE(
         hosq::detail::decode_into<json::SimpleReader>(decoded, output).is_ok());
     EXPECT_EQ(*decoded.b, expected);
@@ -191,14 +192,14 @@ TEST(TypeCodec, TomlTextResolvesStringsAcrossFormats) {
 
 TEST(TypeCodec, JsonTextDoesNotDoubleEscapeInBinaryFormats) {
   const std::string input = R"("a\n\u65e5\\b")";
-  types::OwnedString original;
+  cursor_test::Text original;
   ASSERT_TRUE(
       hosq::detail::decode_into<json::SimpleReader>(original, input).is_ok());
   EXPECT_EQ(original.value(), "a\n日\\b");
   std::string output;
   msgpack::Writer writer(output);
   ASSERT_FALSE(dump(original, writer)) << writer.error().detail;
-  types::OwnedString text;
+  cursor_test::Text text;
   ASSERT_TRUE(
       hosq::detail::decode_into<msgpack::Reader<>>(text, output).is_ok());
   EXPECT_EQ(text.value(), original.value());

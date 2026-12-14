@@ -18,11 +18,12 @@ using StrictReader =
 
 template <class Element>
 auto encode_array(std::string_view input) -> std::optional<std::string> {
-  hosq::types::Vector<Element> array;
-  if (hosq::detail::parse_value<StrictReader>(array, input)) return std::nullopt;
+  hosq::Document<hosq::types::Array<Element>> array;
+  array.assign(input);
+  if (hosq::parse<StrictReader>(array)) return std::nullopt;
   std::string output;
   hosq::json::CompactWriter writer(output);
-  if (auto error = hosq::dump(array, writer))
+  if (auto error = hosq::dump(*array, writer))
     throw std::runtime_error(std::string(error.detail));
   return output;
 }
