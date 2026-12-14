@@ -1125,6 +1125,11 @@ class Dom {
     return data_.nodes.capacity();
   }
 
+  /// Discard the current value, retaining storage for the next parse.
+  /// Invalidates all views, references and iterators and ends any input loan.
+  /// Omit this call to keep the previous value if parsing fails.
+  void reset() noexcept;
+
   Dom(const Dom&) = default;
   Dom(Dom&&) noexcept = default;
 
@@ -2962,6 +2967,15 @@ inline Dom::Dom(detail::DomData&& data) noexcept : data_(std::move(data)) {}
 
 inline Dom::Dom(DomView view) : Dom() {
   if (!view.empty()) (void)data_.copy_subtree(*view.data_, view.root_);
+}
+
+inline void Dom::reset() noexcept {
+  data_.nodes.clear();
+  data_.arena.clear();
+  data_.block_bytes = 0;
+  data_.wire = {};
+  data_.all_reachable = false;
+  data_.cached_first = data_.cached_last = detail::kDomNullIdx;
 }
 
 inline auto Dom::null() -> Dom {
