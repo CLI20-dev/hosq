@@ -1,5 +1,7 @@
 # Full JSON DOM reads on macOS
 
+[Prepare the benchmark inputs](../README.md#benchmark-inputs) before running these commands.
+
 This standalone benchmark adds the original 631,515-byte
 [simdjson twitter.json](https://raw.githubusercontent.com/simdjson/simdjson/d809a72c15b21f1bea31da08134e5c7f66abf836/jsonexamples/twitter.json).
 The runner requires SHA-256

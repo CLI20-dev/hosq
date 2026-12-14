@@ -25,10 +25,12 @@ using namespace hosq;
 
 template <class R>
 void run(std::string fmt, const std::string& name, int round) {
-  auto file = "bench/read/" + fmt + "/" + name + "/input." + fmt;
+  const char* root = std::getenv("HOSQ_BENCH_READ_DIR");
+  auto file = std::string(root ? root : "build/read") + "/" + fmt + "/" + name +
+              "/input." + fmt;
   std::ifstream f(file, std::ios::binary);
   if (!f) {
-    std::cerr << file << " missing\n";
+    std::cerr << file << " missing. See bench/README.md for input generation.\n";
     std::exit(2);
   }
   std::string data((std::istreambuf_iterator<char>(f)), {});

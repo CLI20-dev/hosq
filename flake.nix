@@ -200,7 +200,7 @@
           };
           benchRapidyaml = pkgs.rapidyaml.override { stdenv = pkgs.libcxxStdenv; };
           benchFlatbuffers = pkgs.flatbuffers.override { stdenv = pkgs.libcxxStdenv; };
-          benchFormatsBins = pkgs.stdenvNoCC.mkDerivation {
+          benchFormatBuild = pkgs.stdenvNoCC.mkDerivation {
             pname = "hosq-bench-formats";
             inherit version;
             src = ./.;
@@ -209,6 +209,7 @@
               pkgs.cmake
               pkgs.ninja
               pkgs.pkg-config
+              pkgs.python3
             ];
             buildInputs = [
               googleBenchmark
@@ -225,7 +226,7 @@
               cmake -S bench -B build -G Ninja \
                 -DCMAKE_BUILD_TYPE=Release \
                 -DYYJSON_SOURCE=${yyjsonSrc}/src/yyjson.c \
-                -DHOSQ_BENCH_READ_DIR="$src/bench/read" \
+                -DHOSQ_BENCH_READ_DIR="''${HOSQ_BENCH_READ_DIR:-}" \
                 -DHOSQ_BENCH_GLAZE_INCLUDE=${glazeFormatsSrc}/include
               runHook postConfigure
             '';
@@ -240,6 +241,18 @@
               cp build/hosq_bench_* "$out/bin/"
               runHook postInstall
             '';
+          };
+          benchInputs = benchFormatBuild.overrideAttrs {
+            pname = "hosq-bench-inputs";
+            buildPhase = ''
+              cmake --build build --target bench_inputs -j"$NIX_BUILD_CORES"
+            '';
+            installPhase = ''
+              cp -R build/read "$out"
+            '';
+          };
+          benchFormatsBins = benchFormatBuild.overrideAttrs {
+            HOSQ_BENCH_READ_DIR = benchInputs;
           };
           benchFormatsApp = pkgs.writeShellApplication {
             name = "hosq-bench-formats";
@@ -381,6 +394,7 @@
               '';
 
           packages.bench-json = benchJsonBins;
+          packages.bench-inputs = benchInputs;
           packages.bench-formats = benchFormatsBins;
 
           apps.generate-cases = {

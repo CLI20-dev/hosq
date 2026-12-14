@@ -40,7 +40,7 @@
     <span class="key">"account.close"</span>: <span class="str">"閉じる"</span>
   }
 }</code></pre></figure>
-<p>Full fixtures by wire format · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/read/json/translation-map/input.json">JSON</a>, <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/read/toml/translation-map/input.toml">TOML</a>, <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/read/yaml/translation-map/input.yaml">YAML</a>, <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/read/msgpack/translation-map/input.msgpack">MessagePack</a>, <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/read/cbor/translation-map/input.cbor">CBOR</a>, <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/read/bson/translation-map/input.bson">BSON</a>, <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/read/flexbuffers/translation-map/input.flexbuffers">FlexBuffers</a></p>
+<p><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/workloads/fixtures.py">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/inputs.sha256">SHA-256</a></p>
 <p>Each dictionary key is a string. HOSQ stores key/value pairs in <code>hosq::MappingValue</code>, and the Glaze model uses <code>std::map&lt;std::string, std::string&gt;</code>. Read time includes constructing those containers.</p>
 <h2 id="comparison">Read time by format</h2>
 <figure class="chart"><figcaption>Median CPU time in µs per document · log scale · faster to the left</figcaption>

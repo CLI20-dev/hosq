@@ -161,9 +161,10 @@ claim.
 
 ## JSON record key order
 
-Run `hosq_bench_record_order bench/read/json > record-order.csv` from the repo
+[Prepare inputs](../README.md#benchmark-inputs) first.
+Run `hosq_bench_record_order "${HOSQ_BENCH_READ_DIR:-build/read}/json" > record-order.csv` from the repo
 root. This standalone comparison reports both layouts for `mixed-types` and
-`sparse-short` separately, outside the standard aggregate. The checked-in
+`sparse-short` separately, outside the standard aggregate. The generated
 `random` inputs contain 512 records with 487 distinct key orders each.
 `declared` uses the same records in HOSQ field declaration order. Before
 timing, the benchmark checks equal byte counts, different layouts and equal
@@ -181,5 +182,5 @@ clang -O3 -DNDEBUG -mcpu=native -c "$YYJSON_SRC/yyjson.c" -o "$build/yyjson.o"
 clang++ -std=c++23 -O3 -DNDEBUG -mcpu=native -DHOSQ_ENABLE_JSON_DOM_JIT=1 \
   -Iinclude -I"$YYJSON_SRC" bench/comparison/record_order.cc "$build/yyjson.o" \
   -o "$build/hosq_bench_record_order"
-"$build/hosq_bench_record_order" bench/read/json > record-order.csv
+"$build/hosq_bench_record_order" "${HOSQ_BENCH_READ_DIR:-build/read}/json" > record-order.csv
 ```
