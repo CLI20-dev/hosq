@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Getting started · HOSQ documentation</title>
   <link rel="stylesheet" href="stylesheets/hosq.css">
+  <script src="guides.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
@@ -29,59 +30,150 @@
     </nav>
     <main id="content">
 <h1 id="getting-started">Getting started</h1>
-<p class="lead">Read JSON into a C++ struct, then write the same value as MessagePack.</p>
-<dl class="requirements"><div><dt>Requires</dt><dd>C++20 or later</dd></div><div><dt>Integration</dt><dd>Header-only</dd></div></dl>
-<h2 id="read-json-and-write-messagepack">Read JSON and write MessagePack</h2>
-<p>Each <code>Field</code> declares a required wire key and its value type. This user has an unsigned integer ID, a display name and an active flag. Both formats use the key <code>display_name</code> for the C++ member <code>name</code>.</p>
+<p class="lead">Add the headers, compile your first program and check the MessagePack output.</p>
+<h2 id="add-hosq">1. Add HOSQ</h2>
+<p>HOSQ is header-only. Use a C++20 compiler and add the repository’s <code>include/</code> directory to your include path. The command in <a href="#build-and-run">step 3</a> does this for you.</p>
+<details>
+<summary>Using CMake with a local checkout</summary>
+<p>In an existing CMake project, place HOSQ in <code>third_party/hosq</code>. Add these lines after <code>add_executable(example example.cc)</code>. The target supplies the include path and C++20 requirement.</p>
+<figure class="listing">
+<figcaption><span>CMakeLists.txt</span><span class="language">CMake</span></figcaption>
+<pre tabindex="0"><code class="language-cmake">include(FetchContent)
+FetchContent_Declare(hosq SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/hosq")
+FetchContent_MakeAvailable(hosq)
+target_link_libraries(example PRIVATE hosq::hosq)
+</code></pre>
+</figure>
+</details>
+<h2 id="read-json-and-write-messagepack">2. Write <code>example.cc</code></h2>
+<p>Save this file in the HOSQ repository root. It reads JSON and writes MessagePack. Both formats use the key <code>display_name</code> for the C++ member <code>name</code>.</p>
 <figure class="listing">
 <figcaption><span>example.cc</span><span class="language">C++</span></figcaption>
-<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;iostream&gt;</span><span class="directive">
-#include</span> <span class="str">&lt;string&gt;</span><span class="directive">
-</span>
-<span class="directive">#include</span> <span class="str">&lt;hosq/format/json/reader.hh&gt;</span><span class="directive">
-#include</span> <span class="str">&lt;hosq/format/msgpack/writer.hh&gt;</span><span class="directive">
-#include</span> <span class="str">&lt;hosq/hosq.hh&gt;</span><span class="directive">
-</span>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;iostream&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;string&gt;</span>
+
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/json/reader.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/msgpack/writer.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/document.hh&gt;</span>
+
 <span class="kw">namespace</span> t = hosq::types;
 
 <span class="kw">struct</span> <span class="type">User</span> {
   hosq::<span class="type">Field</span>&lt;<span class="str">"id"</span>, t::<span class="type">Uint64</span>&gt; id;
-  hosq::<span class="type">Field</span>&lt;<span class="str">"display_name"</span>, t::<span class="type">OwnedString</span>&gt; name;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"display_name"</span>, t::<span class="type">String</span>&gt; name;
   hosq::<span class="type">Field</span>&lt;<span class="str">"active"</span>, t::<span class="type">Bool</span>&gt; active;
 };
 
-<span class="type">int</span> <span class="fn">main</span>() {
-  <span class="type">User</span> user;
-  <span class="kw">constexpr auto</span> input = <span class="str">R"({"id":42,"display_name":"Alice","active":true})"</span>;
-  <span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;hosq::json::<span class="type">Reader</span>&lt;&gt;&gt;(user, input)) {
+<span class="kw">int</span> <span class="fn">main</span>() {
+  hosq::<span class="type">Document</span>&lt;<span class="type">User</span>&gt; doc;
+  doc.<span class="fn">assign</span>(<span class="str">R"({"id":42,"display_name":"Alice","active":true})"</span>);
+  <span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;hosq::json::<span class="type">Reader</span>&lt;&gt;&gt;(doc)) {
     std::cerr &lt;&lt; error.detail &lt;&lt; <span class="str">'\n'</span>;
     <span class="kw">return</span> <span class="num">1</span>;
   }
 
-  std::cout &lt;&lt; *user.name &lt;&lt; <span class="str">'\n'</span>;
+  <span class="kw">const</span> <span class="kw">auto</span>&amp; user = *doc;
   std::<span class="type">string</span> bytes;
   <span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">dump</span>&lt;hosq::msgpack::<span class="type">Writer</span>&lt;&gt;&gt;(user, bytes)) {
     std::cerr &lt;&lt; error.detail &lt;&lt; <span class="str">'\n'</span>;
     <span class="kw">return</span> <span class="num">1</span>;
   }
+
+  std::cout &lt;&lt; *user.name &lt;&lt; <span class="str">" ("</span>
+            &lt;&lt; bytes.<span class="fn">size</span>() &lt;&lt; <span class="str">" bytes)\n"</span>;
 }
 </code></pre>
 </figure>
-<h2 id="build-and-run">Build and run</h2>
-<p>Save the example as <code>example.cc</code> and run it from the repository root. The <code>-Iinclude</code> option adds the library headers to the include path.</p>
+<h2 id="build-and-run">3. Build and run</h2>
+<p>Run this command from the repository root. If you saved the example elsewhere, replace <code>-Iinclude</code> with <code>-I/path/to/hosq/include</code>.</p>
 <figure class="listing">
 <figcaption><span>Build and run</span><span class="language">Shell</span></figcaption>
-<pre tabindex="0"><code class="language-sh"><span class="fn">c++</span> <span class="flag">-std</span>=c++20 <span class="flag">-Iinclude</span> example.cc <span class="flag">-o</span> example
-<span class="fn">./example</span>
+<pre tabindex="0"><code class="language-sh"><span class="fn">c++</span> <span class="flag">-std</span>=c++20 <span class="flag">-O2 -Iinclude</span> example.cc <span class="flag">-o</span> example &amp;&amp; ./example
+</code></pre>
+<div class="output"><span>Output</span> Alice (32 bytes)</div>
+</figure>
+<p><code>*user.name</code> gives you the decoded name. <code>bytes.size()</code> counts the bytes that <code>dump</code> wrote for all three fields.</p>
+<h2 id="storage">4. Choose how to keep the result</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Choose how to keep the result"><table>
+<thead><tr><th scope="col">Goal</th><th scope="col">What to use</th></tr></thead>
+<tbody>
+<tr><th scope="row">Read text as a view</th><td>Use <code>Document&lt;User&gt;</code> and <code>t::String</code> as above. Keep the document or <a href="#reload"><code>doc.share()</code></a> alive while using the <code>std::string_view</code>.</td></tr>
+<tr><th scope="row">Return a user independently</th><td>Use a document and move out a <a href="#standalone">standalone <code>User</code></a> with <code>t::OwnedString</code> for <code>std::string</code> storage.</td></tr>
+<tr><th scope="row">Explore unknown fields</th><td>Use <a href="dom.html"><code>hosq::Dom</code></a> to look up keys and edit values without a schema.</td></tr>
+</tbody></table></div>
+<h2 id="files">Read a file</h2>
+<p>Save <code>{"id":42,"display_name":"Alice","active":true}</code> as <code>user.json</code> in the working directory. In <code>example.cc</code>, replace only the <code>doc.assign(...)</code> line with this file read. Keep the same <code>parse</code> call.</p>
+<figure class="listing">
+<figcaption><span>Inside main</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="kw">if</span> (<span class="kw">auto</span> io = doc.<span class="fn">read</span>(<span class="str">"user.json"</span>)) <span class="kw">return</span> <span class="num">2</span>;
 </code></pre>
 </figure>
-<p>The program prints <code>Alice</code>. The encoded MessagePack document is held in <code>bytes</code>. For a field whose shape varies between documents, the <a href="dom.html#decode-a-subtree-into-a-schema">DOM guide</a> shows how to capture its value inside a typed schema.</p>
+<p>See the <a href="api.html#lifetime">document operations</a> for streams and ownership, or <a href="api.html#errors">error locations</a> to diagnose invalid input.</p>
+<h2 id="reload">Reload a document and keep the previous result</h2>
+<p>Each parse consumes one prepared input. Move the first document to retain its storage while parsing the next input.</p>
+<figure class="listing">
+<figcaption><span>reload.cc</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;cassert&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/document.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;utility&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/json/reader.hh&gt;</span>
+
+<span class="kw">namespace</span> t = hosq::types;
+<span class="kw">using</span> <span class="type">Reader</span> = hosq::json::<span class="type">Reader</span>&lt;&gt;;
+
+<span class="kw">struct</span> <span class="type">User</span> {
+  hosq::<span class="type">Field</span>&lt;<span class="str">"name"</span>, t::<span class="type">String</span>&gt; name;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"tags"</span>, t::<span class="type">Array</span>&lt;t::<span class="type">String</span>&gt;&gt; tags;
+};
+
+<span class="kw">int</span> <span class="fn">main</span>() {
+  hosq::<span class="type">Document</span>&lt;<span class="type">User</span>&gt; doc;
+  doc.<span class="fn">assign</span>(<span class="str">R"({"name":"Alice","tags":["C++","JSON"]})"</span>);
+  <span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;<span class="type">Reader</span>&gt;(doc)) <span class="kw">return</span> <span class="num">1</span>;
+  <span class="kw">auto</span> first = std::<span class="fn">move</span>(doc);
+  <span class="fn">assert</span>((*first-&gt;tags)[<span class="num">0</span>] == <span class="str">"C++"</span>);
+
+  doc.<span class="fn">assign</span>(<span class="str">R"({"name":"Bob"})"</span>);
+  <span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;<span class="type">Reader</span>&gt;(doc);
+  <span class="fn">assert</span>(error.code == hosq::<span class="type">ErrorCode</span>::missing_required);
+  <span class="fn">assert</span>(!doc &amp;&amp; *first-&gt;name == <span class="str">"Alice"</span>);
+
+  doc.<span class="fn">assign</span>(<span class="str">R"({"name":"Bob","tags":[]})"</span>);
+  <span class="kw">if</span> (<span class="kw">auto</span> retry = hosq::<span class="fn">parse</span>&lt;<span class="type">Reader</span>&gt;(doc)) <span class="kw">return</span> <span class="num">2</span>;
+  <span class="fn">assert</span>(*doc-&gt;name == <span class="str">"Bob"</span>);
+  <span class="fn">assert</span>(*first-&gt;name == <span class="str">"Alice"</span>);
+}
+</code></pre>
+</figure>
+<p>Build this example with <code>c++ -std=c++20 -Iinclude reload.cc -o reload &amp;&amp; ./reload</code>. It exits silently on success. The second input omits the required <code>tags</code> key. The third supplies an empty array, which is valid.</p>
+<p><code>first</code> keeps Alice’s strings and array alive after Bob becomes the current user. Copying <code>*doc</code> alone copies the views. To write the current result, pass <code>*doc</code> to <code>dump&lt;W&gt;</code>.</p>
+<p>For a mutable tree, use <code>Document&lt;&gt;</code> and edit <code>*doc</code>.</p>
+<h2 id="standalone">Keep a standalone User</h2>
+<p>Use <code>t::OwnedString</code> for the name field and move the decoded value out of its document.</p>
+<figure class="listing">
+<figcaption><span>Inside main with OwnedString</span><span class="language">C++</span></figcaption>
+hosq::Document&lt;User&gt; owned;
+<span class="kw">constexpr</span> <span class="kw">auto</span> input = <span class="str">R"({"id":42,"display_name":"Alice","active":true})"</span>;
+owned.assign(input);
+if (auto error = hosq::parse&lt;hosq::json::Reader&lt;&gt;&gt;(owned)) {
+  std::cerr &lt;&lt; error.detail &lt;&lt; <span class="str">'\n'</span>;
+  <span class="kw">return</span> <span class="num">1</span>;
+}
+User user = std::move(*owned);
+</code></pre>
+</figure>
+<p>Use owning types recursively, including <code>Vector&lt;OwnedString&gt;</code> for a list of names.</p>
     </main>
     <aside class="outline"><nav aria-label="On this page">
       <p class="nav-label">On this page</p>
       <ul>
-        <li><a href="#read-json-and-write-messagepack">Read JSON and write MessagePack</a></li>
-        <li><a href="#build-and-run">Build and run</a></li>
+        <li><a href="#add-hosq">1. Add HOSQ</a></li>
+        <li><a href="#read-json-and-write-messagepack">2. Write example.cc</a></li>
+        <li><a href="#build-and-run">3. Build and run</a></li>
+        <li><a href="#storage">4. Choose storage</a></li>
+        <li><a href="#files">Read a file</a></li>
+        <li><a href="#reload">Reload a document</a></li>
+        <li><a href="#standalone">Standalone User</a></li>
       </ul>
     </nav></aside>
   </div>
