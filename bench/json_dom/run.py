@@ -67,7 +67,14 @@ def measure(binary, name, data, writer, group):
             if case != name or int(size) != len(data):
                 raise ValueError("wrong input")
             samples.setdefault(label, {})[int(block)] = float(us)
-        if len(rows) != 120 or len(samples) != 8:
+        expected_variants = {
+            "hosq_owned", "hosq_borrow", "hosq_jit_owned", "hosq_reuse_owned",
+            "hosq_reuse_borrow", "hosq_jit_reuse_owned", "simd_fresh_pad",
+            "simd_reuse_pad", "simd_fresh_unpad", "simd_reuse_unpad", "yyjson",
+            "simd_fresh_copy", "simd_reuse_copy",
+        }
+        if (len(rows) != 15 * len(expected_variants)
+                or samples.keys() != expected_variants):
             raise ValueError("incomplete comparison")
         for label, blocks in samples.items():
             path = root / f"{name}.{label}.json"

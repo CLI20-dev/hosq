@@ -7363,7 +7363,7 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit>
                CheckDuplication>::borrow(Dom& dom, std::span<char> input)
     -> bool {
   using Access = ::hosq::detail::DomInternalAccess;
-  if (dom.empty() && !dom.node_capacity()) {
+  if (dom.empty()) {
     auto& data = Access::storage(dom);
     if (borrow_into(data, input)) return true;
     data = {};

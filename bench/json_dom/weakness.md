@@ -2,7 +2,7 @@
 
 The [three-library runner](README.md) includes ten additional inputs under
 `weakness`. These rows never enter the standard 7, full 14 or original
-Twitter score. They use the same eight parser configurations and the same
+Twitter score. They use the same 13 parser configurations and the same
 untimed full-document verification as the original benchmark. The timer
 covers DOM construction and destruction. It excludes access to deferred
 string contents.

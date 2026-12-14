@@ -53,7 +53,7 @@ template <ReaderConcept R>
 /// The reader may use the tail as temporary scratch during parsing and
 /// may overwrite consumed bytes, including on the first access to a string.
 /// Keep the buffer alive, at a stable address and exclusively available
-/// to this document until it is destroyed or compacted.
+/// to this document until it is reset, destroyed or compacted.
 template <ReaderConcept R>
   requires requires(Dom& dom, std::span<char> input) {
     ext::DecodeDom<R>::borrow(dom, input);
@@ -78,18 +78,18 @@ namespace hosq {
 template <ReaderConcept R>
 auto parse(Dom& dom, typename R::input_type input, DecodeOptions options)
     -> Error {
-  // A fresh destination has no published value or reservation to preserve.
-  // Let the backend populate it directly. Replay failures for diagnostics.
+  // An empty destination has no published value to protect. Save the
+  // reservation in case a failed direct decode releases its storage.
+  const auto capacity = dom.node_capacity();
   using Backend = detail::ActiveEntryInput<R>;
   if constexpr (requires(detail::DomData& data) {
     { Backend::try_decode_dom(input, data) } -> std::same_as<bool>;
                 }) {
-    if (dom.empty() && !dom.node_capacity() &&
+    if (dom.empty() &&
         Backend::try_decode_dom(input, detail::DomInternalAccess::storage(dom)))
       return Error::ok();
   }
   Elem<decode::dom | store::assign, encode::dom> root;
-  const auto capacity = dom.node_capacity();
   detail::DomInternalAccess::stage(dom, root.value());
   if (auto err = decode_document_into<R>(root, input, options)) {
     detail::DomInternalAccess::restore_reservation(dom, capacity);

@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <numeric>
 #include <random>
 #include <string>
 #include <string_view>
@@ -22,9 +23,13 @@
 
 namespace {
 
-constexpr std::array labels{
-    "hosq_owned",     "hosq_borrow",      "hosq_jit_owned",   "simd_fresh_pad",
-    "simd_reuse_pad", "simd_fresh_unpad", "simd_reuse_unpad", "yyjson"};
+constexpr std::array labels{"hosq_owned",           "hosq_borrow",
+                            "hosq_jit_owned",       "simd_fresh_pad",
+                            "simd_reuse_pad",       "simd_fresh_unpad",
+                            "simd_reuse_unpad",     "yyjson",
+                            "hosq_reuse_owned",     "hosq_reuse_borrow",
+                            "hosq_jit_reuse_owned", "simd_fresh_copy",
+                            "simd_reuse_copy"};
 
 [[gnu::noinline]] void escape(const void* p) {
   asm volatile("" : : "g"(p) : "memory");
@@ -43,13 +48,15 @@ int main(int argc, char** argv) {
   simdjson::padded_string padded(input);
   simdjson::dom::parser reused;
 
-  auto read_hosq = [&]<bool J>(bool borrow, bool check, int k) {
+  std::string reuse_buffer(input);
+  hosq::Dom reuse_owned, reuse_borrow, reuse_jit;
+
+  auto read_hosq = [&]<bool J>(hosq::Dom& doc, std::string* buffer, bool check,
+                               int k) {
     using Reader = hosq::json::Reader<hosq::json::ReaderOptions{.jit = J}>;
     using Writer = hosq::json::Writer<hosq::json::WriterOptions{.jit = J}>;
-    hosq::Dom doc;
-    auto err = borrow
-                   ? hosq::parse<Reader>(doc, borrowed.data(), borrowed.size())
-                   : hosq::parse<Reader>(doc, std::string_view(input));
+    auto err = buffer ? hosq::parse<Reader>(doc, buffer->data(), buffer->size())
+                      : hosq::parse<Reader>(doc, std::string_view(input));
     if (err) {
       std::cerr << name << " hosq parse error\n";
       std::abort();
@@ -62,10 +69,15 @@ int main(int argc, char** argv) {
       escape(&doc);
   };
 
-  auto read_simd = [&](simdjson::dom::parser& p, bool pad, bool check, int k) {
+  auto read_simd = [&](simdjson::dom::parser& p, bool check, int k) {
     simdjson::dom::element e;
-    auto ec = pad ? p.parse(padded).get(e)
-                  : p.parse_unpadded(std::string_view(input)).get(e);
+    simdjson::error_code ec;
+    if (k == 3 || k == 4)
+      ec = p.parse(padded).get(e);
+    else if (k == 5 || k == 6)
+      ec = p.parse_unpadded(std::string_view(input)).get(e);
+    else
+      ec = p.parse(input.data(), input.size(), true).get(e);
     if (ec) {
       std::cerr << name << " simd parse error " << ec << "\n";
       std::abort();
@@ -79,23 +91,40 @@ int main(int argc, char** argv) {
   auto run = [&](int k, bool check) {
     switch (k) {
       case 0:
-        read_hosq.template operator()<false>(false, check, k);
-        break;
       case 1:
-        read_hosq.template operator()<false>(true, check, k);
+      case 2: {
+        hosq::Dom doc;
+        if (k == 2)
+          read_hosq.template operator()<true>(doc, nullptr, check, k);
+        else
+          read_hosq.template operator()<false>(doc, k == 1 ? &borrowed : nullptr,
+                                               check, k);
         break;
-      case 2:
-        read_hosq.template operator()<true>(false, check, k);
+      }
+      case 8:
+        reuse_owned.reset();
+        read_hosq.template operator()<false>(reuse_owned, nullptr, check, k);
+        break;
+      case 9:
+        reuse_borrow.reset();
+        read_hosq.template operator()<false>(reuse_borrow, &reuse_buffer, check,
+                                             k);
+        break;
+      case 10:
+        reuse_jit.reset();
+        read_hosq.template operator()<true>(reuse_jit, nullptr, check, k);
         break;
       case 3:
-      case 5: {
+      case 5:
+      case 11: {
         simdjson::dom::parser p;
-        read_simd(p, k == 3, check, k);
+        read_simd(p, check, k);
         break;
       }
       case 4:
       case 6:
-        read_simd(reused, k == 4, check, k);
+      case 12:
+        read_simd(reused, check, k);
         break;
       case 7: {
         auto* y = yyjson_read(input.data(), input.size(), 0);
@@ -114,11 +143,12 @@ int main(int argc, char** argv) {
     }
   };
 
-  std::array order{0, 1, 2, 3, 4, 5, 6, 7};
-  static_assert(order.size() == labels.size());
+  std::array<int, labels.size()> order;
+  std::iota(order.begin(), order.end(), 0);
   for (int k : order) run(k, true);
-  borrowed = input;  // verification dump can decode strings in-place; timing
-                     // does not access them
+  // Verification can decode strings in place. End the loan before refilling.
+  reuse_borrow.reset();
+  reuse_buffer = borrowed = input;
   int loops = std::clamp(int(24000000 / input.size()), 24, 4000);
   for (int k : order)
     for (int j = 0; j < loops / 2; j++) run(k, false);
@@ -137,7 +167,8 @@ int main(int argc, char** argv) {
                 << labels[k] << "," << us << "\n";
     }
   }
-  if (borrowed != input ||
+  reuse_borrow.reset();
+  if (borrowed != input || reuse_buffer != input ||
       std::string_view(padded.data(), padded.size()) != input) {
     std::cerr << "input bytes changed in timed loop\n";
     return 8;

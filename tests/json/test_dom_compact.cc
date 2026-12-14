@@ -70,4 +70,87 @@ TEST(JsonDomCompact, EditsAndDetachedNodes) {
   }
 }
 
+TEST(JsonDomCompact, ResetDiscardsRootAndReusesOwnedStorage) {
+  Dom doc{64};
+  for (const auto length : {16, 6000}) {
+    const std::string text(length, 'x');
+    const auto input = R"({"key":")" + text + R"(","array":[1,2]})";
+    ASSERT_FALSE(parse<Reader>(doc, input));
+    const auto* nodes = Access::nodes(doc.view()).data();
+    const auto* bytes = Access::arena(doc.view()).data();
+    const auto capacity = doc.node_capacity();
+    auto copy = doc;
+    doc.clear();
+    EXPECT_TRUE(doc.is<DomKind::Object>());
+    doc.reset();
+    EXPECT_TRUE(doc.empty());
+    EXPECT_EQ(doc.node_capacity(), capacity);
+    doc.reset();
+    ASSERT_FALSE(parse<Reader>(doc, input));
+    EXPECT_EQ(doc, copy);
+    if constexpr (detail::use_fast_paths) {
+      EXPECT_EQ(Access::nodes(doc.view()).data(), nodes);
+      EXPECT_EQ(Access::arena(doc.view()).data(), bytes);
+    }
+    doc.reset();
+  }
+}
+
+TEST(JsonDomCompact, ResetEndsBorrowAndKeepsGrownNodes) {
+  Dom doc{16};
+  std::string input = R"({"items":[0)";
+  for (int i = 0; i < 80; ++i) input += ",1";
+  input += R"(],"k":"a\nb"})";
+  ASSERT_FALSE(parse<Reader>(doc, input.data(), input.size()));
+  const auto* nodes = Access::nodes(doc.view()).data();
+  const auto capacity = doc.node_capacity();
+  EXPECT_GT(capacity, 16u);
+  doc.reset();
+  input.assign(input.size(), '#');
+  EXPECT_TRUE(Access::storage(doc).wire.external.empty());
+  EXPECT_FALSE(Access::storage(doc).wire.restore);
+  ASSERT_FALSE(parse<Reader>(doc, R"({"key":"a\tb"})"));
+  EXPECT_EQ(doc.view()["key"], "a\tb");
+  if constexpr (detail::use_fast_paths)
+    EXPECT_EQ(Access::nodes(doc.view()).data(), nodes);
+  const auto* owned_nodes = Access::nodes(doc.view()).data();
+  doc.reset();
+  std::string next = R"(["a\nb",3])";
+  ASSERT_FALSE(parse<Reader>(doc, next.data(), next.size()));
+  EXPECT_EQ(doc.view()[0], "a\nb");
+  EXPECT_EQ(Access::nodes(doc.view()).data(), owned_nodes);
+  doc.compact();
+  doc.reset();
+  ASSERT_FALSE(parse<Reader>(doc, "true"));
+  EXPECT_EQ(doc.view(), true);
+}
+
+TEST(JsonDomCompact, ResetOptsOutOfPreservingThePreviousValue) {
+  using Strict = json::Reader<json::enable<json::check_duplication>>;
+  for (bool borrow : {false, true}) {
+    Dom doc{64};
+    ASSERT_FALSE(parse<Reader>(doc, R"({"old":1})"));
+    for (std::string bad : {R"({"a":0,"\u0061":2})", R"({"x":[1,]})"}) {
+      auto decode = [&] {
+        return borrow ? parse<Strict>(doc, bad.data(), bad.size())
+                      : parse<Strict>(doc, std::string_view(bad));
+      };
+      const auto before = decode();
+      ASSERT_TRUE(before);
+      EXPECT_EQ(doc.view()["old"], 1);
+      const auto capacity = doc.node_capacity();
+      doc.reset();
+      const auto after = decode();
+      ASSERT_TRUE(after);
+      EXPECT_EQ(after.code, before.code);
+      EXPECT_EQ(after.offset, before.offset);
+      EXPECT_EQ(after.detail, before.detail);
+      EXPECT_EQ(after.path, before.path);
+      EXPECT_TRUE(doc.empty());
+      EXPECT_EQ(doc.node_capacity(), capacity);
+      ASSERT_FALSE(parse<Reader>(doc, R"({"old":1})"));
+    }
+  }
+}
+
 }  // namespace
