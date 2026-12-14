@@ -713,7 +713,12 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
       ensure(9 + len);
       cur += Writer::encode_head(cur, major, len);
       if (len != 0) {
-        std::memcpy(cur, data, len);
+        // Both fixed-size copies stay inside the string, even when they overlap.
+        if (len >= 4 && len <= 8) {
+          std::memcpy(cur, data, 4);
+          std::memcpy(cur + len - 4, data + len - 4, 4);
+        } else
+          std::memcpy(cur, data, len);
         cur += len;
       }
     }
@@ -730,7 +735,8 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
 #endif
   DomBuf buf{&output_, output_.data() + start, output_.data() + output_.size()};
 
-  auto emit = [&](auto&& self, std::size_t idx, std::size_t cur_depth) -> bool {
+  // Only containers need a recursive call. Keep scalar children in this frame.
+  auto scalar = [&](std::size_t idx) HOSQ_ALWAYS_INLINE_ATTR -> bool {
     const auto& n = nodes[idx];
     switch (n.kind) {
       case DomKind::Null:
@@ -763,13 +769,26 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
       case DomKind::Binary:
         buf.put_bytes_str(2, arena.data() + n.offset(), n.count);
         return true;
+      default:
+        return false;
+    }
+  };
+  auto emit = [&](auto&& self, std::size_t idx, std::size_t cur_depth) -> bool {
+    const auto& n = nodes[idx];
+    auto child = [&](std::uint32_t i) HOSQ_ALWAYS_INLINE_ATTR -> bool {
+      const auto kind = nodes[i].kind;
+      if (kind == DomKind::Array || kind == DomKind::Object)
+        return self(self, i, cur_depth + 1);
+      return scalar(i);
+    };
+    switch (n.kind) {
       case DomKind::Array: {
         if (cur_depth >= MaxDepth) [[unlikely]]
           return false;
         buf.put_head(4, n.count);
         for (std::uint32_t pos = ::hosq::detail::dom_first_child(n);
              pos != ::hosq::detail::kDomNullIdx; pos = nodes[pos].next_sibling) {
-          if (!self(self, pos, cur_depth + 1)) return false;
+          if (!child(pos)) return false;
         }
         return true;
       }
@@ -784,16 +803,16 @@ inline auto Writer<MaxDepth, MaxOutput>::write_dom(DomView dom) -> bool {
             const auto key =
                 ::hosq::detail::DomInternalAccess::string_at(dom, nodes[k]);
             buf.put_bytes_str(3, key.data(), key.size());
-          } else if (!self(self, k, cur_depth + 1)) {
+          } else if (!child(k)) {
             return false;
           }
-          if (!self(self, v, cur_depth + 1)) return false;
+          if (!child(v)) return false;
           k = nodes[v].next_sibling;
         }
         return true;
       }
       default:
-        return false;
+        return scalar(idx);
     }
   };
 

@@ -1611,10 +1611,10 @@ inline auto CompactWriter<MaxDepth, Jit>::write_dom(DomView dom) -> bool {
     // placement of long plain strings and the output on Apple Silicon.
     [[gnu::noinline]] static void copy_long_plain(char* dst, const char* src,
                                                   std::size_t size) {
-      do {
+      while (size >= 128) {
         size -= 128;
         std::memcpy(dst + size, src + size, 128);
-      } while (size >= 128);
+      }
       std::memcpy(dst, src, size);
     }
 #endif

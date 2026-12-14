@@ -339,19 +339,20 @@ inline auto regular_utf8_prefix(std::string_view input) noexcept -> std::size_t 
   const auto* const begin = byte_data(input.data());
   const auto* const end = begin + input.size();
   auto p = begin;
-  const auto byte = [](std::uint8_t x) { return vdupq_n_u8(x); };
-  const auto continuation = [&](V x) {
+  const auto byte = [](std::uint8_t x) -> V { return vdupq_n_u8(x); };
+  const auto continuation = [&](V x) -> V {
     return vceqq_u8(vshrq_n_u8(x, 6), byte(2));
   };
 
   if (*p >= 0xe0) {
     // Deinterleave adjacent code points. All lanes must have the same
     // width, including the restricted second byte after E0, ED, F0 or F4.
-    const auto scan = [&]<unsigned Width>() {
+    const auto scan = [&]<unsigned Width>() -> void {
       constexpr bool three = Width == 3;
       constexpr unsigned stride = 16 * Width;
       for (; end - p >= stride; p += stride) {
-        const auto group = [&] {
+        using Group = std::conditional_t<three, uint8x16x3_t, uint8x16x4_t>;
+        const auto group = [&]() -> Group {
           if constexpr (three)
             return vld3q_u8(p);
           else
@@ -531,11 +532,11 @@ inline auto plain_utf8_prefix(std::string_view input, char* out) noexcept
         // Each matching byte contributes four bits in little-endian order.
         const auto bad = vorrq_u8(error, vbicq_u8(extra, vdupq_n_u8(escape)));
         if (!vmaxvq_u8(bad)) {
-          const auto stops = [](V x, V flags) {
+          const auto stops = [](V x, V flags) -> V {
             return vorrq_u8(vcltq_u8(x, vdupq_n_u8(32)),
                             vtstq_u8(flags, vdupq_n_u8(escape)));
           };
-          const auto offset = [&](std::size_t off, V mask) {
+          const auto offset = [&](std::size_t off, V mask) -> std::size_t {
             const auto bits = vshrn_n_u16(vreinterpretq_u16_u8(mask), 4);
             const auto word = vget_lane_u64(vreinterpret_u64_u8(bits), 0);
             return (p - d) + off + std::countr_zero(word) / 4;
@@ -1175,7 +1176,7 @@ inline auto valid_binary_owned_utf8(std::string_view input) -> bool {
 // A high bit anywhere requires full validation, including overlong sequences.
 inline auto valid_binary_text(std::string_view input) -> bool {
   if (input.size() >= 4 && input.size() <= 8) {
-    std::uint32_t first, last;
+    std::uint32_t first{}, last{};
     std::memcpy(&first, input.data(), sizeof(first));
     std::memcpy(&last, input.data() + input.size() - sizeof(last), sizeof(last));
     if (((first | last) & 0x80808080u) == 0) return true;
