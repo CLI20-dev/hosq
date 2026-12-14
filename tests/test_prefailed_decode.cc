@@ -240,7 +240,7 @@ TYPED_TEST(PrefailedDecode, EntryAggregatePreservesErrorAndStorage) {
 }
 
 TYPED_TEST(PrefailedDecode, TypedArrayPreservesErrorAndStorage) {
-  t::Array<Observed> value;
+  t::Vector<Observed> value;
   check_prefailed<TypeParam>(value, Shape::array,
                              [](auto& item) -> auto& { return item.value(); });
 }

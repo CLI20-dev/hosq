@@ -37,7 +37,7 @@ TYPED_TEST_SUITE(EncodePath, Writers);
 
 TYPED_TEST(EncodePath, DumpWritesTheSameDocumentFromSchemaDomAndView) {
   struct Record {
-    Field<"name", t::String> name;
+    Field<"name", t::OwnedString> name;
   } record;
 
   *record.name = "Ada";
@@ -61,7 +61,8 @@ TYPED_TEST(EncodePath, DumpWritesTheSameDocumentFromSchemaDomAndView) {
 
 TYPED_TEST(EncodePath, NestedFieldsIndicesAndOwnedTextKeys) {
   struct Record {
-    hosq::Field<"groups", t::Mapping<t::String, t::Array<t::String>>> groups;
+    hosq::Field<"groups", t::Mapping<t::OwnedString, t::Vector<t::OwnedString>>>
+        groups;
   } record;
 
   auto& groups = *record.groups;
@@ -80,29 +81,33 @@ TYPED_TEST(EncodePath, NestedFieldsIndicesAndOwnedTextKeys) {
             R"($["groups"]["private\x0a\"key"][1]: invalid UTF-8)");
 }
 
-TYPED_TEST(EncodePath, InvalidAndDuplicateKeysUseTheFailingOrdinal) {
-  t::Mapping<t::String, t::Int64> mapping;
+TYPED_TEST(EncodePath, InvalidKeysUseTheFailingOrdinal) {
+  t::Mapping<t::OwnedString, t::Int64> mapping;
   mapping->emplace_back("first", 10);
   mapping->emplace_back("secret\xff", 20);
   auto error = failure<TypeParam>(mapping);
   EXPECT_EQ(error.code, ErrorCode::invalid_utf8);
   EXPECT_EQ(error.path, (ErrorPath{P::key_at(1)}));
-  mapping->entries()[1].first = "first";
-  error = failure<TypeParam>(mapping);
+}
+
+TEST(EncodePath, TomlStillRejectsRepeatedMappingKeys) {
+  t::Mapping<t::OwnedString, t::Int64> mapping;
+  mapping->emplace_back("first", 10);
+  mapping->emplace_back("first", 20);
+  const auto error = failure<toml::Writer<>>(mapping);
   EXPECT_EQ(error.code, ErrorCode::duplicate_member);
-  EXPECT_EQ(error.offset, 0u);  // Duplicate detection precedes the first write.
   EXPECT_EQ(error.path, (ErrorPath{P::key_at(1)}));
 }
 
 TYPED_TEST(EncodePath, DynamicEntriesTuplesAndStickyFirstFailure) {
   struct Pair {
     t::Bool first;
-    Elem<decode::optional<t::String> | store::assign, encode::value> second;
+    Elem<decode::optional<t::OwnedString> | store::assign, encode::value> second;
   };
 
   struct Record {
     hosq::Field<"id", t::Int64> id;
-    Entry<t::String, Pair> entry;
+    Entry<t::OwnedString, Pair> entry;
   } record;
 
   record.entry.key() = "";
@@ -143,11 +148,12 @@ struct MaskKey {
   }
 };
 
-using MaskedKey = Elem<t::String::decoder_type{}, step<MaskKey> | encode::value>;
+using MaskedKey =
+    Elem<t::OwnedString::decoder_type{}, step<MaskKey> | encode::value>;
 
 TYPED_TEST(EncodePath, CustomKeyEncoderDoesNotExposeItsInput) {
-  t::Mapping<MaskedKey,
-             Elem<decode::optional<t::String> | store::assign, encode::value>>
+  t::Mapping<MaskedKey, Elem<decode::optional<t::OwnedString> | store::assign,
+                             encode::value>>
       mapping;
   mapping->emplace_back("private source", std::nullopt);
   EXPECT_EQ(failure<TypeParam>(mapping).path, (ErrorPath{P::key_at(0)}));

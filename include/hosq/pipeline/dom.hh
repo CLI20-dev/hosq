@@ -39,7 +39,7 @@ namespace ext {
 
 /// Default format-independent DOM capture fallback. Format backends may
 /// specialize this extension point for faster direct tape construction.
-template <class R>
+template <class R, bool CheckDuplication = false>
 struct DecodeDomDefault {
   template <class T, TryPhase Phase>
   auto operator()(const ObjectView&, DecodeContext<T, R, Phase>& ctx,
@@ -66,8 +66,8 @@ struct DecodeDomDefault {
                       std::size_t max_depth) -> Dom;
 };
 
-template <class R>
-struct DecodeDom : DecodeDomDefault<R> {};
+template <class R, bool CheckDuplication = false>
+struct DecodeDom : DecodeDomDefault<R, CheckDuplication> {};
 
 }  // namespace ext
 
@@ -470,12 +470,27 @@ class DomKeySet {
   std::unordered_multimap<std::size_t, std::uint32_t> buckets_;
 };
 
-template <class Keys, class R, class Scalar>
+struct PreserveDomKeys {
+  static constexpr auto insert(const DomData&, std::uint32_t) -> bool {
+    return true;
+  }
+};
+
+template <class Keys, bool Fixed = false, class R, class Scalar>
 auto append_dom_tree(DomData& data, R& reader, typename R::state_type& state,
                      std::size_t depth, std::size_t max_depth, Scalar& scalar)
     -> bool {
   if (reader_error(reader, state)) return false;
   const auto tok = reader.current_token(state);
+  if constexpr (Fixed) {
+    if (data.nodes.size() == data.nodes.capacity()) {
+      report_reader_error(reader, state,
+                          {.code = ErrorCode::output_too_large,
+                           .offset = tok.offset,
+                           .detail = "DOM node capacity exceeded"});
+      return false;
+    }
+  }
   if (tok.type == TokenType::Scalar) {
     if (!scalar()) return false;
     if (depth == 0) data.nodes[0].next_sibling = kDomNullIdx;
@@ -506,10 +521,13 @@ auto append_dom_tree(DomData& data, R& reader, typename R::state_type& state,
 
   // Scalars are leaves and need no recursive container frame.
   auto append_child = [&]() -> bool {
-    if (reader_error(reader, state)) return false;
-    if (reader.current_token(state).type == TokenType::Scalar) return scalar();
-    return append_dom_tree<Keys>(data, reader, state, depth + 1, max_depth,
-                                 scalar);
+    // Fixed output checks the slot before every key, scalar and container.
+    if constexpr (!Fixed) {
+      if (reader_error(reader, state)) return false;
+      if (reader.current_token(state).type == TokenType::Scalar) return scalar();
+    }
+    return append_dom_tree<Keys, Fixed>(data, reader, state, depth + 1,
+                                        max_depth, scalar);
   };
   if (is_object) {
     Keys keys;
@@ -553,66 +571,64 @@ auto append_dom_tree(DomData& data, R& reader, typename R::state_type& state,
   return true;
 }
 
-template <class R>
+template <class Keys = DomKeySet, class R>
 auto append_dom_value(DomData& data, R& reader, typename R::state_type& state,
                       std::size_t depth, std::size_t max_depth,
                       std::string& scratch) -> bool {
   auto scalar = [&]() -> bool {
     return append_dom_scalar(data, reader, state, scratch);
   };
-  return append_dom_tree<DomKeySet>(data, reader, state, depth, max_depth,
-                                    scalar);
+  return append_dom_tree<Keys>(data, reader, state, depth, max_depth, scalar);
 }
 
 }  // namespace hosq::detail
 
 namespace hosq::ext {
 
-template <class R>
+template <class R, bool CheckDuplication>
 template <class T, TryPhase Phase>
-auto DecodeDomDefault<R>::operator()(const ObjectView&,
-                                     DecodeContext<T, R, Phase>& ctx,
-                                     std::size_t max_depth) const -> Dom {
+auto DecodeDomDefault<R, CheckDuplication>::operator()(
+    const ObjectView&, DecodeContext<T, R, Phase>& ctx,
+    std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <class R>
+template <class R, bool CheckDuplication>
 template <class T, TryPhase Phase>
-auto DecodeDomDefault<R>::operator()(const ArrayView&,
-                                     DecodeContext<T, R, Phase>& ctx,
-                                     std::size_t max_depth) const -> Dom {
+auto DecodeDomDefault<R, CheckDuplication>::operator()(
+    const ArrayView&, DecodeContext<T, R, Phase>& ctx,
+    std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <class R>
+template <class R, bool CheckDuplication>
 template <class T, TryPhase Phase>
-auto DecodeDomDefault<R>::operator()(const ScalarView&,
-                                     DecodeContext<T, R, Phase>& ctx,
-                                     std::size_t max_depth) const -> Dom {
+auto DecodeDomDefault<R, CheckDuplication>::operator()(
+    const ScalarView&, DecodeContext<T, R, Phase>& ctx,
+    std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <class R>
+template <class R, bool CheckDuplication>
 template <class T, TryPhase Phase>
-auto DecodeDomDefault<R>::operator()(const ScalarView&,
-                                     const DecodeContext<T, R, Phase>& ctx,
-                                     std::size_t max_depth) const -> Dom {
+auto DecodeDomDefault<R, CheckDuplication>::operator()(
+    const ScalarView&, const DecodeContext<T, R, Phase>& ctx,
+    std::size_t max_depth) const -> Dom {
   auto& reader = const_cast<R&>(ctx.reader());
   auto& state = const_cast<typename R::state_type&>(ctx.reader_state());
   return capture(reader, state, max_depth);
 }
 
-template <class R>
+template <class R, bool CheckDuplication>
 template <class T, TryPhase Phase>
-auto DecodeDomDefault<R>::operator()(DecodeContext<T, R, Phase>& ctx,
-                                     std::size_t max_depth) const -> Dom {
+auto DecodeDomDefault<R, CheckDuplication>::operator()(
+    DecodeContext<T, R, Phase>& ctx, std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <class R>
-inline auto DecodeDomDefault<R>::capture(R& reader,
-                                         typename R::state_type& state,
-                                         std::size_t max_depth) -> Dom {
+template <class R, bool CheckDuplication>
+inline auto DecodeDomDefault<R, CheckDuplication>::capture(
+    R& reader, typename R::state_type& state, std::size_t max_depth) -> Dom {
   if (::hosq::detail::reader_error(reader, state)) return {};
   ::hosq::detail::DomData data;
   const std::size_t input_size = reader.input(state).size();
@@ -621,8 +637,11 @@ inline auto DecodeDomDefault<R>::capture(R& reader,
     data.arena.reserve(input_size / 2);
   }
   std::string scratch;
-  if (!::hosq::detail::append_dom_value(data, reader, state, 0, max_depth,
-                                        scratch))
+  using Keys = std::conditional_t<
+      ReaderTraits<R>::format == Format::json && !CheckDuplication,
+      ::hosq::detail::PreserveDomKeys, ::hosq::detail::DomKeySet>;
+  if (!::hosq::detail::append_dom_value<Keys>(data, reader, state, 0, max_depth,
+                                              scratch))
     return {};
   return ::hosq::detail::DomInternalAccess::make(std::move(data));
 }

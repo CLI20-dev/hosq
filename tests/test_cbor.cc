@@ -21,13 +21,13 @@ namespace {
 using namespace hosq;
 
 struct CborPayload {
-  hosq::Field<"name", types::String> name;
+  hosq::Field<"name", types::OwnedString> name;
   hosq::Field<"neg", types::Int64> neg;
   hosq::Field<"big", types::Uint64> big;
   hosq::Field<"ratio", types::Float64> ratio;
   hosq::Field<"ok", types::Bool> ok;
   hosq::Field<"none", types::Null> none;
-  hosq::Field<"values", types::Array<types::Int64>> values;
+  hosq::Field<"values", types::Vector<types::Int64>> values;
 };
 
 struct CborRecord {
@@ -125,7 +125,7 @@ TEST(CborWriter, CountsOnlyCompletedMapPairsIncludingNestedValues) {
 }
 
 TEST(CborWriter, RoundTripsRecordsLargeArraysAndBoundaries) {
-  types::Array<
+  types::Vector<
       Elem<scan::object | decode::to<CborRecord> | store::assign, encode::value>>
       src;
   for (std::size_t i = 0; i < 30; ++i) {
@@ -147,7 +147,7 @@ TEST(CborWriter, RoundTripsRecordsLargeArraysAndBoundaries) {
   cbor::Writer<> writer(out);
   ASSERT_FALSE(dump(src, writer));
 
-  types::Array<
+  types::Vector<
       Elem<scan::object | decode::to<CborRecord> | store::assign, encode::value>>
       dst;
   const auto err = decode_document_into<cbor::Reader<>>(dst, out);
@@ -293,7 +293,7 @@ TEST(CborReader, DecodesFloat16TagsAndIndefiniteContainers) {
   struct Doc {
     hosq::Field<"h", types::Float64> h;
     hosq::Field<"t", types::Int64> t;
-    hosq::Field<"arr", types::Array<types::Int64>> arr;
+    hosq::Field<"arr", types::Vector<types::Int64>> arr;
   };
 
   Doc doc;
@@ -307,11 +307,11 @@ TEST(CborReader, DecodesFloat16TagsAndIndefiniteContainers) {
 TEST(CborReader, OrderedNativePrefixResumesAtFirstUnconsumedKey) {
   struct Row {
     hosq::Field<"id", types::Int64> id;
-    hosq::Field<"xs", types::Array<types::Int64>> xs;
-    hosq::Field<"s", types::String> name;
+    hosq::Field<"xs", types::Vector<types::Int64>> xs;
+    hosq::Field<"s", types::OwnedString> name;
   };
 
-  using Rows = types::Array<
+  using Rows = types::Vector<
       Elem<scan::object | decode::to<Row> | store::assign, encode::value>>;
   // [ { id:44, xs:[], s:"ok" } ]; the alternatives are non-preferred but valid.
   const std::string first = "\x81\xa3\x62id\x18\x2c";
@@ -342,7 +342,7 @@ TEST(CborReader, OrderedNativePrefixResumesAtFirstUnconsumedKey) {
 
 TEST(CborReader, TypedSignedArrayChecksBothIntegerLimits) {
   struct Doc {
-    hosq::Field<"a", types::Array<types::Int32>> values;
+    hosq::Field<"a", types::Vector<types::Int32>> values;
     hosq::Field<"b", types::Int32> other;
   };
 
@@ -403,7 +403,7 @@ TEST(CborReader, DynamicCollectAcceptsCountHintsWithoutChangingFallback) {
 
 TEST(CborReader, ReadsDefiniteTypedFloatArraysIntoShuffledFields) {
   struct Doc {
-    hosq::Field<"a", types::Array<types::Float64>> values;
+    hosq::Field<"a", types::Vector<types::Float64>> values;
     hosq::Field<"b", types::Int32> other;
   };
 
@@ -466,14 +466,15 @@ TEST(CborReader, ProjectionSkipsUnknownNestedAndValidatesErrors) {
 template <class Native, class Bounded>
 void check_reserved_binary_rows() {
   struct Row {
-    hosq::Field<"name", types::String> name;
-    hosq::Field<"values", types::Array<types::Int64>> values;
+    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"values", types::Vector<types::Int64>> values;
   };
 
   struct Document {
-    hosq::Field<"rows",
-                types::Array<Elem<scan::object | decode::to<Row> | store::assign,
-                                  encode::value>>>
+    hosq::Field<
+        "rows",
+        types::Vector<
+            Elem<scan::object | decode::to<Row> | store::assign, encode::value>>>
         rows;
   };
 

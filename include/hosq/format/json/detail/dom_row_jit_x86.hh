@@ -43,6 +43,8 @@ struct DomRowJitX86 {
 
   struct Emitter {
     Byte* bytes{};
+    std::uint64_t* data{};
+    unsigned next = constants.size();
     unsigned size{};
     std::array<unsigned, 4 * 8 + 1> guards{};
     unsigned guard_count{};
@@ -127,27 +129,17 @@ struct DomRowJitX86 {
       immediate(value);
     }
 
-    void literal(Reg reg, std::uint64_t value) noexcept {
-      rex(true, ax, ax, reg);
-      emit({static_cast<Byte>(0xb8 | (code(reg) & 7))});
-      immediate(value);
-    }
-
     void match(std::uint64_t wire, unsigned length, unsigned offset) noexcept {
-      if (length == 4) {
-        mem(0x81, di, di, offset);  // cmp dword ptr [rdi+offset],imm32
-        immediate(static_cast<U>(wire));
-      } else if (length == 8) {
-        literal(ax, wire);
-        mem(0x3b, ax, di, offset, true);  // cmp rax,[rdi+offset]
-      } else {
-        mem(0x8b, ax, di, offset, true);  // mov rax,[rdi+offset]
+      const bool wide = length != 4;
+      mem(0x8b, ax, di, offset, wide);  // mov eax/rax,[rdi+offset]
+      if (wide && length < 8) {
         const auto shift = static_cast<Byte>(8 * (8 - length));
         emit({0x48, 0xc1, 0xe0, shift});  // shl rax,shift
-        literal(r10, wire << shift);
-        rr(0x39, ax, r10, true);  // cmp rax,r10
+        wire <<= shift;
       }
-      guard(0x85);  // jne miss
+      data[next] = wire;
+      mem(0x3b, ax, r9, 8 * next++, wide);  // cmp eax/rax,[r9+disp]
+      guard(0x85);                          // jne miss
     }
 
     void key_store(Reg nodes, unsigned offset, unsigned key_len, unsigned attr,
@@ -421,14 +413,15 @@ struct DomRowJitX86 {
   };
 
   template <class Member>
-  static auto emit(void* page, const Member* members, unsigned count,
-                   unsigned string_attr, bool permuted) noexcept -> unsigned {
+  static auto emit(void* page, std::uint64_t* data, const Member* members,
+                   unsigned count, unsigned string_attr, bool permuted) noexcept
+      -> unsigned {
     using Kind = decltype(members->kind);
     // A field emits at most two key checks, a bounds and a scalar guard,
     // an optional span lookup, and the stores for two adjacent DOM nodes.
     static_assert(
         64 + 8 * 160 + integer.size() + decimal.size() + string.size() <= 4096);
-    Emitter e{.bytes = static_cast<Byte*>(page)};
+    Emitter e{.bytes = static_cast<Byte*>(page), .data = data};
     e.emit({0xf3, 0x0f, 0x1e, 0xfa});  // endbr64
     e.emit({0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41,
             0x57});                          // push rbx,r12-r15

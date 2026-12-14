@@ -45,6 +45,7 @@
 
 namespace hosq::bson {
 
+/// Not thread-safe. Use a separate reader and state per thread.
 template <std::size_t MaxDepth = 64,
           FrameStorage Storage = FrameStorage::dynamic>
 class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
@@ -70,6 +71,7 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
   using Frames = ::hosq::detail::FrameStack<Frame, MaxDepth, Storage>;
 
   struct state_type {
+    ::hosq::detail::DocumentStorage* document_storage{};
     std::string_view input;
     std::size_t pos = 0;
     bool started = false;

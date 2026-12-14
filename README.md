@@ -38,7 +38,7 @@ is required unless it opts into missing input.
 
 ```cpp
 #include <cassert>
-#include <hosq/hosq.hh>
+#include <hosq/document.hh>
 #include <hosq/format/json/reader.hh>
 
 namespace t = hosq::types;
@@ -49,17 +49,19 @@ struct User {
 };
 
 int main() {
-  User user;
-  const auto error = hosq::decode_document_into<hosq::json::Reader<>>(
-      user, R"({"id":42,"name":"a\nb"})");
-  if (error) return 1;  // Inspect error.code, offset, detail, and path.
+  hosq::Document<User> doc;
+  doc.assign(R"({"id":42,"name":"a\nb"})");
+  if (auto error = hosq::parse<hosq::json::Reader<>>(doc)) return 1;
+  const auto& user = *doc;
   assert(*user.id == 42);
   assert(*user.name == "a\nb");
 }
 ```
 
-`String` owns the decoded string and resolves escapes through its composed
-pipeline. `Uint64` checks the integer category and range; it does not accept
+`String` exposes decoded UTF-8 as `std::string_view` and `Array<E>` exposes
+`std::span<const E::storage_type>`. Keep the [document](docs/document.md) or
+a handle returned by `doc.share()` alive while using these views. For standalone
+`parse<R>(value, input)`, use `OwnedString` and `Vector<E>` throughout the schema. `Uint64` checks the integer category and range; it does not accept
 `42.0` or `"42"` as an integer. Required fields hold their decoded value directly.
 
 ### Reading fields
@@ -80,7 +82,7 @@ that holds one, and returns the entry itself, so the stored value is
 that is missing or appears twice is a compile-time error.
 
 ```cpp
-*hosq::field<"id">(user) = 7;
+assert(*hosq::field<"id">(user) == 42);
 assert(*hosq::field<"name">(user) == "a\nb");
 ```
 
@@ -93,7 +95,7 @@ value. For nested objects, it connects that schema to the ordinary
 
 ```cpp
 #include <cassert>
-#include <hosq/hosq.hh>
+#include <hosq/document.hh>
 #include <hosq/format/json/reader.hh>
 
 namespace t = hosq::types;
@@ -108,13 +110,13 @@ struct Profile {
 };
 
 int main() {
-  Profile profile;
-  const auto error = hosq::decode_document_into<hosq::json::Reader<>>(
-      profile, R"({"address":{"city":"Kyoto"},
+  hosq::Document<Profile> doc;
+  doc.assign(R"({"address":{"city":"Kyoto"},
                    "tags":["cpp"],"scores":{"tests":3}})");
-  if (error) return 1;
+  if (auto error = hosq::parse<hosq::json::Reader<>>(doc)) return 1;
+  const auto& profile = *doc;
   assert(*profile.address->city == "Kyoto");
-  assert(profile.tags->at(0) == "cpp");
+  assert((*profile.tags)[0] == "cpp");
   const auto& scores = *profile.scores;
   assert(scores.entries().at(0).first == "tests" &&
          scores.entries().at(0).second == 3);
@@ -162,10 +164,15 @@ representation and rejects values that its format cannot represent.
 | `Int8/16/32/64`, `Uint8/16/32/64` | Fixed-width signed and unsigned integers |
 | `Float<T = double>`, `Float32`, `Float64` | `T` must be `float` or `double`. Range and narrowing are checked. |
 | `Bool`, `Null` | `bool`, `std::nullptr_t`; strict scalar categories |
-| `String` | Owned `std::string`, with escapes resolved |
+| `String` | Document-backed `std::string_view`, with escapes resolved |
+| `OwnedString` | Owned `std::string`, with escapes resolved |
 | `Bytes` | Owned `BytesValue` payload and BSON binary subtype |
 | `Variant<A, B, ...>` | `std::variant` of the candidate storage types, tried in declaration order |
-| `Array<E>` | `std::vector<E::storage_type>` |
+| `Array<E>` | Document-backed `std::span<const E::storage_type>` |
+| `Vector<E>` | `std::vector<E::storage_type>` |
+| `Array<E, N>` | `std::array<E::storage_type, N>` requiring exactly N elements |
+| `Array<E, t::reserve<N>>` | A vector that reserves at least N slots when decoding an array |
+| `Array<E, t::inline_capacity<N>>` | `hosq::SmallVector<E::storage_type, N>` with inline storage for the first N elements |
 | `Mapping<K, V>` | `hosq::MappingValue<K::storage_type, V::storage_type>` with paired entries |
 | `Instant` | `InstantValue`: Unix seconds and a nonnegative nanosecond remainder |
 | `OffsetDateTime` | `OffsetDateTimeValue`: local date/time and offset in minutes |
@@ -174,6 +181,26 @@ representation and rejects values that its format cannot represent.
 | `ObjectId` | `ObjectIdValue`: 12 owned BSON wire bytes |
 | `BsonTimestamp` | `BsonTimestampValue`: logical timestamp seconds and increment, distinct from `Instant` |
 | `Extension` | `ExtensionValue`: signed MessagePack type tag and owned byte payload |
+
+Choose an extent only when length is part of the schema. For example, a
+position requires three coordinates, while samples can have any length.
+
+```cpp
+namespace t = hosq::types;
+
+struct Observation {
+  hosq::Field<"position", t::Array<t::Float64, 3>> position;
+  hosq::Field<"samples", t::Array<t::Float64, t::inline_capacity<5>>> samples;
+  hosq::Field<"ids", t::Array<t::Int64, t::reserve<16>>> ids;
+};
+```
+
+An integer extent accepts zero and reports `size_mismatch` for shorter or
+longer arrays. Both capacity options accept empty arrays and grow beyond N.
+Reservation takes place when reading an array, including an empty one.
+Inline slots increase the size of each record. Only overflow elements use a
+separate vector, so use indexing or iteration across the two storage regions.
+An element such as a string may allocate its own memory.
 
 A document root can be a structure or an `Elem` such as `t::Array<t::Uint64>`.
 The same value types work in a field, at the root, and inside a container.
@@ -215,10 +242,10 @@ silently rounding it. NaN payload bits are not preserved. Decimal text is
 rounded to binary64 during parsing, so this is not an arbitrary precision
 decimal codec.
 
-`t::String` stores an owned `std::string`. Its convenience behavior comes from independently composable steps:
+`t::OwnedString` stores an owned `std::string`. Its convenience behavior comes from independently composable steps:
 
 ```cpp
-using String = hosq::Elem<
+using OwnedString = hosq::Elem<
     hosq::scan::scalar
     | hosq::decode::string_source
     | hosq::construct<std::string>
@@ -246,9 +273,9 @@ also omit `construct<std::string>`. Storage types themselves do not perform
 these transformations. `encode::value` escapes stored string content once for
 the destination format.
 
-`t::Mapping<K, V>` rejects duplicate decoded keys. Object
-`decode::collect<KeyPipe, ValuePipe>` keeps every pair in input order, including
-duplicates. Both use `hosq::MappingValue`. Its `entries()` returns a
+`t::Mapping<K, V>` and object `decode::collect<KeyPipe, ValuePipe>` keep
+every pair supplied by the reader in input order, including repeated keys.
+Both use `hosq::MappingValue`. Its `entries()` returns a
 `std::vector<std::pair<K, V>>`, or a `std::array<std::pair<K, V>, N>` for
 `decode::collect<KeyPipe, ValuePipe, N>`. Object `decode::each` uses
 `hosq::Map` for the separate storage of its key and value pipelines.
@@ -279,11 +306,14 @@ struct Record {
 All three field types accept alternate input keys through `t::alias<...>`.
 Use `hosq::Entry<hosq::Key<K>, E>` to run a custom value pipeline unchanged.
 
-Mapping key comparisons use decoded values, compare nested object members
-independent of input order, and otherwise use value equality. Floating keys
-follow C++ equality (`NaN` is not equal to itself). Duplicate detection is
-quadratic in the member count; this is intended for typed schema data rather
-than large indexed maps.
+With `namespace hj = hosq::json;`, `hj::Reader<>` keeps both entries of
+`{"a":1,"\u0061":2}` in a `t::Mapping<t::String, t::Int64>`. To reject
+repeated JSON names, use `hj::Reader<hj::enable<hj::check_duplication>>`.
+The reader compares unescaped names before any user key transformation.
+If a pipeline uppercases both `"a"` and `"A"`, both resulting entries remain.
+On output, the JSON writer emits each pair in order. Formats such as TOML
+still reject repeated keys. A named `Field` containing a mapping keeps its
+own single-write rule for the outer field.
 
 BSON and TOML integers must fit signed 64 bits, even when the C++ storage is
 `Uint64`; MessagePack and JSON support the full `Uint64` range. JSON rejects
@@ -367,6 +397,42 @@ error without heap fallback. Errors retain their code, byte offset and detail,
 but omit the reconstructed path. Output types and custom pipelines must
 also avoid allocation if the entire decode needs to be allocation-free.
 
+### Fixed-capacity JSON DOM
+
+Use `StaticDom<N>` with a fixed-frame JSON reader and a writable buffer
+when parsing must fit in caller-provided storage. The root, every key and
+every value each occupy one node. A container counts once, plus its children.
+
+```cpp
+char input[] = R"({"name":"Ada","scores":[1,2]})";
+hosq::StaticDom<7> doc;
+using Reader = hosq::json::ZeroAllocReader<16>;
+if (auto error = hosq::parse<Reader>(doc, input, sizeof(input) - 1))
+  return 1;
+auto name = doc.view()["name"].as<hosq::DomKind::String>();
+```
+
+The DOM stores its nodes inline and exposes a read-only `DomView`. Keep the
+input at a stable address and exclusively available to the DOM. Reading an
+escaped string can decode it in place. The DOM cannot be copied or moved.
+The fixed path preserves repeated members and does not generate JIT code.
+It reports `ErrorCode::output_too_large` when the nodes run out, without
+growing the array. The reader depth and node count are independent limits.
+
+Call `doc.reset()` to end the borrow and invalidate all views before reusing
+the buffer. Parsing another buffer into a populated DOM uses a temporary
+`StaticDom<N>` on the stack to keep the old value intact on failure. Reset
+first to avoid that extra storage. Output conversion or serialization may
+allocate separately.
+
+## Thread safety
+
+HOSQ readers, writers and DOMs are **not thread-safe**. Use independent
+instances, reader states and mutable buffers on each thread. If threads share
+an instance, synchronize access externally, including access through a
+`const` DOM, `DomView` or `DomRef`. Reading an escaped string for the first
+time can modify the underlying buffer.
+
 ## Reading and editing a DOM
 
 Parse into `hosq::Dom` to inspect a document without declaring a schema.
@@ -378,6 +444,61 @@ if (auto error = hosq::parse<hosq::json::Reader<>>(doc, R"({"name":"Alice"})")) 
   return 1;
 }
 doc["name"] = "Bob";
+```
+
+JSON DOM parsing keeps repeated members in input order. Lookup returns the
+first match, and iteration and serialization include every member. Equality
+pairs repeated keys in occurrence order. Select JSON validation and JIT
+at compile time on the reader. The same document can be used with different
+readers, writers and formats.
+
+```cpp
+using namespace hosq::json;
+constexpr auto checks = enable<check_duplication> | disable<jit>;
+using Strict = Reader<checks | max_depth<64>>;
+using Output = Writer<disable<jit>>;
+
+hosq::Dom doc;
+auto error = hosq::parse<Strict>(doc, input);
+```
+
+`Strict` is the same type as
+`Reader<ReaderOptions{.jit = false, .check_duplication = true, .max_depth = 64}>`.
+Combine settings with `|`. The last explicit setting for each option wins.
+You can also start with a value such as `ReaderOptions{.max_depth = 64} | checks`.
+The JSON reader header includes [reader_option.hh](include/hosq/format/json/reader_option.hh).
+
+| Reader setting | Default | Effect |
+| --- | --- | --- |
+| `enable<check_duplication>` | Off | Reject duplicate decoded keys in each object, including skipped subtrees. |
+| `disable<jit>` | Allowed if built and supported | Turn off native specialization for this reader. |
+| `max_depth<N>` | 128 | Limit reader nesting. DOM capture also has a separate depth limit. |
+| `padding<P>` | `InputPadding::none` | Declare guaranteed readable zero padding. |
+| `whitespace<M>` | `WhitespaceMode::Auto` | Select a whitespace scanning strategy. |
+| `frames<S>` | `hosq::FrameStorage::dynamic` | Choose reader frame storage. Duplicate checking requires dynamic storage. |
+
+Both JSON DOM overloads, `decode::dom`, and typed decodes use the selected
+reader. With checking enabled, `"a"` and `"\u0061"` conflict in the same
+object. Typed field and mapping rules still apply independently.
+The JSON writer accepts `jit` and `max_depth` (default 1024) independently.
+Existing positional forms such as `Reader<64>` and `Writer<64>` still work.
+
+When migrating, replace `Dom<>` and `Dom<JIT_DISABLE>` with `Dom`. Move a
+JIT opt-out to both the reader and the writer to preserve the old behavior.
+Replace the duplication argument on `parse` or `decode::checked_dom` with
+`enable<check_duplication>` on the JSON reader and use `decode::dom` for capture.
+
+For in-situ JSON parsing, pass a writable pointer and the exact byte count.
+No padding or null terminator is required. Keep the buffer alive, stable
+and exclusive until `doc.compact()` or destruction. The reader can temporarily
+overwrite bytes during parsing and decodes escaped strings in place on access.
+
+```cpp
+std::string buffer = R"({"name":"Alice"})";
+hosq::Dom doc;
+if (auto error = hosq::parse<hosq::json::Reader<>>(doc, buffer.data(), buffer.size())) {
+  return 1;
+}
 ```
 
 The [DOM guide](docs/dom.html) covers lookup, mutation, writing to another format
@@ -463,7 +584,7 @@ namespace t = hosq::types;
 
 struct User {
   hosq::Field<"id", t::Uint64> id;
-  hosq::Field<"name", t::String> name;
+  hosq::Field<"name", t::OwnedString> name;
 };
 
 int main() {
@@ -515,7 +636,7 @@ For example, if the second string in a named array contains invalid UTF-8:
 
 ```cpp
 struct Batch {
-  hosq::Field<"labels", t::Array<t::String>> labels;
+  hosq::Field<"labels", t::Vector<t::OwnedString>> labels;
 };
 Batch batch;
 *batch.labels = {"ok", std::string(1, static_cast<char>(0xff))};
@@ -611,11 +732,11 @@ API as the JSON readers:
 For example, replace `json::Reader<>` in `decode_document_into` with
 `msgpack::Reader<>` to decode a MessagePack object into the same schema.
 The optional template argument limits container depth (default: 64).
-`t::String` and `t::Bytes` own their data. Borrowed `string_view` values require
+`t::OwnedString` and `t::Bytes` own their data. Borrowed `string_view` values require
 the input to stay alive and unchanged.
 `construct<std::string>` also provides owned string storage. As with the existing
 JSON readers, the legacy `decode::string_view` exposes raw input without
-resolving escapes; use `t::String` for owned semantic text.
+resolving escapes; use `t::OwnedString` for owned semantic text.
 
 MessagePack supports all integer widths, IEEE floats, booleans, nil, strings,
 arrays, maps (including non-string and container keys), binary payloads, and
@@ -750,8 +871,8 @@ namespace t = hosq::types;
 using Ones = Elem<
     scan::array | decode::collect<scan::scalar | decode::integer<int> | match::literal<1>>
     | store::assign, encode::value>;
-using Integers = t::Array<t::Int32>;
-t::Array<t::Variant<Ones, Integers>> choices;
+using Integers = t::Vector<t::Int32>;
+t::Vector<t::Variant<Ones, Integers>> choices;
 auto error = parse<json::SimpleReader>(choices, "[[1,1],[1,2]]");
 // choices->at(0).index() == 0 and choices->at(1).index() == 1
 ```
@@ -996,7 +1117,7 @@ The [suite guide](bench/README.md) describes the input fixtures, model types, va
 See [correctness and representation trade-offs](docs/benchmarks/index.html#tradeoffs) and the
 [ARM64 / x86_64 optimization analysis](docs/benchmarks/optimization-analysis-2026-12-09.md) for a
 breakdown of where HOSQ leads and where remaining gaps come from semantic guarantees (such as
-duplicate-key rejection, which `yyjson_read(..., 0)` omits) or C++ container allocation costs.
+the duplicate-key rejection enabled in that run) or C++ container allocation costs.
 
 ### Scalar codec boundary
 

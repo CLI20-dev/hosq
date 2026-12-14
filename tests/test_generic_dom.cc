@@ -7,10 +7,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "hosq/decoder.hh"
@@ -59,12 +61,12 @@ inline constexpr auto extract_title = step<ExtractTitleFn>;
 
 struct TypedPayload {
   Entry<Key<"id">, types::Int64> id;
-  Entry<Key<"name">, types::String> name;
-  Entry<Key<"tags">, types::Array<types::String>> tags;
+  Entry<Key<"name">, types::OwnedString> name;
+  Entry<Key<"tags">, types::Vector<types::OwnedString>> tags;
 };
 
 struct EnvelopeWithObjectDom {
-  Entry<Key<"kind">, types::String> kind;
+  Entry<Key<"kind">, types::OwnedString> kind;
   Entry<Key<"payload">,
         Elem<scan::object | decode::dom | store::once, encode::dom>>
       payload;
@@ -507,6 +509,19 @@ TEST(GenericDom, NestedJsonArraysRetainSiblingAndAppendLinks) {
   EXPECT_EQ(fast, reference);
 }
 
+TEST(GenericDom, JsonWriterCopiesLongPlainKeysAndValuesAtBlockBoundaries) {
+  for (int size : {1023, 1024, 1025, 1151, 1152, 4038, 4096}) {
+    std::string text;
+    for (int i = 0; i < size; ++i) text += static_cast<char>('a' + i % 23);
+    const auto wire = "{\"" + text + "\":\"" + text + R"(","end":42})";
+    Dom dom;
+    ASSERT_FALSE(parse<json::Reader<>>(dom, wire));
+    std::string out;
+    ASSERT_FALSE(dump<json::Writer<>>(dom, out));
+    EXPECT_EQ(out, wire) << size;
+  }
+}
+
 TEST(GenericDom, JsonWriterFollowsEditedIntegerArrayLinks) {
   Dom dom;
   ASSERT_FALSE(parse<json::Reader<>>(
@@ -555,7 +570,7 @@ TEST(GenericDom, SignedIntegerBlocksKeepTheirBoundaries) {
   Dom expected;
   ASSERT_FALSE(parse<json::SimpleReader>(expected, values));
   for (const bool borrowed : {false, true}) {
-    auto read = [borrowed](Dom& doc, std::string& bytes) {
+    auto read = [borrowed](Dom& doc, std::string& bytes) -> Error {
       return borrowed ? parse<json::Reader<>>(doc, bytes.data(), bytes.size())
                       : parse<json::Reader<>>(doc, std::string_view(bytes));
     };
@@ -597,6 +612,29 @@ TEST(GenericDom, AppendAndEraseAcrossLargeChildDistance) {
   EXPECT_EQ(doc[0].as<Int64>(), 1);
   EXPECT_EQ(doc[65536].as<Int64>(), 65537);
   EXPECT_EQ(doc[65537].as<String>(), "tail");
+}
+
+TEST(GenericDom, MutableAndConstLookupsFollowEditsToNestedSiblings) {
+  auto doc = Dom::object();
+  auto pending = doc["group"]["items"];
+  doc["group"]["name"] = "keep";
+  pending.emplace_object()["id"] = 1;
+  doc["group"]["items"].emplace_array().push_back(2);
+  auto items = doc["group"].ensure_array("items");
+  ASSERT_EQ(items.size(), 2u);
+  EXPECT_EQ(doc.view()["group"]["items"][1][0].as<Int64>(), 2);
+  ASSERT_TRUE(items.erase(1));
+  EXPECT_EQ(items[0]["id"].as<Int64>(), 1);
+  ASSERT_TRUE(doc["group"].erase("name"));
+  ASSERT_TRUE(items.erase(0));
+  items.emplace_array().push_back(3);
+  doc["group"].ensure_object("last")["id"] = 4;
+  ASSERT_TRUE(doc["group"].erase("last"));
+  doc["group"]["tail"] = 5;
+  doc.compact();
+  EXPECT_EQ(doc.view()["group"]["items"][0][0].as<Int64>(), 3);
+  EXPECT_EQ(doc["group"]["tail"].as<Int64>(), 5);
+  EXPECT_FALSE(doc["group"].contains("last"));
 }
 
 TEST(GenericDom, FullWidthPayloadsSurviveGrowthAndMutation) {
@@ -645,7 +683,7 @@ TEST(GenericDom, JsonMixedNumericArraysResumeAfterTypeChange) {
 
 TEST(GenericDom, JsonFractionLengthsAndArrayBoundaries) {
   struct Numbers {
-    Entry<Key<"rows">, types::Array<types::Array<types::Float64>>> rows;
+    Entry<Key<"rows">, types::Vector<types::Vector<types::Float64>>> rows;
   };
 
   constexpr std::string_view input =
@@ -669,6 +707,59 @@ TEST(GenericDom, JsonFractionLengthsAndArrayBoundaries) {
   }
 }
 
+TEST(GenericDom, CompactStringBoundariesAndFreshParseFailures) {
+  for (int n : {0, 15, 16, 17, 31, 32, 33, 96}) {
+    const std::string key(n, 'k');
+    const auto prefix = "{\"" + key + "\":\"" + key;
+    for (const auto* suffix : {"\"}", "\\n\"}", "日本語\"}"}) {
+      Dom doc, reference;
+      const auto input = prefix + suffix;
+      ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+      ASSERT_FALSE(parse<json::SimpleReader>(reference, input));
+      EXPECT_EQ(doc, reference);
+    }
+    for (const auto& input :
+         {prefix, prefix + "\x80\"}", prefix + "\",\"" + key + "\":0}"}) {
+      Dom fresh, existing{16};
+      ASSERT_FALSE(parse<json::Reader<>>(existing, "[42]"));
+      const auto error =
+          parse<json::Reader<json::enable<json::check_duplication>>>(fresh,
+                                                                     input);
+      const auto staged =
+          parse<json::Reader<json::enable<json::check_duplication>>>(existing,
+                                                                     input);
+      ASSERT_TRUE(error);
+      EXPECT_EQ(error.code, staged.code);
+      EXPECT_EQ(error.offset, staged.offset);
+      EXPECT_TRUE(fresh.empty());
+      EXPECT_EQ(existing.view()[0], 42);
+      ASSERT_FALSE(parse<json::Reader<>>(fresh, "[0]"));
+    }
+  }
+}
+
+TEST(GenericDom, RepeatedIntegerFieldsWithMixedIndentation) {
+  for (int spaces : {7, 8, 9, 10, 11, 16}) {
+    const auto prefix = std::string("[{\"q\":2,\"v\":0},\n") +
+                        std::string(spaces, ' ') + "{\n\t\"q\":";
+    for (const auto* number :
+         {"0", "7", "10", "-1", "1.25", "2e3", "01", "9x", ""}) {
+      auto input = prefix + number + ",\"v\":3}]";
+      Dom doc, borrowed, reference;
+      const auto error = parse<json::SimpleReader>(reference, input);
+      const auto owned = parse<json::Reader<>>(doc, input);
+      const auto in_place =
+          parse<json::Reader<>>(borrowed, input.data(), input.size());
+      ASSERT_EQ(owned.has_error(), error.has_error());
+      ASSERT_EQ(in_place.has_error(), error.has_error());
+      if (!error) {
+        EXPECT_EQ(doc, reference);
+        EXPECT_EQ(borrowed, reference);
+      }
+    }
+  }
+}
+
 TEST(GenericDom, RecurringJsonKeysKeepScalarAndDuplicateSemantics) {
   std::string prefix = R"({"rows":[)";
   for (unsigned i = 0; i < 2048; ++i) {
@@ -678,15 +769,18 @@ TEST(GenericDom, RecurringJsonKeysKeepScalarAndDuplicateSemantics) {
   }
   const auto input = prefix + R"({"names":4,"extra":[5],"name":"last"}]})";
   Dom reference;
-  ASSERT_FALSE(hosq::parse<json::SimpleReader>(reference, input));
+  ASSERT_FALSE(
+      (hosq::parse<json::CheckedReader<json::SimpleReader>>(reference, input)));
   for (const bool borrow : {false, true}) {
     std::string buffer(input);
     Dom doc;
     const auto parse = [borrow](Dom& target, std::string& bytes) -> Error {
-      return borrow
-                 ? hosq::parse<json::Reader<>>(target, bytes.data(),
-                                               bytes.size())
-                 : hosq::parse<json::Reader<>>(target, std::string_view(bytes));
+      return borrow ? hosq::parse<
+                          json::Reader<json::enable<json::check_duplication>>>(
+                          target, bytes.data(), bytes.size())
+                    : hosq::parse<
+                          json::Reader<json::enable<json::check_duplication>>>(
+                          target, std::string_view(bytes));
     };
     ASSERT_FALSE(parse(doc, buffer));
     EXPECT_EQ(doc, reference);
@@ -731,6 +825,110 @@ TEST(GenericDom, RepeatedScalarRecordsCanChangeMidArray) {
   }
 }
 
+TEST(GenericDom, RepeatedConstantsStillCheckEveryValueAndDelimiter) {
+  // Eight two-load keys and eight constant integers exercise a full literal
+  // pool.
+  constexpr std::string_view numbers =
+      R"({"long_key_0":-1234567,"long_key_1":2,"long_key_2":-3,"long_key_3":4,"long_key_4":5,"long_key_5":6,"long_key_6":7,"long_key_7":8})";
+  constexpr std::string_view text =
+      R"({"label":"東京","empty":"","code":"ABC","delta":-12})";
+  for (auto row : {numbers, text}) {
+    std::string input = "[";
+    for (unsigned i = 0; i < 1800; ++i) {
+      if (i) input += ',';
+      input += row;
+    }
+    input += ']';
+    const auto start = 1 + 71 * (row.size() + 1);
+    const auto value = start + row.rfind(':') + 1;
+    for (const bool borrowed : {false, true}) {
+      auto read = [borrowed](Dom& doc, std::string& bytes) -> Error {
+        return borrowed ? parse<json::Reader<>>(doc, bytes.data(), bytes.size())
+                        : parse<json::Reader<>>(doc, std::string_view(bytes));
+      };
+      for (auto suffix : {"", "0", "0.5"}) {
+        auto bytes = input;
+        bytes.insert(start + row.size() - 1, suffix);
+        if (row == text) bytes.replace(start + row.find("ABC"), 3, "xyz");
+        Dom expected, actual;
+        ASSERT_FALSE(parse<json::SimpleReader>(expected, bytes));
+        ASSERT_FALSE(read(actual, bytes));
+        EXPECT_EQ(actual, expected);
+      }
+      for (auto bad : {value, start + row.size() - 1}) {
+        auto bytes = input;
+        bytes[bad] = '!';
+        Dom rejected;
+        EXPECT_TRUE(read(rejected, bytes));
+      }
+    }
+  }
+}
+
+TEST(GenericDom, RepeatedStringArraysValidateEachRowAndEditedSibling) {
+  const std::string row =
+      R"({"id":17,"list":[)" +
+      std::string(
+          R"("A001","B002","C003","D004","A001","B002","C003","D004",)") +
+      R"("A001","B002","C003","D004","A001","B002","C003","D004"]})";
+  std::string input = "[";
+  for (unsigned i = 0; i < 1150; ++i) {
+    if (i) input += ',';
+    input += row;
+  }
+  input += ']';
+  const auto offset = 80 * (row.size() + 1) + 1 + row.find("C003");
+  for (const bool borrow : {false, true}) {
+    auto parse_doc = [borrow](Dom& doc, std::string& wire) -> Error {
+      return borrow ? parse<json::Reader<>>(doc, wire.data(), wire.size())
+                    : parse<json::Reader<>>(doc, std::string_view(wire));
+    };
+    for (const auto value : {"C003", "東京", R"(x\ny)", R"(a","b)"}) {
+      std::string wire = input;
+      wire.replace(offset, 4, value);
+      const auto expected = wire;
+      Dom doc;
+      ASSERT_FALSE(parse_doc(doc, wire));
+      std::string out;
+      ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
+      EXPECT_EQ(out, expected);
+      doc[40]["list"][8] = "new\tvalue";
+      out.clear();
+      ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
+      Dom copy;
+      ASSERT_FALSE(parse<json::SimpleReader>(copy, out));
+      EXPECT_EQ(copy, doc);
+    }
+    for (char bad : {'"', '\x01', static_cast<char>(0x80)}) {
+      auto wire = input;
+      wire[offset] = bad;
+      Dom doc;
+      EXPECT_TRUE(parse_doc(doc, wire));
+    }
+  }
+}
+
+TEST(GenericDom, PredictedKeyOrderCanChangeAndDuplicate) {
+  std::string wire = "[";
+  for (unsigned i = 0; i < 3000; ++i) {
+    wire +=
+        R"({"key)" + std::to_string(i % 12) + R"(":1,"value":2,"tag":"abc"},)";
+  }
+  auto input = wire + R"({"tag":"x","value":7,"other":0}])";
+  Dom doc;
+  ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+  EXPECT_EQ(doc[3000]["value"].as<Int64>(), 7);
+  for (auto tail :
+       {R"({"tag":1,"value":2,"tag":3}])", R"({"value":1,"value":2,"tag":3}])",
+        R"({"v\u0061lue":1,"value":2}])"}) {
+    Dom invalid;
+    auto bad = wire + tail;
+    bad.append(64, ' ');
+    EXPECT_TRUE((parse<json::Reader<json::enable<json::check_duplication>>>(
+        invalid, bad)));
+  }
+}
+
 TEST(GenericDom, PermutedScalarRecordsPreserveWireOrderAndRejectDuplicates) {
   std::array<std::string_view, 6> fields{
       R"("id":123)",       R"("id_more":456)", R"("latitude":12.345)",
@@ -754,14 +952,18 @@ TEST(GenericDom, PermutedScalarRecordsPreserveWireOrderAndRejectDuplicates) {
       R"({"ok":true,"latitude":12.345,"name":"a,}\"b","id_more":456,"n":null,"id":123},)"
       R"({"id":123,"ok":false},{"new":[1,2]}])";
   Dom reference;
-  ASSERT_FALSE(hosq::parse<json::SimpleReader>(reference, input));
+  ASSERT_FALSE(
+      (hosq::parse<json::CheckedReader<json::SimpleReader>>(reference, input)));
   std::string expected;
   ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(reference, expected));
   for (bool borrow : {false, true}) {
     const auto parse = [borrow](Dom& doc, std::string& buffer) -> Error {
-      return borrow
-                 ? hosq::parse<json::Reader<>>(doc, buffer.data(), buffer.size())
-                 : hosq::parse<json::Reader<>>(doc, std::string_view(buffer));
+      return borrow ? hosq::parse<
+                          json::Reader<json::enable<json::check_duplication>>>(
+                          doc, buffer.data(), buffer.size())
+                    : hosq::parse<
+                          json::Reader<json::enable<json::check_duplication>>>(
+                          doc, std::string_view(buffer));
     };
     auto buffer = input;
     Dom doc;
@@ -790,8 +992,7 @@ TEST(GenericDom, EightLongMemberKeysMatchSimpleReader) {
   for (bool permuted : {false, true}) {
     std::string input = "[";
     for (int row = 0; row < 2048; ++row) {
-      if (permuted)
-        std::rotate(fields.begin(), fields.begin() + 1, fields.end());
+      if (permuted) std::ranges::rotate(fields, fields.begin() + 1);
       input += '{';
       for (auto field : fields) {
         input += field;
@@ -823,9 +1024,12 @@ TEST(GenericDom, ChangingScalarRecordsKeepUnknownKeysAndRejectDuplicates) {
                   : R"({"zone":null,"same2":4,"city":"Tokyo","active":false},)";
   }
   for (const bool borrowed : {false, true}) {
-    auto read = [borrowed](Dom& doc, std::string& wire) {
-      return borrowed ? parse<json::Reader<>>(doc, wire.data(), wire.size())
-                      : parse<json::Reader<>>(doc, std::string_view(wire));
+    auto read = [borrowed](Dom& doc, std::string& wire) -> Error {
+      return borrowed
+                 ? parse<json::Reader<json::enable<json::check_duplication>>>(
+                       doc, wire.data(), wire.size())
+                 : parse<json::Reader<json::enable<json::check_duplication>>>(
+                       doc, std::string_view(wire));
     };
     auto wire = prefix + R"({"same1":2,"unknown":"a\nb","more":[1]}])";
     Dom doc;
@@ -839,6 +1043,32 @@ TEST(GenericDom, ChangingScalarRecordsKeepUnknownKeysAndRejectDuplicates) {
       invalid.append(32, ' ');
       Dom rejected;
       EXPECT_TRUE(read(rejected, invalid)) << tail;
+    }
+  }
+}
+
+TEST(GenericDom, LongStringRecordsKeepValidationAfterKeyReordering) {
+  const std::string text = std::string(4096, 'a') + "東京,}]";
+  const auto prefix = R"([{"s":")" + text + R"(","v":[1,2]},)" +
+                      R"({"v":[],"s":")" + text + R"("},)";
+  for (bool borrow : {false, true}) {
+    auto read = [borrow](Dom& doc, std::string& input) -> Error {
+      return borrow ? parse<json::Reader<json::enable<json::check_duplication>>>(
+                          doc, input.data(), input.size())
+                    : parse<json::Reader<json::enable<json::check_duplication>>>(
+                          doc, std::string_view(input));
+    };
+    auto input = prefix + R"({"s":"end","v":[3]}])";
+    Dom doc, expected;
+    ASSERT_FALSE(
+        (parse<json::CheckedReader<json::SimpleReader>>(expected, input)));
+    ASSERT_FALSE(read(doc, input));
+    EXPECT_EQ(doc, expected);
+    for (auto bad : {prefix + R"({"s":"x","s":"y"}])",
+                     prefix + R"({"v":[3],"s":")" + text + "\\uD800\"}]",
+                     prefix + R"({"v":[3],"s":")" + text + "\x80\"}]"}) {
+      Dom rejected;
+      EXPECT_TRUE(read(rejected, bad));
     }
   }
 }
@@ -860,9 +1090,12 @@ TEST(GenericDom, PermutedMixedRecordsConsumeValuesInWireOrder) {
                  R"({"s":"end","v":[8.0],"id":4,"id_more":[7]}])";
     Dom expected, doc;
     ASSERT_FALSE(parse<json::SimpleReader>(expected, input));
-    auto read = [borrowed](Dom& out, std::string& bytes) {
-      return borrowed ? parse<json::Reader<>>(out, bytes.data(), bytes.size())
-                      : parse<json::Reader<>>(out, std::string_view(bytes));
+    auto read = [borrowed](Dom& out, std::string& bytes) -> Error {
+      return borrowed
+                 ? parse<json::Reader<json::enable<json::check_duplication>>>(
+                       out, bytes.data(), bytes.size())
+                 : parse<json::Reader<json::enable<json::check_duplication>>>(
+                       out, std::string_view(bytes));
     };
     ASSERT_FALSE(read(doc, input));
     std::string actual, reference;
@@ -927,8 +1160,234 @@ TEST(GenericDom, RepeatedRecordsAndLongDecimalsKeepBinary64Precision) {
   }
 }
 
+TEST(GenericDom, CompactRowsResumeAfterLongDecimalsAndEscapedCodes) {
+  const std::string rows =
+      R"([{"id":"abcd","v":1.5},{"id":"xyz!","v":-122.251953125},)"
+      R"({"id":"a\"b","v":1.2345678901234567},{"v":2.5e-10,"id":"東!"},)"
+      R"({"id":"tail","v":3.0},{"id":null,"v":42}])";
+  const std::string arrays =
+      R"([{"a":["abcd","efgh"]},{"a":["a\\b","éxy","wxyz",""]},)"
+      R"({"a":["\nxy","ab\t","last"]}])";
+  for (const auto& input : {rows, arrays}) {
+    Dom reference;
+    ASSERT_FALSE(parse<json::SimpleReader>(reference, input));
+    for (bool borrow : {false, true}) {
+      auto wire = input;
+      Dom actual;
+      const auto error =
+          borrow ? parse<json::Reader<>>(actual, wire.data(), wire.size())
+                 : parse<json::Reader<>>(actual, std::string_view(wire));
+      ASSERT_FALSE(error) << error.detail;
+      EXPECT_EQ(actual, reference);
+    }
+  }
+}
+
+TEST(GenericDom, NestedScalarRowsShareWhitespaceAndFallbackRules) {
+  for (unsigned spaces : {0u, 1u, 7u, 8u, 9u, 16u}) {
+    const auto indent = "\r\n" + std::string(spaces, ' ') + "\t";
+    const auto row = R"({"id":"A001","v":1.25})";
+    const auto prefix = std::string(R"([{"items":[)") + row + "]},{" + indent +
+                        R"("items":[)" + row + "," + indent;
+    for (const auto tail :
+         {R"({"id":"B002","v":-122.251953125}]}])",
+          R"({"id":"B002","v":null}]}])", R"({"id":"B002","id":"B003"}]}])",
+          R"({"id":"B002","v":1.2e+}]}])"}) {
+      const auto input = prefix + tail;
+      Dom expected;
+      const auto ref = parse<json::SimpleReader>(expected, input);
+      for (bool borrow : {false, true}) {
+        auto wire = input;
+        Dom actual;
+        const auto err =
+            borrow ? parse<json::Reader<>>(actual, wire.data(), wire.size())
+                   : parse<json::Reader<>>(actual, std::string_view(wire));
+        ASSERT_EQ(err.code, ref.code) << input;
+        if (ref) {
+          EXPECT_EQ(err.offset, ref.offset);
+        } else {
+          EXPECT_EQ(actual, expected);
+        }
+      }
+    }
+  }
+}
+
+TEST(GenericDom, RecordFallbackPreservesMalformedInputErrors) {
+  for (std::string input : {R"([{"x":1.0},{"x":0.123456789,"x":2.0}])",
+                            R"([{"x":1.0},{"x":0.123456789e+},{"x":3.5}])",
+                            R"([{"x":["test"]},{"x":["a\qb","more"]}])",
+                            "[{\"x\":[\"test\"]},{\"x\":[\"a\x01"
+                            "bc\",\"more\"]}]"}) {
+    Dom expected;
+    const auto ref =
+        parse<json::CheckedReader<json::SimpleReader>>(expected, input);
+    ASSERT_TRUE(ref);
+    for (bool borrow : {false, true}) {
+      auto wire = input;
+      auto actual = Dom::null();
+      const auto error =
+          borrow ? parse<json::Reader<json::enable<json::check_duplication>>>(
+                       actual, wire.data(), wire.size())
+                 : parse<json::Reader<json::enable<json::check_duplication>>>(
+                       actual, std::string_view(wire));
+      ASSERT_TRUE(error);
+      EXPECT_EQ(error.code, ref.code);
+      EXPECT_EQ(error.offset, ref.offset);
+      EXPECT_TRUE(actual.is<Null>());
+    }
+  }
+}
+
+TEST(GenericDom, SparseInputEstimateStillAllowsDenseTails) {
+  std::string wire = "[\"" + std::string(2048, 'x') + "\"";
+  for (int i = 0; i < 33000; ++i) wire += ",0";
+  wire += "]";
+  Dom doc;
+  ASSERT_FALSE(parse<json::Reader<>>(doc, wire));
+  ASSERT_EQ(doc.size(), 33001u);
+  EXPECT_EQ(doc.view()[0], std::string(2048, 'x'));
+  EXPECT_EQ(doc.view()[33000], 0);
+  std::string out;
+  ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
+  EXPECT_EQ(out, wire);
+  wire.back() = '}';
+  EXPECT_TRUE(parse<json::Reader<>>(doc, wire));
+  EXPECT_EQ(doc.size(), 33001u);
+}
+
+TEST(GenericDom, ShortCodeWriterResumesAtEditedSiblings) {
+  using Writer = json::CompactWriter<>;
+  for (int n : {2, 3, 4, 14, 204, 1024}) {
+    std::string input = R"(["A000")";
+    for (int i = 1; i < n; ++i) input += R"(,"B123")";
+    input += "]";
+    Dom doc;
+    ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+    auto check = [&](const Dom& value) -> void {
+      std::string out;
+      ASSERT_FALSE(dump<Writer>(value, out));
+      Dom copy;
+      ASSERT_FALSE(parse<json::SimpleReader>(copy, out));
+      EXPECT_EQ(copy, value);
+    };
+    std::string exact;
+    ASSERT_FALSE(dump<Writer>(doc, exact));
+    EXPECT_EQ(exact, input);
+    doc[n / 2] = "a\"bc";
+    check(doc);
+    ASSERT_TRUE(doc.erase(1));
+    doc.push_back("abcd");
+    check(doc);
+    doc.compact();
+    check(doc);
+  }
+  Dom mixed;
+  ASSERT_FALSE(parse<json::Reader<>>(
+      mixed, R"([["AAAA","BBBB",0,["ABCD","EFGH","IJKL"]],"end"])"));
+  std::string out;
+  ASSERT_FALSE(dump<Writer>(mixed, out));
+  EXPECT_EQ(out, R"([["AAAA","BBBB",0,["ABCD","EFGH","IJKL"]],"end"])");
+}
+
+TEST(GenericDom, BinaryFractionsMatchOrdinaryDecimalFormatting) {
+  auto doc = Dom::object();
+  auto check = [&](double number) -> void {
+    doc["v"] = number;
+    std::string out;
+    ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
+    std::array<char, 64> digits{};
+    const auto result = ::hosq::detail::format_real(
+        digits.data(), digits.data() + digits.size(), number);
+    ASSERT_EQ(result.ec, std::errc{});
+    EXPECT_EQ(out, R"({"v":)" + std::string(digits.data(), result.ptr) + "}");
+  };
+  for (int i = 0; i < 1024; ++i) {
+    const double part = i / 1024.0;
+    check(1 + part);
+    check(-9999 - part);
+    check(std::nextafter(37 + part, 38.0));
+  }
+  for (double value : {-0.0, 0.5, -122.25, 10000.5, 1e300}) check(value);
+}
+
+TEST(GenericDom, ChangingKeysKeepDuplicatesAndIntegerBoundariesChecked) {
+  std::string prefix = "[";
+  for (unsigned row = 0; row < 2048; ++row) {
+    prefix += "{";
+    for (unsigned i = 0; i < 5; ++i) {
+      if (i) prefix += ',';
+      prefix += "\"key" + std::to_string((row + i) % 12) +
+                "\":" + std::to_string(row + i);
+    }
+    prefix += "},";
+  }
+  for (const auto tail :
+       {R"({"key10":999,"key1":1000,"new0":123}])",
+        R"({"key10":1,"key1":123,"key10":2}])", R"({"new0":123,"new0":999}])",
+        R"({"key1":123,"key\u0031":456}])", R"({"key1":123/,"key2":456}])"}) {
+    const auto input = prefix + tail + std::string(32, ' ');
+    Dom doc, reference;
+    const auto expected = parse<json::SimpleReader>(reference, input);
+    const auto actual = parse<json::Reader<>>(doc, input);
+    ASSERT_EQ(bool(actual), bool(expected)) << tail;
+    if (!expected) EXPECT_EQ(doc, reference);
+  }
+}
+
+TEST(GenericDom, ChangingRowsCheckEveryDigitAndSeparator) {
+  std::string input = "[";
+  for (int i = 0; i < 2400; ++i) {
+    input += "{\"key" + std::to_string(i % 12) +
+             R"(":1234,"value":5678,"tag":"abc"},)";
+  }
+  input += R"({"key0":9999,"value":1000,"tag":"xyz"}])";
+  const auto pos = input.find("1234", input.size() / 2);
+  ASSERT_NE(pos, std::string::npos);
+  for (bool borrow : {false, true}) {
+    auto read = [borrow](Dom& doc, std::string& wire) -> Error {
+      return borrow ? parse<json::Reader<>>(doc, wire.data(), wire.size())
+                    : parse<json::Reader<>>(doc, wire);
+    };
+    for (auto token : {"1000", "9999", "1.25", "1e03", "-123", "123 "}) {
+      auto wire = input;
+      wire.replace(pos, 4, token);
+      Dom doc, reference;
+      ASSERT_FALSE(parse<json::SimpleReader>(reference, wire));
+      ASSERT_FALSE(read(doc, wire));
+      EXPECT_EQ(doc, reference);
+    }
+    for (auto token : {"0123", "1a23", "12:4", "123/", "1234x"}) {
+      auto wire = input;
+      wire.replace(pos, 4, token);
+      Dom doc;
+      EXPECT_TRUE(read(doc, wire)) << token;
+    }
+  }
+}
+
+TEST(GenericDom, PlainStringCopiesRespectArenaAndOutputBounds) {
+  for (const auto width : {15, 16, 17, 27, 31, 32, 33}) {
+    const std::string text(width, 'x');
+    const auto input = "{\"" + text + "\":[\"" + text + "\",\"" + text +
+                       R"("],"tail":")" + text + "\"}";
+    Dom doc;
+    ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+    std::string out;
+    ASSERT_FALSE(dump<json::Writer<>>(doc, out));
+    EXPECT_EQ(out, input);
+    doc["tail"] = std::string(512, '\n');
+    ASSERT_FALSE(dump<json::Writer<>>(doc, out));
+    ASSERT_TRUE(out.starts_with(input));
+    Dom roundtrip;
+    ASSERT_FALSE(parse<json::SimpleReader>(
+        roundtrip, std::string_view(out).substr(input.size())));
+    EXPECT_EQ(roundtrip, doc);
+  }
+}
+
 TEST(GenericDom, FlatStringMapsCheckSpansAndDuplicateKeys) {
-  const auto entries = [](unsigned n, std::string_view last) {
+  const auto entries = [](unsigned n, std::string_view last) -> std::string {
     std::string json = "{";
     for (unsigned i = 0; i < n; ++i)
       json += "\"entry_" + std::to_string(i) + "\": \"翻訳\",\n    ";
@@ -937,7 +1396,7 @@ TEST(GenericDom, FlatStringMapsCheckSpansAndDuplicateKeys) {
     return json;
   };
   for (const bool borrowed : {false, true}) {
-    const auto check = [&](std::string input) {
+    const auto check = [&](std::string input) -> void {
       Dom expected, actual;
       const auto reference = parse<json::SimpleReader>(expected, input);
       const auto result =
@@ -965,7 +1424,7 @@ TEST(GenericDom, FlatStringMapsCheckSpansAndDuplicateKeys) {
         check(entries(n, last));
     }
     for (auto bad : {"\x80", "\xed\xa0\x80", "\xe0\x80\x80", "\xe3\x81", "\x01"})
-      check(entries(16, std::string("\"k\":\"") + bad + "\""));
+      check(entries(16, std::string(R"("k":")") + bad + "\""));
   }
 }
 
@@ -1106,6 +1565,20 @@ TEST(GenericDom, Utf8AcrossJsonBlockBoundaries) {
           rejected, "[\"" + prefix + invalid + suffix + "\"]"))
           << offset;
     }
+  }
+}
+
+TEST(GenericDom, LongUtf8StringEndsAndEscapesWithinScanBlock) {
+  for (std::size_t offset = 0; offset < 64; ++offset) {
+    const auto text =
+        std::string("東京") + std::string(256 + offset, 'x') + "🌏";
+    // Keep enough input after each delimiter for a full vector scan.
+    const auto input = "[\"" + text + "\",\"" + text + R"(\\end",")" +
+                       std::string(128, 'y') + "\"]";
+    Dom dom;
+    ASSERT_FALSE(hosq::parse<json::FastReader<>>(dom, input)) << offset;
+    EXPECT_EQ(dom[0].as<String>(), text);
+    EXPECT_EQ(dom[1].as<String>(), text + "\\end");
   }
 }
 
@@ -1360,8 +1833,10 @@ TEST(GenericDom, MutableDomExtendedTypesAndMutableIteration) {
 
 template <class Reader>
 void expect_duplicate(std::string_view input) {
+  using R = std::conditional_t<ReaderTraits<Reader>::format == Format::json,
+                               json::CheckedReader<Reader>, Reader>;
   Elem<decode::dom | store::assign, encode::dom> elem;
-  const auto error = decode_into<Reader>(elem, input);
+  const auto error = decode_into<R>(elem, input);
   EXPECT_EQ(error.code, ErrorCode::duplicate_member) << error.detail;
 }
 
@@ -1512,6 +1987,105 @@ TEST(GenericDom, OwnedJsonRestoresEscapedValuesOnlyOnAccess) {
   EXPECT_EQ(scalar.view(), "a\tb");
 }
 
+TEST(GenericDom, BorrowedJsonRestoresExactLengthRecordTails) {
+  using R = json::Reader<>;
+  std::string rows = "[";
+  for (int i = 0; i < 96; ++i) rows += R"({"id":12,"name":"abcd","flag":true},)";
+  for (const auto* last : {R"({"id":456,"name":"日\n本","flag":false}])",
+                           R"({"id":456,"name":"abcd","flag":false}])",
+                           R"({"id":456,"name":"abcd","flag":true,}])",
+                           R"({"id":456,"name":"\uDC00","flag":true}])",
+                           R"({"id":456,"name":"abcd","id":1}])",
+                           R"({"id":456,"name":"abcd","flag":tru])"}) {
+    for (std::size_t pad = 0; pad <= 48; ++pad) {
+      const auto input = rows + last + std::string(pad, ' ');
+      // Allocate exactly the wire length, with no terminator or padding.
+      // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+      auto bytes = std::make_unique<char[]>(input.size());
+      std::ranges::copy(input, bytes.get());
+      Dom doc, expected;
+      const auto reference = parse<R>(expected, std::string_view(input));
+      const auto result = parse<R>(doc, bytes.get(), input.size());
+      ASSERT_EQ(std::string_view(bytes.get(), input.size()), input);
+      ASSERT_EQ(result.code, reference.code);
+      ASSERT_EQ(result.offset, reference.offset);
+      ASSERT_EQ(result.path, reference.path);
+      if (result) {
+        EXPECT_TRUE(doc.empty());
+      } else {
+        EXPECT_EQ(doc, expected);
+        const auto name = doc[96]["name"].as<String>();
+        ASSERT_TRUE(name.has_value());
+        EXPECT_EQ(name->data(), bytes.get() + input.rfind(R"("name":")") + 8);
+      }
+    }
+  }
+}
+
+TEST(GenericDom, BorrowedJsonShortCodesResumeAtMixedOrInvalidTail) {
+  std::string prefix = "[";
+  for (int i = 0; i < 128; ++i) prefix += "\n  \"ABCD\",";
+  for (auto last : {"\n  \"EFGH\"]", "\n  \"ab\\nX\"]", "\t\"xy\"]", "\n  \"abc",
+                    "\n  \"abcd\"x]", "\n  \"a\001bc\"]"}) {
+    auto wire = prefix + last;
+    Dom doc, expected;
+    auto ref = parse<json::SimpleReader>(expected, wire);
+    auto result = parse<json::Reader<>>(doc, wire.data(), wire.size());
+    ASSERT_EQ(result.has_error(), ref.has_error());
+    if (!result) EXPECT_EQ(doc, expected);
+  }
+}
+
+TEST(GenericDom, BorrowedJsonMovesAndCopiesKeepIndependentDecodeState) {
+  using R = json::Reader<>;
+  std::string input =
+      " \n"
+      R"({"note":"a\nb","other":"\u65e5"})";
+  const auto original = input;
+  Dom doc;
+  ASSERT_FALSE(parse<R>(doc, input.data(), input.size()));
+  Dom copy = doc;
+  Dom moved;
+  moved = std::move(doc);
+  ASSERT_FALSE(parse<R>(doc, R"({"note":"new"})"));
+  EXPECT_EQ(copy.view()["note"], "a\nb");
+  EXPECT_EQ(input, original);
+  const auto offset = input.find("a\\nb");
+  EXPECT_EQ(moved.view()["note"], "a\nb");
+  EXPECT_EQ(input[offset - 1], '\0');
+  EXPECT_EQ(input.substr(offset, 3), "a\nb");
+  moved.compact();
+  input.assign(input.size(), 'x');
+  EXPECT_EQ(moved.view()["other"], "日");
+  EXPECT_EQ(copy.view()["other"], "日");
+  EXPECT_EQ(doc.view()["note"], "new");
+}
+
+TEST(GenericDom, CompactObjectStringIndexHandlesBlockAndInputBoundaries) {
+  for (std::size_t n : {63, 64, 65, 127, 128, 129, 511, 512, 513}) {
+    for (const auto* tail :
+         {R"(","z":"hi"})", R"(","z":"\u0061"})", R"(","z":"日"})",
+          R"(","z":"\q"})", R"(","a":0})", R"(","z":")"}) {
+      const std::string prefix = R"({"a":")";
+      auto input =
+          prefix +
+          std::string(n + 1 - prefix.size() - std::string_view(tail).size(),
+                      'x') +
+          tail;
+      Dom reference, owned, borrowed;
+      const auto error = parse<json::SimpleReader>(reference, input);
+      const auto a = parse<json::Reader<>>(owned, input);
+      const auto b = parse<json::Reader<>>(borrowed, input.data(), input.size());
+      ASSERT_EQ(a.has_error(), error.has_error());
+      ASSERT_EQ(b.has_error(), error.has_error());
+      if (!error) {
+        EXPECT_EQ(owned, reference);
+        EXPECT_EQ(borrowed, reference);
+      }
+    }
+  }
+}
+
 TEST(GenericDom, BorrowedJsonDecodesOnlyAccessedStringsInPlace) {
   std::string input =
       R"({"plain":"text","note":"a\u0000b\n","other":"\ud83d\ude03"})";
@@ -1536,20 +2110,41 @@ TEST(GenericDom, BorrowedJsonDecodesOnlyAccessedStringsInPlace) {
   EXPECT_EQ(doc.view()["note"], std::string_view("a\0b\n", 4));
 }
 
+template <bool Borrowed>
+static auto direct_json_accepts(std::string wire) -> bool {
+  const auto size = wire.size();
+  if constexpr (!Borrowed) wire.append(16, '\0');
+  detail::DomData data;
+  data.nodes.reserve(16);
+  ext::json_dom_detail::DirectJsonDomParser<json::Reader<>, Borrowed, true>
+      parser{.data = &data,
+             .base = wire.data(),
+             .end = wire.data() + size,
+             .max_depth = 128};
+  char* cursor = wire.data() + 1;
+  return parser.run(cursor, wire.front() == '{') && cursor == parser.end;
+}
+
+TEST(GenericDom, DirectJsonWhitespaceHintAllowsMixedLayouts) {
+  for (const auto prefix : {"", " ", "\n  ", "\r\n", "\t\t"}) {
+    for (const auto body :
+         {R"({"a":1, "b" :  [2,3], "c":true})",
+          "[1,\n  2,\t3, {\"k\": \r\n 4},5]", "[\n    ]", "{\t}"}) {
+      std::string wire(body);
+      wire.insert(1, prefix);
+      EXPECT_TRUE(direct_json_accepts<true>(wire)) << wire;
+      EXPECT_TRUE(direct_json_accepts<false>(wire)) << wire;
+    }
+    for (const auto body : {"[1,\n ]", "[1,\v2]", "{\"x\":  ", "[", "{"}) {
+      std::string wire(body);
+      wire.insert(1, prefix);
+      EXPECT_FALSE(direct_json_accepts<true>(wire)) << wire;
+      EXPECT_FALSE(direct_json_accepts<false>(wire)) << wire;
+    }
+  }
+}
+
 TEST(GenericDom, DirectJsonParserHandlesEscapedKeysWithoutReplay) {
-  const auto accepts = []<bool Borrowed>(std::string wire) -> bool {
-    const auto size = wire.size();
-    if constexpr (!Borrowed) wire.append(16, '\0');
-    detail::DomData data;
-    data.nodes.reserve(16);
-    ext::json_dom_detail::DirectJsonDomParser<json::Reader<>, Borrowed> parser{
-        .data = &data,
-        .base = wire.data(),
-        .end = wire.data() + size,
-        .max_depth = 128};
-    char* cursor = wire.data() + 1;
-    return parser.run(cursor, true) && cursor == parser.end;
-  };
   for (const auto width : {0, 8, 16, 140}) {
     std::string prefix = "{";
     for (int i = 0; i < width; ++i)
@@ -1559,8 +2154,8 @@ TEST(GenericDom, DirectJsonParserHandlesEscapedKeysWithoutReplay) {
          {R"("plain":3})", R"("a\u0000\u0062":3})", R"("😃":3})"}) {
       const auto wire = prefix + tail;
       const bool valid = std::string_view(tail).starts_with(R"("plain")");
-      EXPECT_EQ(accepts.template operator()<false>(wire), valid);
-      EXPECT_EQ(accepts.template operator()<true>(wire), valid);
+      EXPECT_EQ(direct_json_accepts<false>(wire), valid);
+      EXPECT_EQ(direct_json_accepts<true>(wire), valid);
     }
   }
 }
@@ -1608,13 +2203,175 @@ TEST(GenericDom, BorrowedJsonRejectsMalformedOrDuplicateInputBeforeAccess) {
     Dom doc = Dom::null();
     Dom expected;
     const auto diagnostic =
-        parse<json::Reader<>>(expected, std::string_view(wire));
-    const auto error = parse<json::Reader<>>(doc, wire.data(), wire.size());
+        parse<json::Reader<json::enable<json::check_duplication>>>(
+            expected, std::string_view(wire));
+    const auto error =
+        parse<json::Reader<json::enable<json::check_duplication>>>(
+            doc, wire.data(), wire.size());
     ASSERT_TRUE(diagnostic) << wire;
     EXPECT_EQ(error.code, diagnostic.code) << wire;
     EXPECT_EQ(error.offset, diagnostic.offset) << wire;
     EXPECT_EQ(error.path, diagnostic.path);
     EXPECT_TRUE(doc.is<Null>());
+  }
+}
+
+TEST(GenericDom, ShortStringRunsResumeAtWhitespaceAndInvalidBytes) {
+  using R = json::Reader<>;
+  for (const bool borrow : {false, true}) {
+    auto read = [&](Dom& doc, std::string& input) -> Error {
+      return borrow ? parse<R>(doc, input.data(), input.size())
+                    : parse<R>(doc, input);
+    };
+    std::string input = R"(["a", "ABCD","1234",
+    "WXYZ","a\nb","日本",null,{"ok":true}])";
+    Dom doc;
+    ASSERT_FALSE(read(doc, input));
+    EXPECT_EQ(doc.size(), 8u);
+    EXPECT_EQ(doc.view()[3], "WXYZ");
+    EXPECT_EQ(doc.view()[4], "a\nb");
+    EXPECT_EQ(doc.view()[5], "日本");
+    EXPECT_EQ(doc.view()[7]["ok"], true);
+    for (int pos = 0; pos < 4; ++pos) {
+      for (int b = 0; b <= 255; ++b) {
+        std::string wire = R"(["ABCD","abcd"])";
+        wire[9 + pos] = static_cast<char>(b);
+        const bool valid =
+            b >= 32 && b < 128 && b != '"' && (b != '\\' || pos == 0);
+        Dom result;
+        EXPECT_EQ(!read(result, wire), valid) << pos << " " << b;
+      }
+    }
+    for (std::string bad :
+         {R"(["ABCD",)", R"(["ABCD","abcd")", R"(["ABCD","abcd" 2])"}) {
+      Dom result;
+      EXPECT_TRUE(read(result, bad));
+    }
+  }
+}
+
+TEST(GenericDom, FactoriesAndSubtreesUseTheSameDomType) {
+  using Document = hosq::Dom;
+  static_assert(std::same_as<decltype(Document::null()), Document>);
+  static_assert(std::same_as<decltype(Document::array()), Document>);
+  static_assert(std::same_as<decltype(Document::object()), Document>);
+  auto doc = Document::object();
+  auto items = Document::array();
+  items.push_back(42);
+  doc["items"] = items;
+  EXPECT_EQ(doc.view()["items"][0], 42);
+  std::string output;
+  ASSERT_FALSE(dump<json::Writer<>>(doc, output));
+  EXPECT_EQ(output, R"({"items":[42]})");
+  Document restored(doc.view());
+  EXPECT_EQ(restored, doc);
+}
+
+TEST(GenericDom, ReservedNodesGrowAcrossReaderPolicies) {
+  using R = json::Reader<json::disable<json::jit>>;
+  hosq::Dom doc{128};
+  ASSERT_TRUE(doc.empty());
+  ASSERT_EQ(doc.node_capacity(), 128u);
+  EXPECT_TRUE((parse<json::CheckedReader<R>>(doc, R"({"x":1,"x":2})")));
+  EXPECT_TRUE(doc.empty());
+  EXPECT_EQ(doc.node_capacity(), 128u);
+  ASSERT_FALSE(parse<R>(doc, R"({"x":1})"));
+  if constexpr (detail::use_fast_paths) EXPECT_EQ(doc.node_capacity(), 128u);
+  for (int i = 0; i < 100; ++i) ASSERT_TRUE(doc.set(std::to_string(i), i));
+  EXPECT_GT(doc.node_capacity(), 128u);
+  EXPECT_EQ(doc.view()["99"], 99);
+  doc.compact();
+  auto copy = doc;
+  EXPECT_EQ(copy, doc);
+  doc = Dom::array();
+  ASSERT_FALSE(parse<R>(doc, "[true]"));
+  EXPECT_TRUE(parse<R>(doc, "[false]x"));
+  EXPECT_EQ(doc.view()[0], true);
+  ASSERT_FALSE(parse<json::Reader<>>(doc, "[]"));
+  EXPECT_EQ(doc.size(), 0u);
+}
+
+TEST(GenericDom, InitialNodeCapacityAppliesToBorrowedAndOwnedJson) {
+  for (const bool borrow : {false, true}) {
+    std::string short_input = R"({"key":"value"})";
+    hosq::Dom doc{128};
+    if (borrow) {
+      ASSERT_FALSE(
+          parse<json::Reader<>>(doc, short_input.data(), short_input.size()));
+    } else {
+      ASSERT_FALSE(parse<json::Reader<>>(doc, short_input));
+    }
+    if (borrow || detail::use_fast_paths) EXPECT_EQ(doc.node_capacity(), 128u);
+    EXPECT_EQ(doc.view()["key"], "value");
+
+    std::string dense = "[0";
+    for (int i = 1; i < 160; ++i) dense += ",1";
+    dense += "]";
+    Dom small{32};
+    if (borrow) {
+      ASSERT_FALSE(parse<json::Reader<>>(small, dense.data(), dense.size()));
+    } else {
+      ASSERT_FALSE(parse<json::Reader<>>(small, dense));
+    }
+    EXPECT_EQ(small.size(), 160u);
+    EXPECT_GE(small.node_capacity(), 161u);
+    EXPECT_EQ(small.view()[159], 1);
+  }
+}
+
+TEST(GenericDom, ReservedInputPrefixBoundariesAndAliasedKeys) {
+  for (const auto length : {488, 489, 490, 4096}) {
+    const std::string text(length, 'x');
+    const std::string input = R"({"k":")" + text + R"("})";
+    hosq::Dom doc{128};
+    ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+    EXPECT_EQ(doc.view()["k"], text);
+    if constexpr (detail::use_fast_paths) EXPECT_EQ(doc.node_capacity(), 128u);
+    const auto alias = doc["k"].as<String>();
+    ASSERT_TRUE(alias.has_value());
+    EXPECT_FALSE(doc.ensure_array(*alias).empty());
+    EXPECT_TRUE(doc.contains(text));
+  }
+
+  std::string input = R"({"name":"alias","items":[0)";
+  for (int i = 0; i < 90; ++i) input += ",1";
+  input += "]}";
+  Dom doc{32};
+  ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+  ASSERT_GT(doc.node_capacity(), 32u);
+  const auto alias = doc["name"].as<String>();
+  ASSERT_TRUE(alias.has_value());
+  EXPECT_FALSE(doc.ensure_object(*alias).empty());
+  EXPECT_TRUE(doc.contains("alias"));
+}
+
+TEST(GenericDom, OwnedJsonGrowthCopyMoveAndByteAppend) {
+  for (const int count : {2, 150, 2100}) {
+    std::string input = R"(["first","a\u0020b")";
+    for (int i = 0; i < count; ++i) input += ",0";
+    input += "]";
+    Dom doc;
+    ASSERT_FALSE(parse<json::Reader<>>(doc, input));
+    input.assign(input.size(), 'x');
+    Dom copy = doc;
+    Dom moved = std::move(doc);
+    ASSERT_FALSE(parse<json::Reader<>>(doc, R"({"new":true})"));
+    EXPECT_EQ(copy.view()[1], "a b");
+    EXPECT_EQ(moved.view()[0], "first");
+    for (int i = 0; i < 96; ++i) moved.push_back(i);
+    moved[0] = "edited";
+    EXPECT_EQ(moved.view()[1], "a b");
+    EXPECT_EQ(copy.view()[0], "first");
+    const auto first = copy[0].as<String>();
+    ASSERT_TRUE(first.has_value());
+    copy[1] = *first;
+    EXPECT_EQ(copy.view()[1], "first");
+    moved.compact();
+    EXPECT_EQ(moved.view()[0], "edited");
+    EXPECT_EQ(moved.view()[1], "a b");
+    EXPECT_TRUE((parse<json::Reader<json::enable<json::check_duplication>>>(
+        moved, R"({"x":1,"x":2})")));
+    EXPECT_EQ(moved.view()[0], "edited");
   }
 }
 

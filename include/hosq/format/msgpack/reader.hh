@@ -48,6 +48,7 @@ namespace hosq::msgpack {
 
 // All map key types remain traversable for decode::skip. Constant object
 // schemas require string keys. Binary and extension values are opaque scalars.
+/// Not thread-safe. Use a separate reader and state per thread.
 template <std::size_t MaxDepth = 64,
           FrameStorage Storage = FrameStorage::dynamic>
 class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
@@ -101,6 +102,7 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
       ::hosq::detail::FrameStack<PackedCountedFrame, MaxDepth, Storage>;
 
   struct state_type {
+    ::hosq::detail::DocumentStorage* document_storage{};
     std::string_view input;
     std::size_t pos = 0;
     bool started = false;

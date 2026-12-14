@@ -15,8 +15,8 @@ namespace hosq {
 ///
 /// Each key and value is stored in one pair, so insertion, removal, and
 /// reordering cannot leave unequal key/value counts. Keys need not be hashable
-/// or comparable. Duplicate keys are retained; typed mapping pipelines validate
-/// them using semantic key equality. A fixed extent stores the entries inline.
+/// or comparable. Equal keys retain their individual entries. A fixed extent
+/// stores the entries inline.
 template <class K, class V, std::size_t Extent>
 class MappingValue {
  public:

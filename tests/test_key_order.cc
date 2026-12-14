@@ -25,20 +25,20 @@ namespace t = hosq::types;
 using hosq::ErrorCode;
 
 struct Record {
-  hosq::Field<"name", t::String> name;
+  hosq::Field<"name", t::OwnedString> name;
   hosq::Field<"id", t::Int64> id;
-  hosq::Default<"note", t::String> note{""};
+  hosq::Default<"note", t::OwnedString> note{""};
 };
 
 struct IdThenName {
   hosq::Field<"id", t::Int64> id;
-  hosq::Field<"name", t::String> name;
+  hosq::Field<"name", t::OwnedString> name;
 };
 
 struct OptionalMiddle {
   hosq::Field<"id", t::Int64> id;
-  hosq::Default<"note", t::String> note{""};
-  hosq::Field<"name", t::String> name;
+  hosq::Default<"note", t::OwnedString> note{""};
+  hosq::Field<"name", t::OwnedString> name;
 };
 
 template <class R, class W>
@@ -73,7 +73,7 @@ void check_object_contract() {
   EXPECT_EQ(*same_schema.name, "Tokyo");
 
   struct Partial {
-    hosq::Field<"name", t::String> name;
+    hosq::Field<"name", t::OwnedString> name;
   } partial;
 
   *partial.name = "Kyoto";
@@ -134,7 +134,7 @@ TEST(KeyOrder, OptionalAndEscapedAliases) {
 
   struct Aliased {
     hosq::Field<"id", t::Int64, t::alias<"i">> id;
-    hosq::Field<"name", t::String> name;
+    hosq::Field<"name", t::OwnedString> name;
     hosq::Optional<"quiet", t::Bool> quiet;
   } aliased;
 
@@ -152,15 +152,15 @@ TEST(KeyOrder, OptionalAndEscapedAliases) {
 TEST(KeyOrder, TomlInlineRowPrefixKeepsEscapesAndRequiredKeys) {
   struct Row {
     hosq::Field<"id", t::Int64> id;
-    hosq::Field<"name", t::String> name;
+    hosq::Field<"name", t::OwnedString> name;
     hosq::Field<"active", t::Bool> active;
   };
 
   struct Table {
     hosq::Field<"records",
-                t::Array<hosq::Elem<hosq::scan::object | hosq::decode::to<Row> |
-                                        hosq::store::assign,
-                                    hosq::encode::value>>>
+                t::Vector<hosq::Elem<hosq::scan::object | hosq::decode::to<Row> |
+                                         hosq::store::assign,
+                                     hosq::encode::value>>>
         records;
   };
 

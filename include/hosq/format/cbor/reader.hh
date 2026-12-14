@@ -47,6 +47,7 @@ namespace hosq::cbor {
 
 // RFC 8949 CBOR reader supporting definite and indefinite arrays/maps,
 // float16/32/64, negative integers, binary payloads, and semantic tag unwrap.
+/// Not thread-safe. Use a separate reader and state per thread.
 template <std::size_t MaxDepth = 64,
           FrameStorage Storage = FrameStorage::dynamic>
 class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
@@ -106,6 +107,7 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
       ::hosq::detail::FrameStack<PackedCountedFrame, MaxDepth, Storage>;
 
   struct state_type {
+    ::hosq::detail::DocumentStorage* document_storage{};
     std::string_view input;
     std::size_t pos = 0;
     bool started = false;

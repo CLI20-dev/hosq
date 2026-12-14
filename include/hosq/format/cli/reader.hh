@@ -100,6 +100,7 @@ auto help(std::string_view program, std::string_view summary = "")
 /// std::string_view. Passing Schema enables compile-time bool flag detection,
 /// short option aliases (-p / -vj4), typed array coercion, and positional
 /// argument routing.
+/// Not thread-safe. Use a separate reader and state per thread.
 template <class Schema = void, std::size_t MaxDepth = 64>
 class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>> {
   using C = ::hosq::detail::NativeContext;
@@ -137,6 +138,7 @@ class BasicReader : public ReaderBase<BasicReader<Schema, MaxDepth>> {
   using input_type = std::string_view;
 
   struct state_type {
+    ::hosq::detail::DocumentStorage* document_storage{};
     std::string_view input;
     std::size_t pos = 0;
     bool started = false;
