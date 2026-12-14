@@ -6,11 +6,12 @@
 #include <utility>
 #include <vector>
 
+#include "hosq/format/json/reader.hh"
+#include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
-#include "hosq/json/simple_reader.hh"
 
 namespace {
+
 using namespace hosq;
 
 using Candidate =
@@ -32,16 +33,17 @@ static_assert(!std::is_convertible_v<MatchResult<void>, bool>);
 struct Fixed {
   Candidate value;
 };
+
 struct Named {
   Entry<Key<"n">, Candidate> value;
 };
-struct Choices {
-  Try<Candidate> first;
-  Try<types::value::Int64> fallback;
-};
+
+using Choices = types::Vector<types::Variant<Candidate, types::Int64>>;
+
 struct FalsePayload {
   auto operator()(int) const -> bool { return false; }
 };
+
 static_assert(!detail::RequiredDecoderAcceptableT<Fixed>);
 static_assert(!detail::RequiredDecoderAcceptableT<Named>);
 static_assert(detail::RequiredDecoderAcceptableT<Choices>);
@@ -49,27 +51,28 @@ static_assert(detail::RequiredDecoderAcceptableT<Choices>);
 template <class Reader>
 void check_required_and_candidate_boundaries() {
   Choices choices;
-  ASSERT_TRUE(decode_document_into<Reader>(choices, "[1,2]").is_ok());
-  EXPECT_EQ(choices.first.value(), 1);
-  EXPECT_EQ(choices.fallback.value(), 2);
+  ASSERT_TRUE(hosq::detail::parse_value<Reader>(choices, "[1,2]").is_ok());
+  EXPECT_EQ(std::get<0>(choices->at(0)), 1);
+  EXPECT_EQ(std::get<1>(choices->at(1)), 2);
 
   Validated value;
-  ASSERT_TRUE(decode_document_into<Reader>(value, "2").is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<Reader>(value, "2").is_ok());
   EXPECT_EQ(value.value(), 2);
-  EXPECT_EQ(decode_document_into<Reader>(value, "0").code,
+  EXPECT_EQ(hosq::detail::parse_value<Reader>(value, "0").code,
             ErrorCode::out_of_range);
 
   using Bools =
-      Elem<scan::array | decode::collect<scan::scalar | decode::typed_boolean> |
+      Elem<scan::array |
+               decode::detail::collect<scan::scalar | decode::typed_boolean> |
                store::assign,
            encode::value>;
   Bools booleans;
   ASSERT_TRUE(
-      decode_document_into<Reader>(booleans, "[false,true,false]").is_ok());
+      hosq::detail::parse_value<Reader>(booleans, "[false,true,false]").is_ok());
   EXPECT_EQ(booleans.value(), (std::vector<bool>{false, true, false}));
 }
 
-TEST(MatchBoundaries, RequiredDecodeTryAndBoolDataRemainDistinct) {
+TEST(MatchBoundaries, RequiredDecodeVariantAndBoolDataRemainDistinct) {
   check_required_and_candidate_boundaries<json::SimpleReader>();
   check_required_and_candidate_boundaries<json::FastReader<>>();
 }
@@ -77,6 +80,7 @@ TEST(MatchBoundaries, RequiredDecodeTryAndBoolDataRemainDistinct) {
 TEST(MatchBoundaries, FalseBoolPayloadRetainsSuccessfulMatcherStatus) {
   struct Context {
   } ctx;
+
   constexpr auto pipeline = match::literal<1> | step<FalsePayload>;
   const auto accepted = decltype(pipeline)::invoke(1, ctx);
   static_assert(
@@ -90,8 +94,10 @@ TEST(MatchBoundaries, FalseBoolPayloadRetainsSuccessfulMatcherStatus) {
 TEST(MatchBoundaries, StoreKeepsMatchingEffectAndSkipsRejectedAssignment) {
   struct Context {
     int stored = 99;
+
     auto value() -> int& { return stored; }
   } ctx;
+
   constexpr auto pipeline = match::literal<1> | store::assign;
   const auto accepted = decltype(pipeline)::invoke(1, ctx);
   static_assert(
@@ -107,9 +113,10 @@ TEST(MatchBoundaries, StoreKeepsMatchingEffectAndSkipsRejectedAssignment) {
 TEST(MatchBoundaries, MultipleMatchersFlattenTheirControlResult) {
   struct Context {
   } ctx;
-  constexpr auto pipeline = match::literal<1> |
-                            match::predicate<[](int n) { return n > 0; }> |
-                            step<FalsePayload>;
+
+  constexpr auto pipeline =
+      match::literal<1> | match::predicate<[](int n) -> auto { return n > 0; }> |
+      step<FalsePayload>;
   const auto accepted = decltype(pipeline)::invoke(1, ctx);
   static_assert(
       std::same_as<std::remove_cvref_t<decltype(accepted)>, MatchResult<bool>>);
@@ -120,6 +127,8 @@ TEST(MatchBoundaries, MultipleMatchersFlattenTheirControlResult) {
 
 struct MoveOnlyPayload {
   explicit MoveOnlyPayload(int n) : value(n) {}
+
+  ~MoveOnlyPayload() = default;
   MoveOnlyPayload(const MoveOnlyPayload&) = delete;
   MoveOnlyPayload(MoveOnlyPayload&&) = default;
   auto operator=(const MoveOnlyPayload&) -> MoveOnlyPayload& = delete;
@@ -130,11 +139,14 @@ struct MoveOnlyPayload {
 TEST(MatchBoundaries, MismatchNeedsNoDefaultOrCopyablePayload) {
   static_assert(!std::is_default_constructible_v<MoveOnlyPayload>);
   static_assert(!std::is_copy_constructible_v<MoveOnlyPayload>);
+
   struct Context {
   } ctx;
-  constexpr auto pipeline = match::predicate<[](const MoveOnlyPayload& input) {
-    return input.value > 0;
-  }>;
+
+  constexpr auto pipeline =
+      match::predicate<[](const MoveOnlyPayload& input) -> auto {
+        return input.value > 0;
+      }>;
   auto accepted = decltype(pipeline)::invoke(MoveOnlyPayload{7}, ctx);
   static_assert(std::same_as<std::remove_cvref_t<decltype(accepted)>,
                              MatchResult<MoveOnlyPayload>>);
@@ -144,4 +156,5 @@ TEST(MatchBoundaries, MismatchNeedsNoDefaultOrCopyablePayload) {
   const auto rejected = decltype(pipeline)::invoke(MoveOnlyPayload{-1}, ctx);
   EXPECT_FALSE(rejected.matched());
 }
+
 }  // namespace

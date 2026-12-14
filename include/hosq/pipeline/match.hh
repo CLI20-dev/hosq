@@ -9,8 +9,27 @@
 #include "hosq/pipeline.hh"
 #include "hosq/string_literal.hh"
 
+/*******************************************************************************
+ * Public API
+ ******************************************************************************/
+
 namespace hosq::match {
-namespace detail {
+
+template <auto V>
+inline constexpr auto literal = hosq::step<detail::LiteralMatchImpl<V>>;
+
+/// Convert an exact bool predicate to candidate control, retaining its input.
+/// Context-aware signatures take priority over signatures without a context.
+template <auto Fn>
+inline constexpr auto predicate = hosq::step<detail::PredicateImpl<Fn>>;
+
+}  // namespace hosq::match
+
+/*******************************************************************************
+ * Implementation
+ ******************************************************************************/
+
+namespace hosq::match::detail {
 
 // A StringLiteral NTTP matches std::string_view input. It is branched on inside
 // the primary template: a partial specialization on StringLiteral is not more
@@ -43,6 +62,7 @@ struct PredicateImpl {
         { Fn(input) } -> std::same_as<bool>;
       };
   }
+
   template <class Context>
   static consteval auto accepts_context() -> bool {
     if constexpr (requires(Context& ctx) { Fn(ctx); })
@@ -62,7 +82,7 @@ struct PredicateImpl {
     requires(accepts_input<Input, Context>())
   constexpr auto operator()(Input input, Context& ctx) const
       -> MatchResult<std::remove_cvref_t<Input>> {
-    const bool matched = [&] {
+    const bool matched = [&]() -> auto {
       if constexpr (requires { Fn(input, ctx); })
         return Fn(input, ctx);
       else
@@ -70,6 +90,7 @@ struct PredicateImpl {
     }();
     return {matched, std::move(input)};
   }
+
   template <class Context>
     requires(accepts_context<Context>())
   constexpr auto operator()(Context& ctx) const -> MatchResult<void> {
@@ -80,14 +101,4 @@ struct PredicateImpl {
   }
 };
 
-}  // namespace detail
-
-template <auto V>
-inline constexpr auto literal = hosq::step<detail::LiteralMatchImpl<V>>;
-
-/// Convert an exact bool predicate to candidate control, retaining its input.
-/// Context-aware signatures take priority over signatures without a context.
-template <auto Fn>
-inline constexpr auto predicate = hosq::step<detail::PredicateImpl<Fn>>;
-
-}  // namespace hosq::match
+}  // namespace hosq::match::detail

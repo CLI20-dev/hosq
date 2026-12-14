@@ -8,8 +8,8 @@
 #include <variant>
 #include <vector>
 
+#include "hosq/format/json/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/writer.hh"
 
 using namespace std::string_view_literals;
 using namespace hosq;
@@ -65,7 +65,7 @@ using StringValue = Elem<scan::scalar | decode::string_view | store::once,
                          encode::string_view | step<WriteJsonString>>;
 
 template <class T>
-using NumberValue = Elem<scan::scalar | decode::number<T> | store::once,
+using NumberValue = Elem<scan::scalar | decode::detail::number<T> | store::once,
                          encode::number<T> | step<WriteJsonLiteral>>;
 
 struct User {
@@ -83,7 +83,7 @@ TEST(EncodeJson, EncodesTopLevelElement) {
   std::string output;
   json::CompactWriter writer{output};
 
-  ASSERT_TRUE(encode_into(value, writer));
+  ASSERT_FALSE(dump(value, writer));
   EXPECT_EQ(output, "42");
 }
 
@@ -96,7 +96,7 @@ TEST(EncodeJson, EncodesObjectSchema) {
   std::string output;
   json::CompactWriter writer{output};
 
-  ASSERT_TRUE(encode_into(user, writer));
+  ASSERT_FALSE(dump(user, writer));
   EXPECT_EQ(output, R"({"id":7,"name":"Alice","age":30})");
 }
 
@@ -111,7 +111,8 @@ TEST(EncodeJson, CanEncodeIntoExistingWriterStream) {
 
   (void)writer.write({.length = 0, .type = TT::ArrayBegin, .context = 0});
   ASSERT_FALSE(writer.error().has_error());
-  ASSERT_TRUE(Encoder<json::CompactWriter<>>::encode_to_writer(user, writer));
+  ASSERT_TRUE(hosq::detail::Encoder<json::CompactWriter<>>::encode_to_writer(
+      user, writer));
   (void)writer.write({.length = 0, .type = TT::ArrayEnd, .context = 0});
   ASSERT_FALSE(writer.error().has_error());
   (void)writer.write({.length = 0, .type = TT::End, .context = 0});
@@ -123,14 +124,15 @@ TEST(EncodeJson, CanEncodeIntoExistingWriterStream) {
 namespace {
 
 struct IntegerArrayRecord {
-  Try<types::String<"name">> name;
-  Try<types::Array<"ints", types::value::Int32>> ints;
+  hosq::Field<"name", types::OwnedString> name;
+  hosq::Field<"ints", types::Vector<types::Int32>> ints;
 };
 
 template <class Row>
-using Rows = Elem<scan::array | decode::collect<scan::object | decode::to<Row>> |
-                      store::assign,
-                  encode::value>;
+using Rows =
+    Elem<scan::array | decode::detail::collect<scan::object | decode::to<Row>> |
+             store::assign,
+         encode::value>;
 
 struct EncodeFortyTwo {
   template <class Ctx>
@@ -148,12 +150,12 @@ TEST(EncodeJson, RecordCursorMatchesTokenWriterWithRaggedIntegerArrays) {
     *row.name = length == 75 ? "escape\n and \"quote\"" : "short";
     *row.ints = std::vector<std::int32_t>(length, -10000);
     if (length == 23)
-      row.ints->value().back() = std::numeric_limits<std::int32_t>::min();
+      row.ints->back() = std::numeric_limits<std::int32_t>::min();
     rows.value().push_back(std::move(row));
   }
   std::string specialized;
   json::CompactWriter writer{specialized};
-  ASSERT_TRUE(encode_into(rows, writer));
+  ASSERT_FALSE(dump(rows, writer));
   std::string generic;
   json::CompactWriter token_writer{generic};
   ASSERT_TRUE(hosq::detail::encode_native_value(rows.value(), token_writer));
@@ -167,7 +169,7 @@ TEST(EncodeJson, RecordIntegerArrayRetainsArrayDepthAndFailurePath) {
   *rows.value().front().ints = std::vector<std::int32_t>{1};
   std::string specialized;
   json::CompactWriter<2> writer{specialized};
-  EXPECT_FALSE(encode_into(rows, writer));
+  EXPECT_TRUE(dump(rows, writer));
   std::string generic;
   json::CompactWriter<2> token_writer{generic};
   EXPECT_FALSE(hosq::detail::encode_native_value(rows.value(), token_writer));
@@ -187,7 +189,7 @@ TEST(EncodeJson, RecordIntegerArrayRetainsInvalidStringAndFailurePath) {
 
   std::string specialized;
   json::CompactWriter writer{specialized};
-  EXPECT_FALSE(encode_into(rows, writer));
+  EXPECT_TRUE(dump(rows, writer));
   std::string generic;
   json::CompactWriter token_writer{generic};
   EXPECT_FALSE(hosq::detail::encode_native_value(rows.value(), token_writer));
@@ -199,17 +201,19 @@ TEST(EncodeJson, RecordIntegerArrayRetainsInvalidStringAndFailurePath) {
 
 TEST(EncodeJson, RecordArrayStillRunsCustomIntegerElementEncoder) {
   using Custom =
-      Elem<scan::scalar | decode::number<std::int32_t> | store::assign,
+      Elem<scan::scalar | decode::detail::number<std::int32_t> | store::assign,
            step<EncodeFortyTwo>>;
+
   struct Record {
-    Try<types::Array<"ints", Custom>> ints;
+    hosq::Field<"ints", types::Vector<Custom>> ints;
   };
+
   Rows<Record> rows;
   rows.value().resize(1);
   *rows.value()[0].ints = std::vector<std::int32_t>{1, 2};
   std::string output;
   json::CompactWriter writer{output};
-  ASSERT_TRUE(encode_into(rows, writer));
+  ASSERT_FALSE(dump(rows, writer));
   EXPECT_EQ(output, R"([{"ints":[42,42]}])");
 }
 
@@ -218,17 +222,18 @@ TEST(EncodeJson, RecordArraySnapshotsStringAliasedWithOutput) {
   rows.value().resize(1);
   *rows.value()[0].name = "start";
   *rows.value()[0].ints = std::vector<std::int32_t>{-1, 2};
-  std::string& output = rows.value()[0].name->value();
+  std::string& output = (*rows.value()[0].name);
   json::CompactWriter writer{output};
-  ASSERT_TRUE(encode_into(rows, writer));
+  ASSERT_FALSE(dump(rows, writer));
   EXPECT_EQ(output, R"(start[{"name":"start","ints":[-1,2]}])");
 }
 
 TEST(EncodeJson, RecordWriterIntegerPairsKeepSignsAndDecimalWidths) {
   struct Record {
-    Try<types::Array<"signed", types::value::Int32>> signed_values;
-    Try<types::Array<"unsigned", types::value::Uint64>> unsigned_values;
+    hosq::Field<"signed", types::Vector<types::Int32>> signed_values;
+    hosq::Field<"unsigned", types::Vector<types::Uint64>> unsigned_values;
   };
+
   Rows<Record> rows;
   for (int repeat = 0; repeat < 20; ++repeat) {
     auto& row = rows.value().emplace_back();
@@ -259,7 +264,7 @@ TEST(EncodeJson, RecordWriterIntegerPairsKeepSignsAndDecimalWidths) {
   }
   std::string specialized;
   json::CompactWriter writer{specialized};
-  ASSERT_TRUE(encode_into(rows, writer));
+  ASSERT_FALSE(dump(rows, writer));
   std::string generic;
   json::CompactWriter token_writer{generic};
   ASSERT_TRUE(hosq::detail::encode_native_value(rows.value(), token_writer));

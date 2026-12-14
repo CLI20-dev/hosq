@@ -7,14 +7,25 @@
 #include <type_traits>
 #include <utility>
 
-#include "hosq/pipeline/typed_containers.hh"
+#include "hosq/detail/encode_fwd.hh"
+#include "hosq/detail/input_view.hh"
+#include "hosq/detail/type_traits.hh"
+#include "hosq/writer_base.hh"
 
 namespace hosq::detail::record_encode {
-using ValuePipeline = std::remove_cv_t<decltype(encode::value)>;
 
-template <class T>
-concept IdentityInput =
-    std::same_as<typename ext::InputView<T>::identity_view, ext::InputView<T>>;
+template <class P>
+struct IsValuePipeline : std::false_type {};
+
+template <auto Step>
+  requires std::same_as<std::remove_cv_t<decltype(Step)>,
+                        encode::detail::ValueImpl>
+struct IsValuePipeline<Pipeline<Step>> : std::true_type {};
+
+template <class P>
+concept ValuePipelineT = IsValuePipeline<P>::value;
+
+using ::hosq::detail::IdentityInput;
 
 template <class W, class P>
 concept DefaultPipeline =
@@ -32,17 +43,6 @@ constexpr bool inline_scalar =
 template <class T>
 constexpr bool inline_scalar<std::optional<T>> = inline_scalar<T>;
 
-template <class T>
-struct RecordField {
-  using type = T;
-};
-template <hosq::detail::TryT T>
-struct RecordField<T> {
-  using type = hosq::detail::try_base_t<T>;
-};
-template <class T>
-using record_field_t = typename RecordField<std::remove_cvref_t<T>>::type;
-
 // Only standard numeric element encoding can bypass the per-element
 // writer protocol. Never match an overridden pipeline or input view.
 template <class W, class P, bool AllowReal = false>
@@ -54,7 +54,7 @@ struct RecordNumberStep : std::false_type {};
 template <class W, class E, bool AllowReal>
   requires CompactNumber<typename E::storage_type> &&
            (AllowReal || std::integral<typename E::storage_type>) &&
-           std::same_as<typename E::encoder_type, ValuePipeline> &&
+           ValuePipelineT<typename E::encoder_type> &&
            IdentityInput<typename E::storage_type>
 struct RecordNumberStep<W, encode::detail::TypedArrayImpl<E>, AllowReal>
     : std::true_type {};
@@ -73,22 +73,20 @@ template <class W, class F, bool AllowReal>
 concept RecordMember =
     hosq::detail::ConstKeyEntryT<F> &&
     IdentityInput<typename F::value_type::storage_type> &&
-    ((std::same_as<typename F::value_type::encoder_type, ValuePipeline> &&
+    ((ValuePipelineT<typename F::value_type::encoder_type> &&
       inline_scalar<typename F::value_type::storage_type>) ||
-     RecordNumbers<W, typename F::value_type::encoder_type,
-                   AllowReal>::value);
+     RecordNumbers<W, typename F::value_type::encoder_type, AllowReal>::value);
 
 template <class W, class T, bool AllowReal>
 consteval auto is_record() -> bool {
   if constexpr (std::is_aggregate_v<T> && std::is_standard_layout_v<T> &&
-                (hosq::detail::AsEntryTupleT<T> ||
-                 hosq::detail::AsNamedEntryTupleT<T> ||
-                 hosq::detail::AsTryEntryTupleT<T>)) {
+                hosq::detail::ObjectSchemaT<T>) {
     using Fields = decltype(hosq::detail::as_tuple(std::declval<T&>()));
-    return []<class... F>(std::type_identity<std::tuple<F...>>) {
-      return (RecordMember<W, record_field_t<F>, AllowReal> && ...);
+    return []<class... F>(std::type_identity<std::tuple<F...>>) -> auto {
+      return (RecordMember<W, std::remove_cvref_t<F>, AllowReal> && ...);
     }(std::type_identity<Fields>{});
   }
   return false;
 }
+
 }  // namespace hosq::detail::record_encode

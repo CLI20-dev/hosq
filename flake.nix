@@ -3,6 +3,7 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    nixpkgs-tidy.url = "github:NixOS/nixpkgs/nixos-26.11";
     flake-parts.url = "github:hercules-ci/flake-parts";
   };
 
@@ -24,12 +25,29 @@
         let
           version = builtins.replaceStrings [ "\n" ] [ "" ] (builtins.readFile ./VERSION);
           clangTools = pkgs.clang-tools.override { enableLibcxx = true; };
+          # Use the released lint tools independently of the compiler used for benchmarks.
+          lintTools =
+            inputs.nixpkgs-tidy.legacyPackages.${pkgs.stdenv.hostPlatform.system}.llvmPackages_23.clang-tools;
+          clangTidy = pkgs.linkFarm "hosq-clang-tidy" (
+            map
+              (name: {
+                name = "bin/${name}";
+                # Read standard-library includes from the compilation database.
+                # The clang-tidy wrapper also injects its own C++ library on Linux.
+                path = "${lintTools}/bin/${name}${pkgs.lib.optionalString (name == "clang-tidy") "-unwrapped"}";
+              })
+              [
+                "clang-tidy"
+                "run-clang-tidy"
+              ]
+          );
           gtest = pkgs.gtest.override { stdenv = pkgs.libcxxStdenv; };
           googleBenchmark = pkgs.gbenchmark.override {
             stdenv = pkgs.libcxxStdenv;
             inherit gtest;
           };
           developmentTools = [
+            clangTidy
             pkgs.llvmPackages.libcxxClang
             clangTools
             pkgs.cmake
@@ -182,7 +200,7 @@
           };
           benchRapidyaml = pkgs.rapidyaml.override { stdenv = pkgs.libcxxStdenv; };
           benchFlatbuffers = pkgs.flatbuffers.override { stdenv = pkgs.libcxxStdenv; };
-          benchFormatsBins = pkgs.stdenvNoCC.mkDerivation {
+          benchFormatBuild = pkgs.stdenvNoCC.mkDerivation {
             pname = "hosq-bench-formats";
             inherit version;
             src = ./.;
@@ -191,6 +209,7 @@
               pkgs.cmake
               pkgs.ninja
               pkgs.pkg-config
+              pkgs.python3
             ];
             buildInputs = [
               googleBenchmark
@@ -204,8 +223,10 @@
             ];
             configurePhase = ''
               runHook preConfigure
-              cmake -S bench/formats -B build -G Ninja \
+              cmake -S bench -B build -G Ninja \
                 -DCMAKE_BUILD_TYPE=Release \
+                -DYYJSON_SOURCE=${yyjsonSrc}/src/yyjson.c \
+                -DHOSQ_BENCH_READ_DIR="''${HOSQ_BENCH_READ_DIR:-}" \
                 -DHOSQ_BENCH_GLAZE_INCLUDE=${glazeFormatsSrc}/include
               runHook postConfigure
             '';
@@ -220,6 +241,18 @@
               cp build/hosq_bench_* "$out/bin/"
               runHook postInstall
             '';
+          };
+          benchInputs = benchFormatBuild.overrideAttrs {
+            pname = "hosq-bench-inputs";
+            buildPhase = ''
+              cmake --build build --target bench_inputs -j"$NIX_BUILD_CORES"
+            '';
+            installPhase = ''
+              cp -R build/read "$out"
+            '';
+          };
+          benchFormatsBins = benchFormatBuild.overrideAttrs {
+            HOSQ_BENCH_READ_DIR = benchInputs;
           };
           benchFormatsApp = pkgs.writeShellApplication {
             name = "hosq-bench-formats";
@@ -340,16 +373,12 @@
                 }
               )
               ''
-                python3 "$src/conformance/import_corpora.py" --output cases.json
-                diff -u "$src/conformance/matrix/cases.json" cases.json
-                python3 "$src/conformance/gen_matrix.py" --output matrix_runner.cpp
-                diff -u "$src/conformance/matrix/matrix_runner.cpp" matrix_runner.cpp
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/toml_conformance.cpp" -o toml_conformance
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/writer_interop.cpp" -o writer_interop
                 clang++ -std=c++20 -O1 -I"$src/include" "$src/conformance/probe.cpp" -o hosq_probe
                 mkdir matrix-runners
                 for fmt in json toml msgpack bson cbor flexbuffers yaml; do
-                  clang++ -std=c++20 -O0 -I"$src/include" "-DHOSQ_MATRIX_FORMAT=\"$fmt\"" matrix_runner.cpp -o "matrix-runners/$fmt"
+                  clang++ -std=c++20 -O0 -I"$src/include" "-DHOSQ_MATRIX_FORMAT=\"$fmt\"" "$src/conformance/matrix/matrix_runner.cpp" -o "matrix-runners/$fmt"
                 done
                 clang++ -std=c++20 -O2 -I"$src/include" "$src/tests/json_corpus/probe.cpp" -o json_probe
                 python3 "$src/tests/json_corpus/check.py" ./json_probe ${jsonCorpus}/test_parsing
@@ -360,16 +389,73 @@
                 python3 "$src/conformance/check_cbor.py" ./hosq_probe ${cborCorpus}
                 python3 "$src/conformance/check_flexbuffers.py" ./hosq_probe ${pkgs.flatbuffers.src}
                 python3 "$src/conformance/check_yaml.py" ./hosq_probe ${yamlCorpus}
-                python3 "$src/conformance/check_matrix.py" matrix-runners "$src/conformance/matrix/cases.json"
+                python3 "$src/conformance/check_matrix.py" matrix-runners
                 touch "$out"
               '';
 
           packages.bench-json = benchJsonBins;
+          packages.bench-inputs = benchInputs;
           packages.bench-formats = benchFormatsBins;
 
+          apps.generate-cases = {
+            type = "app";
+            program = pkgs.lib.getExe (
+              pkgs.writeShellApplication {
+                name = "hosq-generate-cases";
+                runtimeInputs = [
+                  conformancePython
+                  clangTools
+                ];
+                runtimeEnv = corpusEnvironment;
+                text = ''
+                  export PYTHONDONTWRITEBYTECODE=1
+                  exec python3 conformance/gen_matrix.py "$@"
+                '';
+              }
+            );
+          };
+
+          apps.build = {
+            type = "app";
+            program =
+              let
+                # clangd reads CMake's commands without executing the Nix compiler wrapper.
+                includes = [
+                  "${gtest.dev}/include"
+                  "${pkgs.llvmPackages.libcxx.dev}/include/c++/v1"
+                ]
+                ++ pkgs.lib.optional pkgs.stdenv.isDarwin "${pkgs.apple-sdk.sdkroot}/usr/include"
+                ++ [ "${pkgs.lib.getDev pkgs.stdenv.cc.libc}/include" ];
+              in
+              toString (
+                pkgs.writeShellScript "build-hosq" ''
+                  set -euo pipefail
+                  nix develop --command cmake -S . -B build -G Ninja \
+                    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+                    -DCMAKE_CXX_FLAGS=-stdlib=libc++ \
+                    -DCXX_HOSQ_ENABLE_TEST=ON \
+                    ${pkgs.lib.optionalString pkgs.stdenv.isDarwin "-DCMAKE_OSX_SYSROOT=${pkgs.apple-sdk.sdkroot}"} \
+                    "-DCMAKE_CXX_STANDARD_INCLUDE_DIRECTORIES=${pkgs.lib.concatStringsSep ";" includes}"
+                  nix develop --command cmake --build build "$@"
+                ''
+              );
+          };
           apps.bench-json = {
             type = "app";
             program = "${benchJsonApp}/bin/hosq-bench-json";
+          };
+          apps.bench-report = {
+            type = "app";
+            program = pkgs.lib.getExe (
+              pkgs.writeShellApplication {
+                name = "hosq-bench-report";
+                runtimeInputs = [ (pkgs.python3.withPackages (ps: [ ps.matplotlib ])) ];
+                text = ''
+                  export MPLBACKEND=Agg
+                  exec python3 ${./bench}/report.py ${benchFormatsBins}/bin "$@"
+                '';
+              }
+            );
           };
           apps.bench-formats = {
             type = "app";
@@ -381,6 +467,7 @@
             inherit version;
             src = ./.;
             nativeBuildInputs = [
+              clangTidy
               pkgs.llvmPackages.libcxxClang
               clangTools
               pkgs.cmake

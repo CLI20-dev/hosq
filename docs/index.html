@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Overview · HOSQ documentation</title>
+  <link rel="stylesheet" href="stylesheets/hosq.css">
+  <script src="guides.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <div class="mast-inner">
+      <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+      <a class="doc-link" href="index.html">Documentation</a>
+      <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <div class="shell overview">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul>
+          <li><a href="index.html" aria-current="page">Overview</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="dom.html">DOM guide</a></li>
+          <li><a href="api.html">Basic API and types</a></li>
+          <li><a href="pipelines.html">Pipeline reference</a></li>
+          <li><a href="benchmarks/index.html">Benchmarks</a></li>
+      </ul>
+    </nav>
+    <main id="content">
+<div class="intro">
+<section>
+  <p class="eyebrow">C++20 &nbsp; / &nbsp; Header-only</p>
+  <h1>Structured data <br>in C++</h1>
+  <p class="lead">With HOSQ, you can read JSON into a struct and write the same value as MessagePack.</p>
+  <p class="formats">JSON · MessagePack · CBOR · BSON · FlexBuffers · TOML · YAML</p>
+  <ol class="walkthrough">
+    <li><strong>Define the fields</strong><br><code>Field</code> requires a name and an array of roles. <code>Default</code> sets <code>active</code> to <code>true</code> when the key is missing.</li>
+    <li><strong>Parse the input</strong><br><code>assign</code> copies the JSON. <code>parse</code> checks each role is a string. The <a href="getting-started.html#reload">document</a> keeps the strings and array alive.</li>
+    <li><strong>Read and write the result</strong><br><code>*doc</code> gives you the user. Read the name with <code>*user.name</code> and count roles with <code>user.roles-&gt;size()</code>. <code>dump</code> writes all three fields to MessagePack.</li>
+  </ol>
+  <div class="intro-links">
+    <a class="start" href="getting-started.html">Get started <span aria-hidden="true">→</span></a>
+    <a class="start secondary" href="benchmarks/index.html">Benchmarks <span aria-hidden="true">→</span></a>
+  </div>
+</section>
+<figure class="listing">
+<figcaption><span>JSON → User → MessagePack</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;iostream&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;string&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/document.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/json/reader.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/msgpack/writer.hh&gt;</span>
+
+<span class="kw">namespace</span> t = hosq::types;
+
+<span class="kw">struct</span> <span class="type">User</span> {
+  hosq::<span class="type">Field</span>&lt;<span class="str">"name"</span>, t::<span class="type">String</span>&gt; name;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"roles"</span>, t::<span class="type">Array</span>&lt;t::<span class="type">String</span>&gt;&gt; roles;
+  hosq::<span class="type">Default</span>&lt;<span class="str">"active"</span>, t::<span class="type">Bool</span>&gt; active{<span class="kw">true</span>};
+};
+
+<span class="kw">int</span> <span class="fn">main</span>() {
+  hosq::<span class="type">Document</span>&lt;<span class="type">User</span>&gt; doc;
+  doc.<span class="fn">assign</span>(<span class="str">R"({"name":"Alice","roles":["reader","editor"]})"</span>);
+
+  <span class="kw">if</span> (hosq::<span class="fn">parse</span>&lt;hosq::json::<span class="type">Reader</span>&lt;&gt;&gt;(doc)) <span class="kw">return</span> <span class="num">1</span>;
+
+  <span class="kw">const</span> <span class="type">User</span>&amp; user = *doc;
+  std::cout &lt;&lt; *user.name &lt;&lt; <span class="str">" · "</span>
+            &lt;&lt; user.roles-&gt;<span class="fn">size</span>() &lt;&lt; <span class="str">" roles · active="</span>
+            &lt;&lt; std::boolalpha &lt;&lt; *user.active &lt;&lt; <span class="str">'\n'</span>;
+
+  std::<span class="type">string</span> bytes;
+  <span class="kw">if</span> (hosq::<span class="fn">dump</span>&lt;hosq::msgpack::<span class="type">Writer</span>&lt;&gt;&gt;(user, bytes))
+    <span class="kw">return</span> <span class="num">2</span>;
+}
+</code></pre>
+<div class="output"><span>Output</span> Alice · 2 roles · active=true</div>
+</figure>
+</div>
+<h2 id="guides">Explore the guides</h2>
+<p>Use a schema for known fields or a DOM to explore data at runtime.</p>
+<div class="routes">
+  <a href="getting-started.html"><strong>Getting started</strong><span>Read a JSON document into a struct and write MessagePack.</span></a>
+  <a href="dom.html"><strong>Reading and editing a DOM</strong><span>Edit a tree, reuse storage across messages or parse JSON with a fixed node budget.</span></a>
+  <a href="api.html"><strong>Basic API and types</strong><span>Look up document operations, field declarations and value types.</span></a>
+  <a href="pipelines.html"><strong>Pipeline reference</strong><span>Find read, validation, storage and write steps by purpose.</span></a>
+  <a href="benchmarks/index.html"><strong>Read and write benchmarks</strong><span>Compare typed and dynamic models across seven formats and reproduce the measurements.</span></a>
+  <a href="https://github.com/CLI20-dev/hosq/blob/dev/docs/design-principles.md"><strong>Design principles</strong><span>See how transformations determine types and which steps a backend can specialize.</span></a>
+</div>
+    </main>
+
+  </div>
+</body>
+</html>

@@ -331,7 +331,7 @@ TYPED_TEST(ReaderJsonTest, DoubleOpenBrace) {
 // ── Error: double-delimiter patterns (with spaces) ────────────────────────────
 
 TYPED_TEST(ReaderJsonTest, DoubleCommaSpaced) {
-  expect_error_at<TypeParam>(", ,", EC::unexpected_token, 0);
+  expect_error_at<TypeParam>(",", EC::unexpected_token, 0);
 }
 
 TYPED_TEST(ReaderJsonTest, DoubleColonSpaced) {

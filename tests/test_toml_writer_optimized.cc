@@ -9,8 +9,8 @@
 #include <string_view>
 #include <vector>
 
+#include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
-#include "hosq/toml/writer.hh"
 
 namespace hosq {
 namespace {
@@ -74,7 +74,7 @@ TEST(TomlWriterOptimized, ShortStringsKeepEscapesLimitsAndAliasing) {
                                        std::string(65, 'n'),
                                        "\" \\ \r\t",
                                        "astronomy α 残差",
-                                       std::string(1, char(0xff))};
+                                       std::string(1, static_cast<char>(0xff))};
   for (const auto& value : cases) {
     std::string output, bounded;
     output.reserve(512);
@@ -100,7 +100,6 @@ TEST(TomlWriterOptimized, ShortStringsKeepEscapesLimitsAndAliasing) {
   EXPECT_EQ(alias, "\"value\" = [\"before\", \"value\"]\n");
 }
 
-
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, StandardEscapesPreserveSpellingAndOutputLimits) {
   std::string controls;
@@ -115,7 +114,7 @@ TEST(TomlWriterOptimized, StandardEscapesPreserveSpellingAndOutputLimits) {
       begin_value(writer);
       ASSERT_TRUE(writer.write_string(value));
       EXPECT_EQ(output, std::string("\"value\" = ") +
-                        detail::quoted_string(value) + "\n");
+                            detail::quoted_string(value) + "\n");
     }
   }
   std::string bounded;
@@ -137,18 +136,19 @@ TEST(TomlWriterOptimized, StandardEscapesPreserveSpellingAndOutputLimits) {
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, RecordArraySnapshotsAliasedOutputBeforeWriting) {
   struct Row {
-    types::String<"name"> name;
-    types::Int64<"id"> id;
+    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"id", types::Int64> id;
   };
+
   using Element =
       Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
-  using Pipeline = typename types::value::Array<Element>::encoder_type;
+  using Pipeline = typename types::Vector<Element>::encoder_type;
   for (const auto size : {std::size_t{5}, std::size_t{4096}}) {
     std::vector<Row> rows(2);
     *rows[0].id = 1;
     *rows[1].name = std::string(size, 'x');
     *rows[1].id = 2;
-    auto& output = rows[1].name->value();
+    auto& output = *rows[1].name;
     auto expected_rows = rows;
     auto expected = output;
     toml::Writer writer(output), oracle(expected);
@@ -188,8 +188,9 @@ TEST(TomlWriterOptimized, PackedConstantKeysKeepExactDuplicateChecks) {
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, WideIntsKeepEquivalentOutputAtEveryCapacity) {
   struct Data {
-    types::Array<"large", types::value::Int64> value;
+    hosq::Field<"large", types::Vector<types::Int64>> value;
   } data;
+
   const std::vector<std::int64_t> values{
       0,
       -1,
@@ -212,19 +213,19 @@ TEST(TomlWriterOptimized, WideIntsKeepEquivalentOutputAtEveryCapacity) {
     std::string out;
     out.reserve(capacity);
     toml::Writer writer(out);
-    ASSERT_TRUE(encode_into(data, writer));
+    ASSERT_FALSE(dump(data, writer));
     EXPECT_EQ(out, expected);
   }
 }
 
 struct TomlRecord {
-  Try<types::String<"name">> name;
-  Try<types::Array<"items", types::value::Int64>> items;
+  hosq::Field<"name", types::OwnedString> name;
+  hosq::Field<"items", types::Vector<types::Int64>> items;
 };
 
 template <class Row>
 using RecordRows =
-    Elem<scan::array | decode::collect<scan::object | decode::to<Row>> |
+    Elem<scan::array | decode::detail::collect<scan::object | decode::to<Row>> |
              store::assign,
          encode::value>;
 
@@ -266,16 +267,18 @@ TEST(TomlWriterOptimized, RecordBatchRetainsEscapesBoundsDepthAndErrorPath) {
 TEST(TomlWriterOptimized, TypedRecordArraysAlsoUseExactElementSemantics) {
   using E =
       Elem<scan::object | decode::to<TomlRecord> | store::assign, encode::value>;
+
   struct Doc {
-    types::Array<"rows", E> rows;
+    hosq::Field<"rows", types::Vector<E>> rows;
   };
+
   Doc doc;
-  auto& row = (*doc.rows).emplace().emplace_back();
+  auto& row = (*doc.rows).emplace_back();
   *row.name = "plain";
   *row.items = std::vector<std::int64_t>{-1, 2};
   std::string output;
   toml::Writer writer(output);
-  ASSERT_TRUE(encode_into(doc, writer));
+  ASSERT_FALSE(dump(doc, writer));
   EXPECT_EQ(output, R"("rows" = [{"name" = "plain", "items" = [-1, 2]}])"
                     "\n");
 }
@@ -283,10 +286,11 @@ TEST(TomlWriterOptimized, TypedRecordArraysAlsoUseExactElementSemantics) {
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, RealRecordArraysRetainNativeSpellingAndErrors) {
   struct Row {
-    types::String<"name"> name;
-    types::Float64<"ratio"> ratio;
-    types::Array<"points", types::value::Float64> points;
+    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"ratio", types::Float64> ratio;
+    hosq::Field<"points", types::Vector<types::Float64>> points;
   };
+
   std::vector<Row> rows;
   for (std::size_t length : {0U, 2U, 3U, 1300U}) {
     auto& row = rows.emplace_back();
@@ -294,12 +298,13 @@ TEST(TomlWriterOptimized, RealRecordArraysRetainNativeSpellingAndErrors) {
     *row.ratio = length == 3 ? -1.0e-291 : -0.0;
     *row.points = std::vector<double>(length, 1.0 / 17.0);
     if (length > 1) {
-      (*row.points)->front() = std::numeric_limits<double>::infinity();
-      (*row.points)->back() = length == 2 ? -0.0 : std::numeric_limits<double>::quiet_NaN();
+      row.points->front() = std::numeric_limits<double>::infinity();
+      row.points->back() =
+          length == 2 ? -0.0 : std::numeric_limits<double>::quiet_NaN();
     }
   }
   using E = Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
-  using P = typename types::value::Array<E>::encoder_type;
+  using P = typename types::Vector<E>::encoder_type;
   for (const std::size_t capacity : {0U, 8192U, 256000U}) {
     std::string native, fast;
     fast.reserve(capacity);
@@ -328,11 +333,21 @@ TEST(TomlWriterOptimized, RealRecordArraysRetainNativeSpellingAndErrors) {
 
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, RecordStringsMatchNativeUtf8EscapingAndErrors) {
-  std::vector<std::string> cases{
-      "", "printable ASCII", "α 観測 🛰️", std::string(1800, '\\'),
-      "quote: \"", "\xc2", "\x80", "\xc0\x80", "\xed\xa0\x80",
-      "\xf4\x90\x80\x80", "\xe0\x80\x80", "\xf0\x80\x80\x80",
-      "\xf5\x80\x80\x80", "\xe2x\xa1", "\xf0\x90x\x80"};
+  std::vector<std::string> cases{"",
+                                 "printable ASCII",
+                                 "α 観測 🛰️",
+                                 std::string(1800, '\\'),
+                                 "quote: \"",
+                                 "\xc2",
+                                 "\x80",
+                                 "\xc0\x80",
+                                 "\xed\xa0\x80",
+                                 "\xf4\x90\x80\x80",
+                                 "\xe0\x80\x80",
+                                 "\xf0\x80\x80\x80",
+                                 "\xf5\x80\x80\x80",
+                                 "\xe2x\xa1",
+                                 "\xf0\x90x\x80"};
   std::string controls;
   for (unsigned byte = 0; byte < 32; ++byte)
     controls.push_back(static_cast<char>(byte));
@@ -340,11 +355,11 @@ TEST(TomlWriterOptimized, RecordStringsMatchNativeUtf8EscapingAndErrors) {
   cases.push_back(controls);
   cases.push_back(std::string(200, 'a') + '\\' + controls + "星");
   for (std::size_t i = 0; i < 33; ++i)
-    cases.push_back(std::string(i, 'x') + "α\\\"🛰️" +
-                    std::string(34 - i, 'y'));
+    cases.push_back(std::string(i, 'x') + "α\\\"🛰️" + std::string(34 - i, 'y'));
   for (const auto& input : cases) {
     RecordRows<TomlRecord> rows;
-    for (const auto& value : {std::string("prefix"), input, std::string("tail")}) {
+    for (const auto& value :
+         {std::string("prefix"), input, std::string("tail")}) {
       auto& row = rows.value().emplace_back();
       *row.name = value;
       *row.items = std::vector<std::int64_t>{1, -12345};
@@ -353,31 +368,35 @@ TEST(TomlWriterOptimized, RecordStringsMatchNativeUtf8EscapingAndErrors) {
   }
 }
 
-
 struct CountExplicitFieldWrites {
   static inline int calls = 0;
+
   auto operator()(std::int32_t value) const -> std::int32_t {
     ++calls;
     return value + 1;
   }
 };
+
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, RecordsDoNotBypassCustomElementPipeline) {
   using Custom =
-      Elem<scan::scalar | decode::number<std::int32_t> | store::assign,
+      Elem<scan::scalar | decode::detail::number<std::int32_t> | store::assign,
            step<CountExplicitFieldWrites> | encode::value>;
+
   struct Row {
-    Try<types::Array<"items", Custom>> items;
+    hosq::Field<"items", types::Vector<Custom>> items;
   };
+
   struct Doc {
     Entry<Key<"rows">, RecordRows<Row>> rows;
   };
+
   Doc doc;
   *doc.rows->emplace_back().items = std::vector<std::int32_t>{1, 4};
   std::string out;
   toml::Writer writer(out);
   CountExplicitFieldWrites::calls = 0;
-  ASSERT_TRUE(encode_into(doc, writer));
+  ASSERT_FALSE(dump(doc, writer));
   EXPECT_EQ(CountExplicitFieldWrites::calls, 2);
   EXPECT_EQ(out, "\"rows\" = [{\"items\" = [2, 5]}]\n");
 }
@@ -390,7 +409,7 @@ TEST(TomlWriterOptimized, RecordSourceCanOwnTheDestinationString) {
   auto& r = rows.value().emplace_back();
   *r.name = "start";
   *r.items = std::vector<std::int64_t>{-1, 2};
-  auto& output = r.name->value();
+  auto& output = *r.name;
   toml::Writer writer(output);
   begin_value(writer);
   const auto prefix = output;
@@ -401,5 +420,6 @@ TEST(TomlWriterOptimized, RecordSourceCanOwnTheDestinationString) {
                         ", \"items\" = [-1, 2]}]\n");
 }
 #endif
+
 }  // namespace
 }  // namespace hosq

@@ -14,8 +14,8 @@
 #include <unistd.h>
 #endif
 
+#include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
 
 namespace array_view_test {
 
@@ -37,7 +37,8 @@ struct InstrumentedReader : json::FastReader<128, Padding> {
 
   template <class T, std::size_t N>
     requires(!std::is_same_v<Tag, OrdinaryTag>)
-  bool try_read_number_array(state_type& state, std::array<T, N>& output) const {
+  auto try_read_number_array(state_type& state, std::array<T, N>& output) const
+      -> bool {
     ++array_probe_calls;
     return Base::try_read_number_array(state, output);
   }
@@ -55,10 +56,7 @@ using CustomDecodeReader = InstrumentedReader<CustomDecodeTag>;
 template <class Reader, class Storage, TryPhase Phase>
 void resolve_fast_scalar(const DecodeContext<Storage, Reader, Phase>& ctx) {
   using Base = json::FastReader<128, Reader::padding>;
-  auto& reader = const_cast<Base&>(static_cast<const Base&>(ctx.reader()));
-  auto& state = const_cast<typename Base::state_type&>(ctx.reader_state());
-  const DecodeContext<void, Base> canonical{reader, state};
-  (void)ext::ScanScalar<Base>::resolved(canonical);
+  (void)ext::ScanScalar<Base>::resolved(ctx.reader(), ctx.reader_state());
 }
 
 template <class Reader>
@@ -74,7 +72,8 @@ struct ResolvingScanScalar {
 
 template <class T, std::size_t N>
 inline constexpr auto fixed_numbers =
-    scan::array | decode::collect<scan::scalar | decode::number<T>, N>;
+    scan::array |
+    decode::detail::collect<scan::scalar | decode::detail::number<T>, N>;
 
 template <class Reader, class T, std::size_t N>
 auto invoke_fixed(Reader& reader, typename Reader::state_type& state)

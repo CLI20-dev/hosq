@@ -1,0 +1,92 @@
+{
+  "id": "core_array_of_structs",
+  "suite": "core",
+  "description": "Array of nested structs and nested 2D integer arrays",
+  "schema": {
+    "type": "object",
+    "fields": [
+      {
+        "key": "users",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "object",
+            "fields": [
+              {
+                "key": "id",
+                "schema": {
+                  "type": "uint64"
+                }
+              },
+              {
+                "key": "name",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              {
+                "key": "scores",
+                "schema": {
+                  "type": "array",
+                  "elem": {
+                    "type": "int64"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "key": "matrix",
+        "schema": {
+          "type": "array",
+          "elem": {
+            "type": "array",
+            "elem": {
+              "type": "int64"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "data": {
+    "users": [
+      {
+        "id": 1,
+        "name": "alice",
+        "scores": [
+          10,
+          20,
+          30
+        ]
+      },
+      {
+        "id": 2,
+        "name": "bob",
+        "scores": []
+      },
+      {
+        "id": 3,
+        "name": "carol",
+        "scores": [
+          -5,
+          0,
+          99
+        ]
+      }
+    ],
+    "matrix": [
+      [
+        1,
+        2
+      ],
+      [
+        3,
+        4
+      ],
+      []
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "id": "wire_bson_array_2",
+  "format": "bson",
+  "source_file": "source/bson-corpus/tests/array.json[decodeErrors:2]"
+}

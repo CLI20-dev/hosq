@@ -12,10 +12,11 @@
 #include <unistd.h>
 #endif
 
+#include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
-#include "hosq/json/reader.hh"
 
 namespace {
+
 using hosq::ErrorCode;
 using hosq::Token;
 using hosq::json::InputPadding;
@@ -42,7 +43,7 @@ struct Trace {
 };
 
 template <InputPadding Padding, WhitespaceMode Mode>
-Trace trace(std::string_view input) {
+auto trace(std::string_view input) -> Trace {
   using Reader = hosq::json::FastReader<128, Padding, Mode>;
   Reader reader;
   typename Reader::state_type state;
@@ -118,21 +119,23 @@ void check_skip(std::string_view input) {
   EXPECT_EQ(state.pos, state.end);
 }
 
-using Number = hosq::Elem<hosq::scan::scalar | hosq::decode::number<int> |
-                              hosq::store::assign,
-                          hosq::noop_encoder>;
+using Number =
+    hosq::Elem<hosq::scan::scalar | hosq::decode::detail::number<int> |
+                   hosq::store::assign,
+               hosq::noop_encoder>;
 using Text = hosq::Elem<hosq::scan::scalar | hosq::decode::string_view |
                             hosq::store::assign,
                         hosq::noop_encoder>;
-using Boolean =
-    hosq::Elem<hosq::scan::scalar | hosq::decode::boolean | hosq::store::assign,
-               hosq::noop_encoder>;
-using Numbers =
-    hosq::Elem<hosq::scan::array |
-                   hosq::decode::collect<
-                       hosq::scan::scalar | hosq::decode::number<int>, 3> |
-                   hosq::store::assign,
-               hosq::noop_encoder>;
+using Boolean = hosq::Elem<hosq::scan::scalar | hosq::decode::detail::boolean |
+                               hosq::store::assign,
+                           hosq::noop_encoder>;
+using Numbers = hosq::Elem<
+    hosq::scan::array |
+        hosq::decode::detail::collect<
+            hosq::scan::scalar | hosq::decode::detail::number<int>, 3> |
+        hosq::store::assign,
+    hosq::noop_encoder>;
+
 struct Fields {
   hosq::Entry<hosq::Key<"number">, Number> number;
   hosq::Entry<hosq::Key<"text">, Text> text;
@@ -146,7 +149,7 @@ void check_typed_pipeline(std::string input) {
   input.append(8, '\0');
   Fields fields;
   const auto result =
-      hosq::decode_into<hosq::json::FastReader<128, Padding, Mode>>(
+      hosq::detail::decode_into<hosq::json::FastReader<128, Padding, Mode>>(
           fields, std::string_view{input.data(), length});
   ASSERT_TRUE(result.is_ok());
   EXPECT_EQ(*fields.number, 7);
@@ -154,6 +157,7 @@ void check_typed_pipeline(std::string input) {
   EXPECT_TRUE(*fields.flag);
   EXPECT_EQ(*fields.values, (std::array<int, 3>{1, 2, 3}));
 }
+
 }  // namespace
 
 TEST(ReaderWhitespaceMode, AllModesAcceptCompactPrettyAndMixedWhitespace) {
@@ -275,8 +279,10 @@ TEST(ReaderWhitespaceMode, WhitespaceHelperStaysWithinBoundedAndPaddedInput) {
 #endif
 
 namespace {
+
 struct ObserveConcreteReader {
   static inline int calls = 0;
+
   template <class Context>
   auto operator()(Context& ctx) const -> WhitespaceMode {
     ++calls;
@@ -285,6 +291,7 @@ struct ObserveConcreteReader {
     return Reader::whitespace_mode;
   }
 };
+
 }  // namespace
 
 TEST(ReaderWhitespaceMode,
@@ -292,7 +299,7 @@ TEST(ReaderWhitespaceMode,
   using Probe =
       hosq::Elem<hosq::step<ObserveConcreteReader> | hosq::store::assign,
                  hosq::noop_encoder>;
-  hosq::Decoder<hosq::json::FastReader<>> decoder;
+  hosq::detail::Decoder<hosq::json::FastReader<>> decoder;
   for (const auto& [input, expected] : {
            std::pair{"{}", WhitespaceMode::Compact},
            std::pair{"{ \"x\": 1}", WhitespaceMode::Compact},
@@ -316,7 +323,7 @@ TEST(ReaderWhitespaceMode,
   Auto::state_type state;
   reader.reset(state, "[\n    1, 2]");
   int calls = 0;
-  reader.with_reader(state, [&](auto* concrete) {
+  reader.with_reader(state, [&](auto* concrete) -> auto {
     ++calls;
     using Concrete = std::remove_pointer_t<decltype(concrete)>;
     static_assert(Concrete::whitespace_mode != WhitespaceMode::Auto);
@@ -355,7 +362,7 @@ TEST(ReaderWhitespaceMode, AutoSelectorDoesNotReadPastShortInput) {
     Reader::state_type state;
     reader.reset(state, {begin, text.size()});
     int calls = 0;
-    reader.with_reader(state, [&](auto* concrete) {
+    reader.with_reader(state, [&](auto* concrete) -> auto {
       ++calls;
       using Concrete = std::remove_pointer_t<decltype(concrete)>;
       EXPECT_EQ(Concrete::whitespace_mode, expected);

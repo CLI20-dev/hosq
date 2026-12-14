@@ -4,21 +4,27 @@ Checks:
   - cppcoreguidelines-*
   - readability-identifier-naming
   - -bugprone-easily-swappable-parameters
+  - -bugprone-signed-bitwise
   - -cppcoreguidelines-avoid-magic-numbers
   - -modernize-use-std-numbers
   - -cppcoreguidelines-owning-memory
+  - -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access
   - -cppcoreguidelines-pro-bounds-constant-array-index
   - -cppcoreguidelines-pro-bounds-pointer-arithmetic
 
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*'
+ExcludeHeaderFilterRegex: '(^|/)hosq/third_party/'
 FormatStyle: file
 
 CheckOptions:
-  # Class: CamelCase
+  # Type declarations use CamelCase. Associated type names may use snake_case ending in _type.
   - { key: readability-identifier-naming.ClassCase, value: CamelCase }
+  - { key: readability-identifier-naming.ClassIgnoredRegexp, value: '^([a-z][a-z0-9]*_)+type$' }
   - { key: readability-identifier-naming.StructCase, value: CamelCase }
+  - { key: readability-identifier-naming.StructIgnoredRegexp, value: '^([a-z][a-z0-9]*_)+type$' }
   - { key: readability-identifier-naming.EnumCase, value: CamelCase }
+  - { key: readability-identifier-naming.EnumIgnoredRegexp, value: '^([a-z][a-z0-9]*_)+type$' }
   # - { key: readability-identifier-naming.TypeAliasCase, value: lower_case }
   - { key: readability-identifier-naming.TemplateParameterCase, value: CamelCase }
   - { key: readability-identifier-naming.ConceptCase, value: CamelCase }

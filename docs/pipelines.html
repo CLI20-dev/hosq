@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pipeline reference · HOSQ documentation</title>
+  <link rel="stylesheet" href="stylesheets/hosq.css">
+  <script src="guides.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <div class="mast-inner">
+      <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+      <a class="doc-link" href="index.html">Documentation</a>
+      <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <div class="shell">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="dom.html">DOM guide</a></li>
+          <li><a href="api.html">Basic API and types</a></li>
+          <li><a href="pipelines.html" aria-current="page">Pipeline reference</a></li>
+          <li><a href="benchmarks/index.html">Benchmarks</a></li>
+      </ul>
+    </nav>
+    <main id="content">
+<h1>Pipeline reference</h1>
+<p class="lead">Find a step by its role in reading, validating, storing or writing a value.</p>
+<h2 id="compose">Compose a pipeline</h2>
+<p>Save both blocks in one file to run the example. The reference tables omit the <code>hosq::</code> prefix. The pipe operator passes each result to the next step. In an <code>Elem</code>, the first pipeline reads and the second writes.</p><figure class="listing"><figcaption><span>Validate a port on input</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;cassert&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/hosq.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/json/reader.hh&gt;</span>
+
+<span class="kw">namespace</span> t = hosq::types;
+
+<span class="kw">using</span> <span class="type">Port</span> = hosq::<span class="type">Elem</span>&lt;
+    hosq::scan::scalar | hosq::decode::<span class="fn">unsigned_integer</span>&lt;<span class="kw">unsigned</span>&gt; |
+        hosq::validate::<span class="fn">range</span>&lt;<span class="num">1</span>, <span class="num">65535</span>&gt; | hosq::store::assign,
+    hosq::encode::value&gt;;
+
+<span class="kw">struct</span> <span class="type">Endpoint</span> {
+  hosq::<span class="type">Field</span>&lt;<span class="str">"host"</span>, t::<span class="type">OwnedString</span>&gt; host;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"port"</span>, <span class="type">Port</span>&gt; port;
+};
+</code></pre></figure>
+<p>The unsigned conversion determines the stored type of <code>Port</code>. The range check runs before assignment. A port of <code>0</code> fails with <code>out_of_range</code>, while <code>65535</code> succeeds. The write pipeline emits the stored value without repeating the input check.</p>
+<figure class="listing">
+<figcaption><span>Check the boundary values</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="kw">int</span> <span class="fn">main</span>() {
+  <span class="kw">using</span> <span class="type">Reader</span> = hosq::json::<span class="type">Reader</span>&lt;&gt;;
+  hosq::<span class="type">Document</span>&lt;<span class="type">Endpoint</span>&gt; endpoint;
+  endpoint.<span class="fn">assign</span>(<span class="str">R"({"host":"localhost","port":0})"</span>);
+  <span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;<span class="type">Reader</span>&gt;(endpoint);
+  <span class="fn">assert</span>(error.code == hosq::<span class="type">ErrorCode</span>::out_of_range);
+
+  endpoint.<span class="fn">assign</span>(<span class="str">R"({"host":"localhost","port":65535})"</span>);
+  <span class="kw">auto</span> valid = hosq::<span class="fn">parse</span>&lt;<span class="type">Reader</span>&gt;(endpoint);
+  <span class="fn">assert</span>(!valid &amp;&amp; *endpoint-&gt;port == <span class="num">65535</span>);
+}
+</code></pre>
+</figure>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>step&lt;Fn&gt;</code></th><td>Wrap a default-constructible callable type as a single step.</td></tr>
+<tr><th scope="row"><code>construct&lt;T&gt;</code></th><td>Construct T from the previous result.</td></tr>
+<tr><th scope="row"><code>action&lt;In, Out, F&gt;</code><br><code>mutable_action&lt;In, Out, F&gt;</code></th><td>Adapt a callable to specified input and output types. The mutable form accepts a writable context.</td></tr>
+<tr><th scope="row"><code>noop_decoder</code><br><code>noop_encoder</code></th><td>Placeholders for an unused direction. Dumping a reader-only element with <code>noop_encoder</code> reports <code>unsupported_type</code>.</td></tr>
+</tbody>
+</table></div>
+<h2 id="scan">Scan the input shape</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>scan::scalar</code></th><td>Expose the current scalar to the next step.</td></tr>
+<tr><th scope="row"><code>scan::array</code></th><td>Require an array and expose its array view.</td></tr>
+<tr><th scope="row"><code>scan::object</code></th><td>Require an object or map and expose its object view.</td></tr>
+</tbody>
+</table></div>
+<h2 id="decode">Decode scalars and text</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>decode::integer&lt;T&gt;</code><br><code>decode::unsigned_integer&lt;T&gt;</code><br><code>decode::floating&lt;T&gt;</code></th><td>Read a semantic number with checked category, range and narrowing. Defaults are int64_t, uint64_t and double respectively.</td></tr>
+<tr><th scope="row"><code>decode::typed_boolean</code><br><code>decode::null</code><br><code>decode::bytes</code></th><td>Read a semantic boolean, explicit null or owned binary payload.</td></tr>
+<tr><th scope="row"><code>decode::string_view</code></th><td>Return a borrowed representation. Wire escapes may still be present. For decoded text, use <a href="api.html#lifetime"><code>types::String</code> with a document</a> or <code>types::OwnedString</code> for independent storage.</td></tr>
+<tr><th scope="row"><code>decode::string_source</code></th><td>Get the string source for the active reader. Use <code>construct&lt;std::string&gt;</code> to take ownership.</td></tr>
+<tr><th scope="row"><code>decode::custom&lt;F&gt;</code></th><td>Invoke the supplied callable on the previous step’s value and forward its result.</td></tr>
+</tbody>
+</table></div>
+<h2 id="semantic">Decode dates and binary extensions</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>decode::instant</code></th><td>Produces <code>hosq::InstantValue</code>. Unix seconds and a nanosecond remainder.</td></tr>
+<tr><th scope="row"><code>decode::offset_date_time</code></th><td>Produces <code>hosq::OffsetDateTimeValue</code>. Local date and time with a UTC offset in minutes.</td></tr>
+<tr><th scope="row"><code>decode::local_date_time</code></th><td>Produces <code>hosq::LocalDateTimeValue</code>. Calendar date and wall-clock time.</td></tr>
+<tr><th scope="row"><code>decode::local_date</code></th><td>Produces <code>hosq::LocalDateValue</code>. Gregorian year, month and day.</td></tr>
+<tr><th scope="row"><code>decode::local_time</code></th><td>Produces <code>hosq::LocalTimeValue</code>. Hour, minute, second and nanoseconds.</td></tr>
+<tr><th scope="row"><code>decode::decimal128</code></th><td>Produces <code>hosq::Decimal128Value</code>. The 16 BSON decimal128 wire bytes.</td></tr>
+<tr><th scope="row"><code>decode::object_id</code></th><td>Produces <code>hosq::ObjectIdValue</code>. The 12 bytes of a BSON ObjectId.</td></tr>
+<tr><th scope="row"><code>decode::bson_timestamp</code></th><td>Produces <code>hosq::BsonTimestampValue</code>. MongoDB logical timestamp with seconds and an increment.</td></tr>
+<tr><th scope="row"><code>decode::msgpack_extension</code></th><td>Produces <code>hosq::ExtensionValue</code>. Signed MessagePack extension tag and owned payload bytes.</td></tr>
+</tbody>
+</table></div>
+<h2 id="structured">Decode structured values</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>decode::array&lt;E&gt;</code><br><code>decode::mapping&lt;K, V&gt;</code></th><td>Apply element schemas to an array or map. <code>decode::array&lt;E&gt;</code> produces vector storage like <code>types::Vector&lt;E&gt;</code>. See <a href="api.html#containers">array policies</a> for spans, fixed lengths and inline storage. Mappings keep every pair the reader supplies in order, even if transformed keys compare equal.</td></tr>
+<tr><th scope="row"><code>decode::optional&lt;E&gt;</code></th><td>Read E into optional storage. Missing object members are handled by the enclosing field declaration.</td></tr>
+<tr><th scope="row"><code>decode::variant&lt;A, B, ...&gt;</code></th><td>Try candidate schemas in order and return the first successful alternative.</td></tr>
+<tr><th scope="row"><code>decode::to&lt;T&gt;</code></th><td>Decode a scanned object or array with schema T.</td></tr>
+<tr><th scope="row"><code>decode::dom</code><br><code>decode::dom_with_depth&lt;N&gt;</code></th><td>Capture a subtree as an owning Dom. The default depth limit is 128.</td></tr>
+<tr><th scope="row"><code>decode::skip</code></th><td>Consume the current input value and discard it.</td></tr>
+</tbody>
+</table></div>
+<h2 id="match">Match a candidate</h2>
+<p>Use matching for candidate selection. Use validation when the caller should receive an error for an invalid value.</p><div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>match::literal&lt;V&gt;</code></th><td>Compare the input to a literal and carry the match result and payload.</td></tr>
+<tr><th scope="row"><code>match::predicate&lt;F&gt;</code></th><td>Call a boolean predicate and carry its match result. A rejected candidate lets variant try another schema.</td></tr>
+</tbody>
+</table></div>
+<h2 id="validate">Validate a value</h2>
+<p>To reject empty names and names containing a space, apply a predicate to the decoded text. The <code>Checked</code> alias below is a local helper defined in the example.</p>
+<figure class="listing">
+<figcaption><span>Validate a document-backed name</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="kw">constexpr</span> <span class="kw">auto</span> valid_name = [](std::<span class="type">string_view</span> s) {
+  <span class="kw">return</span> !s.<span class="fn">empty</span>() &amp;&amp; s.<span class="fn">find</span>(<span class="str">' '</span>) == s.npos;
+};
+<span class="kw">using</span> <span class="type">Name</span> = <span class="type">Checked</span>&lt;t::<span class="type">String</span>, hosq::validate::<span class="fn">predicate</span>&lt;valid_name&gt;&gt;;
+
+<span class="kw">struct</span> <span class="type">User</span> {
+  hosq::<span class="type">Field</span>&lt;<span class="str">"name"</span>, <span class="type">Name</span>&gt; name;
+};</code></pre>
+</figure>
+<p><code>t::String</code> already ends with <code>store::assign</code>. Insert the check just before that step to keep the built-in escape decoding, UTF-8 check, document lifetime and encoder. This helper assumes the last step stores the value. Use it only with decoders that follow that convention.</p>
+<details>
+<summary>Complete C++20 example with the Checked helper</summary>
+<figure class="listing">
+<figcaption><span>checked.cc</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;cassert&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;string_view&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/document.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/json/reader.hh&gt;</span>
+
+<span class="kw">namespace</span> t = hosq::types;
+
+template &lt;<span class="kw">auto</span> <span class="type">Check</span>, <span class="kw">auto</span> <span class="type">First</span>, <span class="kw">auto</span>... <span class="type">Rest</span>&gt;
+<span class="kw">constexpr</span> <span class="kw">auto</span> <span class="fn">before_last</span>(hosq::<span class="type">Pipeline</span>&lt;<span class="type">First</span>, <span class="type">Rest</span>...&gt;) {
+  <span class="kw">if</span> <span class="kw">constexpr</span> (<span class="kw">sizeof</span>...(<span class="type">Rest</span>) == <span class="num">0</span>)
+    <span class="kw">return</span> <span class="type">Check</span> | hosq::<span class="type">Pipeline</span>&lt;<span class="type">First</span>&gt;{};
+  <span class="kw">else</span>
+    <span class="kw">return</span> hosq::<span class="type">Pipeline</span>&lt;<span class="type">First</span>&gt;{} |
+           <span class="fn">before_last</span>&lt;<span class="type">Check</span>&gt;(hosq::<span class="type">Pipeline</span>&lt;<span class="type">Rest</span>...&gt;{});
+}
+
+template &lt;<span class="kw">class</span> <span class="type">E</span>, <span class="kw">auto</span> <span class="type">Check</span>&gt;
+<span class="kw">using</span> <span class="type">Checked</span> = hosq::<span class="type">Elem</span>&lt;<span class="fn">before_last</span>&lt;<span class="type">Check</span>&gt;(typename <span class="type">E</span>::decoder_type{}),
+                           typename <span class="type">E</span>::encoder_type{}&gt;;
+
+<span class="kw">constexpr</span> <span class="kw">auto</span> valid_name = [](std::<span class="type">string_view</span> s) {
+  <span class="kw">return</span> !s.<span class="fn">empty</span>() &amp;&amp; s.<span class="fn">find</span>(<span class="str">' '</span>) == s.npos;
+};
+<span class="kw">using</span> <span class="type">Name</span> = <span class="type">Checked</span>&lt;t::<span class="type">String</span>, hosq::validate::<span class="fn">predicate</span>&lt;valid_name&gt;&gt;;
+
+<span class="kw">struct</span> <span class="type">User</span> {
+  hosq::<span class="type">Field</span>&lt;<span class="str">"name"</span>, <span class="type">Name</span>&gt; name;
+};
+
+<span class="kw">int</span> <span class="fn">main</span>() {
+  hosq::<span class="type">Document</span>&lt;<span class="type">User</span>&gt; doc;
+  <span class="kw">using</span> <span class="type">Reader</span> = hosq::json::<span class="type">Reader</span>&lt;&gt;;
+  doc.<span class="fn">assign</span>(<span class="str">R"({"name":"Alice"})"</span>);
+  <span class="kw">auto</span> ok = hosq::<span class="fn">parse</span>&lt;<span class="type">Reader</span>&gt;(doc);
+  <span class="fn">assert</span>(!ok &amp;&amp; *doc-&gt;name == <span class="str">"Alice"</span>);
+  doc.<span class="fn">assign</span>(<span class="str">R"({"name":"A\u0020B"})"</span>);
+  <span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;<span class="type">Reader</span>&gt;(doc);
+  <span class="fn">assert</span>(error.code == hosq::<span class="type">ErrorCode</span>::validation_failed);
+}
+</code></pre>
+</figure>
+</details>
+<p><code>"Alice"</code> passes. In <code>"A\u0020B"</code> the JSON escape becomes a space before the predicate runs, so parsing returns <code>validation_failed</code>. The encoder does not repeat this check.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>validate::match&lt;V&gt;</code><br><code>validate::one_of&lt;Vs...&gt;</code></th><td>Require equality to one literal or membership in a list.</td></tr>
+<tr><th scope="row"><code>validate::min&lt;Lo&gt;</code><br><code>validate::max&lt;Hi&gt;</code><br><code>validate::range&lt;Lo, Hi&gt;</code></th><td>Require an inclusive lower bound, upper bound or interval. A violation reports <code>out_of_range</code>.</td></tr>
+<tr><th scope="row"><code>validate::non_empty</code><br><code>validate::size&lt;N&gt;</code><br><code>validate::size_range&lt;Lo, Hi&gt;</code></th><td>Check that the value has elements, exactly N elements, or a size within the inclusive interval.</td></tr>
+<tr><th scope="row"><code>validate::utf8</code></th><td>Check UTF-8 and forward the original text.</td></tr>
+<tr><th scope="row"><code>validate::predicate&lt;F&gt;</code></th><td>Report a validation error when F(value) returns false.</td></tr>
+<tr><th scope="row"><code>validate::custom&lt;F&gt;</code></th><td>Call F with the value and optionally its context. A boolean checks acceptance, void preserves the value, and a value result is forwarded.</td></tr>
+<tr><th scope="row"><code>validate::identity</code></th><td>Forward the value unchanged.</td></tr>
+</tbody>
+</table></div>
+<h2 id="store">Store or discard a value</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>store::assign</code></th><td>Assign the decoded value to the destination.</td></tr>
+<tr><th scope="row"><code>store::once</code></th><td>Store a value and use the decode context’s flag to reject duplicate assignment.</td></tr>
+<tr><th scope="row"><code>store::first_wins</code></th><td>Use optional storage, retaining the first value and consuming subsequent occurrences.</td></tr>
+<tr><th scope="row"><code>store::push</code></th><td>Deprecated. Append to vector storage.</td></tr>
+<tr><th scope="row"><code>store::ignore</code></th><td>Deprecated. Discard the value using monostate storage.</td></tr>
+<tr><th scope="row"><code>unknown::ignore</code><br><code>unknown::identity</code></th><td>Discard an incoming value or pass it through, respectively.</td></tr>
+</tbody>
+</table></div>
+<h2 id="encode">Encode a value</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Pipeline element reference"><table>
+<thead><tr><th scope="col">Pipeline element</th><th scope="col">Operation</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>encode::value</code></th><td>Write native storage through the selected writer. Handles supported scalars, schemas, ranges, mappings, optionals and variants.</td></tr>
+<tr><th scope="row"><code>encode::variant&lt;A, B, ...&gt;</code></th><td>Encode the active alternative with its candidate schema.</td></tr>
+<tr><th scope="row"><code>encode::dom</code></th><td>Write a DOM value or subtree through the selected writer.</td></tr>
+<tr><th scope="row"><code>encode::number&lt;T&gt;</code><br><code>encode::boolean</code></th><td>Produce formatted numeric text or a boolean text view.</td></tr>
+<tr><th scope="row"><code>encode::string_view</code><br><code>encode::identity</code></th><td>Pass encoded string data or a general value through unchanged.</td></tr>
+</tbody>
+</table></div>
+</main>
+<aside class="outline"><nav aria-label="On this page"><p class="nav-label">On this page</p><ul>
+<li><a href="#compose">Compose a pipeline</a></li>
+<li><a href="#scan">Scan the input shape</a></li>
+<li><a href="#decode">Decode scalars and text</a></li>
+<li><a href="#semantic">Decode dates and binary extensions</a></li>
+<li><a href="#structured">Decode structured values</a></li>
+<li><a href="#match">Match a candidate</a></li>
+<li><a href="#validate">Validate a value</a></li>
+<li><a href="#store">Store or discard a value</a></li>
+<li><a href="#encode">Encode a value</a></li>
+</ul></nav></aside>
+  </div>
+</body>
+</html>
