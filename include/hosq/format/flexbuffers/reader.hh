@@ -43,6 +43,7 @@ namespace hosq::flexbuffers {
 // FlatBuffers FlexBuffers wire-compatible reader. Traverses maps, vectors,
 // typed vectors, strings, blobs, and inline/indirect scalars directly from the
 // caller's buffer with O(1) container skipping and fast map projection.
+/// Not thread-safe. Use a separate reader and state per thread.
 template <std::size_t MaxDepth = 64,
           FrameStorage Storage = FrameStorage::dynamic>
 class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
@@ -68,6 +69,7 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
   };
 
   struct state_type {
+    ::hosq::detail::DocumentStorage* document_storage{};
     using Frames = ::hosq::detail::FrameStack<Frame, MaxDepth, Storage>;
     std::string_view input;
     std::size_t pos = 0;

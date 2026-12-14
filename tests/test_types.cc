@@ -56,7 +56,7 @@ static_assert(std::same_as<types::Int<>::storage_type, std::int64_t>);
 static_assert(std::same_as<types::Uint<>::storage_type, std::uint64_t>);
 static_assert(std::same_as<types::Float<>::storage_type, double>);
 static_assert(std::same_as<types::Bool::storage_type, bool>);
-static_assert(std::same_as<types::String::storage_type, std::string>);
+static_assert(std::same_as<types::OwnedString::storage_type, std::string>);
 static_assert(std::same_as<types::Bytes::storage_type, BytesValue>);
 static_assert(std::same_as<types::Int8::storage_type, std::int8_t>);
 static_assert(std::same_as<types::Int16::storage_type, std::int16_t>);
@@ -183,7 +183,7 @@ TEST(ScalarTypes, BoolNullAndTextDoNotCoerceQuotedLiterals) {
   for (auto input : {R"("null")", "false", "0"})
     check_json_category<types::Null>(input, EC::type_mismatch);
   for (auto input : {"true", "null", "42", "1.5"})
-    check_json_category<types::String>(input, EC::type_mismatch);
+    check_json_category<types::OwnedString>(input, EC::type_mismatch);
 }
 
 TEST(ScalarTypes, NativeNonFiniteFloatsAndSignedZeroKeepMeaning) {
@@ -260,13 +260,13 @@ TEST(ScalarTypes, TextUnescapesUnicodeSurrogatesAndEmbeddedNul) {
   const std::string source = R"("A\n\t\"\\\u0000\u65e5\uD83D\uDE00")";
   const std::string expected = std::string("A\n\t\"\\\0", 6) + "日😀";
   auto check = [&]<class Reader>() -> auto {
-    types::String value;
+    types::OwnedString value;
     ASSERT_TRUE(decode_into<Reader>(value, source).is_ok());
     EXPECT_EQ(value.value(), expected);
     std::string output;
     json::CompactWriter writer(output);
     ASSERT_FALSE(dump(value, writer));
-    types::String again;
+    types::OwnedString again;
     ASSERT_TRUE(decode_into<Reader>(again, output).is_ok());
     EXPECT_EQ(again.value(), expected);
   };
@@ -276,7 +276,7 @@ TEST(ScalarTypes, TextUnescapesUnicodeSurrogatesAndEmbeddedNul) {
 
 TEST(ScalarTypes, TextDoesNotUnescapeTwice) {
   for (auto source : {R"("\\n")", R"("\\u0061")", R"("\\\"")"}) {
-    types::String value;
+    types::OwnedString value;
     ASSERT_TRUE(decode_into<json::SimpleReader>(value, source).is_ok());
     std::string output;
     json::CompactWriter writer(output);
@@ -289,19 +289,19 @@ TEST(ScalarTypes, TextRejectsBrokenSurrogatesAndInvalidUtf8) {
   for (auto source : {R"("\uD800")", R"("\uDC00")", R"("\uD800\u0041")",
                       R"("\uD800\uD800")"}) {
     EXPECT_FALSE(
-        (scalar_error<types::String, json::SimpleReader>(source)).is_ok());
+        (scalar_error<types::OwnedString, json::SimpleReader>(source)).is_ok());
     EXPECT_FALSE(
-        (scalar_error<types::String, json::FastReader<>>(source)).is_ok());
+        (scalar_error<types::OwnedString, json::FastReader<>>(source)).is_ok());
   }
   auto invalid = std::string("\"") + scalar_octets({0xc0, 0xaf}) + '"';
   EXPECT_FALSE(
-      (scalar_error<types::String, json::SimpleReader>(invalid)).is_ok());
+      (scalar_error<types::OwnedString, json::SimpleReader>(invalid)).is_ok());
   EXPECT_FALSE(
-      (scalar_error<types::String, json::FastReader<>>(invalid)).is_ok());
+      (scalar_error<types::OwnedString, json::FastReader<>>(invalid)).is_ok());
 }
 
 TEST(ScalarTypes, TextOwnsDataAfterInputHasGoneAway) {
-  types::String value;
+  types::OwnedString value;
   {
     std::string source = R"("owned\ntext")";
     ASSERT_TRUE(decode_into<json::SimpleReader>(value, source).is_ok());
@@ -313,10 +313,10 @@ TEST(ScalarTypes, TextOwnsDataAfterInputHasGoneAway) {
 TEST(ScalarTypes, TextRejectsBinaryAndNativeExtensions) {
   auto binary = scalar_octets({0xc4, 2, 0, 255});
   auto extension = scalar_octets({0xd4, 255, 42});
-  EXPECT_EQ((scalar_error<types::String, msgpack::Reader<>>(binary)).code,
+  EXPECT_EQ((scalar_error<types::OwnedString, msgpack::Reader<>>(binary)).code,
             EC::type_mismatch);
   EXPECT_FALSE(
-      (scalar_error<types::String, msgpack::Reader<>>(extension)).is_ok());
+      (scalar_error<types::OwnedString, msgpack::Reader<>>(extension)).is_ok());
   EXPECT_FALSE(
       (scalar_error<types::Bytes, msgpack::Reader<>>(extension)).is_ok());
   EXPECT_EQ((scalar_error<types::Bytes, msgpack::Reader<>>(
@@ -341,7 +341,7 @@ TEST(ScalarTypes, BytesOwnPayloadAfterInputIsDestroyed) {
 struct TypedScalarRecord {
   Entry<Key<"integer">, types::Int<>> integer;
   Entry<Key<"real">, types::Float<>> real;
-  Entry<Key<"text">, types::String> text;
+  Entry<Key<"text">, types::OwnedString> text;
   Entry<Key<"flag">, types::Bool> flag;
 };
 

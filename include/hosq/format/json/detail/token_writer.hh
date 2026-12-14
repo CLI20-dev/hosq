@@ -14,7 +14,7 @@
 
 namespace hosq::json {
 
-template <std::size_t>
+template <std::size_t, bool>
 class CompactWriter;
 
 }
@@ -321,7 +321,8 @@ class TokenWriter {
   }
 
  private:
-  friend class ::hosq::json::CompactWriter<MaxDepth>;
+  template <std::size_t, bool>
+  friend class ::hosq::json::CompactWriter;
   std::string& output_;
 
   // Each active frame is initialized by begin_container.

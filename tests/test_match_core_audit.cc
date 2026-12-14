@@ -27,7 +27,7 @@ using PlainObject =
          noop_encoder>;
 
 template <class E, class F>
-using Choices = types::Array<types::Variant<E, F>>;
+using Choices = types::Vector<types::Variant<E, F>>;
 
 template <class R>
 void check_fixed_each() {

@@ -135,7 +135,7 @@ TEST(ScalarCodecBoundary, PrivateReaderStateProvidesAllCommonScalars) {
   EXPECT_TRUE(boolean.value());
   types::Null null;
   EXPECT_TRUE(decode_into<OpaqueReader>(null, "nothing").is_ok());
-  types::String text;
+  types::OwnedString text;
   const std::string source = "opaque\n日";
   ASSERT_TRUE(decode_into<OpaqueReader>(text, source).is_ok());
   EXPECT_EQ(text.value(), source);
@@ -191,19 +191,19 @@ struct TextDocument {
 
 template <class SourceReader, class SourceWriter>
 void check_text_round_trips() {
-  TextDocument<types::String> original;
+  TextDocument<types::OwnedString> original;
   *original.value = "a\n日\\z";
   std::string source;
   SourceWriter source_writer(source);
   ASSERT_FALSE(dump(original, source_writer));
-  TextDocument<types::String> text;
+  TextDocument<types::OwnedString> text;
   ASSERT_TRUE(decode_into<SourceReader>(text, source).is_ok());
   EXPECT_EQ(*text.value, *original.value);
   auto destination = [&]<class Reader, class Writer>() -> auto {
     std::string output;
     Writer writer(output);
     ASSERT_FALSE(dump(text, writer)) << writer.error().detail;
-    TextDocument<types::String> decoded;
+    TextDocument<types::OwnedString> decoded;
     ASSERT_TRUE(decode_into<Reader>(decoded, output).is_ok());
     EXPECT_EQ(*decoded.value, *original.value);
   };

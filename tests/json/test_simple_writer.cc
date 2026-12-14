@@ -14,8 +14,8 @@ namespace t = hosq::types;
 using Writer = hosq::json::SimpleWriter<>;
 
 struct Record {
-  hosq::Field<"name", t::String> name;
-  hosq::Field<"ids", t::Array<t::Int64>> ids;
+  hosq::Field<"name", t::OwnedString> name;
+  hosq::Field<"ids", t::Vector<t::Int64>> ids;
 };
 
 TEST(SimpleJson, RoundTripUsesTokenProtocol) {

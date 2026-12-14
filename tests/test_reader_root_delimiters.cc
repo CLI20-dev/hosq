@@ -45,7 +45,7 @@ TEST(SimpleReaderRootDelimiters, PrefixDecodingAndStrictDocuments) {
 }
 
 TEST(SimpleReaderRootDelimiters, NestedAndCompleteDocumentsRemainValid) {
-  types::Array<types::Int<>> array;
+  types::Vector<types::Int<>> array;
   EXPECT_TRUE(
       decode_document_into<json::SimpleReader>(array, "[1,2,3]").is_ok());
   EXPECT_EQ(array.value().size(), 3u);

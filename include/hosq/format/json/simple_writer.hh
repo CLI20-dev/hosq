@@ -8,6 +8,7 @@
 
 namespace hosq::json {
 
+/// Not thread-safe. Use a separate writer and output buffer per thread.
 template <std::size_t MaxDepth = 1024>
 class SimpleWriter : public detail::TokenWriter<MaxDepth> {
   using Base = detail::TokenWriter<MaxDepth>;

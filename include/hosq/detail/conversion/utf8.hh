@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -329,6 +330,81 @@ template <bool PlainText = false>
   return i;
 }
 
+// Return only complete, validated characters. A different width (or a bad
+// byte) leaves the entire unverified block for the general UTF-8 scanner.
+template <bool Json>
+inline auto regular_utf8_prefix(std::string_view input) noexcept -> std::size_t {
+  if (input.size() < 256) return 0;
+  using V = uint8x16_t;
+  const auto* const begin = byte_data(input.data());
+  const auto* const end = begin + input.size();
+  auto p = begin;
+  const auto byte = [](std::uint8_t x) { return vdupq_n_u8(x); };
+  const auto continuation = [&](V x) {
+    return vceqq_u8(vshrq_n_u8(x, 6), byte(2));
+  };
+
+  if (*p >= 0xe0) {
+    // Deinterleave adjacent code points. All lanes must have the same
+    // width, including the restricted second byte after E0, ED, F0 or F4.
+    const auto scan = [&]<unsigned Width>() {
+      constexpr bool three = Width == 3;
+      constexpr unsigned stride = 16 * Width;
+      for (; end - p >= stride; p += stride) {
+        const auto group = [&] {
+          if constexpr (three)
+            return vld3q_u8(p);
+          else
+            return vld4q_u8(p);
+        }();
+        const V lead = group.val[0], second = group.val[1];
+        auto ok = vandq_u8(continuation(second), continuation(group.val[2]));
+        if constexpr (!three) ok = vandq_u8(ok, continuation(group.val[3]));
+        const V delta = vsubq_u8(lead, byte(three ? 0xe0 : 0xf0));
+        ok = vandq_u8(ok, vcleq_u8(delta, byte(three ? 15 : 4)));
+        const V forbidden = vbslq_u8(vcgeq_u8(second, byte(three ? 0xa0 : 0x90)),
+                                     vceqq_u8(delta, byte(three ? 13 : 4)),
+                                     vceqq_u8(delta, byte(0)));
+        if (vminvq_u8(vbicq_u8(ok, forbidden)) == 0) break;
+      }
+    };
+    if (*p < 0xf0)
+      scan.template operator()<3>();
+    else
+      scan.template operator()<4>();
+    return p - begin;
+  }
+
+  // ASCII and two-byte characters. Each lead requires exactly one
+  // continuation. A one-byte lookahead checks pairs across vector edges.
+  if (*p < 0xc2) return 0;
+  constexpr V special{0xc0, 0xc1, '"', 0, 0,    0, 0, 0,
+                      0,    0,    0,   0, '\\', 0, 0, 0x7f};
+  for (; end - p > 128; p += 128) {
+    V errors = byte(0), high = byte(0), low = byte(255);
+    for (unsigned i = 0; i < 128; i += 16) {
+      const V x = vld1q_u8(p + i);
+      const V next = vld1q_u8(p + i + 1);
+      const V lead = vcgeq_u8(x, byte(0xc0));
+      errors = vorrq_u8(errors, veorq_u8(lead, continuation(next)));
+      if constexpr (Json) {
+        // C0 and C1 share no low nibble with the JSON delimiters.
+        const V match = vqtbl1q_u8(special, vandq_u8(x, byte(15)));
+        errors = vorrq_u8(errors, vceqq_u8(x, match));
+        low = vminq_u8(low, x);
+      } else {
+        errors = vorrq_u8(errors, vceqq_u8(vshrq_n_u8(x, 1), byte(0x60)));
+      }
+      high = vmaxq_u8(high, x);
+    }
+    if constexpr (Json) errors = vorrq_u8(errors, vcltq_u8(low, byte(32)));
+    if (vmaxvq_u8(vorrq_u8(errors, high)) >= 0xe0) break;
+  }
+  // Include the validated lookahead when the last lane was a lead.
+  if (p != begin && p[-1] >= 0xc0) ++p;
+  return p - begin;
+}
+
 // Validate unescaped text, optionally copying it into the writer's window.
 // Return a character-aligned prefix so the caller can resume at the
 // first block with an escape, a control byte, or malformed UTF-8.
@@ -336,6 +412,9 @@ template <bool PlainText = false>
 template <bool Copy>
 inline auto plain_utf8_prefix(std::string_view input, char* out) noexcept
     -> std::size_t {
+  if constexpr (!Copy) {
+    if (const auto n = regular_utf8_prefix<true>(input)) return n;
+  }
   using V = uint8x16_t;
   const auto* const d = ::hosq::detail::byte_data(input.data());
   const auto* p = d;
@@ -425,6 +504,9 @@ inline auto plain_utf8_prefix(std::string_view input, char* out) noexcept
   if (vmaxvq_u8(vorrq_u8(error, extra))) return 0;
   p += 16;
   for (; end - p > 64; p += 64) {
+    // A completed block has no pending errors. The overlapping loads below
+    // carry UTF-8 history, so the reader can start independent accumulators.
+    if constexpr (!Copy) error = extra = z;
     const V x0 = vld1q_u8(p), x1 = vld1q_u8(p + 16), x2 = vld1q_u8(p + 32),
             x3 = vld1q_u8(p + 48);
     const auto take = [&](std::size_t off, V x) -> auto {
@@ -435,14 +517,39 @@ inline auto plain_utf8_prefix(std::string_view input, char* out) noexcept
     };
     V s0 = take(0, x0), s1 = take(16, x1), s2 = take(32, x2), s3 = take(48, x3);
     auto mn = vminq_u8(vminq_u8(x0, x1), vminq_u8(x2, x3));
-    error = vorrq_u8(error, vcltq_u8(mn, vdupq_n_u8(32)));
+    const auto controls = vcltq_u8(mn, vdupq_n_u8(32));
     const auto any = vorrq_u8(vorrq_u8(s0, s1), vorrq_u8(s2, s3));
-    if (vmaxvq_u8(vorrq_u8(any, error))) {
+    if (vmaxvq_u8(vorrq_u8(any, vorrq_u8(controls, error)))) {
       test_next(s0, vextq_u8(x0, x1, 1));
       test_next(s1, vextq_u8(x1, x2, 1));
       test_next(s2, vextq_u8(x2, x3, 1));
       test_next(s3, vld1q_u8(p + 49));
-      if (vmaxvq_u8(vorrq_u8(error, extra))) return restart(p);
+      if (vmaxvq_u8(vorrq_u8(controls, vorrq_u8(error, extra)))) {
+        if constexpr (Copy) return restart(p);
+#if defined(__AARCH64EL__)
+        // Only trust the stop position if all UTF-8 checks succeeded.
+        // Each matching byte contributes four bits in little-endian order.
+        const auto bad = vorrq_u8(error, vbicq_u8(extra, vdupq_n_u8(escape)));
+        if (!vmaxvq_u8(bad)) {
+          const auto stops = [](V x, V flags) {
+            return vorrq_u8(vcltq_u8(x, vdupq_n_u8(32)),
+                            vtstq_u8(flags, vdupq_n_u8(escape)));
+          };
+          const auto offset = [&](std::size_t off, V mask) {
+            const auto bits = vshrn_n_u16(vreinterpretq_u16_u8(mask), 4);
+            const auto word = vget_lane_u64(vreinterpret_u64_u8(bits), 0);
+            return (p - d) + off + std::countr_zero(word) / 4;
+          };
+          if (const V a = stops(x0, s0); vmaxvq_u8(a)) return offset(0, a);
+          if (const V b = stops(x1, s1); vmaxvq_u8(b)) return offset(16, b);
+          if (const V c = stops(x2, s2); vmaxvq_u8(c)) return offset(32, c);
+          return offset(48, stops(x3, s3));
+        }
+#endif
+        // A bad sequence may precede or follow a quote. Replay in order.
+        error = extra = z;
+        break;
+      }
     }
   }
   for (; end - p > 16; p += 16) {
@@ -1017,8 +1124,11 @@ constexpr auto invalid_utf8_impl(std::string_view input) -> std::size_t {
 #if defined(__aarch64__) && defined(__ARM_NEON)
 [[gnu::noinline]] inline auto invalid_utf8_multibyte(std::string_view input)
     -> std::size_t {
-  return valid_utf8_blocks(input) ? input.size()
-                                  : invalid_utf8_impl<false>(input);
+  const auto prefix = regular_utf8_prefix<false>(input);
+  input.remove_prefix(prefix);
+  if (input.size() >= 16 && valid_utf8_blocks(input))
+    return prefix + input.size();
+  return prefix + invalid_utf8_impl<false>(input);
 }
 #endif
 constexpr auto invalid_utf8_offset(std::string_view input) -> std::size_t {

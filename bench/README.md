@@ -1,5 +1,10 @@
 # Read and write benchmarks
 
+The standalone typed readers return independently owned structures. Their
+schemas use `OwnedString` and `Vector` to preserve that measurement. Report
+`Document<T>` view timings separately and specify whether input preparation
+is timed. Keep the document alive through validation and encoding.
+
 The primary suite compares five independently typed, deterministic documents.
 The [schema headers](workloads/) define each Glaze model and its HOSQ fields.
 Each document has a checked-in input under `read/<format>/<case>/` for all seven formats.
@@ -11,6 +16,58 @@ Each document has a checked-in input under `read/<format>/<case>/` for all seven
 | order-ledger | 128 orders with a variable number of nested line items and integer currency amounts |
 | translation-map | Locale metadata and 64 dynamic message keys mapped to Japanese strings |
 | route-network | Two collections containing 96 stops and 24 routes connected by stop codes |
+
+## JSON DOM benchmark priorities
+
+Use these priorities to guide performance investigations. They reflect how
+closely the inputs represent complete documents. Production traffic may
+justify a different order.
+
+| Priority | Inputs | What to check |
+|---|---|---|
+| P0 | Five primary documents above, Natural Earth and GeoNames | Compare fresh DOM reads and writes separately. Inspect regressions in each document, including small inputs. |
+| P1 | Seven controlled profiles below, compact variants of primary documents | Isolate costs such as UTF-8 validation, escaping, number parsing and whitespace handling. |
+| P2 | Synthetic JIT experiments such as 8,000 rows with rotating keys, constant columns or uniform code arrays | Test a specific optimization and its fallback. Raise the priority when a representative workload shows the same pattern. |
+
+For a JSON DOM comparison with yyjson, show the seven P0 documents first.
+Also report the complete 14 checked-in cases. Keep derived variants and
+synthetic experiments separate to avoid counting a document multiple times.
+For each case divide median yyjson time by median HOSQ time, so a ratio above
+one favors HOSQ. Use the unweighted geometric mean of these ratios within
+each group and identify whether the JIT was enabled.
+
+### JSON write buffer placement
+
+Keep the fresh-output timings above as the API comparison. To check how much
+the allocator's choice of address affects the result, build the optional
+`json_write_layout` target in the configured benchmark build directory.
+
+```sh
+cmake --build build/bench --target json_write_layout
+build/bench/json_write_layout > layout.csv
+```
+
+The diagnostic prepares ordinary owning DOMs for `long-unicode` and
+`long-ascii`. HOSQ appends to a reserved string and yyjson uses a pool in
+the same storage. Both start writing at the same byte for each offset from
+a 16 KiB boundary. The input arenas and node layouts remain library-specific.
+The runner checks each output against that writer's fresh output outside
+timing. Each of four rounds reverses the previous traversal and writer order.
+
+Compare the median CPU time per write across all 32 samples per document
+and writer. Also inspect the median at each of the eight offsets to spot
+placement sensitivity. Keep these results separate from fresh writes.
+
+### Short stop codes
+
+For a diagnostic of string arrays, concatenate each route's `stops` array
+from [route-network](read/json/route-network/input.json) in input order.
+Keep duplicates. The 24 routes contain 204 references to 96 stops, starting
+with `["S000","S003","S006","S007","S010","S013","S016"]`. Two-space
+indentation and a trailing newline give 2,043 input bytes. A compact write
+from a prepared DOM produces 1,429 bytes. Time a fresh output buffer and
+its destruction. Also measure the full document because the original
+arrays contain only 3 to 14 codes each.
 
 ## Large JSON documents
 

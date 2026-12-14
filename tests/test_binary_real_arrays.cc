@@ -27,8 +27,8 @@ struct ScalarPath {
 template <class T, auto Encoder>
 struct Document {
   hosq::Field<"samples",
-              types::Array<Elem<scan::scalar | decode::number<T> | store::assign,
-                                Encoder>>>
+              types::Vector<Elem<
+                  scan::scalar | decode::number<T> | store::assign, Encoder>>>
       values;
 };
 

@@ -158,6 +158,47 @@ void exercise() {
         "allocation counter did not see the dynamic frames");
 }
 
+void test_static_dom() {
+  using Fixed = json::ZeroAllocReader<4>;
+  auto input = std::to_array(
+      R"({"ch\u0069ld":["a long string with a newline\nend",1.25]})");
+  auto replacement = std::to_array("[1,2,3,4]");
+  auto full = std::to_array("[1,2,3,4,5]");
+  auto malformed = std::to_array(R"({"key":"\uD800"})");
+  auto deep = std::to_array("[[[[[]]]]]");
+  std::string large = "[0";
+  for (int i = 1; i < 512; ++i) large += ",1";
+  large += "]";
+  check(count_allocations([&]() -> void {
+          StaticDom<5> doc;
+          check(!parse<Fixed>(doc, input.data(), input.size() - 1),
+                "static DOM read");
+          check(doc.view()["child"][0] == "a long string with a newline\nend",
+                "static DOM string");
+          check(parse<Fixed>(doc, full.data(), full.size() - 1).code ==
+                    ErrorCode::output_too_large,
+                "static DOM overflow");
+          check(doc.view()["child"][1] == 1.25, "lost previous value");
+          check(!parse<Fixed>(doc, replacement.data(), replacement.size() - 1),
+                "static DOM replacement");
+          doc.reset();
+          check(parse<Fixed>(doc, malformed.data(), malformed.size() - 1)
+                    .has_error(),
+                "static DOM invalid string");
+          check(parse<Fixed>(doc, deep.data(), deep.size() - 1).code ==
+                    ErrorCode::depth_limit_exceeded,
+                "static DOM depth limit");
+          StaticDom<512> short_by_one;
+          check(parse<Fixed>(short_by_one, large.data(), large.size()).code ==
+                    ErrorCode::output_too_large,
+                "integer run must not grow");
+          StaticDom<513> exact;
+          check(!parse<Fixed>(exact, large.data(), large.size()),
+                "integer run exact fit");
+        }) == 0,
+        "static DOM allocated");
+}
+
 void test_json() {
   using Fixed = json::ZeroAllocReader<8>;
   constexpr std::string_view valid = R"({"ch\u0069ld":{"number":7}})";
@@ -252,6 +293,7 @@ auto main() -> int {
              hosq::flexbuffers::ZeroAllocReader<1>, hosq::flexbuffers::Reader<8>,
              hosq::flexbuffers::Writer<>>();
     test_special_cbor();
+    test_static_dom();
     test_json();
   } catch (const std::exception& failure) {
     std::cerr << failure.what() << '\n';
