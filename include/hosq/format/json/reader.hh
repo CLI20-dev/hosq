@@ -5072,7 +5072,7 @@ struct DirectJsonDomParser {
       -> std::uint64_t {
     // Each adjacent group of four bytes contributes four disjoint bits.
     // Pack two such nibbles per byte to retain input order.
-    const auto pairs = [&](const char* p) {
+    const auto pairs = [&](const char* p) -> uint8x16_t {
       const auto bits = vreinterpretq_u8_u32(vdupq_n_u32(0x88442211));
       return vpaddq_u8(vandq_u8(match(p), bits), vandq_u8(match(p + 16), bits));
     };
@@ -5086,7 +5086,7 @@ struct DirectJsonDomParser {
   // only the regular scalar decoder can confirm the end of a field.
   static auto record_delimiters(const char* block) noexcept -> std::uint64_t {
 #if defined(__ARM_NEON) && defined(__AARCH64EL__)
-    const auto match = [](const char* p) {
+    const auto match = [](const char* p) -> uint8x16_t {
       const auto bytes = vld1q_u8(::hosq::detail::byte_data(p));
       return vorrq_u8(vceqq_u8(bytes, vdupq_n_u8(',')),
                       vceqq_u8(bytes, vdupq_n_u8('}')));
@@ -5978,7 +5978,7 @@ struct DirectJsonDomParser {
   // the string-map decoder. The decoder validates every candidate itself.
   static auto looks_like_string_map(const char* p) noexcept -> bool {
 #if defined(__ARM_NEON) && defined(__AARCH64EL__)
-    auto endings = [](const char* q) {
+    auto endings = [](const char* q) -> uint8x16_t {
       const auto previous = vld1q_u8(::hosq::detail::byte_data(q - 1));
       const auto current = vld1q_u8(::hosq::detail::byte_data(q));
       return vandq_u8(vceqq_u8(previous, vdupq_n_u8('"')),
@@ -6314,10 +6314,12 @@ struct DirectJsonDomParser {
     // A bit marks a quote, escape, control or non-ASCII byte. Limit the
     // pre-scan to small objects. The extra word zero-pads unaligned lookups.
     constexpr std::size_t kIndexLimit = 512;
-    std::uint64_t flags[kIndexLimit / 64 + 1];
+    // Only the scanned prefix and sentinel are read, both written below.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
+    std::array<std::uint64_t, kIndexLimit / 64 + 1> flags;
     const auto size = static_cast<std::size_t>(end - base);
     if (object && size >= 64 && size <= kIndexLimit && *base == '"') {
-      const auto scan = [](const char* p) {
+      const auto scan = [](const char* p) -> std::uint64_t {
         return mask64(p, ::hosq::detail::string_codec::scan_plain_block);
       };
       std::size_t i = 0;
@@ -6325,7 +6327,7 @@ struct DirectJsonDomParser {
       // Overlap the last load to stay within the unpadded source.
       if (size % 64) flags[i++] = scan(end - 64) >> (64 - size % 64);
       flags[i] = 0;
-      string_index = flags;
+      string_index = flags.data();
     }
 #endif
     char* cur = base;
@@ -6528,9 +6530,9 @@ struct DirectJsonDomParser {
                     offsetof(Node, next_sibling) == 4 &&
                     offsetof(Node, index) == 12);
       for (; i + 4 <= old.count; i += 4) {
-        std::uint32_t words[16];
-        std::memcpy(words, nodes + old.root + i, sizeof(words));
-        auto x = vld4q_u32(words);
+        std::array<std::uint32_t, 16> words{};
+        std::memcpy(words.data(), nodes + old.root + i, 4 * sizeof(Node));
+        auto x = vld4q_u32(words.data());
         auto kind = vandq_u32(x.val[0], vdupq_n_u32(255));
         auto str =
             vceqq_u32(kind, vdupq_n_u32(static_cast<unsigned>(DomKind::String)));
@@ -6545,8 +6547,8 @@ struct DirectJsonDomParser {
         x.val[1] = vaddq_u32(x.val[1],
                              vbicq_u32(vdupq_n_u32(node_delta),
                                        vceqq_u32(x.val[1], vdupq_n_u32(kNone))));
-        vst4q_u32(words, x);
-        std::memcpy(nodes + out + i, words, sizeof(words));
+        vst4q_u32(words.data(), x);
+        std::memcpy(nodes + out + i, words.data(), 4 * sizeof(Node));
       }
 #elif HOSQ_X86_AVX2_AVAILABLE
       if (::hosq::detail::cpu_supports_avx2())
@@ -6757,10 +6759,9 @@ struct DirectJsonDomParser {
         if (string_index) {
           const auto* body = cur + 1;
           const auto offset = static_cast<std::uint32_t>(body - arena_base);
-          std::uint64_t bits;
+          std::uint64_t bits{};
           std::memcpy(&bits,
-                      reinterpret_cast<const char*>(string_index) + offset / 8,
-                      8);
+                      ::hosq::detail::char_data(string_index) + offset / 8, 8);
           bits >>= offset % 8;
           const auto n = std::countr_zero(bits);
           if (bits && body[n] == '"') [[likely]] {

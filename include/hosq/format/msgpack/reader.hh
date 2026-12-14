@@ -2002,24 +2002,72 @@ auto DecodeDom<msgpack::Reader<N, StorageMode>>::capture(
     std::uint32_t last = ::hosq::detail::kDomNullIdx;
     if (!obj) {
       auto i = ::hosq::detail::append_number_run<0xcb, 0xce>(
-          data.nodes, p, end, static_cast<std::uint32_t>(count));
+          data.nodes, p, end, static_cast<std::uint32_t>(count),
+          [](unsigned char b, std::int64_t& value) -> bool {
+            // Positive and negative fixints carry their value in the tag.
+            if (b >= 128 && b < 224) return false;
+            value = b < 128 ? b : b - 256;
+            return true;
+          });
       if (i == count) last = static_cast<std::uint32_t>(data.nodes.size() - 1);
       for (; i < count; ++i) {
         last = static_cast<std::uint32_t>(data.nodes.size());
         if (!parse_val()) return false;
       }
     } else {
+      static constexpr auto specs =
+          []() -> std::array<::hosq::detail::ScalarTag, 256> {
+        std::array<::hosq::detail::ScalarTag, 256> map{};
+        auto integer = [&](unsigned b, int n) -> void {
+          map[b] = {.kind = DomKind::Int64,
+                    .aux = 0,
+                    .width = 1,
+                    .immediate = static_cast<std::int8_t>(n)};
+        };
+        for (unsigned i = 0; i < 128; ++i) integer(i, static_cast<int>(i));
+        for (unsigned i = 224; i < 256; ++i)
+          integer(i, static_cast<int>(i) - 256);
+        map[0xc0] = {
+            .kind = DomKind::Null, .aux = 0, .width = 1, .immediate = 0};
+        map[0xc2] = {
+            .kind = DomKind::Bool, .aux = 0, .width = 1, .immediate = 0};
+        map[0xc3] = {
+            .kind = DomKind::Bool, .aux = 1, .width = 1, .immediate = 0};
+        map[0xcb] = {
+            .kind = DomKind::Double, .aux = 0, .width = 9, .immediate = 0};
+        map[0xcc] = {
+            .kind = DomKind::Int64, .aux = 0, .width = 2, .immediate = 0};
+        map[0xcd] = {
+            .kind = DomKind::Int64, .aux = 0, .width = 3, .immediate = 0};
+        map[0xce] = {
+            .kind = DomKind::Int64, .aux = 0, .width = 5, .immediate = 0};
+        return map;
+      }();
       ::hosq::detail::DomKeySet keys;
       for (std::uint32_t i = 0; i < count; ++i) {
         const auto key = static_cast<std::uint32_t>(data.nodes.size());
         if (p >= end) return false;
-        if ((*p & 0xe0u) == 0xa0u) [[likely]] {
+        const auto len = static_cast<unsigned>(*p) - 0xa0;
+        if (::hosq::detail::short_ascii_key(p, end, len) &&
+            !data.wire.external.empty()) {
+          const auto off = ::hosq::detail::capture_slice(data, p + 1, len);
+          push_leaf(DomKind::String, 0, len, off);
+          p += len + 1;
+        } else if ((*p & 0xe0u) == 0xa0u) [[likely]] {
           if (!push_str(*p++ & 0x1fu)) return false;
         } else if (!parse_val()) {
           return false;
         }
         if (!keys.insert(data, key)) return false;
         last = static_cast<std::uint32_t>(data.nodes.size());
+        if (end - p >= 9) {
+          const auto tag = specs[*p];
+          if (tag.width) {
+            push_leaf(tag.kind, tag.aux, 0, tag.bits(p + 1));
+            p += tag.width;
+            continue;
+          }
+        }
         if (!parse_val()) return false;
       }
     }

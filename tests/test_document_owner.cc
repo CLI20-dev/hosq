@@ -100,6 +100,8 @@ TEST(DocumentOwner, StableDomViewsAndReservation) {
     old = doc.view();
     doc.assign("[42]");
     auto middle = std::move(doc);
+    // A moved-from document must report an empty view.
+    // NOLINTNEXTLINE(bugprone-use-after-move)
     EXPECT_TRUE(doc.view().empty());
     EXPECT_TRUE(middle.prepared());
     destination = std::move(middle);

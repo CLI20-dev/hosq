@@ -207,4 +207,43 @@ TEST(FormatDocument, ShortBinaryTextChecksBothEndsAndOverlap) {
   }
 }
 
+template <class R, class W, class ShallowWriter>
+void check_binary_runs() {
+  // Include both formats' inline integer limits, longer payloads, and
+  // short keys followed by high-bit tags. Resume at a nested container.
+  Document<> source, target;
+  source.assign(
+      R"({"a":-1,"bb":0,"ccc":true,"dddd":false,"eeeee":null,"ffffff":1.25,"ggggggg":255,"hhhhhhhh":65535,"z":4294967295,"雪":[23,-24,24,-25,127,-32,128,-33],"nested":[1,-1,[1.5,2.5],null],"text":["abc","abcd","abcde","abcdef","abcdefg","abcdefgh","abcdefghi"],"last":-1})");
+  ASSERT_FALSE(parse<json::Reader<>>(source));
+  std::string wire;
+  EXPECT_TRUE(dump<ShallowWriter>(*source, wire));
+  wire.clear();
+  ASSERT_FALSE(dump<W>(*source, wire));
+  target.assign(wire);
+  ASSERT_FALSE(parse<R>(target));
+  EXPECT_EQ(target.view(), source.view());
+  std::string out;
+  ASSERT_FALSE(dump<W>(*target, out));
+  EXPECT_EQ(out, wire);
+  for (std::size_t n = 0; n < wire.size(); ++n) {
+    target.assign(std::string_view(wire).substr(0, n));
+    EXPECT_TRUE(parse<R>(target)) << n;
+    EXPECT_FALSE(target);
+  }
+  auto start = wire.find("hhhhhhhh");
+  ASSERT_NE(start, std::string::npos);
+  for (std::size_t i = 0; i < 8; ++i) {
+    auto invalid = wire;
+    invalid[start + i] = static_cast<char>(0x80);
+    target.assign(invalid);
+    EXPECT_TRUE(parse<R>(target)) << i;
+    EXPECT_FALSE(target);
+  }
+}
+
+TEST(FormatDocument, BinaryRunsPreserveTypesBoundsAndSiblingOrder) {
+  check_binary_runs<cbor::Reader<>, cbor::Writer<>, cbor::Writer<1>>();
+  check_binary_runs<msgpack::Reader<>, msgpack::Writer<>, msgpack::Writer<1>>();
+}
+
 }  // namespace
