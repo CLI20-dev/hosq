@@ -8,18 +8,21 @@ import string
 import sys
 
 SHA256 = (
-    "e6c76bde633079bbdee993256945e270239bcf97757357d048d3ab0a4e66655d",
-    "3caae2fa0d49526bee5e38384151b975278478b64649376a60c905f8373de6e7",
-    "15e0f9c69de8dcd6ea654ca8bc69e80e7c0ccb34dbf0d294706d80798aea17f9",
-    "6ef7fc50ca3de5208bd0694e615e87b199d02b9f8942fcf28dbe1a95be6d29a0",
-    "f655ee4e3326d2ec39d8e3070ae08b53c43a26a8e09f7fed0236b7f5f3358f9c",
-    "3fdfcce810a2496ad57adcbfbfe5570fe2c3f3e0ced920a59fd421077d74066c",
-    "6cc954595a7dd66d416ed56d61aefb1e25837cfb94d3ed88c1fa9335e34757de",
+    "cdb49db3ef3c94e8aec4a976ddb9db4f1d6c44df8ed1366211ce645c78a352ce",
+    "8e4260641b366ca611814e1cf50c66cb8278e2ba385dd88c7881026ddc106363",
+    "40b2820494947102747cec13016e551bee840f91399f4aaf3d9ec9c8a7be1123",
+    "8caa8072ad3a69179f17d53007309fa63bc64fd1a9d09f52ed04656429348b32",
+    "7db0f4f13ec7365a614f4cb05615f3cb305f4502caf48f358233bd1543317608",
+    "73e1de8f3f1b9d0fcf2f38d28315d23dfa6bae7a93dd0722e63fe096ddb29b7b",
+    "2083cddba28611be7236c8934c8c2518f8b3635578dfb21503b483a36c6ff30a",
 )
 DEFAULT_SEEDS = len(SHA256)
 WORDS = "id name type parent version enabled count path label tags min max x y z".split()
-TEXT = ("café", "住所", "東京", "Δ", "العربية", "🌱", "서울", "e\u0301", "हिन्दी")
-ESCAPES = ('"', "\\", "\t", "\n", "\r\n", "\b", "\x03")
+# Preserve the token widths and RNG draws of the original mixed-text tree.
+# Plain ASCII isolates the nested shapes from escapes and multibyte text.
+LABELS = ("field", "column", "region", "xy", "attribute_name", "unit", "source",
+          "row", "document_reference")
+SYMBOLS = ("->", "::", "==", "..", "path", "[]", "offset")
 
 
 def tree(seed=0):
@@ -36,7 +39,7 @@ def tree(seed=0):
         name = token(rng.randint(1, 15))
         if mode < 6:
             return name
-        part = rng.choice((WORDS, WORDS, TEXT, ESCAPES))
+        part = rng.choice((WORDS, WORDS, LABELS, SYMBOLS))
         return rng.choice(part) + rng.choice(("_", "-", ".", "")) + name
 
     def leaf():
@@ -55,7 +58,7 @@ def tree(seed=0):
         if mode == 8:
             return token(rng.randrange(24))
         words = [token(rng.randint(1, 12)) for _ in range(rng.randint(2, 8))]
-        parts = (TEXT, ESCAPES, TEXT + ESCAPES)[mode - 9]
+        parts = (LABELS, SYMBOLS, LABELS + SYMBOLS)[mode - 9]
         for _ in range(rng.randint(1, 4)):
             words.insert(rng.randrange(len(words) + 1), rng.choice(parts))
         return " ".join(words)
@@ -77,6 +80,8 @@ def tree(seed=0):
     data = json.dumps(
         roots, ensure_ascii=False, allow_nan=False, separators=(",", ":")
     ).encode()
+    if not data.isascii() or b"\\" in data:
+        raise ValueError("tree strings must be plain ASCII without JSON escapes")
     if 0 <= seed < DEFAULT_SEEDS and hashlib.sha256(data).hexdigest() != SHA256[seed]:
         raise ValueError(f"unexpected irregular tree for seed {seed}")
     return data

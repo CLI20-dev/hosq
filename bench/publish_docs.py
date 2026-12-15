@@ -33,9 +33,9 @@ PROFILES = {
     "mixed-types": "Strings, booleans, integers, floats and short numeric arrays.",
     "sparse-short": "Mostly empty numeric arrays, with up to four short integers in the nonempty score arrays.",
     "long-mixed64": "Every eighth record contains 128–384 integers, including values near the signed 64-bit limits.",
-    "escaped-text": "Short strings combine UTF-8 text, quotation marks and backslashes.",
-    "long-ascii": "Each record contains a 4 KiB ASCII string.",
-    "long-escaped": "Each 4 KiB string contains a quote, backslash or newline every 77 bytes.",
+    "escaped-text": "512 distinct ASCII strings contain 49,649 characters that require JSON escapes.",
+    "long-ascii": "512 distinct 4 KiB ASCII logs need no JSON escaping.",
+    "long-escaped": "The same 4 KiB ASCII logs as long-ascii have a quote, backslash or newline substituted every 77 bytes.",
     "long-unicode": "Each record contains about 4 KiB of multilingual library notices, assembled from complete passages.",
 }
 GEOGRAPHIC = {
@@ -490,7 +490,7 @@ def json_dom_peers(report, seeds, reps):
 {group("Controlled profiles", PROFILES)}
 </tbody></table></div>
 <details class="utf8-format"><summary>Irregular tree · fresh DOM by seed</summary>
-<p>The <a href="{REPO}/blob/dev/bench/json_dom/irregular_tree.py">generator</a> varies branch sizes, key names, scripts, escapes and numeric ranges. The inputs reach up to 16 levels. Each row shows medians over {reps} repetitions on identical bytes. Ratios above 1× favor HOSQ. The simdjson ratio uses the unpadded API.</p>
+<p>The <a href="{REPO}/blob/dev/bench/json_dom/irregular_tree.py">generator</a> varies branch sizes, key names and numeric ranges across 16 levels. All keys and string values use printable ASCII without escapes. This separates nesting from the string work measured by <a href="escaped-text-read.html">escaped-text</a> and <a href="long-unicode-read.html">long-unicode</a>. Each row shows medians over {reps} repetitions on identical bytes. Ratios above 1× favor HOSQ. The simdjson ratio uses the unpadded API.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="Fresh irregular tree results by seed">
 <table class="input-study"><thead><tr><th scope="col">Seed</th><th scope="col">Bytes</th>
 <th scope="col">HOSQ µs</th><th scope="col">yyjson µs</th><th scope="col">simdjson<br>unpadded µs</th>
@@ -500,7 +500,7 @@ def json_dom_peers(report, seeds, reps):
 <p><strong>Reuse + copy.</strong> HOSQ resets and assigns its Document. simdjson copies into a reusable parser. The last column times simdjson with a reusable parser and an already padded string. It excludes input preparation and does not enter the ratios.</p>
 <p>The 14 shuffled inputs match the format suite by seed, size and fingerprint. This additional run supplies both JSON columns of the DOM read matrix. Individual workload pages retain their original multi-format run. Twitter keeps the <a href="https://github.com/simdjson/simdjson/blob/d809a72c15b21f1bea31da08134e5c7f66abf836/jsonexamples/twitter.json">original bytes</a>. Its median covers {seeds * reps} repetitions.</p>
 <p>Full reference JSON · Tree (seed 0) {reference_links("irregular-tree")} · Twitter {reference_links("twitter")}</p>
-<p><strong>Irregular tree.</strong> Each of the {seeds} seeds generates a different document. The tree row uses the geometric mean of the per-seed medians, so its ratios equal the geometric means of ratios on matching inputs. It counts once in the 15-case JSON DOM read mean. The standard 14 and P0 exclude it.</p>
+<p><strong>Irregular tree.</strong> Each of the {seeds} seeds generates a different document with plain ASCII keys and strings. The tree row uses the geometric mean of the per-seed medians, so its ratios equal the geometric means of ratios on matching inputs. It counts once in the 15-case JSON DOM read mean. The standard 14 and P0 exclude it.</p>
 <p class="matrix-note"><a href="data/json-dom-medians.csv" download>JSON times ↓</a> · <a href="data/json-fresh.csv" download>Fresh samples ↓</a> · <a href="data/json-reuse.csv" download>Reuse samples ↓</a> · <a href="{REPO}/blob/dev/bench/json_dom/README.md#matrix-comparison">Reproduce</a></p>'''
     return times, table
 
@@ -705,10 +705,10 @@ def example(case):
             text = record["name"]
             record["name"] = re.split(r"(?<=[.。।؟])\s*", text, maxsplit=1)[0]
             notes.append(f"Only the first sentence of the {len(text.encode()):,}-byte name is shown.")
-        elif len(record["name"]) > 128:
+        elif case != "escaped-text" and len(record["name"]) > 160:
             name = record["name"]
-            record["name"] = name[:40]
-            notes.append(f"The name is shortened to the first 40 characters of {len(name.encode()):,} bytes.")
+            record["name"] = name[:160]
+            notes.append(f"The name is shortened to the first 160 characters of {len(name.encode()):,} bytes.")
         if len(record["scores"]) > 8:
             scores = record["scores"]
             record["scores"] = scores[:8]
@@ -741,7 +741,15 @@ def result(case, op, rows, conditions, sizes):
         models["yyjson-typed"] = plain
     source_dir = "workloads" if schema else "cases"
     case_notes = ""
-    if case == "translation-map":
+    if case == "escaped-text":
+        case_notes = ("<p>Quotes, backslashes, line feeds, carriage returns, tabs, backspaces and "
+                      "form feeds account for 43.6% of the decoded name bytes. Each record has a "
+                      "different escape sequence. Binary formats store these characters directly.</p>")
+        if op == "write":
+            case_notes += ("<p>For documents with a name starting with a newline, the toml++ "
+                           "adapter disables multiline strings so the leading newline survives "
+                           "a round trip.</p>")
+    elif case == "translation-map":
         case_notes = "<p>Each dictionary key is a string. HOSQ stores key/value pairs in <code>hosq::MappingValue</code>, and the Glaze model uses <code>std::map&lt;std::string, std::string&gt;</code>. Read time includes constructing those containers.</p>"
     elif case == "station-window":
         case_notes = "<p>HOSQ exposes two integer spans and one double span. Glaze stores vectors. For CBOR, the Glaze writer exposes the same vector-backed data through a range that emits ordinary CBOR arrays.</p>"
