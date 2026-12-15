@@ -13,6 +13,7 @@
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/toml/reader.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace prefailed_decode_test {
 
@@ -242,7 +243,7 @@ TYPED_TEST(PrefailedDecode, EntryAggregatePreservesErrorAndStorage) {
 }
 
 TYPED_TEST(PrefailedDecode, TypedArrayPreservesErrorAndStorage) {
-  t::Vector<Observed> value;
+  cursor_test::List<Observed> value;
   check_prefailed<TypeParam>(value, Shape::array,
                              [](auto& item) -> auto& { return item.value(); });
 }

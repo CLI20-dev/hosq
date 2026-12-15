@@ -103,6 +103,23 @@ struct Cursor {
     return ok;
   }
 
+  // Besides long strings, a run of medium fields (text or numeric arrays)
+  // can amortize the reservation pass. Sample lengths only, never payload bytes.
+  // Keep small rows on the staging path to avoid the 32 KiB reserve overhead.
+  template <class Row>
+  static auto prefer_direct_batch(std::span<const Row> rows) noexcept -> bool {
+    if (rows.size() < 256) return record_encode::starts_with_long_text(rows);
+    for (const auto& row : rows.first(4)) {
+      if (std::apply(
+              [](const auto&... field) -> bool {
+                return ((field_bound(*field) >= 128) || ...);
+              },
+              ::hosq::detail::as_tuple(row)))
+        return true;
+    }
+    return false;
+  }
+
   template <class Row>
   [[gnu::noinline]] static auto try_append_rows_in_reserved_output(
       W& w, std::span<const Row> rows) -> bool {
@@ -208,20 +225,16 @@ struct Cursor {
     ((defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE)
     allow_direct =
         definite_header && !record_encode::rows_contain_output(w.output_, rows);
-#endif
-    if (!writer_error(w) && allow_direct &&
-        record_encode::starts_with_long_text(rows)) {
+    if (!writer_error(w) && allow_direct && prefer_direct_batch(rows)) {
       record_encode::reserve_record_hint<true>(w.output_, rows, 2);
-#if defined(__cpp_lib_string_resize_and_overwrite) && \
-    ((defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE)
       if (MaxDepth - w.depth_ >= 2 &&
           try_append_rows_in_reserved_output(w, rows)) {
         --w.depth_;
         (void)w.after_value();
         return;
       }
-#endif
     }
+#endif
     if (writer_error(w) ||
         !write_rows_with_fallback<MaxDepth>(w, rows, allow_direct)) {
       if (definite_header) restore_and_replay_array(w, rows, start);
@@ -306,6 +319,10 @@ struct Cursor {
         wire_integer::store_be(out, static_cast<std::uint16_t>(v.size()));
         out += 2;
       }
+      if constexpr (!W::options.check_utf8) {
+        std::ranges::copy(v, out);
+        return out + v.size();
+      }
       // The two bounded words cover the string completely. Reusing those
       // loads for both validation and emission avoids a second tiny copy.
       if (v.size() >= 8 && v.size() <= 16) {
@@ -363,7 +380,8 @@ struct Cursor {
       if (!(*f).has_value()) return true;
     constexpr auto key = F::key_literal.view();
     if constexpr (key.size() > (is_cbor ? 23 : 31) ||
-                  ::hosq::detail::invalid_utf8_offset(key) != key.size())
+                  (W::options.check_utf8 &&
+                   ::hosq::detail::invalid_utf8_offset(key) != key.size()))
       return false;
     if (static_cast<std::size_t>(end - out) < 1 + key.size() + 9) return false;
     *out++ = static_cast<char>((is_cbor ? 0x60 : 0xa0) + key.size());

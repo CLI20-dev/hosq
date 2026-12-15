@@ -70,6 +70,93 @@ void round_trip() {
   EXPECT_EQ(out, wire);
 }
 
+TEST(DocumentViews, BinarySpansAndPlainTextUseDocumentStorage) {
+  auto check = []<class Reader, class Writer>() -> void {
+    Payload src;
+    const std::string text(768, 'q');
+    const std::array<std::string_view, 2> labels = {"one", "two"};
+    const std::array<std::int64_t, 3> ids = {1, -2, 3};
+    *src.name = text;
+    *src.labels = labels;
+    *src.ids = ids;
+    std::string wire;
+    ASSERT_FALSE(dump<Writer>(src, wire));
+    auto offset = wire.find(text);
+    ASSERT_NE(offset, std::string::npos);
+    {
+      // The direct decoder must reuse the bound wire for plain strings.
+      detail::DocumentStorage storage;
+      storage.bind(wire);
+      Payload payload;
+      ASSERT_FALSE(
+          detail::Decoder<Reader>(storage).decode_document(payload, wire));
+      EXPECT_EQ(payload.name->data(), wire.data() + offset);
+      ASSERT_EQ(payload.labels->size(), 2u);
+      ASSERT_NE(wire.find("two"), std::string::npos);
+      EXPECT_EQ((*payload.labels)[1].data(), wire.data() + wire.find("two"));
+    }
+    Document<Payload> doc;
+    doc.assign(wire);
+    ASSERT_FALSE(parse<Reader>(doc));
+    ASSERT_EQ(doc->ids->size(), 3u);
+    auto moved = std::move(doc);
+    EXPECT_EQ((*moved->ids)[1], -2);
+    EXPECT_EQ(*moved->name, text);
+    moved.reset();
+    moved.assign(wire);
+    ASSERT_FALSE(parse<Reader>(moved));
+    wire.assign(wire.size(), '#');
+    EXPECT_EQ(*moved->name, text);
+    EXPECT_EQ((*moved->labels)[0], "one");
+    EXPECT_EQ((*moved->ids)[2], 3);
+  };
+  check.template operator()<msgpack::Reader<>, msgpack::Writer<>>();
+  check.template operator()<cbor::Reader<>, cbor::Writer<>>();
+}
+
+TEST(DocumentViews, BinaryArrayLengthsAndTruncation) {
+  auto check = []<class Reader, class Writer>() -> void {
+    std::array<std::int64_t, 257> numbers{};
+    for (std::size_t i = 0; i < numbers.size(); ++i)
+      numbers[i] = static_cast<std::int64_t>(i);
+    Document<Payload> doc;
+    for (std::size_t n : {0, 1, 15, 16, 64, 257}) {
+      Payload src;
+      *src.name = "plain";
+      *src.labels = {};
+      *src.ids = std::span(numbers).first(n);
+      std::string wire;
+      ASSERT_FALSE(dump<Writer>(src, wire));
+      doc.assign(wire);
+      ASSERT_FALSE(parse<Reader>(doc));
+      ASSERT_EQ(doc->ids->size(), n);
+      if (n) EXPECT_EQ(doc->ids->back(), static_cast<std::int64_t>(n - 1));
+      wire.pop_back();
+      doc.assign(wire);
+      EXPECT_TRUE(parse<Reader>(doc));
+      EXPECT_FALSE(doc);
+    }
+  };
+  check.template operator()<msgpack::Reader<>, msgpack::Writer<>>();
+  check.template operator()<cbor::Reader<>, cbor::Writer<>>();
+}
+
+TEST(DocumentViews, TomlReorderedPlainAndEscapedFields) {
+  Document<Payload> doc;
+  doc.assign(R"(ids = [1, 2]
+labels = ["first", "a\tb", "雪"]
+name = "x\ny"
+)");
+  ASSERT_FALSE(parse<toml::Reader<>>(doc));
+  EXPECT_EQ(*doc->name, "x\ny");
+  ASSERT_EQ(doc->labels->size(), 3u);
+  EXPECT_EQ((*doc->labels)[1], "a\tb");
+  EXPECT_EQ((*doc->labels)[2], "雪");
+  doc.assign("name = \"bad\xff\"\nlabels=[]\nids=[]\n");
+  EXPECT_TRUE(parse<toml::Reader<>>(doc));
+  EXPECT_FALSE(doc);
+}
+
 TEST(DocumentViews, Formats) {
   round_trip<R, json::Writer<>>();
   round_trip<json::SimpleReader, json::Writer<>>();
@@ -146,6 +233,337 @@ TEST(DocumentViews, NumericPrefixAndMalformedInput) {
   }
 }
 
+struct ViewOutput {
+  Field<"messages", t::Mapping<t::String, t::String>> messages;
+  Field<"samples", t::Array<t::Float64>> samples;
+};
+
+struct ChildView {
+  Field<"title", t::String> title;
+  Field<"counter", t::Uint64> counter;
+};
+
+struct NestedView {
+  Field<"flag", t::Bool> flag;
+  Field<"child", Elem<scan::object | decode::to<ChildView> | store::assign,
+                      encode::value>>
+      child;
+  Field<"names", t::Array<t::String>> names;
+};
+
+template <class Reader, class Strict, class Trusted, class Shallow>
+void check_nested_writer() {
+  NestedView input;
+  *input.flag = true;
+  *input.child->title = "snow 雪";
+  *input.child->counter = 4'294'967'296ULL;
+  std::array<std::string_view, 12> names{};
+  for (std::size_t size : {0, 7, 16, 24, 31, 32, 127, 974, 1024, 4040, 4096}) {
+    std::string storage(size, 'k');
+    storage += "\n\"雪!";
+    names.back() = std::string_view(storage).substr(0, storage.size() - 1);
+    for (std::size_t count : {0, 12}) {
+      *input.names = std::span<const std::string_view>(names).first(count);
+      std::string checked, trusted;
+      ASSERT_FALSE(dump<Strict>(input, checked));
+      ASSERT_FALSE(dump<Trusted>(input, trusted));
+      EXPECT_EQ(checked, trusted);
+      Document<NestedView> doc;
+      doc.assign(checked);
+      ASSERT_FALSE(parse<Reader>(doc));
+      EXPECT_EQ(*doc->child->counter, *input.child->counter);
+      EXPECT_EQ(*doc->child->title, *input.child->title);
+      ASSERT_EQ(doc->names->size(), count);
+      if (count) EXPECT_EQ(doc->names->back(), names.back());
+    }
+  }
+  names.back() = "\xED\xA0\x80";
+  std::string out;
+  auto err = dump<Strict>(input, out);
+  EXPECT_EQ(err.code, ErrorCode::invalid_utf8);
+  EXPECT_EQ(err.path,
+            (ErrorPath{PathSegment::field("names"), PathSegment::element(11)}));
+  names.back() = "";
+  EXPECT_EQ(dump<Shallow>(input, out).code, ErrorCode::depth_limit_exceeded);
+}
+
+TEST(DocumentViews, StagedWritersPreserveNestedFieldsAndReplayFailures) {
+  check_nested_writer<yaml::Reader<>, yaml::Writer<>,
+                      yaml::Writer<yaml::disable<yaml::check_utf8>>,
+                      yaml::Writer<1>>();
+  check_nested_writer<bson::Reader<>, bson::Writer<>,
+                      bson::Writer<bson::disable<bson::check_utf8>>,
+                      bson::Writer<1>>();
+  NestedView input;
+  *input.child->counter = UINT64_MAX;
+  std::string out;
+  const auto e = dump<bson::Writer<>>(input, out);
+  EXPECT_EQ(e.code, ErrorCode::out_of_range);
+  EXPECT_EQ(e.path, (ErrorPath{PathSegment::field("child"),
+                               PathSegment::field("counter")}));
+}
+
+TEST(DocumentViews, TrustedEscapingPreservesMixedRuns) {
+  struct Text {
+    Field<"text", t::String> text;
+  } input;
+
+  for (int n : {31, 32, 33, 63, 64, 65, 511, 512, 513, 4096}) {
+    std::string text(n, 'z');
+    for (int i = 0; i < n; i += 11) text[i] = static_cast<char>(i % 32);
+    text += "雪\\\"\n";
+    *input.text = text;
+    std::string checked, trusted;
+    ASSERT_FALSE(dump<json::Writer<>>(input, checked));
+    ASSERT_FALSE(
+        dump<json::Writer<json::disable<json::check_utf8>>>(input, trusted));
+    EXPECT_EQ(checked, trusted);
+    ASSERT_FALSE(dump<toml::Writer<>>(input, checked));
+    ASSERT_FALSE(
+        dump<toml::Writer<toml::disable<toml::check_utf8>>>(input, trusted));
+    EXPECT_EQ(checked, trusted);
+  }
+}
+
+struct WriterRow {
+  Field<"label", t::String> label;
+  Field<"points", t::Array<t::Int64>> points;
+};
+
+struct WriterRows {
+  Field<"rows",
+        t::Array<Elem<scan::object | decode::to<WriterRow> | store::assign,
+                      encode::value>>>
+      rows;
+};
+
+template <class Reader, class Strict, class Trusted>
+void check_row_views() {
+  const std::array<std::int64_t, 3> numbers{-1, 0, 1234567890123};
+  std::array<WriterRow, 33> rows{};
+  std::string backing(4096, 'x');
+  backing += "雪!";
+  *rows[0].label = std::string_view(backing).substr(1, backing.size() - 2);
+  *rows[3].points = numbers;
+  *rows[8].label = "abc";
+  WriterRows model;
+  *model.rows = rows;
+  for (unsigned n : {0, 15, 16, 31, 32, 63, 64, 65, 111, 112, 255, 256, 4095}) {
+    std::string text(n, 'a');
+    for (int i = 0; i < 32; ++i) text.push_back(static_cast<char>(i));
+    text += "\\\"\x7f雪";
+    text.append(96, '\\');
+    *rows[32].label = text;
+    std::string expected, actual;
+    ASSERT_FALSE(dump<Strict>(model, expected));
+    ASSERT_FALSE(dump<Trusted>(model, actual));
+    ASSERT_EQ(expected, actual);
+    Document<WriterRows> decoded;
+    decoded.assign(actual);
+    ASSERT_FALSE(parse<Reader>(decoded));
+    ASSERT_EQ(decoded->rows->size(), rows.size());
+    EXPECT_EQ(*decoded->rows->front().label, *rows.front().label);
+    EXPECT_EQ(*decoded->rows->back().label, text);
+    EXPECT_EQ((*decoded->rows)[3].points->back(), numbers.back());
+  }
+  *rows[32].label = "\xED\xA0\x80";
+  std::string out;
+  const auto error = dump<Strict>(model, out);
+  EXPECT_EQ(error.code, ErrorCode::invalid_utf8);
+  EXPECT_EQ(error.path,
+            (ErrorPath{PathSegment::field("rows"), PathSegment::element(32),
+                       PathSegment::field("label")}));
+}
+
+TEST(DocumentViews, WriterBatchesPreserveRecordViewsAndFailurePath) {
+  check_row_views<yaml::Reader<>, yaml::Writer<>,
+                  yaml::Writer<yaml::disable<yaml::check_utf8>>>();
+  check_row_views<bson::Reader<>, bson::Writer<>,
+                  bson::Writer<bson::disable<bson::check_utf8>>>();
+  check_row_views<json::Reader<>, json::Writer<>,
+                  json::Writer<json::disable<json::check_utf8>>>();
+}
+
+TEST(DocumentViews, TrustedJsonEscapesEachByteOfShortViews) {
+  struct Model {
+    Field<"text", t::String> text;
+  } input;
+
+  using Trusted = json::Writer<json::disable<json::check_utf8>>;
+  for (std::size_t size = 1; size <= 65; ++size) {
+    std::string backing(size + 2, 'x');
+    *input.text = std::string_view(backing).substr(1, size);
+    for (std::size_t i = 1; i <= size; ++i) {
+      for (char c : {'x', '"', '\\', '\n', '\0', '\x7f'}) {
+        backing[i] = c;
+        std::string checked, trusted;
+        ASSERT_FALSE(dump<json::Writer<>>(input, checked));
+        ASSERT_FALSE(dump<Trusted>(input, trusted));
+        ASSERT_EQ(checked, trusted) << size << " / " << i;
+      }
+      backing[i] = 'x';
+    }
+  }
+}
+
+TEST(DocumentViews, MappingWritesOnlyTheSelectedSlice) {
+  std::string key = "label!";
+  std::string value = "東京!";
+  ViewOutput input;
+  input.messages->emplace_back(std::string_view(key).substr(0, 5),
+                               std::string_view(value).substr(0, 6));
+  input.messages->emplace_back("empty", std::string_view{});
+  auto check = [&]<class Reader, class W>() -> void {
+    std::string out;
+    ASSERT_FALSE(dump<W>(input, out));
+    Document<ViewOutput> decoded;
+    decoded.assign(out);
+    ASSERT_FALSE(parse<Reader>(decoded));
+    const auto& pairs = decoded->messages->entries();
+    ASSERT_EQ(pairs.size(), 2u);
+    EXPECT_EQ(pairs.front().first, "label");
+    EXPECT_EQ(pairs.front().second, "東京");
+    EXPECT_TRUE(pairs.back().second.empty());
+  };
+  check.template operator()<yaml::Reader<>, yaml::Writer<>>();
+  check.template operator()<bson::Reader<>, bson::Writer<>>();
+}
+
+template <class Reader, class Writer>
+void check_view_output() {
+  ViewOutput input;
+  const std::array samples{1.25, -3.75};
+  *input.samples = samples;
+  input.messages->emplace_back("long-key", std::string_view{});
+  input.messages->emplace_back("snow", "雨\n\"");
+  std::string wire;
+  ASSERT_FALSE(dump<Writer>(input, wire));
+  Document<ViewOutput> copy;
+  copy.assign(wire);
+  ASSERT_FALSE(parse<Reader>(copy));
+  const auto& entries = copy->messages->entries();
+  ASSERT_EQ(entries.size(), 2u);
+  EXPECT_TRUE(entries[0].second.empty());
+  EXPECT_EQ(entries[1].second, "雨\n\"");
+  ASSERT_EQ(copy->samples->size(), 2u);
+  EXPECT_EQ((*copy->samples)[1], -3.75);
+  input.messages->emplace_back("another-key", "\xED\xA0\x80");
+  EXPECT_TRUE(dump<Writer>(input, wire));
+}
+
+template <class Strict, class Trusted>
+void check_writer_text_policy() {
+  static_assert(Strict::options.check_utf8 && !Trusted::options.check_utf8);
+  static_assert(Trusted::options.max_depth == 16);
+  for (int n : {0, 64, 4096}) {
+    std::string text(n, 'a');
+    text += "雪\n\\\"";
+    ViewOutput input;
+    input.messages->emplace_back("名前", text);
+    std::string a, b;
+    ASSERT_FALSE(dump<Strict>(input, a));
+    ASSERT_FALSE(dump<Trusted>(input, b));
+    EXPECT_EQ(a, b);
+    // Contract probe only. Never pass malformed text in trusted mode.
+    text[n] = static_cast<char>(0xff);
+    EXPECT_TRUE(dump<Strict>(input, a));
+    EXPECT_FALSE(dump<Trusted>(input, b));
+    EXPECT_NE(b.find(static_cast<char>(0xff)), std::string::npos);
+    ViewOutput key;
+    key.messages->emplace_back(std::string_view(text.data(), n + 1), "ok");
+    EXPECT_TRUE(dump<Strict>(key, a));
+    EXPECT_FALSE(dump<Trusted>(key, b));
+  }
+  // Exercise bulk string emission, including expansion next to SIMD boundaries.
+  for (int n : {7, 15, 16, 31, 32, 63, 64, 4095, 4096}) {
+    std::string text(n, 'x');
+    text += "雪\n\"\\\t";
+    text += static_cast<char>(0x7f);
+    const std::array<std::string_view, 3> labels{"", text, "é"};
+    Payload model;
+    *model.labels = labels;
+    *model.name = text;
+    std::string normal, trusted;
+    ASSERT_FALSE(dump<Strict>(model, normal));
+    ASSERT_FALSE(dump<Trusted>(model, trusted));
+    EXPECT_EQ(normal, trusted);
+    text[n] = static_cast<char>(0xff);
+    EXPECT_TRUE(dump<Strict>(model, normal));
+    EXPECT_FALSE(dump<Trusted>(model, trusted));
+  }
+}
+
+TEST(DocumentViews, WriterTextPolicyIsStaticAndOnlyAffectsValidation) {
+  check_writer_text_policy<
+      json::Writer<>,
+      json::Writer<json::max_depth<16> | json::disable<json::check_utf8>>>();
+  check_writer_text_policy<
+      toml::Writer<>,
+      toml::Writer<toml::max_depth<16> | toml::disable<toml::check_utf8>>>();
+  check_writer_text_policy<
+      yaml::Writer<>,
+      yaml::Writer<yaml::max_depth<16> | yaml::disable<yaml::check_utf8>>>();
+  check_writer_text_policy<
+      msgpack::Writer<>,
+      msgpack::Writer<msgpack::max_depth<16> |
+                      msgpack::disable<msgpack::check_utf8>>>();
+  check_writer_text_policy<
+      cbor::Writer<>,
+      cbor::Writer<cbor::max_depth<16> | cbor::disable<cbor::check_utf8>>>();
+  check_writer_text_policy<
+      bson::Writer<>,
+      bson::Writer<bson::max_depth<16> | bson::disable<bson::check_utf8>>>();
+  check_writer_text_policy<
+      flexbuffers::Writer<>,
+      flexbuffers::Writer<flexbuffers::max_depth<16> |
+                          flexbuffers::disable<flexbuffers::check_utf8>>>();
+
+  ViewOutput key;
+  key.messages->emplace_back(std::string_view("a\0b", 3), "ok");
+  std::string out;
+  EXPECT_TRUE(dump<bson::Writer<bson::disable<bson::check_utf8>>>(key, out));
+  EXPECT_TRUE(
+      dump<flexbuffers::Writer<flexbuffers::disable<flexbuffers::check_utf8>>>(
+          key, out));
+  using Limited = msgpack::Writer<msgpack::disable<msgpack::check_utf8>, 2>;
+  EXPECT_TRUE(dump<Limited>(key, out));
+}
+
+TEST(DocumentViews, WritersPreserveViewMappingsAndValidateContents) {
+  check_view_output<R, json::Writer<>>();
+  check_view_output<msgpack::Reader<>, msgpack::Writer<>>();
+  check_view_output<cbor::Reader<>, cbor::Writer<>>();
+  check_view_output<toml::Reader<>, toml::Writer<>>();
+}
+
+template <class Writer>
+void check_limited_span() {
+  struct Values {
+    Field<"n", t::Array<t::Int64>> n;
+  };
+
+  const std::array<std::int64_t, 32> items =
+      []() -> std::array<std::int64_t, 32> {
+    std::array<std::int64_t, 32> a{};
+    a.fill(INT64_MAX);
+    return a;
+  }();
+  Values input;
+  *input.n = items;
+  std::string out;
+  const auto e = dump<Writer>(input, out);
+  ASSERT_EQ(e.code, ErrorCode::output_too_large);
+  ASSERT_EQ(e.path.size(), 2u);
+  EXPECT_EQ(e.path[0].name, "n");
+  EXPECT_EQ(e.path[1].index, 4u);
+}
+
+TEST(DocumentViews, LimitedArrayWritesKeepFailingElementIndex) {
+  check_limited_span<bson::Writer<2, 64>>();
+  check_limited_span<msgpack::Writer<2, 48>>();
+  check_limited_span<cbor::Writer<2, 48>>();
+}
+
 TEST(DocumentViews, MappingAndPinnedInput) {
   using Map = t::Mapping<t::String, t::String>;
   Document<Map> doc;
@@ -183,8 +601,8 @@ TEST(DocumentViews, OptionalAndVariantRetainViewsAcrossFallback) {
   EXPECT_EQ((*labels)[1], "a\nb");
 }
 
-TEST(DocumentViews, ArraysCanOwnNontrivialElements) {
-  Document<t::Array<t::OwnedString>> doc;
+TEST(DocumentViews, ArrayViewsSurviveDocumentMove) {
+  Document<t::Array<t::String>> doc;
   std::string s(512, 'z');
   doc.assign("[\"" + s + R"(","ok"])");
   ASSERT_FALSE(parse<R>(doc));
@@ -373,6 +791,104 @@ TEST(DocumentViews, ReorderedSpanBlocksKeepEarlierRowsAlive) {
     ASSERT_EQ(row.samples->size(), 1u);
     EXPECT_EQ(row.samples->front(), i + 0.25);
   }
+}
+
+TEST(DocumentViews, TomlInlineRowsKeepScalarTypes) {
+  struct Row {
+    Field<"a", t::Float64> a;
+    Field<"b", t::Int64> b;
+    Field<"s", t::String> s;
+  };
+
+  using Item =
+      Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
+
+  struct Rows {
+    Field<"r", t::Array<Item>> r;
+  };
+
+  Document<Rows> doc;
+  doc.assign(R"(r=[{a=1.25,b=-9223372036854775808,s="x\n"}])");
+  ASSERT_FALSE(parse<toml::Reader<>>(doc));
+  ASSERT_EQ(doc->r->size(), 1u);
+  EXPECT_EQ(*doc->r->front().a, 1.25);
+  EXPECT_EQ(*doc->r->front().b, INT64_MIN);
+  EXPECT_EQ(*doc->r->front().s, "x\n");
+  doc.assign(R"(r=[{a=1,b=0,s="x"}])");
+  auto error = parse<toml::Reader<>>(doc);
+  EXPECT_EQ(error.code, ErrorCode::type_mismatch);
+  EXPECT_EQ(error.offset, 6u);
+  EXPECT_FALSE(doc);
+  for (auto input : {R"(r=[{a=1.0,b=9223372036854775808,s="x"}])",
+                     R"(r=[{a=1.0,b=0,b=1,s="x"}])"}) {
+    doc.assign(input);
+    EXPECT_TRUE(parse<toml::Reader<>>(doc));
+    EXPECT_FALSE(doc);
+  }
+}
+
+template <class Reader, class Writer>
+void array_boundaries() {
+  std::array<std::string_view, 17> labels;
+  labels.fill("x\n雪");
+  std::array<std::int64_t, 17> ids{};
+  for (int i = 0; i < 17; ++i) ids[i] = i % 2 ? -i : 92233720368LL + i;
+  for (unsigned n : {0u, 1u, 2u, 9u, 10u, 11u, 16u, 17u}) {
+    Payload src;
+    *src.name = "data";
+    *src.labels = {labels.data(), n};
+    *src.ids = {ids.data(), n};
+    std::string wire;
+    ASSERT_FALSE(dump<Writer>(src, wire));
+    Document<Payload> doc;
+    doc.assign(wire);
+    ASSERT_FALSE(parse<Reader>(doc)) << n;
+    auto moved = std::move(doc);
+    if constexpr (std::same_as<Reader, bson::Reader<>>) {
+      if (n) {
+        auto pos =
+            wire.find(std::string_view("\x02"
+                                       "0\0",
+                                       3));
+        ASSERT_NE(pos, std::string::npos);
+        wire[pos + 1] = '1';
+        Document<Payload> invalid;
+        invalid.assign(wire);
+        EXPECT_TRUE(parse<Reader>(invalid));
+        EXPECT_FALSE(invalid);
+      }
+    }
+    wire.assign(wire.size(), '!');
+    ASSERT_EQ(moved->labels->size(), n);
+    ASSERT_EQ(moved->ids->size(), n);
+    for (unsigned i = 0; i < n; ++i) {
+      EXPECT_EQ((*moved->ids)[i], ids[i]);
+      EXPECT_EQ((*moved->labels)[i], labels[i]);
+    }
+  }
+}
+
+TEST(DocumentViews, ShortArraysAndFallbackKeepDocumentStorage) {
+  array_boundaries<bson::Reader<>, bson::Writer<>>();
+  array_boundaries<yaml::Reader<>, yaml::Writer<>>();
+}
+
+TEST(DocumentViews, FrameCheckpointsSurviveStackGrowth) {
+  hosq::detail::GrowableFrames<unsigned> frames;
+  for (unsigned i = 0; i < 4; ++i) frames.push_back(i);
+  auto shallow = frames;
+  for (unsigned i = 4; i < 19; ++i) frames.push_back(i);
+  auto deep = frames;
+  frames.clear();
+  frames = shallow;
+  EXPECT_EQ(frames.back(), 3u);
+  frames = deep;
+  deep.back() = 77;
+  for (unsigned i = 19; i > 0; --i) {
+    EXPECT_EQ(frames.back(), i - 1);
+    frames.pop_back();
+  }
+  EXPECT_TRUE(frames.empty());
 }
 
 }  // namespace

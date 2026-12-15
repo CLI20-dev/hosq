@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <charconv>
@@ -9,11 +10,13 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "hosq/bytes_view.hh"
 #include "hosq/context.hh"
@@ -21,10 +24,12 @@
 #include "hosq/detail/conversion/temporal.hh"
 #include "hosq/detail/conversion/utf8.hh"
 #include "hosq/detail/conversion/wire_integer.hh"
+#include "hosq/detail/document_storage.hh"
 #include "hosq/detail/frame_stack.hh"
 #include "hosq/entry.hh"
 #include "hosq/error.hh"
 #include "hosq/format/bson/detail/array_index.hh"
+#include "hosq/format/detail/map_reader_option.hh"
 #include "hosq/frame_storage.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
@@ -45,11 +50,26 @@
 
 namespace hosq::bson {
 
+using ReaderOptions = ::hosq::detail::option::BinaryOptions;
+using ::hosq::detail::option::check_duplication;
+using ::hosq::detail::option::check_utf8;
+using ::hosq::detail::option::disable;
+using ::hosq::detail::option::enable;
+using ::hosq::detail::option::frames;
+using ::hosq::detail::option::max_depth;
+
+namespace reader_impl {
+
 /// Not thread-safe. Use a separate reader and state per thread.
-template <std::size_t MaxDepth = 64,
-          FrameStorage Storage = FrameStorage::dynamic>
-class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+class Reader
+    : public ReaderBase<Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>> {
  public:
+  static constexpr ReaderOptions options{.check_duplication = CheckKeys,
+                                         .max_depth = MaxDepth,
+                                         .frames = Storage,
+                                         .check_utf8 = CheckUtf8};
   static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
 
   using input_type = std::string_view;
@@ -68,7 +88,10 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
     }
   };
 
-  using Frames = ::hosq::detail::FrameStack<Frame, MaxDepth, Storage>;
+  using Frames =
+      std::conditional_t<Storage == FrameStorage::fixed,
+                         ::hosq::detail::FixedFrameStack<Frame, MaxDepth>,
+                         ::hosq::detail::GrowableFrames<Frame>>;
 
   struct state_type {
     ::hosq::detail::DocumentStorage* document_storage{};
@@ -110,6 +133,9 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
   [[nodiscard]] auto error(const state_type& s) const -> Error;
 
   auto next_token_impl(state_type& s) const -> bool;
+  template <Expect E>
+    requires(E == Expect::next_element_or_end)
+  HOSQ_ALWAYS_INLINE auto next_token_impl(state_type& s) const -> bool;
 
   auto read_semantic(const state_type& s, SemanticNumber& output) const -> bool;
 
@@ -164,6 +190,18 @@ class Reader : public ReaderBase<Reader<MaxDepth, Storage>> {
   static auto value(state_type& s, unsigned m, std::size_t limit) -> bool;
 };
 
+template <ReaderOptions Options = ReaderOptions{}>
+using SelectedReader = Reader<Options.max_depth, Options.frames,
+                              Options.check_duplication, Options.check_utf8>;
+
+}  // namespace reader_impl
+
+/// Enable check_duplication to reject repeated keys during DOM capture.
+template <auto Config = ReaderOptions{},
+          FrameStorage Storage = FrameStorage::dynamic>
+using Reader = reader_impl::SelectedReader<
+    ::hosq::detail::option::binary_options<Config, Storage>()>;
+
 template <std::size_t MaxDepth>
 using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
 
@@ -171,44 +209,55 @@ using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
 
 namespace hosq {
 
-template <std::size_t N, FrameStorage StorageMode>
-struct ReaderTraits<bson::Reader<N, StorageMode>> {
-  using direct_collect_reader = bson::Reader<N, StorageMode>;
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct ReaderTraits<
+    bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+  using direct_collect_reader =
+      bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
+  static constexpr bool check_dom_keys = CheckKeys;
   static constexpr Format format = Format::bson;
   static constexpr bool is_binary_format = true;
 };
 
 namespace ext {
 
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeNumber<bson::Reader<N, StorageMode>> {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct DecodeNumber<
+    bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
   template <class T, class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> T;
 };
 
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeBoolean<bson::Reader<N, StorageMode>> {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct DecodeBoolean<
+    bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> bool;
 };
 
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeStringView<bson::Reader<N, StorageMode>> {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct DecodeStringView<
+    bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const
       -> std::string_view;
 };
 
-template <std::size_t N, FrameStorage StorageMode>
-struct EntryInput<bson::Reader<N, StorageMode>> {
-  using Reader = bson::Reader<N, StorageMode>;
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct EntryInput<
+    bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+  using Reader = bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
   using State = typename Reader::state_type;
 
   template <class Value>
-  static HOSQ_ALWAYS_INLINE auto try_decode_local(Value& value, unsigned marker,
-                                                  const char*& p,
-                                                  const char* limit,
-                                                  std::size_t depth) -> bool;
+  static HOSQ_ALWAYS_INLINE auto try_decode_local(
+      Value& value, unsigned marker, const char*& p, const char* limit,
+      std::size_t depth, ::hosq::detail::DocumentStorage* storage) -> bool;
 
   template <bool SkipUnknown = true, class... Entries>
   auto decode_projection_members(
@@ -221,8 +270,10 @@ struct EntryInput<bson::Reader<N, StorageMode>> {
                               std::size_t* prefix = nullptr) const -> bool;
 };
 
-template <std::size_t N, FrameStorage StorageMode>
-struct DecodeDom<bson::Reader<N, StorageMode>> {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct DecodeDom<
+    bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
   template <class Context>
   auto operator()(Context& ctx, std::size_t max_depth) const -> Dom;
 };
@@ -239,32 +290,40 @@ static_assert(ReaderConcept<bson::Reader<>>);
 
 namespace hosq::detail {
 
-template <std::size_t N, FrameStorage StorageMode>
-struct ReaderErrorAccess<bson::Reader<N, StorageMode>> {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
+struct ReaderErrorAccess<
+    bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
   template <class State>
-  static auto get(const bson::Reader<N, StorageMode>&, const State& state)
-      -> ErrorState {
+  static auto get(
+      const bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>&,
+      const State& state) -> ErrorState {
     return {state.failure.code};
   }
 
   template <class State>
-  static void report(const bson::Reader<N, StorageMode>&, const State& state,
-                     ErrorInfo error) {
+  static void report(
+      const bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>&,
+      const State& state, ErrorInfo error) {
     if (state.failure.is_ok()) state.failure = error;
   }
 };
 
 }  // namespace hosq::detail
 
-namespace hosq::bson {
+namespace hosq::bson::reader_impl {
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::state_type::checkpoint() const -> Checkpoint {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::state_type::checkpoint()
+    const -> Checkpoint {
   return {pos, started, frames, token, scalar, binary_subtype, scalar_marker};
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-void Reader<MaxDepth, Storage>::state_type::rollback(Checkpoint c) {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::state_type::rollback(
+    Checkpoint c) {
   pos = c.pos;
   started = c.started;
   frames = std::move(c.frames);
@@ -274,43 +333,53 @@ void Reader<MaxDepth, Storage>::state_type::rollback(Checkpoint c) {
   scalar_marker = c.scalar_marker;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-void Reader<MaxDepth, Storage>::reset(state_type& s, input_type in) const {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::reset(
+    state_type& s, input_type in) const {
   s = {};
   s.input = in;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::current_token(const state_type& s) const
-    -> const Token& {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::current_token(
+    const state_type& s) const -> const Token& {
   return s.token;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::input(const state_type& s) const -> BytesView {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::input(
+    const state_type& s) const -> BytesView {
   return BytesView::from_string_view(s.input);
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-void Reader<MaxDepth, Storage>::report_error(const state_type& s,
-                                             Error e) const {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::report_error(
+    const state_type& s, Error e) const {
   if (s.failure.is_ok()) s.failure = e;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-void Reader<MaxDepth, Storage>::clear_error(const state_type& s) const noexcept {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::clear_error(
+    const state_type& s) const noexcept {
   s.failure = ::hosq::detail::ErrorInfo::ok();
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::error(const state_type& s) const -> Error {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::error(
+    const state_type& s) const -> Error {
   return static_cast<Error>(s.failure);
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
-                                              SemanticNumber& output) const
-    -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
+    const state_type& s, SemanticNumber& output) const -> bool {
   if (s.failure) return false;
   bool numeric = false;
   if (s.token.type == TokenType::Scalar &&
@@ -335,9 +404,10 @@ auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
   return numeric;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
-                                              bool& output) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
+    const state_type& s, bool& output) const -> bool {
   if (s.failure) return false;
   if (s.token.type == TokenType::Scalar &&
       s.token.context ==
@@ -352,9 +422,10 @@ auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
   return false;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
-                                              std::nullptr_t&) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
+    const state_type& s, std::nullptr_t&) const -> bool {
   if (s.failure) return false;
   if (s.token.type == TokenType::Scalar &&
       s.token.context ==
@@ -365,8 +436,9 @@ auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
   return false;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::read_string_source(
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_string_source(
     const state_type& s, std::string_view& output) const -> bool {
   output = {};
   if (s.failure) return false;
@@ -381,9 +453,10 @@ auto Reader<MaxDepth, Storage>::read_string_source(
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::read_string(const state_type& s,
-                                            std::string& output) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_string(
+    const state_type& s, std::string& output) const -> bool {
   output.clear();
   if (s.failure) return false;
   if (s.token.type != TokenType::Scalar ||
@@ -394,7 +467,8 @@ auto Reader<MaxDepth, Storage>::read_string(const state_type& s,
     return false;
   }
   const auto text = s.input.substr(s.token.offset, s.token.length);
-  const auto invalid = ::hosq::detail::invalid_utf8_offset(text);
+  const auto invalid =
+      CheckUtf8 ? ::hosq::detail::invalid_utf8_offset(text) : text.size();
   if (invalid != text.size()) {
     report_error_info(s, {ErrorCode::invalid_utf8, s.token.offset + invalid,
                           "invalid string UTF-8"});
@@ -404,9 +478,10 @@ auto Reader<MaxDepth, Storage>::read_string(const state_type& s,
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::read_bytes(const state_type& s,
-                                           BytesValue& output) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_bytes(
+    const state_type& s, BytesValue& output) const -> bool {
   output = {};
   if (s.failure) return false;
   if (s.token.type != TokenType::Scalar ||
@@ -424,60 +499,75 @@ auto Reader<MaxDepth, Storage>::read_bytes(const state_type& s,
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-void Reader<MaxDepth, Storage>::report_error_info(
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::report_error_info(
     const state_type& s, ::hosq::detail::ErrorInfo error) {
   if (s.failure.is_ok()) s.failure = error;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::fail(state_type& s, ErrorCode code,
-                                     std::string_view why) -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::fail(state_type& s,
+                                                           ErrorCode code,
+                                                           std::string_view why)
+    -> bool {
   if (s.failure.is_ok()) s.failure = ::hosq::detail::ErrorInfo{code, s.pos, why};
   s.token = {s.pos, 0, TokenType::Error, 0};
   return false;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::need(state_type& s, std::size_t count,
-                                     std::size_t limit) -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::need(state_type& s,
+                                                           std::size_t count,
+                                                           std::size_t limit)
+    -> bool {
   if (s.pos > limit || count > limit - s.pos)
     return fail(s, ErrorCode::unexpected_eof, "truncated value");
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::uint_bytes(state_type& s, unsigned n,
-                                           bool little) -> std::uint64_t {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::uint_bytes(state_type& s,
+                                                                 unsigned n,
+                                                                 bool little)
+    -> std::uint64_t {
   const char* p = s.input.data() + s.pos;
   s.pos += n;
   return ::hosq::detail::wire_integer::load(::hosq::detail::byte_data(p), n,
                                             little);
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-auto Reader<MaxDepth, Storage>::signed_bits(std::uint64_t bits, unsigned n)
-    -> std::int64_t {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::signed_bits(
+    std::uint64_t bits, unsigned n) -> std::int64_t {
   if (n < 8 && (bits & (std::uint64_t{1} << (n * 8 - 1))))
     bits |= ~std::uint64_t{0} << (n * 8);
   return std::bit_cast<std::int64_t>(bits);
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-void Reader<MaxDepth, Storage>::scalar_token(
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::scalar_token(
     state_type& s, std::size_t start, ::hosq::detail::NativeContext context) {
   s.token = {start, s.pos - start, TokenType::Scalar,
              static_cast<std::uint8_t>(context)};
 }
 
-}  // namespace hosq::bson
+}  // namespace hosq::bson::reader_impl
 
 namespace hosq::ext {
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class T, class Context>
-auto DecodeNumber<bson::Reader<N, StorageMode>>::operator()(
-    const ScalarView&, const Context& ctx) const -> T {
+auto DecodeNumber<bson::reader_impl::Reader<
+    N, StorageMode, CheckKeys, CheckUtf8>>::operator()(const ScalarView&,
+                                                       const Context& ctx) const
+    -> T {
   auto& s = ctx.reader_state();
   T out{};
   bool numeric = false;
@@ -519,10 +609,13 @@ auto DecodeNumber<bson::Reader<N, StorageMode>>::operator()(
   return out;
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class Context>
-auto DecodeBoolean<bson::Reader<N, StorageMode>>::operator()(
-    const ScalarView&, const Context& ctx) const -> bool {
+auto DecodeBoolean<bson::reader_impl::Reader<
+    N, StorageMode, CheckKeys, CheckUtf8>>::operator()(const ScalarView&,
+                                                       const Context& ctx) const
+    -> bool {
   auto& s = ctx.reader_state();
   if (s.token.context ==
       static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean))
@@ -533,10 +626,13 @@ auto DecodeBoolean<bson::Reader<N, StorageMode>>::operator()(
   return false;
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class Context>
-auto DecodeStringView<bson::Reader<N, StorageMode>>::operator()(
-    const ScalarView&, const Context& ctx) const -> std::string_view {
+auto DecodeStringView<bson::reader_impl::Reader<
+    N, StorageMode, CheckKeys, CheckUtf8>>::operator()(const ScalarView&,
+                                                       const Context& ctx) const
+    -> std::string_view {
   auto& s = ctx.reader_state();
   if (s.token.context ==
       static_cast<std::uint8_t>(::hosq::detail::NativeContext::string))
@@ -613,6 +709,46 @@ inline auto load_le64(const char* p) noexcept -> std::uint64_t {
          (static_cast<std::uint64_t>(load_le32(p + 4)) << 32);
 }
 
+// A run of ten adjacent 64-bit numbers changes only the final decimal
+// digit of its array index. Check tag, index and terminator together.
+// Stop before an incomplete group and let the ordinary decoder resume.
+inline auto append_number_groups(::hosq::detail::DomNodeVector& nodes,
+                                 const char*& p, const char* limit)
+    -> std::uint32_t {
+  using ::hosq::detail::DomNode;
+  if (p == limit) return 0;
+  const auto marker = static_cast<unsigned char>(*p);
+  if (marker != 0x01 && marker != 0x12) return 0;
+  const auto kind = marker == 0x01 ? DomKind::Double : DomKind::Int64;
+  std::uint32_t count = 0;
+  // One tag, up to six digits and the NUL must fit a single word.
+  while (count < 1'000'000) {
+    std::array<char, 8> header{};
+    header[0] = static_cast<char>(marker);
+    const auto digits =
+        std::to_chars(header.data() + 1, header.data() + 7, count);
+    const auto len = static_cast<unsigned>(digits.ptr - header.data()) + 1;
+    const std::size_t stride = len + 8;
+    if (std::cmp_less(limit - p, 10 * stride) ||
+        nodes.capacity() - nodes.size() < 10)
+      break;
+    const auto mask = ~std::uint64_t{0} >> (8 * (8 - len));
+    const auto first = load_le64(header.data());
+    const auto step = std::uint64_t{1} << (8 * (len - 2));
+    const auto base = static_cast<std::uint32_t>(nodes.size());
+    for (unsigned i = 0; i < 10; ++i) {
+      const auto* cur = p + i * stride;
+      if ((load_le64(cur) & mask) != first + i * step) return count;
+      nodes[base + i] =
+          DomNode::leaf(kind, 0, base + i + 1, 0, load_le64(cur + len));
+    }
+    nodes.set_size_unchecked(base + 10);
+    count += 10;
+    p += 10 * stride;
+  }
+  return count;
+}
+
 // For a fixed-width numeric BSON array both the byte stride and the
 // canonical index spelling are known in each decimal digit range.
 template <class T>
@@ -632,12 +768,16 @@ inline auto read_fixed_number_array(const char* p, const char* end,
   const std::size_t one = std::min(bytes, first) / (width + 3);
   const std::size_t two =
       bytes <= first ? 0 : (std::min(bytes, second) - first) / (width + 4);
-  const std::size_t three = bytes <= second ? 0 : (bytes - second) / (width + 5);
-  if (three > 900 ||
-      one * (width + 3) + two * (width + 4) + three * (width + 5) != bytes)
+  constexpr std::size_t third = second + 900 * (width + 5);
+  const std::size_t three =
+      bytes <= second ? 0 : (std::min(bytes, third) - second) / (width + 5);
+  const std::size_t four = bytes <= third ? 0 : (bytes - third) / (width + 6);
+  if (four > 9000 || one * (width + 3) + two * (width + 4) +
+                             three * (width + 5) + four * (width + 6) !=
+                         bytes)
     return false;
 
-  out.resize(one + two + three);
+  out.resize(one + two + three + four);
   const auto load_value = [](const char* v) -> T {
     if constexpr (sizeof(T) == 4)
       return std::bit_cast<T>(load_le32(v));
@@ -655,11 +795,31 @@ inline auto read_fixed_number_array(const char* p, const char* end,
     if (load_le32(p) != header) return false;
     out[i] = load_value(p + 4);
   }
-  for (std::size_t i = one + two; i < out.size(); ++i, p += width + 5) {
-    if (static_cast<unsigned char>(*p) != marker ||
-        load_le32(p + 1) != load_le32(array_index::kTable[i].text.data()))
+  for (std::size_t i = one + two; i < one + two + three; ++i, p += width + 5) {
+    if ((load_le64(p) & 0xffffffffffULL) !=
+        (static_cast<std::uint64_t>(marker) |
+         (static_cast<std::uint64_t>(
+              load_le32(array_index::kTable[i].text.data()))
+          << 8)))
       return false;
     out[i] = load_value(p + 5);
+  }
+  // Four-digit indices start at 1000. The high decimal pair and marker
+  // are constant for each group of 100. Preserve the terminating NUL check.
+  for (std::size_t start = 1000; start < out.size(); start += 100) {
+    const auto& high = array_index::kTable[start / 100].text;
+    const auto prefix =
+        static_cast<std::uint64_t>(marker) |
+        (static_cast<std::uint64_t>(load_le32(high.data()) & 0xffffu) << 8);
+    const auto count = std::min<std::size_t>(100, out.size() - start);
+    for (std::size_t j = 0; j < count; ++j, p += width + 6) {
+      const auto& low = array_index::kTable[100 + j].text;
+      const auto header =
+          prefix |
+          (static_cast<std::uint64_t>(load_le32(low.data()) >> 8) << 24);
+      if ((load_le64(p) & 0xffffffffffffULL) != header) return false;
+      out[start + j] = load_value(p + 6);
+    }
   }
   return true;
 }
@@ -700,6 +860,7 @@ inline auto read_small_int64_array(const char* p, const char* end,
   return true;
 }
 
+template <bool CheckUtf8>
 inline auto skip_scalar_local(unsigned marker, const char*& p,
                               const char* limit) noexcept -> bool {
   switch (marker) {
@@ -741,7 +902,8 @@ inline auto skip_scalar_local(unsigned marker, const char*& p,
       const char* body = p + 4;
       if (body[n - 1] != '\0') return false;
       const std::string_view text(body, n - 1);
-      if (::hosq::detail::invalid_utf8_offset(text) != text.size()) return false;
+      if (CheckUtf8 && ::hosq::detail::invalid_utf8_offset(text) != text.size())
+        return false;
       p = body + n;
       return true;
     }
@@ -752,11 +914,49 @@ inline auto skip_scalar_local(unsigned marker, const char*& p,
 
 }  // namespace hosq::bson::detail
 
-namespace hosq::bson {
+namespace hosq::bson::reader_impl {
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::next_token_impl(state_type& s) const
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+template <Expect E>
+  requires(E == Expect::next_element_or_end)
+HOSQ_ALWAYS_INLINE auto Reader<MaxDepth, Storage, CheckKeys,
+                               CheckUtf8>::next_token_impl(state_type& s) const
     -> bool {
+  // Match the canonical array key and document header before consuming
+  // anything. The general reader reports all errors at its usual positions.
+  if (!s.failure && !s.frames.empty() && s.frames.size() < MaxDepth) {
+    auto& parent = s.frames.back();
+    if (parent.end == TokenType::ArrayEnd && parent.key &&
+        s.pos < parent.limit - 1 && s.input[s.pos] == 0x03) {
+      const auto* base = s.input.data();
+      const auto* limit = base + parent.limit - 1;
+      const char* p = base + s.pos + 1;
+      if (detail::match_array_index(p, limit, parent.index) && limit - p >= 5) {
+        const auto len = detail::load_le32(p);
+        if (len >= 5 && len <= 0x7fffffff &&
+            std::cmp_less_equal(len, limit - p)) {
+          ++parent.index;
+          parent.marker = 3;
+          s.scalar = {};
+          s.scalar_marker = 3;
+          s.binary_subtype = 0;
+          const auto start = static_cast<std::size_t>(p - base);
+          s.pos = start + 4;
+          s.frames.push_back(Frame::bounded(TokenType::ObjectEnd, start + len));
+          s.token = {start, 4, TokenType::ObjectBegin, 0};
+          return true;
+        }
+      }
+    }
+  }
+  return next_token_impl(s);
+}
+
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::next_token_impl(
+    state_type& s) const -> bool {
   if (s.failure) return false;
   if (!s.started) {
     s.started = true;
@@ -808,10 +1008,10 @@ inline auto Reader<MaxDepth, Storage>::next_token_impl(state_type& s) const
   return value(s, marker, f.limit - 1);
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
-                                                     InstantValue& output) const
-    -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
+    const state_type& s, InstantValue& output) const -> bool {
   output = {};
   if (!semantic_payload(s, 0x09, 8)) return false;
   output = ::hosq::detail::instant_from_milliseconds(
@@ -819,8 +1019,9 @@ inline auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::read_semantic(
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
     const state_type& s, Decimal128Value& output) const -> bool {
   output = {};
   if (!semantic_payload(s, 0x13, output.bytes.size())) return false;
@@ -830,10 +1031,10 @@ inline auto Reader<MaxDepth, Storage>::read_semantic(
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
-                                                     ObjectIdValue& output) const
-    -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
+    const state_type& s, ObjectIdValue& output) const -> bool {
   output = {};
   if (!semantic_payload(s, 0x07, output.bytes.size())) return false;
   for (std::size_t i = 0; i < output.bytes.size(); ++i)
@@ -842,8 +1043,9 @@ inline auto Reader<MaxDepth, Storage>::read_semantic(const state_type& s,
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::read_semantic(
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
     const state_type& s, BsonTimestampValue& output) const -> bool {
   output = {};
   if (!semantic_payload(s, 0x11, 8)) return false;
@@ -852,11 +1054,10 @@ inline auto Reader<MaxDepth, Storage>::read_semantic(
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::semantic_payload(const state_type& s,
-                                                        unsigned marker,
-                                                        std::size_t width) const
-    -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::semantic_payload(
+    const state_type& s, unsigned marker, std::size_t width) const -> bool {
   if (s.failure) return false;
   if (s.token.type != TokenType::Scalar ||
       s.token.context !=
@@ -886,11 +1087,10 @@ inline auto Reader<MaxDepth, Storage>::semantic_payload(const state_type& s,
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::semantic_uint(const state_type& s,
-                                                     std::size_t offset,
-                                                     unsigned width)
-    -> std::uint64_t {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::semantic_uint(
+    const state_type& s, std::size_t offset, unsigned width) -> std::uint64_t {
   std::uint64_t result = 0;
   for (unsigned i = 0; i < width; ++i)
     result |= static_cast<std::uint64_t>(static_cast<unsigned char>(
@@ -899,9 +1099,10 @@ inline auto Reader<MaxDepth, Storage>::semantic_uint(const state_type& s,
   return result;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::cstring(state_type& s, std::size_t limit)
-    -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::cstring(
+    state_type& s, std::size_t limit) -> bool {
   const auto start = s.pos;
   if (start >= limit)
     return fail(s, ErrorCode::unexpected_eof, "unterminated BSON cstring");
@@ -912,14 +1113,15 @@ inline auto Reader<MaxDepth, Storage>::cstring(state_type& s, std::size_t limit)
   const auto len = static_cast<std::size_t>(nul - (s.input.data() + start));
   s.pos = start + len + 1;
   const auto text = s.input.substr(start, len);
-  if (::hosq::detail::invalid_utf8_offset(text) != text.size())
+  if (CheckUtf8 && ::hosq::detail::invalid_utf8_offset(text) != text.size())
     return fail(s, ErrorCode::invalid_utf8, "invalid BSON cstring UTF-8");
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::length(state_type& s, std::size_t limit,
-                                              std::uint64_t& n) -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::length(
+    state_type& s, std::size_t limit, std::uint64_t& n) -> bool {
   if (!need(s, 4, limit)) return false;
   n = uint_bytes(s, 4, true);
   if (n > 0x7fffffff)
@@ -927,9 +1129,10 @@ inline auto Reader<MaxDepth, Storage>::length(state_type& s, std::size_t limit,
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::document(state_type& s, bool array,
-                                                std::size_t limit) -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::document(
+    state_type& s, bool array, std::size_t limit) -> bool {
   const auto start = s.pos;
   std::uint64_t n = 0;
   if (!length(s, limit, n)) return false;
@@ -947,9 +1150,10 @@ inline auto Reader<MaxDepth, Storage>::document(state_type& s, bool array,
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage>
-inline auto Reader<MaxDepth, Storage>::value(state_type& s, unsigned m,
-                                             std::size_t limit) -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
+          bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::value(
+    state_type& s, unsigned m, std::size_t limit) -> bool {
   using C = ::hosq::detail::NativeContext;
   s.scalar = {};
   s.binary_subtype = 0;
@@ -972,7 +1176,7 @@ inline auto Reader<MaxDepth, Storage>::value(state_type& s, unsigned m,
     if (s.input[s.pos - 1] != '\0')
       return fail(s, ErrorCode::invalid_token, "missing BSON string terminator");
     const auto text = s.input.substr(offset, static_cast<std::size_t>(n - 1));
-    if (::hosq::detail::invalid_utf8_offset(text) != text.size())
+    if (CheckUtf8 && ::hosq::detail::invalid_utf8_offset(text) != text.size())
       return fail(s, ErrorCode::invalid_utf8, "invalid BSON string UTF-8");
     s.token = {offset, static_cast<std::size_t>(n - 1), TokenType::Scalar,
                static_cast<std::uint8_t>(context)};
@@ -1084,7 +1288,7 @@ inline auto Reader<MaxDepth, Storage>::value(state_type& s, unsigned m,
       s.pos += static_cast<std::size_t>(code_length);
       if (s.input[s.pos - 1] != '\0')
         return fail(s, ErrorCode::invalid_token, "missing BSON code terminator");
-      if (::hosq::detail::invalid_utf8_offset(text) != text.size())
+      if (CheckUtf8 && ::hosq::detail::invalid_utf8_offset(text) != text.size())
         return fail(s, ErrorCode::invalid_utf8, "invalid BSON code UTF-8");
       // Validate the scope with the same traversal and enclosing depth limit.
       // It remains an opaque scalar to application schemas and decode::skip.
@@ -1117,19 +1321,48 @@ inline auto Reader<MaxDepth, Storage>::value(state_type& s, unsigned m,
   }
 }
 
-}  // namespace hosq::bson
+}  // namespace hosq::bson::reader_impl
 
 namespace hosq::ext {
 
-template <std::size_t N, FrameStorage StorageMode>
+// BSON has a byte length, not an element count. Jump between embedded
+// document headers to reserve once. The decoder still validates every
+// element, including the index and the closing NUL.
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8, class Element>
+struct DecodeArraySizeHint<
+    bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>, Element> {
+  auto operator()(const typename bson::reader_impl::Reader<
+                  N, StorageMode, CheckKeys, CheckUtf8>::state_type& s) const
+      -> std::size_t {
+    if (s.failure || s.frames.empty() || s.token.type != TokenType::ArrayBegin ||
+        s.frames.back().end != TokenType::ArrayEnd ||
+        s.pos >= s.frames.back().limit)
+      return 0;
+    const auto* p = s.input.data() + s.pos;
+    const auto* limit = s.input.data() + s.frames.back().limit - 1;
+    std::size_t n = 0;
+    while (p < limit) {
+      if (*p++ != 3) return 0;
+      if (!bson::detail::match_array_index(p, limit, n) || limit - p < 5)
+        return 0;
+      auto len = bson::detail::load_le32(p);
+      if (len < 5 || std::cmp_greater(len, limit - p)) return 0;
+      p += len;
+      if (++n >= (std::size_t{1024} * 1024) / sizeof(Element)) return 0;
+    }
+    return n;
+  }
+};
+
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class Value>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<bson::Reader<N, StorageMode>>::try_decode_local(Value& value,
-                                                           unsigned marker,
-                                                           const char*& p,
-                                                           const char* limit,
-                                                           std::size_t depth)
-    -> bool {
+EntryInput<bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+    try_decode_local(Value& value, unsigned marker, const char*& p,
+                     const char* limit, std::size_t depth,
+                     ::hosq::detail::DocumentStorage* storage) -> bool {
   using Dec = typename Value::decoder_type;
   using Storage = typename Value::storage_type;
   auto read_int = [&](auto& out) -> bool {
@@ -1173,20 +1406,133 @@ EntryInput<bson::Reader<N, StorageMode>>::try_decode_local(Value& value,
     return true;
   };
 
-  if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
+  if constexpr (::hosq::detail::document_text<Dec>) {
+    std::string_view sv;
+    if (!storage || !read_str(sv) ||
+        (CheckUtf8 && !::hosq::detail::valid_binary_owned_utf8(sv)))
+      return false;
+    value.value() = sv;
+    p += 5 + sv.size();
+    return true;
+  } else if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
     std::string_view sv;
     if (!read_str(sv)) return false;
     if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once) {
-      if (!::hosq::detail::read_new_binary_owned_string(value.value(), sv))
+      if (!::hosq::detail::read_new_binary_owned_string<CheckUtf8>(value.value(),
+                                                                   sv))
         return false;
     } else {
-      if (::hosq::detail::invalid_utf8_offset(sv) != sv.size()) return false;
+      if (CheckUtf8 && ::hosq::detail::invalid_utf8_offset(sv) != sv.size())
+        return false;
       value.value().assign(sv.data(), sv.size());
     }
     p += 5 + sv.size();
     return true;
-  } else if constexpr (::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
-    using ArrayInfo = ::hosq::detail::TypedNumArrayPipelineInfo<Dec>;
+  } else if constexpr (!CheckKeys &&
+                       ::hosq::detail::binary_string_mapping<Dec>) {
+    // Keep duplicates in input order. Until every pair is valid, both
+    // the field and the reader stay at the original fallback point.
+    if (marker != 3 || depth >= N || limit - p < 5) return false;
+    const auto len = bson::detail::load_le32(p);
+    if (len < 5 || len > 0x7fffffffU || std::cmp_less(limit - p, len) ||
+        p[len - 1] != 0)
+      return false;
+    const char* cur = p + 4;
+    const char* stop = p + len - 1;
+    Storage entries;
+    while (cur < stop) {
+      if (*cur++ != 2) return false;
+      const auto* nul = static_cast<const char*>(
+          std::memchr(cur, 0, static_cast<std::size_t>(stop - cur)));
+      if (!nul || stop - nul < 5) return false;
+      const auto size = bson::detail::load_le32(nul + 1);
+      const auto* body = nul + 5;
+      if (!size || std::cmp_greater(size, stop - body) || body[size - 1] != 0)
+        return false;
+      // Reserve only once we have seen a complete element and more remain.
+      // BSON stores byte lengths, so this is a bounded growth hint only.
+      if (entries.empty() && body + size < stop)
+        entries.reserve(
+            std::bit_ceil(std::min<std::size_t>(64, (len - 5 + 31) / 32)));
+      auto& item = entries.emplace_back();
+      if (!::hosq::detail::read_new_binary_owned_string<CheckUtf8>(
+              item.first, {cur, static_cast<std::size_t>(nul - cur)}) ||
+          !::hosq::detail::read_new_binary_owned_string<CheckUtf8>(
+              item.second, {body, size - 1}))
+        return false;
+      cur = body + size;
+    }
+    p = stop + 1;
+    value.value() = std::move(entries);
+    return true;
+  } else if constexpr (::hosq::detail::DocumentArray<Dec>::text) {
+    if (!storage || marker != 0x04 || depth >= N || limit - p < 5) return false;
+    const auto len = bson::detail::load_le32(p);
+    if (len < 5 || len > 0x7fffffffU || std::cmp_less(limit - p, len) ||
+        p[len - 1] != 0)
+      return false;
+    const auto* cur = p + 4;
+    const auto* stop = p + len - 1;
+    // BSON carries a byte count. Collect short runs before reserving space.
+    std::array<std::string_view, 16> text;
+    std::size_t used = 0;
+    while (cur < stop) {
+      if (used == text.size() || *cur != 0x02) return false;
+      ++cur;
+      if (!bson::detail::match_array_index(cur, stop, used) || stop - cur < 4)
+        return false;
+      const auto n = bson::detail::load_le32(cur);
+      cur += 4;
+      if (!n || std::cmp_less(stop - cur, n) || cur[n - 1] != 0) return false;
+      std::string_view part(cur, n - 1);
+      if (CheckUtf8 && !::hosq::detail::valid_binary_owned_utf8(part))
+        return false;
+      text[used++] = part;
+      cur += n;
+    }
+    auto* dest = used ? storage->slots<std::string_view>(used) : nullptr;
+    if (used) std::uninitialized_copy_n(text.data(), used, dest);
+    value.value() = Storage(dest, used);
+    p = stop + 1;
+    return true;
+  } else if constexpr (::hosq::detail::BinaryStringArray<Dec>::value) {
+    if (marker != 0x04 || depth >= N || limit - p < 5) return false;
+    const auto doc_len = bson::detail::load_le32(p);
+    if (doc_len < 5 || doc_len > 0x7fffffffU ||
+        std::cmp_less(limit - p, doc_len) || p[doc_len - 1] != '\0')
+      return false;
+    const char* cur = p + 4;
+    const char* arr_end = p + doc_len - 1;
+    // Decode into unpublished storage. On any mismatch the original
+    // array token is still available to the diagnostic path.
+    std::vector<std::string> strings;
+    while (cur < arr_end) {
+      const auto type = *cur++;
+      if (type != 0x02 ||
+          !bson::detail::match_array_index(cur, arr_end, strings.size()) ||
+          arr_end - cur < 4)
+        return false;
+      const auto n = bson::detail::load_le32(cur);
+      cur += 4;
+      if (n == 0 || n > 0x7fffffffU || std::cmp_less(arr_end - cur, n) ||
+          cur[n - 1] != 0)
+        return false;
+      if (!::hosq::detail::read_new_binary_owned_string<CheckUtf8>(
+              strings.emplace_back(), {cur, n - 1}))
+        return false;
+      cur += n;
+    }
+    p = arr_end + 1;
+    value.value() = std::move(strings);
+    return true;
+  } else if constexpr (::hosq::detail::DocumentArray<Dec>::value ||
+                       ::hosq::detail::TypedNumArrayPipelineInfo<Dec>::value) {
+    constexpr bool view = ::hosq::detail::DocumentArray<Dec>::value;
+    if constexpr (view)
+      if (!storage) return false;
+    using ArrayInfo =
+        std::conditional_t<view, ::hosq::detail::DocumentArray<Dec>,
+                           ::hosq::detail::TypedNumArrayPipelineInfo<Dec>>;
     using ElemT = typename ArrayInfo::elem_type;
     constexpr bool is_float = ArrayInfo::floating;
     if (marker != 0x04 || depth >= N || limit - p < 5) return false;
@@ -1196,6 +1542,48 @@ EntryInput<bson::Reader<N, StorageMode>>::try_decode_local(Value& value,
       return false;
     const char* cur = p + 4;
     const char* arr_end = p + doc_len - 1;
+    // Single-digit indices and a fixed marker give a constant stride. Keep
+    // mixed int32/int64 arrays on the general path for range conversion.
+    if constexpr (view && (std::same_as<ElemT, double> ||
+                           std::same_as<ElemT, std::int64_t> ||
+                           std::same_as<ElemT, std::int32_t>)) {
+      if (cur == arr_end) {
+        value.value() = {};
+        p += doc_len;
+        return true;
+      }
+      const auto tag = static_cast<unsigned char>(*cur);
+      const auto width = tag == 0x10 ? 4u : 8u;
+      const auto stride = 3u + width;
+      const auto bytes = doc_len - 5;
+      if ((is_float ? tag == 1
+                    : tag == 0x10 || (sizeof(ElemT) == 8 && tag == 0x12)) &&
+          bytes <= 10 * stride && bytes % stride == 0) {
+        const auto n = bytes / stride;
+        // Only the validated prefix is copied.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
+        std::array<ElemT, 10> local;
+        auto q = cur;
+        for (unsigned i = 0; i < n; ++i, q += stride) {
+          if (static_cast<unsigned char>(q[0]) != tag ||
+              q[1] != static_cast<char>('0' + i) || q[2] != 0)
+            break;
+          if constexpr (is_float)
+            local[i] = std::bit_cast<double>(bson::detail::load_le64(q + 3));
+          else if (width == 4)
+            local[i] =
+                std::bit_cast<std::int32_t>(bson::detail::load_le32(q + 3));
+          else if constexpr (sizeof(ElemT) == 8)
+            local[i] =
+                std::bit_cast<std::int64_t>(bson::detail::load_le64(q + 3));
+        }
+        if (q == arr_end) {
+          value.value() = storage->copy<ElemT>({local.data(), n});
+          p += doc_len;
+          return true;
+        }
+      }
+    }
     std::vector<ElemT> vec;
     if constexpr ((is_float && std::same_as<ElemT, double>) ||
                   (!is_float && (std::same_as<ElemT, std::int32_t> ||
@@ -1243,7 +1631,10 @@ EntryInput<bson::Reader<N, StorageMode>>::try_decode_local(Value& value,
       }
     }
     if (cur != arr_end) return false;
-    value.value() = std::move(vec);
+    if constexpr (view)
+      value.value() = storage->keep(std::move(vec));
+    else
+      value.value() = std::move(vec);
     p += doc_len;
     return true;
   }
@@ -1270,7 +1661,8 @@ EntryInput<bson::Reader<N, StorageMode>>::try_decode_local(Value& value,
                                            decode::detail::StringViewImpl{},
                                            store::detail::AssignImpl{}>>) {
     std::string_view sv;
-    if (!read_str(sv) || ::hosq::detail::invalid_utf8_offset(sv) != sv.size())
+    if (!read_str(sv) ||
+        (CheckUtf8 && ::hosq::detail::invalid_utf8_offset(sv) != sv.size()))
       return false;
     p += 5 + sv.size();
     value.value() = sv;
@@ -1331,11 +1723,14 @@ EntryInput<bson::Reader<N, StorageMode>>::try_decode_local(Value& value,
   return false;
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <bool SkipUnknown, class... Entries>
-auto EntryInput<bson::Reader<N, StorageMode>>::decode_projection_members(
-    std::tuple<Entries&...>& entries, Reader& reader, State& s,
-    ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool {
+auto EntryInput<
+    bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+    decode_projection_members(
+        std::tuple<Entries&...>& entries, Reader& reader, State& s,
+        ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool {
   if (s.failure || s.frames.empty() ||
       s.frames.back().end != TokenType::ObjectEnd || !s.frames.back().key)
     return false;
@@ -1361,7 +1756,8 @@ auto EntryInput<bson::Reader<N, StorageMode>>::decode_projection_members(
           DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
       if constexpr (std::is_void_v<decltype(val.decode(std::declval<Ctx&>()))>) {
         const char* saved = p;
-        if (try_decode_local(val, marker, p, limit, s.frames.size())) {
+        if (try_decode_local(val, marker, p, limit, s.frames.size(),
+                             s.document_storage)) {
           seen.set(I);
           return;
         }
@@ -1419,12 +1815,13 @@ auto EntryInput<bson::Reader<N, StorageMode>>::decode_projection_members(
         return false;
       }
       const std::string_view ktext(p, static_cast<std::size_t>(nul - p));
-      if (::hosq::detail::invalid_utf8_offset(ktext) != ktext.size()) {
+      if (CheckUtf8 &&
+          ::hosq::detail::invalid_utf8_offset(ktext) != ktext.size()) {
         s.pos = static_cast<std::size_t>(elem_start - base);
         return false;
       }
       p = nul + 1;
-      if (!bson::detail::skip_scalar_local(marker, p, limit)) {
+      if (!bson::detail::skip_scalar_local<CheckUtf8>(marker, p, limit)) {
         s.pos = static_cast<std::size_t>(elem_start - base);
         return false;
       }
@@ -1443,11 +1840,14 @@ auto EntryInput<bson::Reader<N, StorageMode>>::decode_projection_members(
   return false;
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class... Entries, class Fallback>
-auto EntryInput<bson::Reader<N, StorageMode>>::decode_ordered_entries(
-    std::tuple<Entries&...>& entries, Reader&, State& s, Fallback& fallback,
-    std::size_t* prefix) const -> bool {
+auto EntryInput<
+    bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+    decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&, State& s,
+                           Fallback& fallback, std::size_t* prefix) const
+    -> bool {
   if (s.failure || s.frames.empty() ||
       s.frames.back().end != TokenType::ObjectEnd || !s.frames.back().key)
     return false;
@@ -1471,7 +1871,8 @@ auto EntryInput<bson::Reader<N, StorageMode>>::decode_ordered_entries(
               std::memcmp(p, RawEntry::key_literal.data(), key_zlen) == 0) {
             p += key_zlen;
             auto& val = ::hosq::detail::EntryAccess::value_elem(entry);
-            if (try_decode_local(val, marker, p, limit, depth)) {
+            if (try_decode_local(val, marker, p, limit, depth,
+                                 s.document_storage)) {
               if (prefix) ++*prefix;
               return true;
             }
@@ -1504,18 +1905,21 @@ auto EntryInput<bson::Reader<N, StorageMode>>::decode_ordered_entries(
   return false;
 }
 
-template <std::size_t N, FrameStorage StorageMode>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
+          bool CheckUtf8>
 template <class Context>
-auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
-    Context& ctx, std::size_t max_depth) const -> Dom {
+auto DecodeDom<bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+operator()(Context& ctx, std::size_t max_depth) const -> Dom {
   auto& reader = ctx.reader();
   auto& s = ctx.reader_state();
 
+  using Keys = ::hosq::detail::CaptureKeys<
+      bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>;
   auto fallback = [&]() -> Dom {
     ::hosq::detail::DomData data;
     std::string scratch;
-    if (!::hosq::detail::append_dom_value(data, reader, s, 0, max_depth,
-                                          scratch))
+    if (!::hosq::detail::append_dom_value<Keys>(data, reader, s, 0, max_depth,
+                                                scratch))
       return {};
     data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
     return ::hosq::detail::DomInternalAccess::make(std::move(data));
@@ -1568,7 +1972,11 @@ auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
 
     std::uint32_t count = 0;
     std::uint32_t last = ::hosq::detail::kDomNullIdx;
-    ::hosq::detail::DomKeySet keys;
+    Keys keys;
+    if (!obj && limit - p >= 110) {
+      count = bson::detail::append_number_groups(data.nodes, p, limit);
+      if (count) last = static_cast<std::uint32_t>(data.nodes.size() - 1);
+    }
 
     while (p < limit) {
       const unsigned marker = static_cast<unsigned char>(*p++);
@@ -1580,7 +1988,8 @@ auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
         const auto klen = static_cast<std::size_t>(nul - p);
         if (klen > std::numeric_limits<std::uint32_t>::max()) return false;
         const std::string_view ksv(p, klen);
-        if (!::hosq::detail::valid_binary_text(ksv)) return false;
+        if (CheckUtf8 && !::hosq::detail::valid_binary_owned_utf8(ksv))
+          return false;
         const auto key_idx = static_cast<std::uint32_t>(data.nodes.size());
         const auto koff = ::hosq::detail::capture_slice(data, p, klen);
         push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(klen), koff);
@@ -1607,7 +2016,8 @@ auto DecodeDom<bson::Reader<N, StorageMode>>::operator()(
           if (slen < 1 || limit - p < slen) return false;
           const auto n = static_cast<std::size_t>(slen - 1);
           if (p[n] != '\0') return false;
-          if (!::hosq::detail::valid_binary_text(std::string_view(p, n)))
+          if (CheckUtf8 &&
+              !::hosq::detail::valid_binary_owned_utf8(std::string_view(p, n)))
             return false;
           const auto off = ::hosq::detail::capture_slice(data, p, n);
           p += static_cast<std::size_t>(slen);

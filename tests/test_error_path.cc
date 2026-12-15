@@ -14,6 +14,7 @@
 #include "hosq/format/toml/reader.hh"
 #include "hosq/hosq.hh"
 #include "hosq/types.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -52,7 +53,9 @@ struct Leaf {
 };
 
 struct Root {
-  Entry<Key<"items">, t::Vector<t::Mapping<t::OwnedString, Object<Leaf>>>> items;
+  Entry<Key<"items">,
+        cursor_test::List<t::Mapping<cursor_test::Text, Object<Leaf>>>>
+      items;
 };
 
 using Value = Root;
@@ -143,7 +146,7 @@ TEST(ErrorPath, OriginalCustomReaderProtocolNeedsNoChanges) {
   };
 
   struct CustomRoot {
-    Entry<Key<"items">, t::Vector<Object<CustomLeaf>>> items;
+    Entry<Key<"items">, cursor_test::List<Object<CustomLeaf>>> items;
   } value;
 
   const auto error = hosq::detail::decode_into<CustomReader>(
@@ -257,7 +260,8 @@ void check_mapping_duplicate() {
 }
 
 TEST(ErrorPath, DuplicateEscapedMappingKeys) {
-  check_mapping_duplicate<json::CheckedReader<json::SimpleReader>>();
+  check_mapping_duplicate<
+      json::detail::DuplicateCheckingReader<json::SimpleReader>>();
   check_mapping_duplicate<json::Reader<json::enable<json::check_duplication>>>();
 }
 
@@ -268,7 +272,8 @@ void check_binary() {
   };
 
   struct WideRoot {
-    Entry<Key<"items">, t::Vector<t::Mapping<t::OwnedString, Object<WideLeaf>>>>
+    Entry<Key<"items">,
+          cursor_test::List<t::Mapping<cursor_test::Text, Object<WideLeaf>>>>
         items;
   };
 
@@ -299,7 +304,7 @@ TEST(ErrorPath, BinaryAndTomlReadersKeepLocations) {
 }
 
 TEST(ErrorPath, NonTextMappingKeysAreOrdinalsWithoutValues) {
-  t::Mapping<t::Int64, t::Vector<t::Int8>> value;
+  t::Mapping<t::Int64, cursor_test::List<t::Int8>> value;
   // {123456: [128]}: numeric key payload must not be copied into diagnostics.
   const std::string bytes("\x81\xce\x00\x01\xe2\x40\x91\xcc\x80", 9);
   auto error = hosq::detail::decode_into<msgpack::Reader<>>(value, bytes);
@@ -308,7 +313,7 @@ TEST(ErrorPath, NonTextMappingKeysAreOrdinalsWithoutValues) {
 }
 
 TEST(ErrorPath, CompoundMessagePackKeysUseInputOrdinals) {
-  t::Mapping<t::Vector<t::Int64>, t::Vector<t::Int8>> value;
+  t::Mapping<cursor_test::List<t::Int64>, cursor_test::List<t::Int8>> value;
   // {[1, 2]: [128]}: the key is a container, not a scalar token.
   const std::string bytes("\x81\x92\x01\x02\x91\xcc\x80", 7);
   const auto error = hosq::detail::decode_into<msgpack::Reader<>>(value, bytes);
@@ -359,21 +364,21 @@ template <class R>
 void check_legacy() {
   struct Legacy {
     t::Int8 first;
-    t::Vector<t::Int8> second;
+    cursor_test::List<t::Int8> second;
   } legacy;
 
   auto error = hosq::detail::decode_into<R>(legacy, "[1,[2,128]]");
   EXPECT_EQ(error.path, (ErrorPath{P::element(1), P::element(1)}));
 
   struct Named {
-    Entry<Key<"numbers">, t::Vector<t::Int8>> numbers;
+    Entry<Key<"numbers">, cursor_test::List<t::Int8>> numbers;
   } named;
 
   error = hosq::detail::decode_into<R>(named, R"({"numbers":[128]})");
   EXPECT_EQ(error.path, (ErrorPath{P::key("numbers"), P::element(0)}));
   using ToLeaf =
       Elem<scan::object | decode::to<Leaf> | store::assign, noop_encoder>;
-  t::Vector<ToLeaf> to;
+  cursor_test::List<ToLeaf> to;
   error = hosq::detail::decode_into<R>(to, R"([{"count":128}])");
   EXPECT_EQ(error.path, (ErrorPath{P::element(0), P::key("count")}));
 }
@@ -493,7 +498,7 @@ TEST(ErrorPath, EachInputOrdinalsDoNotDependOnExistingStorage) {
 }
 
 TEST(ErrorPath, EmptyTextKeyIsDistinctFromUnknownOrNonTextKey) {
-  t::Mapping<t::OwnedString, t::Int8> value;
+  t::Mapping<cursor_test::Text, t::Int8> value;
   const auto error =
       hosq::detail::decode_into<json::FastReader<>>(value, R"({"":128})");
   ASSERT_EQ(error.path.size(), 1U);
@@ -512,7 +517,7 @@ void check_unmatched() {
   EXPECT_EQ(error.code, EC::unknown_member);
   EXPECT_EQ(error.path, (ErrorPath{P::key("unknown", 1)}));
 
-  t::Mapping<t::OwnedString, t::Int8> dynamic;
+  t::Mapping<cursor_test::Text, t::Int8> dynamic;
 
   error = hosq::detail::decode_into<R>(dynamic, R"({"a":1,"b":128})");
   EXPECT_EQ(error.code, EC::out_of_range);
@@ -547,7 +552,7 @@ void check_array_syntax(E& value, std::string_view input) {
 template <class R>
 void check_array_boundaries() {
   constexpr auto number = scan::scalar | decode::detail::number<int>;
-  t::Vector<t::Int8> typed;
+  cursor_test::List<t::Int8> typed;
   Elem<scan::array | decode::detail::each<number | store::assign>, noop_encoder>
       each;
   Elem<scan::array | decode::detail::collect<number> | store::assign,
@@ -560,7 +565,7 @@ void check_array_boundaries() {
   }
 
   struct ArrayRecord {
-    Entry<Key<"items">, t::Vector<t::Int8>> items;
+    Entry<Key<"items">, cursor_test::List<t::Int8>> items;
   };
 
   ArrayRecord record;
@@ -579,7 +584,7 @@ TEST(ErrorPath, MalformedNextArraySlotKeepsIndexAndOriginalReaderFailure) {
 
 template <class R, class E>
 void check_matching_container(E&) {
-  t::Vector<t::Variant<E>> choices;
+  cursor_test::List<t::Variant<E>> choices;
 
   const auto error = hosq::detail::decode_into<R>(choices, R"([[1,"bad"]])");
   EXPECT_EQ(error.code, EC::invalid_number);
@@ -609,7 +614,7 @@ void check_matching_containers() {
                        construct<std::string> | decode::detail::json_unescape |
                        decode::detail::toml_unescape | validate::utf8;
   auto object = [&]<class E>(E&) -> auto {
-    t::Vector<t::Variant<E>> choices;
+    cursor_test::List<t::Variant<E>> choices;
     const auto error =
         hosq::detail::decode_into<R>(choices, R"([{"ok":1,"next":"bad"}])");
     EXPECT_EQ(error.code, EC::invalid_number);
@@ -647,7 +652,7 @@ void check_matching_containers() {
           store::assign,
       noop_encoder>;
 
-  t::Vector<t::Variant<Rejected, Accepted>> siblings;
+  cursor_test::List<t::Variant<Rejected, Accepted>> siblings;
 
   const auto error = hosq::detail::decode_into<R>(siblings, R"([[2],["bad"]])");
   EXPECT_EQ(error.code, EC::invalid_number);
@@ -709,9 +714,9 @@ template <class R>
 void check_callback_and_cursor() {
   struct Record {
     Entry<Key<"items">,
-          t::Vector<Elem<scan::scalar | decode::detail::number<int> |
-                             step<SourceFailure> | store::assign,
-                         noop_encoder>>>
+          cursor_test::List<Elem<scan::scalar | decode::detail::number<int> |
+                                     step<SourceFailure> | store::assign,
+                                 noop_encoder>>>
         items;
   } value;
 
@@ -821,7 +826,7 @@ using ConvertedKey =
              decode::detail::json_unescape | step<UppercaseKey> | store::assign,
          noop_encoder>;
 
-TEST(ErrorPath, CheckedReaderChecksWireNamesBeforeKeyTransformations) {
+TEST(ErrorPath, DuplicationOptionChecksWireNamesBeforeKeyTransformations) {
   using R = json::Reader<json::enable<json::check_duplication>>;
   t::Mapping<ConvertedKey, t::Int8> converted;
   ASSERT_FALSE(hosq::detail::decode_into<R>(converted, R"({"a":1,"A":2})"));
@@ -841,7 +846,7 @@ void check_source_keys() {
     Entry<Key<"abc">, t::Int8> abc;
   } record;
 
-  t::Mapping<t::OwnedString, t::Int8> mapping;
+  t::Mapping<cursor_test::Text, t::Int8> mapping;
   t::Mapping<ConvertedKey, t::Int8> converted;
   constexpr auto input = R"({"a\u0062c":128})";
   const auto expected = ErrorPath{P::key("abc")};

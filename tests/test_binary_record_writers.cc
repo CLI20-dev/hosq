@@ -4,6 +4,7 @@
 #include "hosq/format/msgpack/writer.hh"
 #include "hosq/hosq.hh"
 #include "hosq/types.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -14,10 +15,10 @@ void check_record_writer() {
   constexpr auto unlimited = std::numeric_limits<std::size_t>::max();
 
   struct Row {
-    hosq::Field<"s", types::OwnedString, types::alias<"old">> text;
+    hosq::Field<"s", cursor_test::Text, types::alias<"old">> text;
     hosq::Field<"flag", types::Bool> flag;
-    hosq::Field<"v", types::Vector<types::Float64>> samples;
-    hosq::Optional<"n", types::Vector<types::Int64>> numbers;
+    hosq::Field<"v", cursor_test::List<types::Float64>> samples;
+    hosq::Optional<"n", cursor_test::List<types::Int64>> numbers;
   };
 
   using Pipe = std::remove_cv_t<decltype(encode::value)>;
@@ -75,7 +76,7 @@ void check_record_writer() {
 
 TEST(BinaryRecordWriter, SmallTextValidatesEveryByteBeforePublishingTheRow) {
   struct Row {
-    hosq::Field<"s", types::OwnedString> text;
+    hosq::Field<"s", cursor_test::Text> text;
   };
   const auto check = []<class W>(const std::string& input) -> auto {
     std::vector<Row> rows(1);
@@ -117,7 +118,7 @@ TEST(BinaryRecordWriter, CborStagingAndDiagnostics) {
 
 TEST(BinaryRecordWriter, KnownArrayHeaderReplaysFailuresAtTheOriginalOffset) {
   struct Row {
-    hosq::Field<"text", types::OwnedString> text;
+    hosq::Field<"text", cursor_test::Text> text;
   };
 
   using Pipe = std::remove_cv_t<decltype(encode::value)>;
@@ -164,8 +165,8 @@ TEST(BinaryRecordWriter, KnownArrayHeaderReplaysFailuresAtTheOriginalOffset) {
 
 TEST(BinaryRecordWriter, LongTextWithTrailingFieldsMatchesScalarAndReplays) {
   struct Row {
-    hosq::Field<"text", types::OwnedString> text;
-    hosq::Field<"numbers", types::Vector<types::Int64>> numbers;
+    hosq::Field<"text", cursor_test::Text> text;
+    hosq::Field<"numbers", cursor_test::List<types::Int64>> numbers;
   };
 
   using Pipe = std::remove_cv_t<decltype(encode::value)>;
@@ -183,13 +184,14 @@ TEST(BinaryRecordWriter, LongTextWithTrailingFieldsMatchesScalarAndReplays) {
       if (!writer.error()) (void)writer.write({0, TokenType::End, 0});
       return std::pair{out, writer.error()};
     };
-    for (const auto n : {3071u, 3072u, 3968u, 4095u, 4096u, 8192u, 8193u}) {
-      std::vector<Row> rows(32);
+    for (const auto n :
+         {32u, 192u, 3071u, 3072u, 3968u, 4095u, 4096u, 8192u, 8193u}) {
+      std::vector<Row> rows(n < 256 ? 256 : 32);
       for (auto& row : rows) {
         std::string text(n, 'x');
         text.replace(15, 4, "\xf0\x90\x80\x80");
         *row.text = std::move(text);
-        *row.numbers = std::vector<std::int64_t>(26, INT64_MAX);
+        *row.numbers = std::vector<std::int64_t>(n == 192 ? 1 : 26, INT64_MAX);
       }
       for (const auto bad :
            {rows.size(), std::size_t{0}, rows.size() / 2, rows.size() - 1}) {
@@ -215,7 +217,7 @@ TEST(BinaryRecordWriter, LongTextWithTrailingFieldsMatchesScalarAndReplays) {
 
 TEST(BinaryRecordWriter, ColdReplayDoesNotReenterTheEnclosingOperation) {
   struct Row {
-    hosq::Field<"text", types::OwnedString> text;
+    hosq::Field<"text", cursor_test::Text> text;
   };
 
   using Pipe = std::remove_cv_t<decltype(encode::value)>;

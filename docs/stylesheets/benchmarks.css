@@ -35,6 +35,12 @@
 .download:hover, .report-links a:hover { text-decoration: underline; }
 .report-links { font-size: .87rem; margin-bottom: 1.3rem; }
 .report-links a { color: var(--accent); }
+.utf8-format { max-width: 54rem; margin-inline: auto; border-top: 1px solid var(--rule); padding-block: .6rem; }
+.utf8-format[open] summary { margin-bottom: .6rem; }
+.utf8-times { min-width: 32rem; white-space: nowrap; }
+.utf8-times tr > :not(:first-child) { text-align: right; }
+.utf8-times tbody tr:hover { background: var(--soft); }
+.utf8-times td:last-child { font-weight: 600; }
 .benchmark-index .conditions { max-width: none; margin: .6rem 0; }
 #controls { padding: 1.1rem 1.2rem; background: var(--soft); border: 1px solid var(--rule); border-radius: .65rem; }
 #controls legend { padding: 0; margin-bottom: .35rem; }
@@ -62,6 +68,7 @@
 .loss { color: var(--loss); background-color: var(--loss-tint); }
 .even { color: var(--muted); background-color: var(--soft); }
 #matrix { min-width: 57rem; table-layout: fixed; font-size: .87rem; }
+#matrix:has(th:nth-child(9)) { min-width: 63rem; }
 #matrix :is(td, th) { text-align: center; vertical-align: middle; padding: 0; }
 #matrix :is(td, th):not(:last-child) { border-right: 1px solid var(--rule); }
 #matrix :is(thead th, .aggregate > *) { padding: .5rem .25rem; }
@@ -97,6 +104,10 @@
 .bench-matrix tr th:first-child { position: sticky; left: 0; background: var(--paper); box-shadow: 1px 0 var(--rule); }
 .bench-matrix thead th:first-child { background: var(--soft); }
 .bench-matrix .fastest { color: var(--accent); }
+.benchmark-detail .dot.hosq-dom-write-trusted,
+.benchmark-detail .dot.hosq-dom-trusted { background: var(--teal, #208e85); border-radius: 0; }
+.benchmark-detail .dot.hosq-write-trusted,
+.benchmark-detail .dot.hosq-trusted { background: var(--accent); border-radius: 0; }
 .benchmark-detail .conditions { max-width: none; }
 @media (max-width: 56rem) {
   .benchmark-detail .shell:has(.bench-tree) { display: block; }
@@ -133,3 +144,10 @@
   .table-scroll { overflow: visible; }
   .summary-matrix, .benchmark-detail .bench-matrix { min-width: 0; font-size: .72rem; }
 }
+
+.benchmark-detail .dot.libbson-utf8 { background: var(--ink); border-radius: 0; }
+
+.json-peers tbody th[colspan] { text-align: left; background: var(--soft); }
+.json-peers tbody tr:target { outline: 2px solid var(--accent); outline-offset: -2px; }
+.json-peers tbody tr { scroll-margin-top: 10rem; }
+.json-peers :is(tbody td:last-child, thead tr + tr th:last-child) { border-left: 1px solid var(--rule); }

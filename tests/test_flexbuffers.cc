@@ -8,6 +8,7 @@
 #include "hosq/format/flexbuffers/reader.hh"
 #include "hosq/format/flexbuffers/writer.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -17,12 +18,12 @@ using namespace hosq;
 // match sorted key order while named fields accept any key order.
 struct FlexPayload {
   hosq::Field<"big", types::Uint64> big;
-  hosq::Field<"name", types::OwnedString> name;
+  hosq::Field<"name", cursor_test::Text> name;
   hosq::Field<"neg", types::Int64> neg;
   hosq::Field<"none", types::Null> none;
   hosq::Field<"ok", types::Bool> ok;
   hosq::Field<"ratio", types::Float64> ratio;
-  hosq::Field<"values", types::Vector<types::Int64>> values;
+  hosq::Field<"values", cursor_test::List<types::Int64>> values;
 };
 
 struct FlexRecord {
@@ -34,7 +35,7 @@ struct FlexRecord {
 };
 
 TEST(FlexBuffersWriter, RoundTripsStructuredRecordsAndUnsortedKeys) {
-  types::Vector<
+  cursor_test::List<
       Elem<scan::object | decode::to<FlexRecord> | store::assign, encode::value>>
       src;
   for (std::size_t i = 0; i < 16; ++i) {
@@ -55,7 +56,7 @@ TEST(FlexBuffersWriter, RoundTripsStructuredRecordsAndUnsortedKeys) {
   flexbuffers::Writer<> writer(out);
   ASSERT_FALSE(dump(src, writer));
 
-  types::Vector<
+  cursor_test::List<
       Elem<scan::object | decode::to<FlexRecord> | store::assign, encode::value>>
       dst;
   const auto err = hosq::detail::parse_value<flexbuffers::Reader<>>(dst, out);
@@ -111,7 +112,7 @@ TEST(FlexBuffersReader, ProjectionSkipsUnknownNestedInConstantTime) {
 
 TEST(FlexBuffersReader, VariableSignedArrayBulkAndMixedFallback) {
   struct Doc {
-    hosq::Field<"a", types::Vector<types::Int32>> a;
+    hosq::Field<"a", cursor_test::List<types::Int32>> a;
   };
 
   for (const auto low : {std::int32_t{-128}, std::int32_t{-32768},
@@ -147,11 +148,11 @@ TEST(FlexBuffersReader, VariableSignedArrayBulkAndMixedFallback) {
 
 TEST(FlexBuffersReader, ShortAndWideSignedArraysPreserveBounds) {
   struct I64 {
-    hosq::Field<"a", types::Vector<types::Int64>> a;
+    hosq::Field<"a", cursor_test::List<types::Int64>> a;
   };
 
   struct I32 {
-    hosq::Field<"a", types::Vector<types::Int32>> a;
+    hosq::Field<"a", cursor_test::List<types::Int32>> a;
   };
 
   using I = std::int64_t;
@@ -188,7 +189,7 @@ TEST(FlexBuffersReader, MixedIntegerTagsContinueAfterSignedQuartet) {
   ASSERT_TRUE(writer.write({0, TokenType::End, 0}).empty());
 
   struct Doc {
-    hosq::Field<"a", types::Vector<types::Int64>> a;
+    hosq::Field<"a", cursor_test::List<types::Int64>> a;
   } doc;
 
   ASSERT_FALSE(hosq::detail::parse_value<flexbuffers::Reader<>>(doc, raw));
@@ -240,12 +241,12 @@ TEST(FlexBuffersWriter, BinaryBlobRoundTrip) {
 
 TEST(FlexBuffersWriter, ReserveLongTypedRecordsPreservesWireAndErrors) {
   struct Row {
-    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"name", cursor_test::Text> name;
     hosq::Field<"id", types::Uint64> id;
-    hosq::Field<"values", types::Vector<types::Int64>> values;
+    hosq::Field<"values", cursor_test::List<types::Int64>> values;
   };
 
-  using Rows = types::Vector<
+  using Rows = cursor_test::List<
       Elem<scan::object | decode::to<Row> | store::assign, encode::value>>;
   constexpr auto kLimit = std::numeric_limits<std::size_t>::max() - 1;
   const auto encode = []<class W>(const Rows& src) -> auto {

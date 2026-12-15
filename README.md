@@ -60,8 +60,7 @@ int main() {
 
 `String` exposes decoded UTF-8 as `std::string_view` and `Array<E>` exposes
 `std::span<const E::storage_type>`. Keep the [document](docs/document.md)
-alive and avoid resetting or reparsing it while using these views. Use
-`OwnedString` and `Vector<E>` to retain their storage independently.
+alive and avoid resetting or reparsing it while using these views. Move the document to transfer the result, or copy the individual values you need.
 `Uint64` checks the integer category and range. It rejects
 `42.0` or `"42"` as an integer. Required fields hold their decoded value directly.
 
@@ -143,12 +142,13 @@ To collect an array of structures, compose the traversal directly:
 using Item = hosq::Elem<
     hosq::scan::object | hosq::decode::to<User> | hosq::store::assign,
     hosq::encode::value>;
-using Users = hosq::types::Vector<Item>;
+using Users = hosq::types::Array<Item>;
 ```
 
-Its storage is `std::vector<User>`. The nested `User` keeps the decoding and
-encoding rules of its existing schema; wrapping it does not select additional
-unknown-key, duplicate-key, missing-field, or omission policies.
+Parse into `hosq::Document<Users>`. The result exposes a
+`std::span<const User>` through `doc->value()`. Keep the document alive
+while using the span and any views inside its records. Each `User` retains
+its schema's decoding, encoding and field policies.
 
 ## Common types
 
@@ -165,14 +165,9 @@ representation and rejects values that its format cannot represent.
 | `Float<T = double>`, `Float32`, `Float64` | `T` must be `float` or `double`. Range and narrowing are checked. |
 | `Bool`, `Null` | `bool`, `std::nullptr_t`; strict scalar categories |
 | `String` | Document-backed `std::string_view`, with escapes resolved |
-| `OwnedString` | Owned `std::string`, with escapes resolved |
 | `Bytes` | Owned `BytesValue` payload and BSON binary subtype |
 | `Variant<A, B, ...>` | `std::variant` of the candidate storage types, tried in declaration order |
 | `Array<E>` | Document-backed `std::span<const E::storage_type>` |
-| `Vector<E>` | `std::vector<E::storage_type>` |
-| `Array<E, N>` | `std::array<E::storage_type, N>` requiring exactly N elements |
-| `Vector<E, t::reserve<N>>` | A vector that reserves at least N slots during decoding |
-| `Vector<E, t::inline_capacity<N>>` | A `hosq::SmallVector` with room for N inline elements |
 | `Dom` | An independent `hosq::Dom` subtree inside a typed schema |
 | `Mapping<K, V>` | `hosq::MappingValue<K::storage_type, V::storage_type>` with paired entries |
 | `Instant` | `InstantValue`: Unix seconds and a nonnegative nanosecond remainder |
@@ -183,25 +178,9 @@ representation and rejects values that its format cannot represent.
 | `BsonTimestamp` | `BsonTimestampValue`: logical timestamp seconds and increment, distinct from `Instant` |
 | `Extension` | `ExtensionValue`: signed MessagePack type tag and owned byte payload |
 
-Choose an extent only when length is part of the schema. For example, a
-position requires three coordinates, while samples can have any length.
-
-```cpp
-namespace t = hosq::types;
-
-struct Observation {
-  hosq::Field<"position", t::Array<t::Float64, 3>> position;
-  hosq::Field<"samples", t::Vector<t::Float64, t::inline_capacity<5>>> samples;
-  hosq::Field<"ids", t::Vector<t::Int64, t::reserve<16>>> ids;
-};
-```
-
-An integer extent accepts zero and reports `size_mismatch` for shorter or
-longer arrays. Both capacity options accept empty arrays and grow beyond N.
-Reservation takes place when reading an array, including an empty one.
-Inline slots increase the size of each record. Only overflow elements use a
-separate vector, so use indexing or iteration across the two storage regions.
-An element such as a string may allocate its own memory.
+`Array<E>` has one representation. Check the span length in your schema
+validation when a field requires an exact number of elements. Copying a
+record copies its views. Keep the document alive for nested views too.
 
 A document root can be a structure or an `Elem` such as `t::Array<t::Uint64>`.
 The same value types work in a field, at the root, and inside a container.
@@ -239,9 +218,9 @@ silently rounding it. NaN payload bits are not preserved. Decimal text is
 rounded to binary64 during parsing, so this is not an arbitrary precision
 decimal codec.
 
-Both `t::String` and `t::OwnedString` expose decoded UTF-8. The reader handles
+`t::String` exposes decoded UTF-8. The reader handles
 wire-specific escapes. `encode::value` escapes the stored content once for
-the destination format. Use `t::OwnedString` to retain text independently.
+the destination format. Copy a view to `std::string` to keep just that text.
 
 `t::Mapping<K, V>` keeps every pair supplied by the reader in input order,
 including repeated keys. Access the vector of pairs with `entries()`.
@@ -344,6 +323,30 @@ assert(error.code == hosq::ErrorCode::trailing_data);
 assert(!doc && !doc.prepared());
 ```
 
+### UTF-8 validation
+
+Readers check UTF-8 by default. If an upstream step already guarantees valid
+UTF-8 for every text key and value, you can disable the reader's encoding
+check at compile time. Use the same setting in the namespace of each format.
+
+```cpp
+namespace hc = hosq::cbor;
+using Trusted = hc::Reader<hc::disable<hc::check_utf8>>;
+using Unique = hc::Reader<hc::disable<hc::check_utf8> |
+                          hc::enable<hc::check_duplication>>;
+```
+
+JSON, TOML, YAML, MessagePack, CBOR, BSON and FlexBuffers all support
+`disable<check_utf8>`. CLI keeps the schema first, for example
+`hosq::cli::Reader<App, hosq::cli::disable<hosq::cli::check_utf8>>`.
+You can also set `ReaderOptions{.check_utf8 = false}`. The option applies to
+DOM capture and built-in typed text, including `String`.
+It leaves binary payloads opaque. It does not disable a pipeline's explicit
+`validate::utf8`, syntax checks, escape decoding, length checks, or duplicate
+key policies. Writer settings are independent. Keep validation enabled for
+untrusted input. With the check disabled, malformed text can reach your
+application and may be copied into output.
+
 ### Fixed-capacity Readers
 
 JSON, MessagePack, CBOR, BSON, and FlexBuffers provide
@@ -397,11 +400,24 @@ if (auto error = hosq::parse<hosq::json::Reader<>>(doc)) return 1;
 (*doc)["name"] = "Bob";
 ```
 
-JSON DOM parsing keeps repeated members in input order. Lookup returns the
-first match, and iteration and serialization include every member. Equality
-pairs repeated keys in occurrence order. Select JSON validation and JIT
-at compile time on the reader. The same document can be used with different
-readers, writers and formats.
+JSON, YAML, CBOR, MessagePack, BSON and FlexBuffers DOM readers keep repeated
+members in wire order by default. Lookup returns the first match and iteration
+includes every member. Equality pairs repeated keys in occurrence order.
+A writer may impose its own key constraints. TOML still rejects redefinitions.
+
+**Migration.** Enable `check_duplication` on the reader to reject repeated
+decoded keys within each captured map. For example, in YAML:
+
+```cpp
+namespace y = hosq::yaml;
+using StrictYaml = y::Reader<y::enable<y::check_duplication> | y::max_depth<64>>;
+auto error = hosq::parse<StrictYaml>(doc);
+```
+
+CBOR, MessagePack, BSON and FlexBuffers use the same syntax in their own
+namespaces. In these four formats and YAML, the option applies to DOM capture.
+Typed field policies and skipped maps are unaffected. JSON also checks skipped
+objects and supports combining the option with JIT settings.
 
 ```cpp
 using namespace hosq::json;
@@ -422,6 +438,7 @@ The JSON reader header includes [reader_option.hh](include/hosq/format/json/read
 
 | Reader setting | Default | Effect |
 | --- | --- | --- |
+| `disable<check_utf8>` | Validation on | Trust the input encoding while retaining JSON syntax and escape checks. |
 | `enable<check_duplication>` | Off | Reject duplicate decoded keys in each object, including skipped subtrees. |
 | `disable<jit>` | Allowed if built and supported | Turn off native specialization for this reader. |
 | `max_depth<N>` | 128 | Limit reader nesting. DOM capture also has a separate depth limit. |
@@ -532,7 +549,7 @@ namespace t = hosq::types;
 
 struct User {
   hosq::Field<"id", t::Uint64> id;
-  hosq::Field<"name", t::OwnedString> name;
+  hosq::Field<"name", t::String> name;
 };
 
 int main() {
@@ -580,7 +597,7 @@ For example, if the second string in a named array contains invalid UTF-8:
 
 ```cpp
 struct Batch {
-  hosq::Field<"labels", t::Vector<t::OwnedString>> labels;
+  hosq::Field<"labels", t::Array<t::String>> labels;
 };
 Batch batch;
 *batch.labels = {"ok", std::string(1, static_cast<char>(0xff))};
@@ -676,11 +693,8 @@ API as the JSON readers:
 For example, replace `json::Reader<>` in `parse` with
 `msgpack::Reader<>` to decode a MessagePack object into the same schema.
 The optional template argument limits container depth (default: 64).
-`t::OwnedString` and `t::Bytes` own their data. Borrowed `string_view` values require
-the input to stay alive and unchanged.
-`construct<std::string>` also provides owned string storage. As with the existing
-JSON readers, the legacy `decode::string_view` exposes raw input without
-resolving escapes; use `t::OwnedString` for owned semantic text.
+`t::Bytes` holds a binary payload. `t::String` exposes decoded text tied to
+the document. `decode::string_view` exposes a raw slice and can include escapes.
 
 MessagePack supports all integer widths, IEEE floats, booleans, nil, strings,
 arrays, maps (including non-string and container keys), binary payloads, and

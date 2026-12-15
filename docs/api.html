@@ -78,8 +78,42 @@
 <tr><th scope="row">BSON</th><td><code>hosq::bson::Reader&lt;&gt;</code></td><td><code>hosq::bson::Writer&lt;&gt;</code></td></tr>
 <tr><th scope="row">FlexBuffers</th><td><code>hosq::flexbuffers::Reader&lt;&gt;</code></td><td><code>hosq::flexbuffers::Writer&lt;&gt;</code></td></tr>
 </tbody></table></div>
-<p>Keep the document alive and avoid reparsing it while using its views. Choose <code>OwnedString</code> and <code>Vector</code> for independent storage.</p>
+<p>Keep the document alive and avoid reparsing it while using its views. To transfer the result, move the document. Copying the record alone leaves its views tied to the original storage.</p>
 <p>JSON, MessagePack, CBOR, BSON and FlexBuffers also offer <code>ZeroAllocReader&lt;Depth&gt;</code> for fixed reader frames. Exceeding the depth limit returns an error. Output storage and custom steps may still allocate. The <a href="dom.html#static-dom">fixed DOM overload</a> takes writable JSON input.</p>
+<h2 id="utf8">UTF-8 validation</h2>
+<p><strong>Readers validate UTF-8 by default.</strong> Keep the default for untrusted input. If an upstream step guarantees valid UTF-8 for every text key and value, select <code>disable&lt;check_utf8&gt;</code> when defining the reader. Invalid bytes can otherwise reach your application and its output.</p>
+<figure class="listing">
+<figcaption><span>Read a CBOR map with verified text</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;hosq/format/cbor/reader.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/hosq.hh&gt;</span>
+
+<span class="kw">namespace</span> hc = hosq::cbor;
+<span class="kw">using</span> <span class="type">Trusted</span> = hc::<span class="type">Reader</span>&lt;hc::<span class="fn">disable</span>&lt;hc::check_utf8&gt;&gt;;
+
+<span class="kw">struct</span> <span class="type">User</span> {
+  hosq::<span class="type">Field</span>&lt;<span class="str">"name"</span>, hosq::types::<span class="type">String</span>&gt; name;
+};
+
+<span class="kw">int</span> <span class="fn">main</span>() {
+  hosq::<span class="type">Document</span>&lt;<span class="type">User</span>&gt; doc;
+  doc.<span class="fn">assign</span>(<span class="str">"\xa1\x64" "name" "\x63" "Ada"</span>);
+  <span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;<span class="type">Trusted</span>&gt;(doc)) <span class="kw">return</span> <span class="num">1</span>;
+  <span class="kw">return</span> *doc-&gt;name == <span class="str">"Ada"</span> ? <span class="num">0</span> : <span class="num">2</span>;
+}
+</code></pre>
+</figure>
+<p>Use <code>hc::Reader&lt;&gt;</code> to validate the same input. The reader option applies to <code>Document&lt;Dom&gt;</code> and typed fields such as <code>String</code>. Binary payloads stay opaque.</p>
+<p>Use the namespace of any of the <a href="#formats">seven formats</a> above. For CLI, put the schema first, as in <code>hosq::cli::Reader&lt;App, hosq::cli::disable&lt;hosq::cli::check_utf8&gt;&gt;</code>.</p>
+<p>Syntax, lengths, escapes, explicit <code>validate::utf8</code> steps and the independent Writer policy stay unchanged. Duplicate checking is independent. For example, <code>hc::Reader&lt;hc::disable&lt;hc::check_utf8&gt; | hc::enable&lt;hc::check_duplication&gt;&gt;</code> still rejects repeated CBOR map keys during DOM capture.</p>
+<p><a href="benchmarks/index.html#utf8">Compare typed reads with validation on and off →</a></p>
+<h3 id="writer-utf8">Writing trusted text</h3>
+<p>Writers check external text by default. All seven formats support the same compile-time UTF-8 switch as their readers. Only disable checks when every key and string value is already valid, including text supplied by transformations.</p>
+<pre><code>namespace hc = hosq::cbor;
+using TrustedWriter = hc::Writer&lt;hc::disable&lt;hc::check_utf8&gt;&gt;;
+std::string bytes;
+auto error = hosq::dump&lt;TrustedWriter&gt;(value, bytes);</code></pre>
+<p>Choosing a reader does not change the writer. Escaping, framing, length limits, forbidden key characters and explicit validation steps still apply. Binary payloads remain opaque. A DOM can reuse text validated at construction. Writing a DOM is not a substitute for validating untrusted input.</p>
+<p><a href="benchmarks/index.html#writer-utf8">Compare writer settings →</a></p>
 <h2 id="fields">Fields and key lookup</h2>
 <figure class="listing"><figcaption><span>An account schema</span><span class="language">C++</span></figcaption>
 <pre tabindex="0"><code class="language-cpp"><span class="kw">namespace</span> t = hosq::types;
@@ -121,7 +155,6 @@ doc.<span class="fn">assign</span>(<span class="str">R"({"id":42.0})"</span>);
 <thead><tr><th scope="col">Schema type</th><th scope="col">Stored C++ type</th><th scope="col">Meaning</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>t::String</code></th><td><code>std::string_view</code></td><td>Document-backed decoded UTF-8. <a href="pipelines.html#validate">Add a custom check</a>.</td></tr>
-<tr><th scope="row"><code>t::OwnedString</code></th><td><code>std::string</code></td><td>Owned UTF-8 text with wire escapes resolved.</td></tr>
 <tr><th scope="row"><code>t::Bool</code></th><td><code>bool</code></td><td>A boolean value.</td></tr>
 <tr><th scope="row"><code>t::Null</code></th><td><code>std::nullptr_t</code></td><td>An explicit null value.</td></tr>
 <tr><th scope="row"><code>t::Bytes</code></th><td><code>hosq::BytesValue</code></td><td>Owned bytes and a BSON subtype. Subtype zero denotes generic binary data.</td></tr>
@@ -139,10 +172,6 @@ doc.<span class="fn">assign</span>(<span class="str">R"({"id":42.0})"</span>);
 <thead><tr><th scope="col">Schema type</th><th scope="col">Stored C++ type</th><th scope="col">Meaning</th></tr></thead>
 <tbody>
 <tr><th scope="row"><code>t::Array&lt;E&gt;</code></th><td><code>std::span&lt;const typename E::storage_type&gt;</code></td><td>Document-backed sequence.</td></tr>
-<tr><th scope="row"><code>t::Array&lt;E, N&gt;</code></th><td><code>std::array&lt;typename E::storage_type, N&gt;</code></td><td>Require exactly N elements.</td></tr>
-<tr><th scope="row"><code>t::Vector&lt;E, t::reserve&lt;N&gt;&gt;</code></th><td><code>std::vector&lt;typename E::storage_type&gt;</code></td><td>Reserve space for at least N elements. The length can vary.</td></tr>
-<tr><th scope="row"><code>t::Vector&lt;E, t::inline_capacity&lt;N&gt;&gt;</code></th><td><code>hosq::SmallVector&lt;typename E::storage_type, N&gt;</code></td><td>Store up to N elements inline and grow beyond that capacity.</td></tr>
-<tr><th scope="row"><code>t::Vector&lt;E&gt;</code></th><td><code>std::vector&lt;typename E::storage_type&gt;</code></td><td>Every input element must satisfy E.</td></tr>
 <tr><th scope="row"><code>t::Mapping&lt;K, V&gt;</code></th><td><code>hosq::MappingValue&lt;typename K::storage_type, typename V::storage_type&gt;</code></td><td>Ordered key/value pairs accessible with <code>entries()</code>. Equal keys retain separate entries. The reader and writer control supported key types and duplicate policies.</td></tr>
 <tr><th scope="row"><code>t::Variant&lt;A, B, ...&gt;</code></th><td><code>std::variant</code> of candidate storage types</td><td>Tries element or aggregate schemas in declaration order and stores the first match.</td></tr>
 </tbody>
@@ -168,6 +197,7 @@ doc.<span class="fn">assign</span>(<span class="str">R"({"id":42.0})"</span>);
         <li><a href="#lifetime">Document input and lifetime</a></li>
 <li><a href="#dom-storage">DOM storage and reuse</a></li>
 <li><a href="#formats">Readers and writers</a></li>
+<li><a href="#utf8">UTF-8 validation</a></li>
 <li><a href="#fields">Fields and key lookup</a></li>
 <li><a href="#errors">Locate a decode error</a></li>
 <li><a href="#scalars">Scalar types</a></li>
