@@ -99,7 +99,7 @@ TEST(TypeContainers, NumericRecordRowsCommitOnlyCompleteArrays) {
     text += i % 2 ? R"({"pair":[-123,456],"scores":[7,8,9],"samples":[-0.25]})"
                   : R"({"samples":[],"scores":[],"pair":[0,-7654321]})";
   }
-  auto check = [&]<class R>() {
+  auto check = [&]<class R>() -> void {
     hosq::Document<Rows> rows;
     rows.assign(text + "]");
     ASSERT_FALSE(parse<R>(rows));

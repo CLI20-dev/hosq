@@ -78,11 +78,15 @@ class FixedFrameStack {
 
 // Dynamic frames keep a shallow prefix inline. Growth relocates all live
 // frames together so accessing the current frame never tests the depth.
+// Moving must retain the copy semantics below: data_ may point into local_.
 template <class Frame>
+// NOLINTNEXTLINE(cppcoreguidelines-special-member-functions)
 class GrowableFrames {
   static_assert(std::is_trivially_copyable_v<Frame>);
   static constexpr std::size_t initial = 4;
   std::array<Frame, initial> local_{};
+  // The dynamically sized allocation uses the array deleter.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
   std::unique_ptr<Frame[]> heap_;
   Frame* data_ = local_.data();
   std::size_t size_ = 0, capacity_ = initial;
@@ -101,9 +105,9 @@ class GrowableFrames {
     return *this;
   }
 
-  auto size() const noexcept -> std::size_t { return size_; }
+  [[nodiscard]] auto size() const noexcept -> std::size_t { return size_; }
 
-  auto empty() const noexcept -> bool { return size_ == 0; }
+  [[nodiscard]] auto empty() const noexcept -> bool { return size_ == 0; }
 
   auto operator[](std::size_t index) const noexcept -> const Frame& {
     assert(index < size_);
@@ -115,13 +119,14 @@ class GrowableFrames {
     return data_[size_ - 1];
   }
 
-  auto back() const noexcept -> const Frame& {
+  [[nodiscard]] auto back() const noexcept -> const Frame& {
     assert(!empty());
     return data_[size_ - 1];
   }
 
   void reserve(std::size_t n) {
     if (n <= capacity_) return;
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
     auto next = std::make_unique<Frame[]>(n);
     std::copy_n(data_, size_, next.get());
     heap_ = std::move(next);

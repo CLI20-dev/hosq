@@ -1458,7 +1458,7 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
     if (!msgpack::detail::read_array_length(cur, end, len)) return false;
     // Bound speculative allocation. Publish the slice only after the entire
     // array passes validation, leaving diagnostics to the normal reader.
-    if (len > (1024u * 1024u) / sizeof(T)) return false;
+    if (len > (std::size_t{1024} * 1024) / sizeof(T)) return false;
     T* out = len ? storage->slots<T>(len) : nullptr;
     for (std::size_t i = 0; i < len; ++i) {
       T item;

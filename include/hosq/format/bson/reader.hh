@@ -1477,8 +1477,9 @@ EntryInput<bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
     std::array<std::string_view, 16> text;
     std::size_t used = 0;
     while (cur < stop) {
-      if (used == text.size() || *cur++ != 0x02 ||
-          !bson::detail::match_array_index(cur, stop, used) || stop - cur < 4)
+      if (used == text.size() || *cur != 0x02) return false;
+      ++cur;
+      if (!bson::detail::match_array_index(cur, stop, used) || stop - cur < 4)
         return false;
       const auto n = bson::detail::load_le32(cur);
       cur += 4;
@@ -1559,7 +1560,9 @@ EntryInput<bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
                     : tag == 0x10 || (sizeof(ElemT) == 8 && tag == 0x12)) &&
           bytes <= 10 * stride && bytes % stride == 0) {
         const auto n = bytes / stride;
-        ElemT local[10];
+        // Only the validated prefix is copied.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
+        std::array<ElemT, 10> local;
         auto q = cur;
         for (unsigned i = 0; i < n; ++i, q += stride) {
           if (static_cast<unsigned char>(q[0]) != tag ||
@@ -1575,7 +1578,7 @@ EntryInput<bson::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
                 std::bit_cast<std::int64_t>(bson::detail::load_le64(q + 3));
         }
         if (q == arr_end) {
-          value.value() = storage->copy<ElemT>({local, n});
+          value.value() = storage->copy<ElemT>({local.data(), n});
           p += doc_len;
           return true;
         }
