@@ -3662,6 +3662,19 @@ inline auto inspect_escape(const char* p, const char* end,
       ++saved;
       return next;
     case 'u': {
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+      // ASCII escapes remove five bytes. Validate the final hex digit
+      // without constructing a code point or inspecting surrogate ranges.
+      if (end - next >= 4 && next[0] == '0' && next[1] == '0' &&
+          (static_cast<unsigned char>(next[2]) & 0xf8U) == '0') {
+        const auto last = static_cast<unsigned char>(next[3]);
+        if ((last < '0' || last > '9') &&
+            ((last | 32U) < 'a' || (last | 32U) > 'f'))
+          return nullptr;
+        saved += 5;
+        return next + 4;
+      }
+#endif
       std::uint32_t code{};
       if (!::hosq::detail::string_codec::read_escaped_codepoint(next, end, code))
         return nullptr;
@@ -3676,18 +3689,85 @@ inline auto inspect_escape(const char* p, const char* end,
 }
 
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+HOSQ_ALWAYS_INLINE auto simple_escape_mask(uint8x16_t bytes) noexcept
+    -> uint8x16_t {
+  // One bit per high nibble (2, 6, 7). The low nibble selects the
+  // allowed set for simple escapes other than backslash itself.
+  static constexpr uint8x16_t low = {0, 0, 13, 0, 8, 0, 4, 0,
+                                     0, 0, 0,  0, 0, 0, 4, 1};
+  static constexpr uint8x16_t high = {0, 0, 1, 0, 0, 0, 4, 8,
+                                      0, 0, 0, 0, 0, 0, 0, 0};
+  return vtstq_u8(vqtbl1q_u8(low, vandq_u8(bytes, vdupq_n_u8(15))),
+                  vqtbl1q_u8(high, vshrq_n_u8(bytes, 4)));
+}
+
+// Consume whole ASCII blocks with simple escapes. Stop before a block
+// containing a delimiter, a non-ASCII byte or a more complex escape.
+template <bool Pairs = false>
+[[gnu::noinline]] inline auto scan_ascii_escapes(const char* p, const char* end,
+                                                 std::size_t& saved) noexcept
+    -> const char* {
+  namespace codec = ::hosq::detail::string_codec;
+  const auto zero = vdupq_n_u8(0);
+  auto prev = zero;  // Last lane carries an unfinished escape.
+  std::size_t count = 0;
+  const auto finish = [&]() -> const char* {
+    const auto pending = vgetq_lane_u8(prev, 15) >> 7;
+    saved += count - pending;
+    return p - pending;
+  };
+  while (end - p >= 16) {
+    const auto v = vld1q_u8(::hosq::detail::byte_data(p));
+    const auto slash = vceqq_u8(v, vdupq_n_u8('\\'));
+    auto leads = slash;
+    if constexpr (Pairs) {
+      // Mark the first and third backslashes of each run. A fifth
+      // unaccounted byte sends this block back to the ordinary scanner.
+      const auto first = vbicq_u8(slash, vextq_u8(prev, slash, 15));
+      const auto rest =
+          vbicq_u8(slash, vorrq_u8(first, vextq_u8(prev, first, 15)));
+      leads = vorrq_u8(first, vbicq_u8(rest, vextq_u8(zero, rest, 15)));
+    }
+    const auto escaped = vextq_u8(prev, leads, 15);
+    const auto simple = simple_escape_mask(v);
+    const auto invalid = vcgtq_u8(vsubq_u8(v, vdupq_n_u8(32)), vdupq_n_u8(94));
+    const auto closing = vbicq_u8(vceqq_u8(v, vdupq_n_u8('"')), escaped);
+    auto extra = zero;
+    auto ok = simple;
+    if constexpr (Pairs) {
+      extra = vbicq_u8(slash, vorrq_u8(escaped, leads));
+      ok = vorrq_u8(simple, slash);
+    }
+    const auto bad = vbicq_u8(escaped, ok);
+    if (codec::has_special_byte(
+            vorrq_u8(vorrq_u8(invalid, closing), vorrq_u8(extra, bad)))) {
+      if constexpr (Pairs) {
+        // Sixteen consecutive backslashes preserve the incoming parity.
+        if (vminvq_u8(slash)) {
+          count += 8;
+          p += 16;
+          continue;
+        }
+      } else {
+        if (codec::has_special_byte(vandq_u8(escaped, slash))) {
+          return scan_ascii_escapes<true>(finish(), end, saved);
+        }
+      }
+      break;
+    }
+    count += vaddvq_u8(vshrq_n_u8(leads, 7));
+    prev = leads;
+    p += 16;
+  }
+  return finish();
+}
+
 // Continue a string with simple escapes across vector boundaries. On exit
 // leave any incomplete UTF-8 sequence or escape for the ordinary scanner.
 [[gnu::noinline]] inline auto scan_mixed_prefix(const char* p, const char* end,
                                                 std::size_t& saved) noexcept
     -> const char* {
   namespace codec = ::hosq::detail::string_codec;
-  // One bit per high nibble (2, 6, 7). The low nibble selects the
-  // allowed set for JSON simple escapes. Adjacent backslashes fall back.
-  static constexpr uint8x16_t low = {0, 0, 13, 0, 8, 0, 4, 0,
-                                     0, 0, 0,  0, 0, 0, 4, 1};
-  static constexpr uint8x16_t high = {0, 0, 1, 0, 0, 0, 4, 8,
-                                      0, 0, 0, 0, 0, 0, 0, 0};
   auto prev = vdupq_n_u8(0);
   auto prev_slash = prev;
   const auto* const start = p;
@@ -3697,9 +3777,7 @@ inline auto inspect_escape(const char* p, const char* end,
     const auto bytes = vld1q_u8(::hosq::detail::byte_data(p));
     const auto slash = vceqq_u8(bytes, vdupq_n_u8('\\'));
     const auto escaped = vextq_u8(prev_slash, slash, 15);
-    const auto simple =
-        vtstq_u8(vqtbl1q_u8(low, vandq_u8(bytes, vdupq_n_u8(15))),
-                 vqtbl1q_u8(high, vshrq_n_u8(bytes, 4)));
+    const auto simple = simple_escape_mask(bytes);
     const auto quote = vbicq_u8(vceqq_u8(bytes, vdupq_n_u8('"')), escaped);
     const auto bad = vorrq_u8(codec::json_block_errors(bytes, prev),
                               vbicq_u8(escaped, simple));
@@ -3951,6 +4029,12 @@ inline auto inspect_string(const char* body, const char* p, const char* end,
       if (!p) return nullptr;
     }
     hint = ::hosq::detail::kDomDeferredString;
+#if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
+    // Try once after three nearby one-byte reductions. Long plain runs
+    // and isolated escapes stay on the wider prefix scanner.
+    if (saved == 3 && p - body <= 128 && end - p >= 32)
+      p = scan_ascii_escapes(p, end, saved);
+#endif
   }
   return nullptr;
 }
@@ -3979,6 +4063,34 @@ inline void restore_string(const char* src, const char* end, char* dst,
         continue;
       }
       run = static_cast<std::size_t>(std::countr_zero(mask)) / 4;
+    } else if (!Separate) {
+      // The decoded range may overlap the source. Only commit whole
+      // blocks without escapes, then copy up to the next escape in order.
+      if (left >= 16) {
+        namespace codec = ::hosq::detail::string_codec;
+        const auto* p = ::hosq::detail::byte_data(src);
+        const auto block = vld1q_u8(p);
+        const auto slash = vdupq_n_u8('\\');
+        if (!codec::has_special_byte(vceqq_u8(block, slash))) {
+          if (left >= 64) {
+            const auto a = vceqq_u8(vld1q_u8(p + 16), slash);
+            const auto b = vceqq_u8(vld1q_u8(p + 32), slash);
+            const auto c = vceqq_u8(vld1q_u8(p + 48), slash);
+            if (!codec::has_special_byte(vorrq_u8(vorrq_u8(a, b), c))) {
+              std::memmove(dst, src, 64);
+              src += 64;
+              dst += 64;
+              continue;
+            }
+          }
+          vst1q_u8(::hosq::detail::byte_data(dst), block);
+          src += 16;
+          dst += 16;
+          continue;
+        }
+      }
+      while (dst != finish && *src != '\\') *dst++ = *src++;
+      if (dst == finish) break;
     } else
 #endif
     {
@@ -6301,13 +6413,13 @@ struct DirectJsonDomParser {
     return reinterpret_cast<const std::uint64_t*>(buffer.data() + mark);
   }
 
-  // Only consulted for large padded inputs. Sample 1 KiB in total. A
-  // closing bracket and brace per ~100 bytes plus consecutive closes of
-  // the same kind suggest short, nested siblings rather than long runs.
+  // Sample 2 KiB across large padded inputs. Use the combined density of
+  // closing brackets and braces so uneven mixtures of short arrays and
+  // objects still qualify. Require both kinds and some nested closes.
   // Punctuation inside strings can affect the choice, never the grammar.
   [[gnu::noinline]] static auto mixed_containers(const char* p, std::size_t n)
       -> bool {
-    constexpr unsigned samples = 8;
+    constexpr unsigned samples = 16;
     static_assert(kMinIndexedBytes >= samples * 128);
     auto arrays = vdupq_n_u8(0), objects = arrays, nested = arrays;
     for (unsigned i = 0; i < samples; ++i) {
@@ -6323,8 +6435,8 @@ struct DirectJsonDomParser {
             vsubq_u8(nested, vandq_u8(vorrq_u8(a, o), vceqq_u8(bytes, next)));
       }
     }
-    return vaddlvq_u8(arrays) >= 10 && vaddlvq_u8(objects) >= 10 &&
-           vaddlvq_u8(nested) >= 4;
+    const auto a = vaddlvq_u8(arrays), o = vaddlvq_u8(objects);
+    return a >= 10 && o >= 10 && a + o >= 40 && vaddlvq_u8(nested) >= 4;
   }
 
   // Only the current window lives on the stack. The grammar advances
