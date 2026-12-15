@@ -33,9 +33,9 @@ PROFILES = {
     "mixed-types": "Strings, booleans, integers, floats and short numeric arrays.",
     "sparse-short": "Mostly empty numeric arrays, with up to four short integers in the nonempty score arrays.",
     "long-mixed64": "Every eighth record contains 128–384 integers, including values near the signed 64-bit limits.",
-    "escaped-text": "512 distinct ASCII strings contain 49,649 characters that require JSON escapes.",
-    "long-ascii": "512 distinct 4 KiB ASCII logs need no JSON escaping.",
-    "long-escaped": "The same 4 KiB ASCII logs as long-ascii have a quote, backslash or newline substituted every 77 bytes.",
+    "escaped-text": "Each string contains a JSON file manifest with indented lines and Windows paths.",
+    "long-ascii": "512 distinct 4 KiB access logs use brackets and spaces to avoid JSON escapes.",
+    "long-escaped": "The same 4 KiB logs use quoted requests and line breaks in Apache Common Log Format.",
     "long-unicode": "Each record contains about 4 KiB of multilingual library notices, assembled from complete passages.",
 }
 GEOGRAPHIC = {
@@ -596,7 +596,7 @@ def catalog(conditions, seeds, reps, min_time, rows, input_study, peers, peer_ta
 <h3 id="tradeoffs">What each reader builds</h3>
 <p>Both typed readers start with the same bytes and destroy the result inside the timer. HOSQ copies input into a fresh <code>Document</code>. Its records expose <code>std::string_view</code> and <code>std::span</code>. Glaze reads the supplied input into records with <code>std::string</code> and <code>std::vector</code>. For <code>translation-map</code>, HOSQ builds a sequence of pairs and Glaze builds an ordered <code>std::map</code>. HOSQ DOM and Glaze generic build dynamic documents. The format libraries use their own representations. In particular, libbson and FlatBuffers validate borrowed bytes and return a view. A view can avoid building a tree. For writes, results depend on whether the adapter starts from records, a tree or a view. Open any workload for its exact contract.</p>
 <p>Each HOSQ read creates a fresh <code>Document&lt;T&gt;</code>. The timer includes copying the input, adding 64 zero bytes, parsing and destroying the document. The JSON DOM reader can use that padded storage directly. Later access to deferred values is outside timing. The DOM uses 16-byte nodes for containers, keys and scalar values. String bytes and spare capacity are additional. The JSON reader runs without JIT in this build. It preserves repeated members in order by default. Use <a href="../dom.html#node-capacity"><code>check_duplication</code></a> to reject duplicate keys. The default YAML, CBOR, MessagePack, BSON and FlexBuffers DOM readers also preserve repeated keys. TOML rejects redefinitions.</p>
-<p>With flags set to zero, <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.c">yyjson 0.12.0</a> copies the input, adds four zero bytes and allocates a separate value array. The timer includes <code>yyjson_doc_free</code>. Strings refer to the input copy.</p>
+<p>The format benchmark compiles both the C++ adapters and <code>yyjson.c</code> with <code>-O3 -DNDEBUG</code>. With read flags set to zero, <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.c">yyjson 0.12.0</a> copies the input, adds four zero bytes and allocates a separate value array. The timer includes <code>yyjson_doc_free</code>. Strings refer to the input copy.</p>
 <h2 id="json-dom">Separate JSON DOM studies</h2>
 <p>For a comparison with yyjson and simdjson, see the <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/json_dom/README.md">full-document results and methodology</a>. The archived comparison uses yyjson 0.5.1 and simdjson 5.0.2. The runner also supports separate fresh and reused parser runs.</p>
 <p>In a separate <a href="https://github.com/CLI20-dev/hosq/pull/49">Apple M3 Max experiment</a>, both HOSQ variants parsed the same 286-byte <code>service-config</code> document with a fixed reader and borrowed input. Times are nanoseconds per document. Lower is faster.</p>
@@ -674,6 +674,7 @@ def example(case):
     path = INPUTS / "json" / case / "input.json"
     doc = json.loads(path.read_text())
     notes = []
+    decoded = ""
     if case == "natural-earth":
         doc["features"] = [min(doc["features"], key=lambda feature: len(json.dumps(feature)))]
         notes.append("The example shows one complete polygon. The bounding box at the root covers the original collection.")
@@ -705,10 +706,19 @@ def example(case):
             text = record["name"]
             record["name"] = re.split(r"(?<=[.。।؟])\s*", text, maxsplit=1)[0]
             notes.append(f"Only the first sentence of the {len(text.encode()):,}-byte name is shown.")
+        elif case in ("long-ascii", "long-escaped"):
+            name = record["name"]
+            # Cut at the same entry boundary in both renderings.
+            end = r'HTTP/1\.1["\]] [0-9]+ [0-9-]+[ \n]'
+            record["name"] = name[:list(re.finditer(end, name))[1].end()]
+            notes.append("The name shows the first two complete access log entries.")
         elif case != "escaped-text" and len(record["name"]) > 160:
             name = record["name"]
             record["name"] = name[:160]
             notes.append(f"The name is shortened to the first 160 characters of {len(name.encode()):,} bytes.")
+        if case in ("long-escaped", "escaped-text"):
+            decoded = ('<figure class="listing"><figcaption>Decoded <code>name</code></figcaption>'
+                       f'<pre tabindex="0"><code>{escape(record["name"], quote=False)}</code></pre></figure>')
         if len(record["scores"]) > 8:
             scores = record["scores"]
             record["scores"] = scores[:8]
@@ -726,7 +736,7 @@ def example(case):
 <p>The JSON fixture shows the document shape shared by all seven formats. {" ".join(notes)}</p>
 <figure class="listing"><figcaption><span>{case}</span><span class="language">JSON</span></figcaption>
 <pre tabindex="0"><code class="language-json">{highlight_json(doc)}</code></pre></figure>
-<p>Full reference JSON · {reference_links(case)}<br>{source}</p>'''
+{decoded}<p>Full reference JSON · {reference_links(case)}<br>{source}</p>'''
 
 
 def result(case, op, rows, conditions, sizes):
@@ -742,13 +752,16 @@ def result(case, op, rows, conditions, sizes):
     source_dir = "workloads" if schema else "cases"
     case_notes = ""
     if case == "escaped-text":
-        case_notes = ("<p>Quotes, backslashes, line feeds, carriage returns, tabs, backspaces and "
-                      "form feeds account for 43.6% of the decoded name bytes. Each record has a "
-                      "different escape sequence. Binary formats store these characters directly.</p>")
-        if op == "write":
-            case_notes += ("<p>For documents with a name starting with a newline, the toml++ "
-                           "adapter disables multiline strings so the leading newline survives "
-                           "a round trip.</p>")
+        case_notes = ("<p>Each of the 512 ASCII manifests has a different escape sequence. "
+                      "Quotes, backslashes, tabs and line feeds account for 37.46% of the "
+                      "decoded name bytes. The benchmark treats each manifest as a string. "
+                      "Only the fixture verifier parses the inner JSON.</p>")
+    elif case in ("long-ascii", "long-escaped"):
+        other = "long-ascii" if case == "long-escaped" else "long-escaped"
+        case_notes = (f'<p>Compare <a href="{other}-{op}.html">{other}</a> on the same 22,929 '
+                      'synthetic access log entries. Each 4 KiB string ends at an entry boundary. '
+                      'Only the request delimiters and line separators change. Quoting the request '
+                      'and ending each line with a newline adds 68,787 bytes to the JSON input.</p>')
     elif case == "translation-map":
         case_notes = "<p>Each dictionary key is a string. HOSQ stores key/value pairs in <code>hosq::MappingValue</code>, and the Glaze model uses <code>std::map&lt;std::string, std::string&gt;</code>. Read time includes constructing those containers.</p>"
     elif case == "station-window":

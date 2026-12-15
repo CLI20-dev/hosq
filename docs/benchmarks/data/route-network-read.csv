@@ -1,10 +1,10 @@
 format,case,operation,library,distinct_inputs,median_cpu_us
-json,route-network,read-fresh,hosq,7,5.323031640912735
-json,route-network,read-fresh,hosq-dom,7,3.74048983845644
-json,route-network,read-fresh,glaze,7,9.257731958761271
-json,route-network,read-fresh,glaze-generic,7,48.117647058822676
-json,route-network,read-fresh,nlohmann-json,7,67.13725490197568
-json,route-network,read-fresh,yyjson,7,3.8275109170305774
+json,route-network,read-fresh,hosq,7,5.376664056382523
+json,route-network,read-fresh,hosq-dom,7,3.730564430245214
+json,route-network,read-fresh,glaze,7,8.862516212710593
+json,route-network,read-fresh,glaze-generic,7,46.76351351352671
+json,route-network,read-fresh,nlohmann-json,7,65.89523809523712
+json,route-network,read-fresh,yyjson,7,3.812026002166585
 toml,route-network,read-fresh,hosq,7,10.058238636363484
 toml,route-network,read-fresh,hosq-dom,7,18.146529562981815
 toml,route-network,read-fresh,glaze,7,19.36438356164708

@@ -146,24 +146,35 @@ The format executable registers those readers and the corresponding writers.
 | mixed-types | Scalars and variable-length integer and floating-point arrays |
 | sparse-short | Mostly empty arrays and short signed integers |
 | long-mixed64 | Occasional long arrays and integers up to the signed 64-bit limits |
-| escaped-text | 512 unique ASCII strings with dense, irregular bursts of JSON escapes |
-| long-ascii | 512 unique 4 KiB printable ASCII logs with no JSON escapes |
-| long-escaped | The same ASCII strings with an escape every 77 bytes |
+| escaped-text | File manifests encoded as JSON strings with tabs, newlines, quotes and Windows paths |
+| long-ascii | 4 KiB access logs with square brackets around requests and spaces between entries |
+| long-escaped | The same logs with quoted requests and newline separators |
 | long-unicode | Approximately 4 KiB of complete multilingual library notices per string, in deterministic per-record order |
 
-The three ASCII profiles use fixed seeds. Removing all digits still leaves
-512 distinct names per profile. In `escaped-text`, 49,649 of 113,779 decoded
-name bytes (43.6%) need JSON escaping. The characters are quotes, backslashes,
-line feeds, carriage returns, tabs, backspaces and form feeds. Even the
-sequences of these characters alone are unique across all records. The
-toml++ 3.4 writer uses single-line strings for documents with leading newlines
-in names to preserve those bytes. In `long-escaped`, only the 54 positions
-per name starting at byte offset 1 with stride 77 differ from `long-ascii`.
-The fixture verifier checks these properties before benchmarking.
+All three ASCII profiles use deterministic synthetic data. Removing all digits
+still leaves 512 distinct names per profile.
+
+- `long-escaped` uses the [Apache Common Log Format](https://httpd.apache.org/docs/2.4/logs.html#common)
+  with [documentation IP addresses](https://www.rfc-editor.org/rfc/rfc5737).
+  The generator resamples whole entries at the end of each block until exactly
+  4,096 bytes fit. The 22,929 entries each have two quotes and a newline.
+  These account for 3.28% of the decoded name bytes. In `long-ascii`, only
+  those three delimiters per entry change. The decoded sizes are identical.
+  JSON escaping adds 68,787 bytes to the wire size of `long-escaped`.
+- `escaped-text` embeds one JSON file manifest per name. Across all manifests
+  46,698 of 124,645 bytes (37.46%) require escaping in the outer JSON string.
+  Varying path depths gives each manifest a distinct sequence of escapes.
+  The fixture verifier parses each manifest and checks the paired logs.
+  Timed readers process the outer document only. Binary formats store the
+  same text directly.
 
 For each case and seed, all readers receive identical wire bytes. The common
 series are HOSQ typed, HOSQ DOM, Glaze typed, Glaze generic and the native
-reference adapter. JSON also includes yyjson 0.12.0, which reads an immutable DOM and writes from a prepared DOM. Plain CMake builds take its source via `-DYYJSON_SOURCE=/path/to/yyjson/src/yyjson.c`; Nix supplies the pinned source. The native JSON, TOML, YAML, MessagePack and CBOR readers
+reference adapter. JSON also includes yyjson 0.12.0, which reads an immutable
+DOM and writes from a prepared DOM. The format benchmark compiles both the
+C++ adapters and `yyjson.c` with `-O3 -DNDEBUG`. Plain CMake builds take the
+source via `-DYYJSON_SOURCE=/path/to/yyjson/src/yyjson.c`. Nix supplies the
+pinned source. The native JSON, TOML, YAML, MessagePack and CBOR readers
 parse a fresh document tree on each iteration. The BSON and FlexBuffers
 readers validate the bytes and return a view into the input. Their timings
 include validation. Conversion to records for comparison happens before timing.
