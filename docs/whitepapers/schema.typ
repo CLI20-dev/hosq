@@ -48,13 +48,13 @@ constexpr auto one = integer | match::literal<1>;
 template<auto P>
 using Series = Elem<scan::array | decode::detail::collect<P> |
                     store::assign, encode::value>;
-using Batch = t::Vector<t::Variant<Series<one>, Series<integer>>>;
+using Batch = t::Array<t::Variant<Series<one>, Series<integer>>>;
 ```
 
 == Lifting a scalar test over an array
 This implementation example uses the internal `decode::detail::collect` step to propagate an item mismatch to the enclosing candidate. The expression `Series<integer>` collects decoded integers. With `Series<one>`, a failed literal match on any item propagates to the enclosing array candidate. Both instantiations share the array traversal. The latter evaluates the predicate during collection.
 
-The position of `Variant` determines the scope of the choice. In `Batch`, the alternatives are complete series, so each array has one alternative index. A variant in the item decoder would assign an index to each integer. The outer `t::Vector` owns the decoded series.
+The position of `Variant` determines the scope of the choice. In `Batch`, the alternatives are complete series, so each array has one alternative index. A variant in the item decoder would assign an index to each integer. The outer `t::Array` refers to the series retained by the document.
 
 #block(breakable:false)[
 #tab((1fr,1.18fr,1.55fr),[Expression],[Choice made],[Consequence],
@@ -224,7 +224,7 @@ The complete `Reading` declaration in `example.cc` extends the station schema of
 ```
 struct Reading {
   hosq::Field<"station", t::Uint64> id;
-  hosq::Field<"samples", t::Vector<t::Int32>> values;
+  hosq::Field<"samples", t::Array<t::Int32>> values;
 };
 ```
 

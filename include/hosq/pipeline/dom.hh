@@ -11,9 +11,9 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <unordered_map>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "hosq/context.hh"
 #include "hosq/detail/conversion/utf8.hh"
@@ -224,7 +224,7 @@ auto append_dom_string_node(DomData& data, R& reader,
                 }) {
     std::string_view sv;
     if (!reader.read_string_source(state, sv)) return false;
-    const auto invalid = invalid_utf8_offset(sv);
+    const auto invalid = checks_utf8<R> ? invalid_utf8_offset(sv) : sv.size();
     if (invalid != sv.size()) {
       report_reader_error(
           reader, state,
@@ -471,19 +471,51 @@ class DomKeySet {
       small_[size_++] = key;
       return true;
     }
-    if (buckets_.empty()) {
-      for (auto previous : small_)
-        buckets_.emplace(hash(data, previous), previous);
-    }
-    const auto h = hash(data, key);
-    const auto [first, end] = buckets_.equal_range(h);
-    for (auto it = first; it != end; ++it)
-      if (DomInternalAccess::equal_keys(data, it->second, key)) return false;
-    buckets_.emplace(h, key);
-    return true;
+    if (size_ >= slots_.size() - slots_.size() / 4) grow(data);
+    return insert_slot(data, key);
   }
 
  private:
+  // Use node indices, not pointers into either growable backing store.
+  // A hash selects a probe sequence only. Equality is always exact.
+  auto insert_slot(const DomData& data, std::uint32_t key) -> bool {
+    const auto mask = slots_.size() - 1;
+    auto i = hash(data, key) & mask;
+    while (slots_[i] != kDomNullIdx) {
+      if (DomInternalAccess::equal_keys(data, slots_[i], key)) return false;
+      i = (i + 1) & mask;
+    }
+    slots_[i] = key;
+    ++size_;
+    return true;
+  }
+
+  void grow(const DomData& data) {
+    std::vector<std::uint32_t> old;
+    old.swap(slots_);
+    slots_.assign(old.empty() ? 32 : old.size() * 2, kDomNullIdx);
+    auto put = [&](std::uint32_t key) -> void {
+      const auto mask = slots_.size() - 1;
+      auto i = hash(data, key) & mask;
+      while (slots_[i] != kDomNullIdx) i = (i + 1) & mask;
+      slots_[i] = key;
+    };
+    if (old.empty()) {
+      for (auto key : small_) put(key);
+    } else {
+      for (auto key : old)
+        if (key != kDomNullIdx) put(key);
+    }
+  }
+
+  // Integer-valued doubles share many zero low bits. Mix the exponent and
+  // significand before masking to a power of two.
+  static auto number_hash(std::uint64_t bits) noexcept -> std::size_t {
+    bits ^= bits >> 33;
+    bits *= 0xff51afd7ed558ccdULL;
+    return static_cast<std::size_t>(bits ^ (bits >> 33));
+  }
+
   static auto hash(const DomData& data, std::uint32_t key) -> std::size_t {
     const auto& n = data.nodes[key];
     switch (n.kind) {
@@ -493,9 +525,9 @@ class DomKeySet {
         return std::hash<std::string_view>{}(data.string_at(n));
       case DomKind::Int64:
       case DomKind::Uint64:
-        return std::hash<std::uint64_t>{}(n.bits());
+        return number_hash(n.bits());
       case DomKind::Double:
-        return std::hash<std::uint64_t>{}(n.bits() & 0x7fffffffffffffffULL);
+        return number_hash(n.bits() & 0x7fffffffffffffffULL);
       case DomKind::Array:
       case DomKind::Object: {
         std::size_t result = n.count;
@@ -520,7 +552,7 @@ class DomKeySet {
   std::uint64_t string_bits_{};
   std::array<std::uint32_t, 8> small_{};
   std::size_t size_{};
-  std::unordered_multimap<std::size_t, std::uint32_t> buckets_;
+  std::vector<std::uint32_t> slots_;
 };
 
 struct PreserveDomKeys {
@@ -528,6 +560,19 @@ struct PreserveDomKeys {
     return true;
   }
 };
+
+// Keep the historical rejection policy for custom readers unless their
+// traits explicitly select ordered, duplicate-preserving DOM capture.
+template <class R>
+consteval auto check_dom_keys() -> bool {
+  if constexpr (requires { reader_traits_t<R>::check_dom_keys; })
+    return reader_traits_t<R>::check_dom_keys;
+  return reader_traits_t<R>::format != Format::json;
+}
+
+template <class R, bool Checked = false>
+using CaptureKeys = std::conditional_t<Checked || check_dom_keys<R>(), DomKeySet,
+                                       PreserveDomKeys>;
 
 template <class Keys, bool Fixed = false, class R, class Scalar>
 auto append_dom_tree(DomData& data, R& reader, typename R::state_type& state,
@@ -683,6 +728,13 @@ template <class R, bool CheckDuplication>
 inline auto DecodeDomDefault<R, CheckDuplication>::capture(
     R& reader, typename R::state_type& state, std::size_t max_depth) -> Dom {
   if (::hosq::detail::reader_error(reader, state)) return {};
+  using Keys = ::hosq::detail::CaptureKeys<R, CheckDuplication>;
+  if constexpr (::hosq::detail::use_fast_paths && requires {
+                  reader.template capture_document<Keys>(state, max_depth);
+                }) {
+    auto result = reader.template capture_document<Keys>(state, max_depth);
+    if (!result.empty()) return result;
+  }
   ::hosq::detail::DomData data;
   ::hosq::detail::prepare_dom_capture(data, state);
   const std::size_t input_size = reader.input(state).size();
@@ -691,9 +743,6 @@ inline auto DecodeDomDefault<R, CheckDuplication>::capture(
     data.arena.reserve(input_size / 2);
   }
   std::string scratch;
-  using Keys = std::conditional_t<
-      ReaderTraits<R>::format == Format::json && !CheckDuplication,
-      ::hosq::detail::PreserveDomKeys, ::hosq::detail::DomKeySet>;
   if (!::hosq::detail::append_dom_value<Keys>(data, reader, state, 0, max_depth,
                                               scratch))
     return {};

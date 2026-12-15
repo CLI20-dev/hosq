@@ -4,7 +4,9 @@
 #include <array>
 #include <cassert>
 #include <cstddef>
+#include <memory>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "hosq/frame_storage.hh"
@@ -72,6 +74,79 @@ class FixedFrameStack {
  private:
   std::array<Frame, Capacity> frames_{};
   std::size_t size_ = 0;
+};
+
+// Dynamic frames keep a shallow prefix inline. Growth relocates all live
+// frames together so accessing the current frame never tests the depth.
+// Moving must retain the copy semantics below: data_ may point into local_.
+template <class Frame>
+// NOLINTNEXTLINE(cppcoreguidelines-special-member-functions)
+class GrowableFrames {
+  static_assert(std::is_trivially_copyable_v<Frame>);
+  static constexpr std::size_t initial = 4;
+  std::array<Frame, initial> local_{};
+  // The dynamically sized allocation uses the array deleter.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+  std::unique_ptr<Frame[]> heap_;
+  Frame* data_ = local_.data();
+  std::size_t size_ = 0, capacity_ = initial;
+
+ public:
+  GrowableFrames() = default;
+
+  GrowableFrames(const GrowableFrames& other) { *this = other; }
+
+  auto operator=(const GrowableFrames& other) -> GrowableFrames& {
+    if (this != &other) {
+      reserve(other.size_);
+      size_ = other.size_;
+      std::copy_n(other.data_, size_, data_);
+    }
+    return *this;
+  }
+
+  [[nodiscard]] auto size() const noexcept -> std::size_t { return size_; }
+
+  [[nodiscard]] auto empty() const noexcept -> bool { return size_ == 0; }
+
+  auto operator[](std::size_t index) const noexcept -> const Frame& {
+    assert(index < size_);
+    return data_[index];
+  }
+
+  auto back() noexcept -> Frame& {
+    assert(!empty());
+    return data_[size_ - 1];
+  }
+
+  [[nodiscard]] auto back() const noexcept -> const Frame& {
+    assert(!empty());
+    return data_[size_ - 1];
+  }
+
+  void reserve(std::size_t n) {
+    if (n <= capacity_) return;
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+    auto next = std::make_unique<Frame[]>(n);
+    std::copy_n(data_, size_, next.get());
+    heap_ = std::move(next);
+    data_ = heap_.get();
+    capacity_ = n;
+  }
+
+  void clear() noexcept { size_ = 0; }
+
+  void push_back(Frame f) {
+    if (size_ == capacity_) reserve(2 * capacity_);
+    data_[size_++] = f;
+  }
+
+  void emplace_back(Frame f) { push_back(f); }
+
+  void pop_back() noexcept {
+    assert(!empty());
+    --size_;
+  }
 };
 
 template <class Frame, std::size_t Depth, FrameStorage Storage>

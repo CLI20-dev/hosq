@@ -19,6 +19,7 @@
 #include "hosq/detail/encode_fwd.hh"
 #include "hosq/detail/input_view.hh"
 #include "hosq/detail/native_encode.hh"
+#include "hosq/detail/type_traits.hh"
 #include "hosq/writer_base.hh"
 
 namespace hosq::detail {
@@ -37,6 +38,8 @@ class SemanticWriter {
  public:
   using output_type = std::string_view;
   using buffer_type = std::span<char>;
+  static constexpr bool unbounded_output =
+      MaxOutput == std::numeric_limits<std::size_t>::max();
 
  private:
   friend Derived;
@@ -196,7 +199,8 @@ class SemanticWriter {
   auto valid_string(std::string_view text) -> bool {
     if (!static_cast<Derived&>(*this).check_string_size(text.size()))
       return false;
-    if (invalid_utf8_offset(text) != text.size())
+    if (Derived::options.check_utf8 && !short_ascii(text) &&
+        invalid_utf8_offset(text) != text.size())
       return fail(ErrorCode::invalid_utf8, "writer string must be valid UTF-8");
     return true;
   }
@@ -296,8 +300,7 @@ struct SemanticEncodeStep {
     using StepT = std::remove_cvref_t<decltype(Step)>;
     if constexpr (requires {
                     typename T::value_type;
-                    requires std::same_as<T,
-                                          std::vector<typename T::value_type>>;
+                    requires is_writer_sequence_v<T>;
                     typename StepT::element_type;
                     requires std::same_as<StepT,
                                           encode::detail::TypedArrayImpl<
@@ -324,7 +327,14 @@ struct SemanticEncodeStep {
           // A speculative bulk writer may decline before touching the stream.
           if (writer.try_write_real_array(std::span<const Item>(input))) return;
         }
-        if constexpr (requires {
+        // A bounded bulk write can lose the failing element's path. Only
+        // speculate on a span if the writer can decline before committing.
+        constexpr bool span = std::same_as<T, std::span<const Item>>;
+        if constexpr (span &&
+                      requires { writer.try_write_signed_array(input); }) {
+          if (writer.try_write_signed_array(input)) return;
+        }
+        if constexpr ((!span || W::unbounded_output) && requires {
                         writer.write_number_array(std::span<const Item>(input));
                       }) {
           (void)writer.write_number_array(std::span<const Item>(input));

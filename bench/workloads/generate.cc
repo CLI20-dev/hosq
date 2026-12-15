@@ -29,8 +29,8 @@ int main(int argc, char** argv) {
   const std::filesystem::path root = argv[1];
   for (int i = 2; i < argc; ++i) {
     const std::string_view name = argv[i];
-    const auto doc =
-        Json::parse(std::ifstream(fixture_path(root, "json", name)));
+    auto doc = Json::parse(std::ifstream(fixture_path(root, "json", name)));
+    if (name == "natural-earth") normalize_land_numbers(doc);
     generate<hosq::bson::Writer<>>(root, "bson", name, doc);
     generate<hosq::cbor::Writer<>>(root, "cbor", name, doc);
     generate<hosq::flexbuffers::Writer<>>(root, "flexbuffers", name, doc);

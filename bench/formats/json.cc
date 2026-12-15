@@ -26,6 +26,9 @@ using Dom = HosqCodec<hosq::json::Reader<>, hosq::json::Writer<>, hosq::Dom>;
 using GlazeTyped = GlazeCodec<glz::JSON, PlainDoc>;
 using Generic = GlazeCodec<glz::JSON, glz::generic_u64>;
 
+using TrustedWriter =
+    hosq::json::Writer<hosq::json::disable<hosq::json::check_utf8>>;
+
 namespace workloads {
 
 template <class Fields, class Plain>
@@ -34,7 +37,11 @@ void register_case(const std::string& name, std::optional<std::uint32_t> seed) {
   using W = hosq::json::Writer<>;
   const auto input = load<W>(name, "json", seed);
   measure<HosqModel<R, W, Fields>, NativeJson>(input, name, "hosq");
+  measure_write<HosqModel<R, TrustedWriter, Fields>, NativeJson>(
+      input, name, "hosq-write-trusted");
   measure<HosqModel<R, W, hosq::Dom>, NativeJson>(input, name, "hosq-dom");
+  measure_write<HosqModel<R, TrustedWriter, hosq::Dom>, NativeJson>(
+      input, name, "hosq-dom-write-trusted");
   measure<GlazeModel<glz::JSON, Plain>, NativeJson>(input, name, "glaze");
   measure<GlazeModel<glz::JSON, glz::generic_u64>, NativeJson>(input, name,
                                                                "glaze-generic");
@@ -54,6 +61,10 @@ int main(int argc, char** argv) {
   return run_suite<typename Typed::Writer, Reference>(
       argc, argv, "json", read_json::cases,
       [](const auto& input) {
+        register_write<HosqCodec<hosq::json::Reader<>, TrustedWriter, HosqDoc>,
+                       Reference>(input, "hosq-write-trusted");
+        register_write<HosqCodec<hosq::json::Reader<>, TrustedWriter, hosq::Dom>,
+                       Reference>(input, "hosq-dom-write-trusted");
         register_write<Typed, Reference>(input, "hosq");
         register_write<Dom, Reference>(input, "hosq-dom");
         register_write<GlazeTyped, Reference>(input, "glaze");
@@ -66,9 +77,5 @@ int main(int argc, char** argv) {
             [&]<class Fields, class Plain>(const char* name) {
               workloads::register_case<Fields, Plain>(name, seed);
             });
-        workloads::register_case<workloads::NaturalEarthFields,
-                                 workloads::NaturalEarth>("natural-earth", seed);
-        workloads::register_case<workloads::GeonamesFields, workloads::Geonames>(
-            "geonames", seed);
       });
 }

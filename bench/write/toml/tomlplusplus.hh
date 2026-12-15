@@ -14,11 +14,16 @@ namespace hosq_bench::toml_bench {
 inline auto encode_tomlpp(const PlainDoc& doc) -> std::string {
   toml::table root;
   toml::array records;
+  auto flags = toml::toml_formatter::default_flags;
   for (const auto& r : doc.records) {
     toml::table obj;
     obj.insert("active", r.active);
     obj.insert("count", r.count);
     obj.insert("id", static_cast<std::int64_t>(r.id));
+    // TOML trims an initial newline immediately after a multiline opener.
+    // toml++ 3.4 can lose that byte. Use escaped strings for such documents.
+    if (r.name.starts_with('\n') || r.name.starts_with("\r\n"))
+      flags &= ~toml::format_flags::allow_multi_line_strings;
     obj.insert("name", r.name);
     obj.insert("ratio", r.ratio);
     toml::array samples;
@@ -31,7 +36,7 @@ inline auto encode_tomlpp(const PlainDoc& doc) -> std::string {
   }
   root.insert("records", std::move(records));
   std::ostringstream oss;
-  oss << root;
+  oss << toml::toml_formatter{root, flags};
   return std::move(oss).str();
 }
 

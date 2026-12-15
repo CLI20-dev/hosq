@@ -89,7 +89,9 @@ struct UnescapeStringCodec {
   auto operator()(std::string input, const Context& ctx) const -> std::string {
     if (plain(input)) return input;
     std::string output;
-    if (!::hosq::detail::string_codec::unescape_json_string(input, output)) {
+    if (!::hosq::detail::string_codec::unescape_json_string<
+            ::hosq::detail::checks_utf8<typename Context::reader_type>>(
+            input, output)) {
       ::hosq::detail::report_reader_error(
           ctx.reader(), ctx.reader_state(),
           {ErrorCode::invalid_escape,
@@ -203,7 +205,9 @@ struct SemanticScalarCodec {
     } else if constexpr (std::same_as<T, std::string>) {
       if (!string) return fail(ErrorCode::type_mismatch, "expected string");
       std::string semantic;
-      if (!::hosq::detail::string_codec::unescape_json_string(raw, semantic))
+      if (!::hosq::detail::string_codec::unescape_json_string<
+              ::hosq::detail::checks_utf8<typename Context::reader_type>>(
+              raw, semantic))
         return fail(ErrorCode::invalid_escape, "invalid JSON string body");
       output = std::move(semantic);
       return true;

@@ -20,9 +20,18 @@ namespace hosq {
 
 namespace detail {
 
+// Third-party readers retain strict validation unless they explicitly opt out.
+template <class R>
+inline constexpr bool checks_utf8 = []() -> bool {
+  if constexpr (requires { R::options.check_utf8; })
+    return R::options.check_utf8;
+  else
+    return true;
+}();
+
 class DocumentStorage;
 
-}
+}  // namespace detail
 
 namespace ext {
 

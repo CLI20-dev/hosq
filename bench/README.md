@@ -10,11 +10,33 @@
 
 The [Document benchmarks](document/) measure fresh and reused DOMs over
 all seven formats and isolate key and value order on three binary formats.
-The typed record suite retains `OwnedString` and `Vector` fields. Each read
-prepares a document and includes input copying. Validation and encoding
-keep that document alive. Report view-based schemas separately.
+HOSQ typed reads copy the input into a fresh document and decode text
+and sequences as `String` (string view) and `Array` (read-only span).
+Glaze reads the same bytes into records with strings and vectors. Both
+results are destroyed inside the read timer. During writes the prepared
+document stays alive until encoding finishes.
 
-The primary suite compares five independently typed, deterministic documents.
+## JSON references
+
+[Browse the complete JSON documents](reference/) in two layouts. Each pair
+contains the same values and key order. Pretty uses two spaces per level.
+Compact omits whitespace between tokens. Both end with a newline.
+
+The 14 standard examples use the source order before shuffling.
+The additional JSON DOM cases show irregular-tree seed 0 and the
+[pinned Twitter document](json_dom/README.md). For geographic data, see
+the [source credits and licenses](#large-json-documents) below. The GeoNames
+copies retain CC BY 4.0. These files are for inspection only. The benchmark
+never reads them. To refresh and verify them after generating the fixtures, run
+
+```sh
+python3 bench/reference.py "$TWITTER"
+python3 bench/reference.py "$TWITTER" --check
+```
+
+## Document workloads
+
+The primary suite compares five deterministic schemas and two geographic datasets in all seven formats.
 The [schema headers](workloads/) define each Glaze model and its HOSQ fields.
 The build prepares a shared fixture for each document and format. See [benchmark inputs](#benchmark-inputs).
 
@@ -39,9 +61,11 @@ justify a different order.
 | P2 | Synthetic JIT experiments such as 8,000 rows with rotating keys, constant columns or uniform code arrays | Test a specific optimization and its fallback. Raise the priority when a representative workload shows the same pattern. |
 
 For a JSON DOM comparison with yyjson, show the seven P0 documents first.
-Also report the complete 14 standard cases. Keep derived variants and
+Also report the complete 14 standard cases and the JSON DOM read mean
+with [irregular-tree](json_dom/README.md#matrix-comparison) as case 15. Keep derived variants and
 synthetic experiments separate to avoid counting a document multiple times.
-For each case divide median yyjson time by median HOSQ time, so a ratio above
+For the tree, use the geometric mean of the seven seed-specific ratios.
+Divide median yyjson time by median HOSQ time, so a ratio above
 one favors HOSQ. Use the unweighted geometric mean of these ratios within
 each group and identify whether the JIT was enabled.
 
@@ -80,8 +104,14 @@ arrays contain only 3 to 14 codes each.
 
 ## Large JSON documents
 
-These JSON-only workloads use the same six adapters and semantic checks as the
-five cross-format schemas. A seventh read measurement, [yyjson-typed](workloads/yyjson_typed.hh),
+All seven formats share these two JSON sources. Every adapter receives the same
+values, and all readers in a format receive the same bytes per seed. In the
+six derived formats, whole-number coordinates, bounds and minimum zoom are
+encoded as floating-point values to match the declared fields. The original
+JSON retains its number spelling. As for station-window, the Glaze CBOR
+write model emits ordinary arrays for bounds and coordinates.
+
+An additional JSON read measurement, [yyjson-typed](workloads/yyjson_typed.hh),
 parses a fresh yyjson document, copies all fields into the same owning C++ model
 as Glaze typed and releases both objects. The original yyjson series measures
 the immutable DOM. Both files are derived data. Sizes refer to the
@@ -95,7 +125,9 @@ checked-in compact UTF-8 input before key shuffling.
 Run both read and write benchmarks from the repository root.
 
 ```sh
-nix run .#bench-formats -- json -- --benchmark_filter='^(natural-earth|geonames)/'
+for format in json toml yaml msgpack cbor bson flexbuffers; do
+  nix run .#bench-formats -- "$format" -- --benchmark_filter='^(natural-earth|geonames)/'
+done
 ```
 
 No download is needed to run the benchmarks. To rebuild the fixtures, run
@@ -114,20 +146,84 @@ The format executable registers those readers and the corresponding writers.
 | mixed-types | Scalars and variable-length integer and floating-point arrays |
 | sparse-short | Mostly empty arrays and short signed integers |
 | long-mixed64 | Occasional long arrays and integers up to the signed 64-bit limits |
-| escaped-text | Short strings containing Unicode, quotes and backslashes |
-| long-ascii | 4 KiB ASCII strings |
-| long-escaped | The same ASCII strings with an escape every 77 bytes |
+| escaped-text | File manifests encoded as JSON strings with tabs, newlines, quotes and Windows paths |
+| long-ascii | 4 KiB access logs with square brackets around requests and spaces between entries |
+| long-escaped | The same logs with quoted requests and newline separators |
 | long-unicode | Approximately 4 KiB of complete multilingual library notices per string, in deterministic per-record order |
+
+All three ASCII profiles use deterministic synthetic data. Removing all digits
+still leaves 512 distinct names per profile.
+
+- `long-escaped` uses the [Apache Common Log Format](https://httpd.apache.org/docs/2.4/logs.html#common)
+  with [documentation IP addresses](https://www.rfc-editor.org/rfc/rfc5737).
+  The generator resamples whole entries at the end of each block until exactly
+  4,096 bytes fit. The 22,929 entries each have two quotes and a newline.
+  These account for 3.28% of the decoded name bytes. In `long-ascii`, only
+  those three delimiters per entry change. The decoded sizes are identical.
+  JSON escaping adds 68,787 bytes to the wire size of `long-escaped`.
+- `escaped-text` embeds one JSON file manifest per name. Across all manifests
+  46,698 of 124,645 bytes (37.46%) require escaping in the outer JSON string.
+  Varying path depths gives each manifest a distinct sequence of escapes.
+  The fixture verifier parses each manifest and checks the paired logs.
+  Timed readers process the outer document only. Binary formats store the
+  same text directly.
 
 For each case and seed, all readers receive identical wire bytes. The common
 series are HOSQ typed, HOSQ DOM, Glaze typed, Glaze generic and the native
-reference adapter. JSON also includes yyjson 0.12.0, which reads an immutable DOM and writes from a prepared DOM. Plain CMake builds take its source via `-DYYJSON_SOURCE=/path/to/yyjson/src/yyjson.c`; Nix supplies the pinned source. The native JSON, TOML, YAML, MessagePack and CBOR readers
+reference adapter. JSON also includes yyjson 0.12.0, which reads an immutable
+DOM and writes from a prepared DOM. The format benchmark compiles both the
+C++ adapters and `yyjson.c` with `-O3 -DNDEBUG`. Plain CMake builds take the
+source via `-DYYJSON_SOURCE=/path/to/yyjson/src/yyjson.c`. Nix supplies the
+pinned source. The native JSON, TOML, YAML, MessagePack and CBOR readers
 parse a fresh document tree on each iteration. The BSON and FlexBuffers
 readers validate the bytes and return a view into the input. Their timings
 include validation. Conversion to records for comparison happens before timing.
 Glaze uses `glz::generic_u64` to preserve 64-bit integers.
 Glaze 9.1.0 lacks direct generic BSON I/O and a FlexBuffers codec. These
 entries appear as N/A. CBOR uses ordinary arrays for all adapters.
+
+The typed comparison checks UTF-8 in both JSON readers. For TOML, YAML,
+MessagePack, CBOR and BSON it uses `hosq-trusted` with
+`disable<check_utf8>` and the standard Glaze reader on valid text.
+The default HOSQ reader is timed separately for validation cost
+measurements. The policy is fixed per format before timing and never selects
+the faster result per workload.
+
+For DOM reads the matrix selects the UTF-8 policy per peer. yyjson and
+toml++ reject malformed text. rapidyaml, msgpack-cxx, libcbor and FlatBuffers
+accept our malformed text probes, so those columns use `hosq-dom-trusted`.
+Glaze generic follows Glaze typed, including trusted TOML. libbson 1.30.3
+rejects invalid keys but accepts invalid nested strings. The BSON read column
+uses `libbson-utf8`, which also walks string values with `bson_utf8_validate`.
+Workload pages include the original libbson time. libbson and FlatBuffers
+return borrowed views while HOSQ builds an owned DOM.
+
+The [DOM probes](../docs/benchmarks/data/dom-utf8-probes.csv) record
+0 for rejection and 1 for acceptance. Each zero-based offset identifies the
+byte replaced with `0xff` in a name or dictionary key. Offset −1 is the intact
+input. The native and matched columns differ only for BSON.
+
+For Glaze writes, both the typed and generic comparisons select the trusted
+HOSQ writer. [Writer probes](../docs/benchmarks/data/writer-utf8-probes.csv)
+test 5- and 4,096-byte keys and values with and without a malformed byte.
+Glaze 9.1.0 preserved that byte in all 264 invalid cases, including strings
+containing a quote. Benchmarks use
+valid text only. The standard HOSQ writer is also measured for all formats.
+The DOM fast paths can reuse previously validated text. [Profile writer probes](../docs/benchmarks/data/library-write-probes.csv)
+also support trusted HOSQ output against rapidyaml, msgpack-cxx, libcbor,
+libbson and FlatBuffers for the tested string values. The yyjson and toml++
+comparisons retain default timings with a validation mismatch label.
+
+[Encoding probes](../docs/benchmarks/data/utf8-probes.csv) record Glaze 9.1.0
+and HOSQ behavior separately from timing. For each shuffled seed (0–6), we
+replaced the first, middle or last byte of the first record's name in
+`long-unicode` and the lexicographically first message key in `translation-map`
+with `0xff`. The fingerprint identifies the original bytes. Both default
+readers rejected these mutations in JSON. Only HOSQ rejected them in the
+other five formats. This aligns UTF-8 work for the tested text paths without
+implying identical semantics on all inputs. HOSQ copies input into its
+document and Glaze reads directly. The translation dictionary uses
+`MappingValue` in HOSQ and `std::map` in Glaze.
 
 A write starts from prepared typed records or an already parsed dynamic
 document and creates a fresh output buffer. The reference implementation
@@ -154,7 +250,7 @@ The five document shapes are generated by [workloads/fixtures.py](workloads/fixt
 Their JSON fixtures hold the expected values independently of all timed parsers.
 Reads compare every decoded value with that document before timing. Write output
 is decoded by the format-specific reference and compared with the same document.
-The benchmark uses block-style YAML for these five inputs. Native writers start
+The benchmark uses block-style YAML for the seven document inputs. Native writers start
 with their parsed native model; libbson and FlatBuffers traverse their views
 to build fresh wire output. On the controlled profiles the format-specific
 writers start from typed records, except yyjson, which starts from its DOM.
@@ -163,7 +259,7 @@ The seven controlled input profiles are defined in [cases/](cases/).
 
 CMake and the Nix format runners prepare the data before the benchmark starts.
 Only GeoNames and Natural Earth need checked-in input files. The two C++ generators
-and Python build 84 synthetic inputs. All 86 files must match [inputs.sha256](inputs.sha256).
+and Python build 84 synthetic inputs and 12 geographic conversions. All 98 files must match [inputs.sha256](inputs.sha256).
 The manifest also detects a change in the writer or standard library shuffle order.
 Use the pinned Nix build to reproduce the original byte order.
 
@@ -218,8 +314,8 @@ The report reads the case list from `inputs.sha256`. The publisher needs
 the generated inputs for the document examples.
 
 ```sh
-nix run .#bench-report -- ./build/bench-report --seeds 7 --repetitions 3 --min-time=0.01s
+nix run .#bench-report -- ./build/bench-report --seeds 7 --repetitions 3 --min-time=0.005s
 nix build .#bench-inputs --out-link ./build/bench-inputs
 export HOSQ_BENCH_READ_DIR="$PWD/build/bench-inputs"
-python3 bench/publish_docs.py ./build/bench-report --platform "macOS arm64" --min-time=0.01s
+python3 bench/publish_docs.py ./build/bench-report --platform "macOS arm64" --min-time=0.005s
 ```

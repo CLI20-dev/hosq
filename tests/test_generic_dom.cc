@@ -44,6 +44,7 @@
 #include "hosq/pipeline/scan.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/types.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -61,12 +62,12 @@ inline constexpr auto extract_title = step<ExtractTitleFn>;
 
 struct TypedPayload {
   Entry<Key<"id">, types::Int64> id;
-  Entry<Key<"name">, types::OwnedString> name;
-  Entry<Key<"tags">, types::Vector<types::OwnedString>> tags;
+  Entry<Key<"name">, cursor_test::Text> name;
+  Entry<Key<"tags">, cursor_test::List<cursor_test::Text>> tags;
 };
 
 struct EnvelopeWithObjectDom {
-  Entry<Key<"kind">, types::OwnedString> kind;
+  Entry<Key<"kind">, cursor_test::Text> kind;
   Entry<Key<"payload">,
         Elem<scan::object | decode::dom | store::once, encode::dom>>
       payload;
@@ -693,7 +694,8 @@ TEST(GenericDom, JsonMixedNumericArraysResumeAfterTypeChange) {
 
 TEST(GenericDom, JsonFractionLengthsAndArrayBoundaries) {
   struct Numbers {
-    Entry<Key<"rows">, types::Vector<types::Vector<types::Float64>>> rows;
+    Entry<Key<"rows">, cursor_test::List<cursor_test::List<types::Float64>>>
+        rows;
   };
 
   constexpr std::string_view input =
@@ -779,9 +781,9 @@ TEST(GenericDom, RecurringJsonKeysKeepScalarAndDuplicateSemantics) {
   }
   const auto input = prefix + R"({"names":4,"extra":[5],"name":"last"}]})";
   Dom reference;
-  ASSERT_FALSE(
-      (hosq::detail::parse_value<json::CheckedReader<json::SimpleReader>>(
-          reference, input)));
+  ASSERT_FALSE((hosq::detail::parse_value<
+                json::detail::DuplicateCheckingReader<json::SimpleReader>>(
+      reference, input)));
   for (const bool borrow : {false, true}) {
     std::string buffer(input);
     Dom doc;
@@ -970,9 +972,9 @@ TEST(GenericDom, PermutedScalarRecordsPreserveWireOrderAndRejectDuplicates) {
       R"({"ok":true,"latitude":12.345,"name":"a,}\"b","id_more":456,"n":null,"id":123},)"
       R"({"id":123,"ok":false},{"new":[1,2]}])";
   Dom reference;
-  ASSERT_FALSE(
-      (hosq::detail::parse_value<json::CheckedReader<json::SimpleReader>>(
-          reference, input)));
+  ASSERT_FALSE((hosq::detail::parse_value<
+                json::detail::DuplicateCheckingReader<json::SimpleReader>>(
+      reference, input)));
   std::string expected;
   ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(reference, expected));
   for (bool borrow : {false, true}) {
@@ -1083,9 +1085,9 @@ TEST(GenericDom, LongStringRecordsKeepValidationAfterKeyReordering) {
     };
     auto input = prefix + R"({"s":"end","v":[3]}])";
     Dom doc, expected;
-    ASSERT_FALSE(
-        (hosq::detail::parse_value<json::CheckedReader<json::SimpleReader>>(
-            expected, input)));
+    ASSERT_FALSE((hosq::detail::parse_value<
+                  json::detail::DuplicateCheckingReader<json::SimpleReader>>(
+        expected, input)));
     ASSERT_FALSE(read(doc, input));
     EXPECT_EQ(doc, expected);
     for (auto bad : {prefix + R"({"s":"x","s":"y"}])",
@@ -1251,9 +1253,9 @@ TEST(GenericDom, RecordFallbackPreservesMalformedInputErrors) {
                             "[{\"x\":[\"test\"]},{\"x\":[\"a\x01"
                             "bc\",\"more\"]}]"}) {
     Dom expected;
-    const auto ref =
-        hosq::detail::parse_value<json::CheckedReader<json::SimpleReader>>(
-            expected, input);
+    const auto ref = hosq::detail::parse_value<
+        json::detail::DuplicateCheckingReader<json::SimpleReader>>(expected,
+                                                                   input);
     ASSERT_TRUE(ref);
     for (bool borrow : {false, true}) {
       auto wire = input;
@@ -1877,10 +1879,8 @@ TEST(GenericDom, MutableDomExtendedTypesAndMutableIteration) {
   EXPECT_EQ(flags["c"].as<Int64>(), 0);
 }
 
-template <class Reader>
+template <class R>
 void expect_duplicate(std::string_view input) {
-  using R = std::conditional_t<ReaderTraits<Reader>::format == Format::json,
-                               json::CheckedReader<Reader>, Reader>;
   Elem<decode::dom | store::assign, encode::dom> elem;
   const auto error = hosq::detail::decode_into<R>(elem, input);
   EXPECT_EQ(error.code, ErrorCode::duplicate_member) << error.detail;
@@ -1899,33 +1899,41 @@ TEST(GenericDom, JsonDuplicateIndexAcrossSiblingAndNestedObjects) {
       result, prefix + "],\"tail\":1}"));
   EXPECT_EQ(result["children"][1]["139"].as<Int64>(), 0);
   EXPECT_EQ(result["tail"].as<Int64>(), 1);
-  expect_duplicate<json::FastReader<>>(prefix + R"(],"\u0031":2})");
-  expect_duplicate<json::FastReader<>>(prefix + ",{" + members +
-                                       R"(,"139":1}]})");
-  expect_duplicate<json::FastReader<>>(R"({"a":1,"\u0061":2})");
-  expect_duplicate<json::FastReader<>>(R"({"":1,"":2})");
+  expect_duplicate<json::Reader<json::enable<json::check_duplication>>>(
+      prefix + R"(],"\u0031":2})");
+  expect_duplicate<json::Reader<json::enable<json::check_duplication>>>(
+      prefix + ",{" + members + R"(,"139":1}]})");
+  expect_duplicate<json::Reader<json::enable<json::check_duplication>>>(
+      R"({"a":1,"\u0061":2})");
+  expect_duplicate<json::Reader<json::enable<json::check_duplication>>>(
+      R"({"":1,"":2})");
 }
 
 TEST(GenericDom, RejectsDuplicateMapKeysAcrossFormats) {
   using namespace std::string_view_literals;
   constexpr auto escaped = R"({"child":{"a":1,"\u0061":2}})"sv;
-  expect_duplicate<json::Reader<>>(escaped);
-  expect_duplicate<json::SimpleReader>(escaped);
-  expect_duplicate<json::Reader<>>(
+  expect_duplicate<json::Reader<json::enable<json::check_duplication>>>(escaped);
+  expect_duplicate<json::detail::DuplicateCheckingReader<json::SimpleReader>>(
+      escaped);
+  expect_duplicate<json::Reader<json::enable<json::check_duplication>>>(
       R"({"0":0,"1":0,"2":0,"3":0,"4":0,"5":0,"6":0,"7":0,"8":0,"0":1})");
   expect_duplicate<toml::Reader<>>("a=1\na=2\n");
-  expect_duplicate<yaml::Reader<>>("a: 1\na: 2\n");
+  expect_duplicate<yaml::Reader<yaml::enable<yaml::check_duplication>>>(
+      "a: 1\na: 2\n");
   // Two BSON int32 elements with the same name.
-  expect_duplicate<bson::Reader<>>(
+  expect_duplicate<bson::Reader<bson::enable<bson::check_duplication>>>(
       "\x13\0\0\0\x10"
       "a\0\1\0\0\0\x10"
       "a\0\2\0\0\0\0"sv);
   // A FlexBuffers map with keys ["a", "a"] and values [1, 2].
-  expect_duplicate<flexbuffers::Reader<>>(
+  expect_duplicate<
+      flexbuffers::Reader<flexbuffers::enable<flexbuffers::check_duplication>>>(
       "\x61\x00\x02\x03\x04\x02\x01\x02\x01\x02\x04\x04\x04\x24\x01"sv);
   // Both encodings of integer 1 name the same key.
-  expect_duplicate<cbor::Reader<>>("\xa2\x01\x00\x18\x01\x01"sv);
-  expect_duplicate<msgpack::Reader<>>("\x82\x01\x00\xcc\x01\x01"sv);
+  expect_duplicate<cbor::Reader<cbor::enable<cbor::check_duplication>>>(
+      "\xa2\x01\x00\x18\x01\x01"sv);
+  expect_duplicate<msgpack::Reader<msgpack::enable<msgpack::check_duplication>>>(
+      "\x82\x01\x00\xcc\x01\x01"sv);
 }
 
 TEST(GenericDom, DistinguishesIntegerAndStringKeysWithinEachMap) {
@@ -2329,8 +2337,10 @@ TEST(GenericDom, ReservedNodesGrowAcrossReaderPolicies) {
   hosq::Dom doc{128};
   ASSERT_TRUE(doc.empty());
   ASSERT_EQ(doc.node_capacity(), 128u);
-  EXPECT_TRUE((hosq::detail::parse_value<json::CheckedReader<R>>(
-      doc, R"({"x":1,"x":2})")));
+  EXPECT_TRUE(
+      (hosq::detail::parse_value<json::Reader<
+           json::disable<json::jit> | json::enable<json::check_duplication>>>(
+          doc, R"({"x":1,"x":2})")));
   EXPECT_TRUE(doc.empty());
   EXPECT_EQ(doc.node_capacity(), 128u);
   ASSERT_FALSE(hosq::detail::parse_value<R>(doc, R"({"x":1})"));

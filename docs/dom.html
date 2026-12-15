@@ -106,7 +106,9 @@
 </table>
 </div>
 <p>A chained lookup returns an empty handle when a key is missing or an array index is out of range. Reading a missing key leaves the object untouched. <code>as&lt;T&gt;()</code> returns an optional, so the caller can handle a missing value or an incompatible type. For text, <code>as&lt;std::string_view&gt;()</code> borrows the bytes and <code>as&lt;std::string&gt;()</code> makes a copy.</p>
-<p>To iterate in document order, use <code>as&lt;hosq::DomKind::Array&gt;()</code> or <code>as&lt;hosq::DomKind::Object&gt;()</code>. Each object entry exposes a key and value. The key is a <code>DomView</code>, which also lets you inspect non-string keys. The default JSON reader keeps repeated keys in input order. Lookup returns the first match. The <a href="#node-capacity">strict JSON reader</a> reports <code>duplicate_member</code> for equal decoded keys. In CBOR and MessagePack, integer <code>1</code> and string <code>"1"</code> are distinct keys.</p>
+<p>To iterate in document order, use <code>as&lt;hosq::DomKind::Array&gt;()</code> or <code>as&lt;hosq::DomKind::Object&gt;()</code>. Each object entry exposes a key and value. The key is a <code>DomView</code>, which also lets you inspect non-string keys. JSON, YAML, CBOR, MessagePack, BSON and FlexBuffers keep repeated keys in input order by default. Lookup returns the first match. TOML rejects redefinitions.</p>
+<p>For YAML and the four binary formats, enable <code>check_duplication</code> on the reader to reject repeated keys during DOM capture. With <code>namespace y = hosq::yaml;</code>, for example, <code>hosq::parse&lt;y::Reader&lt;y::enable&lt;y::check_duplication&gt;&gt;&gt;(doc)</code> reports <code>duplicate_member</code> for equal decoded keys in a map. Typed fields and skipped subtrees keep their own rules. The <a href="#node-capacity">strict JSON reader</a> also checks skipped objects. In CBOR and MessagePack, integer <code>1</code> and string <code>"1"</code> are distinct keys.</p>
+<p>Readers validate UTF-8 by default. If the producer guarantees valid UTF-8 in every text key and value, you can <a href="api.html#utf8">disable the encoding check on the reader</a> independently of duplicate key checks. Keep validation enabled for untrusted input.</p>
 <h2 id="build-a-document-and-keep-a-subtree">Build a document and keep a subtree</h2>
 <p>Start with <code>Dom::object()</code>, <code>Dom::array()</code> or <code>Dom::null()</code> for a root of a known kind. A default-constructed <code>Dom</code> is empty. On an object, writing through a missing key path creates its intermediate objects. Use <code>try_set</code> when the caller needs to detect a rejected write, such as an invalid UTF-8 string.</p>
 <figure class="listing">
@@ -128,7 +130,7 @@ doc[<span class="str">"profile"</span>][<span class="str">"name"</span>] = <span
 <pre tabindex="0"><code class="language-cpp"><span class="kw">namespace</span> t = hosq::types;
 
 <span class="kw">struct</span> <span class="type">Profile</span> {
-  hosq::<span class="type">Field</span>&lt;<span class="str">"name"</span>, t::<span class="type">OwnedString</span>&gt; name;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"name"</span>, t::<span class="type">String</span>&gt; name;
 };
 
 hosq::<span class="type">Document</span>&lt;<span class="type">Profile</span>&gt; profile;
@@ -148,7 +150,7 @@ profile.<span class="fn">assign</span>(doc.<span class="fn">view</span>()[<span 
 <span class="kw">using</span> <span class="type">Payload</span> = t::<span class="type">Dom</span>;
 
 <span class="kw">struct</span> <span class="type">Event</span> {
-  hosq::<span class="type">Field</span>&lt;<span class="str">"kind"</span>, t::<span class="type">OwnedString</span>&gt; kind;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"kind"</span>, t::<span class="type">String</span>&gt; kind;
   hosq::<span class="type">Field</span>&lt;<span class="str">"payload"</span>, <span class="type">Payload</span>&gt; payload;
 };
 </code></pre>

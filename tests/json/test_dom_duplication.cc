@@ -37,9 +37,9 @@ TEST(JsonDomDuplication, StrictReplacementPreservesValueAndDiagnostic) {
        {R"({"a":1,"\u0061":2})", R"({"a":1,"a":2})", R"({"a":{"":1,"":2}})",
         R"({"a":[{"\u0000":1,"\u0000":2}]})", R"({"\uD83D\uDE00":1,"😀":2})"}) {
     Dom reference;
-    auto expected =
-        hosq::detail::parse_value<json::CheckedReader<json::SimpleReader>>(
-            reference, wire);
+    auto expected = hosq::detail::parse_value<
+        json::detail::DuplicateCheckingReader<json::SimpleReader>>(reference,
+                                                                   wire);
     ASSERT_EQ(expected.code, ErrorCode::duplicate_member);
     for (bool borrow : {false, true}) {
       Dom doc{32};
@@ -64,7 +64,8 @@ TEST(JsonDomDuplication, BothPoliciesPropagateIntoDomCapture) {
   EXPECT_EQ(plain.value()[0].size(), 2u);
   EXPECT_EQ(hosq::detail::decode_into<StrictReader>(checked, wire).code,
             ErrorCode::duplicate_member);
-  EXPECT_EQ(hosq::detail::decode_into<json::CheckedReader<json::SimpleReader>>(
+  EXPECT_EQ(hosq::detail::decode_into<
+                json::detail::DuplicateCheckingReader<json::SimpleReader>>(
                 checked, wire)
                 .code,
             ErrorCode::duplicate_member);

@@ -18,6 +18,7 @@
 #include "hosq/format/toml/reader.hh"
 #include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -75,7 +76,7 @@ static_assert(
 static_assert(std::same_as<Plain::decoder_terminal, void>);
 
 template <class Candidate, class Fallback>
-using Choices = types::Vector<types::Variant<Candidate, Fallback>>;
+using Choices = cursor_test::List<types::Variant<Candidate, Fallback>>;
 
 struct FalsePayload {
   auto operator()(int) const -> bool { return false; }
@@ -311,7 +312,7 @@ TEST(FixedObjectCollect, CustomValueObservesTheOriginalDestination) {
 }
 
 TEST(FixedObjectCollect, DestinationCanOwnTheInputDuringCollection) {
-  constexpr auto owned = scan::scalar | types::detail::string_decoder;
+  constexpr auto owned = scan::scalar | cursor_test::text;
   Value<scan::object | decode::detail::collect<owned, integer, 2>> doc;
   auto& source = doc->entries().front().first;
   source = R"({"first member":12345,"second member":67890})";

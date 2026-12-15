@@ -44,13 +44,12 @@ TEST(TypedDocument, CompleteScalarAndNestedContainersConsumeOneDocument) {
   EXPECT_TRUE(hosq::detail::parse_value<msgpack::Reader<>>(
                   integer, std::string("\x01", 1))
                   .is_ok());
-  types::Vector<types::Vector<types::Int<>>> arrays;
-  ASSERT_TRUE(
-      hosq::detail::parse_value<json::SimpleReader>(arrays, "[[1],[2,3]]")
-          .is_ok());
-  EXPECT_EQ(arrays.value().size(), 2u);
-  EXPECT_FALSE(
-      hosq::detail::parse_value<json::SimpleReader>(arrays, "[[1]] []").is_ok());
+  Document<types::Array<types::Array<types::Int<>>>> arrays;
+  arrays.assign("[[1],[2,3]]");
+  ASSERT_FALSE(parse<json::SimpleReader>(arrays));
+  EXPECT_EQ(arrays->value().size(), 2u);
+  arrays.assign("[[1]] []");
+  EXPECT_TRUE(parse<json::SimpleReader>(arrays));
 }
 
 TEST(TypedDocument, DecodeNestedLeavesFollowingArrayElementAvailable) {
@@ -82,30 +81,31 @@ auto check_shared_field_handlers() -> void {
 
   struct First {
     Field value;
-    hosq::Optional<"label", types::OwnedString> label;
-  } first;
+    hosq::Optional<"label", types::String> label;
+  };
+
+  Document<First> first;
 
   struct Second {
     hosq::Optional<"enabled", types::Bool> enabled;
     Field value;
-  } second;
+  };
 
-  ASSERT_TRUE(
-      hosq::detail::parse_value<Reader>(first, R"({"label":"first","value":11})")
-          .is_ok());
-  ASSERT_TRUE(
-      hosq::detail::parse_value<Reader>(second, R"({"value":22,"enabled":true})")
-          .is_ok());
-  EXPECT_EQ(*first.value, 11);
-  EXPECT_EQ(*second.value, 22);
-  EXPECT_EQ(hosq::detail::parse_value<Reader>(second, R"({"value":"bad"})").code,
-            ErrorCode::type_mismatch);
-  // A failed decode of another schema must not retain its field or state.
-  ASSERT_TRUE(
-      hosq::detail::parse_value<Reader>(first, R"({"value":33})").is_ok());
-  EXPECT_EQ(*first.value, 33);
-  EXPECT_EQ(hosq::detail::parse_value<Reader>(first, R"({"unknown":0})").code,
-            ErrorCode::unknown_member);
+  Document<Second> second;
+
+  first.assign(R"({"label":"first","value":11})");
+  ASSERT_FALSE(parse<Reader>(first));
+  second.assign(R"({"value":22,"enabled":true})");
+  ASSERT_FALSE(parse<Reader>(second));
+  EXPECT_EQ(*first->value, 11);
+  EXPECT_EQ(*second->value, 22);
+  second.assign(R"({"value":"bad"})");
+  EXPECT_EQ(parse<Reader>(second).code, ErrorCode::type_mismatch);
+  first.assign(R"({"value":33})");
+  ASSERT_FALSE(parse<Reader>(first));
+  EXPECT_EQ(*first->value, 33);
+  first.assign(R"({"unknown":0})");
+  EXPECT_EQ(parse<Reader>(first).code, ErrorCode::unknown_member);
 }
 
 TEST(TypedDocument, SharedFieldHandlersBindEachSchemaIndependently) {

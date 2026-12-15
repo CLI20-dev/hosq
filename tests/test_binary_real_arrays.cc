@@ -11,6 +11,7 @@
 #include "hosq/format/cbor/writer.hh"
 #include "hosq/format/msgpack/writer.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -28,7 +29,7 @@ template <class T, auto Encoder>
 struct Document {
   hosq::Field<
       "samples",
-      types::Vector<Elem<
+      cursor_test::List<Elem<
           scan::scalar | decode::detail::number<T> | store::assign, Encoder>>>
       values;
 };

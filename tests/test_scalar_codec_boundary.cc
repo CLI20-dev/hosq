@@ -18,6 +18,7 @@
 #include "hosq/format/toml/reader.hh"
 #include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -136,7 +137,7 @@ TEST(ScalarCodecBoundary, PrivateReaderStateProvidesAllCommonScalars) {
   EXPECT_TRUE(boolean.value());
   types::Null null;
   EXPECT_TRUE(hosq::detail::decode_into<OpaqueReader>(null, "nothing").is_ok());
-  types::OwnedString text;
+  cursor_test::Text text;
   const std::string source = "opaque\n日";
   ASSERT_TRUE(hosq::detail::decode_into<OpaqueReader>(text, source).is_ok());
   EXPECT_EQ(text.value(), source);
@@ -196,19 +197,19 @@ struct TextDocument {
 
 template <class SourceReader, class SourceWriter>
 void check_text_round_trips() {
-  TextDocument<types::OwnedString> original;
+  TextDocument<cursor_test::Text> original;
   *original.value = "a\n日\\z";
   std::string source;
   SourceWriter source_writer(source);
   ASSERT_FALSE(dump(original, source_writer));
-  TextDocument<types::OwnedString> text;
+  TextDocument<cursor_test::Text> text;
   ASSERT_TRUE(hosq::detail::decode_into<SourceReader>(text, source).is_ok());
   EXPECT_EQ(*text.value, *original.value);
   auto destination = [&]<class Reader, class Writer>() -> auto {
     std::string output;
     Writer writer(output);
     ASSERT_FALSE(dump(text, writer)) << writer.error().detail;
-    TextDocument<types::OwnedString> decoded;
+    TextDocument<cursor_test::Text> decoded;
     ASSERT_TRUE(hosq::detail::decode_into<Reader>(decoded, output).is_ok());
     EXPECT_EQ(*decoded.value, *original.value);
   };
