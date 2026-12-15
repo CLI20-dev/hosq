@@ -81,21 +81,7 @@ def time_precision(values, fmt):
     return 2 if fastest < 10 else 1
 
 
-def benchmark_nav(active_case, active_op):
-    current = ' aria-current="page"'
-    profiles = []
-    for case in CASES:
-        routes = []
-        for op in ("read", "write"):
-            selected = current if (case, op) == (active_case, active_op) else ""
-            routes.append(f'<a href="{case}-{op}.html" aria-label="{op.title()} {case}"{selected}>{op.title()}</a>')
-        first_profile = ' class="profile-start"' if case == next(iter(PROFILES)) else ""
-        profiles.append(f'<li{first_profile}><span>{case}</span>{"".join(routes)}</li>')
-    return (f'<a href="index.html"{current if active_case is None else ""}>Benchmarks</a>'
-            f'<ul class="bench-tree">{"".join(profiles)}</ul>')
-
-
-def page(title, body, outline, case=None, op=None):
+def page(title, body, outline, *, detail=False):
     links = "\n".join(f'<li><a href="#{anchor}">{label}</a></li>' for anchor, label in outline)
     return f'''<!doctype html>
 <html lang="en">
@@ -106,7 +92,7 @@ def page(title, body, outline, case=None, op=None):
   <link rel="stylesheet" href="../stylesheets/hosq.css">
   <link rel="stylesheet" href="../stylesheets/benchmarks.css">
 </head>
-<body class="{'benchmark-detail' if case else 'benchmark-index'}">
+<body class="{'benchmark-detail' if detail else 'benchmark-index'}">
   <a class="skip" href="#content">Skip to content</a>
   <header class="masthead"><div class="mast-inner">
     <a class="brand" href="../index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
@@ -121,7 +107,7 @@ def page(title, body, outline, case=None, op=None):
           <li><a href="../dom.html">DOM guide</a></li>
           <li><a href="../api.html">Basic API and types</a></li>
           <li><a href="../pipelines.html">Pipeline reference</a></li>
-          <li>{benchmark_nav(case, op)}</li></ul>
+          <li><a href="index.html" aria-current="{'location' if detail else 'page'}">Benchmarks</a></li></ul>
     </nav>
     <main id="content">
 {body}
@@ -861,7 +847,7 @@ def result(case, op, rows, conditions, sizes):
 <nav class="case-links" aria-label="Other {op} profiles">{routes}</nav>'''
     return page(f"{heading} · {case}", body, [("measurements", "Measurements"), ("comparison", "Chart"),
                 ("distribution", "Variation across inputs"), ("example", "Document example"),
-                ("profiles", "More profiles")], case, op)
+                ("profiles", "More profiles")], detail=True)
 
 
 def yyjson_timing(op, schema):
