@@ -30,17 +30,25 @@
 namespace hosq {
 
 template <WriterConcept W>
-[[nodiscard]] auto dump(DomView dom, W& writer) -> Error;
+  requires std::constructible_from<W, std::string&>
+[[nodiscard]] auto dump(DomView dom, std::string& output) -> Error;
 
 template <WriterConcept W>
-[[nodiscard]] auto dump(const Dom& dom, W& writer) -> Error;
+  requires std::constructible_from<W, std::string&>
+[[nodiscard]] auto dump(const Dom& dom, std::string& output) -> Error;
+
+namespace detail {
+
+inline constexpr std::size_t document_padding = 64;
+
+}  // namespace detail
 
 /// Single owner of a prepared input and its decoded value. Move the document
 /// to transfer ownership. References are invalidated by reset or a new parse.
 template <class T = Dom>
 class Document {
  public:
-  static constexpr std::size_t padding_bytes = 64;
+  static constexpr std::size_t padding_bytes = detail::document_padding;
   Document() = default;
   /// Reserve dynamic DOM nodes, including keys and containers.
   explicit Document(std::size_t initial_nodes)
@@ -78,15 +86,12 @@ class Document {
   /// Snapshot a DOM subtree for projection. The source may then be destroyed.
   void assign(DomView source)
     requires(!std::same_as<T, Dom>);
-  /// Exclusive writable loan until reset, reparse or destruction.
-  void borrow(std::span<char> input)
-    requires std::same_as<T, Dom>;
-  void borrow(void* input, std::size_t size)
+  /// Lend the whole writable buffer. The next padding_bytes after size
+  /// are cleared by HOSQ. Insufficient space cancels the pending input.
+  void borrow(std::span<char> buffer, std::size_t size) noexcept
     requires std::same_as<T, Dom>;
   /// Discard both pending input and the result. Retain capacity.
   void reset() noexcept;
-  /// Pending input and a previously published value may coexist.
-  [[nodiscard]] auto prepared() const noexcept -> bool;
   [[nodiscard]] explicit operator bool() const noexcept;
 
   /// Empty until a successful parse, including after reset.
@@ -109,6 +114,9 @@ class Document {
   auto operator->() const&& -> const T* = delete;
 
  private:
+  /// Pending input and a previously published value may coexist.
+  [[nodiscard]] auto prepared() const noexcept -> bool;
+
   struct State {
     std::string storage;
     std::uint16_t staged{};
@@ -166,12 +174,7 @@ class Document {
   std::unique_ptr<State, Release> owner_;
   std::unique_ptr<Dom> source_;
 
-  struct Loan {
-    char* data;
-    std::size_t size;
-  };
-
-  std::optional<Loan> borrowed_;
+  std::optional<std::span<char>> borrowed_;
   void cancel() noexcept;
   void discard() noexcept;
   std::string pending_;  // Empty means no input, even an empty file has padding.
@@ -180,7 +183,7 @@ class Document {
   friend auto parse(Document<U>&, DecodeOptions) -> Error;
 };
 
-/// Fixed storage needs no shared control block or owned input.
+/// Fixed node storage. Only borrow() leaves input ownership with the caller.
 template <std::size_t N>
 class Document<StaticDom<N>> {
  public:
@@ -195,24 +198,25 @@ class Document<StaticDom<N>> {
   Document(Document&&) = delete;
   auto operator=(Document&&) -> Document& = delete;
 
-  void borrow(void* input, std::size_t size) noexcept {
-    data_ = static_cast<char*>(input);
-    size_ = size;
-    ready_ = true;
+  void assign(std::string_view input) { stage(std::string(input)); }
+
+  template <class S>
+    requires std::same_as<S, std::string>
+  void assign(S&& input) {
+    stage(std::forward<S>(input));
   }
 
-  void borrow(std::span<char> input) noexcept {
-    borrow(input.data(), input.size());
-  }
+  static constexpr std::size_t padding_bytes = detail::document_padding;
+  void borrow(std::span<char> buffer, std::size_t size) noexcept;
 
   void reset() noexcept {
     value_.reset();
+    pending_.reset();
+    storage_.reset();
     data_ = nullptr;
     size_ = 0;
     ready_ = false;
   }
-
-  [[nodiscard]] auto prepared() const noexcept -> bool { return ready_; }
 
   [[nodiscard]] explicit operator bool() const noexcept {
     return !value_.empty();
@@ -234,6 +238,18 @@ class Document<StaticDom<N>> {
   auto operator->() const&& -> const StaticDom<N>* = delete;
 
  private:
+  [[nodiscard]] auto prepared() const noexcept -> bool { return ready_; }
+
+  void stage(std::string&& input) noexcept {
+    pending_.emplace(std::move(input));
+    data_ = nullptr;
+    size_ = 0;
+    ready_ = true;
+  }
+
+  // Preparing the next input must leave views of the current tree valid.
+  std::optional<std::string> storage_;
+  std::optional<std::string> pending_;
   StaticDom<N> value_;
   char* data_{};
   std::size_t size_{};
@@ -241,6 +257,13 @@ class Document<StaticDom<N>> {
   template <ReaderConcept R, class U>
   friend auto parse(Document<U>&, DecodeOptions) -> Error;
 };
+
+/// Serialize the current result without consuming pending input.
+template <WriterConcept W, class T>
+  requires std::constructible_from<W, std::string&> &&
+           (detail::DecoderAcceptableT<T> ||
+            requires(const Document<T>& d) { d.view(); })
+[[nodiscard]] auto dump(const Document<T>& doc, std::string& output) -> Error;
 
 /// Consume one prepared input. On failure the destination is empty.
 template <ReaderConcept R, class T>
@@ -265,7 +288,9 @@ template <template <class, auto...> class R, class T>
 namespace hosq {
 
 template <WriterConcept W>
-auto dump(DomView dom, W& writer) -> Error {
+  requires std::constructible_from<W, std::string&>
+auto dump(DomView dom, std::string& output) -> Error {
+  W writer(output);
   if (!detail::encode_dom_value(dom, writer)) return detail::dump_error(writer);
   (void)writer.write(WriteRequest{
       .length = 0,
@@ -276,8 +301,24 @@ auto dump(DomView dom, W& writer) -> Error {
 }
 
 template <WriterConcept W>
-auto dump(const Dom& dom, W& writer) -> Error {
-  return dump(dom.view(), writer);
+  requires std::constructible_from<W, std::string&>
+auto dump(const Dom& dom, std::string& output) -> Error {
+  return dump<W>(dom.view(), output);
+}
+
+template <WriterConcept W, class T>
+  requires std::constructible_from<W, std::string&> &&
+           (detail::DecoderAcceptableT<T> ||
+            requires(const Document<T>& d) { d.view(); })
+auto dump(const Document<T>& doc, std::string& output) -> Error {
+  if (!doc)
+    return {.code = ErrorCode::invalid_state,
+            .offset = 0,
+            .detail = "document has no parsed value"};
+  if constexpr (requires { doc.view(); })
+    return dump<W>(doc.view(), output);
+  else
+    return dump<W>(*doc, output);
 }
 
 template <class T>
@@ -427,19 +468,35 @@ void Document<T>::assign(DomView source)
   if (!source.empty()) source_ = std::make_unique<Dom>(source);
 }
 
-template <class T>
-void Document<T>::borrow(std::span<char> input)
-  requires std::same_as<T, Dom>
-{
-  borrow(input.data(), input.size());
+namespace detail {
+
+inline auto prepare_loan(std::span<char> buffer, std::size_t size) noexcept
+    -> std::span<char> {
+  constexpr auto padding = Document<>::padding_bytes;
+  if (size > buffer.size() || buffer.size() - size < padding) return {};
+  std::memset(buffer.data() + size, 0, padding);
+  return buffer.first(size + padding);
 }
 
+}  // namespace detail
+
 template <class T>
-void Document<T>::borrow(void* input, std::size_t size)
+void Document<T>::borrow(std::span<char> buffer, std::size_t size) noexcept
   requires std::same_as<T, Dom>
 {
   cancel();
-  borrowed_ = Loan{static_cast<char*>(input), size};
+  auto loan = detail::prepare_loan(buffer, size);
+  if (!loan.empty()) borrowed_ = loan;
+}
+
+template <std::size_t N>
+void Document<StaticDom<N>>::borrow(std::span<char> buffer,
+                                    std::size_t size) noexcept {
+  pending_.reset();
+  auto loan = detail::prepare_loan(buffer, size);
+  ready_ = !loan.empty();
+  data_ = loan.data();
+  size_ = ready_ ? size : 0;
 }
 
 template <class T>
@@ -498,8 +555,14 @@ auto parse(Document<T>& doc, DecodeOptions options) -> Error {
   }
   if constexpr (requires { doc.value_; }) {
     doc.ready_ = false;
-    return detail::parse_value<R>(doc.value_, std::exchange(doc.data_, nullptr),
-                                  std::exchange(doc.size_, 0));
+    if (doc.storage_) doc.value_.reset();
+    doc.storage_ = std::exchange(doc.pending_, std::nullopt);
+    if (doc.storage_)
+      return detail::parse_value<R>(doc.value_, doc.storage_->data(),
+                                    doc.storage_->size());
+    return detail::parse_value<R, true>(doc.value_,
+                                        std::exchange(doc.data_, nullptr),
+                                        std::exchange(doc.size_, 0));
   } else {
     doc.discard();
     if (!doc.owner_)
@@ -523,24 +586,21 @@ auto parse(Document<T>& doc, DecodeOptions options) -> Error {
                 .offset = 0,
                 .detail = "expected a DOM input"};
       } else {
+        std::span<char> storage;
         if (doc.borrowed_) {
-          if constexpr (requires(Dom& dom, std::span<char> bytes) {
-                          Backend::borrow(dom, bytes);
-                        } && std::same_as<T, Dom>) {
-            auto loan = *doc.borrowed_;
+          if constexpr (std::same_as<T, Dom> &&
+                        requires { typename Backend::DocumentReader; }) {
+            storage = *doc.borrowed_;
             doc.borrowed_.reset();
-            return detail::parse_value<R>(value, loan.data, loan.size, options);
           } else
             return {.code = ErrorCode::invalid_state,
                     .offset = 0,
                     .detail = "reader does not support borrowed DOM input"};
-        }
-        if (!next.staged && doc.pending_.empty())
+        } else if (!next.staged && doc.pending_.empty())
           return {.code = ErrorCode::invalid_state,
                   .offset = 0,
                   .detail = "expected byte input"};
-        std::span<char> storage;
-        if (next.staged) {
+        else if (next.staged) {
           storage = {
               static_cast<typename Document<T>::SmallState&>(next).bytes.data(),
               static_cast<std::size_t>(std::exchange(next.staged, 0))};

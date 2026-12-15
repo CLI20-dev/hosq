@@ -34,8 +34,8 @@ void expect_round_trip(std::string_view text, std::string_view canonical) {
   TemporalDocument<Value> document;
   ASSERT_TRUE(decode_temporal(document, text).is_ok()) << text;
   std::string output;
-  toml::Writer writer(output);
-  ASSERT_FALSE(dump(document, writer)) << writer.error().detail;
+  const auto writer_error = hosq::dump<toml::Writer<>>(document, output);
+  ASSERT_FALSE(writer_error) << writer_error.detail;
   EXPECT_EQ(output, std::string("\"value\" = ") + std::string(canonical) + '\n');
   TemporalDocument<Value> decoded;
   ASSERT_TRUE(
@@ -269,9 +269,10 @@ TEST(TomlSemantic, TemporalValuesRespectRootKeyAndOutputLimits) {
 
   TemporalDocument<types::LocalDate> document;
   std::string limited;
-  toml::Writer<64, 15> limited_writer(limited);
-  EXPECT_TRUE(dump(document, limited_writer));
-  EXPECT_EQ(limited_writer.error().code, ErrorCode::output_too_large);
+  const auto limited_writer_error =
+      (hosq::dump<toml::Writer<64, 15>>(document, limited));
+  EXPECT_TRUE(limited_writer_error);
+  EXPECT_EQ(limited_writer_error.code, ErrorCode::output_too_large);
   EXPECT_LE(limited.size(), 15u);
 }
 
@@ -860,14 +861,13 @@ TEST(TomlSemantic, IntegralArrayWriterPreservesSeparatorsAndLimits) {
       -33, std::numeric_limits<std::int64_t>::min(), 0};
 
   std::string out;
-  toml::Writer writer(out);
-  ASSERT_FALSE(dump(source, writer));
+  ASSERT_FALSE(hosq::dump<toml::Writer<>>(source, out));
   EXPECT_EQ(out, "\"values\" = [-33, -9223372036854775808, 0]\n");
 
   std::string partial;
-  toml::Writer<64, 17> limited(partial);
-  EXPECT_TRUE(dump(source, limited));
-  EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
+  const auto limited_error = (hosq::dump<toml::Writer<64, 17>>(source, partial));
+  EXPECT_TRUE(limited_error);
+  EXPECT_EQ(limited_error.code, ErrorCode::output_too_large);
   EXPECT_EQ(partial, "\"values\" = [-33, ");
 }
 
@@ -910,14 +910,12 @@ TEST(TomlSemantic, SignedArrayWriterKeepsBytesAcrossStagingBoundaries) {
   expected += "]\n\"date\" = 2000-02-29\n";
 
   std::string out;
-  toml::Writer writer(out);
-  ASSERT_FALSE(dump(source, writer));
+  ASSERT_FALSE(hosq::dump<toml::Writer<>>(source, out));
   EXPECT_EQ(out, expected);
 
   // A bounded writer deliberately continues to use the per-element fallback.
   std::string bounded;
-  toml::Writer<64, 4096> limited(bounded);
-  ASSERT_FALSE(dump(source, limited));
+  ASSERT_FALSE((hosq::dump<toml::Writer<64, 4096>>(source, bounded)));
   EXPECT_EQ(bounded, out);
   Document decoded;
   ASSERT_TRUE(hosq::detail::parse_value<toml::Reader<>>(decoded, out).is_ok());
@@ -942,8 +940,8 @@ TEST(TomlSemantic, TemporalArraysAndInlineTablesKeepWriterStructure) {
                   "nested = { value = 12:34:56.5 }\n")
                   .is_ok());
   std::string output;
-  toml::Writer writer(output);
-  ASSERT_FALSE(dump(document, writer)) << writer.error().detail;
+  const auto writer_error = hosq::dump<toml::Writer<>>(document, output);
+  ASSERT_FALSE(writer_error) << writer_error.detail;
   EXPECT_EQ(output,
             "\"dates\" = [2000-01-01, 2001-01-01]\n"
             "\"nested\" = {\"value\" = 12:34:56.5}\n");

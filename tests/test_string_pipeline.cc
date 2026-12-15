@@ -149,8 +149,7 @@ TEST(StringPipeline, JsonConversionIsANoopForMessagePackAndBson) {
   StringDocument<cursor_test::Text> original;
   *original.value = R"(\q\u0061)";
   std::string bson_wire;
-  bson::Writer writer(bson_wire);
-  ASSERT_FALSE(dump(original, writer));
+  ASSERT_FALSE(hosq::dump<bson::Writer<>>(original, bson_wire));
   StringDocument<JsonConvertedString> decoded;
   ASSERT_TRUE(
       hosq::detail::decode_into<bson::Reader<>>(decoded, bson_wire).is_ok());

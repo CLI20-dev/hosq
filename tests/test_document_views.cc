@@ -160,7 +160,7 @@ name = "x\ny"
 TEST(DocumentViews, Formats) {
   round_trip<R, json::Writer<>>();
   round_trip<json::SimpleReader, json::Writer<>>();
-  round_trip<json::Reader<json::enable<json::check_duplication>>,
+  round_trip<json::Reader<json::ParseOption().check_duplication(true)>,
              json::Writer<>>();
   round_trip<toml::Reader<>, toml::Writer<>>();
   round_trip<yaml::Reader<>, yaml::Writer<>>();
@@ -255,8 +255,8 @@ template <class Reader, class Strict, class Trusted, class Shallow>
 void check_nested_writer() {
   NestedView input;
   *input.flag = true;
-  *input.child->title = "snow 雪";
-  *input.child->counter = 4'294'967'296ULL;
+  *input.child.title = "snow 雪";
+  *input.child.counter = 4'294'967'296ULL;
   std::array<std::string_view, 12> names{};
   for (std::size_t size : {0, 7, 16, 24, 31, 32, 127, 974, 1024, 4040, 4096}) {
     std::string storage(size, 'k');
@@ -271,8 +271,8 @@ void check_nested_writer() {
       Document<NestedView> doc;
       doc.assign(checked);
       ASSERT_FALSE(parse<Reader>(doc));
-      EXPECT_EQ(*doc->child->counter, *input.child->counter);
-      EXPECT_EQ(*doc->child->title, *input.child->title);
+      EXPECT_EQ(*doc->child.counter, *input.child.counter);
+      EXPECT_EQ(*doc->child.title, *input.child.title);
       ASSERT_EQ(doc->names->size(), count);
       if (count) EXPECT_EQ(doc->names->back(), names.back());
     }
@@ -289,13 +289,13 @@ void check_nested_writer() {
 
 TEST(DocumentViews, StagedWritersPreserveNestedFieldsAndReplayFailures) {
   check_nested_writer<yaml::Reader<>, yaml::Writer<>,
-                      yaml::Writer<yaml::disable<yaml::check_utf8>>,
+                      yaml::Writer<yaml::WriterOptions{.check_utf8 = false}>,
                       yaml::Writer<1>>();
   check_nested_writer<bson::Reader<>, bson::Writer<>,
-                      bson::Writer<bson::disable<bson::check_utf8>>,
+                      bson::Writer<bson::WriterOptions{.check_utf8 = false}>,
                       bson::Writer<1>>();
   NestedView input;
-  *input.child->counter = UINT64_MAX;
+  *input.child.counter = UINT64_MAX;
   std::string out;
   const auto e = dump<bson::Writer<>>(input, out);
   EXPECT_EQ(e.code, ErrorCode::out_of_range);
@@ -315,12 +315,12 @@ TEST(DocumentViews, TrustedEscapingPreservesMixedRuns) {
     *input.text = text;
     std::string checked, trusted;
     ASSERT_FALSE(dump<json::Writer<>>(input, checked));
-    ASSERT_FALSE(
-        dump<json::Writer<json::disable<json::check_utf8>>>(input, trusted));
+    ASSERT_FALSE(dump<json::Writer<json::WriterOptions{.check_utf8 = false}>>(
+        input, trusted));
     EXPECT_EQ(checked, trusted);
     ASSERT_FALSE(dump<toml::Writer<>>(input, checked));
-    ASSERT_FALSE(
-        dump<toml::Writer<toml::disable<toml::check_utf8>>>(input, trusted));
+    ASSERT_FALSE(dump<toml::Writer<toml::WriterOptions{.check_utf8 = false}>>(
+        input, trusted));
     EXPECT_EQ(checked, trusted);
   }
 }
@@ -377,11 +377,11 @@ void check_row_views() {
 
 TEST(DocumentViews, WriterBatchesPreserveRecordViewsAndFailurePath) {
   check_row_views<yaml::Reader<>, yaml::Writer<>,
-                  yaml::Writer<yaml::disable<yaml::check_utf8>>>();
+                  yaml::Writer<yaml::WriterOptions{.check_utf8 = false}>>();
   check_row_views<bson::Reader<>, bson::Writer<>,
-                  bson::Writer<bson::disable<bson::check_utf8>>>();
+                  bson::Writer<bson::WriterOptions{.check_utf8 = false}>>();
   check_row_views<json::Reader<>, json::Writer<>,
-                  json::Writer<json::disable<json::check_utf8>>>();
+                  json::Writer<json::WriterOptions{.check_utf8 = false}>>();
 }
 
 TEST(DocumentViews, TrustedJsonEscapesEachByteOfShortViews) {
@@ -389,7 +389,7 @@ TEST(DocumentViews, TrustedJsonEscapesEachByteOfShortViews) {
     Field<"text", t::String> text;
   } input;
 
-  using Trusted = json::Writer<json::disable<json::check_utf8>>;
+  using Trusted = json::Writer<json::WriterOptions{.check_utf8 = false}>;
   for (std::size_t size = 1; size <= 65; ++size) {
     std::string backing(size + 2, 'x');
     *input.text = std::string_view(backing).substr(1, size);
@@ -496,36 +496,36 @@ void check_writer_text_policy() {
 TEST(DocumentViews, WriterTextPolicyIsStaticAndOnlyAffectsValidation) {
   check_writer_text_policy<
       json::Writer<>,
-      json::Writer<json::max_depth<16> | json::disable<json::check_utf8>>>();
+      json::Writer<json::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
   check_writer_text_policy<
       toml::Writer<>,
-      toml::Writer<toml::max_depth<16> | toml::disable<toml::check_utf8>>>();
+      toml::Writer<toml::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
   check_writer_text_policy<
       yaml::Writer<>,
-      yaml::Writer<yaml::max_depth<16> | yaml::disable<yaml::check_utf8>>>();
-  check_writer_text_policy<
-      msgpack::Writer<>,
-      msgpack::Writer<msgpack::max_depth<16> |
-                      msgpack::disable<msgpack::check_utf8>>>();
+      yaml::Writer<yaml::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
+  check_writer_text_policy<msgpack::Writer<>,
+                           msgpack::Writer<msgpack::WriterOptions{
+                               .max_depth = 16, .check_utf8 = false}>>();
   check_writer_text_policy<
       cbor::Writer<>,
-      cbor::Writer<cbor::max_depth<16> | cbor::disable<cbor::check_utf8>>>();
+      cbor::Writer<cbor::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
   check_writer_text_policy<
       bson::Writer<>,
-      bson::Writer<bson::max_depth<16> | bson::disable<bson::check_utf8>>>();
-  check_writer_text_policy<
-      flexbuffers::Writer<>,
-      flexbuffers::Writer<flexbuffers::max_depth<16> |
-                          flexbuffers::disable<flexbuffers::check_utf8>>>();
+      bson::Writer<bson::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
+  check_writer_text_policy<flexbuffers::Writer<>,
+                           flexbuffers::Writer<flexbuffers::WriterOptions{
+                               .max_depth = 16, .check_utf8 = false}>>();
 
   ViewOutput key;
   key.messages->emplace_back(std::string_view("a\0b", 3), "ok");
   std::string out;
-  EXPECT_TRUE(dump<bson::Writer<bson::disable<bson::check_utf8>>>(key, out));
   EXPECT_TRUE(
-      dump<flexbuffers::Writer<flexbuffers::disable<flexbuffers::check_utf8>>>(
+      dump<bson::Writer<bson::WriterOptions{.check_utf8 = false}>>(key, out));
+  EXPECT_TRUE(
+      dump<flexbuffers::Writer<flexbuffers::WriterOptions{.check_utf8 = false}>>(
           key, out));
-  using Limited = msgpack::Writer<msgpack::disable<msgpack::check_utf8>, 2>;
+  using Limited =
+      msgpack::Writer<msgpack::WriterOptions{.check_utf8 = false}, 2>;
   EXPECT_TRUE(dump<Limited>(key, out));
 }
 
@@ -574,7 +574,7 @@ TEST(DocumentViews, MappingAndPinnedInput) {
   ASSERT_EQ(pinned->value().entries().size(), 2u);
   EXPECT_EQ(pinned->value().entries()[1].first, "x");
   doc.assign(R"({"x":"value","\u0078":"two"})");
-  using Strict = json::Reader<json::enable<json::check_duplication>>;
+  using Strict = json::Reader<json::ParseOption().check_duplication(true)>;
   EXPECT_EQ(parse<Strict>(doc).code, ErrorCode::duplicate_member);
   EXPECT_EQ(pinned->value().entries()[0].second, "value");
 }

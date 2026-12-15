@@ -14,7 +14,7 @@
 namespace {
 
 using StrictReader =
-    hosq::json::Reader<hosq::json::enable<hosq::json::check_duplication>>;
+    hosq::json::Reader<hosq::json::ParseOption().check_duplication(true)>;
 
 template <class Element>
 auto encode_array(std::string_view input) -> std::optional<std::string> {
@@ -22,8 +22,7 @@ auto encode_array(std::string_view input) -> std::optional<std::string> {
   array.assign(input);
   if (hosq::parse<StrictReader>(array)) return std::nullopt;
   std::string output;
-  hosq::json::CompactWriter writer(output);
-  if (auto error = hosq::dump(*array, writer))
+  if (auto error = hosq::dump<hosq::json::Writer<>>(array, output))
     throw std::runtime_error(std::string(error.detail));
   return output;
 }

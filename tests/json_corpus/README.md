@@ -2,7 +2,7 @@
 
 CI checks all 318 `test_parsing` inputs from
 [JSONTestSuite at the pinned revision](https://github.com/nst/JSONTestSuite/tree/1ef36fa01286573e846ac449e8683f8833c5b26a/test_parsing)
-through `json::Reader<json::enable<json::check_duplication>>` and
+through `json::Reader<json::ParseOption().check_duplication(true)>` and
 the `decode::dom` pipeline. The 95 `y_` inputs are positive grammar cases. HOSQ rejects two of
 them with `duplicate_member` under its unique-key policy. RFC 8259 recommends
 unique object names. All 188 `n_` inputs must be rejected. The runner reports

@@ -1,17 +1,21 @@
 #pragma once
 
 #include <concepts>
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <tuple>
 #include <type_traits>
 
+#include "hosq/context.hh"
 #include "hosq/detail/as_tuple.hh"
 #include "hosq/detail/compiler.hh"
 #include "hosq/detail/native_encode.hh"
 #include "hosq/detail/type_traits.hh"
 #include "hosq/entry.hh"
+#include "hosq/error.hh"
 #include "hosq/pipeline_util.hh"
+#include "hosq/token.hh"
 #include "hosq/writer_base.hh"
 
 /*******************************************************************************
@@ -20,17 +24,10 @@
 
 namespace hosq {
 
-template <WriterConcept W, class T>
-  requires(detail::DecoderAcceptableT<T>)
-[[nodiscard]]
-auto dump(const T& t, W& writer) -> Error;
-
 /// Write one document using a writer constructed on the supplied buffer.
 template <WriterConcept W, class T>
   requires std::constructible_from<W, std::string&> &&
-           requires(const T& value, W& writer) {
-             { dump(value, writer) } -> std::same_as<Error>;
-           }
+           detail::DecoderAcceptableT<T>
 [[nodiscard]] auto dump(const T& value, std::string& output) -> Error;
 
 }  // namespace hosq
@@ -194,13 +191,21 @@ HOSQ_ALWAYS_INLINE auto Encoder<W>::encode_as_tuple(const T& t) -> bool {
 
   std::size_t ordinal = 0;
   auto child = [&](const auto& entry) -> auto {
-    const auto index = ordinal++;
-    if constexpr (object)
-      return encode_one_member(entry, index);
-    else
+    using F = std::remove_cvref_t<decltype(entry)>;
+    if constexpr (object && detail::CollectedEntryT<F>) {
+      using Mapping = typename F::member_encoder;
+      if constexpr (detail::IsOmitAbsentField<F>::value)
+        return !*entry || Mapping::write_members(**entry, writer(), ordinal);
+      else
+        return Mapping::write_members(*entry, writer(), ordinal);
+    } else if constexpr (object)
+      return encode_one_member(entry, ordinal++);
+    else {
+      const auto index = ordinal++;
       return hosq::encode_at(
           writer(), [&]() -> auto { return PathSegment::element(index); },
           [&]() -> auto { return encode_value(entry); });
+    }
   };
   const bool ok = std::apply(
       [&](const auto&... entry) -> auto { return (child(entry) && ...); },
@@ -231,14 +236,14 @@ HOSQ_ALWAYS_INLINE auto Encoder<W>::encode_one_member(const Entry& entry,
   auto value = [&]() -> auto { return encode_entry_value(entry); };
   if constexpr (detail::ConstKeyEntryT<Entry>) {
     return hosq::encode_at(
-        writer(), [&]() -> auto { return PathSegment::field(entry.key()); },
+        writer(), [&]() -> auto { return PathSegment::field(hosq::key(entry)); },
         [&]() -> auto { return key() && value(); });
   } else {
     return detail::encode_mapping_member(
         writer(), ordinal,
         [&]() -> auto {
           return detail::encoded_key_segment<typename Entry::key_type, W>(
-              entry.key(), ordinal);
+              hosq::key(entry), ordinal);
         },
         key, value);
   }
@@ -272,25 +277,22 @@ HOSQ_ALWAYS_INLINE auto Encoder<W>::encode_entry_value(const Entry& entry)
   return encode_element(::hosq::detail::EntryAccess::value_elem(entry));
 }
 
-}  // namespace detail
-
 template <WriterConcept W, class T>
   requires(detail::DecoderAcceptableT<T>)
-
-auto dump(const T& t, W& writer) -> Error {
+[[nodiscard]] auto dump_to_writer(const T& t, W& writer) -> Error {
   detail::Encoder<W> encoder{writer};
   if (!encoder.encode(t)) return detail::dump_error(writer);
   return Error::ok();
 }
 
+}  // namespace detail
+
 template <WriterConcept W, class T>
   requires std::constructible_from<W, std::string&> &&
-           requires(const T& value, W& writer) {
-             { dump(value, writer) } -> std::same_as<Error>;
-           }
+           detail::DecoderAcceptableT<T>
 auto dump(const T& value, std::string& output) -> Error {
   W writer(output);
-  return dump(value, writer);
+  return detail::dump_to_writer(value, writer);
 }
 
 }  // namespace hosq

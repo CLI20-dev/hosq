@@ -258,8 +258,7 @@ TEST(CollectMatching, ObjectCollectWritesOrderedDuplicateEntries) {
     ASSERT_TRUE(
         hosq::detail::parse_value<json::FastReader<>>(object, input).is_ok());
     std::string output;
-    json::CompactWriter<> writer(output);
-    ASSERT_FALSE(dump(object, writer));
+    ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(object, output));
     EXPECT_EQ(output, input);
   };
   check.template operator()<PlainObject>();
@@ -339,8 +338,7 @@ void roundtrip() {
   for (const auto& values : {std::vector<int>{1, 1}, std::vector<int>{1, 2}}) {
     *input.items = values;
     std::string encoded;
-    W writer(encoded);
-    ASSERT_FALSE(dump(input, writer));
+    ASSERT_FALSE(hosq::dump<W>(input, encoded));
     Output output;
     ASSERT_TRUE(hosq::detail::parse_value<R>(output, encoded).is_ok());
     if (values.at(1) == 1)

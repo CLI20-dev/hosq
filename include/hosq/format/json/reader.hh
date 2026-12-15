@@ -493,7 +493,7 @@ consteval auto reader_options() -> ReaderOptions {
     static_assert(P == InputPadding::none && M == WhitespaceMode::Auto &&
                       S == FrameStorage::dynamic,
                   "use one options object");
-    return resolve_options<ReaderOptions, Config>();
+    return ::hosq::detail::option::resolve_options<ReaderOptions, Config>();
   }
 }
 
@@ -723,6 +723,7 @@ struct DecodeDom<
                              StorageMode, Jit, CheckUtf8>;
   static auto borrow(Dom& dom, std::span<char> input) -> bool;
 
+  template <bool Prepared = false>
   static auto borrow_fixed(::hosq::detail::DomData& data, std::span<char> input)
       -> Error
     requires(StorageMode == FrameStorage::fixed && !CheckDuplication)
@@ -735,7 +736,7 @@ struct DecodeDom<
       return {.code = ErrorCode::input_too_large,
               .offset = 0,
               .detail = "static DOM input too large"};
-    if (borrow_direct<false, true>(data, input)) return Error::ok();
+    if (borrow_direct<Prepared, true>(data, input)) return Error::ok();
     BoundedReader reader;
     typename BoundedReader::state_type state{};
     if (borrow_tokens<true>(data, input, reader, state)) return Error::ok();
@@ -748,8 +749,8 @@ struct DecodeDom<
       json::FastReader<MaxDepth, json::InputPadding::zero_padded_8, Mode,
                        StorageMode, Jit, CheckUtf8>;
 
-  // The document owns storage through the last DOM access. The suffix is
-  // initialized and excluded from the logical JSON length.
+  // Owned and borrowed storage stay valid through the last DOM access. The
+  // suffix is initialized and excluded from the logical JSON length.
   template <std::size_t PaddingBytes>
   static auto document(Dom& dom, std::span<char> storage) -> bool {
     static_assert(PaddingBytes >= 16);
@@ -6282,7 +6283,7 @@ struct DirectJsonDomParser {
     defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
   // Use the same sparse-input and escape-density heuristic as AVX2.
-  static bool prefer_index(const char* p, std::size_t n) noexcept {
+  static auto prefer_index(const char* p, std::size_t n) noexcept -> bool {
     unsigned slashes = 0, quotes = 0, high = 0;
     for (unsigned j = 0; j < 8; ++j) {
       const auto* q = ::hosq::detail::byte_data(p + j * (n / 8));
@@ -6314,15 +6315,16 @@ struct DirectJsonDomParser {
   }
 
   template <bool Copy>
-  static bool scan_stops(char* __restrict dst, std::size_t mark, const char* src,
-                         std::size_t remaining, uint8x16_t prev) noexcept {
+  static auto scan_stops(char* __restrict dst, std::size_t mark, const char* src,
+                         std::size_t remaining, uint8x16_t prev) noexcept
+      -> bool {
     using V = uint8x16_t;
     const auto zero = vdupq_n_u8(0);
     V error = zero;
     constexpr auto tbl = ::hosq::detail::utf8_pair_tables();
     const auto hi = vld1q_u8(tbl[0].data()), lo = vld1q_u8(tbl[1].data()),
                next = vld1q_u8(tbl[2].data());
-    auto check = [&](V v, V last) {
+    auto check = [&](V v, V last) -> V {
       V one = vextq_u8(last, v, 15), two = vextq_u8(last, v, 14),
         three = vextq_u8(last, v, 13);
       V bad = vandq_u8(vqtbl1q_u8(hi, vshrq_n_u8(one, 4)),
@@ -6332,12 +6334,12 @@ struct DirectJsonDomParser {
                         vcgeq_u8(three, vdupq_n_u8(240)));
       return veorq_u8(bad, vandq_u8(more, vdupq_n_u8(128)));
     };
-    const auto scan = [&](const char* q, std::size_t i) {
-      auto* p = reinterpret_cast<const std::uint8_t*>(q);
+    const auto scan = [&](const char* q, std::size_t i) -> void {
+      auto* p = ::hosq::detail::byte_data(q);
       V v0 = vld1q_u8(p), v1 = vld1q_u8(p + 16), v2 = vld1q_u8(p + 32),
         v3 = vld1q_u8(p + 48);
       if constexpr (Copy) {
-        auto* d = reinterpret_cast<std::uint8_t*>(dst + i);
+        auto* d = ::hosq::detail::byte_data(dst + i);
         vst1q_u8(d, v0);
         vst1q_u8(d + 16, v1);
         vst1q_u8(d + 32, v2);
@@ -6353,7 +6355,7 @@ struct DirectJsonDomParser {
             error, vcgeq_u8(prev, V{255, 255, 255, 255, 255, 255, 255, 255, 255,
                                     255, 255, 255, 255, 240, 224, 192}));
       prev = v3;
-      const auto pick = [&](V v) {
+      const auto pick = [&](V v) -> V {
         constexpr V table = {0, 0, 34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 92, 0, 0, 127};
         V e = vceqq_u8(v, vqtbl1q_u8(table, vandq_u8(v, vdupq_n_u8(15))));
         return vandq_u8(vorrq_u8(vcltq_u8(v, vdupq_n_u8(32)), e),
@@ -6361,7 +6363,7 @@ struct DirectJsonDomParser {
       };
       auto a = vpaddq_u8(pick(v0), pick(v1)), b = vpaddq_u8(pick(v2), pick(v3));
       auto word = vshrn_n_u16(vreinterpretq_u16_u8(vpaddq_u8(a, b)), 4);
-      vst1_u8(reinterpret_cast<std::uint8_t*>(dst + mark + i / 8), word);
+      vst1_u8(::hosq::detail::byte_data(dst + mark + i / 8), word);
     };
     auto stop = remaining & ~std::size_t{63};
     for (std::size_t i = 0; i < stop; i += 64) scan(src + i, i);
@@ -6376,15 +6378,17 @@ struct DirectJsonDomParser {
     // Include a zero vector boundary to catch truncated code points.
     const auto left = remaining - stop;
     const char* suffix = src + stop;
-    char scratch[64 + 16];
+    // Only the copied tail and its 16 padding bytes are read.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
+    std::array<char, 64 + 16> scratch;
     if constexpr (Copy || Bounded) {
-      char* buffer = Copy ? dst + stop : scratch;
+      char* buffer = Copy ? dst + stop : scratch.data();
       std::memcpy(buffer, suffix, left);
       std::memset(buffer + left, 0, Copy ? mark - remaining : 16);
       suffix = buffer;
     }
     for (std::size_t i = 0; i <= left; i += 16) {
-      auto v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(suffix + i));
+      auto v = vld1q_u8(::hosq::detail::byte_data(suffix + i));
       error = vorrq_u8(error, check(v, prev));
       prev = v;
     }
@@ -6399,18 +6403,20 @@ struct DirectJsonDomParser {
   }
 
   // Copy directly into the owned arena, with the full index after its padding.
-  static const std::uint64_t* build_stops(std::string& buffer, const char* src,
-                                          std::size_t remaining) {
+  static auto build_stops(std::string& buffer, const char* src,
+                          std::size_t remaining) -> const std::uint64_t* {
     const auto mark = ((remaining + 16 + 7) / 8) * 8;
     const auto storage = mark + index_bytes(remaining);
     bool good = false;
     buffer.resize_and_overwrite(
-        storage, [=, &good](char* __restrict dst, std::size_t) noexcept {
+        storage,
+        [=, &good](char* __restrict dst, std::size_t) noexcept -> std::size_t {
           good = scan_stops<true>(dst, mark, src, remaining, vdupq_n_u8(0));
           return storage;
         });
     if (!good) return nullptr;
-    return reinterpret_cast<const std::uint64_t*>(buffer.data() + mark);
+    const void* marks = buffer.data() + mark;
+    return static_cast<const std::uint64_t*>(marks);
   }
 
   // Sample 2 KiB across large padded inputs. Use the combined density of
@@ -6419,7 +6425,7 @@ struct DirectJsonDomParser {
   // Punctuation inside strings can affect the choice, never the grammar.
   [[gnu::noinline]] static auto mixed_containers(const char* p, std::size_t n)
       -> bool {
-    constexpr unsigned samples = 16;
+    constexpr std::size_t samples = 16;
     static_assert(kMinIndexedBytes >= samples * 128);
     auto arrays = vdupq_n_u8(0), objects = arrays, nested = arrays;
     for (unsigned i = 0; i < samples; ++i) {
@@ -6444,13 +6450,13 @@ struct DirectJsonDomParser {
   struct StopWindow {
     std::uint32_t first = kNone;
     // Initialized because the hot lookup reads before checking the tag.
-    std::uint64_t words[kWindow / 64 + 2]{};
+    std::array<std::uint64_t, kWindow / 64 + 2> words{};
 
     HOSQ_ALWAYS_INLINE auto find(const char* start, const char* finish,
                                  std::uint32_t offset) -> const char* {
       const auto local = offset % kWindow;
       std::uint64_t w{};
-      std::memcpy(&w, reinterpret_cast<const char*>(words) + local / 8, 8);
+      std::memcpy(&w, ::hosq::detail::byte_data(words.data()) + local / 8, 8);
       w >>= local % 8;
       if ((offset & ~(kWindow - 1)) == first && w) [[likely]]
         return start + offset + std::countr_zero(w);
@@ -6466,14 +6472,14 @@ struct DirectJsonDomParser {
         const auto* src = start + at;
         if (at != first) {
           auto prev =
-              at ? vld1q_u8(reinterpret_cast<const std::uint8_t*>(src - 16))
-                 : vdupq_n_u8(0);
-          if (!scan_stops<false>(reinterpret_cast<char*>(words), 0, src, n,
-                                 prev))
+              at ? vld1q_u8(::hosq::detail::byte_data(src - 16)) : vdupq_n_u8(0);
+          void* marks = words.data();
+          if (!scan_stops<false>(static_cast<char*>(marks), 0, src, n, prev))
             return nullptr;
           first = at;
         }
-        if (auto* p = next_mark(words, src, src + n, offset - at)) return p;
+        if (auto* p = next_mark(words.data(), src, src + n, offset - at))
+          return p;
         offset = at + kWindow;
       }
       return nullptr;
@@ -10624,28 +10630,31 @@ struct DirectJsonParser {
         return false;
       else {
         using Tuple = decltype(::hosq::detail::as_tuple(std::declval<Row&>()));
-        if constexpr (::hosq::detail::tuple_has_aliases_v<Tuple>) return false;
-        return []<class... F>(std::tuple<F...>*) -> auto {
-          constexpr std::array keys{
-              std::remove_cvref_t<F>::key_literal.view()...};
-          if (keys.size() > 64) return false;
-          for (std::size_t i = 0; i < keys.size(); ++i) {
-            if (::hosq::detail::string_codec::copyable_prefix<false>(keys[i]) !=
-                keys[i].size())
-              return false;
-            for (std::size_t j = 0; j < i; ++j)
-              if (keys[i] == keys[j]) return false;
-          }
-          return ((!::hosq::detail::IsOptionalField<
-                      std::remove_cvref_t<F>>::value) &&
-                  ...) &&
-                 ((row_storage<F>) || ...) &&
-                 ((row_storage<F> ||
-                   (is_direct_entry<F>() &&
-                    Local::template is_local_value_pipeline<
-                        typename std::remove_cvref_t<F>::value_type>())) &&
-                  ...);
-        }(static_cast<Tuple*>(nullptr));
+        if constexpr (::hosq::detail::tuple_has_aliases_v<Tuple>) {
+          return false;
+        } else {
+          return []<class... F>(std::tuple<F...>*) -> auto {
+            constexpr std::array keys{
+                std::remove_cvref_t<F>::key_literal.view()...};
+            if (keys.size() > 64) return false;
+            for (std::size_t i = 0; i < keys.size(); ++i) {
+              if (::hosq::detail::string_codec::copyable_prefix<false>(
+                      keys[i]) != keys[i].size())
+                return false;
+              for (std::size_t j = 0; j < i; ++j)
+                if (keys[i] == keys[j]) return false;
+            }
+            return ((!::hosq::detail::IsOptionalField<
+                        std::remove_cvref_t<F>>::value) &&
+                    ...) &&
+                   ((row_storage<F>) || ...) &&
+                   ((row_storage<F> ||
+                     (is_direct_entry<F>() &&
+                      Local::template is_local_value_pipeline<
+                          typename std::remove_cvref_t<F>::value_type>())) &&
+                    ...);
+          }(static_cast<Tuple*>(nullptr));
+        }
       }
     }
   }

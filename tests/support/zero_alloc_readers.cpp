@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -95,8 +96,7 @@ auto wire() -> std::string {
   Document doc;
   *doc.child->number = 7;
   std::string bytes;
-  Writer writer(bytes);
-  check(dump(doc, writer).is_ok(), "fixture construction");
+  check(hosq::dump<Writer>(doc, bytes).is_ok(), "fixture construction");
   return bytes;
 }
 
@@ -132,6 +132,32 @@ void checkpoint(std::string_view input) {
   check(r.current_token(state).type == TokenType::ObjectBegin, "reset root");
 }
 
+template <class T>
+struct Branch {
+  hosq::Field<"child", T> child;
+};
+
+// A dynamic reader may keep four frames inline. Reach the fifth frame
+// before taking the snapshot so the allocation control exercises growth.
+template <class R>
+void deep_checkpoint(std::string_view input) {
+  R reader;
+  typename R::state_type state;
+  reader.reset(state, input);
+  for (int depth = 0; depth < 5; ++depth) {
+    check(next_token(reader, state) &&
+              reader.current_token(state).type == TokenType::ObjectBegin,
+          "deep object opening");
+    check(next_token(reader, state), "deep key");
+  }
+  const auto saved = state.checkpoint();
+  check(next_token(reader, state), "deep value");
+  state.rollback(saved);
+  check(next_token(reader, state) &&
+            reader.current_token(state).type == TokenType::Scalar,
+        "deep rollback");
+}
+
 template <class R, class Shallow, class Dynamic, class Writer>
 void exercise() {
   const auto bytes = wire<Writer>();
@@ -157,48 +183,59 @@ void exercise() {
         "malformed input allocated");
   check(error.has_error() && error.path.empty(),
         "expected malformed-input error");
-  // Positive control: snapshots on the dynamically backed Reader allocate.
-  check(count_allocations([&]() -> auto { checkpoint<Dynamic>(bytes); }) > 0,
+  Branch<Branch<Branch<Document>>> tree;
+  std::string deep;
+  check(hosq::dump<Writer>(tree, deep).is_ok(), "deep fixture construction");
+  check(count_allocations([&]() -> auto { deep_checkpoint<R>(deep); }) == 0,
+        "fixed deep checkpoint allocated");
+  check(count_allocations([&]() -> auto { deep_checkpoint<Dynamic>(deep); }) > 0,
         "allocation counter did not see the dynamic frames");
 }
 
 void test_static_dom() {
   using Fixed = json::ZeroAllocReader<4>;
-  auto input = std::to_array(
-      R"({"ch\u0069ld":["a long string with a newline\nend",1.25]})");
-  auto replacement = std::to_array("[1,2,3,4]");
-  auto full = std::to_array("[1,2,3,4,5]");
-  auto malformed = std::to_array(R"({"key":"\uD800"})");
-  auto deep = std::to_array("[[[[[]]]]]");
+  constexpr auto padding = hosq::Document<>::padding_bytes;
+  auto padded = []<std::size_t N>(const std::array<char, N>& text) -> auto {
+    std::array<char, N - 1 + hosq::Document<>::padding_bytes> buffer{};
+    std::copy_n(text.begin(), N - 1, buffer.begin());
+    return buffer;
+  };
+  auto input = padded(std::to_array(
+      R"({"ch\u0069ld":["a long string with a newline\nend",1.25]})"));
+  auto replacement = padded(std::to_array("[1,2,3,4]"));
+  auto full = padded(std::to_array("[1,2,3,4,5]"));
+  auto malformed = padded(std::to_array(R"({"key":"\uD800"})"));
+  auto deep = padded(std::to_array("[[[[[]]]]]"));
   std::string large = "[0";
   for (int i = 1; i < 512; ++i) large += ",1";
   large += "]";
+  large.resize(large.size() + padding);
   check(count_allocations([&]() -> void {
           hosq::Document<StaticDom<5>> doc{};
-          doc.borrow(input.data(), input.size() - 1);
+          doc.borrow(input, input.size() - padding);
           check(!hosq::parse<Fixed>(doc), "static DOM read");
           check(doc.view()["child"][0] == "a long string with a newline\nend",
                 "static DOM string");
           check(doc.view()["child"][1] == 1.25, "static DOM number");
-          doc.borrow(full.data(), full.size() - 1);
+          doc.borrow(full, full.size() - padding);
           check(hosq::parse<Fixed>(doc).code == ErrorCode::output_too_large &&
-                    !doc && !doc.prepared(),
+                    !doc,
                 "static DOM overflow");
-          doc.borrow(replacement.data(), replacement.size() - 1);
+          doc.borrow(replacement, replacement.size() - padding);
           check(!hosq::parse<Fixed>(doc), "static DOM reuse after failure");
-          doc.borrow(malformed.data(), malformed.size() - 1);
+          doc.borrow(malformed, malformed.size() - padding);
           check(hosq::parse<Fixed>(doc).has_error() && !doc,
                 "static DOM invalid string");
-          doc.borrow(deep.data(), deep.size() - 1);
+          doc.borrow(deep, deep.size() - padding);
           check(hosq::parse<Fixed>(doc).code == ErrorCode::depth_limit_exceeded,
                 "static DOM depth limit");
           hosq::Document<StaticDom<512>> short_by_one;
-          short_by_one.borrow(large);
+          short_by_one.borrow(large, large.size() - padding);
           check(hosq::parse<Fixed>(short_by_one).code ==
                     ErrorCode::output_too_large,
                 "integer run must not grow");
           hosq::Document<StaticDom<513>> exact;
-          exact.borrow(large);
+          exact.borrow(large, large.size() - padding);
           check(!hosq::parse<Fixed>(exact), "integer run exact fit");
         }) == 0,
         "static DOM allocated");

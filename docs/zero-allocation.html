@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zero-allocation JSON · HOSQ documentation</title>
+  <link rel="stylesheet" href="stylesheets/hosq.css?v=4">
+  <script src="guides.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <div class="mast-inner">
+      <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+      <a class="doc-link" href="index.html">Documentation</a>
+      <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <div class="shell">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="document.html">Document guide</a></li>
+          <li><a href="dom.html">DOM guide</a></li>
+          <li><a href="reader.html">Reader options</a></li>
+          <li><a href="zero-allocation.html" aria-current="page">Zero allocation</a></li>
+          <li><a href="api.html">Basic API and types</a></li>
+          <li><a href="pipelines.html">Pipeline reference</a></li>
+          <li><a href="benchmarks/index.html">Benchmarks</a></li>
+      </ul>
+    </nav>
+    <main id="content">
+<h1>Zero-allocation JSON</h1>
+<p>For a fixed memory budget, provide the input, node storage and reader frames up front. The example below parses and reads a tree without a heap allocation.</p>
+<h2 id="static-dom">Parse JSON with fixed capacity</h2>
+<p>Use <code>StaticDom&lt;N&gt;</code> with <code>json::ZeroAllocReader&lt;Depth&gt;</code> and a writable buffer. <code>N</code> limits nodes and <code>Depth</code> limits nesting. Increasing the depth cannot make room for more elements in a flat array.</p>
+<figure class="listing">
+<figcaption><span>fixed.cc</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;cassert&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;cstring&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/json/reader.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/hosq.hh&gt;</span>
+
+<span class="kw">int</span> <span class="fn">main</span>() {
+  <span class="kw">using</span> <span class="type">Reader</span> = hosq::json::<span class="type">ZeroAllocReader</span>&lt;<span class="num">16</span>&gt;;
+  <span class="kw">constexpr char</span> json[] = <span class="str">R"({"name":"Ada","scores":[1,2]})"</span>;
+  hosq::<span class="type">Document</span>&lt;hosq::<span class="type">StaticDom</span>&lt;<span class="num">7</span>&gt;&gt; doc;
+  <span class="kw">constexpr auto</span> size = <span class="kw">sizeof</span>(json) - <span class="num">1</span>;
+  <span class="kw">char</span> input[size + hosq::Document&lt;&gt;::padding_bytes];
+  std::memcpy(input, json, size);
+  doc.<span class="fn">borrow</span>(input, size);
+  <span class="kw">if</span> (<span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;<span class="type">Reader</span>&gt;(doc))
+    <span class="kw">return</span> <span class="num">1</span>;
+
+  <span class="fn">assert</span>(doc.<span class="fn">view</span>()[<span class="str">"name"</span>] == <span class="str">"Ada"</span>);
+  <span class="fn">assert</span>(doc.<span class="fn">view</span>()[<span class="str">"scores"</span>][<span class="num">1</span>] == <span class="num">2</span>);
+  doc.<span class="fn">reset</span>();
+  <span class="fn">assert</span>(!doc);
+}
+</code></pre></figure>
+<h2 id="limits">Count the nodes</h2>
+<p>Each object, array, key and scalar takes one node. HOSQ stores each key as a string node alongside its value. Closing brackets and punctuation take no extra slots.</p>
+<figure class="node-count">
+  <figcaption><span>Input from <code>fixed.cc</code></span> <strong>7 nodes</strong></figcaption>
+  <div class="node-json" aria-label='{"name":"Ada","scores":[1,2]}'>
+    <div><b data-n="1">{</b></div>
+    <div>  <b data-n="2">"name"</b>: <b data-n="3">"Ada"</b>,</div>
+    <div>  <b data-n="4">"scores"</b>: <b data-n="5">[</b> <b data-n="6">1</b>, <b data-n="7">2</b> ]</div>
+    <div>}</div>
+  </div>
+  <ol>
+    <li>Root object</li>
+    <li>Key <code>"name"</code></li>
+    <li>String <code>"Ada"</code></li>
+    <li>Key <code>"scores"</code></li>
+    <li>Array <code>scores</code></li>
+    <li>Number <code>1</code></li>
+    <li>Number <code>2</code></li>
+  </ol>
+</figure>
+<p><code>StaticDom&lt;7&gt;</code> fits exactly. With <code>StaticDom&lt;6&gt;</code>, the last number needs a seventh slot and parsing returns <code>ErrorCode::output_too_large</code>.</p>
+<h2 id="buffers">Size the buffers</h2>
+<p><code>sizeof(json) - 1</code> excludes the terminating zero. Leave <a href="document.html#writable-input">64 writable bytes for padding</a> after the JSON. This byte count is independent of the node count.</p>
+<p><code>borrow</code> keeps the input in your buffer. Keep it writable and exclusive until reset, reparse or destruction. To own the bytes instead, use <code>doc.assign(text)</code> or <code>doc.assign(std::move(text))</code>. The node limit stays the same, but copying the text can allocate.</p>
+<p>Read through <code>doc.view()</code> and serialize the whole tree with <code>hosq::dump&lt;W&gt;(doc, output)</code>. The DOM cannot be copied or moved. The fixed reader preserves repeated members and skips JIT compilation. Serialization can allocate separately.</p>
+<p>Reset before refilling the same buffer. A failed parse clears the result.</p>
+<p><code>ZeroAllocReader&lt;16&gt;</code> stores reader frames inline. Exceeding the nesting limit reports <code>depth_limit_exceeded</code>. The input must stay writable and exclusive until reset, reparse or destruction.</p>
+<h2 id="formats">Other formats</h2>
+<p>MessagePack, CBOR, BSON and FlexBuffers also provide <code>ZeroAllocReader&lt;Depth&gt;</code> for fixed frames. This alone does not bound a dynamic DOM, custom pipeline steps or output allocations. The <code>StaticDom</code> example uses the JSON reader.</p>
+<p><a href="document.html#capacity">Reserve a growable DOM instead →</a></p>    </main>
+    <aside class="outline"><nav aria-label="On this page">
+      <p class="nav-label">On this page</p>
+      <ul>
+        <li><a href="#static-dom">Parse JSON with fixed capacity</a></li>
+        <li><a href="#limits">Count the nodes</a></li>
+        <li><a href="#buffers">Size the buffers</a></li>
+        <li><a href="#formats">Other formats</a></li>
+      </ul>
+    </nav></aside>
+  </div>
+</body>
+</html>

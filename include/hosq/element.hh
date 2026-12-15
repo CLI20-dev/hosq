@@ -6,12 +6,15 @@
 #include "hosq/context.hh"
 #include "hosq/detail/compiler.hh"
 #include "hosq/detail/encode_fwd.hh"
+#include "hosq/detail/input_view.hh"
 #include "hosq/detail/pipeline_analysis.hh"
 #include "hosq/detail/pipeline_analysis_io.hh"
+#include "hosq/detail/type_traits.hh"
 #include "hosq/error.hh"
 #include "hosq/pipeline.hh"
 #include "hosq/pipeline/detail/typed_pipeline_traits.hh"
 #include "hosq/reader_base.hh"
+#include "hosq/writer_base.hh"
 
 /*******************************************************************************
  * Public API
@@ -20,6 +23,22 @@
 namespace hosq {
 
 namespace detail {
+
+template <auto Decoder>
+using elem_storage_t = pipeline_storage_t<pipeline_analysis_t<
+    PipelineVerificationMode::at_most_one_storage, PipelineDecodeAnalysisContext,
+    void, std::remove_cvref_t<decltype(Decoder)>>>;
+
+template <class T, class Pipeline>
+struct ElemStorage {
+ protected:
+  auto stored() noexcept -> T& { return value_; }
+
+  [[nodiscard]] auto stored() const noexcept -> const T& { return value_; }
+
+ private:
+  [[no_unique_address]] T value_{};
+};
 
 /// Ordinary execution cannot erase the matching effect, even when a concrete
 /// reader/context changes a pipeline's terminal from its analysis result.
@@ -53,7 +72,9 @@ struct Elem {
 template <auto Decoder, auto Encoder>
   requires detail::PipelineObject<decltype(Decoder)> &&
            detail::PipelineObject<decltype(Encoder)>
-struct Elem<Decoder, Encoder> {
+struct Elem<Decoder, Encoder>
+    : detail::ElemStorage<detail::elem_storage_t<Decoder>,
+                          std::remove_cvref_t<decltype(Decoder)>> {
   using decoder_type = std::remove_cvref_t<decltype(Decoder)>;
   using encoder_type = std::remove_cvref_t<decltype(Encoder)>;
 
@@ -61,7 +82,7 @@ struct Elem<Decoder, Encoder> {
       detail::PipelineVerificationMode::at_most_one_storage,
       detail::PipelineDecodeAnalysisContext, void, decoder_type>;
 
-  using storage_type = detail::pipeline_storage_t<decoder_info>;
+  using storage_type = detail::elem_storage_t<Decoder>;
   using decoder_terminal = detail::pipeline_terminal_t<decoder_info>;
 
   static_assert(
@@ -154,7 +175,7 @@ struct Elem<Decoder, Encoder> {
   template <WriterConcept W>
     requires(!encoder_const_invokable<EncodeContext<storage_type, W>>)
   HOSQ_ALWAYS_INLINE auto encode(EncodeContext<storage_type, W>& ctx) const {
-    return detail::invoke_stored_encoder<encoder_type, decoder_type>(value_,
+    return detail::invoke_stored_encoder<encoder_type, decoder_type>(storage(),
                                                                      ctx);
   }
 
@@ -162,12 +183,9 @@ struct Elem<Decoder, Encoder> {
     requires(encoder_const_invokable<EncodeContext<storage_type, W>>)
   HOSQ_ALWAYS_INLINE auto encode(
       const EncodeContext<storage_type, W>& ctx) const {
-    return detail::invoke_stored_encoder<encoder_type, decoder_type>(value_,
+    return detail::invoke_stored_encoder<encoder_type, decoder_type>(storage(),
                                                                      ctx);
   }
-
- private:
-  [[no_unique_address]] storage_type value_{};
 };
 
 /**
@@ -267,7 +285,7 @@ template <auto Decoder, auto Encoder>
 inline auto Elem<Decoder, Encoder>::value() const -> const storage_type& {
   static_assert(!std::same_as<storage_type, detail::NoStorage>,
                 "Elem without storage cannot be dereferenced");
-  return value_;
+  return storage();
 }
 
 template <auto Decoder, auto Encoder>
@@ -276,7 +294,7 @@ template <auto Decoder, auto Encoder>
 inline auto Elem<Decoder, Encoder>::value() -> storage_type& {
   static_assert(!std::same_as<storage_type, detail::NoStorage>,
                 "Elem without storage cannot be dereferenced");
-  return value_;
+  return storage();
 }
 
 template <auto Decoder, auto Encoder>
@@ -285,7 +303,7 @@ template <auto Decoder, auto Encoder>
 inline auto Elem<Decoder, Encoder>::operator*() -> storage_type& {
   static_assert(!std::same_as<storage_type, detail::NoStorage>,
                 "Elem without storage cannot be dereferenced");
-  return value_;
+  return storage();
 }
 
 template <auto Decoder, auto Encoder>
@@ -294,7 +312,7 @@ template <auto Decoder, auto Encoder>
 inline auto Elem<Decoder, Encoder>::operator*() const -> const storage_type& {
   static_assert(!std::same_as<storage_type, detail::NoStorage>,
                 "Elem without storage cannot be dereferenced");
-  return value_;
+  return storage();
 }
 
 template <auto Decoder, auto Encoder>
@@ -303,7 +321,7 @@ template <auto Decoder, auto Encoder>
            inline auto Elem<Decoder, Encoder>::operator->() -> storage_type* {
   static_assert(!std::same_as<storage_type, detail::NoStorage>,
                 "Elem without storage cannot be dereferenced");
-  return &value_;
+  return &storage();
 }
 
 template <auto Decoder, auto Encoder>
@@ -313,14 +331,14 @@ template <auto Decoder, auto Encoder>
            -> const storage_type* {
   static_assert(!std::same_as<storage_type, detail::NoStorage>,
                 "Elem without storage cannot be dereferenced");
-  return &value_;
+  return &storage();
 }
 
 template <auto Decoder, auto Encoder>
   requires detail::PipelineObject<decltype(Decoder)> &&
            detail::PipelineObject<decltype(Encoder)>
 inline auto Elem<Decoder, Encoder>::storage() noexcept -> storage_type& {
-  return value_;
+  return this->stored();
 }
 
 template <auto Decoder, auto Encoder>
@@ -328,7 +346,7 @@ template <auto Decoder, auto Encoder>
            detail::PipelineObject<decltype(Encoder)>
 inline auto Elem<Decoder, Encoder>::storage() const noexcept
     -> const storage_type& {
-  return value_;
+  return this->stored();
 }
 
 }  // namespace hosq

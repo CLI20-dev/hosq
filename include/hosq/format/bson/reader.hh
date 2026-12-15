@@ -51,12 +51,7 @@
 namespace hosq::bson {
 
 using ReaderOptions = ::hosq::detail::option::BinaryOptions;
-using ::hosq::detail::option::check_duplication;
-using ::hosq::detail::option::check_utf8;
-using ::hosq::detail::option::disable;
-using ::hosq::detail::option::enable;
-using ::hosq::detail::option::frames;
-using ::hosq::detail::option::max_depth;
+using ParseOption = ::hosq::detail::option::ReaderSettings<ReaderOptions>;
 
 namespace reader_impl {
 

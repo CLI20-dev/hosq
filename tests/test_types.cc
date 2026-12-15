@@ -203,8 +203,7 @@ TEST(ScalarTypes, NativeNonFiniteFloatsAndSignedZeroKeepMeaning) {
     types::Float<> source;
     source.value() = expected;
     std::string encoded;
-    msgpack::Writer writer(encoded);
-    ASSERT_FALSE(dump(source, writer));
+    ASSERT_FALSE(hosq::dump<msgpack::Writer<>>(source, encoded));
     types::Float<float> result;
     ASSERT_TRUE(
         hosq::detail::decode_into<msgpack::Reader<>>(result, encoded).is_ok());
@@ -223,8 +222,7 @@ TEST(ScalarTypes, Float32JsonRoundTripRetainsItsExactValue) {
     types::Float32 source;
     source.value() = expected;
     std::string encoded;
-    json::CompactWriter writer(encoded);
-    ASSERT_FALSE(dump(source, writer));
+    ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(source, encoded));
     auto check = [&]<class Reader>() -> auto {
       types::Float32 result;
       ASSERT_TRUE(hosq::detail::decode_into<Reader>(result, encoded).is_ok())
@@ -280,8 +278,7 @@ TEST(ScalarTypes, TextUnescapesUnicodeSurrogatesAndEmbeddedNul) {
     ASSERT_FALSE(parse<Reader>(value));
     EXPECT_EQ(value->value(), expected);
     std::string output;
-    json::CompactWriter writer(output);
-    ASSERT_FALSE(dump(*value, writer));
+    ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(*value, output));
     Document<types::String> again;
     again.assign(output);
     ASSERT_FALSE(parse<Reader>(again));
@@ -297,8 +294,7 @@ TEST(ScalarTypes, TextDoesNotUnescapeTwice) {
     value.assign(source);
     ASSERT_FALSE(parse<json::SimpleReader>(value));
     std::string output;
-    json::CompactWriter writer(output);
-    ASSERT_FALSE(dump(*value, writer));
+    ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(*value, output));
     EXPECT_EQ(output, source);
   }
 }
@@ -368,8 +364,8 @@ struct TypedScalarRecord {
 template <class Writer, class Reader>
 void typed_scalar_roundtrip(const TypedScalarRecord& source) {
   std::string output;
-  Writer writer(output);
-  ASSERT_FALSE(dump(source, writer)) << writer.error().detail;
+  const auto writer_error = hosq::dump<Writer>(source, output);
+  ASSERT_FALSE(writer_error) << writer_error.detail;
   Document<TypedScalarRecord> doc;
   doc.assign(output);
   const auto status = parse<Reader>(doc);

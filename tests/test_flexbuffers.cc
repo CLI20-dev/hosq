@@ -53,8 +53,7 @@ TEST(FlexBuffersWriter, RoundTripsStructuredRecordsAndUnsortedKeys) {
   }
 
   std::string out;
-  flexbuffers::Writer<> writer(out);
-  ASSERT_FALSE(dump(src, writer));
+  ASSERT_FALSE(hosq::dump<flexbuffers::Writer<>>(src, out));
 
   cursor_test::List<
       Elem<scan::object | decode::to<FlexRecord> | store::assign, encode::value>>
@@ -121,8 +120,7 @@ TEST(FlexBuffersReader, VariableSignedArrayBulkAndMixedFallback) {
     Doc src;
     *src.a = values;
     std::string raw;
-    flexbuffers::Writer<> writer(raw);
-    ASSERT_FALSE(dump(src, writer));
+    ASSERT_FALSE(hosq::dump<flexbuffers::Writer<>>(src, raw));
     Doc dst;
     const auto err = hosq::detail::parse_value<flexbuffers::Reader<>>(dst, raw);
     ASSERT_FALSE(err) << err.detail;
@@ -165,8 +163,7 @@ TEST(FlexBuffersReader, ShortAndWideSignedArraysPreserveBounds) {
     I64 src;
     *src.a = wide;
     std::string raw;
-    flexbuffers::Writer<> wr(raw);
-    ASSERT_FALSE(dump(src, wr));
+    ASSERT_FALSE(hosq::dump<flexbuffers::Writer<>>(src, raw));
     I64 dst;
     EXPECT_FALSE(hosq::detail::parse_value<flexbuffers::Reader<>>(dst, raw));
     EXPECT_EQ(*dst.a, wide);
@@ -230,8 +227,7 @@ TEST(FlexBuffersWriter, BinaryBlobRoundTrip) {
                         .subtype = 0};
 
   std::string raw;
-  flexbuffers::Writer<> w(raw);
-  ASSERT_FALSE(dump(src, w));
+  ASSERT_FALSE(hosq::dump<flexbuffers::Writer<>>(src, raw));
 
   BlobDoc dst;
   const auto err = hosq::detail::parse_value<flexbuffers::Reader<>>(dst, raw);
@@ -251,9 +247,8 @@ TEST(FlexBuffersWriter, ReserveLongTypedRecordsPreservesWireAndErrors) {
   constexpr auto kLimit = std::numeric_limits<std::size_t>::max() - 1;
   const auto encode = []<class W>(const Rows& src) -> auto {
     std::string out;
-    W writer(out);
-    (void)dump(src, writer);
-    return std::pair{out, writer.error()};
+    const auto writer_error = hosq::dump<W>(src, out);
+    return std::pair{out, writer_error};
   };
   for (const std::size_t count : {31u, 32u, 101u}) {
     Rows src;

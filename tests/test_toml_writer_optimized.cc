@@ -218,8 +218,7 @@ TEST(TomlWriterOptimized, WideIntsKeepEquivalentOutputAtEveryCapacity) {
   for (const auto capacity : {0U, 64U, 128U, 256U, 1024U}) {
     std::string out;
     out.reserve(capacity);
-    toml::Writer writer(out);
-    ASSERT_FALSE(dump(data, writer));
+    ASSERT_FALSE(hosq::dump<toml::Writer<>>(data, out));
     EXPECT_EQ(out, expected);
   }
 }
@@ -283,8 +282,7 @@ TEST(TomlWriterOptimized, TypedRecordArraysAlsoUseExactElementSemantics) {
   *row.name = "plain";
   *row.items = std::vector<std::int64_t>{-1, 2};
   std::string output;
-  toml::Writer writer(output);
-  ASSERT_FALSE(dump(doc, writer));
+  ASSERT_FALSE(hosq::dump<toml::Writer<>>(doc, output));
   EXPECT_EQ(output, R"("rows" = [{"name" = "plain", "items" = [-1, 2]}])"
                     "\n");
 }
@@ -400,9 +398,9 @@ TEST(TomlWriterOptimized, RecordsDoNotBypassCustomElementPipeline) {
   Doc doc;
   *doc.rows->emplace_back().items = std::vector<std::int32_t>{1, 4};
   std::string out;
-  toml::Writer writer(out);
+
   CountExplicitFieldWrites::calls = 0;
-  ASSERT_FALSE(dump(doc, writer));
+  ASSERT_FALSE(hosq::dump<toml::Writer<>>(doc, out));
   EXPECT_EQ(CountExplicitFieldWrites::calls, 2);
   EXPECT_EQ(out, "\"rows\" = [{\"items\" = [2, 5]}]\n");
 }

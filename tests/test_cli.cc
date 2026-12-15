@@ -110,8 +110,8 @@ TEST(CliReader, SupportsDottedNestedOptionsAndHelpGeneration) {
   const auto err = hosq::detail::parse_value<cli::Reader<Nested>>(
       n, "--db.host db.local --db.port 5432");
   ASSERT_FALSE(err) << err.detail;
-  EXPECT_EQ(*n.db->host, "db.local");
-  EXPECT_EQ(*n.db->port, 5432U);
+  EXPECT_EQ(*n.db.host, "db.local");
+  EXPECT_EQ(*n.db.port, 5432U);
 
   const std::string text = cli::help<FullApp>("mytool", "Fast CLI processor");
   EXPECT_NE(text.find("Usage: mytool [OPTIONS] [files...]"), std::string::npos);
@@ -170,8 +170,7 @@ TEST(CliReader, UnifiedFieldAliasWorksAcrossJsonTomlYamlAndCli) {
   EXPECT_EQ(*from_json.name, "alice");
 
   std::string encoded;
-  json::CompactWriter<> writer{encoded};
-  ASSERT_FALSE(dump(from_json, writer));
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(from_json, encoded));
   EXPECT_EQ(encoded, R"({"id":42,"name":"alice"})");
 
   // TOML accepts aliases too.
@@ -216,7 +215,7 @@ TEST(CliReader, OptionalAliasRejectsDuplicateCanonicalAndAliasKey) {
   OptUser u;
   ASSERT_FALSE(
       hosq::detail::parse_value<json::FastReader<>>(u, R"({"n":"zoe"})"));
-  EXPECT_FALSE(u.id->has_value());
+  EXPECT_FALSE(u.id.has_value());
   EXPECT_EQ(*u.name, "zoe");
 
   OptUser dup;
@@ -227,7 +226,7 @@ TEST(CliReader, OptionalAliasRejectsDuplicateCanonicalAndAliasKey) {
   ASSERT_FALSE(
       hosq::detail::parse_value<cli::Reader<OptUser>>(from_cli, "-i 9"));
   EXPECT_EQ(*from_cli.id, 9U);
-  EXPECT_FALSE(from_cli.name->has_value());
+  EXPECT_FALSE(from_cli.name.has_value());
 }
 
 TEST(CliReader, RejectsMalformedInputs) {

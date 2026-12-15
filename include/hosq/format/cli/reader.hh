@@ -37,10 +37,7 @@
 namespace hosq::cli {
 
 using ReaderOptions = ::hosq::detail::option::TextOptions;
-using ::hosq::detail::option::check_utf8;
-using ::hosq::detail::option::disable;
-using ::hosq::detail::option::enable;
-using ::hosq::detail::option::max_depth;
+using ParseOption = ::hosq::detail::option::ReaderSettings<ReaderOptions>;
 
 namespace detail {
 

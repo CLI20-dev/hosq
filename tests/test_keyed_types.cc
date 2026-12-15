@@ -92,8 +92,8 @@ static_assert(!hosq::detail::IsOptionalField<
 template <class Writer, class E>
 auto encode(const E& value) -> std::string {
   std::string out;
-  Writer writer(out);
-  EXPECT_FALSE(hosq::dump(value, writer)) << writer.error().detail;
+  const auto writer_error = hosq::dump<Writer>(value, out);
+  EXPECT_FALSE(writer_error) << writer_error.detail;
   return out;
 }
 
@@ -243,7 +243,7 @@ auto check_named_field_defaults() -> void {
             hosq::ErrorCode::duplicate_member);
   EXPECT_EQ(*patch.id, 1U);
 
-  patch.nickname->reset();
+  (*patch.nickname).reset();
   EXPECT_EQ(
       decoder.decode_document(patch, R"({"nickname":"a","nickname":"b"})").code,
       hosq::ErrorCode::duplicate_member);
@@ -335,7 +335,7 @@ TEST(FieldPresence, OptionalPolicyLeavesNullAcceptanceToValueCodec) {
   Schema value;
   ASSERT_TRUE(
       hosq::detail::parse_value<hosq::json::FastReader<>>(value, "{}").is_ok());
-  EXPECT_FALSE(value.nil->has_value());
+  EXPECT_FALSE(value.nil.has_value());
   ASSERT_TRUE(hosq::detail::parse_value<hosq::json::FastReader<>>(
                   value, R"({"nil":null})")
                   .is_ok());

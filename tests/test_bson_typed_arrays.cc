@@ -75,8 +75,7 @@ TEST(BsonTypedArrays, WireAndLengthBoundaries) {
     *src.readings = values;
     *src.id = 23;
     std::string out;
-    bson::Writer writer(out);
-    ASSERT_FALSE(dump(src, writer));
+    ASSERT_FALSE(hosq::dump<bson::Writer<>>(src, out));
     EXPECT_EQ(out, bson_document(arr + id));
 
     TypedArrays decoded;
@@ -132,9 +131,10 @@ TEST(BsonTypedArrays, PreservesBoundedPartialWritesAndStagingCrossings) {
   Value short_input;
   *short_input.a = std::vector<std::int32_t>{1, 2};
   std::string out;
-  bson::Writer<64, 23> bounded(out);
-  EXPECT_TRUE(dump(short_input, bounded));
-  EXPECT_EQ(bounded.error().code, ErrorCode::output_too_large);
+  const auto bounded_error =
+      (hosq::dump<bson::Writer<64, 23>>(short_input, out));
+  EXPECT_TRUE(bounded_error);
+  EXPECT_EQ(bounded_error.code, ErrorCode::output_too_large);
   EXPECT_EQ(out,
             std::string(4, '\0') +
                 bson_element('\x04', "a",
@@ -150,8 +150,7 @@ TEST(BsonTypedArrays, PreservesBoundedPartialWritesAndStagingCrossings) {
   *data.s = std::string(4000, 'x');
   *data.a = std::vector<std::int32_t>(100, -1);
   std::string crossing;
-  bson::Writer writer(crossing);
-  ASSERT_FALSE(dump(data, writer));
+  ASSERT_FALSE(hosq::dump<bson::Writer<>>(data, crossing));
   EXPECT_EQ(crossing,
             bson_document(bson_element('\x02', "s",
                                        little_endian(4001) + (*data.s) + '\0') +
@@ -192,8 +191,7 @@ TEST(BsonTypedArrays, Int64WriterKeepsWireWidthAndBoundaries) {
       for (std::size_t i = 0; i < size; ++i) values[i] = extrema[i % 5];
       *data.a = values;
       std::string out;
-      bson::Writer writer(out);
-      ASSERT_FALSE(dump(data, writer));
+      ASSERT_FALSE(hosq::dump<bson::Writer<>>(data, out));
       EXPECT_EQ(out,
                 bson_document(
                     bson_element('\x02', "s",
@@ -215,9 +213,9 @@ TEST(BsonTypedArrays, Int64WriterKeepsPartialOutputAtLimit) {
   Record data;
   *data.a = std::vector<std::int64_t>{1, 2};
   std::string out;
-  bson::Writer<64, 25> bounded(out);
-  EXPECT_TRUE(dump(data, bounded));
-  EXPECT_EQ(bounded.error().code, ErrorCode::output_too_large);
+  const auto bounded_error = (hosq::dump<bson::Writer<64, 25>>(data, out));
+  EXPECT_TRUE(bounded_error);
+  EXPECT_EQ(bounded_error.code, ErrorCode::output_too_large);
   EXPECT_EQ(
       out, std::string(4, '\0') +
                bson_element('\x04', "a",
@@ -286,14 +284,14 @@ TEST(BsonTypedArrays, LargeFloatingArraysPreserveWireAndOutputLimits) {
                           8));
       }
       std::string out;
-      bson::Writer writer(out);
-      ASSERT_FALSE(dump(data, writer));
+      ASSERT_FALSE(hosq::dump<bson::Writer<>>(data, out));
       EXPECT_EQ(out,
                 bson_document(bson_element('\x04', "a", bson_document(items))));
       std::string partial;
-      bson::Writer<64, 22> limited(partial);
-      EXPECT_TRUE(dump(data, limited));
-      EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
+      const auto limited_error =
+          (hosq::dump<bson::Writer<64, 22>>(data, partial));
+      EXPECT_TRUE(limited_error);
+      EXPECT_EQ(limited_error.code, ErrorCode::output_too_large);
       EXPECT_EQ(partial,
                 std::string(4, '\0') +
                     bson_element('\x04', "a",
@@ -402,18 +400,9 @@ TEST(BsonTypedArrays, NativeRecordsMatchFallbackAfterStagedPrefix) {
     }
     SCOPED_TRACE(mode);
     std::string staged, normal;
-    Error actual, expected;
-    {
-      bson::Writer<> writer(staged);
-      (void)dump(doc, writer);
-      actual = writer.error();
-    }
-    {
-      // The bounded writer uses the ordinary field-by-field pipeline.
-      bson::Writer<64, 2147483646> writer(normal);
-      (void)dump(doc, writer);
-      expected = writer.error();
-    }
+    const auto actual = hosq::dump<bson::Writer<>>(doc, staged);
+    // The bounded writer uses the ordinary field-by-field pipeline.
+    const auto expected = hosq::dump<bson::Writer<64, 2147483646>>(doc, normal);
     EXPECT_EQ(staged, normal);
     EXPECT_EQ(actual.code, expected.code);
     EXPECT_EQ(actual.path, expected.path);

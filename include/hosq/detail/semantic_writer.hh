@@ -20,6 +20,7 @@
 #include "hosq/detail/input_view.hh"
 #include "hosq/detail/native_encode.hh"
 #include "hosq/detail/type_traits.hh"
+#include "hosq/detail/writer_storage.hh"
 #include "hosq/writer_base.hh"
 
 namespace hosq::detail {
