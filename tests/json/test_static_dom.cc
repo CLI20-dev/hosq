@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include "hosq/format/json/reader.hh"
 #include "hosq/format/json/writer.hh"
@@ -25,7 +26,7 @@ concept CanBorrowStatic = requires(StaticDom<4>& doc, char* data) {
 static_assert(CanBorrowStatic<Fixed>);
 static_assert(!CanBorrowStatic<json::Reader<>>);
 static_assert(
-    !CanBorrowStatic<json::Reader<json::enable<json::check_duplication>>>);
+    !CanBorrowStatic<json::Reader<json::ParseOption().check_duplication(true)>>);
 static_assert(!std::is_copy_constructible_v<StaticDom<8>>);
 static_assert(!std::is_move_constructible_v<StaticDom<8>>);
 
@@ -94,23 +95,55 @@ TEST(JsonStaticDom, FreshAndResetDoNotDependOnUnusedSlotContents) {
   }
 }
 
+TEST(JsonStaticDom, InputOwnershipIsExplicit) {
+  Document<StaticDom<3>> doc;
+  std::string input = R"({"k":"a\tb"})";
+  doc.assign(input);
+  input.clear();
+  ASSERT_FALSE(parse<Fixed>(doc));
+
+  std::string large(256, 'x');
+  auto next = R"({"k":")" + large + R"("})";
+  doc.assign(std::move(next));
+  EXPECT_EQ(doc.view()["k"], "a\tb");
+  ASSERT_FALSE(parse<Fixed>(doc));
+
+  std::string loan = "[1]";
+  loan.resize(loan.size() + hosq::Document<>::padding_bytes);
+  doc.borrow(loan, loan.size() - hosq::Document<>::padding_bytes);
+  EXPECT_EQ(doc.view()["k"], large);
+  ASSERT_FALSE(parse<Fixed>(doc));
+  doc.assign("false");
+  EXPECT_EQ(doc.view()[0], 1);
+  ASSERT_FALSE(parse<Fixed>(doc));
+  EXPECT_EQ(doc.view(), false);
+
+  doc.assign("");
+  EXPECT_TRUE(parse<Fixed>(doc));
+  EXPECT_FALSE(doc);
+  doc.assign("true");
+  doc.reset();
+}
+
 TEST(JsonStaticDom, FailedParseDiscardsResultAndAllowsReuse) {
   Document<StaticDom<3>> doc{};
   for (std::string bad : {"[1,2,3]", "[1,]", R"("\uD800")", "1 2"}) {
-    auto first = std::to_array(R"({"k":"x\ty"})");
-    doc.borrow(first.data(), first.size() - 1);
+    std::string first = R"({"k":"x\ty"})";
+    first.resize(first.size() + hosq::Document<>::padding_bytes);
+    doc.borrow(first, first.size() - hosq::Document<>::padding_bytes);
     ASSERT_FALSE(parse<Fixed>(doc));
-    doc.borrow(bad);
+    bad.resize(bad.size() + hosq::Document<>::padding_bytes);
+    doc.borrow(bad, bad.size() - hosq::Document<>::padding_bytes);
     EXPECT_EQ(doc.view()["k"], "x\ty");
     EXPECT_TRUE(parse<Fixed>(doc));
     EXPECT_TRUE(doc.view().empty());
-    EXPECT_FALSE(doc.prepared());
   }
-  auto second = std::to_array("[1,2]");
-  doc.borrow(second.data(), second.size() - 1);
+  std::string second = "[1,2]";
+  second.resize(second.size() + hosq::Document<>::padding_bytes);
+  doc.borrow(second, second.size() - hosq::Document<>::padding_bytes);
   ASSERT_FALSE(parse<Fixed>(doc));
   EXPECT_EQ(doc.view()[1], 2);
-  doc.borrow(nullptr, 1);
+  doc.borrow({}, 1);
   EXPECT_EQ(parse<Fixed>(doc).code, ErrorCode::invalid_state);
   EXPECT_FALSE(doc);
 }

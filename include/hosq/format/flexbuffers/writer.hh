@@ -27,10 +27,6 @@
 namespace hosq::flexbuffers {
 
 using WriterOptions = ::hosq::detail::option::TextOptions;
-using ::hosq::detail::option::check_utf8;
-using ::hosq::detail::option::disable;
-using ::hosq::detail::option::enable;
-using ::hosq::detail::option::max_depth;
 
 namespace detail {
 

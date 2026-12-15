@@ -262,7 +262,8 @@ void check_mapping_duplicate() {
 TEST(ErrorPath, DuplicateEscapedMappingKeys) {
   check_mapping_duplicate<
       json::detail::DuplicateCheckingReader<json::SimpleReader>>();
-  check_mapping_duplicate<json::Reader<json::enable<json::check_duplication>>>();
+  check_mapping_duplicate<
+      json::Reader<json::ParseOption().check_duplication(true)>>();
 }
 
 template <class R, class W>
@@ -283,8 +284,7 @@ void check_binary() {
   map.entries().emplace_back("binary", WideLeaf{});
   *map.entries()[0].second.count = 128;
   std::string bytes;
-  W writer(bytes);
-  ASSERT_FALSE(dump(wide, writer));
+  ASSERT_FALSE(hosq::dump<W>(wide, bytes));
   Value value;
   const auto error = hosq::detail::decode_into<R>(value, bytes);
   EXPECT_EQ(error.code, EC::out_of_range);
@@ -827,7 +827,7 @@ using ConvertedKey =
          noop_encoder>;
 
 TEST(ErrorPath, DuplicationOptionChecksWireNamesBeforeKeyTransformations) {
-  using R = json::Reader<json::enable<json::check_duplication>>;
+  using R = json::Reader<json::ParseOption().check_duplication(true)>;
   t::Mapping<ConvertedKey, t::Int8> converted;
   ASSERT_FALSE(hosq::detail::decode_into<R>(converted, R"({"a":1,"A":2})"));
   ASSERT_EQ(converted->size(), 2u);

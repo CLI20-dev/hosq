@@ -64,8 +64,8 @@ TEST(TypeCodec, BsonBinarySubtypesRoundTripAndOwnPayload) {
                                                    std::byte{'z'}}));
     input.assign(input.size(), 'x');
     std::string output;
-    bson::Writer writer(output);
-    ASSERT_FALSE(dump(decoded, writer)) << writer.error().detail;
+    const auto writer_error = hosq::dump<bson::Writer<>>(decoded, output);
+    ASSERT_FALSE(writer_error) << writer_error.detail;
     EXPECT_EQ(output, expected);
   }
 }
@@ -75,15 +75,14 @@ TEST(TypeCodec, BytesDoNotLoseBsonSubtypeWhenEncodingMessagePack) {
   bytes.value().value = {std::byte{0}, std::byte{255}};
   bytes.value().subtype = 4;
   std::string output;
-  msgpack::Writer writer(output);
-  EXPECT_TRUE(dump(bytes, writer));
-  EXPECT_EQ(writer.error().code, ErrorCode::unsupported_type);
+  const auto writer_error = hosq::dump<msgpack::Writer<>>(bytes, output);
+  EXPECT_TRUE(writer_error);
+  EXPECT_EQ(writer_error.code, ErrorCode::unsupported_type);
   EXPECT_TRUE(output.empty());
 
   bytes.value().subtype = 0;
   std::string generic;
-  msgpack::Writer generic_writer(generic);
-  ASSERT_FALSE(dump(bytes, generic_writer));
+  ASSERT_FALSE(hosq::dump<msgpack::Writer<>>(bytes, generic));
   EXPECT_EQ(generic, octets({0xc4, 2, 0, 255}));
   types::Bytes decoded;
   ASSERT_TRUE(
@@ -95,14 +94,13 @@ TEST(TypeCodec, BytesDoNotLoseBsonSubtypeWhenEncodingMessagePack) {
 TEST(TypeCodec, TextFormatsRejectBytes) {
   types::Bytes bytes;
   std::string json;
-  json::CompactWriter json_writer(json);
-  EXPECT_TRUE(dump(bytes, json_writer));
-  EXPECT_TRUE(json_writer.error().has_error());
+  const auto json_writer_error = hosq::dump<json::CompactWriter<>>(bytes, json);
+  EXPECT_TRUE(json_writer_error);
   Document<types::Bytes> value;
   std::string toml;
-  toml::Writer toml_writer(toml);
-  EXPECT_TRUE(dump(value, toml_writer));
-  EXPECT_EQ(toml_writer.error().code, ErrorCode::unsupported_type);
+  const auto toml_writer_error = hosq::dump<toml::Writer<>>(value, toml);
+  EXPECT_TRUE(toml_writer_error);
+  EXPECT_EQ(toml_writer_error.code, ErrorCode::unsupported_type);
 }
 
 TEST(TypeCodec, MessagePackSemanticTextRejectsInvalidUtf8) {
@@ -181,8 +179,9 @@ TEST(TypeCodec, TomlTextResolvesStringsAcrossFormats) {
         hosq::detail::decode_into<toml::Reader<>>(semantic, input).is_ok());
     EXPECT_EQ(*semantic.b, expected);
     std::string output;
-    json::CompactWriter writer(output);
-    ASSERT_FALSE(dump(semantic, writer)) << writer.error().detail;
+    const auto writer_error =
+        hosq::dump<json::CompactWriter<>>(semantic, output);
+    ASSERT_FALSE(writer_error) << writer_error.detail;
     Document<cursor_test::Text> decoded;
     ASSERT_TRUE(
         hosq::detail::decode_into<json::SimpleReader>(decoded, output).is_ok());
@@ -197,8 +196,8 @@ TEST(TypeCodec, JsonTextDoesNotDoubleEscapeInBinaryFormats) {
       hosq::detail::decode_into<json::SimpleReader>(original, input).is_ok());
   EXPECT_EQ(original.value(), "a\n日\\b");
   std::string output;
-  msgpack::Writer writer(output);
-  ASSERT_FALSE(dump(original, writer)) << writer.error().detail;
+  const auto writer_error = hosq::dump<msgpack::Writer<>>(original, output);
+  ASSERT_FALSE(writer_error) << writer_error.detail;
   cursor_test::Text text;
   ASSERT_TRUE(
       hosq::detail::decode_into<msgpack::Reader<>>(text, output).is_ok());
@@ -210,18 +209,18 @@ TEST(TypeCodec, NativeScalarEncodingRespectsNumericAndRootLimits) {
   *document.b = std::numeric_limits<std::uint64_t>::max();
   auto oversized = [&]<class W>() -> auto {
     std::string output;
-    W writer(output);
-    EXPECT_TRUE(dump(document, writer));
-    EXPECT_EQ(writer.error().code, ErrorCode::out_of_range);
+    const auto writer_error = hosq::dump<W>(document, output);
+    EXPECT_TRUE(writer_error);
+    EXPECT_EQ(writer_error.code, ErrorCode::out_of_range);
   };
   oversized.template operator()<bson::Writer<>>();
   oversized.template operator()<toml::Writer<>>();
   auto scalar_root = [&]<class W>() -> auto {
     types::Int64 integer;
     std::string output;
-    W writer(output);
-    EXPECT_TRUE(dump(integer, writer));
-    EXPECT_EQ(writer.error().code, ErrorCode::unsupported_type);
+    const auto writer_error = hosq::dump<W>(integer, output);
+    EXPECT_TRUE(writer_error);
+    EXPECT_EQ(writer_error.code, ErrorCode::unsupported_type);
   };
   scalar_root.template operator()<bson::Writer<>>();
   scalar_root.template operator()<toml::Writer<>>();
@@ -230,9 +229,8 @@ TEST(TypeCodec, NativeScalarEncodingRespectsNumericAndRootLimits) {
     types::Float64 number;
     number.value() = value;
     std::string output;
-    json::CompactWriter writer(output);
-    EXPECT_TRUE(dump(number, writer));
-    EXPECT_TRUE(writer.error().has_error());
+    const auto writer_error = hosq::dump<json::CompactWriter<>>(number, output);
+    EXPECT_TRUE(writer_error);
   }
 }
 
@@ -242,8 +240,7 @@ TEST(TypeCodec, JsonFloat32RoundTripPreservesBinaryValue) {
     types::Float32 original;
     original.value() = value;
     std::string output;
-    json::CompactWriter writer(output);
-    ASSERT_FALSE(dump(original, writer));
+    ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(original, output));
     types::Float32 decoded;
     ASSERT_TRUE(
         hosq::detail::decode_into<json::SimpleReader>(decoded, output).is_ok())
@@ -260,8 +257,8 @@ TEST(TypeCodec, ExplicitLongDoublePipelineChecksBinary64Conversion) {
   Value exact;
   exact.value() = 1.25L;
   std::string output;
-  json::CompactWriter writer(output);
-  ASSERT_FALSE(dump(exact, writer));
+  const auto writer_error = hosq::dump<json::CompactWriter<>>(exact, output);
+  ASSERT_FALSE(writer_error);
   Value decoded;
   ASSERT_TRUE(
       hosq::detail::decode_into<json::SimpleReader>(decoded, output).is_ok());
@@ -271,9 +268,7 @@ TEST(TypeCodec, ExplicitLongDoublePipelineChecksBinary64Conversion) {
     Value wider;
     wider.value() = std::nextafter(1.0L, 2.0L);
     std::string rejected;
-    json::CompactWriter reject_writer(rejected);
-    EXPECT_TRUE(dump(wider, reject_writer));
-    EXPECT_TRUE(reject_writer.error().has_error());
+    EXPECT_TRUE(hosq::dump<json::CompactWriter<>>(wider, rejected));
   }
   if constexpr (std::numeric_limits<long double>::max_exponent >
                     std::numeric_limits<double>::max_exponent ||
@@ -284,8 +279,8 @@ TEST(TypeCodec, ExplicitLongDoublePipelineChecksBinary64Conversion) {
       Value number;
       number.value() = value;
       std::string rejected;
-      json::CompactWriter reject_writer(rejected);
-      EXPECT_EQ(dump(number, reject_writer).code, ErrorCode::out_of_range);
+      EXPECT_EQ(hosq::dump<json::CompactWriter<>>(number, rejected).code,
+                ErrorCode::out_of_range);
       auto check_native = [&]<class W>() -> auto {
         std::string encoded;
         W native_writer(encoded);
@@ -307,9 +302,9 @@ TEST(TypeCodec, NativeDocumentKeysMustBeText) {
   const InvalidKey value;
   auto check = [&]<class W>() -> auto {
     std::string output;
-    W writer(output);
-    EXPECT_TRUE(dump(value, writer));
-    EXPECT_EQ(writer.error().code, ErrorCode::type_mismatch);
+    const auto writer_error = hosq::dump<W>(value, output);
+    EXPECT_TRUE(writer_error);
+    EXPECT_EQ(writer_error.code, ErrorCode::type_mismatch);
   };
   check.template operator()<bson::Writer<>>();
   check.template operator()<toml::Writer<>>();

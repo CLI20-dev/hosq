@@ -1,12 +1,17 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
+#include <limits>
+#include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
 #include "hosq/format/cli/reader.hh"
 #include "hosq/format/json/reader.hh"
+#include "hosq/format/json/writer.hh"
 #include "hosq/hosq.hh"
 
 namespace {
@@ -27,6 +32,45 @@ template <class T>
 concept DirectParse = requires(T& t) { hosq::parse<R>(t, "{}"); };
 static_assert(!DirectParse<User> && !DirectParse<hosq::Dom>);
 
+template <class T>
+concept AcceptsWriterInstance = requires(
+    const T& value, hosq::json::Writer<>& writer) { hosq::dump(value, writer); };
+
+static_assert(!AcceptsWriterInstance<User>);
+static_assert(!AcceptsWriterInstance<hosq::Dom>);
+static_assert(!AcceptsWriterInstance<hosq::DomView>);
+static_assert(!AcceptsWriterInstance<hosq::Document<User>>);
+static_assert(!AcceptsWriterInstance<hosq::Document<>>);
+static_assert(!AcceptsWriterInstance<hosq::Document<hosq::StaticDom<5>>>);
+
+TEST(DocumentOwner, DumpCurrentResult) {
+  using W = hosq::json::Writer<>;
+  auto verify = []<class Reader, class T>(hosq::Document<T>& doc) -> void {
+    constexpr std::string_view input = R"({"name":"Ada","id":42})";
+    std::string output;
+    doc.assign(input);
+    EXPECT_EQ(hosq::dump<W>(doc, output).code, hosq::ErrorCode::invalid_state);
+    ASSERT_FALSE(hosq::parse<Reader>(doc));
+    const auto& result = doc;
+    ASSERT_FALSE(hosq::dump<W>(result, output));
+    EXPECT_EQ(output, input);
+    doc.assign("[");
+    std::string second;
+    ASSERT_FALSE(hosq::dump<W>(result, second));
+    EXPECT_EQ(second, input);
+    ASSERT_TRUE(hosq::parse<Reader>(doc));
+    EXPECT_EQ(hosq::dump<W>(doc, output).code, hosq::ErrorCode::invalid_state);
+    doc.reset();
+    EXPECT_EQ(hosq::dump<W>(doc, output).code, hosq::ErrorCode::invalid_state);
+  };
+  hosq::Document<User> typed;
+  hosq::Document<> dynamic;
+  hosq::Document<hosq::StaticDom<5>> fixed;
+  verify.template operator()<R>(typed);
+  verify.template operator()<R>(dynamic);
+  verify.template operator()<Fixed>(fixed);
+}
+
 TEST(DocumentOwner, MutableValuesAndDomProjection) {
   hosq::Document<> dom;
   dom.assign(R"({"name":"a\nb","id":23})");
@@ -45,7 +89,6 @@ TEST(DocumentOwner, MutableValuesAndDomProjection) {
   other.assign("{}");
   EXPECT_TRUE(hosq::parse<R>(other));
   EXPECT_FALSE(other);
-  EXPECT_FALSE(other.prepared());
 }
 
 TEST(DocumentOwner, CliUsesTheSameEntry) {
@@ -60,7 +103,8 @@ TEST(DocumentOwner, CliUsesTheSameEntry) {
 TEST(DocumentOwner, BorrowResetAndReplacement) {
   hosq::Document<> d;
   std::string text = R"({"x":"a\nb"})";
-  d.borrow(text.data(), text.size());
+  text.resize(text.size() + hosq::Document<>::padding_bytes);
+  d.borrow(text, text.size() - hosq::Document<>::padding_bytes);
   ASSERT_FALSE(hosq::parse<R>(d));
   EXPECT_EQ(d->view()["x"], "a\nb");
   auto cap = d->node_capacity();
@@ -69,10 +113,10 @@ TEST(DocumentOwner, BorrowResetAndReplacement) {
   d.assign("[]");
   ASSERT_FALSE(hosq::parse<R>(d));
   EXPECT_GE(d->node_capacity(), cap);
-  d.borrow(nullptr, 1);
+  d.borrow({}, 1);
   EXPECT_EQ(hosq::parse<R>(d).code, hosq::ErrorCode::invalid_state);
   EXPECT_FALSE(d);
-  d.borrow(text);
+  d.borrow(text, text.size() - hosq::Document<>::padding_bytes);
   d.assign("false");
   ASSERT_FALSE(hosq::parse<R>(d));
   EXPECT_EQ(d->view(), false);
@@ -92,7 +136,6 @@ TEST(DocumentOwner, StableDomViewsAndReservation) {
   {
     hosq::Document<> doc(128);
     EXPECT_FALSE(doc);
-    EXPECT_FALSE(doc.prepared());
     EXPECT_TRUE(doc.view().empty());
     doc.assign(R"({"key":"a\nb"})");
     ASSERT_FALSE(hosq::parse<R>(doc));
@@ -103,7 +146,6 @@ TEST(DocumentOwner, StableDomViewsAndReservation) {
     // A moved-from document must report an empty view.
     // NOLINTNEXTLINE(bugprone-use-after-move)
     EXPECT_TRUE(doc.view().empty());
-    EXPECT_TRUE(middle.prepared());
     destination = std::move(middle);
   }
   EXPECT_EQ(old["key"], "a\nb");
@@ -119,16 +161,16 @@ TEST(DocumentOwner, StableDomViewsAndReservation) {
 
 TEST(DocumentOwner, StaticUsesNoDynamicFallback) {
   hosq::Document<hosq::StaticDom<3>> d{};
-  EXPECT_FALSE(d.prepared());
   EXPECT_TRUE(d.view().empty());
   std::string ok = "[1,2]", over = "[1,2,3]";
-  d.borrow(ok);
+  ok.resize(ok.size() + hosq::Document<>::padding_bytes);
+  d.borrow(ok, ok.size() - hosq::Document<>::padding_bytes);
   ASSERT_FALSE(hosq::parse<Fixed>(d));
   EXPECT_EQ(d.view()[1], 2);
-  d.borrow(over);
+  over.resize(over.size() + hosq::Document<>::padding_bytes);
+  d.borrow(over, over.size() - hosq::Document<>::padding_bytes);
   EXPECT_EQ(hosq::parse<Fixed>(d).code, hosq::ErrorCode::output_too_large);
   EXPECT_FALSE(d);
-  EXPECT_FALSE(d.prepared());
 }
 
 TEST(DocumentOwner, EmbeddedDom) {
@@ -151,7 +193,6 @@ TEST(DocumentOwner, SmallStagingAndLiveViews) {
     first.assign(std::string_view(text));
     text.assign(n, 'x');
     auto moved = std::move(first);
-    EXPECT_TRUE(moved.prepared());
     ASSERT_FALSE(hosq::parse<R>(moved));
     const auto old = *moved->name;
     moved.assign(R"({"name":"new","id":8})");
@@ -167,9 +208,7 @@ TEST(DocumentOwner, SmallStagingReplacementAndFailure) {
   hosq::Document<> d;
   d.assign("[]");
   d.assign(std::string_view{});
-  EXPECT_TRUE(d.prepared());
   EXPECT_TRUE(hosq::parse<R>(d));
-  EXPECT_FALSE(d.prepared());
   d.assign("[1]");
   d.assign(std::string("[2]"));
   ASSERT_FALSE(hosq::parse<R>(d));
@@ -177,10 +216,38 @@ TEST(DocumentOwner, SmallStagingReplacementAndFailure) {
   d.reset();
   d.assign("bad");
   std::string wire = "[3]";
-  d.borrow(wire);
+  wire.resize(wire.size() + hosq::Document<>::padding_bytes);
+  d.borrow(wire, wire.size() - hosq::Document<>::padding_bytes);
   ASSERT_FALSE(hosq::parse<R>(d));
   EXPECT_EQ(d.view()[0], 3);
-  EXPECT_FALSE(d.prepared());
+}
+
+TEST(DocumentOwner, BorrowRequiresWritableSuffix) {
+  auto verify = []<class Reader, class Doc>(Doc& doc) -> void {
+    constexpr auto padding = Doc::padding_bytes;
+    std::array<char, 3 + padding + 1> bytes{'[', '1', ']'};
+    auto storage = std::span<char>(bytes);
+    for (auto size : {std::size_t{5}, bytes.size() + 1,
+                      std::numeric_limits<std::size_t>::max()}) {
+      doc.assign("false");
+      doc.borrow(storage, size);
+      EXPECT_EQ(hosq::parse<Reader>(doc).code, hosq::ErrorCode::invalid_state);
+    }
+    bytes[3] = 'x';
+    bytes.back() = '!';
+    doc.borrow(storage, 3);
+    ASSERT_FALSE(hosq::parse<Reader>(doc));
+    EXPECT_EQ(doc.view()[0], 1);
+    doc.reset();
+    EXPECT_EQ(bytes[3], 0);
+    EXPECT_EQ(bytes.back(), '!');
+    doc.borrow(storage.first(padding), 0);
+    EXPECT_EQ(hosq::parse<Reader>(doc).code, hosq::ErrorCode::unexpected_eof);
+  };
+  hosq::Document<> dynamic;
+  hosq::Document<hosq::StaticDom<2>> fixed;
+  verify.template operator()<R>(dynamic);
+  verify.template operator()<hosq::json::ZeroAllocReader<4>>(fixed);
 }
 
 }  // namespace

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Basic API and types · HOSQ documentation</title>
-  <link rel="stylesheet" href="stylesheets/hosq.css">
+  <link rel="stylesheet" href="stylesheets/hosq.css?v=2">
   <script src="guides.js" defer></script>
 </head>
 <body>
@@ -22,7 +22,10 @@
       <ul>
           <li><a href="index.html">Overview</a></li>
           <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="document.html">Document guide</a></li>
           <li><a href="dom.html">DOM guide</a></li>
+          <li><a href="reader.html">Reader options</a></li>
+          <li><a href="zero-allocation.html">Zero allocation</a></li>
           <li><a href="api.html" aria-current="page">Basic API and types</a></li>
           <li><a href="pipelines.html">Pipeline reference</a></li>
           <li><a href="benchmarks/index.html">Benchmarks</a></li>
@@ -35,12 +38,14 @@
 <p>Include <code>&lt;hosq/hosq.hh&gt;</code> and the reader or writer header for each wire format. Start with an empty output string for a standalone document. Both operations return <code>hosq::Error</code>. Test the result directly to enter the failure branch.</p><div class="table-scroll" tabindex="0" role="region" aria-label="Operation reference"><table>
 <thead><tr><th scope="col">Operation</th><th scope="col">Contract</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>hosq::parse&lt;R&gt;(doc)</code></th><td>Consume one prepared input. Trailing input is rejected. A failed parse empties the document.</td></tr>
-<tr><th scope="row"><code>hosq::dump&lt;W&gt;(value, output)</code></th><td>Construct <code>W</code> on the supplied <code>std::string&amp;</code> and write one document. Accepts a typed schema, <code>hosq::Dom</code> or <code>hosq::DomView</code>. On failure the buffer can contain partial output.</td></tr>
-<tr><th scope="row"><code>hosq::dump(value, writer)</code></th><td>Write through an existing writer, including a configured or custom writer.</td></tr>
-<tr><th scope="row"><code>hosq::Error</code></th><td>Inspect <code>code</code>, <code>offset</code>, <code>detail</code> and <code>path</code>. Pass <code>hosq::DecodeOptions{.error_path = false}</code> after the input (or directly after <code>doc</code>) to skip diagnostic path reconstruction.</td></tr>
+<tr><th scope="row"><code>hosq::parse&lt;R&gt;(doc)</code></th><td>Consume one prepared input. Without fresh input, parsing returns <code>invalid_state</code>. Trailing input is rejected. A failed parse empties the document.</td></tr>
+<tr><th scope="row"><code>hosq::dump&lt;W&gt;(doc, output)</code></th><td>Write the current result to a <code>std::string</code> using writer <code>W</code>. This works for typed documents, dynamic DOMs and fixed DOMs. An empty document returns <code>invalid_state</code>. An encoding error can leave partial output.</td></tr>
+<tr><th scope="row"><code>hosq::Error</code></th><td>Inspect <code>code</code>, <code>offset</code>, <code>detail</code> and <code>path</code>. Pass <code>hosq::DecodeOptions{.error_path = false}</code> as the second argument to <code>parse</code> to skip diagnostic path reconstruction.</td></tr>
 </tbody>
-</table></div><p>See the <a href="getting-started.html">complete JSON to MessagePack example</a> and the <a href="dom.html">DOM guide</a>.</p>
+</table></div>
+<p>To write a standalone value or a subtree, pass the value or <code>DomView</code> in place of <code>doc</code>.</p>
+<p>Binary output can contain embedded zeros. Use <code>output.data()</code> and <code>output.size()</code> to write all bytes. To get a read-only byte view without copying, include <code>&lt;span&gt;</code> and use <code>std::as_bytes(std::span{output})</code>. The view borrows the string’s storage.</p>
+<p>See the <a href="getting-started.html">complete JSON to MessagePack example</a> and the <a href="dom.html">DOM guide</a>.</p>
 <h2 id="lifetime">Document input and lifetime</h2>
 <p>Use <code>hosq::Document&lt;T&gt;</code> for a schema or <code>hosq::Document&lt;&gt;</code> for a DOM. A document can hold both the last successful result and new input waiting to be parsed. See the <a href="getting-started.html#reload">reload example</a>.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="Document operations"><table>
@@ -48,10 +53,9 @@
 <tbody>
 <tr><th scope="row"><code>doc.assign(view)</code></th><td>Copy the input bytes. To transfer a <code>std::string</code>, use <code>doc.assign(std::move(text))</code>.</td></tr>
 <tr><th scope="row"><code>doc.read(path)</code><br><code>doc.read(stream)</code></th><td>Read a binary file or consume a stream from its current position to EOF. Returns <code>std::error_code</code>. Failure clears pending input.</td></tr>
-<tr><th scope="row"><code>doc.prepared()</code></th><td>True when input is pending. Each parse consumes it, even on failure. Parsing again without fresh input reports <code>invalid_state</code>.</td></tr>
 <tr><th scope="row"><code>bool(doc)</code></th><td>True when the result can be accessed. A failed file read preserves it. A parse failure clears it.</td></tr>
 <tr><th scope="row"><code>doc.reset()</code></th><td>Discard pending input and the current result. All previous views become invalid.</td></tr>
-<tr><th scope="row"><code>doc.borrow(buffer, size)</code></th><td>Prepare an exclusive writable loan for JSON DOM parsing. A fixed <code>Document&lt;StaticDom&lt;N&gt;&gt;</code> requires a fixed reader and borrowed bytes.</td></tr>
+<tr><th scope="row"><code>doc.borrow(buffer, size)</code></th><td>Pass the full writable span and the JSON byte count. Leave <a href="document.html#writable-input">64 extra bytes</a> for padding. A fixed <code>Document&lt;StaticDom&lt;N&gt;&gt;</code> requires a fixed reader. Both DOM types accept owned bytes through <code>assign</code>.</td></tr>
 </tbody></table></div>
 <p>Use <code>doc.assign(view)</code> with a DOM subtree to snapshot it for a typed <code>DomReader</code> projection. Share ownership externally with <code>std::shared_ptr&lt;hosq::Document&lt;T&gt;&gt;</code>.</p>
 <h2 id="dom-storage">DOM storage and reuse</h2>
@@ -63,9 +67,10 @@
 <tr><th scope="row"><code>doc-&gt;node_capacity()</code></th><td>Inspect the number of available node slots, including occupied slots. For a fixed DOM this always returns N.</td></tr>
 <tr><th scope="row"><code>doc.reset()</code></th><td>Discard the tree, invalidate handles and end the borrow. Dynamic and static DOMs retain node storage.</td></tr>
 <tr><th scope="row"><code>doc-&gt;compact()</code></th><td>Keep the live tree in a dynamic DOM and release its dependence on borrowed input. Reacquire views afterward.</td></tr>
-<tr><th scope="row"><code>doc.view()</code></th><td>Get a read-only handle for lookup, subtree decoding or serialization. Pass <code>fixed.view()</code> to <code>dump&lt;W&gt;</code> for a fixed DOM.</td></tr>
+<tr><th scope="row"><code>doc.view()</code></th><td>Get a read-only handle for lookup, subtree decoding or serialization.</td></tr>
 </tbody></table></div>
 <h2 id="formats">Readers and writers</h2>
+<p>See <a href="dom.html#conversions">format conversions</a> for the DOM kind of each input and the formats that can write it.</p>
 <p>Include the format headers separately. For example, JSON uses <code>&lt;hosq/format/json/reader.hh&gt;</code> and <code>&lt;hosq/format/json/writer.hh&gt;</code>. The other document formats follow the same directory layout.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="Format adapters"><table>
 <thead><tr><th scope="col">Format</th><th scope="col">Reader</th><th scope="col">Writer</th></tr></thead>
@@ -79,16 +84,16 @@
 <tr><th scope="row">FlexBuffers</th><td><code>hosq::flexbuffers::Reader&lt;&gt;</code></td><td><code>hosq::flexbuffers::Writer&lt;&gt;</code></td></tr>
 </tbody></table></div>
 <p>Keep the document alive and avoid reparsing it while using its views. To transfer the result, move the document. Copying the record alone leaves its views tied to the original storage.</p>
-<p>JSON, MessagePack, CBOR, BSON and FlexBuffers also offer <code>ZeroAllocReader&lt;Depth&gt;</code> for fixed reader frames. Exceeding the depth limit returns an error. Output storage and custom steps may still allocate. The <a href="dom.html#static-dom">fixed DOM overload</a> takes writable JSON input.</p>
+<p>JSON, MessagePack, CBOR, BSON and FlexBuffers also offer <code>ZeroAllocReader&lt;Depth&gt;</code> for fixed reader frames. Exceeding the depth limit returns an error. Output storage and custom steps may still allocate. The <a href="zero-allocation.html#static-dom">fixed DOM overload</a> takes writable JSON input.</p>
 <h2 id="utf8">UTF-8 validation</h2>
-<p><strong>Readers validate UTF-8 by default.</strong> Keep the default for untrusted input. If an upstream step guarantees valid UTF-8 for every text key and value, select <code>disable&lt;check_utf8&gt;</code> when defining the reader. Invalid bytes can otherwise reach your application and its output.</p>
+<p><strong>Readers validate UTF-8 by default.</strong> Keep the default for untrusted input. If an upstream step guarantees valid UTF-8 for every text key and value, select <code>.check_utf8 = false</code> when defining the reader. Invalid bytes can otherwise reach your application and its output.</p>
 <figure class="listing">
 <figcaption><span>Read a CBOR map with verified text</span><span class="language">C++</span></figcaption>
 <pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;hosq/format/cbor/reader.hh&gt;</span>
 <span class="directive">#include</span> <span class="str">&lt;hosq/hosq.hh&gt;</span>
 
 <span class="kw">namespace</span> hc = hosq::cbor;
-<span class="kw">using</span> <span class="type">Trusted</span> = hc::<span class="type">Reader</span>&lt;hc::<span class="fn">disable</span>&lt;hc::check_utf8&gt;&gt;;
+<span class="kw">using</span> <span class="type">Trusted</span> = hc::<span class="type">Reader</span>&lt;hc::ParseOption().check_utf8(false)&gt;;
 
 <span class="kw">struct</span> <span class="type">User</span> {
   hosq::<span class="type">Field</span>&lt;<span class="str">"name"</span>, hosq::types::<span class="type">String</span>&gt; name;
@@ -103,13 +108,13 @@
 </code></pre>
 </figure>
 <p>Use <code>hc::Reader&lt;&gt;</code> to validate the same input. The reader option applies to <code>Document&lt;Dom&gt;</code> and typed fields such as <code>String</code>. Binary payloads stay opaque.</p>
-<p>Use the namespace of any of the <a href="#formats">seven formats</a> above. For CLI, put the schema first, as in <code>hosq::cli::Reader&lt;App, hosq::cli::disable&lt;hosq::cli::check_utf8&gt;&gt;</code>.</p>
-<p>Syntax, lengths, escapes, explicit <code>validate::utf8</code> steps and the independent Writer policy stay unchanged. Duplicate checking is independent. For example, <code>hc::Reader&lt;hc::disable&lt;hc::check_utf8&gt; | hc::enable&lt;hc::check_duplication&gt;&gt;</code> still rejects repeated CBOR map keys during DOM capture.</p>
+<p>Use the namespace of any of the <a href="#formats">seven formats</a> above. For CLI, put the schema first, as in <code>hosq::cli::Reader&lt;App, hosq::cli::ParseOption().check_utf8(false)&gt;</code>.</p>
+<p>See <a href="reader.html#duplicates">Reader options</a> to configure duplicate checks independently.</p>
 <p><a href="benchmarks/index.html#utf8">Compare typed reads with validation on and off →</a></p>
 <h3 id="writer-utf8">Writing trusted text</h3>
-<p>Writers check external text by default. All seven formats support the same compile-time UTF-8 switch as their readers. Only disable checks when every key and string value is already valid, including text supplied by transformations.</p>
+<p>Writers check external text by default. All seven formats accept <code>WriterOptions{.check_utf8 = false}</code>. Only disable checks when every key and string value is already valid, including text supplied by transformations.</p>
 <pre><code>namespace hc = hosq::cbor;
-using TrustedWriter = hc::Writer&lt;hc::disable&lt;hc::check_utf8&gt;&gt;;
+using TrustedWriter = hc::Writer&lt;hc::WriterOptions{.check_utf8 = false}&gt;;
 std::string bytes;
 auto error = hosq::dump&lt;TrustedWriter&gt;(value, bytes);</code></pre>
 <p>Choosing a reader does not change the writer. Escaping, framing, length limits, forbidden key characters and explicit validation steps still apply. Binary payloads remain opaque. A DOM can reuse text validated at construction. Writing a DOM is not a substitute for validating untrusted input.</p>
@@ -126,11 +131,13 @@ auto error = hosq::dump&lt;TrustedWriter&gt;(value, bytes);</code></pre>
 </code></pre></figure><div class="table-scroll" tabindex="0" role="region" aria-label="Declaration reference"><table>
 <thead><tr><th scope="col">Declaration</th><th scope="col">Missing key</th><th scope="col">On write</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>hosq::Field&lt;K, E&gt;</code></th><td>Reports <code>missing_required</code>.</td><td>Writes the canonical key and stored value.</td></tr>
+<tr><th scope="row"><code>hosq::Field&lt;K, E&gt;</code></th><td>Reports <code>missing_required</code>.</td><td>Writes the literal key, the captured key or the collected pairs.</td></tr>
 <tr><th scope="row"><code>hosq::Default&lt;K, E&gt;</code></th><td>Keeps the explicitly supplied initial value. Construction requires an initial value.</td><td>Writes the canonical key, including when the value equals the default.</td></tr>
 <tr><th scope="row"><code>hosq::Optional&lt;K, E&gt;</code></th><td>A fresh field holds an empty <code>std::optional</code>.</td><td>Omits a disengaged field.</td></tr>
 </tbody>
-</table></div><p>Use <code>*account.name</code> or <code>*hosq::field&lt;"display_name"&gt;(account)</code> to access the stored string. Here <code>*account.tags</code> is a <code>std::optional&lt;std::span&lt;const std::string_view&gt;&gt;</code>. An absent key leaves it disengaged. An empty array gives an engaged optional with a zero-length span. </p>
+</table></div><p>Use fields directly for common reads. Numeric and Boolean fields convert to their stored values. Text and array fields convert to views. Use <code>account.name.substr(0, 3)</code>, compare <code>account.name == "guest"</code> or stream <code>account.name</code> to an output stream. Strings, arrays and mappings support range-based loops, <code>size()</code> and <code>empty()</code>. Use <code>[]</code> on strings and arrays, and <code>entries()</code> on mappings.</p>
+<p>Use <code>if (account.tags)</code> or <code>account.tags.has_value()</code> before reading <code>account.tags-&gt;size()</code>. An empty array still counts as present. <code>*account.tags</code> gives the underlying <code>std::optional&lt;std::span&lt;const std::string_view&gt;&gt;</code>.</p>
+<p>Use <code>*account.name</code> or <code>*hosq::field&lt;"display_name"&gt;(account)</code> for the stored value and <code>account.name-&gt;data()</code> for other operations. <code>auto name = account.name</code> copies the field wrapper. Use <code>std::string_view name = account.name</code> to copy just the view. The document keeps parsed views alive.</p>
 <p>The trailing argument <code>t::alias&lt;"name"&gt;</code> accepts an alternate input spelling. Pass multiple names as <code>t::alias&lt;"old", "older"&gt;</code>. Its type is <code>t::AliasTag&lt;"old", "older"&gt;</code>. Supplying both spellings assigns the same field twice and reports <code>duplicate_member</code>.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="Account examples">
 <table><thead><tr><th>JSON input</th><th>Result</th></tr></thead><tbody>
@@ -138,6 +145,40 @@ auto error = hosq::dump&lt;TrustedWriter&gt;(value, bytes);</code></pre>
 <tr><td><code>{"id":7,"name":"Ada","tags":[]}</code></td><td>The alias sets the name to <code>"Ada"</code>. Tags are present and empty.</td></tr>
 <tr><td><code>{"name":"Ada"}</code></td><td><code>missing_required</code> because <code>id</code> is absent.</td></tr>
 </tbody></table></div>
+<h3 id="key-patterns">Keep the matched key</h3>
+<p>Use a pattern when one field can have several names and you want to preserve the input name. This example uses <a href="https://github.com/gen740/rexc">rexc</a>. Add its headers to the include path alongside HOSQ.</p>
+<figure class="listing">
+<figcaption><span>Match a localized name</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;hosq/document.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;rexc/static.hh&gt;</span>
+
+<span class="kw">namespace</span> t = hosq::types;
+
+<span class="kw">struct</span> <span class="type">User</span> {
+  hosq::<span class="type">Field</span>&lt;rexc::regex&lt;<span class="str">"name_[a-z]+"</span>&gt;, t::<span class="type">String</span>&gt; name;
+  hosq::<span class="type">Field</span>&lt;<span class="str">"id"</span>, t::<span class="type">Int64</span>&gt; id;
+};</code></pre>
+</figure>
+<p>After parsing <code>{"id":7,"name_en":"Ada"}</code>, <code>hosq::key(doc-&gt;name)</code> holds <code>"name_en"</code> and <code>*doc-&gt;name</code> holds <code>"Ada"</code>. Assign <code>hosq::key(doc-&gt;name) = "name_ja";</code> to write <code>{"name_ja":"Ada","id":7}</code>. The writer uses the current key without running the pattern again.</p>
+<p>The document keeps the decoded key alive. Assigning a new key rebinds a <code>std::string_view</code>, so keep the replacement text alive while using the field. Set the key yourself when constructing a value for output.</p>
+<p>Literal keys and aliases take priority. Patterns then run in declaration order. For a single value, a second assignment to the same field reports <code>duplicate_member</code>. Use <code>Field</code> for one match or <code>Optional</code> for zero or one. <code>Default</code> needs a literal name to write when the input key is absent.</p>
+<h3 id="collect-keys">Collect matching keys into a mapping</h3>
+<p>Pair a pattern with <code>t::Mapping&lt;t::String, V&gt;</code> to collect sibling members. Each matched key keeps its decoded name and each value goes through the decoder for <code>V</code>.</p>
+<figure class="listing">
+<figcaption><span>Collect localized names</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;hosq/document.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;rexc/static.hh&gt;</span>
+
+<span class="kw">namespace</span> t = hosq::types;
+
+<span class="kw">struct</span> <span class="type">Profile</span> {
+  hosq::<span class="type">Field</span>&lt;<span class="str">"id"</span>, t::<span class="type">Int64</span>&gt; id;
+  hosq::<span class="type">Field</span>&lt;rexc::regex&lt;<span class="str">"name_[a-z]+"</span>&gt;,
+              t::<span class="type">Mapping</span>&lt;t::<span class="type">String</span>, t::<span class="type">String</span>&gt;&gt; names;
+};</code></pre>
+</figure>
+<p>For <code>{"name_fr":"Anne","id":7,"name_en":"Ann"}</code>, iterate over <code>doc-&gt;names</code> to get the French and English pairs in input order. The JSON writer emits the group at its declaration position, giving <code>{"id":7,"name_fr":"Anne","name_en":"Ann"}</code>. A literal key such as <code>Field&lt;"names", t::Mapping&lt;…&gt;&gt;</code> still reads and writes a nested object.</p>
+<p><code>Field</code> requires at least one matching pair. Use <code>Optional</code> to allow zero matches and omit the group when absent. The mapping retains repeated keys whenever the reader accepts them. With JSON <code>check_duplication</code>, repeated names fail and distinct names matching the same pattern succeed.</p>
 <h2 id="errors">Locate a decode error</h2>
 <p>On failure, <code>error.offset</code> gives the byte position and <code>error.path</code> holds available segments from the root to the failure. Here the integer field rejects a floating-point spelling. This example uses the <a href="#fields">Account</a> schema above and the JSON reader.</p>
 <figure class="listing">
@@ -168,11 +209,14 @@ doc.<span class="fn">assign</span>(<span class="str">R"({"id":42.0})"</span>);
 </tbody>
 </table></div>
 <h2 id="containers">Containers and variants</h2>
+<p>Use a struct of HOSQ fields directly in <code>Field</code>, <code>Default</code>, <code>Optional</code> or a container. For example, declare <code>hosq::Field&lt;"config", Config&gt; config;</code> and read its nested host with <code>device.config.host</code>. <code>hosq::key(device.config)</code> returns <code>"config"</code>, leaving <code>device.config.key</code> available for a member named <code>key</code>. For nested objects in <code>Field</code> and <code>Default</code>, <code>-&gt;</code> is available only when the struct is <code>final</code>. In that case, use <code>device.config-&gt;host</code>. For an <code>Optional</code> field, check <code>if (device.backup)</code> before reading <code>device.backup-&gt;host</code>.</p>
+<p>In the <a href="index.html#pattern-keys">network snapshot example</a>, <code>t::Array&lt;Device&gt;</code> stores a <code>std::span&lt;const Device&gt;</code> and <code>t::Mapping&lt;t::String, Port&gt;</code> pairs each port name with a <code>Port</code>.</p>
+<p>For a struct, the stored type is the struct itself. For an <code>Elem</code>, it is the element’s <code>storage_type</code>.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="Schema type reference"><table>
 <thead><tr><th scope="col">Schema type</th><th scope="col">Stored C++ type</th><th scope="col">Meaning</th></tr></thead>
 <tbody>
-<tr><th scope="row"><code>t::Array&lt;E&gt;</code></th><td><code>std::span&lt;const typename E::storage_type&gt;</code></td><td>Document-backed sequence.</td></tr>
-<tr><th scope="row"><code>t::Mapping&lt;K, V&gt;</code></th><td><code>hosq::MappingValue&lt;typename K::storage_type, typename V::storage_type&gt;</code></td><td>Ordered key/value pairs accessible with <code>entries()</code>. Equal keys retain separate entries. The reader and writer control supported key types and duplicate policies.</td></tr>
+<tr><th scope="row"><code>t::Array&lt;E&gt;</code></th><td><code>std::span</code> of const elements</td><td>Document-backed sequence.</td></tr>
+<tr><th scope="row"><code>t::Mapping&lt;K, V&gt;</code></th><td><code>hosq::MappingValue</code> of stored keys and values</td><td>Ordered key/value pairs accessible with <code>entries()</code>. Equal keys retain separate entries. The reader and writer control supported key types and duplicate policies.</td></tr>
 <tr><th scope="row"><code>t::Variant&lt;A, B, ...&gt;</code></th><td><code>std::variant</code> of candidate storage types</td><td>Tries element or aggregate schemas in declaration order and stores the first match.</td></tr>
 </tbody>
 </table></div><p>For a custom value schema, <code>hosq::Elem&lt;read_pipeline, write_pipeline&gt;</code> binds both directions. The read pipeline determines the storage type.</p>

@@ -14,25 +14,22 @@ namespace {
 using namespace hosq;
 using namespace hosq::json;
 
-constexpr auto checks = enable<check_duplication> | disable<jit>;
-using Strict = json::Reader<checks>;
+constexpr auto no_jit = ParseOption().jit(false);
+using Strict = json::Reader<no_jit.check_duplication(true)>;
+static_assert(std::same_as<json::Reader<no_jit.jit(true)>, json::Reader<>>);
+static_assert(std::same_as<json::Reader<ParseOption()
+                                            .max_depth(12)
+                                            .padding(InputPadding::zero_padded_8)
+                                            .whitespace(WhitespaceMode::Pretty)
+                                            .frames(FrameStorage::fixed)>,
+                           ZeroAllocReader<12, InputPadding::zero_padded_8,
+                                           WhitespaceMode::Pretty>>);
 static_assert(
     std::same_as<Strict, json::Reader<ReaderOptions{
                              .jit = false, .check_duplication = true}>>);
-static_assert(
-    std::same_as<json::Reader<checks | enable<jit> | disable<check_duplication>>,
-                 json::Reader<>>);
-static_assert(std::same_as<json::Reader<ReaderOptions{.max_depth = 64} | checks>,
-                           json::Reader<checks | max_depth<64>>>);
-static_assert(std::same_as<
-              json::Reader<max_depth<12> | padding<InputPadding::zero_padded_8> |
-                           whitespace<WhitespaceMode::Pretty> |
-                           frames<FrameStorage::fixed>>,
-              ZeroAllocReader<12, InputPadding::zero_padded_8,
-                              WhitespaceMode::Pretty>>);
 static_assert(std::same_as<json::Reader<12>, FastReader<12>>);
 static_assert(
-    std::same_as<json::Writer<disable<jit> | max_depth<12>>,
+    std::same_as<CompactWriter<12, false>,
                  json::Writer<WriterOptions{.jit = false, .max_depth = 12}>>);
 static_assert(std::same_as<json::Writer<12>, CompactWriter<12>>);
 static_assert(!Strict::options.jit && json::Writer<>::options.jit);
@@ -77,7 +74,7 @@ TEST(JsonReaderOption, ChecksReservedDocumentsAndDepthLimits) {
   ASSERT_FALSE(hosq::detail::parse_value<Strict>(doc, R"({"id":1})"));
   if constexpr (hosq::detail::use_fast_paths)
     EXPECT_EQ(doc.node_capacity(), 128u);
-  using Shallow = json::Reader<checks | max_depth<2>>;
+  using Shallow = json::Reader<no_jit.check_duplication(true).max_depth(2)>;
   EXPECT_TRUE(hosq::detail::parse_value<Shallow>(doc, "[[[0]]]"));
   EXPECT_EQ(doc.view()["id"], 1);
   ASSERT_FALSE(hosq::detail::parse_value<Shallow>(doc, "[[0]]"));
@@ -113,7 +110,7 @@ TEST(JsonReaderOption, OneDocumentAcceptsIndependentReadersAndWriters) {
     EXPECT_EQ(doc.size(), 2u);
   }
   std::string output;
-  ASSERT_FALSE(dump<json::Writer<disable<jit>>>(doc, output));
+  ASSERT_FALSE(dump<json::Writer<WriterOptions{.jit = false}>>(doc, output));
   EXPECT_EQ(output, R"({"a":1,"a":2})");
 }
 

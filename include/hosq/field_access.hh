@@ -38,7 +38,7 @@ template <class E>
 constexpr auto key_is(std::string_view want) -> bool {
   using U = std::remove_cvref_t<E>;
   if constexpr (requires { U::key_literal; }) {
-    return U::key() == want;
+    return U::key_literal.view() == want;
   } else {
     return false;
   }

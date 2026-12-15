@@ -12,7 +12,7 @@ namespace {
 
 using namespace hosq;
 using Reader = json::Reader<>;
-using StrictReader = json::Reader<json::enable<json::check_duplication>>;
+using StrictReader = json::Reader<json::ParseOption().check_duplication(true)>;
 
 TEST(JsonDomDuplication, DefaultRetainsOrderAndLookupFindsFirst) {
   for (bool borrow : {false, true}) {
@@ -108,10 +108,10 @@ TEST(JsonDomDuplication, ExplicitJitPolicyAndLateDuplicates) {
     auto wire = input;
     Dom owned, borrowed;
     ASSERT_FALSE(
-        (hosq::detail::parse_value<json::Reader<json::disable<json::jit>>>(
+        (hosq::detail::parse_value<json::Reader<json::ParseOption().jit(false)>>(
             owned, input)));
     ASSERT_FALSE(
-        (hosq::detail::parse_value<json::Reader<json::disable<json::jit>>>(
+        (hosq::detail::parse_value<json::Reader<json::ParseOption().jit(false)>>(
             borrowed, wire.data(), wire.size())));
     EXPECT_EQ(owned.size(), 3u);
     EXPECT_EQ(owned, borrowed);
@@ -157,9 +157,10 @@ TEST(JsonDomDuplication, IndependentParentAndChildKeyOrders) {
   for (bool borrow : {false, true}) {
     auto wire = input;
     Document<> doc(2);
-    if (borrow)
-      doc.borrow(wire);
-    else
+    if (borrow) {
+      wire.resize(wire.size() + hosq::Document<>::padding_bytes);
+      doc.borrow(wire, wire.size() - hosq::Document<>::padding_bytes);
+    } else
       doc.assign(wire);
     ASSERT_FALSE(parse<StrictReader>(doc));
     std::string out;
@@ -213,9 +214,10 @@ TEST(JsonDomDuplication, NestedDelimiterHintsDoNotSplitStringsOrNumbers) {
     for (bool borrow : {false, true}) {
       Document<> doc(1);
       auto wire = input;
-      if (borrow)
-        doc.borrow(wire);
-      else
+      if (borrow) {
+        wire.resize(wire.size() + hosq::Document<>::padding_bytes);
+        doc.borrow(wire, wire.size() - hosq::Document<>::padding_bytes);
+      } else
         doc.assign(wire);
       ASSERT_FALSE(parse<StrictReader>(doc)) << width;
       std::string out;

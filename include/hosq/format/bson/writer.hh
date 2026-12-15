@@ -28,10 +28,6 @@
 namespace hosq::bson {
 
 using WriterOptions = ::hosq::detail::option::TextOptions;
-using ::hosq::detail::option::check_utf8;
-using ::hosq::detail::option::disable;
-using ::hosq::detail::option::enable;
-using ::hosq::detail::option::max_depth;
 
 /// Not thread-safe. Use a separate writer and output buffer per thread.
 template <auto Config = 64, std::size_t MaxOutput = 0x7fffffffULL>
@@ -150,7 +146,6 @@ class Writer
 
   void write_structure(TokenType type);
 
- private:
   // Each BSON array element stores a marker, a NUL, and its decimal index.
   // Account for whole digit bands rather than visiting array elements.
   static auto add_indices(std::size_t& bytes, std::size_t n,

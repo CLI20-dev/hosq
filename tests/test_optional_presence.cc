@@ -20,8 +20,8 @@ namespace t = hosq::types;
 template <class W, class T>
 auto wire(const T& value) -> std::string {
   std::string output;
-  W writer(output);
-  EXPECT_FALSE(dump(value, writer)) << writer.error().detail;
+  const auto writer_error = hosq::dump<W>(value, output);
+  EXPECT_FALSE(writer_error) << writer_error.detail;
   return output;
 }
 
@@ -77,14 +77,14 @@ void check_optional_presence() {
 
   *null_nickname.nickname = nullptr;
   auto null_wire = wire<W>(null_nickname);
-  value.nickname->reset();
+  (*value.nickname).reset();
   EXPECT_EQ(decoder.decode_document(value, null_wire).code,
             ErrorCode::type_mismatch);
   // A new decode clears the reader failure, and retains unrelated
   // saved fields. Empty text is present, unlike missing optional storage.
   present.nickname->clear();
   present_wire = wire<W>(present);
-  value.nickname->reset();
+  (*value.nickname).reset();
   ASSERT_TRUE(decoder.decode_document(value, present_wire).is_ok());
   ASSERT_TRUE(*value.nickname);
   EXPECT_EQ(*value.nickname, "");
@@ -135,7 +135,7 @@ TEST(OptionalPresence,
       hosq::detail::parse_value<bson::Reader<>>(from_bson, bson).is_ok());
   EXPECT_EQ(wire<json::CompactWriter<>>(from_bson), input);
 
-  value.rows->reset();
+  (*value.rows).reset();
   EXPECT_EQ(
       decoder
           .decode_document(
@@ -145,7 +145,7 @@ TEST(OptionalPresence,
       ErrorCode::out_of_range);
   // Failed storage is intentionally not asserted: no transaction is promised.
   // Clear the field explicitly before decoding a subsequent document.
-  value.rows->reset();
+  (*value.rows).reset();
   ASSERT_TRUE(decoder.decode_document(value, R"({"rows":[]})").is_ok());
   if (!rows) FAIL() << "expected decoded rows";
   EXPECT_TRUE(rows->empty());

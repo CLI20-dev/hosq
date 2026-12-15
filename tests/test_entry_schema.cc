@@ -56,8 +56,8 @@ static_assert(
 template <class W, class T>
 auto wire(const T& value) -> std::string {
   std::string output;
-  W writer(output);
-  EXPECT_FALSE(dump(value, writer)) << writer.error().detail;
+  const auto writer_error = hosq::dump<W>(value, output);
+  EXPECT_FALSE(writer_error) << writer_error.detail;
   return output;
 }
 
@@ -127,7 +127,7 @@ TEST(EntrySchema, MessagePackAggregateKeysAndValues) {
 
   const std::string input("\x81\x81\xa2id\x01\x81\xa2id\x02", 11);
   ASSERT_TRUE(read<msgpack::Reader<>>(both, input).is_ok());
-  EXPECT_EQ(*both.item.key().id, 1);
+  EXPECT_EQ(*hosq::key(both.item).id, 1);
   EXPECT_EQ(*both.item->id, 2);
   EXPECT_EQ(wire<msgpack::Writer<>>(std::as_const(both)), input);
 
@@ -137,14 +137,14 @@ TEST(EntrySchema, MessagePackAggregateKeysAndValues) {
 
   const std::string key_input("\x81\x81\xa2id\x01\x03", 7);
   ASSERT_TRUE(read<msgpack::Reader<>>(key_only, key_input).is_ok());
-  EXPECT_EQ(*key_only.item.key().id, 1);
+  EXPECT_EQ(*hosq::key(key_only.item).id, 1);
   EXPECT_EQ(*key_only.item, 3);
   EXPECT_EQ(wire<msgpack::Writer<>>(key_only), key_input);
   auto rejects_object_key = [&]<class W>() -> auto {
     std::string output;
-    W writer(output);
-    EXPECT_TRUE(dump(key_only, writer));
-    EXPECT_FALSE(writer.error().is_ok());
+    const auto writer_error = hosq::dump<W>(key_only, output);
+    EXPECT_TRUE(writer_error);
+    EXPECT_FALSE(writer_error.is_ok());
   };
   rejects_object_key.template operator()<json::CompactWriter<>>();
   rejects_object_key.template operator()<bson::Writer<>>();
