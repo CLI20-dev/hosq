@@ -1,10 +1,10 @@
 format,case,operation,library,distinct_inputs,median_cpu_us
-json,order-ledger,read-fresh,hosq,7,14.483333333333478
-json,order-ledger,read-fresh,hosq-dom,7,13.814371257487156
-json,order-ledger,read-fresh,glaze,7,27.149812734085117
-json,order-ledger,read-fresh,glaze-generic,7,176.300000000007
-json,order-ledger,read-fresh,nlohmann-json,7,274.38461538464003
-json,order-ledger,read-fresh,yyjson,7,14.73362445414648
+json,order-ledger,read-fresh,hosq,7,14.404958677685446
+json,order-ledger,read-fresh,hosq-dom,7,14.135254988914062
+json,order-ledger,read-fresh,glaze,7,26.500000000001197
+json,order-ledger,read-fresh,glaze-generic,7,175.00000000000023
+json,order-ledger,read-fresh,nlohmann-json,7,269.5600000000553
+json,order-ledger,read-fresh,yyjson,7,14.68131868131726
 toml,order-ledger,read-fresh,hosq,7,40.66081871345152
 toml,order-ledger,read-fresh,hosq-dom,7,69.50980392157555
 toml,order-ledger,read-fresh,glaze,7,84.3246753246735
