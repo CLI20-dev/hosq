@@ -8769,7 +8769,7 @@ EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUtf8>>:
         for (;;) {
           T val{};
           if (!next_number(val)) return false;
-            parsed.push_back(val);
+          parsed.push_back(val);
           if (*q == ']') break;
           if (!comma()) return false;
         }

@@ -56,6 +56,7 @@ template <MapFeature Flag>
 inline constexpr auto disable = Overrides<MapToggle<Flag, false>>{};
 template <FrameStorage Storage>
 inline constexpr auto frames = Overrides<FrameSetting<Storage>>{};
+
 // NOLINTEND(modernize-avoid-c-style-cast)
 
 template <class Options, class... Settings>

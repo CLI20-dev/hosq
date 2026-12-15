@@ -210,6 +210,7 @@ struct WriterTraits<yaml::Writer<D, O>> {
       const MappingValue<std::string_view, std::string_view>& value) -> bool {
     return w.try_write_string_mapping(value);
   }
+
   static constexpr Format format = Format::yaml;
   static constexpr bool is_binary_format = false;
 
