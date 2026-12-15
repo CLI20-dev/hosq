@@ -1,15 +1,17 @@
 #pragma once
 
-#include <concepts>
 #include <string>
 #include <string_view>
 #include <utility>
 
 #include "hosq/detail/document_storage.hh"
+#include "hosq/error.hh"
+#include "hosq/pipeline.hh"
 #include "hosq/pipeline/detail/scalar_value.hh"
 #include "hosq/pipeline/string.hh"
 #include "hosq/pipeline/validate.hh"
-#include "hosq/pipeline_util.hh"
+#include "hosq/reader_base.hh"
+#include "hosq/token.hh"
 
 /*******************************************************************************
  * Implementation

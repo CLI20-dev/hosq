@@ -85,18 +85,17 @@ still depends on its own backing storage.
 * `assign(std::string_view)` copies bytes. Passing an rvalue string permits
   storage transfer. `read(path)` and `read(stream)` prepare bytes with the same
   64-byte zero padding, excluded from the logical input length.
-* `doc.prepared()` tests for pending input. `if (doc)` tests for a result.
-  Both can be true when reloading a document.
+* `if (doc)` tests for a result. Parsing without new input returns `invalid_state`.
 * Call `reset()` to release a borrow and reuse input capacity and dynamic
   DOM nodes. Typed fields may allocate again.
 
 ## Borrow a JSON buffer
 
-For in-situ JSON use `Document<>` and `doc.borrow(buffer.data(), buffer.size())`.
+For in-situ JSON use `Document<>` and `doc.borrow(buffer, size)`.
 Keep the exact writable range stable and exclusive through the last use or
-reset. Caller padding is unnecessary. In-place string decoding can change bytes.
+reset. Pass the full writable span with at least 64 bytes after the JSON byte count. HOSQ clears those bytes. In-place string decoding can change bytes.
 For fixed storage use `Document<StaticDom<N>>` with `json::ZeroAllocReader<Depth>`.
-It accepts only borrowed input and holds the nodes inline. It cannot be moved.
+It supports both `assign` and `borrow` and holds the nodes inline. It cannot be moved.
 
 ## Project a subtree
 
@@ -136,4 +135,4 @@ The last measurement still uses an owned, padded buffer. A borrowed writable
 buffer has a different lifetime contract. None of these measurements includes
 walking the tree or decoding deferred values on access.
 
-The [reuse benchmarks](../bench/document/README.md) cover all seven formats.
+The [reuse benchmarks](../bench/studies/document/README.md) cover all seven formats.

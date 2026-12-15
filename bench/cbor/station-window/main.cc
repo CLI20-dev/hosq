@@ -1,0 +1,96 @@
+#include <benchmark/benchmark.h>
+
+#include "../adapters.hh"
+#include "workloads/station-window.hh"
+
+namespace hosq_bench::cbor_cases::station_window {
+
+using R = hosq::cbor::Reader<>;
+using W = hosq::cbor::Writer<>;
+using Fields = StationWindowFields;
+using Plain = StationWindow;
+
+template <class Codec>
+void read(benchmark::State& state, const DocumentInput& input) {
+  {
+    const auto sample = Codec::read(input.wire);
+    if (Codec::semantic(sample) != input.expected) {
+      state.SkipWithError("read result differs from canonical JSON");
+      return;
+    }
+  }
+  for (auto _ : state) {
+    auto result = Codec::read(input.wire);
+    benchmark::DoNotOptimize(result);
+  }
+  state.SetBytesProcessed(state.iterations() *
+                          static_cast<std::int64_t>(input.wire.size()));
+}
+
+template <class Codec>
+void write(benchmark::State& state, const DocumentInput& input) {
+  const auto model = [&] {
+    if constexpr (requires { Codec::prepare(input); })
+      return Codec::prepare(input);
+    else
+      return Codec::read(input.wire);
+  }();
+  std::int64_t size;
+  {
+    auto sample = Codec::make_buffer();
+    Codec::write(model, sample);
+    const auto bytes = Codec::bytes(sample);
+    if (NativeCbor::semantic(NativeCbor::read(bytes)) != input.expected) {
+      state.SkipWithError("serialized document differs from expected values");
+      return;
+    }
+    size = static_cast<std::int64_t>(bytes.size());
+  }
+  for (auto _ : state) {
+    auto out = Codec::make_buffer();
+    Codec::write(model, out);
+    benchmark::DoNotOptimize(Codec::bytes(out).data());
+    benchmark::ClobberMemory();
+  }
+  state.SetBytesProcessed(state.iterations() * size);
+}
+
+void register_case(Seed seed) {
+  const std::string name = "station-window";
+  const auto input = load<W, NativeCbor>(name, "cbor", seed);
+  const auto add = [&](const char* label, auto operation) {
+    benchmark::RegisterBenchmark((name + label).c_str(),
+                                 [input, operation](benchmark::State& state) {
+                                   operation(state, *input);
+                                 })
+        ->Unit(benchmark::kMicrosecond);
+  };
+  add("/read-fresh/hosq-trusted", read<HosqModel<TrustedReader, W, Fields>>);
+  add("/read-fresh/hosq", read<HosqModel<R, W, Fields>>);
+  add("/write-fresh/hosq", write<HosqModel<R, W, Fields>>);
+  add("/write-fresh/hosq-write-trusted",
+      write<HosqModel<R, TrustedWriter, Fields>>);
+  add("/read-fresh/hosq-dom-trusted",
+      read<HosqModel<TrustedReader, W, hosq::Dom>>);
+  add("/read-fresh/hosq-dom", read<HosqModel<R, W, hosq::Dom>>);
+  add("/write-fresh/hosq-dom", write<HosqModel<R, W, hosq::Dom>>);
+  add("/write-fresh/hosq-dom-write-trusted",
+      write<HosqModel<R, TrustedWriter, hosq::Dom>>);
+  add("/read-fresh/glaze", read<CborGlaze<Plain>>);
+  add("/write-fresh/glaze", write<CborGlaze<Plain>>);
+  add("/read-fresh/glaze-generic",
+      read<GlazeModel<glz::CBOR, glz::generic_u64>>);
+  add("/write-fresh/glaze-generic",
+      write<GlazeModel<glz::CBOR, glz::generic_u64>>);
+  add("/read-fresh/libcbor", read<NativeCbor>);
+  add("/write-fresh/libcbor", write<NativeCbor>);
+}
+
+}  // namespace hosq_bench::cbor_cases::station_window
+
+#ifndef HOSQ_BENCH_COMBINED
+int main(int argc, char** argv) {
+  return hosq_bench::run_suite(
+      argc, argv, {hosq_bench::cbor_cases::station_window::register_case});
+}
+#endif

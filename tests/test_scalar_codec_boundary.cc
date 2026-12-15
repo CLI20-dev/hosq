@@ -200,15 +200,14 @@ void check_text_round_trips() {
   TextDocument<cursor_test::Text> original;
   *original.value = "a\n日\\z";
   std::string source;
-  SourceWriter source_writer(source);
-  ASSERT_FALSE(dump(original, source_writer));
+  ASSERT_FALSE(hosq::dump<SourceWriter>(original, source));
   TextDocument<cursor_test::Text> text;
   ASSERT_TRUE(hosq::detail::decode_into<SourceReader>(text, source).is_ok());
   EXPECT_EQ(*text.value, *original.value);
   auto destination = [&]<class Reader, class Writer>() -> auto {
     std::string output;
-    Writer writer(output);
-    ASSERT_FALSE(dump(text, writer)) << writer.error().detail;
+    const auto writer_error = hosq::dump<Writer>(text, output);
+    ASSERT_FALSE(writer_error) << writer_error.detail;
     TextDocument<cursor_test::Text> decoded;
     ASSERT_TRUE(hosq::detail::decode_into<Reader>(decoded, output).is_ok());
     EXPECT_EQ(*decoded.value, *original.value);

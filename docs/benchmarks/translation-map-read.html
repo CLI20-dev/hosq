@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Read · translation-map · HOSQ benchmarks</title>
   <link rel="stylesheet" href="../stylesheets/hosq.css">
-  <link rel="stylesheet" href="../stylesheets/benchmarks.css">
+  <link rel="stylesheet" href="../stylesheets/benchmarks.css?v=6">
 </head>
 <body class="benchmark-detail">
   <a class="skip" href="#content">Skip to content</a>
@@ -19,12 +19,16 @@
       <p class="nav-label">Documentation</p>
       <ul><li><a href="../index.html">Overview</a></li>
           <li><a href="../getting-started.html">Getting started</a></li>
+          <li><a href="../document.html">Document guide</a></li>
           <li><a href="../dom.html">DOM guide</a></li>
+          <li><a href="../reader.html">Reader options</a></li>
+          <li><a href="../zero-allocation.html">Zero allocation</a></li>
           <li><a href="../api.html">Basic API and types</a></li>
           <li><a href="../pipelines.html">Pipeline reference</a></li>
           <li><a href="index.html" aria-current="location">Benchmarks</a></li></ul>
     </nav>
     <main id="content">
+<nav class="cpu" aria-label="Benchmark platform"><a href="translation-map-read.html" aria-current="page">ARM64 · macOS</a><a href="x86-64/translation-map-read.html">x86-64 · Linux</a></nav>
 <nav class="case-links" aria-label="Benchmark navigation"><a href="index.html?op=read#formats">All results</a><a href="translation-map-write.html">Write this profile</a></nav>
 <h1>Read · translation-map</h1>
 <p class="lead">A locale and fallback accompany a dictionary of 64 dotted message keys and Japanese translations.</p><p class="conditions">Apple M3 Max · macOS 27.2.1 · Nix Clang 21.1.8 · C++23 -O3 · 7 seeds × 3 repetitions · 2026-12-15</p>
@@ -34,7 +38,7 @@
 
 <thead><tr><th scope="col">Format<small>Input size</small></th><th scope="col">HOSQ typed<small><code>TranslationMapFields</code></small></th><th scope="col">HOSQ DOM<small><code>hosq::Dom</code></small></th><th scope="col">Glaze typed<small><code>TranslationMap</code></small></th><th scope="col">Glaze generic<small><code>glz::generic_u64</code></small></th><th scope="col">Per-format library</th><th scope="col">yyjson<small><code>yyjson_doc</code></small></th><th scope="col">HOSQ typed · UTF-8 off<small><code>TranslationMapFields</code></small></th><th scope="col">HOSQ DOM · UTF-8 off<small><code>hosq::Dom</code></small></th><th scope="col">libbson + UTF-8<small><code>BsonView</code></small></th></tr></thead>
 <tbody><tr><th scope="row">JSON<small>1,966 B</small></th><td>1.196</td><td><strong class="fastest">0.527</strong></td><td>4.886</td><td>5.357</td><td>12.218<small>nlohmann/json</small><small><code>nlohmann::json</code></small></td><td>0.594</td><td aria-label="Unavailable">—</td><td aria-label="Unavailable">—</td><td aria-label="Unavailable">—</td></tr><tr><th scope="row">TOML<small>2,162 B</small></th><td><strong class="fastest">1.54</strong></td><td>4.01</td><td>9.20</td><td>7.78</td><td>37.49<small>toml++</small><small><code>toml::table</code></small></td><td aria-label="Unavailable">—</td><td>1.55</td><td>4.01</td><td aria-label="Unavailable">—</td></tr><tr><th scope="row">YAML<small>2,024 B</small></th><td>4.77</td><td><strong class="fastest">3.53</strong></td><td>10.33</td><td>9.45</td><td>4.78<small>rapidyaml</small><small><code>ryml::Tree</code></small></td><td aria-label="Unavailable">—</td><td>4.15</td><td>3.42</td><td aria-label="Unavailable">—</td></tr><tr><th scope="row">MessagePack<small>1,701 B</small></th><td>1.715</td><td><strong class="fastest">1.066</strong></td><td>3.665</td><td>2.862</td><td>1.382<small>msgpack-cxx</small><small><code>msgpack::object_handle</code></small></td><td aria-label="Unavailable">—</td><td>1.135</td><td>0.620</td><td aria-label="Unavailable">—</td></tr><tr><th scope="row">CBOR<small>1,700 B</small></th><td>1.827</td><td><strong class="fastest">1.068</strong></td><td>3.791</td><td>3.338</td><td>7.294<small>libcbor</small><small><code>CborDocument</code></small></td><td aria-label="Unavailable">—</td><td>1.197</td><td>0.634</td><td aria-label="Unavailable">—</td></tr><tr><th scope="row">BSON<small>2,038 B</small></th><td>2.79</td><td><strong class="fastest">1.11</strong></td><td>3.99</td><td aria-label="Unavailable">—</td><td>4.16<small>libbson</small><small><code>BsonView</code></small></td><td aria-label="Unavailable">—</td><td>1.67</td><td aria-label="Unavailable">—</td><td>5.50</td></tr><tr><th scope="row">FlexBuffers<small>2,118 B</small></th><td>2.292</td><td>1.414</td><td aria-label="Unavailable">—</td><td aria-label="Unavailable">—</td><td><strong class="fastest">0.838</strong><small>FlatBuffers</small><small><code>flexbuffers::Reference</code></small></td><td aria-label="Unavailable">—</td><td aria-label="Unavailable">—</td><td>0.945</td><td aria-label="Unavailable">—</td></tr></tbody></table></div>
-<p><a href="data/translation-map-read.csv" download>Download read times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/workloads/translation-map.hh">Input profile source</a></p>
+<p><a href="data/translation-map-read.csv" download>Download read times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/workloads/translation-map.hh">Input profile source</a></p>
 <p>Reads include creating and destroying the result. libbson and FlatBuffers validate the bytes and return a borrowed view. The other format-specific readers build a document tree.</p>
 <p>Each dictionary key is a string. HOSQ stores key/value pairs in <code>hosq::MappingValue</code>, and the Glaze model uses <code>std::map&lt;std::string, std::string&gt;</code>. Read time includes constructing those containers.</p>
 <h2 id="comparison">Read time by format</h2>
@@ -56,13 +60,13 @@
     <span class="key">"account.close"</span>: <span class="str">"閉じる"</span>
   }
 }</code></pre></figure>
-<p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/translation-map-pretty.json" data-reference="translation-map-pretty.json" aria-label="translation-map pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/translation-map-compact.json" data-reference="translation-map-compact.json" aria-label="translation-map compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/workloads/fixtures.py">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/inputs.sha256">SHA-256</a></p>
+<p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/translation-map-pretty.json" data-reference="translation-map-pretty.json" aria-label="translation-map pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/translation-map-compact.json" data-reference="translation-map-compact.json" aria-label="translation-map compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/workloads/fixtures.py">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/inputs.sha256">SHA-256</a></p>
 <h3>What the yyjson read measures</h3>
 <p>Each iteration calls <code>yyjson_read</code> with flags set to zero and frees the resulting <code>yyjson_doc</code>.
 The parser copies the input, decodes strings and numbers, and builds an immutable DOM in a contiguous array of 16-byte values.
 The <strong>yyjson</strong> column ends at the DOM. Where shown, <strong>yyjson + C++</strong> also extracts the fields into owning records. The benchmark verifies the result before timing.
 HOSQ typed and Glaze typed populate C++ record fields during parsing. HOSQ DOM builds a mutable <code>hosq::Dom</code>.</p>
-<p><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/workloads/run.hh">Read loop</a> · <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.h#L4753-L4781">yyjson value layout</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/comparison/dom.cc">Separate DOM lookup benchmarks</a></p>
+<p><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/json/translation-map/main.cc">Read loop</a> · <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.h#L4753-L4781">yyjson value layout</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/studies/comparison/dom.cc">Separate DOM lookup benchmarks</a></p>
 <h2 id="profiles">More read benchmarks</h2>
 <nav class="case-links" aria-label="Other read profiles"><a href="service-config-read.html">service-config</a> <a href="station-window-read.html">station-window</a> <a href="order-ledger-read.html">order-ledger</a> <a href="route-network-read.html">route-network</a> <a href="natural-earth-read.html">natural-earth</a> <a href="geonames-read.html">geonames</a> <a href="mixed-types-read.html">mixed-types</a> <a href="sparse-short-read.html">sparse-short</a> <a href="long-mixed64-read.html">long-mixed64</a> <a href="escaped-text-read.html">escaped-text</a> <a href="long-ascii-read.html">long-ascii</a> <a href="long-escaped-read.html">long-escaped</a> <a href="long-unicode-read.html">long-unicode</a></nav>
     </main>
@@ -74,11 +78,6 @@ HOSQ typed and Glaze typed populate C++ record fields during parsing. HOSQ DOM b
 <li><a href="#profiles">More profiles</a></li></ul>
     </nav></aside>
   </div>
-  <script>
-    if (location.protocol === "file:") {
-      for (const a of document.querySelectorAll("a[data-reference]"))
-        a.href = "../../bench/reference/" + a.dataset.reference;
-    }
-  </script>
+  <script src="platform.js"></script>
 </body>
 </html>

@@ -32,7 +32,7 @@ template <ReaderConcept R>
 
 /// Borrow a writable buffer with fixed reader and node capacity.
 /// Consume the previous result even if the new input fails validation.
-template <ReaderConcept R, std::size_t N>
+template <ReaderConcept R, bool Prepared = false, std::size_t N>
   requires requires(detail::DomData& data, std::span<char> input) {
     { ext::DecodeDom<R>::borrow_fixed(data, input) } -> std::same_as<Error>;
   }
@@ -91,7 +91,7 @@ auto parse_value(Dom& dom, void* buffer, std::size_t size, DecodeOptions options
           .detail = "could not build borrowed DOM"};
 }
 
-template <ReaderConcept R, std::size_t N>
+template <ReaderConcept R, bool Prepared, std::size_t N>
   requires requires(detail::DomData& data, std::span<char> input) {
     { ext::DecodeDom<R>::borrow_fixed(data, input) } -> std::same_as<Error>;
   }
@@ -104,7 +104,7 @@ auto parse_value(StaticDom<N>& dom, void* buffer, std::size_t size) -> Error {
   using Backend = ext::DecodeDom<R>;
   std::span<char> input(static_cast<char*>(buffer), size);
   auto& data = detail::DomInternalAccess::storage(dom);
-  auto error = Backend::borrow_fixed(data, input);
+  auto error = Backend::template borrow_fixed<Prepared>(data, input);
   if (error) dom.reset();
   return error;
 }

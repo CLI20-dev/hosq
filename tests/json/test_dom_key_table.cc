@@ -9,8 +9,8 @@
 namespace {
 
 using StrictReader =
-    hosq::json::Reader<hosq::json::enable<hosq::json::check_duplication> |
-                       hosq::json::disable<hosq::json::jit>>;
+    hosq::json::Reader<hosq::json::ParseOption().check_duplication(true).jit(
+        false)>;
 
 TEST(JsonDomKeyTable, NestedGrowthCollisionAndEscapedDuplicates) {
   using namespace hosq;

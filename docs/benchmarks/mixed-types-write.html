@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Write · mixed-types · HOSQ benchmarks</title>
   <link rel="stylesheet" href="../stylesheets/hosq.css">
-  <link rel="stylesheet" href="../stylesheets/benchmarks.css">
+  <link rel="stylesheet" href="../stylesheets/benchmarks.css?v=6">
 </head>
 <body class="benchmark-detail">
   <a class="skip" href="#content">Skip to content</a>
@@ -19,12 +19,16 @@
       <p class="nav-label">Documentation</p>
       <ul><li><a href="../index.html">Overview</a></li>
           <li><a href="../getting-started.html">Getting started</a></li>
+          <li><a href="../document.html">Document guide</a></li>
           <li><a href="../dom.html">DOM guide</a></li>
+          <li><a href="../reader.html">Reader options</a></li>
+          <li><a href="../zero-allocation.html">Zero allocation</a></li>
           <li><a href="../api.html">Basic API and types</a></li>
           <li><a href="../pipelines.html">Pipeline reference</a></li>
           <li><a href="index.html" aria-current="location">Benchmarks</a></li></ul>
     </nav>
     <main id="content">
+<nav class="cpu" aria-label="Benchmark platform"><a href="mixed-types-write.html" aria-current="page">ARM64 · macOS</a><a href="x86-64/mixed-types-write.html">x86-64 · Linux</a></nav>
 <nav class="case-links" aria-label="Benchmark navigation"><a href="index.html?op=write#formats">All results</a><a href="mixed-types-read.html">Read this profile</a></nav>
 <h1>Write · mixed-types</h1>
 <p class="lead">Strings, booleans, integers, floats and short numeric arrays.</p><p class="conditions">Apple M3 Max · macOS 27.2.1 · Nix Clang 21.1.8 · C++23 -O3 · 7 seeds × 3 repetitions · 2026-12-15</p>
@@ -34,7 +38,7 @@
 
 <thead><tr><th scope="col">Format<small>Input size</small></th><th scope="col">HOSQ typed<small><code>HosqDoc</code></small></th><th scope="col">HOSQ DOM<small><code>hosq::Dom</code></small></th><th scope="col">Glaze typed<small>type by format</small></th><th scope="col">Glaze generic<small><code>glz::generic_u64</code></small></th><th scope="col">Per-format library<small><code>PlainDoc</code></small></th><th scope="col">yyjson<small><code>yyjson_doc</code></small></th><th scope="col">HOSQ typed · UTF-8 off<small><code>HosqDoc</code></small></th><th scope="col">HOSQ DOM · UTF-8 off<small><code>hosq::Dom</code></small></th></tr></thead>
 <tbody><tr><th scope="row">JSON<small>103,734 B</small></th><td>48.2</td><td>49.0</td><td>51.2<small><code>PlainDoc</code></small></td><td>80.5</td><td>1,012.7<small>nlohmann/json</small></td><td><strong class="fastest">46.0</strong></td><td>47.2</td><td>48.8</td></tr><tr><th scope="row">TOML<small>117,557 B</small></th><td><strong class="fastest">55.2</strong></td><td>81.8</td><td>63.2<small><code>PlainDoc</code></small></td><td>94.1</td><td>1,924.5<small>toml++</small></td><td aria-label="Unavailable">—</td><td>55.7</td><td>81.8</td></tr><tr><th scope="row">YAML<small>146,218 B</small></th><td><strong class="fastest">68.5</strong></td><td>163.6</td><td>117.3<small><code>PlainDoc</code></small></td><td>194.2</td><td>1,856.8<small>rapidyaml</small></td><td aria-label="Unavailable">—</td><td>68.9</td><td>163.4</td></tr><tr><th scope="row">MessagePack<small>61,336 B</small></th><td><strong class="fastest">10.8</strong></td><td>28.9</td><td>39.9<small><code>PlainDoc</code></small></td><td>69.0</td><td>32.6<small>msgpack-cxx</small></td><td aria-label="Unavailable">—</td><td>10.9</td><td>28.8</td></tr><tr><th scope="row">CBOR<small>61,551 B</small></th><td><strong class="fastest">10.3</strong></td><td>29.9</td><td>35.8<small><code>OrdinaryCborDoc</code></small></td><td>61.7</td><td>467.1<small>libcbor</small></td><td aria-label="Unavailable">—</td><td>10.5</td><td>30.1</td></tr><tr><th scope="row">BSON<small>100,652 B</small></th><td><strong class="fastest">16.3</strong></td><td>71.5</td><td>54.7<small><code>PlainDoc</code></small></td><td aria-label="Unavailable">—</td><td>151.5<small>libbson</small></td><td aria-label="Unavailable">—</td><td>16.2</td><td>71.1</td></tr><tr><th scope="row">FlexBuffers<small>93,648 B</small></th><td><strong class="fastest">114.9</strong></td><td>142.6</td><td aria-label="Unavailable">—</td><td aria-label="Unavailable">—</td><td>229.9<small>FlatBuffers</small></td><td aria-label="Unavailable">—</td><td>112.8</td><td>143.7</td></tr></tbody></table></div>
-<p><a href="data/mixed-types-write.csv" download>Download write times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/mixed-types.hh">Input profile source</a></p>
+<p><a href="data/mixed-types-write.csv" download>Download write times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/cases/mixed-types.hh">Input profile source</a></p>
 <p>Writes include allocating a fresh output buffer. HOSQ DOM, Glaze generic and yyjson serialize a prepared document. The other format-specific writers start from prepared C++ records, including any tree or builder construction in the timed operation.</p>
 
 <h2 id="comparison">Write time by format</h2>
@@ -68,7 +72,7 @@
     }
   ]
 }</code></pre></figure>
-<p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/mixed-types-pretty.json" data-reference="mixed-types-pretty.json" aria-label="mixed-types pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/mixed-types-compact.json" data-reference="mixed-types-compact.json" aria-label="mixed-types compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/mixed-types.hh">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/inputs.sha256">SHA-256</a></p>
+<p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/mixed-types-pretty.json" data-reference="mixed-types-pretty.json" aria-label="mixed-types pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/mixed-types-compact.json" data-reference="mixed-types-compact.json" aria-label="mixed-types compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/cases/mixed-types.hh">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/inputs.sha256">SHA-256</a></p>
 <p>yyjson starts with a prepared immutable <code>yyjson_doc</code>. Each timed iteration serializes it with <code>yyjson_write</code> and frees the output buffer.</p>
 <h2 id="profiles">More write benchmarks</h2>
 <nav class="case-links" aria-label="Other write profiles"><a href="service-config-write.html">service-config</a> <a href="station-window-write.html">station-window</a> <a href="order-ledger-write.html">order-ledger</a> <a href="translation-map-write.html">translation-map</a> <a href="route-network-write.html">route-network</a> <a href="natural-earth-write.html">natural-earth</a> <a href="geonames-write.html">geonames</a> <a href="sparse-short-write.html">sparse-short</a> <a href="long-mixed64-write.html">long-mixed64</a> <a href="escaped-text-write.html">escaped-text</a> <a href="long-ascii-write.html">long-ascii</a> <a href="long-escaped-write.html">long-escaped</a> <a href="long-unicode-write.html">long-unicode</a></nav>
@@ -81,11 +85,6 @@
 <li><a href="#profiles">More profiles</a></li></ul>
     </nav></aside>
   </div>
-  <script>
-    if (location.protocol === "file:") {
-      for (const a of document.querySelectorAll("a[data-reference]"))
-        a.href = "../../bench/reference/" + a.dataset.reference;
-    }
-  </script>
+  <script src="platform.js"></script>
 </body>
 </html>

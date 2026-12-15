@@ -66,9 +66,8 @@ void check_arrays() {
     *ordinary.values = values;
     std::string a("prefix"), b(a);
     {
-      W wa(a), wb(b);
-      ASSERT_EQ(dump(fast, wa).code, dump(ordinary, wb).code);
-      const auto ea = wa.error(), eb = wb.error();
+      const auto ea = hosq::dump<W>(fast, a);
+      const auto eb = hosq::dump<W>(ordinary, b);
       EXPECT_EQ(ea.code, eb.code);
       EXPECT_EQ(ea.offset, eb.offset);
       EXPECT_EQ(ea.path, eb.path);

@@ -51,8 +51,11 @@
     headings.append(workload);
     for (const { fmt, peer, view, policy } of columns) {
       const th = node("th", formats[fmt]);
-      if (native) th.append(node("small", (names[peer] || peer) + (view ? " *" : "")));
-      if (policy) th.append(node("small", policy));
+      if (native) {
+        const name = (names[peer] || peer).replace(" + ", "+");
+        th.append(node("small", name + (view ? "\u00a0*" : ""), "peer"));
+      }
+      if (policy) th.append(node("small", policy, "policy"));
       headings.append(th);
     }
     for (const th of headings.cells) th.scope = "col";
@@ -126,6 +129,9 @@
             " µs vs " + (names[col.peer] || col.peer) + " " + time(ref) + " µs";
           link.setAttribute("aria-label", link.title);
           td.className = factor > 1.01 ? "gain" : factor < 0.99 ? "loss" : "even";
+          const difference = Math.max(factor, 1 / factor);
+          if (difference >= 2) td.classList.add("strong");
+          else if (difference < 1.2 && td.className !== "even") td.classList.add("subtle");
           td.append(link);
         }
       }
@@ -145,7 +151,7 @@
       policy = "Both writers assume valid UTF-8. Escaping still applies. ";
     }
     document.getElementById("interpret").textContent = policy + (ratio
-      ? "Above 1× favors " + label + ". Each cell divides the comparison time by " + label + " time."
+      ? "Comparison time / " + label + " time. Above 1× favors " + label + "."
       : label + " on top, " + peerLabel + " below. Lower is faster.");
     document.getElementById("caveat").textContent =
       (typedRead ? "Both build and release fresh results. HOSQ copies input into a Document and returns string views and spans. Glaze builds records with strings and vectors. The translation-map containers differ. " : "") +

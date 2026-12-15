@@ -12,8 +12,7 @@ namespace {
 namespace hj = hosq::json;
 namespace t = hosq::types;
 using R = hj::Reader<>;
-using Strict =
-    hj::Reader<hj::enable<hj::check_duplication> | hj::disable<hj::jit>>;
+using Strict = hj::Reader<hj::ParseOption().check_duplication(true).jit(false)>;
 
 struct Record {
   hosq::Field<"id", t::Int64> id;
@@ -82,7 +81,7 @@ TEST(JsonTypedRecords, LateMismatchUsesNormalRules) {
     EXPECT_TRUE(read<R>(invalid, prefix + tail)) << tail;
   }
   hosq::Document<Records> shallow;
-  EXPECT_TRUE(read<hj::Reader<hj::max_depth<2>>>(
+  EXPECT_TRUE(read<hj::Reader<hj::ParseOption().max_depth(2)>>(
       shallow, prefix + R"({"id":2,"name":"x","value":1,"ok":true}]})"));
   hosq::Document<Records> strict;
   auto err = read<Strict>(

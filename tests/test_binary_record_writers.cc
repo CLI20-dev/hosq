@@ -39,7 +39,7 @@ void check_record_writer() {
     std::vector<Row> rows(4);
     *rows[1].text = std::string(n, 'x');
     *rows[1].flag = false;
-    rows[2].numbers->emplace();
+    (*rows[2].numbers).emplace();
     *rows[2].samples =
         std::vector<double>{-0.0, std::numeric_limits<double>::infinity()};
     *rows[3].numbers =

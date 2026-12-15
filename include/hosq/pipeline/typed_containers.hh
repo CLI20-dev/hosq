@@ -13,16 +13,22 @@
 #include <utility>
 #include <vector>
 
+#include "hosq/detail/compiler.hh"
 #include "hosq/detail/document_storage.hh"
 #include "hosq/detail/input_view.hh"
+#include "hosq/detail/native_encode.hh"
 #include "hosq/detail/type_traits.hh"
+#include "hosq/error.hh"
 #include "hosq/mapping_value.hh"
 #include "hosq/pipeline/decode.hh"
 #include "hosq/pipeline/detail/typed_value.hh"
 #include "hosq/pipeline/encode.hh"
 #include "hosq/pipeline/scan.hh"
 #include "hosq/pipeline/store.hh"
+#include "hosq/reader_base.hh"
 #include "hosq/scalar_codec.hh"
+#include "hosq/token.hh"
+#include "hosq/writer_base.hh"
 
 /*******************************************************************************
  * Public API
@@ -337,8 +343,15 @@ struct TypedMappingImpl {
         return;
     }
     if (!hosq::detail::encode_token(writer, TokenType::ObjectBegin)) return;
-    for (std::size_t i = 0; i < value.size(); ++i) {
-      const auto& [key, item] = value.entries()[i];
+    std::size_t ordinal = 0;
+    if (!write_members(value, writer, ordinal)) return;
+    (void)hosq::detail::encode_token(writer, TokenType::ObjectEnd);
+  }
+
+  template <class W>
+  static auto write_members(const value_type& value, W& writer, std::size_t& i)
+      -> bool {
+    for (const auto& [key, item] : value) {
       if (!hosq::detail::encode_mapping_member(
               writer, i,
               [&]() -> auto {
@@ -351,9 +364,10 @@ struct TypedMappingImpl {
               [&]() -> auto {
                 return hosq::detail::encode_container_element<V>(item, writer);
               }))
-        return;
+        return false;
+      ++i;
     }
-    (void)hosq::detail::encode_token(writer, TokenType::ObjectEnd);
+    return true;
   }
 };
 

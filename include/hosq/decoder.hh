@@ -5,6 +5,7 @@
 #include <concepts>
 #include <cstddef>
 #include <functional>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -16,10 +17,14 @@
 #include "hosq/detail/type_traits.hh"
 #include "hosq/element.hh"
 #include "hosq/entry.hh"
+#include "hosq/error.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
+#include "hosq/pipeline/detail/typed_value.hh"
 #include "hosq/pipeline/scan.hh"
 #include "hosq/reader_base.hh"
+#include "hosq/string_literal.hh"
+#include "hosq/token.hh"
 
 /*******************************************************************************
  * Public API
@@ -41,6 +46,8 @@ struct DecodeOptions {
  ******************************************************************************/
 
 namespace hosq::detail {
+
+class DocumentStorage;
 
 template <class R>
 class Decoder {
@@ -113,7 +120,6 @@ class Decoder<R> {
                                               reader_state_type& reader_state)
       -> detail::ErrorState;
 
- private:
   static auto with_error_path(Error error, reader_type& reader,
                               reader_state_type& state, DecodeOptions options)
       -> Error;
@@ -189,6 +195,26 @@ class Decoder<R> {
     HOSQ_ALWAYS_INLINE void decode_member() const;
   };
 
+  template <detail::CollectedEntryT F>
+  static auto collect_member(F& field, std::string_view key, bool first,
+                             reader_type& reader, reader_state_type& state)
+      -> bool {
+    if (!hosq::next_token<Expect::member_value>(reader, state)) return false;
+    auto item = detail::decode_container_element<typename F::collected_item>(
+        reader, state);
+    if (detail::reader_error(reader, state)) return false;
+    // Commit only after the value pipeline succeeds.
+    if constexpr (detail::IsOmitAbsentField<F>::value) {
+      auto& items = *field;
+      if (first || !items) items.emplace();
+      items->emplace_back(key, std::move(item));
+    } else {
+      if (first) field->clear();
+      field->emplace_back(key, std::move(item));
+    }
+    return true;
+  }
+
   struct NamedKeyScan {
     DecodeContext<void, R> context;
 
@@ -201,8 +227,11 @@ class Decoder<R> {
                                              std::index_sequence<A...>) {
     constexpr auto& aliases = detail::FieldAliases<Field>::literals;
     const NamedMemberHandler<Field, I, N> handler{field, state};
-    return std::tuple{meta::make_handler<Field::key_literal>(handler),
-                      meta::make_handler<std::get<A>(aliases)>(handler)...};
+    if constexpr (detail::PatternEntryT<Field>)
+      return std::tuple{};
+    else
+      return std::tuple{meta::make_handler<Field::key_literal>(handler),
+                        meta::make_handler<std::get<A>(aliases)>(handler)...};
   }
 
   template <class Tuple, std::size_t... I>
@@ -228,7 +257,6 @@ class Decoder<R> {
       T& object, reader_type& reader, reader_state_type& state)
       -> detail::ErrorState;
 
- private:
   detail::DocumentStorage* storage_{};
   reader_type reader_{};
   reader_state_type reader_state_{};
@@ -487,8 +515,21 @@ HOSQ_ALWAYS_INLINE auto Decoder<R>::read_entry_key(T& t, ReaderT& reader,
   } else {
     auto key_ctx = make_decode_context(::hosq::detail::EntryAccess::key_elem(t),
                                        reader, reader_state);
-    (void)detail::invoke_required_decode(
-        ::hosq::detail::EntryAccess::key_elem(t), key_ctx);
+    if (detail::invoke_required_decode(::hosq::detail::EntryAccess::key_elem(t),
+                                       key_ctx))
+      return false;
+    // A positional object can mix pattern fields with arbitrary Entry keys.
+    if constexpr (detail::PatternEntryT<T>) {
+      if (!detail::FieldAliases<std::remove_cvref_t<T>>::matches(hosq::key(t))) {
+        detail::report_reader_error(
+            reader, reader_state,
+            detail::ErrorInfo{
+                .code = ErrorCode::unknown_member,
+                .offset = reader.current_token(reader_state).offset,
+                .detail = "key does not match field pattern"});
+        return false;
+      }
+    }
     if (!hosq::next_token<Expect::member_value>(reader, reader_state))
         [[unlikely]]
       return false;
@@ -599,8 +640,12 @@ auto Decoder<R>::check_required_members(const detail::MemberBits<N>& seen,
     using Field = std::remove_cvref_t<std::tuple_element_t<J, Tuple>>;
     if constexpr (detail::IsOptionalField<Field>::value) return true;
     if (seen[J]) return true;
-    constexpr auto& message = missing_key_message<Field::key_literal>;
-    missing = {message.data(), message.size()};
+    if constexpr (detail::PatternEntryT<Field>)
+      missing = "no key matched required field pattern";
+    else {
+      constexpr auto& message = missing_key_message<Field::key_literal>;
+      missing = {message.data(), message.size()};
+    }
     return false;
   };
   const bool all = (present.template operator()<I>() && ...);
@@ -677,10 +722,41 @@ template <class Tuple, std::size_t... I>
     if (tok.type == TokenType::ObjectEnd)
       return check_required_members<Tuple>(seen, reader, state, index);
     const bool matched = [&]() -> auto {
-      if constexpr (requires {
-                      reader.match_const_key(state, handlers, scan_key,
-                                             std::false_type{});
-                    })
+      // All pattern fields use the same key codec. Select it at compile time.
+      constexpr std::array<bool, sizeof...(I)> patterns{
+          detail::PatternEntryT<std::tuple_element_t<I, Tuple>>...};
+      constexpr auto first_pattern = static_cast<std::size_t>(
+          std::find(patterns.begin(), patterns.end(), true) - patterns.begin());
+      if constexpr (first_pattern < sizeof...(I)) {
+        using Pattern =
+            std::remove_cvref_t<std::tuple_element_t<first_pattern, Tuple>>;
+        typename Pattern::key_type name;
+        auto context = make_decode_context(name, reader, state);
+        if (detail::invoke_required_decode(name, context)) return false;
+        if constexpr (std::tuple_size_v<decltype(handlers)> != 0)
+          if (meta::match(*name, handlers)) return true;
+        auto try_pattern = [&]<std::size_t J>() -> bool {
+          auto& field = std::get<J>(fields);
+          using F = std::remove_cvref_t<decltype(field)>;
+          if constexpr (detail::PatternEntryT<F>) {
+            if (detail::FieldAliases<F>::matches(*name)) {
+              if constexpr (detail::CollectedEntryT<F>) {
+                if (collect_member(field, *name, !seen[J], reader, state))
+                  seen.set(J);
+              } else {
+                if (!seen[J]) hosq::key(field) = *name;
+                NamedMemberHandler<F, J, sizeof...(I)>{field, member_state}();
+              }
+              return true;
+            }
+          }
+          return false;
+        };
+        return (try_pattern.template operator()<I>() || ...);
+      } else if constexpr (requires {
+                             reader.match_const_key(state, handlers, scan_key,
+                                                    std::false_type{});
+                           })
         return reader.match_const_key(state, handlers, scan_key,
                                       std::false_type{});
       else

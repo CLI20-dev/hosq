@@ -36,10 +36,6 @@
 namespace hosq::yaml {
 
 using WriterOptions = ::hosq::detail::option::TextOptions;
-using ::hosq::detail::option::check_utf8;
-using ::hosq::detail::option::disable;
-using ::hosq::detail::option::enable;
-using ::hosq::detail::option::max_depth;
 
 // YAML 1.2 block writer. Emits clean block mappings/sequences with 2-space
 // indentation and flow {} / [] for empty containers.

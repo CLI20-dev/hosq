@@ -82,9 +82,8 @@ TEST(EncodeJson, EncodesTopLevelElement) {
   value.value() = 42;
 
   std::string output;
-  json::CompactWriter writer{output};
 
-  ASSERT_FALSE(dump(value, writer));
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(value, output));
   EXPECT_EQ(output, "42");
 }
 
@@ -95,9 +94,8 @@ TEST(EncodeJson, EncodesObjectSchema) {
   *user.age = 30;
 
   std::string output;
-  json::CompactWriter writer{output};
 
-  ASSERT_FALSE(dump(user, writer));
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(user, output));
   EXPECT_EQ(output, R"({"id":7,"name":"Alice","age":30})");
 }
 
@@ -155,8 +153,7 @@ TEST(EncodeJson, RecordCursorMatchesTokenWriterWithRaggedIntegerArrays) {
     rows.value().push_back(std::move(row));
   }
   std::string specialized;
-  json::CompactWriter writer{specialized};
-  ASSERT_FALSE(dump(rows, writer));
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(rows, specialized));
   std::string generic;
   json::CompactWriter token_writer{generic};
   ASSERT_TRUE(hosq::detail::encode_native_value(rows.value(), token_writer));
@@ -169,14 +166,15 @@ TEST(EncodeJson, RecordIntegerArrayRetainsArrayDepthAndFailurePath) {
   *rows.value().front().name = "here";
   *rows.value().front().ints = std::vector<std::int32_t>{1};
   std::string specialized;
-  json::CompactWriter<2> writer{specialized};
-  EXPECT_TRUE(dump(rows, writer));
+  const auto writer_error =
+      hosq::dump<json::CompactWriter<2>>(rows, specialized);
+  EXPECT_TRUE(writer_error);
   std::string generic;
   json::CompactWriter<2> token_writer{generic};
   EXPECT_FALSE(hosq::detail::encode_native_value(rows.value(), token_writer));
-  EXPECT_EQ(writer.error().code, ErrorCode::depth_limit_exceeded);
-  EXPECT_EQ(writer.error().path, token_writer.error().path);
-  EXPECT_EQ(writer.error().offset, token_writer.error().offset);
+  EXPECT_EQ(writer_error.code, ErrorCode::depth_limit_exceeded);
+  EXPECT_EQ(writer_error.path, token_writer.error().path);
+  EXPECT_EQ(writer_error.offset, token_writer.error().offset);
   EXPECT_EQ(specialized, generic);
 }
 
@@ -189,14 +187,14 @@ TEST(EncodeJson, RecordIntegerArrayRetainsInvalidStringAndFailurePath) {
   *rows.value()[1].ints = std::vector<std::int32_t>{2};
 
   std::string specialized;
-  json::CompactWriter writer{specialized};
-  EXPECT_TRUE(dump(rows, writer));
+  const auto writer_error = hosq::dump<json::CompactWriter<>>(rows, specialized);
+  EXPECT_TRUE(writer_error);
   std::string generic;
   json::CompactWriter token_writer{generic};
   EXPECT_FALSE(hosq::detail::encode_native_value(rows.value(), token_writer));
-  EXPECT_EQ(writer.error().code, ErrorCode::invalid_utf8);
-  EXPECT_EQ(writer.error().path, token_writer.error().path);
-  EXPECT_EQ(writer.error().offset, token_writer.error().offset);
+  EXPECT_EQ(writer_error.code, ErrorCode::invalid_utf8);
+  EXPECT_EQ(writer_error.path, token_writer.error().path);
+  EXPECT_EQ(writer_error.offset, token_writer.error().offset);
   EXPECT_EQ(specialized, generic);
 }
 
@@ -213,8 +211,7 @@ TEST(EncodeJson, RecordArrayStillRunsCustomIntegerElementEncoder) {
   rows.value().resize(1);
   *rows.value()[0].ints = std::vector<std::int32_t>{1, 2};
   std::string output;
-  json::CompactWriter writer{output};
-  ASSERT_FALSE(dump(rows, writer));
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(rows, output));
   EXPECT_EQ(output, R"([{"ints":[42,42]}])");
 }
 
@@ -224,8 +221,7 @@ TEST(EncodeJson, RecordArraySnapshotsStringAliasedWithOutput) {
   *rows.value()[0].name = "start";
   *rows.value()[0].ints = std::vector<std::int32_t>{-1, 2};
   std::string& output = (*rows.value()[0].name);
-  json::CompactWriter writer{output};
-  ASSERT_FALSE(dump(rows, writer));
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(rows, output));
   EXPECT_EQ(output, R"(start[{"name":"start","ints":[-1,2]}])");
 }
 
@@ -264,8 +260,7 @@ TEST(EncodeJson, RecordWriterIntegerPairsKeepSignsAndDecimalWidths) {
         999, 1000, 9999, 10000, std::numeric_limits<std::uint64_t>::max()};
   }
   std::string specialized;
-  json::CompactWriter writer{specialized};
-  ASSERT_FALSE(dump(rows, writer));
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(rows, specialized));
   std::string generic;
   json::CompactWriter token_writer{generic};
   ASSERT_TRUE(hosq::detail::encode_native_value(rows.value(), token_writer));

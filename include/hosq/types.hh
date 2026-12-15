@@ -4,16 +4,16 @@
 #include <cstdint>
 
 #include "hosq/element.hh"
-#include "hosq/entry.hh"
-#include "hosq/field.hh"
+#include "hosq/field.hh"  // IWYU pragma: export
 #include "hosq/pipeline/detail/scalar_value.hh"
+#include "hosq/pipeline/detail/schema_codec.hh"
 #include "hosq/pipeline/dom.hh"
 #include "hosq/pipeline/extended_decode.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline/typed_containers.hh"
 #include "hosq/pipeline/typed_decode.hh"
 #include "hosq/pipeline/variant.hh"
-#include "hosq/types_string.hh"
+#include "hosq/types_string.hh"  // IWYU pragma: export
 
 /*******************************************************************************
  * Public API
@@ -55,22 +55,29 @@ using BsonTimestamp = detail::ScalarValue<decode::bson_timestamp>;
 using Extension = detail::ScalarValue<decode::msgpack_extension>;
 
 /// A read-only sequence whose lifetime is bound to the enclosing Document.
-template <hosq::detail::ElemT E>
-using Array = Elem<decode::array<E> | store::assign,
-                   step<encode::detail::TypedArrayImpl<E>>>;
+/// E may be an Elem or an aggregate schema.
+template <hosq::detail::SchemaCodecT E>
+using Array =
+    Elem<decode::array<hosq::detail::schema_codec_t<E>> | store::assign,
+         step<encode::detail::TypedArrayImpl<hosq::detail::schema_codec_t<E>>>>;
 
-/// An ordered sequence of typed key/value pairs. Equal keys remain separate,
-/// even when a key pipeline maps distinct inputs to the same value. Readers
-/// and writers enforce their own format and duplicate-key policies.
-template <hosq::detail::ElemT KeyElem, hosq::detail::ElemT ValueElem>
-using Mapping = Elem<decode::mapping<KeyElem, ValueElem> | store::assign,
-                     step<encode::detail::TypedMappingImpl<KeyElem, ValueElem>>>;
+/// An ordered sequence of typed key/value pairs. Both positions accept Elems
+/// or aggregate schemas. Equal keys remain separate, even when a key pipeline
+/// maps distinct inputs to the same value. Readers and writers enforce their
+/// own format and duplicate-key policies.
+template <hosq::detail::SchemaCodecT K, hosq::detail::SchemaCodecT V>
+using Mapping =
+    Elem<decode::mapping<hosq::detail::schema_codec_t<K>,
+                         hosq::detail::schema_codec_t<V>> |
+             store::assign,
+         step<encode::detail::TypedMappingImpl<
+             hosq::detail::schema_codec_t<K>, hosq::detail::schema_codec_t<V>>>>;
 
 /// A variant of candidate Elem or aggregate schemas, tried in declaration order
 /// and stored as std::variant<...>.
 template <class... Candidates>
   requires(sizeof...(Candidates) > 0 &&
-           (hosq::detail::EntryCodecT<Candidates> && ...))
+           (hosq::detail::SchemaCodecT<Candidates> && ...))
 using Variant = Elem<decode::variant<Candidates...> | store::assign,
                      encode::variant<Candidates...>>;
 

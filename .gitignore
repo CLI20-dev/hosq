@@ -5,6 +5,16 @@ build/
 .DS_Store
 json_examples
 Launch*
-/bench/comparison/results/
+/bench/studies/comparison/results/
 
 build-conformance/
+/bench/*/*/main
+/bench/json/*/*.json
+/bench/bson/*/*.bson
+/bench/cbor/*/*.cbor
+/bench/msgpack/*/*.msgpack
+/bench/flexbuffers/*/*.flexbuffers
+/bench/toml/*/*.toml
+/bench/yaml/*/*.yaml
+
+__pycache__/

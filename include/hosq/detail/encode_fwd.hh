@@ -1,5 +1,7 @@
 #pragma once
 
+#include <type_traits>
+
 #include "hosq/detail/type_traits.hh"
 
 namespace hosq::encode::detail {

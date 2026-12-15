@@ -66,13 +66,14 @@ alive and avoid resetting or reparsing it while using these views. Move the docu
 
 ### Reading fields
 
-Dereference a field with `*field`, access its members with `field->`, and
-read its key with `field.key()`.
+Use `device.config.host` for a nested object in a required or defaulted
+field. If `Config` is declared `final`, use `device.config->host` instead.
+Read the stored value with `*field` and its key with `hosq::key(field)`.
 
 ```cpp
 assert(*user.id == 42);
 assert(user.name->size() == 3);
-assert(user.id.key() == "id");
+assert(hosq::key(user.id) == "id");
 ```
 
 `hosq::field<"key">(schema)` finds an entry by its constant key at compile
@@ -237,7 +238,9 @@ Both field types store and encode `E::storage_type` directly.
 
 `hosq::Optional<K, E>` holds `std::optional<E::storage_type>`. A missing
 key is allowed. The encoder skips a disengaged field and encodes a present
-value using `E`, including zero, false or empty text.
+value using `E`, including zero, false or empty text. Test presence with
+`if (record.nickname)` before accessing `record.nickname->size()`.
+Use `(*record.nickname).reset()` to remove the field.
 
 ```cpp
 struct Record {
@@ -253,7 +256,7 @@ Use `hosq::Entry<hosq::Key<K>, E>` to run a custom value pipeline unchanged.
 
 With `namespace hj = hosq::json;`, `hj::Reader<>` keeps both entries of
 `{"a":1,"\u0061":2}` in a `t::Mapping<t::String, t::Int64>`. To reject
-repeated JSON names, use `hj::Reader<hj::enable<hj::check_duplication>>`.
+repeated JSON names, use `hj::Reader<hj::ReaderOptions{.check_duplication = true}>`.
 The reader compares unescaped names before any user key transformation.
 If a pipeline uppercases both `"a"` and `"A"`, both resulting entries remain.
 On output, the JSON writer emits each pair in order. Formats such as TOML
@@ -320,7 +323,7 @@ hosq::Document<User> doc;
 doc.assign(R"({"id":42,"name":"Ada"} true)");
 auto error = hosq::parse<hosq::json::Reader<>>(doc);
 assert(error.code == hosq::ErrorCode::trailing_data);
-assert(!doc && !doc.prepared());
+assert(!doc);
 ```
 
 ### UTF-8 validation
@@ -331,15 +334,14 @@ check at compile time. Use the same setting in the namespace of each format.
 
 ```cpp
 namespace hc = hosq::cbor;
-using Trusted = hc::Reader<hc::disable<hc::check_utf8>>;
-using Unique = hc::Reader<hc::disable<hc::check_utf8> |
-                          hc::enable<hc::check_duplication>>;
+using Trusted = hc::Reader<hc::ReaderOptions{.check_utf8 = false}>;
+using Unique = hc::Reader<hc::ParseOption().check_utf8(false).check_duplication(true)>;
 ```
 
 JSON, TOML, YAML, MessagePack, CBOR, BSON and FlexBuffers all support
-`disable<check_utf8>`. CLI keeps the schema first, for example
-`hosq::cli::Reader<App, hosq::cli::disable<hosq::cli::check_utf8>>`.
-You can also set `ReaderOptions{.check_utf8 = false}`. The option applies to
+`.check_utf8 = false`. CLI keeps the schema first, for example
+`hosq::cli::Reader<App, hosq::cli::ParseOption().check_utf8(false)>`.
+The option applies to
 DOM capture and built-in typed text, including `String`.
 It leaves binary payloads opaque. It does not disable a pipeline's explicit
 `validate::utf8`, syntax checks, escape decoding, length checks, or duplicate
@@ -363,9 +365,12 @@ when parsing must fit in caller-provided storage. The root, every key and
 every value each occupy one node. A container counts once, plus its children.
 
 ```cpp
-char input[] = R"({"name":"Ada","scores":[1,2]})";
+constexpr char json[] = R"({"name":"Ada","scores":[1,2]})";
 hosq::Document<hosq::StaticDom<7>> doc;
-doc.borrow(input, sizeof(input) - 1);
+constexpr auto size = sizeof(json) - 1;
+char input[size + hosq::Document<>::padding_bytes];
+std::memcpy(input, json, size);
+doc.borrow(input, size);
 using Reader = hosq::json::ZeroAllocReader<16>;
 if (auto error = hosq::parse<Reader>(doc)) return 1;
 auto name = doc.view()["name"].as<hosq::DomKind::String>();
@@ -405,12 +410,14 @@ members in wire order by default. Lookup returns the first match and iteration
 includes every member. Equality pairs repeated keys in occurrence order.
 A writer may impose its own key constraints. TOML still rejects redefinitions.
 
-**Migration.** Enable `check_duplication` on the reader to reject repeated
+**Migration.** Replace flag expressions with a single `ReaderOptions`, a
+`ParseOption()` chain, or a `WriterOptions` for output. Enable
+`check_duplication` on the reader to reject repeated
 decoded keys within each captured map. For example, in YAML:
 
 ```cpp
 namespace y = hosq::yaml;
-using StrictYaml = y::Reader<y::enable<y::check_duplication> | y::max_depth<64>>;
+using StrictYaml = y::Reader<y::ReaderOptions{.check_duplication = true}>;
 auto error = hosq::parse<StrictYaml>(doc);
 ```
 
@@ -421,9 +428,9 @@ objects and supports combining the option with JIT settings.
 
 ```cpp
 using namespace hosq::json;
-constexpr auto checks = enable<check_duplication> | disable<jit>;
-using Strict = Reader<checks | max_depth<64>>;
-using Output = Writer<disable<jit>>;
+constexpr auto checks = ParseOption().jit(false).check_duplication(true);
+using Strict = Reader<checks.max_depth(64)>;
+using Output = Writer<WriterOptions{.jit = false}>;
 
 hosq::Document<> doc;
 doc.assign(input);
@@ -432,19 +439,19 @@ auto error = hosq::parse<Strict>(doc);
 
 `Strict` is the same type as
 `Reader<ReaderOptions{.jit = false, .check_duplication = true, .max_depth = 64}>`.
-Combine settings with `|`. The last explicit setting for each option wins.
-You can also start with a value such as `ReaderOptions{.max_depth = 64} | checks`.
+Specify only the fields you need in declaration order, or chain setters in any order.
+Each call returns a new configuration. See [Reader options](docs/reader.html).
 The JSON reader header includes [reader_option.hh](include/hosq/format/json/reader_option.hh).
 
 | Reader setting | Default | Effect |
 | --- | --- | --- |
-| `disable<check_utf8>` | Validation on | Trust the input encoding while retaining JSON syntax and escape checks. |
-| `enable<check_duplication>` | Off | Reject duplicate decoded keys in each object, including skipped subtrees. |
-| `disable<jit>` | Allowed if built and supported | Turn off native specialization for this reader. |
-| `max_depth<N>` | 128 | Limit reader nesting. DOM capture also has a separate depth limit. |
-| `padding<P>` | `InputPadding::none` | Declare guaranteed readable zero padding. |
-| `whitespace<M>` | `WhitespaceMode::Auto` | Select a whitespace scanning strategy. |
-| `frames<S>` | `hosq::FrameStorage::dynamic` | Choose reader frame storage. Duplicate checking requires dynamic storage. |
+| `.check_utf8 = false` | Validation on | Trust the input encoding while retaining JSON syntax and escape checks. |
+| `.check_duplication = true` | Off | Reject duplicate decoded keys in each object, including skipped subtrees. |
+| `.jit = false` | Allowed if built and supported | Turn off native specialization for this reader. |
+| `.max_depth = N` | 128 | Limit reader nesting. DOM capture also has a separate depth limit. |
+| `.padding = P` | `InputPadding::none` | Declare guaranteed readable zero padding. |
+| `.whitespace = M` | `WhitespaceMode::Auto` | Select a whitespace scanning strategy. |
+| `.frames = S` | `hosq::FrameStorage::dynamic` | Choose reader frame storage. Duplicate checking requires dynamic storage. |
 
 Both JSON DOM overloads, `decode::dom`, and typed decodes use the selected
 reader. With checking enabled, `"a"` and `"\u0061"` conflict in the same
@@ -455,17 +462,20 @@ Existing positional forms such as `Reader<64>` and `Writer<64>` still work.
 When migrating, replace `Dom<>` and `Dom<JIT_DISABLE>` with `Dom`. Move a
 JIT opt-out to both the reader and the writer to preserve the old behavior.
 Replace the duplication argument on `parse` or `decode::checked_dom` with
-`enable<check_duplication>` on the JSON reader and use `decode::dom` for capture.
+`.check_duplication = true` on the JSON reader and use `decode::dom` for capture.
 
-For in-situ JSON parsing, pass a writable pointer and the exact byte count.
-No padding or null terminator is required. Keep the buffer alive, stable
+For in-situ JSON parsing, pass the entire writable span and the JSON byte count.
+HOSQ clears the next 64 bytes for padding. If the span lacks room, the next
+parse returns `invalid_state`. Keep the buffer alive, stable
 and exclusive until `doc.reset()`, `doc->compact()` or destruction. The reader can temporarily
 overwrite bytes during parsing and decodes escaped strings in place on access.
 
 ```cpp
 std::string buffer = R"({"name":"Alice"})";
 hosq::Document<> doc;
-doc.borrow(buffer.data(), buffer.size());
+const auto size = buffer.size();
+buffer.resize(size + hosq::Document<>::padding_bytes);
+doc.borrow(buffer, size);
 if (auto error = hosq::parse<hosq::json::Reader<>>(doc)) return 1;
 ```
 
@@ -583,7 +593,8 @@ Use `json::Reader<>` and `json::Writer<>` for JSON.
 
 Like `parse`, `dump` returns a `hosq::Error` that tests true on failure.
 It constructs the writer on the supplied buffer. Start with an empty string for a standalone document.
-To use an existing writer, call `hosq::dump(value, writer)`.
+After `hosq::parse<R>(doc)` succeeds, pass the same document to `hosq::dump<W>(doc, output)`.
+Binary formats can contain embedded zeros. Use `output.data()` and `output.size()` to write all bytes.
 On an encoding failure, the returned error’s `path` locates the child that failed.
 Constant schema keys contribute `PathSegment::field(name)`. Tuples and ranges
 contribute zero-based `element(index)` segments. A mapping value uses
@@ -818,9 +829,12 @@ translation units with the same `.clang-tidy` configuration used by CI.
 
 ```sh
 cmake -S . -B build -DCXX_HOSQ_ENABLE_TEST=ON
-cmake --build build --target hosq_tests_cxx20
-ctest --test-dir build
+cmake --build build
+ctest --test-dir build --output-on-failure
 ```
+
+Run `cmake --build build --target hosq_check_headers` to
+compile each HOSQ header in isolation, including internal headers.
 
 The [strict JSON corpus check](tests/json_corpus/README.md) reads pinned JSONTestSuite fixtures with the JSON Reader and DOM capture pipeline and independently parses numeric array output.
 

@@ -24,6 +24,18 @@ endif()
 include(GoogleTest)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
+# Keep the standalone build opt-in. The combined tidy TU can hide missing includes.
+add_library(hosq_check_headers OBJECT EXCLUDE_FROM_ALL)
+target_link_libraries(hosq_check_headers PRIVATE hosq)
+foreach(header IN LISTS HOSQ_PUBLIC_HEADERS)
+  file(RELATIVE_PATH path "${PROJECT_SOURCE_DIR}/include" "${header}")
+  if(NOT path MATCHES "^hosq/third_party/")
+    set(source "${CMAKE_CURRENT_BINARY_DIR}/headers/${path}.cc")
+    file(GENERATE OUTPUT "${source}" CONTENT "#include <${path}>\n")
+    target_sources(hosq_check_headers PRIVATE "${source}")
+  endif()
+endforeach()
+
 file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS "*.cc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}")
 

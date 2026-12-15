@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reader options · HOSQ documentation</title>
+  <link rel="stylesheet" href="stylesheets/hosq.css?v=2">
+  <script src="guides.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <div class="mast-inner">
+      <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+      <a class="doc-link" href="index.html">Documentation</a>
+      <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <div class="shell">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="document.html">Document guide</a></li>
+          <li><a href="dom.html">DOM guide</a></li>
+          <li><a href="reader.html" aria-current="page">Reader options</a></li>
+          <li><a href="zero-allocation.html">Zero allocation</a></li>
+          <li><a href="api.html">Basic API and types</a></li>
+          <li><a href="pipelines.html">Pipeline reference</a></li>
+          <li><a href="benchmarks/index.html">Benchmarks</a></li>
+      </ul>
+    </nav>
+    <main id="content">
+<h1>Reader options</h1>
+<p>Choose options at compile time. Specify only the fields you want to change. The reader fills in the defaults for its format.</p>
+<h2 id="config">Configure a reader</h2>
+<figure class="listing">
+<figcaption><span>Reject repeated keys</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="kw">namespace</span> json = hosq::json;
+<span class="kw">using</span> <span class="type">Strict</span> = json::<span class="type">Reader</span>&lt;json::<span class="type">ReaderOptions</span>{
+    .check_duplication = <span class="kw">true</span>
+}&gt;;
+</code></pre>
+</figure>
+<p>Designated initializers follow declaration order. Use <code>ParseOption()</code> to set options in any order or derive several readers from one configuration. Each call returns a new value.</p>
+<figure class="listing">
+<figcaption><span>Reuse a configuration</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="kw">namespace</span> json = hosq::json;
+<span class="kw">constexpr</span> <span class="kw">auto</span> base = json::<span class="type">ParseOption</span>().jit(<span class="kw">false</span>).max_depth(32);
+<span class="kw">using</span> <span class="type">Plain</span> = json::<span class="type">Reader</span>&lt;base&gt;;
+<span class="kw">using</span> <span class="type">Strict</span> = json::<span class="type">Reader</span>&lt;base.check_duplication(<span class="kw">true</span>)&gt;;
+</code></pre>
+</figure>
+<p>When migrating from the flag API, replace the entire option expression with one configuration. The <code>|</code> operator still composes field pipelines. For output, use <code>json::Writer&lt;json::WriterOptions{.jit = false}&gt;</code>.</p>
+<h2 id="defaults">Defaults by format</h2>
+<p>See <a href="dom.html#conversions">format conversions</a> for the DOM kind of each input and the formats that can write it.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Reader defaults"><table>
+<thead><tr><th scope="col">Format</th><th scope="col">Max depth</th><th scope="col">Duplicate keys in a DOM</th><th scope="col">Frames</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>JSON</code></th><td>128</td><td>Keep</td><td>Dynamic or fixed</td></tr>
+<tr><th scope="row"><code>YAML</code></th><td>64</td><td>Keep</td><td>Dynamic</td></tr>
+<tr><th scope="row"><code>TOML</code></th><td>64</td><td>Reject redefinitions</td><td>Dynamic</td></tr>
+<tr><th scope="row"><code>MessagePack, CBOR, BSON, FlexBuffers</code></th><td>64</td><td>Keep</td><td>Dynamic or fixed</td></tr>
+<tr><th scope="row"><code>CLI</code></th><td>64</td><td>Schema rules</td><td>Schema reader</td></tr>
+</tbody></table></div>
+<p><code>max_depth</code> limits reader nesting. A capture pipeline can impose its own limit. For CLI, pass the schema first, as in <code>hosq::cli::Reader&lt;App, hosq::cli::ParseOption().max_depth(16)&gt;</code>.</p>
+<h2 id="duplicates">Duplicate keys</h2>
+<p>By default the JSON DOM preserves repeated members in order and lookup returns the first match. Choose a strict reader to reject duplicate decoded keys, including different escape spellings of the same key.</p>
+<figure class="listing">
+<figcaption><span>Reject duplicate keys without JIT</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;hosq/format/json/reader.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/document.hh&gt;</span>
+
+<span class="kw">namespace</span> json = hosq::json;
+<span class="kw">using</span> Strict = json::Reader&lt;json::ParseOption().jit(false).check_duplication(true)&gt;;
+
+<span class="kw">int</span> <span class="fn">main</span>() {
+  hosq::<span class="type">Document</span>&lt;&gt; doc;
+  doc.<span class="fn">assign</span>(<span class="str">R"({"id":1,"\u0069d":2})"</span>);
+  <span class="kw">auto</span> error = hosq::<span class="fn">parse</span>&lt;<span class="type">Strict</span>&gt;(doc);
+  <span class="kw">return</span> error ? <span class="num">0</span> : <span class="num">1</span>;
+}
+</code></pre></figure>
+<p>JSON checks skipped objects too. YAML and the four binary formats check decoded keys during DOM capture. Their typed fields and skipped maps keep their own rules. In CBOR and MessagePack, integer <code>1</code> and string <code>"1"</code> are distinct keys.</p>
+<h2 id="utf8">UTF-8 validation</h2>
+<p>All readers check UTF-8 by default. Only set <code>check_utf8</code> to false when every text key and value is guaranteed valid. Syntax, lengths, escapes and explicit validation steps still apply.</p>
+<figure class="listing">
+<figcaption><span>Trusted CBOR input</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="kw">namespace</span> cbor = hosq::cbor;
+<span class="kw">using</span> <span class="type">Trusted</span> = cbor::<span class="type">Reader</span>&lt;cbor::<span class="type">ParseOption</span>().check_utf8(<span class="kw">false</span>)&gt;;
+</code></pre>
+</figure>
+<p>Writer options are independent. See <a href="api.html#writer-utf8">writing trusted text</a>.</p>
+<h2 id="frames">Reader frames</h2>
+<p>JSON and the four binary formats default to <code>hosq::FrameStorage::dynamic</code>. Set <code>frames</code> to <code>hosq::FrameStorage::fixed</code> for inline storage. JSON duplicate checking requires dynamic frames. See <a href="zero-allocation.html">zero-allocation JSON</a>.</p>
+<h2 id="json">JSON options</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="JSON settings"><table>
+<thead><tr><th scope="col">Setting</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>padding</code></th><td>InputPadding::none</td><td>Only promise 4 or 8 readable zero bytes if the buffer provides them. The <a href="document.html#writable-input">DOM borrow contract</a> requires 64 extra writable bytes regardless of this setting.</td></tr>
+<tr><th scope="row"><code>whitespace</code></th><td>WhitespaceMode::Auto</td><td>Pretty and Compact are scanning hints. All modes accept the same JSON whitespace.</td></tr>
+<tr><th scope="row"><code>jit</code></th><td>true</td><td>Allow native specialization when built and supported. The build flag defaults to off.</td></tr>
+</tbody></table></div>
+<details>
+<summary>JSON allocation and experimental JIT details</summary>
+<p>Without a reservation the reader estimates the capacity from the input. It can allocate the initial nodes and the owned input together for small documents. Explicit reservations of 16 to 768 nodes also leave up to 512 bytes for input in the same allocation. Longer inputs use separate storage. String decoding and key checking may require additional memory.</p>
+<p><strong>Build options.</strong> The experimental JSON DOM JIT is off by default. Enable it with <code>-DCXX_HOSQ_ENABLE_JSON_DOM_JIT=ON</code> in CMake or define <code>HOSQ_ENABLE_JSON_DOM_JIT=1</code> consistently across translation units. In an enabled build, set <code>.jit = false</code> in <code>ReaderOptions</code> or <code>WriterOptions</code> to opt out independently.</p>
+<p><strong>Runtime selection.</strong> On supported little-endian AArch64 and x86-64 systems (macOS and Linux), the reader can specialize repeated record layouts. On x86-64 it checks AVX2 support at runtime for the object JIT and eligible text scans. SIMD text scanning is independent of the JIT build option. When a specialization is unavailable, parsing continues on the ordinary path.</p>
+<p><strong>Object layouts.</strong> <code>DomObjectJit</code> learns runs of scalar fields within objects. It can use up to two plans. On x86-64 the second plan uses a separate code page. On AArch64 it requires space for a second plan in the same mapping. The reader also handles repeated rows and recurring keys. The AArch64 compact writer can specialize arrays of short immutable strings.</p>
+<p><strong>Resource limits.</strong> A DOM parse allows up to 64 code publication attempts, including cache hits, and eight attempts to allocate executable mappings. A thread may retain an idle mapping per kernel type for identical instructions. Cached code retains layout information, without document pointers, key text or literal values.</p>
+</details>
+<p><a href="benchmarks/index.html">Read and write benchmarks</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/include/hosq/dom.hh">Public DOM API</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/tests/test_generic_dom.cc">DOM examples in the test suite</a></p>
+    </main>
+    <aside class="outline"><nav aria-label="On this page">
+      <p class="nav-label">On this page</p>
+      <ul>
+        <li><a href="#config">Configure a reader</a></li>
+        <li><a href="#defaults">Defaults by format</a></li>
+        <li><a href="#duplicates">Duplicate keys</a></li>
+        <li><a href="#utf8">UTF-8 validation</a></li>
+        <li><a href="#frames">Reader frames</a></li>
+        <li><a href="#json">JSON options</a></li>
+      </ul>
+    </nav></aside>
+  </div>
+</body>
+</html>

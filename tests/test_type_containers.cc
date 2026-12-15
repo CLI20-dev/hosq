@@ -37,12 +37,12 @@ auto read(E& value, std::string_view input) -> Error {
 template <class W, class E>
 auto write(const E& value, Error* error = nullptr) -> std::string {
   std::string output;
-  W writer(output);
-  const bool ok = dump(value, writer).is_ok();
+  const auto writer_error = hosq::dump<W>(value, output);
+  const bool ok = writer_error.is_ok();
   if (error)
-    *error = writer.error();
+    *error = writer_error;
   else
-    EXPECT_TRUE(ok) << writer.error().detail;
+    EXPECT_TRUE(ok) << writer_error.detail;
   return output;
 }
 template <class S>
@@ -228,7 +228,7 @@ TEST(TypeContainers, OptionalDistinguishesEmptyStringNullAndMissingStorage) {
 
 TEST(TypeContainers, JsonStringMappingKeepsInputPairsUnlessReaderChecksKeys) {
   using Messages = t::Mapping<cursor_test::Text, cursor_test::Text>;
-  using Checked = json::Reader<json::enable<json::check_duplication>>;
+  using Checked = json::Reader<json::ParseOption().check_duplication(true)>;
 
   struct Doc {
     Field<"messages", Messages> messages;
