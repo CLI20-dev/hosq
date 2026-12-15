@@ -142,4 +142,45 @@ TEST(DocumentOwner, EmbeddedDom) {
   EXPECT_EQ(d->part->view()["id"], 7);
 }
 
+TEST(DocumentOwner, SmallStagingAndLiveViews) {
+  hosq::Document<User> first;
+  for (const auto n : {255u, 256u, 257u, 21u}) {
+    std::string text = R"({"name":"abc","id":7})";
+    text.resize(n, ' ');
+    first.reset();
+    first.assign(std::string_view(text));
+    text.assign(n, 'x');
+    auto moved = std::move(first);
+    EXPECT_TRUE(moved.prepared());
+    ASSERT_FALSE(hosq::parse<R>(moved));
+    const auto old = *moved->name;
+    moved.assign(R"({"name":"new","id":8})");
+    EXPECT_EQ(old, "abc");
+    first = std::move(moved);
+    EXPECT_EQ(old, "abc");
+    ASSERT_FALSE(hosq::parse<R>(first));
+    EXPECT_EQ(*first->name, "new");
+  }
+}
+
+TEST(DocumentOwner, SmallStagingReplacementAndFailure) {
+  hosq::Document<> d;
+  d.assign("[]");
+  d.assign(std::string_view{});
+  EXPECT_TRUE(d.prepared());
+  EXPECT_TRUE(hosq::parse<R>(d));
+  EXPECT_FALSE(d.prepared());
+  d.assign("[1]");
+  d.assign(std::string("[2]"));
+  ASSERT_FALSE(hosq::parse<R>(d));
+  EXPECT_EQ(d.view()[0], 2);
+  d.reset();
+  d.assign("bad");
+  std::string wire = "[3]";
+  d.borrow(wire);
+  ASSERT_FALSE(hosq::parse<R>(d));
+  EXPECT_EQ(d.view()[0], 3);
+  EXPECT_FALSE(d.prepared());
+}
+
 }  // namespace

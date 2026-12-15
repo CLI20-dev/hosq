@@ -1,4 +1,4 @@
-"""Build the two JSON-only inputs from local, pinned source files."""
+"""Build the two geographic JSON sources from local, pinned source files."""
 
 import argparse
 import hashlib

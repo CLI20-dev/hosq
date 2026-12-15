@@ -10,6 +10,12 @@
 #include "hosq/fwd.hh"
 #include "hosq/reader_base.hh"
 
+namespace hosq::types::detail {
+
+struct DocumentText;
+
+}
+
 namespace hosq::decode::detail {
 
 struct StringSourceImpl;
@@ -28,6 +34,10 @@ struct TypedNumberImpl;
 
 template <hosq::detail::ElemT E>
 struct TypedArrayImpl;
+template <hosq::detail::ElemT E>
+struct SpanImpl;
+template <hosq::detail::ElemT K, hosq::detail::ElemT V>
+struct TypedMappingImpl;
 
 }  // namespace hosq::decode::detail
 
@@ -47,7 +57,7 @@ struct OptionalOnceImpl;
 
 namespace hosq::validate::detail {
 
-struct Utf8Impl;
+struct ReaderUtf8Impl;
 
 }  // namespace hosq::validate::detail
 
@@ -103,6 +113,47 @@ concept TypedStore = std::same_as<Step, store::detail::AssignImpl> ||
                      std::same_as<Step, store::detail::OnceImpl> ||
                      std::same_as<Step, store::detail::OptionalOnceImpl>;
 
+// Recognize only the complete built-in pipelines. A custom transform must
+// always run, even when its result type is also a view.
+template <class Pipe>
+inline constexpr bool document_text = false;
+
+template <auto Scan, auto Source, auto Text, auto Utf8, auto Store>
+inline constexpr bool document_text<Pipeline<Scan, Source, Text, Utf8, Store>> =
+    std::same_as<std::remove_cv_t<decltype(Scan)>, scan::detail::ScanScalar> &&
+    std::same_as<std::remove_cv_t<decltype(Source)>,
+                 decode::detail::StringSourceImpl> &&
+    std::same_as<std::remove_cv_t<decltype(Text)>,
+                 types::detail::DocumentText> &&
+    std::same_as<std::remove_cv_t<decltype(Utf8)>,
+                 validate::detail::ReaderUtf8Impl> &&
+    (std::same_as<std::remove_cv_t<decltype(Store)>, store::detail::OnceImpl> ||
+     std::same_as<std::remove_cv_t<decltype(Store)>, store::detail::AssignImpl>);
+
+template <class Step>
+struct SpanElement : std::false_type {};
+
+template <ElemT E>
+struct SpanElement<decode::detail::SpanImpl<E>>
+    : TypedNumScalarPipeInfo<typename E::decoder_type> {
+  static constexpr bool text = document_text<typename E::decoder_type>;
+};
+
+template <class Pipe>
+struct DocumentArray : std::false_type {
+  static constexpr bool text = false;
+};
+
+template <auto Array, auto Store>
+  requires(std::same_as<std::remove_cv_t<decltype(Store)>,
+                        store::detail::OnceImpl> ||
+           std::same_as<std::remove_cv_t<decltype(Store)>,
+                        store::detail::AssignImpl>) &&
+          is_specialization_v<std::remove_cv_t<decltype(Array)>,
+                              decode::detail::SpanImpl>
+struct DocumentArray<Pipeline<Array, Store>>
+    : SpanElement<std::remove_cv_t<decltype(Array)>> {};
+
 template <class Pipe, bool AllowWithoutYaml = false, bool AllowOptional = false>
 struct IsOwnedTypedStringPipeline : std::false_type {};
 
@@ -119,7 +170,7 @@ template <auto Scan, auto Src, auto Make, auto JsonUnesc, auto TomlUnesc,
            std::same_as<std::remove_cvref_t<decltype(TomlUnesc)>,
                         decode::detail::UnescapeStringImpl<Format::toml>> &&
            std::same_as<std::remove_cvref_t<decltype(Utf8)>,
-                        validate::detail::Utf8Impl> &&
+                        validate::detail::ReaderUtf8Impl> &&
            (std::same_as<std::remove_cvref_t<decltype(Store)>,
                          store::detail::OnceImpl> ||
             std::same_as<std::remove_cvref_t<decltype(Store)>,
@@ -160,6 +211,58 @@ template <auto Scan, auto Codec, auto Store>
 struct BinaryOwnedStringPipeline<Pipeline<Scan, Codec, Store>> : std::true_type {
   static constexpr bool is_once = true;
 };
+
+template <class Step>
+struct OwnedStringMappingStep : std::false_type {};
+
+template <ElemT K, ElemT V>
+struct OwnedStringMappingStep<decode::detail::TypedMappingImpl<K, V>>
+    : std::bool_constant<
+          BinaryOwnedStringPipeline<typename K::decoder_type>::value &&
+          BinaryOwnedStringPipeline<typename V::decoder_type>::value> {};
+template <class Pipe>
+inline constexpr bool binary_string_mapping = false;
+template <auto Step, auto Store>
+inline constexpr bool binary_string_mapping<Pipeline<Step, Store>> =
+    std::same_as<std::remove_cv_t<decltype(Store)>, store::detail::OnceImpl> &&
+    OwnedStringMappingStep<std::remove_cv_t<decltype(Step)>>::value;
+
+// Select the direct container header only for vectors of records.
+// The element decoder still runs the original pipeline for every item.
+template <class Step>
+struct RecordArrayStep : std::false_type {};
+
+template <ElemT E>
+struct RecordArrayStep<decode::detail::TypedArrayImpl<E>>
+    : std::bool_constant<std::is_class_v<typename E::storage_type> &&
+                         std::is_aggregate_v<typename E::storage_type>> {};
+
+template <ElemT E>
+struct RecordArrayStep<decode::detail::SpanImpl<E>>
+    : RecordArrayStep<decode::detail::TypedArrayImpl<E>> {};
+
+template <class Pipe>
+inline constexpr bool record_array = false;
+
+template <auto Array, auto Store>
+inline constexpr bool record_array<Pipeline<Array, Store>> =
+    RecordArrayStep<std::remove_cv_t<decltype(Array)>>::value;
+
+template <class Step>
+struct BinaryStringArrayStep : std::false_type {};
+
+template <ElemT E>
+struct BinaryStringArrayStep<decode::detail::TypedArrayImpl<E>>
+    : BinaryOwnedStringPipeline<typename E::decoder_type> {};
+
+template <class Pipe>
+struct BinaryStringArray : std::false_type {};
+
+template <auto Array, auto Store>
+  requires std::same_as<std::remove_cvref_t<decltype(Store)>,
+                        store::detail::OnceImpl>
+struct BinaryStringArray<Pipeline<Array, Store>>
+    : BinaryStringArrayStep<std::remove_cvref_t<decltype(Array)>> {};
 
 template <class Step>
 concept TypedScalar =

@@ -3,6 +3,7 @@
 #include <concepts>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -74,7 +75,12 @@ concept RecordMember =
     hosq::detail::ConstKeyEntryT<F> &&
     IdentityInput<typename F::value_type::storage_type> &&
     ((ValuePipelineT<typename F::value_type::encoder_type> &&
-      inline_scalar<typename F::value_type::storage_type>) ||
+      DefaultPipeline<W, typename F::value_type::encoder_type> &&
+      (inline_scalar<typename F::value_type::storage_type> ||
+       (std::same_as<typename WriterTraits<W>::native_record_views,
+                     WriterTraits<W>> &&
+        std::same_as<typename F::value_type::storage_type,
+                     std::string_view>))) ||
      RecordNumbers<W, typename F::value_type::encoder_type, AllowReal>::value);
 
 template <class W, class T, bool AllowReal>

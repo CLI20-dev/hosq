@@ -12,18 +12,19 @@
 #include "hosq/format/yaml/reader.hh"
 #include "hosq/format/yaml/writer.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
 using namespace hosq;
 
 struct YamlPayload {
-  hosq::Field<"name", types::OwnedString> name;
+  hosq::Field<"name", cursor_test::Text> name;
   hosq::Field<"count", types::Uint64> count;
   hosq::Field<"ratio", types::Float64> ratio;
   hosq::Field<"ok", types::Bool> ok;
   hosq::Field<"none", types::Null> none;
-  hosq::Field<"values", types::Vector<types::Int64>> values;
+  hosq::Field<"values", cursor_test::List<types::Int64>> values;
 };
 
 struct YamlRecord {
@@ -76,9 +77,9 @@ payload:
 
 TEST(YamlReader, FlowSyntaxAndQuotedStrings) {
   struct FlowDoc {
-    hosq::Field<"single", types::OwnedString> single;
-    hosq::Field<"unicode", types::OwnedString> unicode;
-    hosq::Field<"nums", types::Vector<types::Int64>> nums;
+    hosq::Field<"single", cursor_test::Text> single;
+    hosq::Field<"unicode", cursor_test::Text> unicode;
+    hosq::Field<"nums", cursor_test::List<types::Int64>> nums;
     hosq::Field<"flag", types::Bool> flag;
   };
 
@@ -95,8 +96,8 @@ TEST(YamlReader, FlowSyntaxAndQuotedStrings) {
 
 TEST(YamlReader, ShuffledTypedArraysPreserveNumericFallbacks) {
   struct Doc {
-    hosq::Default<"label", types::OwnedString> label{""};
-    hosq::Field<"nums", types::Vector<types::Int64>> nums;
+    hosq::Default<"label", cursor_test::Text> label{""};
+    hosq::Field<"nums", cursor_test::List<types::Int64>> nums;
   };
 
   const std::string_view input = R"(
@@ -126,9 +127,9 @@ label: row
 }
 
 TEST(YamlReader, CompactFlowPairsPreserveKeyBindings) {
-  using Strings = types::OwnedString;
+  using Strings = cursor_test::Text;
   using Pair = types::Mapping<Strings, Strings>;
-  types::Vector<Pair> pairs;
+  cursor_test::List<Pair> pairs;
   const auto err = hosq::detail::parse_value<yaml::Reader<>>(
       pairs, R"([&k !!str false: *k, *k : again, "quoted":adjacent])");
   ASSERT_FALSE(err) << err.detail;
@@ -139,7 +140,7 @@ TEST(YamlReader, CompactFlowPairsPreserveKeyBindings) {
     ASSERT_EQ(pairs.value()[i].size(), 1U);
     EXPECT_EQ(pairs.value()[i].entries().front(), expected[i]);
   }
-  types::Vector<Strings> plain;
+  cursor_test::List<Strings> plain;
   ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(
       plain, "[a:b, https://example.com]"));
   EXPECT_EQ(plain.value(),
@@ -186,8 +187,8 @@ TEST(YamlReader, CompactFlowPairLimitsAndNestedKeys) {
 
 TEST(YamlReader, ResolvesCoreTagsBeforeTypedDecode) {
   struct Doc {
-    hosq::Field<"label", types::OwnedString> label;
-    hosq::Field<"alias", types::OwnedString> alias;
+    hosq::Field<"label", cursor_test::Text> label;
+    hosq::Field<"alias", cursor_test::Text> alias;
     hosq::Field<"count", types::Int64> count;
     hosq::Field<"ratio", types::Float64> ratio;
     hosq::Field<"flag", types::Bool> flag;
@@ -265,7 +266,7 @@ TEST(YamlReader, PipelineCanReadOrIgnoreNonCoreTags) {
                           step<ReadTaggedInteger> | store::assign,
                       noop_encoder>;
   constexpr std::string_view input = "[&d !meter 3, *d, 4, !!int 5, !!units 6]";
-  types::Vector<Tagged> tagged;
+  cursor_test::List<Tagged> tagged;
   ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(tagged, input));
   EXPECT_EQ(tagged.value(), (std::vector<std::pair<std::string, int>>{
                                 {"!meter", 3},
@@ -273,7 +274,7 @@ TEST(YamlReader, PipelineCanReadOrIgnoreNonCoreTags) {
                                 {"", 4},
                                 {"tag:yaml.org,2002:int", 5},
                                 {"tag:yaml.org,2002:units", 6}}));
-  types::Vector<types::Int<int>> plain;
+  cursor_test::List<types::Int<int>> plain;
   ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(plain, input));
   EXPECT_EQ(plain.value(), (std::vector<int>{3, 3, 4, 5, 6}));
 }
@@ -282,7 +283,7 @@ TEST(YamlReader, PipelineReceivesExpandedTagsFromDocumentHandles) {
   using Tagged = Elem<scan::scalar | decode::detail::number<int> |
                           step<ReadTaggedInteger> | store::assign,
                       noop_encoder>;
-  types::Vector<Tagged> items;
+  cursor_test::List<Tagged> items;
   const auto err = hosq::detail::parse_value<yaml::Reader<>>(
       items,
       "%YAML 1.2\r\n"
@@ -473,7 +474,7 @@ TEST(YamlReader, ProjectsAnchoredValuesWithTheirOriginalBindings) {
   // where "id" still denoted 7.
   struct Row {
     hosq::Field<"id", types::Uint64> id;
-    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"name", cursor_test::Text> name;
   };
 
   struct Doc {
@@ -526,7 +527,7 @@ TEST(YamlReader, CheckpointRestoresNestedAliasCursors) {
 }
 
 TEST(YamlReader, RejectsUndefinedCyclicAndOverDepthAliases) {
-  types::Vector<types::Vector<types::Int64>> rows;
+  cursor_test::List<cursor_test::List<types::Int64>> rows;
   const auto err =
       hosq::detail::parse_value<yaml::Reader<2>>(rows, "[&a [1], *a]");
   ASSERT_FALSE(err) << err.detail;
@@ -550,7 +551,7 @@ TEST(YamlReader, ExplicitKeysPreserveSiblingIndentation) {
     hosq::Field<"present", types::Int64> present;
   };
 
-  types::Vector<
+  cursor_test::List<
       Elem<scan::object | decode::to<Row> | store::assign, encode::value>>
       rows;
   const auto err =
@@ -566,9 +567,9 @@ TEST(YamlReader, ExplicitKeysPreserveSiblingIndentation) {
 }
 
 TEST(YamlReader, ReadsBlockCollectionKeysIntoTypedMappings) {
-  using List = types::Vector<types::OwnedString>;
+  using List = cursor_test::List<cursor_test::Text>;
   using Row = types::Mapping<List, List>;
-  types::Vector<Row> rows;
+  cursor_test::List<Row> rows;
   const auto err =
       hosq::detail::parse_value<yaml::Reader<>>(rows,
                                                 "- &outer\n"
@@ -621,9 +622,9 @@ TEST(YamlReader, EmptyExplicitKeyAtEndOfInput) {
 
 TEST(YamlReader, BlockScalarsLiteralAndFolded) {
   struct BlockDoc {
-    hosq::Field<"lit", types::OwnedString> lit;
-    hosq::Field<"strip", types::OwnedString> strip;
-    hosq::Field<"fold", types::OwnedString> fold;
+    hosq::Field<"lit", cursor_test::Text> lit;
+    hosq::Field<"strip", cursor_test::Text> strip;
+    hosq::Field<"fold", cursor_test::Text> fold;
   };
 
   const std::string_view input =
@@ -648,8 +649,8 @@ TEST(YamlReader, NumericLinesRespectFoldingAndRoundToEven) {
     hosq::Field<"halfway", types::Float64> halfway;
     hosq::Field<"negative_zero", types::Float64> negative_zero;
     hosq::Field<"denormal", types::Float64> denormal;
-    hosq::Field<"folded", types::OwnedString> folded;
-    hosq::Field<"suffix", types::OwnedString> suffix;
+    hosq::Field<"folded", cursor_test::Text> folded;
+    hosq::Field<"suffix", cursor_test::Text> suffix;
   } doc;
 
   const auto err = hosq::detail::parse_value<yaml::Reader<>>(
@@ -669,10 +670,10 @@ TEST(YamlReader, NumericLinesRespectFoldingAndRoundToEven) {
 
 TEST(YamlReader, FoldsScalarContinuationsWithoutConsumingSiblings) {
   struct Doc {
-    hosq::Field<"plain", types::OwnedString> plain;
-    hosq::Field<"quoted", types::OwnedString> quoted;
-    hosq::Field<"alias", types::OwnedString> alias;
-    hosq::Field<"single", types::OwnedString> single;
+    hosq::Field<"plain", cursor_test::Text> plain;
+    hosq::Field<"quoted", cursor_test::Text> quoted;
+    hosq::Field<"alias", cursor_test::Text> alias;
+    hosq::Field<"single", cursor_test::Text> single;
   };
 
   Doc doc;
@@ -690,13 +691,13 @@ TEST(YamlReader, FoldsScalarContinuationsWithoutConsumingSiblings) {
 }
 
 TEST(YamlReader, BlockScalarIndentationAndChomping) {
-  types::Vector<types::OwnedString> values;
+  cursor_test::List<cursor_test::Text> values;
   const auto err = hosq::detail::parse_value<yaml::Reader<>>(
       values, "- |2-\n    a\n  b\n- >+2\n  a\n  b\n\n- |+\n   ");
   ASSERT_FALSE(err) << err.detail;
   EXPECT_EQ(values.value(),
             (std::vector<std::string>{"  a\nb", "a b\n\n", "\n"}));
-  types::OwnedString root;
+  cursor_test::Text root;
   ASSERT_FALSE(
       hosq::detail::parse_value<yaml::Reader<>>(root, "--- |\na\nb\n...\n"));
   EXPECT_EQ(root.value(), "a\nb\n");
@@ -740,8 +741,8 @@ TEST(YamlReader, DirectiveWarningsAreDocumentScoped) {
 
 TEST(YamlReader, BlockScalarBreaksAndIndentedLines) {
   struct Text {
-    hosq::Field<"literal", types::OwnedString> literal;
-    hosq::Field<"folded", types::OwnedString> folded;
+    hosq::Field<"literal", cursor_test::Text> literal;
+    hosq::Field<"folded", cursor_test::Text> folded;
   };
 
   const std::string_view input =
@@ -778,7 +779,7 @@ TEST(YamlReader, CompactSequenceOfMappingsAndProjectionSkip) {
 }
 
 TEST(YamlWriter, RoundTripsStructuredRecordsAndEmptyContainers) {
-  types::Vector<
+  cursor_test::List<
       Elem<scan::object | decode::to<YamlRecord> | store::assign, encode::value>>
       src;
   YamlRecord r1;
@@ -807,7 +808,7 @@ TEST(YamlWriter, RoundTripsStructuredRecordsAndEmptyContainers) {
   ASSERT_FALSE(dump(src, writer));
   EXPECT_FALSE(out.empty());
 
-  types::Vector<
+  cursor_test::List<
       Elem<scan::object | decode::to<YamlRecord> | store::assign, encode::value>>
       dst;
   const auto err = hosq::detail::parse_value<yaml::Reader<>>(dst, out);
@@ -828,7 +829,7 @@ TEST(YamlWriter, RoundTripsStructuredRecordsAndEmptyContainers) {
 
 TEST(YamlWriter, IntegralSequencesPreserveLayoutAndLimits) {
   const auto minimum = std::numeric_limits<std::int64_t>::min();
-  types::Vector<types::Int64> values;
+  cursor_test::List<types::Int64> values;
   values.value() = {-33, minimum, 0};
 
   std::string root;
@@ -837,7 +838,7 @@ TEST(YamlWriter, IntegralSequencesPreserveLayoutAndLimits) {
   EXPECT_EQ(root, "- -33\n- -9223372036854775808\n- 0\n");
 
   struct Nested {
-    hosq::Field<"values", types::Vector<types::Int64>> values;
+    hosq::Field<"values", cursor_test::List<types::Int64>> values;
   } nested;
 
   *nested.values = values.value();
@@ -854,7 +855,7 @@ TEST(YamlWriter, IntegralSequencesPreserveLayoutAndLimits) {
 }
 
 TEST(YamlWriter, FloatingSequencesPreserveScalarSpellings) {
-  types::Vector<types::Float64> values;
+  cursor_test::List<types::Float64> values;
   values.value() = {-0.0,
                     12.0,
                     12.5,
@@ -887,7 +888,7 @@ TEST(YamlWriter, LongEscapedStringsCrossChunkBoundaries) {
 }
 
 TEST(YamlWriter, IntegralSequencesCrossBatchBoundaries) {
-  types::Vector<types::Uint64> values;
+  cursor_test::List<types::Uint64> values;
   const auto maximum = std::numeric_limits<std::uint64_t>::max();
   values.value().resize(256, maximum);
   std::string expected;
@@ -989,7 +990,7 @@ struct ScaleYamlNumber {
 TEST(YamlWriter, IntegralSequenceSpecializationDoesNotBypassCustomStep) {
   using Item =
       Elem<types::Int32::decoder_type{}, step<ScaleYamlNumber> | encode::value>;
-  types::Vector<Item> values;
+  cursor_test::List<Item> values;
   values.value() = {1, -2, 0};
   std::string actual;
   actual.reserve(2048);
@@ -999,16 +1000,16 @@ TEST(YamlWriter, IntegralSequenceSpecializationDoesNotBypassCustomStep) {
 }
 
 struct NativeYamlRow {
-  hosq::Field<"name", types::OwnedString> name;
+  hosq::Field<"name", cursor_test::Text> name;
   hosq::Field<"id", types::Uint64> id;
   hosq::Field<"ratio", types::Float64> ratio;
   hosq::Field<"flag", types::Bool> flag;
-  hosq::Field<"points", types::Vector<types::Float64>> points;
-  hosq::Field<"counts", types::Vector<types::Int64>> counts;
+  hosq::Field<"points", cursor_test::List<types::Float64>> points;
+  hosq::Field<"counts", cursor_test::List<types::Int64>> counts;
 };
 
 template <class Row>
-using NativeYamlRows = types::Vector<
+using NativeYamlRows = cursor_test::List<
     Elem<scan::object | decode::to<Row> | store::assign, encode::value>>;
 
 template <std::size_t Depth = 64, class Row>
@@ -1089,7 +1090,7 @@ TEST(YamlWriter, RecordEligibilityPreservesAliasesCustomStepsAndUnusualKeys) {
   EXPECT_EQ(out, expected);
 
   struct Dup {
-    hosq::Field<"label", types::OwnedString> a, b;
+    hosq::Field<"label", cursor_test::Text> a, b;
   };
 
   Dup dup;
@@ -1098,7 +1099,7 @@ TEST(YamlWriter, RecordEligibilityPreservesAliasesCustomStepsAndUnusualKeys) {
   check_yaml_rows(std::vector{dup});
 
   struct Special {
-    hosq::Field<"yes", types::OwnedString> key;
+    hosq::Field<"yes", cursor_test::Text> key;
   };
 
   Special special;
@@ -1106,7 +1107,8 @@ TEST(YamlWriter, RecordEligibilityPreservesAliasesCustomStepsAndUnusualKeys) {
   check_yaml_rows(std::vector{special});
 
   struct Nested {
-    hosq::Field<"nested", types::Vector<types::Vector<types::Int64>>> nested;
+    hosq::Field<"nested", cursor_test::List<cursor_test::List<types::Int64>>>
+        nested;
   };
 
   Nested nested;
@@ -1116,7 +1118,7 @@ TEST(YamlWriter, RecordEligibilityPreservesAliasesCustomStepsAndUnusualKeys) {
       Elem<types::Int32::decoder_type{}, step<ScaleYamlNumber> | encode::value>;
 
   struct Custom {
-    hosq::Field<"vals", types::Vector<Scaled>> vals;
+    hosq::Field<"vals", cursor_test::List<Scaled>> vals;
   };
 
   Custom custom;
@@ -1200,7 +1202,7 @@ TEST(YamlWriter, ShortQuotedStringsMatchBoundedWriter) {
                                          std::string(61, 'a'),
                                          std::string(62, 'b'),
                                          std::string(63, 'c')};
-  types::Vector<types::OwnedString> values;
+  cursor_test::List<cursor_test::Text> values;
   values.value() = samples;
   std::string fast, reference;
   yaml::Writer fast_writer(fast);
@@ -1208,7 +1210,7 @@ TEST(YamlWriter, ShortQuotedStringsMatchBoundedWriter) {
   ASSERT_FALSE(dump(values, fast_writer));
   ASSERT_FALSE(dump(values, reference_writer));
   EXPECT_EQ(fast, reference);
-  types::Vector<types::OwnedString> decoded;
+  cursor_test::List<cursor_test::Text> decoded;
   ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(decoded, fast));
   EXPECT_EQ(decoded.value(), samples);
 
@@ -1258,7 +1260,7 @@ TEST(YamlWriter, NonFiniteFloatsAndSpecialKeys) {
     hosq::Field<"pos_inf", types::Float64> pos_inf;
     hosq::Field<"neg_inf", types::Float64> neg_inf;
     hosq::Field<"not_num", types::Float64> not_num;
-    hosq::Field<"true", types::OwnedString> reserved_key;
+    hosq::Field<"true", cursor_test::Text> reserved_key;
   };
 
   SpecialDoc src;
@@ -1316,14 +1318,14 @@ TEST(YamlReader, BorrowedStringViewRequiresCallerInputBacking) {
             plain_input.data() + plain_input.size());
 
   // Escaped or folded strings live in reader state's temporary pool and must
-  // not escape as dangling string_views; owned types::OwnedString handles them.
+  // not escape as dangling string_views; owned cursor_test::Text handles them.
   Borrowed escaped;
   const auto esc_err = hosq::detail::parse_value<yaml::Reader<>>(
       escaped, "name: \"hello\\nworld\"\n");
   EXPECT_EQ(esc_err.code, ErrorCode::unsupported_type);
 
   // decode::string_source borrows the raw slice inside caller's input buffer
-  // (never state.pool), while types::OwnedString resolves escapes into owned
+  // (never state.pool), while cursor_test::Text resolves escapes into owned
   // memory.
   struct BorrowedSource {
     Entry<Key<"name">, Elem<scan::scalar | decode::string_source | store::assign,
@@ -1341,7 +1343,7 @@ TEST(YamlReader, BorrowedStringViewRequiresCallerInputBacking) {
             esc_input.data() + esc_input.size());
 
   struct OwnedDoc {
-    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"name", cursor_test::Text> name;
   };
 
   OwnedDoc owned;
@@ -1380,7 +1382,7 @@ TEST(YamlReader, ErrorPathReportsTailOverflowOnWideDocument) {
   for (int i = 0; i < 256; ++i) {
     input += "k" + std::to_string(i) + ": " + (i == 255 ? "999" : "1") + "\n";
   }
-  types::Mapping<types::OwnedString, types::Uint8> doc;
+  types::Mapping<cursor_test::Text, types::Uint8> doc;
   const auto err = hosq::detail::parse_value<yaml::Reader<>>(doc, input);
   ASSERT_TRUE(err);
   ASSERT_EQ(err.path.size(), 1U);
@@ -1401,7 +1403,7 @@ TEST(YamlReader, StripsUtf8BomAndRejectsRawControlCharacters) {
   EXPECT_EQ(*cfg.port, 80U);
 
   struct TextDoc {
-    hosq::Field<"val", types::OwnedString> val;
+    hosq::Field<"val", cursor_test::Text> val;
   };
 
   TextDoc bad;

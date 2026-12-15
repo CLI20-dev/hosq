@@ -11,6 +11,7 @@
 #include "hosq/format/toml/reader.hh"
 #include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -119,7 +120,7 @@ TEST(TomlSemantic, NativeCategoriesDoNotImplicitlyConvert) {
     EXPECT_EQ(decode_temporal(offset, forms[i]).is_ok(), i == 3);
     TemporalDocument<types::Instant> instant;
     EXPECT_EQ(decode_temporal(instant, forms[i]).is_ok(), i == 3);
-    TemporalDocument<types::OwnedString> text;
+    TemporalDocument<cursor_test::Text> text;
     EXPECT_EQ(decode_temporal(text, forms[i]).code, ErrorCode::type_mismatch);
   }
 }
@@ -139,7 +140,7 @@ TEST(TomlSemantic, QuotedDateTimesRemainText) {
             ErrorCode::type_mismatch);
   EXPECT_EQ(decode_temporal(instant, "\"1979-05-27T07:32:00Z\"").code,
             ErrorCode::type_mismatch);
-  TemporalDocument<types::OwnedString> text;
+  TemporalDocument<cursor_test::Text> text;
   ASSERT_TRUE(decode_temporal(text, "\"1979-05-27T07:32:00Z\"").is_ok());
   EXPECT_EQ(*text.value, "1979-05-27T07:32:00Z");
 }
@@ -276,9 +277,9 @@ TEST(TomlSemantic, TemporalValuesRespectRootKeyAndOutputLimits) {
 
 TEST(TomlSemantic, TypedIntegerArrayKeepsShuffledKeysAndNextToken) {
   struct Doc {
-    hosq::Field<"array", types::Vector<types::Int32>> array;
+    hosq::Field<"array", cursor_test::List<types::Int32>> array;
     hosq::Field<"enabled", types::Bool> enabled;
-    hosq::Field<"label", types::OwnedString> label;
+    hosq::Field<"label", cursor_test::Text> label;
   };
 
   Doc doc;
@@ -304,19 +305,19 @@ TEST(TomlSemantic, TypedIntegerArrayKeepsShuffledKeysAndNextToken) {
 }
 
 TEST(TomlSemantic, TypedIntegerArrayFallbackKeepsExactErrors) {
-  TemporalDocument<types::Vector<types::Int32>> range;
+  TemporalDocument<cursor_test::List<types::Int32>> range;
   const auto overflow = decode_temporal(range, "[1, 2147483648]");
   EXPECT_EQ(overflow.code, ErrorCode::out_of_range);
   EXPECT_EQ(overflow.offset, 12U);
   EXPECT_EQ(overflow.detail, "numeric conversion would lose range or precision");
 
-  TemporalDocument<types::Vector<types::Int32>> category;
+  TemporalDocument<cursor_test::List<types::Int32>> category;
   const auto floating = decode_temporal(category, "[1, 2.0]");
   EXPECT_EQ(floating.code, ErrorCode::type_mismatch);
   EXPECT_EQ(floating.offset, 12U);
   EXPECT_EQ(floating.detail, "expected integer category");
 
-  TemporalDocument<types::Vector<types::Uint32>> unsigned_integer;
+  TemporalDocument<cursor_test::List<types::Uint32>> unsigned_integer;
   const auto negative = decode_temporal(unsigned_integer, "[1, -2]");
   EXPECT_EQ(negative.code, ErrorCode::out_of_range);
   EXPECT_EQ(negative.offset, 12U);
@@ -325,13 +326,13 @@ TEST(TomlSemantic, TypedIntegerArrayFallbackKeepsExactErrors) {
 template <class Id>
 struct FlatRow {
   Id id;
-  hosq::Default<"label", types::OwnedString> label{""};
-  hosq::Default<"values", types::Vector<types::Int32>> values{{}};
+  hosq::Default<"label", cursor_test::Text> label{""};
+  hosq::Default<"values", cursor_test::List<types::Int32>> values{{}};
 };
 
 template <class Row>
 struct FlatDocument {
-  hosq::Default<"version", types::OwnedString> version{""};
+  hosq::Default<"version", cursor_test::Text> version{""};
   Entry<Key<"rows">,
         Elem<scan::array |
                  decode::detail::collect<scan::object | decode::to<Row>> |
@@ -557,11 +558,11 @@ TEST(TomlSemantic, ColdContinuationEntersQuotedRowsAndDottedTableSuffix) {
   };
 
   struct Extra {
-    hosq::Field<"tag", types::OwnedString> tag;
+    hosq::Field<"tag", cursor_test::Text> tag;
   };
 
   struct Doc {
-    hosq::Field<"version", types::OwnedString> version;
+    hosq::Field<"version", cursor_test::Text> version;
     decltype(FlatDocument<InlineEffectRow>::rows) rows;
     Entry<Key<"stats">,
           Elem<scan::object | decode::to<Stats> | store::assign, encode::value>>
@@ -852,7 +853,7 @@ TEST(TomlSemantic, FlatTableArraySemanticFailureRetainsExactDiagnostics) {
 
 TEST(TomlSemantic, IntegralArrayWriterPreservesSeparatorsAndLimits) {
   struct Document {
-    hosq::Field<"values", types::Vector<types::Int64>> values;
+    hosq::Field<"values", cursor_test::List<types::Int64>> values;
   } source;
 
   *source.values = std::vector<std::int64_t>{
@@ -872,7 +873,7 @@ TEST(TomlSemantic, IntegralArrayWriterPreservesSeparatorsAndLimits) {
 
 TEST(TomlSemantic, SignedArrayWriterKeepsBytesAcrossStagingBoundaries) {
   struct Document {
-    hosq::Field<"values", types::Vector<types::Int64>> values;
+    hosq::Field<"values", cursor_test::List<types::Int64>> values;
     hosq::Field<"date", types::LocalDate> date;
   } source;
 
@@ -931,7 +932,7 @@ TEST(TomlSemantic, TemporalArraysAndInlineTablesKeepWriterStructure) {
            encode::value>;
 
   struct Document {
-    Entry<Key<"dates">, types::Vector<types::LocalDate>> dates;
+    Entry<Key<"dates">, cursor_test::List<types::LocalDate>> dates;
     Entry<Key<"nested">, Nested> nested;
   } document;
 
@@ -992,7 +993,7 @@ TEST(TomlSemantic, WideTablePreservesOrderAndRejectsDuplicates) {
   for (int i = 0; i < 512; ++i) {
     input += "k" + std::to_string(i) + " = " + std::to_string(i) + "\n";
   }
-  types::Mapping<types::OwnedString, types::Int64> doc;
+  types::Mapping<cursor_test::Text, types::Int64> doc;
   const auto err = hosq::detail::parse_value<toml::Reader<>>(doc, input);
   ASSERT_FALSE(err) << err.detail;
   ASSERT_EQ(doc.value().size(), 512U);
@@ -1002,7 +1003,7 @@ TEST(TomlSemantic, WideTablePreservesOrderAndRejectsDuplicates) {
   EXPECT_EQ(doc.value().entries().back().second, 511);
 
   const std::string dup_input = input + "k0 = 999\n";
-  types::Mapping<types::OwnedString, types::Int64> dup;
+  types::Mapping<cursor_test::Text, types::Int64> dup;
   const auto dup_err = hosq::detail::parse_value<toml::Reader<>>(dup, dup_input);
   EXPECT_EQ(dup_err.code, ErrorCode::duplicate_member);
 }
@@ -1101,14 +1102,14 @@ TEST(TomlSemantic, CanonicalStringSpanIsNotOverriddenByPublishedToken) {
 TEST(TomlSemantic, RequiredTypedRecordsPreserveIndexedResultsAndDiagnostics) {
   struct Row {
     hosq::Field<"id", types::Int64> id;
-    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"name", cursor_test::Text> name;
   };
 
   using Value =
       Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
 
   struct Document {
-    hosq::Field<"rows", types::Vector<Value>> rows;
+    hosq::Field<"rows", cursor_test::List<Value>> rows;
   };
 
   static_assert(ext::toml_flat_schema<Document>());
@@ -1155,7 +1156,7 @@ TEST(TomlSemantic, TypedRowsDoNotReconstructThePrefixDuringColdContinuation) {
                  encode::value>;
 
   struct Document {
-    hosq::Field<"rows", types::Vector<E>> rows;
+    hosq::Field<"rows", cursor_test::List<E>> rows;
   };
 
   const std::string text = R"("rows" = [{"id"=1},{"i\u0064"=2},{id=3}])";
@@ -1203,7 +1204,7 @@ TEST(TomlSemantic, StreamQuotedKeySourceMatchesOriginalSpelling) {
   using E = Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
 
   struct Document {
-    hosq::Field<"rows", types::Vector<E>> rows;
+    hosq::Field<"rows", cursor_test::List<E>> rows;
   };
 
   ASSERT_TRUE(ext::EntryInput<toml::Reader<>>{}.prepare_document<Document>(
@@ -1225,13 +1226,13 @@ TEST(TomlSemantic, StreamQuotedKeySourceMatchesOriginalSpelling) {
 
 TEST(TomlSemantic, StreamedRealArraysPreserveNumericCategoryAndBinary64Bits) {
   struct Row {
-    hosq::Field<"samples", types::Vector<types::Float64>> samples;
+    hosq::Field<"samples", cursor_test::List<types::Float64>> samples;
   };
 
   using E = Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
 
   struct Document {
-    hosq::Field<"rows", types::Vector<E>> rows;
+    hosq::Field<"rows", cursor_test::List<E>> rows;
   };
 
   static_assert(ext::toml_flat_schema<Document>());

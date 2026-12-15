@@ -17,6 +17,12 @@ using Typed =
 using Dom = HosqCodec<hosq::flexbuffers::Reader<>, hosq::flexbuffers::Writer<>,
                       hosq::Dom>;
 
+using TrustedReader = hosq::flexbuffers::Reader<
+    hosq::flexbuffers::disable<hosq::flexbuffers::check_utf8>>;
+
+using TrustedWriter = hosq::flexbuffers::Writer<
+    hosq::flexbuffers::disable<hosq::flexbuffers::check_utf8>>;
+
 namespace workloads {
 
 template <class Fields, class Plain>
@@ -24,7 +30,13 @@ void register_case(const std::string& name, std::optional<std::uint32_t> seed) {
   using R = hosq::flexbuffers::Reader<>;
   using W = hosq::flexbuffers::Writer<>;
   const auto input = load<W>(name, "flexbuffers", seed);
+  measure_write<HosqModel<R, TrustedWriter, Fields>, NativeFlex>(
+      input, name, "hosq-write-trusted");
   measure<HosqModel<R, W, Fields>, NativeFlex>(input, name, "hosq");
+  measure_read<HosqModel<TrustedReader, W, hosq::Dom>>(input, name,
+                                                       "hosq-dom-trusted");
+  measure_write<HosqModel<R, TrustedWriter, hosq::Dom>, NativeFlex>(
+      input, name, "hosq-dom-write-trusted");
   measure<HosqModel<R, W, hosq::Dom>, NativeFlex>(input, name, "hosq-dom");
   measure<NativeFlex, NativeFlex>(input, name, "flatbuffers");
 }
@@ -38,6 +50,14 @@ int main(int argc, char** argv) {
   return run_suite<typename Typed::Writer, Reference>(
       argc, argv, "flexbuffers", read_flexbuffers::cases,
       [](const auto& input) {
+        register_read<HosqCodec<TrustedReader, Typed::Writer, hosq::Dom>,
+                      Reference>(input, "hosq-dom-trusted");
+        register_write<
+            HosqCodec<hosq::flexbuffers::Reader<>, TrustedWriter, HosqDoc>,
+            Reference>(input, "hosq-write-trusted");
+        register_write<
+            HosqCodec<hosq::flexbuffers::Reader<>, TrustedWriter, hosq::Dom>,
+            Reference>(input, "hosq-dom-write-trusted");
         register_write<Typed, Reference>(input, "hosq");
         register_write<Dom, Reference>(input, "hosq-dom");
         register_write<ReferenceWriter, Reference>(input, "flatbuffers");

@@ -136,6 +136,17 @@ struct Utf8Intervals {
 };
 #endif
 #if defined(__aarch64__) && defined(__ARM_NEON)
+// YAML forbids C0 control bytes other than TAB, LF, CR, plus DEL (0x7f).
+inline auto yaml_ctrl(uint8x16_t x) -> uint8x16_t {
+  constexpr uint8x16_t allowed_ws = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                                     0xff, 0xff, 0xff, '\t', '\n', 0xff,
+                                     0xff, '\r', 0xff, 0xff};
+  const auto ws =
+      vceqq_u8(x, vqtbl1q_u8(allowed_ws, vandq_u8(x, vdupq_n_u8(15))));
+  const auto bad_c0 = vbicq_u8(vcltq_u8(x, vdupq_n_u8(0x20)), ws);
+  return vorrq_u8(bad_c0, vceqq_u8(x, vdupq_n_u8(0x7f)));
+}
+
 // For each adjacent pair (p,x), intersect masks indexed by p's high and
 // low nibbles and x's high nibble. Each bit describes a disallowed pair,
 // except `both`, which must match the need for a 3rd or 4th continuation.
@@ -155,16 +166,6 @@ inline auto valid_utf8_blocks(std::string_view input,
                                     0, 0, 0,   0, '\\', 0, 0, 0x7f};
     const auto candidates = vqtbl1q_u8(escapes, vandq_u8(x, vdupq_n_u8(15)));
     return vorrq_u8(vcltq_u8(x, vdupq_n_u8(0x20)), vceqq_u8(x, candidates));
-  };
-  // YAML forbids C0 control bytes other than TAB, LF, CR, plus DEL (0x7f).
-  const auto yaml_ctrl = [](uint8x16_t x) -> auto {
-    constexpr uint8x16_t allowed_ws = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                                       0xff, 0xff, 0xff, '\t', '\n', 0xff,
-                                       0xff, '\r', 0xff, 0xff};
-    const auto ws =
-        vceqq_u8(x, vqtbl1q_u8(allowed_ws, vandq_u8(x, vdupq_n_u8(15))));
-    const auto bad_c0 = vbicq_u8(vcltq_u8(x, vdupq_n_u8(0x20)), ws);
-    return vorrq_u8(bad_c0, vceqq_u8(x, vdupq_n_u8(0x7f)));
   };
   const auto check = [&](uint8x16_t x, uint8x16_t p1, uint8x16_t p2,
                          uint8x16_t p3) -> auto {
@@ -269,8 +270,15 @@ inline auto valid_utf8_blocks(std::string_view input,
   return vmaxvq_u8(errors) == 0;
 }
 
+template <bool CheckUtf8 = true>
 inline auto valid_yaml_utf8_simd(std::string_view input) noexcept -> bool {
-  return input.size() >= 16 && valid_utf8_blocks<false, false, true>(input);
+  if (input.size() < 16) return false;
+  if constexpr (CheckUtf8) return valid_utf8_blocks<false, false, true>(input);
+  const auto* p = ::hosq::detail::byte_data(input.data());
+  const auto* last = p + input.size() - 16;
+  auto errors = yaml_ctrl(vld1q_u8(last));
+  for (; p < last; p += 16) errors = vorrq_u8(errors, yaml_ctrl(vld1q_u8(p)));
+  return vmaxvq_u8(errors) == 0;
 }
 
 // Check every byte against locally inferred UTF-8 ranges, never against
@@ -873,8 +881,10 @@ HOSQ_TARGET_AVX2 HOSQ_ALWAYS_INLINE auto text_special_block(
   return _mm256_testz_si256(combined, combined) != 0;
 }
 
+template <bool CheckUtf8 = true>
 inline auto valid_yaml_utf8_simd(std::string_view input) noexcept -> bool {
-  return input.size() >= 64 && cpu_supports_avx2() && valid_yaml_utf8_x86(input);
+  return CheckUtf8 && input.size() >= 64 && cpu_supports_avx2() &&
+         valid_yaml_utf8_x86(input);
 }
 
 // Check every byte against locally inferred UTF-8 ranges using AVX2.
@@ -1164,24 +1174,32 @@ constexpr auto invalid_binary_utf8_offset(std::string_view input)
   return invalid_utf8_impl<true, true>(input);
 }
 
+// The two bounded loads cover every byte, including unaligned strings.
+// Non-ASCII input always goes through the complete UTF-8 validator.
+inline auto short_ascii(std::string_view input) noexcept -> bool {
+  const auto n = input.size();
+  if (n >= 4 && n <= 8) {
+    std::uint32_t first{}, last{};
+    std::memcpy(&first, input.data(), sizeof(first));
+    std::memcpy(&last, input.data() + n - sizeof(last), sizeof(last));
+    return ((first | last) & 0x80808080u) == 0;
+  }
+  if (n > 8 && n <= 16) {
+    std::uint64_t first{}, last{};
+    std::memcpy(&first, input.data(), sizeof(first));
+    std::memcpy(&last, input.data() + n - sizeof(last), sizeof(last));
+    return ((first | last) & 0x8080808080808080ULL) == 0;
+  }
+  return false;
+}
+
 inline auto valid_binary_owned_utf8(std::string_view input) -> bool {
+  if (short_ascii(input)) return true;
 #if HOSQ_X86_AVX2_AVAILABLE
   if (input.size() >= 1024) [[unlikely]]
     return invalid_long_binary_utf8_offset(input) == input.size();
 #endif
   return invalid_binary_utf8_offset(input) == input.size();
-}
-
-// Two overlapping loads cover 4..8 bytes without reading past the slice.
-// A high bit anywhere requires full validation, including overlong sequences.
-inline auto valid_binary_text(std::string_view input) -> bool {
-  if (input.size() >= 4 && input.size() <= 8) {
-    std::uint32_t first{}, last{};
-    std::memcpy(&first, input.data(), sizeof(first));
-    std::memcpy(&last, input.data() + input.size() - sizeof(last), sizeof(last));
-    if (((first | last) & 0x80808080u) == 0) return true;
-  }
-  return valid_binary_owned_utf8(input);
 }
 
 #if (HOSQ_X86_AVX2_AVAILABLE ||                        \
@@ -1216,8 +1234,13 @@ inline auto valid_binary_text(std::string_view input) -> bool {
 }
 #endif
 
+template <bool CheckUtf8 = true>
 inline auto read_new_binary_owned_string(std::string& slot,
                                          std::string_view input) -> bool {
+  if constexpr (!CheckUtf8) {
+    slot.assign(input);
+    return true;
+  }
 #if (HOSQ_X86_AVX2_AVAILABLE ||                        \
      (defined(__aarch64__) && defined(__ARM_NEON))) && \
     defined(__cpp_lib_string_resize_and_overwrite)
@@ -1230,6 +1253,7 @@ inline auto read_new_binary_owned_string(std::string& slot,
   return true;
 }
 #if !(defined(__aarch64__) && defined(__ARM_NEON)) && !HOSQ_X86_AVX2_AVAILABLE
+template <bool CheckUtf8 = true>
 inline auto valid_yaml_utf8_simd(std::string_view) noexcept -> bool {
   return false;
 }

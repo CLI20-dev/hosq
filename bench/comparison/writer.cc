@@ -30,18 +30,7 @@ namespace {
 // Use the same schema on both sides of a benchmark across API revisions.
 namespace t = hosq::types;
 #if __has_include("hosq/field.hh")
-#if __has_include("hosq/detail/document_storage.hh")
-namespace v {
-
-using namespace hosq::types;
-using String = t::OwnedString;
-template <class E>
-using Array = t::Vector<E>;
-
-}  // namespace v
-#else
 namespace v = t;
-#endif
 #else
 namespace v = t::value;
 #endif
@@ -53,12 +42,12 @@ struct Row {
   hosq::Entry<hosq::Key<"id">,
               Scalar<hosq::decode::unsigned_integer<std::uint64_t>>>
       id;
-  hosq::Entry<hosq::Key<"name">, Scalar<t::detail::string_decoder>> name;
+  hosq::Entry<hosq::Key<"name">, t::String> name;
   hosq::Entry<hosq::Key<"score">, Scalar<hosq::decode::floating<double>>> score;
   hosq::Entry<hosq::Key<"ok">, Scalar<hosq::decode::typed_boolean>> ok;
 };
 
-using Records = hosq::types::Vector<
+using Records = hosq::types::Array<
     hosq::Elem<hosq::scan::object | hosq::decode::to<Row> | hosq::store::assign,
                hosq::encode::value>>;
 

@@ -10,6 +10,7 @@
 #include "hosq/format/json/reader.hh"
 #include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -28,7 +29,7 @@ using PlainObject =
          noop_encoder>;
 
 template <class E, class F>
-using Choices = types::Vector<types::Variant<E, F>>;
+using Choices = cursor_test::List<types::Variant<E, F>>;
 
 template <class R>
 void check_fixed_each() {

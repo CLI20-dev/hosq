@@ -10,6 +10,7 @@
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -26,7 +27,7 @@ auto wire(const T& value) -> std::string {
 
 struct OptionalFields {
   hosq::Optional<"id", t::Uint64> id;
-  hosq::Optional<"nickname", t::OwnedString> nickname;
+  hosq::Optional<"nickname", cursor_test::Text> nickname;
   hosq::Optional<"nil", t::Null> nil;
 };
 
@@ -34,7 +35,7 @@ template <class R, class W>
 void check_optional_presence() {
   hosq::detail::Decoder<R> decoder;
   OptionalFields value;
-  t::Mapping<t::OwnedString, t::OwnedString> empty;
+  t::Mapping<cursor_test::Text, cursor_test::Text> empty;
   const auto missing = wire<W>(empty);
   ASSERT_TRUE(decoder.decode_document(value, missing).is_ok());
   EXPECT_FALSE(*value.nickname);
@@ -42,7 +43,7 @@ void check_optional_presence() {
   EXPECT_EQ(wire<W>(value), missing);
 
   struct Present {
-    hosq::Field<"nickname", t::OwnedString> nickname;
+    hosq::Field<"nickname", cursor_test::Text> nickname;
   } present;
 
   *present.nickname = "a\nb";
@@ -101,7 +102,7 @@ TEST(OptionalPresence, MissingStorageAndExplicitNullRemainDifferent) {
 
 struct Row {
   hosq::Field<"id", t::Uint8> id;
-  hosq::Field<"nickname", t::OwnedString> nickname;
+  hosq::Field<"nickname", cursor_test::Text> nickname;
   hosq::Field<"nil", t::Null> nil;
 };
 
@@ -109,7 +110,7 @@ using RowValue =
     Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
 
 struct NestedRows {
-  hosq::Optional<"rows", t::Vector<RowValue>> rows;
+  hosq::Optional<"rows", cursor_test::List<RowValue>> rows;
 };
 
 TEST(OptionalPresence,

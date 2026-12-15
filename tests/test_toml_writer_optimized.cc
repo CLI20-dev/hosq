@@ -11,6 +11,7 @@
 
 #include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace hosq {
 namespace {
@@ -37,6 +38,11 @@ auto legacy_float(double value) -> std::string {
 TEST(TomlWriterOptimized, FloatSpellingMatchesShortestToChars) {
   constexpr std::array nums{-0.0,
                             0.0,
+                            0.0625,
+                            0.0625 - 0x1p-57,
+                            -0.0625 - 0x1p-56,
+                            65.0 / 1024,
+                            -9999.9990234375,
                             0.125,
                             -0.125,
                             -0.375,
@@ -136,13 +142,13 @@ TEST(TomlWriterOptimized, StandardEscapesPreserveSpellingAndOutputLimits) {
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, RecordArraySnapshotsAliasedOutputBeforeWriting) {
   struct Row {
-    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"name", cursor_test::Text> name;
     hosq::Field<"id", types::Int64> id;
   };
 
   using Element =
       Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
-  using Pipeline = typename types::Vector<Element>::encoder_type;
+  using Pipeline = typename cursor_test::List<Element>::encoder_type;
   for (const auto size : {std::size_t{5}, std::size_t{4096}}) {
     std::vector<Row> rows(2);
     *rows[0].id = 1;
@@ -188,7 +194,7 @@ TEST(TomlWriterOptimized, PackedConstantKeysKeepExactDuplicateChecks) {
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, WideIntsKeepEquivalentOutputAtEveryCapacity) {
   struct Data {
-    hosq::Field<"large", types::Vector<types::Int64>> value;
+    hosq::Field<"large", cursor_test::List<types::Int64>> value;
   } data;
 
   const std::vector<std::int64_t> values{
@@ -219,8 +225,8 @@ TEST(TomlWriterOptimized, WideIntsKeepEquivalentOutputAtEveryCapacity) {
 }
 
 struct TomlRecord {
-  hosq::Field<"name", types::OwnedString> name;
-  hosq::Field<"items", types::Vector<types::Int64>> items;
+  hosq::Field<"name", cursor_test::Text> name;
+  hosq::Field<"items", cursor_test::List<types::Int64>> items;
 };
 
 template <class Row>
@@ -269,7 +275,7 @@ TEST(TomlWriterOptimized, TypedRecordArraysAlsoUseExactElementSemantics) {
       Elem<scan::object | decode::to<TomlRecord> | store::assign, encode::value>;
 
   struct Doc {
-    hosq::Field<"rows", types::Vector<E>> rows;
+    hosq::Field<"rows", cursor_test::List<E>> rows;
   };
 
   Doc doc;
@@ -286,9 +292,9 @@ TEST(TomlWriterOptimized, TypedRecordArraysAlsoUseExactElementSemantics) {
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
 TEST(TomlWriterOptimized, RealRecordArraysRetainNativeSpellingAndErrors) {
   struct Row {
-    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"name", cursor_test::Text> name;
     hosq::Field<"ratio", types::Float64> ratio;
-    hosq::Field<"points", types::Vector<types::Float64>> points;
+    hosq::Field<"points", cursor_test::List<types::Float64>> points;
   };
 
   std::vector<Row> rows;
@@ -304,7 +310,7 @@ TEST(TomlWriterOptimized, RealRecordArraysRetainNativeSpellingAndErrors) {
     }
   }
   using E = Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
-  using P = typename types::Vector<E>::encoder_type;
+  using P = typename cursor_test::List<E>::encoder_type;
   for (const std::size_t capacity : {0U, 8192U, 256000U}) {
     std::string native, fast;
     fast.reserve(capacity);
@@ -384,7 +390,7 @@ TEST(TomlWriterOptimized, RecordsDoNotBypassCustomElementPipeline) {
            step<CountExplicitFieldWrites> | encode::value>;
 
   struct Row {
-    hosq::Field<"items", types::Vector<Custom>> items;
+    hosq::Field<"items", cursor_test::List<Custom>> items;
   };
 
   struct Doc {

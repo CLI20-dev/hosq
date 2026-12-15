@@ -11,6 +11,7 @@
 #include "hosq/format/toml/reader.hh"
 #include "hosq/format/yaml/reader.hh"
 #include "hosq/hosq.hh"
+#include "support/cursor_values.hh"
 
 namespace {
 
@@ -19,15 +20,15 @@ namespace t = hosq::types;
 namespace cli = hosq::cli;
 
 struct SimpleConfig {
-  hosq::Optional<"host", t::OwnedString> host;
+  hosq::Optional<"host", cursor_test::Text> host;
   hosq::Optional<"port", t::Uint16> port;
   hosq::Optional<"verbose", t::Bool> verbose;
-  hosq::Optional<"include", t::Vector<t::OwnedString>> include;
+  hosq::Optional<"include", cursor_test::List<cursor_test::Text>> include;
 };
 
 struct FullApp {
   cli::Desc<"Bind address",
-            cli::Short<'H', hosq::Optional<"host", t::OwnedString>>>
+            cli::Short<'H', hosq::Optional<"host", cursor_test::Text>>>
       host;
   cli::Desc<"Listen port", cli::Short<'p', hosq::Optional<"port", t::Uint16>>>
       port;
@@ -36,7 +37,8 @@ struct FullApp {
       verbose;
   cli::Desc<"Worker count", cli::Short<'j', hosq::Optional<"jobs", t::Int32>>>
       jobs;
-  cli::Positional<hosq::Optional<"files", t::Vector<t::OwnedString>>> files;
+  cli::Positional<hosq::Optional<"files", cursor_test::List<cursor_test::Text>>>
+      files;
 };
 
 TEST(CliReader, ParseSchemalessLongOptionsAndRepeatedArray) {
@@ -94,7 +96,7 @@ TEST(CliReader, SameSchemaDecodesFromTomlAndCli) {
 
 TEST(CliReader, SupportsDottedNestedOptionsAndHelpGeneration) {
   struct Db {
-    hosq::Optional<"host", t::OwnedString> host;
+    hosq::Optional<"host", cursor_test::Text> host;
     hosq::Optional<"port", t::Uint16> port;
   };
 
@@ -119,10 +121,11 @@ TEST(CliReader, SupportsDottedNestedOptionsAndHelpGeneration) {
 
 TEST(CliReader, PlainRequiredTypesWorkAcrossJsonTomlAndCli) {
   struct PlainConfig {
-    cli::Short<'H', hosq::Field<"host", t::OwnedString>> host;
+    cli::Short<'H', hosq::Field<"host", cursor_test::Text>> host;
     cli::Short<'p', hosq::Field<"port", t::Uint16>> port;
     cli::Short<'v', hosq::Field<"verbose", t::Bool>> verbose;
-    cli::Positional<hosq::Field<"files", t::Vector<t::OwnedString>>> files;
+    cli::Positional<hosq::Field<"files", cursor_test::List<cursor_test::Text>>>
+        files;
   };
 
   PlainConfig from_json;
@@ -156,7 +159,7 @@ TEST(CliReader, PlainRequiredTypesWorkAcrossJsonTomlAndCli) {
 TEST(CliReader, UnifiedFieldAliasWorksAcrossJsonTomlYamlAndCli) {
   struct User {
     hosq::Field<"id", t::Uint64, t::alias<"i", "uid">> id;
-    hosq::Field<"name", t::OwnedString, t::alias<"n">> name;
+    hosq::Field<"name", cursor_test::Text, t::alias<"n">> name;
   };
 
   // JSON accepts canonical keys or any alias, and always encodes canonical keys.
@@ -207,7 +210,7 @@ TEST(CliReader, UnifiedFieldAliasWorksAcrossJsonTomlYamlAndCli) {
 TEST(CliReader, OptionalAliasRejectsDuplicateCanonicalAndAliasKey) {
   struct OptUser {
     hosq::Optional<"id", t::Uint64, t::alias<"i">> id;
-    hosq::Optional<"name", t::OwnedString, t::alias<"n">> name;
+    hosq::Optional<"name", cursor_test::Text, t::alias<"n">> name;
   };
 
   OptUser u;

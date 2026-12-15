@@ -1,11 +1,7 @@
 #pragma once
 
-#include <array>
 #include <concepts>
-#include <cstddef>
 #include <cstdint>
-#include <type_traits>
-#include <vector>
 
 #include "hosq/element.hh"
 #include "hosq/entry.hh"
@@ -17,7 +13,6 @@
 #include "hosq/pipeline/typed_containers.hh"
 #include "hosq/pipeline/typed_decode.hh"
 #include "hosq/pipeline/variant.hh"
-#include "hosq/small_vector.hh"
 #include "hosq/types_string.hh"
 
 /*******************************************************************************
@@ -59,39 +54,10 @@ using ObjectId = detail::ScalarValue<decode::object_id>;
 using BsonTimestamp = detail::ScalarValue<decode::bson_timestamp>;
 using Extension = detail::ScalarValue<decode::msgpack_extension>;
 
-namespace detail {
-
-struct DynamicArray {};
-
-template <std::size_t N>
-struct Reserve {};
-
-template <std::size_t N>
-struct InlineCapacity {};
-
-template <class E, auto Policy>
-struct ArrayType;
-template <class E, auto Policy>
-struct VectorType;
-
-}  // namespace detail
-
-/// Reserve N elements at decode time without changing the accepted lengths.
-template <std::size_t N>
-inline constexpr detail::Reserve<N> reserve{};
-
-/// Store up to N elements inline and allow growth beyond N.
-template <std::size_t N>
-inline constexpr detail::InlineCapacity<N> inline_capacity{};
-
-/// Independently resizable storage, optionally reserved or inline.
-template <hosq::detail::ElemT E, auto Policy = detail::DynamicArray{}>
-using Vector = typename detail::VectorType<E, Policy>::type;
-
-/// A document-backed span by default. An integer extent requires exactly that
-/// many values.
-template <hosq::detail::ElemT E, auto Policy = detail::DynamicArray{}>
-using Array = typename detail::ArrayType<E, Policy>::type;
+/// A read-only sequence whose lifetime is bound to the enclosing Document.
+template <hosq::detail::ElemT E>
+using Array = Elem<decode::array<E> | store::assign,
+                   step<encode::detail::TypedArrayImpl<E>>>;
 
 /// An ordered sequence of typed key/value pairs. Equal keys remain separate,
 /// even when a key pipeline maps distinct inputs to the same value. Readers
@@ -109,45 +75,3 @@ using Variant = Elem<decode::variant<Candidates...> | store::assign,
                      encode::variant<Candidates...>>;
 
 }  // namespace hosq::types
-
-/*******************************************************************************
- * Implementation
- ******************************************************************************/
-
-namespace hosq::types::detail {
-
-template <class E>
-struct ArrayType<E, DynamicArray{}> {
-  using type = Elem<step<decode::detail::SpanImpl<E>> | store::assign,
-                    step<encode::detail::TypedArrayImpl<E>>>;
-};
-
-template <class E>
-struct VectorType<E, DynamicArray{}> {
-  using type = Elem<decode::array<E> | store::assign,
-                    step<encode::detail::TypedArrayImpl<E>>>;
-};
-
-template <class E, class Result, std::size_t N = 0>
-using ConfiguredArray =
-    Elem<step<decode::detail::ConfiguredArrayImpl<E, Result, N>> | store::assign,
-         step<encode::detail::ConfiguredArrayImpl<E>>>;
-
-template <class E, auto N>
-  requires(std::integral<decltype(N)> && !std::same_as<decltype(N), bool> &&
-           N >= 0)
-struct ArrayType<E, N> {
-  using type = ConfiguredArray<E, std::array<typename E::storage_type, N>>;
-};
-
-template <class E, std::size_t N, Reserve<N> P>
-struct VectorType<E, P> {
-  using type = ConfiguredArray<E, std::vector<typename E::storage_type>, N>;
-};
-
-template <class E, std::size_t N, InlineCapacity<N> P>
-struct VectorType<E, P> {
-  using type = ConfiguredArray<E, SmallVector<typename E::storage_type, N>>;
-};
-
-}  // namespace hosq::types::detail

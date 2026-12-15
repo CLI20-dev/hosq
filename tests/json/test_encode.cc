@@ -8,6 +8,7 @@
 #include <variant>
 #include <vector>
 
+#include "../support/cursor_values.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/hosq.hh"
 
@@ -124,8 +125,8 @@ TEST(EncodeJson, CanEncodeIntoExistingWriterStream) {
 namespace {
 
 struct IntegerArrayRecord {
-  hosq::Field<"name", types::OwnedString> name;
-  hosq::Field<"ints", types::Vector<types::Int32>> ints;
+  hosq::Field<"name", cursor_test::Text> name;
+  hosq::Field<"ints", cursor_test::List<types::Int32>> ints;
 };
 
 template <class Row>
@@ -205,7 +206,7 @@ TEST(EncodeJson, RecordArrayStillRunsCustomIntegerElementEncoder) {
            step<EncodeFortyTwo>>;
 
   struct Record {
-    hosq::Field<"ints", types::Vector<Custom>> ints;
+    hosq::Field<"ints", cursor_test::List<Custom>> ints;
   };
 
   Rows<Record> rows;
@@ -230,8 +231,8 @@ TEST(EncodeJson, RecordArraySnapshotsStringAliasedWithOutput) {
 
 TEST(EncodeJson, RecordWriterIntegerPairsKeepSignsAndDecimalWidths) {
   struct Record {
-    hosq::Field<"signed", types::Vector<types::Int32>> signed_values;
-    hosq::Field<"unsigned", types::Vector<types::Uint64>> unsigned_values;
+    hosq::Field<"signed", cursor_test::List<types::Int32>> signed_values;
+    hosq::Field<"unsigned", cursor_test::List<types::Uint64>> unsigned_values;
   };
 
   Rows<Record> rows;

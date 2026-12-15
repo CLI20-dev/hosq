@@ -11,6 +11,7 @@
 #include <unistd.h>
 #endif
 
+#include "../support/cursor_values.hh"
 #include "hosq/format/json/reader.hh"
 #include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
@@ -98,12 +99,12 @@ void compare_number(std::string_view input, bool resolve_first) {
 TEST(ReaderNumberView, NativeStringMatchesGenericResolution) {
   struct Row {
     hosq::Field<"id", types::Int64> id;
-    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"name", cursor_test::Text> name;
   };
 
   struct OrderedRow {
     hosq::Field<"id", types::Int64> id;
-    hosq::Field<"name", types::OwnedString> name;
+    hosq::Field<"name", cursor_test::Text> name;
   };
 
   auto check = [](std::string_view input, std::string_view expected,
@@ -166,7 +167,7 @@ template <class Reader>
 void json_binary64_literals() {
   struct Mixed {
     hosq::Field<"ratio", types::Float64> ratio;
-    hosq::Field<"samples", types::Vector<t::Float64>> samples;
+    hosq::Field<"samples", cursor_test::List<t::Float64>> samples;
   };
 
   for (
@@ -207,7 +208,8 @@ void json_binary64_literals() {
 TEST(ReaderNumberView, NestedNumericArraysUseLocalLengths) {
   struct Shape {
     hosq::Field<"id", t::Int64> id;
-    hosq::Field<"points", t::Vector<t::Vector<t::Float64>>> points;
+    hosq::Field<"points", cursor_test::List<cursor_test::List<t::Float64>>>
+        points;
   };
 
   std::string input = R"({"id":7,"points":[[],[1.5, -2], [3)";
@@ -363,7 +365,7 @@ TEST(ReaderNumberView,
                          store::assign,
                      noop_encoder>;
 
-  types::Vector<types::Variant<Value>> value;
+  cursor_test::List<types::Variant<Value>> value;
 
   EXPECT_TRUE(hosq::detail::decode_into<R>(value, "[123]").is_ok());
   EXPECT_EQ(std::get<0>(value->at(0)), 123);

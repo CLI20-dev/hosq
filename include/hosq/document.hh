@@ -1,7 +1,10 @@
 #pragma once
 
+#include <array>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -108,8 +111,18 @@ class Document {
  private:
   struct State {
     std::string storage;
+    std::uint16_t staged{};
+    bool small{};
 
-    struct Empty {};
+    struct Empty {
+      Empty() = default;
+
+      explicit Empty(std::span<std::byte>) {}
+    };
+
+    State() = default;
+
+    explicit State(std::span<std::byte> buffer) : decoded(buffer) {}
 
     [[no_unique_address]] std::conditional_t<std::same_as<T, Dom>, Empty,
                                              detail::DocumentStorage> decoded;
@@ -117,9 +130,40 @@ class Document {
     std::optional<T> value;
   };
 
-  // DomView points into the Dom itself. Keep that address stable on move,
-  // even when the input bytes are external or held in a separate allocation.
-  std::unique_ptr<State> owner_;
+  // Keep the owned bytes alive through destruction of the decoded value.
+  // Large inputs and moved strings still use their own allocation.
+  static constexpr std::size_t small_limit = 256;
+
+  struct Buffer {
+    std::array<char, small_limit + padding_bytes> bytes;
+
+    // A small typed document can also hold its first few array elements.
+    // Keep this separate from the readable input padding.
+    struct EmptyBuffer {
+      explicit operator std::span<std::byte>() noexcept { return {}; }
+    };
+
+    [[no_unique_address]] std::conditional_t<std::same_as<T, Dom>, EmptyBuffer,
+                                             std::array<std::byte, 64>> scratch;
+  };
+
+  struct SmallState : Buffer, State {
+    SmallState() : State(std::span<std::byte>(this->scratch)) {
+      this->small = true;
+    }
+  };
+
+  struct Release {
+    void operator()(State* state) const noexcept {
+      if (state->small)
+        std::default_delete<SmallState>{}(static_cast<SmallState*>(state));
+      else
+        std::default_delete<State>{}(state);
+    }
+  };
+
+  // DomView points into the Dom itself. Keep that address stable on move.
+  std::unique_ptr<State, Release> owner_;
   std::unique_ptr<Dom> source_;
 
   struct Loan {
@@ -207,6 +251,11 @@ template <template <class...> class R, class T>
   requires ReaderConcept<R<T>>
 [[nodiscard]] auto parse(Document<T>& doc, DecodeOptions options = {}) -> Error;
 
+// Readers with an optional static configuration after the schema.
+template <template <class, auto...> class R, class T>
+  requires ReaderConcept<R<T>> && requires { typename R<T, R<T>::options>; }
+[[nodiscard]] auto parse(Document<T>& doc, DecodeOptions options = {}) -> Error;
+
 }  // namespace hosq
 
 /*******************************************************************************
@@ -236,7 +285,7 @@ Document<T>::Document(std::size_t initial_nodes)
   requires std::same_as<T, Dom>
 {
   if (initial_nodes) {
-    owner_ = std::make_unique<State>();
+    owner_.reset(std::make_unique<State>().release());
     owner_->value.emplace(initial_nodes);
   }
 }
@@ -252,12 +301,23 @@ template <class T>
 void Document<T>::assign(std::string_view input) {
   source_.reset();
   borrowed_.reset();
+  // Staging must never overwrite an input still referenced by a live view.
+  if (input.size() <= small_limit && pending_.empty() &&
+      (!owner_ || (owner_->small && !*this))) {
+    if (!owner_) owner_.reset(std::make_unique<SmallState>().release());
+    auto* bytes = static_cast<SmallState&>(*owner_).bytes.data();
+    if (!input.empty()) std::memmove(bytes, input.data(), input.size());
+    std::memset(bytes + input.size(), 0, padding_bytes);
+    owner_->staged = static_cast<std::uint16_t>(input.size() + padding_bytes);
+    return;
+  }
   // Reserve before replacing any pending bytes, including room for the suffix.
   pending_.reserve(input.size() > pending_.max_size() - padding_bytes
                        ? std::string::npos
                        : input.size() + padding_bytes);
   pending_.assign(input);
   pending_.append(padding_bytes, '\0');
+  if (owner_) owner_->staged = 0;
 }
 
 template <class T>
@@ -268,6 +328,7 @@ void Document<T>::assign(S&& input) {
   borrowed_.reset();
   input.append(padding_bytes, '\0');
   pending_ = std::forward<S>(input);
+  if (owner_) owner_->staged = 0;
 }
 
 template <class T>
@@ -352,6 +413,7 @@ auto Document<T>::load(std::istream& stream, std::size_t hint)
 
 template <class T>
 void Document<T>::cancel() noexcept {
+  if (owner_) owner_->staged = 0;
   pending_.clear();
   source_.reset();
   borrowed_.reset();
@@ -404,7 +466,8 @@ void Document<T>::reset() noexcept {
 
 template <class T>
 auto Document<T>::prepared() const noexcept -> bool {
-  return !pending_.empty() || borrowed_.has_value() || source_ != nullptr;
+  return (owner_ && owner_->staged) || !pending_.empty() ||
+         borrowed_.has_value() || source_ != nullptr;
 }
 
 template <class T>
@@ -440,7 +503,8 @@ auto parse(Document<T>& doc, DecodeOptions options) -> Error {
   } else {
     doc.discard();
     if (!doc.owner_)
-      doc.owner_ = std::make_unique<typename Document<T>::State>();
+      doc.owner_.reset(
+          std::make_unique<typename Document<T>::State>().release());
     auto& next = *doc.owner_;
     if (!next.value) next.value.emplace();
     auto& value = *next.value;
@@ -471,12 +535,19 @@ auto parse(Document<T>& doc, DecodeOptions options) -> Error {
                     .offset = 0,
                     .detail = "reader does not support borrowed DOM input"};
         }
-        if (doc.pending_.empty())
+        if (!next.staged && doc.pending_.empty())
           return {.code = ErrorCode::invalid_state,
                   .offset = 0,
                   .detail = "expected byte input"};
-        next.storage.swap(doc.pending_);
-        auto& storage = next.storage;
+        std::span<char> storage;
+        if (next.staged) {
+          storage = {
+              static_cast<typename Document<T>::SmallState&>(next).bytes.data(),
+              static_cast<std::size_t>(std::exchange(next.staged, 0))};
+        } else {
+          next.storage.swap(doc.pending_);
+          storage = next.storage;
+        }
         std::string_view input{storage.data(),
                                storage.size() - Document<T>::padding_bytes};
         auto read = [&]<class Reader>() -> Error {
@@ -518,6 +589,12 @@ auto parse(Document<T>& doc, DecodeOptions options) -> Error {
 
 template <template <class...> class R, class T>
   requires ReaderConcept<R<T>>
+auto parse(Document<T>& doc, DecodeOptions options) -> Error {
+  return parse<R<T>>(doc, options);
+}
+
+template <template <class, auto...> class R, class T>
+  requires ReaderConcept<R<T>> && requires { typename R<T, R<T>::options>; }
 auto parse(Document<T>& doc, DecodeOptions options) -> Error {
   return parse<R<T>>(doc, options);
 }
