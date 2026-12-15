@@ -70,6 +70,7 @@ class DocumentStorage {
 
   explicit DocumentStorage(std::span<std::byte> scratch)
       : arena_(scratch.data(), scratch.size()) {}
+
   DocumentStorage(const DocumentStorage&) = delete;
   DocumentStorage(DocumentStorage&&) = delete;
   auto operator=(const DocumentStorage&) -> DocumentStorage& = delete;
