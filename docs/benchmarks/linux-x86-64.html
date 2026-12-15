@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Linux x86-64 · HOSQ benchmarks</title>
+  <link rel="stylesheet" href="../stylesheets/hosq.css">
+  <link rel="stylesheet" href="../stylesheets/benchmarks.css">
+</head>
+<body class="benchmark-index">
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead"><div class="mast-inner">
+    <a class="brand" href="../index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+    <a class="doc-link" href="../index.html">Documentation</a>
+    <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+  </div></header>
+  <div class="shell">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul><li><a href="../index.html">Overview</a></li>
+          <li><a href="../getting-started.html">Getting started</a></li>
+          <li><a href="../dom.html">DOM guide</a></li>
+          <li><a href="../api.html">Basic API and types</a></li>
+          <li><a href="../pipelines.html">Pipeline reference</a></li>
+          <li><a href="index.html" aria-current="page">Benchmarks</a></li></ul>
+    </nav>
+    <main id="content">
+<p class="eyebrow">JSON DOM reads · 16 workloads</p>
+<h1>Linux x86-64</h1>
+<nav class="report-links" aria-label="JSON DOM read platform"><a href="index.html#json-peers">← ARM64 · macOS</a><strong>x86-64 · Linux</strong></nav>
+<p class="conditions">Intel Core i9-9880H · Nix Clang 21.1.8 · C++23 -O3 -DNDEBUG -march=x86-64 · 2026-12-15 · simdjson Haswell · 7 seeds × 3 repetitions</p>
+<p><strong>Fresh · 14 standard workloads.</strong> Geometric mean of competitor time divided by HOSQ time
+is 1.33× for yyjson and 1.46× for unpadded simdjson. Twitter and the irregular tree are shown separately.</p>
+<p>Only JSON DOM reads were measured on Linux. The <a href="index.html">seven-format matrix</a> and workload pages use the Mac run. The publisher requires identical SHA-256 digests for every workload and seed across both machines.</p>
+<h2 id="json-peers">JSON DOM reads with simdjson and yyjson</h2>
+<p>CPU µs per document. Lower is faster. We show medians except for the tree, where we combine per-seed medians as explained below. Within each setup the readers run in the same process on identical bytes, in randomly interleaved repetitions. All validate UTF-8 and build the entire DOM. We check serialized values and member order outside timing. Deferred access costs are excluded.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="JSON DOM reads by parser and input setup">
+<table class="input-study json-peers"><thead><tr><th rowspan="2" scope="col">Workload</th>
+<th colspan="4" scope="colgroup">Fresh · caller supplies no padding</th>
+<th colspan="2" scope="colgroup">Reuse + copy</th><th scope="col">Prepared</th></tr>
+<tr><th scope="col">HOSQ</th><th scope="col">yyjson</th><th scope="col">simdjson<br>unpadded</th><th scope="col">simdjson<br>copy</th>
+<th scope="col">HOSQ</th><th scope="col">simdjson</th><th scope="col">simdjson</th></tr></thead><tbody>
+<tr><th colspan="8">Nested structures · JSON DOM only</th></tr><tr id="dom-irregular-tree"><th scope="row">irregular-tree</th><td>313.7</td><td>284.32</td><td>248.77</td><td>233.36</td><td>313.25</td><td>234.82</td><td>230.13</td></tr>
+<tr><th colspan="8">Reference · excluded from averages</th></tr><tr id="dom-twitter"><th scope="row">twitter</th><td>331.28</td><td>272.24</td><td>256.39</td><td>238.3</td><td>339.93</td><td>242.59</td><td>220.44</td></tr>
+<tr><th colspan="8">Documents · P0</th></tr><tr id="dom-service-config"><th scope="row">service-config</th><td>0.19554</td><td>0.14258</td><td>0.38756</td><td>0.36023</td><td>0.17084</td><td>0.15871</td><td>0.15044</td></tr><tr id="dom-station-window"><th scope="row">station-window</th><td>37.168</td><td>56.607</td><td>73.68</td><td>67.415</td><td>36.2</td><td>67.118</td><td>66.738</td></tr><tr id="dom-order-ledger"><th scope="row">order-ledger</th><td>30.587</td><td>29.722</td><td>42.809</td><td>34.649</td><td>30.563</td><td>34.892</td><td>33.69</td></tr><tr id="dom-translation-map"><th scope="row">translation-map</th><td>0.94526</td><td>0.97792</td><td>1.2699</td><td>1.094</td><td>0.81322</td><td>0.8546</td><td>0.82312</td></tr><tr id="dom-route-network"><th scope="row">route-network</th><td>6.8896</td><td>7.0636</td><td>9.2291</td><td>7.0887</td><td>6.8307</td><td>6.745</td><td>6.681</td></tr><tr id="dom-natural-earth"><th scope="row">natural-earth</th><td>1,416.8</td><td>2,190.5</td><td>2,798.6</td><td>2,476.3</td><td>1,446</td><td>2,548.7</td><td>2,439.8</td></tr><tr id="dom-geonames"><th scope="row">geonames</th><td>2,022.9</td><td>2,926.9</td><td>2,555</td><td>2,361</td><td>2,015.2</td><td>2,374.5</td><td>2,250.9</td></tr>
+<tr><th colspan="8">Controlled profiles</th></tr><tr id="dom-mixed-types"><th scope="row">mixed-types</th><td>141.46</td><td>165.25</td><td>190.4</td><td>176.13</td><td>141.59</td><td>178.63</td><td>175.86</td></tr><tr id="dom-sparse-short"><th scope="row">sparse-short</th><td>80.218</td><td>103.52</td><td>109.2</td><td>96.139</td><td>82.215</td><td>96.864</td><td>95.89</td></tr><tr id="dom-long-mixed64"><th scope="row">long-mixed64</th><td>279.63</td><td>378.42</td><td>452.98</td><td>424.53</td><td>289.03</td><td>428.39</td><td>417.77</td></tr><tr id="dom-escaped-text"><th scope="row">escaped-text</th><td>371.37</td><td>375.41</td><td>442.42</td><td>442.36</td><td>374.18</td><td>453.59</td><td>439.68</td></tr><tr id="dom-long-ascii"><th scope="row">long-ascii</th><td>372.6</td><td>763.4</td><td>482.73</td><td>538.23</td><td>376.63</td><td>554.52</td><td>473.85</td></tr><tr id="dom-long-escaped"><th scope="row">long-escaped</th><td>883.35</td><td>1,390.7</td><td>956.69</td><td>1,050.1</td><td>887.65</td><td>1,067.4</td><td>969.69</td></tr><tr id="dom-long-unicode"><th scope="row">long-unicode</th><td>388.57</td><td>1,265.9</td><td>612.93</td><td>688.34</td><td>390.22</td><td>699.02</td><td>615.38</td></tr>
+</tbody></table></div>
+<details class="utf8-format"><summary>Irregular tree · fresh DOM by seed</summary>
+<p>The <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/json_dom/irregular_tree.py">generator</a> varies branch sizes, key names and numeric ranges across 16 levels. All keys and string values use printable ASCII without escapes. This separates nesting from the string work measured by <a href="escaped-text-read.html">escaped-text</a> and <a href="long-unicode-read.html">long-unicode</a>. Each row shows medians over 3 repetitions on identical bytes. Ratios above 1× favor HOSQ. The simdjson ratio uses the unpadded API.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Fresh irregular tree results by seed">
+<table class="input-study"><thead><tr><th scope="col">Seed</th><th scope="col">Bytes</th>
+<th scope="col">HOSQ µs</th><th scope="col">yyjson µs</th><th scope="col">simdjson<br>unpadded µs</th>
+<th scope="col">simdjson<br>copy µs</th><th scope="col">yyjson / HOSQ</th><th scope="col">simdjson / HOSQ</th></tr></thead>
+<tbody><tr><th scope="row">0</th><td>166,441</td><td>340.36</td><td>318.62</td><td>272.07</td><td>253.89</td><td>0.94×</td><td>0.80×</td></tr><tr><th scope="row">1</th><td>141,651</td><td>281.07</td><td>261.00</td><td>227.31</td><td>211.19</td><td>0.93×</td><td>0.81×</td></tr><tr><th scope="row">2</th><td>168,945</td><td>364.80</td><td>328.04</td><td>291.62</td><td>273.01</td><td>0.90×</td><td>0.80×</td></tr><tr><th scope="row">3</th><td>113,237</td><td>238.49</td><td>211.26</td><td>187.21</td><td>177.33</td><td>0.89×</td><td>0.78×</td></tr><tr><th scope="row">4</th><td>190,032</td><td>400.37</td><td>363.72</td><td>318.93</td><td>294.92</td><td>0.91×</td><td>0.80×</td></tr><tr><th scope="row">5</th><td>209,367</td><td>454.36</td><td>396.54</td><td>339.18</td><td>324.06</td><td>0.87×</td><td>0.75×</td></tr><tr><th scope="row">6</th><td>100,631</td><td>197.47</td><td>180.70</td><td>161.45</td><td>151.89</td><td>0.92×</td><td>0.82×</td></tr></tbody></table></div></details>
+<p><strong>Fresh.</strong> Timings include construction, parsing and destruction. HOSQ copies into a padded Document with JIT off. yyjson 0.12.0 uses default flags. The unpadded column uses simdjson 5.0.2 DOM <code>parse_unpadded</code>. The adjacent copy column uses <code>parse(data, size, true)</code>. Both API choices are fixed across workloads.</p>
+<p><strong>Reuse + copy.</strong> HOSQ resets and assigns its Document. simdjson copies into a reusable parser. The last column times simdjson with a reusable parser and an already padded string. It excludes input preparation and does not enter the ratios.</p>
+<p>The 14 shuffled inputs match the format suite by seed, size and fingerprint. Only the primary run supplies the two JSON DOM read columns in the main matrix. Individual workload pages retain their original multi-format run. Twitter keeps the <a href="https://github.com/simdjson/simdjson/blob/d809a72c15b21f1bea31da08134e5c7f66abf836/jsonexamples/twitter.json">original bytes</a>. Its median covers 21 repetitions.</p>
+<p>Full reference JSON · Tree (seed 0) <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/irregular-tree-pretty.json" data-reference="irregular-tree-pretty.json" aria-label="irregular-tree pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/irregular-tree-compact.json" data-reference="irregular-tree-compact.json" aria-label="irregular-tree compact JSON">Compact</a> · Twitter <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/twitter-pretty.json" data-reference="twitter-pretty.json" aria-label="twitter pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/twitter-compact.json" data-reference="twitter-compact.json" aria-label="twitter compact JSON">Compact</a></p>
+<p><strong>Irregular tree.</strong> Each of the 7 seeds generates a different document with plain ASCII keys and strings. The tree row uses the geometric mean of the per-seed medians, so its ratios equal the geometric means of ratios on matching inputs. It counts once in the 15-case JSON DOM read mean. The standard 14 and P0 exclude it.</p>
+<p class="matrix-note"><a href="data/x86-64-json-dom-medians.csv" download>JSON times ↓</a> · <a href="data/x86-64-json-fresh.csv" download>Fresh samples ↓</a> · <a href="data/x86-64-json-reuse.csv" download>Reuse samples ↓</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/json_dom/README.md#matrix-comparison">Reproduce</a></p>
+    </main>
+    <aside class="outline"><nav aria-label="On this page"><p class="nav-label">On this page</p>
+      <ul><li><a href="#json-peers">JSON DOM reads</a></li></ul>
+    </nav></aside>
+  </div>
+  <script>
+    if (location.protocol === "file:") {
+      for (const a of document.querySelectorAll("a[data-reference]"))
+        a.href = "../../bench/reference/" + a.dataset.reference;
+    }
+  </script>
+</body>
+</html>
