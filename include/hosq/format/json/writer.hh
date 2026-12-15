@@ -1731,21 +1731,15 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
         }
       }
       while (s_end - p >= 16) {
-        const uint8x16_t v = vld1q_u8(::hosq::detail::byte_data(p));
-        const uint8x16_t special = check16(v);
-        const uint8x8_t narrow = vshrn_n_u16(vreinterpretq_u16_u8(special), 4);
-        std::uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(narrow), 0);
-        if (mask == 0) {
-          vst1q_u8(::hosq::detail::byte_data(cur), v);
-          p += 16;
-          cur += 16;
-          continue;
-        }
+        const auto v = vld1q_u8(::hosq::detail::byte_data(p));
+        const auto narrow = vshrn_n_u16(vreinterpretq_u16_u8(check16(v)), 4);
+        auto mask = vget_lane_u64(vreinterpret_u64_u8(narrow), 0) &
+                    0x1111111111111111ULL;
         vst1q_u8(::hosq::detail::byte_data(cur), v);
-        std::size_t idx = static_cast<std::size_t>(std::countr_zero(mask)) >> 2;
-        cur += idx;
-        std::size_t prev = idx;
-        for (;;) {
+        std::size_t prev = 0;
+        while (mask) {
+          const auto idx = static_cast<std::size_t>(std::countr_zero(mask)) >> 2;
+          cur += idx - prev;
           const auto c = static_cast<unsigned char>(p[idx]);
           const char esc = kEscTable[c];
           if (esc != 1) [[likely]] {
@@ -1756,20 +1750,20 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
             cur += ::hosq::detail::string_codec::write_escape(cur, c);
           }
           prev = idx + 1;
-          mask &= ~(std::uint64_t{0xf} << (idx << 2));
-          if (mask == 0) break;
-          idx = static_cast<std::size_t>(std::countr_zero(mask)) >> 2;
-          const std::size_t run = idx - prev;
-          if (run != 0) {
-            std::memcpy(cur, p + prev, run);
-            cur += run;
+          // Adjacent escapes leave no plain bytes between them.
+          if (!(mask & (0x10ULL << (idx * 4)))) {
+            // Move the remaining lanes to the front. Only the run before
+            // the next escape or block end commits. ensure() reserves the
+            // full store even when there are no lanes left.
+            static constexpr uint8x16_t lanes = {0, 1, 2,  3,  4,  5,  6,  7,
+                                                 8, 9, 10, 11, 12, 13, 14, 15};
+            const auto indices =
+                vaddq_u8(lanes, vdupq_n_u8(static_cast<std::uint8_t>(prev)));
+            vst1q_u8(::hosq::detail::byte_data(cur), vqtbl1q_u8(v, indices));
           }
+          mask &= mask - 1;
         }
-        const std::size_t tail = 16 - prev;
-        if (tail != 0) {
-          std::memcpy(cur, p + prev, tail);
-          cur += tail;
-        }
+        cur += 16 - prev;
         p += 16;
       }
 #endif
