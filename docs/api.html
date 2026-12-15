@@ -35,7 +35,7 @@
 <p>Include <code>&lt;hosq/hosq.hh&gt;</code> and the reader or writer header for each wire format. Start with an empty output string for a standalone document. Both operations return <code>hosq::Error</code>. Test the result directly to enter the failure branch.</p><div class="table-scroll" tabindex="0" role="region" aria-label="Operation reference"><table>
 <thead><tr><th scope="col">Operation</th><th scope="col">Contract</th></tr></thead>
 <tbody>
-<tr><td><code>hosq::parse&lt;R&gt;(doc)</code></td><td>Consume one prepared input. Trailing input is rejected. A failed parse empties the document.</td></tr>
+<tr><th scope="row"><code>hosq::parse&lt;R&gt;(doc)</code></th><td>Consume one prepared input. Trailing input is rejected. A failed parse empties the document.</td></tr>
 <tr><th scope="row"><code>hosq::dump&lt;W&gt;(value, output)</code></th><td>Construct <code>W</code> on the supplied <code>std::string&amp;</code> and write one document. Accepts a typed schema, <code>hosq::Dom</code> or <code>hosq::DomView</code>. On failure the buffer can contain partial output.</td></tr>
 <tr><th scope="row"><code>hosq::dump(value, writer)</code></th><td>Write through an existing writer, including a configured or custom writer.</td></tr>
 <tr><th scope="row"><code>hosq::Error</code></th><td>Inspect <code>code</code>, <code>offset</code>, <code>detail</code> and <code>path</code>. Pass <code>hosq::DecodeOptions{.error_path = false}</code> after the input (or directly after <code>doc</code>) to skip diagnostic path reconstruction.</td></tr>
@@ -49,9 +49,9 @@
 <tr><th scope="row"><code>doc.assign(view)</code></th><td>Copy the input bytes. To transfer a <code>std::string</code>, use <code>doc.assign(std::move(text))</code>.</td></tr>
 <tr><th scope="row"><code>doc.read(path)</code><br><code>doc.read(stream)</code></th><td>Read a binary file or consume a stream from its current position to EOF. Returns <code>std::error_code</code>. Failure clears pending input.</td></tr>
 <tr><th scope="row"><code>doc.prepared()</code></th><td>True when input is pending. Each parse consumes it, even on failure. Parsing again without fresh input reports <code>invalid_state</code>.</td></tr>
-<tr><td><code>bool(doc)</code></td><td>True when the result can be accessed. A failed file read preserves it. A parse failure clears it.</td></tr>
-<tr><td><code>doc.reset()</code></td><td>Discard pending input and the current result. All previous views become invalid.</td></tr>
-<tr><td><code>doc.borrow(buffer, size)</code></td><td>Prepare an exclusive writable loan for JSON DOM parsing. A fixed <code>Document&lt;StaticDom&lt;N&gt;&gt;</code> requires a fixed reader and borrowed bytes.</td></tr>
+<tr><th scope="row"><code>bool(doc)</code></th><td>True when the result can be accessed. A failed file read preserves it. A parse failure clears it.</td></tr>
+<tr><th scope="row"><code>doc.reset()</code></th><td>Discard pending input and the current result. All previous views become invalid.</td></tr>
+<tr><th scope="row"><code>doc.borrow(buffer, size)</code></th><td>Prepare an exclusive writable loan for JSON DOM parsing. A fixed <code>Document&lt;StaticDom&lt;N&gt;&gt;</code> requires a fixed reader and borrowed bytes.</td></tr>
 </tbody></table></div>
 <p>Use <code>doc.assign(view)</code> with a DOM subtree to snapshot it for a typed <code>DomReader</code> projection. Share ownership externally with <code>std::shared_ptr&lt;hosq::Document&lt;T&gt;&gt;</code>.</p>
 <h2 id="dom-storage">DOM storage and reuse</h2>
@@ -61,7 +61,7 @@
 <tbody>
 <tr><th scope="row"><code>hosq::Document&lt;&gt; doc(n)</code></th><td>Reserve space for at least n nodes. This is a starting size. The DOM can grow.</td></tr>
 <tr><th scope="row"><code>doc-&gt;node_capacity()</code></th><td>Inspect the number of available node slots, including occupied slots. For a fixed DOM this always returns N.</td></tr>
-<tr><td><code>doc.reset()</code></td><td>Discard the tree, invalidate handles and end the borrow. Dynamic and static DOMs retain node storage.</td></tr>
+<tr><th scope="row"><code>doc.reset()</code></th><td>Discard the tree, invalidate handles and end the borrow. Dynamic and static DOMs retain node storage.</td></tr>
 <tr><th scope="row"><code>doc-&gt;compact()</code></th><td>Keep the live tree in a dynamic DOM and release its dependence on borrowed input. Reacquire views afterward.</td></tr>
 <tr><th scope="row"><code>doc.view()</code></th><td>Get a read-only handle for lookup, subtree decoding or serialization. Pass <code>fixed.view()</code> to <code>dump&lt;W&gt;</code> for a fixed DOM.</td></tr>
 </tbody></table></div>
