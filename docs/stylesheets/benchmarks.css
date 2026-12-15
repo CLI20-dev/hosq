@@ -13,7 +13,7 @@
   }
 }
 .benchmark-index :is(.mast-inner, .shell) { max-width: 80rem; }
-.benchmark-index .shell:has(.bench-tree) { display: block; }
+.benchmark-index .shell { display: block; }
 .benchmark-index :is(.rail, .outline) { display: none; }
 .benchmark-index main { padding-top: 2rem; }
 .report-heading, .report-links, #controls, .matrix-caption, .matrix-key {
@@ -96,7 +96,7 @@
   margin-inline: auto;
 }
 .benchmark-detail .rail { max-height: calc(100vh - 2rem); overflow-y: auto; }
-.benchmark-detail .shell:has(.bench-tree) { grid-template-columns: 14rem minmax(0, 1fr); }
+.benchmark-detail .shell { grid-template-columns: 11.25rem minmax(0, 1fr); }
 .benchmark-detail .outline { display: none; }
 .benchmark-detail .bench-matrix { min-width: 48rem; }
 .bench-matrix :is(th,td) { padding: .58rem .52rem; }
@@ -110,7 +110,7 @@
 .benchmark-detail .dot.hosq-trusted { background: var(--accent); border-radius: 0; }
 .benchmark-detail .conditions { max-width: none; }
 @media (max-width: 56rem) {
-  .benchmark-detail .shell:has(.bench-tree) { display: block; }
+  .benchmark-detail .shell { display: block; }
   .benchmark-detail .rail { display: none; }
   #controls { gap: .7rem; padding: .8rem; }
   #controls fieldset { flex: 1; }
@@ -140,7 +140,7 @@
 .summary-matrix small { display: block; color: var(--muted); font-weight: normal; }
 @media print {
   #overview, .report-links, .download, .benchmark-detail .rail { display: none; }
-  .benchmark-detail .shell:has(.bench-tree) { display: block; }
+  .benchmark-detail .shell { display: block; }
   .table-scroll { overflow: visible; }
   .summary-matrix, .benchmark-detail .bench-matrix { min-width: 0; font-size: .72rem; }
 }
