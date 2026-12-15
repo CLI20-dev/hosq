@@ -77,9 +77,5 @@ int main(int argc, char** argv) {
             [&]<class Fields, class Plain>(const char* name) {
               workloads::register_case<Fields, Plain>(name, seed);
             });
-        workloads::register_case<workloads::NaturalEarthFields,
-                                 workloads::NaturalEarth>("natural-earth", seed);
-        workloads::register_case<workloads::GeonamesFields, workloads::Geonames>(
-            "geonames", seed);
       });
 }

@@ -34,9 +34,10 @@ struct LandPropertiesFields {
   hosq::Field<"min_zoom", t::Float64> min_zoom;
 };
 
-struct Geometry {
+template <class Numbers>
+struct GeometryModel {
   std::string type;
-  std::vector<std::vector<std::vector<double>>> coordinates;
+  std::vector<std::vector<Numbers>> coordinates;
 };
 
 struct GeometryFields {
@@ -45,11 +46,12 @@ struct GeometryFields {
       coordinates;
 };
 
-struct Feature {
+template <class Numbers>
+struct FeatureModel {
   std::string type;
   LandProperties properties;
-  std::vector<double> bbox;
-  Geometry geometry;
+  Numbers bbox;
+  GeometryModel<Numbers> geometry;
 };
 
 struct FeatureFields {
@@ -59,13 +61,18 @@ struct FeatureFields {
   hosq::Field<"geometry", Object<GeometryFields>> geometry;
 };
 
-struct NaturalEarth {
+template <class Numbers>
+struct LandCollection {
   std::string type;
   std::string name;
   Crs crs;
-  std::vector<Feature> features;
-  std::vector<double> bbox;
+  std::vector<FeatureModel<Numbers>> features;
+  Numbers bbox;
 };
+
+using Geometry = GeometryModel<std::vector<double>>;
+using Feature = FeatureModel<std::vector<double>>;
+using NaturalEarth = LandCollection<std::vector<double>>;
 
 struct NaturalEarthFields {
   hosq::Field<"type", t::String> type;

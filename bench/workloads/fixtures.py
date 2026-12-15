@@ -54,6 +54,7 @@ def prepare(root, profiles, workloads):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes((json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode())
     for name in ("geonames", "natural-earth"):
+        names.append(name)
         relative = Path("json") / name / "input.json"
         source = BENCH / "read" / relative
         path = root / relative

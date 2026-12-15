@@ -1,6 +1,6 @@
 // Published medians are embedded so the comparison also works from a local file.
 (() => {
-  const { formats, names, times, groups, pairs } =
+  const { formats, names, times, groups, pairs, peers = {} } =
     JSON.parse(document.getElementById("measurements").textContent);
   const controls = document.getElementById("controls");
   const table = document.getElementById("matrix");
@@ -37,11 +37,17 @@
       const view = native && reading && ["bson", "flexbuffers"].includes(fmt);
       return { fmt, view, ...mapping[fmt] };
     });
+    const jsonStudy = native && reading && Boolean(peers.twitter);
+    if (jsonStudy) {
+      const json = columns.find(col => col.fmt === "json");
+      json.paired = true;
+      columns.splice(columns.indexOf(json) + 1, 0, { ...json, peer: "simdjson" });
+    }
     table.replaceChildren();
     const head = table.createTHead();
     const headings = head.insertRow();
     const workload = node("th", "Workload");
-    if (reading) workload.append(node("small", "Shuffled keys"));
+    if (reading) workload.append(node("small", jsonStudy ? "Shuffled / seeded / original" : "Shuffled keys"));
     headings.append(workload);
     for (const { fmt, peer, view, policy } of columns) {
       const th = node("th", formats[fmt]);
@@ -51,13 +57,14 @@
     }
     for (const th of headings.cells) th.scope = "col";
 
-    function values(name, { fmt, peer, source }) {
-      const row = times[name + "/" + op + "/" + fmt];
+    function values(name, { fmt, peer, source, paired }) {
+      const row = paired ? peers[name] : times[name + "/" + op + "/" + fmt];
+      if (paired) source = "hosq";
       if (!row || !row[peer] || !row[source]) return null;
       return { us: row[source], ref: row[peer], factor: row[peer] / row[source] };
     }
 
-    function summary(body, title, cases) {
+    function summary(body, title, cases, jsonOnly = false) {
       const tr = body.insertRow();
       tr.className = "aggregate";
       const th = node("th", title);
@@ -65,7 +72,7 @@
       th.append(node("small", "Geo. mean · wins"));
       tr.append(th);
       for (const col of columns) {
-        const results = cases.map(c => values(c, col)).filter(Boolean);
+        const results = jsonOnly && !col.paired ? [] : cases.map(c => values(c, col)).filter(Boolean);
         const td = tr.insertCell();
         if (!results.length) {
           td.textContent = "—";
@@ -79,16 +86,25 @@
 
     const [schemas, geographic, profiles] = groups;
     const body = table.createTBody();
-    summary(body, "All workloads", groups.flat());
-    for (const [i, cases] of groups.entries()) {
+    summary(body, "Documents · P0¹", schemas.concat(geographic));
+    const sections = [
+      ["Document schemas", schemas],
+      ["Geographic data", geographic],
+      ["Controlled profiles", profiles],
+    ];
+    if (jsonStudy) sections.push(
+      ["Nested structures · seeded JSON", ["irregular-tree"]],
+      ["Reference · excluded from averages", ["twitter"]]
+    );
+    for (const [heading, cases] of sections) {
       const row = body.insertRow();
-      const group = node("th", ["Document schemas", "Geographic data · JSON only", "Controlled profiles"][i]);
+      const group = node("th", heading);
       group.colSpan = headings.cells.length;
       row.className = "group";
       row.append(group);
       for (const name of cases) {
         const tr = body.insertRow();
-        const href = name + "-" + op + ".html#measurements";
+        const href = groups.flat().includes(name) ? name + "-" + op + ".html#measurements" : "#dom-" + name;
         const th = node("th");
         th.scope = "row";
         const link = node("a", name);
@@ -105,7 +121,7 @@
           const { factor, us, ref } = v;
           const link = node("a", ratio ? factor.toFixed(2) + "×" : time(us));
           if (!ratio) link.append(node("small", time(ref)));
-          link.href = href;
+          link.href = col.paired ? "#dom-" + name : href;
           link.title = formats[col.fmt] + " · " + name + " · " + names[col.source] + " " + time(us) +
             " µs vs " + (names[col.peer] || col.peer) + " " + time(ref) + " µs";
           link.setAttribute("aria-label", link.title);
@@ -113,9 +129,13 @@
           td.append(link);
         }
       }
-      if (i === 1) summary(body, "Documents · P0¹", schemas.concat(geographic));
+      if (cases === profiles) {
+        summary(body, "Profiles", profiles);
+        summary(body, jsonStudy ? "Standard suite" : "All workloads", groups.flat());
+      } else if (cases.includes("irregular-tree")) {
+        summary(body, "JSON DOM · incl. tree", groups.flat().concat(cases), true);
+      }
     }
-    summary(body, "Profiles", profiles);
     const peerLabel = native ? "the library in each column" : names[columns[0].peer];
     const glaze = pair === "typed" || pair === "generic";
     let policy = "";
@@ -129,10 +149,11 @@
       : label + " on top, " + peerLabel + " below. Lower is faster.");
     document.getElementById("caveat").textContent =
       (typedRead ? "Both build and release fresh results. HOSQ copies input into a Document and returns string views and spans. Glaze builds records with strings and vectors. The translation-map containers differ. " : "") +
+      (jsonStudy ? "JSON DOM cells use a separate paired run with fresh parsers. simdjson uses parse_unpadded. The tree uses a geometric mean across seeds. Open a JSON cell for seed results, copy and reuse controls. " : "") +
       (native && reading ? "* libbson and FlatBuffers validate a borrowed view. HOSQ builds an owned DOM. The libbson time includes an additional traversal to validate string values. See DOM UTF-8 for the standard adapter. " : "") +
       (native && !reading ? "Writers start from prepared models, trees or views. JSON and TOML show default timings with different text checks. See Writer UTF-8 for the probes. " : "") +
       (glaze && !reading ? "HOSQ uses a trusted writer. Workload pages include default times. " : "") +
-      "Open a workload for exact times and adapter details. ¹ P0 includes the geographic inputs in the JSON column only.";
+      "Open a workload for exact times and adapter details. ¹ P0 includes the five schemas and both geographic datasets in every format.";
   }
 
   controls.addEventListener("change", () => {

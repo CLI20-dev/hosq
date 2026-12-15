@@ -16,6 +16,23 @@ namespace hosq_bench::workloads {
 
 using Json = nlohmann::ordered_json;
 
+// The geographic source spells some Float64 values as whole numbers
+// (e.g. 180). Preserve the JSON wire. Other formats can distinguish
+// integer and floating point tags, so emit the declared type for all peers.
+inline void normalize_land_numbers(Json& doc) {
+  const auto floats = [](Json& values) {
+    for (auto& x : values) x = x.get<double>();
+  };
+  floats(doc.at("bbox"));
+  for (auto& feature : doc.at("features")) {
+    floats(feature.at("bbox"));
+    auto& zoom = feature.at("properties").at("min_zoom");
+    zoom = zoom.get<double>();
+    for (auto& ring : feature.at("geometry").at("coordinates"))
+      for (auto& point : ring) floats(point);
+  }
+}
+
 inline auto shuffled(const Json& node, std::mt19937& rng) -> Json {
   if (node.is_array()) {
     auto out = Json::array();

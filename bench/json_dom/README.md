@@ -6,13 +6,74 @@ This standalone benchmark adds the original 631,515-byte
 [simdjson twitter.json](https://raw.githubusercontent.com/simdjson/simdjson/d809a72c15b21f1bea31da08134e5c7f66abf836/jsonexamples/twitter.json).
 The runner requires SHA-256
 `30721e496a8d73cfc50658923c34eb2c0fbe15ee6835005e43ee624d8dedf200`.
-Twitter and its controls are excluded from both repository aggregates.
+Twitter and its controls are excluded from the workload averages.
 
 The runner also includes [ten DOM stress cases](weakness.md) in a
 separate CSV group. Use `--weakness-only` for those cases and three
 references. The archived raw CSV and tables below predate this addition.
 
-## Reproduce from the repository root
+## Matrix comparison
+
+The main format page uses [fresh.cc](fresh.cc) and [fresh.py](fresh.py) for
+its two JSON DOM read columns. The 14 generated inputs must match the
+format run at each seed. The publisher checks sizes and wire fingerprints
+and computes the median per distinct input, then the median over inputs.
+The matrix and standalone runner also report a 15-case JSON DOM read mean
+covering the standard 14 and one synthetic tree workload. P0 and the
+standard 14 keep their original scope.
+
+- Twitter stays separate. All 21 samples use the pinned bytes including whitespace.
+- Run `python3 bench/json_dom/irregular_tree.py --seed 0 > irregular-tree.json`
+  with seeds 0–6. Branches vary in depth and width, with empty containers,
+  recurring and generated keys, multilingual text, escapes, both booleans,
+  nulls, integers above 2⁵³ and fractional and exponent forms. The seven
+  inputs reach 16 levels and range from 100,631 to 209,367 bytes.
+- For each tree seed compare identical bytes. The publisher checks each
+  SHA-256 against the generator. Take the geometric mean of the per-seed
+  median times for this row only. Dividing these means gives the geometric
+  mean of the seven paired ratios. Each tree has equal weight regardless
+  of size. Individual times and hashes are in the fresh and reuse CSVs.
+- The fresh comparison includes parser construction, parsing and destruction.
+  No caller padding is assumed. simdjson DOM uses `parse_unpadded` in the
+  matrix and `parse(data, size, true)` in a separate column. HOSQ copies
+  into a Document, yyjson uses flags zero. All readers validate UTF-8.
+- The separate reuse run compares HOSQ reset, assign and parse with a
+  reusable simdjson DOM parser including input copy. A prepared padded
+  string is timed separately with a reusable simdjson parser. Storage is
+  warmed before timing. These controls do not enter the matrix.
+- Serialized DOMs are checked against the input outside the timed loop,
+  including member order and decoded values. No later application access
+  is timed. HOSQ can defer materialization.
+
+Run from the repository root with the same compiler, standard library,
+optimization flags, generated inputs and seed count as the format run.
+Set `REPORT` to the output directory from `bench/report.py`, `SIMD` to the
+simdjson 5.0.2 singleheader directory, `YY` to yyjson 0.12.0's src directory,
+`TWITTER` to the pinned file, `BM` to the Google Benchmark 1.9.4 prefix,
+and `NJ` to the nlohmann/json 3.12.0 include directory.
+
+```sh
+W=$(mktemp -d)
+export HOSQ_BENCH_READ_DIR=${HOSQ_BENCH_READ_DIR:-"$PWD/build/read"}
+clang -O3 -DNDEBUG -c "$YY/yyjson.c" -o "$W/yy.o"
+clang++ -std=c++23 -O3 -DNDEBUG -c "$SIMD/simdjson.cpp" -o "$W/simd.o"
+clang++ -std=c++23 -O3 -DNDEBUG -DHOSQ_ENABLE_JSON_DOM_JIT=0 \
+  -DHOSQ_BENCH_READ_DIR=\"$HOSQ_BENCH_READ_DIR\" \
+  -Iinclude -Ibench -I"$BM/include" -I"$NJ" -I"$SIMD" -I"$YY" \
+  bench/json_dom/fresh.cc "$W/simd.o" "$W/yy.o" "$BM/lib/libbenchmark.a" \
+  -pthread -o "$W/fresh"
+python3 bench/json_dom/fresh.py "$W/fresh" "$TWITTER" "$REPORT/json-fresh.csv"
+python3 bench/json_dom/fresh.py "$W/fresh" "$TWITTER" "$REPORT/json-reuse.csv" --reuse
+python3 bench/publish_docs.py "$REPORT" --platform "your platform and compiler" --min-time=0.005s
+```
+
+The defaults use seven seeds and three repetitions with random interleaving.
+Pass `--seeds`, `--repetitions` and `--min-time` to both runs for other settings.
+The published Apple M3 Max build used Nix Clang 21.1.8 and
+`-mmacosx-version-min=26.0` throughout. The publisher also accepts a
+format report without either supplemental CSV and then omits this study.
+
+## Archived comparison from the repository root
 
 The measured tree was local dev bb92ffc with existing working changes.
 The Mac ran macOS 27.2.1 arm64. Nix Clang 23.1.5 selected apple-m3 for

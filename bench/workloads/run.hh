@@ -28,7 +28,10 @@ auto load(std::string_view name, std::string_view fmt,
   auto wire = read_fixture(fixture_path(root, fmt, name));
   if (seed) {
     std::mt19937 rng(*seed);
-    wire = encode_fixture<Writer>(shuffled(source, rng));
+    auto ordered = shuffled(source, rng);
+    if (fmt != "json" && name == "natural-earth")
+      normalize_land_numbers(ordered);
+    wire = encode_fixture<Writer>(ordered);
   }
   record_wire_context(name, wire);
   return std::make_shared<const DocumentInput>(

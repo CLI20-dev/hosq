@@ -3,6 +3,7 @@
 import argparse
 import csv
 import gzip
+import hashlib
 import io
 import json
 import math
@@ -13,6 +14,7 @@ from statistics import geometric_mean, median
 from html import escape
 from pathlib import Path
 
+from json_dom.irregular_tree import tree
 from report import (DOM_PEERS, DOM_TRUSTED, JSON_DOCUMENTS, REFERENCES, UNITS,
                     include_column, labels_for, supported)
 
@@ -36,11 +38,11 @@ PROFILES = {
     "long-escaped": "Each 4 KiB string contains a quote, backslash or newline every 77 bytes.",
     "long-unicode": "Each record contains about 4 KiB of multilingual library notices, assembled from complete passages.",
 }
-REAL_JSON = {
+GEOGRAPHIC = {
     "natural-earth": "Natural Earth land polygons with 60,636 coordinate pairs in 1,419 features.",
     "geonames": "GeoNames records for 12,415 cities with local and ASCII names, coordinates and population.",
 }
-CASES = {**SCHEMAS, **REAL_JSON, **PROFILES}
+CASES = {**SCHEMAS, **GEOGRAPHIC, **PROFILES}
 FORMATS = {"json": "JSON", "toml": "TOML", "yaml": "YAML", "msgpack": "MessagePack",
            "cbor": "CBOR", "bson": "BSON", "flexbuffers": "FlexBuffers"}
 NAMES = {"hosq": "HOSQ typed", "hosq-dom": "HOSQ DOM", "glaze": "Glaze typed",
@@ -60,8 +62,12 @@ REFERENCE_READ_TYPES = {"json": "nlohmann::json", "toml": "toml::table", "yaml":
                         "bson": "BsonView", "flexbuffers": "flexbuffers::Reference"}
 
 
-def formats_for(case):
-    return {"json": FORMATS["json"]} if case in REAL_JSON else FORMATS
+def reference_links(case):
+    return " · ".join(
+        f'<a href="{REPO}/blob/dev/bench/reference/{case}-{style}.json" '
+        f'data-reference="{case}-{style}.json" aria-label="{case} {style} JSON">{style.title()}</a>'
+        for style in ("pretty", "compact")
+    )
 
 
 def library_name(library):
@@ -124,6 +130,12 @@ def page(title, body, outline, case=None, op=None):
       <ul>{links}</ul>
     </nav></aside>
   </div>
+  <script>
+    if (location.protocol === "file:") {{
+      for (const a of document.querySelectorAll("a[data-reference]"))
+        a.href = "../../bench/reference/" + a.dataset.reference;
+    }}
+  </script>
 </body>
 </html>
 '''
@@ -160,21 +172,21 @@ def comparison(fmt, op, pair):
     return dict(source=subject, peer=peer, policy=policy)
 
 
-def overview(times):
+def overview(times, peers):
     rows = []
     for fmt, name in FORMATS.items():
         reference = "yyjson" if fmt == "json" else REFERENCES[fmt]
-        groups = [(list(CASES), name)]
-        if fmt == "json":
-            groups.insert(0, ([*SCHEMAS, *REAL_JSON], "JSON · P0"))
-        for cases, label in groups:
-            inputs = [c for c in cases if fmt in formats_for(c)]
+        groups = [([*SCHEMAS, *GEOGRAPHIC], f"{name} · P0"), (list(CASES), name)]
+        for inputs, label in groups:
             cells = []
             for pair in ("typed", "generic", "native"):
                 for op in ("read", "write"):
                     values = [times[f"{case}/{op}/{fmt}"] for case in inputs]
                     pair_info = comparison(fmt, op, pair)
                     source, peer = pair_info["source"], pair_info["peer"]
+                    if peers and (fmt, pair, op) == ("json", "native", "read"):
+                        values = [peers[c] for c in inputs]
+                        source = "hosq"
                     if peer not in values[0]:
                         cells.append("<td>—</td>")
                         continue
@@ -183,6 +195,11 @@ def overview(times):
             view = " *" if fmt in ("bson", "flexbuffers") else ""
             rows.append(f'<tr><th scope="row">{label}<small>{len(inputs)} cases</small></th>'
                         f'{"".join(cells)}<td>{library_name(reference)}{view}</td></tr>')
+            if peers and fmt == "json":
+                ratio = geometric_mean(peers[c]["simdjson"] / peers[c]["hosq"] for c in inputs)
+                rows.append(f'<tr><th scope="row">{label}<small>{len(inputs)} cases</small></th>'
+                            f'<td colspan="4">—</td><td>{ratio:.2f}×</td><td>—</td>'
+                            '<td><a href="#json-peers">simdjson</a></td></tr>')
     return "".join(rows)
 
 
@@ -309,12 +326,12 @@ def dom_utf8_study(times):
     preview = table("long-unicode", [row(f, "long-unicode", FORMATS[f]) for f in formats])
     details = []
     for fmt in formats:
-        rows = [row(fmt, case, case) for case in (*SCHEMAS, *PROFILES)]
+        rows = [row(fmt, case, case) for case in CASES]
         details.append(f'<details class="utf8-format"><summary>{FORMATS[fmt]} · {REFERENCES[fmt]} · all workloads</summary>'
                        f'{table("Workload", rows)}</details>')
     bson = times["long-unicode/read/bson"]
     return f'''<h2 id="dom-utf8">UTF-8 validation in DOM reads</h2>
-<p>The main table matches text checks by library. JSON (yyjson) and TOML (toml++) check both keys and values. The four columns below assume valid UTF-8. HOSQ still copies input, builds a fresh DOM and releases it. The table uses the off column for those comparisons. Times are median CPU µs per document. Above 1× favors HOSQ.</p>
+<p>The main table matches text checks by library. JSON and TOML (toml++) check both keys and values. The four columns below assume valid UTF-8. HOSQ still copies input, builds a fresh DOM and releases it. The table uses the off column for those comparisons. Times are median CPU µs per document. Above 1× favors HOSQ.</p>
 {preview}
 <p>MessagePack uses msgpack-cxx to unpack a tree. FlexBuffers uses FlatBuffers to verify the buffer and return a borrowed root. Turning off text validation still leaves HOSQ with the cost of owning the buffer and building nodes.</p>
 {"".join(details)}
@@ -325,7 +342,7 @@ def dom_utf8_study(times):
 def utf8_study(times):
     """Use the main CPU medians for both settings and the shared Glaze series."""
     formats = [f for f in FORMATS if supported(f, "hosq-trusted")]
-    cases = [*SCHEMAS, *PROFILES]
+    cases = list(CASES)
     results = {}
     for fmt in formats:
         for case in cases:
@@ -388,33 +405,135 @@ def writer_study(times):
 <p><strong>UTF-8 differs.</strong> The yyjson writer preserved the byte in plain strings but not in the quoted cases. We prepared its test DOM with invalid Unicode allowed for this probe only. toml++ escaped a malformed byte as <code>\u00FF</code>. The JSON and TOML library columns show default writer timings for context. Neither is a validation-matched comparison. <a href="../api.html#writer-utf8">Configure the writer →</a></p>'''
 
 
-def catalog(conditions, seeds, reps, min_time, rows, input_study):
+def json_dom_peers(report, seeds, reps):
+    """Only pair new DOM timings after checking the matrix's wire fingerprints."""
+    fresh = ("hosq", "yyjson", "simdjson", "simdjson-copy")
+    reuse = ("hosq-reuse", "simdjson-reuse", "simdjson-prepared")
+    cases = (*CASES, "twitter", "irregular-tree")
+    files = {"json-fresh.csv": fresh, "json-reuse.csv": reuse}
+    if not any((report / name).exists() for name in files):
+        return {}, ""
+    contexts = [json.loads((report / "raw" / f"json-{i}.json").read_text())["context"]
+                for i in range(seeds)]
+    inputs, samples = {}, {}
+    for name, libraries in files.items():
+        with (report / name).open() as stream:
+            seen = set()
+            for r in csv.DictReader(stream):
+                case, lib = r["case"], r["library"]
+                seed, rep = int(r["seed"]), int(r["repetition"])
+                key = (case, lib, seed, rep)
+                us = float(r["cpu_us"])
+                if key in seen or not 0 < us < math.inf or int(r["iterations"]) < 1:
+                    raise ValueError(f"Invalid JSON sample {key}")
+                seen.add(key)
+                wire = (r["wire_fingerprint"], r["input_bytes"], r["sha256"])
+                if inputs.setdefault((case, seed), wire) != wire:
+                    raise ValueError(f"JSON input changed for {key}")
+                if case in CASES:
+                    ctx = contexts[seed]
+                    if wire[:2] != (ctx[f"wire-{case}"], ctx[f"bytes-{case}"]):
+                        raise ValueError(f"Matrix input differs for {key}")
+                samples.setdefault((case, lib), {}).setdefault(wire[2], []).append(us)
+            if seen != {(c, lib, s, r) for c in cases for lib in libraries
+                        for s in range(seeds) for r in range(reps)}:
+                raise ValueError(f"Incomplete JSON comparison in {name}")
+    if len(samples["twitter", "hosq"]) != 1:
+        raise ValueError("Expected fixed bytes for twitter")
+    trees = []
+    for i in range(seeds):
+        data = tree(i)
+        sha = hashlib.sha256(data).hexdigest()
+        if inputs["irregular-tree", i][1:] != (str(len(data)), sha):
+            raise ValueError(f"Unexpected irregular tree for seed {i}")
+        trees.append((i, len(data), sha))
+    for name in files:
+        shutil.copyfile(report / name, SITE / "data" / name)
+
+    def aggregate(case, lib):
+        medians = (median(v) for v in samples[case, lib].values())
+        # Different-sized trees must contribute equally to each paired ratio.
+        return geometric_mean(medians) if case == "irregular-tree" else median(medians)
+
+    times = {case: {lib: aggregate(case, lib) for lib in (*fresh, *reuse)}
+             for case in cases}
+    with (SITE / "data/json-dom-medians.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(["case", *fresh, *reuse])
+        writer.writerows((case, *row.values()) for case, row in times.items())
+
+    def row(case):
+        values = times[case]
+        cells = "".join(f"<td>{us:,.5g}</td>" for us in values.values())
+        return f'<tr id="dom-{case}"><th scope="row">{case}</th>{cells}</tr>'
+
+    def group(label, names):
+        return (f'<tr><th colspan="8">{label}</th></tr>' + "".join(map(row, names)))
+
+    def tree_row(seed, size, sha):
+        h, yy, simd, copy = (median(samples["irregular-tree", lib][sha]) for lib in fresh)
+        return (f'<tr><th scope="row">{seed}</th><td>{size:,}</td>'
+                f'<td>{h:.2f}</td><td>{yy:.2f}</td><td>{simd:.2f}</td><td>{copy:.2f}</td>'
+                f'<td>{yy/h:.2f}×</td><td>{simd/h:.2f}×</td></tr>')
+
+    table = f'''<h2 id="json-peers">JSON DOM reads with simdjson and yyjson</h2>
+<p>CPU µs per document. Lower is faster. We show medians except for the tree, where we combine per-seed medians as explained below. Within each setup the readers run in the same process on identical bytes, in randomly interleaved repetitions. All validate UTF-8 and build the entire DOM. We check serialized values and member order outside timing. Deferred access costs are excluded.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="JSON DOM reads by parser and input setup">
+<table class="input-study json-peers"><thead><tr><th rowspan="2" scope="col">Workload</th>
+<th colspan="4" scope="colgroup">Fresh · caller supplies no padding</th>
+<th colspan="2" scope="colgroup">Reuse + copy</th><th scope="col">Prepared</th></tr>
+<tr><th scope="col">HOSQ</th><th scope="col">yyjson</th><th scope="col">simdjson<br>unpadded</th><th scope="col">simdjson<br>copy</th>
+<th scope="col">HOSQ</th><th scope="col">simdjson</th><th scope="col">simdjson</th></tr></thead><tbody>
+{group("Nested structures · JSON DOM only", ["irregular-tree"])}
+{group("Reference · excluded from averages", ["twitter"])}
+{group("Documents · P0", (*SCHEMAS, *GEOGRAPHIC))}
+{group("Controlled profiles", PROFILES)}
+</tbody></table></div>
+<details class="utf8-format"><summary>Irregular tree · fresh DOM by seed</summary>
+<p>The <a href="{REPO}/blob/dev/bench/json_dom/irregular_tree.py">generator</a> varies branch sizes, key names, scripts, escapes and numeric ranges. The inputs reach up to 16 levels. Each row shows medians over {reps} repetitions on identical bytes. Ratios above 1× favor HOSQ. The simdjson ratio uses the unpadded API.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Fresh irregular tree results by seed">
+<table class="input-study"><thead><tr><th scope="col">Seed</th><th scope="col">Bytes</th>
+<th scope="col">HOSQ µs</th><th scope="col">yyjson µs</th><th scope="col">simdjson<br>unpadded µs</th>
+<th scope="col">simdjson<br>copy µs</th><th scope="col">yyjson / HOSQ</th><th scope="col">simdjson / HOSQ</th></tr></thead>
+<tbody>{"".join(tree_row(*args) for args in trees)}</tbody></table></div></details>
+<p><strong>Fresh.</strong> Timings include construction, parsing and destruction. HOSQ copies into a padded Document with JIT off. yyjson 0.12.0 uses default flags. The matrix uses simdjson 5.0.2 DOM <code>parse_unpadded</code>. The adjacent copy column uses <code>parse(data, size, true)</code>. Both API choices are fixed across workloads.</p>
+<p><strong>Reuse + copy.</strong> HOSQ resets and assigns its Document. simdjson copies into a reusable parser. The last column times simdjson with a reusable parser and an already padded string. It excludes input preparation and does not enter the ratios.</p>
+<p>The 14 shuffled inputs match the format suite by seed, size and fingerprint. This additional run supplies both JSON columns of the DOM read matrix. Individual workload pages retain their original multi-format run. Twitter keeps the <a href="https://github.com/simdjson/simdjson/blob/d809a72c15b21f1bea31da08134e5c7f66abf836/jsonexamples/twitter.json">original bytes</a>. Its median covers {seeds * reps} repetitions.</p>
+<p>Full reference JSON · Tree (seed 0) {reference_links("irregular-tree")} · Twitter {reference_links("twitter")}</p>
+<p><strong>Irregular tree.</strong> Each of the {seeds} seeds generates a different document. The tree row uses the geometric mean of the per-seed medians, so its ratios equal the geometric means of ratios on matching inputs. It counts once in the 15-case JSON DOM read mean. The standard 14 and P0 exclude it.</p>
+<p class="matrix-note"><a href="data/json-dom-medians.csv" download>JSON times ↓</a> · <a href="data/json-fresh.csv" download>Fresh samples ↓</a> · <a href="data/json-reuse.csv" download>Reuse samples ↓</a> · <a href="{REPO}/blob/dev/bench/json_dom/README.md#matrix-comparison">Reproduce</a></p>'''
+    return times, table
+
+
+def catalog(conditions, seeds, reps, min_time, rows, input_study, peers, peer_table):
+    peer_download = '<a class="download" href="data/json-dom-medians.csv" download>JSON DOM times ↓</a>' if peers else ""
+    peer_link = '<a href="#json-peers">simdjson &amp; Twitter</a><a href="#dom-irregular-tree">Irregular tree</a>' if peers else ""
     times = {}
     for r in rows:
         if r["median_cpu_us"] != "N/A":
             key = f'{r["case"]}/{r["operation"].removesuffix("-fresh")}/{r["format"]}'
             times.setdefault(key, {})[r["library"]] = float(r["median_cpu_us"])
-    matrix = json.dumps(dict(formats=FORMATS, references=REFERENCES, names=NAMES, times=times,
+    matrix = json.dumps(dict(formats=FORMATS, references=REFERENCES, names=NAMES, times=times, peers=peers,
                              pairs={f"{op}/{pair}": {f: comparison(f, op, pair) for f in FORMATS}
                                     for op in ("read", "write")
                                     for pair in ("typed", "generic", "native", "internal")},
-                             groups=[list(SCHEMAS), list(REAL_JSON), list(PROFILES)]),
+                             groups=[list(SCHEMAS), list(GEOGRAPHIC), list(PROFILES)]),
                         separators=(",", ":")).replace("<", r"\u003c")
     entries = {}
     for case, desc in CASES.items():
         routes = "".join(f'<a aria-label="{op.title()} {case}" href="{case}-{op}.html">{op.title()}</a>'
                          for op in ("read", "write"))
-        entries[case] = (f'<li><div><strong>{case}</strong><span>{desc}</span></div>'
+        entries[case] = (f'<li><div><strong>{case}</strong><span>{desc}</span><small>JSON · {reference_links(case)}</small></div>'
                        f'<div class="case-links">{routes}</div></li>')
     body = f'''<header class="report-heading">
-<div><p class="eyebrow">Performance / {len(FORMATS)} formats · {len(CASES)} workloads</p>
+<div><p class="eyebrow">Performance / {len(FORMATS)} formats · {len(CASES)} standard workloads{" + seeded JSON tree and Twitter" if peers else ""}</p>
 <h1 id="formats">Format benchmarks</h1></div>
-<a class="download" href="data/summary.csv" download>Download medians ↓</a></header>
+<a class="download" href="data/summary.csv" download>Suite medians ↓</a>{peer_download}</header>
 <p class="conditions">{conditions} · Fresh documents and output buffers · JSON JIT off</p>
-<p><strong>Shuffled keys.</strong> The format tables use re-encoded inputs. JSON reads use compact bytes.
+<p><strong>Shuffled keys.</strong> The 14 standard workloads use re-encoded inputs. Their JSON reads use compact bytes.
 <a href="#json-inputs">Compare original files and shuffled JSON DOM reads →</a></p>
 <nav class="report-links" aria-label="Benchmark sections">
-<a href="#summary">Read &amp; write summary</a><a href="#cases">Workloads</a><a href="#method">Method</a><a href="#reproduce">Reproduce</a>
+{peer_link}<a href="#summary">Read &amp; write summary</a><a href="#cases">Workloads</a><a href="#method">Method</a><a href="#reproduce">Reproduce</a>
 <a href="#dom-utf8">DOM UTF-8</a><a href="#utf8">Typed UTF-8</a><a href="#writer-utf8">Writer UTF-8</a><a href="#lifecycle">Fresh vs reused DOM</a><a href="#json-dom">JSON DOM studies</a><a href="data/samples.csv.gz" download>Raw samples ↓</a></nav>
 <section id="overview" aria-label="Benchmark comparison" hidden>
 <form id="controls" autocomplete="off">
@@ -437,17 +556,19 @@ def catalog(conditions, seeds, reps, min_time, rows, input_study):
 <div class="table-scroll" role="region" aria-label="All workloads by format" tabindex="0">
 <table id="matrix" aria-describedby="interpret caveat"></table></div>
 <p class="matrix-note" id="caveat"></p>
-<p class="matrix-note">Ratios use the geometric mean of per-workload ratios, with equal weight for each workload in a group. Counts show lower medians. Colors describe the observed times. Small differences can vary across runs. A dash means no measurement.</p>
+<p class="matrix-note">Ratios use the geometric mean of per-workload ratios, with equal weight for each workload in a group. Wins count any lower time, including cells within 1%. Small differences can vary across runs. A dash means no measurement.</p>
+<p class="matrix-note">Start with Documents (P0). The seven controlled profiles share a 512-record schema. They isolate different costs and account for half of the standard 14, including three long-string cases.</p>
 </section>
 <script type="application/json" id="measurements">{matrix}</script>
 <script src="compare.js" defer></script>
+{peer_table}
 {input_study}
 {json_lifecycle_study()}
 {dom_utf8_study(times)}
 {utf8_study(times)}
 {writer_study(times)}
 <h2 id="summary">Read and write summary</h2>
-<p>Reads match the observed UTF-8 policy of each peer. Both Glaze write comparisons use trusted UTF-8. Format-library writes select trusted HOSQ output except for JSON and TOML, where validation differs. Each ratio is the geometric mean of competitor time divided by HOSQ time. Above 1× favors HOSQ. The JSON P0 subset contains the five document schemas and both geographic inputs. The full JSON row includes those seven plus the seven profiles.</p>
+<p>Reads match the observed UTF-8 policy of each peer. Both Glaze write comparisons use trusted UTF-8. Format-library writes select trusted HOSQ output except for JSON and TOML, where validation differs. Each ratio is the geometric mean of competitor time divided by HOSQ time. Above 1× favors HOSQ. In every format, P0 contains five document schemas and two geographic datasets. The standard row adds the seven profiles.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="Read and write ratios by format">
 <table class="summary-matrix">
 <thead><tr><th rowspan="2" scope="col">Format</th>
@@ -456,21 +577,22 @@ def catalog(conditions, seeds, reps, min_time, rows, input_study):
 <th colspan="2" scope="colgroup">DOM vs<br>library</th>
 <th rowspan="2" scope="col">Library</th></tr>
 <tr>{'<th scope="col">Read</th><th scope="col">Write</th>' * 3}</tr></thead>
-<tbody>{overview(times)}</tbody></table></div>
+<tbody>{overview(times, peers)}</tbody></table></div>
 <p class="matrix-note">* libbson and FlatBuffers read into borrowed views. BSON reads include the additional value check described under <a href="#dom-utf8">DOM UTF-8</a>. Compare their costs with a full DOM only when either representation meets your needs. Dashes indicate unavailable adapters.</p>
 <h2 id="cases">Document schemas</h2>
+<p>The Pretty and Compact links show the full JSON before key shuffling. These copies are for inspection only. The timed inputs come from the fixture generators.</p>
 <p>These five synthetic workloads vary the document shape, field names, value types and size. Compare implementations within a row of one workload. Each result page includes its schema, a fixture excerpt and the timed operations.</p>
 <ul class="bench-cases">{"".join(entries[c] for c in SCHEMAS)}</ul>
-<h2 id="real-json">Large JSON documents</h2>
-<p>These two JSON workloads use public geographic data. See the <a href="{REPO}/blob/dev/bench/README.md#large-json-documents">sources, licenses and transformations</a>.</p>
-<ul class="bench-cases">{"".join(entries[c] for c in REAL_JSON)}</ul>
+<h2 id="real-json">Geographic data</h2>
+<p>All seven formats use these two public datasets. Outside JSON, the Natural Earth generator encodes integral coordinates, bounds and zoom levels as floating-point values to match the schema. See the <a href="{REPO}/blob/dev/bench/README.md#large-json-documents">sources, licenses and transformations</a>.</p>
+<ul class="bench-cases">{"".join(entries[c] for c in GEOGRAPHIC)}</ul>
 <h2 id="types">Controlled record profiles</h2>
 <p>These seven microbenchmarks hold the schema fixed at 512 records and vary the values. Use them to isolate the cost of long strings, escaping or numeric arrays.</p>
 <ul class="bench-cases">{"".join(entries[c] for c in PROFILES)}</ul>
 <h2 id="method">Measurement method</h2>
 <p>Each seed shuffles object keys in the seven document workloads and record fields in the seven controlled profiles while preserving values and array order. The runner re-encodes these documents before timing, removing JSON indentation and line breaks. Readers for a given format share the same input bytes. Typed writers emit schema order. Correctness checks run outside timing.</p>
 <p>These are steady-state, in-memory CPU times for one document. Each iteration uses a fresh result or output buffer. File I/O, fixture generation and subsequent application queries are outside the timed loop. Google Benchmark interleaves repetitions. The comparison is specific to these inputs and adapters.</p>
-<p>For each distinct wire input we take the median CPU time across repetitions, then the median across those inputs. Each result page also shows the distribution of per-input medians. Glaze 9.1.0 supports typed BSON. Generic BSON and both FlexBuffers adapters are unavailable in that version. The JSON comparison includes nlohmann/json and yyjson 0.12.0.</p>
+<p>For the standard suite we take the median CPU time across repetitions on each distinct input, then the median across inputs. Each result page also shows the distribution of per-input medians. Glaze 9.1.0 supports typed BSON. Generic BSON and both FlexBuffers adapters are unavailable in that version. The JSON comparison includes nlohmann/json and yyjson 0.12.0.</p>
 <h3 id="tradeoffs">What each reader builds</h3>
 <p>Both typed readers start with the same bytes and destroy the result inside the timer. HOSQ copies input into a fresh <code>Document</code>. Its records expose <code>std::string_view</code> and <code>std::span</code>. Glaze reads the supplied input into records with <code>std::string</code> and <code>std::vector</code>. For <code>translation-map</code>, HOSQ builds a sequence of pairs and Glaze builds an ordered <code>std::map</code>. HOSQ DOM and Glaze generic build dynamic documents. The format libraries use their own representations. In particular, libbson and FlatBuffers validate borrowed bytes and return a view. A view can avoid building a tree. For writes, results depend on whether the adapter starts from records, a tree or a view. Open any workload for its exact contract.</p>
 <p>Each HOSQ read creates a fresh <code>Document&lt;T&gt;</code>. The timer includes copying the input, adding 64 zero bytes, parsing and destroying the document. The JSON DOM reader can use that padded storage directly. Later access to deferred values is outside timing. The DOM uses 16-byte nodes for containers, keys and scalar values. String bytes and spare capacity are additional. The JSON reader runs without JIT in this build. It preserves repeated members in order by default. Use <a href="../dom.html#node-capacity"><code>check_duplication</code></a> to reject duplicate keys. The default YAML, CBOR, MessagePack, BSON and FlexBuffers DOM readers also preserve repeated keys. TOML rejects redefinitions.</p>
@@ -593,7 +715,7 @@ def example(case):
             notes.append(f"The scores array shows the first 8 of {len(scores)} integers.")
     else:
         notes.append("The example contains the complete configuration.")
-    if case in REAL_JSON:
+    if case in GEOGRAPHIC:
         source = f'<a href="{REPO}/blob/dev/bench/read/json/{case}/input.json">Full JSON fixture</a>'
     else:
         generator = "workloads/fixtures.py" if case in SCHEMAS else f"cases/{case}.hh"
@@ -601,17 +723,17 @@ def example(case):
                   f'<a href="{REPO}/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · '
                   f'<a href="{REPO}/blob/dev/bench/inputs.sha256">SHA-256</a>')
     return f'''<h2 id="example">Document example</h2>
-<p>{"This workload runs only on JSON." if case in REAL_JSON else "The JSON fixture shows the document shape shared by all seven formats."} {" ".join(notes)}</p>
+<p>The JSON fixture shows the document shape shared by all seven formats. {" ".join(notes)}</p>
 <figure class="listing"><figcaption><span>{case}</span><span class="language">JSON</span></figcaption>
 <pre tabindex="0"><code class="language-json">{highlight_json(doc)}</code></pre></figure>
-<p>{source}</p>'''
+<p>Full reference JSON · {reference_links(case)}<br>{source}</p>'''
 
 
 def result(case, op, rows, conditions, sizes):
     values = {(r["format"], r["library"]): float(r["median_cpu_us"]) for r in rows
               if r["median_cpu_us"] != "N/A"}
     heading = op.title()
-    schema = case in SCHEMAS or case in REAL_JSON
+    schema = case in SCHEMAS or case in GEOGRAPHIC
     models = dict(READ_TYPES if op == "read" or schema else WRITE_TYPES)
     if schema:
         plain = "".join(part.title() for part in case.split("-"))
@@ -623,10 +745,14 @@ def result(case, op, rows, conditions, sizes):
         case_notes = "<p>Each dictionary key is a string. HOSQ stores key/value pairs in <code>hosq::MappingValue</code>, and the Glaze model uses <code>std::map&lt;std::string, std::string&gt;</code>. Read time includes constructing those containers.</p>"
     elif case == "station-window":
         case_notes = "<p>HOSQ exposes two integer spans and one double span. Glaze stores vectors. For CBOR, the Glaze writer exposes the same vector-backed data through a range that emits ordinary CBOR arrays.</p>"
-    if case in REAL_JSON and op == "read":
+    if case in GEOGRAPHIC and op == "read":
         case_notes = (f'<p><strong>yyjson + C++</strong> includes parsing, copying all fields into the same '
                       f'owning C++ model as Glaze typed and freeing both results. The yyjson column measures '
                       f'only the immutable DOM, including its release. <a href="{REPO}/blob/dev/bench/workloads/yyjson_typed.hh">Extraction code</a></p>')
+    if case == "natural-earth":
+        case_notes += ("<p>Outside JSON, whole-number coordinates, bounds and zoom levels are "
+                       "encoded as floating-point values. The Glaze CBOR writer uses ordinary "
+                       "arrays for coordinates and bounding boxes.</p>")
     models["hosq-dom-trusted"] = models["hosq-dom"]
     models["hosq-trusted"] = models["hosq"]
     models["hosq-dom-write-trusted"] = models["hosq-dom"]
@@ -637,14 +763,14 @@ def result(case, op, rows, conditions, sizes):
     for label in labels:
         name = NAMES[label]
         model = models.get(label)
-        if op == "write" and (not schema or case == "station-window") and label == "glaze":
+        if op == "write" and (not schema or case in ("station-window", "natural-earth")) and label == "glaze":
             name += "<small>type by format</small>"
         elif model:
             name += f"<small><code>{model}</code></small>"
         headers.append(f'<th scope="col">{name}</th>')
     peer = "write" if op == "read" else "read"
     table = []
-    for fmt, name in formats_for(case).items():
+    for fmt, name in FORMATS.items():
         fastest = min(value for (key, lib), value in values.items() if key == fmt and lib not in CONTROLS)
         precision = time_precision(values, fmt)
         cells = []
@@ -660,10 +786,12 @@ def result(case, op, rows, conditions, sizes):
             library = f'<small>{library_name(lib)}</small>' if label == "reference" else ""
             if (op == "read" or schema) and label == "reference":
                 library += f'<small><code>{REFERENCE_READ_TYPES[fmt]}</code></small>'
-            elif op == "write" and (not schema or case == "station-window") and label == "glaze":
+            elif op == "write" and (not schema or case in ("station-window", "natural-earth")) and label == "glaze":
                 model = models["glaze"]
                 if fmt == "cbor":
-                    model = "StationColumns&lt;OrdinaryCborArray&gt;" if schema else "OrdinaryCborDoc"
+                    model = {"station-window": "StationColumns&lt;OrdinaryCborArray&gt;",
+                             "natural-earth": "LandCollection&lt;OrdinaryCborArray&lt;double&gt;&gt;"
+                             }.get(case, "OrdinaryCborDoc")
                 library = f'<small><code>{model}</code></small>'
             cells.append(f'<td>{timing}{library}</td>')
         table.append(f'<tr><th scope="row">{name}<small>{sizes[fmt, case]:,} B</small></th>{"".join(cells)}</tr>')
@@ -673,9 +801,6 @@ def result(case, op, rows, conditions, sizes):
     if schema and op == "write":
         note = ("The typed writers start from populated C++ models. The DOM writers serialize a prepared native document. "
                 "libbson and FlatBuffers traverse a verified view to rebuild a fresh output. Each timing includes output allocation and release.")
-    if case in REAL_JSON:
-        note = ("Reads include building and releasing a fresh typed model or DOM." if op == "read" else
-                "Writes serialize a prepared typed model or DOM and include output allocation and release.")
     routes = " ".join(f'<a href="{c}-{op}.html">{c}</a>' for c in CASES if c != case)
     basename = f"{case}-{op}"
     layout_note = ('The <a href="index.html#writer-utf8">Glaze comparisons</a> use HOSQ UTF-8 off. '
@@ -685,11 +810,10 @@ def result(case, op, rows, conditions, sizes):
         layout_note = ("The JSON input is compact with shuffled keys. "
                        "HOSQ returns string views and read-only spans backed by the document. "
                        "Glaze returns strings and vectors.")
-        if case not in REAL_JSON:
-            layout_note += (' <a href="index.html?pair=typed&amp;op=read#formats">Matched typed reads</a> '
-                            'use HOSQ typed for JSON and HOSQ typed · UTF-8 off for the other five Glaze formats. '
-                            'All HOSQ reads include the input copy and result destruction. The <a href="index.html#dom-utf8">DOM UTF-8 comparison</a> uses UTF-8 off for YAML, MessagePack, CBOR and FlexBuffers, and libbson + UTF-8 for BSON. Glaze generic follows the typed policy where supported. Bold marks the lowest default time. '
-                            '<a href="index.html#utf8">Validation policy</a>')
+        layout_note += (' <a href="index.html?pair=typed&amp;op=read#formats">Matched typed reads</a> '
+                        'use HOSQ typed for JSON and HOSQ typed · UTF-8 off for the other five Glaze formats. '
+                        'All HOSQ reads include the input copy and result destruction. The <a href="index.html#dom-utf8">DOM UTF-8 comparison</a> uses UTF-8 off for YAML, MessagePack, CBOR and FlexBuffers, and libbson + UTF-8 for BSON. Glaze generic follows the typed policy where supported. Bold marks the lowest default time. '
+                        '<a href="index.html#utf8">Validation policy</a>')
         if case in JSON_DOCUMENTS:
             layout_note += ' <a href="index.html#json-inputs">Compare the original file.</a>'
     body = f'''<nav class="case-links" aria-label="Benchmark navigation"><a href="index.html?op={op}#formats">All results</a><a href="{case}-{peer}.html">{peer.title()} this profile</a></nav>
@@ -709,7 +833,7 @@ def result(case, op, rows, conditions, sizes):
 {chart(values, labels)}</figure>
 <h2 id="distribution">Variation across inputs</h2>
 <details><summary>Show the {op} histogram</summary>
-<figure class="distribution"><img loading="lazy" src="plots/{basename}.png" width="1260" height="{420 if case in REAL_JSON else 1400}" alt="Histograms by format. The horizontal axis gives CPU time and the vertical axis counts distinct inputs at each time."></figure></details>
+<figure class="distribution"><img loading="lazy" src="plots/{basename}.png" width="1260" height="1400" alt="Histograms by format. The horizontal axis gives CPU time and the vertical axis counts distinct inputs at each time."></figure></details>
 {example(case)}
 {yyjson_timing(op, schema)}
 <h2 id="profiles">More {op} benchmarks</h2>
@@ -762,7 +886,7 @@ def main():
         rows = list(reader)
         fields = reader.fieldnames
     expected = {(fmt, case, f"{op}-fresh", REFERENCES[fmt] if lib == "reference" else lib)
-                for case in CASES for fmt in formats_for(case) for op in ("read", "write")
+                for case in CASES for fmt in FORMATS for op in ("read", "write")
                 for lib in labels_for(case, f"{op}-fresh") if include_column(fmt, lib)}
     keys = {(r["format"], r["case"], r["operation"], r["library"]) for r in rows}
     if keys != expected or len(keys) != len(rows) or set(CASES) != {p.parent.name for p in (INPUTS / "json").glob("*/input.json")}:
@@ -777,8 +901,7 @@ def main():
     for fmt in FORMATS:
         context = json.loads((raw / f"{fmt}-0.json").read_text())["context"]
         for case in CASES:
-            if fmt in formats_for(case):
-                sizes[fmt, case] = int(context[f"bytes-{case}"])
+            sizes[fmt, case] = int(context[f"bytes-{case}"])
     first = json.loads((raw / "json-0.json").read_text())
     date = first["context"]["date"][:10]
     reps = first["benchmarks"][0]["repetitions"]
@@ -802,7 +925,9 @@ def main():
                 writer.writerows(part)
             (SITE / f"{name}.html").write_text(result(case, op, part, conditions, sizes))
     study = json_input_study(raw, seeds, reps)
-    (SITE / "index.html").write_text(catalog(conditions, seeds, reps, escape(args.min_time), rows, study))
+    peers, table = json_dom_peers(args.report, seeds, reps)
+    (SITE / "index.html").write_text(catalog(conditions, seeds, reps, escape(args.min_time),
+                                            rows, study, peers, table))
 
 
 if __name__ == "__main__":

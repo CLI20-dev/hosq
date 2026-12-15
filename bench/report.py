@@ -57,10 +57,9 @@ def compare_json_inputs(args):
 
 
 def labels_for(case, mode):
-    if case in ("natural-earth", "geonames") and mode == "read-fresh":
-        return (*LABELS, "yyjson-typed")
     if mode == "read-fresh":
-        return (*LABELS, "hosq-trusted", "hosq-dom-trusted", "libbson-utf8")
+        typed = ("yyjson-typed",) if case in ("natural-earth", "geonames") else ()
+        return (*LABELS, *typed, "hosq-trusted", "hosq-dom-trusted", "libbson-utf8")
     return (*LABELS, "hosq-write-trusted", "hosq-dom-write-trusted")
 
 
