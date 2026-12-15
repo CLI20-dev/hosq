@@ -66,32 +66,47 @@ def prepare(root, profiles, workloads):
 
 
 def verify_text_profiles(root):
-    def names(case):
+    def records(case):
         data = json.loads((root / "json" / case / "input.json").read_bytes())
         values = [row["name"] for row in data["records"]]
         # A record number alone must not make repeated text appear unique.
         if len(values) != 512 or len({re.sub(r"[0-9]+", "", s) for s in values}) != 512:
             raise ValueError(f"{case} needs 512 distinct bodies even without digits")
-        return values
+        return data["records"]
 
-    escapes = set('"\\\b\f\n\r\t')
-    dense = names("escaped-text")
-    runs = ["".join(c for c in text if c in escapes) for text in dense]
-    if len(set(runs)) != len(dense) or set("".join(runs)) != escapes:
-        raise ValueError("Expected varied sequences of all seven JSON escape characters")
-    for text, run in zip(dense, runs):
-        if not text.isascii() or len(run) * 4 < len(text):
-            raise ValueError("Expected dense JSON escapes in ASCII text")
+    escapes = set('"\\\n\t')
+    runs = set()
+    for row in records("escaped-text"):
+        text = row["name"]
+        manifest = json.loads(text)
+        files = manifest["files"]
+        if (not manifest["project"] or not 4 <= len(files) <= 7
+                or len(set(files)) != len(files)
+                or not all(re.fullmatch(r"C:\\src\\(?:[a-z0-9]+\\){1,4}[\w.]+", path)
+                           for path in files)):
+            raise ValueError("Expected a JSON manifest with distinct Windows paths")
+        run = "".join(c for c in text if c in escapes)
+        if not text.isascii() or set(run) != escapes or len(run) * 4 < len(text) or run in runs:
+            raise ValueError("Expected distinct, escape-dense ASCII manifests")
+        runs.add(run)
 
-    for plain, sparse in zip(names("long-ascii"), names("long-escaped")):
+    entry = re.compile(
+        r'(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d+ - - '
+        r'\[\d\d/Oct/2025:\d\d:\d\d:\d\d \+0000\] '
+        r'"(?:GET|HEAD) /[^ "\n]* HTTP/1\.1" (?:200|301|304|404) (?:\d+|-)\n'
+    )
+    for left, right in zip(records("long-ascii"), records("long-escaped")):
+        plain, log = left.pop("name"), right.pop("name")
+        if left != right:
+            raise ValueError("Non-text fields must match across the log profiles")
         if (len(plain) != 4096 or not plain.isprintable() or not plain.isascii()
                 or escapes.intersection(plain)):
             raise ValueError("Expected 4 KiB of plain printable ASCII")
-        if len(sparse) != len(plain) or any(
-            b not in '"\\\n' if i % 77 == 1 else a != b
-            for i, (a, b) in enumerate(zip(plain, sparse))
-        ):
-            raise ValueError("Expected long-ascii with one escape every 77 bytes")
+        if not all(entry.fullmatch(line) for line in log.splitlines(keepends=True)):
+            raise ValueError("Expected complete Common Log Format entries")
+        control = log.replace('] "', '] [').replace('HTTP/1.1"', 'HTTP/1.1]').replace('\n', ' ')
+        if control != plain:
+            raise ValueError("Paired logs must differ only in request delimiters and newlines")
 
 
 def verify(root):
