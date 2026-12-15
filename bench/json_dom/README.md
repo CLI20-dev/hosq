@@ -76,6 +76,26 @@ The published Apple M3 Max build used Nix Clang 21.1.8 and
 `-mmacosx-version-min=26.0` throughout. The publisher also accepts a
 format report without either supplemental CSV and then omits this study.
 
+### Linux x86-64 companion page
+
+Repeat the three build commands with `-march=x86-64` on Linux. Use the
+same compiler and C++ standard library for Google Benchmark 1.9.4
+and the harness. Run both fresh.py commands into a separate directory
+(`X86_REPORT`). Keep the primary format report and its two ARM64 CSVs intact.
+For the December 15 run, the Linux executable used libc++ and the
+Haswell backend of simdjson. Publish from the primary checkout with
+
+```sh
+python3 bench/publish_docs.py "$REPORT" --min-time=0.005s \
+  --platform 'Apple M3 Max · macOS 27.2.1 · Nix Clang 21.1.8 · C++23 -O3' \
+  --x86-report "$X86_REPORT" \
+  --x86-platform 'Intel Core i9-9880H · Nix Clang 21.1.8 · C++23 -O3 -DNDEBUG -march=x86-64 · 2026-12-15'
+```
+
+The companion table covers JSON DOM reads only. It requires the same
+seed and repetition coverage, input sizes, wire fingerprints and SHA-256
+digests. It does not contribute to the primary format matrix.
+
 ## Archived comparison from the repository root
 
 The measured tree was local dev bb92ffc with existing working changes.

@@ -391,7 +391,7 @@ def writer_study(times):
 <p><strong>UTF-8 differs.</strong> The yyjson writer preserved the byte in plain strings but not in the quoted cases. We prepared its test DOM with invalid Unicode allowed for this probe only. toml++ escaped a malformed byte as <code>\u00FF</code>. The JSON and TOML library columns show default writer timings for context. Neither is a validation-matched comparison. <a href="../api.html#writer-utf8">Configure the writer →</a></p>'''
 
 
-def json_dom_peers(report, seeds, reps):
+def json_dom_peers(report, seeds, reps, *, x86_report=None, navigation=""):
     """Only pair new DOM timings after checking the matrix's wire fingerprints."""
     fresh = ("hosq", "yyjson", "simdjson", "simdjson-copy")
     reuse = ("hosq-reuse", "simdjson-reuse", "simdjson-prepared")
@@ -402,12 +402,22 @@ def json_dom_peers(report, seeds, reps):
     contexts = [json.loads((report / "raw" / f"json-{i}.json").read_text())["context"]
                 for i in range(seeds)]
     inputs, samples = {}, {}
+    prefix = "x86-64-" if x86_report else ""
+    source = x86_report or report
+    if x86_report:
+        with (report / "json-fresh.csv").open() as stream:
+            for r in csv.DictReader(stream):
+                if r["simd_backend"] != "arm64":
+                    raise ValueError("Expected ARM64 primary measurements")
+                inputs[r["case"], int(r["seed"])] = (r["wire_fingerprint"], r["input_bytes"], r["sha256"])
     for name, libraries in files.items():
-        with (report / name).open() as stream:
+        with (source / name).open() as stream:
             seen = set()
             for r in csv.DictReader(stream):
                 case, lib = r["case"], r["library"]
                 seed, rep = int(r["seed"]), int(r["repetition"])
+                if x86_report and r["simd_backend"] != "haswell":
+                    raise ValueError("Expected the Haswell simdjson backend")
                 key = (case, lib, seed, rep)
                 us = float(r["cpu_us"])
                 if key in seen or not 0 < us < math.inf or int(r["iterations"]) < 1:
@@ -434,7 +444,7 @@ def json_dom_peers(report, seeds, reps):
             raise ValueError(f"Unexpected irregular tree for seed {i}")
         trees.append((i, len(data), sha))
     for name in files:
-        shutil.copyfile(report / name, SITE / "data" / name)
+        shutil.copyfile(source / name, SITE / "data" / (prefix + name))
 
     def aggregate(case, lib):
         medians = (median(v) for v in samples[case, lib].values())
@@ -443,7 +453,7 @@ def json_dom_peers(report, seeds, reps):
 
     times = {case: {lib: aggregate(case, lib) for lib in (*fresh, *reuse)}
              for case in cases}
-    with (SITE / "data/json-dom-medians.csv").open("w", newline="") as stream:
+    with (SITE / "data" / f"{prefix}json-dom-medians.csv").open("w", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(["case", *fresh, *reuse])
         writer.writerows((case, *row.values()) for case, row in times.items())
@@ -463,7 +473,7 @@ def json_dom_peers(report, seeds, reps):
                 f'<td>{yy/h:.2f}×</td><td>{simd/h:.2f}×</td></tr>')
 
     table = f'''<h2 id="json-peers">JSON DOM reads with simdjson and yyjson</h2>
-<p>CPU µs per document. Lower is faster. We show medians except for the tree, where we combine per-seed medians as explained below. Within each setup the readers run in the same process on identical bytes, in randomly interleaved repetitions. All validate UTF-8 and build the entire DOM. We check serialized values and member order outside timing. Deferred access costs are excluded.</p>
+{navigation}<p>CPU µs per document. Lower is faster. We show medians except for the tree, where we combine per-seed medians as explained below. Within each setup the readers run in the same process on identical bytes, in randomly interleaved repetitions. All validate UTF-8 and build the entire DOM. We check serialized values and member order outside timing. Deferred access costs are excluded.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="JSON DOM reads by parser and input setup">
 <table class="input-study json-peers"><thead><tr><th rowspan="2" scope="col">Workload</th>
 <th colspan="4" scope="colgroup">Fresh · caller supplies no padding</th>
@@ -482,16 +492,16 @@ def json_dom_peers(report, seeds, reps):
 <th scope="col">HOSQ µs</th><th scope="col">yyjson µs</th><th scope="col">simdjson<br>unpadded µs</th>
 <th scope="col">simdjson<br>copy µs</th><th scope="col">yyjson / HOSQ</th><th scope="col">simdjson / HOSQ</th></tr></thead>
 <tbody>{"".join(tree_row(*args) for args in trees)}</tbody></table></div></details>
-<p><strong>Fresh.</strong> Timings include construction, parsing and destruction. HOSQ copies into a padded Document with JIT off. yyjson 0.12.0 uses default flags. The matrix uses simdjson 5.0.2 DOM <code>parse_unpadded</code>. The adjacent copy column uses <code>parse(data, size, true)</code>. Both API choices are fixed across workloads.</p>
+<p><strong>Fresh.</strong> Timings include construction, parsing and destruction. HOSQ copies into a padded Document with JIT off. yyjson 0.12.0 uses default flags. The unpadded column uses simdjson 5.0.2 DOM <code>parse_unpadded</code>. The adjacent copy column uses <code>parse(data, size, true)</code>. Both API choices are fixed across workloads.</p>
 <p><strong>Reuse + copy.</strong> HOSQ resets and assigns its Document. simdjson copies into a reusable parser. The last column times simdjson with a reusable parser and an already padded string. It excludes input preparation and does not enter the ratios.</p>
-<p>The 14 shuffled inputs match the format suite by seed, size and fingerprint. This additional run supplies both JSON columns of the DOM read matrix. Individual workload pages retain their original multi-format run. Twitter keeps the <a href="https://github.com/simdjson/simdjson/blob/d809a72c15b21f1bea31da08134e5c7f66abf836/jsonexamples/twitter.json">original bytes</a>. Its median covers {seeds * reps} repetitions.</p>
+<p>The 14 shuffled inputs match the format suite by seed, size and fingerprint. Only the primary run supplies the two JSON DOM read columns in the main matrix. Individual workload pages retain their original multi-format run. Twitter keeps the <a href="https://github.com/simdjson/simdjson/blob/d809a72c15b21f1bea31da08134e5c7f66abf836/jsonexamples/twitter.json">original bytes</a>. Its median covers {seeds * reps} repetitions.</p>
 <p>Full reference JSON · Tree (seed 0) {reference_links("irregular-tree")} · Twitter {reference_links("twitter")}</p>
 <p><strong>Irregular tree.</strong> Each of the {seeds} seeds generates a different document with plain ASCII keys and strings. The tree row uses the geometric mean of the per-seed medians, so its ratios equal the geometric means of ratios on matching inputs. It counts once in the 15-case JSON DOM read mean. The standard 14 and P0 exclude it.</p>
-<p class="matrix-note"><a href="data/json-dom-medians.csv" download>JSON times ↓</a> · <a href="data/json-fresh.csv" download>Fresh samples ↓</a> · <a href="data/json-reuse.csv" download>Reuse samples ↓</a> · <a href="{REPO}/blob/dev/bench/json_dom/README.md#matrix-comparison">Reproduce</a></p>'''
+<p class="matrix-note"><a href="data/{prefix}json-dom-medians.csv" download>JSON times ↓</a> · <a href="data/{prefix}json-fresh.csv" download>Fresh samples ↓</a> · <a href="data/{prefix}json-reuse.csv" download>Reuse samples ↓</a> · <a href="{REPO}/blob/dev/bench/json_dom/README.md#matrix-comparison">Reproduce</a></p>'''
     return times, table
 
 
-def catalog(conditions, seeds, reps, min_time, rows, input_study, peers, peer_table):
+def catalog(conditions, seeds, reps, min_time, rows, input_study, peers, peer_table, *, dual=False):
     peer_download = '<a class="download" href="data/json-dom-medians.csv" download>JSON DOM times ↓</a>' if peers else ""
     peer_link = '<a href="#json-peers">simdjson &amp; Twitter</a><a href="#dom-irregular-tree">Irregular tree</a>' if peers else ""
     times = {}
@@ -499,6 +509,10 @@ def catalog(conditions, seeds, reps, min_time, rows, input_study, peers, peer_ta
         if r["median_cpu_us"] != "N/A":
             key = f'{r["case"]}/{r["operation"].removesuffix("-fresh")}/{r["format"]}'
             times.setdefault(key, {})[r["library"]] = float(r["median_cpu_us"])
+    if dual:
+        peer_link = ('<a href="#json-peers">JSON DOM · ARM64</a>'
+                     '<a href="linux-x86-64.html">JSON DOM · x86-64</a>'
+                     '<a href="#dom-irregular-tree">Irregular tree</a>')
     matrix = json.dumps(dict(formats=FORMATS, references=REFERENCES, names=NAMES, times=times, peers=peers,
                              pairs={f"{op}/{pair}": {f: comparison(f, op, pair) for f in FORMATS}
                                     for op in ("read", "write")
@@ -603,7 +617,9 @@ def catalog(conditions, seeds, reps, min_time, rows, input_study, peers, peer_ta
 <li><a href="{REPO}/tree/dev/bench/compile_time">Compile-time measurements</a> for schema decoding.</li>
 <li><a href="{REPO}/tree/dev/bench/performance">Local benchmarks</a> for revision comparisons.</li>
 <li>Earlier results from <a href="{REPO}/blob/dev/docs/benchmarks/format-comparison-2026-12-07.md">the seven-format comparison</a> (<a href="format-comparison-2026-12-07.csv">CSV</a>) and <a href="{REPO}/blob/dev/docs/benchmarks/fast-reader-2026-11-30.md">the JSON reader study</a>.</li></ul>'''
-    return page("Format benchmarks", body, [("formats", "Overview"), ("json-inputs", "JSON layouts"),
+    return page("Format benchmarks", body, [("formats", "Overview"),
+                *([("json-peers", "JSON DOM reads")] if peers else []),
+                ("json-inputs", "JSON layouts"), ("summary", "Read and write summary"),
                 ("dom-utf8", "DOM UTF-8"), ("utf8", "Typed UTF-8"), ("writer-utf8", "Writer UTF-8"), ("cases", "Workloads"),
                 ("method", "Method"), ("json-dom", "JSON DOM studies"),
                 ("reproduce", "Reproduce"), ("other", "Other benchmarks")])
@@ -886,8 +902,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
     parser.add_argument("--platform", required=True)
+    parser.add_argument("--x86-report", type=Path, help="Matched Linux JSON DOM samples for the ARM64 report")
     parser.add_argument("--min-time", required=True)
+    parser.add_argument("--x86-platform", help="Linux hardware, compiler flags and measurement date")
     args = parser.parse_args()
+    if bool(args.x86_report) != bool(args.x86_platform):
+        parser.error("--x86-report and --x86-platform must be supplied together")
     with (args.report / "summary.csv").open() as stream:
         reader = csv.DictReader(stream)
         rows = list(reader)
@@ -932,9 +952,28 @@ def main():
                 writer.writerows(part)
             (SITE / f"{name}.html").write_text(result(case, op, part, conditions, sizes))
     study = json_input_study(raw, seeds, reps)
-    peers, table = json_dom_peers(args.report, seeds, reps)
-    (SITE / "index.html").write_text(catalog(conditions, seeds, reps, escape(args.min_time),
-                                            rows, study, peers, table))
+    nav = '<nav class="report-links" aria-label="JSON DOM read platform">'
+    arm = nav + '<strong>ARM64 · macOS</strong><a href="linux-x86-64.html">x86-64 · Linux →</a></nav>'
+    peers, table = json_dom_peers(args.report, seeds, reps, navigation=arm if args.x86_report else "")
+    if args.x86_report:
+        if not peers:
+            raise ValueError("Missing primary JSON DOM measurements")
+        times, linux = json_dom_peers(args.report, seeds, reps, x86_report=args.x86_report)
+        def score(lib):
+            ratios = [times[c][lib] / times[c]["hosq"] for c in CASES]
+            return f"{geometric_mean(ratios):.2f}×"
+        body = f'''<p class="eyebrow">JSON DOM reads · 16 workloads</p>
+<h1>Linux x86-64</h1>
+{nav}<a href="index.html#json-peers">← ARM64 · macOS</a><strong>x86-64 · Linux</strong></nav>
+<p class="conditions">{escape(args.x86_platform)} · simdjson Haswell · {seeds} seeds × {reps} repetitions</p>
+<p><strong>Fresh · {len(CASES)} standard workloads.</strong> Geometric mean of competitor time divided by HOSQ time
+is {score("yyjson")} for yyjson and {score("simdjson")} for unpadded simdjson. Twitter and the irregular tree are shown separately.</p>
+<p>Only JSON DOM reads were measured on Linux. The <a href="index.html">seven-format matrix</a> and workload pages use the Mac run. The publisher requires identical SHA-256 digests for every workload and seed across both machines.</p>
+{linux}'''
+        (SITE / "linux-x86-64.html").write_text(page("Linux x86-64", body, [("json-peers", "JSON DOM reads")]))
+    index = catalog(conditions, seeds, reps, escape(args.min_time), rows, study, peers, table,
+                    dual=bool(args.x86_report))
+    (SITE / "index.html").write_text(index)
 
 
 if __name__ == "__main__":
