@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 from statistics import geometric_mean, median
 
+from irregular_tree import DEFAULT_SEEDS, tree
 from weakness import cases
 
 P0 = [
@@ -47,7 +48,7 @@ def equal(a, b):
     if isinstance(a, dict):
         return (
             isinstance(b, dict)
-            and a.keys() == b.keys()
+            and list(a) == list(b)
             and all(equal(v, b[k]) for k, v in a.items())
         )
     if isinstance(a, list):
@@ -110,6 +111,15 @@ def main(binary, twitter, weakness_only=False):
         print(name, measure(binary, name, raw, writer, "weakness"), file=sys.stderr)
 
 
+def measure_trees(binary, writer):
+    rows = [
+        measure(binary, f"irregular-tree-{seed}", tree(seed), writer, "tree")
+        for seed in range(DEFAULT_SEEDS)
+    ]
+    # Varying sizes, equal weight per input in every pairwise ratio.
+    return {name: geometric_mean(row[name] for row in rows) for name in rows[0]}
+
+
 def standard_cases(binary, data, compact, writer):
     times = {}
     for group, names in (
@@ -125,10 +135,13 @@ def standard_cases(binary, data, compact, writer):
             )
             times[name] = measure(binary, name, raw, writer, group)
             print(name, times[name], file=sys.stderr)
+    times["irregular-tree"] = measure_trees(binary, writer)
+    print("irregular-tree", times["irregular-tree"], file=sys.stderr)
     ascii_control = re.sub(rb"[\x80-\xff]", b"x", compact)
     for name, raw in (("compact", compact), ("ascii", ascii_control)):
         print(name, measure(binary, name, raw, writer, "diagnostic"), file=sys.stderr)
-    for names in (P0, ["twitter"], P0 + PROFILES):
+    standard = P0 + PROFILES
+    for names in (P0, ["twitter"], standard, standard + ["irregular-tree"]):
         for variant in sorted(times["twitter"]):
             ratio = geometric_mean(
                 times[n]["yyjson"] / times[n][variant] for n in names

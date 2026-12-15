@@ -68,7 +68,7 @@
     }
   ]
 }</code></pre></figure>
-<p><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/long-unicode.hh">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/inputs.sha256">SHA-256</a></p>
+<p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/long-unicode-pretty.json" data-reference="long-unicode-pretty.json" aria-label="long-unicode pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/long-unicode-compact.json" data-reference="long-unicode-compact.json" aria-label="long-unicode compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/long-unicode.hh">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/inputs.sha256">SHA-256</a></p>
 <p>yyjson starts with a prepared immutable <code>yyjson_doc</code>. Each timed iteration serializes it with <code>yyjson_write</code> and frees the output buffer.</p>
 <h2 id="profiles">More write benchmarks</h2>
 <nav class="case-links" aria-label="Other write profiles"><a href="service-config-write.html">service-config</a> <a href="station-window-write.html">station-window</a> <a href="order-ledger-write.html">order-ledger</a> <a href="translation-map-write.html">translation-map</a> <a href="route-network-write.html">route-network</a> <a href="natural-earth-write.html">natural-earth</a> <a href="geonames-write.html">geonames</a> <a href="mixed-types-write.html">mixed-types</a> <a href="sparse-short-write.html">sparse-short</a> <a href="long-mixed64-write.html">long-mixed64</a> <a href="escaped-text-write.html">escaped-text</a> <a href="long-ascii-write.html">long-ascii</a> <a href="long-escaped-write.html">long-escaped</a></nav>
@@ -81,5 +81,11 @@
 <li><a href="#profiles">More profiles</a></li></ul>
     </nav></aside>
   </div>
+  <script>
+    if (location.protocol === "file:") {
+      for (const a of document.querySelectorAll("a[data-reference]"))
+        a.href = "../../bench/reference/" + a.dataset.reference;
+    }
+  </script>
 </body>
 </html>

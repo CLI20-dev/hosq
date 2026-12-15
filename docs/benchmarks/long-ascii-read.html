@@ -68,7 +68,7 @@
     }
   ]
 }</code></pre></figure>
-<p><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/long-ascii.hh">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/inputs.sha256">SHA-256</a></p>
+<p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/long-ascii-pretty.json" data-reference="long-ascii-pretty.json" aria-label="long-ascii pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/long-ascii-compact.json" data-reference="long-ascii-compact.json" aria-label="long-ascii compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/long-ascii.hh">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/inputs.sha256">SHA-256</a></p>
 <h3>What the yyjson read measures</h3>
 <p>Each iteration calls <code>yyjson_read</code> with flags set to zero and frees the resulting <code>yyjson_doc</code>.
 The parser copies the input, decodes strings and numbers, and builds an immutable DOM in a contiguous array of 16-byte values.
@@ -86,5 +86,11 @@ HOSQ typed and Glaze typed populate C++ record fields during parsing. HOSQ DOM b
 <li><a href="#profiles">More profiles</a></li></ul>
     </nav></aside>
   </div>
+  <script>
+    if (location.protocol === "file:") {
+      for (const a of document.querySelectorAll("a[data-reference]"))
+        a.href = "../../bench/reference/" + a.dataset.reference;
+    }
+  </script>
 </body>
 </html>

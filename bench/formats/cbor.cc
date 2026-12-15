@@ -52,6 +52,30 @@ struct CborGlaze<StationWindow> : GlazeModel<glz::CBOR, StationWindow> {
   }
 };
 
+// As for StationWindow, expose ordinary arrays instead of RFC 8746 byte
+// strings. Only the prepared write model changes, outside the timer.
+template <>
+struct CborGlaze<NaturalEarth> : GlazeModel<glz::CBOR, NaturalEarth> {
+  static auto prepare(const DocumentInput& input) {
+    const auto doc = read(input.wire);
+    LandCollection<cbor_bench::OrdinaryCborArray<double>> model{
+        doc.type, doc.name, doc.crs, {}, {}};
+    model.bbox.assign(doc.bbox);
+    for (const auto& feature : doc.features) {
+      auto& out = model.features.emplace_back();
+      out.type = feature.type;
+      out.properties = feature.properties;
+      out.bbox.assign(feature.bbox);
+      out.geometry.type = feature.geometry.type;
+      for (const auto& ring : feature.geometry.coordinates) {
+        auto& points = out.geometry.coordinates.emplace_back();
+        for (const auto& point : ring) points.emplace_back().assign(point);
+      }
+    }
+    return model;
+  }
+};
+
 template <class Fields, class Plain>
 void register_case(const std::string& name, std::optional<std::uint32_t> seed) {
   using R = hosq::cbor::Reader<>;
