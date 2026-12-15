@@ -21,16 +21,17 @@
 #include "hosq/detail/conversion/decimal/integer.hh"
 #include "hosq/detail/conversion/decimal/real.hh"
 #include "hosq/detail/conversion/quoted_string.hh"
+#include "hosq/detail/direct_object.hh"
 #include "hosq/detail/native_encode.hh"
 #include "hosq/detail/record_reserve.hh"
 #include "hosq/detail/type_traits.hh"
+#include "hosq/detail/writer_storage.hh"
 #include "hosq/dom.hh"
 #include "hosq/error.hh"
+#include "hosq/format/detail/option.hh"
 #include "hosq/format/json/detail/compact_encode.hh"
 #include "hosq/format/json/detail/dom_array_jit.hh"
 #include "hosq/format/json/detail/token_writer.hh"
-#include "hosq/format/json/option.hh"
-#include "hosq/pipeline/typed_containers.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/string_literal.hh"
 #include "hosq/writer_base.hh"
@@ -48,13 +49,6 @@ struct WriterOptions {
   std::size_t max_depth = 1024;
   bool check_utf8 = true;
 };
-
-template <class... Settings>
-constexpr auto operator|(WriterOptions base,
-                         detail::Overrides<Settings...> changes) {
-  changes.apply(base);
-  return base;
-}
 
 namespace fast_doc_detail {
 
@@ -151,10 +145,10 @@ static_assert(WriterConcept<CompactWriter<>>);
 
 // JSON output is compact by default.
 template <auto Config = WriterOptions{}>
-using Writer =
-    CompactWriter<detail::resolve_options<WriterOptions, Config>().max_depth,
-                  detail::resolve_options<WriterOptions, Config>().jit,
-                  detail::resolve_options<WriterOptions, Config>().check_utf8>;
+using Writer = CompactWriter<
+    ::hosq::detail::option::resolve_options<WriterOptions, Config>().max_depth,
+    ::hosq::detail::option::resolve_options<WriterOptions, Config>().jit,
+    ::hosq::detail::option::resolve_options<WriterOptions, Config>().check_utf8>;
 
 }  // namespace json
 
@@ -839,124 +833,14 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_write_string_mapping(
 
 namespace fast_doc_detail {
 
-using ValuePipeline = std::remove_cvref_t<decltype(::hosq::encode::value)>;
+using ValuePipeline = ::hosq::detail::DirectValuePipeline;
 
-template <class T>
-struct IsFastStorage;
-
-template <class E>
-struct IsFastElem;
-
-template <class T>
-struct IsFastObject;
-
-template <class Entry>
-consteval auto is_fast_entry() -> bool {
-  using E = std::remove_cvref_t<Entry>;
-  if constexpr (!::hosq::detail::ConstKeyEntryT<E>) {
-    return false;
-  } else {
-    constexpr auto key = E::key_literal.view();
-    if constexpr (::hosq::detail::string_codec::copyable_prefix<false>(key) !=
-                  key.size()) {
-      return false;
-    } else if constexpr (::hosq::detail::IsOmitAbsentField<E>::value) {
-      using ValElem = typename E::value_type;
-      return IsFastElem<ValElem>::value;
-    } else {
-      using ValElem = typename E::value_type;
-      return IsFastElem<ValElem>::value;
-    }
-  }
+constexpr auto accepts_key(std::string_view key) -> bool {
+  return ::hosq::detail::string_codec::copyable_prefix<false>(key) == key.size();
 }
 
-template <class T>
-struct IsFastObject {
-  static consteval auto check() -> bool {
-    using U = std::remove_cvref_t<T>;
-    if constexpr (!::hosq::detail::ObjectSchemaT<U>) {
-      return false;
-    } else {
-      using Tuple = decltype(::hosq::detail::as_tuple(std::declval<const U&>()));
-      return []<std::size_t... I>(std::index_sequence<I...>) -> bool {
-        return (is_fast_entry<std::tuple_element_t<I, Tuple>>() && ...);
-      }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
-    }
-  }
-
-  static constexpr bool value = check();
-};
-
-template <class T>
-struct IsFastStorage {
-  static consteval auto check() -> bool {
-    using U = std::remove_cvref_t<T>;
-    if constexpr (std::same_as<U, std::nullptr_t> || std::same_as<U, bool> ||
-                  std::same_as<U, std::string> ||
-                  std::same_as<U, std::string_view> || std::same_as<U, float> ||
-                  std::same_as<U, double> ||
-                  (std::integral<U> && sizeof(U) <= 8)) {
-      return true;
-    } else if constexpr (::hosq::detail::is_specialization_v<U, std::optional>) {
-      return IsFastStorage<typename U::value_type>::value;
-    } else if constexpr (::hosq::detail::is_writer_sequence_v<U>) {
-      using Item = typename U::value_type;
-      if constexpr (std::same_as<Item, bool>)
-        return false;
-      else
-        return IsFastStorage<Item>::value;
-    } else if constexpr (::hosq::detail::ObjectSchemaT<U>) {
-      return IsFastObject<U>::value;
-    } else {
-      return false;
-    }
-  }
-
-  static constexpr bool value = check();
-};
-
-template <class Step>
-struct IsFastStep : std::false_type {};
-
-template <class E>
-struct IsFastStep<::hosq::encode::detail::TypedArrayImpl<E>>
-    : std::bool_constant<!std::same_as<typename E::storage_type, bool> &&
-                         IsFastElem<E>::value> {};
-
-template <class E>
-struct IsFastStep<::hosq::encode::detail::TypedOptionalImpl<E>>
-    : std::bool_constant<IsFastElem<E>::value> {};
-
-template <class K, class V>
-struct IsFastStep<::hosq::encode::detail::TypedMappingImpl<K, V>>
-    : std::bool_constant<
-          ::hosq::detail::WriterText<typename K::storage_type>&& ::hosq::detail::
-              WriterText<typename V::storage_type> &&
-          std::same_as<typename K::encoder_type, ValuePipeline> &&
-          std::same_as<typename V::encoder_type, ValuePipeline>> {};
-
-template <class Enc>
-struct IsFastEncoder : std::false_type {};
-
-template <auto Step>
-struct IsFastEncoder<::hosq::Pipeline<Step>>
-    : IsFastStep<std::remove_cvref_t<decltype(Step)>> {};
-
-template <class E>
-struct IsFastElem {
-  static consteval auto check() -> bool {
-    using U = std::remove_cvref_t<E>;
-    if constexpr (!::hosq::detail::ElemT<U>) {
-      return false;
-    } else if constexpr (std::same_as<typename U::encoder_type, ValuePipeline>) {
-      return IsFastStorage<typename U::storage_type>::value;
-    } else {
-      return IsFastEncoder<typename U::encoder_type>::value;
-    }
-  }
-
-  static constexpr bool value = check();
-};
+using DirectObject =
+    ::hosq::detail::DirectObject<accepts_key, /*AllowNull=*/true>;
 
 // Keep the typed and DOM emitters' independent string encoders, but use
 // the same storage and offset rules when a string grows.
@@ -1617,7 +1501,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_encode_document(
   if constexpr (is_single_record_array ||
                 !compact_detail::NativeAdapter<
                     CompactWriter<MaxDepth, Jit, CheckUtf8>> ||
-                !fast_doc_detail::IsFastObject<T>::value) {
+                !fast_doc_detail::DirectObject::accepts<T>()) {
     return false;
   } else {
     if (!output_.empty() || error_.has_error() || finished_ || pending_.active ||

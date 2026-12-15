@@ -72,8 +72,7 @@ void nested(std::string_view format) {
                  std::numeric_limits<std::int64_t>::max()};
   *value.floats = {1.0, -0.0, 0.1, 1e300};
   std::string output;
-  W writer(output);
-  if (auto error = dump(value, writer)) {
+  if (auto error = hosq::dump<W>(value, output)) {
     std::cerr << error.detail << '\n';
     std::exit(2);
   }

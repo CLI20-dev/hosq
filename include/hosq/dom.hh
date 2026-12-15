@@ -1569,12 +1569,6 @@ struct DomInternalAccess {
   static auto arena(DomView view) noexcept -> std::string_view;
 };
 
-template <class W>
-auto encode_dom_node(DomView view, W& writer) -> bool;
-
-template <class W>
-auto encode_dom_value(DomView dom, W& writer) -> bool;
-
 inline DomData::DomData(const DomData& other)
     : nodes(other.nodes),
       all_reachable(other.all_reachable),

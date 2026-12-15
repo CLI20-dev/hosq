@@ -28,25 +28,26 @@ namespace {
 
 using namespace hosq;
 
-static_assert(std::is_same_v<yaml::Reader<8>, yaml::Reader<yaml::max_depth<8>>>);
-static_assert(std::is_same_v<cbor::ZeroAllocReader<8>,
-                             cbor::Reader<cbor::max_depth<8> |
-                                          cbor::frames<FrameStorage::fixed>>>);
+static_assert(std::is_same_v<yaml::Reader<8>,
+                             yaml::Reader<yaml::ParseOption().max_depth(8)>>);
+static_assert(
+    std::is_same_v<cbor::ZeroAllocReader<8>,
+                   cbor::Reader<cbor::ParseOption().max_depth(8).frames(
+                       FrameStorage::fixed)>>);
 constexpr auto strict_yaml =
-    yaml::enable<yaml::check_duplication> | yaml::max_depth<8>;
+    yaml::ParseOption().check_duplication(true).max_depth(8);
 static_assert(yaml::Reader<strict_yaml>::options.check_duplication);
 static_assert(yaml::Reader<strict_yaml>::options.max_depth == 8);
-static_assert(std::is_same_v<
-              yaml::Reader<strict_yaml | yaml::disable<yaml::check_duplication>>,
-              yaml::Reader<8>>);
+static_assert(std::is_same_v<yaml::Reader<strict_yaml.check_duplication(false)>,
+                             yaml::Reader<8>>);
 
-using StrictYaml = yaml::Reader<yaml::enable<yaml::check_duplication>>;
-using StrictCbor = cbor::Reader<cbor::enable<cbor::check_duplication>>;
+using StrictYaml = yaml::Reader<yaml::ParseOption().check_duplication(true)>;
+using StrictCbor = cbor::Reader<cbor::ParseOption().check_duplication(true)>;
 using StrictMsgPack =
-    msgpack::Reader<msgpack::enable<msgpack::check_duplication>>;
-using StrictBson = bson::Reader<bson::enable<bson::check_duplication>>;
+    msgpack::Reader<msgpack::ParseOption().check_duplication(true)>;
+using StrictBson = bson::Reader<bson::ParseOption().check_duplication(true)>;
 using StrictFlexBuffers =
-    flexbuffers::Reader<flexbuffers::enable<flexbuffers::check_duplication>>;
+    flexbuffers::Reader<flexbuffers::ParseOption().check_duplication(true)>;
 
 template <class R, class W>
 void check_capture() {
@@ -389,8 +390,8 @@ TEST(FormatDocument, RepeatedKeysPreserveBothValuesInOrder) {
     EXPECT_EQ(parse<Checked>(d).code, ErrorCode::duplicate_member);
     EXPECT_FALSE(d);
   };
-  check.template operator()<json::Reader<>,
-                            json::Reader<json::enable<json::check_duplication>>>(
+  check.template operator()<
+      json::Reader<>, json::Reader<json::ParseOption().check_duplication(true)>>(
       R"({"a":1,"\u0061":2})");
   check.template operator()<yaml::Reader<>, StrictYaml>("a: 1\na: 2\n");
   check.template operator()<yaml::Reader<>, StrictYaml>(
@@ -568,7 +569,8 @@ TEST(FormatDocument, ShortJsonSlicesUseOnlyTheirBytes) {
     auto wire = R"({")" + key + R"(":")" + value + R"(","after":"a\nb"})";
     const auto expected = wire;
     Document<Dom> doc;
-    doc.borrow(wire.data(), wire.size());
+    wire.resize(wire.size() + hosq::Document<>::padding_bytes);
+    doc.borrow(wire, wire.size() - hosq::Document<>::padding_bytes);
     ASSERT_FALSE(parse<json::Reader<>>(doc)) << n;
     std::string output;
     ASSERT_FALSE(dump<json::Writer<>>(*doc, output));

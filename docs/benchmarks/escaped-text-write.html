@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Write · escaped-text · HOSQ benchmarks</title>
   <link rel="stylesheet" href="../stylesheets/hosq.css">
-  <link rel="stylesheet" href="../stylesheets/benchmarks.css">
+  <link rel="stylesheet" href="../stylesheets/benchmarks.css?v=6">
 </head>
 <body class="benchmark-detail">
   <a class="skip" href="#content">Skip to content</a>
@@ -19,7 +19,10 @@
       <p class="nav-label">Documentation</p>
       <ul><li><a href="../index.html">Overview</a></li>
           <li><a href="../getting-started.html">Getting started</a></li>
+          <li><a href="../document.html">Document guide</a></li>
           <li><a href="../dom.html">DOM guide</a></li>
+          <li><a href="../reader.html">Reader options</a></li>
+          <li><a href="../zero-allocation.html">Zero allocation</a></li>
           <li><a href="../api.html">Basic API and types</a></li>
           <li><a href="../pipelines.html">Pipeline reference</a></li>
           <li><a href="index.html" aria-current="location">Benchmarks</a></li></ul>
@@ -35,7 +38,7 @@
 
 <thead><tr><th scope="col">Format<small>Input size</small></th><th scope="col">HOSQ typed<small><code>HosqDoc</code></small></th><th scope="col">HOSQ DOM<small><code>hosq::Dom</code></small></th><th scope="col">Glaze typed<small>type by format</small></th><th scope="col">Glaze generic<small><code>glz::generic_u64</code></small></th><th scope="col">Per-format library<small><code>PlainDoc</code></small></th><th scope="col">yyjson<small><code>yyjson_doc</code></small></th><th scope="col">HOSQ typed · UTF-8 off<small><code>HosqDoc</code></small></th><th scope="col">HOSQ DOM · UTF-8 off<small><code>hosq::Dom</code></small></th></tr></thead>
 <tbody><tr><th scope="row">JSON<small>270,067 B</small></th><td>328.9</td><td><strong class="fastest">125.5</strong></td><td>162.3<small><code>PlainDoc</code></small></td><td>198.4</td><td>1,338.2<small>nlohmann/json</small></td><td>170.3</td><td>139.1</td><td>131.4</td></tr><tr><th scope="row">TOML<small>283,890 B</small></th><td>316.2</td><td><strong class="fastest">230.9</strong></td><td>293.2<small><code>PlainDoc</code></small></td><td>324.0</td><td>2,153.0<small>toml++</small></td><td aria-label="Unavailable">—</td><td>147.3</td><td>220.2</td></tr><tr><th scope="row">YAML<small>312,551 B</small></th><td><strong class="fastest">207.8</strong></td><td>467.2</td><td>209.4<small><code>PlainDoc</code></small></td><td>268.7</td><td>2,159.7<small>rapidyaml</small></td><td aria-label="Unavailable">—</td><td>161.1</td><td>461.5</td></tr><tr><th scope="row">MessagePack<small>181,699 B</small></th><td><strong class="fastest">19.4</strong></td><td>27.2</td><td>43.8<small><code>PlainDoc</code></small></td><td>82.9</td><td>36.3<small>msgpack-cxx</small></td><td aria-label="Unavailable">—</td><td>18.1</td><td>27.1</td></tr><tr><th scope="row">CBOR<small>181,914 B</small></th><td><strong class="fastest">18.3</strong></td><td>30.3</td><td>36.7<small><code>OrdinaryCborDoc</code></small></td><td>64.1</td><td>534.8<small>libcbor</small></td><td aria-label="Unavailable">—</td><td>17.2</td><td>30.4</td></tr><tr><th scope="row">BSON<small>220,287 B</small></th><td><strong class="fastest">25.5</strong></td><td>67.8</td><td>58.9<small><code>PlainDoc</code></small></td><td aria-label="Unavailable">—</td><td>152.4<small>libbson</small></td><td aria-label="Unavailable">—</td><td>22.5</td><td>66.7</td></tr><tr><th scope="row">FlexBuffers<small>216,912 B</small></th><td><strong class="fastest">112.0</strong></td><td>139.6</td><td aria-label="Unavailable">—</td><td aria-label="Unavailable">—</td><td>224.8<small>FlatBuffers</small></td><td aria-label="Unavailable">—</td><td>112.1</td><td>142.7</td></tr></tbody></table></div>
-<p><a href="data/escaped-text-write.csv" download>Download write times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/escaped-text.hh">Input profile source</a></p>
+<p><a href="data/escaped-text-write.csv" download>Download write times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/cases/escaped-text.hh">Input profile source</a></p>
 <p>Writes include allocating a fresh output buffer. HOSQ DOM, Glaze generic and yyjson serialize a prepared document. The other format-specific writers start from prepared C++ records, including any tree or builder construction in the timed operation.</p>
 <p>Each of the 512 ASCII manifests has a different escape sequence. Quotes, backslashes, tabs and line feeds account for 37.46% of the decoded name bytes. The benchmark treats each manifest as a string. Only the fixture verifier parses the inner JSON.</p>
 <h2 id="comparison">Write time by format</h2>
@@ -79,7 +82,7 @@
 		"C:\\src\\db\\data\\input.csv",
 		"C:\\src\\cli\\schema.json"
 	]
-}</code></pre></figure><p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/escaped-text-pretty.json" data-reference="escaped-text-pretty.json" aria-label="escaped-text pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/escaped-text-compact.json" data-reference="escaped-text-compact.json" aria-label="escaped-text compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/escaped-text.hh">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/inputs.sha256">SHA-256</a></p>
+}</code></pre></figure><p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/escaped-text-pretty.json" data-reference="escaped-text-pretty.json" aria-label="escaped-text pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/escaped-text-compact.json" data-reference="escaped-text-compact.json" aria-label="escaped-text compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/cases/escaped-text.hh">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/inputs.sha256">SHA-256</a></p>
 <p>yyjson starts with a prepared immutable <code>yyjson_doc</code>. Each timed iteration serializes it with <code>yyjson_write</code> and frees the output buffer.</p>
 <h2 id="profiles">More write benchmarks</h2>
 <nav class="case-links" aria-label="Other write profiles"><a href="service-config-write.html">service-config</a> <a href="station-window-write.html">station-window</a> <a href="order-ledger-write.html">order-ledger</a> <a href="translation-map-write.html">translation-map</a> <a href="route-network-write.html">route-network</a> <a href="natural-earth-write.html">natural-earth</a> <a href="geonames-write.html">geonames</a> <a href="mixed-types-write.html">mixed-types</a> <a href="sparse-short-write.html">sparse-short</a> <a href="long-mixed64-write.html">long-mixed64</a> <a href="long-ascii-write.html">long-ascii</a> <a href="long-escaped-write.html">long-escaped</a> <a href="long-unicode-write.html">long-unicode</a></nav>

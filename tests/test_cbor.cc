@@ -145,8 +145,7 @@ TEST(CborWriter, RoundTripsRecordsLargeArraysAndBoundaries) {
   }
 
   std::string out;
-  cbor::Writer<> writer(out);
-  ASSERT_FALSE(dump(src, writer));
+  ASSERT_FALSE(hosq::dump<cbor::Writer<>>(src, out));
 
   cursor_test::List<
       Elem<scan::object | decode::to<CborRecord> | store::assign, encode::value>>
@@ -527,17 +526,10 @@ void check_reserved_binary_rows() {
   for (bool invalid : {false, true}) {
     if (invalid) (*rows.back().name).back() = '\xff';
     std::string actual, expected;
-    Error a, b;
-    {
-      Native writer(actual);
-      EXPECT_EQ(dump(doc, writer).is_ok(), !invalid);
-      a = writer.error();
-    }
-    {
-      Bounded writer(expected);
-      EXPECT_EQ(dump(doc, writer).is_ok(), !invalid);
-      b = writer.error();
-    }
+    const auto a = hosq::dump<Native>(doc, actual);
+    const auto b = hosq::dump<Bounded>(doc, expected);
+    EXPECT_EQ(a.is_ok(), !invalid);
+    EXPECT_EQ(b.is_ok(), !invalid);
     EXPECT_EQ(actual, expected);
     EXPECT_EQ(a.code, b.code);
     EXPECT_EQ(a.offset, b.offset);

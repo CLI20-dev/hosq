@@ -80,8 +80,8 @@ void typed_roundtrip(const Value& original, unsigned marker,
   Single<Alias> input;
   *input.v = original;
   std::string encoded;
-  bson::Writer writer(encoded);
-  ASSERT_FALSE(dump(input, writer)) << writer.error().detail;
+  const auto writer_error = hosq::dump<bson::Writer<>>(input, encoded);
+  ASSERT_FALSE(writer_error) << writer_error.detail;
   EXPECT_EQ(encoded, document(member(marker, bytes)));
   Single<Alias> output;
   const auto error = hosq::detail::decode_into<bson::Reader<>>(output, encoded);

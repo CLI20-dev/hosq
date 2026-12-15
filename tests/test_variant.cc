@@ -64,8 +64,7 @@ struct Envelope {
 template <class Reader, class Writer, class Schema>
 auto roundtrip(const Schema& src, Schema& dst) -> Error {
   std::string wire;
-  Writer writer(wire);
-  if (auto error = dump(src, writer)) return error;
+  if (auto error = hosq::dump<Writer>(src, wire)) return error;
   return hosq::detail::parse_value<Reader>(dst, wire);
 }
 
@@ -121,8 +120,7 @@ TEST(Variant, ScalarVariantWorksWithoutManualPredicates) {
   EXPECT_EQ(ids_simple.value(), ids.value());
 
   std::string encoded;
-  json::CompactWriter<> writer(encoded);
-  ASSERT_FALSE(dump(ids, writer));
+  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(ids, encoded));
   EXPECT_EQ(encoded, R"(["007",9007199254740993,"008",-42])");
 }
 
@@ -220,7 +218,7 @@ TEST(Variant, NullableAndWideIntegerFallbackAndOptionalAlias) {
 
   OptAliased empty;
   ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(empty, "{}"));
-  EXPECT_FALSE(empty.val->has_value());
+  EXPECT_FALSE(empty.val.has_value());
 }
 
 TEST(Variant, ReportsCandidateRejectedAndEncodeErrorPath) {
@@ -248,10 +246,10 @@ TEST(Variant, ReportsCandidateRejectedAndEncodeErrorPath) {
   Request bad;
   *bad.audience = std::vector<std::string>{"ok", "bad\xff"};
   std::string out;
-  json::CompactWriter<> writer(out);
-  ASSERT_TRUE(dump(bad, writer));
-  EXPECT_EQ(writer.error().code, ErrorCode::invalid_utf8);
-  EXPECT_EQ(format_encode_error(writer.error()),
+  const auto writer_error = hosq::dump<json::CompactWriter<>>(bad, out);
+  ASSERT_TRUE(writer_error);
+  EXPECT_EQ(writer_error.code, ErrorCode::invalid_utf8);
+  EXPECT_EQ(format_encode_error(writer_error),
             R"($["audience"][1]: invalid UTF-8)");
 }
 

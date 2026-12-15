@@ -50,7 +50,7 @@ TEST(Ergonomics, OptionalFieldDereferencesToOptional) {
   WithNickname value;
   EXPECT_FALSE(*value.nickname);
   *value.nickname = "g";
-  ASSERT_TRUE(value.nickname->has_value());
+  ASSERT_TRUE(value.nickname.has_value());
   EXPECT_EQ(*value.nickname, "g");
 }
 
@@ -98,18 +98,18 @@ TEST(Ergonomics, FieldLookupByKey) {
 
 TEST(Ergonomics, KeyIsAString) {
   hosq::Field<"id", t::Uint64> id;
-  const std::string_view key = id.key();
+  const std::string_view key = hosq::key(id);
   EXPECT_EQ(key, "id");
-  static_assert(hosq::Field<"id", t::Uint64>::key() == "id");
-  static_assert(std::same_as<decltype(id.key()), std::string_view>);
+  static_assert(hosq::key(id) == "id");
+  static_assert(std::same_as<decltype(hosq::key(id)), std::string_view>);
 }
 
 TEST(Ergonomics, DynamicKeyIsReadableAndWritable) {
   hosq::Entry<cursor_test::Text, t::Int64> entry;
-  entry.key() = "k";
+  hosq::key(entry) = "k";
   *entry = 3;
   const auto& centry = entry;
-  EXPECT_EQ(centry.key(), "k");
+  EXPECT_EQ(hosq::key(centry), "k");
   EXPECT_EQ(*centry, 3);
 }
 
@@ -125,9 +125,9 @@ TEST(Ergonomics, FieldLookupFindsRequiredAndOptionalEntries) {
   *hosq::field<"nickname">(value) = "g";
   *hosq::field<"name">(value) = "Ada";
   EXPECT_EQ(*value.id, 5U);
-  ASSERT_TRUE(hosq::field<"nickname">(value)->has_value());
+  ASSERT_TRUE(hosq::field<"nickname">(value).has_value());
   EXPECT_EQ(*hosq::field<"nickname">(value), "g");
-  EXPECT_EQ(hosq::field<"name">(value).key(), "name");
+  EXPECT_EQ(hosq::key(hosq::field<"name">(value)), "name");
   static_assert(std::same_as<decltype(hosq::field<"id">(value)),
                              hosq::Field<"id", t::Uint64>&>);
 }

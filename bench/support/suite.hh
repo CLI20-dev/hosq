@@ -1,0 +1,76 @@
+#pragma once
+
+#include <benchmark/benchmark.h>
+
+#include <charconv>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+#include "hosq.hh"
+#include "input.hh"
+
+namespace hosq_bench {
+
+inline auto read_fixture(const std::filesystem::path& path) -> std::string {
+  std::ifstream stream(path, std::ios::binary | std::ios::ate);
+  if (!stream) throw std::runtime_error("Cannot open " + path.string());
+  stream.exceptions(std::ios::badbit | std::ios::failbit);
+  std::string wire(static_cast<std::size_t>(stream.tellg()), '\0');
+  stream.seekg(0);
+  stream.read(wire.data(), static_cast<std::streamsize>(wire.size()));
+  return wire;
+}
+
+inline auto read_case_input(const std::filesystem::path& fixture)
+    -> std::string {
+#ifdef HOSQ_CASE_INPUT
+  if (std::filesystem::exists(HOSQ_CASE_INPUT))
+    return read_fixture(HOSQ_CASE_INPUT);
+#endif
+  return read_fixture(fixture);
+}
+
+inline void record_wire_context(std::string_view name, std::string_view wire) {
+  std::uint64_t digest = 14695981039346656037ULL;
+  for (const unsigned char byte : wire) {
+    digest ^= byte;
+    digest *= 1099511628211ULL;
+  }
+  benchmark::AddCustomContext("bytes-" + std::string(name),
+                              std::to_string(wire.size()));
+  benchmark::AddCustomContext("wire-" + std::string(name),
+                              std::to_string(digest));
+}
+
+using Seed = std::optional<std::uint32_t>;
+
+inline int run_suite(int argc, char** argv,
+                     std::initializer_list<void (*)(Seed)> cases) {
+  benchmark::Initialize(&argc, argv);
+  if (benchmark::ReportUnrecognizedArguments(argc, argv)) return 1;
+  std::optional<std::uint32_t> seed;
+  if (const char* value = std::getenv("HOSQ_BENCH_SEED")) {
+    const std::string_view text(value);
+    const auto end = text.data() + text.size();
+    const auto res = std::from_chars(text.data(), end, seed.emplace());
+    if (res.ec != std::errc{} || res.ptr != end) {
+      std::cerr << "Invalid HOSQ_BENCH_SEED\n";
+      return 1;
+    }
+  }
+  for (auto add : cases) add(seed);
+  benchmark::RunSpecifiedBenchmarks();
+  benchmark::Shutdown();
+  return 0;
+}
+
+}  // namespace hosq_bench

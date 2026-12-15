@@ -1,0 +1,1 @@
+include ../../support/case.mk

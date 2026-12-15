@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Write · long-unicode · HOSQ benchmarks</title>
   <link rel="stylesheet" href="../stylesheets/hosq.css">
-  <link rel="stylesheet" href="../stylesheets/benchmarks.css">
+  <link rel="stylesheet" href="../stylesheets/benchmarks.css?v=6">
 </head>
 <body class="benchmark-detail">
   <a class="skip" href="#content">Skip to content</a>
@@ -19,7 +19,10 @@
       <p class="nav-label">Documentation</p>
       <ul><li><a href="../index.html">Overview</a></li>
           <li><a href="../getting-started.html">Getting started</a></li>
+          <li><a href="../document.html">Document guide</a></li>
           <li><a href="../dom.html">DOM guide</a></li>
+          <li><a href="../reader.html">Reader options</a></li>
+          <li><a href="../zero-allocation.html">Zero allocation</a></li>
           <li><a href="../api.html">Basic API and types</a></li>
           <li><a href="../pipelines.html">Pipeline reference</a></li>
           <li><a href="index.html" aria-current="location">Benchmarks</a></li></ul>
@@ -35,7 +38,7 @@
 
 <thead><tr><th scope="col">Format<small>Input size</small></th><th scope="col">HOSQ typed<small><code>HosqDoc</code></small></th><th scope="col">HOSQ DOM<small><code>hosq::Dom</code></small></th><th scope="col">Glaze typed<small>type by format</small></th><th scope="col">Glaze generic<small><code>glz::generic_u64</code></small></th><th scope="col">Per-format library<small><code>PlainDoc</code></small></th><th scope="col">yyjson<small><code>yyjson_doc</code></small></th><th scope="col">HOSQ typed · UTF-8 off<small><code>HosqDoc</code></small></th><th scope="col">HOSQ DOM · UTF-8 off<small><code>hosq::Dom</code></small></th></tr></thead>
 <tbody><tr><th scope="row">JSON<small>2,157,080 B</small></th><td>256.5</td><td><strong class="fastest">110.7</strong></td><td>144.7<small><code>PlainDoc</code></small></td><td>178.9</td><td>5,651.0<small>nlohmann/json</small></td><td>132.8</td><td>121.9</td><td>110.5</td></tr><tr><th scope="row">TOML<small>2,170,903 B</small></th><td>257.9</td><td><strong class="fastest">162.4</strong></td><td>333.5<small><code>PlainDoc</code></small></td><td>367.9</td><td>6,276.0<small>toml++</small></td><td aria-label="Unavailable">—</td><td>122.7</td><td>162.7</td></tr><tr><th scope="row">YAML<small>2,199,564 B</small></th><td>255.3</td><td><strong class="fastest">250.7</strong></td><td>2,125.7<small><code>PlainDoc</code></small></td><td>2,191.7</td><td>4,771.0<small>rapidyaml</small></td><td aria-label="Unavailable">—</td><td>137.8</td><td>251.9</td></tr><tr><th scope="row">MessagePack<small>2,115,706 B</small></th><td>218.9</td><td><strong class="fastest">90.7</strong></td><td>151.2<small><code>PlainDoc</code></small></td><td>178.2</td><td>108.6<small>msgpack-cxx</small></td><td aria-label="Unavailable">—</td><td>92.5</td><td>89.3</td></tr><tr><th scope="row">CBOR<small>2,115,921 B</small></th><td>218.7</td><td><strong class="fastest">92.9</strong></td><td>152.0<small><code>OrdinaryCborDoc</code></small></td><td>175.8</td><td>2,060.3<small>libcbor</small></td><td aria-label="Unavailable">—</td><td>95.6</td><td>92.8</td></tr><tr><th scope="row">BSON<small>2,153,998 B</small></th><td>176.6</td><td><strong class="fastest">124.7</strong></td><td>138.5<small><code>PlainDoc</code></small></td><td aria-label="Unavailable">—</td><td>228.5<small>libbson</small></td><td aria-label="Unavailable">—</td><td>61.8</td><td>126.5</td></tr><tr><th scope="row">FlexBuffers<small>2,153,384 B</small></th><td>317.8</td><td><strong class="fastest">187.5</strong></td><td aria-label="Unavailable">—</td><td aria-label="Unavailable">—</td><td>361.1<small>FlatBuffers</small></td><td aria-label="Unavailable">—</td><td>219.8</td><td>188.9</td></tr></tbody></table></div>
-<p><a href="data/long-unicode-write.csv" download>Download write times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/long-unicode.hh">Input profile source</a></p>
+<p><a href="data/long-unicode-write.csv" download>Download write times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/cases/long-unicode.hh">Input profile source</a></p>
 <p>Writes include allocating a fresh output buffer. HOSQ DOM, Glaze generic and yyjson serialize a prepared document. The other format-specific writers start from prepared C++ records, including any tree or builder construction in the timed operation.</p>
 
 <h2 id="comparison">Write time by format</h2>
@@ -69,7 +72,7 @@
     }
   ]
 }</code></pre></figure>
-<p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/long-unicode-pretty.json" data-reference="long-unicode-pretty.json" aria-label="long-unicode pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/long-unicode-compact.json" data-reference="long-unicode-compact.json" aria-label="long-unicode compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/long-unicode.hh">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/inputs.sha256">SHA-256</a></p>
+<p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/long-unicode-pretty.json" data-reference="long-unicode-pretty.json" aria-label="long-unicode pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/long-unicode-compact.json" data-reference="long-unicode-compact.json" aria-label="long-unicode compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/cases/long-unicode.hh">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/inputs.sha256">SHA-256</a></p>
 <p>yyjson starts with a prepared immutable <code>yyjson_doc</code>. Each timed iteration serializes it with <code>yyjson_write</code> and frees the output buffer.</p>
 <h2 id="profiles">More write benchmarks</h2>
 <nav class="case-links" aria-label="Other write profiles"><a href="service-config-write.html">service-config</a> <a href="station-window-write.html">station-window</a> <a href="order-ledger-write.html">order-ledger</a> <a href="translation-map-write.html">translation-map</a> <a href="route-network-write.html">route-network</a> <a href="natural-earth-write.html">natural-earth</a> <a href="geonames-write.html">geonames</a> <a href="mixed-types-write.html">mixed-types</a> <a href="sparse-short-write.html">sparse-short</a> <a href="long-mixed64-write.html">long-mixed64</a> <a href="escaped-text-write.html">escaped-text</a> <a href="long-ascii-write.html">long-ascii</a> <a href="long-escaped-write.html">long-escaped</a></nav>

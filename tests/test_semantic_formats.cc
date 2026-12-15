@@ -26,9 +26,8 @@ template <class Field, class W>
 void unsupported_encoding() {
   Document<Field> value;
   std::string output;
-  W writer(output);
-  EXPECT_TRUE(dump(value, writer));
-  EXPECT_TRUE(writer.error().has_error());
+  const auto writer_error = hosq::dump<W>(value, output);
+  EXPECT_TRUE(writer_error);
 }
 
 template <class Field>
@@ -83,8 +82,8 @@ auto instant_roundtrip(const InstantValue& value) -> InstantValue {
   Document<types::Instant> source;
   *source.v = value;
   std::string output;
-  W writer(output);
-  EXPECT_FALSE(dump(source, writer)) << writer.error().detail;
+  const auto writer_error = hosq::dump<W>(source, output);
+  EXPECT_FALSE(writer_error) << writer_error.detail;
   Document<types::Instant> decoded;
   EXPECT_TRUE(hosq::detail::parse_value<R>(decoded, output).is_ok());
   return *decoded.v;

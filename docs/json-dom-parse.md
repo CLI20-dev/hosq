@@ -8,15 +8,12 @@ chooses a loop after `parse<json::Reader<>>(doc)` starts.
 ```mermaid
 flowchart TD
   I["Document of Dom"] --> O["assign / read · owned, 64 zero bytes"]
-  I --> B["borrow · writable span"]
+  I --> B["borrow · writable span with room for 64 zero bytes"]
   O --> P["parse · consume prepared input"]
   B --> P
   P --> T{"Direct object or array eligible?"}
   T -->|no| G["Token reader and DOM capture"]
-  T -->|yes| C{"Document padding available?"}
-  C -->|yes| D["Parse resident bytes"]
-  C -->|no| H["Bounded reads or small stack scratch"]
-  H --> D
+  T -->|yes| D["Parse resident bytes"]
   D --> U{"Use window index?"}
   U -->|yes| J["parse_indexed · validate windows on demand"]
   U -->|no| M{"String map accepted?"}
@@ -32,10 +29,10 @@ flowchart TD
 
 * The normal owned path prepares padding once and calls `borrow_into<true>`
   on the document's storage. It does not copy the wire again. Caller-owned
-  writable spans require no padding. Keep a loan stable and exclusive until
+  writable spans must include 64 bytes after the JSON. `borrow` clears them. Keep a loan stable and exclusive until
   reset, compaction or destruction.
 * The direct path needs an object or array, enabled fast paths, a positive
-  depth limit, round-to-nearest and fewer than 2 GiB. On unpadded input the
+  depth limit, round-to-nearest and fewer than 2 GiB. On internally bounded input the
   bounded loop checks the final delimiter. Up to 512 bytes after the opener
   can use padded stack scratch with offsets into the original bytes.
 * On little-endian NEON builds with `resize_and_overwrite` and automatic
@@ -91,7 +88,7 @@ block. Short tails use bounded whitespace handling.
 
 **Key checks.** DOM parsing and `decode::dom` preserve repeated
 JSON members by default. The duplicate table and its probes compile out.
-Use `json::Reader<json::enable<json::check_duplication>>` to reject duplicates,
+Use `json::Reader<json::ParseOption().check_duplication(true)>` to reject duplicates,
 including escape-equivalent names. This also covers typed fields and skipped
 subtrees through a per-object set on the checked token reader. The direct parser
 uses one table per active object depth. Each four-byte slot stores a key

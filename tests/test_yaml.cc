@@ -804,8 +804,7 @@ TEST(YamlWriter, RoundTripsStructuredRecordsAndEmptyContainers) {
   src.value().push_back(r2);
 
   std::string out;
-  yaml::Writer<> writer(out);
-  ASSERT_FALSE(dump(src, writer));
+  ASSERT_FALSE(hosq::dump<yaml::Writer<>>(src, out));
   EXPECT_FALSE(out.empty());
 
   cursor_test::List<
@@ -833,8 +832,7 @@ TEST(YamlWriter, IntegralSequencesPreserveLayoutAndLimits) {
   values.value() = {-33, minimum, 0};
 
   std::string root;
-  yaml::Writer root_writer(root);
-  ASSERT_FALSE(dump(values, root_writer));
+  ASSERT_FALSE(hosq::dump<yaml::Writer<>>(values, root));
   EXPECT_EQ(root, "- -33\n- -9223372036854775808\n- 0\n");
 
   struct Nested {
@@ -843,14 +841,13 @@ TEST(YamlWriter, IntegralSequencesPreserveLayoutAndLimits) {
 
   *nested.values = values.value();
   std::string block;
-  yaml::Writer nested_writer(block);
-  ASSERT_FALSE(dump(nested, nested_writer));
+  ASSERT_FALSE(hosq::dump<yaml::Writer<>>(nested, block));
   EXPECT_EQ(block, "values:\n  - -33\n  - -9223372036854775808\n  - 0\n");
 
   std::string partial;
-  yaml::Writer<64, 6> limited(partial);
-  EXPECT_TRUE(dump(values, limited));
-  EXPECT_EQ(limited.error().code, ErrorCode::output_too_large);
+  const auto limited_error = (hosq::dump<yaml::Writer<64, 6>>(values, partial));
+  EXPECT_TRUE(limited_error);
+  EXPECT_EQ(limited_error.code, ErrorCode::output_too_large);
   EXPECT_EQ(partial, "- -33\n");
 }
 
@@ -867,8 +864,7 @@ TEST(YamlWriter, FloatingSequencesPreserveScalarSpellings) {
   for (bool reserved : {false, true}) {
     std::string out;
     if (reserved) out.reserve(4096);
-    yaml::Writer writer(out);
-    ASSERT_FALSE(dump(values, writer));
+    ASSERT_FALSE(hosq::dump<yaml::Writer<>>(values, out));
     EXPECT_EQ(out,
               "- -0.0\n- 12.0\n- 12.5\n- 1.0e-07\n- 1.25e-07\n"
               "- .inf\n- -.inf\n- .nan\n");
@@ -895,14 +891,13 @@ TEST(YamlWriter, IntegralSequencesCrossBatchBoundaries) {
   for (std::size_t i = 0; i < values.value().size(); ++i)
     expected += "- 18446744073709551615\n";
   std::string root;
-  yaml::Writer writer(root);
-  ASSERT_FALSE(dump(values, writer));
+  ASSERT_FALSE(hosq::dump<yaml::Writer<>>(values, root));
   EXPECT_EQ(root, expected);
 
   std::string empty;
-  yaml::Writer empty_writer(empty);
+
   values.value().clear();
-  ASSERT_FALSE(dump(values, empty_writer));
+  ASSERT_FALSE(hosq::dump<yaml::Writer<>>(values, empty));
   EXPECT_EQ(empty, "[]\n");
 }
 
@@ -994,8 +989,7 @@ TEST(YamlWriter, IntegralSequenceSpecializationDoesNotBypassCustomStep) {
   values.value() = {1, -2, 0};
   std::string actual;
   actual.reserve(2048);
-  yaml::Writer writer(actual);
-  ASSERT_FALSE(dump(values, writer));
+  ASSERT_FALSE(hosq::dump<yaml::Writer<>>(values, actual));
   EXPECT_EQ(actual, "- 3\n- -6\n- 0\n");
 }
 
@@ -1205,10 +1199,9 @@ TEST(YamlWriter, ShortQuotedStringsMatchBoundedWriter) {
   cursor_test::List<cursor_test::Text> values;
   values.value() = samples;
   std::string fast, reference;
-  yaml::Writer fast_writer(fast);
-  yaml::Writer<64, 4096> reference_writer(reference);
-  ASSERT_FALSE(dump(values, fast_writer));
-  ASSERT_FALSE(dump(values, reference_writer));
+
+  ASSERT_FALSE(hosq::dump<yaml::Writer<>>(values, fast));
+  ASSERT_FALSE((hosq::dump<yaml::Writer<64, 4096>>(values, reference)));
   EXPECT_EQ(fast, reference);
   cursor_test::List<cursor_test::Text> decoded;
   ASSERT_FALSE(hosq::detail::parse_value<yaml::Reader<>>(decoded, fast));
@@ -1270,8 +1263,7 @@ TEST(YamlWriter, NonFiniteFloatsAndSpecialKeys) {
   *src.reserved_key = "yes";
 
   std::string out;
-  yaml::Writer<> writer(out);
-  ASSERT_FALSE(dump(src, writer));
+  ASSERT_FALSE(hosq::dump<yaml::Writer<>>(src, out));
 
   SpecialDoc dst;
   const auto err = hosq::detail::parse_value<yaml::Reader<>>(dst, out);

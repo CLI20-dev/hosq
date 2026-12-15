@@ -131,7 +131,7 @@
             buildInputs = [ googleBenchmark ];
             configurePhase = ''
               runHook preConfigure
-              cmake -S bench/comparison -B build -G Ninja \
+              cmake -S bench/studies/comparison -B build -G Ninja \
                 -DCMAKE_BUILD_TYPE=Release \
                 -DYYJSON_SOURCE=${yyjsonSrc}/src/yyjson.c \
                 -DGLAZE_SOURCE_DIR=${glazeSrc}
@@ -330,14 +330,14 @@
                 git ls-files -z -- \
                   '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx' \
                   ':(exclude)include/hosq/third_party/**' \
-                  ':(exclude)bench/comparison/results/**' \
+                  ':(exclude)bench/studies/comparison/results/**' \
                   | xargs -0 -r clang-format --dry-run --Werror
               else
                 git ls-files -z -- '*.nix' | xargs -0 -r nixfmt
                 git ls-files -z -- \
                   '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx' \
                   ':(exclude)include/hosq/third_party/**' \
-                  ':(exclude)bench/comparison/results/**' \
+                  ':(exclude)bench/studies/comparison/results/**' \
                   | xargs -0 -r clang-format -i
               fi
             '';
@@ -351,6 +351,11 @@
               packages = developmentTools;
             };
             ci = default;
+            bench = pkgs.mkShellNoCC {
+              inputsFrom = [ benchFormatBuild ];
+              YYJSON_SOURCE = "${yyjsonSrc}/src/yyjson.c";
+              HOSQ_BENCH_GLAZE_INCLUDE = "${glazeFormatsSrc}/include";
+            };
             performance = pkgs.mkShellNoCC {
               packages = [
                 pkgs.llvmPackages.libcxxClang
@@ -461,7 +466,7 @@
                 runtimeInputs = [ (pkgs.python3.withPackages (ps: [ ps.matplotlib ])) ];
                 text = ''
                   export MPLBACKEND=Agg
-                  exec python3 ${./bench}/report.py ${benchFormatsBins}/bin "$@"
+                  exec python3 ${./bench}/tools/report.py ${benchFormatsBins}/bin "$@"
                 '';
               }
             );

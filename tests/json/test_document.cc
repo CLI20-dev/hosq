@@ -17,7 +17,7 @@ namespace {
 
 using namespace hosq;
 using R = json::Reader<>;
-using Strict = json::Reader<json::enable<json::check_duplication>>;
+using Strict = json::Reader<json::ParseOption().check_duplication(true)>;
 
 struct Person {
   Field<"name", types::String> name;
@@ -28,10 +28,8 @@ TEST(Document, FileAndStreamPrepareBeforeReaderSelection) {
   EXPECT_EQ(parse<R>(d).code, ErrorCode::invalid_state);
   const std::filesystem::path dir(HOSQ_FIXTURE_DIR);
   ASSERT_FALSE(d.read(dir / "record.json"));
-  EXPECT_TRUE(d.prepared());
   EXPECT_FALSE(d);
   ASSERT_FALSE(parse<Strict>(d));
-  EXPECT_FALSE(d.prepared());
   EXPECT_EQ(d->view()["text"], "日本語");
   auto copy = std::make_shared<Document<>>(std::move(d));
   auto pinned = copy;
@@ -44,7 +42,6 @@ TEST(Document, FileAndStreamPrepareBeforeReaderSelection) {
   EXPECT_EQ((*pinned)->view()["text"], "日本語");
   d.assign("null");
   EXPECT_TRUE(d.read(dir / "missing-file"));
-  EXPECT_FALSE(d.prepared());
   EXPECT_EQ(parse<R>(d).code, ErrorCode::invalid_state);
   EXPECT_FALSE(d);
 }
@@ -58,7 +55,7 @@ TEST(Document, MoveKeepsPendingAndPublishedStorageAlive) {
   auto moved = std::move(d);
   // The moved-from document must report no pending input.
   // NOLINTNEXTLINE(bugprone-use-after-move)
-  EXPECT_FALSE(d.prepared());
+  EXPECT_EQ(parse<R>(d).code, ErrorCode::invalid_state);
   ASSERT_FALSE(parse<R>(moved));
   auto pinned = std::move(moved);
   moved = {};
@@ -125,7 +122,6 @@ TEST(Document, LogicalEndIsIndependentOfZeroPadding) {
   Document<> d;
   std::istringstream empty;
   ASSERT_FALSE(d.read(empty));
-  EXPECT_TRUE(d.prepared());
   EXPECT_TRUE(parse<R>(d));
 }
 
@@ -141,7 +137,6 @@ TEST(Document, StreamBoundariesAndFailure) {
   bad.setstate(std::ios::badbit);
   doc.assign("{}");
   EXPECT_TRUE(doc.read(bad));
-  EXPECT_FALSE(doc.prepared());
   EXPECT_TRUE(doc);
 }
 

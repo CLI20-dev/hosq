@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Read · mixed-types · HOSQ benchmarks</title>
   <link rel="stylesheet" href="../../stylesheets/hosq.css">
-  <link rel="stylesheet" href="../../stylesheets/benchmarks.css">
+  <link rel="stylesheet" href="../../stylesheets/benchmarks.css?v=6">
 </head>
 <body class="benchmark-detail">
   <a class="skip" href="#content">Skip to content</a>
@@ -19,7 +19,10 @@
       <p class="nav-label">Documentation</p>
       <ul><li><a href="../../index.html">Overview</a></li>
           <li><a href="../../getting-started.html">Getting started</a></li>
+          <li><a href="../../document.html">Document guide</a></li>
           <li><a href="../../dom.html">DOM guide</a></li>
+          <li><a href="../../reader.html">Reader options</a></li>
+          <li><a href="../../zero-allocation.html">Zero allocation</a></li>
           <li><a href="../../api.html">Basic API and types</a></li>
           <li><a href="../../pipelines.html">Pipeline reference</a></li>
           <li><a href="index.html" aria-current="location">Benchmarks</a></li></ul>
@@ -35,7 +38,7 @@
 
 <thead><tr><th scope="col">Format<small>Input size</small></th><th scope="col">HOSQ typed<small><code>HosqDocument</code></small></th><th scope="col">HOSQ DOM<small><code>hosq::Dom</code></small></th><th scope="col">Glaze typed<small><code>GlazeDocument</code></small></th><th scope="col">Glaze generic<small><code>glz::generic_u64</code></small></th><th scope="col">Per-format library</th><th scope="col">yyjson<small><code>yyjson_doc</code></small></th><th scope="col">HOSQ typed · UTF-8 off<small><code>HosqDocument</code></small></th><th scope="col">HOSQ DOM · UTF-8 off<small><code>hosq::Dom</code></small></th><th scope="col">libbson + UTF-8<small><code>BsonView</code></small></th></tr></thead>
 <tbody><tr><th scope="row">JSON<small>103,734 B</small></th><td><strong class="fastest">137.0</strong></td><td>138.9</td><td>281.4</td><td>930.7</td><td>1,780.9<small>nlohmann/json</small><small><code>nlohmann::json</code></small></td><td>154.9</td><td aria-label="Unavailable">—</td><td aria-label="Unavailable">—</td><td aria-label="Unavailable">—</td></tr><tr><th scope="row">TOML<small>117,557 B</small></th><td><strong class="fastest">299.5</strong></td><td>402.3</td><td>486.0</td><td>893.9</td><td>5,601.8<small>toml++</small><small><code>toml::table</code></small></td><td aria-label="Unavailable">—</td><td>299.5</td><td>404.3</td><td aria-label="Unavailable">—</td></tr><tr><th scope="row">YAML<small>146,218 B</small></th><td>760.1</td><td><strong class="fastest">677.0</strong></td><td>983.4</td><td>2,640.8</td><td>899.5<small>rapidyaml</small><small><code>ryml::Tree</code></small></td><td aria-label="Unavailable">—</td><td>890.5</td><td>801.3</td><td aria-label="Unavailable">—</td></tr><tr><th scope="row">MessagePack<small>61,336 B</small></th><td><strong class="fastest">72.3</strong></td><td>96.6</td><td>127.0</td><td>480.9</td><td>127.9<small>msgpack-cxx</small><small><code>msgpack::object_handle</code></small></td><td aria-label="Unavailable">—</td><td>67.7</td><td>99.2</td><td aria-label="Unavailable">—</td></tr><tr><th scope="row">CBOR<small>61,551 B</small></th><td><strong class="fastest">74.1</strong></td><td>96.0</td><td>127.3</td><td>570.0</td><td>1,087.0<small>libcbor</small><small><code>CborDocument</code></small></td><td aria-label="Unavailable">—</td><td>74.4</td><td>92.2</td><td aria-label="Unavailable">—</td></tr><tr><th scope="row">BSON<small>100,652 B</small></th><td><strong class="fastest">100.8</strong></td><td>115.9</td><td>180.0</td><td aria-label="Unavailable">—</td><td>255.4<small>libbson</small><small><code>BsonView</code></small></td><td aria-label="Unavailable">—</td><td>99.5</td><td aria-label="Unavailable">—</td><td>414.0</td></tr><tr><th scope="row">FlexBuffers<small>93,648 B</small></th><td>140.4</td><td>110.3</td><td aria-label="Unavailable">—</td><td aria-label="Unavailable">—</td><td><strong class="fastest">100.5</strong><small>FlatBuffers</small><small><code>flexbuffers::Reference</code></small></td><td aria-label="Unavailable">—</td><td aria-label="Unavailable">—</td><td>102.7</td><td aria-label="Unavailable">—</td></tr></tbody></table></div>
-<p><a href="data/mixed-types-read.csv" download>Download read times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/mixed-types.hh">Input profile source</a></p>
+<p><a href="data/mixed-types-read.csv" download>Download read times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/cases/mixed-types.hh">Input profile source</a></p>
 <p>Reads include creating and destroying the result. libbson and FlatBuffers validate the bytes and return a borrowed view. The other format-specific readers build a document tree.</p>
 
 <h2 id="comparison">Read time by format</h2>
@@ -69,13 +72,13 @@
     }
   ]
 }</code></pre></figure>
-<p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/mixed-types-pretty.json" data-reference="mixed-types-pretty.json" aria-label="mixed-types pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/mixed-types-compact.json" data-reference="mixed-types-compact.json" aria-label="mixed-types compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/mixed-types.hh">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/inputs.sha256">SHA-256</a></p>
+<p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/mixed-types-pretty.json" data-reference="mixed-types-pretty.json" aria-label="mixed-types pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/mixed-types-compact.json" data-reference="mixed-types-compact.json" aria-label="mixed-types compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/cases/mixed-types.hh">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/inputs.sha256">SHA-256</a></p>
 <h3>What the yyjson read measures</h3>
 <p>Each iteration calls <code>yyjson_read</code> with flags set to zero and frees the resulting <code>yyjson_doc</code>.
 The parser copies the input, decodes strings and numbers, and builds an immutable DOM in a contiguous array of 16-byte values.
 The <strong>yyjson</strong> column ends at the DOM. Where shown, <strong>yyjson + C++</strong> also extracts the fields into owning records. The benchmark verifies the result before timing.
 HOSQ typed and Glaze typed populate C++ record fields during parsing. HOSQ DOM builds a mutable <code>hosq::Dom</code>.</p>
-<p><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/read/benchmark.hh">Read loop</a> · <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.h#L4753-L4781">yyjson value layout</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/comparison/dom.cc">Separate DOM lookup benchmarks</a></p>
+<p><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/json/mixed-types/main.cc">Read loop</a> · <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.h#L4753-L4781">yyjson value layout</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/studies/comparison/dom.cc">Separate DOM lookup benchmarks</a></p>
 <h2 id="profiles">More read benchmarks</h2>
 <nav class="case-links" aria-label="Other read profiles"><a href="service-config-read.html">service-config</a> <a href="station-window-read.html">station-window</a> <a href="order-ledger-read.html">order-ledger</a> <a href="translation-map-read.html">translation-map</a> <a href="route-network-read.html">route-network</a> <a href="natural-earth-read.html">natural-earth</a> <a href="geonames-read.html">geonames</a> <a href="sparse-short-read.html">sparse-short</a> <a href="long-mixed64-read.html">long-mixed64</a> <a href="escaped-text-read.html">escaped-text</a> <a href="long-ascii-read.html">long-ascii</a> <a href="long-escaped-read.html">long-escaped</a> <a href="long-unicode-read.html">long-unicode</a></nav>
     </main>

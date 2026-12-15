@@ -1,4 +1,6 @@
 .benchmark-index {
+  --selected: #ebe3da;
+  --selected-edge: #ab9787;
   --gain: #146958;
   --gain-tint: #e3f3ec;
   --loss: #984527;
@@ -6,16 +8,20 @@
 }
 @media (prefers-color-scheme: dark) {
   .benchmark-index {
+    --selected: #39332f;
+    --selected-edge: #71665d;
     --gain: #99e1c8;
     --gain-tint: #193c35;
     --loss: #ffbb97;
     --loss-tint: #492d23;
   }
 }
-.benchmark-index :is(.mast-inner, .shell) { max-width: 80rem; }
-.benchmark-index .shell { display: block; }
-.benchmark-index :is(.rail, .outline) { display: none; }
-.benchmark-index main { padding-top: 2rem; }
+:is(.benchmark-index, .benchmark-detail) main { grid-column: 2 / -1; }
+:is(.benchmark-index, .benchmark-detail) .outline { display: none; }
+@media (min-width: 48.01rem) {
+  :is(.benchmark-index, .benchmark-detail) .rail { max-height: calc(100vh - 2rem); overflow-y: auto; }
+}
+.benchmark-index main { padding-top: 1.15rem; }
 .report-heading, .report-links, #controls, .matrix-caption, .matrix-key {
   display: flex;
   flex-wrap: wrap;
@@ -30,10 +36,10 @@
   text-transform: uppercase;
   color: var(--muted);
 }
-.eyebrow { color: var(--accent); margin: 0; }
+.eyebrow { max-width: none; text-wrap: balance; color: var(--accent); margin: 0; }
 .download { font-size: .9rem; font-weight: 600; text-decoration: none; }
 .download:hover, .report-links a:hover { text-decoration: underline; }
-.report-links { font-size: .87rem; margin-bottom: 1.3rem; }
+.report-links { font-size: .87rem; margin-bottom: .85rem; }
 .report-links a { color: var(--accent); }
 .utf8-format { max-width: 54rem; margin-inline: auto; border-top: 1px solid var(--rule); padding-block: .6rem; }
 .utf8-format[open] summary { margin-bottom: .6rem; }
@@ -41,8 +47,8 @@
 .utf8-times tr > :not(:first-child) { text-align: right; }
 .utf8-times tbody tr:hover { background: var(--soft); }
 .utf8-times td:last-child { font-weight: 600; }
-.benchmark-index .conditions { max-width: none; margin: .6rem 0; }
-#controls { padding: 1.1rem 1.2rem; background: var(--soft); border: 1px solid var(--rule); border-radius: .65rem; }
+.benchmark-index .conditions { text-wrap: pretty; max-width: none; margin: .6rem 0; }
+#controls { padding: .7rem 1rem; background: var(--soft); border: 1px solid var(--rule); border-radius: .65rem; }
 #controls legend { padding: 0; margin-bottom: .35rem; }
 #controls fieldset { display: flex; min-width: 0; padding: 0; margin: 0; border: 0; }
 #controls fieldset label, #controls select {
@@ -50,37 +56,47 @@
   border: 1px solid var(--rule);
   font: 550 .92rem/1.4 system-ui, sans-serif;
   color: var(--ink);
-  padding: .53rem .95rem;
+  padding: .45rem .9rem;
   background: var(--paper);
 }
 #controls fieldset label:first-of-type { border-radius: .4rem 0 0 .4rem; }
 #controls fieldset label:last-of-type { border-radius: 0 .4rem .4rem 0; margin-left: -1px; }
 #controls input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-#controls label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-#controls fieldset label:has(:checked) { background: var(--ink); color: var(--paper); border-color: var(--ink); z-index: 1; }
+#controls fieldset label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+#controls fieldset label:has(:checked) { background: var(--selected); color: var(--ink); border-color: var(--selected-edge); z-index: 1; font-weight: 650; }
 .compare-label { flex: 1 1 17rem; min-width: 0; }
 #controls select { display: block; width: 100%; margin-top: .35rem; border-radius: .4rem; }
-.matrix-caption { margin: 1rem 0 .65rem; font-size: .87rem; }
-.matrix-caption p { margin: 0; }
+.matrix-caption { margin: .7rem 0 .5rem; font-size: .87rem; }
+.matrix-caption p { flex: 1 1 32rem; max-width: none; margin: 0; }
 .matrix-key { gap: .3rem; font-size: .78rem; }
 .matrix-key span { padding: .15rem .55rem; border-radius: .25rem; }
 .gain { color: var(--gain); background-color: var(--gain-tint); }
 .loss { color: var(--loss); background-color: var(--loss-tint); }
 .even { color: var(--muted); background-color: var(--soft); }
 #matrix { min-width: 57rem; table-layout: fixed; font-size: .87rem; }
-#matrix:has(th:nth-child(9)) { min-width: 63rem; }
+#matrix:has(th:nth-child(9)) { min-width: 57rem; }
 #matrix :is(td, th) { text-align: center; vertical-align: middle; padding: 0; }
 #matrix :is(td, th):not(:last-child) { border-right: 1px solid var(--rule); }
 #matrix :is(thead th, .aggregate > *) { padding: .5rem .25rem; }
 #matrix :is(thead th, .group th, .aggregate th) { background: var(--soft); }
 #matrix .aggregate td { background: var(--paper); font-size: 1rem; }
 #matrix small { display: block; font-weight: 450; font-size: .77rem; color: var(--muted); }
+#matrix thead th { color: var(--ink); font-size: .91rem; font-weight: 700; }
+#matrix .peer { font: 500 .75rem/1.55 var(--mono); letter-spacing: -.02em; text-wrap: balance; color: var(--ink); }
+#matrix thead th:has(.peer) { padding-inline: .1rem; }
+#matrix .policy { font-size: .73rem; }
+#matrix .aggregate:first-child > * { border-bottom: 2px solid var(--selected-edge); }
+#matrix .gain { --tint: var(--gain-tint); }
+#matrix .loss { --tint: var(--loss-tint); }
+#matrix :is(.gain, .loss).subtle { background: color-mix(in srgb, var(--tint) 48%, var(--paper)); }
+#matrix :is(.gain, .loss).strong { background: color-mix(in srgb, var(--tint) 89%, currentColor); }
 #matrix .group th { padding: .4rem .8rem; text-align: left; }
 #matrix tr:not(.group) th:first-child {
   width: 11rem;
   text-align: left;
   padding-left: .8rem;
   position: sticky;
+  z-index: 1;
   left: 0;
   background-color: var(--paper);
   box-shadow: 1px 0 var(--rule);
@@ -95,9 +111,6 @@
   max-width: 54rem;
   margin-inline: auto;
 }
-.benchmark-detail .rail { max-height: calc(100vh - 2rem); overflow-y: auto; }
-.benchmark-detail .shell { grid-template-columns: 11.25rem minmax(0, 1fr); }
-.benchmark-detail .outline { display: none; }
 .benchmark-detail .bench-matrix { min-width: 48rem; }
 .bench-matrix :is(th,td) { padding: .58rem .52rem; }
 .bench-matrix small { font-size: .75rem; overflow-wrap: anywhere; }
@@ -110,8 +123,6 @@
 .benchmark-detail .dot.hosq-trusted { background: var(--accent); border-radius: 0; }
 .benchmark-detail .conditions { max-width: none; }
 @media (max-width: 56rem) {
-  .benchmark-detail .shell { display: block; }
-  .benchmark-detail .rail { display: none; }
   #controls { gap: .7rem; padding: .8rem; }
   #controls fieldset { flex: 1; }
   #controls fieldset label { flex: 1; text-align: center; white-space: nowrap; padding-inline: .4rem; }
@@ -139,8 +150,8 @@
 .summary-matrix tbody tr:hover { background-color: var(--soft); }
 .summary-matrix small { display: block; color: var(--muted); font-weight: normal; }
 @media print {
-  #overview, .report-links, .download, .benchmark-detail .rail { display: none; }
-  .benchmark-detail .shell { display: block; }
+  #overview, .report-links, .download, :is(.benchmark-index, .benchmark-detail) .rail { display: none; }
+  :is(.benchmark-index, .benchmark-detail) .shell { display: block; }
   .table-scroll { overflow: visible; }
   .summary-matrix, .benchmark-detail .bench-matrix { min-width: 0; font-size: .72rem; }
 }
@@ -152,14 +163,14 @@
 .json-peers tbody tr { scroll-margin-top: 10rem; }
 .json-peers :is(tbody td:last-child, thead tr + tr th:last-child) { border-left: 1px solid var(--rule); }
 
-.cpu {
+.benchmark-index .cpu {
   display: inline-flex;
   padding: .22rem;
   gap: .2rem;
   background: var(--soft);
   border: 1px solid var(--rule);
   border-radius: .65rem;
-  margin-bottom: 1rem;
+  margin-bottom: .7rem;
 }
 .cpu a {
   font-size: clamp(.78rem, 2.8vw, .93rem);
@@ -170,7 +181,7 @@
   text-decoration: none;
 }
 .cpu a:hover { color: var(--accent); }
-.cpu a[aria-current] { background: var(--ink); color: var(--paper); }
+.cpu a[aria-current] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--selected-edge); color: var(--ink); }
 .study { max-width: 54rem; margin-inline: auto; border-top: 1px solid var(--rule); }
 .study > summary { padding: 1rem 0; font-weight: 600; cursor: pointer; }
 .study > summary:hover, .study[open] > summary { color: var(--accent); }

@@ -1,14 +1,67 @@
 # Read and write benchmarks
 
+Start with a format and a workload. For example, open
+[json/service-config/main.cc](json/service-config/main.cc) to inspect the
+read and write loops, or run it from the case directory.
+
+[JSON](json/) · [BSON](bson/) · [CBOR](cbor/) · [MessagePack](msgpack/) · [FlexBuffers](flexbuffers/) · [TOML](toml/) · [YAML](yaml/)
+
+## Run one case
+
+From the repository root, with Nix and Make installed:
+
+```sh
+cd bench/json/service-config
+make
+./main
+```
+
+Make creates `service-config.json` next to `main.cc`. Edit the file and
+run `./main` again. Keep the schema unchanged. Local inputs are ignored by
+Git and survive rebuilds. Move the file aside and run `make` to restore it.
+
+| To do this | Open |
+|---|---|
+| Browse example inputs without building | [reference/](reference/) |
+| Measure field selection, DOM lookup, reuse or compilation | [studies/](studies/) |
+| Change input generators, library adapters or build rules | [support/](support/) |
+| Collect measurements or publish the HTML report | [tools/](tools/) |
+
+<details>
+<summary>Build cache, key order and benchmark filters</summary>
+
+The first build prepares dependencies and verifies the 98 inputs in
+`build/bench/read`. Subsequent builds reuse the cache. Run `nix develop .#bench`
+from the root to enter the build environment once. `make clean` removes only
+the executable link. The full suite runs the same case code with the verified
+inputs. It ignores local edits.
+
+Leave `HOSQ_BENCH_SEED` unset to time the exact input bytes. Set it to
+shuffle keys before timing.
+
+```sh
+./main --benchmark_list_tests
+HOSQ_BENCH_SEED=0 ./main --benchmark_filter='/read-fresh/'
+./main --benchmark_filter='/write-fresh/'
+```
+
+</details>
+
+## Published results
+
+Running a case leaves the documentation unchanged. The optional
+[publisher](tools/publish_docs.py) embeds measurements into [HTML templates](tools/templates/)
+for the documentation site.
+
 | To compare | Start here |
 |---|---|
 | Seven formats, fresh documents and output buffers | [Interactive overview](../docs/benchmarks/index.html) · [Median times in µs](../docs/benchmarks/data/summary.csv) |
 | JSON DOM input preparation | [Fresh, reused and prepared](../docs/benchmarks/index.html#lifecycle) · [Elapsed times](../docs/benchmarks/data/json-lifecycle-2026-12-14.csv.gz) |
-| JSON DOM against yyjson and simdjson | [Full-document comparison](json_dom/README.md) |
-| Fresh versus reused documents | [Document benchmarks](document/README.md) |
-| Revisions with compatible APIs | [Local comparison](performance/README.md) |
+| JSON DOM against yyjson and simdjson | [Full-document comparison](studies/json_dom/README.md) |
+| Fresh versus reused documents | [Document benchmarks](studies/document/README.md) |
+| Revisions with compatible APIs | [Local comparison](studies/performance/README.md) |
 
-The [Document benchmarks](document/) measure fresh and reused DOMs over
+The [Document benchmarks](studies/document/) measure fresh and reused DOMs over
 all seven formats and isolate key and value order on three binary formats.
 HOSQ typed reads copy the input into a fresh document and decode text
 and sequences as `String` (string view) and `Array` (read-only span).
@@ -24,20 +77,20 @@ Compact omits whitespace between tokens. Both end with a newline.
 
 The 14 standard examples use the source order before shuffling.
 The additional JSON DOM cases show irregular-tree seed 0 and the
-[pinned Twitter document](json_dom/README.md). For geographic data, see
+[pinned Twitter document](studies/json_dom/README.md). For geographic data, see
 the [source credits and licenses](#large-json-documents) below. The GeoNames
 copies retain CC BY 4.0. These files are for inspection only. The benchmark
 never reads them. To refresh and verify them after generating the fixtures, run
 
 ```sh
-python3 bench/reference.py "$TWITTER"
-python3 bench/reference.py "$TWITTER" --check
+python3 bench/tools/reference.py "$TWITTER"
+python3 bench/tools/reference.py "$TWITTER" --check
 ```
 
 ## Document workloads
 
 The primary suite compares five deterministic schemas and two geographic datasets in all seven formats.
-The [schema headers](workloads/) define each Glaze model and its HOSQ fields.
+The [schema headers](support/workloads/) define each Glaze model and its HOSQ fields.
 The build prepares a shared fixture for each document and format. See [benchmark inputs](#benchmark-inputs).
 
 | Document | Shape and scale |
@@ -62,12 +115,23 @@ justify a different order.
 
 For a JSON DOM comparison with yyjson, show the seven P0 documents first.
 Also report the complete 14 standard cases and the JSON DOM read mean
-with [irregular-tree](json_dom/README.md#matrix-comparison) as case 15. Keep derived variants and
+with [irregular-tree](studies/json_dom/README.md#matrix-comparison) as case 15. Keep derived variants and
 synthetic experiments separate to avoid counting a document multiple times.
 For the tree, use the geometric mean of the seven seed-specific ratios.
 Divide median yyjson time by median HOSQ time, so a ratio above
 one favors HOSQ. Use the unweighted geometric mean of these ratios within
 each group and identify whether the JIT was enabled.
+
+### JSON number diagnostics
+
+The [number benchmarks](json/diagnostics/) measure decimal conversion alone
+and parsing a complete numeric array. They run separately from the 14 cases.
+
+```sh
+cmake --build build/bench --target number_parse number_array
+./build/bench/number_parse
+./build/bench/number_array
+```
 
 ### JSON write buffer placement
 
@@ -94,7 +158,7 @@ placement sensitivity. Keep these results separate from fresh writes.
 ### Short stop codes
 
 For a diagnostic of string arrays, concatenate each route's `stops` array
-from [route-network](workloads/fixtures.py) in input order.
+from [route-network](support/workloads/fixtures.py) in input order.
 Keep duplicates. The 24 routes contain 204 references to 96 stops, starting
 with `["S000","S003","S006","S007","S010","S013","S016"]`. Two-space
 indentation and a trailing newline give 2,043 input bytes. A compact write
@@ -111,7 +175,7 @@ encoded as floating-point values to match the declared fields. The original
 JSON retains its number spelling. As for station-window, the Glaze CBOR
 write model emits ordinary arrays for bounds and coordinates.
 
-An additional JSON read measurement, [yyjson-typed](workloads/yyjson_typed.hh),
+An additional JSON read measurement, [yyjson-typed](support/workloads/yyjson_typed.hh),
 parses a fresh yyjson document, copies all fields into the same owning C++ model
 as Glaze typed and releases both objects. The original yyjson series measures
 the immutable DOM. Both files are derived data. Sizes refer to the
@@ -119,8 +183,8 @@ checked-in compact UTF-8 input before key shuffling.
 
 | Case | Bytes | Data and transformations |
 |---|---:|---|
-| [natural-earth](read/json/natural-earth/input.json) | 1,635,255 | Made with [Natural Earth 1:50m land, v5.1.2](https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_land.geojson), [public domain](https://www.naturalearthdata.com/about/terms-of-use/). Retained 1,419 Polygon features with 60,636 coordinate pairs, omitted the MultiPolygon and re-encoded the collection as compact JSON. |
-| [geonames](read/json/geonames/input.json) | 2,010,164 | Adapted from [GeoNames](https://www.geonames.org/), [cities15000.zip](https://download.geonames.org/export/dump/cities15000.zip), 2026-12-09, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Selected 12,415 cities with population ≥ 50,000, kept eight columns, converted numeric fields and encoded the TSV records as JSON. The derived fixture retains CC BY 4.0. |
+| [natural-earth](support/read/json/natural-earth/input.json) | 1,635,255 | Made with [Natural Earth 1:50m land, v5.1.2](https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_land.geojson), [public domain](https://www.naturalearthdata.com/about/terms-of-use/). Retained 1,419 Polygon features with 60,636 coordinate pairs, omitted the MultiPolygon and re-encoded the collection as compact JSON. |
+| [geonames](support/read/json/geonames/input.json) | 2,010,164 | Adapted from [GeoNames](https://www.geonames.org/), [cities15000.zip](https://download.geonames.org/export/dump/cities15000.zip), 2026-12-09, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Selected 12,415 cities with population ≥ 50,000, kept eight columns, converted numeric fields and encoded the TSV records as JSON. The derived fixture retains CC BY 4.0. |
 
 Run both read and write benchmarks from the repository root.
 
@@ -131,15 +195,13 @@ done
 ```
 
 No download is needed to run the benchmarks. To rebuild the fixtures, run
-`python3 bench/workloads/real_json.py ne_50m_land.geojson cities15000.zip`.
+`python3 bench/support/workloads/real_json.py ne_50m_land.geojson cities15000.zip`.
 The script checks both source SHA-256 hashes. GeoNames replaces its archive
 regularly, so a later download requires an explicit snapshot update.
 
 ## Controlled profiles
 
-The controlled profiles below keep the same seven record fields. Each directory
-has a separately buildable reader, for example [JSON sparse-short](read/json/sparse-short/).
-The format executable registers those readers and the corresponding writers.
+The controlled profiles below keep the same seven record fields. See [JSON sparse-short](json/sparse-short/main.cc) for a complete case.
 
 | Case | Record data |
 |---|---|
@@ -184,7 +246,7 @@ entries appear as N/A. CBOR uses ordinary arrays for all adapters.
 
 The typed comparison checks UTF-8 in both JSON readers. For TOML, YAML,
 MessagePack, CBOR and BSON it uses `hosq-trusted` with
-`disable<check_utf8>` and the standard Glaze reader on valid text.
+`ReaderOptions{.check_utf8 = false}` and the standard Glaze reader on valid text.
 The default HOSQ reader is timed separately for validation cost
 measurements. The policy is fixed per format before timing and never selects
 the faster result per workload.
@@ -242,11 +304,11 @@ nix run .#bench-report -- /tmp/hosq-report --seeds 32 --repetitions 5
 From a configured benchmark build, a controlled profile can also be run independently.
 
 ```sh
-cmake --build build --target read_json_sparse_short
-./build/read_json_sparse_short
+cmake --build build/bench --target json_sparse_short
+./build/bench/json_sparse_short
 ```
 
-The five document shapes are generated by [workloads/fixtures.py](workloads/fixtures.py).
+The five document shapes are generated by [workloads/fixtures.py](support/workloads/fixtures.py).
 Their JSON fixtures hold the expected values independently of all timed parsers.
 Reads compare every decoded value with that document before timing. Write output
 is decoded by the format-specific reference and compared with the same document.
@@ -254,12 +316,12 @@ The benchmark uses block-style YAML for the seven document inputs. Native writer
 with their parsed native model; libbson and FlatBuffers traverse their views
 to build fresh wire output. On the controlled profiles the format-specific
 writers start from typed records, except yyjson, which starts from its DOM.
-The seven controlled input profiles are defined in [cases/](cases/).
+The seven controlled input profiles are defined in [cases/](support/cases/).
 ## Benchmark inputs
 
 CMake and the Nix format runners prepare the data before the benchmark starts.
 Only GeoNames and Natural Earth need checked-in input files. The two C++ generators
-and Python build 84 synthetic inputs and 12 geographic conversions. All 98 files must match [inputs.sha256](inputs.sha256).
+and Python build 84 synthetic inputs and 12 geographic conversions. All 98 files must match [inputs.sha256](support/inputs.sha256).
 The manifest also detects a change in the writer or standard library shuffle order.
 Use the pinned Nix build to reproduce the original byte order.
 
@@ -270,7 +332,7 @@ repository root. Keep the output link while comparing revisions.
 mkdir -p build
 nix build .#bench-inputs --out-link build/bench-inputs
 export HOSQ_BENCH_READ_DIR="$PWD/build/bench-inputs"
-python3 bench/workloads/fixtures.py "$HOSQ_BENCH_READ_DIR"
+python3 bench/support/workloads/fixtures.py "$HOSQ_BENCH_READ_DIR"
 ```
 
 Alternatively, with a configured CMake benchmark build, run
@@ -303,12 +365,12 @@ by case, mode and reader, then take the median of `elapsed_us` for rows with
 `input=shuffle`. Original files and compact files in original key order are
 included as controls.
 
-The [compile-time workload](compile_time/README.md) measures compiler costs.
-The [local performance runner](performance/README.md) uses its pinned
+The [compile-time workload](studies/compile_time/README.md) measures compiler costs.
+The [local performance runner](studies/performance/README.md) uses its pinned
 JSON workloads for manual revision comparisons.
 
 To refresh the [benchmark pages](../docs/benchmarks/index.html), run
-`bench/publish_docs.py` with the report directory, measurement platform and
+`bench/tools/publish_docs.py` with the report directory, measurement platform and
 the minimum time used for that run. Use Python with Matplotlib installed.
 The report reads the case list from `inputs.sha256`. The publisher needs
 the generated inputs for the document examples.
@@ -317,9 +379,9 @@ the generated inputs for the document examples.
 nix run .#bench-report -- ./build/bench-report --seeds 7 --repetitions 3 --min-time=0.005s
 nix build .#bench-inputs --out-link ./build/bench-inputs
 export HOSQ_BENCH_READ_DIR="$PWD/build/bench-inputs"
-python3 bench/publish_docs.py ./build/bench-report --platform "macOS arm64" --min-time=0.005s
+python3 bench/tools/publish_docs.py ./build/bench-report --platform "macOS arm64" --min-time=0.005s
 ```
 
 For the ARM64 and x86-64 switch, generate one complete report per host
-and follow [two-platform publication](json_dom/README.md#two-platform-publication).
+and follow [two-platform publication](studies/json_dom/README.md#two-platform-publication).
 The selected architecture applies to both operations and all workload pages.

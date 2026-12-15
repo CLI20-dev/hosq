@@ -130,7 +130,7 @@ TEST(JsonDomCompact, ResetEndsBorrowAndKeepsGrownNodes) {
 }
 
 TEST(JsonDomCompact, ResetOptsOutOfPreservingThePreviousValue) {
-  using Strict = json::Reader<json::enable<json::check_duplication>>;
+  using Strict = json::Reader<json::ParseOption().check_duplication(true)>;
   for (bool borrow : {false, true}) {
     Dom doc{64};
     ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, R"({"old":1})"));

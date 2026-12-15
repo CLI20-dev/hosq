@@ -12,6 +12,8 @@
 #include "hosq/detail/type_traits.hh"
 #include "hosq/element.hh"
 #include "hosq/error.hh"
+#include "hosq/pipeline.hh"
+#include "hosq/pipeline/detail/typed_pipeline_traits.hh"
 #include "hosq/pipeline/store.hh"
 #include "hosq/pipeline_util.hh"
 #include "hosq/reader_base.hh"
@@ -120,6 +122,26 @@ consteval auto value_decoder(Pipeline<Steps...>) {
 }
 
 }  // namespace hosq::decode::detail
+
+namespace hosq::detail {
+
+// An object field stores its schema once, as the base of its value Elem.
+// Optional fields still need an independent engaged/disengaged state.
+template <class T, auto Read, auto Store>
+  requires(
+      std::same_as<std::remove_cv_t<decltype(Store)>, store::detail::OnceImpl> &&
+      is_specialization_v<std::remove_cv_t<decltype(Read)>,
+                          decode::detail::TypedValueImpl> &&
+      std::is_class_v<T> && std::is_aggregate_v<T> && !std::is_final_v<T> &&
+      ObjectSchemaT<T>)
+struct ElemStorage<T, Pipeline<Read, Store>> : T {
+ protected:
+  auto stored() noexcept -> T& { return *this; }
+
+  [[nodiscard]] auto stored() const noexcept -> const T& { return *this; }
+};
+
+}  // namespace hosq::detail
 
 namespace hosq::encode::detail {
 

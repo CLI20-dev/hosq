@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Write · natural-earth · HOSQ benchmarks</title>
   <link rel="stylesheet" href="../../stylesheets/hosq.css">
-  <link rel="stylesheet" href="../../stylesheets/benchmarks.css">
+  <link rel="stylesheet" href="../../stylesheets/benchmarks.css?v=6">
 </head>
 <body class="benchmark-detail">
   <a class="skip" href="#content">Skip to content</a>
@@ -19,7 +19,10 @@
       <p class="nav-label">Documentation</p>
       <ul><li><a href="../../index.html">Overview</a></li>
           <li><a href="../../getting-started.html">Getting started</a></li>
+          <li><a href="../../document.html">Document guide</a></li>
           <li><a href="../../dom.html">DOM guide</a></li>
+          <li><a href="../../reader.html">Reader options</a></li>
+          <li><a href="../../zero-allocation.html">Zero allocation</a></li>
           <li><a href="../../api.html">Basic API and types</a></li>
           <li><a href="../../pipelines.html">Pipeline reference</a></li>
           <li><a href="index.html" aria-current="location">Benchmarks</a></li></ul>
@@ -35,7 +38,7 @@
 
 <thead><tr><th scope="col">Format<small>Input size</small></th><th scope="col">HOSQ typed<small><code>NaturalEarthFields</code></small></th><th scope="col">HOSQ DOM<small><code>hosq::Dom</code></small></th><th scope="col">Glaze typed<small>type by format</small></th><th scope="col">Glaze generic<small><code>glz::generic_u64</code></small></th><th scope="col">Per-format library</th><th scope="col">yyjson<small><code>yyjson_doc</code></small></th><th scope="col">HOSQ typed · UTF-8 off<small><code>NaturalEarthFields</code></small></th><th scope="col">HOSQ DOM · UTF-8 off<small><code>hosq::Dom</code></small></th></tr></thead>
 <tbody><tr><th scope="row">JSON<small>1,635,255 B</small></th><td>2,011.3</td><td><strong class="fastest">1,603.6</strong></td><td>2,794.1<small><code>NaturalEarth</code></small></td><td>3,852.7</td><td>12,368.9<small>nlohmann/json</small><small><code>nlohmann::json</code></small></td><td>2,570.0</td><td>1,911.1</td><td>1,677.8</td></tr><tr><th scope="row">TOML<small>1,797,754 B</small></th><td><strong class="fastest">2,158.9</strong></td><td>3,228.2</td><td>3,678.9<small><code>NaturalEarth</code></small></td><td>4,394.7</td><td>104,529.1<small>toml++</small><small><code>toml::table</code></small></td><td aria-label="Unavailable">—</td><td>2,151.3</td><td>3,229.8</td></tr><tr><th scope="row">YAML<small>3,301,218 B</small></th><td>10,331.0</td><td>7,810.3</td><td><strong class="fastest">7,535.7</strong><small><code>NaturalEarth</code></small></td><td>8,887.1</td><td>8,135.9<small>rapidyaml</small><small><code>ryml::Tree</code></small></td><td aria-label="Unavailable">—</td><td>10,251.3</td><td>7,664.3</td></tr><tr><th scope="row">MessagePack<small>1,365,954 B</small></th><td><strong class="fastest">343.1</strong></td><td>977.6</td><td>2,592.3<small><code>NaturalEarth</code></small></td><td>3,097.7</td><td>1,718.7<small>msgpack-cxx</small><small><code>msgpack::object_handle</code></small></td><td aria-label="Unavailable">—</td><td>343.8</td><td>976.0</td></tr><tr><th scope="row">CBOR<small>1,365,374 B</small></th><td><strong class="fastest">320.8</strong></td><td>1,110.9</td><td>2,213.6<small><code>LandCollection&lt;OrdinaryCborArray&lt;double&gt;&gt;</code></small></td><td>2,587.1</td><td>5,915.3<small>libcbor</small><small><code>CborDocument</code></small></td><td aria-label="Unavailable">—</td><td>318.8</td><td>1,116.6</td></tr><tr><th scope="row">BSON<small>2,230,184 B</small></th><td>4,115.8</td><td><strong class="fastest">2,163.9</strong></td><td>2,983.9<small><code>NaturalEarth</code></small></td><td aria-label="Unavailable">—</td><td>10,660.4<small>libbson</small><small><code>BsonView</code></small></td><td aria-label="Unavailable">—</td><td>4,172.5</td><td>2,168.0</td></tr><tr><th scope="row">FlexBuffers<small>2,423,404 B</small></th><td>4,909.9</td><td><strong class="fastest">4,155.7</strong></td><td aria-label="Unavailable">—</td><td aria-label="Unavailable">—</td><td>6,849.4<small>FlatBuffers</small><small><code>flexbuffers::Reference</code></small></td><td aria-label="Unavailable">—</td><td>4,712.2</td><td>4,011.9</td></tr></tbody></table></div>
-<p><a href="data/natural-earth-write.csv" download>Download write times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/workloads/natural-earth.hh">Input profile source</a></p>
+<p><a href="data/natural-earth-write.csv" download>Download write times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/workloads/natural-earth.hh">Input profile source</a></p>
 <p>The typed writers start from populated C++ models. The DOM writers serialize a prepared native document. libbson and FlatBuffers traverse a verified view to rebuild a fresh output. Each timing includes output allocation and release.</p>
 <p>Outside JSON, whole-number coordinates, bounds and zoom levels are encoded as floating-point values. The Glaze CBOR writer uses ordinary arrays for coordinates and bounding boxes.</p>
 <h2 id="comparison">Write time by format</h2>
@@ -106,7 +109,7 @@
     <span class="num">83.599609375</span>
   ]
 }</code></pre></figure>
-<p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/natural-earth-pretty.json" data-reference="natural-earth-pretty.json" aria-label="natural-earth pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/natural-earth-compact.json" data-reference="natural-earth-compact.json" aria-label="natural-earth compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/read/json/natural-earth/input.json">Full JSON fixture</a></p>
+<p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/natural-earth-pretty.json" data-reference="natural-earth-pretty.json" aria-label="natural-earth pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/natural-earth-compact.json" data-reference="natural-earth-compact.json" aria-label="natural-earth compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/support/read/json/natural-earth/input.json">Full JSON fixture</a></p>
 <p>yyjson starts with a prepared immutable <code>yyjson_doc</code>. Each timed iteration serializes it with <code>yyjson_write</code> and frees the output buffer.</p>
 <h2 id="profiles">More write benchmarks</h2>
 <nav class="case-links" aria-label="Other write profiles"><a href="service-config-write.html">service-config</a> <a href="station-window-write.html">station-window</a> <a href="order-ledger-write.html">order-ledger</a> <a href="translation-map-write.html">translation-map</a> <a href="route-network-write.html">route-network</a> <a href="geonames-write.html">geonames</a> <a href="mixed-types-write.html">mixed-types</a> <a href="sparse-short-write.html">sparse-short</a> <a href="long-mixed64-write.html">long-mixed64</a> <a href="escaped-text-write.html">escaped-text</a> <a href="long-ascii-write.html">long-ascii</a> <a href="long-escaped-write.html">long-escaped</a> <a href="long-unicode-write.html">long-unicode</a></nav>

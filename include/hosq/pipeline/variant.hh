@@ -1,13 +1,18 @@
 #pragma once
 
+#include <concepts>
 #include <cstddef>
 #include <optional>
 #include <type_traits>
 #include <utility>
 #include <variant>
 
-#include "hosq/entry.hh"
+#include "hosq/context.hh"
+#include "hosq/detail/type_traits.hh"
+#include "hosq/error.hh"
+#include "hosq/pipeline/detail/schema_codec.hh"
 #include "hosq/pipeline/detail/typed_value.hh"
+#include "hosq/token.hh"
 
 /*******************************************************************************
  * Public API
@@ -17,7 +22,7 @@ namespace hosq::decode::detail {
 
 template <class... Candidates>
   requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::EntryCodecT<Candidates> && ...))
+           (::hosq::detail::SchemaCodecT<Candidates> && ...))
 struct VariantImpl;
 
 }  // namespace hosq::decode::detail
@@ -28,7 +33,7 @@ namespace hosq::decode {
 /// std::variant holding the first matching candidate's decoded value.
 template <class... Candidates>
   requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::EntryCodecT<Candidates> && ...))
+           (::hosq::detail::SchemaCodecT<Candidates> && ...))
 inline constexpr auto variant = step<detail::VariantImpl<Candidates...>>;
 
 }  // namespace hosq::decode
@@ -37,7 +42,7 @@ namespace hosq::encode::detail {
 
 template <class... Candidates>
   requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::EntryCodecT<Candidates> && ...))
+           (::hosq::detail::SchemaCodecT<Candidates> && ...))
 struct VariantEncodeImpl;
 
 }  // namespace hosq::encode::detail
@@ -48,7 +53,7 @@ namespace hosq::encode {
 /// candidate's encoder pipeline.
 template <class... Candidates>
   requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::EntryCodecT<Candidates> && ...))
+           (::hosq::detail::SchemaCodecT<Candidates> && ...))
 inline constexpr auto variant = step<detail::VariantEncodeImpl<Candidates...>>;
 
 }  // namespace hosq::encode
@@ -77,12 +82,12 @@ constexpr auto is_variant_syntax_error(ErrorCode code) noexcept -> bool {
 
 template <class... Candidates>
   requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::EntryCodecT<Candidates> && ...))
+           (::hosq::detail::SchemaCodecT<Candidates> && ...))
 struct VariantImpl {
   using storage_independent_step = VariantImpl;
   using typed_producer = VariantImpl;
   using storage_type = std::variant<
-      typename ::hosq::detail::EntryCodec<Candidates>::type::storage_type...>;
+      typename ::hosq::detail::schema_codec_t<Candidates>::storage_type...>;
 
   template <class Context>
     requires(!std::is_const_v<Context>)
@@ -109,7 +114,7 @@ struct VariantImpl {
     std::optional<Error> best_syntax_error;
 
     auto try_one = [&]<std::size_t I, class RawCandidate>() -> bool {
-      using ElemType = typename ::hosq::detail::EntryCodec<RawCandidate>::type;
+      using ElemType = ::hosq::detail::schema_codec_t<RawCandidate>;
       ElemType elem{};
       DecodeContext<typename ElemType::storage_type, Reader, TryPhase::first>
           sub_ctx{elem.storage(), reader, state};
@@ -179,7 +184,7 @@ namespace hosq::encode::detail {
 
 template <class... Candidates>
   requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::EntryCodecT<Candidates> && ...))
+           (::hosq::detail::SchemaCodecT<Candidates> && ...))
 struct VariantEncodeImpl {
   using variant_encoder = VariantEncodeImpl;
 
@@ -193,12 +198,11 @@ struct VariantEncodeImpl {
     }
     const std::size_t active = value.index();
     [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
-      (void)((active == I
-                  ? (::hosq::detail::encode_container_element<
-                         typename ::hosq::detail::EntryCodec<Candidates>::type>(
-                         std::get<I>(value), writer),
-                     true)
-                  : false) ||
+      (void)((active == I ? (::hosq::detail::encode_container_element<
+                                 ::hosq::detail::schema_codec_t<Candidates>>(
+                                 std::get<I>(value), writer),
+                             true)
+                          : false) ||
              ...);
     }(std::index_sequence_for<Candidates...>{});
   }

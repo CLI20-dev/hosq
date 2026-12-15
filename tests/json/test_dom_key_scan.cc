@@ -9,9 +9,9 @@
 namespace {
 
 using StrictReader =
-    hosq::json::Reader<hosq::json::enable<hosq::json::check_duplication> |
-                       hosq::json::disable<hosq::json::jit>>;
-using NoJitReader = hosq::json::Reader<hosq::json::disable<hosq::json::jit>>;
+    hosq::json::Reader<hosq::json::ParseOption().check_duplication(true).jit(
+        false)>;
+using NoJitReader = hosq::json::Reader<hosq::json::ParseOption().jit(false)>;
 
 TEST(JsonDomKeyScan, WordBoundariesAndDecodedEquality) {
   using namespace hosq;

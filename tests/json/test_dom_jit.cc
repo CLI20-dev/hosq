@@ -84,7 +84,7 @@ TEST_F(JsonDomJit, ObjectRunRetriesAfterTransientTypeChanges) {
   if (!hosq::detail::cpu_supports_avx2()) GTEST_SKIP();
 #endif
   using namespace hosq;
-  using Plain = json::Reader<json::disable<json::jit>>;
+  using Plain = json::Reader<json::ParseOption().jit(false)>;
   std::string row = "{";
   for (unsigned j = 0; j < 16; ++j) {
     if (j) row += ',';
@@ -127,7 +127,7 @@ TEST_F(JsonDomJit, ObjectRunRetriesAfterTransientTypeChanges) {
 #if defined(__x86_64__) && HOSQ_X86_AVX2_AVAILABLE
 TEST_F(JsonDomJit, ObjectWideKeyComparisonUsesEveryByte) {
   using namespace hosq;
-  using Plain = json::Reader<json::disable<json::jit>>;
+  using Plain = json::Reader<json::ParseOption().jit(false)>;
   std::string row = "{";
   for (unsigned i = 0; i < 16; ++i) {
     if (i) row += ',';
@@ -196,7 +196,7 @@ TEST_F(JsonDomJit, SecondRunRequiresConsistentPositionAndOwnSamples) {
   if (!hosq::detail::cpu_supports_avx2()) GTEST_SKIP();
 #endif
   using namespace hosq;
-  using Plain = json::Reader<json::disable<json::jit>>;
+  using Plain = json::Reader<json::ParseOption().jit(false)>;
   auto row = [](std::string prefix, unsigned fields) {
     std::string out = "{" + prefix;
     for (unsigned i = 0; i < fields; ++i) {
@@ -308,9 +308,9 @@ TEST_F(JsonDomJit, CachedKeyMatcherUsesCurrentFields) {
 
 TEST_F(JsonDomJit, LaterArraysPreserveValuesAndDuplicateDiagnostics) {
   using namespace hosq;
-  using Strict = json::Reader<json::enable<json::check_duplication>>;
-  using Plain = json::Reader<json::enable<json::check_duplication> |
-                             json::disable<json::jit>>;
+  using Strict = json::Reader<json::ParseOption().check_duplication(true)>;
+  using Plain =
+      json::Reader<json::ParseOption().check_duplication(true).jit(false)>;
   std::string input = "[";
   for (unsigned i = 0; i < 24; ++i) {
     std::string row = "{";
@@ -654,7 +654,7 @@ TEST_F(JsonDomJit, OrderedBatchCommitsOnlyCompleteRows) {
             R"(","group":"east","a":1.0,"b":2.0,"c":3.0})";
   }
   hosq::Dom training;
-  using Plain = hosq::json::Reader<hosq::json::disable<hosq::json::jit>>;
+  using Plain = hosq::json::Reader<hosq::json::ParseOption().jit(false)>;
   ASSERT_FALSE(
       hosq::detail::parse_value<Plain>(training, std::string_view(wire + "]")));
   const auto nodes = hosq::detail::DomInternalAccess::nodes(training.view());

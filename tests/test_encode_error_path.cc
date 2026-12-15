@@ -47,18 +47,13 @@ TYPED_TEST(EncodePath, DumpWritesTheSameDocumentFromSchemaDomAndView) {
       dom, R"({"record":{"name":"Ada"}})"));
 
   const auto view = dom.view()["record"];
-  std::string expected;
-  TypeParam writer(expected);
-  ASSERT_FALSE(dump(record, writer));
-  ASSERT_FALSE(expected.empty());
-
   std::string typed, owned, subtree;
   ASSERT_FALSE(dump<TypeParam>(record, typed));
   ASSERT_FALSE(dump<TypeParam>(view.clone(), owned));
   ASSERT_FALSE(dump<TypeParam>(view, subtree));
-  EXPECT_EQ(typed, expected);
-  EXPECT_EQ(owned, expected);
-  EXPECT_EQ(subtree, expected);
+  ASSERT_FALSE(typed.empty());
+  EXPECT_EQ(owned, typed);
+  EXPECT_EQ(subtree, typed);
 }
 
 TYPED_TEST(EncodePath, NestedFieldsIndicesAndOwnedTextKeys) {
@@ -114,7 +109,7 @@ TYPED_TEST(EncodePath, DynamicEntriesTuplesAndStickyFirstFailure) {
     Entry<cursor_test::Text, Pair> entry;
   } record;
 
-  record.entry.key() = "";
+  hosq::key(record.entry) = "";
   std::string output;
   TypeParam writer(output);
   EXPECT_FALSE(
@@ -122,7 +117,7 @@ TYPED_TEST(EncodePath, DynamicEntriesTuplesAndStickyFirstFailure) {
   const auto original = writer.error();
   EXPECT_EQ(original.code, ErrorCode::invalid_object_state);
   EXPECT_EQ(original.path, (ErrorPath{P::key("", 1), P::element(1)}));
-  const auto error = dump(record, writer);
+  const auto error = hosq::detail::dump_to_writer(record, writer);
   EXPECT_EQ(error.code, original.code);
   EXPECT_EQ(error.path, original.path);
   EXPECT_EQ(error.offset, original.offset);
@@ -176,9 +171,9 @@ TEST(EncodeErrorPath, MessagePackCompoundKeyLocatesItsFailedElement) {
 
   auto error = failure<msgpack::Writer<>>(record);
   EXPECT_EQ(error.path, (ErrorPath{P::key_at(0), P::element(1)}));
-  record.entry.key().second.value() = 2;
+  hosq::key(record.entry).second.value() = 2;
   MappingValue<Pair, std::optional<int>> mapping;
-  mapping.emplace_back(record.entry.key(), std::nullopt);
+  mapping.emplace_back(hosq::key(record.entry), std::nullopt);
   std::string out;
   msgpack::Writer writer(out);
   EXPECT_FALSE(ext::EncodeValue<decltype(writer)>{}(mapping, writer));
