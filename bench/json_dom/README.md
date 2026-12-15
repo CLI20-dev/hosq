@@ -25,9 +25,12 @@ standard 14 keep their original scope.
 - Twitter stays separate. All 21 samples use the pinned bytes including whitespace.
 - Run `python3 bench/json_dom/irregular_tree.py --seed 0 > irregular-tree.json`
   with seeds 0–6. Branches vary in depth and width, with empty containers,
-  recurring and generated keys, multilingual text, escapes, both booleans,
+  recurring and generated keys, plain ASCII strings, both booleans,
   nulls, integers above 2⁵³ and fractional and exponent forms. The seven
   inputs reach 16 levels and range from 100,631 to 209,367 bytes.
+  Keys and string values use printable ASCII without escapes. This preserves
+  the original tree shapes, scalar types and encoded token lengths at each seed.
+  Use `escaped-text` and `long-unicode` to study string handling separately.
 - For each tree seed compare identical bytes. The publisher checks each
   SHA-256 against the generator. Take the geometric mean of the per-seed
   median times for this row only. Dividing these means gives the geometric

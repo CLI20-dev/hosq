@@ -1,6 +1,7 @@
 """Recreate the benchmark inputs in the build tree and verify their exact bytes."""
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -64,6 +65,35 @@ def prepare(root, profiles, workloads):
     subprocess.run([workloads, root, *names], check=True)
 
 
+def verify_text_profiles(root):
+    def names(case):
+        data = json.loads((root / "json" / case / "input.json").read_bytes())
+        values = [row["name"] for row in data["records"]]
+        # A record number alone must not make repeated text appear unique.
+        if len(values) != 512 or len({re.sub(r"[0-9]+", "", s) for s in values}) != 512:
+            raise ValueError(f"{case} needs 512 distinct bodies even without digits")
+        return values
+
+    escapes = set('"\\\b\f\n\r\t')
+    dense = names("escaped-text")
+    runs = ["".join(c for c in text if c in escapes) for text in dense]
+    if len(set(runs)) != len(dense) or set("".join(runs)) != escapes:
+        raise ValueError("Expected varied sequences of all seven JSON escape characters")
+    for text, run in zip(dense, runs):
+        if not text.isascii() or len(run) * 4 < len(text):
+            raise ValueError("Expected dense JSON escapes in ASCII text")
+
+    for plain, sparse in zip(names("long-ascii"), names("long-escaped")):
+        if (len(plain) != 4096 or not plain.isprintable() or not plain.isascii()
+                or escapes.intersection(plain)):
+            raise ValueError("Expected 4 KiB of plain printable ASCII")
+        if len(sparse) != len(plain) or any(
+            b not in '"\\\n' if i % 77 == 1 else a != b
+            for i, (a, b) in enumerate(zip(plain, sparse))
+        ):
+            raise ValueError("Expected long-ascii with one escape every 77 bytes")
+
+
 def verify(root):
     expected = {}
     for line in (BENCH / "inputs.sha256").read_text().splitlines():
@@ -75,6 +105,7 @@ def verify(root):
     if drift:
         raise SystemExit("Fixture mismatch. Use the pinned Nix generators or review the bytes before "
                          "updating inputs.sha256.\n" + "\n".join(drift))
+    verify_text_profiles(root)
     print(f"Verified {len(actual)} benchmark inputs")
 
 

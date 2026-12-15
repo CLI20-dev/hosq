@@ -146,10 +146,20 @@ The format executable registers those readers and the corresponding writers.
 | mixed-types | Scalars and variable-length integer and floating-point arrays |
 | sparse-short | Mostly empty arrays and short signed integers |
 | long-mixed64 | Occasional long arrays and integers up to the signed 64-bit limits |
-| escaped-text | Short strings containing Unicode, quotes and backslashes |
-| long-ascii | 4 KiB ASCII strings |
+| escaped-text | 512 unique ASCII strings with dense, irregular bursts of JSON escapes |
+| long-ascii | 512 unique 4 KiB printable ASCII logs with no JSON escapes |
 | long-escaped | The same ASCII strings with an escape every 77 bytes |
 | long-unicode | Approximately 4 KiB of complete multilingual library notices per string, in deterministic per-record order |
+
+The three ASCII profiles use fixed seeds. Removing all digits still leaves
+512 distinct names per profile. In `escaped-text`, 49,649 of 113,779 decoded
+name bytes (43.6%) need JSON escaping. The characters are quotes, backslashes,
+line feeds, carriage returns, tabs, backspaces and form feeds. Even the
+sequences of these characters alone are unique across all records. The
+toml++ 3.4 writer uses single-line strings for documents with leading newlines
+in names to preserve those bytes. In `long-escaped`, only the 54 positions
+per name starting at byte offset 1 with stride 77 differ from `long-ascii`.
+The fixture verifier checks these properties before benchmarking.
 
 For each case and seed, all readers receive identical wire bytes. The common
 series are HOSQ typed, HOSQ DOM, Glaze typed, Glaze generic and the native
