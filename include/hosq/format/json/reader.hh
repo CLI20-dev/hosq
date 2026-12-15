@@ -6301,6 +6301,32 @@ struct DirectJsonDomParser {
     return reinterpret_cast<const std::uint64_t*>(buffer.data() + mark);
   }
 
+  // Only consulted for large padded inputs. Sample 1 KiB in total. A
+  // closing bracket and brace per ~100 bytes plus consecutive closes of
+  // the same kind suggest short, nested siblings rather than long runs.
+  // Punctuation inside strings can affect the choice, never the grammar.
+  [[gnu::noinline]] static auto mixed_containers(const char* p, std::size_t n)
+      -> bool {
+    constexpr unsigned samples = 8;
+    static_assert(kMinIndexedBytes >= samples * 128);
+    auto arrays = vdupq_n_u8(0), objects = arrays, nested = arrays;
+    for (unsigned i = 0; i < samples; ++i) {
+      const auto* q = ::hosq::detail::byte_data(p + i * (n / samples));
+      for (unsigned j = 0; j < 128; j += 16) {
+        const auto bytes = vld1q_u8(q + j);
+        const auto a = vceqq_u8(bytes, vdupq_n_u8(']'));
+        const auto o = vceqq_u8(bytes, vdupq_n_u8('}'));
+        arrays = vsubq_u8(arrays, a);
+        objects = vsubq_u8(objects, o);
+        const auto next = vextq_u8(bytes, vdupq_n_u8(0), 1);
+        nested =
+            vsubq_u8(nested, vandq_u8(vorrq_u8(a, o), vceqq_u8(bytes, next)));
+      }
+    }
+    return vaddlvq_u8(arrays) >= 10 && vaddlvq_u8(objects) >= 10 &&
+           vaddlvq_u8(nested) >= 4;
+  }
+
   // Only the current window lives on the stack. The grammar advances
   // monotonically and may skip entire windows of already matched objects.
   struct StopWindow {
@@ -6450,8 +6476,19 @@ struct DirectJsonDomParser {
       // Already resident input needs no copy pass or heap bitmap. Padded
       // documents above the full-index cutoff use the direct string scanner.
       const auto n = static_cast<std::size_t>(end - base);
-      if (n >= kMinIndexedBytes && (Bounded || index_bytes(n) <= kMaxIndexBytes))
+      if (n >= kMinIndexedBytes &&
+          (Bounded || index_bytes(n) <= kMaxIndexBytes)) {
+        if constexpr (!Fixed && !Bounded && !CheckDuplication) {
+          if (!::hosq::json::detail::looks_pretty(base, end) &&
+              mixed_containers(base, n)) {
+            char* p = base;
+            const bool ok =
+                run_loop<false, StringScan::Tree>(p, object, nullptr);
+            return finish_parse(ok, p);
+          }
+        }
         return parse_indexed<StringScan::Window>(object, nullptr);
+      }
     }
 #endif
     const std::uint64_t* string_index = nullptr;
@@ -6549,7 +6586,8 @@ struct DirectJsonDomParser {
     return start + byte * 8 + std::countr_zero(w);
   }
 
-  enum class StringScan { Direct, SmallIndex, ValidatedIndex, Window };
+  // Tree uses the same validated windows without record or array probes.
+  enum class StringScan { Direct, SmallIndex, ValidatedIndex, Window, Tree };
 
   // Only a fused copy supplies a full bitmap. Windowed scanning validates
   // UTF-8 on demand and does not depend on how the input is owned.
@@ -6747,7 +6785,9 @@ struct DirectJsonDomParser {
   auto run_loop(char*& cur_io, bool root_is_object,
                 [[maybe_unused]] const std::uint64_t* string_index,
                 [[maybe_unused]] Plan* plan = nullptr) -> bool {
-    constexpr bool windowed = Scan == StringScan::Window;
+    constexpr bool tree = Scan == StringScan::Tree;
+    static_assert(!tree || (!Fixed && !Bounded && !CheckDuplication));
+    constexpr bool windowed = Scan == StringScan::Window || tree;
     constexpr bool dense = windowed || Scan == StringScan::ValidatedIndex;
 
     struct Empty {};
@@ -6761,7 +6801,7 @@ struct DirectJsonDomParser {
         learn_min = ::hosq::json::detail::DomObjectJit::primary_min;
 #endif
     [[maybe_unused]] auto repeated = [&]() -> auto {
-      if constexpr (dense)
+      if constexpr (dense && !tree)
         return RepeatedObjects(static_cast<std::size_t>(end - base));
       else
         return Empty{};
@@ -6963,34 +7003,55 @@ struct DirectJsonDomParser {
         if (static_cast<unsigned char>(*q) - '0' <= 9u) [[unlikely]]
           return false;
       } else if (static_cast<unsigned char>(*q) - '0' <= 9u) {
-        acc = acc * 10 + (static_cast<unsigned char>(*q) - '0');
-        ++digits;
-        ++q;
 #if HOSQ_USE_FAST_FLOAT
-        // Two digits consumed. The padded input permits an eight-byte
-        // load, and up to 19 decimal digits always fit in uint64_t.
-        if (static_cast<unsigned char>(*q) - '0' <= 9u) {
-          while (digits <= 11 && has_bytes(q, 8)) {
-            const auto chunk = fast_float::read8_to_u64(q);
-            if (!fast_float::is_made_of_eight_digits_fast(chunk)) {
-              if constexpr (std::endian::native == std::endian::little) {
-                const auto bytes = static_cast<std::uint32_t>(chunk);
-                std::uint32_t value{};
-                if (read_four_digits(bytes, value)) {
-                  acc = acc * 10000 + value;
-                  digits += 4;
-                  q += 4;
-                }
-              }
-              break;
+        // Padded input permits two full groups starting at the first
+        // digit. Shorter runs and overflow share the scalar tail below.
+        if constexpr (tree) {
+          const auto chunk = fast_float::read8_to_u64(q - 1);
+          if (fast_float::is_made_of_eight_digits_fast(chunk)) {
+            acc = fast_float::parse_eight_digits_unrolled(chunk);
+            q += 7;
+            digits = 8;
+            const auto next = fast_float::read8_to_u64(q);
+            if (fast_float::is_made_of_eight_digits_fast(next)) {
+              acc = acc * 100000000ULL +
+                    fast_float::parse_eight_digits_unrolled(next);
+              q += 8;
+              digits = 16;
             }
-            acc = acc * 100000000ULL +
-                  fast_float::parse_eight_digits_unrolled(chunk);
-            digits += 8;
-            q += 8;
           }
-        }
+        } else
 #endif
+        {
+          acc = acc * 10 + (static_cast<unsigned char>(*q) - '0');
+          ++digits;
+          ++q;
+#if HOSQ_USE_FAST_FLOAT
+          // Two digits consumed. The padded input permits an eight-byte
+          // load, and up to 19 decimal digits always fit in uint64_t.
+          if (static_cast<unsigned char>(*q) - '0' <= 9u) {
+            while (digits <= 11 && has_bytes(q, 8)) {
+              const auto chunk = fast_float::read8_to_u64(q);
+              if (!fast_float::is_made_of_eight_digits_fast(chunk)) {
+                if constexpr (std::endian::native == std::endian::little) {
+                  const auto bytes = static_cast<std::uint32_t>(chunk);
+                  std::uint32_t value{};
+                  if (read_four_digits(bytes, value)) {
+                    acc = acc * 10000 + value;
+                    digits += 4;
+                    q += 4;
+                  }
+                }
+                break;
+              }
+              acc = acc * 100000000ULL +
+                    fast_float::parse_eight_digits_unrolled(chunk);
+              digits += 8;
+              q += 8;
+            }
+          }
+#endif
+        }
         while (digits < 19) {
           const unsigned digit = static_cast<unsigned char>(*q) - '0';
           if (digit > 9) break;
@@ -7177,6 +7238,17 @@ struct DirectJsonDomParser {
       [[maybe_unused]] const std::uint32_t key_idx = node_count_local;
       if (*cur != '"') [[unlikely]]
         return false;
+      if constexpr (tree) {
+        const auto off = static_cast<std::uint32_t>(cur + 1 - arena_base);
+        const auto* q = find_stop(off);
+        if (!q) return false;
+        if (*q == '"' && q[1] == ':') {
+          push_leaf(DomKind::String, RecordMember::hint,
+                    static_cast<std::uint32_t>(q - (cur + 1)), off);
+          cur = skip(arena_base + (q - arena_base) + 2);
+          return true;
+        }
+      }
       if (!parse_key_string()) [[unlikely]]
         return false;
       if constexpr (CheckDuplication) {
@@ -7266,7 +7338,7 @@ struct DirectJsonDomParser {
         cur_last = node_count_local;
         ++cur_count;
         const char c = *cur;
-        if constexpr (!Object) {
+        if constexpr (!Object && !tree) {
           if (static_cast<unsigned char>(c - '0') <= 9u && has_bytes(cur, 2) &&
               cur[1] == ',') {
             // The padded arena permits an eight-byte lookahead. Each 16-bit
@@ -7362,7 +7434,7 @@ struct DirectJsonDomParser {
         } else if (c == '"') {
           if (!parse_string()) [[unlikely]]
             return Step::Invalid;
-          if constexpr (!Object) {
+          if constexpr (!Object && !tree) {
             // Consume two-space-indented four-byte codes with one bounds
             // check. Other layouts resume at the same comma below.
             if constexpr (Pretty) {
@@ -7391,8 +7463,9 @@ struct DirectJsonDomParser {
             }
           }
         } else if (c == '{' || c == '[') {
+          if constexpr (tree) return Step::Descend;
           if (c == '{') {
-            if constexpr (dense) {
+            if constexpr (dense && !tree) {
               if (sp + 1 >= depth_limit ||
                   !repeated.try_copy(base, end, cur, sp + 1, nodes,
                                      node_count_local, capacity))
@@ -7409,6 +7482,14 @@ struct DirectJsonDomParser {
             // A copied object or short array still needs a parent delimiter.
             if (cur == arena_end) return Step::Invalid;
           }
+        } else if constexpr (tree) {
+          const bool is_false = c == 'f';
+          const bool is_true = c == 't';
+          const auto* word = is_true ? "true" : (is_false ? "false" : "null");
+          if (std::memcmp(cur, word, 4) != 0 || (is_false && cur[4] != 'e'))
+            return Step::Invalid;
+          cur += 4 + is_false;
+          push_leaf(c == 'n' ? DomKind::Null : DomKind::Bool, is_true, 0, 0);
         } else if (c == 't') {
           if (!consume_literal(cur, "true")) return Step::Invalid;
           push_leaf(DomKind::Bool, 1, 0, 0);
@@ -7438,11 +7519,14 @@ struct DirectJsonDomParser {
       if (step == Step::Descend) {
         if (sp + 1 >= depth_limit) [[unlikely]]
           return false;
-        if constexpr (dense)
+        if constexpr (dense && !tree)
           repeated.starts[sp + 1] = static_cast<std::uint32_t>(cur - base);
         auto& parent = stack[sp++];
         parent.container_idx = cur_ctn;
-        parent.last_idx = cur_last;
+        // On ascent the child container itself is the last value.
+        // The tree loop can use this slot to avoid rereading the parent.
+        parent.last_idx =
+            tree ? static_cast<std::uint32_t>(cur_is_obj) : cur_last;
         parent.count = cur_count;
         cur_is_obj = *cur == '{';
         cur_ctn = push_container(cur_is_obj ? DomKind::Object : DomKind::Array);
@@ -7459,7 +7543,7 @@ struct DirectJsonDomParser {
         container.count = cur_count;
         container.set_children(cur_count == 0 ? kNone : cur_ctn + 1, cur_last);
         container.next_sibling = node_count_local;
-        if constexpr (dense) {
+        if constexpr (dense && !tree) {
           if (sp && cur_is_obj) {
             repeated.remember(base, static_cast<std::uint32_t>(cur - base), sp,
                               cur_ctn, node_count_local - cur_ctn);
@@ -7493,12 +7577,13 @@ struct DirectJsonDomParser {
         }
         {
           const auto& pf = stack[--sp];
+          cur_last = tree ? cur_ctn : pf.last_idx;
           cur_ctn = pf.container_idx;
-          cur_last = pf.last_idx;
           cur_count = pf.count;
-          cur_is_obj = nodes[cur_ctn].kind == DomKind::Object;
+          cur_is_obj =
+              tree ? pf.last_idx != 0 : nodes[cur_ctn].kind == DomKind::Object;
         }
-        if (!cur_is_obj && nodes[cur_last].kind == DomKind::Object &&
+        if (!tree && !cur_is_obj && nodes[cur_last].kind == DomKind::Object &&
             (!dense ||
              (has_bytes(cur, 2) && *cur == ',' && (Pretty || cur[1] == '{') &&
               nodes[cur_last].count <= kOrderedMembers))) {

@@ -381,4 +381,64 @@ TEST(JsonDomDense, LongFractionsAndDecimalRunFallback) {
   }
 }
 
+TEST(JsonDomDense, BranchingDocumentKeepsLinksAndDiagnostics) {
+  using namespace hosq;
+  std::string prefix = "[";
+  for (unsigned i = 0; i < 2400; ++i) {
+    prefix += R"({"n":[[true,{"a":-23}],[null,1.25]],"s":"東京\ntext"},)";
+  }
+  ASSERT_GT(prefix.size(), 65536u);
+  Document<> doc;
+  const auto input =
+      prefix +
+      R"( { "z" : [ {}, [], 18014398509481985, false ], "a":0, "\u0061":1 } ])";
+  doc.assign(input);
+  ASSERT_FALSE(parse<NoJitReader>(doc));
+  const auto root = doc.view();
+  EXPECT_EQ(root.size(), 2401u);
+  EXPECT_EQ(root[2399]["n"][0][1]["a"].as<DomKind::Int64>(), -23);
+  EXPECT_EQ(root[2399]["n"][1][1].as<DomKind::Double>(), 1.25);
+  EXPECT_EQ(root[2399]["s"].as<DomKind::String>(), "東京\ntext");
+  EXPECT_EQ(root[2400].size(), 3u);
+  EXPECT_EQ(root[2400]["z"][2].as<DomKind::Int64>(), 18014398509481985LL);
+  EXPECT_EQ(root[2400]["z"][3].as<DomKind::Bool>(), false);
+  EXPECT_EQ(root[2400]["a"].as<DomKind::Int64>(), 0);
+  doc.reset();
+  doc.assign(input);
+  EXPECT_EQ(parse<StrictReader>(doc).code, ErrorCode::duplicate_member);
+
+  const auto numbers =
+      prefix + R"([1234567,12345678,123456789012345,1234567890123456,
+    -9223372036854775808,18446744073709551615,1234567890123456.5,12345678e-2]])";
+  doc.reset();
+  doc.assign(numbers);
+  ASSERT_FALSE(parse<NoJitReader>(doc));
+  const auto values = doc.view()[2400];
+  EXPECT_EQ(values[0].as<DomKind::Int64>(), 1234567);
+  EXPECT_EQ(values[1].as<DomKind::Int64>(), 12345678);
+  EXPECT_EQ(values[2].as<DomKind::Int64>(), 123456789012345LL);
+  EXPECT_EQ(values[3].as<DomKind::Int64>(), 1234567890123456LL);
+  EXPECT_EQ(values[4].as<DomKind::Int64>(), -9223372036854775807LL - 1);
+  EXPECT_EQ(values[5].as<DomKind::Uint64>(), 18446744073709551615ULL);
+  EXPECT_EQ(values[6].as<DomKind::Double>(), 1234567890123456.5);
+  EXPECT_EQ(values[7].as<DomKind::Double>(), 123456.78);
+
+  for (auto tail : {R"({"x":[0,] }])", R"([false,01]])", "falsx]", "nall]",
+                    "tRue]", R"({"x":1e-}])", R"({"x":"\uDC00"}])",
+                    "[\"\xed\xa0\x80\"]]", "[true}]", "[],"}) {
+    auto bad = prefix + tail;
+    doc.reset();
+    doc.assign(bad);
+    const auto error = parse<NoJitReader>(doc);
+    ASSERT_TRUE(error);
+    Dom reference;
+    const auto other = hosq::detail::parse_value<NoJitReader>(
+        reference, bad.data(), bad.size());
+    EXPECT_EQ(error.code, other.code);
+    EXPECT_EQ(error.offset, other.offset);
+    EXPECT_EQ(error.detail, other.detail);
+    EXPECT_EQ(error.path, other.path);
+  }
+}
+
 }  // namespace
