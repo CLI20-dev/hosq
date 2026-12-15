@@ -33,21 +33,25 @@
 <section>
   <p class="eyebrow">C++20 &nbsp; / &nbsp; Header-only</p>
   <h1>Structured data <br>in C++</h1>
-  <p class="lead">With HOSQ, you can read JSON into a struct and write the same value as MessagePack.</p>
+  <p class="lead">Read a JSON file into a C++ struct and save it as MessagePack.</p>
   <p class="formats">JSON · MessagePack · CBOR · BSON · FlexBuffers · TOML · YAML</p>
   <ol class="walkthrough">
-    <li><strong>Define the fields</strong><br><code>Field</code> requires a name and an array of roles. <code>Default</code> sets <code>active</code> to <code>true</code> when the key is missing.</li>
-    <li><strong>Parse the input</strong><br><code>assign</code> copies the JSON. <code>parse</code> checks each role is a string. The <a href="getting-started.html#reload">document</a> keeps the strings and array alive.</li>
-    <li><strong>Read and write the result</strong><br><code>*doc</code> gives you the user. Read the name with <code>*user.name</code> and count roles with <code>user.roles-&gt;size()</code>. <code>dump</code> writes all three fields to MessagePack.</li>
+    <li><strong>Read the file</strong><br><code>doc.read("user.json")</code> loads the bytes into a <code>Document&lt;User&gt;</code>.</li>
+    <li><strong>Parse the user</strong><br>The JSON reader checks the name and roles. If <code>active</code> is missing, it defaults to <code>true</code>. The document keeps the strings and array alive.</li>
+    <li><strong>Write the file</strong><br><code>dump</code> encodes all three fields into a byte string. A binary output stream saves those bytes to <code>user.msgpack</code>.</li>
   </ol>
+  <figure class="listing">
+    <figcaption><span>user.json</span><span class="language">JSON</span></figcaption>
+    <pre tabindex="0"><code class="language-json">{"name":"Alice","roles":["reader","editor"]}</code></pre>
+  </figure>
   <div class="intro-links">
     <a class="start" href="getting-started.html">Get started <span aria-hidden="true">→</span></a>
     <a class="start secondary" href="benchmarks/index.html">Benchmarks <span aria-hidden="true">→</span></a>
   </div>
 </section>
 <figure class="listing">
-<figcaption><span>JSON → User → MessagePack</span><span class="language">C++</span></figcaption>
-<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;iostream&gt;</span>
+<figcaption><span>user.json → user.msgpack</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;fstream&gt;</span>
 <span class="directive">#include</span> <span class="str">&lt;string&gt;</span>
 <span class="directive">#include</span> <span class="str">&lt;hosq/document.hh&gt;</span>
 <span class="directive">#include</span> <span class="str">&lt;hosq/format/json/reader.hh&gt;</span>
@@ -63,21 +67,19 @@
 
 <span class="kw">int</span> <span class="fn">main</span>() {
   hosq::<span class="type">Document</span>&lt;<span class="type">User</span>&gt; doc;
-  doc.<span class="fn">assign</span>(<span class="str">R"({"name":"Alice","roles":["reader","editor"]})"</span>);
-
+  <span class="kw">if</span> (doc.<span class="fn">read</span>(<span class="str">"user.json"</span>)) <span class="kw">return</span> <span class="num">1</span>;
   <span class="kw">if</span> (hosq::<span class="fn">parse</span>&lt;hosq::json::<span class="type">Reader</span>&lt;&gt;&gt;(doc)) <span class="kw">return</span> <span class="num">1</span>;
 
-  <span class="kw">const</span> <span class="type">User</span>&amp; user = *doc;
-  std::cout &lt;&lt; *user.name &lt;&lt; <span class="str">" · "</span>
-            &lt;&lt; user.roles-&gt;<span class="fn">size</span>() &lt;&lt; <span class="str">" roles · active="</span>
-            &lt;&lt; std::boolalpha &lt;&lt; *user.active &lt;&lt; <span class="str">'\n'</span>;
-
   std::<span class="type">string</span> bytes;
-  <span class="kw">if</span> (hosq::<span class="fn">dump</span>&lt;hosq::msgpack::<span class="type">Writer</span>&lt;&gt;&gt;(user, bytes))
+  <span class="kw">if</span> (hosq::<span class="fn">dump</span>&lt;hosq::msgpack::<span class="type">Writer</span>&lt;&gt;&gt;(*doc, bytes))
     <span class="kw">return</span> <span class="num">2</span>;
+
+  std::<span class="type">ofstream</span> out(<span class="str">"user.msgpack"</span>, std::ios::binary);
+  out.<span class="fn">write</span>(bytes.<span class="fn">data</span>(), <span class="kw">static_cast</span>&lt;std::<span class="type">streamsize</span>&gt;(bytes.<span class="fn">size</span>()));
+  out.<span class="fn">close</span>();
+  <span class="kw">return</span> out ? <span class="num">0</span> : <span class="num">3</span>;
 }
 </code></pre>
-<div class="output"><span>Output</span> Alice · 2 roles · active=true</div>
 </figure>
 </div>
 <h2 id="guides">Explore the guides</h2>
