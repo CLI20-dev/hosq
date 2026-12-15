@@ -1121,13 +1121,13 @@ struct FastBuf {
       if (len >= 8) {
         using namespace ::hosq::detail::string_codec;
         // Pack both ends of an 8..15 byte string into a single vector.
-        char tmp[16];
-        std::memcpy(tmp, src, 8);
-        std::memcpy(tmp + 8, src + len - 8, 8);
-        if (!has_special_byte(scan_plain_utf8_block(tmp))) {
+        std::array<char, 16> block{};
+        std::memcpy(block.data(), src, 8);
+        std::memcpy(block.data() + 8, src + len - 8, 8);
+        if (!has_special_byte(scan_plain_utf8_block(block.data()))) {
           *cur = '"';
-          std::memcpy(cur + 1, tmp, 8);
-          std::memcpy(cur + 1 + len - 8, tmp + 8, 8);
+          std::memcpy(cur + 1, block.data(), 8);
+          std::memcpy(cur + 1 + len - 8, block.data() + 8, 8);
           cur[len + 1] = '"';
           cur += len + 2;
           return true;
@@ -1264,7 +1264,7 @@ struct FastEmitter {
           std::size_t total = 2;
           for (const auto& item : v) {
             const auto n = estimate_object_size(item);
-            constexpr std::size_t limit = 64 * 1024 * 1024;
+            constexpr std::size_t limit = std::size_t{64} * 1024 * 1024;
             if (n >= limit || n + n / 16 + 1 >= limit - total)
               return v.size() * avg_storage_size<Item>() + 2;
             total += n + n / 16 + 1;

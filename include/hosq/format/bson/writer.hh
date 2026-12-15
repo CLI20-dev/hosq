@@ -355,7 +355,8 @@ auto Writer<Config, MaxOutput>::stage_object(char* cur, const char* end,
     return cur != nullptr;
   };
   auto fields = ::hosq::detail::as_tuple(value);
-  if (!std::apply([&](const auto&... f) { return (append(f) && ...); }, fields))
+  if (!std::apply([&](const auto&... f) -> bool { return (append(f) && ...); },
+                  fields))
     return nullptr;
   *cur++ = 0;
   store_le32(start, static_cast<std::uint32_t>(cur - start));

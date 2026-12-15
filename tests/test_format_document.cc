@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -491,7 +492,7 @@ void check_string_lists() {
     EXPECT_TRUE(std::ranges::equal(*doc->names, *src.names));
   }
   const auto bad = std::string(15, 'a') + static_cast<char>(0x80);
-  const std::string_view invalid[] = {"ok", bad};
+  const std::array<std::string_view, 2> invalid = {"ok", bad};
   *src.names = invalid;
   std::string output;
   EXPECT_EQ(dump<W>(src, output).code, ErrorCode::invalid_utf8);

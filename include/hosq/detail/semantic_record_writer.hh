@@ -54,12 +54,12 @@ consteval auto can_stage_field() -> bool {
     using E = typename F::value_type;
     using P = typename E::encoder_type;
     using V = typename E::storage_type;
-    if constexpr (!IdentityInput<V> || !record_encode::DefaultPipeline<W, P>) {
+    constexpr bool sequence = std::same_as<V, std::span<const std::string_view>>;
+    if constexpr (!IdentityInput<V> || !record_encode::DefaultPipeline<W, P> ||
+                  (!sequence && !record_encode::ValuePipelineT<P>)) {
       return false;
-    } else if constexpr (std::same_as<V, std::span<const std::string_view>>) {
+    } else if constexpr (sequence) {
       return Depth > 1 && TextSequence<W, P>::value;
-    } else if constexpr (!record_encode::ValuePipelineT<P>) {
-      return false;
     } else if constexpr ((std::integral<V> && sizeof(V) <= 8) ||
                          std::same_as<V, std::string_view>) {
       return true;
@@ -83,7 +83,7 @@ consteval auto can_stage_object() -> bool {
     return false;
   } else {
     using Fields = decltype(as_tuple(std::declval<const T&>()));
-    return []<class... F>(std::type_identity<std::tuple<F...>>) {
+    return []<class... F>(std::type_identity<std::tuple<F...>>) -> bool {
       return sizeof...(F) > 0 && sizeof...(F) <= 16 &&
              (can_stage_field<W, std::remove_cvref_t<F>, Depth>() && ...);
     }(std::type_identity<Fields>{});
