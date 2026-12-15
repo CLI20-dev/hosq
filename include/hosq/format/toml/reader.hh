@@ -3175,7 +3175,7 @@ auto EntryInput<toml::Reader<N>>::decode(Value& value, Reader& reader,
   if constexpr (detail::document_text<typename Value::decoder_type>) {
     if (!s.document_storage) return false;
     return reader.template try_read_inline_string<Key>(
-        s, [&](std::string_view text) { value.value() = text; });
+        s, [&](std::string_view text) -> void { value.value() = text; });
   } else
     return reader.template try_read_inline_string<Key>(
         s, [&](std::string&& decoded) -> auto {
@@ -3247,10 +3247,10 @@ auto EntryInput<toml::Reader<N>>::decode_named_match(
   if constexpr (detail::document_text<typename Value::decoder_type>) {
     if (!s.document_storage) return false;
     if (reader.try_read_matched_inline_string(
-            s, [&](std::string_view text) { value.value() = text; }))
+            s, [&](std::string_view text) -> void { value.value() = text; }))
       return true;
     return reader.try_read_flat_plain_string(
-        s, [&](std::string_view plain) { value.value() = plain; });
+        s, [&](std::string_view plain) -> void { value.value() = plain; });
   } else if constexpr (detail::IsOwnedTypedStringPipeline<
                            typename Value::decoder_type>::value) {
     if (reader.try_read_matched_inline_string(

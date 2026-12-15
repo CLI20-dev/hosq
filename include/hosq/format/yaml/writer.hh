@@ -257,6 +257,8 @@ auto Writer<Config, MaxOutput>::try_stage_document(const T& value) -> bool {
   } else {
     if (depth_ || root_ || !this->output_.empty() || !this->ready())
       return false;
+    // Stage into the written prefix only.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
     std::array<char, 1024> storage;
     // Each key starts with a newline. Drop the first and add a final one.
     char* start = storage.data();
@@ -301,7 +303,8 @@ auto Writer<Config, MaxOutput>::stage_object(char* cur, const char* end,
     return cur != nullptr;
   };
   auto fields = ::hosq::detail::as_tuple(value);
-  if (!std::apply([&](const auto&... f) { return (append(f) && ...); }, fields))
+  if (!std::apply([&](const auto&... f) -> bool { return (append(f) && ...); },
+                  fields))
     return nullptr;
   return cur;
 }
@@ -383,6 +386,8 @@ template <auto Config, std::size_t MaxOutput>
   const auto& frame = frames_[depth_ - 1];
   if (frame.array || frame.key || frame.indent > 24) return false;
   const auto indent = frame.indent + 2;
+  // Stage into the written prefix only.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
   std::array<char, 4096> scratch;
   auto* cur = scratch.data();
   const auto* end = cur + scratch.size();

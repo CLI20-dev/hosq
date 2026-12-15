@@ -71,11 +71,11 @@ void round_trip() {
 }
 
 TEST(DocumentViews, BinarySpansAndPlainTextUseDocumentStorage) {
-  auto check = []<class Reader, class Writer>() {
+  auto check = []<class Reader, class Writer>() -> void {
     Payload src;
     const std::string text(768, 'q');
-    const std::string_view labels[] = {"one", "two"};
-    const std::int64_t ids[] = {1, -2, 3};
+    const std::array<std::string_view, 2> labels = {"one", "two"};
+    const std::array<std::int64_t, 3> ids = {1, -2, 3};
     *src.name = text;
     *src.labels = labels;
     *src.ids = ids;
@@ -115,9 +115,10 @@ TEST(DocumentViews, BinarySpansAndPlainTextUseDocumentStorage) {
 }
 
 TEST(DocumentViews, BinaryArrayLengthsAndTruncation) {
-  auto check = []<class Reader, class Writer>() {
+  auto check = []<class Reader, class Writer>() -> void {
     std::array<std::int64_t, 257> numbers{};
-    for (std::size_t i = 0; i < numbers.size(); ++i) numbers[i] = i;
+    for (std::size_t i = 0; i < numbers.size(); ++i)
+      numbers[i] = static_cast<std::int64_t>(i);
     Document<Payload> doc;
     for (std::size_t n : {0, 1, 15, 16, 64, 257}) {
       Payload src;
@@ -309,7 +310,7 @@ TEST(DocumentViews, TrustedEscapingPreservesMixedRuns) {
 
   for (int n : {31, 32, 33, 63, 64, 65, 511, 512, 513, 4096}) {
     std::string text(n, 'z');
-    for (int i = 0; i < n; i += 11) text[i] = char(i % 32);
+    for (int i = 0; i < n; i += 11) text[i] = static_cast<char>(i % 32);
     text += "雪\\\"\n";
     *input.text = text;
     std::string checked, trusted;
@@ -412,7 +413,7 @@ TEST(DocumentViews, MappingWritesOnlyTheSelectedSlice) {
   input.messages->emplace_back(std::string_view(key).substr(0, 5),
                                std::string_view(value).substr(0, 6));
   input.messages->emplace_back("empty", std::string_view{});
-  auto check = [&]<class Reader, class W>() {
+  auto check = [&]<class Reader, class W>() -> void {
     std::string out;
     ASSERT_FALSE(dump<W>(input, out));
     Document<ViewOutput> decoded;
@@ -477,7 +478,7 @@ void check_writer_text_policy() {
   for (int n : {7, 15, 16, 31, 32, 63, 64, 4095, 4096}) {
     std::string text(n, 'x');
     text += "雪\n\"\\\t";
-    text += char(0x7f);
+    text += static_cast<char>(0x7f);
     const std::array<std::string_view, 3> labels{"", text, "é"};
     Payload model;
     *model.labels = labels;
@@ -541,7 +542,8 @@ void check_limited_span() {
     Field<"n", t::Array<t::Int64>> n;
   };
 
-  const std::array<std::int64_t, 32> items = [] {
+  const std::array<std::int64_t, 32> items =
+      []() -> std::array<std::int64_t, 32> {
     std::array<std::int64_t, 32> a{};
     a.fill(INT64_MAX);
     return a;
@@ -850,9 +852,10 @@ void array_boundaries() {
                                        3));
         ASSERT_NE(pos, std::string::npos);
         wire[pos + 1] = '1';
-        doc.assign(wire);
-        EXPECT_TRUE(parse<Reader>(doc));
-        EXPECT_FALSE(doc);
+        Document<Payload> invalid;
+        invalid.assign(wire);
+        EXPECT_TRUE(parse<Reader>(invalid));
+        EXPECT_FALSE(invalid);
       }
     }
     wire.assign(wire.size(), '!');

@@ -172,7 +172,7 @@ struct SpanImpl {
       if (!::hosq::detail::reader_error(reader, state) &&
           reader.current_token(state).type == TokenType::ArrayBegin) {
         const auto n = ext::DecodeArraySizeHint<Reader, Item>{}(state);
-        if (n && n <= (1024u * 1024u) / sizeof(Item)) {
+        if (n && n <= (std::size_t{1024} * 1024) / sizeof(Item)) {
           auto* slots = storage->template slots<Item>(n);
           std::size_t used = 0;
           std::vector<Item> overflow;

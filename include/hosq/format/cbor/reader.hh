@@ -1341,7 +1341,7 @@ EntryInput<cbor::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
       return false;
     // Bound speculative allocation. Publish the slice only after the entire
     // array passes validation, leaving diagnostics to the normal reader.
-    if (len > (1024u * 1024u) / sizeof(T)) return false;
+    if (len > (std::size_t{1024} * 1024) / sizeof(T)) return false;
     T* out = len ? storage->slots<T>(len) : nullptr;
     for (std::size_t i = 0; i < len; ++i) {
       T item;
@@ -1350,10 +1350,11 @@ EntryInput<cbor::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
             (CheckUtf8 && !::hosq::detail::valid_binary_owned_utf8(item)))
           return false;
       } else if constexpr (Info::floating) {
-        if constexpr (!std::same_as<T, double>)
+        if constexpr (std::same_as<T, double>) {
+          if (!cbor::detail::read_double_local(cur, end, item)) return false;
+        } else {
           return false;
-        else if (!cbor::detail::read_double_local(cur, end, item))
-          return false;
+        }
       } else if (!cbor::detail::read_int_local(cur, end, item))
         return false;
       std::construct_at(out + i, item);

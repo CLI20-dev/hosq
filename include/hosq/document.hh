@@ -140,7 +140,7 @@ class Document {
     // A small typed document can also hold its first few array elements.
     // Keep this separate from the readable input padding.
     struct EmptyBuffer {
-      operator std::span<std::byte>() noexcept { return {}; }
+      explicit operator std::span<std::byte>() noexcept { return {}; }
     };
 
     [[no_unique_address]] std::conditional_t<std::same_as<T, Dom>, EmptyBuffer,
@@ -148,7 +148,9 @@ class Document {
   };
 
   struct SmallState : Buffer, State {
-    SmallState() : State(this->scratch) { this->small = true; }
+    SmallState() : State(std::span<std::byte>(this->scratch)) {
+      this->small = true;
+    }
   };
 
   struct Release {
