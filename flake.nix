@@ -198,6 +198,15 @@
               done
             '';
           };
+          # Linux adapters use libc++. Link toml++ statically so the library
+          # and its callers share the same exception type information.
+          benchTomlplusplus =
+            if pkgs.stdenv.hostPlatform.isLinux then
+              (pkgs.tomlplusplus.override { stdenv = pkgs.libcxxStdenv; }).overrideAttrs (old: {
+                mesonFlags = (old.mesonFlags or [ ]) ++ [ "-Ddefault_library=static" ];
+              })
+            else
+              pkgs.tomlplusplus;
           benchRapidyaml = pkgs.rapidyaml.override { stdenv = pkgs.libcxxStdenv; };
           benchFlatbuffers = pkgs.flatbuffers.override { stdenv = pkgs.libcxxStdenv; };
           benchFormatBuild = pkgs.stdenvNoCC.mkDerivation {
@@ -213,7 +222,7 @@
             ];
             buildInputs = [
               googleBenchmark
-              pkgs.tomlplusplus
+              benchTomlplusplus
               benchRapidyaml
               pkgs.msgpack-cxx
               pkgs.libcbor

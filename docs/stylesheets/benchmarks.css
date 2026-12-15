@@ -151,3 +151,27 @@
 .json-peers tbody tr:target { outline: 2px solid var(--accent); outline-offset: -2px; }
 .json-peers tbody tr { scroll-margin-top: 10rem; }
 .json-peers :is(tbody td:last-child, thead tr + tr th:last-child) { border-left: 1px solid var(--rule); }
+
+.cpu {
+  display: inline-flex;
+  padding: .22rem;
+  gap: .2rem;
+  background: var(--soft);
+  border: 1px solid var(--rule);
+  border-radius: .65rem;
+  margin-bottom: 1rem;
+}
+.cpu a {
+  font-size: clamp(.78rem, 2.8vw, .93rem);
+  padding: .45rem clamp(.48rem, 2vw, 1rem);
+  border-radius: .45rem;
+  color: var(--muted);
+  font-weight: 600;
+  text-decoration: none;
+}
+.cpu a:hover { color: var(--accent); }
+.cpu a[aria-current] { background: var(--ink); color: var(--paper); }
+.study { max-width: 54rem; margin-inline: auto; border-top: 1px solid var(--rule); }
+.study > summary { padding: 1rem 0; font-weight: 600; cursor: pointer; }
+.study > summary:hover, .study[open] > summary { color: var(--accent); }
+.study[open] { padding-bottom: 1rem; }

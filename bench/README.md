@@ -319,3 +319,7 @@ nix build .#bench-inputs --out-link ./build/bench-inputs
 export HOSQ_BENCH_READ_DIR="$PWD/build/bench-inputs"
 python3 bench/publish_docs.py ./build/bench-report --platform "macOS arm64" --min-time=0.005s
 ```
+
+For the ARM64 and x86-64 switch, generate one complete report per host
+and follow [two-platform publication](json_dom/README.md#two-platform-publication).
+The selected architecture applies to both operations and all workload pages.

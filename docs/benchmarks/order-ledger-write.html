@@ -25,6 +25,7 @@
           <li><a href="index.html" aria-current="location">Benchmarks</a></li></ul>
     </nav>
     <main id="content">
+<nav class="cpu" aria-label="Benchmark platform"><a href="order-ledger-write.html" aria-current="page">ARM64 · macOS</a><a href="x86-64/order-ledger-write.html">x86-64 · Linux</a></nav>
 <nav class="case-links" aria-label="Benchmark navigation"><a href="index.html?op=write#formats">All results</a><a href="order-ledger-read.html">Read this profile</a></nav>
 <h1>Write · order-ledger</h1>
 <p class="lead">128 orders contain zero to eight line items each, with quantities and integer prices.</p><p class="conditions">Apple M3 Max · macOS 27.2.1 · Nix Clang 21.1.8 · C++23 -O3 · 7 seeds × 3 repetitions · 2026-12-15</p>
@@ -76,11 +77,6 @@
 <li><a href="#profiles">More profiles</a></li></ul>
     </nav></aside>
   </div>
-  <script>
-    if (location.protocol === "file:") {
-      for (const a of document.querySelectorAll("a[data-reference]"))
-        a.href = "../../bench/reference/" + a.dataset.reference;
-    }
-  </script>
+  <script src="platform.js"></script>
 </body>
 </html>

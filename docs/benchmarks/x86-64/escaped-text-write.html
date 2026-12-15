@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Write · escaped-text · HOSQ benchmarks</title>
+  <link rel="stylesheet" href="../../stylesheets/hosq.css">
+  <link rel="stylesheet" href="../../stylesheets/benchmarks.css">
+</head>
+<body class="benchmark-detail">
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead"><div class="mast-inner">
+    <a class="brand" href="../../index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+    <a class="doc-link" href="../../index.html">Documentation</a>
+    <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+  </div></header>
+  <div class="shell">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul><li><a href="../../index.html">Overview</a></li>
+          <li><a href="../../getting-started.html">Getting started</a></li>
+          <li><a href="../../dom.html">DOM guide</a></li>
+          <li><a href="../../api.html">Basic API and types</a></li>
+          <li><a href="../../pipelines.html">Pipeline reference</a></li>
+          <li><a href="index.html" aria-current="location">Benchmarks</a></li></ul>
+    </nav>
+    <main id="content">
+<nav class="cpu" aria-label="Benchmark platform"><a href="../escaped-text-write.html">ARM64 · macOS</a><a href="escaped-text-write.html" aria-current="page">x86-64 · Linux</a></nav>
+<nav class="case-links" aria-label="Benchmark navigation"><a href="index.html?op=write#formats">All results</a><a href="escaped-text-read.html">Read this profile</a></nav>
+<h1>Write · escaped-text</h1>
+<p class="lead">Each string contains a JSON file manifest with indented lines and Windows paths.</p><p class="conditions">Intel Core i9-9880H · Linux · Nix Clang 21.1.8 · C++23 -O3 · 7 seeds × 3 repetitions · 2026-12-15</p>
+<h2 id="measurements">Median write time</h2>
+<p>Microseconds per document. Lower is faster. Input sizes use seed 0. The <a href="index.html#writer-utf8">Glaze comparisons</a> use HOSQ UTF-8 off. Format-library writes select trusted HOSQ output except for JSON and TOML, where validation differs. Bold marks the lowest default time.</p>
+<div class="table-scroll" role="region" tabindex="0" aria-label="Write times in microseconds per document"><table class="bench-matrix">
+
+<thead><tr><th scope="col">Format<small>Input size</small></th><th scope="col">HOSQ typed<small><code>HosqDoc</code></small></th><th scope="col">HOSQ DOM<small><code>hosq::Dom</code></small></th><th scope="col">Glaze typed<small>type by format</small></th><th scope="col">Glaze generic<small><code>glz::generic_u64</code></small></th><th scope="col">Per-format library<small><code>PlainDoc</code></small></th><th scope="col">yyjson<small><code>yyjson_doc</code></small></th><th scope="col">HOSQ typed · UTF-8 off<small><code>HosqDoc</code></small></th><th scope="col">HOSQ DOM · UTF-8 off<small><code>hosq::Dom</code></small></th></tr></thead>
+<tbody><tr><th scope="row">JSON<small>270,067 B</small></th><td>418.0</td><td>363.5</td><td><strong class="fastest">301.6</strong><small><code>PlainDoc</code></small></td><td>402.1</td><td>2,106.4<small>nlohmann/json</small></td><td>324.8</td><td>460.0</td><td>354.3</td></tr><tr><th scope="row">TOML<small>283,890 B</small></th><td>396.9</td><td>456.6</td><td><strong class="fastest">380.7</strong><small><code>PlainDoc</code></small></td><td>438.8</td><td>3,317.9<small>toml++</small></td><td aria-label="Unavailable">—</td><td>435.0</td><td>452.3</td></tr><tr><th scope="row">YAML<small>312,551 B</small></th><td>403.0</td><td>511.7</td><td><strong class="fastest">385.6</strong><small><code>PlainDoc</code></small></td><td>502.5</td><td>3,265.2<small>rapidyaml</small></td><td aria-label="Unavailable">—</td><td>464.9</td><td>507.4</td></tr><tr><th scope="row">MessagePack<small>181,699 B</small></th><td><strong class="fastest">44.1</strong></td><td>93.9</td><td>110.8<small><code>PlainDoc</code></small></td><td>159.1</td><td>58.2<small>msgpack-cxx</small></td><td aria-label="Unavailable">—</td><td>32.9</td><td>94.0</td></tr><tr><th scope="row">CBOR<small>181,914 B</small></th><td><strong class="fastest">41.2</strong></td><td>101.9</td><td>103.7<small><code>OrdinaryCborDoc</code></small></td><td>147.8</td><td>1,536.3<small>libcbor</small></td><td aria-label="Unavailable">—</td><td>31.6</td><td>104.3</td></tr><tr><th scope="row">BSON<small>220,287 B</small></th><td><strong class="fastest">49.7</strong></td><td>130.6</td><td>120.8<small><code>PlainDoc</code></small></td><td aria-label="Unavailable">—</td><td>277.8<small>libbson</small></td><td aria-label="Unavailable">—</td><td>38.4</td><td>131.0</td></tr><tr><th scope="row">FlexBuffers<small>216,912 B</small></th><td><strong class="fastest">233.7</strong></td><td>233.7</td><td aria-label="Unavailable">—</td><td aria-label="Unavailable">—</td><td>405.3<small>FlatBuffers</small></td><td aria-label="Unavailable">—</td><td>222.3</td><td>237.0</td></tr></tbody></table></div>
+<p><a href="data/escaped-text-write.csv" download>Download write times (CSV)</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/escaped-text.hh">Input profile source</a></p>
+<p>Writes include allocating a fresh output buffer. HOSQ DOM, Glaze generic and yyjson serialize a prepared document. The other format-specific writers start from prepared C++ records, including any tree or builder construction in the timed operation.</p>
+<p>Each of the 512 ASCII manifests has a different escape sequence. Quotes, backslashes, tabs and line feeds account for 37.46% of the decoded name bytes. The benchmark treats each manifest as a string. Only the fixture verifier parses the inner JSON.</p>
+<h2 id="comparison">Write time by format</h2>
+<figure class="chart"><figcaption>Median CPU time in µs per document · log scale · faster to the left</figcaption>
+<div class="plot-legend"><span><i class="dot hosq"></i>HOSQ typed</span><span><i class="dot hosq-dom"></i>HOSQ DOM</span><span><i class="dot glaze"></i>Glaze typed</span><span><i class="dot glaze-generic"></i>Glaze generic</span><span><i class="dot reference"></i>Per-format library</span><span><i class="dot yyjson"></i>yyjson</span><span><i class="dot hosq-write-trusted"></i>HOSQ typed · UTF-8 off</span><span><i class="dot hosq-dom-write-trusted"></i>HOSQ DOM · UTF-8 off</span></div><div class="dotplot" aria-hidden="true"><div class="format-name"><strong>JSON</strong><small><i class="dot reference"></i>nlohmann/json</small></div><div class="plot-track"><i class="gridline" style="left:12.643%"></i><i class="gridline" style="left:26.507%"></i><i class="gridline" style="left:40.370%"></i><i class="gridline" style="left:58.696%"></i><i class="gridline" style="left:72.559%"></i><i class="gridline" style="left:86.422%"></i><i title="JSON · HOSQ typed · 418.0 µs" class="dot hosq" style="left:55.113%;top:10.0%"></i><i title="JSON · HOSQ DOM · 363.5 µs" class="dot hosq-dom" style="left:52.321%;top:21.42857142857143%"></i><i title="JSON · Glaze typed · 301.6 µs" class="dot glaze" style="left:48.583%;top:32.85714285714286%"></i><i title="JSON · Glaze generic · 402.1 µs" class="dot glaze-generic" style="left:54.335%;top:44.285714285714285%"></i><i title="JSON · nlohmann/json · 2,106.4 µs" class="dot reference" style="left:87.459%;top:55.714285714285715%"></i><i title="JSON · yyjson · 324.8 µs" class="dot yyjson" style="left:50.066%;top:67.14285714285714%"></i><i title="JSON · HOSQ typed · UTF-8 off · 460.0 µs" class="dot hosq-write-trusted" style="left:57.028%;top:78.57142857142857%"></i><i title="JSON · HOSQ DOM · UTF-8 off · 354.3 µs" class="dot hosq-dom-write-trusted" style="left:51.804%;top:90.0%"></i></div><div class="format-name"><strong>TOML</strong><small><i class="dot reference"></i>toml++</small></div><div class="plot-track"><i class="gridline" style="left:12.643%"></i><i class="gridline" style="left:26.507%"></i><i class="gridline" style="left:40.370%"></i><i class="gridline" style="left:58.696%"></i><i class="gridline" style="left:72.559%"></i><i class="gridline" style="left:86.422%"></i><i title="TOML · HOSQ typed · 396.9 µs" class="dot hosq" style="left:54.076%;top:10.0%"></i><i title="TOML · HOSQ DOM · 456.6 µs" class="dot hosq-dom" style="left:56.879%;top:21.42857142857143%"></i><i title="TOML · Glaze typed · 380.7 µs" class="dot glaze" style="left:53.243%;top:32.85714285714286%"></i><i title="TOML · Glaze generic · 438.8 µs" class="dot glaze-generic" style="left:56.086%;top:44.285714285714285%"></i><i title="TOML · toml++ · 3,317.9 µs" class="dot reference" style="left:96.546%;top:55.714285714285715%"></i><i title="TOML · HOSQ typed · UTF-8 off · 435.0 µs" class="dot hosq-write-trusted" style="left:55.910%;top:78.57142857142857%"></i><i title="TOML · HOSQ DOM · UTF-8 off · 452.3 µs" class="dot hosq-dom-write-trusted" style="left:56.690%;top:90.0%"></i></div><div class="format-name"><strong>YAML</strong><small><i class="dot reference"></i>rapidyaml</small></div><div class="plot-track"><i class="gridline" style="left:12.643%"></i><i class="gridline" style="left:26.507%"></i><i class="gridline" style="left:40.370%"></i><i class="gridline" style="left:58.696%"></i><i class="gridline" style="left:72.559%"></i><i class="gridline" style="left:86.422%"></i><i title="YAML · HOSQ typed · 403.0 µs" class="dot hosq" style="left:54.380%;top:10.0%"></i><i title="YAML · HOSQ DOM · 511.7 µs" class="dot hosq-dom" style="left:59.158%;top:21.42857142857143%"></i><i title="YAML · Glaze typed · 385.6 µs" class="dot glaze" style="left:53.499%;top:32.85714285714286%"></i><i title="YAML · Glaze generic · 502.5 µs" class="dot glaze-generic" style="left:58.797%;top:44.285714285714285%"></i><i title="YAML · rapidyaml · 3,265.2 µs" class="dot reference" style="left:96.226%;top:55.714285714285715%"></i><i title="YAML · HOSQ typed · UTF-8 off · 464.9 µs" class="dot hosq-write-trusted" style="left:57.239%;top:78.57142857142857%"></i><i title="YAML · HOSQ DOM · UTF-8 off · 507.4 µs" class="dot hosq-dom-write-trusted" style="left:58.989%;top:90.0%"></i></div><div class="format-name"><strong>MessagePack</strong><small><i class="dot reference"></i>msgpack-cxx</small></div><div class="plot-track"><i class="gridline" style="left:12.643%"></i><i class="gridline" style="left:26.507%"></i><i class="gridline" style="left:40.370%"></i><i class="gridline" style="left:58.696%"></i><i class="gridline" style="left:72.559%"></i><i class="gridline" style="left:86.422%"></i><i title="MessagePack · HOSQ typed · 44.1 µs" class="dot hosq" style="left:10.116%;top:10.0%"></i><i title="MessagePack · HOSQ DOM · 93.9 µs" class="dot hosq-dom" style="left:25.253%;top:21.42857142857143%"></i><i title="MessagePack · Glaze typed · 110.8 µs" class="dot glaze" style="left:28.559%;top:32.85714285714286%"></i><i title="MessagePack · Glaze generic · 159.1 µs" class="dot glaze-generic" style="left:35.797%;top:44.285714285714285%"></i><i title="MessagePack · msgpack-cxx · 58.2 µs" class="dot reference" style="left:15.695%;top:55.714285714285715%"></i><i title="MessagePack · HOSQ typed · UTF-8 off · 32.9 µs" class="dot hosq-write-trusted" style="left:4.298%;top:78.57142857142857%"></i><i title="MessagePack · HOSQ DOM · UTF-8 off · 94.0 µs" class="dot hosq-dom-write-trusted" style="left:25.278%;top:90.0%"></i></div><div class="format-name"><strong>CBOR</strong><small><i class="dot reference"></i>libcbor</small></div><div class="plot-track"><i class="gridline" style="left:12.643%"></i><i class="gridline" style="left:26.507%"></i><i class="gridline" style="left:40.370%"></i><i class="gridline" style="left:58.696%"></i><i class="gridline" style="left:72.559%"></i><i class="gridline" style="left:86.422%"></i><i title="CBOR · HOSQ typed · 41.2 µs" class="dot hosq" style="left:8.787%;top:10.0%"></i><i title="CBOR · HOSQ DOM · 101.9 µs" class="dot hosq-dom" style="left:26.874%;top:21.42857142857143%"></i><i title="CBOR · Glaze typed · 103.7 µs" class="dot glaze" style="left:27.236%;top:32.85714285714286%"></i><i title="CBOR · Glaze generic · 147.8 µs" class="dot glaze-generic" style="left:34.320%;top:44.285714285714285%"></i><i title="CBOR · libcbor · 1,536.3 µs" class="dot reference" style="left:81.147%;top:55.714285714285715%"></i><i title="CBOR · HOSQ typed · UTF-8 off · 31.6 µs" class="dot hosq-write-trusted" style="left:3.454%;top:78.57142857142857%"></i><i title="CBOR · HOSQ DOM · UTF-8 off · 104.3 µs" class="dot hosq-dom-write-trusted" style="left:27.358%;top:90.0%"></i></div><div class="format-name"><strong>BSON</strong><small><i class="dot reference"></i>libbson</small></div><div class="plot-track"><i class="gridline" style="left:12.643%"></i><i class="gridline" style="left:26.507%"></i><i class="gridline" style="left:40.370%"></i><i class="gridline" style="left:58.696%"></i><i class="gridline" style="left:72.559%"></i><i class="gridline" style="left:86.422%"></i><i title="BSON · HOSQ typed · 49.7 µs" class="dot hosq" style="left:12.533%;top:10.0%"></i><i title="BSON · HOSQ DOM · 130.6 µs" class="dot hosq-dom" style="left:31.843%;top:21.42857142857143%"></i><i title="BSON · Glaze typed · 120.8 µs" class="dot glaze" style="left:30.279%;top:32.85714285714286%"></i><i title="BSON · libbson · 277.8 µs" class="dot reference" style="left:46.941%;top:55.714285714285715%"></i><i title="BSON · HOSQ typed · UTF-8 off · 38.4 µs" class="dot hosq-write-trusted" style="left:7.340%;top:78.57142857142857%"></i><i title="BSON · HOSQ DOM · UTF-8 off · 131.0 µs" class="dot hosq-dom-write-trusted" style="left:31.909%;top:90.0%"></i></div><div class="format-name"><strong>FlexBuffers</strong><small><i class="dot reference"></i>FlatBuffers</small></div><div class="plot-track"><i class="gridline" style="left:12.643%"></i><i class="gridline" style="left:26.507%"></i><i class="gridline" style="left:40.370%"></i><i class="gridline" style="left:58.696%"></i><i class="gridline" style="left:72.559%"></i><i class="gridline" style="left:86.422%"></i><i title="FlexBuffers · HOSQ typed · 233.7 µs" class="dot hosq" style="left:43.481%;top:10.0%"></i><i title="FlexBuffers · HOSQ DOM · 233.7 µs" class="dot hosq-dom" style="left:43.485%;top:21.42857142857143%"></i><i title="FlexBuffers · FlatBuffers · 405.3 µs" class="dot reference" style="left:54.495%;top:55.714285714285715%"></i><i title="FlexBuffers · HOSQ typed · UTF-8 off · 222.3 µs" class="dot hosq-write-trusted" style="left:42.481%;top:78.57142857142857%"></i><i title="FlexBuffers · HOSQ DOM · UTF-8 off · 237.0 µs" class="dot hosq-dom-write-trusted" style="left:43.764%;top:90.0%"></i></div><div></div><div class="plot-axis"><span style="left:12.643%">50</span><span style="left:26.507%">100</span><span style="left:40.370%">200</span><span style="left:58.696%">500</span><span style="left:72.559%">1,000</span><span style="left:86.422%">2,000</span></div></div></figure>
+<h2 id="distribution">Variation across inputs</h2>
+<details><summary>Show the write histogram</summary>
+<figure class="distribution"><img loading="lazy" src="plots/escaped-text-write.png" width="1260" height="1400" alt="Histograms by format. The horizontal axis gives CPU time and the vertical axis counts distinct inputs at each time."></figure></details>
+<h2 id="example">Document example</h2>
+<p>The JSON fixture shows the document shape shared by all seven formats. The example shows record 1 of 512.</p>
+<figure class="listing"><figcaption><span>escaped-text</span><span class="language">JSON</span></figcaption>
+<pre tabindex="0"><code class="language-json">{
+  <span class="key">"records"</span>: [
+    {
+      <span class="key">"ratio"</span>: <span class="num">-17.928571428571427</span>,
+      <span class="key">"scores"</span>: [
+        <span class="num">0</span>,
+        <span class="num">-10</span>,
+        <span class="num">7</span>,
+        <span class="num">-100</span>
+      ],
+      <span class="key">"id"</span>: <span class="num">100000</span>,
+      <span class="key">"count"</span>: <span class="num">-500</span>,
+      <span class="key">"samples"</span>: [
+        <span class="num">-0.00044744154986213236</span>,
+        <span class="num">-0.012910730698529412</span>,
+        <span class="num">-0.3681066176470588</span>
+      ],
+      <span class="key">"name"</span>: <span class="str">"{\n\t\"project\": \"Harbor\",\n\t\"files\": [\n\t\t\"C:\\\\src\\\\cli\\\\docs\\\\net\\\\release\\\\index.ts\",\n\t\t\"C:\\\\src\\\\ui\\\\test\\\\io\\\\view.js\",\n\t\t\"C:\\\\src\\\\web\\\\src\\\\README.md\",\n\t\t\"C:\\\\src\\\\web\\\\test\\\\test.cc\",\n\t\t\"C:\\\\src\\\\db\\\\data\\\\input.csv\",\n\t\t\"C:\\\\src\\\\cli\\\\schema.json\"\n\t]\n}"</span>,
+      <span class="key">"active"</span>: <span class="kw">false</span>
+    }
+  ]
+}</code></pre></figure>
+<figure class="listing"><figcaption>Decoded <code>name</code></figcaption><pre tabindex="0"><code>{
+	"project": "Harbor",
+	"files": [
+		"C:\\src\\cli\\docs\\net\\release\\index.ts",
+		"C:\\src\\ui\\test\\io\\view.js",
+		"C:\\src\\web\\src\\README.md",
+		"C:\\src\\web\\test\\test.cc",
+		"C:\\src\\db\\data\\input.csv",
+		"C:\\src\\cli\\schema.json"
+	]
+}</code></pre></figure><p>Full reference JSON · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/escaped-text-pretty.json" data-reference="escaped-text-pretty.json" aria-label="escaped-text pretty JSON">Pretty</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/reference/escaped-text-compact.json" data-reference="escaped-text-compact.json" aria-label="escaped-text compact JSON">Compact</a><br><a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/cases/escaped-text.hh">Input definition</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/README.md#benchmark-inputs">Generate all formats</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/bench/inputs.sha256">SHA-256</a></p>
+<p>yyjson starts with a prepared immutable <code>yyjson_doc</code>. Each timed iteration serializes it with <code>yyjson_write</code> and frees the output buffer.</p>
+<h2 id="profiles">More write benchmarks</h2>
+<nav class="case-links" aria-label="Other write profiles"><a href="service-config-write.html">service-config</a> <a href="station-window-write.html">station-window</a> <a href="order-ledger-write.html">order-ledger</a> <a href="translation-map-write.html">translation-map</a> <a href="route-network-write.html">route-network</a> <a href="natural-earth-write.html">natural-earth</a> <a href="geonames-write.html">geonames</a> <a href="mixed-types-write.html">mixed-types</a> <a href="sparse-short-write.html">sparse-short</a> <a href="long-mixed64-write.html">long-mixed64</a> <a href="long-ascii-write.html">long-ascii</a> <a href="long-escaped-write.html">long-escaped</a> <a href="long-unicode-write.html">long-unicode</a></nav>
+    </main>
+    <aside class="outline"><nav aria-label="On this page"><p class="nav-label">On this page</p>
+      <ul><li><a href="#measurements">Measurements</a></li>
+<li><a href="#comparison">Chart</a></li>
+<li><a href="#distribution">Variation across inputs</a></li>
+<li><a href="#example">Document example</a></li>
+<li><a href="#profiles">More profiles</a></li></ul>
+    </nav></aside>
+  </div>
+  <script src="../platform.js"></script>
+</body>
+</html>
