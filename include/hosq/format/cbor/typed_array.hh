@@ -35,15 +35,15 @@ using TypedArray = Elem<decode::array<E> | store::assign, step<detail::EncodeTyp
 
 namespace detail {
 
-constexpr unsigned array_width(unsigned tag) { return 1u << ((tag & 3u) + (tag >= 80)); }
+constexpr auto array_width(unsigned tag) -> unsigned { return 1u << ((tag & 3u) + (tag >= 80)); }
 
 template <class T>
-constexpr unsigned array_tag() {
+constexpr auto array_tag() -> unsigned {
   static_assert(std::endian::native == std::endian::little ||
                 std::endian::native == std::endian::big);
   constexpr unsigned base = std::floating_point<T> ? 79 : std::is_signed_v<T> ? 72 : 64;
   constexpr unsigned order = sizeof(T) > 1 && std::endian::native == std::endian::little ? 4 : 0;
-  return base + order + std::countr_zero(unsigned(sizeof(T)));
+  return base + order + std::countr_zero(sizeof(T));
 }
 
 template <class E>

@@ -584,7 +584,7 @@ TEST(CborTypedArray, DecodesAllSupportedWidthsAndOrders) {
       data.assign(width, '\0');
       data.back() = 1;
     }
-    if (tag & 4) std::reverse(data.begin(), data.end());
+    if (tag & 4) std::ranges::reverse(data);
     std::string bytes{'\xd8', static_cast<char>(tag), static_cast<char>(0x40 + width)};
     bytes += data;
     hosq::Document<> tree;

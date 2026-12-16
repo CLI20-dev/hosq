@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -106,7 +107,7 @@ TEST(ShortestNumbers, ExactWidthsAndSignedZero) {
     Field<"v", types::Array<types::Float64>> values;
   } row;
 
-  const double values[]{-0., 0x1p-24, 65504., 0x1p-25, 0x1p-149, 0x1p-150, 1.0000000000000002};
+  const std::array values{-0., 0x1p-24, 65504., 0x1p-25, 0x1p-149, 0x1p-150, 1.0000000000000002};
   *row.values = values;
   const std::string cbor_bytes =
       "\xa1\x61v\x87\xf9\x80\x00\xf9\x00\x01\xf9\x7b\xff"
@@ -123,7 +124,7 @@ TEST(ShortestNumbers, PackedArraysKeepTheirDeclaredWidth) {
     Field<"v", cbor::TypedArray<types::Float64>> values;
   } row;
 
-  const double values[]{1., 1.5};
+  const std::array values{1., 1.5};
   *row.values = values;
   EXPECT_EQ(wire<SmallCbor>(row), wire<cbor::Writer<>>(row));
 }
