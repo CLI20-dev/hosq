@@ -11,9 +11,10 @@
 #include <string_view>
 #include <utility>
 
+#include "study_hosq.hh"
+#include "study_yyjson.hh"
 #include "verify/nlohmann.hh"
 #include "workloads/run.hh"
-#include "yyjson.hh"
 
 #ifdef HOSQ_JSON_DOM_NATIVE_KEYS
 #error "The published fresh comparison runs without the JSON JIT"
@@ -136,7 +137,9 @@ int main(int argc, char** argv) {
   while (std::cin >> group >> name) {
     std::string bytes;
     if (group == "document") {
-      bytes = workloads::load<Writer>(name, "json", seed)->wire;
+      bytes = workloads::load<Writer>(name, "json",
+                                      {.regenerate = true, .seed = seed})
+                  ->wire;
     } else {
       if (group == "profile") {
         using Ref = json_bench::NlohmannReader;

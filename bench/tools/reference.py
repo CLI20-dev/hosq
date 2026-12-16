@@ -34,7 +34,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("twitter", type=Path, help="pinned simdjson twitter.json")
     parser.add_argument("--inputs", type=Path, default=Path(
-        os.environ.get("HOSQ_BENCH_READ_DIR", BENCH.parent / "build/read")))
+        os.environ.get("HOSQ_BENCH_READ_DIR", BENCH.parent / "build/bench/read")))
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     dest = BENCH / "reference"

@@ -12,19 +12,17 @@
 #include <string_view>
 #include <vector>
 
-#include "compact_input.hh"
-#include "hosq/document.hh"
-#include "hosq/format/json/reader.hh"
-#include "hosq/hosq.hh"
+#include "projection.hh"
+#include "projection_input.hh"
 
 static_assert(YYJSON_VERSION_MAJOR == 0 && YYJSON_VERSION_MINOR == 12 &&
               YYJSON_VERSION_PATCH == 0);
-static_assert(glz::version.major == 8 && glz::version.minor == 3 &&
+static_assert(glz::version.major == 9 && glz::version.minor == 1 &&
               glz::version.patch == 0);
 
 namespace all_fields {
 
-std::string input = comparison::make_compact_input(2048);
+std::string input = comparison::projection_input();
 
 struct GlazePayload {
   std::string_view name;
@@ -58,34 +56,6 @@ struct glz::meta<all_fields::GlazeRecord> {
 
 namespace all_fields {
 
-using HosqString = hosq::types::String;
-using HosqBool = hosq::types::Bool;
-using HosqNull = hosq::types::Null;
-using HosqValues = hosq::types::Array<hosq::types::Uint64, 4>;
-
-struct HosqPayload {
-  hosq::Entry<hosq::Key<"name">, HosqString> name;
-  hosq::Entry<hosq::Key<"count">, hosq::types::Uint64> count;
-  hosq::Entry<hosq::Key<"ratio">, hosq::types::Float64> ratio;
-  hosq::Entry<hosq::Key<"ok">, HosqBool> ok;
-  hosq::Entry<hosq::Key<"none">, HosqNull> none;
-  hosq::Entry<hosq::Key<"values">, HosqValues> values;
-};
-
-using HosqPayloadValue =
-    hosq::Elem<hosq::scan::object | hosq::decode::to<HosqPayload> |
-                   hosq::store::assign,
-               hosq::noop_encoder>;
-
-struct HosqRecord {
-  hosq::Entry<hosq::Key<"id">, hosq::types::Uint64> id;
-  hosq::Entry<hosq::Key<"payload">, HosqPayloadValue> payload;
-};
-
-using HosqRoot = hosq::types::Array<hosq::Elem<
-    hosq::scan::object | hosq::decode::to<HosqRecord> | hosq::store::assign,
-    hosq::noop_encoder>>;
-
 auto run_glaze() -> std::array<std::uint64_t, 4> {
   std::vector<GlazeRecord> rows;
   constexpr auto options =
@@ -104,23 +74,7 @@ auto run_glaze() -> std::array<std::uint64_t, 4> {
   return checksum;
 }
 
-auto run_hosq() -> std::array<std::uint64_t, 4> {
-  hosq::Document<HosqRoot> root;
-  root.assign(input);
-  const auto result = hosq::parse<hosq::json::Reader<>>(root);
-  if (!result.is_ok()) std::abort();
-
-  std::array<std::uint64_t, 4> checksum{};
-  for (const auto& row : root->value()) {
-    const auto& payload = *row.payload;
-    checksum[0] += *row.id + *payload.count;
-    for (const auto value : *payload.values) checksum[0] += value;
-    checksum[1] += std::bit_cast<std::uint64_t>(*payload.ratio);
-    checksum[2] += payload.name->size();
-    checksum[3] += *payload.ok;
-  }
-  return checksum;
-}
+auto run_hosq() { return project(input); }
 
 auto run_yyjson() -> std::array<std::uint64_t, 4> {
   yyjson_doc* document = yyjson_read(input.data(), input.size(), 0);

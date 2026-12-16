@@ -1,0 +1,11 @@
+benchmark b334658edd35efcf06a99d9be21e4e93e092bd5f95074c1673d5c8705d95c104 https://codeload.github.com/google/benchmark/tar.gz/refs/tags/v1.9.4
+simdjson 09de4289a26d3a0453569901a3837450b5b98a5c317d635eeee8e2a82b1ebe6b https://codeload.github.com/simdjson/simdjson/tar.gz/refs/tags/v5.0.2
+yyjson b16246f617b2a136c78d73e5e2647c6f1de1313e46678062985bdcf1f40bb75d https://codeload.github.com/ibireme/yyjson/tar.gz/refs/tags/0.12.0
+glaze 55f8a675397c505f9bee6c160e1c26b0085868f185d04d7a7727531fdbff4bd4 https://codeload.github.com/stephenberry/glaze/tar.gz/refs/tags/v9.1.0
+nlohmann 4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187 https://codeload.github.com/nlohmann/json/tar.gz/refs/tags/v3.12.0
+msgpack 070881ebea9208cf7e731fd5a46a11404025b2f260ab9527e32dfcb7c689fbfc https://codeload.github.com/msgpack/msgpack-c/tar.gz/refs/tags/cpp-7.0.0
+toml 8517f65938a4faae9ccf8ebb36631a38c1cadfb5efa85d9a72e15b9e97d25155 https://codeload.github.com/marzer/tomlplusplus/tar.gz/refs/tags/v3.4.0
+libcbor 95a7f0dd333fd1dce3e4f92691ca8be38227b27887599b21cd3c4f6d6a7abb10 https://codeload.github.com/PJK/libcbor/tar.gz/refs/tags/v0.13.0
+bson f8f506ab337a0fbbddac89021755df9cf4e445c6bc6847eb70af7bd1a581efcf https://codeload.github.com/mongodb/mongo-c-driver/tar.gz/refs/tags/1.30.3
+flatbuffers f81c3162b1046fe8b84b9a0dbdd383e24fdbcf88583b9cb6028f90d04d90696a https://codeload.github.com/google/flatbuffers/tar.gz/refs/tags/v25.12.19
+rapidyaml 9d9938269adc25e9a9b84650338b87d130cf469d82685fffc028c325279619c1 https://github.com/biojppm/rapidyaml/releases/download/v0.11.1/rapidyaml-0.11.1-src.tgz

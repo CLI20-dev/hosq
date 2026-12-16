@@ -1,6 +1,8 @@
 #include <benchmark/benchmark.h>
 
-#include "../adapters.hh"
+#include "bench_glaze.hh"
+#include "bench_hosq.hh"
+#include "bench_msgpack_cxx.hh"
 #include "profile.hh"
 
 namespace hosq_bench::msgpack_cases::mixed_types {
@@ -47,10 +49,10 @@ void write(benchmark::State& state, const Input& input) {
   state.SetBytesProcessed(state.iterations() * size);
 }
 
-void register_case(Seed seed) {
+void register_case(InputOrder order) {
   const std::string name = "mixed-types";
   const auto input =
-      load_profile<Typed::Writer, Reference>(name, "msgpack", seed);
+      load_profile<HosqTyped::Writer, Reference>(name, "msgpack", order);
   const auto add = [&](const char* label, auto operation) {
     benchmark::RegisterBenchmark((name + label).c_str(),
                                  [input, operation](benchmark::State& state) {
@@ -58,23 +60,19 @@ void register_case(Seed seed) {
                                  })
         ->Unit(benchmark::kMicrosecond);
   };
-  add("/read-fresh/hosq", read<Typed>);
-  add("/read-fresh/hosq-dom", read<Dom>);
+  add("/read-fresh/hosq", read<HosqTyped>);
+  add("/read-fresh/hosq-trusted", read<TrustedTyped>);
+  add("/read-fresh/hosq-dom", read<HosqDom>);
+  add("/read-fresh/hosq-dom-trusted", read<TrustedDom>);
   add("/read-fresh/glaze", read<GlazeTyped>);
-  add("/read-fresh/glaze-generic", read<Generic>);
+  add("/read-fresh/glaze-generic", read<GlazeGeneric>);
   add("/read-fresh/msgpack-cxx", read<Reference>);
-  add("/read-fresh/hosq-trusted",
-      read<HosqCodec<TrustedReader, Typed::Writer, HosqDoc>>);
-  add("/read-fresh/hosq-dom-trusted",
-      read<HosqCodec<TrustedReader, Typed::Writer, hosq::Dom>>);
-  add("/write-fresh/hosq-write-trusted",
-      write<HosqCodec<hosq::msgpack::Reader<>, TrustedWriter, HosqDoc>>);
-  add("/write-fresh/hosq-dom-write-trusted",
-      write<HosqCodec<hosq::msgpack::Reader<>, TrustedWriter, hosq::Dom>>);
-  add("/write-fresh/hosq", write<Typed>);
-  add("/write-fresh/hosq-dom", write<Dom>);
+  add("/write-fresh/hosq-write-trusted", write<TrustedTypedWrite>);
+  add("/write-fresh/hosq-dom-write-trusted", write<TrustedDomWrite>);
+  add("/write-fresh/hosq", write<HosqTyped>);
+  add("/write-fresh/hosq-dom", write<HosqDom>);
   add("/write-fresh/glaze", write<GlazeTyped>);
-  add("/write-fresh/glaze-generic", write<Generic>);
+  add("/write-fresh/glaze-generic", write<GlazeGeneric>);
   add("/write-fresh/msgpack-cxx", write<ReferenceWriter>);
 }
 

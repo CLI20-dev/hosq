@@ -1,6 +1,6 @@
 # Local revision comparisons
 
-Run these comparisons manually. Pull requests no longer trigger measurements or automated comments.
+After `./bench/setup.sh`, pass `bench/.deps/src/yyjson/src/yyjson.c` to `--yyjson-source`. Pull requests no longer trigger measurements or automated comments.
 
 `run.py --base BASE_CHECKOUT --head HEAD_CHECKOUT --output OUTPUT --yyjson-source PATH/TO/yyjson/src/yyjson.c
 --repository OWNER/REPO --base-sha FULL_SHA --head-sha FULL_SHA --run-id NUMBER`
@@ -10,8 +10,10 @@ CMake, a configured Google Benchmark package, and yyjson 0.12.0 are required. Fo
 must be identical. The runner retains verbose build logs, CMake caches, compile
 commands, verification output, and every raw Benchmark JSON/log in OUTPUT.
 
-The eight 2048-record valid JSON workloads copy the generators, HOSQ schemas,
-`run_hosq` functions, and checksums from `bench/studies/comparison`.
+The eight workloads use four layouts of the same [2,048 records](../comparison/projection_input.hh).
+The [field projections and checksums](../comparison/projection.hh) are shared with
+the library comparisons. The report retains the historical `_randomize` names
+for the shuffled layouts.
 Reads include preparing the input with `assign`, parsing and consuming the
 selected fields. Use revisions with the Document API for both runs.
 FNV-1a input hashes, byte counts, and parser checksums must agree across

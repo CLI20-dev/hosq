@@ -1,6 +1,8 @@
 #include <benchmark/benchmark.h>
 
-#include "../adapters.hh"
+#include "bench_glaze.hh"
+#include "bench_hosq.hh"
+#include "bench_libbson.hh"
 #include "profile.hh"
 
 namespace hosq_bench::bson_cases::long_unicode {
@@ -47,9 +49,10 @@ void write(benchmark::State& state, const Input& input) {
   state.SetBytesProcessed(state.iterations() * size);
 }
 
-void register_case(Seed seed) {
+void register_case(InputOrder order) {
   const std::string name = "long-unicode";
-  const auto input = load_profile<Typed::Writer, Reference>(name, "bson", seed);
+  const auto input =
+      load_profile<HosqTyped::Writer, Reference>(name, "bson", order);
   const auto add = [&](const char* label, auto operation) {
     benchmark::RegisterBenchmark((name + label).c_str(),
                                  [input, operation](benchmark::State& state) {
@@ -57,19 +60,17 @@ void register_case(Seed seed) {
                                  })
         ->Unit(benchmark::kMicrosecond);
   };
-  add("/read-fresh/hosq", read<Typed>);
-  add("/read-fresh/hosq-dom", read<Dom>);
+  add("/read-fresh/hosq", read<HosqTyped>);
+  add("/read-fresh/hosq-trusted", read<TrustedTyped>);
+  add("/read-fresh/hosq-dom", read<HosqDom>);
+  add("/read-fresh/hosq-dom-trusted", read<TrustedDom>);
   add("/read-fresh/glaze", read<GlazeTyped>);
   add("/read-fresh/libbson", read<Reference>);
-  add("/read-fresh/hosq-trusted",
-      read<HosqCodec<TrustedReader, Typed::Writer, HosqDoc>>);
   add("/read-fresh/libbson-utf8", read<Utf8Bson, Utf8Bson>);
-  add("/write-fresh/hosq-write-trusted",
-      write<HosqCodec<hosq::bson::Reader<>, TrustedWriter, HosqDoc>>);
-  add("/write-fresh/hosq-dom-write-trusted",
-      write<HosqCodec<hosq::bson::Reader<>, TrustedWriter, hosq::Dom>>);
-  add("/write-fresh/hosq", write<Typed>);
-  add("/write-fresh/hosq-dom", write<Dom>);
+  add("/write-fresh/hosq-write-trusted", write<TrustedTypedWrite>);
+  add("/write-fresh/hosq-dom-write-trusted", write<TrustedDomWrite>);
+  add("/write-fresh/hosq", write<HosqTyped>);
+  add("/write-fresh/hosq-dom", write<HosqDom>);
   add("/write-fresh/glaze", write<GlazeTyped>);
   add("/write-fresh/libbson", write<ReferenceWriter>);
 }

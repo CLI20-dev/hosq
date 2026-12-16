@@ -42,10 +42,6 @@
               ]
           );
           gtest = pkgs.gtest.override { stdenv = pkgs.libcxxStdenv; };
-          googleBenchmark = pkgs.gbenchmark.override {
-            stdenv = pkgs.libcxxStdenv;
-            inherit gtest;
-          };
           developmentTools = [
             clangTidy
             pkgs.llvmPackages.libcxxClang
@@ -101,213 +97,6 @@
             HOSQ_YAML_CORPUS = yamlCorpus;
             HOSQ_FLATBUFFERS_CORPUS = pkgs.flatbuffers.src;
           };
-          yyjsonSrc = pkgs.fetchFromGitHub {
-            owner = "ibireme";
-            repo = "yyjson";
-            rev = "0.12.0";
-            hash = "sha256-1CYnEgUMUc7eqdkv6M/KyL/MdVQBMov9HgLCycF6++w=";
-          };
-          glazeSrc = pkgs.fetchFromGitHub {
-            owner = "stephenberry";
-            repo = "glaze";
-            rev = "v8.3.0";
-            hash = "sha256-fP68d+m8xsZpH9Alku/MGBKHu9gKNGowsW7mw3nMzgU=";
-          };
-          glazeFormatsSrc = pkgs.fetchFromGitHub {
-            owner = "stephenberry";
-            repo = "glaze";
-            rev = "v9.1.0";
-            hash = "sha256-eL6Y2frjqttrGQuRbovrQumZ1nvzHyOtBFZDy6Grcz8=";
-          };
-          benchJsonBins = pkgs.stdenvNoCC.mkDerivation {
-            pname = "hosq-bench-json";
-            inherit version;
-            src = ./.;
-            nativeBuildInputs = [
-              pkgs.llvmPackages.libcxxClang
-              pkgs.cmake
-              pkgs.ninja
-            ];
-            buildInputs = [ googleBenchmark ];
-            configurePhase = ''
-              runHook preConfigure
-              cmake -S bench/studies/comparison -B build -G Ninja \
-                -DCMAKE_BUILD_TYPE=Release \
-                -DYYJSON_SOURCE=${yyjsonSrc}/src/yyjson.c \
-                -DGLAZE_SOURCE_DIR=${glazeSrc}
-              runHook postConfigure
-            '';
-            buildPhase = ''
-              runHook preBuild
-              cmake --build build -j"$NIX_BUILD_CORES"
-              runHook postBuild
-            '';
-            installPhase = ''
-              runHook preInstall
-              mkdir -p "$out/bin"
-              cp build/hosq_bench_* "$out/bin/"
-              runHook postInstall
-            '';
-          };
-          benchJsonApp = pkgs.writeShellApplication {
-            name = "hosq-bench-json";
-            text = ''
-              bin_dir="${benchJsonBins}/bin"
-              all_cases=(
-                typed_owned
-                id_only
-                partial_fields
-                partial_fields_randomize
-                partial_fields_pretty
-                all_fields
-                all_fields_randomize
-                all_fields_pretty
-                all_fields_randomize_pretty
-                dom
-                writer
-              )
-              cases=()
-              gbench_args=()
-              parsing_flags=0
-              for arg in "$@"; do
-                if [ "$parsing_flags" -eq 1 ]; then
-                  gbench_args+=("$arg")
-                elif [ "$arg" = "--" ]; then
-                  parsing_flags=1
-                elif [ "$arg" = "--list" ] || [ "$arg" = "-l" ]; then
-                  printf '%s\n' "''${all_cases[@]}"
-                  exit 0
-                elif [[ "$arg" == --* ]]; then
-                  gbench_args+=("$arg")
-                else
-                  cases+=("$arg")
-                fi
-              done
-              if [ "''${#cases[@]}" -eq 0 ]; then
-                cases=("''${all_cases[@]}")
-              fi
-              for name in "''${cases[@]}"; do
-                exe="$bin_dir/hosq_bench_$name"
-                if [ ! -x "$exe" ]; then
-                  echo "Unknown benchmark case: $name" >&2
-                  echo "Available: ''${all_cases[*]}" >&2
-                  exit 2
-                fi
-                echo "=== $name ==="
-                "$exe" "''${gbench_args[@]}"
-              done
-            '';
-          };
-          # Linux adapters use libc++. Link toml++ statically so the library
-          # and its callers share the same exception type information.
-          benchTomlplusplus =
-            if pkgs.stdenv.hostPlatform.isLinux then
-              (pkgs.tomlplusplus.override { stdenv = pkgs.libcxxStdenv; }).overrideAttrs (old: {
-                mesonFlags = (old.mesonFlags or [ ]) ++ [ "-Ddefault_library=static" ];
-              })
-            else
-              pkgs.tomlplusplus;
-          benchRapidyaml = pkgs.rapidyaml.override { stdenv = pkgs.libcxxStdenv; };
-          benchFlatbuffers = pkgs.flatbuffers.override { stdenv = pkgs.libcxxStdenv; };
-          benchFormatBuild = pkgs.stdenvNoCC.mkDerivation {
-            pname = "hosq-bench-formats";
-            inherit version;
-            src = ./.;
-            nativeBuildInputs = [
-              pkgs.llvmPackages.libcxxClang
-              pkgs.cmake
-              pkgs.ninja
-              pkgs.pkg-config
-              pkgs.python3
-            ];
-            buildInputs = [
-              googleBenchmark
-              benchTomlplusplus
-              benchRapidyaml
-              pkgs.msgpack-cxx
-              pkgs.libcbor
-              pkgs.nlohmann_json
-              pkgs.mongoc
-              benchFlatbuffers
-            ];
-            configurePhase = ''
-              runHook preConfigure
-              cmake -S bench -B build -G Ninja \
-                -DCMAKE_BUILD_TYPE=Release \
-                -DYYJSON_SOURCE=${yyjsonSrc}/src/yyjson.c \
-                -DHOSQ_BENCH_READ_DIR="''${HOSQ_BENCH_READ_DIR:-}" \
-                -DHOSQ_BENCH_GLAZE_INCLUDE=${glazeFormatsSrc}/include
-              runHook postConfigure
-            '';
-            buildPhase = ''
-              runHook preBuild
-              cmake --build build -j"$NIX_BUILD_CORES"
-              runHook postBuild
-            '';
-            installPhase = ''
-              runHook preInstall
-              mkdir -p "$out/bin"
-              cp build/hosq_bench_* "$out/bin/"
-              runHook postInstall
-            '';
-          };
-          benchInputs = benchFormatBuild.overrideAttrs {
-            pname = "hosq-bench-inputs";
-            buildPhase = ''
-              cmake --build build --target bench_inputs -j"$NIX_BUILD_CORES"
-            '';
-            installPhase = ''
-              cp -R build/read "$out"
-            '';
-          };
-          benchFormatsBins = benchFormatBuild.overrideAttrs {
-            HOSQ_BENCH_READ_DIR = benchInputs;
-          };
-          benchFormatsApp = pkgs.writeShellApplication {
-            name = "hosq-bench-formats";
-            text = ''
-              bin_dir="${benchFormatsBins}/bin"
-              all_formats=(
-                json
-                toml
-                yaml
-                msgpack
-                cbor
-                bson
-                flexbuffers
-              )
-              formats=()
-              gbench_args=()
-              parsing_flags=0
-              for arg in "$@"; do
-                if [ "$parsing_flags" -eq 1 ]; then
-                  gbench_args+=("$arg")
-                elif [ "$arg" = "--" ]; then
-                  parsing_flags=1
-                elif [ "$arg" = "--list" ] || [ "$arg" = "-l" ]; then
-                  printf '%s\n' "''${all_formats[@]}"
-                  exit 0
-                elif [[ "$arg" == --* ]]; then
-                  gbench_args+=("$arg")
-                else
-                  formats+=("$arg")
-                fi
-              done
-              if [ "''${#formats[@]}" -eq 0 ]; then
-                formats=("''${all_formats[@]}")
-              fi
-              for name in "''${formats[@]}"; do
-                exe="$bin_dir/hosq_bench_$name"
-                if [ ! -x "$exe" ]; then
-                  echo "Unknown format benchmark: $name" >&2
-                  echo "Available: ''${all_formats[*]}" >&2
-                  exit 2
-                fi
-                echo "=== $name ==="
-                "$exe" "''${gbench_args[@]}"
-              done
-            '';
-          };
           conformancePython = pkgs.python3.withPackages (ps: [
             ps.cbor2
             ps.flatbuffers
@@ -352,18 +141,16 @@
             };
             ci = default;
             bench = pkgs.mkShellNoCC {
-              inputsFrom = [ benchFormatBuild ];
-              YYJSON_SOURCE = "${yyjsonSrc}/src/yyjson.c";
-              HOSQ_BENCH_GLAZE_INCLUDE = "${glazeFormatsSrc}/include";
-            };
-            performance = pkgs.mkShellNoCC {
               packages = [
                 pkgs.llvmPackages.libcxxClang
                 pkgs.cmake
                 pkgs.ninja
+                pkgs.gnumake
+                pkgs.pkg-config
+                pkgs.curl
                 pkgs.python3
-                googleBenchmark
               ];
+              HOSQ_BENCH_TOOLS = "1";
             };
             conformance = pkgs.mkShellNoCC (
               corpusEnvironment
@@ -406,10 +193,6 @@
                 python3 "$src/conformance/check_matrix.py" matrix-runners
                 touch "$out"
               '';
-
-          packages.bench-json = benchJsonBins;
-          packages.bench-inputs = benchInputs;
-          packages.bench-formats = benchFormatsBins;
 
           apps.generate-cases = {
             type = "app";
@@ -454,28 +237,6 @@
                 ''
               );
           };
-          apps.bench-json = {
-            type = "app";
-            program = "${benchJsonApp}/bin/hosq-bench-json";
-          };
-          apps.bench-report = {
-            type = "app";
-            program = pkgs.lib.getExe (
-              pkgs.writeShellApplication {
-                name = "hosq-bench-report";
-                runtimeInputs = [ (pkgs.python3.withPackages (ps: [ ps.matplotlib ])) ];
-                text = ''
-                  export MPLBACKEND=Agg
-                  exec python3 ${./bench}/tools/report.py ${benchFormatsBins}/bin "$@"
-                '';
-              }
-            );
-          };
-          apps.bench-formats = {
-            type = "app";
-            program = "${benchFormatsApp}/bin/hosq-bench-formats";
-          };
-
           packages.default = pkgs.stdenvNoCC.mkDerivation {
             pname = "hosq";
             inherit version;

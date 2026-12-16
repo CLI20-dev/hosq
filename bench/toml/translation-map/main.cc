@@ -1,14 +1,12 @@
 #include <benchmark/benchmark.h>
 
-#include "../adapters.hh"
-#include "workloads/translation-map.hh"
+#include "bench_glaze.hh"
+#include "bench_hosq.hh"
+#include "bench_tomlplusplus.hh"
 
 namespace hosq_bench::toml_cases::translation_map {
 
-using R = hosq::toml::Reader<>;
-using W = hosq::toml::Writer<>;
-using Fields = TranslationMapFields;
-using Plain = TranslationMap;
+using namespace hosq_bench::workloads;
 
 template <class Codec>
 void read(benchmark::State& state, const DocumentInput& input) {
@@ -55,9 +53,9 @@ void write(benchmark::State& state, const DocumentInput& input) {
   state.SetBytesProcessed(state.iterations() * size);
 }
 
-void register_case(Seed seed) {
+void register_case(InputOrder order) {
   const std::string name = "translation-map";
-  const auto input = load<W, NativeToml>(name, "toml", seed);
+  const auto input = load<HosqTyped::Writer, NativeToml>(name, "toml", order);
   const auto add = [&](const char* label, auto operation) {
     benchmark::RegisterBenchmark((name + label).c_str(),
                                  [input, operation](benchmark::State& state) {
@@ -65,23 +63,18 @@ void register_case(Seed seed) {
                                  })
         ->Unit(benchmark::kMicrosecond);
   };
-  add("/read-fresh/hosq-trusted", read<HosqModel<TrustedReader, W, Fields>>);
-  add("/read-fresh/hosq", read<HosqModel<R, W, Fields>>);
-  add("/write-fresh/hosq", write<HosqModel<R, W, Fields>>);
-  add("/write-fresh/hosq-write-trusted",
-      write<HosqModel<R, TrustedWriter, Fields>>);
-  add("/read-fresh/hosq-dom-trusted",
-      read<HosqModel<TrustedReader, W, hosq::Dom>>);
-  add("/read-fresh/hosq-dom", read<HosqModel<R, W, hosq::Dom>>);
-  add("/write-fresh/hosq-dom", write<HosqModel<R, W, hosq::Dom>>);
-  add("/write-fresh/hosq-dom-write-trusted",
-      write<HosqModel<R, TrustedWriter, hosq::Dom>>);
-  add("/read-fresh/glaze", read<GlazeModel<glz::TOML, Plain>>);
-  add("/write-fresh/glaze", write<GlazeModel<glz::TOML, Plain>>);
-  add("/read-fresh/glaze-generic",
-      read<GlazeModel<glz::TOML, glz::generic_u64>>);
-  add("/write-fresh/glaze-generic",
-      write<GlazeModel<glz::TOML, glz::generic_u64>>);
+  add("/read-fresh/hosq", read<HosqTyped>);
+  add("/read-fresh/hosq-trusted", read<TrustedTyped>);
+  add("/read-fresh/hosq-dom", read<HosqDom>);
+  add("/read-fresh/hosq-dom-trusted", read<TrustedDom>);
+  add("/write-fresh/hosq", write<HosqTyped>);
+  add("/write-fresh/hosq-write-trusted", write<TrustedTypedWrite>);
+  add("/write-fresh/hosq-dom", write<HosqDom>);
+  add("/write-fresh/hosq-dom-write-trusted", write<TrustedDomWrite>);
+  add("/read-fresh/glaze", read<GlazeTyped>);
+  add("/write-fresh/glaze", write<GlazeTyped>);
+  add("/read-fresh/glaze-generic", read<GlazeGeneric>);
+  add("/write-fresh/glaze-generic", write<GlazeGeneric>);
   add("/read-fresh/toml++", read<NativeToml>);
   add("/write-fresh/toml++", write<NativeToml>);
 }

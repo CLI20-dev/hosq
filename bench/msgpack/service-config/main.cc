@@ -1,14 +1,12 @@
 #include <benchmark/benchmark.h>
 
-#include "../adapters.hh"
-#include "workloads/service-config.hh"
+#include "bench_glaze.hh"
+#include "bench_hosq.hh"
+#include "bench_msgpack_cxx.hh"
 
 namespace hosq_bench::msgpack_cases::service_config {
 
-using R = hosq::msgpack::Reader<>;
-using W = hosq::msgpack::Writer<>;
-using Fields = ServiceConfigFields;
-using Plain = ServiceConfig;
+using namespace hosq_bench::workloads;
 
 template <class Codec>
 void read(benchmark::State& state, const DocumentInput& input) {
@@ -55,9 +53,10 @@ void write(benchmark::State& state, const DocumentInput& input) {
   state.SetBytesProcessed(state.iterations() * size);
 }
 
-void register_case(Seed seed) {
+void register_case(InputOrder order) {
   const std::string name = "service-config";
-  const auto input = load<W, NativeMsgpack>(name, "msgpack", seed);
+  const auto input =
+      load<HosqTyped::Writer, NativeMsgpack>(name, "msgpack", order);
   const auto add = [&](const char* label, auto operation) {
     benchmark::RegisterBenchmark((name + label).c_str(),
                                  [input, operation](benchmark::State& state) {
@@ -65,23 +64,18 @@ void register_case(Seed seed) {
                                  })
         ->Unit(benchmark::kMicrosecond);
   };
-  add("/read-fresh/hosq-trusted", read<HosqModel<TrustedReader, W, Fields>>);
-  add("/read-fresh/hosq", read<HosqModel<R, W, Fields>>);
-  add("/write-fresh/hosq", write<HosqModel<R, W, Fields>>);
-  add("/write-fresh/hosq-write-trusted",
-      write<HosqModel<R, TrustedWriter, Fields>>);
-  add("/read-fresh/hosq-dom-trusted",
-      read<HosqModel<TrustedReader, W, hosq::Dom>>);
-  add("/read-fresh/hosq-dom", read<HosqModel<R, W, hosq::Dom>>);
-  add("/write-fresh/hosq-dom", write<HosqModel<R, W, hosq::Dom>>);
-  add("/write-fresh/hosq-dom-write-trusted",
-      write<HosqModel<R, TrustedWriter, hosq::Dom>>);
-  add("/read-fresh/glaze", read<GlazeModel<glz::MSGPACK, Plain>>);
-  add("/write-fresh/glaze", write<GlazeModel<glz::MSGPACK, Plain>>);
-  add("/read-fresh/glaze-generic",
-      read<GlazeModel<glz::MSGPACK, glz::generic_u64>>);
-  add("/write-fresh/glaze-generic",
-      write<GlazeModel<glz::MSGPACK, glz::generic_u64>>);
+  add("/read-fresh/hosq", read<HosqTyped>);
+  add("/read-fresh/hosq-trusted", read<TrustedTyped>);
+  add("/read-fresh/hosq-dom", read<HosqDom>);
+  add("/read-fresh/hosq-dom-trusted", read<TrustedDom>);
+  add("/write-fresh/hosq", write<HosqTyped>);
+  add("/write-fresh/hosq-write-trusted", write<TrustedTypedWrite>);
+  add("/write-fresh/hosq-dom", write<HosqDom>);
+  add("/write-fresh/hosq-dom-write-trusted", write<TrustedDomWrite>);
+  add("/read-fresh/glaze", read<GlazeTyped>);
+  add("/write-fresh/glaze", write<GlazeTyped>);
+  add("/read-fresh/glaze-generic", read<GlazeGeneric>);
+  add("/write-fresh/glaze-generic", write<GlazeGeneric>);
   add("/read-fresh/msgpack-cxx", read<NativeMsgpack>);
   add("/write-fresh/msgpack-cxx", write<NativeMsgpack>);
 }

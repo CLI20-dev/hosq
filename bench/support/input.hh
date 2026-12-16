@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <random>
 #include <string>
 #include <variant>
@@ -20,14 +21,15 @@ struct Input {
 };
 
 template <class Writer>
-auto make_wire(const PlainDoc& plain, std::uint32_t seed) -> std::string {
+auto make_wire(const PlainDoc& plain, std::optional<std::uint32_t> seed)
+    -> std::string {
   using Value =
       std::variant<bool, std::int64_t, std::uint64_t, double, std::string,
                    std::vector<std::int64_t>, std::vector<double>>;
   using Row = hosq::MappingValue<std::string, Value>;
   hosq::MappingValue<std::string, std::vector<Row>> doc;
   auto& rows = doc.emplace_back("records", std::vector<Row>{}).second;
-  std::mt19937 rng(seed);
+  std::mt19937 rng(seed.value_or(0));
   for (const auto& r : plain.records) {
     auto& row = rows.emplace_back();
     row.emplace_back("active", r.active);
@@ -37,7 +39,7 @@ auto make_wire(const PlainDoc& plain, std::uint32_t seed) -> std::string {
     row.emplace_back("ratio", r.ratio);
     row.emplace_back("samples", r.samples);
     row.emplace_back("scores", r.scores);
-    std::shuffle(row.begin(), row.end(), rng);
+    if (seed) std::shuffle(row.begin(), row.end(), rng);
   }
   std::string out;
   Writer writer(out);

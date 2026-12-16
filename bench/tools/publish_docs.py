@@ -22,7 +22,7 @@ from report import (DOM_PEERS, DOM_TRUSTED, JSON_DOCUMENTS, REFERENCES, UNITS,
                     include_column, labels_for, supported)
 
 BENCH = Path(__file__).resolve().parents[1]
-INPUTS = Path(os.environ.get("HOSQ_BENCH_READ_DIR", BENCH.parent / "build/read"))
+INPUTS = Path(os.environ.get("HOSQ_BENCH_READ_DIR", BENCH.parent / "build/bench/read"))
 SITE = BENCH.parent / "docs" / "benchmarks"
 REPO = "https://github.com/CLI20-dev/hosq"
 SCHEMAS = {
@@ -48,7 +48,7 @@ GEOGRAPHIC = {
 CASES = {**SCHEMAS, **GEOGRAPHIC, **PROFILES}
 FORMATS = {"json": "JSON", "toml": "TOML", "yaml": "YAML", "msgpack": "MessagePack",
            "cbor": "CBOR", "bson": "BSON", "flexbuffers": "FlexBuffers"}
-NAMES = {"hosq": "HOSQ typed", "hosq-dom": "HOSQ DOM", "glaze": "Glaze typed",
+NAMES = {"simdjson-copy": "simdjson DOM · copy", "hosq": "HOSQ typed", "hosq-dom": "HOSQ DOM", "glaze": "Glaze typed",
          "glaze-generic": "Glaze generic", "reference": "Per-format library", "yyjson": "yyjson",
          "yyjson-typed": "yyjson + C++", "hosq-trusted": "HOSQ typed · UTF-8 off",
          "hosq-dom-trusted": "HOSQ DOM · UTF-8 off",
@@ -290,7 +290,7 @@ def dom_utf8_study(times):
 
 def utf8_study(times):
     """Use the main CPU medians for both settings and the shared Glaze series."""
-    formats = [f for f in FORMATS if supported(f, "hosq-trusted")]
+    formats = [f for f in FORMATS if f not in ("json", "flexbuffers")]
     cases = list(CASES)
     results = {}
     for fmt in formats:
@@ -617,7 +617,7 @@ def result(case, op, rows, conditions, sizes):
         plain = "".join(part.title() for part in case.split("-"))
         models.update(hosq=plain + "Fields", glaze=plain)
         models["yyjson-typed"] = plain
-    source_dir = "workloads" if schema else "cases"
+    source_path = f"json/{case}/bench_hosq.hh" if schema else f"support/cases/{case}.hh"
     case_notes = ""
     if case == "escaped-text":
         case_notes = ("<p>Each of the 512 ASCII manifests has a different escape sequence. "
@@ -637,7 +637,7 @@ def result(case, op, rows, conditions, sizes):
     if case in GEOGRAPHIC and op == "read":
         case_notes = (f'<p><strong>yyjson + C++</strong> includes parsing, copying all fields into the same '
                       f'owning C++ model as Glaze typed and freeing both results. The yyjson column measures '
-                      f'only the immutable DOM, including its release. <a href="{REPO}/blob/dev/bench/support/workloads/yyjson_typed.hh">Extraction code</a></p>')
+                      f'only the immutable DOM, including its release. <a href="{REPO}/blob/dev/bench/json/{case}/bench_yyjson.hh">Extraction code</a></p>')
     if case == "natural-earth":
         case_notes += ("<p>Outside JSON, whole-number coordinates, bounds and zoom levels are "
                        "encoded as floating-point values. The Glaze CBOR writer uses ordinary "
@@ -717,7 +717,7 @@ def result(case, op, rows, conditions, sizes):
         headers=''.join(headers),
         table=''.join(table),
         basename=basename,
-        source_dir=source_dir,
+        source_path=source_path,
         note=note,
         case_notes=case_notes,
         chart=chart(values, labels),
@@ -739,7 +739,7 @@ def yyjson_timing(op, case):
 The parser copies the input, decodes strings and numbers, and builds an immutable DOM in a contiguous array of 16-byte values.
 The <strong>yyjson</strong> column ends at the DOM. Where shown, <strong>yyjson + C++</strong> also extracts the fields into owning records. The benchmark verifies the result before timing.
 HOSQ typed and Glaze typed populate C++ record fields during parsing. HOSQ DOM builds a mutable <code>hosq::Dom</code>.</p>
-<p><a href="{REPO}/blob/dev/bench/json/{case}/main.cc">Read loop</a> · <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.h#L4753-L4781">yyjson value layout</a> · <a href="{REPO}/blob/dev/bench/studies/comparison/dom.cc">Separate DOM lookup benchmarks</a></p>'''
+<p><a href="{REPO}/blob/dev/bench/json/{case}/main.cc">Read loop</a> · <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.h#L4753-L4781">yyjson value layout</a> · <a href="{REPO}/blob/dev/bench/dom/main.cc">Separate DOM lookup benchmarks</a></p>'''
 
 
 def publish_samples(raw, seeds, site):

@@ -34,7 +34,7 @@ PROFILES = [
     "sparse-short",
 ]
 TWITTER_SHA = "30721e496a8d73cfc50658923c34eb2c0fbe15ee6835005e43ee624d8dedf200"
-INPUTS = Path(os.environ.get("HOSQ_BENCH_READ_DIR", Path(__file__).resolve().parents[3] / "build/read")) / "json"
+INPUTS = Path(os.environ.get("HOSQ_BENCH_READ_DIR", Path(__file__).resolve().parents[3] / "build/bench/read")) / "json"
 
 
 def unique_object(pairs):

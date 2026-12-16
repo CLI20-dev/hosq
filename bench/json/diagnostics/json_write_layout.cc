@@ -8,10 +8,10 @@
 #include <string>
 #include <string_view>
 
-#include "hosq.hh"
 #include "hosq/format/json/reader.hh"
 #include "hosq/format/json/writer.hh"
-#include "yyjson.hh"
+#include "study_hosq.hh"
+#include "study_yyjson.hh"
 
 namespace {
 

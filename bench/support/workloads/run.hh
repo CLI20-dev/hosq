@@ -20,9 +20,8 @@ struct DocumentInput {
 };
 
 template <class Writer, class Reference = void>
-auto load(std::string_view name, std::string_view fmt,
-          std::optional<std::uint32_t> seed) {
-  const std::filesystem::path root = HOSQ_BENCH_READ_DIR;
+auto load(std::string_view name, std::string_view fmt, InputOrder order) {
+  const auto root = fixture_root();
   const auto path = fixture_path(root, fmt, name);
   auto wire = read_case_input(path);
   auto source = Json::parse(
@@ -33,9 +32,9 @@ auto load(std::string_view name, std::string_view fmt,
     source = Reference::semantic(Reference::read(wire));
   }
 #endif
-  if (seed) {
-    std::mt19937 rng(*seed);
-    auto ordered = shuffled(source, rng);
+  if (order.regenerate) {
+    std::mt19937 rng(order.seed.value_or(0));
+    auto ordered = order.seed ? shuffled(source, rng) : source;
     if (fmt != "json" && name == "natural-earth")
       normalize_land_numbers(ordered);
     wire = encode_fixture<Writer>(ordered);
@@ -44,16 +43,6 @@ auto load(std::string_view name, std::string_view fmt,
   return std::make_shared<const DocumentInput>(
       DocumentInput{std::move(wire), source});
 }
-
-template <class R, class W, class Doc>
-struct HosqModel : HosqCodec<R, W, Doc> {
-  static auto semantic(const hosq::Document<Doc>& doc) {
-    std::string bytes;
-    if (auto error = hosq::dump<hosq::json::Writer<>>(*doc, bytes))
-      throw std::runtime_error(std::string(error.detail));
-    return nlohmann::json::parse(bytes);
-  }
-};
 
 struct StringBuffer {
   static auto make_buffer() -> std::string { return {}; }

@@ -1,6 +1,7 @@
 #include <benchmark/benchmark.h>
 
-#include "../adapters.hh"
+#include "bench_flatbuffers.hh"
+#include "bench_hosq.hh"
 #include "profile.hh"
 
 namespace hosq_bench::flexbuffers_cases::sparse_short {
@@ -47,10 +48,10 @@ void write(benchmark::State& state, const Input& input) {
   state.SetBytesProcessed(state.iterations() * size);
 }
 
-void register_case(Seed seed) {
+void register_case(InputOrder order) {
   const std::string name = "sparse-short";
   const auto input =
-      load_profile<Typed::Writer, Reference>(name, "flexbuffers", seed);
+      load_profile<HosqTyped::Writer, Reference>(name, "flexbuffers", order);
   const auto add = [&](const char* label, auto operation) {
     benchmark::RegisterBenchmark((name + label).c_str(),
                                  [input, operation](benchmark::State& state) {
@@ -58,17 +59,15 @@ void register_case(Seed seed) {
                                  })
         ->Unit(benchmark::kMicrosecond);
   };
-  add("/read-fresh/hosq", read<Typed>);
-  add("/read-fresh/hosq-dom", read<Dom>);
+  add("/read-fresh/hosq", read<HosqTyped>);
+  add("/read-fresh/hosq-trusted", read<TrustedTyped>);
+  add("/read-fresh/hosq-dom", read<HosqDom>);
+  add("/read-fresh/hosq-dom-trusted", read<TrustedDom>);
   add("/read-fresh/flatbuffers", read<Reference>);
-  add("/read-fresh/hosq-dom-trusted",
-      read<HosqCodec<TrustedReader, Typed::Writer, hosq::Dom>>);
-  add("/write-fresh/hosq-write-trusted",
-      write<HosqCodec<hosq::flexbuffers::Reader<>, TrustedWriter, HosqDoc>>);
-  add("/write-fresh/hosq-dom-write-trusted",
-      write<HosqCodec<hosq::flexbuffers::Reader<>, TrustedWriter, hosq::Dom>>);
-  add("/write-fresh/hosq", write<Typed>);
-  add("/write-fresh/hosq-dom", write<Dom>);
+  add("/write-fresh/hosq-write-trusted", write<TrustedTypedWrite>);
+  add("/write-fresh/hosq-dom-write-trusted", write<TrustedDomWrite>);
+  add("/write-fresh/hosq", write<HosqTyped>);
+  add("/write-fresh/hosq-dom", write<HosqDom>);
   add("/write-fresh/flatbuffers", write<ReferenceWriter>);
 }
 

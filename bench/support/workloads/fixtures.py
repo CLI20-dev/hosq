@@ -1,10 +1,10 @@
 """Recreate the benchmark inputs in the build tree and verify their exact bytes."""
+import argparse
 import hashlib
 import json
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 BENCH = Path(__file__).resolve().parents[1]
@@ -47,7 +47,7 @@ def documents():
     }
 
 
-def prepare(root, profiles, workloads):
+def prepare(root, profiles, workloads, seed=None, ordered=False):
     names = []
     for name, doc in documents():
         names.append(name)
@@ -61,8 +61,11 @@ def prepare(root, profiles, workloads):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, path)
-    subprocess.run([profiles, root], check=True)
-    subprocess.run([workloads, root, *names], check=True)
+    subprocess.run([profiles, root, "ordered" if ordered else str(seed or 0)], check=True)
+    extra = ["--ordered"] if ordered else []
+    if seed is not None:
+        extra = ["--seed", str(seed)]
+    subprocess.run([workloads, root, *extra, *names], check=True)
 
 
 def verify_text_profiles(root):
@@ -125,9 +128,26 @@ def verify(root):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 4):
-        raise SystemExit("usage: fixtures.py DIRECTORY [GENERATE_INPUTS GENERATE_WORKLOADS]")
-    root = Path(sys.argv[1])
-    if len(sys.argv) == 4:
-        prepare(root, *sys.argv[2:])
-    verify(root)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("generators", nargs="*", type=Path)
+    order = parser.add_mutually_exclusive_group()
+    order.add_argument("--ordered", action="store_true", help="preserve source and record field order")
+    order.add_argument("--seed", type=int, help="shuffle all formats in a new directory")
+    args = parser.parse_args()
+    root = args.directory
+    if args.seed is not None or args.ordered:
+        if args.generators or (args.seed is not None and not 0 <= args.seed < 2**32):
+            parser.error("use the built generators and a uint32 seed for shuffled inputs")
+        build = BENCH.parents[1] / "build" / "bench"
+        if root.exists():
+            parser.error("choose a new directory for generated inputs")
+        prepare(root, build / "generate_inputs", build / "generate_workloads", args.seed, args.ordered)
+        verify_text_profiles(root)
+        print(f"Generated inputs in {root}")
+    else:
+        if len(args.generators) == 2:
+            prepare(root, *args.generators)
+        elif args.generators:
+            parser.error("provide both generators or neither")
+        verify(root)

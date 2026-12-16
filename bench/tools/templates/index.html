@@ -75,7 +75,8 @@ ${writer_utf8}
 <p><a href="data/summary.csv" download>Suite medians (CSV)</a> · <a href="data/samples.csv.gz" download>All samples (CSV.gz)</a></p>
 <h3>Reproduce the run</h3>
 <figure class="listing"><figcaption><span>All formats and input profiles</span><span class="language">Shell</span></figcaption>
-<pre tabindex="0"><code class="language-sh"><span class="fn">nix</span> run .#bench-report -- ./build/bench-report \
+<pre tabindex="0"><code class="language-sh"><span class="fn">./bench/setup.sh</span> suite
+<span class="fn">python3</span> bench/tools/report.py build/bench ./build/bench-report \
   <span class="flag">--seeds</span> <span class="num">${seeds}</span> <span class="flag">--repetitions</span> <span class="num">${reps}</span> <span class="flag">--min-time</span>=<span class="num">${min_time}</span></code></pre></figure>
 <p>Each sample includes the seed, input fingerprint, iteration count and CPU time. See the <a href="${REPO}/tree/dev/bench">benchmark suite</a> for fixtures and implementations.</p>
 </details>

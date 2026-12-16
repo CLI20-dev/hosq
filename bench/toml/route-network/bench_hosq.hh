@@ -1,0 +1,86 @@
+#pragma once
+
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <string_view>
+
+#include "hosq/format/toml/reader.hh"
+#include "hosq/format/toml/writer.hh"
+#include "hosq/hosq.hh"
+#include "workloads/run.hh"
+
+namespace hosq_bench::toml_cases::route_network {
+
+namespace t = hosq::types;
+
+struct StopFields {
+  hosq::Field<"code", t::String> code;
+  hosq::Field<"latitude", t::Float64> latitude;
+  hosq::Field<"longitude", t::Float64> longitude;
+};
+
+struct RouteFields {
+  hosq::Field<"line", t::String> line;
+  hosq::Field<"accessible", t::Bool> accessible;
+  hosq::Field<"stops", t::Array<t::String>> stops;
+};
+
+struct RouteNetworkFields {
+  hosq::Field<"agency", t::String> agency;
+  hosq::Field<"stops", t::Array<StopFields>> stops;
+  hosq::Field<"routes", t::Array<RouteFields>> routes;
+};
+
+template <class Doc, class R = hosq::toml::Reader<>,
+          class W = hosq::toml::Writer<>>
+struct Hosq {
+  using Writer = W;
+
+  static auto read(std::string_view wire) -> hosq::Document<Doc> {
+    hosq::Document<Doc> doc;
+    doc.assign(wire);
+    if (auto e = hosq::parse<R>(doc)) {
+      std::cerr << e.detail << '\n';
+      std::abort();
+    }
+    return doc;
+  }
+
+  static auto make_buffer() -> std::string { return {}; }
+
+  static auto bytes(const std::string& out) -> std::string_view { return out; }
+
+  static void write(const hosq::Document<Doc>& doc, std::string& out) {
+    write(*doc, out);
+  }
+
+  static void write(const Doc& doc, std::string& out) {
+    out.clear();
+    if (auto error = hosq::dump<W>(doc, out)) {
+      std::cerr << error.detail << '\n';
+      std::abort();
+    }
+  }
+
+  static auto semantic(const hosq::Document<Doc>& doc) {
+    std::string bytes;
+    if (auto error = hosq::dump<hosq::json::Writer<>>(*doc, bytes))
+      throw std::runtime_error(std::string(error.detail));
+    return nlohmann::json::parse(bytes);
+  }
+};
+
+using HosqTyped = Hosq<RouteNetworkFields>;
+using HosqDom = Hosq<hosq::Dom>;
+using TrustedReader =
+    hosq::toml::Reader<hosq::toml::ParseOption().check_utf8(false)>;
+using TrustedTyped = Hosq<RouteNetworkFields, TrustedReader>;
+using TrustedDom = Hosq<hosq::Dom, TrustedReader>;
+using TrustedWriter =
+    hosq::toml::Writer<hosq::toml::WriterOptions{.check_utf8 = false}>;
+using TrustedTypedWrite =
+    Hosq<RouteNetworkFields, hosq::toml::Reader<>, TrustedWriter>;
+using TrustedDomWrite = Hosq<hosq::Dom, hosq::toml::Reader<>, TrustedWriter>;
+
+}  // namespace hosq_bench::toml_cases::route_network

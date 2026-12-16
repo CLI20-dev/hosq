@@ -1,15 +1,14 @@
 #include <benchmark/benchmark.h>
 
-#include "../adapters.hh"
-#include "workloads/geonames.hh"
-#include "workloads/yyjson_typed.hh"
+#include "bench_glaze.hh"
+#include "bench_hosq.hh"
+#include "bench_nlohmann.hh"
+#include "bench_yyjson.hh"
+#include "bench_simdjson.hh"
 
 namespace hosq_bench::json_cases::geonames {
 
-using R = hosq::json::Reader<>;
-using W = hosq::json::Writer<>;
-using Fields = GeonamesFields;
-using Plain = Geonames;
+using namespace hosq_bench::workloads;
 
 template <class Codec>
 void read(benchmark::State& state, const DocumentInput& input) {
@@ -56,9 +55,9 @@ void write(benchmark::State& state, const DocumentInput& input) {
   state.SetBytesProcessed(state.iterations() * size);
 }
 
-void register_case(Seed seed) {
+void register_case(InputOrder order) {
   const std::string name = "geonames";
-  const auto input = load<W, NativeJson>(name, "json", seed);
+  const auto input = load<HosqTyped::Writer, NativeJson>(name, "json", order);
   const auto add = [&](const char* label, auto operation) {
     benchmark::RegisterBenchmark((name + label).c_str(),
                                  [input, operation](benchmark::State& state) {
@@ -66,25 +65,24 @@ void register_case(Seed seed) {
                                  })
         ->Unit(benchmark::kMicrosecond);
   };
-  add("/read-fresh/hosq", read<HosqModel<R, W, Fields>>);
-  add("/write-fresh/hosq", write<HosqModel<R, W, Fields>>);
-  add("/write-fresh/hosq-write-trusted",
-      write<HosqModel<R, TrustedWriter, Fields>>);
-  add("/read-fresh/hosq-dom", read<HosqModel<R, W, hosq::Dom>>);
-  add("/write-fresh/hosq-dom", write<HosqModel<R, W, hosq::Dom>>);
-  add("/write-fresh/hosq-dom-write-trusted",
-      write<HosqModel<R, TrustedWriter, hosq::Dom>>);
-  add("/read-fresh/glaze", read<GlazeModel<glz::JSON, Plain>>);
-  add("/write-fresh/glaze", write<GlazeModel<glz::JSON, Plain>>);
-  add("/read-fresh/glaze-generic",
-      read<GlazeModel<glz::JSON, glz::generic_u64>>);
-  add("/write-fresh/glaze-generic",
-      write<GlazeModel<glz::JSON, glz::generic_u64>>);
-  add("/read-fresh/yyjson-typed", read<yytyped::Model<Plain>>);
-  add("/read-fresh/yyjson", read<YyjsonModel>);
-  add("/write-fresh/yyjson", write<YyjsonModel>);
+  add("/read-fresh/hosq", read<HosqTyped>);
+  add("/read-fresh/hosq-trusted", read<TrustedTyped>);
+  add("/read-fresh/hosq-dom", read<HosqDom>);
+  add("/read-fresh/hosq-dom-trusted", read<TrustedDom>);
+  add("/write-fresh/hosq", write<HosqTyped>);
+  add("/write-fresh/hosq-write-trusted", write<TrustedTypedWrite>);
+  add("/write-fresh/hosq-dom", write<HosqDom>);
+  add("/write-fresh/hosq-dom-write-trusted", write<TrustedDomWrite>);
+  add("/read-fresh/glaze", read<GlazeTyped>);
+  add("/write-fresh/glaze", write<GlazeTyped>);
+  add("/read-fresh/glaze-generic", read<GlazeGeneric>);
+  add("/write-fresh/glaze-generic", write<GlazeGeneric>);
+  add("/read-fresh/yyjson-typed", read<yytyped::Model<Geonames>>);
+  add("/read-fresh/yyjson", read<YyjsonCodec>);
+  add("/write-fresh/yyjson", write<YyjsonCodec>);
   add("/read-fresh/nlohmann-json", read<NativeJson>);
   add("/write-fresh/nlohmann-json", write<NativeJson>);
+  add("/read-fresh/simdjson-copy", read<Simdjson>);
 }
 
 }  // namespace hosq_bench::json_cases::geonames
