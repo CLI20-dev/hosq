@@ -35,7 +35,7 @@ The example checks storage at compile time, empty input arrays, ordered alternat
 
 The commands below use the report 02 source snapshot and its original input paths.
 With the current checkout, [generate the benchmark inputs](../../bench/README.md#benchmark-inputs)
-before running the experiment. It reads `$ROOT/build/read` by default.
+before running the experiment. It reads `$ROOT/build/bench/read` by default.
 For another directory, set `HOSQ_BENCH_READ_DIR` to its absolute path.
 
 Use a supported ARM64 Mac, Clang 23.1.5, Python 3.10 or newer and an executable temporary directory. The compiler selected `apple-m3`. The indexed route requires NEON and standard-library support for `resize_and_overwrite`. The benchmark uses C++23. The library example above uses C++20.
