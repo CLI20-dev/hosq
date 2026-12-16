@@ -21,8 +21,7 @@ namespace hosq::validate {
 namespace detail {
 
 template <class Context>
-void report_validation_error(Context& ctx, ErrorCode code,
-                             std::string_view detail);
+void report_validation_error(Context& ctx, ErrorCode code, std::string_view detail);
 
 // StringLiteral values compare as string views. This is branched on inside the
 // primary template because a StringLiteral partial specialization is rejected
@@ -159,13 +158,11 @@ struct MatchImpl {
   auto operator()(T&& value, Context& ctx) const -> decltype(auto) {
     if constexpr (is_string_literal_v<std::remove_cvref_t<decltype(V)>>) {
       if (value != V.view()) {
-        report_validation_error(ctx, ErrorCode::invalid_choice,
-                                "validate::match string mismatch");
+        report_validation_error(ctx, ErrorCode::invalid_choice, "validate::match string mismatch");
       }
     } else {
       if (value != V) {
-        report_validation_error(ctx, ErrorCode::invalid_choice,
-                                "validate::match value mismatch");
+        report_validation_error(ctx, ErrorCode::invalid_choice, "validate::match value mismatch");
       }
     }
     return std::forward<T>(value);
@@ -177,8 +174,7 @@ struct OneOfImpl {
   template <class T, class Context>
   auto operator()(T&& value, Context& ctx) const -> decltype(auto) {
     if (!((value == Vs) || ...)) {
-      report_validation_error(ctx, ErrorCode::invalid_choice,
-                              "validate::one_of value not allowed");
+      report_validation_error(ctx, ErrorCode::invalid_choice, "validate::one_of value not allowed");
     }
     return std::forward<T>(value);
   }
@@ -189,8 +185,7 @@ struct RangeImpl {
   template <class T, class Context>
   auto operator()(T&& value, Context& ctx) const -> decltype(auto) {
     if (value < Min || value > Max) {
-      report_validation_error(ctx, ErrorCode::out_of_range,
-                              "validate::range value outside bounds");
+      report_validation_error(ctx, ErrorCode::out_of_range, "validate::range value outside bounds");
     }
     return std::forward<T>(value);
   }
@@ -201,8 +196,7 @@ struct MinImpl {
   template <class T, class Context>
   auto operator()(T&& value, Context& ctx) const -> decltype(auto) {
     if (value < Min) {
-      report_validation_error(ctx, ErrorCode::out_of_range,
-                              "validate::min value below minimum");
+      report_validation_error(ctx, ErrorCode::out_of_range, "validate::min value below minimum");
     }
     return std::forward<T>(value);
   }
@@ -213,8 +207,7 @@ struct MaxImpl {
   template <class T, class Context>
   auto operator()(T&& value, Context& ctx) const -> decltype(auto) {
     if (value > Max) {
-      report_validation_error(ctx, ErrorCode::out_of_range,
-                              "validate::max value above maximum");
+      report_validation_error(ctx, ErrorCode::out_of_range, "validate::max value above maximum");
     }
     return std::forward<T>(value);
   }
@@ -293,8 +286,7 @@ struct CustomImpl {
 };
 
 template <class Context>
-void report_validation_error(Context& ctx, ErrorCode code,
-                             std::string_view detail) {
+void report_validation_error(Context& ctx, ErrorCode code, std::string_view detail) {
   ::hosq::detail::report_reader_error(
       ctx.reader(), ctx.reader_state(),
       ::hosq::detail::ErrorInfo{
@@ -307,8 +299,7 @@ void report_validation_error(Context& ctx, ErrorCode code,
 template <class T, class Context>
 auto NonEmptyImpl::operator()(T&& value, Context& ctx) const -> decltype(auto) {
   if (value.empty()) {
-    report_validation_error(ctx, ErrorCode::validation_failed,
-                            "validate::non_empty value is empty");
+    report_validation_error(ctx, ErrorCode::validation_failed, "validate::non_empty value is empty");
   }
   return std::forward<T>(value);
 }
@@ -330,8 +321,7 @@ auto Utf8Impl::operator()(T&& value, Context& ctx) const -> decltype(auto) {
     if (invalid != bytes.size())
       ::hosq::detail::report_reader_error(
           ctx.reader(), ctx.reader_state(),
-          {ErrorCode::invalid_utf8,
-           ctx.reader().current_token(ctx.reader_state()).offset + invalid,
+          {ErrorCode::invalid_utf8, ctx.reader().current_token(ctx.reader_state()).offset + invalid,
            "invalid string UTF-8"});
   }
   return std::forward<T>(value);

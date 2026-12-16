@@ -40,21 +40,15 @@ namespace hosq::detail::real_format {
 inline auto write_4_digits(char* out, std::uint32_t group) noexcept -> char* {
   const auto hi = (group * 5243u) >> 19;
   const auto lo = group - hi * 100u;
-  std::memcpy(
-      out, ::hosq::detail::decimal_digit_pairs.data() + hi * std::size_t{2}, 2);
-  std::memcpy(out + 2,
-              ::hosq::detail::decimal_digit_pairs.data() + lo * std::size_t{2},
-              2);
+  std::memcpy(out, ::hosq::detail::decimal_digit_pairs.data() + hi * std::size_t{2}, 2);
+  std::memcpy(out + 2, ::hosq::detail::decimal_digit_pairs.data() + lo * std::size_t{2}, 2);
   return out + 4;
 }
 
 // The candidate has 16 or 17 digits. Emit four at a time and skip
 // low groups of zeros. Only the last emitted group needs trimming.
-HOSQ_ALWAYS_INLINE auto write_significand(char* out, std::uint64_t value)
-    -> char* {
-  auto four = [&](std::uint32_t group) -> auto {
-    out = write_4_digits(out, group);
-  };
+HOSQ_ALWAYS_INLINE auto write_significand(char* out, std::uint64_t value) -> char* {
+  auto four = [&](std::uint32_t group) -> auto { out = write_4_digits(out, group); };
   const auto high = static_cast<std::uint32_t>(value / 100000000);
   const auto low = static_cast<std::uint32_t>(value % 100000000);
   const auto leading = high / 100000000;
@@ -74,8 +68,7 @@ HOSQ_ALWAYS_INLINE auto write_significand(char* out, std::uint64_t value)
 
 // Write a non-negative fixed-point magnitude below 10000. Keep one
 // digit after the decimal point even for a whole-valued real.
-HOSQ_ALWAYS_INLINE auto write_decimal_parts(char* first, unsigned whole,
-                                            unsigned part) -> char* {
+HOSQ_ALWAYS_INLINE auto write_decimal_parts(char* first, unsigned whole, unsigned part) -> char* {
   const auto* pairs = ::hosq::detail::decimal_digit_pairs.data();
   if (whole >= 100) {
     const auto top = whole / 100;
@@ -93,8 +86,7 @@ HOSQ_ALWAYS_INLINE auto write_decimal_parts(char* first, unsigned whole,
   return end;
 }
 
-HOSQ_ALWAYS_INLINE auto write_millionths(char* first, std::uint64_t rounded)
-    -> char* {
+HOSQ_ALWAYS_INLINE auto write_millionths(char* first, std::uint64_t rounded) -> char* {
   const auto whole = static_cast<unsigned>(rounded / 1000000);
   const auto part = static_cast<unsigned>(rounded % 1000000);
   return write_decimal_parts(first, whole, part);
@@ -104,8 +96,7 @@ HOSQ_ALWAYS_INLINE auto write_millionths(char* first, std::uint64_t rounded)
 // shortest (or tied for shortest). The necessary normalized powers of ten
 // have an exact 64-bit significand, so one wide multiply suffices.
 template <class Float>
-HOSQ_ALWAYS_INLINE auto try_write_fraction(char* first, char* last, Float value)
-    -> char* {
+HOSQ_ALWAYS_INLINE auto try_write_fraction(char* first, char* last, Float value) -> char* {
 #if defined(__SIZEOF_INT128__)
   if constexpr (sizeof(Float) == 8 && std::numeric_limits<Float>::is_iec559 &&
                 std::numeric_limits<Float>::digits == 53) {
@@ -113,8 +104,7 @@ HOSQ_ALWAYS_INLINE auto try_write_fraction(char* first, char* last, Float value)
     constexpr auto hidden_bit = std::uint64_t{1} << 52;
     const auto magnitude = bits & ~(std::uint64_t{1} << 63);
     if (magnitude < std::bit_cast<std::uint64_t>(Float{0.001}) ||
-        magnitude >= std::bit_cast<std::uint64_t>(Float{0x1p52}) ||
-        last - first < 24)
+        magnitude >= std::bit_cast<std::uint64_t>(Float{0x1p52}) || last - first < 24)
       return nullptr;
 
     const auto fraction = bits & (hidden_bit - 1);
@@ -126,12 +116,10 @@ HOSQ_ALWAYS_INLINE auto try_write_fraction(char* first, char* last, Float value)
     // 10^6 = 2^6 * 15625, so half an ULP scales to 15625/2 units.
     if (magnitude < std::bit_cast<std::uint64_t>(Float{10000})) {
       const auto shift6 = static_cast<unsigned>(-exponent - 6);
-      const auto scaled =
-          static_cast<__uint128_t>(hidden_bit | fraction) * 15625;
-      const auto rounded = static_cast<std::uint64_t>(
-          (scaled + (std::uint64_t{1} << (shift6 - 1))) >> shift6);
-      const auto residual =
-          static_cast<std::uint64_t>(scaled) - (rounded << shift6);
+      const auto scaled = static_cast<__uint128_t>(hidden_bit | fraction) * 15625;
+      const auto rounded =
+          static_cast<std::uint64_t>((scaled + (std::uint64_t{1} << (shift6 - 1))) >> shift6);
+      const auto residual = static_cast<std::uint64_t>(scaled) - (rounded << shift6);
       if (residual + 7812 <= 15624) {
         if (bits >> 63) *first++ = '-';
         return write_millionths(first, rounded);
@@ -162,12 +150,10 @@ HOSQ_ALWAYS_INLINE auto try_write_fraction(char* first, char* last, Float value)
     constexpr auto next_ten = std::uint64_t{10} << 60;
     const auto upper = distance + half_ulp;
     constexpr auto half = std::uint64_t{1} << 63;
-    if (low == half || distance == half_ulp || next_ten - upper <= 1)
-      return nullptr;
+    if (low == half || distance == half_ulp || next_ten - upper <= 1) return nullptr;
     const bool down = distance < half_ulp;
     const bool up = upper >= next_ten;
-    const auto decimal =
-        high - digit + ((down || up) ? (up ? 10 : 0) : digit + (low >= half));
+    const auto decimal = high - digit + ((down || up) ? (up ? 10 : 0) : digit + (low >= half));
 
     // Removing trailing zeros does not move the decimal point.
     const int point = 16 + (decimal >= 10000000000000000ULL) + k;
@@ -208,8 +194,7 @@ HOSQ_ALWAYS_INLINE auto try_write_fraction(char* first, char* last, Float value)
 }
 
 // The caller reserves two extra characters after last for the real suffix.
-inline auto format_real(char* first, char* last, double value)
-    -> std::to_chars_result {
+inline auto format_real(char* first, char* last, double value) -> std::to_chars_result {
   const bool whole = std::trunc(value) == value;
   if (whole && std::abs(value) < 0x1p53) {
     const auto magnitude = static_cast<std::uint64_t>(std::abs(value));
@@ -226,8 +211,7 @@ inline auto format_real(char* first, char* last, double value)
     }
   }
   if (!whole) {
-    if (char* end = try_write_fraction(first, last, value))
-      return {.ptr = end, .ec = {}};
+    if (char* end = try_write_fraction(first, last, value)) return {.ptr = end, .ec = {}};
   }
   auto result = std::to_chars(first, last, value);
   if (result.ec == std::errc{} && whole) {

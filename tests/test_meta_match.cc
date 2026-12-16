@@ -20,8 +20,7 @@ constexpr std::size_t none = static_cast<std::size_t>(-1);
 
 // Keys, their prefixes and extensions, and every single-byte mutation that
 // moves a byte into another class (NUL, ASCII, high bit).
-auto probes(const std::vector<std::string_view>& keys)
-    -> std::vector<std::string> {
+auto probes(const std::vector<std::string_view>& keys) -> std::vector<std::string> {
   std::vector<std::string> result{"", "\"", std::string(1, '\0'), "\xff"};
   for (auto key : keys) {
     const std::string k(key);
@@ -42,8 +41,7 @@ auto probes(const std::vector<std::string_view>& keys)
   return result;
 }
 
-auto oracle(const std::vector<std::string_view>& keys, std::string_view input)
-    -> std::size_t {
+auto oracle(const std::vector<std::string_view>& keys, std::string_view input) -> std::size_t {
   for (std::size_t i = 0; i < keys.size(); ++i) {
     if (keys[i] == input) return i;
   }
@@ -66,8 +64,7 @@ void check_keys() {
     const auto expected = oracle(keys, input);
     selected = none;
     calls = 0;
-    EXPECT_EQ(meta::match(input, handlers), expected != none)
-        << testing::PrintToString(input);
+    EXPECT_EQ(meta::match(input, handlers), expected != none) << testing::PrintToString(input);
     EXPECT_EQ(selected, expected) << testing::PrintToString(input);
     EXPECT_EQ(calls, expected != none ? 1 : 0);
 
@@ -77,8 +74,7 @@ void check_keys() {
     auto commit = [&](std::size_t n) -> auto { committed = n; };
     const auto delimited = input + "\":0";
     selected = none;
-    EXPECT_EQ(meta::match_terminated<'"'>(delimited, handlers, commit),
-              expected != none)
+    EXPECT_EQ(meta::match_terminated<'"'>(delimited, handlers, commit), expected != none)
         << testing::PrintToString(input);
     EXPECT_EQ(selected, expected) << testing::PrintToString(input);
     EXPECT_EQ(committed, expected != none ? input.size() : none);
@@ -91,13 +87,9 @@ void check_keys() {
 
 }  // namespace
 
-TEST(MetaMatch, SmallSparseSchema) {
-  check_keys<"id", "name", "value", "x", "zeta", "">();
-}
+TEST(MetaMatch, SmallSparseSchema) { check_keys<"id", "name", "value", "x", "zeta", "">(); }
 
-TEST(MetaMatch, SharedPrefixes) {
-  check_keys<"user", "user_id", "user_name", "user_mail", "u">();
-}
+TEST(MetaMatch, SharedPrefixes) { check_keys<"user", "user_id", "user_name", "user_mail", "u">(); }
 
 TEST(MetaMatch, DistinguishingBytesOutsidePrintableAscii) {
   // Each pair below differs only in a control or high byte.
@@ -109,36 +101,31 @@ TEST(MetaMatch, DistinguishingBytesOutsidePrintableAscii) {
 TEST(MetaMatch, EmbeddedNul) { check_keys<"a", "a\0b", "a\0c", "", "\0">(); }
 
 TEST(MetaMatch, LongKeys) {
-  check_keys<
-      "0123456789012345678901234567890123456789012345678901234567890123456789",
-      "012345678901234567890123456789012345678901234567890123456789012345678x",
-      "0123456789012345678901234567890123456789012345678901234567890123",
-      "short">();
+  check_keys<"0123456789012345678901234567890123456789012345678901234567890123456789",
+             "012345678901234567890123456789012345678901234567890123456789012345678x",
+             "0123456789012345678901234567890123456789012345678901234567890123", "short">();
 }
 
 TEST(MetaMatch, ManyKeys) {
-  check_keys<"k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10",
-             "k11", "k12", "k13", "k14", "k15", "k16", "k17", "k18", "k19",
-             "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta",
-             "theta", "iota", "kappa", "lambda", "mu", "nu", "xi", "omicron",
-             "pi", "rho", "sigma", "tau", "upsilon">();
+  check_keys<"k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13",
+             "k14", "k15", "k16", "k17", "k18", "k19", "alpha", "beta", "gamma", "delta", "epsilon",
+             "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu", "nu", "xi", "omicron", "pi",
+             "rho", "sigma", "tau", "upsilon">();
 }
 
 TEST(MetaMatch, EmptyHandlerSet) {
   auto handlers = std::tuple{};
   EXPECT_FALSE(meta::match("", handlers));
   EXPECT_FALSE(meta::match("x", handlers));
-  auto commit = [](std::size_t) -> auto {
-    ADD_FAILURE() << "empty set committed";
-  };
+  auto commit = [](std::size_t) -> auto { ADD_FAILURE() << "empty set committed"; };
   EXPECT_FALSE(meta::match_terminated<'"'>("", handlers, commit));
   EXPECT_FALSE(meta::match_terminated<'"'>("\"", handlers, commit));
   EXPECT_FALSE(meta::match_terminated<'"'>("x\"", handlers, commit));
 }
 
 TEST(MetaMatch, DifferentCallablesWithTheSameKeys) {
-  auto a = std::tuple{meta::make_handler<"x">([]() -> auto {}),
-                      meta::make_handler<"y">([]() -> auto {})};
+  auto a =
+      std::tuple{meta::make_handler<"x">([]() -> auto {}), meta::make_handler<"y">([]() -> auto {})};
   int hits = 0;
   auto b = std::tuple{meta::make_handler<"x">([&]() -> auto { ++hits; }),
                       meta::make_handler<"y">([&]() -> auto { hits += 2; })};
@@ -175,11 +162,10 @@ TEST(MetaMatch, TerminatedCommitRunsOnceBeforeHandler) {
 
 TEST(MetaMatch, NulTerminatedLookupChoosesACompletePrefix) {
   std::size_t selected = none;
-  auto handlers =
-      std::tuple{meta::make_handler<"b">([&]() -> auto { selected = 0; }),
-                 meta::make_handler<"abc">([&]() -> auto { selected = 1; }),
-                 meta::make_handler<"a">([&]() -> auto { selected = 2; }),
-                 meta::make_handler<"a\0b">([&]() -> auto { selected = 3; })};
+  auto handlers = std::tuple{meta::make_handler<"b">([&]() -> auto { selected = 0; }),
+                             meta::make_handler<"abc">([&]() -> auto { selected = 1; }),
+                             meta::make_handler<"a">([&]() -> auto { selected = 2; }),
+                             meta::make_handler<"a\0b">([&]() -> auto { selected = 3; })};
   std::size_t committed = none;
   auto commit = [&](std::size_t n) -> auto { committed = n; };
   const std::string_view tail{"a\0b\0", 4};
@@ -194,8 +180,8 @@ TEST(MetaMatch, NulTerminatedLookupChoosesACompletePrefix) {
 }
 
 TEST(MetaMatch, StatefulMoveOnlyHandlerIsNotCopiedAndExceptionsPropagate) {
-  auto handlers = std::tuple{meta::make_handler<"key">(
-      [state = std::make_unique<int>(0)]() mutable -> auto {
+  auto handlers =
+      std::tuple{meta::make_handler<"key">([state = std::make_unique<int>(0)]() mutable -> auto {
         if (++*state == 2) throw std::runtime_error("second call");
       })};
   EXPECT_TRUE(meta::match("key", handlers));

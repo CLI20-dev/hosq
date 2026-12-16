@@ -34,8 +34,7 @@ class DomKeyJit {
     unsigned records{};
     const char* p = input;
     while (end - p >= 16) {
-      const void* found =
-          std::memchr(p, '}', static_cast<std::size_t>(end - p - 15));
+      const void* found = std::memchr(p, '}', static_cast<std::size_t>(end - p - 15));
       if (found == nullptr) break;
       const char* close = static_cast<const char*>(found);
       p = close + 1;
@@ -64,15 +63,12 @@ class DomKeyJit {
     return diff == 0 ? entry.packed : 0;
   }
 
-  [[gnu::noinline]] void observe(const char* key, unsigned size,
-                                 unsigned pos = 8) noexcept {
+  [[gnu::noinline]] void observe(const char* key, unsigned size, unsigned pos = 8) noexcept {
     if (size < 4 || size > 15) return;
     auto end = fields_.begin() + count_;
-    auto it =
-        std::find_if(fields_.begin(), end, [&](const Field& field) -> bool {
-          return field.size == size &&
-                 std::memcmp(key, field.wire.data(), size) == 0;
-        });
+    auto it = std::find_if(fields_.begin(), end, [&](const Field& field) -> bool {
+      return field.size == size && std::memcmp(key, field.wire.data(), size) == 0;
+    });
     if (it == end) {
       if (count_ == fields_.size()) return;
       ++count_;
@@ -111,15 +107,11 @@ class DomKeyJit {
 
   static constexpr unsigned training_rows = 16;
 
-  [[nodiscard]] auto ready() const noexcept -> bool {
-    return direct_ || kernel_ != nullptr;
-  }
+  [[nodiscard]] auto ready() const noexcept -> bool { return direct_ || kernel_ != nullptr; }
 
   [[gnu::noinline]] void publish(DomJitBudget& budget) noexcept {
     if (!budget.attempts || ready()) return;
-    static_assert(Emitter::max_entry_bytes +
-                      max_active * Emitter::max_field_bytes <=
-                  page_bytes);
+    static_assert(Emitter::max_entry_bytes + max_active * Emitter::max_field_bytes <= page_bytes);
     std::array<unsigned, max_active> ids;
     unsigned active{};
     bool common = true;
@@ -128,8 +120,7 @@ class DomKeyJit {
     for (unsigned i = 0; i < count_ && active < max_active; ++i) {
       const auto& f = fields_[i];
       if (f.observations < threshold) continue;
-      if (active && std::memcmp(fields_[ids[0]].wire.data(), f.wire.data(), 4))
-        common = false;
+      if (active && std::memcmp(fields_[ids[0]].wire.data(), f.wire.data(), 4)) common = false;
       ids[active++] = i;
       emitted |= 1U << i;
       shortest = std::min(shortest, f.size);
@@ -141,8 +132,7 @@ class DomKeyJit {
 
     if (!active) return;
     // Short chains with distinct prefixes reject most candidates cheaply.
-    if (active >= (common ? 6u : 10u) &&
-        build_table(ids.data(), active, shortest, common)) {
+    if (active >= (common ? 6u : 10u) && build_table(ids.data(), active, shortest, common)) {
       direct_ = true;
       return;
     }
@@ -156,9 +146,7 @@ class DomKeyJit {
       emitter.field(fields_[i], i, shared);
     }
     emitter.miss();
-    if (!page_.publish(budget, image.data(),
-                       emitter.used * sizeof(Emitter::Word)))
-      return;
+    if (!page_.publish(budget, image.data(), emitter.used * sizeof(Emitter::Word))) return;
     // POSIX native code entry, using the platform's instruction ABI.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     kernel_ = reinterpret_cast<kernel_type>(page_.get());
@@ -175,18 +163,15 @@ class DomKeyJit {
     unsigned packed;
   };
 
-  static auto index(const char* key, unsigned a, unsigned b) noexcept
-      -> unsigned {
-    return (static_cast<unsigned char>(key[a]) +
-            7u * static_cast<unsigned char>(key[b])) &
-           63u;
+  static auto index(const char* key, unsigned a, unsigned b) noexcept -> unsigned {
+    return (static_cast<unsigned char>(key[a]) + 7u * static_cast<unsigned char>(key[b])) & 63u;
   }
 
   // Only inspect positions present in every active spelling. Using the same
   // offset twice would discard low bits, so pair a single discriminator with
   // the last shared byte. Unknown keys still require an exact match.
-  auto build_table(const unsigned* ids, unsigned active, unsigned shortest,
-                   bool common) noexcept -> bool {
+  auto build_table(const unsigned* ids, unsigned active, unsigned shortest, bool common) noexcept
+      -> bool {
     const unsigned start = common ? 4 : 1;
     for (unsigned a = start; a < shortest - 1; ++a) {
       for (unsigned b = start - 1; b < shortest - 1; ++b) {
@@ -195,8 +180,7 @@ class DomKeyJit {
         bool collision = false;
         for (unsigned j = 0; j < active; ++j) {
           const auto i = ids[j];
-          const auto bit = std::uint64_t{1}
-                           << index(fields_[i].wire.data(), a, b);
+          const auto bit = std::uint64_t{1} << index(fields_[i].wire.data(), a, b);
           if (used & bit) {
             collision = true;
             break;
@@ -311,7 +295,7 @@ class DomKeyJit {
       static_assert(sizeof(Field) % 4 == 0 && offsetof(Field, wire) == 0);
       put(0xb9400022u | ((displacement(slot) / 4) << 10));  // ldr w2,[x1,#disp]
       put(0x6b02007fu);                                     // cmp w3,w2
-      put(0x54000060u);  // b.eq past the miss return
+      put(0x54000060u);                                     // b.eq past the miss return
       miss();
     }
 

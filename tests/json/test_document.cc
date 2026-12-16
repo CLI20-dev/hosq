@@ -72,9 +72,8 @@ TEST(Document, TypedAndStrictPreserveDiagnostics) {
   person.assign(input);
   input.clear();
   ASSERT_FALSE(parse<R>(person));
-  for (std::string src :
-       {R"({"name":"\uD800"})", R"({"name":123})", R"({"name":"x"}false)",
-        R"({"name":"a","\u006eame":"b"})"}) {
+  for (std::string src : {R"({"name":"\uD800"})", R"({"name":123})", R"({"name":"x"}false)",
+                          R"({"name":"a","\u006eame":"b"})"}) {
     struct {
       Field<"name", cursor_test::Text> name;
     } original;
@@ -97,8 +96,7 @@ TEST(Document, TypedAndStrictPreserveDiagnostics) {
 }
 
 TEST(Document, LogicalEndIsIndependentOfZeroPadding) {
-  for (std::size_t n :
-       {15, 16, 17, 63, 64, 65, 511, 512, 513, 65535, 65536, 65537, 1048577}) {
+  for (std::size_t n : {15, 16, 17, 63, 64, 65, 511, 512, 513, 65535, 65536, 65537, 1048577}) {
     std::string s = R"({"k":")" + std::string(n - 8, 'a') + R"("})";
     std::istringstream stream(s);
     Document<> d;
@@ -107,9 +105,8 @@ TEST(Document, LogicalEndIsIndependentOfZeroPadding) {
     std::string result;
     ASSERT_FALSE(dump<json::Writer<>>(*d, result));
     EXPECT_EQ(result, s);
-    for (const std::string& bad :
-         {s.substr(0, n - 1), s + static_cast<char>(0), s + "x",
-          s.substr(0, n - 2) + "\xF0\x9F\x98\"}"}) {
+    for (const std::string& bad : {s.substr(0, n - 1), s + static_cast<char>(0), s + "x",
+                                   s.substr(0, n - 2) + "\xF0\x9F\x98\"}"}) {
       Dom ref;
       auto expected = hosq::detail::parse_value<R>(ref, bad);
       ASSERT_TRUE(expected);
@@ -141,8 +138,7 @@ TEST(Document, StreamBoundariesAndFailure) {
 }
 
 TEST(Document, PreparedInputSupportsBorrowedTypedFields) {
-  using Text =
-      Elem<scan::scalar | decode::string_view | store::assign, encode::value>;
+  using Text = Elem<scan::scalar | decode::string_view | store::assign, encode::value>;
 
   struct View {
     Field<"name", Text> name;

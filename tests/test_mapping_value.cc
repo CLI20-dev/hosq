@@ -17,21 +17,17 @@ using hosq::MappingValue;
 using TextMapping = MappingValue<std::string, int>;
 static_assert(hosq::detail::IsMappingValue<TextMapping>::value);
 static_assert(!hosq::detail::IsMappingValue<std::vector<int>>::value);
+static_assert(std::same_as<TextMapping::entry_type, std::pair<std::string, int>>);
+static_assert(std::same_as<TextMapping::storage_type, std::vector<std::pair<std::string, int>>>);
 static_assert(
-    std::same_as<TextMapping::entry_type, std::pair<std::string, int>>);
-static_assert(std::same_as<TextMapping::storage_type,
-                           std::vector<std::pair<std::string, int>>>);
-static_assert(std::same_as<decltype(std::declval<TextMapping&>().entries()),
-                           TextMapping::storage_type&>);
+    std::same_as<decltype(std::declval<TextMapping&>().entries()), TextMapping::storage_type&>);
+static_assert(std::same_as<decltype(std::declval<const TextMapping&>().entries()),
+                           const TextMapping::storage_type&>);
+static_assert(std::same_as<decltype(std::declval<TextMapping&>().begin()), TextMapping::iterator>);
 static_assert(
-    std::same_as<decltype(std::declval<const TextMapping&>().entries()),
-                 const TextMapping::storage_type&>);
-static_assert(std::same_as<decltype(std::declval<TextMapping&>().begin()),
-                           TextMapping::iterator>);
-static_assert(std::same_as<decltype(std::declval<const TextMapping&>().begin()),
-                           TextMapping::const_iterator>);
-static_assert(std::same_as<decltype(std::declval<const TextMapping&>().end()),
-                           TextMapping::const_iterator>);
+    std::same_as<decltype(std::declval<const TextMapping&>().begin()), TextMapping::const_iterator>);
+static_assert(
+    std::same_as<decltype(std::declval<const TextMapping&>().end()), TextMapping::const_iterator>);
 
 TEST(MappingValue, PreservesInsertionOrderAndDuplicateEntries) {
   TextMapping value;
@@ -42,8 +38,7 @@ TEST(MappingValue, PreservesInsertionOrderAndDuplicateEntries) {
   EXPECT_EQ(first.second, 2);
   value.emplace_back("a", 1);
   value.emplace_back("b", 3);
-  EXPECT_EQ(value.entries(),
-            (TextMapping::storage_type{{"b", 2}, {"a", 1}, {"b", 3}}));
+  EXPECT_EQ(value.entries(), (TextMapping::storage_type{{"b", 2}, {"a", 1}, {"b", 3}}));
 
   const auto& view = value;
   std::vector<std::string> keys;
@@ -60,12 +55,10 @@ TEST(MappingValue, VectorMutationsKeepEntriesPaired) {
   TextMapping value;
   value.entries() = {{"c", 3}, {"a", 1}, {"b", 2}};
   std::ranges::sort(value);
-  EXPECT_EQ(value.entries(),
-            (TextMapping::storage_type{{"a", 1}, {"b", 2}, {"c", 3}}));
+  EXPECT_EQ(value.entries(), (TextMapping::storage_type{{"a", 1}, {"b", 2}, {"c", 3}}));
   value.entries().erase(value.begin() + 1);
   value.entries().insert(value.begin(), {"d", 4});
-  EXPECT_EQ(value.entries(),
-            (TextMapping::storage_type{{"d", 4}, {"a", 1}, {"c", 3}}));
+  EXPECT_EQ(value.entries(), (TextMapping::storage_type{{"d", 4}, {"a", 1}, {"c", 3}}));
   value.clear();
   EXPECT_TRUE(value.empty());
   EXPECT_EQ(value.begin(), value.end());
@@ -106,8 +99,7 @@ struct NonDefaultValue {
 
 TEST(MappingValue, ConstructsEntriesInPlaceWithoutDefaultConstructibleValues) {
   MappingValue<std::string, NonDefaultValue> value;
-  auto& entry = value.emplace_back(std::piecewise_construct,
-                                   std::forward_as_tuple(3u, 'k'),
+  auto& entry = value.emplace_back(std::piecewise_construct, std::forward_as_tuple(3u, 'k'),
                                    std::forward_as_tuple(42));
   EXPECT_EQ(entry.first, "kkk");
   EXPECT_EQ(entry.second.value, 42);

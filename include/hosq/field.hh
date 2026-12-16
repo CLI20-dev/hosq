@@ -62,9 +62,8 @@ struct FieldKey {
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-explicit-constructor)
   consteval FieldKey(const char (&v)[N]) : value(v) {}
 
-  static constexpr bool pattern = requires(std::string_view key, const T& p) {
-    static_cast<bool>(p.match(key));
-  };
+  static constexpr bool pattern =
+      requires(std::string_view key, const T& p) { static_cast<bool>(p.match(key)); };
 };
 
 template <std::size_t N>
@@ -88,30 +87,24 @@ namespace hosq {
 /// A required field accepting an Elem or a nested schema. A literal K is static.
 /// A matcher K captures one key in hosq::key(field), or one or more sibling
 /// pairs when E is types::Mapping<types::String, V>.
-template <detail::FieldKey K, detail::RequiredDecoderAcceptableT E,
-          auto... Options>
+template <detail::FieldKey K, detail::RequiredDecoderAcceptableT E, auto... Options>
   requires detail::FieldOptions<K, Options...>
-using Field =
-    typename detail::OnceField<K, detail::schema_codec_t<E>,
-                               detail::FieldKind::required, Options...>::type;
+using Field = typename detail::OnceField<K, detail::schema_codec_t<E>, detail::FieldKind::required,
+                                         Options...>::type;
 
 /// Keep the explicit initial value when the key is absent.
-template <detail::FieldKey K, detail::RequiredDecoderAcceptableT E,
-          auto... Options>
+template <detail::FieldKey K, detail::RequiredDecoderAcceptableT E, auto... Options>
   requires(detail::FieldOptions<K, Options...> && !K.pattern)
-using Default =
-    typename detail::OnceField<K, detail::schema_codec_t<E>,
-                               detail::FieldKind::defaulted, Options...>::type;
+using Default = typename detail::OnceField<K, detail::schema_codec_t<E>,
+                                           detail::FieldKind::defaulted, Options...>::type;
 
 /// Store an optional value and omit a disengaged field on output.
 /// Test presence with if (field), then access the value with field->member.
 /// *field exposes the std::optional for assignment, emplace and reset.
-template <detail::FieldKey K, detail::RequiredDecoderAcceptableT E,
-          auto... Options>
+template <detail::FieldKey K, detail::RequiredDecoderAcceptableT E, auto... Options>
   requires detail::FieldOptions<K, Options...>
-using Optional =
-    typename detail::OnceField<K, detail::schema_codec_t<E>,
-                               detail::FieldKind::optional, Options...>::type;
+using Optional = typename detail::OnceField<K, detail::schema_codec_t<E>,
+                                            detail::FieldKind::optional, Options...>::type;
 
 }  // namespace hosq
 
@@ -211,8 +204,7 @@ struct PolicyField : Entry {
     return (**this).entries();
   }
 
-  [[nodiscard]] auto substr(std::size_t pos = 0,
-                            std::size_t count = std::string_view::npos) const
+  [[nodiscard]] auto substr(std::size_t pos = 0, std::size_t count = std::string_view::npos) const
       -> std::string_view
     requires text
   {
@@ -227,8 +219,7 @@ struct PolicyField : Entry {
     return *lhs == static_cast<std::string_view>(rhs);
   }
 
-  friend auto operator<<(std::ostream& out, const PolicyField& field)
-      -> std::ostream&
+  friend auto operator<<(std::ostream& out, const PolicyField& field) -> std::ostream&
     requires text
   {
     return out << *field;
@@ -239,18 +230,14 @@ template <class Entry, auto... Options>
 struct PolicyField<Entry, FieldKind::optional, Options...> : Entry {
   PolicyField() = default;
 
-  [[nodiscard]] auto has_value() const noexcept -> bool {
-    return (**this).has_value();
-  }
+  [[nodiscard]] auto has_value() const noexcept -> bool { return (**this).has_value(); }
 
   explicit operator bool() const noexcept { return has_value(); }
 
   // As with std::optional, the caller must check presence before access.
   [[nodiscard]] auto operator->() noexcept { return (**this).operator->(); }
 
-  [[nodiscard]] auto operator->() const noexcept {
-    return (**this).operator->();
-  }
+  [[nodiscard]] auto operator->() const noexcept { return (**this).operator->(); }
 };
 
 // Avoid hiding schema members such as size, text or entries.
@@ -279,12 +266,10 @@ struct IsConstKeyEntry<PolicyField<E, Kind, Options...>> : IsConstKeyEntry<E> {}
 
 template <class E, FieldKind Kind, auto... Options>
 struct IsOptionalField<PolicyField<E, Kind, Options...>>
-    : std::bool_constant<Kind == FieldKind::defaulted ||
-                         Kind == FieldKind::optional> {};
+    : std::bool_constant<Kind == FieldKind::defaulted || Kind == FieldKind::optional> {};
 
 template <class E, auto... Options>
-struct IsOmitAbsentField<PolicyField<E, FieldKind::optional, Options...>>
-    : std::true_type {};
+struct IsOmitAbsentField<PolicyField<E, FieldKind::optional, Options...>> : std::true_type {};
 
 template <class E, FieldKind Kind, auto... Options>
 struct FieldAliases<PolicyField<E, Kind, Options...>> {
@@ -307,9 +292,8 @@ template <class E, class Step>
 struct CollectedItem {};
 
 template <class E, ElemT Item>
-  requires std::same_as<
-      E, Elem<decode::mapping<types::String, Item> | store::assign,
-              step<encode::detail::TypedMappingImpl<types::String, Item>>>>
+  requires std::same_as<E, Elem<decode::mapping<types::String, Item> | store::assign,
+                                step<encode::detail::TypedMappingImpl<types::String, Item>>>>
 struct CollectedItem<E, decode::detail::TypedMappingImpl<types::String, Item>> {
   using type = Item;
 };
@@ -330,15 +314,12 @@ struct FieldAliases<PolicyField<T, Kind, K>> {
   static constexpr auto literals = std::tuple{};
   static constexpr std::size_t count = 0;
 
-  static auto matches(std::string_view key) -> bool {
-    return static_cast<bool>(K.value.match(key));
-  }
+  static auto matches(std::string_view key) -> bool { return static_cast<bool>(K.value.match(key)); }
 };
 
 template <FieldKey K, RequiredElemT E, FieldKind Kind, auto... Options>
 struct OnceField {
-  using Store = std::conditional_t<Kind == FieldKind::optional,
-                                   store::detail::OptionalOnceImpl,
+  using Store = std::conditional_t<Kind == FieldKind::optional, store::detail::OptionalOnceImpl,
                                    store::detail::OnceImpl>;
   static constexpr auto encoder = []() -> auto {
     if constexpr (Kind == FieldKind::optional)
@@ -347,19 +328,15 @@ struct OnceField {
       return typename E::encoder_type{};
   }();
   using Value =
-      Elem<decode::detail::value_decoder<E>(typename E::decoder_type{}) |
-               step<Store>,
-           encoder>;
+      Elem<decode::detail::value_decoder<E>(typename E::decoder_type{}) | step<Store>, encoder>;
   using type = typename decltype([]() -> auto {
     if constexpr (K.pattern && requires { typename PatternMapping<E>::type; })
-      return std::type_identity<PolicyField<
-          CollectedMembers<Value, typename PatternMapping<E>::type>, Kind, K>>{};
+      return std::type_identity<
+          PolicyField<CollectedMembers<Value, typename PatternMapping<E>::type>, Kind, K>>{};
     else if constexpr (K.pattern)
-      return std::type_identity<
-          PolicyField<Entry<types::String, Value>, Kind, K>>{};
+      return std::type_identity<PolicyField<Entry<types::String, Value>, Kind, K>>{};
     else
-      return std::type_identity<
-          PolicyField<Entry<Key<K.value>, Value>, Kind, Options...>>{};
+      return std::type_identity<PolicyField<Entry<Key<K.value>, Value>, Kind, Options...>>{};
   }())::type;
 };
 

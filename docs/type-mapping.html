@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Type mapping · HOSQ documentation</title>
+  <link rel="stylesheet" href="stylesheets/hosq.css?v=10">
+  <script src="guides.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <div class="mast-inner">
+      <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+      <a class="doc-link" href="index.html">Documentation</a>
+      <a class="repo" href="https://github.com/gen740/hosq">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <div class="shell format-guide">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="document.html">Document guide</a></li>
+          <li><a href="dom.html">DOM guide</a></li>
+          <li><a href="type-mapping.html" aria-current="page">Type mapping</a></li>
+          <li><a href="json.html">Formats</a></li>
+          <li><a href="reader.html">Reader options</a></li>
+          <li><a href="zero-allocation.html">Zero allocation</a></li>
+          <li><a href="api.html">Basic API and types</a></li>
+          <li><a href="pipelines.html">Pipeline reference</a></li>
+          <li><a href="benchmarks/index.html">Benchmarks</a></li>
+      </ul>
+    </nav>
+    <main id="content">
+
+<h1>Type mapping</h1>
+<p>Follow a field type across formats. Select a column heading for examples and options.</p>
+<div class="mapping">
+<div class="mapping-controls">
+<fieldset class="direction">
+  <legend>Operation</legend>
+  <label><input type="radio" name="direction" value="read" checked>Read</label>
+  <label><input type="radio" name="direction" value="write">Write</label>
+</fieldset>
+<code>namespace t = hosq::types;</code>
+</div>
+<p class="reading">Read shows common inputs for a typed field. The DOM column shows how a separate <code>Document&lt;&gt;</code> parse classifies that input.</p>
+<p class="writing">Write shows the output of a typed field. A DOM can lose width and tag information. <a href="dom.html#conversions">Compare DOM conversions</a></p>
+<nav class="jump" aria-label="Type groups"><a href="#scalars">Scalars</a><a href="#containers">Containers</a><a href="#temporal">Dates and times</a><a href="#binary">Binary and extensions</a><a href="#specific">Format-specific</a></nav>
+<div class="table-scroll type-grid" tabindex="0" role="region" aria-label="Type mapping by format">
+<table>
+<thead><tr>
+<th scope="col">Field type<small>hosq::types</small></th>
+<th scope="col">C++ storage</th>
+<th scope="col">DOM kind<small>hosq::DomKind</small></th>
+<th scope="col"><a href="json.html">JSON</a><small>hosq::json</small></th>
+<th scope="col"><a href="toml.html">TOML</a><small>hosq::toml</small></th>
+<th scope="col"><a href="yaml.html">YAML</a><small>hosq::yaml</small></th>
+<th scope="col"><a href="msgpack.html">MessagePack</a><small>hosq::msgpack</small></th>
+<th scope="col"><a href="cbor.html">CBOR</a><small>hosq::cbor</small></th>
+<th scope="col"><a href="bson.html">BSON</a><small>hosq::bson</small></th>
+<th scope="col"><a href="flexbuffers.html">FlexBuffers</a><small>hosq::flexbuffers</small></th>
+</tr></thead>
+<tbody id="scalars"><tr class="type-group"><th scope="rowgroup" colspan="10">Scalars</th></tr>
+<tr><th scope="row"><code>t::Null</code></th><td><code>std::nullptr_t</code></td><td><code>Null</code></td>
+<td>Null</td><td class="absent" aria-label="Unsupported">—</td><td>Null</td><td>Nil</td><td>Null</td><td>Null</td><td>Null</td></tr>
+<tr><th scope="row"><code>t::Bool</code></th><td><code>bool</code></td><td><code>Bool</code></td>
+<td>Boolean</td><td>Boolean</td><td>Boolean</td><td>Boolean</td><td>Boolean</td><td>Boolean</td><td>Boolean</td></tr>
+<tr><th scope="row"><code>t::Int&lt;T&gt;</code><small>Int8, Int16, Int32, Int64</small></th><td><code>T</code></td><td><code>Int64</code></td>
+<td>Integer</td><td>Integer</td><td>Integer</td><td>Integer</td><td>Integer</td><td><span class="reading">Int32 / Int64</span><span class="writing">Int32 / Int64¹</span></td><td>Integer</td></tr>
+<tr><th scope="row"><code>t::Uint&lt;T&gt;</code><small>Uint8, Uint16, Uint32, Uint64</small></th><td><code>T</code></td><td><code>Int64 / Uint64</code></td>
+<td>Integer</td><td>Integer¹</td><td>Integer</td><td>Unsigned integer</td><td>Unsigned integer</td><td>Int32 / Int64¹</td><td>Unsigned integer</td></tr>
+<tr><th scope="row"><code>t::Float&lt;T&gt;</code><small>Float32, Float64</small></th><td><code>T</code></td><td><code>Double</code></td>
+<td>Number</td><td>Float</td><td>Float</td><td>Float32 / Float64</td><td><span class="reading">Float16 / Float32 / Float64</span><span class="writing">Float32 / Float64</span></td><td>Double</td><td>Float</td></tr>
+<tr><th scope="row"><code>t::String</code></th><td><code>std::string_view</code></td><td><code>String</code></td>
+<td>String</td><td>String</td><td>String</td><td>String</td><td>Text string</td><td>String</td><td>String</td></tr>
+</tbody>
+<tbody id="containers"><tr class="type-group"><th scope="rowgroup" colspan="10">Containers and variants</th></tr>
+<tr><th scope="row"><code>t::Array&lt;E&gt;</code></th><td><code>std::span&lt;const S&gt;</code></td><td><code>Array</code></td>
+<td>Array</td><td>Array</td><td>Sequence</td><td>Array</td><td><span class="reading">Array or typed array</span><span class="writing">Array</span></td><td>Array</td><td>Vector</td></tr>
+<tr><th scope="row"><code>t::Mapping&lt;K, V&gt;</code></th><td><code>hosq::MappingValue&lt;SK, SV&gt;</code></td><td><code>Object</code></td>
+<td>Object</td><td>Table</td><td>Mapping</td><td>Map</td><td>Map</td><td>Document</td><td>Map</td></tr>
+<tr><th scope="row"><code>struct</code></th><td><code>The struct</code></td><td><code>Object</code></td>
+<td>Object</td><td>Table</td><td>Mapping</td><td>Map</td><td>Map</td><td>Document</td><td>Map</td></tr>
+<tr><th scope="row"><code>t::Variant&lt;A, B, …&gt;</code></th><td><code>std::variant&lt;SA, SB, …&gt;</code></td><td><code>Varies</code></td>
+<td><span class="reading">First match</span><span class="writing">Active type</span></td><td><span class="reading">First match</span><span class="writing">Active type</span></td><td><span class="reading">First match</span><span class="writing">Active type</span></td><td><span class="reading">First match</span><span class="writing">Active type</span></td><td><span class="reading">First match</span><span class="writing">Active type</span></td><td><span class="reading">First match</span><span class="writing">Active type</span></td><td><span class="reading">First match</span><span class="writing">Active type</span></td></tr>
+<tr><th scope="row"><code>t::Dom</code></th><td><code>hosq::Dom</code></td><td><code>Any</code></td>
+<td>Any supported value</td><td>Any supported value</td><td>Any supported value</td><td>Any supported value</td><td>Any supported value</td><td>Any supported value</td><td>Any supported value</td></tr>
+</tbody>
+<tbody id="temporal"><tr class="type-group"><th scope="rowgroup" colspan="10">Dates and times</th></tr>
+<tr><th scope="row"><code>t::Instant</code></th><td><code>hosq::InstantValue</code></td><td><code>Instant²</code></td>
+<td class="absent" aria-label="Unsupported">—</td><td><span class="reading">Offset date-time²</span><span class="writing">UTC date-time²</span></td><td class="absent" aria-label="Unsupported">—</td><td>Timestamp</td><td class="absent" aria-label="Unsupported">—</td><td>UTC datetime²</td><td class="absent" aria-label="Unsupported">—</td></tr>
+<tr><th scope="row"><code>t::LocalDate</code></th><td><code>hosq::LocalDateValue</code></td><td><code>LocalDate</code></td>
+<td class="absent" aria-label="Unsupported">—</td><td>Local date</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td></tr>
+<tr><th scope="row"><code>t::LocalTime</code></th><td><code>hosq::LocalTimeValue</code></td><td><code>LocalTime</code></td>
+<td class="absent" aria-label="Unsupported">—</td><td>Local time</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td></tr>
+<tr><th scope="row"><code>t::LocalDateTime</code></th><td><code>hosq::LocalDateTimeValue</code></td><td><code>LocalDateTime</code></td>
+<td class="absent" aria-label="Unsupported">—</td><td>Local date-time</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td></tr>
+<tr><th scope="row"><code>t::OffsetDateTime</code></th><td><code>hosq::OffsetDateTimeValue</code></td><td><code>OffsetDateTime</code></td>
+<td class="absent" aria-label="Unsupported">—</td><td>Offset date-time</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td></tr>
+</tbody>
+<tbody id="binary"><tr class="type-group"><th scope="rowgroup" colspan="10">Binary and extensions</th></tr>
+<tr><th scope="row"><code>t::Bytes</code></th><td><code>hosq::BytesValue</code></td><td><code>Binary</code></td>
+<td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td>Binary</td><td>Byte string</td><td>Binary³</td><td>Blob</td></tr>
+<tr><th scope="row"><code>t::Decimal128</code></th><td><code>hosq::Decimal128Value</code></td><td><code>Decimal128</code></td>
+<td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td>Decimal128</td><td class="absent" aria-label="Unsupported">—</td></tr>
+<tr><th scope="row"><code>t::ObjectId</code></th><td><code>hosq::ObjectIdValue</code></td><td><code>ObjectId</code></td>
+<td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td>ObjectId</td><td class="absent" aria-label="Unsupported">—</td></tr>
+<tr><th scope="row"><code>t::BsonTimestamp</code></th><td><code>hosq::BsonTimestampValue</code></td><td><code>BsonTimestamp</code></td>
+<td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td>Logical timestamp</td><td class="absent" aria-label="Unsupported">—</td></tr>
+<tr><th scope="row"><code>t::Extension</code></th><td><code>hosq::ExtensionValue</code></td><td><code>Extension</code></td>
+<td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td>Other extension</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td><td class="absent" aria-label="Unsupported">—</td></tr>
+</tbody>
+<tbody id="specific"><tr class="type-group"><th scope="rowgroup" colspan="10">Format-specific types</th></tr>
+<tr><th scope="row"><code>cbor::TypedArray&lt;E&gt;</code></th><td><code>std::span&lt;const S&gt;</code></td><td><code>Array</code></td>
+<td>Array</td><td>Array</td><td>Sequence</td><td>Array</td><td><span class="reading">Array or typed array</span><span class="writing">RFC 8746 typed array</span></td><td>Array</td><td>Vector</td></tr>
+</tbody>
+</table>
+</div>
+<p class="mapping-key">— Unsupported. Each cell describes a field inside a document. BSON requires a root document and TOML requires a root table.</p>
+</div>
+<h2>How to read the table</h2>
+<p><code>T</code> is a C++ numeric type. <code>t::Int&lt;&gt;</code>, <code>t::Uint&lt;&gt;</code> and <code>t::Float&lt;&gt;</code> default to <code>std::int64_t</code>, <code>std::uint64_t</code> and <code>double</code>. The aliases under each name share the <code>t::</code> prefix.</p>
+<p><code>S</code> is the storage type of <code>E</code>. For example, <code>t::Array&lt;t::String&gt;</code> stores <code>std::span&lt;const std::string_view&gt;</code>. Likewise <code>SK</code> and <code>SV</code> are the stored key and value types. See <a href="api.html#containers">containers and variants</a>.</p>
+<p>The table shows default number widths. Set <code>.shortest_numbers = true</code> in the format’s <code>WriterOptions</code> to narrow integers in <a href="bson.html#options">BSON</a> or floating-point values in <a href="cbor.html#options">CBOR</a> and <a href="msgpack.html#options">MessagePack</a> when the value fits exactly.</p>
+<p><code>cbor</code> stands for <code>hosq::cbor</code>. Only the CBOR writer packs a <a href="cbor.html#typed-arrays">TypedArray</a>. The other writers use ordinary arrays.</p>
+<ol>
+<li>Unsigned fields accept nonnegative values within range. TOML and BSON integers stop at <code>INT64_MAX</code>. A DOM uses <code>Int64</code> through that limit and <code>Uint64</code> above it. BSON uses Int32 for <code>t::Int32</code> and Int64 for <code>t::Int64</code>. A DOM writes the same value as Int64 by default.</li>
+<li>TOML can decode a known offset into an instant. Its DOM retains <code>OffsetDateTime</code>. BSON requires an exact signed 64-bit millisecond count.</li>
+<li>Only BSON retains nonzero binary subtypes. Convert those values explicitly before exporting to another format.</li>
+</ol>
+    </main>
+  </div>
+</body>
+</html>

@@ -132,8 +132,8 @@ class Document {
 
     explicit State(std::span<std::byte> buffer) : decoded(buffer) {}
 
-    [[no_unique_address]] std::conditional_t<std::same_as<T, Dom>, Empty,
-                                             detail::DocumentStorage> decoded;
+    [[no_unique_address]] std::conditional_t<std::same_as<T, Dom>, Empty, detail::DocumentStorage>
+        decoded;
     std::unique_ptr<Dom> source;
     std::optional<T> value;
   };
@@ -156,9 +156,7 @@ class Document {
   };
 
   struct SmallState : Buffer, State {
-    SmallState() : State(std::span<std::byte>(this->scratch)) {
-      this->small = true;
-    }
+    SmallState() : State(std::span<std::byte>(this->scratch)) { this->small = true; }
   };
 
   struct Release {
@@ -218,21 +216,15 @@ class Document<StaticDom<N>> {
     ready_ = false;
   }
 
-  [[nodiscard]] explicit operator bool() const noexcept {
-    return !value_.empty();
-  }
+  [[nodiscard]] explicit operator bool() const noexcept { return !value_.empty(); }
 
   [[nodiscard]] auto view() const& noexcept -> DomView { return value_.view(); }
 
   [[nodiscard]] auto view() const&& -> DomView = delete;
 
-  [[nodiscard]] auto operator*() const& noexcept -> const StaticDom<N>& {
-    return value_;
-  }
+  [[nodiscard]] auto operator*() const& noexcept -> const StaticDom<N>& { return value_; }
 
-  [[nodiscard]] auto operator->() const& noexcept -> const StaticDom<N>* {
-    return &value_;
-  }
+  [[nodiscard]] auto operator->() const& noexcept -> const StaticDom<N>* { return &value_; }
 
   auto operator*() const&& -> const StaticDom<N>& = delete;
   auto operator->() const&& -> const StaticDom<N>* = delete;
@@ -261,8 +253,7 @@ class Document<StaticDom<N>> {
 /// Serialize the current result without consuming pending input.
 template <WriterConcept W, class T>
   requires std::constructible_from<W, std::string&> &&
-           (detail::DecoderAcceptableT<T> ||
-            requires(const Document<T>& d) { d.view(); })
+           (detail::DecoderAcceptableT<T> || requires(const Document<T>& d) { d.view(); })
 [[nodiscard]] auto dump(const Document<T>& doc, std::string& output) -> Error;
 
 /// Consume one prepared input. On failure the destination is empty.
@@ -308,13 +299,10 @@ auto dump(const Dom& dom, std::string& output) -> Error {
 
 template <WriterConcept W, class T>
   requires std::constructible_from<W, std::string&> &&
-           (detail::DecoderAcceptableT<T> ||
-            requires(const Document<T>& d) { d.view(); })
+           (detail::DecoderAcceptableT<T> || requires(const Document<T>& d) { d.view(); })
 auto dump(const Document<T>& doc, std::string& output) -> Error {
   if (!doc)
-    return {.code = ErrorCode::invalid_state,
-            .offset = 0,
-            .detail = "document has no parsed value"};
+    return {.code = ErrorCode::invalid_state, .offset = 0, .detail = "document has no parsed value"};
   if constexpr (requires { doc.view(); })
     return dump<W>(doc.view(), output);
   else
@@ -343,8 +331,7 @@ void Document<T>::assign(std::string_view input) {
   source_.reset();
   borrowed_.reset();
   // Staging must never overwrite an input still referenced by a live view.
-  if (input.size() <= small_limit && pending_.empty() &&
-      (!owner_ || (owner_->small && !*this))) {
+  if (input.size() <= small_limit && pending_.empty() && (!owner_ || (owner_->small && !*this))) {
     if (!owner_) owner_.reset(std::make_unique<SmallState>().release());
     auto* bytes = static_cast<SmallState&>(*owner_).bytes.data();
     if (!input.empty()) std::memmove(bytes, input.data(), input.size());
@@ -383,8 +370,7 @@ auto Document<T>::read(const std::filesystem::path& path) -> std::error_code {
   std::ifstream stream(path, std::ios::binary);
   if (!stream) return std::make_error_code(std::errc::io_error);
   if (auto error = load(stream, static_cast<std::size_t>(bytes))) return error;
-  if (!stream.eof() &&
-      (stream.peek() != std::char_traits<char>::eof() || stream.bad())) {
+  if (!stream.eof() && (stream.peek() != std::char_traits<char>::eof() || stream.bad())) {
     cancel();
     return std::make_error_code(std::errc::io_error);
   }
@@ -398,8 +384,7 @@ auto Document<T>::read(std::istream& stream) -> std::error_code {
 }
 
 template <class T>
-auto Document<T>::load(std::istream& stream, std::size_t hint)
-    -> std::error_code {
+auto Document<T>::load(std::istream& stream, std::size_t hint) -> std::error_code {
   std::string bytes;
   bytes.swap(pending_);
   constexpr std::size_t chunk = 65536;
@@ -408,8 +393,7 @@ auto Document<T>::load(std::istream& stream, std::size_t hint)
   for (;;) {
     if (!stream) return std::make_error_code(std::errc::io_error);
     const auto request = hint ? hint : chunk;
-    if (request > bytes.max_size() - padding_bytes - n ||
-        !std::in_range<std::streamsize>(request))
+    if (request > bytes.max_size() - padding_bytes - n || !std::in_range<std::streamsize>(request))
       return std::make_error_code(std::errc::file_too_large);
     const auto size = n + request + padding_bytes;
     auto fill = [&](char* p, std::size_t) noexcept -> std::size_t {
@@ -440,8 +424,7 @@ auto Document<T>::load(std::istream& stream, std::size_t hint)
     if (stream.eof()) {
       // A successful read to EOF must not look like an I/O failure.
       if (hint && n < hint) return std::make_error_code(std::errc::io_error);
-      if (!(stream.exceptions() & std::ios::eofbit))
-        stream.clear(std::ios::eofbit);
+      if (!(stream.exceptions() & std::ios::eofbit)) stream.clear(std::ios::eofbit);
       break;
     }
     // A regular file has a known extent. For a stream, keep reading
@@ -470,8 +453,7 @@ void Document<T>::assign(DomView source)
 
 namespace detail {
 
-inline auto prepare_loan(std::span<char> buffer, std::size_t size) noexcept
-    -> std::span<char> {
+inline auto prepare_loan(std::span<char> buffer, std::size_t size) noexcept -> std::span<char> {
   constexpr auto padding = Document<>::padding_bytes;
   if (size > buffer.size() || buffer.size() - size < padding) return {};
   std::memset(buffer.data() + size, 0, padding);
@@ -490,8 +472,7 @@ void Document<T>::borrow(std::span<char> buffer, std::size_t size) noexcept
 }
 
 template <std::size_t N>
-void Document<StaticDom<N>>::borrow(std::span<char> buffer,
-                                    std::size_t size) noexcept {
+void Document<StaticDom<N>>::borrow(std::span<char> buffer, std::size_t size) noexcept {
   pending_.reset();
   auto loan = detail::prepare_loan(buffer, size);
   ready_ = !loan.empty();
@@ -517,14 +498,13 @@ template <class T>
 void Document<T>::reset() noexcept {
   cancel();
   discard();
-  if (owner_ && pending_.capacity() < owner_->storage.capacity())
-    pending_.swap(owner_->storage);
+  if (owner_ && pending_.capacity() < owner_->storage.capacity()) pending_.swap(owner_->storage);
 }
 
 template <class T>
 auto Document<T>::prepared() const noexcept -> bool {
-  return (owner_ && owner_->staged) || !pending_.empty() ||
-         borrowed_.has_value() || source_ != nullptr;
+  return (owner_ && owner_->staged) || !pending_.empty() || borrowed_.has_value() ||
+         source_ != nullptr;
 }
 
 template <class T>
@@ -549,25 +529,19 @@ template <ReaderConcept R, class T>
 auto parse(Document<T>& doc, DecodeOptions options) -> Error {
   if (!doc.prepared()) {
     doc.reset();
-    return {.code = ErrorCode::invalid_state,
-            .offset = 0,
-            .detail = "no prepared input"};
+    return {.code = ErrorCode::invalid_state, .offset = 0, .detail = "no prepared input"};
   }
   if constexpr (requires { doc.value_; }) {
     doc.ready_ = false;
     if (doc.storage_) doc.value_.reset();
     doc.storage_ = std::exchange(doc.pending_, std::nullopt);
     if (doc.storage_)
-      return detail::parse_value<R>(doc.value_, doc.storage_->data(),
-                                    doc.storage_->size());
-    return detail::parse_value<R, true>(doc.value_,
-                                        std::exchange(doc.data_, nullptr),
+      return detail::parse_value<R>(doc.value_, doc.storage_->data(), doc.storage_->size());
+    return detail::parse_value<R, true>(doc.value_, std::exchange(doc.data_, nullptr),
                                         std::exchange(doc.size_, 0));
   } else {
     doc.discard();
-    if (!doc.owner_)
-      doc.owner_.reset(
-          std::make_unique<typename Document<T>::State>().release());
+    if (!doc.owner_) doc.owner_.reset(std::make_unique<typename Document<T>::State>().release());
     auto& next = *doc.owner_;
     if (!next.value) next.value.emplace();
     auto& value = *next.value;
@@ -579,17 +553,13 @@ auto parse(Document<T>& doc, DecodeOptions options) -> Error {
             next.source = std::move(doc.source_);
             auto view = next.source->view();
             next.decoded.bind(detail::DomInternalAccess::arena(view));
-            return detail::Decoder<R>(next.decoded)
-                .decode_document(value, view, options);
+            return detail::Decoder<R>(next.decoded).decode_document(value, view, options);
           }
-        return {.code = ErrorCode::invalid_state,
-                .offset = 0,
-                .detail = "expected a DOM input"};
+        return {.code = ErrorCode::invalid_state, .offset = 0, .detail = "expected a DOM input"};
       } else {
         std::span<char> storage;
         if (doc.borrowed_) {
-          if constexpr (std::same_as<T, Dom> &&
-                        requires { typename Backend::DocumentReader; }) {
+          if constexpr (std::same_as<T, Dom> && requires { typename Backend::DocumentReader; }) {
             storage = *doc.borrowed_;
             doc.borrowed_.reset();
           } else
@@ -597,42 +567,35 @@ auto parse(Document<T>& doc, DecodeOptions options) -> Error {
                     .offset = 0,
                     .detail = "reader does not support borrowed DOM input"};
         } else if (!next.staged && doc.pending_.empty())
-          return {.code = ErrorCode::invalid_state,
-                  .offset = 0,
-                  .detail = "expected byte input"};
+          return {.code = ErrorCode::invalid_state, .offset = 0, .detail = "expected byte input"};
         else if (next.staged) {
-          storage = {
-              static_cast<typename Document<T>::SmallState&>(next).bytes.data(),
-              static_cast<std::size_t>(std::exchange(next.staged, 0))};
+          storage = {static_cast<typename Document<T>::SmallState&>(next).bytes.data(),
+                     static_cast<std::size_t>(std::exchange(next.staged, 0))};
         } else {
           next.storage.swap(doc.pending_);
           storage = next.storage;
         }
-        std::string_view input{storage.data(),
-                               storage.size() - Document<T>::padding_bytes};
+        std::string_view input{storage.data(), storage.size() - Document<T>::padding_bytes};
         auto read = [&]<class Reader>() -> Error {
           if constexpr (std::same_as<T, Dom>) {
             if constexpr (requires { typename Backend::DocumentReader; })
               return detail::parse_value<Reader>(value, input, options);
             else {
-              detail::DocumentStorage workspace{value,
-                                                {storage.data(), input.size()}};
+              detail::DocumentStorage workspace{value, {storage.data(), input.size()}};
               types::Dom root;
-              auto result = detail::Decoder<Reader>(workspace).decode_document(
-                  root, input, options);
+              auto result = detail::Decoder<Reader>(workspace).decode_document(root, input, options);
               if (!result) value = std::move(root.value());
               return result;
             }
           } else {
             next.decoded.bind(input);
-            return detail::Decoder<Reader>(next.decoded)
-                .decode_document(value, input, options);
+            return detail::Decoder<Reader>(next.decoded).decode_document(value, input, options);
           }
         };
         if constexpr (requires { typename Backend::DocumentReader; }) {
           if constexpr (std::same_as<T, Dom>) {
-            if (Backend::template document<Document<T>::padding_bytes>(
-                    value, std::span<char>(storage)))
+            if (Backend::template document<Document<T>::padding_bytes>(value,
+                                                                       std::span<char>(storage)))
               return Error::ok();
             value.reset();
           }

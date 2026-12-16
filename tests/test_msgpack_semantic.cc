@@ -39,24 +39,23 @@ TEST(MessagePackReader, FixstrProjectionResumesAtFirstUnconsumedKey) {
   for (const auto& rest : {fix, str8}) {
     for (const auto& bytes : {first + rest, rest + first}) {
       Doc doc;
-      ASSERT_FALSE(hosq::detail::parse_value<msgpack::Reader<>>(
-          doc, msgpack_octets({0x82}) + bytes));
+      ASSERT_FALSE(
+          hosq::detail::parse_value<msgpack::Reader<>>(doc, msgpack_octets({0x82}) + bytes));
       EXPECT_EQ((*doc.a), "v");
       EXPECT_EQ((*doc.key), 7);
     }
   }
   // Same initial byte and length are not a full match. Neither a truncated
   // key nor a duplicate following a successfully consumed member can pass.
-  for (const auto& tail : {msgpack_octets({0xa3, 'k', 'e', 'z', 7}),
-                           msgpack_octets({0xa3, 'k', 'e'}), first}) {
+  for (const auto& tail :
+       {msgpack_octets({0xa3, 'k', 'e', 'z', 7}), msgpack_octets({0xa3, 'k', 'e'}), first}) {
     Doc doc;
-    EXPECT_TRUE(hosq::detail::parse_value<msgpack::Reader<>>(
-        doc, msgpack_octets({0x82}) + first + tail));
+    EXPECT_TRUE(
+        hosq::detail::parse_value<msgpack::Reader<>>(doc, msgpack_octets({0x82}) + first + tail));
   }
 }
 
-TEST(MessagePackReader,
-     OwnedStringValidatesBeforePublishingAndReportsSourceOffset) {
+TEST(MessagePackReader, OwnedStringValidatesBeforePublishingAndReportsSourceOffset) {
   struct Doc {
     hosq::Field<"s", cursor_test::Text> s;
   };
@@ -65,15 +64,13 @@ TEST(MessagePackReader,
   std::string text(96, 'x');
   text.replace(63, 3, "\xe8\xa6\xb3");
   Doc good;
-  ASSERT_FALSE(
-      hosq::detail::parse_value<msgpack::Reader<>>(good, prefix + text));
+  ASSERT_FALSE(hosq::detail::parse_value<msgpack::Reader<>>(good, prefix + text));
   EXPECT_EQ((*good.s), text);
 
   // A continuation crossing a SIMD block still reports its input offset.
   text[64] = '!';
   Doc bad;
-  const auto err =
-      hosq::detail::parse_value<msgpack::Reader<>>(bad, prefix + text);
+  const auto err = hosq::detail::parse_value<msgpack::Reader<>>(bad, prefix + text);
   EXPECT_EQ(err.code, EC::invalid_utf8);
   EXPECT_EQ(err.offset, prefix.size() + 64);
   // Only assert rollback at the native probe: the destination as a whole is
@@ -82,8 +79,8 @@ TEST(MessagePackReader,
   auto& slot = hosq::detail::EntryAccess::value_elem(probe.s);
   const auto scalar = prefix.substr(3) + text;
   const auto* p = ::hosq::detail::byte_data(scalar.data());
-  EXPECT_FALSE(ext::EntryInput<msgpack::Reader<>>::try_decode_local(
-      slot, p, p + scalar.size(), 1, nullptr));
+  EXPECT_FALSE(
+      ext::EntryInput<msgpack::Reader<>>::try_decode_local(slot, p, p + scalar.size(), 1, nullptr));
   EXPECT_TRUE(slot.value().empty());
 }
 
@@ -96,8 +93,7 @@ TEST(MessagePackReader, DoubleArraySpanPreservesWidthsMarkersAndTailBounds) {
     const auto* q = start;
     auto got = std::vector<double>{0, 0, 0};
     auto ref = got;
-    const bool result =
-        msgpack::detail::read_double_vector(p, start + size, got);
+    const bool result = msgpack::detail::read_double_vector(p, start + size, got);
     bool expected = true;
     for (auto& v : ref) {
       if (!msgpack::detail::read_double_local(q, start + size, v)) {
@@ -109,8 +105,8 @@ TEST(MessagePackReader, DoubleArraySpanPreservesWidthsMarkersAndTailBounds) {
     EXPECT_EQ(p, q);
     EXPECT_EQ(got, ref);
   };
-  for (auto wire : {f32 + f64 + f32, f64 + f64 + f64, f64 + f32 + f64,
-                    f64 + msgpack_octets({0xc3}) + f64}) {
+  for (auto wire :
+       {f32 + f64 + f32, f64 + f64 + f64, f64 + f32 + f64, f64 + msgpack_octets({0xc3}) + f64}) {
     wire.append(16, 'x');  // Test both sides of the full-span proof.
     for (std::size_t size = 0; size <= wire.size(); ++size) verify(wire, size);
   }
@@ -127,10 +123,8 @@ TEST(MessagePackReader, LocalIntegerWidthsAndTruncation) {
        std::numeric_limits<std::int64_t>::max()},
       {msgpack_octets({0xd0, 0x80}), -128},
       {msgpack_octets({0xd1, 0x80, 0x00}), -32768},
-      {msgpack_octets({0xd2, 0x80, 0x00, 0x00, 0x00}),
-       std::numeric_limits<std::int32_t>::min()},
-      {msgpack_octets({0xd3, 0x80, 0, 0, 0, 0, 0, 0, 0}),
-       std::numeric_limits<std::int64_t>::min()},
+      {msgpack_octets({0xd2, 0x80, 0x00, 0x00, 0x00}), std::numeric_limits<std::int32_t>::min()},
+      {msgpack_octets({0xd3, 0x80, 0, 0, 0, 0, 0, 0, 0}), std::numeric_limits<std::int64_t>::min()},
   }};
   for (const auto& [bytes, expected] : cases) {
     const auto* start = ::hosq::detail::byte_data(bytes.data());
@@ -148,8 +142,7 @@ TEST(MessagePackReader, LocalIntegerWidthsAndTruncation) {
     }
   }
 
-  const auto wide =
-      msgpack_octets({0xcf, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff});
+  const auto wide = msgpack_octets({0xcf, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff});
   const auto* p = ::hosq::detail::byte_data(wide.data());
   const auto* end = p + wide.size();
   std::int64_t signed_out = 0;
@@ -167,9 +160,9 @@ TEST(MessagePackReader, ShuffledTypedVectorsPreserveSizesAndBounds) {
   };
 
   for (const auto length : {0U, 1U, 15U, 16U, 33U}) {
-    const auto prefix = msgpack_octets({0x82, 0xa6}) + "values" +
-                        (length <= 15 ? msgpack_octets({0x90 + length})
-                                      : msgpack_octets({0xdc, 0, length}));
+    const auto prefix =
+        msgpack_octets({0x82, 0xa6}) + "values" +
+        (length <= 15 ? msgpack_octets({0x90 + length}) : msgpack_octets({0xdc, 0, length}));
     std::string encoded = prefix;
     std::vector<std::int32_t> expected;
     for (unsigned i = 0; i < length; ++i) {
@@ -187,12 +180,11 @@ TEST(MessagePackReader, ShuffledTypedVectorsPreserveSizesAndBounds) {
     EXPECT_EQ(*decoded.values, expected);
     EXPECT_EQ(*decoded.label, "x");
   }
-  const auto out_of_range = msgpack_octets({0x81, 0xa6}) + "values" +
-                            msgpack_octets({0x91, 0xce, 0x80, 0, 0, 0});
+  const auto out_of_range =
+      msgpack_octets({0x81, 0xa6}) + "values" + msgpack_octets({0x91, 0xce, 0x80, 0, 0, 0});
   Payload decoded;
-  EXPECT_EQ(
-      hosq::detail::parse_value<msgpack::Reader<>>(decoded, out_of_range).code,
-      EC::out_of_range);
+  EXPECT_EQ(hosq::detail::parse_value<msgpack::Reader<>>(decoded, out_of_range).code,
+            EC::out_of_range);
 }
 
 TEST(MessagePackReader, LargeTypedArrayHasSameValuesAndTypeErrors) {
@@ -200,10 +192,8 @@ TEST(MessagePackReader, LargeTypedArrayHasSameValuesAndTypeErrors) {
     hosq::Field<"values", cursor_test::List<types::Int32>> values;
   };
 
-  constexpr std::size_t count =
-      (std::size_t{1024} * 1024 / sizeof(std::int32_t)) + 1;
-  const auto prefix = msgpack_octets({0x81, 0xa6}) + "values" +
-                      msgpack_octets({0xdd, 0, 4, 0, 1});
+  constexpr std::size_t count = (std::size_t{1024} * 1024 / sizeof(std::int32_t)) + 1;
+  const auto prefix = msgpack_octets({0x81, 0xa6}) + "values" + msgpack_octets({0xdd, 0, 4, 0, 1});
   auto input = prefix + std::string(count, '\x01');
   Payload decoded;
   ASSERT_FALSE(hosq::detail::parse_value<msgpack::Reader<>>(decoded, input));
@@ -213,8 +203,7 @@ TEST(MessagePackReader, LargeTypedArrayHasSameValuesAndTypeErrors) {
 
   input[prefix.size()] = static_cast<char>(0xc3);
   Payload wrong_type;
-  EXPECT_EQ(hosq::detail::parse_value<msgpack::Reader<>>(wrong_type, input).code,
-            EC::type_mismatch);
+  EXPECT_EQ(hosq::detail::parse_value<msgpack::Reader<>>(wrong_type, input).code, EC::type_mismatch);
 }
 
 struct ObserveMsgpackArrayValue {
@@ -232,15 +221,13 @@ TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
     hosq::Field<"values", cursor_test::List<types::Int32>> values;
   };
 
-  using ObserveItem = decltype(scan::scalar | decode::integer<int> |
-                               step<ObserveMsgpackArrayValue>);
+  using ObserveItem = decltype(scan::scalar | decode::integer<int> | step<ObserveMsgpackArrayValue>);
 
   struct Custom {
     hosq::Field<"label", cursor_test::Text> label;
-    hosq::Entry<hosq::Key<"values">,
-                Elem<scan::array | decode::detail::collect<ObserveItem{}> |
-                         store::assign,
-                     encode::value>>
+    hosq::Entry<
+        hosq::Key<"values">,
+        Elem<scan::array | decode::detail::collect<ObserveItem{}> | store::assign, encode::value>>
         values;
   };
 
@@ -248,26 +235,19 @@ TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
   const auto label = msgpack_octets({0xa5}) + "label";
   const auto padded = label + msgpack_octets({0xd9, 80}) + std::string(80, 'x');
   const auto input =
-      prefix + msgpack_octets({0x96, 0x7f, 0xff, 0xcd, 0x80, 0,    0xd1, 0x80,
-                               0,    0xd2, 0x80, 0,    0,    0,    0xd3, 0,
-                               0,    0,    0,    0x7f, 0xff, 0xff, 0xff});
-  const std::vector<int> expected{127,
-                                  -1,
-                                  32768,
-                                  -32768,
-                                  std::numeric_limits<int>::min(),
-                                  std::numeric_limits<int>::max()};
+      prefix + msgpack_octets({0x96, 0x7f, 0xff, 0xcd, 0x80, 0, 0xd1, 0x80, 0,    0xd2, 0x80, 0,
+                               0,    0,    0xd3, 0,    0,    0, 0,    0x7f, 0xff, 0xff, 0xff});
+  const std::vector<int> expected{
+      127, -1, 32768, -32768, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()};
   for (const auto& footer : {padded, label + msgpack_octets({0xa0})}) {
     // One input's trailing label gives enough wire budget for every integer;
     // the shorter one exercises the checked loop instead.
     Typed typed;
-    ASSERT_FALSE(
-        hosq::detail::parse_value<msgpack::Reader<>>(typed, input + footer));
+    ASSERT_FALSE(hosq::detail::parse_value<msgpack::Reader<>>(typed, input + footer));
     EXPECT_EQ(*typed.values, expected);
     Custom custom;
     ObserveMsgpackArrayValue::values.clear();
-    ASSERT_FALSE(
-        hosq::detail::parse_value<msgpack::Reader<>>(custom, input + footer));
+    ASSERT_FALSE(hosq::detail::parse_value<msgpack::Reader<>>(custom, input + footer));
     EXPECT_EQ(*custom.values, expected);
     EXPECT_EQ(ObserveMsgpackArrayValue::values, expected);
   }
@@ -278,15 +258,13 @@ TEST(MessagePackReader, PreboundedIntArraysKeepValidationAndCustomSteps) {
        }) {
     const auto invalid = prefix + msgpack_octets({0x92, 1}) + element + padded;
     Typed typed;
-    const auto error =
-        hosq::detail::parse_value<msgpack::Reader<>>(typed, invalid);
+    const auto error = hosq::detail::parse_value<msgpack::Reader<>>(typed, invalid);
     EXPECT_EQ(error.code, code);
     EXPECT_NE(error.offset, 0ul);
   }
   Typed typed;
   const auto truncated = prefix + msgpack_octets({0x92, 1, 0xd3, 0, 1});
-  EXPECT_EQ(hosq::detail::parse_value<msgpack::Reader<>>(typed, truncated).code,
-            EC::unexpected_eof);
+  EXPECT_EQ(hosq::detail::parse_value<msgpack::Reader<>>(typed, truncated).code, EC::unexpected_eof);
 }
 
 // NOLINTNEXTLINE(modernize-use-trailing-return-type)
@@ -302,9 +280,7 @@ TEST(MessagePackReader, TypedIntArrayDeclineRestoresDestinationAndOffset) {
     const std::vector<unsigned char> octets(bytes.begin(), bytes.end());
     const auto* first = octets.data();
     const auto* p = first;
-    EXPECT_EQ(
-        FastInput::try_decode_local(dest, p, first + bytes.size(), 1, nullptr),
-        success);
+    EXPECT_EQ(FastInput::try_decode_local(dest, p, first + bytes.size(), 1, nullptr), success);
     EXPECT_EQ(p, first + consumed);
   };
   const auto good = msgpack_octets({0x93, 0x7f, 0xff, 0xcd, 0x80, 0x01});
@@ -361,27 +337,22 @@ TEST(MessagePackReader, TypedInt64UsesFullRangeAndReplaysMalformedElements) {
 
   const auto prefix = msgpack_octets({0x81, 0xa6}) + std::string("values");
   const auto min64 = msgpack_octets({0xd3, 0x80, 0, 0, 0, 0, 0, 0, 0});
-  const auto max64 =
-      msgpack_octets({0xcf, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff});
-  const auto wide_record =
-      prefix + msgpack_octets({0x94, 0x7f, 0xff}) + min64 + max64;
+  const auto max64 = msgpack_octets({0xcf, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff});
+  const auto wide_record = prefix + msgpack_octets({0x94, 0x7f, 0xff}) + min64 + max64;
   Record out;
   ASSERT_FALSE(hosq::detail::parse_value<msgpack::Reader<>>(out, wide_record));
 
-  const std::vector<std::int64_t> expected{
-      127, -1, std::numeric_limits<std::int64_t>::min(),
-      std::numeric_limits<std::int64_t>::max()};
+  const std::vector<std::int64_t> expected{127, -1, std::numeric_limits<std::int64_t>::min(),
+                                           std::numeric_limits<std::int64_t>::max()};
   EXPECT_EQ((*out.values), expected);
 
   const auto overflow = msgpack_octets({0xcf, 0x80, 0, 0, 0, 0, 0, 0, 0});
   const auto over_doc = prefix + msgpack_octets({0x92, 1}) + overflow;
   Record invalid;
-  EXPECT_EQ(hosq::detail::parse_value<msgpack::Reader<>>(invalid, over_doc).code,
-            EC::out_of_range);
+  EXPECT_EQ(hosq::detail::parse_value<msgpack::Reader<>>(invalid, over_doc).code, EC::out_of_range);
   const auto truncated = prefix + msgpack_octets({0x92, 1}) + min64.substr(0, 8);
-  EXPECT_EQ(
-      hosq::detail::parse_value<msgpack::Reader<>>(invalid, truncated).code,
-      EC::unexpected_eof);
+  EXPECT_EQ(hosq::detail::parse_value<msgpack::Reader<>>(invalid, truncated).code,
+            EC::unexpected_eof);
 }
 
 TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
@@ -389,10 +360,8 @@ TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
 
   struct Payload {
     hosq::Field<"label", cursor_test::Text> label;
-    hosq::Entry<
-        hosq::Key<"values">,
-        Elem<scan::array | decode::detail::collect<Item{}> | store::assign,
-             encode::value>>
+    hosq::Entry<hosq::Key<"values">,
+                Elem<scan::array | decode::detail::collect<Item{}> | store::assign, encode::value>>
         values;
   };
 
@@ -404,10 +373,8 @@ TEST(MessagePackReader, CollectHintKeepsWireErrorsAndDynamicSizes) {
   EXPECT_EQ(*payload.values, (std::vector<int>{1, 2, 3}));
   const auto too_large = prefix + msgpack_octets({0xdd, 0xff, 0xff, 0xff, 0xff});
   Payload truncated_payload;
-  EXPECT_EQ(
-      hosq::detail::parse_value<msgpack::Reader<>>(truncated_payload, too_large)
-          .code,
-      EC::unexpected_eof);
+  EXPECT_EQ(hosq::detail::parse_value<msgpack::Reader<>>(truncated_payload, too_large).code,
+            EC::unexpected_eof);
 }
 
 template <class Value>
@@ -415,17 +382,14 @@ auto read_msgpack_semantic(std::string_view input, Value& value) -> Error {
   msgpack::Reader<> reader;
   msgpack::Reader<>::state_type state;
   reader.reset(state, input);
-  if (!reader.next_token(state) || !reader.read_semantic(state, value) ||
-      !reader.next_token(state))
+  if (!reader.next_token(state) || !reader.read_semantic(state, value) || !reader.next_token(state))
     return reader.error(state);
   return reader.error(state);
 }
 
-auto extension_payload(std::int8_t tag, std::string_view bytes)
-    -> ExtensionValue {
+auto extension_payload(std::int8_t tag, std::string_view bytes) -> ExtensionValue {
   ExtensionValue result{.type = tag, .payload = {}};
-  for (unsigned char byte : bytes)
-    result.payload.push_back(static_cast<std::byte>(byte));
+  for (unsigned char byte : bytes) result.payload.push_back(static_cast<std::byte>(byte));
   return result;
 }
 
@@ -436,8 +400,7 @@ TEST(MessagePackSemantic, TimestampChoosesSmallestExactWireFormat) {
   };
 
   const std::vector<Case> cases{
-      {.value = {.seconds = 0, .nanoseconds = 0},
-       .wire = msgpack_octets({0xd6, 0xff, 0, 0, 0, 0})},
+      {.value = {.seconds = 0, .nanoseconds = 0}, .wire = msgpack_octets({0xd6, 0xff, 0, 0, 0, 0})},
       {.value = {.seconds = 0xffffffffLL, .nanoseconds = 0},
        .wire = msgpack_octets({0xd6, 0xff, 0xff, 0xff, 0xff, 0xff})},
       {.value = {.seconds = 0x100000000LL, .nanoseconds = 0},
@@ -445,22 +408,17 @@ TEST(MessagePackSemantic, TimestampChoosesSmallestExactWireFormat) {
       {.value = {.seconds = 0, .nanoseconds = 1},
        .wire = msgpack_octets({0xd7, 0xff, 0, 0, 0, 4, 0, 0, 0, 0})},
       {.value = {.seconds = 0x3ffffffffLL, .nanoseconds = 999999999},
-       .wire = msgpack_octets(
-           {0xd7, 0xff, 0xee, 0x6b, 0x27, 0xff, 0xff, 0xff, 0xff, 0xff})},
+       .wire = msgpack_octets({0xd7, 0xff, 0xee, 0x6b, 0x27, 0xff, 0xff, 0xff, 0xff, 0xff})},
       {.value = {.seconds = 0x400000000LL, .nanoseconds = 0},
-       .wire =
-           msgpack_octets({0xc7, 12, 0xff, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0})},
+       .wire = msgpack_octets({0xc7, 12, 0xff, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0})},
       {.value = {.seconds = -1, .nanoseconds = 999999999},
-       .wire = msgpack_octets({0xc7, 12, 0xff, 0x3b, 0x9a, 0xc9, 0xff, 0xff,
-                               0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})},
-      {.value = {.seconds = std::numeric_limits<std::int64_t>::min(),
-                 .nanoseconds = 0},
-       .wire = msgpack_octets(
-           {0xc7, 12, 0xff, 0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0})},
-      {.value = {.seconds = std::numeric_limits<std::int64_t>::max(),
-                 .nanoseconds = 999999999},
-       .wire = msgpack_octets({0xc7, 12, 0xff, 0x3b, 0x9a, 0xc9, 0xff, 0x7f,
-                               0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})},
+       .wire = msgpack_octets({0xc7, 12, 0xff, 0x3b, 0x9a, 0xc9, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                               0xff, 0xff, 0xff})},
+      {.value = {.seconds = std::numeric_limits<std::int64_t>::min(), .nanoseconds = 0},
+       .wire = msgpack_octets({0xc7, 12, 0xff, 0, 0, 0, 0, 0x80, 0, 0, 0, 0, 0, 0, 0})},
+      {.value = {.seconds = std::numeric_limits<std::int64_t>::max(), .nanoseconds = 999999999},
+       .wire = msgpack_octets({0xc7, 12, 0xff, 0x3b, 0x9a, 0xc9, 0xff, 0x7f, 0xff, 0xff, 0xff, 0xff,
+                               0xff, 0xff, 0xff})},
   };
   for (const auto& test : cases) {
     std::string output;
@@ -482,9 +440,8 @@ TEST(MessagePackSemantic, TimestampChoosesSmallestExactWireFormat) {
 
 TEST(MessagePackSemantic, TimestampRoundTripsAllBoundarySubseconds) {
   for (auto seconds : std::array<std::int64_t, 10>{
-           std::numeric_limits<std::int64_t>::min(), -2, -1, 0, 1, 0xffffffffLL,
-           0x100000000LL, 0x3ffffffffLL, 0x400000000LL,
-           std::numeric_limits<std::int64_t>::max()}) {
+           std::numeric_limits<std::int64_t>::min(), -2, -1, 0, 1, 0xffffffffLL, 0x100000000LL,
+           0x3ffffffffLL, 0x400000000LL, std::numeric_limits<std::int64_t>::max()}) {
     for (auto nanos : {0U, 1U, 999999999U}) {
       const InstantValue original{.seconds = seconds, .nanoseconds = nanos};
       std::string wire;
@@ -498,10 +455,8 @@ TEST(MessagePackSemantic, TimestampRoundTripsAllBoundarySubseconds) {
 }
 
 TEST(MessagePackSemantic, TimestampRejectsInvalidTagLengthAndNanoseconds) {
-  const auto nanos64 =
-      msgpack_octets({0xd7, 0xff, 0xee, 0x6b, 0x28, 0, 0, 0, 0, 0});
-  const auto nanos96 = msgpack_octets(
-      {0xc7, 12, 0xff, 0x3b, 0x9a, 0xca, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+  const auto nanos64 = msgpack_octets({0xd7, 0xff, 0xee, 0x6b, 0x28, 0, 0, 0, 0, 0});
+  const auto nanos96 = msgpack_octets({0xc7, 12, 0xff, 0x3b, 0x9a, 0xca, 0, 0, 0, 0, 0, 0, 0, 0, 0});
   for (const auto& wire : {nanos64, nanos96}) {
     InstantValue instant{.seconds = 123, .nanoseconds = 456};
     ExtensionValue opaque;
@@ -510,36 +465,30 @@ TEST(MessagePackSemantic, TimestampRejectsInvalidTagLengthAndNanoseconds) {
     EXPECT_EQ(read_msgpack_semantic(wire, opaque).code, EC::out_of_range);
   }
   for (auto size : {0, 1, 2, 3, 5, 7, 9, 11, 13, 16}) {
-    const auto wire = msgpack_octets({0xc7, static_cast<unsigned>(size), 0xff}) +
-                      std::string(size, '\0');
+    const auto wire =
+        msgpack_octets({0xc7, static_cast<unsigned>(size), 0xff}) + std::string(size, '\0');
     InstantValue instant;
     ExtensionValue opaque;
     EXPECT_EQ(read_msgpack_semantic(wire, instant).code, EC::invalid_length);
     EXPECT_EQ(read_msgpack_semantic(wire, opaque).code, EC::invalid_length);
   }
   InstantValue instant;
-  EXPECT_EQ(
-      read_msgpack_semantic(msgpack_octets({0xd6, 0xfe, 0, 0, 0, 0}), instant)
-          .code,
-      EC::type_mismatch);
-  EXPECT_EQ(read_msgpack_semantic(msgpack_octets({42}), instant).code,
+  EXPECT_EQ(read_msgpack_semantic(msgpack_octets({0xd6, 0xfe, 0, 0, 0, 0}), instant).code,
             EC::type_mismatch);
+  EXPECT_EQ(read_msgpack_semantic(msgpack_octets({42}), instant).code, EC::type_mismatch);
 }
 
 TEST(MessagePackSemantic, TimestampAndExtensionRejectEveryTruncation) {
-  for (const auto& wire :
-       {msgpack_octets({0xd6, 0xff, 0, 0, 0, 0}),
-        msgpack_octets({0xd7, 0xff, 0, 0, 0, 4, 0, 0, 0, 0}),
-        msgpack_octets({0xc7, 12, 0xff, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff,
-                        0xff, 0xff, 0xff})}) {
+  for (const auto& wire : {msgpack_octets({0xd6, 0xff, 0, 0, 0, 0}),
+                           msgpack_octets({0xd7, 0xff, 0, 0, 0, 4, 0, 0, 0, 0}),
+                           msgpack_octets({0xc7, 12, 0xff, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff,
+                                           0xff, 0xff, 0xff})}) {
     for (std::size_t length = 0; length < wire.size(); ++length) {
       InstantValue instant;
       ExtensionValue opaque;
       const auto truncated = std::string_view(wire).substr(0, length);
-      EXPECT_EQ(read_msgpack_semantic(truncated, instant).code,
-                EC::unexpected_eof);
-      EXPECT_EQ(read_msgpack_semantic(truncated, opaque).code,
-                EC::unexpected_eof);
+      EXPECT_EQ(read_msgpack_semantic(truncated, instant).code, EC::unexpected_eof);
+      EXPECT_EQ(read_msgpack_semantic(truncated, opaque).code, EC::unexpected_eof);
     }
   }
 }
@@ -552,9 +501,8 @@ TEST(MessagePackSemantic, InvalidTypedTimestampWritesNoBytes) {
     EXPECT_EQ(writer.error().code, EC::out_of_range);
     EXPECT_TRUE(output.empty());
   }
-  for (const auto& wire :
-       {std::string(3, '\0'), msgpack_octets({0xee, 0x6b, 0x28, 0, 0, 0, 0, 0}),
-        msgpack_octets({0x3b, 0x9a, 0xca, 0, 0, 0, 0, 0, 0, 0, 0, 0})}) {
+  for (const auto& wire : {std::string(3, '\0'), msgpack_octets({0xee, 0x6b, 0x28, 0, 0, 0, 0, 0}),
+                           msgpack_octets({0x3b, 0x9a, 0xca, 0, 0, 0, 0, 0, 0, 0, 0, 0})}) {
     std::string output;
     msgpack::Writer<> writer(output);
     EXPECT_FALSE(writer.write_semantic(extension_payload(-1, wire)));
@@ -563,11 +511,9 @@ TEST(MessagePackSemantic, InvalidTypedTimestampWritesNoBytes) {
 }
 
 TEST(MessagePackSemantic, OpaqueExtensionPreservesSignedTagsAndPayloads) {
-  for (auto length :
-       {0U, 1U, 2U, 3U, 4U, 8U, 16U, 17U, 255U, 256U, 65535U, 65536U}) {
+  for (auto length : {0U, 1U, 2U, 3U, 4U, 8U, 16U, 17U, 255U, 256U, 65535U, 65536U}) {
     std::string payload(length, '\0');
-    for (std::size_t i = 0; i < payload.size(); ++i)
-      payload[i] = static_cast<char>(i);
+    for (std::size_t i = 0; i < payload.size(); ++i) payload[i] = static_cast<char>(i);
     for (auto tag : std::array<std::int8_t, 4>{-128, -2, 0, 127}) {
       const auto original = extension_payload(tag, payload);
       std::string wire;
@@ -581,13 +527,10 @@ TEST(MessagePackSemantic, OpaqueExtensionPreservesSignedTagsAndPayloads) {
       ASSERT_TRUE(second_writer.write_semantic(decoded));
       EXPECT_EQ(second, wire);
       const unsigned marker = static_cast<unsigned char>(wire.front());
-      if (length == 1 || length == 2 || length == 4 || length == 8 ||
-          length == 16)
+      if (length == 1 || length == 2 || length == 4 || length == 8 || length == 16)
         EXPECT_GE(marker, 0xd4U);
       else
-        EXPECT_EQ(marker, length <= 255     ? 0xc7U
-                          : length <= 65535 ? 0xc8U
-                                            : 0xc9U);
+        EXPECT_EQ(marker, length <= 255 ? 0xc7U : length <= 65535 ? 0xc8U : 0xc9U);
     }
   }
 }
@@ -621,16 +564,13 @@ TEST(MessagePackSemantic, TypedWritesRespectWriterRootAndOutputLimits) {
   EXPECT_EQ(small.error().code, EC::output_too_large);
 
   InstantValue value;
-  EXPECT_EQ(read_msgpack_semantic(first + msgpack_octets({0}), value).code,
-            EC::trailing_data);
+  EXPECT_EQ(read_msgpack_semantic(first + msgpack_octets({0}), value).code, EC::trailing_data);
 }
 
 TEST(MessagePackSemantic, PublicAliasesUseSemanticCodecs) {
-  const auto timestamp =
-      msgpack_octets({0xd7, 0xff, 0xee, 0x6b, 0x27, 0xfc, 0, 0, 0, 42});
+  const auto timestamp = msgpack_octets({0xd7, 0xff, 0xee, 0x6b, 0x27, 0xfc, 0, 0, 0, 42});
   types::Instant instant;
-  ASSERT_TRUE(
-      hosq::detail::decode_into<msgpack::Reader<>>(instant, timestamp).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<msgpack::Reader<>>(instant, timestamp).is_ok());
   EXPECT_EQ(instant.value(), (InstantValue{42, 999999999}));
   std::string timestamp_copy;
   ASSERT_FALSE(hosq::dump<msgpack::Writer<>>(instant, timestamp_copy));
@@ -638,26 +578,20 @@ TEST(MessagePackSemantic, PublicAliasesUseSemanticCodecs) {
 
   const auto opaque_wire = msgpack_octets({0xd6, 0x80, 0, 0xff, 0xc1, 42});
   types::Extension extension;
-  ASSERT_TRUE(
-      hosq::detail::decode_into<msgpack::Reader<>>(extension, opaque_wire)
-          .is_ok());
-  EXPECT_EQ(extension.value(),
-            extension_payload(-128, msgpack_octets({0, 0xff, 0xc1, 42})));
+  ASSERT_TRUE(hosq::detail::decode_into<msgpack::Reader<>>(extension, opaque_wire).is_ok());
+  EXPECT_EQ(extension.value(), extension_payload(-128, msgpack_octets({0, 0xff, 0xc1, 42})));
   std::string opaque_copy;
   ASSERT_FALSE(hosq::dump<msgpack::Writer<>>(extension, opaque_copy));
   EXPECT_EQ(opaque_copy, opaque_wire);
 
-  EXPECT_EQ(
-      hosq::detail::decode_into<msgpack::Reader<>>(instant, opaque_wire).code,
-      EC::type_mismatch);
-  EXPECT_EQ(hosq::detail::decode_into<msgpack::Reader<>>(
-                extension, msgpack_octets({0xc4, 1, 0}))
-                .code,
+  EXPECT_EQ(hosq::detail::decode_into<msgpack::Reader<>>(instant, opaque_wire).code,
             EC::type_mismatch);
-  types::Bytes bytes;
   EXPECT_EQ(
-      hosq::detail::decode_into<msgpack::Reader<>>(bytes, opaque_wire).code,
+      hosq::detail::decode_into<msgpack::Reader<>>(extension, msgpack_octets({0xc4, 1, 0})).code,
       EC::type_mismatch);
+  types::Bytes bytes;
+  EXPECT_EQ(hosq::detail::decode_into<msgpack::Reader<>>(bytes, opaque_wire).code,
+            EC::type_mismatch);
 }
 
 TEST(MessagePackSemantic, ForgedExtensionTokensRejectInvalidPayloadBounds) {
@@ -674,9 +608,7 @@ TEST(MessagePackSemantic, ForgedExtensionTokensRejectInvalidPayloadBounds) {
            {.input = input, .offset = 0, .length = 0},
            {.input = input, .offset = input.size(), .length = 1},
            {.input = input, .offset = 1, .length = input.size()},
-           {.input = input,
-            .offset = 1,
-            .length = std::numeric_limits<std::size_t>::max()},
+           {.input = input, .offset = 1, .length = std::numeric_limits<std::size_t>::max()},
            {.input = {}, .offset = 0, .length = 1},
        }}) {
     msgpack::Reader<> reader;
@@ -686,8 +618,7 @@ TEST(MessagePackSemantic, ForgedExtensionTokensRejectInvalidPayloadBounds) {
       state.token = {.offset = test.offset,
                      .length = test.length,
                      .type = TokenType::Scalar,
-                     .context = static_cast<std::uint8_t>(
-                         detail::NativeContext::extension)};
+                     .context = static_cast<std::uint8_t>(detail::NativeContext::extension)};
     };
     prepare_state();
     InstantValue instant{.seconds = 123, .nanoseconds = 456};
@@ -717,8 +648,7 @@ TEST(MsgpackSemantic, ShortStringsUseSameBytesAcrossStagingAndOutputLimits) {
 
   // The binary value takes 4094 bytes so the following string spans staging.
   const std::string binary(4091, 'x');
-  const BytesView binary_view{::hosq::detail::byte_data(binary.data()),
-                              binary.size()};
+  const BytesView binary_view{::hosq::detail::byte_data(binary.data()), binary.size()};
   std::string crossing;
   msgpack::Writer crossing_writer(crossing);
   ASSERT_TRUE(crossing_writer.write({0, TokenType::ArrayBegin, 0}).empty());
@@ -726,8 +656,7 @@ TEST(MsgpackSemantic, ShortStringsUseSameBytesAcrossStagingAndOutputLimits) {
   ASSERT_TRUE(crossing_writer.write_string(short_value));
   ASSERT_TRUE(crossing_writer.write({0, TokenType::ArrayEnd, 0}).empty());
   ASSERT_TRUE(crossing_writer.write({0, TokenType::End, 0}).empty());
-  EXPECT_EQ(crossing,
-            msgpack_octets({0x92, 0xc5, 0x0f, 0xfb}) + binary + suffix);
+  EXPECT_EQ(crossing, msgpack_octets({0x92, 0xc5, 0x0f, 0xfb}) + binary + suffix);
 
   std::string partial;
   msgpack::Writer<64, 4096> limited(partial);
@@ -740,11 +669,9 @@ TEST(MsgpackSemantic, ShortStringsUseSameBytesAcrossStagingAndOutputLimits) {
 
 TEST(MsgpackSemantic, BulkIntegersMatchScalarAcrossWidthAndStagingBoundaries) {
   const auto check = []<class T>(std::initializer_list<T> edges) -> auto {
-    for (std::size_t n :
-         std::array<std::size_t, 8>{0, 1, 15, 16, 454, 455, 456, 1024}) {
+    for (std::size_t n : std::array<std::size_t, 8>{0, 1, 15, 16, 454, 455, 456, 1024}) {
       std::vector<T> values;
-      for (std::size_t i = 0; i < n; ++i)
-        values.push_back(edges.begin()[i % edges.size()]);
+      for (std::size_t i = 0; i < n; ++i) values.push_back(edges.begin()[i % edges.size()]);
       std::string direct, scalar;
       msgpack::Writer a(direct), b(scalar);
       ASSERT_TRUE(a.write_number_array(std::span<const T>(values)));
@@ -754,11 +681,9 @@ TEST(MsgpackSemantic, BulkIntegersMatchScalarAcrossWidthAndStagingBoundaries) {
       EXPECT_EQ(direct, scalar);
     }
   };
-  check.operator()<std::int64_t>({INT64_MIN, INT32_MIN, INT16_MIN, -129, -33,
-                                  -32, -1, 0, 127, 128, 255, 256, 65536,
-                                  INT64_MAX});
-  check.operator()<std::uint64_t>(
-      {0, 127, 128, 255, 256, 65535, 65536, UINT32_MAX, UINT64_MAX});
+  check.operator()<std::int64_t>({INT64_MIN, INT32_MIN, INT16_MIN, -129, -33, -32, -1, 0, 127, 128,
+                                  255, 256, 65536, INT64_MAX});
+  check.operator()<std::uint64_t>({0, 127, 128, 255, 256, 65535, 65536, UINT32_MAX, UINT64_MAX});
 }
 
 TEST(MsgpackSemantic, IntegerAcrossStagingAndOutputLimits) {
@@ -767,8 +692,7 @@ TEST(MsgpackSemantic, IntegerAcrossStagingAndOutputLimits) {
   values.back() = std::numeric_limits<std::int64_t>::min();
   std::string prefix = msgpack_octets({0xdc, 0x0f, 0xfb});
   prefix.append(4090, '\0');
-  const auto expected =
-      prefix + msgpack_octets({0xd3, 0x80}) + std::string(7, '\0');
+  const auto expected = prefix + msgpack_octets({0xd3, 0x80}) + std::string(7, '\0');
 
   std::string out;
   msgpack::Writer writer(out);
@@ -777,8 +701,7 @@ TEST(MsgpackSemantic, IntegerAcrossStagingAndOutputLimits) {
 
   std::string partial;
   msgpack::Writer<64, 4096> limited(partial);
-  EXPECT_FALSE(
-      limited.write_number_array(std::span<const std::int64_t>(values)));
+  EXPECT_FALSE(limited.write_number_array(std::span<const std::int64_t>(values)));
   EXPECT_EQ(limited.error().code, EC::output_too_large);
   EXPECT_EQ(partial, prefix);
 }

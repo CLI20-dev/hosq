@@ -47,11 +47,9 @@ static_assert(std::same_as<Entry<t::String, User>::key_type, t::String>);
 static_assert(std::same_as<Entry<User, t::Int64>::value_type, t::Int64>);
 static_assert(std::same_as<Entry<User, User>::key_type, Object<User>>);
 static_assert(std::same_as<Entry<User, User>::value_type, Object<User>>);
-static_assert(
-    std::same_as<Entry<Key<"xy">, Coordinates>::value_type, Array<Coordinates>>);
+static_assert(std::same_as<Entry<Key<"xy">, Coordinates>::value_type, Array<Coordinates>>);
 static_assert(std::same_as<decltype(*std::declval<UserField&>()), User&>);
-static_assert(
-    std::same_as<decltype(*std::declval<const UserField&>()), const User&>);
+static_assert(std::same_as<decltype(*std::declval<const UserField&>()), const User&>);
 
 template <class W, class T>
 auto wire(const T& value) -> std::string {
@@ -116,8 +114,7 @@ TEST(EntrySchema, TupleShapedAggregateUsesArrayAdapter) {
   decltype(document) round;
   ASSERT_TRUE(read<msgpack::Reader<>>(round, encoded).is_ok());
   EXPECT_EQ(wire<json::CompactWriter<>>(round), R"({"xy":[3,4]})");
-  EXPECT_EQ(read<json::SimpleReader>(document, R"({"xy":{}})").code,
-            ErrorCode::type_mismatch);
+  EXPECT_EQ(read<json::SimpleReader>(document, R"({"xy":{}})").code, ErrorCode::type_mismatch);
 }
 
 TEST(EntrySchema, MessagePackAggregateKeysAndValues) {
@@ -160,9 +157,8 @@ TEST(EntrySchema, PreservesExplicitPipelineObjectPolicies) {
     Entry<Key<"user">, Object<User>> user;
   };
 
-  for (auto input :
-       {R"({"user":{"id":7}})", R"({"user":{}})", R"({"user":{"other":7}})",
-        R"({"user":{"id":7,"id":8}})", R"({"user":{"id":7,"other":8}})"}) {
+  for (auto input : {R"({"user":{"id":7}})", R"({"user":{}})", R"({"user":{"other":7}})",
+                     R"({"user":{"id":7,"id":8}})", R"({"user":{"id":7,"other":8}})"}) {
     Direct direct;
     Explicit explicit_pipeline;
     *direct.user->id = 91;
@@ -181,13 +177,10 @@ TEST(EntrySchema, NestedShapeAndValidationFailuresPropagate) {
     UserField user;
   } document;
 
-  for (auto input :
-       {R"({"user":[]})", R"({"user":1})", R"({"user":{"id":"x"}})"})
-    EXPECT_EQ(read<json::SimpleReader>(document, input).code,
-              ErrorCode::type_mismatch);
-  using One = Elem<scan::scalar | decode::integer<int> | validate::match<1> |
-                       store::assign,
-                   encode::value>;
+  for (auto input : {R"({"user":[]})", R"({"user":1})", R"({"user":{"id":"x"}})"})
+    EXPECT_EQ(read<json::SimpleReader>(document, input).code, ErrorCode::type_mismatch);
+  using One =
+      Elem<scan::scalar | decode::integer<int> | validate::match<1> | store::assign, encode::value>;
 
   struct Checked {
     Entry<Key<"n">, One> n;
@@ -199,8 +192,7 @@ TEST(EntrySchema, NestedShapeAndValidationFailuresPropagate) {
 
   EXPECT_EQ(read<json::SimpleReader>(checked, R"({"checked":{"n":2}})").code,
             ErrorCode::invalid_choice);
-  ASSERT_TRUE(
-      read<json::SimpleReader>(checked, R"({"checked":{"n":1}})").is_ok());
+  ASSERT_TRUE(read<json::SimpleReader>(checked, R"({"checked":{"n":1}})").is_ok());
 }
 
 template <class R>
@@ -214,14 +206,12 @@ void check_prefailed() {
   typename R::state_type state;
   reader.reset(state, R"({"user":{"id":7}})");
   ASSERT_TRUE(reader.next_token(state));
-  const Error original{.code = ErrorCode::validation_failed,
-                       .offset = 17,
-                       .detail = "already failed"};
+  const Error original{
+      .code = ErrorCode::validation_failed, .offset = 17, .detail = "already failed"};
   reader.report_error(state, original);
   const auto position = state.pos;
   const auto token = reader.current_token(state);
-  const auto error =
-      hosq::detail::Decoder<R>::decode_nested(document, reader, state);
+  const auto error = hosq::detail::Decoder<R>::decode_nested(document, reader, state);
   EXPECT_EQ(error.code, original.code);
   EXPECT_EQ(error.offset, original.offset);
   EXPECT_EQ(error.detail, original.detail);

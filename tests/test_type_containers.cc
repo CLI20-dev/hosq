@@ -46,8 +46,7 @@ auto write(const E& value, Error* error = nullptr) -> std::string {
   return output;
 }
 template <class S>
-using ObjectValue =
-    Elem<scan::object | decode::to<S> | store::assign, encode::value>;
+using ObjectValue = Elem<scan::object | decode::to<S> | store::assign, encode::value>;
 
 struct Child {
   Entry<Key<"n">, t::Int<int>> n;
@@ -62,11 +61,9 @@ struct Schema {
 
 using Document = ObjectValue<Schema>;
 static_assert(detail::ElemT<t::Array<t::Int<int>>>);
-static_assert(std::same_as<typename t::Array<t::Int<int>>::storage_type,
-                           std::span<const int>>);
-static_assert(
-    std::same_as<typename t::Mapping<t::String, t::Int<int>>::storage_type,
-                 MappingValue<std::string_view, int>>);
+static_assert(std::same_as<typename t::Array<t::Int<int>>::storage_type, std::span<const int>>);
+static_assert(std::same_as<typename t::Mapping<t::String, t::Int<int>>::storage_type,
+                           MappingValue<std::string_view, int>>);
 
 struct ArrayFields {
   Field<"pair", t::Array<t::Int32>> pair;
@@ -81,8 +78,7 @@ TEST(TypeContainers, ProjectedSpansValidateAndGrow) {
     std::string values = "[";
     for (int i = 0; i < n; ++i) values += (i ? ",1" : "1");
     values += "]";
-    rows.assign(R"([{"pair":[1,2],"samples":)" + values + R"(,"scores":)" +
-                values + "}]");
+    rows.assign(R"([{"pair":[1,2],"samples":)" + values + R"(,"scores":)" + values + "}]");
     ASSERT_FALSE(parse<json::Reader<>>(rows));
     ASSERT_EQ(rows->value().size(), 1u);
     auto& row = rows->value().front();
@@ -153,17 +149,15 @@ TEST(TypeContainers, DirectNumericArraysPreserveValuesAndErrors) {
       EXPECT_EQ((*doc.values)[i], i % 2 ? 125. : -0.5);
     }
   }
-  for (auto src :
-       {R"({"values":[0,1,2,],"ids":[]})", R"({"values":[1e],"ids":[]})",
-        R"({"values":[],"ids":[1,02]})", R"({"values":[],"ids":[1,2)"}) {
+  for (auto src : {R"({"values":[0,1,2,],"ids":[]})", R"({"values":[1e],"ids":[]})",
+                   R"({"values":[],"ids":[1,02]})", R"({"values":[],"ids":[1,2)"}) {
     Input doc;
     EXPECT_TRUE(hosq::detail::parse_value<json::Reader<>>(doc, src));
   }
 }
 
 TEST(TypeContainers, DefiniteArrayHintsAreBoundedAndDoNotValidateElements) {
-  auto check = []<class R>(std::string definite, std::string oversized,
-                           std::string_view invalid,
+  auto check = []<class R>(std::string definite, std::string oversized, std::string_view invalid,
                            std::string_view indefinite) -> auto {
     struct Wide {
       std::array<char, 16384> bytes;
@@ -189,11 +183,10 @@ TEST(TypeContainers, DefiniteArrayHintsAreBoundedAndDoNotValidateElements) {
       EXPECT_EQ(decoded.value(), (std::vector<std::int32_t>{1}));
     }
   };
-  check.template operator()<cbor::Reader<>>(
-      "\x98\xff", "\x9a\xff\xff\xff\xff\x01", "\x82\x01\xf5", "\x9f\x01\xff");
+  check.template operator()<cbor::Reader<>>("\x98\xff", "\x9a\xff\xff\xff\xff\x01", "\x82\x01\xf5",
+                                            "\x9f\x01\xff");
   check.template operator()<msgpack::Reader<>>(std::string("\xdc\x00\xff", 3),
-                                               "\xdd\xff\xff\xff\xff\x01",
-                                               "\x92\x01\xc3", "");
+                                               "\xdd\xff\xff\xff\xff\x01", "\x92\x01\xc3", "");
 }
 
 TEST(TypeContainers, NestedArrayStrictShapeAndReset) {
@@ -238,31 +231,25 @@ TEST(TypeContainers, JsonStringMappingKeepsInputPairsUnlessReaderChecksKeys) {
                      R"({"messages":{"a":"1","b":"2","\u0061":"3"}})"}) {
     Doc doc;
     ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, input));
-    EXPECT_EQ(doc.messages->entries(),
-              (std::vector<std::pair<std::string, std::string>>{
-                  {"a", "1"}, {"b", "2"}, {"a", "3"}}));
-    EXPECT_EQ(write<json::Writer<>>(doc),
-              R"({"messages":{"a":"1","b":"2","a":"3"}})");
+    EXPECT_EQ(doc.messages->entries(), (std::vector<std::pair<std::string, std::string>>{
+                                           {"a", "1"}, {"b", "2"}, {"a", "3"}}));
+    EXPECT_EQ(write<json::Writer<>>(doc), R"({"messages":{"a":"1","b":"2","a":"3"}})");
     Doc checked;
-    EXPECT_EQ(hosq::detail::parse_value<Checked>(checked, input).code,
-              EC::duplicate_member);
+    EXPECT_EQ(hosq::detail::parse_value<Checked>(checked, input).code, EC::duplicate_member);
   }
   Messages root;
-  ASSERT_FALSE(
-      hosq::detail::parse_value<json::Reader<>>(root, R"({"a":"1","a":"2"})"));
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(root, R"({"a":"1","a":"2"})"));
   EXPECT_EQ(write<json::Writer<>>(root), R"({"a":"1","a":"2"})");
   Doc repeated;
-  EXPECT_EQ(hosq::detail::parse_value<json::Reader<>>(
-                repeated, R"({"messages":{},"messages":{}})")
-                .code,
-            EC::duplicate_member);
+  EXPECT_EQ(
+      hosq::detail::parse_value<json::Reader<>>(repeated, R"({"messages":{},"messages":{}})").code,
+      EC::duplicate_member);
 }
 
 TEST(TypeContainers, RepeatedKeysDoNotSkipValidationOfLaterValues) {
   using Strings = t::Mapping<cursor_test::Text, cursor_test::Text>;
   Strings values;
-  auto err = hosq::detail::parse_value<json::Reader<>>(
-      values, R"({"a":"ok","a":"bad\q"})");
+  auto err = hosq::detail::parse_value<json::Reader<>>(values, R"({"a":"ok","a":"bad\q"})");
   EXPECT_EQ(err.code, EC::invalid_escape);
   EXPECT_EQ(err.path, (ErrorPath{PathSegment::key("a", 1)}));
 }
@@ -297,45 +284,39 @@ TEST(TypeContainers, TomlInlineTablesKeepFormatLevelUniqueness) {
 TEST(TypeContainers, MappingDuplicatesAndPairedMutations) {
   t::Mapping<cursor_test::Text, t::Int<int>> value;
   ASSERT_FALSE(read<json::SimpleReader>(value, R"({"x":1,"\u0078":2})"));
-  EXPECT_EQ(value.value().entries(),
-            (std::vector<std::pair<std::string, int>>{{"x", 1}, {"x", 2}}));
+  EXPECT_EQ(value.value().entries(), (std::vector<std::pair<std::string, int>>{{"x", 1}, {"x", 2}}));
   EXPECT_EQ(write<json::CompactWriter<>>(value), R"({"x":1,"x":2})");
   decltype(value) repeated;
-  ASSERT_FALSE(
-      read<msgpack::Reader<>>(repeated, write<msgpack::Writer<>>(value)));
+  ASSERT_FALSE(read<msgpack::Reader<>>(repeated, write<msgpack::Writer<>>(value)));
   EXPECT_EQ(repeated.value().entries(), value.value().entries());
   value.value().entries().erase(value.value().begin());
   value.value().emplace_back("y", 3);
   std::swap(value.value().entries()[0], value.value().entries()[1]);
   EXPECT_EQ(write<json::CompactWriter<>>(value), R"({"y":3,"x":2})");
   decltype(value) decoded;
-  ASSERT_TRUE(
-      read<msgpack::Reader<>>(decoded, write<msgpack::Writer<>>(value)).is_ok());
+  ASSERT_TRUE(read<msgpack::Reader<>>(decoded, write<msgpack::Writer<>>(value)).is_ok());
   EXPECT_EQ(decoded.value().entries(), value.value().entries());
   t::Mapping<t::Int<int>, t::Int<int>> numeric;
-  ASSERT_FALSE(read<msgpack::Reader<>>(
-      numeric, std::string("\x82\x01\x02\xcc\x01\x03", 6)));
-  EXPECT_EQ(numeric->entries(),
-            (std::vector<std::pair<int, int>>{{1, 2}, {1, 3}}));
+  ASSERT_FALSE(read<msgpack::Reader<>>(numeric, std::string("\x82\x01\x02\xcc\x01\x03", 6)));
+  EXPECT_EQ(numeric->entries(), (std::vector<std::pair<int, int>>{{1, 2}, {1, 3}}));
 }
 
 TEST(TypeContainers, MessagePackKeepsRepeatedComplexKeys) {
   t::Mapping<cursor_test::List<t::Int<int>>, cursor_test::Text> arrays;
-  auto input = std::string("\x82\x91\x01\xa1", 4) + "a" +
-               std::string("\x91\xcc\x01\xa1", 4) + "b";
+  auto input = std::string("\x82\x91\x01\xa1", 4) + "a" + std::string("\x91\xcc\x01\xa1", 4) + "b";
   ASSERT_FALSE(read<msgpack::Reader<>>(arrays, input));
   ASSERT_EQ(arrays->size(), 2u);
   EXPECT_NE(arrays->entries()[0].second, arrays->entries()[1].second);
   t::Mapping<t::Mapping<cursor_test::Text, t::Int<int>>, t::Int<int>> objects;
-  input = std::string("\x82\x82\xa1", 3) + "a" + std::string("\x01\xa1", 2) +
-          "b" + std::string("\x02\x03\x82\xa1", 4) + "b" +
-          std::string("\x02\xa1", 2) + "a" + std::string("\x01\x04", 2);
+  input = std::string("\x82\x82\xa1", 3) + "a" + std::string("\x01\xa1", 2) + "b" +
+          std::string("\x02\x03\x82\xa1", 4) + "b" + std::string("\x02\xa1", 2) + "a" +
+          std::string("\x01\x04", 2);
   ASSERT_FALSE(read<msgpack::Reader<>>(objects, input));
   ASSERT_EQ(objects->size(), 2u);
   EXPECT_NE(objects->entries()[0].second, objects->entries()[1].second);
   t::Mapping<ObjectValue<Child>, t::Int<int>> records;
-  input = std::string("\x82\x81\xa1", 3) + "n" +
-          std::string("\x01\x02\x81\xa1", 4) + "n" + std::string("\x01\x03", 2);
+  input = std::string("\x82\x81\xa1", 3) + "n" + std::string("\x01\x02\x81\xa1", 4) + "n" +
+          std::string("\x01\x03", 2);
   ASSERT_FALSE(read<msgpack::Reader<>>(records, input));
   ASSERT_EQ(records->size(), 2u);
   EXPECT_NE(records->entries()[0].second, records->entries()[1].second);
@@ -365,8 +346,7 @@ void roundtrip(const Document& original) {
   const auto error = read<R>(decoded, encoded);
   ASSERT_TRUE(error.is_ok()) << error.detail;
   EXPECT_EQ(*decoded.value().title, "hello\nworld");
-  EXPECT_EQ(*decoded.value().matrix,
-            (std::vector<std::vector<int>>{{1, 2}, {}, {3}}));
+  EXPECT_EQ(*decoded.value().matrix, (std::vector<std::vector<int>>{{1, 2}, {}, {3}}));
   EXPECT_EQ(*decoded.value().child->n, 7);
   EXPECT_EQ(*decoded.value().note, "note");
   const auto json = write<json::CompactWriter<>>(decoded);
@@ -443,8 +423,7 @@ TEST(TypeContainers, BoolVectorProxiesEncodeAndCompare) {
 }
 
 TEST(TypeContainers, ReaderOnlyNestedElementsCannotDisappearDuringEncoding) {
-  using ReaderOnly =
-      Elem<scan::scalar | decode::integer<int> | store::assign, noop_encoder>;
+  using ReaderOnly = Elem<scan::scalar | decode::integer<int> | store::assign, noop_encoder>;
   cursor_test::List<ReaderOnly> array;
   array.value() = {42};
   Error error;
@@ -466,16 +445,14 @@ TEST(TypeContainers, ReaderOnlyNestedElementsCannotDisappearDuringEncoding) {
 }
 
 TEST(TypeContainers, ValidationFailuresCannotBecomeDefaultValues) {
-  using One = Elem<scan::scalar | decode::integer<int> | validate::match<1> |
-                       store::assign,
-                   encode::value>;
+  using One =
+      Elem<scan::scalar | decode::integer<int> | validate::match<1> | store::assign, encode::value>;
   cursor_test::List<One> array;
   EXPECT_TRUE(read<json::SimpleReader>(array, "[1,1]").is_ok());
   EXPECT_EQ(array.value(), (std::vector<int>{1, 1}));
   EXPECT_EQ(read<json::SimpleReader>(array, "[1,2]").code, EC::invalid_choice);
   t::Mapping<cursor_test::Text, One> map;
-  EXPECT_EQ(read<json::SimpleReader>(map, R"({"x":2})").code,
-            EC::invalid_choice);
+  EXPECT_EQ(read<json::SimpleReader>(map, R"({"x":2})").code, EC::invalid_choice);
 
   struct S {
     hosq::Optional<"x", One> x;
@@ -483,19 +460,15 @@ TEST(TypeContainers, ValidationFailuresCannotBecomeDefaultValues) {
 
   ObjectValue<S> object;
   EXPECT_TRUE(read<json::SimpleReader>(object, "{}").is_ok());
-  EXPECT_EQ(read<json::SimpleReader>(object, R"({"x":2})").code,
-            EC::invalid_choice);
+  EXPECT_EQ(read<json::SimpleReader>(object, R"({"x":2})").code, EC::invalid_choice);
 }
 
 TEST(TypeContainers, MappingStorageSupportsValueEncoderAcrossFormats) {
-  using Custom =
-      Elem<decode::mapping<cursor_test::Text, t::Int64> | store::assign,
-           encode::value>;
+  using Custom = Elem<decode::mapping<cursor_test::Text, t::Int64> | store::assign, encode::value>;
   Custom root;
   ASSERT_TRUE(read<json::SimpleReader>(root, R"({"x":42,"y":43})").is_ok());
   Custom round;
-  ASSERT_TRUE(
-      read<msgpack::Reader<>>(round, write<msgpack::Writer<>>(root)).is_ok());
+  ASSERT_TRUE(read<msgpack::Reader<>>(round, write<msgpack::Writer<>>(root)).is_ok());
   EXPECT_EQ(write<json::CompactWriter<>>(round), R"({"x":42,"y":43})");
 }
 

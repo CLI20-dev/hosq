@@ -18,9 +18,9 @@ template <template <class...> class Template, class... Args>
 inline constexpr bool is_specialization_v<Template<Args...>, Template> = true;
 
 template <class T>
-concept Number = (std::integral<std::remove_cvref_t<T>> &&
-                  !std::same_as<std::remove_cvref_t<T>, bool>) ||
-                 std::floating_point<std::remove_cvref_t<T>>;
+concept Number =
+    (std::integral<std::remove_cvref_t<T>> && !std::same_as<std::remove_cvref_t<T>, bool>) ||
+    std::floating_point<std::remove_cvref_t<T>>;
 
 /// Always-false helper for static_assert inside unreachable `constexpr if`
 /// branches.
@@ -46,8 +46,8 @@ template <class Tuple>
 struct ElemTuple : std::false_type {};
 
 template <class... Ts>
-struct ElemTuple<std::tuple<Ts...>>
-    : std::bool_constant<(sizeof...(Ts) > 0) && (ElemT<Ts> && ...)> {};
+struct ElemTuple<std::tuple<Ts...>> : std::bool_constant<(sizeof...(Ts) > 0) && (ElemT<Ts> && ...)> {
+};
 
 template <class T>
 concept ElemTupleT = ElemTuple<std::remove_cvref_t<T>>::value;
@@ -97,12 +97,10 @@ struct FieldAliases {
 };
 
 template <class T>
-concept PatternEntryT =
-    requires { FieldAliases<std::remove_cvref_t<T>>::matches; };
+concept PatternEntryT = requires { FieldAliases<std::remove_cvref_t<T>>::matches; };
 
 template <class T>
-concept CollectedEntryT =
-    requires { typename std::remove_cvref_t<T>::collected_item; };
+concept CollectedEntryT = requires { typename std::remove_cvref_t<T>::collected_item; };
 
 template <class T>
 inline constexpr bool has_field_aliases_v =
@@ -112,19 +110,16 @@ template <class Tuple>
 struct TupleHasAliases : std::false_type {};
 
 template <class... Ts>
-struct TupleHasAliases<std::tuple<Ts...>>
-    : std::bool_constant<(has_field_aliases_v<Ts> || ...)> {};
+struct TupleHasAliases<std::tuple<Ts...>> : std::bool_constant<(has_field_aliases_v<Ts> || ...)> {};
 
 template <class Tuple>
-inline constexpr bool tuple_has_aliases_v =
-    TupleHasAliases<std::remove_cvref_t<Tuple>>::value;
+inline constexpr bool tuple_has_aliases_v = TupleHasAliases<std::remove_cvref_t<Tuple>>::value;
 
 template <class... Ts>
 struct EntryTuple<std::tuple<Ts...>>
     : std::bool_constant<(sizeof...(Ts) > 0) && (EntryT<Ts> && ...) &&
                          (!CollectedEntryT<Ts> && ...) &&
-                         (!IsOptionalField<std::remove_cvref_t<Ts>>::value &&
-                          ...)> {};
+                         (!IsOptionalField<std::remove_cvref_t<Ts>>::value && ...)> {};
 
 template <class T>
 concept EntryTupleT = EntryTuple<std::remove_cvref_t<T>>::value;
@@ -141,13 +136,11 @@ struct NamedEntryTuple : std::false_type {};
 template <class... Fields>
 struct NamedEntryTuple<std::tuple<Fields...>>
     : std::bool_constant<sizeof...(Fields) != 0 &&
-                         ((ConstKeyEntryT<Fields> || PatternEntryT<Fields>) &&
-                          ...)> {};
+                         ((ConstKeyEntryT<Fields> || PatternEntryT<Fields>) && ...)> {};
 
 template <class T>
 concept AsNamedEntryTupleT = requires(T& t) {
-  requires NamedEntryTuple<
-      std::remove_cvref_t<decltype(hosq::detail::as_tuple(t))>>::value;
+  requires NamedEntryTuple<std::remove_cvref_t<decltype(hosq::detail::as_tuple(t))>>::value;
 };
 
 template <class T>
@@ -183,8 +176,7 @@ concept MatchResultT = IsMatchResult<std::remove_cvref_t<T>>::value;
 // Ordinary decoding must not discard a candidate-selection result.
 template <class E>
 concept RequiredElemT =
-    ElemT<E> &&
-    std::same_as<typename std::remove_cvref_t<E>::decoder_terminal, void>;
+    ElemT<E> && std::same_as<typename std::remove_cvref_t<E>::decoder_terminal, void>;
 
 template <class Entry>
 consteval auto required_entry_decoder() -> bool {
@@ -192,8 +184,7 @@ consteval auto required_entry_decoder() -> bool {
   if constexpr (ConstKeyEntryT<E>)
     return RequiredElemT<typename E::value_type>;
   else
-    return RequiredElemT<typename E::key_type> &&
-           RequiredElemT<typename E::value_type>;
+    return RequiredElemT<typename E::key_type> && RequiredElemT<typename E::value_type>;
 }
 
 template <class T>
@@ -232,7 +223,6 @@ struct GetAdditionalProperty<T, std::void_t<typename T::additional_property>> {
 };
 
 template <class T>
-using get_additional_property_t =
-    typename GetAdditionalProperty<std::remove_cvref_t<T>>::type;
+using get_additional_property_t = typename GetAdditionalProperty<std::remove_cvref_t<T>>::type;
 
 }  // namespace hosq::detail

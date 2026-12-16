@@ -1,4 +1,4 @@
 BasedOnStyle: Google
-ColumnLimit: 81
+ColumnLimit: 101
 WrapNamespaceBodyWithEmptyLines: Always
 SeparateDefinitionBlocks: Always

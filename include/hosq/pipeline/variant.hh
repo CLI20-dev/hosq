@@ -21,8 +21,7 @@
 namespace hosq::decode::detail {
 
 template <class... Candidates>
-  requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::SchemaCodecT<Candidates> && ...))
+  requires(sizeof...(Candidates) > 0 && (::hosq::detail::SchemaCodecT<Candidates> && ...))
 struct VariantImpl;
 
 }  // namespace hosq::decode::detail
@@ -32,8 +31,7 @@ namespace hosq::decode {
 /// Try candidate Elem or aggregate schemas in declaration order and return a
 /// std::variant holding the first matching candidate's decoded value.
 template <class... Candidates>
-  requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::SchemaCodecT<Candidates> && ...))
+  requires(sizeof...(Candidates) > 0 && (::hosq::detail::SchemaCodecT<Candidates> && ...))
 inline constexpr auto variant = step<detail::VariantImpl<Candidates...>>;
 
 }  // namespace hosq::decode
@@ -41,8 +39,7 @@ inline constexpr auto variant = step<detail::VariantImpl<Candidates...>>;
 namespace hosq::encode::detail {
 
 template <class... Candidates>
-  requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::SchemaCodecT<Candidates> && ...))
+  requires(sizeof...(Candidates) > 0 && (::hosq::detail::SchemaCodecT<Candidates> && ...))
 struct VariantEncodeImpl;
 
 }  // namespace hosq::encode::detail
@@ -52,8 +49,7 @@ namespace hosq::encode {
 /// Encode the active alternative of a std::variant using its matching
 /// candidate's encoder pipeline.
 template <class... Candidates>
-  requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::SchemaCodecT<Candidates> && ...))
+  requires(sizeof...(Candidates) > 0 && (::hosq::detail::SchemaCodecT<Candidates> && ...))
 inline constexpr auto variant = step<detail::VariantEncodeImpl<Candidates...>>;
 
 }  // namespace hosq::encode
@@ -81,13 +77,12 @@ constexpr auto is_variant_syntax_error(ErrorCode code) noexcept -> bool {
 }
 
 template <class... Candidates>
-  requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::SchemaCodecT<Candidates> && ...))
+  requires(sizeof...(Candidates) > 0 && (::hosq::detail::SchemaCodecT<Candidates> && ...))
 struct VariantImpl {
   using storage_independent_step = VariantImpl;
   using typed_producer = VariantImpl;
-  using storage_type = std::variant<
-      typename ::hosq::detail::schema_codec_t<Candidates>::storage_type...>;
+  using storage_type =
+      std::variant<typename ::hosq::detail::schema_codec_t<Candidates>::storage_type...>;
 
   template <class Context>
     requires(!std::is_const_v<Context>)
@@ -98,12 +93,10 @@ struct VariantImpl {
 
     if (::hosq::detail::reader_error(reader, state)) return {};
     const auto initial_token = reader.current_token(state);
-    if (initial_token.type == TokenType::End ||
-        initial_token.type == TokenType::Error) {
+    if (initial_token.type == TokenType::End || initial_token.type == TokenType::Error) {
       ::hosq::detail::report_reader_error(
           reader, state,
-          ::hosq::detail::ErrorInfo{ErrorCode::unexpected_eof,
-                                    initial_token.offset,
+          ::hosq::detail::ErrorInfo{ErrorCode::unexpected_eof, initial_token.offset,
                                     "expected value for variant"});
       return {};
     }
@@ -116,8 +109,8 @@ struct VariantImpl {
     auto try_one = [&]<std::size_t I, class RawCandidate>() -> bool {
       using ElemType = ::hosq::detail::schema_codec_t<RawCandidate>;
       ElemType elem{};
-      DecodeContext<typename ElemType::storage_type, Reader, TryPhase::first>
-          sub_ctx{elem.storage(), reader, state};
+      DecodeContext<typename ElemType::storage_type, Reader, TryPhase::first> sub_ctx{elem.storage(),
+                                                                                      reader, state};
       if (::hosq::detail::reader_error(reader, state)) return false;
       using Terminal = decltype(elem.decode(sub_ctx));
       bool accepted = true;
@@ -146,8 +139,7 @@ struct VariantImpl {
                       { reader.current_token(state) } -> std::same_as<Token&>;
                     }) {
         auto& tok = reader.current_token(state);
-        if (tok.offset != initial_token.offset ||
-            tok.type != initial_token.type ||
+        if (tok.offset != initial_token.offset || tok.type != initial_token.type ||
             tok.context != initial_token.context) {
           tok = initial_token;
         }
@@ -170,8 +162,7 @@ struct VariantImpl {
     } else {
       ::hosq::detail::report_reader_error(
           reader, state,
-          ::hosq::detail::ErrorInfo{ErrorCode::candidate_rejected,
-                                    initial_token.offset,
+          ::hosq::detail::ErrorInfo{ErrorCode::candidate_rejected, initial_token.offset,
                                     "no variant candidate matched input value"});
     }
     return {};
@@ -183,8 +174,7 @@ struct VariantImpl {
 namespace hosq::encode::detail {
 
 template <class... Candidates>
-  requires(sizeof...(Candidates) > 0 &&
-           (::hosq::detail::SchemaCodecT<Candidates> && ...))
+  requires(sizeof...(Candidates) > 0 && (::hosq::detail::SchemaCodecT<Candidates> && ...))
 struct VariantEncodeImpl {
   using variant_encoder = VariantEncodeImpl;
 
@@ -198,11 +188,11 @@ struct VariantEncodeImpl {
     }
     const std::size_t active = value.index();
     [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
-      (void)((active == I ? (::hosq::detail::encode_container_element<
-                                 ::hosq::detail::schema_codec_t<Candidates>>(
-                                 std::get<I>(value), writer),
-                             true)
-                          : false) ||
+      (void)((active == I
+                  ? (::hosq::detail::encode_container_element<
+                         ::hosq::detail::schema_codec_t<Candidates>>(std::get<I>(value), writer),
+                     true)
+                  : false) ||
              ...);
     }(std::index_sequence_for<Candidates...>{});
   }

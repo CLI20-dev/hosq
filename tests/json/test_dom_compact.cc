@@ -19,10 +19,8 @@ TEST(JsonDomCompact, DirectAndBorrowedStorage) {
     std::string input =
         R"({"a":[-0.0000000000000000,1.2345678901234567,18446744073709551615],"b":"a\nb","c":""})";
     Dom doc;
-    ASSERT_FALSE(
-        borrow
-            ? hosq::detail::parse_value<Reader>(doc, input.data(), input.size())
-            : hosq::detail::parse_value<Reader>(doc, std::string_view(input)));
+    ASSERT_FALSE(borrow ? hosq::detail::parse_value<Reader>(doc, input.data(), input.size())
+                        : hosq::detail::parse_value<Reader>(doc, std::string_view(input)));
     auto copy = doc;
     auto moved = std::move(doc);
     moved.compact();
@@ -43,8 +41,7 @@ TEST(JsonDomCompact, DirectAndBorrowedStorage) {
 
 TEST(JsonDomCompact, EditsAndDetachedNodes) {
   Dom doc;
-  const std::string_view input =
-      R"({"x":[{"k":"gone"}],"y":["keep","drop"],"z":["wipe"]})";
+  const std::string_view input = R"({"x":[{"k":"gone"}],"y":["keep","drop"],"z":["wipe"]})";
   for (int pass = 0; pass < 2; ++pass) {
     ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, input));
     if (pass) doc.compact();
@@ -104,8 +101,7 @@ TEST(JsonDomCompact, ResetEndsBorrowAndKeepsGrownNodes) {
   std::string input = R"({"items":[0)";
   for (int i = 0; i < 80; ++i) input += ",1";
   input += R"(],"k":"a\nb"})";
-  ASSERT_FALSE(
-      hosq::detail::parse_value<Reader>(doc, input.data(), input.size()));
+  ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, input.data(), input.size()));
   const auto* nodes = Access::nodes(doc.view()).data();
   const auto capacity = doc.node_capacity();
   EXPECT_GT(capacity, 16u);
@@ -115,8 +111,7 @@ TEST(JsonDomCompact, ResetEndsBorrowAndKeepsGrownNodes) {
   EXPECT_FALSE(Access::storage(doc).wire.restore);
   ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, R"({"key":"a\tb"})"));
   EXPECT_EQ(doc.view()["key"], "a\tb");
-  if constexpr (detail::use_fast_paths)
-    EXPECT_EQ(Access::nodes(doc.view()).data(), nodes);
+  if constexpr (detail::use_fast_paths) EXPECT_EQ(Access::nodes(doc.view()).data(), nodes);
   const auto* owned_nodes = Access::nodes(doc.view()).data();
   doc.reset();
   std::string next = R"(["a\nb",3])";
@@ -136,10 +131,8 @@ TEST(JsonDomCompact, ResetOptsOutOfPreservingThePreviousValue) {
     ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, R"({"old":1})"));
     for (std::string bad : {R"({"a":0,"\u0061":2})", R"({"x":[1,]})"}) {
       auto decode = [&]() -> Error {
-        return borrow ? hosq::detail::parse_value<Strict>(doc, bad.data(),
-                                                          bad.size())
-                      : hosq::detail::parse_value<Strict>(doc,
-                                                          std::string_view(bad));
+        return borrow ? hosq::detail::parse_value<Strict>(doc, bad.data(), bad.size())
+                      : hosq::detail::parse_value<Strict>(doc, std::string_view(bad));
       };
       const auto before = decode();
       ASSERT_TRUE(before);

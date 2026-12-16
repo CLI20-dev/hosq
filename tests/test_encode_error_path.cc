@@ -31,9 +31,9 @@ auto failure(const S& schema) -> Error {
 template <class W>
 class EncodePath : public testing::Test {};
 
-using Writers = testing::Types<json::CompactWriter<>, bson::Writer<>,
-                               msgpack::Writer<>, toml::Writer<>, cbor::Writer<>,
-                               flexbuffers::Writer<>, yaml::Writer<>>;
+using Writers =
+    testing::Types<json::CompactWriter<>, bson::Writer<>, msgpack::Writer<>, toml::Writer<>,
+                   cbor::Writer<>, flexbuffers::Writer<>, yaml::Writer<>>;
 TYPED_TEST_SUITE(EncodePath, Writers);
 
 TYPED_TEST(EncodePath, DumpWritesTheSameDocumentFromSchemaDomAndView) {
@@ -43,8 +43,7 @@ TYPED_TEST(EncodePath, DumpWritesTheSameDocumentFromSchemaDomAndView) {
 
   *record.name = "Ada";
   Dom dom;
-  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(
-      dom, R"({"record":{"name":"Ada"}})"));
+  ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(dom, R"({"record":{"name":"Ada"}})"));
 
   const auto view = dom.view()["record"];
   std::string typed, owned, subtree;
@@ -58,23 +57,19 @@ TYPED_TEST(EncodePath, DumpWritesTheSameDocumentFromSchemaDomAndView) {
 
 TYPED_TEST(EncodePath, NestedFieldsIndicesAndOwnedTextKeys) {
   struct Record {
-    hosq::Field<"groups", t::Mapping<cursor_test::Text,
-                                     cursor_test::List<cursor_test::Text>>>
+    hosq::Field<"groups", t::Mapping<cursor_test::Text, cursor_test::List<cursor_test::Text>>>
         groups;
   } record;
 
   auto& groups = *record.groups;
   groups.emplace_back("first", std::vector<std::string>{});
-  groups.emplace_back(
-      "private\n\"key",
-      std::vector<std::string>{"prefix secret", "value secret\xff"});
+  groups.emplace_back("private\n\"key",
+                      std::vector<std::string>{"prefix secret", "value secret\xff"});
   const auto error = failure<TypeParam>(record);
   groups.clear();
   EXPECT_EQ(error.code, ErrorCode::invalid_utf8);
-  EXPECT_EQ(error.path, (ErrorPath{P::field("groups"),
-                                   P::key("private\n\"key", 1), P::element(1)}));
-  EXPECT_EQ(format_encode_error(error),
-            R"($["groups"][key 1][1]: invalid UTF-8)");
+  EXPECT_EQ(error.path, (ErrorPath{P::field("groups"), P::key("private\n\"key", 1), P::element(1)}));
+  EXPECT_EQ(format_encode_error(error), R"($["groups"][key 1][1]: invalid UTF-8)");
   EXPECT_EQ(format_encode_error(error, MappingKeyDisplay::name),
             R"($["groups"]["private\x0a\"key"][1]: invalid UTF-8)");
 }
@@ -100,8 +95,7 @@ TEST(EncodePath, TomlStillRejectsRepeatedMappingKeys) {
 TYPED_TEST(EncodePath, DynamicEntriesTuplesAndStickyFirstFailure) {
   struct Pair {
     t::Bool first;
-    Elem<decode::optional<cursor_test::Text> | store::assign, encode::value>
-        second;
+    Elem<decode::optional<cursor_test::Text> | store::assign, encode::value> second;
   };
 
   struct Record {
@@ -112,8 +106,7 @@ TYPED_TEST(EncodePath, DynamicEntriesTuplesAndStickyFirstFailure) {
   hosq::key(record.entry) = "";
   std::string output;
   TypeParam writer(output);
-  EXPECT_FALSE(
-      hosq::detail::Encoder<TypeParam>::encode_to_writer(record, writer));
+  EXPECT_FALSE(hosq::detail::Encoder<TypeParam>::encode_to_writer(record, writer));
   const auto original = writer.error();
   EXPECT_EQ(original.code, ErrorCode::invalid_object_state);
   EXPECT_EQ(original.path, (ErrorPath{P::key("", 1), P::element(1)}));
@@ -143,17 +136,13 @@ TYPED_TEST(EncodePath, NativeContainersShareTheTypedTraversalLocations) {
 }
 
 struct MaskKey {
-  auto operator()(std::string_view) const -> std::string_view {
-    return "public";
-  }
+  auto operator()(std::string_view) const -> std::string_view { return "public"; }
 };
 
-using MaskedKey =
-    Elem<cursor_test::Text::decoder_type{}, step<MaskKey> | encode::value>;
+using MaskedKey = Elem<cursor_test::Text::decoder_type{}, step<MaskKey> | encode::value>;
 
 TYPED_TEST(EncodePath, CustomKeyEncoderDoesNotExposeItsInput) {
-  t::Mapping<MaskedKey, Elem<decode::optional<cursor_test::Text> | store::assign,
-                             encode::value>>
+  t::Mapping<MaskedKey, Elem<decode::optional<cursor_test::Text> | store::assign, encode::value>>
       mapping;
   mapping->emplace_back("private source", std::nullopt);
   EXPECT_EQ(failure<TypeParam>(mapping).path, (ErrorPath{P::key_at(0)}));
@@ -188,22 +177,20 @@ TEST(EncodeErrorPath, DomReplayComposesWithSchemaTraversal) {
   } wrapper;
 
   DomElem captured;
-  ASSERT_TRUE(hosq::detail::decode_into<json::FastReader<>>(
-                  captured, R"({"a":[0,{"secret":"unused"}]})")
-                  .is_ok());
+  ASSERT_TRUE(
+      hosq::detail::decode_into<json::FastReader<>>(captured, R"({"a":[0,{"secret":"unused"}]})")
+          .is_ok());
   *wrapper.payload = std::move(captured.value());
   auto error = failure<json::CompactWriter<3>>(wrapper);
   EXPECT_EQ(error.code, ErrorCode::depth_limit_exceeded);
-  EXPECT_EQ(error.path,
-            (ErrorPath{P::field("payload"), P::key("a"), P::element(1)}));
+  EXPECT_EQ(error.path, (ErrorPath{P::field("payload"), P::key("a"), P::element(1)}));
 }
 
 TEST(EncodeErrorPath, FormattingOmitsFreeFormDetailAndEscapesArbitraryBytes) {
   Error error{.code = ErrorCode::write_failed,
               .offset = 123,
               .detail = "secret\r\ndetail",
-              .path = {P::field(std::string_view{"x\\\0\x7f", 4}),
-                       P::key("\xff\xe2\x80\xa8")}};
+              .path = {P::field(std::string_view{"x\\\0\x7f", 4}), P::key("\xff\xe2\x80\xa8")}};
   EXPECT_EQ(format_encode_error(error, MappingKeyDisplay::name),
             R"($["x\\\x00\x7f"]["\xff\xe2\x80\xa8"]: write failed)");
 }

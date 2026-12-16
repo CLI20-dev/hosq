@@ -21,7 +21,7 @@
 #include "hosq/detail/conversion/utf8.hh"
 #include "hosq/detail/type_traits.hh"
 #include "hosq/error.hh"
-#include "hosq/format/detail/map_reader_option.hh"
+#include "hosq/format/detail/option.hh"
 #include "hosq/pipeline/decode.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/scalar_codec.hh"
@@ -36,7 +36,11 @@
 
 namespace hosq::cli {
 
-using ReaderOptions = ::hosq::detail::option::TextOptions;
+struct ReaderOptions {
+  std::size_t max_depth = 64;
+  bool check_utf8 = true;
+};
+
 using ParseOption = ::hosq::detail::option::ReaderSettings<ReaderOptions>;
 
 namespace detail {
@@ -72,11 +76,9 @@ template <class Entry, char ShortChar = '\0', bool IsPositional = false,
 struct Field : Entry {
   static constexpr char cli_short_name =
       ShortChar != '\0' ? ShortChar : detail::field_short_name<Entry>();
-  static constexpr bool cli_is_positional =
-      IsPositional || detail::field_is_positional<Entry>();
+  static constexpr bool cli_is_positional = IsPositional || detail::field_is_positional<Entry>();
   static constexpr std::string_view cli_description =
-      Description.view().empty() ? detail::field_description<Entry>()
-                                 : Description.view();
+      Description.view().empty() ? detail::field_description<Entry>() : Description.view();
   using Entry::Entry;
   using Entry::operator=;
 };
@@ -97,8 +99,7 @@ inline auto from_argv(int argc, const char* const* argv) -> std::string;
 
 /// Generate a human-readable --help summary directly from a schema struct.
 template <class Schema>
-auto help(std::string_view program, std::string_view summary = "")
-    -> std::string;
+auto help(std::string_view program, std::string_view summary = "") -> std::string;
 
 /// Command-line reader implementing ReaderConcept with input_type =
 /// std::string_view. Passing Schema enables compile-time bool flag detection,
@@ -108,15 +109,13 @@ auto help(std::string_view program, std::string_view summary = "")
 template <class Schema = void, auto Config = ReaderOptions{}>
 class BasicReader : public ReaderBase<BasicReader<Schema, Config>> {
  public:
-  static constexpr auto options =
-      ::hosq::detail::option::resolve_options<ReaderOptions, Config>();
+  static constexpr auto options = ::hosq::detail::option::resolve_options<ReaderOptions, Config>();
 
  private:
   static constexpr auto MaxDepth = options.max_depth;
   using C = ::hosq::detail::NativeContext;
   using Traits = detail::SchemaTraits<Schema>;
-  using Scalar =
-      std::variant<std::monostate, std::int64_t, std::uint64_t, double, bool>;
+  using Scalar = std::variant<std::monostate, std::int64_t, std::uint64_t, double, bool>;
 
   struct Event {
     Token token{.offset = 0, .length = 0, .type = TokenType::End, .context = 0};
@@ -192,16 +191,14 @@ class BasicReader : public ReaderBase<BasicReader<Schema, Config>> {
 
   auto read_semantic(const state_type& s, std::nullptr_t&) const -> bool;
 
-  auto read_string_source(const state_type& s, std::string_view& output) const
-      -> bool;
+  auto read_string_source(const state_type& s, std::string_view& output) const -> bool;
 
   auto read_string(const state_type& s, std::string& output) const -> bool;
 
   auto next_token_impl(state_type& s) const -> bool;
 
  private:
-  static void report_error_info(const state_type& s,
-                                ::hosq::detail::ErrorInfo error);
+  static void report_error_info(const state_type& s, ::hosq::detail::ErrorInfo error);
 
   static auto fail(state_type& s, ErrorCode code, std::string_view why) -> bool;
 
@@ -209,8 +206,7 @@ class BasicReader : public ReaderBase<BasicReader<Schema, Config>> {
   static auto current_string(const state_type& s) noexcept -> std::string_view;
 
  private:
-  static auto find_by_key(std::string_view key) noexcept
-      -> const detail::FieldMeta*;
+  static auto find_by_key(std::string_view key) noexcept -> const detail::FieldMeta*;
 
   static auto find_by_short(char c) noexcept -> const detail::FieldMeta*;
 
@@ -218,16 +214,13 @@ class BasicReader : public ReaderBase<BasicReader<Schema, Config>> {
 
   static auto looks_negative_number(std::string_view sv) noexcept -> bool;
 
-  static auto tokenize(std::string_view in, std::vector<ArgTok>& out,
-                       state_type& s) -> bool;
+  static auto tokenize(std::string_view in, std::vector<ArgTok>& out, state_type& s) -> bool;
 
-  static auto assign_path(TreeNode& root, std::string_view key_path,
-                          std::string_view value, std::size_t offset,
-                          detail::ValueKind kind, detail::ValueKind elem_kind,
+  static auto assign_path(TreeNode& root, std::string_view key_path, std::string_view value,
+                          std::size_t offset, detail::ValueKind kind, detail::ValueKind elem_kind,
                           state_type& s) -> bool;
 
-  static void emit_pool_str(state_type& s, std::size_t offset,
-                            std::string_view sv);
+  static void emit_pool_str(state_type& s, std::size_t offset, std::string_view sv);
 
   static void emit_scalar(const TreeNode& node, state_type& s);
 
@@ -284,8 +277,7 @@ struct DecodeBoolean<cli::BasicReader<Schema, N>> {
 template <class Schema, auto N>
 struct DecodeStringView<cli::BasicReader<Schema, N>> {
   template <class Context>
-  auto operator()(const ScalarView&, const Context& ctx) const
-      -> std::string_view;
+  auto operator()(const ScalarView&, const Context& ctx) const -> std::string_view;
 };
 
 }  // namespace ext
@@ -303,14 +295,12 @@ namespace hosq::detail {
 template <class Schema, auto N>
 struct ReaderErrorAccess<cli::BasicReader<Schema, N>> {
   template <class State>
-  static auto get(const cli::BasicReader<Schema, N>&, const State& state)
-      -> ErrorState {
+  static auto get(const cli::BasicReader<Schema, N>&, const State& state) -> ErrorState {
     return {state.failure.code};
   }
 
   template <class State>
-  static void report(const cli::BasicReader<Schema, N>&, const State& state,
-                     ErrorInfo error) {
+  static void report(const cli::BasicReader<Schema, N>&, const State& state, ErrorInfo error) {
     if (state.failure.is_ok()) state.failure = error;
   }
 };
@@ -320,8 +310,7 @@ struct ReaderErrorAccess<cli::BasicReader<Schema, N>> {
 namespace hosq::cli {
 
 template <class Schema, auto Config>
-auto BasicReader<Schema, Config>::current_token(const state_type& s) const
-    -> const Token& {
+auto BasicReader<Schema, Config>::current_token(const state_type& s) const -> const Token& {
   return s.token;
 }
 
@@ -331,14 +320,12 @@ auto BasicReader<Schema, Config>::input(const state_type& s) const -> BytesView 
 }
 
 template <class Schema, auto Config>
-void BasicReader<Schema, Config>::report_error(const state_type& s,
-                                               Error e) const {
+void BasicReader<Schema, Config>::report_error(const state_type& s, Error e) const {
   if (s.failure.is_ok()) s.failure = e;
 }
 
 template <class Schema, auto Config>
-void BasicReader<Schema, Config>::clear_error(
-    const state_type& s) const noexcept {
+void BasicReader<Schema, Config>::clear_error(const state_type& s) const noexcept {
   s.failure = ::hosq::detail::ErrorInfo::ok();
 }
 
@@ -348,19 +335,16 @@ auto BasicReader<Schema, Config>::error(const state_type& s) const -> Error {
 }
 
 template <class Schema, auto Config>
-auto BasicReader<Schema, Config>::read_semantic(const state_type& s,
-                                                SemanticNumber& output) const
+auto BasicReader<Schema, Config>::read_semantic(const state_type& s, SemanticNumber& output) const
     -> bool {
   if (s.failure) return false;
   bool numeric = false;
   if (s.token.type == TokenType::Scalar &&
-      s.token.context ==
-          static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
+      s.token.context == static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
     std::visit(
         [&](auto value) -> auto {
           using V = decltype(value);
-          if constexpr (std::same_as<V, std::int64_t> ||
-                        std::same_as<V, std::uint64_t> ||
+          if constexpr (std::same_as<V, std::int64_t> || std::same_as<V, std::uint64_t> ||
                         std::same_as<V, double>) {
             output.value = value;
             output.negative_integer = false;
@@ -370,50 +354,42 @@ auto BasicReader<Schema, Config>::read_semantic(const state_type& s,
         s.scalar);
   }
   if (!numeric)
-    report_error_info(s, {ErrorCode::type_mismatch, s.token.offset,
-                          "expected numeric scalar"});
+    report_error_info(s, {ErrorCode::type_mismatch, s.token.offset, "expected numeric scalar"});
   return numeric;
 }
 
 template <class Schema, auto Config>
-auto BasicReader<Schema, Config>::read_semantic(const state_type& s,
-                                                bool& output) const -> bool {
+auto BasicReader<Schema, Config>::read_semantic(const state_type& s, bool& output) const -> bool {
   if (s.failure) return false;
   if (s.token.type == TokenType::Scalar &&
-      s.token.context ==
-          static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean)) {
+      s.token.context == static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean)) {
     if (const auto* value = std::get_if<bool>(&s.scalar)) {
       output = *value;
       return true;
     }
   }
-  report_error_info(
-      s, {ErrorCode::type_mismatch, s.token.offset, "expected boolean scalar"});
+  report_error_info(s, {ErrorCode::type_mismatch, s.token.offset, "expected boolean scalar"});
   return false;
 }
 
 template <class Schema, auto Config>
-auto BasicReader<Schema, Config>::read_semantic(const state_type& s,
-                                                std::nullptr_t&) const -> bool {
+auto BasicReader<Schema, Config>::read_semantic(const state_type& s, std::nullptr_t&) const -> bool {
   if (s.failure) return false;
   if (s.token.type == TokenType::Scalar &&
-      s.token.context ==
-          static_cast<std::uint8_t>(::hosq::detail::NativeContext::null))
+      s.token.context == static_cast<std::uint8_t>(::hosq::detail::NativeContext::null))
     return true;
-  report_error_info(s,
-                    {ErrorCode::type_mismatch, s.token.offset, "expected null"});
+  report_error_info(s, {ErrorCode::type_mismatch, s.token.offset, "expected null"});
   return false;
 }
 
 template <class Schema, auto Config>
-void BasicReader<Schema, Config>::report_error_info(
-    const state_type& s, ::hosq::detail::ErrorInfo error) {
+void BasicReader<Schema, Config>::report_error_info(const state_type& s,
+                                                    ::hosq::detail::ErrorInfo error) {
   if (s.failure.is_ok()) s.failure = error;
 }
 
 template <class Schema, auto Config>
-auto BasicReader<Schema, Config>::fail(state_type& s, ErrorCode code,
-                                       std::string_view why) -> bool {
+auto BasicReader<Schema, Config>::fail(state_type& s, ErrorCode code, std::string_view why) -> bool {
   if (s.failure.is_ok()) s.failure = ::hosq::detail::ErrorInfo{code, s.pos, why};
   s.token = {s.pos, 0, TokenType::Error, 0};
   return false;
@@ -425,35 +401,29 @@ namespace hosq::ext {
 
 template <class Schema, auto N>
 template <class T, class Context>
-auto DecodeNumber<cli::BasicReader<Schema, N>>::operator()(
-    const ScalarView&, const Context& ctx) const -> T {
+auto DecodeNumber<cli::BasicReader<Schema, N>>::operator()(const ScalarView&,
+                                                           const Context& ctx) const -> T {
   auto& s = ctx.reader_state();
   T out{};
   bool numeric = false;
   bool fits = false;
-  if (s.token.context ==
-      static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
+  if (s.token.context == static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
     std::visit(
         [&](auto v) -> auto {
           using V = decltype(v);
-          if constexpr (std::same_as<V, std::int64_t> ||
-                        std::same_as<V, std::uint64_t> ||
+          if constexpr (std::same_as<V, std::int64_t> || std::same_as<V, std::uint64_t> ||
                         std::same_as<V, double>) {
             numeric = true;
             if constexpr (std::integral<T> && std::integral<V>) {
               fits = std::in_range<T>(v);
             } else if constexpr (std::integral<T>) {
-              const double upper =
-                  std::ldexp(1.0, std::numeric_limits<T>::digits);
+              const double upper = std::ldexp(1.0, std::numeric_limits<T>::digits);
               const double lower = std::is_signed_v<T> ? -upper : 0.0;
-              fits = std::isfinite(v) && std::trunc(v) == v && v >= lower &&
-                     v < upper;
+              fits = std::isfinite(v) && std::trunc(v) == v && v >= lower && v < upper;
             } else {
-              fits =
-                  !std::isfinite(static_cast<double>(v)) ||
-                  (static_cast<long double>(v) >=
-                       -std::numeric_limits<T>::max() &&
-                   static_cast<long double>(v) <= std::numeric_limits<T>::max());
+              fits = !std::isfinite(static_cast<double>(v)) ||
+                     (static_cast<long double>(v) >= -std::numeric_limits<T>::max() &&
+                      static_cast<long double>(v) <= std::numeric_limits<T>::max());
             }
             if (fits) out = static_cast<T>(v);
           }
@@ -463,22 +433,20 @@ auto DecodeNumber<cli::BasicReader<Schema, N>>::operator()(
   if (!numeric || !fits)
     ::hosq::detail::report_reader_error(
         ctx.reader(), s,
-        {numeric ? ErrorCode::out_of_range : ErrorCode::type_mismatch,
-         s.token.offset, "expected representable number"});
+        {numeric ? ErrorCode::out_of_range : ErrorCode::type_mismatch, s.token.offset,
+         "expected representable number"});
   return out;
 }
 
 template <class Schema, auto N>
 template <class Context>
-auto DecodeBoolean<cli::BasicReader<Schema, N>>::operator()(
-    const ScalarView&, const Context& ctx) const -> bool {
+auto DecodeBoolean<cli::BasicReader<Schema, N>>::operator()(const ScalarView&,
+                                                            const Context& ctx) const -> bool {
   auto& s = ctx.reader_state();
-  if (s.token.context ==
-      static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean))
+  if (s.token.context == static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean))
     return std::get<bool>(s.scalar);
   ::hosq::detail::report_reader_error(
-      ctx.reader(), s,
-      {ErrorCode::type_mismatch, s.token.offset, "expected boolean"});
+      ctx.reader(), s, {ErrorCode::type_mismatch, s.token.offset, "expected boolean"});
   return false;
 }
 
@@ -525,8 +493,7 @@ struct SchemaTraits<Schema> {
   static constexpr auto make_fields();
 
   static constexpr std::size_t count =
-      std::tuple_size_v<decltype(::hosq::detail::as_tuple(
-          std::declval<Schema&>()))>;
+      std::tuple_size_v<decltype(::hosq::detail::as_tuple(std::declval<Schema&>()))>;
   static constexpr auto fields = make_fields();
 };
 
@@ -535,8 +502,7 @@ constexpr auto classify_storage() noexcept -> ValueKind {
   using T = typename UnwrapOptional<std::remove_cvref_t<Storage>>::type;
   if constexpr (std::same_as<T, bool>) {
     return ValueKind::Bool;
-  } else if constexpr (std::same_as<T, std::string> ||
-                       std::same_as<T, std::string_view>) {
+  } else if constexpr (std::same_as<T, std::string> || std::same_as<T, std::string_view>) {
     return ValueKind::String;
   } else if constexpr (std::integral<T> || std::floating_point<T>) {
     return ValueKind::Number;
@@ -642,8 +608,7 @@ inline auto from_argv(int argc, const char* const* argv) -> std::string {
     const std::string_view arg = argv[i] ? std::string_view(argv[i]) : "";
     bool needs_quote = arg.empty();
     for (char c : arg) {
-      if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '"' ||
-          c == '\'' || c == '\\') {
+      if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '"' || c == '\'' || c == '\\') {
         needs_quote = true;
         break;
       }
@@ -717,8 +682,8 @@ auto help(std::string_view program, std::string_view summary) -> std::string {
 }
 
 template <class Schema, auto Config>
-inline auto BasicReader<Schema, Config>::TreeNode::get_or_add_member(
-    std::string_view key, std::size_t off) -> TreeNode& {
+inline auto BasicReader<Schema, Config>::TreeNode::get_or_add_member(std::string_view key,
+                                                                     std::size_t off) -> TreeNode& {
   for (auto& [k, v] : members) {
     if (k == key) return v;
   }
@@ -729,8 +694,7 @@ inline auto BasicReader<Schema, Config>::TreeNode::get_or_add_member(
 }
 
 template <class Schema, auto Config>
-inline auto BasicReader<Schema, Config>::state_type::checkpoint() const
-    -> Checkpoint {
+inline auto BasicReader<Schema, Config>::state_type::checkpoint() const -> Checkpoint {
   return {cursor, current, token, scalar};
 }
 
@@ -743,16 +707,13 @@ inline void BasicReader<Schema, Config>::state_type::rollback(Checkpoint c) {
 }
 
 template <class Schema, auto Config>
-inline void BasicReader<Schema, Config>::reset(state_type& s,
-                                               input_type in) const {
+inline void BasicReader<Schema, Config>::reset(state_type& s, input_type in) const {
   s = {};
   s.input = in;
-  const auto invalid =
-      options.check_utf8 ? ::hosq::detail::invalid_utf8_offset(in) : in.size();
+  const auto invalid = options.check_utf8 ? ::hosq::detail::invalid_utf8_offset(in) : in.size();
   if (invalid != in.size()) {
-    s.failure = ::hosq::detail::ErrorInfo{.code = ErrorCode::invalid_utf8,
-                                          .offset = invalid,
-                                          .detail = "invalid CLI UTF-8"};
+    s.failure = ::hosq::detail::ErrorInfo{
+        .code = ErrorCode::invalid_utf8, .offset = invalid, .detail = "invalid CLI UTF-8"};
     return;
   }
   std::vector<ArgTok> args;
@@ -765,8 +726,7 @@ inline void BasicReader<Schema, Config>::reset(state_type& s,
   const auto* pos_meta = find_positional();
   const std::string_view pos_key = pos_meta ? pos_meta->key : "--";
   const auto pos_kind = pos_meta ? pos_meta->kind : detail::ValueKind::Array;
-  const auto pos_elem_kind =
-      pos_meta ? pos_meta->elem_kind : detail::ValueKind::String;
+  const auto pos_elem_kind = pos_meta ? pos_meta->elem_kind : detail::ValueKind::String;
 
   bool end_of_opts = false;
   for (std::size_t i = 0; i < args.size(); ++i) {
@@ -775,8 +735,8 @@ inline void BasicReader<Schema, Config>::reset(state_type& s,
       end_of_opts = true;
       continue;
     }
-    if (!end_of_opts && !arg.quoted && arg.text.size() > 2 &&
-        arg.text[0] == '-' && arg.text[1] == '-') {
+    if (!end_of_opts && !arg.quoted && arg.text.size() > 2 && arg.text[0] == '-' &&
+        arg.text[1] == '-') {
       std::string_view rest(arg.text);
       rest.remove_prefix(2);
       std::string_view key = rest;
@@ -791,10 +751,9 @@ inline void BasicReader<Schema, Config>::reset(state_type& s,
       if (!has_eq && key.size() > 3 && key.starts_with("no-")) {
         const auto base_key = key.substr(3);
         const auto* meta = find_by_key(base_key);
-        if ((meta && meta->kind == detail::ValueKind::Bool) ||
-            (!meta && std::is_void_v<Schema>)) {
-          if (!assign_path(root, base_key, "false", arg.offset,
-                           detail::ValueKind::Bool, detail::ValueKind::Auto, s))
+        if ((meta && meta->kind == detail::ValueKind::Bool) || (!meta && std::is_void_v<Schema>)) {
+          if (!assign_path(root, base_key, "false", arg.offset, detail::ValueKind::Bool,
+                           detail::ValueKind::Auto, s))
             return;
           continue;
         }
@@ -804,39 +763,34 @@ inline void BasicReader<Schema, Config>::reset(state_type& s,
       const auto kind = meta ? meta->kind : detail::ValueKind::Auto;
       const auto ekind = meta ? meta->elem_kind : detail::ValueKind::Auto;
       if (has_eq) {
-        if (!assign_path(root, target_key, eq_val, arg.offset, kind, ekind, s))
-          return;
+        if (!assign_path(root, target_key, eq_val, arg.offset, kind, ekind, s)) return;
         continue;
       }
       if (kind == detail::ValueKind::Bool) {
-        if (!assign_path(root, target_key, "true", arg.offset,
-                         detail::ValueKind::Bool, detail::ValueKind::Auto, s))
+        if (!assign_path(root, target_key, "true", arg.offset, detail::ValueKind::Bool,
+                         detail::ValueKind::Auto, s))
           return;
         continue;
       }
       if (i + 1 < args.size() &&
-          (kind != detail::ValueKind::Auto || args[i + 1].quoted ||
-           args[i + 1].text.empty() || args[i + 1].text[0] != '-' ||
-           looks_negative_number(args[i + 1].text))) {
+          (kind != detail::ValueKind::Auto || args[i + 1].quoted || args[i + 1].text.empty() ||
+           args[i + 1].text[0] != '-' || looks_negative_number(args[i + 1].text))) {
         const auto& val_arg = args[++i];
-        if (!assign_path(root, target_key, val_arg.text, val_arg.offset, kind,
-                         ekind, s))
-          return;
+        if (!assign_path(root, target_key, val_arg.text, val_arg.offset, kind, ekind, s)) return;
       } else if (kind == detail::ValueKind::Auto) {
-        if (!assign_path(root, target_key, "true", arg.offset,
-                         detail::ValueKind::Bool, detail::ValueKind::Auto, s))
+        if (!assign_path(root, target_key, "true", arg.offset, detail::ValueKind::Bool,
+                         detail::ValueKind::Auto, s))
           return;
       } else {
-        s.failure =
-            ::hosq::detail::ErrorInfo{ErrorCode::unexpected_eof, arg.offset,
-                                      "missing value for CLI option"};
+        s.failure = ::hosq::detail::ErrorInfo{ErrorCode::unexpected_eof, arg.offset,
+                                              "missing value for CLI option"};
         return;
       }
       continue;
     }
 
-    if (!end_of_opts && !arg.quoted && arg.text.size() >= 2 &&
-        arg.text[0] == '-' && !looks_negative_number(arg.text)) {
+    if (!end_of_opts && !arg.quoted && arg.text.size() >= 2 && arg.text[0] == '-' &&
+        !looks_negative_number(arg.text)) {
       // Short option(s): -p 8080, -p=8080, -p8080, -vj4, -vh
       for (std::size_t j = 1; j < arg.text.size(); ++j) {
         const char ch = arg.text[j];
@@ -846,40 +800,33 @@ inline void BasicReader<Schema, Config>::reset(state_type& s,
         const auto kind = meta ? meta->kind : detail::ValueKind::Auto;
         const auto ekind = meta ? meta->elem_kind : detail::ValueKind::Auto;
         if (!meta && !std::is_void_v<Schema>) {
-          s.failure = ::hosq::detail::ErrorInfo{ErrorCode::unknown_member,
-                                                arg.offset + j,
+          s.failure = ::hosq::detail::ErrorInfo{ErrorCode::unknown_member, arg.offset + j,
                                                 "unknown short CLI option"};
           return;
         }
         if (kind == detail::ValueKind::Bool) {
-          if (!assign_path(root, key, "true", arg.offset + j,
-                           detail::ValueKind::Bool, detail::ValueKind::Auto, s))
+          if (!assign_path(root, key, "true", arg.offset + j, detail::ValueKind::Bool,
+                           detail::ValueKind::Auto, s))
             return;
           continue;
         }
         if (j + 1 < arg.text.size()) {
           std::string_view attached(arg.text);
           attached.remove_prefix(j + 1);
-          if (!attached.empty() && attached.front() == '=')
-            attached.remove_prefix(1);
-          if (!assign_path(root, key, attached, arg.offset + j + 1, kind, ekind,
-                           s))
-            return;
+          if (!attached.empty() && attached.front() == '=') attached.remove_prefix(1);
+          if (!assign_path(root, key, attached, arg.offset + j + 1, kind, ekind, s)) return;
           break;
         }
         if (i + 1 < args.size()) {
           const auto& val_arg = args[++i];
-          if (!assign_path(root, key, val_arg.text, val_arg.offset, kind, ekind,
-                           s))
-            return;
+          if (!assign_path(root, key, val_arg.text, val_arg.offset, kind, ekind, s)) return;
         } else if (kind == detail::ValueKind::Auto) {
-          if (!assign_path(root, key, "true", arg.offset + j,
-                           detail::ValueKind::Bool, detail::ValueKind::Auto, s))
+          if (!assign_path(root, key, "true", arg.offset + j, detail::ValueKind::Bool,
+                           detail::ValueKind::Auto, s))
             return;
         } else {
-          s.failure = ::hosq::detail::ErrorInfo{
-              ErrorCode::unexpected_eof, arg.offset + j,
-              "missing value for short CLI option"};
+          s.failure = ::hosq::detail::ErrorInfo{ErrorCode::unexpected_eof, arg.offset + j,
+                                                "missing value for short CLI option"};
           return;
         }
       }
@@ -887,23 +834,19 @@ inline void BasicReader<Schema, Config>::reset(state_type& s,
     }
 
     // Positional argument.
-    if (!assign_path(root, pos_key, arg.text, arg.offset, pos_kind,
-                     pos_elem_kind, s))
-      return;
+    if (!assign_path(root, pos_key, arg.text, arg.offset, pos_kind, pos_elem_kind, s)) return;
   }
 
   emit_node(root, s, 0);
 }
 
 template <class Schema, auto Config>
-inline auto BasicReader<Schema, Config>::read_string_source(
-    const state_type& s, std::string_view& output) const -> bool {
+inline auto BasicReader<Schema, Config>::read_string_source(const state_type& s,
+                                                            std::string_view& output) const -> bool {
   output = {};
   if (s.failure) return false;
-  if (s.token.type != TokenType::Scalar ||
-      s.token.context != static_cast<std::uint8_t>(C::string)) {
-    report_error_info(
-        s, {ErrorCode::type_mismatch, s.token.offset, "expected string"});
+  if (s.token.type != TokenType::Scalar || s.token.context != static_cast<std::uint8_t>(C::string)) {
+    report_error_info(s, {ErrorCode::type_mismatch, s.token.offset, "expected string"});
     return false;
   }
   output = current_string(s);
@@ -911,15 +854,12 @@ inline auto BasicReader<Schema, Config>::read_string_source(
 }
 
 template <class Schema, auto Config>
-inline auto BasicReader<Schema, Config>::read_string(const state_type& s,
-                                                     std::string& output) const
+inline auto BasicReader<Schema, Config>::read_string(const state_type& s, std::string& output) const
     -> bool {
   output.clear();
   if (s.failure) return false;
-  if (s.token.type != TokenType::Scalar ||
-      s.token.context != static_cast<std::uint8_t>(C::string)) {
-    report_error_info(
-        s, {ErrorCode::type_mismatch, s.token.offset, "expected string"});
+  if (s.token.type != TokenType::Scalar || s.token.context != static_cast<std::uint8_t>(C::string)) {
+    report_error_info(s, {ErrorCode::type_mismatch, s.token.offset, "expected string"});
     return false;
   }
   const auto sv = current_string(s);
@@ -928,8 +868,7 @@ inline auto BasicReader<Schema, Config>::read_string(const state_type& s,
 }
 
 template <class Schema, auto Config>
-inline auto BasicReader<Schema, Config>::next_token_impl(state_type& s) const
-    -> bool {
+inline auto BasicReader<Schema, Config>::next_token_impl(state_type& s) const -> bool {
   if (s.failure) return false;
   if (s.cursor >= s.events.size()) {
     s.current = s.events.size();
@@ -945,8 +884,8 @@ inline auto BasicReader<Schema, Config>::next_token_impl(state_type& s) const
 }
 
 template <class Schema, auto Config>
-inline auto BasicReader<Schema, Config>::current_string(
-    const state_type& s) noexcept -> std::string_view {
+inline auto BasicReader<Schema, Config>::current_string(const state_type& s) noexcept
+    -> std::string_view {
   if (s.current < s.events.size() && s.events[s.current].from_pool) {
     const auto& ev = s.events[s.current];
     return {s.pool.data() + ev.pool_offset, ev.pool_len};
@@ -955,8 +894,8 @@ inline auto BasicReader<Schema, Config>::current_string(
 }
 
 template <class Schema, auto Config>
-inline auto BasicReader<Schema, Config>::find_by_key(
-    std::string_view key) noexcept -> const detail::FieldMeta* {
+inline auto BasicReader<Schema, Config>::find_by_key(std::string_view key) noexcept
+    -> const detail::FieldMeta* {
   for (std::size_t i = 0; i < Traits::count; ++i) {
     if (Traits::fields[i].key == key) return &Traits::fields[i];
     for (std::size_t a = 0; a < Traits::fields[i].alias_count; ++a) {
@@ -967,13 +906,11 @@ inline auto BasicReader<Schema, Config>::find_by_key(
 }
 
 template <class Schema, auto Config>
-inline auto BasicReader<Schema, Config>::find_by_short(char c) noexcept
-    -> const detail::FieldMeta* {
+inline auto BasicReader<Schema, Config>::find_by_short(char c) noexcept -> const detail::FieldMeta* {
   for (std::size_t i = 0; i < Traits::count; ++i) {
     if (Traits::fields[i].short_name == c) return &Traits::fields[i];
     for (std::size_t a = 0; a < Traits::fields[i].alias_count; ++a) {
-      if (Traits::fields[i].aliases[a].size() == 1 &&
-          Traits::fields[i].aliases[a][0] == c) {
+      if (Traits::fields[i].aliases[a].size() == 1 && Traits::fields[i].aliases[a][0] == c) {
         return &Traits::fields[i];
       }
     }
@@ -982,8 +919,7 @@ inline auto BasicReader<Schema, Config>::find_by_short(char c) noexcept
 }
 
 template <class Schema, auto Config>
-inline auto BasicReader<Schema, Config>::find_positional() noexcept
-    -> const detail::FieldMeta* {
+inline auto BasicReader<Schema, Config>::find_positional() noexcept -> const detail::FieldMeta* {
   for (std::size_t i = 0; i < Traits::count; ++i) {
     if (Traits::fields[i].positional) return &Traits::fields[i];
   }
@@ -991,20 +927,18 @@ inline auto BasicReader<Schema, Config>::find_positional() noexcept
 }
 
 template <class Schema, auto Config>
-inline auto BasicReader<Schema, Config>::looks_negative_number(
-    std::string_view sv) noexcept -> bool {
-  return sv.size() >= 2 && sv[0] == '-' &&
-         ((sv[1] >= '0' && sv[1] <= '9') || sv[1] == '.');
+inline auto BasicReader<Schema, Config>::looks_negative_number(std::string_view sv) noexcept
+    -> bool {
+  return sv.size() >= 2 && sv[0] == '-' && ((sv[1] >= '0' && sv[1] <= '9') || sv[1] == '.');
 }
 
 template <class Schema, auto Config>
-inline auto BasicReader<Schema, Config>::tokenize(std::string_view in,
-                                                  std::vector<ArgTok>& out,
+inline auto BasicReader<Schema, Config>::tokenize(std::string_view in, std::vector<ArgTok>& out,
                                                   state_type& s) -> bool {
   std::size_t pos = 0;
   while (pos < in.size()) {
-    while (pos < in.size() && (in[pos] == ' ' || in[pos] == '\t' ||
-                               in[pos] == '\n' || in[pos] == '\r'))
+    while (pos < in.size() &&
+           (in[pos] == ' ' || in[pos] == '\t' || in[pos] == '\n' || in[pos] == '\r'))
       ++pos;
     if (pos >= in.size()) break;
     ArgTok tok;
@@ -1024,9 +958,8 @@ inline auto BasicReader<Schema, Config>::tokenize(std::string_view in,
           }
         }
         if (pos >= in.size()) {
-          s.failure = ::hosq::detail::ErrorInfo{
-              ErrorCode::unexpected_eof, tok.offset,
-              "unterminated double-quoted CLI argument"};
+          s.failure = ::hosq::detail::ErrorInfo{ErrorCode::unexpected_eof, tok.offset,
+                                                "unterminated double-quoted CLI argument"};
           return false;
         }
         ++pos;
@@ -1037,9 +970,8 @@ inline auto BasicReader<Schema, Config>::tokenize(std::string_view in,
           tok.text.push_back(in[pos++]);
         }
         if (pos >= in.size()) {
-          s.failure = ::hosq::detail::ErrorInfo{
-              ErrorCode::unexpected_eof, tok.offset,
-              "unterminated single-quoted CLI argument"};
+          s.failure = ::hosq::detail::ErrorInfo{ErrorCode::unexpected_eof, tok.offset,
+                                                "unterminated single-quoted CLI argument"};
           return false;
         }
         ++pos;
@@ -1056,20 +988,20 @@ inline auto BasicReader<Schema, Config>::tokenize(std::string_view in,
 }
 
 template <class Schema, auto Config>
-inline auto BasicReader<Schema, Config>::assign_path(
-    TreeNode& root, std::string_view key_path, std::string_view value,
-    std::size_t offset, detail::ValueKind kind, detail::ValueKind elem_kind,
-    state_type& s) -> bool {
+inline auto BasicReader<Schema, Config>::assign_path(TreeNode& root, std::string_view key_path,
+                                                     std::string_view value, std::size_t offset,
+                                                     detail::ValueKind kind,
+                                                     detail::ValueKind elem_kind, state_type& s)
+    -> bool {
   TreeNode* cur = &root;
   std::size_t depth = 0;
   while (true) {
     const auto dot = key_path.find('.');
     if (dot == std::string_view::npos) break;
     if (++depth >= MaxDepth) {
-      s.failure =
-          ::hosq::detail::ErrorInfo{.code = ErrorCode::depth_limit_exceeded,
-                                    .offset = offset,
-                                    .detail = "CLI option depth limit"};
+      s.failure = ::hosq::detail::ErrorInfo{.code = ErrorCode::depth_limit_exceeded,
+                                            .offset = offset,
+                                            .detail = "CLI option depth limit"};
       return false;
     }
     const auto seg = key_path.substr(0, dot);
@@ -1117,12 +1049,10 @@ inline auto BasicReader<Schema, Config>::assign_path(
 }
 
 template <class Schema, auto Config>
-inline void BasicReader<Schema, Config>::emit_pool_str(state_type& s,
-                                                       std::size_t offset,
+inline void BasicReader<Schema, Config>::emit_pool_str(state_type& s, std::size_t offset,
                                                        std::string_view sv) {
   Event ev;
-  ev.token = {offset, sv.size(), TokenType::Scalar,
-              static_cast<std::uint8_t>(C::string)};
+  ev.token = {offset, sv.size(), TokenType::Scalar, static_cast<std::uint8_t>(C::string)};
   ev.pool_offset = s.pool.size();
   ev.pool_len = sv.size();
   ev.from_pool = true;
@@ -1131,15 +1061,13 @@ inline void BasicReader<Schema, Config>::emit_pool_str(state_type& s,
 }
 
 template <class Schema, auto Config>
-inline void BasicReader<Schema, Config>::emit_scalar(const TreeNode& node,
-                                                     state_type& s) {
+inline void BasicReader<Schema, Config>::emit_scalar(const TreeNode& node, state_type& s) {
   const std::string_view text = node.scalar_text;
   if (node.hint == detail::ValueKind::String) {
     emit_pool_str(s, node.offset, text);
     return;
   }
-  if (node.hint == detail::ValueKind::Bool ||
-      node.hint == detail::ValueKind::Auto) {
+  if (node.hint == detail::ValueKind::Bool || node.hint == detail::ValueKind::Auto) {
     if (text == "true" || text == "false") {
       Event ev;
       ev.token = {node.offset, text.size(), TokenType::Scalar,
@@ -1155,21 +1083,18 @@ inline void BasicReader<Schema, Config>::emit_scalar(const TreeNode& node,
   }
   if (node.hint == detail::ValueKind::Auto && text == "null") {
     Event ev;
-    ev.token = {node.offset, text.size(), TokenType::Scalar,
-                static_cast<std::uint8_t>(C::null)};
+    ev.token = {node.offset, text.size(), TokenType::Scalar, static_cast<std::uint8_t>(C::null)};
     s.events.push_back(ev);
     return;
   }
-  if ((node.hint == detail::ValueKind::Number ||
-       node.hint == detail::ValueKind::Auto) &&
+  if ((node.hint == detail::ValueKind::Number || node.hint == detail::ValueKind::Auto) &&
       !text.empty()) {
     const char first = text.front();
     if ((first >= '0' && first <= '9') || first == '-' || first == '+') {
       std::string_view digits = text;
       if (digits.front() == '+') digits.remove_prefix(1);
       std::int64_t iv = 0;
-      const auto ires =
-          std::from_chars(digits.data(), digits.data() + digits.size(), iv, 10);
+      const auto ires = std::from_chars(digits.data(), digits.data() + digits.size(), iv, 10);
       if (ires.ec == std::errc{} && ires.ptr == digits.data() + digits.size()) {
         Event ev;
         ev.token = {node.offset, text.size(), TokenType::Scalar,
@@ -1180,10 +1105,8 @@ inline void BasicReader<Schema, Config>::emit_scalar(const TreeNode& node,
       }
       if (ires.ec == std::errc::result_out_of_range && digits.front() != '-') {
         std::uint64_t uv = 0;
-        const auto ures = std::from_chars(digits.data(),
-                                          digits.data() + digits.size(), uv, 10);
-        if (ures.ec == std::errc{} &&
-            ures.ptr == digits.data() + digits.size()) {
+        const auto ures = std::from_chars(digits.data(), digits.data() + digits.size(), uv, 10);
+        if (ures.ec == std::errc{} && ures.ptr == digits.data() + digits.size()) {
           Event ev;
           ev.token = {node.offset, text.size(), TokenType::Scalar,
                       static_cast<std::uint8_t>(C::number)};
@@ -1193,8 +1116,7 @@ inline void BasicReader<Schema, Config>::emit_scalar(const TreeNode& node,
         }
       }
       double dv = 0.0;
-      const auto fres =
-          std::from_chars(digits.data(), digits.data() + digits.size(), dv);
+      const auto fres = std::from_chars(digits.data(), digits.data() + digits.size(), dv);
       if (fres.ec == std::errc{} && fres.ptr == digits.data() + digits.size()) {
         Event ev;
         ev.token = {node.offset, text.size(), TokenType::Scalar,
@@ -1209,8 +1131,7 @@ inline void BasicReader<Schema, Config>::emit_scalar(const TreeNode& node,
 }
 
 template <class Schema, auto Config>
-inline void BasicReader<Schema, Config>::emit_node(const TreeNode& node,
-                                                   state_type& s,
+inline void BasicReader<Schema, Config>::emit_node(const TreeNode& node, state_type& s,
                                                    std::size_t depth) {
   if (node.is_object) {
     s.events.push_back(Event{{node.offset, 0, TokenType::ObjectBegin, 0}, {}});
@@ -1220,11 +1141,9 @@ inline void BasicReader<Schema, Config>::emit_node(const TreeNode& node,
         std::vector<bool> emitted(node.members.size(), false);
         for (std::size_t fi = 0; fi < Traits::count; ++fi) {
           for (std::size_t mi = 0; mi < node.members.size(); ++mi) {
-            if (!emitted[mi] &&
-                node.members[mi].first == Traits::fields[fi].key) {
+            if (!emitted[mi] && node.members[mi].first == Traits::fields[fi].key) {
               emitted[mi] = true;
-              emit_pool_str(s, node.members[mi].second.offset,
-                            node.members[mi].first);
+              emit_pool_str(s, node.members[mi].second.offset, node.members[mi].first);
               emit_node(node.members[mi].second, s, depth + 1);
               break;
             }
@@ -1232,8 +1151,7 @@ inline void BasicReader<Schema, Config>::emit_node(const TreeNode& node,
         }
         for (std::size_t mi = 0; mi < node.members.size(); ++mi) {
           if (!emitted[mi]) {
-            emit_pool_str(s, node.members[mi].second.offset,
-                          node.members[mi].first);
+            emit_pool_str(s, node.members[mi].second.offset, node.members[mi].first);
             emit_node(node.members[mi].second, s, depth + 1);
           }
         }
@@ -1263,15 +1181,14 @@ namespace hosq::ext {
 
 template <class Schema, auto N>
 template <class Context>
-auto DecodeStringView<cli::BasicReader<Schema, N>>::operator()(
-    const ScalarView&, const Context& ctx) const -> std::string_view {
+auto DecodeStringView<cli::BasicReader<Schema, N>>::operator()(const ScalarView&,
+                                                               const Context& ctx) const
+    -> std::string_view {
   const auto& s = ctx.reader_state();
-  if (s.token.context ==
-      static_cast<std::uint8_t>(detail::NativeContext::string))
+  if (s.token.context == static_cast<std::uint8_t>(detail::NativeContext::string))
     return cli::BasicReader<Schema, N>::current_string(s);
-  detail::report_reader_error(
-      ctx.reader(), s,
-      {ErrorCode::type_mismatch, s.token.offset, "expected string"});
+  detail::report_reader_error(ctx.reader(), s,
+                              {ErrorCode::type_mismatch, s.token.offset, "expected string"});
   return {};
 }
 

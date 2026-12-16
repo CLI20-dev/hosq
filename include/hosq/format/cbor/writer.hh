@@ -15,12 +15,15 @@
 #include "hosq/detail/binary_map_text.hh"
 #include "hosq/detail/binary_record_writer.hh"
 #include "hosq/detail/buffered_binary_writer.hh"
+#include "hosq/detail/byte_data.hh"
 #include "hosq/detail/direct_object.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/type_traits.hh"
 #include "hosq/detail/writer_storage.hh"
 #include "hosq/dom.hh"
-#include "hosq/format/detail/map_reader_option.hh"
+#include "hosq/format/cbor/typed_array.hh"
+#include "hosq/format/detail/option.hh"
+#include "hosq/format/detail/shortest_float.hh"
 #include "hosq/mapping_value.hh"
 #include "hosq/string_literal.hh"
 
@@ -36,7 +39,11 @@ using ::hosq::detail::wire_integer::store_be;
 
 namespace hosq::cbor {
 
-using WriterOptions = ::hosq::detail::option::TextOptions;
+struct WriterOptions {
+  std::size_t max_depth = 64;
+  bool check_utf8 = true;
+  bool shortest_numbers = false;
+};
 
 namespace fast_doc_detail {
 
@@ -48,14 +55,10 @@ struct FastEmitter;
 // RFC 8949 CBOR writer with shortest-form integers, in-place small-container
 // backpatching, and zero-copy string/binary emission.
 /// Not thread-safe. Use a separate writer and output buffer per thread.
-template <auto Config = 64,
-          std::size_t MaxOutput = std::numeric_limits<std::size_t>::max()>
-class Writer
-    : public ::hosq::detail::BufferedBinaryWriter<Writer<Config, MaxOutput>,
-                                                  MaxOutput> {
+template <auto Config = 64, std::size_t MaxOutput = std::numeric_limits<std::size_t>::max()>
+class Writer : public ::hosq::detail::BufferedBinaryWriter<Writer<Config, MaxOutput>, MaxOutput> {
  public:
-  static constexpr auto options =
-      ::hosq::detail::option::resolve_options<WriterOptions, Config>();
+  static constexpr auto options = ::hosq::detail::option::resolve_options<WriterOptions, Config>();
 
  private:
   static constexpr std::size_t MaxDepth = options.max_depth;
@@ -68,6 +71,11 @@ class Writer
   using Base::logical_size;
   using Base::put_byte;
   using Base::put_bytes;
+
+  template <class>
+  friend struct detail::EncodeTypedArray;
+  template <class T>
+  auto write_typed_array(std::span<const T> values) -> bool;
 
   struct Frame {
     bool map = false;
@@ -84,11 +92,11 @@ class Writer
   explicit Writer(std::string& output);
 
   template <class Row>
-  [[nodiscard]] auto contains_record_output(
-      std::span<const Row> rows) const noexcept -> bool;
+  [[nodiscard]] auto contains_record_output(std::span<const Row> rows) const noexcept -> bool;
 
   template <class Row>
     requires(MaxOutput == std::numeric_limits<std::size_t>::max() &&
+             !Writer::options.shortest_numbers &&
              ::hosq::detail::record_encode::is_record<Writer, Row, true>())
   void write_records(std::span<const Row> rows);
 
@@ -122,8 +130,7 @@ class Writer
 
   auto write_dom(DomView dom) -> bool;
 
-  auto try_write_string_mapping(
-      const MappingValue<std::string, std::string>& value) -> bool;
+  auto try_write_string_mapping(const MappingValue<std::string, std::string>& value) -> bool;
 
   template <class T>
   auto try_encode_document(const T& value) -> bool;
@@ -134,18 +141,16 @@ class Writer
   friend SemanticBase;
   friend struct fast_doc_detail::FastEmitter<Config, MaxOutput>;
 
-  HOSQ_ALWAYS_INLINE static auto encode_head(char* buf, unsigned major,
-                                             std::uint64_t arg) -> std::size_t;
+  HOSQ_ALWAYS_INLINE static auto encode_head(char* buf, unsigned major, std::uint64_t arg)
+      -> std::size_t;
 
   // Branchless multi-byte integer encoding for 64-bit values into a buffer
   // with >= 9 writable bytes. Narrower types keep the compact branching path.
   template <std::integral T>
-  HOSQ_ALWAYS_INLINE static auto encode_int9(char* buf, T value) noexcept
-      -> std::size_t;
+  HOSQ_ALWAYS_INLINE static auto encode_int9(char* buf, T value) noexcept -> std::size_t;
 
   template <std::integral T>
-  HOSQ_ALWAYS_INLINE static auto integer_head(T value)
-      -> std::pair<unsigned, std::uint64_t>;
+  HOSQ_ALWAYS_INLINE static auto integer_head(T value) -> std::pair<unsigned, std::uint64_t>;
 
   template <std::integral T>
   HOSQ_ALWAYS_INLINE auto write_integral_item(T value) -> bool;
@@ -178,13 +183,11 @@ struct WriterTraits<cbor::Writer<D, O>> {
   template <StringLiteral Name>
   static HOSQ_ALWAYS_INLINE auto write_key(cbor::Writer<D, O>& writer) -> bool;
 
-  static auto try_write_string_mapping(
-      cbor::Writer<D, O>& writer,
-      const MappingValue<std::string, std::string>& value) -> bool;
+  static auto try_write_string_mapping(cbor::Writer<D, O>& writer,
+                                       const MappingValue<std::string, std::string>& value) -> bool;
 
   template <class T>
-  static auto try_encode_document(cbor::Writer<D, O>& writer, const T& value)
-      -> bool;
+  static auto try_encode_document(cbor::Writer<D, O>& writer, const T& value) -> bool;
 };
 
 static_assert(WriterConcept<cbor::Writer<>>);
@@ -194,8 +197,7 @@ static_assert(WriterConcept<cbor::Writer<>>);
 namespace hosq::ext {
 
 template <auto D, auto Step>
-  requires ::hosq::detail::semantic_record::RecordStep<
-      std::remove_cvref_t<decltype(Step)>>
+  requires ::hosq::detail::semantic_record::RecordStep<std::remove_cvref_t<decltype(Step)>>
 struct EncodePipeline<cbor::Writer<D>, Pipeline<Step>>
     : ::hosq::detail::semantic_record::EncodeStep<cbor::Writer<D>, Step> {
   using default_pipeline = EncodePipeline;
@@ -215,8 +217,7 @@ struct EncodeDom<cbor::Writer<D, O>> {
 namespace hosq::cbor {
 
 template <auto Config, std::size_t MaxOutput>
-inline auto Writer<Config, MaxOutput>::Frame::count() const noexcept
-    -> std::uint64_t {
+inline auto Writer<Config, MaxOutput>::Frame::count() const noexcept -> std::uint64_t {
   return items >> map;
 }
 
@@ -225,38 +226,33 @@ inline Writer<Config, MaxOutput>::Writer(std::string& output) : Base(output) {}
 
 template <auto Config, std::size_t MaxOutput>
 template <class Row>
-auto Writer<Config, MaxOutput>::contains_record_output(
-    std::span<const Row> rows) const noexcept -> bool {
+auto Writer<Config, MaxOutput>::contains_record_output(std::span<const Row> rows) const noexcept
+    -> bool {
   return ::hosq::detail::record_encode::rows_contain_output(this->output_, rows);
 }
 
 template <auto Config, std::size_t MaxOutput>
 template <class Row>
   requires(MaxOutput == std::numeric_limits<std::size_t>::max() &&
-           ::hosq::detail::record_encode::is_record<Writer<Config, MaxOutput>,
-                                                    Row, true>())
+           !Writer<Config, MaxOutput>::options.shortest_numbers &&
+           ::hosq::detail::record_encode::is_record<Writer<Config, MaxOutput>, Row, true>())
 void Writer<Config, MaxOutput>::write_records(std::span<const Row> rows) {
-  ::hosq::detail::binary_record::Cursor<Writer>::template write<MaxDepth>(*this,
-                                                                          rows);
+  ::hosq::detail::binary_record::Cursor<Writer>::template write<MaxDepth>(*this, rows);
 }
 
 template <auto Config, std::size_t MaxOutput>
 inline auto Writer<Config, MaxOutput>::check_string_size(std::size_t n) -> bool {
   if (n > MaxOutput)
-    return fail_flushed(ErrorCode::output_too_large,
-                        "CBOR string exceeds output limit");
+    return fail_flushed(ErrorCode::output_too_large, "CBOR string exceeds output limit");
   return true;
 }
 
 template <auto Config, std::size_t MaxOutput>
-inline auto Writer<Config, MaxOutput>::write_string(std::string_view value)
-    -> bool {
-  if (!this->ready() || !this->valid_string(value) || !before_value())
-    return false;
+inline auto Writer<Config, MaxOutput>::write_string(std::string_view value) -> bool {
+  if (!this->ready() || !this->valid_string(value) || !before_value()) return false;
   if (this->aliases_output(value)) [[unlikely]] {
     const std::string copy(value);
-    return write_head(3, copy.size()) && put_bytes(copy.data(), copy.size()) &&
-           after_value();
+    return write_head(3, copy.size()) && put_bytes(copy.data(), copy.size()) && after_value();
   }
   if (value.size() <= 23) [[likely]] {
     const auto size = 1 + value.size();
@@ -275,21 +271,17 @@ inline auto Writer<Config, MaxOutput>::write_string(std::string_view value)
     if (!value.empty()) std::memcpy(tmp.data() + 1, value.data(), value.size());
     return put_bytes(tmp.data(), size) && after_value();
   }
-  return write_head(3, value.size()) && put_bytes(value.data(), value.size()) &&
-         after_value();
+  return write_head(3, value.size()) && put_bytes(value.data(), value.size()) && after_value();
 }
 
 template <auto Config, std::size_t MaxOutput>
 template <StringLiteral Name>
 HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_const_key() -> bool {
   constexpr auto view = Name.view();
-  if (!this->ready() || !check_string_size(view.size()) || !before_value())
-      [[unlikely]]
+  if (!this->ready() || !check_string_size(view.size()) || !before_value()) [[unlikely]]
     return false;
-  if constexpr ((options.check_utf8 &&
-                 ::hosq::detail::invalid_utf8_offset(view) != view.size())) {
-    return fail_flushed(ErrorCode::invalid_utf8,
-                        "writer string must be valid UTF-8");
+  if constexpr ((options.check_utf8 && ::hosq::detail::invalid_utf8_offset(view) != view.size())) {
+    return fail_flushed(ErrorCode::invalid_utf8, "writer string must be valid UTF-8");
   }
   if constexpr (view.size() <= 23) {
     static constexpr auto kEncoded = []() -> auto {
@@ -303,15 +295,13 @@ HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_const_key() -> bool {
       return false;
     return after_value();
   }
-  return write_head(3, view.size()) && put_bytes(view.data(), view.size()) &&
-         after_value();
+  return write_head(3, view.size()) && put_bytes(view.data(), view.size()) && after_value();
 }
 
 template <auto Config, std::size_t MaxOutput>
 template <std::integral T>
   requires(!std::same_as<T, bool>)
-HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number(T value)
-    -> bool {
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number(T value) -> bool {
   if (!this->ready() || !before_value()) [[unlikely]]
     return false;
   if constexpr (sizeof(T) > 8)
@@ -329,11 +319,18 @@ HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number(T value)
 
 template <auto Config, std::size_t MaxOutput>
 template <std::floating_point T>
-HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number(T value)
-    -> bool {
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number(T value) -> bool {
   if (!this->ready() || !before_value()) [[unlikely]]
     return false;
   if constexpr (std::same_as<T, float>) {
+    if constexpr (options.shortest_numbers) {
+      if (const auto bits = ::hosq::detail::exact_float_bits<std::uint16_t>(value)) {
+        std::array<char, 3> bytes{};
+        bytes[0] = static_cast<char>(0xf9);
+        detail::store_be(bytes.data() + 1, *bits);
+        return put_bytes(bytes.data(), bytes.size()) && after_value();
+      }
+    }
     std::array<char, 5> buf{};
     buf[0] = static_cast<char>(0xfa);
     detail::store_be(buf.data() + 1, std::bit_cast<std::uint32_t>(value));
@@ -343,6 +340,22 @@ HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number(T value)
     if (!this->binary_double(value, converted)) [[unlikely]] {
       flush();
       return false;
+    }
+    if constexpr (options.shortest_numbers) {
+      if (const auto bits = ::hosq::detail::exact_float_bits<std::uint16_t>(converted)) {
+        std::array<char, 3> bytes{};
+        bytes[0] = static_cast<char>(0xf9);
+        detail::store_be(bytes.data() + 1, *bits);
+        return put_bytes(bytes.data(), bytes.size()) && after_value();
+      }
+    }
+    if constexpr (options.shortest_numbers) {
+      if (const auto bits = ::hosq::detail::exact_float_bits<std::uint32_t>(converted)) {
+        std::array<char, 5> bytes{};
+        bytes[0] = static_cast<char>(0xfa);
+        detail::store_be(bytes.data() + 1, *bits);
+        return put_bytes(bytes.data(), bytes.size()) && after_value();
+      }
     }
     std::array<char, 9> buf{};
     buf[0] = static_cast<char>(0xfb);
@@ -354,12 +367,11 @@ HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number(T value)
 template <auto Config, std::size_t MaxOutput>
 template <class T>
   requires(std::same_as<T, float> || std::same_as<T, double>)
-auto Writer<Config, MaxOutput>::try_write_real_array(std::span<const T> values)
-    -> bool {
+auto Writer<Config, MaxOutput>::try_write_real_array(std::span<const T> values) -> bool {
+  if constexpr (options.shortest_numbers) return false;
   if (depth_ >= MaxDepth || values.size() > 65535) return false;
   constexpr auto width = 1 + sizeof(T);
-  const std::size_t head_len =
-      values.size() <= 23 ? 1 : (values.size() <= 255 ? 2 : 3);
+  const std::size_t head_len = values.size() <= 23 ? 1 : (values.size() <= 255 ? 2 : 3);
   const auto bytes = head_len + width * values.size();
   const auto limit = std::min(MaxOutput, this->output_.max_size());
   if (logical_size() > limit || bytes > limit - logical_size()) return false;
@@ -427,8 +439,8 @@ auto Writer<Config, MaxOutput>::try_write_real_array(std::span<const T> values)
 template <auto Config, std::size_t MaxOutput>
 template <std::integral T>
   requires(!std::same_as<T, bool> && sizeof(T) <= 8)
-HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number_array(
-    std::span<const T> values) -> bool {
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number_array(std::span<const T> values)
+    -> bool {
   if (!this->ready() || !before_value()) [[unlikely]]
     return false;
   if (depth_ >= MaxDepth) [[unlikely]]
@@ -463,10 +475,8 @@ HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number_array(
 }
 
 template <auto Config, std::size_t MaxOutput>
-HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_boolean(bool value)
-    -> bool {
-  return this->ready() && before_value() && put_byte(value ? 0xf5 : 0xf4) &&
-         after_value();
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_boolean(bool value) -> bool {
+  return this->ready() && before_value() && put_byte(value ? 0xf5 : 0xf4) && after_value();
 }
 
 template <auto Config, std::size_t MaxOutput>
@@ -475,24 +485,34 @@ inline auto Writer<Config, MaxOutput>::write_null() -> bool {
 }
 
 template <auto Config, std::size_t MaxOutput>
-inline auto Writer<Config, MaxOutput>::write_binary(BytesView value) -> bool {
-  if (!this->ready() || !check_string_size(value.size()) || !before_value())
-    return false;
-  const auto sv = value.as_string_view();
-  if (this->aliases_output(sv)) [[unlikely]] {
-    const std::string copy(sv);
-    return write_head(2, copy.size()) && put_bytes(copy.data(), copy.size()) &&
-           after_value();
-  }
-  return write_head(2, sv.size()) && put_bytes(sv.data(), sv.size()) &&
-         after_value();
+template <class T>
+auto Writer<Config, MaxOutput>::write_typed_array(std::span<const T> values) -> bool {
+  if (!this->ready() || !check_string_size(values.size_bytes()) || !before_value()) return false;
+  if (depth_ >= MaxDepth) return fail_flushed(ErrorCode::depth_limit_exceeded, "CBOR writer depth");
+  const auto emit = [&](std::string_view bytes) -> bool {
+    return write_head(6, detail::array_tag<T>()) && write_head(2, bytes.size()) &&
+           (bytes.empty() || put_bytes(bytes.data(), bytes.size())) && after_value();
+  };
+  if (values.empty()) return emit({});
+  const std::string_view bytes(::hosq::detail::char_data(values.data()), values.size_bytes());
+  if (this->aliases_output(bytes)) return emit(std::string(bytes));
+  return emit(bytes);
 }
 
 template <auto Config, std::size_t MaxOutput>
-HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::encode_head(char* buf,
-                                                               unsigned major,
-                                                               std::uint64_t arg)
-    -> std::size_t {
+inline auto Writer<Config, MaxOutput>::write_binary(BytesView value) -> bool {
+  if (!this->ready() || !check_string_size(value.size()) || !before_value()) return false;
+  const auto sv = value.as_string_view();
+  if (this->aliases_output(sv)) [[unlikely]] {
+    const std::string copy(sv);
+    return write_head(2, copy.size()) && put_bytes(copy.data(), copy.size()) && after_value();
+  }
+  return write_head(2, sv.size()) && put_bytes(sv.data(), sv.size()) && after_value();
+}
+
+template <auto Config, std::size_t MaxOutput>
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::encode_head(char* buf, unsigned major,
+                                                               std::uint64_t arg) -> std::size_t {
   const unsigned base = major << 5;
   std::size_t len = 0;
   if (arg <= 23) {
@@ -520,8 +540,7 @@ HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::encode_head(char* buf,
 
 template <auto Config, std::size_t MaxOutput>
 template <std::integral T>
-HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::encode_int9(char* buf,
-                                                               T value) noexcept
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::encode_int9(char* buf, T value) noexcept
     -> std::size_t {
   const auto [major, arg] = integer_head(value);
   if constexpr (sizeof(T) == 8 && std::endian::native == std::endian::little) {
@@ -535,8 +554,7 @@ HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::encode_int9(char* buf,
                        static_cast<unsigned>(arg > 0xffffffffULL);
     const unsigned n = 1u << k;
     buf[0] = static_cast<char>(base | (24u + k));
-    const std::uint64_t payload =
-        ::hosq::detail::wire_integer::reverse(arg) >> (64u - 8u * n);
+    const std::uint64_t payload = ::hosq::detail::wire_integer::reverse(arg) >> (64u - 8u * n);
     std::memcpy(buf + 1, &payload, 8);
     return 1u + n;
   } else {
@@ -556,15 +574,13 @@ HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::integer_head(T value)
 
 template <auto Config, std::size_t MaxOutput>
 template <std::integral T>
-HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_integral_item(T value)
-    -> bool {
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_integral_item(T value) -> bool {
   auto [major, arg] = integer_head(value);
   return write_head(major, arg);
 }
 
 template <auto Config, std::size_t MaxOutput>
-HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_head(unsigned major,
-                                                              std::uint64_t arg)
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_head(unsigned major, std::uint64_t arg)
     -> bool {
   if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
     if (buf_.size() - buf_len_ >= 9) [[likely]] {
@@ -597,8 +613,8 @@ HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::after_value() -> bool {
 }
 
 template <auto Config, std::size_t MaxOutput>
-HOSQ_COLD_NOINLINE inline auto Writer<Config, MaxOutput>::patch_large_header(
-    Frame frame, unsigned base) -> bool {
+HOSQ_COLD_NOINLINE inline auto Writer<Config, MaxOutput>::patch_large_header(Frame frame,
+                                                                             unsigned base) -> bool {
   flush();
   std::array<char, 9> hdr{};
   unsigned n = 0;
@@ -625,8 +641,7 @@ HOSQ_COLD_NOINLINE inline auto Writer<Config, MaxOutput>::patch_large_header(
 }
 
 template <auto Config, std::size_t MaxOutput>
-HOSQ_ALWAYS_INLINE void Writer<Config, MaxOutput>::write_structure(
-    TokenType type) {
+HOSQ_ALWAYS_INLINE void Writer<Config, MaxOutput>::write_structure(TokenType type) {
   if (type == TokenType::ObjectBegin || type == TokenType::ArrayBegin) {
     if (depth_ >= MaxDepth) [[unlikely]] {
       (void)fail_flushed(ErrorCode::depth_limit_exceeded, "CBOR writer depth");
@@ -643,17 +658,15 @@ HOSQ_ALWAYS_INLINE void Writer<Config, MaxOutput>::write_structure(
   }
   if (type == TokenType::ObjectEnd || type == TokenType::ArrayEnd) {
     const bool map = type == TokenType::ObjectEnd;
-    if (depth_ == 0 || frames_[depth_ - 1].map != map ||
-        (map && (frames_[depth_ - 1].items & 1))) [[unlikely]] {
-      (void)fail_flushed(ErrorCode::invalid_state,
-                         "mismatched or incomplete CBOR container");
+    if (depth_ == 0 || frames_[depth_ - 1].map != map || (map && (frames_[depth_ - 1].items & 1)))
+        [[unlikely]] {
+      (void)fail_flushed(ErrorCode::invalid_state, "mismatched or incomplete CBOR container");
       return;
     }
     const auto frame = frames_[--depth_];
     const unsigned base = (map ? 5u : 4u) << 5;
     if (frame.count() <= 23) [[likely]] {
-      const char marker =
-          static_cast<char>(base | static_cast<unsigned>(frame.count()));
+      const char marker = static_cast<char>(base | static_cast<unsigned>(frame.count()));
       if (frame.header >= this->output_.size()) [[likely]] {
         buf_[frame.header - this->output_.size()] = marker;
       } else {
@@ -679,7 +692,7 @@ HOSQ_ALWAYS_INLINE void Writer<Config, MaxOutput>::write_structure(
 
 template <auto Config, std::size_t MaxOutput>
 inline auto Writer<Config, MaxOutput>::write_dom(DomView dom) -> bool {
-  if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max()) {
+  if constexpr (options.shortest_numbers || MaxOutput != std::numeric_limits<std::size_t>::max()) {
     return ::hosq::detail::encode_dom_node(dom, *this);
   }
   if (dom.empty() || !this->ready()) [[unlikely]]
@@ -706,8 +719,8 @@ inline auto Writer<Config, MaxOutput>::write_dom(DomView dom) -> bool {
       if (next < used + need) next = used + need + 256;
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
-      out->resize_and_overwrite(
-          next, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
+      out->resize_and_overwrite(next,
+                                [](char*, std::size_t n) noexcept -> std::size_t { return n; });
 #else
       out->resize(next);
 #endif
@@ -744,8 +757,8 @@ inline auto Writer<Config, MaxOutput>::write_dom(DomView dom) -> bool {
       std::max(start + arena.size() + nodes.size() * 4 + 64, output_.capacity());
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
-  output_.resize_and_overwrite(
-      initial, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
+  output_.resize_and_overwrite(initial,
+                               [](char*, std::size_t n) noexcept -> std::size_t { return n; });
 #else
   output_.resize(initial);
 #endif
@@ -793,8 +806,7 @@ inline auto Writer<Config, MaxOutput>::write_dom(DomView dom) -> bool {
     const auto& n = nodes[idx];
     auto child = [&](std::uint32_t i) HOSQ_ALWAYS_INLINE_ATTR -> bool {
       const auto kind = nodes[i].kind;
-      if (kind == DomKind::Array || kind == DomKind::Object)
-        return self(self, i, cur_depth + 1);
+      if (kind == DomKind::Array || kind == DomKind::Object) return self(self, i, cur_depth + 1);
       return scalar(i);
     };
     switch (n.kind) {
@@ -816,8 +828,7 @@ inline auto Writer<Config, MaxOutput>::write_dom(DomView dom) -> bool {
              k != ::hosq::detail::kDomNullIdx;) {
           const std::uint32_t v = nodes[k].next_sibling;
           if (nodes[k].kind == DomKind::String) [[likely]] {
-            const auto key =
-                ::hosq::detail::DomInternalAccess::string_at(dom, nodes[k]);
+            const auto key = ::hosq::detail::DomInternalAccess::string_at(dom, nodes[k]);
             buf.put_bytes_str(3, key.data(), key.size());
           } else if (!child(k)) {
             return false;
@@ -898,8 +909,7 @@ constexpr auto accepts_key(std::string_view key) -> bool {
   return ::hosq::detail::invalid_utf8_offset(key) == key.size();
 }
 
-using DirectObject =
-    ::hosq::detail::DirectObject<accepts_key, /*AllowNull=*/true>;
+using DirectObject = ::hosq::detail::DirectObject<accepts_key, /*AllowNull=*/true>;
 
 struct FastBuf {
   std::string* out;
@@ -912,8 +922,7 @@ struct FastBuf {
     if (next < used + need) next = used + need + 256;
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
-    out->resize_and_overwrite(
-        next, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
+    out->resize_and_overwrite(next, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
 #else
     out->resize(next);
 #endif
@@ -943,8 +952,7 @@ struct FastEmitter {
       return 5;
     else if constexpr (std::floating_point<U>)
       return sizeof(U) + 1;
-    else if constexpr (std::same_as<U, std::string> ||
-                       std::same_as<U, std::string_view>)
+    else if constexpr (std::same_as<U, std::string> || std::same_as<U, std::string_view>)
       return 18;
     else if constexpr (::hosq::detail::is_specialization_v<U, std::optional>)
       return avg_storage_size<typename U::value_type>();
@@ -961,19 +969,16 @@ struct FastEmitter {
     using Tuple = decltype(::hosq::detail::as_tuple(std::declval<const T&>()));
     return []<std::size_t... I>(std::index_sequence<I...>) -> std::size_t {
       std::size_t sum = 2;
-      ((sum +=
-        std::remove_cvref_t<std::tuple_element_t<I, Tuple>>::key_literal.size() +
-        2 +
-        avg_storage_size<typename std::remove_cvref_t<
-            std::tuple_element_t<I, Tuple>>::value_type::storage_type>()),
+      ((sum += std::remove_cvref_t<std::tuple_element_t<I, Tuple>>::key_literal.size() + 2 +
+               avg_storage_size<typename std::remove_cvref_t<
+                   std::tuple_element_t<I, Tuple>>::value_type::storage_type>()),
        ...);
       return sum;
     }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
   }
 
   template <class T>
-  static HOSQ_ALWAYS_INLINE auto estimate_object_size(const T& obj) noexcept
-      -> std::size_t {
+  static HOSQ_ALWAYS_INLINE auto estimate_object_size(const T& obj) noexcept -> std::size_t {
     std::size_t sum = 4;
     std::apply(
         [&](const auto&... entry) -> void {
@@ -985,8 +990,7 @@ struct FastEmitter {
              using Val = typename Raw::value_type::storage_type;
              const auto& v = *entry;
              std::size_t vsz = 8;
-             if constexpr (std::same_as<Val, std::string> ||
-                           std::same_as<Val, std::string_view>)
+             if constexpr (std::same_as<Val, std::string> || std::same_as<Val, std::string_view>)
                vsz = v.size() + 3;
              else if constexpr (::hosq::detail::is_writer_sequence_v<Val>)
                vsz = v.size() * avg_storage_size<typename Val::value_type>() + 5;
@@ -1003,8 +1007,7 @@ struct FastEmitter {
   }
 
   HOSQ_ALWAYS_INLINE auto emit_string(std::string_view s) -> bool {
-    if ((options.check_utf8 && !::hosq::detail::valid_binary_owned_utf8(s)))
-        [[unlikely]]
+    if ((options.check_utf8 && !::hosq::detail::valid_binary_owned_utf8(s))) [[unlikely]]
       return false;
     buf.ensure(s.size() + 9);
     buf.cur += W::encode_head(buf.cur, 3, s.size());
@@ -1014,8 +1017,7 @@ struct FastEmitter {
   }
 
   template <class Seq>
-  HOSQ_ALWAYS_INLINE auto emit_sequence(const Seq& v, std::size_t depth)
-      -> bool {
+  HOSQ_ALWAYS_INLINE auto emit_sequence(const Seq& v, std::size_t depth) -> bool {
     using T = typename Seq::value_type;
     if (depth >= MaxDepth) [[unlikely]]
       return false;
@@ -1079,8 +1081,7 @@ struct FastEmitter {
       detail::store_be(buf.cur, std::bit_cast<std::uint64_t>(v));
       buf.cur += 8;
       return true;
-    } else if constexpr (std::same_as<U, std::string> ||
-                         std::same_as<U, std::string_view>) {
+    } else if constexpr (std::same_as<U, std::string> || std::same_as<U, std::string_view>) {
       return emit_string(v);
     } else if constexpr (::hosq::detail::is_specialization_v<U, std::optional>) {
       if (!v.has_value()) return false;
@@ -1095,8 +1096,8 @@ struct FastEmitter {
   }
 
   template <class E>
-  HOSQ_ALWAYS_INLINE auto emit_elem_value(const typename E::storage_type& v,
-                                          std::size_t depth) -> bool {
+  HOSQ_ALWAYS_INLINE auto emit_elem_value(const typename E::storage_type& v, std::size_t depth)
+      -> bool {
     using Val = typename E::storage_type;
     if constexpr (::hosq::detail::IsMappingValue<Val>::value) {
       if (depth >= MaxDepth) [[unlikely]]
@@ -1108,8 +1109,7 @@ struct FastEmitter {
           buf.ensure(k.size() + item.size() + 2);
           auto* p = buf.cur;
           if (::hosq::detail::copy_ascii_key(p + 1, k)) {
-            if ((options.check_utf8 && !::hosq::detail::valid_map_text(item)))
-              return false;
+            if ((options.check_utf8 && !::hosq::detail::valid_map_text(item))) return false;
             *p = static_cast<char>(0x60 + k.size());
             p += k.size() + 1;
             *p++ = static_cast<char>(0x60 + item.size());
@@ -1171,11 +1171,8 @@ struct FastEmitter {
       }
       return emit_elem_value<typename Raw::value_type>(*entry, depth + 1);
     };
-    return std::apply(
-        [&](const auto&... entry) -> bool {
-          return (emit_member(entry) && ...);
-        },
-        ::hosq::detail::as_tuple(obj));
+    return std::apply([&](const auto&... entry) -> bool { return (emit_member(entry) && ...); },
+                      ::hosq::detail::as_tuple(obj));
   }
 };
 
@@ -1183,8 +1180,8 @@ struct FastEmitter {
 
 template <auto Config, std::size_t MaxOutput>
 template <class T>
-inline auto Writer<Config, MaxOutput>::try_encode_document(const T& value)
-    -> bool {
+inline auto Writer<Config, MaxOutput>::try_encode_document(const T& value) -> bool {
+  if constexpr (options.shortest_numbers) return false;
   constexpr bool is_single_record_array = []() consteval -> bool {
     if constexpr (!::hosq::detail::ObjectSchemaT<T>) {
       return false;
@@ -1195,29 +1192,23 @@ inline auto Writer<Config, MaxOutput>::try_encode_document(const T& value)
       } else {
         using Entry = std::remove_cvref_t<std::tuple_element_t<0, Tuple>>;
         using Storage = typename Entry::value_type::storage_type;
-        if constexpr (::hosq::detail::is_specialization_v<Storage,
-                                                          std::vector>) {
-          return ::hosq::detail::record_encode::is_record<
-              Writer<Config, MaxOutput>, typename Storage::value_type, true>();
+        if constexpr (::hosq::detail::is_specialization_v<Storage, std::vector>) {
+          return ::hosq::detail::record_encode::is_record<Writer<Config, MaxOutput>,
+                                                          typename Storage::value_type, true>();
         }
         return false;
       }
     }
   }();
-  if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max() ||
-                is_single_record_array ||
+  if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max() || is_single_record_array ||
                 !fast_doc_detail::DirectObject::accepts<T>()) {
     return false;
   } else {
-    if (!this->output_.empty() || !this->ready() || depth_ != 0 || root_)
-        [[unlikely]]
+    if (!this->output_.empty() || !this->ready() || depth_ != 0 || root_) [[unlikely]]
       return false;
     const std::size_t est =
-        fast_doc_detail::FastEmitter<Config, MaxOutput>::estimate_object_size(
-            value) +
-        64;
-    const std::size_t initial =
-        std::max<std::size_t>(this->output_.capacity(), est);
+        fast_doc_detail::FastEmitter<Config, MaxOutput>::estimate_object_size(value) + 64;
+    const std::size_t initial = std::max<std::size_t>(this->output_.capacity(), est);
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
     this->output_.resize_and_overwrite(
@@ -1233,8 +1224,7 @@ inline auto Writer<Config, MaxOutput>::try_encode_document(const T& value)
       this->output_.clear();
       return false;
     }
-    this->output_.resize(
-        static_cast<std::size_t>(emitter.buf.cur - this->output_.data()));
+    this->output_.resize(static_cast<std::size_t>(emitter.buf.cur - this->output_.data()));
     root_ = true;
     return true;
   }
@@ -1246,30 +1236,28 @@ namespace hosq {
 
 template <auto D, std::size_t O>
 template <StringLiteral Name>
-HOSQ_ALWAYS_INLINE auto WriterTraits<cbor::Writer<D, O>>::write_key(
-    cbor::Writer<D, O>& writer) -> bool {
+HOSQ_ALWAYS_INLINE auto WriterTraits<cbor::Writer<D, O>>::write_key(cbor::Writer<D, O>& writer)
+    -> bool {
   return writer.template write_const_key<Name>();
 }
 
 template <auto D, std::size_t O>
 auto WriterTraits<cbor::Writer<D, O>>::try_write_string_mapping(
-    cbor::Writer<D, O>& writer,
-    const MappingValue<std::string, std::string>& value) -> bool {
+    cbor::Writer<D, O>& writer, const MappingValue<std::string, std::string>& value) -> bool {
   return writer.try_write_string_mapping(value);
 }
 
 template <auto D, std::size_t O>
 template <class T>
-auto WriterTraits<cbor::Writer<D, O>>::try_encode_document(
-    cbor::Writer<D, O>& writer, const T& value) -> bool {
+auto WriterTraits<cbor::Writer<D, O>>::try_encode_document(cbor::Writer<D, O>& writer,
+                                                           const T& value) -> bool {
   return writer.try_encode_document(value);
 }
 
 namespace ext {
 
 template <auto D, std::size_t O>
-auto EncodeDom<cbor::Writer<D, O>>::operator()(DomView dom,
-                                               cbor::Writer<D, O>& writer) const
+auto EncodeDom<cbor::Writer<D, O>>::operator()(DomView dom, cbor::Writer<D, O>& writer) const
     -> bool {
   return writer.write_dom(dom);
 }

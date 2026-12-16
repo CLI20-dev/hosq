@@ -13,8 +13,7 @@ namespace hosq::detail::semantic_record {
 template <class S>
 concept RecordStep = std::same_as<S, encode::detail::ValueImpl> || requires {
   typename S::element_type;
-  requires std::same_as<
-      S, encode::detail::TypedArrayImpl<typename S::element_type>>;
+  requires std::same_as<S, encode::detail::TypedArrayImpl<typename S::element_type>>;
 };
 
 template <class S, class W, class Row>
@@ -36,12 +35,11 @@ template <class W, class P>
 struct TextSequence : std::false_type {};
 
 template <class W, auto Step>
-  requires RecordStep<std::remove_cvref_t<decltype(Step)>> && requires {
-    typename std::remove_cvref_t<decltype(Step)>::element_type;
-  }
+  requires RecordStep<std::remove_cvref_t<decltype(Step)>> &&
+           requires { typename std::remove_cvref_t<decltype(Step)>::element_type; }
 struct TextSequence<W, Pipeline<Step>>
-    : std::bool_constant<default_record_element<
-          std::remove_cvref_t<decltype(Step)>, W, std::string_view>()> {};
+    : std::bool_constant<
+          default_record_element<std::remove_cvref_t<decltype(Step)>, W, std::string_view>()> {};
 
 template <class W, class T, std::size_t Depth>
 consteval auto can_stage_object() -> bool;
@@ -60,8 +58,7 @@ consteval auto can_stage_field() -> bool {
       return false;
     } else if constexpr (sequence) {
       return Depth > 1 && TextSequence<W, P>::value;
-    } else if constexpr ((std::integral<V> && sizeof(V) <= 8) ||
-                         std::same_as<V, std::string_view>) {
+    } else if constexpr ((std::integral<V> && sizeof(V) <= 8) || std::same_as<V, std::string_view>) {
       return true;
     } else {
       return can_stage_object<W, V, Depth - 1>();
@@ -71,14 +68,12 @@ consteval auto can_stage_field() -> bool {
 
 template <class W, class T, std::size_t Depth>
 consteval auto can_stage_object() -> bool {
-  if constexpr (Depth == 0 || !std::is_aggregate_v<T> ||
-                !std::is_standard_layout_v<T> || !ObjectSchemaT<T> || !requires {
-                  requires std::same_as<
-                      typename ext::EncodeValue<W>::native_adapter,
-                      ext::EncodeValue<W>>;
-                  requires std::same_as<
-                      typename ext::EncodeValue<W>::native_encoder,
-                      ext::EncodeValue<W>>;
+  if constexpr (Depth == 0 || !std::is_aggregate_v<T> || !std::is_standard_layout_v<T> ||
+                !ObjectSchemaT<T> || !requires {
+                  requires std::same_as<typename ext::EncodeValue<W>::native_adapter,
+                                        ext::EncodeValue<W>>;
+                  requires std::same_as<typename ext::EncodeValue<W>::native_encoder,
+                                        ext::EncodeValue<W>>;
                 }) {
     return false;
   } else {
@@ -95,12 +90,9 @@ template <class W, auto Step, class Row>
 concept NativeRows =
     (record_encode::is_record<W, Row, true>()) &&
     (default_record_element<std::remove_cvref_t<decltype(Step)>, W, Row>()) &&
-    std::same_as<typename WriterTraits<W>::native_record_traits,
-                 WriterTraits<W>> &&
-    std::same_as<typename ext::EncodeValue<W>::native_adapter,
-                 ext::EncodeValue<W>> &&
-    std::same_as<typename ext::EncodeValue<W>::native_encoder,
-                 ext::EncodeValue<W>>;
+    std::same_as<typename WriterTraits<W>::native_record_traits, WriterTraits<W>> &&
+    std::same_as<typename ext::EncodeValue<W>::native_adapter, ext::EncodeValue<W>> &&
+    std::same_as<typename ext::EncodeValue<W>::native_encoder, ext::EncodeValue<W>>;
 
 template <class W, auto Step>
 struct EncodeStep : SemanticEncodeStep<W, Step> {
@@ -108,11 +100,8 @@ struct EncodeStep : SemanticEncodeStep<W, Step> {
 
   template <class Row>
     requires NativeRows<W, Step, Row> &&
-             std::same_as<typename WriterTraits<W>::native_record_views,
-                          WriterTraits<W>> &&
-             requires(W& writer, std::span<const Row> rows) {
-               writer.write_records(rows);
-             }
+             std::same_as<typename WriterTraits<W>::native_record_views, WriterTraits<W>> &&
+             requires(W& writer, std::span<const Row> rows) { writer.write_records(rows); }
   static void encode(const std::span<const Row>& rows, W& writer) {
     if (writer.contains_record_output(rows)) [[unlikely]] {
       SemanticEncodeStep<W, Step>::encode(rows, writer);
@@ -133,8 +122,7 @@ struct EncodeStep : SemanticEncodeStep<W, Step> {
       // Take the snapshot before array punctuation can change the source,
       // even on standard libraries without the bounded batch writer.
       if (writer.contains_record_output(values))
-        (void)::hosq::detail::encode_native_value(std::vector<Row>(rows),
-                                                  writer);
+        (void)::hosq::detail::encode_native_value(std::vector<Row>(rows), writer);
       else if constexpr (requires { writer.write_records(values); })
         writer.write_records(values);
       else

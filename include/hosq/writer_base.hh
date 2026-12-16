@@ -33,16 +33,15 @@ struct WriteRequest {
 
 /// Built-in writers are not thread-safe. Synchronize shared access.
 template <class T>
-concept WriterConcept =
-    requires(T t, const T ct, const WriteRequest& request, std::size_t written) {
-      typename T::output_type;
-      typename T::buffer_type;
+concept WriterConcept = requires(T t, const T ct, const WriteRequest& request, std::size_t written) {
+  typename T::output_type;
+  typename T::buffer_type;
 
-      { t.write(request) } -> std::same_as<typename T::buffer_type>;
-      { t.commit(written) } -> std::same_as<bool>;
-      { t.error() } -> std::same_as<Error>;
-      { ct.output() } -> std::same_as<typename T::output_type>;
-    };
+  { t.write(request) } -> std::same_as<typename T::buffer_type>;
+  { t.commit(written) } -> std::same_as<bool>;
+  { t.error() } -> std::same_as<Error>;
+  { ct.output() } -> std::same_as<typename T::output_type>;
+};
 
 namespace detail {
 
@@ -76,14 +75,12 @@ HOSQ_COLD_NOINLINE auto encode_at_failed(W& writer, Location&& location) -> bool
 /// Encode one child. A failed operation contributes its location as it
 /// unwinds. Custom writers may opt in with append_error_parent(PathSegment).
 template <class W, class Location, class Operation>
-HOSQ_ALWAYS_INLINE auto encode_at(W& writer, Location location, Operation encode)
-    -> bool;
+HOSQ_ALWAYS_INLINE auto encode_at(W& writer, Location location, Operation encode) -> bool;
 
 namespace detail {
 
 template <class W, class Location, class Key, class Value>
-auto encode_mapping_member(W& writer, std::size_t ordinal,
-                           Location value_location, Key encode_key,
+auto encode_mapping_member(W& writer, std::size_t ordinal, Location value_location, Key encode_key,
                            Value encode_value) -> bool;
 
 }  // namespace detail
@@ -120,9 +117,7 @@ void report_writer_error(W& writer, ErrorInfo error) {
   using Access = WriterErrorAccess<std::remove_cvref_t<W>>;
   if constexpr (requires { Access::report(writer, error); })
     Access::report(writer, error);
-  else if constexpr (requires {
-                       writer.report_error(static_cast<hosq::Error>(error));
-                     })
+  else if constexpr (requires { writer.report_error(static_cast<hosq::Error>(error)); })
     writer.report_error(static_cast<hosq::Error>(error));
   else
     (void)writer.write({0, TokenType::Error, 0});
@@ -139,8 +134,7 @@ template <class K>
 auto mapping_key_segment(const K& key, std::size_t ordinal) -> PathSegment {
   // Inspect only known text storage. Invoking a user conversion again could
   // have side effects or expose a representation the key encoder withheld.
-  if constexpr (std::same_as<K, std::string> ||
-                std::same_as<K, std::string_view>)
+  if constexpr (std::same_as<K, std::string> || std::same_as<K, std::string_view>)
     return PathSegment::key(key, ordinal);
   else
     return PathSegment::key_at(ordinal);
@@ -149,8 +143,7 @@ auto mapping_key_segment(const K& key, std::size_t ordinal) -> PathSegment {
 template <class W>
 auto unreported_write_failure(W& writer) -> ErrorInfo {
   std::size_t offset = 0;
-  if constexpr (requires { writer.output().size(); })
-    offset = writer.output().size();
+  if constexpr (requires { writer.output().size(); }) offset = writer.output().size();
   return {.code = ErrorCode::write_failed,
           .offset = offset,
           .detail = "encoder returned false without reporting an error"};
@@ -163,13 +156,10 @@ HOSQ_COLD_NOINLINE auto dump_error(W& writer) -> Error {
 }
 
 template <class W, class Location>
-HOSQ_COLD_NOINLINE auto encode_at_failed(W& writer, Location&& location)
-    -> bool {
+HOSQ_COLD_NOINLINE auto encode_at_failed(W& writer, Location&& location) -> bool {
   if (!detail::writer_error(writer))
     detail::report_writer_error(writer, unreported_write_failure(writer));
-  if constexpr (requires {
-                  writer.append_error_parent(std::forward<Location>(location)());
-                })
+  if constexpr (requires { writer.append_error_parent(std::forward<Location>(location)()); })
     writer.append_error_parent(std::forward<Location>(location)());
   return false;
 }
@@ -179,8 +169,7 @@ HOSQ_COLD_NOINLINE auto encode_at_failed(W& writer, Location&& location)
 namespace hosq {
 
 template <class W, class Location, class Operation>
-HOSQ_ALWAYS_INLINE auto encode_at(W& writer, Location location, Operation encode)
-    -> bool {
+HOSQ_ALWAYS_INLINE auto encode_at(W& writer, Location location, Operation encode) -> bool {
   if (detail::writer_error(writer)) [[unlikely]]
     return false;
   const bool ok = encode();
@@ -194,12 +183,10 @@ HOSQ_ALWAYS_INLINE auto encode_at(W& writer, Location location, Operation encode
 namespace hosq::detail {
 
 template <class W, class Location, class Key, class Value>
-auto encode_mapping_member(W& writer, std::size_t ordinal,
-                           Location value_location, Key encode_key,
+auto encode_mapping_member(W& writer, std::size_t ordinal, Location value_location, Key encode_key,
                            Value encode_value) -> bool {
   return encode_at(
-             writer, [&]() -> auto { return PathSegment::key_at(ordinal); },
-             encode_key) &&
+             writer, [&]() -> auto { return PathSegment::key_at(ordinal); }, encode_key) &&
          encode_at(writer, value_location, encode_value);
 }
 

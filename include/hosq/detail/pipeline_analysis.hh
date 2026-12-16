@@ -59,18 +59,16 @@ struct PipelineAfter<::hosq::MatchResult<T>> {
 template <class T>
 using pipeline_after_t = typename PipelineAfter<std::remove_cvref_t<T>>::type;
 
-template <PipelineVerificationMode Mode, class ProbeContext, class Input,
-          class Storage, bool UsesMatch, auto FnHead, auto... FnTail>
+template <PipelineVerificationMode Mode, class ProbeContext, class Input, class Storage,
+          bool UsesMatch, auto FnHead, auto... FnTail>
 constexpr auto analyze_pipeline_impl() {
   using Head = std::remove_cvref_t<decltype(FnHead)>;
   using Context = ProbeContext;
   using In = detail::step_input_t<Input, Head, Context>;
 
-  constexpr bool has_storage =
-      requires { typename Head::template storage_type<In>; };
+  constexpr bool has_storage = requires { typename Head::template storage_type<In>; };
 
-  using NextStorage =
-      typename detail::NextStorage<Head, In, Storage, has_storage>::type;
+  using NextStorage = typename detail::NextStorage<Head, In, Storage, has_storage>::type;
 
   if constexpr (Mode == PipelineVerificationMode::no_storage &&
                 requires { typename Head::template storage_type<In>; }) {
@@ -86,22 +84,16 @@ constexpr auto analyze_pipeline_impl() {
   using raw_after_type = typename decltype([]() -> auto {
     if constexpr (std::same_as<In, void>) {
       if constexpr (requires(Context& ctx) { FnHead(ctx); })
-        return std::type_identity<
-            std::invoke_result_t<decltype(FnHead), Context&>>{};
+        return std::type_identity<std::invoke_result_t<decltype(FnHead), Context&>>{};
       else if constexpr (requires { FnHead(); })
         return std::type_identity<std::invoke_result_t<decltype(FnHead)>>{};
       else
-        static_assert(detail::always_false<Head>,
-                      "Pipeline step must accept Fn(ctx) or Fn()");
+        static_assert(detail::always_false<Head>, "Pipeline step must accept Fn(ctx) or Fn()");
     } else {
-      if constexpr (requires(In in, Context& ctx) {
-                      FnHead(std::move(in), ctx);
-                    })
-        return std::type_identity<
-            std::invoke_result_t<decltype(FnHead), In&&, Context&>>{};
+      if constexpr (requires(In in, Context& ctx) { FnHead(std::move(in), ctx); })
+        return std::type_identity<std::invoke_result_t<decltype(FnHead), In&&, Context&>>{};
       else if constexpr (requires(In in) { FnHead(std::move(in)); })
-        return std::type_identity<
-            std::invoke_result_t<decltype(FnHead), In&&>>{};
+        return std::type_identity<std::invoke_result_t<decltype(FnHead), In&&>>{};
       else
         static_assert(detail::always_false<Head>,
                       "Pipeline step must accept Fn(input, ctx) or Fn(input)");
@@ -114,38 +106,33 @@ constexpr auto analyze_pipeline_impl() {
 
   if constexpr (sizeof...(FnTail) == 0) {
     using payload_type = detail::step_input_t<after_type, void, Context>;
-    using terminal_type =
-        std::conditional_t<uses_match, MatchResult<payload_type>, payload_type>;
+    using terminal_type = std::conditional_t<uses_match, MatchResult<payload_type>, payload_type>;
     return std::make_tuple(true, std::type_identity<NextStorage>{},
                            std::type_identity<terminal_type>{});
   } else {
-    return analyze_pipeline_impl<Mode, ProbeContext, after_type, NextStorage,
-                                 uses_match, FnTail...>();
+    return analyze_pipeline_impl<Mode, ProbeContext, after_type, NextStorage, uses_match,
+                                 FnTail...>();
   }
 }
 
 template <PipelineVerificationMode V, class ProbeContext, class Start, class T>
 struct PipelineAnalysis {
-  static_assert(always_false<T>,
-                "pipeline analysis requires hosq::Pipeline<...>");
+  static_assert(always_false<T>, "pipeline analysis requires hosq::Pipeline<...>");
 };
 
-template <PipelineVerificationMode Mode, class ProbeContext, class Start,
-          auto... Fns>
+template <PipelineVerificationMode Mode, class ProbeContext, class Start, auto... Fns>
 struct PipelineAnalysis<Mode, ProbeContext, Start, Pipeline<Fns...>> {
-  using type = decltype(analyze_pipeline_impl<Mode, ProbeContext, Start,
-                                              NoStorage, false, Fns...>());
+  using type =
+      decltype(analyze_pipeline_impl<Mode, ProbeContext, Start, NoStorage, false, Fns...>());
 };
 
 template <PipelineVerificationMode V, class ProbeContext, class Start, class T>
 using pipeline_analysis_t =
-    typename PipelineAnalysis<V, ProbeContext, Start,
-                              std::remove_cvref_t<T>>::type;
+    typename PipelineAnalysis<V, ProbeContext, Start, std::remove_cvref_t<T>>::type;
 
 template <class Pipeline, class Context, class Input>
 struct PipelineCallable {
-  static_assert(always_false<Pipeline>,
-                "callability probe requires hosq::Pipeline<...>");
+  static_assert(always_false<Pipeline>, "callability probe requires hosq::Pipeline<...>");
 };
 
 template <class Context, class Input, auto FnHead, auto... FnTail>
@@ -156,22 +143,17 @@ consteval auto callable_with_context_impl() -> bool {
   using probe = decltype([]() consteval -> auto {
     if constexpr (std::same_as<In, void>) {
       if constexpr (requires(Context& ctx) { FnHead(ctx); }) {
-        return std::type_identity<
-            std::invoke_result_t<decltype(FnHead), Context&>>{};
+        return std::type_identity<std::invoke_result_t<decltype(FnHead), Context&>>{};
       } else if constexpr (requires { FnHead(); }) {
         return std::type_identity<std::invoke_result_t<decltype(FnHead)>>{};
       } else {
         return std::type_identity<detail::NotCallable>{};
       }
     } else {
-      if constexpr (requires(In input, Context& ctx) {
-                      FnHead(std::move(input), ctx);
-                    }) {
-        return std::type_identity<
-            std::invoke_result_t<decltype(FnHead), In&&, Context&>>{};
+      if constexpr (requires(In input, Context& ctx) { FnHead(std::move(input), ctx); }) {
+        return std::type_identity<std::invoke_result_t<decltype(FnHead), In&&, Context&>>{};
       } else if constexpr (requires(In input) { FnHead(std::move(input)); }) {
-        return std::type_identity<
-            std::invoke_result_t<decltype(FnHead), In&&>>{};
+        return std::type_identity<std::invoke_result_t<decltype(FnHead), In&&>>{};
       } else {
         return std::type_identity<detail::NotCallable>{};
       }
@@ -192,8 +174,7 @@ consteval auto callable_with_context_impl() -> bool {
 
 template <auto... Fns, class Context, class Input>
 struct PipelineCallable<hosq::Pipeline<Fns...>, Context, Input>
-    : std::bool_constant<callable_with_context_impl<Context, Input, Fns...>()> {
-};
+    : std::bool_constant<callable_with_context_impl<Context, Input, Fns...>()> {};
 
 template <class Pipeline, class Context, class Input>
 inline constexpr bool pipeline_callable_with_const_context_v =

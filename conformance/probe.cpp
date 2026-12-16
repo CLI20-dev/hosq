@@ -92,8 +92,8 @@ void write_hex(std::string& out, std::span<const std::byte> bytes) {
   out.push_back('"');
 }
 
-auto emit_bson_extension(bson::Reader<>& reader, bson::Reader<>::state_type& s,
-                         std::string& out) -> bool {
+auto emit_bson_extension(bson::Reader<>& reader, bson::Reader<>::state_type& s, std::string& out)
+    -> bool {
   switch (s.scalar_marker) {
     case 0x07: {
       ObjectIdValue id;
@@ -112,8 +112,8 @@ auto emit_bson_extension(bson::Reader<>& reader, bson::Reader<>::state_type& s,
     case 0x11: {
       BsonTimestampValue timestamp;
       if (!reader.read_semantic(s, timestamp)) return false;
-      out += "{\"t\":\"timestamp\",\"v\":[" + std::to_string(timestamp.seconds) +
-             "," + std::to_string(timestamp.increment) + "]";
+      out += "{\"t\":\"timestamp\",\"v\":[" + std::to_string(timestamp.seconds) + "," +
+             std::to_string(timestamp.increment) + "]";
       break;
     }
     case 0x13: {
@@ -126,8 +126,7 @@ auto emit_bson_extension(bson::Reader<>& reader, bson::Reader<>::state_type& s,
     default: {
       // The BSON reader exposes the remaining extension types as opaque tokens.
       auto payload = s.input.substr(s.token.offset, s.token.length);
-      out += "{\"t\":\"opaque\",\"marker\":" + std::to_string(s.scalar_marker) +
-             ",\"v\":";
+      out += "{\"t\":\"opaque\",\"marker\":" + std::to_string(s.scalar_marker) + ",\"v\":";
       write_hex(out, std::as_bytes(std::span(payload)));
       break;
     }
@@ -137,8 +136,7 @@ auto emit_bson_extension(bson::Reader<>& reader, bson::Reader<>::state_type& s,
 }
 
 template <class Reader>
-auto emit_value(Reader& reader, typename Reader::state_type& s, std::string& out)
-    -> bool {
+auto emit_value(Reader& reader, typename Reader::state_type& s, std::string& out) -> bool {
   const auto& tok = reader.current_token(s);
   if (tok.type == TokenType::ObjectBegin) {
     out += "{\"t\":\"obj\",\"v\":[";
@@ -215,8 +213,7 @@ auto emit_value(Reader& reader, typename Reader::state_type& s, std::string& out
       if (ext.type == -1) {
         InstantValue timestamp;
         if (!reader.read_semantic(s, timestamp)) return false;
-        out += "{\"t\":\"timestamp\",\"v\":[" +
-               std::to_string(timestamp.seconds) + "," +
+        out += "{\"t\":\"timestamp\",\"v\":[" + std::to_string(timestamp.seconds) + "," +
                std::to_string(timestamp.nanoseconds) + "]}";
       } else {
         out += "{\"t\":\"ext\",\"v\":[" + std::to_string(ext.type) + ",";
@@ -231,8 +228,7 @@ auto emit_value(Reader& reader, typename Reader::state_type& s, std::string& out
     if (!reader.read_semantic(s, num)) return false;
     if (const auto* iv = std::get_if<std::int64_t>(&num.value)) {
       if constexpr (std::same_as<Reader, bson::Reader<>>) {
-        out += s.scalar_marker == 0x10 ? "{\"t\":\"int32\",\"v\":"
-                                       : "{\"t\":\"int64\",\"v\":";
+        out += s.scalar_marker == 0x10 ? "{\"t\":\"int32\",\"v\":" : "{\"t\":\"int64\",\"v\":";
       } else {
         out += "{\"t\":\"int\",\"v\":";
       }
@@ -285,12 +281,9 @@ auto run_decode(std::string_view input) -> int {
     std::cerr << reader.error(state).detail << '\n';
     return 1;
   }
-  if (!reader.next_token(state) ||
-      reader.current_token(state).type != TokenType::End ||
+  if (!reader.next_token(state) || reader.current_token(state).type != TokenType::End ||
       reader.error(state)) {
-    std::cerr << (reader.error(state) ? reader.error(state).detail
-                                      : "trailing data")
-              << '\n';
+    std::cerr << (reader.error(state) ? reader.error(state).detail : "trailing data") << '\n';
     return 1;
   }
   std::cout << out << '\n';
@@ -298,8 +291,7 @@ auto run_decode(std::string_view input) -> int {
 }
 
 // Report the logical node stream, including collection-valued mapping keys.
-auto emit_yaml_events(yaml::Reader<>& reader, yaml::Reader<>::state_type& state)
-    -> int {
+auto emit_yaml_events(yaml::Reader<>& reader, yaml::Reader<>::state_type& state) -> int {
   while (reader.next_token(state)) {
     std::string_view kind;
     switch (state.token.type) {
@@ -355,12 +347,10 @@ auto run_yaml_stream(std::string_view input) -> int {
 
 // Simple JSON-to-Writer encoder for JSON emitted by Python interop tests.
 template <class Writer>
-auto encode_json_node(json::SimpleReader& r, json::SimpleReader::state_type& s,
-                      Writer& w) -> bool {
+auto encode_json_node(json::SimpleReader& r, json::SimpleReader::state_type& s, Writer& w) -> bool {
   const auto& tok = r.current_token(s);
   if (tok.type == TokenType::ObjectBegin) {
-    if (!w.write({0, TokenType::ObjectBegin, 0}).empty() || w.error())
-      return false;
+    if (!w.write({0, TokenType::ObjectBegin, 0}).empty() || w.error()) return false;
     while (true) {
       if (!r.next_token(s)) return false;
       if (r.current_token(s).type == TokenType::ObjectEnd) break;
@@ -369,9 +359,7 @@ auto encode_json_node(json::SimpleReader& r, json::SimpleReader::state_type& s,
 
       struct ScalarTag {};
 
-      if (!ext::DecodeSemanticScalar<json::SimpleReader>{}(ScalarTag{}, ctx,
-                                                           key))
-        return false;
+      if (!ext::DecodeSemanticScalar<json::SimpleReader>{}(ScalarTag{}, ctx, key)) return false;
       if (!w.write_string(key)) return false;
       if (!r.next_token(s)) return false;
       if (!encode_json_node(r, s, w)) return false;
@@ -397,9 +385,7 @@ auto encode_json_node(json::SimpleReader& r, json::SimpleReader::state_type& s,
 
       struct ScalarTag {};
 
-      if (!ext::DecodeSemanticScalar<json::SimpleReader>{}(ScalarTag{}, ctx,
-                                                           str))
-        return false;
+      if (!ext::DecodeSemanticScalar<json::SimpleReader>{}(ScalarTag{}, ctx, str)) return false;
       return w.write_string(str);
     }
     const auto sv = r.input(s).as_string_view().substr(tok.offset, tok.length);
@@ -410,19 +396,16 @@ auto encode_json_node(json::SimpleReader& r, json::SimpleReader::state_type& s,
       if (!sv.empty() && sv.front() == '-') {
         std::int64_t iv = 0;
         const auto res = std::from_chars(sv.data(), sv.data() + sv.size(), iv);
-        if (res.ec == std::errc{} && res.ptr == sv.data() + sv.size())
-          return w.write_number(iv);
+        if (res.ec == std::errc{} && res.ptr == sv.data() + sv.size()) return w.write_number(iv);
       } else {
         std::uint64_t uv = 0;
         const auto res = std::from_chars(sv.data(), sv.data() + sv.size(), uv);
-        if (res.ec == std::errc{} && res.ptr == sv.data() + sv.size())
-          return w.write_number(uv);
+        if (res.ec == std::errc{} && res.ptr == sv.data() + sv.size()) return w.write_number(uv);
       }
     }
     double dv = 0.0;
     const auto res = std::from_chars(sv.data(), sv.data() + sv.size(), dv);
-    if (res.ec == std::errc{} && res.ptr == sv.data() + sv.size())
-      return w.write_number(dv);
+    if (res.ec == std::errc{} && res.ptr == sv.data() + sv.size()) return w.write_number(dv);
   }
   return false;
 }
@@ -460,10 +443,8 @@ int main(int argc, char** argv) {
   if (mode == "bson-decode") return run_decode<bson::Reader<>>(input);
   if (mode == "cbor-decode") return run_decode<cbor::Reader<>>(input);
   if (mode == "cbor-encode") return run_encode<cbor::Writer<>>(input);
-  if (mode == "flexbuffers-decode")
-    return run_decode<flexbuffers::Reader<>>(input);
-  if (mode == "flexbuffers-encode")
-    return run_encode<flexbuffers::Writer<>>(input);
+  if (mode == "flexbuffers-decode") return run_decode<flexbuffers::Reader<>>(input);
+  if (mode == "flexbuffers-encode") return run_encode<flexbuffers::Writer<>>(input);
   if (mode == "msgpack-decode") return run_decode<msgpack::Reader<>>(input);
   if (mode == "yaml-stream") return run_yaml_stream(input);
   if (mode == "yaml-decode") return run_decode<yaml::Reader<>>(input);

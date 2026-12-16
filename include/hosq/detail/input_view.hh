@@ -40,19 +40,16 @@ struct InputView<void> {
 namespace hosq::detail {
 
 template <class T>
-concept IdentityInput =
-    std::same_as<typename ext::InputView<T>::identity_view, ext::InputView<T>>;
+concept IdentityInput = std::same_as<typename ext::InputView<T>::identity_view, ext::InputView<T>>;
 
 struct NoEntryInput {};
 
 template <class R>
-using ActiveEntryInput =
-    std::conditional_t<use_fast_paths, ext::EntryInput<R>, NoEntryInput>;
+using ActiveEntryInput = std::conditional_t<use_fast_paths, ext::EntryInput<R>, NoEntryInput>;
 
 template <class Input, class Step, class Context>
 using step_input_t =
-    typename ext::InputView<std::remove_cvref_t<Input>>::template type<Step,
-                                                                       Context>;
+    typename ext::InputView<std::remove_cvref_t<Input>>::template type<Step, Context>;
 
 template <class Ext, class Default, class = void>
 struct ExtensionInput {
@@ -69,16 +66,14 @@ using extension_input_t = typename ExtensionInput<Ext, Default>::type;
 
 // A terminal scan keeps its public ordinary View and resolved-state contract.
 template <class Context, class F>
-HOSQ_ALWAYS_INLINE constexpr auto invoke_terminal(Context& ctx, F&& fn)
-    -> decltype(auto) {
+HOSQ_ALWAYS_INLINE constexpr auto invoke_terminal(Context& ctx, F&& fn) -> decltype(auto) {
   using Result = std::invoke_result_t<F>;
   using Ordinary = step_input_t<Result, void, Context>;
   if constexpr (std::is_same_v<std::remove_cvref_t<Result>, Ordinary>) {
     return std::forward<F>(fn)();
   } else {
     auto input = std::forward<F>(fn)();
-    return ext::InputView<std::remove_cvref_t<Result>>::template get<void>(input,
-                                                                           ctx);
+    return ext::InputView<std::remove_cvref_t<Result>>::template get<void>(input, ctx);
   }
 }
 

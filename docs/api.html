@@ -13,7 +13,7 @@
     <div class="mast-inner">
       <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
       <a class="doc-link" href="index.html">Documentation</a>
-      <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="repo" href="https://github.com/gen740/hosq">GitHub <span aria-hidden="true">↗</span></a>
     </div>
   </header>
   <div class="shell">
@@ -24,6 +24,8 @@
           <li><a href="getting-started.html">Getting started</a></li>
           <li><a href="document.html">Document guide</a></li>
           <li><a href="dom.html">DOM guide</a></li>
+          <li><a href="type-mapping.html">Type mapping</a></li>
+          <li><a href="json.html">Formats</a></li>
           <li><a href="reader.html">Reader options</a></li>
           <li><a href="zero-allocation.html">Zero allocation</a></li>
           <li><a href="api.html" aria-current="page">Basic API and types</a></li>
@@ -75,13 +77,13 @@
 <div class="table-scroll" tabindex="0" role="region" aria-label="Format adapters"><table>
 <thead><tr><th scope="col">Format</th><th scope="col">Reader</th><th scope="col">Writer</th></tr></thead>
 <tbody>
-<tr><th scope="row">JSON</th><td><code>hosq::json::Reader&lt;&gt;</code></td><td><code>hosq::json::Writer&lt;&gt;</code></td></tr>
-<tr><th scope="row">TOML</th><td><code>hosq::toml::Reader&lt;&gt;</code></td><td><code>hosq::toml::Writer&lt;&gt;</code></td></tr>
-<tr><th scope="row">YAML</th><td><code>hosq::yaml::Reader&lt;&gt;</code></td><td><code>hosq::yaml::Writer&lt;&gt;</code></td></tr>
-<tr><th scope="row">MessagePack</th><td><code>hosq::msgpack::Reader&lt;&gt;</code></td><td><code>hosq::msgpack::Writer&lt;&gt;</code></td></tr>
-<tr><th scope="row">CBOR</th><td><code>hosq::cbor::Reader&lt;&gt;</code></td><td><code>hosq::cbor::Writer&lt;&gt;</code></td></tr>
-<tr><th scope="row">BSON</th><td><code>hosq::bson::Reader&lt;&gt;</code></td><td><code>hosq::bson::Writer&lt;&gt;</code></td></tr>
-<tr><th scope="row">FlexBuffers</th><td><code>hosq::flexbuffers::Reader&lt;&gt;</code></td><td><code>hosq::flexbuffers::Writer&lt;&gt;</code></td></tr>
+<tr><th scope="row"><a href="json.html">JSON</a></th><td><code>hosq::json::Reader&lt;&gt;</code></td><td><code>hosq::json::Writer&lt;&gt;</code></td></tr>
+<tr><th scope="row"><a href="toml.html">TOML</a></th><td><code>hosq::toml::Reader&lt;&gt;</code></td><td><code>hosq::toml::Writer&lt;&gt;</code></td></tr>
+<tr><th scope="row"><a href="yaml.html">YAML</a></th><td><code>hosq::yaml::Reader&lt;&gt;</code></td><td><code>hosq::yaml::Writer&lt;&gt;</code></td></tr>
+<tr><th scope="row"><a href="msgpack.html">MessagePack</a></th><td><code>hosq::msgpack::Reader&lt;&gt;</code></td><td><code>hosq::msgpack::Writer&lt;&gt;</code></td></tr>
+<tr><th scope="row"><a href="cbor.html">CBOR</a></th><td><code>hosq::cbor::Reader&lt;&gt;</code></td><td><code>hosq::cbor::Writer&lt;&gt;</code></td></tr>
+<tr><th scope="row"><a href="bson.html">BSON</a></th><td><code>hosq::bson::Reader&lt;&gt;</code></td><td><code>hosq::bson::Writer&lt;&gt;</code></td></tr>
+<tr><th scope="row"><a href="flexbuffers.html">FlexBuffers</a></th><td><code>hosq::flexbuffers::Reader&lt;&gt;</code></td><td><code>hosq::flexbuffers::Writer&lt;&gt;</code></td></tr>
 </tbody></table></div>
 <p>Keep the document alive and avoid reparsing it while using its views. To transfer the result, move the document. Copying the record alone leaves its views tied to the original storage.</p>
 <p>JSON, MessagePack, CBOR, BSON and FlexBuffers also offer <code>ZeroAllocReader&lt;Depth&gt;</code> for fixed reader frames. Exceeding the depth limit returns an error. Output storage and custom steps may still allocate. The <a href="zero-allocation.html#static-dom">fixed DOM overload</a> takes writable JSON input.</p>

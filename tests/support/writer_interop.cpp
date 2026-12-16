@@ -16,8 +16,7 @@ namespace {
 
 using namespace hosq;
 
-void result(std::string_view format, std::string_view name,
-            std::string_view output) {
+void result(std::string_view format, std::string_view name, std::string_view output) {
   constexpr char hex[] = "0123456789abcdef";
   std::cout << format << '\t' << name << '\t';
   for (unsigned char c : output) std::cout << hex[c >> 4] << hex[c & 15];
@@ -68,8 +67,7 @@ void nested(std::string_view format) {
   *(*value.items)[0].n = 1;
   *(*value.items)[1].n = 2;
   *value.meta->n = -7;
-  *value.edge = {std::numeric_limits<std::int64_t>::min(),
-                 std::numeric_limits<std::int64_t>::max()};
+  *value.edge = {std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()};
   *value.floats = {1.0, -0.0, 0.1, 1e300};
   std::string output;
   if (auto error = hosq::dump<W>(value, output)) {
@@ -80,8 +78,7 @@ void nested(std::string_view format) {
 }
 
 template <class W, class T>
-void number(std::string_view format, std::string name, T value,
-            bool root = false) {
+void number(std::string_view format, std::string name, T value, bool root = false) {
   std::string output;
   W writer(output);
   if (!root) {
@@ -107,11 +104,10 @@ std::string controls() {
 template <class W>
 void strings(std::string_view format) {
   for (const auto& [name, text] :
-       std::vector<std::pair<std::string, std::string>>{
-           {"empty", ""},
-           {"escapes", "a\n\"\\"},
-           {"unicode", "日本語😀"},
-           {"controls", controls()}}) {
+       std::vector<std::pair<std::string, std::string>>{{"empty", ""},
+                                                        {"escapes", "a\n\"\\"},
+                                                        {"unicode", "日本語😀"},
+                                                        {"controls", controls()}}) {
     std::string output;
     W writer(output);
     token(writer, TokenType::ObjectBegin);
@@ -123,8 +119,7 @@ void strings(std::string_view format) {
   std::string output;
   W writer(output);
   token(writer, TokenType::ObjectBegin);
-  if (!writer.write_string("a.b\n\"\\") || !writer.write_number(42))
-    std::exit(2);
+  if (!writer.write_string("a.b\n\"\\") || !writer.write_number(42)) std::exit(2);
   token(writer, TokenType::ObjectEnd);
   token(writer, TokenType::End);
   result(format, "weird-key", output);
@@ -135,11 +130,9 @@ void document_numbers(std::string_view format) {
   number<W>(format, "i32:42", 42);
   number<W>(format, "i32:-2147483648", std::numeric_limits<std::int32_t>::min());
   number<W>(format, "i64:42", std::int64_t{42});
-  number<W>(format, "i64:-9223372036854775808",
-            std::numeric_limits<std::int64_t>::min());
+  number<W>(format, "i64:-9223372036854775808", std::numeric_limits<std::int64_t>::min());
   number<W>(format, "u32:4294967295", std::uint32_t{0xffffffff});
-  number<W>(format, "u64:9223372036854775807",
-            std::uint64_t{0x7fffffffffffffff});
+  number<W>(format, "u64:9223372036854775807", std::uint64_t{0x7fffffffffffffff});
   number<W>(format, "f32:0.1", 0.1f);
   number<W>(format, "f64:1.0", 1.0);
   number<W>(format, "f64:-0.0", -0.0);
@@ -161,16 +154,13 @@ int main() {
   strings<toml::Writer<>>("toml");
   document_numbers<bson::Writer<>>("bson");
   document_numbers<toml::Writer<>>("toml");
-  for (std::uint64_t value :
-       {0ULL, 127ULL, 128ULL, 255ULL, 256ULL, 65535ULL, 65536ULL, 0xffffffffULL,
-        0x100000000ULL, 0xffffffffffffffffULL})
-    number<msgpack::Writer<>>("msgpack", "u:" + std::to_string(value), value,
-                              true);
-  for (std::int64_t value : std::array<std::int64_t, 10>{
-           -1, -32, -33, -128, -129, -32768, -32769, -2147483648LL,
-           -2147483649LL, std::numeric_limits<std::int64_t>::min()})
-    number<msgpack::Writer<>>("msgpack", "s:" + std::to_string(value), value,
-                              true);
+  for (std::uint64_t value : {0ULL, 127ULL, 128ULL, 255ULL, 256ULL, 65535ULL, 65536ULL,
+                              0xffffffffULL, 0x100000000ULL, 0xffffffffffffffffULL})
+    number<msgpack::Writer<>>("msgpack", "u:" + std::to_string(value), value, true);
+  for (std::int64_t value :
+       std::array<std::int64_t, 10>{-1, -32, -33, -128, -129, -32768, -32769, -2147483648LL,
+                                    -2147483649LL, std::numeric_limits<std::int64_t>::min()})
+    number<msgpack::Writer<>>("msgpack", "s:" + std::to_string(value), value, true);
   number<msgpack::Writer<>>("msgpack", "f32:0.1", 0.1f, true);
   number<msgpack::Writer<>>("msgpack", "f64:1.5", 1.5, true);
   for (unsigned n : {0u, 31u, 32u, 255u, 256u, 65535u, 65536u}) {
@@ -194,8 +184,7 @@ int main() {
     const std::string payload(n, 'x');
     std::string output;
     msgpack::Writer writer(output);
-    if (!writer.write_extension(7, BytesView::from_string_view(payload)))
-      return 2;
+    if (!writer.write_extension(7, BytesView::from_string_view(payload))) return 2;
     token(writer, TokenType::End);
     result("msgpack", "ext:" + std::to_string(n), output);
   }
@@ -208,9 +197,7 @@ int main() {
   std::string bson;
   bson::Writer bw(bson);
   token(bw, TokenType::ObjectBegin);
-  if (!bw.write_string("x") ||
-      !bw.write_binary(BytesView::from_string_view(payload)))
-    return 2;
+  if (!bw.write_string("x") || !bw.write_binary(BytesView::from_string_view(payload))) return 2;
   token(bw, TokenType::ObjectEnd);
   token(bw, TokenType::End);
   result("bson", "binary", bson);
