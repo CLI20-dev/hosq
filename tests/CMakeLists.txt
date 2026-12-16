@@ -68,7 +68,7 @@ function(add_hosq_tests suffix cxx_std)
       --source ${CMAKE_CURRENT_SOURCE_DIR}/support/match_compile.cpp
       --include ${PROJECT_SOURCE_DIR}/include
       --fast-float $<BOOL:${CXX_HOSQ_USE_FAST_FLOAT}>)
-  # Each control and misuse case compiles a separate translation unit.
+  # Syntax-only checks for public schemas with and without Variant.
   set_tests_properties("${test_prefix}/match-boundaries" PROPERTIES TIMEOUT 600)
 endfunction()
 

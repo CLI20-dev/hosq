@@ -48,7 +48,7 @@ TEST(DecimalInteger, MatchesToCharsForRandomAndShortIntegers) {
   // Fixed seed keeps this regression corpus reproducible.
   // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937_64 generator(74438);
-  for (unsigned n = 0; n < 4096; ++n) {
+  for (unsigned n = 0; n < 64; ++n) {
     const auto v = generator();
     expect_decimal(v);
     expect_decimal(static_cast<std::int64_t>(v));

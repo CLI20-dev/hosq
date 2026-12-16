@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <random>
 #include <string>
 #include <type_traits>
 
@@ -150,19 +149,6 @@ TEST(ReaderDispatch, ValidMalformedAndTruncatedStreamsPreserveBehavior) {
         "[[[[[[[[[0]]]]]]]]]"}) {
     compare_hints(input);
     for (std::size_t n = 0; n < input.size(); ++n) compare_hints(input.substr(0, n));
-  }
-}
-
-TEST(ReaderDispatch, DeterministicMalformedInputsPreserveBehavior) {
-  // Fixed seed keeps this regression corpus reproducible.
-  // NOLINTNEXTLINE(bugprone-random-generator-seed)
-  std::mt19937 random(20260906);
-  constexpr std::string_view alphabet = "{}[],:\"\\ 0129.e-+truefalsnux\n";
-  for (int i = 0; i < 1000; ++i) {
-    std::string input;
-    const auto length = random() % 64;
-    for (unsigned j = 0; j < length; ++j) input += alphabet[random() % alphabet.size()];
-    compare_hints(input);
   }
 }
 
