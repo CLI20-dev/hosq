@@ -6,7 +6,7 @@ import zipfile
 
 import performance_report as p
 
-REPO = "CLI20-dev/hosq"
+REPO = "gen740/hosq"
 BASE, HEAD = "a" * 40, "b" * 40
 
 
