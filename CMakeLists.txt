@@ -128,8 +128,12 @@ if(CXX_HOSQ_ENABLE_TEST OR CXX_HOSQ_ENABLE_CLANG_TIDY)
   if(CXX_HOSQ_ENABLE_CLANG_TIDY)
     set(tidy_default ALL)
   endif()
+  set(tidy_jobs 0) # Let run-clang-tidy detect the CPU count by default.
+  if(DEFINED ENV{HOSQ_TIDY_JOBS})
+    set(tidy_jobs "$ENV{HOSQ_TIDY_JOBS}")
+  endif()
   add_custom_target(clang-tidy ${tidy_default}
-    COMMAND run-clang-tidy -p "${PROJECT_BINARY_DIR}"
+    COMMAND run-clang-tidy -j "${tidy_jobs}" -p "${PROJECT_BINARY_DIR}"
       "-config-file=${PROJECT_SOURCE_DIR}/.clang-tidy"
       "/hosq_tidy_headers[.]cc$" "${PROJECT_SOURCE_DIR}/tests/"
     VERBATIM USES_TERMINAL)
