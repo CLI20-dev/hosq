@@ -20,11 +20,11 @@ struct Simdjson {
     }
   };
 
-  static auto read(std::string_view wire) { return Result(wire); }
+  static auto read_target(std::string_view wire) { return Result(wire); }
 
   static bool matches(const Result& doc, const PlainDoc& expected) {
-    return Reference::records(Reference::read(simdjson::minify(doc.root))) ==
-           expected;
+    return Reference::records(
+               Reference::read_target(simdjson::minify(doc.root))) == expected;
   }
 };
 

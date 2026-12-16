@@ -19,6 +19,15 @@
 
 namespace hosq_bench {
 
+// Set up the write model once, before the timed loop.
+template <class Codec>
+auto prepare_write(std::string_view wire, const auto& source) {
+  if constexpr (requires { Codec::prepare(source); })
+    return Codec::prepare(source);
+  else
+    return Codec::read_target(wire);
+}
+
 inline auto read_fixture(const std::filesystem::path& path) -> std::string {
   std::ifstream stream(path, std::ios::binary | std::ios::ate);
   if (!stream) throw std::runtime_error("Cannot open " + path.string());

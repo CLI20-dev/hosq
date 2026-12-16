@@ -41,7 +41,7 @@ using CborDocument =
     std::unique_ptr<cbor_item_t, decltype(&cbor_intermediate_decref)>;
 
 struct LibcborReader {
-  static auto read(std::string_view wire) -> CborDocument {
+  static auto read_target(std::string_view wire) -> CborDocument {
     cbor_load_result result{};
     CborDocument doc(
         cbor_load(reinterpret_cast<const unsigned char*>(wire.data()),

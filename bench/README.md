@@ -1,9 +1,11 @@
 # Read and write benchmarks
 
-Pick a format and a workload. In [JSON / station-window](json/station-window/),
-[main.cc](json/station-window/main.cc) runs the loops. Open
-[bench_hosq.hh](json/station-window/bench_hosq.hh) or
-[bench_glaze.hh](json/station-window/bench_glaze.hh) for the models and library calls.
+In [JSON / station-window](json/station-window/), the `for (auto _ : state)`
+loops in [main.cc](json/station-window/main.cc) show what is timed.
+Follow `read_target` and `write_target` into [bench_hosq.hh](json/station-window/bench_hosq.hh)
+or [bench_glaze.hh](json/station-window/bench_glaze.hh). Each iteration creates
+and destroys a fresh result or output buffer. Model preparation and correctness
+checks run before timing.
 
 [JSON](json/) · [BSON](bson/) · [CBOR](cbor/) · [MessagePack](msgpack/) · [FlexBuffers](flexbuffers/) · [TOML](toml/) · [YAML](yaml/)
 
@@ -24,6 +26,9 @@ cd bench
 
 Use `--build-only` to compile without measuring. Both `./run` and `make`
 call setup automatically and reuse the local build. No shell activation is needed.
+
+Run `./setup.sh --clear` to remove downloaded sources, caches, build outputs
+and generated links. It keeps your case inputs. Run `./setup.sh` to rebuild.
 
 ## Run one case
 

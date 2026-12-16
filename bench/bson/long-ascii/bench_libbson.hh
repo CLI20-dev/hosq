@@ -43,8 +43,8 @@ struct NativeBson : bson_bench::LibbsonReader {
     }
   }
 
-  static void write(const bson_bench::BsonView& doc,
-                    bson_bench::LibbsonBuffer& out) {
+  static void write_target(const bson_bench::BsonView& doc,
+                           bson_bench::LibbsonBuffer& out) {
     bson_iter_t iter;
     if (!bson_iter_init(&iter, &doc.document)) std::abort();
     append(iter, out.doc());
@@ -57,7 +57,7 @@ using ReferenceWriter = bson_bench::LibbsonWriter;
 // BSON_VALIDATE_NONE still checks keys. Include string values for the DOM
 // comparison, while allowing embedded NULs in length-prefixed UTF-8 values.
 struct Utf8Bson : NativeBson {
-  static auto read(std::string_view wire) -> bson_bench::BsonView {
+  static auto read_target(std::string_view wire) -> bson_bench::BsonView {
     return bson_bench::BsonView(wire, true);
   }
 };

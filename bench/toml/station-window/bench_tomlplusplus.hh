@@ -10,7 +10,7 @@ namespace hosq_bench::toml_cases::station_window {
 using namespace hosq_bench::workloads;
 
 struct NativeToml : StringBuffer {
-  static auto read(std::string_view bytes) { return toml::parse(bytes); }
+  static auto read_target(std::string_view bytes) { return toml::parse(bytes); }
 
   static auto semantic(const toml::table& doc) {
     std::ostringstream stream;
@@ -18,7 +18,7 @@ struct NativeToml : StringBuffer {
     return nlohmann::json::parse(stream.str());
   }
 
-  static void write(const toml::table& doc, std::string& out) {
+  static void write_target(const toml::table& doc, std::string& out) {
     std::ostringstream stream;
     stream << doc;
     out = std::move(stream).str();

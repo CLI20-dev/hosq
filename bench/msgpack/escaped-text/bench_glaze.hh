@@ -23,12 +23,10 @@ struct GlazeRecord {
   bool active = false;
   std::vector<std::int64_t> scores;
   std::vector<double> samples;
-  bool operator==(const GlazeRecord&) const = default;
 };
 
 struct GlazeDoc {
   std::vector<GlazeRecord> records;
-  bool operator==(const GlazeDoc&) const = default;
 };
 
 template <class Doc>
@@ -43,7 +41,7 @@ struct Glaze {
     return value;
   }();
 
-  static auto read(std::string_view wire) -> Doc {
+  static auto read_target(std::string_view wire) -> Doc {
     Doc doc;
     if (auto e = glz::read<options>(doc, wire)) {
       std::cerr << glz::format_error(e, wire) << '\n';
@@ -56,25 +54,12 @@ struct Glaze {
 
   static auto bytes(const std::string& out) -> std::string_view { return out; }
 
-  static void write(const auto& doc, std::string& out) {
+  static void write_target(const auto& doc, std::string& out) {
     out.clear();
     if (auto e = glz::write<options>(doc, out)) {
       std::cerr << glz::format_error(e, out) << '\n';
       std::abort();
     }
-  }
-
-  static bool matches(const GlazeDoc& doc, const PlainDoc& expected) {
-    if (doc.records.size() != expected.records.size()) return false;
-    for (std::size_t i = 0; i < doc.records.size(); ++i) {
-      const auto& x = doc.records[i];
-      const auto& y = expected.records[i];
-      if (x.id != y.id || x.name != y.name || x.count != y.count ||
-          x.ratio != y.ratio || x.active != y.active || x.scores != y.scores ||
-          x.samples != y.samples)
-        return false;
-    }
-    return true;
   }
 };
 

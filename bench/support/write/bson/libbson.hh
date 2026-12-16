@@ -105,7 +105,7 @@ struct LibbsonWriter {
 
   static auto make_buffer() -> LibbsonBuffer { return LibbsonBuffer(0); }
 
-  static void write(const PlainDoc& doc, LibbsonBuffer& out) {
+  static void write_target(const PlainDoc& doc, LibbsonBuffer& out) {
     encode_libbson(doc, out.doc());
   }
 

@@ -17,8 +17,8 @@ struct NativeCbor : cbor_bench::LibcborReader {
     return Writer::bytes(buf);
   }
 
-  static void write(const cbor_bench::CborDocument& doc,
-                    cbor_bench::LibcborBuffer& buf) {
+  static void write_target(const cbor_bench::CborDocument& doc,
+                           cbor_bench::LibcborBuffer& buf) {
     unsigned char* raw = nullptr;
     std::size_t allocated = 0;
     buf.size = cbor_serialize_alloc(doc.get(), &raw, &allocated);
@@ -28,7 +28,7 @@ struct NativeCbor : cbor_bench::LibcborReader {
 
   static auto semantic(const cbor_bench::CborDocument& doc) {
     auto out = make_buffer();
-    write(doc, out);
+    write_target(doc, out);
     return nlohmann::json::from_cbor(bytes(out));
   }
 };

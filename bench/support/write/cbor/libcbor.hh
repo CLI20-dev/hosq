@@ -89,7 +89,7 @@ struct LibcborWriter {
 
   static auto make_buffer() -> LibcborBuffer { return {}; }
 
-  static void write(const PlainDoc& doc, LibcborBuffer& out) {
+  static void write_target(const PlainDoc& doc, LibcborBuffer& out) {
     auto* root = build_cbor_doc(doc);
     out.size = out.data ? cbor_serialize(root, out.data.get(), out.capacity) : 0;
     if (out.size == 0) {

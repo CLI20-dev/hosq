@@ -43,7 +43,7 @@ struct MsgpackCxxWriter {
 
   static auto make_buffer() -> msgpack::sbuffer { return msgpack::sbuffer(0); }
 
-  static void write(const PlainDoc& doc, msgpack::sbuffer& out) {
+  static void write_target(const PlainDoc& doc, msgpack::sbuffer& out) {
     encode_msgpack_cxx(doc, out);
   }
 

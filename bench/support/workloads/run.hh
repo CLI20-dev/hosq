@@ -29,7 +29,7 @@ auto load(std::string_view name, std::string_view fmt, InputOrder order) {
 #ifdef HOSQ_CASE_INPUT
   // Retain canonical key order for seeded runs on the original fixture.
   if (fmt != "json" && wire != read_fixture(path)) {
-    source = Reference::semantic(Reference::read(wire));
+    source = Reference::semantic(Reference::read_target(wire));
   }
 #endif
   if (order.regenerate) {
@@ -49,5 +49,22 @@ struct StringBuffer {
 
   static auto bytes(const std::string& out) -> std::string_view { return out; }
 };
+
+template <class Codec>
+bool verify_read(const DocumentInput& input) {
+  const auto sample = Codec::read_target(input.wire);
+  return Codec::semantic(sample) == input.expected;
+}
+
+template <class Codec, class Reference>
+auto verify_write(const auto& model, const DocumentInput& input)
+    -> std::optional<std::int64_t> {
+  auto sample = Codec::make_buffer();
+  Codec::write_target(model, sample);
+  const auto bytes = Codec::bytes(sample);
+  if (Reference::semantic(Reference::read_target(bytes)) != input.expected)
+    return std::nullopt;
+  return static_cast<std::int64_t>(bytes.size());
+}
 
 }  // namespace hosq_bench::workloads

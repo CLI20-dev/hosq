@@ -50,7 +50,9 @@ struct BsonView {
 };
 
 struct LibbsonReader {
-  static auto read(std::string_view wire) -> BsonView { return BsonView(wire); }
+  static auto read_target(std::string_view wire) -> BsonView {
+    return BsonView(wire);
+  }
 
   static auto records(const BsonView& view) -> PlainDoc {
     PlainDoc out;

@@ -11,7 +11,7 @@
 namespace hosq_bench::toml_bench {
 
 struct TomlPlusPlusReader {
-  static auto read(std::string_view wire) -> toml::table {
+  static auto read_target(std::string_view wire) -> toml::table {
     return toml::parse(wire);
   }
 

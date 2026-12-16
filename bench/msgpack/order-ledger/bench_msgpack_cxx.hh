@@ -16,13 +16,14 @@ struct NativeMsgpack : msgpack_bench::MsgpackCxxReader {
     return {out.data(), out.size()};
   }
 
-  static void write(const msgpack::object_handle& doc, msgpack::sbuffer& out) {
+  static void write_target(const msgpack::object_handle& doc,
+                           msgpack::sbuffer& out) {
     msgpack::pack(out, doc.get());
   }
 
   static auto semantic(const msgpack::object_handle& doc) {
     auto out = make_buffer();
-    write(doc, out);
+    write_target(doc, out);
     return nlohmann::json::from_msgpack(bytes(out));
   }
 };

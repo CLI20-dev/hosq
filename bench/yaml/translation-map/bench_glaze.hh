@@ -34,7 +34,7 @@ struct Glaze {
     return value;
   }();
 
-  static auto read(std::string_view wire) -> Doc {
+  static auto read_target(std::string_view wire) -> Doc {
     Doc doc;
     if (auto e = glz::read<options>(doc, wire)) {
       std::cerr << glz::format_error(e, wire) << '\n';
@@ -47,7 +47,7 @@ struct Glaze {
 
   static auto bytes(const std::string& out) -> std::string_view { return out; }
 
-  static void write(const auto& doc, std::string& out) {
+  static void write_target(const auto& doc, std::string& out) {
     out.clear();
     if (auto e = glz::write<options>(doc, out)) {
       std::cerr << glz::format_error(e, out) << '\n';

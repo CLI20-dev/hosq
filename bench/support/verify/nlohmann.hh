@@ -11,7 +11,7 @@
 namespace hosq_bench::json_bench {
 
 struct NlohmannReader {
-  static auto read(std::string_view wire) -> nlohmann::json {
+  static auto read_target(std::string_view wire) -> nlohmann::json {
     return nlohmann::json::parse(wire.begin(), wire.end());
   }
 

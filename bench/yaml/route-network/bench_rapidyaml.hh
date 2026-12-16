@@ -11,7 +11,7 @@ namespace hosq_bench::yaml_cases::route_network {
 using namespace hosq_bench::workloads;
 
 struct NativeYaml : StringBuffer {
-  static auto read(std::string_view bytes) {
+  static auto read_target(std::string_view bytes) {
     return ryml::parse_in_arena(ryml::csubstr(bytes.data(), bytes.size()));
   }
 
@@ -19,7 +19,7 @@ struct NativeYaml : StringBuffer {
     return nlohmann::json::parse(ryml::emitrs_json<std::string>(doc));
   }
 
-  static void write(const ryml::Tree& doc, std::string& out) {
+  static void write_target(const ryml::Tree& doc, std::string& out) {
     ryml::emitrs_yaml(doc, &out);
   }
 };

@@ -67,7 +67,8 @@ struct NativeFlex : flexbuffers_bench::FlatBuffersReader {
       throw std::runtime_error("unexpected FlexBuffers value");
   }
 
-  static void write(flexbuffers::Reference root, flexbuffers::Builder& out) {
+  static void write_target(flexbuffers::Reference root,
+                           flexbuffers::Builder& out) {
     append(root, out);
     out.Finish();
   }

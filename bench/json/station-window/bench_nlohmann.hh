@@ -9,13 +9,13 @@ namespace hosq_bench::json_cases::station_window {
 using namespace hosq_bench::workloads;
 
 struct NativeJson : StringBuffer {
-  static auto read(std::string_view bytes) {
+  static auto read_target(std::string_view bytes) {
     return nlohmann::json::parse(bytes);
   }
 
   static const auto& semantic(const nlohmann::json& doc) { return doc; }
 
-  static void write(const nlohmann::json& doc, std::string& out) {
+  static void write_target(const nlohmann::json& doc, std::string& out) {
     out = doc.dump();
   }
 };

@@ -48,7 +48,7 @@ struct RapidYamlWriter {
 
   static auto make_buffer() -> std::string { return {}; }
 
-  static void write(const PlainDoc& doc, std::string& output) {
+  static void write_target(const PlainDoc& doc, std::string& output) {
     encode_ryml(doc, output);
   }
 

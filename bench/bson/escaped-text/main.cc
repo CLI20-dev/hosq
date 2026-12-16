@@ -8,13 +8,14 @@
 namespace hosq_bench::bson_cases::escaped_text {
 
 template <class Codec, class Verify = Reference>
-void read(benchmark::State& state, const Input& input) {
+void bench_read(benchmark::State& state, const Input& input) {
   if (!verify_read<Codec, Verify>(input)) {
     state.SkipWithError("decoded document differs from expected records");
     return;
   }
+
   for (auto _ : state) {
-    auto result = Codec::read(input.wire);
+    auto result = Codec::read_target(input.wire);
     benchmark::DoNotOptimize(result);
   }
   state.SetBytesProcessed(state.iterations() *
@@ -22,31 +23,21 @@ void read(benchmark::State& state, const Input& input) {
 }
 
 template <class Codec>
-void write(benchmark::State& state, const Input& input) {
-  const auto model = [&] {
-    if constexpr (requires { Codec::prepare(input.plain); })
-      return Codec::prepare(input.plain);
-    else
-      return Codec::read(input.wire);
-  }();
-  std::int64_t size;
-  {
-    auto sample = Codec::make_buffer();
-    Codec::write(model, sample);
-    const auto bytes = Codec::bytes(sample);
-    if (Reference::records(Reference::read(bytes)) != input.plain) {
-      state.SkipWithError("serialized document differs from expected values");
-      return;
-    }
-    size = static_cast<std::int64_t>(bytes.size());
+void bench_write(benchmark::State& state, const Input& input) {
+  const auto model = prepare_write<Codec>(input.wire, input.plain);
+  const auto size = verify_write<Codec, Reference>(model, input);
+  if (!size) {
+    state.SkipWithError("serialized document differs from expected values");
+    return;
   }
+
   for (auto _ : state) {
     auto out = Codec::make_buffer();
-    Codec::write(model, out);
+    Codec::write_target(model, out);
     benchmark::DoNotOptimize(Codec::bytes(out).data());
     benchmark::ClobberMemory();
   }
-  state.SetBytesProcessed(state.iterations() * size);
+  state.SetBytesProcessed(state.iterations() * *size);
 }
 
 void register_case(InputOrder order) {
@@ -60,19 +51,19 @@ void register_case(InputOrder order) {
                                  })
         ->Unit(benchmark::kMicrosecond);
   };
-  add("/read-fresh/hosq", read<HosqTyped>);
-  add("/read-fresh/hosq-trusted", read<TrustedTyped>);
-  add("/read-fresh/hosq-dom", read<HosqDom>);
-  add("/read-fresh/hosq-dom-trusted", read<TrustedDom>);
-  add("/read-fresh/glaze", read<GlazeTyped>);
-  add("/read-fresh/libbson", read<Reference>);
-  add("/read-fresh/libbson-utf8", read<Utf8Bson, Utf8Bson>);
-  add("/write-fresh/hosq-write-trusted", write<TrustedTypedWrite>);
-  add("/write-fresh/hosq-dom-write-trusted", write<TrustedDomWrite>);
-  add("/write-fresh/hosq", write<HosqTyped>);
-  add("/write-fresh/hosq-dom", write<HosqDom>);
-  add("/write-fresh/glaze", write<GlazeTyped>);
-  add("/write-fresh/libbson", write<ReferenceWriter>);
+  add("/read-fresh/hosq", bench_read<HosqTyped>);
+  add("/read-fresh/hosq-trusted", bench_read<TrustedTyped>);
+  add("/read-fresh/hosq-dom", bench_read<HosqDom>);
+  add("/read-fresh/hosq-dom-trusted", bench_read<TrustedDom>);
+  add("/read-fresh/glaze", bench_read<GlazeTyped>);
+  add("/read-fresh/libbson", bench_read<Reference>);
+  add("/read-fresh/libbson-utf8", bench_read<Utf8Bson, Utf8Bson>);
+  add("/write-fresh/hosq-write-trusted", bench_write<TrustedTypedWrite>);
+  add("/write-fresh/hosq-dom-write-trusted", bench_write<TrustedDomWrite>);
+  add("/write-fresh/hosq", bench_write<HosqTyped>);
+  add("/write-fresh/hosq-dom", bench_write<HosqDom>);
+  add("/write-fresh/glaze", bench_write<GlazeTyped>);
+  add("/write-fresh/libbson", bench_write<ReferenceWriter>);
 }
 
 }  // namespace hosq_bench::bson_cases::escaped_text

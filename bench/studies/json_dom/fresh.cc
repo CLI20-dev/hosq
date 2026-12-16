@@ -145,8 +145,8 @@ int main(int argc, char** argv) {
         using Ref = json_bench::NlohmannReader;
         const auto path =
             workloads::fixture_path(HOSQ_BENCH_READ_DIR, "json", name);
-        bytes =
-            make_wire<Writer>(Ref::records(Ref::read(read_fixture(path))), seed);
+        bytes = make_wire<Writer>(
+            Ref::records(Ref::read_target(read_fixture(path))), seed);
       } else {
         bytes = read_fixture(name + ".json");
       }

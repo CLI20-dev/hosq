@@ -1,6 +1,40 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+case "${1:-}" in
+  -h|--help)
+    echo "Usage: ./setup.sh [target ... | -- command ... | --clear]"
+    echo "  --clear  Remove dependencies, build outputs and generated links. Keep case inputs."
+    exit 0
+    ;;
+  --clear)
+    if (( $# != 1 )); then
+      echo "Run --clear on its own." >&2
+      exit 2
+    fi
+    if [[ -L build ]]; then
+      echo "Refusing to clear through a symlinked build directory." >&2
+      exit 1
+    fi
+    remove_link() {
+      if [[ -L "$1" && $(readlink "$1") == "$2" ]]; then
+        rm -- "$1"
+      fi
+    }
+    remove_link bench/run ../build/bench/run
+    remove_link bench/dom/main ../../build/bench/hosq_bench_dom
+    for dir in bench/*/*; do
+      [[ -d "$dir" && ! -L "$dir" && ! -L "${dir%/*}" ]] || continue
+      format=${dir%/*}
+      name=${dir##*/}
+      remove_link "$dir/main" "../../../build/bench/${format##*/}_${name//-/_}"
+    done
+    rm -rf -- bench/.deps build/bench
+    echo "Benchmark build and dependencies cleared. Case inputs preserved."
+    exit 0
+    ;;
+esac
+
 if [[ -z ${HOSQ_BENCH_TOOLS:-} ]]; then
   exec nix develop .#bench -c bash bench/setup.sh "$@"
 fi

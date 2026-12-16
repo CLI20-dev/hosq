@@ -9,16 +9,14 @@ namespace hosq_bench::msgpack_cases::route_network {
 using namespace hosq_bench::workloads;
 
 template <class Codec>
-void read(benchmark::State& state, const DocumentInput& input) {
-  {
-    const auto sample = Codec::read(input.wire);
-    if (Codec::semantic(sample) != input.expected) {
-      state.SkipWithError("read result differs from canonical JSON");
-      return;
-    }
+void bench_read(benchmark::State& state, const DocumentInput& input) {
+  if (!verify_read<Codec>(input)) {
+    state.SkipWithError("read result differs from canonical JSON");
+    return;
   }
+
   for (auto _ : state) {
-    auto result = Codec::read(input.wire);
+    auto result = Codec::read_target(input.wire);
     benchmark::DoNotOptimize(result);
   }
   state.SetBytesProcessed(state.iterations() *
@@ -26,31 +24,21 @@ void read(benchmark::State& state, const DocumentInput& input) {
 }
 
 template <class Codec>
-void write(benchmark::State& state, const DocumentInput& input) {
-  const auto model = [&] {
-    if constexpr (requires { Codec::prepare(input); })
-      return Codec::prepare(input);
-    else
-      return Codec::read(input.wire);
-  }();
-  std::int64_t size;
-  {
-    auto sample = Codec::make_buffer();
-    Codec::write(model, sample);
-    const auto bytes = Codec::bytes(sample);
-    if (NativeMsgpack::semantic(NativeMsgpack::read(bytes)) != input.expected) {
-      state.SkipWithError("serialized document differs from expected values");
-      return;
-    }
-    size = static_cast<std::int64_t>(bytes.size());
+void bench_write(benchmark::State& state, const DocumentInput& input) {
+  const auto model = prepare_write<Codec>(input.wire, input);
+  const auto size = verify_write<Codec, Codec>(model, input);
+  if (!size) {
+    state.SkipWithError("serialized document differs from expected values");
+    return;
   }
+
   for (auto _ : state) {
     auto out = Codec::make_buffer();
-    Codec::write(model, out);
+    Codec::write_target(model, out);
     benchmark::DoNotOptimize(Codec::bytes(out).data());
     benchmark::ClobberMemory();
   }
-  state.SetBytesProcessed(state.iterations() * size);
+  state.SetBytesProcessed(state.iterations() * *size);
 }
 
 void register_case(InputOrder order) {
@@ -64,20 +52,20 @@ void register_case(InputOrder order) {
                                  })
         ->Unit(benchmark::kMicrosecond);
   };
-  add("/read-fresh/hosq", read<HosqTyped>);
-  add("/read-fresh/hosq-trusted", read<TrustedTyped>);
-  add("/read-fresh/hosq-dom", read<HosqDom>);
-  add("/read-fresh/hosq-dom-trusted", read<TrustedDom>);
-  add("/write-fresh/hosq", write<HosqTyped>);
-  add("/write-fresh/hosq-write-trusted", write<TrustedTypedWrite>);
-  add("/write-fresh/hosq-dom", write<HosqDom>);
-  add("/write-fresh/hosq-dom-write-trusted", write<TrustedDomWrite>);
-  add("/read-fresh/glaze", read<GlazeTyped>);
-  add("/write-fresh/glaze", write<GlazeTyped>);
-  add("/read-fresh/glaze-generic", read<GlazeGeneric>);
-  add("/write-fresh/glaze-generic", write<GlazeGeneric>);
-  add("/read-fresh/msgpack-cxx", read<NativeMsgpack>);
-  add("/write-fresh/msgpack-cxx", write<NativeMsgpack>);
+  add("/read-fresh/hosq", bench_read<HosqTyped>);
+  add("/read-fresh/hosq-trusted", bench_read<TrustedTyped>);
+  add("/read-fresh/hosq-dom", bench_read<HosqDom>);
+  add("/read-fresh/hosq-dom-trusted", bench_read<TrustedDom>);
+  add("/write-fresh/hosq", bench_write<HosqTyped>);
+  add("/write-fresh/hosq-write-trusted", bench_write<TrustedTypedWrite>);
+  add("/write-fresh/hosq-dom", bench_write<HosqDom>);
+  add("/write-fresh/hosq-dom-write-trusted", bench_write<TrustedDomWrite>);
+  add("/read-fresh/glaze", bench_read<GlazeTyped>);
+  add("/write-fresh/glaze", bench_write<GlazeTyped>);
+  add("/read-fresh/glaze-generic", bench_read<GlazeGeneric>);
+  add("/write-fresh/glaze-generic", bench_write<GlazeGeneric>);
+  add("/read-fresh/msgpack-cxx", bench_read<NativeMsgpack>);
+  add("/write-fresh/msgpack-cxx", bench_write<NativeMsgpack>);
 }
 
 }  // namespace hosq_bench::msgpack_cases::route_network

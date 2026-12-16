@@ -38,7 +38,7 @@ template <class Doc, class R = hosq::json::Reader<>,
 struct Hosq {
   using Writer = W;
 
-  static auto read(std::string_view wire) -> hosq::Document<Doc> {
+  static auto read_target(std::string_view wire) -> hosq::Document<Doc> {
     hosq::Document<Doc> doc;
     doc.assign(wire);
     if (auto e = hosq::parse<R>(doc)) {
@@ -52,11 +52,11 @@ struct Hosq {
 
   static auto bytes(const std::string& out) -> std::string_view { return out; }
 
-  static void write(const hosq::Document<Doc>& doc, std::string& out) {
-    write(*doc, out);
+  static void write_target(const hosq::Document<Doc>& doc, std::string& out) {
+    write_target(*doc, out);
   }
 
-  static void write(const Doc& doc, std::string& out) {
+  static void write_target(const Doc& doc, std::string& out) {
     out.clear();
     if (auto error = hosq::dump<W>(doc, out)) {
       std::cerr << error.detail << '\n';

@@ -25,7 +25,7 @@ struct YyjsonCodec {
     std::size_t size = 0;
   };
 
-  static auto read(std::string_view wire) -> Document {
+  static auto read_target(std::string_view wire) -> Document {
     Document doc(yyjson_read(wire.data(), wire.size(), 0), &yyjson_doc_free);
     if (!doc) std::abort();
     return doc;
@@ -33,7 +33,7 @@ struct YyjsonCodec {
 
   static auto make_buffer() -> Buffer { return {}; }
 
-  static void write(const Document& doc, Buffer& out) {
+  static void write_target(const Document& doc, Buffer& out) {
     out.data.reset(yyjson_write(doc.get(), 0, &out.size));
     if (!out.data) std::abort();
   }
@@ -44,7 +44,7 @@ struct YyjsonCodec {
 
   static auto semantic(const Document& doc) {
     auto out = make_buffer();
-    write(doc, out);
+    write_target(doc, out);
     return nlohmann::json::parse(bytes(out));
   }
 };
@@ -118,8 +118,8 @@ inline void extract(yyjson_val* obj, NaturalEarth& out) {
 
 template <class Plain>
 struct Model {
-  static auto read(std::string_view wire) -> Plain {
-    auto doc = YyjsonCodec::read(wire);
+  static auto read_target(std::string_view wire) -> Plain {
+    auto doc = YyjsonCodec::read_target(wire);
     Plain out;
     extract(yyjson_doc_get_root(doc.get()), out);
     return out;

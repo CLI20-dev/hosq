@@ -19,7 +19,7 @@ struct Simdjson {
     }
   };
 
-  static auto read(std::string_view wire) { return Result(wire); }
+  static auto read_target(std::string_view wire) { return Result(wire); }
 
   static auto semantic(const Result& doc) {
     return nlohmann::json::parse(simdjson::minify(doc.root));

@@ -47,7 +47,7 @@ struct FlatBuffersWriter {
     return {reinterpret_cast<const char*>(buffer.data()), buffer.size()};
   }
 
-  static void write(const PlainDoc& doc, flexbuffers::Builder& output) {
+  static void write_target(const PlainDoc& doc, flexbuffers::Builder& output) {
     encode_flatbuffers(doc, output);
   }
 };

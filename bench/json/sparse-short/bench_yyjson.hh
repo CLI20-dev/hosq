@@ -17,7 +17,7 @@ struct YyjsonCodec {
     std::size_t size = 0;
   };
 
-  static auto read(std::string_view wire) -> Document {
+  static auto read_target(std::string_view wire) -> Document {
     Document doc(yyjson_read(wire.data(), wire.size(), 0), &yyjson_doc_free);
     if (!doc) std::abort();
     return doc;
@@ -25,7 +25,7 @@ struct YyjsonCodec {
 
   static auto make_buffer() -> Buffer { return {}; }
 
-  static void write(const Document& doc, Buffer& out) {
+  static void write_target(const Document& doc, Buffer& out) {
     out.data.reset(yyjson_write(doc.get(), 0, &out.size));
     if (!out.data) std::abort();
   }
