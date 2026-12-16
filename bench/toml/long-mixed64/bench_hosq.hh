@@ -61,13 +61,15 @@ struct Hosq {
 
 using HosqTyped = Hosq<HosqDoc>;
 using HosqDom = Hosq<hosq::Dom>;
-using TrustedReader =
+using ReaderWithoutUtf8Check =
     hosq::toml::Reader<hosq::toml::ParseOption().check_utf8(false)>;
-using TrustedTyped = Hosq<HosqDoc, TrustedReader>;
-using TrustedDom = Hosq<hosq::Dom, TrustedReader>;
-using TrustedWriter =
+using TypedReadWithoutUtf8Check = Hosq<HosqDoc, ReaderWithoutUtf8Check>;
+using DomReadWithoutUtf8Check = Hosq<hosq::Dom, ReaderWithoutUtf8Check>;
+using WriterWithoutUtf8Check =
     hosq::toml::Writer<hosq::toml::WriterOptions{.check_utf8 = false}>;
-using TrustedTypedWrite = Hosq<HosqDoc, hosq::toml::Reader<>, TrustedWriter>;
-using TrustedDomWrite = Hosq<hosq::Dom, hosq::toml::Reader<>, TrustedWriter>;
+using TypedWriteWithoutUtf8Check =
+    Hosq<HosqDoc, hosq::toml::Reader<>, WriterWithoutUtf8Check>;
+using DomWriteWithoutUtf8Check =
+    Hosq<hosq::Dom, hosq::toml::Reader<>, WriterWithoutUtf8Check>;
 
 }  // namespace hosq_bench::toml_cases::long_mixed64

@@ -70,14 +70,15 @@ struct Hosq {
 
 using HosqTyped = Hosq<GeonamesFields>;
 using HosqDom = Hosq<hosq::Dom>;
-using TrustedReader =
+using ReaderWithoutUtf8Check =
     hosq::yaml::Reader<hosq::yaml::ParseOption().check_utf8(false)>;
-using TrustedTyped = Hosq<GeonamesFields, TrustedReader>;
-using TrustedDom = Hosq<hosq::Dom, TrustedReader>;
-using TrustedWriter =
+using TypedReadWithoutUtf8Check = Hosq<GeonamesFields, ReaderWithoutUtf8Check>;
+using DomReadWithoutUtf8Check = Hosq<hosq::Dom, ReaderWithoutUtf8Check>;
+using WriterWithoutUtf8Check =
     hosq::yaml::Writer<hosq::yaml::WriterOptions{.check_utf8 = false}>;
-using TrustedTypedWrite =
-    Hosq<GeonamesFields, hosq::yaml::Reader<>, TrustedWriter>;
-using TrustedDomWrite = Hosq<hosq::Dom, hosq::yaml::Reader<>, TrustedWriter>;
+using TypedWriteWithoutUtf8Check =
+    Hosq<GeonamesFields, hosq::yaml::Reader<>, WriterWithoutUtf8Check>;
+using DomWriteWithoutUtf8Check =
+    Hosq<hosq::Dom, hosq::yaml::Reader<>, WriterWithoutUtf8Check>;
 
 }  // namespace hosq_bench::yaml_cases::geonames

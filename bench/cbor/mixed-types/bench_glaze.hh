@@ -17,13 +17,13 @@
 namespace hosq_bench::cbor_cases::mixed_types {
 
 struct GlazeRecord {
+  bool active = false;
+  std::int64_t count = 0;
   std::uint64_t id = 0;
   std::string name;
-  std::int64_t count = 0;
   double ratio = 0.0;
-  bool active = false;
-  std::vector<std::int64_t> scores;
   std::vector<double> samples;
+  std::vector<std::int64_t> scores;
 };
 
 struct GlazeDoc {

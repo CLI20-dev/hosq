@@ -54,6 +54,11 @@ python3 bench/support/workloads/fixtures.py build/bench/read
 | `HOSQ_BENCH_ORDER=shuffled` | Shuffle object keys with seed 0 |
 | `HOSQ_BENCH_SEED=42` | Shuffle with an explicit unsigned 32-bit seed |
 
+HOSQ and Glaze declare fields in the same order as the ordered source,
+including nested structs. All seven record profiles use `active`, `count`,
+`id`, `name`, `ratio`, `samples`, `scores`. Shuffling changes input keys
+only. Dynamic maps follow each library's container ordering.
+
 Ordered and shuffled runs use the same encoder outside timing. They keep
 array elements in place. Writers may impose their own order, particularly
 for sorted FlexBuffers keys and TOML tables. The write loop measures the
@@ -77,7 +82,8 @@ covers only the standard inputs.
 ## Reading the results
 
 Every case registers `hosq` (typed) and `hosq-dom`. The `-trusted` read
-variants change only `ParseOption().check_utf8(false)`. Duplicate-key
+variants use `ReaderWithoutUtf8Check` and the `-write-trusted` variants use
+`WriterWithoutUtf8Check`. Only UTF-8 checks change. Duplicate-key
 policy stays the same. All readers see the same bytes in one run.
 
 For example, JSON station-window has nine reads and eight writes in the

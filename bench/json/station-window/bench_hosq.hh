@@ -64,14 +64,16 @@ struct Hosq {
 
 using HosqTyped = Hosq<StationWindowFields>;
 using HosqDom = Hosq<hosq::Dom>;
-using TrustedReader =
+using ReaderWithoutUtf8Check =
     hosq::json::Reader<hosq::json::ParseOption().check_utf8(false)>;
-using TrustedTyped = Hosq<StationWindowFields, TrustedReader>;
-using TrustedDom = Hosq<hosq::Dom, TrustedReader>;
-using TrustedWriter =
+using TypedReadWithoutUtf8Check =
+    Hosq<StationWindowFields, ReaderWithoutUtf8Check>;
+using DomReadWithoutUtf8Check = Hosq<hosq::Dom, ReaderWithoutUtf8Check>;
+using WriterWithoutUtf8Check =
     hosq::json::Writer<hosq::json::WriterOptions{.check_utf8 = false}>;
-using TrustedTypedWrite =
-    Hosq<StationWindowFields, hosq::json::Reader<>, TrustedWriter>;
-using TrustedDomWrite = Hosq<hosq::Dom, hosq::json::Reader<>, TrustedWriter>;
+using TypedWriteWithoutUtf8Check =
+    Hosq<StationWindowFields, hosq::json::Reader<>, WriterWithoutUtf8Check>;
+using DomWriteWithoutUtf8Check =
+    Hosq<hosq::Dom, hosq::json::Reader<>, WriterWithoutUtf8Check>;
 
 }  // namespace hosq_bench::json_cases::station_window

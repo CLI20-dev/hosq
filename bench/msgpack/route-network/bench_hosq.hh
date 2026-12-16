@@ -73,14 +73,16 @@ struct Hosq {
 
 using HosqTyped = Hosq<RouteNetworkFields>;
 using HosqDom = Hosq<hosq::Dom>;
-using TrustedReader =
+using ReaderWithoutUtf8Check =
     hosq::msgpack::Reader<hosq::msgpack::ParseOption().check_utf8(false)>;
-using TrustedTyped = Hosq<RouteNetworkFields, TrustedReader>;
-using TrustedDom = Hosq<hosq::Dom, TrustedReader>;
-using TrustedWriter =
+using TypedReadWithoutUtf8Check =
+    Hosq<RouteNetworkFields, ReaderWithoutUtf8Check>;
+using DomReadWithoutUtf8Check = Hosq<hosq::Dom, ReaderWithoutUtf8Check>;
+using WriterWithoutUtf8Check =
     hosq::msgpack::Writer<hosq::msgpack::WriterOptions{.check_utf8 = false}>;
-using TrustedTypedWrite =
-    Hosq<RouteNetworkFields, hosq::msgpack::Reader<>, TrustedWriter>;
-using TrustedDomWrite = Hosq<hosq::Dom, hosq::msgpack::Reader<>, TrustedWriter>;
+using TypedWriteWithoutUtf8Check =
+    Hosq<RouteNetworkFields, hosq::msgpack::Reader<>, WriterWithoutUtf8Check>;
+using DomWriteWithoutUtf8Check =
+    Hosq<hosq::Dom, hosq::msgpack::Reader<>, WriterWithoutUtf8Check>;
 
 }  // namespace hosq_bench::msgpack_cases::route_network

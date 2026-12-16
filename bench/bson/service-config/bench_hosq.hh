@@ -74,14 +74,16 @@ struct Hosq {
 
 using HosqTyped = Hosq<ServiceConfigFields>;
 using HosqDom = Hosq<hosq::Dom>;
-using TrustedReader =
+using ReaderWithoutUtf8Check =
     hosq::bson::Reader<hosq::bson::ParseOption().check_utf8(false)>;
-using TrustedTyped = Hosq<ServiceConfigFields, TrustedReader>;
-using TrustedDom = Hosq<hosq::Dom, TrustedReader>;
-using TrustedWriter =
+using TypedReadWithoutUtf8Check =
+    Hosq<ServiceConfigFields, ReaderWithoutUtf8Check>;
+using DomReadWithoutUtf8Check = Hosq<hosq::Dom, ReaderWithoutUtf8Check>;
+using WriterWithoutUtf8Check =
     hosq::bson::Writer<hosq::bson::WriterOptions{.check_utf8 = false}>;
-using TrustedTypedWrite =
-    Hosq<ServiceConfigFields, hosq::bson::Reader<>, TrustedWriter>;
-using TrustedDomWrite = Hosq<hosq::Dom, hosq::bson::Reader<>, TrustedWriter>;
+using TypedWriteWithoutUtf8Check =
+    Hosq<ServiceConfigFields, hosq::bson::Reader<>, WriterWithoutUtf8Check>;
+using DomWriteWithoutUtf8Check =
+    Hosq<hosq::Dom, hosq::bson::Reader<>, WriterWithoutUtf8Check>;
 
 }  // namespace hosq_bench::bson_cases::service_config

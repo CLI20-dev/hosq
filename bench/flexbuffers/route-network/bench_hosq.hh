@@ -73,16 +73,19 @@ struct Hosq {
 
 using HosqTyped = Hosq<RouteNetworkFields>;
 using HosqDom = Hosq<hosq::Dom>;
-using TrustedReader =
+using ReaderWithoutUtf8Check =
     hosq::flexbuffers::Reader<hosq::flexbuffers::ParseOption().check_utf8(
         false)>;
-using TrustedTyped = Hosq<RouteNetworkFields, TrustedReader>;
-using TrustedDom = Hosq<hosq::Dom, TrustedReader>;
-using TrustedWriter = hosq::flexbuffers::Writer<hosq::flexbuffers::WriterOptions{
-    .check_utf8 = false}>;
-using TrustedTypedWrite =
-    Hosq<RouteNetworkFields, hosq::flexbuffers::Reader<>, TrustedWriter>;
-using TrustedDomWrite =
-    Hosq<hosq::Dom, hosq::flexbuffers::Reader<>, TrustedWriter>;
+using TypedReadWithoutUtf8Check =
+    Hosq<RouteNetworkFields, ReaderWithoutUtf8Check>;
+using DomReadWithoutUtf8Check = Hosq<hosq::Dom, ReaderWithoutUtf8Check>;
+using WriterWithoutUtf8Check =
+    hosq::flexbuffers::Writer<hosq::flexbuffers::WriterOptions{.check_utf8 =
+                                                                   false}>;
+using TypedWriteWithoutUtf8Check =
+    Hosq<RouteNetworkFields, hosq::flexbuffers::Reader<>,
+         WriterWithoutUtf8Check>;
+using DomWriteWithoutUtf8Check =
+    Hosq<hosq::Dom, hosq::flexbuffers::Reader<>, WriterWithoutUtf8Check>;
 
 }  // namespace hosq_bench::flexbuffers_cases::route_network

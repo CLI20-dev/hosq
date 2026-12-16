@@ -51,12 +51,14 @@ void register_case(InputOrder order) {
         ->Unit(benchmark::kMicrosecond);
   };
   add("/read-fresh/hosq", bench_read<HosqTyped>);
-  add("/read-fresh/hosq-trusted", bench_read<TrustedTyped>);
+  add("/read-fresh/hosq-trusted", bench_read<TypedReadWithoutUtf8Check>);
   add("/read-fresh/hosq-dom", bench_read<HosqDom>);
-  add("/read-fresh/hosq-dom-trusted", bench_read<TrustedDom>);
+  add("/read-fresh/hosq-dom-trusted", bench_read<DomReadWithoutUtf8Check>);
   add("/read-fresh/flatbuffers", bench_read<Reference>);
-  add("/write-fresh/hosq-write-trusted", bench_write<TrustedTypedWrite>);
-  add("/write-fresh/hosq-dom-write-trusted", bench_write<TrustedDomWrite>);
+  add("/write-fresh/hosq-write-trusted",
+      bench_write<TypedWriteWithoutUtf8Check>);
+  add("/write-fresh/hosq-dom-write-trusted",
+      bench_write<DomWriteWithoutUtf8Check>);
   add("/write-fresh/hosq", bench_write<HosqTyped>);
   add("/write-fresh/hosq-dom", bench_write<HosqDom>);
   add("/write-fresh/flatbuffers", bench_write<ReferenceWriter>);
