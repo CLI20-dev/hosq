@@ -40,7 +40,7 @@
                 "run-clang-tidy"
               ]
           );
-          gtest = toolchain.gtest.override { stdenv = llvm.libcxxStdenv; };
+          gtest = pkgs.gtest.override { stdenv = llvm.libcxxStdenv; };
           developmentTools = [
             clangTidy
             llvm.libcxxClang
