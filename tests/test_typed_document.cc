@@ -15,13 +15,10 @@ using namespace hosq;
 
 TEST(TypedDocument, TopLevelRejectsTrailingValuesAcrossFormats) {
   types::Int<> integer;
+  EXPECT_FALSE(hosq::detail::parse_value<json::SimpleReader>(integer, "1 true").is_ok());
+  EXPECT_FALSE(hosq::detail::parse_value<json::FastReader<>>(integer, "1 true").is_ok());
   EXPECT_FALSE(
-      hosq::detail::parse_value<json::SimpleReader>(integer, "1 true").is_ok());
-  EXPECT_FALSE(
-      hosq::detail::parse_value<json::FastReader<>>(integer, "1 true").is_ok());
-  EXPECT_FALSE(hosq::detail::parse_value<msgpack::Reader<>>(
-                   integer, std::string("\x01\x02", 2))
-                   .is_ok());
+      hosq::detail::parse_value<msgpack::Reader<>>(integer, std::string("\x01\x02", 2)).is_ok());
 
   struct Document {
     hosq::Field<"v", types::Int<>> v;
@@ -30,20 +27,15 @@ TEST(TypedDocument, TopLevelRejectsTrailingValuesAcrossFormats) {
   const std::string bson("\x0c\0\0\0\x10v\0\x01\0\0\0\0", 12);
   ASSERT_TRUE(hosq::detail::parse_value<bson::Reader<>>(object, bson).is_ok());
   object = {};
-  EXPECT_FALSE(
-      hosq::detail::parse_value<bson::Reader<>>(object, bson + bson).is_ok());
+  EXPECT_FALSE(hosq::detail::parse_value<bson::Reader<>>(object, bson + bson).is_ok());
   EXPECT_FALSE(hosq::detail::parse_value<toml::Reader<>>(object, "[]").is_ok());
 }
 
 TEST(TypedDocument, CompleteScalarAndNestedContainersConsumeOneDocument) {
   types::Int<> integer;
-  EXPECT_TRUE(
-      hosq::detail::parse_value<json::SimpleReader>(integer, "1 \n\t").is_ok());
-  EXPECT_TRUE(
-      hosq::detail::parse_value<json::FastReader<>>(integer, "1 \n\t").is_ok());
-  EXPECT_TRUE(hosq::detail::parse_value<msgpack::Reader<>>(
-                  integer, std::string("\x01", 1))
-                  .is_ok());
+  EXPECT_TRUE(hosq::detail::parse_value<json::SimpleReader>(integer, "1 \n\t").is_ok());
+  EXPECT_TRUE(hosq::detail::parse_value<json::FastReader<>>(integer, "1 \n\t").is_ok());
+  EXPECT_TRUE(hosq::detail::parse_value<msgpack::Reader<>>(integer, std::string("\x01", 1)).is_ok());
   Document<types::Array<types::Array<types::Int<>>>> arrays;
   arrays.assign("[[1],[2,3]]");
   ASSERT_FALSE(parse<json::SimpleReader>(arrays));
@@ -59,15 +51,13 @@ TEST(TypedDocument, DecodeNestedLeavesFollowingArrayElementAvailable) {
   ASSERT_TRUE(reader.next_token(state));
   ASSERT_TRUE(reader.next_token(state));
   types::Int<> first;
-  ASSERT_TRUE(hosq::detail::Decoder<json::SimpleReader>::decode_nested(
-                  first, reader, state)
-                  .is_ok());
+  ASSERT_TRUE(
+      hosq::detail::Decoder<json::SimpleReader>::decode_nested(first, reader, state).is_ok());
   EXPECT_EQ(first.value(), 1);
   ASSERT_TRUE(reader.next_token(state));
   types::Int<> second;
-  ASSERT_TRUE(hosq::detail::Decoder<json::SimpleReader>::decode_nested(
-                  second, reader, state)
-                  .is_ok());
+  ASSERT_TRUE(
+      hosq::detail::Decoder<json::SimpleReader>::decode_nested(second, reader, state).is_ok());
   EXPECT_EQ(second.value(), 2);
   ASSERT_TRUE(reader.next_token(state));
   EXPECT_EQ(reader.current_token(state).type, TokenType::ArrayEnd);

@@ -12,8 +12,8 @@
 namespace {
 
 template <hosq::json::InputPadding Padding, std::size_t Depth = 128>
-void check_skip(std::string_view input, hosq::ErrorCode code,
-                std::size_t consumed, std::size_t error_offset = 0) {
+void check_skip(std::string_view input, hosq::ErrorCode code, std::size_t consumed,
+                std::size_t error_offset = 0) {
   using R = hosq::json::FastReader<Depth, Padding>;
   R reader;
   typename R::state_type state;
@@ -35,28 +35,23 @@ void examples() {
        {R"({"a":[true,false,null,-1,2.5e+3],"b":{"x":"a\"b","y":[]}})",
         "{\n    \"a\": [true, false, null],\n    \"b\": {}\n}",
         // Skip deliberately preserves its structural, permissive contract.
-        R"([trueX,falseX,nullX,1.2.3e+-])", R"({"x" [1]})",
-        R"(["a\\b",{},[],[null]])"}) {
+        R"([trueX,falseX,nullX,1.2.3e+-])", R"({"x" [1]})", R"(["a\\b",{},[],[null]])"}) {
     auto size = value.size();
     value += " trailing";
     value.append(8, '\0');
     check_skip<Padding>({value.data(), size + 9}, hosq::ErrorCode::ok, size);
   }
-  for (std::string value :
-       {"[true", "[false", "[null", "{\"x\":", "[\"a\\", "[   "}) {
+  for (std::string value : {"[true", "[false", "[null", "{\"x\":", "[\"a\\", "[   "}) {
     auto size = value.size();
     value.append(8, '\0');
-    check_skip<Padding>({value.data(), size}, hosq::ErrorCode::unexpected_eof, 0,
-                        size);
+    check_skip<Padding>({value.data(), size}, hosq::ErrorCode::unexpected_eof, 0, size);
   }
   std::string mismatch = "[true}";
   mismatch.append(8, '\0');
-  check_skip<Padding>({mismatch.data(), 6}, hosq::ErrorCode::unexpected_token, 0,
-                      5);
+  check_skip<Padding>({mismatch.data(), 6}, hosq::ErrorCode::unexpected_token, 0, 5);
   std::string depth = "[[[]]]";
   depth.append(8, '\0');
-  check_skip<Padding, 2>({depth.data(), 6},
-                         hosq::ErrorCode::depth_limit_exceeded, 0, 2);
+  check_skip<Padding, 2>({depth.data(), 6}, hosq::ErrorCode::depth_limit_exceeded, 0, 2);
 }
 
 }  // namespace
@@ -69,13 +64,11 @@ TEST(ReaderSkipTransitions, BoundedAndPaddedContracts) {
 #if defined(__unix__) || defined(__APPLE__)
 TEST(ReaderSkipTransitions, TruncatedLiteralsAtGuardPage) {
   auto page = static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
-  void* mem = mmap(nullptr, page * 2, PROT_READ | PROT_WRITE,
-                   MAP_PRIVATE | MAP_ANON, -1, 0);
+  void* mem = mmap(nullptr, page * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   ASSERT_NE(mem, MAP_FAILED);
   char* edge = static_cast<char*>(mem) + page;
   ASSERT_EQ(mprotect(edge, page, PROT_NONE), 0);
-  for (std::string value :
-       {"[true", "[false", "[null", "[    ", "{\"a\":false"}) {
+  for (std::string value : {"[true", "[false", "[null", "[    ", "{\"a\":false"}) {
     for (std::size_t n = 1; n <= value.size(); ++n) {
       for (std::size_t padding : {0u, 4u, 8u}) {
         char* start = edge - padding - n;
@@ -83,14 +76,13 @@ TEST(ReaderSkipTransitions, TruncatedLiteralsAtGuardPage) {
         std::memset(start + n, 0, padding);
         std::string_view input(start, n);
         if (padding == 0)
-          check_skip<hosq::json::InputPadding::none>(
-              input, hosq::ErrorCode::unexpected_eof, 0, n);
+          check_skip<hosq::json::InputPadding::none>(input, hosq::ErrorCode::unexpected_eof, 0, n);
         if (padding == 4)
-          check_skip<hosq::json::InputPadding::zero_padded_4>(
-              input, hosq::ErrorCode::unexpected_eof, 0, n);
+          check_skip<hosq::json::InputPadding::zero_padded_4>(input, hosq::ErrorCode::unexpected_eof,
+                                                              0, n);
         if (padding == 8)
-          check_skip<hosq::json::InputPadding::zero_padded_8>(
-              input, hosq::ErrorCode::unexpected_eof, 0, n);
+          check_skip<hosq::json::InputPadding::zero_padded_8>(input, hosq::ErrorCode::unexpected_eof,
+                                                              0, n);
       }
     }
   }
@@ -108,8 +100,7 @@ TEST(ReaderSkipTransitions, StringEscapesAcrossBlockBoundaries) {
         input += "\"tail\"";
         const auto first_quote = prefix + slashes;
         const auto expected = slashes % 2 ? input.size() - 1 : first_quote;
-        EXPECT_EQ(R::string_end(input.data(), input.data() + input.size()),
-                  input.data() + expected);
+        EXPECT_EQ(R::string_end(input.data(), input.data() + input.size()), input.data() + expected);
         input.pop_back();
         const auto truncated = slashes % 2 ? input.size() : first_quote;
         EXPECT_EQ(R::string_end(input.data(), input.data() + input.size()),
@@ -121,27 +112,25 @@ TEST(ReaderSkipTransitions, StringEscapesAcrossBlockBoundaries) {
 
 TEST(ReaderSkipTransitions, SeparatorsWhitespaceAndTruncation) {
   for (std::string gap : {"", " ", "  ", "\n", "\r\n", "\t"}) {
-    std::string input =
-        "{\"x\": " + gap + "[true,\n {\"y\": null}],\n\"z\": []}";
+    std::string input = "{\"x\": " + gap + "[true,\n {\"y\": null}],\n\"z\": []}";
     const auto size = input.size();
     input.append(8, '\0');
-    check_skip<hosq::json::InputPadding::none>({input.data(), size},
-                                               hosq::ErrorCode::ok, size);
-    check_skip<hosq::json::InputPadding::zero_padded_4>(
-        {input.data(), size}, hosq::ErrorCode::ok, size);
-    check_skip<hosq::json::InputPadding::zero_padded_8>(
-        {input.data(), size}, hosq::ErrorCode::ok, size);
+    check_skip<hosq::json::InputPadding::none>({input.data(), size}, hosq::ErrorCode::ok, size);
+    check_skip<hosq::json::InputPadding::zero_padded_4>({input.data(), size}, hosq::ErrorCode::ok,
+                                                        size);
+    check_skip<hosq::json::InputPadding::zero_padded_8>({input.data(), size}, hosq::ErrorCode::ok,
+                                                        size);
   }
-  for (std::string input : {"{\"x\"", "{\"x\":", "{\"x\": ", "{\"x\":  ",
-                            "[true,\n", "{\"x\": null,\n"}) {
+  for (std::string input :
+       {"{\"x\"", "{\"x\":", "{\"x\": ", "{\"x\":  ", "[true,\n", "{\"x\": null,\n"}) {
     const auto size = input.size();
     input.append(8, '\0');
-    check_skip<hosq::json::InputPadding::none>(
-        {input.data(), size}, hosq::ErrorCode::unexpected_eof, 0, size);
-    check_skip<hosq::json::InputPadding::zero_padded_4>(
-        {input.data(), size}, hosq::ErrorCode::unexpected_eof, 0, size);
-    check_skip<hosq::json::InputPadding::zero_padded_8>(
-        {input.data(), size}, hosq::ErrorCode::unexpected_eof, 0, size);
+    check_skip<hosq::json::InputPadding::none>({input.data(), size}, hosq::ErrorCode::unexpected_eof,
+                                               0, size);
+    check_skip<hosq::json::InputPadding::zero_padded_4>({input.data(), size},
+                                                        hosq::ErrorCode::unexpected_eof, 0, size);
+    check_skip<hosq::json::InputPadding::zero_padded_8>({input.data(), size},
+                                                        hosq::ErrorCode::unexpected_eof, 0, size);
   }
 }
 
@@ -173,7 +162,6 @@ TEST(ReaderSkipTransitions, NumericBlocksKeepQuotesAndContainerBoundaries) {
     check_skip<bounded>(input + " tail", hosq::ErrorCode::ok, input.size());
     auto malformed = input;
     malformed.back() = '}';
-    check_skip<bounded>(malformed, hosq::ErrorCode::unexpected_token, 0,
-                        malformed.size() - 1);
+    check_skip<bounded>(malformed, hosq::ErrorCode::unexpected_token, 0, malformed.size() - 1);
   }
 }

@@ -21,8 +21,7 @@ namespace hosq::ext {
 template <ReaderConcept R>
 struct DecodeStringSource {
   template <class Context>
-  auto operator()(const ScalarView&, const Context& ctx,
-                  std::string_view& output) const -> bool;
+  auto operator()(const ScalarView&, const Context& ctx, std::string_view& output) const -> bool;
 };
 
 /// Format-owned specializations interpret their input, never reread a value.
@@ -45,13 +44,10 @@ struct StringSourceImpl {
   using view_step = StringSourceImpl;
   template <class Context>
   using input_type = hosq::detail::extension_input_t<
-      ext::DecodeStringSource<
-          typename std::remove_cvref_t<Context>::reader_type>,
-      ScalarView>;
+      ext::DecodeStringSource<typename std::remove_cvref_t<Context>::reader_type>, ScalarView>;
 
   template <class View, class Context>
-  auto operator()(const View& view, const Context& ctx) const
-      -> std::string_view;
+  auto operator()(const View& view, const Context& ctx) const -> std::string_view;
 };
 
 template <Format Source>
@@ -60,12 +56,10 @@ struct UnescapeStringImpl {
   using storage_independent_step = UnescapeStringImpl;
 
   template <class R>
-  static constexpr bool passthrough =
-      reader_traits_t<R>::format != Source && requires {
-        requires std::same_as<
-            typename ext::UnescapeString<R, Source>::default_conversion,
-            ext::UnescapeString<R, Source>>;
-      };
+  static constexpr bool passthrough = reader_traits_t<R>::format != Source && requires {
+    requires std::same_as<typename ext::UnescapeString<R, Source>::default_conversion,
+                          ext::UnescapeString<R, Source>>;
+  };
 
   template <class Context>
   auto operator()(std::string input, const Context& ctx) const -> std::string;
@@ -83,16 +77,13 @@ namespace detail {
 
 /// Resolve a JSON string body into an owned string. Other formats pass through.
 /// Use construct<std::string> to own a borrowed source before this step.
-inline constexpr auto json_unescape =
-    step<detail::UnescapeStringImpl<Format::json>>;
+inline constexpr auto json_unescape = step<detail::UnescapeStringImpl<Format::json>>;
 /// Resolve a TOML quoted literal, or pass through a bare key. Other formats
 /// pass through. This step consumes and returns an owned string.
-inline constexpr auto toml_unescape =
-    step<detail::UnescapeStringImpl<Format::toml>>;
+inline constexpr auto toml_unescape = step<detail::UnescapeStringImpl<Format::toml>>;
 /// Resolve a YAML quoted, folded, or block scalar into an owned string. Other
 /// formats pass through.
-inline constexpr auto yaml_unescape =
-    step<detail::UnescapeStringImpl<Format::yaml>>;
+inline constexpr auto yaml_unescape = step<detail::UnescapeStringImpl<Format::yaml>>;
 
 }  // namespace detail
 
@@ -108,15 +99,12 @@ template <ReaderConcept R>
 template <class Context>
 auto DecodeStringSource<R>::operator()(const ScalarView&, const Context& ctx,
                                        std::string_view& output) const -> bool {
-  if constexpr (requires {
-                  ctx.reader().read_string_source(ctx.reader_state(), output);
-                })
+  if constexpr (requires { ctx.reader().read_string_source(ctx.reader_state(), output); })
     return ctx.reader().read_string_source(ctx.reader_state(), output);
   else {
     ::hosq::detail::report_reader_error(
         ctx.reader(), ctx.reader_state(),
-        {ErrorCode::unsupported_type,
-         ctx.reader().current_token(ctx.reader_state()).offset,
+        {ErrorCode::unsupported_type, ctx.reader().current_token(ctx.reader_state()).offset,
          "this reader has no string source codec"});
     return false;
   }
@@ -124,14 +112,12 @@ auto DecodeStringSource<R>::operator()(const ScalarView&, const Context& ctx,
 
 template <ReaderConcept R, Format Source>
 template <class Context>
-auto UnescapeString<R, Source>::operator()(std::string input,
-                                           const Context& ctx) const
+auto UnescapeString<R, Source>::operator()(std::string input, const Context& ctx) const
     -> std::string {
   if constexpr (reader_traits_t<R>::format == Source)
     ::hosq::detail::report_reader_error(
         ctx.reader(), ctx.reader_state(),
-        {ErrorCode::unsupported_type,
-         ctx.reader().current_token(ctx.reader_state()).offset,
+        {ErrorCode::unsupported_type, ctx.reader().current_token(ctx.reader_state()).offset,
          "this reader has no codec for this string conversion"});
   return input;
 }
@@ -141,24 +127,19 @@ auto UnescapeString<R, Source>::operator()(std::string input,
 namespace hosq::decode::detail {
 
 template <class View, class Context>
-auto StringSourceImpl::operator()(const View& view, const Context& ctx) const
-    -> std::string_view {
+auto StringSourceImpl::operator()(const View& view, const Context& ctx) const -> std::string_view {
   std::string_view output;
   if (!::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
-    (void)ext::DecodeStringSource<typename Context::reader_type>{}(view, ctx,
-                                                                   output);
+    (void)ext::DecodeStringSource<typename Context::reader_type>{}(view, ctx, output);
   return output;
 }
 
 template <Format Source>
 template <class Context>
-auto UnescapeStringImpl<Source>::operator()(std::string input,
-                                            const Context& ctx) const
+auto UnescapeStringImpl<Source>::operator()(std::string input, const Context& ctx) const
     -> std::string {
-  if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state()))
-    return input;
-  return ext::UnescapeString<typename Context::reader_type, Source>{}(
-      std::move(input), ctx);
+  if (::hosq::detail::reader_error(ctx.reader(), ctx.reader_state())) return input;
+  return ext::UnescapeString<typename Context::reader_type, Source>{}(std::move(input), ctx);
 }
 
 }  // namespace hosq::decode::detail

@@ -53,21 +53,18 @@ def compare_json_inputs(args):
                 raise ValueError(f"{path}: unexpected JSON input control sample counts")
 
 
-def labels_for(case, mode):
+def labels_for(mode):
     if mode == "read-fresh":
-        typed = ("yyjson-typed",) if case in ("natural-earth", "geonames") else ()
-        return (*LABELS, *typed, "hosq-trusted", "hosq-dom-trusted", "libbson-utf8")
+        return (*LABELS, "simdjson-copy", "hosq-trusted", "hosq-dom-trusted", "libbson-utf8")
     return (*LABELS, "hosq-write-trusted", "hosq-dom-write-trusted")
 
 
 def supported(fmt, label):
-    if label == "hosq-dom-trusted":
-        return fmt in DOM_TRUSTED or fmt == "toml"
+    if label in ("hosq-dom-trusted", "hosq-trusted"):
+        return True
     if label == "libbson-utf8":
         return fmt == "bson"
-    if label == "hosq-trusted":
-        return fmt in ("toml", "yaml", "msgpack", "cbor", "bson")
-    if label in ("yyjson", "yyjson-typed"):
+    if label in ("simdjson-copy", "yyjson"):
         return fmt == "json"
     if fmt == "flexbuffers":
         return label not in ("glaze", "glaze-generic")
@@ -109,7 +106,7 @@ def collect(args, cases):
                 counts[case, mode, label] += 1
             expected = {(case, mode, label): args.repetitions for case in cases[fmt]
                         for mode in ("read-fresh", "write-fresh")
-                        for label in labels_for(case, mode) if supported(fmt, label)}
+                        for label in labels_for(mode) if supported(fmt, label)}
             if counts != expected:
                 raise ValueError(f"{fmt}, seed={seed}: unexpected benchmark sample counts")
     return samples
@@ -119,11 +116,11 @@ def summarize(args, cases, samples):
     from matplotlib import pyplot as plt
     from matplotlib.lines import Line2D
 
-    colors = plt.get_cmap("tab10").colors
+    colors = plt.get_cmap("tab20").colors
     rows = []
     for case in sorted(set().union(*cases.values())):
         for mode in ("read-fresh", "write-fresh"):
-            labels = labels_for(case, mode)
+            labels = labels_for(mode)
             formats = [(fmt, ref) for fmt, ref in REFERENCES.items() if case in cases[fmt]]
             fig, grid = plt.subplots(len(formats), 1, figsize=(9, 3 if len(formats) == 1 else 10),
                                      layout="constrained", squeeze=False)
@@ -135,13 +132,13 @@ def summarize(args, cases, samples):
                 lo, hi = min(times), max(times)
                 lo, hi = lo * .98, hi * 1.02
                 bins = [lo * (hi / lo) ** (i / 32) for i in range(33)]
-                for color, (label, values) in zip(colors, groups.items()):
+                for index, (label, values) in enumerate(groups.items()):
                     if not include_column(fmt, label):
                         continue
                     rows.append((fmt, case, mode, ref if label == "reference" else label,
                                  len(values), statistics.median(values) if values else "N/A"))
                     if values:
-                        ax.hist(values, bins=bins, histtype="step", color=color, linewidth=1.6)
+                        ax.hist(values, bins=bins, histtype="step", color=colors[index], linewidth=1.6)
                 ax.set_xscale("log")
                 ax.set_ylabel(fmt)
                 ax.grid(axis="x", alpha=.2)

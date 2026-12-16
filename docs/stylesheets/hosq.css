@@ -253,9 +253,86 @@ main details > summary { cursor: pointer; color: var(--accent); font-weight: 600
 .pair-controls button { width: 2.6rem; font-size: 1.3rem; color: var(--accent); }
 .pair-controls :is(select, button):hover { border-color: var(--accent); }
 #format-pair :is(.pair-notes, .pair-summary) { font-size: .88rem; color: var(--muted); margin-block: .6rem; }
-#format-pair table { table-layout: fixed; }
+#format-pair table { table-layout: fixed; min-width: 44rem; }
 #format-pair :is(th, td) { overflow-wrap: anywhere; }
-#format-pair :is(th, td):nth-child(2) { width: 10rem; text-align: center; }
+#format-pair :is(th, td):is(:nth-child(2), :nth-child(3)) { width: 10.5rem; text-align: center; }
 #format-pair tbody th { color: var(--ink); font-weight: 400; }
 #format-pair .unsupported { color: var(--accent); font-weight: 600; }
 #format-pair small { display: block; font-weight: 400; color: var(--muted); font-size: .83rem; }
+
+/* Format guides use the outline column for the seven output formats. */
+.format-guide main { grid-column: 2 / -1; }
+.format-guide main > p { max-width: 78ch; }
+.format-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin-bottom: 1.35rem;
+}
+.format-links > span {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: .875rem;
+  font-weight: 600;
+}
+.format-links a {
+  padding: .38rem .8rem;
+  border: 1px solid var(--rule);
+  border-radius: .4rem;
+  background: var(--soft);
+  color: var(--ink);
+  text-align: center;
+  text-decoration: none;
+  font-size: .925rem;
+  font-weight: 550;
+}
+.format-links a:is(:hover, :focus-visible) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.format-links a[aria-current] {
+  border-color: var(--accent);
+  background: var(--active);
+  color: var(--accent);
+  font-weight: 700;
+}
+@media (max-width: 48rem) {
+  .format-links a { flex: 1 0 auto; padding-block: .6rem; }
+}
+#format-pair tbody code {
+  background: none;
+  padding: 0;
+  color: var(--ink);
+  font-size: .81rem;
+  font-weight: 400;
+  overflow-wrap: normal;
+}
+#format-pair :is(th, td):is(:nth-child(2), :nth-child(3)) { white-space: nowrap; }
+#format-pair thead small { font: 400 .72rem/1.5 var(--mono); }
+
+/* Type mapping */
+.direction { display: inline-flex; margin: 0; padding: .2rem; gap: .2rem; background: var(--soft); border: 1px solid var(--rule); border-radius: .55rem; }
+.direction legend, .direction input { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
+.direction label { cursor: pointer; padding: .36rem 1.2rem; border: 1px solid transparent; border-radius: .36rem; color: var(--muted); font-weight: 600; }
+.direction label:hover { color: var(--ink); }
+.direction label:has(:checked) { border-color: var(--accent); color: var(--accent); background: var(--active); }
+.direction label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mapping .writing, .mapping:has([value="write"]:checked) .reading { display: none; }
+.mapping:has([value="write"]:checked) .writing { display: revert; }
+.mapping .jump { margin-block: .9rem; font-size: .9rem; }
+.type-grid table { border-collapse: separate; border-spacing: 0; font-size: .82rem; line-height: 1.45; }
+.type-grid :is(th, td) { padding: .55rem .5rem; min-width: 5.2rem; }
+.type-grid th:first-child:not([colspan]) { position: sticky; left: 0; background: var(--paper); border-right: 1px solid var(--rule); }
+.type-grid thead th:first-child:not([colspan]), .type-grid .type-group th { background: var(--soft); }
+.type-grid tbody { scroll-margin-top: 1rem; }
+.type-grid small { display: block; margin-top: .2rem; color: var(--muted); font: 400 .73rem/1.5 var(--mono); }
+.type-grid thead small { white-space: nowrap; }
+.type-grid code { padding: 0; background: none; overflow-wrap: normal; font-size: .78rem; }
+.type-grid tbody th code, .type-grid td:nth-child(3) code { white-space: nowrap; }
+.type-grid .type-group th { text-align: left; font-size: .85rem; }
+.type-grid .absent, .mapping-key { color: var(--muted); }
+.mapping-key { font-size: .88rem; }
+@media (max-width: 34rem) {
+  .type-grid th:first-child:not([colspan]) { position: static; }
+}
+.mapping-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem 1.25rem; }

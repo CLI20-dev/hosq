@@ -14,10 +14,8 @@ struct Schema_implicit_block_key_0_Elem_1 {
 struct Schema {
   hosq::Optional<
       "implicit block key",
-      t::Array<
-          Elem<scan::object | decode::to<Schema_implicit_block_key_0_Elem_1> |
-                   store::assign,
-               encode::value>>>
+      t::Array<Elem<scan::object | decode::to<Schema_implicit_block_key_0_Elem_1> | store::assign,
+                    encode::value>>>
       implicit_block_key_0;
 };
 

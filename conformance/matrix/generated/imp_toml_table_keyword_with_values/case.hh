@@ -25,20 +25,16 @@ struct Schema_nan_3_4 {
 
 struct Schema {
   hosq::Optional<"true",
-                 Elem<scan::object | decode::to<Schema_true_0_1> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_true_0_1> | store::assign, encode::value>>
       true_0;
-  hosq::Optional<
-      "false", Elem<scan::object | decode::to<Schema_false_1_2> | store::assign,
-                    encode::value>>
+  hosq::Optional<"false",
+                 Elem<scan::object | decode::to<Schema_false_1_2> | store::assign, encode::value>>
       false_1;
   hosq::Optional<"inf",
-                 Elem<scan::object | decode::to<Schema_inf_2_3> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_inf_2_3> | store::assign, encode::value>>
       inf_2;
   hosq::Optional<"nan",
-                 Elem<scan::object | decode::to<Schema_nan_3_4> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_nan_3_4> | store::assign, encode::value>>
       nan_3;
 };
 

@@ -29,24 +29,19 @@ struct Schema_top5_4_5 {
 
 struct Schema {
   hosq::Optional<"top1",
-                 Elem<scan::object | decode::to<Schema_top1_0_1> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_top1_0_1> | store::assign, encode::value>>
       top1_0;
   hosq::Optional<"top2",
-                 Elem<scan::object | decode::to<Schema_top2_1_2> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_top2_1_2> | store::assign, encode::value>>
       top2_1;
   hosq::Optional<"top3",
-                 Elem<scan::object | decode::to<Schema_top3_2_3> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_top3_2_3> | store::assign, encode::value>>
       top3_2;
   hosq::Optional<"top4",
-                 Elem<scan::object | decode::to<Schema_top4_3_4> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_top4_3_4> | store::assign, encode::value>>
       top4_3;
   hosq::Optional<"top5",
-                 Elem<scan::object | decode::to<Schema_top5_4_5> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_top5_4_5> | store::assign, encode::value>>
       top5_4;
   hosq::Optional<"top6", t::String> top6_5;
   hosq::Optional<"top7", t::String> top7_6;

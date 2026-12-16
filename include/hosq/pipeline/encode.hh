@@ -22,8 +22,7 @@ namespace hosq::encode {
 namespace detail {
 
 template <class T>
-concept OptionalT =
-    ::hosq::detail::is_specialization_v<std::remove_cvref_t<T>, std::optional>;
+concept OptionalT = ::hosq::detail::is_specialization_v<std::remove_cvref_t<T>, std::optional>;
 
 using ::hosq::detail::Number;
 
@@ -39,8 +38,7 @@ struct BooleanImpl {
 struct StringViewImpl {
   auto operator()(std::string_view sv) const -> std::string_view;
 
-  auto operator()(const std::optional<std::string_view>& value) const
-      -> std::string_view;
+  auto operator()(const std::optional<std::string_view>& value) const -> std::string_view;
 };
 
 struct IdentityImpl {
@@ -80,8 +78,7 @@ namespace hosq::detail {
 // A custom key pipeline can transform private storage before emitting a key.
 // Only the unmodified semantic encoder identifies its text by storage.
 template <class E, class W>
-auto encoded_key_segment(const typename E::storage_type& key,
-                         std::size_t ordinal) -> PathSegment;
+auto encoded_key_segment(const typename E::storage_type& key, std::size_t ordinal) -> PathSegment;
 
 }  // namespace hosq::detail
 
@@ -98,8 +95,7 @@ struct NumberImpl {
     // caller-provided contiguous character buffer.
     std::array<char, 128> buffer{};
 
-    const auto result =
-        std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
+    const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
 
     assert(result.ec == std::errc{});
 
@@ -107,8 +103,7 @@ struct NumberImpl {
   }
 
   template <class U>
-    requires(OptionalT<U> &&
-             std::same_as<typename std::remove_cvref_t<U>::value_type, T>)
+    requires(OptionalT<U> && std::same_as<typename std::remove_cvref_t<U>::value_type, T>)
   auto operator()(U&& value) const -> std::string {
     assert(value.has_value());
     return (*this)(*std::forward<U>(value));
@@ -119,19 +114,15 @@ inline auto BooleanImpl::operator()(bool value) const -> std::string_view {
   return value ? std::string_view{"true"} : std::string_view{"false"};
 }
 
-inline auto BooleanImpl::operator()(const std::optional<bool>& value) const
-    -> std::string_view {
+inline auto BooleanImpl::operator()(const std::optional<bool>& value) const -> std::string_view {
   assert(value.has_value());
   return (*this)(*value);
 }
 
-inline auto StringViewImpl::operator()(std::string_view sv) const
-    -> std::string_view {
-  return sv;
-}
+inline auto StringViewImpl::operator()(std::string_view sv) const -> std::string_view { return sv; }
 
-inline auto StringViewImpl::operator()(
-    const std::optional<std::string_view>& value) const -> std::string_view {
+inline auto StringViewImpl::operator()(const std::optional<std::string_view>& value) const
+    -> std::string_view {
   assert(value.has_value());
   return *value;
 }
@@ -146,9 +137,8 @@ auto ValueImpl::operator()(const T& input, Context& ctx) const -> void {
   using W = std::remove_cvref_t<decltype(ctx.writer())>;
   if (!ext::EncodeValue<W>{}(input, ctx.writer()) &&
       ::hosq::detail::writer_error(ctx.writer()).is_ok())
-    (void)hosq::detail::encode_error(
-        ctx.writer(), ErrorCode::write_failed,
-        "EncodeValue returned false without reporting an error");
+    (void)hosq::detail::encode_error(ctx.writer(), ErrorCode::write_failed,
+                                     "EncodeValue returned false without reporting an error");
 }
 
 }  // namespace hosq::encode::detail
@@ -156,15 +146,13 @@ auto ValueImpl::operator()(const T& input, Context& ctx) const -> void {
 namespace hosq::detail {
 
 template <class E, class W>
-auto encoded_key_segment(const typename E::storage_type& key,
-                         std::size_t ordinal) -> PathSegment {
+auto encoded_key_segment(const typename E::storage_type& key, std::size_t ordinal) -> PathSegment {
   using Adapter = ext::EncodeValue<W>;
   if constexpr (std::same_as<typename E::encoder_type,
                              std::remove_cvref_t<decltype(encode::value)>> &&
                 requires {
                   typename Adapter::native_encoder;
-                  requires std::same_as<typename Adapter::native_encoder,
-                                        Adapter>;
+                  requires std::same_as<typename Adapter::native_encoder, Adapter>;
                 })
     return mapping_key_segment(key, ordinal);
   else

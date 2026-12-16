@@ -14,16 +14,14 @@ struct Schema_albums_0_1_songs_0_Elem_2 {
 struct Schema_albums_0_1 {
   hosq::Optional<
       "songs",
-      t::Array<Elem<scan::object | decode::to<Schema_albums_0_1_songs_0_Elem_2> |
-                        store::assign,
+      t::Array<Elem<scan::object | decode::to<Schema_albums_0_1_songs_0_Elem_2> | store::assign,
                     encode::value>>>
       songs_0;
 };
 
 struct Schema {
-  hosq::Optional<"albums", Elem<scan::object | decode::to<Schema_albums_0_1> |
-                                    store::assign,
-                                encode::value>>
+  hosq::Optional<"albums",
+                 Elem<scan::object | decode::to<Schema_albums_0_1> | store::assign, encode::value>>
       albums_0;
 };
 

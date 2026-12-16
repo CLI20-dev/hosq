@@ -47,20 +47,20 @@ template <class R>
 concept ConstNext = requires(const R& r, int& state) { r.next_token(state); };
 static_assert(!ConstNext<FallbackReader>);
 static_assert(ConstNext<SpecializedReader>);
-static_assert(noexcept(hosq::next_token<Expect::value>(
-    std::declval<FallbackReader&>(), std::declval<int&>())));
-static_assert(!noexcept(hosq::next_token<Expect::value>(
-    std::declval<LegacyReader&>(), std::declval<int&>())));
+static_assert(noexcept(hosq::next_token<Expect::value>(std::declval<FallbackReader&>(),
+                                                       std::declval<int&>())));
+static_assert(!noexcept(hosq::next_token<Expect::value>(std::declval<LegacyReader&>(),
+                                                        std::declval<int&>())));
 
 static_assert(std::is_empty_v<hosq::json::FastReader<>>);
 static_assert(std::is_empty_v<hosq::json::SimpleReader>);
 static_assert(std::is_empty_v<FallbackReader>);
 static_assert(std::is_empty_v<SpecializedReader>);
-static_assert(noexcept(std::declval<FallbackReader&>().next_token<Expect::value>(
-    std::declval<int&>())));
-static_assert(noexcept(std::declval<const SpecializedReader&>()
-                           .next_token<CustomHint::string, CustomHint::number>(
-                               std::declval<int&>())));
+static_assert(
+    noexcept(std::declval<FallbackReader&>().next_token<Expect::value>(std::declval<int&>())));
+static_assert(noexcept(
+    std::declval<const SpecializedReader&>().next_token<CustomHint::string, CustomHint::number>(
+        std::declval<int&>())));
 static_assert(hosq::ReaderConcept<hosq::json::SimpleReader>);
 static_assert(hosq::ReaderConcept<hosq::json::FastReader<>>);
 
@@ -72,8 +72,7 @@ TEST(ReaderDispatch, OptionalSpecializationAndCustomVocabulary) {
   EXPECT_TRUE(fallback.next_token(state));
   EXPECT_EQ(state, 2);
   const SpecializedReader specialized;
-  EXPECT_TRUE(
-      (specialized.next_token<CustomHint::string, CustomHint::number>(state)));
+  EXPECT_TRUE((specialized.next_token<CustomHint::string, CustomHint::number>(state)));
   EXPECT_EQ(state, 2);
   EXPECT_TRUE(specialized.next_token<Expect::value>(state));
   EXPECT_EQ(state, 1);
@@ -90,8 +89,7 @@ TEST(ReaderDispatch, DecoderAcceptsLegacyReaderWithoutTemplateAPI) {
   using namespace hosq;
   using Values =
       Elem<scan::array |
-               decode::detail::each<scan::scalar | decode::detail::number<int> |
-                                    store::assign>,
+               decode::detail::each<scan::scalar | decode::detail::number<int> | store::assign>,
            noop_encoder>;
   Values values;
   auto error = hosq::detail::decode_into<LegacySimpleReader>(values, "[1,2,3]");
@@ -146,14 +144,12 @@ void compare_hints(std::string_view input) {
 
 TEST(ReaderDispatch, ValidMalformedAndTruncatedStreamsPreserveBehavior) {
   for (std::string_view input :
-       {"", "1", "true", "null", "\"text\"", "[]", "{}",
-        "[1,\"two\",true,null,{},[3]]", R"({"a":[1,2],"b":{"c":"d"}})",
-        R"( { "escaped\"key" : "a\nb", "x": 1.2e-3 } )", "[1,]", "{\"a\":1,}",
-        "{\"a\" 1}", "[1}", "{]", "[1 2]", "1 2", R"("\uZZZZ")",
+       {"", "1", "true", "null", "\"text\"", "[]", "{}", "[1,\"two\",true,null,{},[3]]",
+        R"({"a":[1,2],"b":{"c":"d"}})", R"( { "escaped\"key" : "a\nb", "x": 1.2e-3 } )", "[1,]",
+        "{\"a\":1,}", "{\"a\" 1}", "[1}", "{]", "[1 2]", "1 2", R"("\uZZZZ")",
         "[[[[[[[[[0]]]]]]]]]"}) {
     compare_hints(input);
-    for (std::size_t n = 0; n < input.size(); ++n)
-      compare_hints(input.substr(0, n));
+    for (std::size_t n = 0; n < input.size(); ++n) compare_hints(input.substr(0, n));
   }
 }
 
@@ -165,8 +161,7 @@ TEST(ReaderDispatch, DeterministicMalformedInputsPreserveBehavior) {
   for (int i = 0; i < 1000; ++i) {
     std::string input;
     const auto length = random() % 64;
-    for (unsigned j = 0; j < length; ++j)
-      input += alphabet[random() % alphabet.size()];
+    for (unsigned j = 0; j < length; ++j) input += alphabet[random() % alphabet.size()];
     compare_hints(input);
   }
 }
@@ -175,8 +170,7 @@ TEST(ReaderDispatch, LatchedErrorsAndUnsupportedPacksUseSameProtocol) {
   hosq::json::FastReader<> reader;
   hosq::json::FastReader<>::state_type state;
   reader.reset(state, "42");
-  EXPECT_TRUE(
-      (reader.next_token<CustomHint::string, CustomHint::number>(state)));
+  EXPECT_TRUE((reader.next_token<CustomHint::string, CustomHint::number>(state)));
   EXPECT_EQ(reader.current_token(state).type, TokenType::Scalar);
   reader.report_error(state, {.code = hosq::ErrorCode::type_mismatch});
   EXPECT_FALSE(reader.next_token<Expect::member_value>(state));

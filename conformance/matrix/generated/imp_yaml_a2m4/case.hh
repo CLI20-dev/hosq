@@ -13,9 +13,7 @@ struct Schema_a_0_1 {
 };
 
 struct Schema {
-  hosq::Optional<"a",
-                 Elem<scan::array | decode::to<Schema_a_0_1> | store::assign,
-                      encode::value>>
+  hosq::Optional<"a", Elem<scan::array | decode::to<Schema_a_0_1> | store::assign, encode::value>>
       a_0;
 };
 

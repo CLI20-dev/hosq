@@ -24,8 +24,7 @@ class BufferedBinaryWriter : public SemanticWriter<Derived, MaxOutput> {
   friend Derived;
 
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
-  explicit BufferedBinaryWriter(std::string& output)
-      : SemanticWriter<Derived, MaxOutput>(output) {}
+  explicit BufferedBinaryWriter(std::string& output) : SemanticWriter<Derived, MaxOutput>(output) {}
 
   ~BufferedBinaryWriter() noexcept {
     if (buf_len_ == 0) return;
@@ -42,8 +41,7 @@ class BufferedBinaryWriter : public SemanticWriter<Derived, MaxOutput> {
 #endif
   }
 
-  [[nodiscard]] HOSQ_ALWAYS_INLINE auto logical_size() const noexcept
-      -> std::size_t {
+  [[nodiscard]] HOSQ_ALWAYS_INLINE auto logical_size() const noexcept -> std::size_t {
     return this->output_.size() + buf_len_;
   }
 
@@ -54,24 +52,20 @@ class BufferedBinaryWriter : public SemanticWriter<Derived, MaxOutput> {
     }
   }
 
-  HOSQ_COLD_NOINLINE auto fail_flushed(ErrorCode code, std::string_view why)
-      -> bool {
+  HOSQ_COLD_NOINLINE auto fail_flushed(ErrorCode code, std::string_view why) -> bool {
     flush();
     return this->fail(code, why);
   }
 
   HOSQ_ALWAYS_INLINE auto has_room(std::size_t count) -> bool {
     const auto cur = logical_size();
-    const auto limit = MaxOutput < this->output_.max_size()
-                           ? MaxOutput
-                           : this->output_.max_size();
+    const auto limit = MaxOutput < this->output_.max_size() ? MaxOutput : this->output_.max_size();
     if (cur > limit || count > limit - cur) [[unlikely]]
       return fail_flushed(ErrorCode::output_too_large, "writer output limit");
     return true;
   }
 
-  HOSQ_COLD_NOINLINE auto put_bytes_slow(const char* data, std::size_t n)
-      -> bool {
+  HOSQ_COLD_NOINLINE auto put_bytes_slow(const char* data, std::size_t n) -> bool {
     if (!has_room(n)) return false;
     flush();
     // BSON keeps an exact-fit block staged. CBOR and MessagePack send an
@@ -86,8 +80,7 @@ class BufferedBinaryWriter : public SemanticWriter<Derived, MaxOutput> {
   }
 
   HOSQ_ALWAYS_INLINE auto put_byte(unsigned value) -> bool {
-    if constexpr (StageFullBuffer ||
-                  MaxOutput != std::numeric_limits<std::size_t>::max()) {
+    if constexpr (StageFullBuffer || MaxOutput != std::numeric_limits<std::size_t>::max()) {
       if (!has_room(1)) [[unlikely]]
         return false;
     }
@@ -100,8 +93,7 @@ class BufferedBinaryWriter : public SemanticWriter<Derived, MaxOutput> {
   }
 
   HOSQ_ALWAYS_INLINE auto put_bytes(const char* data, std::size_t n) -> bool {
-    if constexpr (StageFullBuffer ||
-                  MaxOutput != std::numeric_limits<std::size_t>::max()) {
+    if constexpr (StageFullBuffer || MaxOutput != std::numeric_limits<std::size_t>::max()) {
       if (!has_room(n)) [[unlikely]]
         return false;
     }

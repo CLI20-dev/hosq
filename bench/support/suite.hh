@@ -15,7 +15,6 @@
 #include <string>
 #include <string_view>
 
-#include "hosq.hh"
 #include "input.hh"
 
 namespace hosq_bench {
@@ -30,10 +29,14 @@ inline auto read_fixture(const std::filesystem::path& path) -> std::string {
   return wire;
 }
 
-inline auto read_case_input(const std::filesystem::path& fixture)
-    -> std::string {
+inline auto fixture_root() -> std::filesystem::path {
+  if (const auto* dir = std::getenv("HOSQ_BENCH_INPUTS")) return dir;
+  return HOSQ_BENCH_READ_DIR;
+}
+
+inline auto read_case_input(const std::filesystem::path& fixture) -> std::string {
 #ifdef HOSQ_CASE_INPUT
-  if (std::filesystem::exists(HOSQ_CASE_INPUT))
+  if (!std::getenv("HOSQ_BENCH_INPUTS") && std::filesystem::exists(HOSQ_CASE_INPUT))
     return read_fixture(HOSQ_CASE_INPUT);
 #endif
   return read_fixture(fixture);
@@ -45,16 +48,16 @@ inline void record_wire_context(std::string_view name, std::string_view wire) {
     digest ^= byte;
     digest *= 1099511628211ULL;
   }
-  benchmark::AddCustomContext("bytes-" + std::string(name),
-                              std::to_string(wire.size()));
-  benchmark::AddCustomContext("wire-" + std::string(name),
-                              std::to_string(digest));
+  benchmark::AddCustomContext("bytes-" + std::string(name), std::to_string(wire.size()));
+  benchmark::AddCustomContext("wire-" + std::string(name), std::to_string(digest));
 }
 
-using Seed = std::optional<std::uint32_t>;
+struct InputOrder {
+  bool regenerate = false;
+  std::optional<std::uint32_t> seed;
+};
 
-inline int run_suite(int argc, char** argv,
-                     std::initializer_list<void (*)(Seed)> cases) {
+inline int run_suite(int argc, char** argv, std::initializer_list<void (*)(InputOrder)> cases) {
   benchmark::Initialize(&argc, argv);
   if (benchmark::ReportUnrecognizedArguments(argc, argv)) return 1;
   std::optional<std::uint32_t> seed;
@@ -67,7 +70,18 @@ inline int run_suite(int argc, char** argv,
       return 1;
     }
   }
-  for (auto add : cases) add(seed);
+  const auto* order = std::getenv("HOSQ_BENCH_ORDER");
+  if (order) {
+    if (std::string_view(order) == "shuffled") {
+      if (!seed) seed = 0;
+    } else if (std::string_view(order) != "ordered" || seed) {
+      std::cerr << "Choose ordered (without a seed) or shuffled.\n";
+      return 1;
+    }
+  }
+  benchmark::AddCustomContext("key-order", seed ? "shuffled" : order ? "ordered" : "file");
+  if (seed) benchmark::AddCustomContext("seed", std::to_string(*seed));
+  for (auto add : cases) add({order != nullptr || seed.has_value(), seed});
   benchmark::RunSpecifiedBenchmarks();
   benchmark::Shutdown();
   return 0;

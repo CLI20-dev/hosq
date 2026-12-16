@@ -38,20 +38,18 @@ void measure(const char* name, int low, int high, bool exact) {
         auto end = data.data() + (exact ? offsets[j] - 1 : data.size());
         T value{};
         auto r = fast_float::from_chars(first, end, value);
-        if (r.ec != std::errc{} || r.ptr != data.data() + offsets[j] - 1)
-          std::abort();
+        if (r.ec != std::errc{} || r.ptr != data.data() + offsets[j] - 1) std::abort();
         sum += value;
       }
     }
-    time =
-        std::chrono::duration<double, std::nano>(clock::now() - start).count() /
-        (64 * (offsets.size() - 1));
+    time = std::chrono::duration<double, std::nano>(clock::now() - start).count() /
+           (64 * (offsets.size() - 1));
     volatile T sink = sum;
     (void)sink;
   }
   std::sort(times, times + 7);
-  std::printf("%s %2d-%2d %s %.2f ns/value\n", name, low, high,
-              exact ? "exact" : "prefix", times[3]);
+  std::printf("%s %2d-%2d %s %.2f ns/value\n", name, low, high, exact ? "exact" : "prefix",
+              times[3]);
 }
 
 int main() {

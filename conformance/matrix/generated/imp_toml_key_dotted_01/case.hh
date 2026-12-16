@@ -17,38 +17,31 @@ struct Schema_many_1_2_dots_0_3_dot_0_4_dot_0_5 {
 };
 
 struct Schema_many_1_2_dots_0_3_dot_0_4 {
-  hosq::Optional<
-      "dot",
-      Elem<scan::object | decode::to<Schema_many_1_2_dots_0_3_dot_0_4_dot_0_5> |
-               store::assign,
-           encode::value>>
+  hosq::Optional<"dot", Elem<scan::object | decode::to<Schema_many_1_2_dots_0_3_dot_0_4_dot_0_5> |
+                                 store::assign,
+                             encode::value>>
       dot_0;
 };
 
 struct Schema_many_1_2_dots_0_3 {
-  hosq::Optional<
-      "dot", Elem<scan::object | decode::to<Schema_many_1_2_dots_0_3_dot_0_4> |
-                      store::assign,
-                  encode::value>>
+  hosq::Optional<"dot",
+                 Elem<scan::object | decode::to<Schema_many_1_2_dots_0_3_dot_0_4> | store::assign,
+                      encode::value>>
       dot_0;
 };
 
 struct Schema_many_1_2 {
-  hosq::Optional<
-      "dots",
-      Elem<scan::object | decode::to<Schema_many_1_2_dots_0_3> | store::assign,
-           encode::value>>
+  hosq::Optional<"dots", Elem<scan::object | decode::to<Schema_many_1_2_dots_0_3> | store::assign,
+                              encode::value>>
       dots_0;
 };
 
 struct Schema {
   hosq::Optional<"name",
-                 Elem<scan::object | decode::to<Schema_name_0_1> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_name_0_1> | store::assign, encode::value>>
       name_0;
   hosq::Optional<"many",
-                 Elem<scan::object | decode::to<Schema_many_1_2> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_many_1_2> | store::assign, encode::value>>
       many_1;
 };
 

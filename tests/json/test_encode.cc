@@ -110,8 +110,7 @@ TEST(EncodeJson, CanEncodeIntoExistingWriterStream) {
 
   (void)writer.write({.length = 0, .type = TT::ArrayBegin, .context = 0});
   ASSERT_FALSE(writer.error().has_error());
-  ASSERT_TRUE(hosq::detail::Encoder<json::CompactWriter<>>::encode_to_writer(
-      user, writer));
+  ASSERT_TRUE(hosq::detail::Encoder<json::CompactWriter<>>::encode_to_writer(user, writer));
   (void)writer.write({.length = 0, .type = TT::ArrayEnd, .context = 0});
   ASSERT_FALSE(writer.error().has_error());
   (void)writer.write({.length = 0, .type = TT::End, .context = 0});
@@ -129,8 +128,7 @@ struct IntegerArrayRecord {
 
 template <class Row>
 using Rows =
-    Elem<scan::array | decode::detail::collect<scan::object | decode::to<Row>> |
-             store::assign,
+    Elem<scan::array | decode::detail::collect<scan::object | decode::to<Row>> | store::assign,
          encode::value>;
 
 struct EncodeFortyTwo {
@@ -148,8 +146,7 @@ TEST(EncodeJson, RecordCursorMatchesTokenWriterWithRaggedIntegerArrays) {
     IntegerArrayRecord row;
     *row.name = length == 75 ? "escape\n and \"quote\"" : "short";
     *row.ints = std::vector<std::int32_t>(length, -10000);
-    if (length == 23)
-      row.ints->back() = std::numeric_limits<std::int32_t>::min();
+    if (length == 23) row.ints->back() = std::numeric_limits<std::int32_t>::min();
     rows.value().push_back(std::move(row));
   }
   std::string specialized;
@@ -166,8 +163,7 @@ TEST(EncodeJson, RecordIntegerArrayRetainsArrayDepthAndFailurePath) {
   *rows.value().front().name = "here";
   *rows.value().front().ints = std::vector<std::int32_t>{1};
   std::string specialized;
-  const auto writer_error =
-      hosq::dump<json::CompactWriter<2>>(rows, specialized);
+  const auto writer_error = hosq::dump<json::CompactWriter<2>>(rows, specialized);
   EXPECT_TRUE(writer_error);
   std::string generic;
   json::CompactWriter<2> token_writer{generic};
@@ -199,9 +195,8 @@ TEST(EncodeJson, RecordIntegerArrayRetainsInvalidStringAndFailurePath) {
 }
 
 TEST(EncodeJson, RecordArrayStillRunsCustomIntegerElementEncoder) {
-  using Custom =
-      Elem<scan::scalar | decode::detail::number<std::int32_t> | store::assign,
-           step<EncodeFortyTwo>>;
+  using Custom = Elem<scan::scalar | decode::detail::number<std::int32_t> | store::assign,
+                      step<EncodeFortyTwo>>;
 
   struct Record {
     hosq::Field<"ints", cursor_test::List<Custom>> ints;
@@ -234,30 +229,28 @@ TEST(EncodeJson, RecordWriterIntegerPairsKeepSignsAndDecimalWidths) {
   Rows<Record> rows;
   for (int repeat = 0; repeat < 20; ++repeat) {
     auto& row = rows.value().emplace_back();
-    *row.signed_values =
-        std::vector<std::int32_t>{std::numeric_limits<std::int32_t>::min(),
-                                  -10000,
-                                  -9999,
-                                  -1000,
-                                  -999,
-                                  -100,
-                                  -99,
-                                  -10,
-                                  -9,
-                                  -1,
-                                  0,
-                                  9,
-                                  10,
-                                  99,
-                                  100,
-                                  999,
-                                  1000,
-                                  9999,
-                                  10000,
-                                  std::numeric_limits<std::int32_t>::max()};
+    *row.signed_values = std::vector<std::int32_t>{std::numeric_limits<std::int32_t>::min(),
+                                                   -10000,
+                                                   -9999,
+                                                   -1000,
+                                                   -999,
+                                                   -100,
+                                                   -99,
+                                                   -10,
+                                                   -9,
+                                                   -1,
+                                                   0,
+                                                   9,
+                                                   10,
+                                                   99,
+                                                   100,
+                                                   999,
+                                                   1000,
+                                                   9999,
+                                                   10000,
+                                                   std::numeric_limits<std::int32_t>::max()};
     *row.unsigned_values = std::vector<std::uint64_t>{
-        0,   9,    10,   99,    100,
-        999, 1000, 9999, 10000, std::numeric_limits<std::uint64_t>::max()};
+        0, 9, 10, 99, 100, 999, 1000, 9999, 10000, std::numeric_limits<std::uint64_t>::max()};
   }
   std::string specialized;
   ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(rows, specialized));

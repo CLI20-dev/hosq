@@ -32,8 +32,8 @@ auto run_roundtrip(std::string_view input) -> int {
   doc.assign(input);
   const auto err = hosq::parse<Reader>(doc);
   if (err) {
-    std::cerr << "decode error: " << hosq::to_string(err.code) << ": "
-              << err.detail << " (offset=" << err.offset << ")\n";
+    std::cerr << "decode error: " << hosq::to_string(err.code) << ": " << err.detail
+              << " (offset=" << err.offset << ")\n";
     return 2;
   }
   std::string out;
@@ -55,18 +55,14 @@ auto run_validate(std::string_view input) -> int {
       if (json::detail::validate_value<false>(reader, state, [](auto&, auto) {}))
         (void)reader.next_token(state);
     } else {
-      while (reader.current_token(state).type != TokenType::End &&
-             reader.next_token(state)) {
+      while (reader.current_token(state).type != TokenType::End && reader.next_token(state)) {
       }
     }
-    if (!reader.error(state) &&
-        reader.current_token(state).type == TokenType::End)
-      return 0;
+    if (!reader.error(state) && reader.current_token(state).type == TokenType::End) return 0;
   }
   const auto err = reader.error(state);
   if (err) {
-    std::cerr << "validate error: " << err.detail << " (offset=" << err.offset
-              << ")\n";
+    std::cerr << "validate error: " << err.detail << " (offset=" << err.offset << ")\n";
   }
   return 2;
 }
@@ -89,39 +85,32 @@ auto dispatch_format(std::string_view fmt, std::string_view input) -> int {
   if constexpr (std::string_view(HOSQ_MATRIX_FORMAT) == "json")
 #endif
     if (fmt == "json")
-      return run_roundtrip<json::FastReader<>, json::CompactWriter<>, Schema>(
-          input);
+      return run_roundtrip<json::FastReader<>, json::CompactWriter<>, Schema>(input);
 #ifdef HOSQ_MATRIX_FORMAT
   if constexpr (std::string_view(HOSQ_MATRIX_FORMAT) == "toml")
 #endif
-    if (fmt == "toml")
-      return run_roundtrip<toml::Reader<>, toml::Writer<>, Schema>(input);
+    if (fmt == "toml") return run_roundtrip<toml::Reader<>, toml::Writer<>, Schema>(input);
 #ifdef HOSQ_MATRIX_FORMAT
   if constexpr (std::string_view(HOSQ_MATRIX_FORMAT) == "msgpack")
 #endif
-    if (fmt == "msgpack")
-      return run_roundtrip<msgpack::Reader<>, msgpack::Writer<>, Schema>(input);
+    if (fmt == "msgpack") return run_roundtrip<msgpack::Reader<>, msgpack::Writer<>, Schema>(input);
 #ifdef HOSQ_MATRIX_FORMAT
   if constexpr (std::string_view(HOSQ_MATRIX_FORMAT) == "bson")
 #endif
-    if (fmt == "bson")
-      return run_roundtrip<bson::Reader<>, bson::Writer<>, Schema>(input);
+    if (fmt == "bson") return run_roundtrip<bson::Reader<>, bson::Writer<>, Schema>(input);
 #ifdef HOSQ_MATRIX_FORMAT
   if constexpr (std::string_view(HOSQ_MATRIX_FORMAT) == "cbor")
 #endif
-    if (fmt == "cbor")
-      return run_roundtrip<cbor::Reader<>, cbor::Writer<>, Schema>(input);
+    if (fmt == "cbor") return run_roundtrip<cbor::Reader<>, cbor::Writer<>, Schema>(input);
 #ifdef HOSQ_MATRIX_FORMAT
   if constexpr (std::string_view(HOSQ_MATRIX_FORMAT) == "flexbuffers")
 #endif
     if (fmt == "flexbuffers")
-      return run_roundtrip<flexbuffers::Reader<>, flexbuffers::Writer<>, Schema>(
-          input);
+      return run_roundtrip<flexbuffers::Reader<>, flexbuffers::Writer<>, Schema>(input);
 #ifdef HOSQ_MATRIX_FORMAT
   if constexpr (std::string_view(HOSQ_MATRIX_FORMAT) == "yaml")
 #endif
-    if (fmt == "yaml")
-      return run_roundtrip<yaml::Reader<>, yaml::Writer<>, Schema>(input);
+    if (fmt == "yaml") return run_roundtrip<yaml::Reader<>, yaml::Writer<>, Schema>(input);
   std::cerr << "unknown format: " << fmt << "\n";
   return 1;
 }

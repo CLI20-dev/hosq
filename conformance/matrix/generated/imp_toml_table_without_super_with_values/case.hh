@@ -13,33 +13,27 @@ struct Schema_x_0_1_y_0_2_z_0_3_w_0_4 {
 };
 
 struct Schema_x_0_1_y_0_2_z_0_3 {
-  hosq::Optional<"w",
-                 Elem<scan::object | decode::to<Schema_x_0_1_y_0_2_z_0_3_w_0_4> |
-                          store::assign,
-                      encode::value>>
+  hosq::Optional<"w", Elem<scan::object | decode::to<Schema_x_0_1_y_0_2_z_0_3_w_0_4> | store::assign,
+                           encode::value>>
       w_0;
 };
 
 struct Schema_x_0_1_y_0_2 {
-  hosq::Optional<"z", Elem<scan::object | decode::to<Schema_x_0_1_y_0_2_z_0_3> |
-                               store::assign,
-                           encode::value>>
+  hosq::Optional<
+      "z", Elem<scan::object | decode::to<Schema_x_0_1_y_0_2_z_0_3> | store::assign, encode::value>>
       z_0;
 };
 
 struct Schema_x_0_1 {
-  hosq::Optional<
-      "y", Elem<scan::object | decode::to<Schema_x_0_1_y_0_2> | store::assign,
-                encode::value>>
+  hosq::Optional<"y",
+                 Elem<scan::object | decode::to<Schema_x_0_1_y_0_2> | store::assign, encode::value>>
       y_0;
   hosq::Optional<"c", t::Int64> c_1;
   hosq::Optional<"d", t::Int64> d_2;
 };
 
 struct Schema {
-  hosq::Optional<"x",
-                 Elem<scan::object | decode::to<Schema_x_0_1> | store::assign,
-                      encode::value>>
+  hosq::Optional<"x", Elem<scan::object | decode::to<Schema_x_0_1> | store::assign, encode::value>>
       x_0;
 };
 

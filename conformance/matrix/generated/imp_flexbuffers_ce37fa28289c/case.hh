@@ -26,9 +26,7 @@ struct Schema {
   hosq::Optional<"s", t::String> s_9;
   hosq::Optional<"tv", t::Array<t::Int64>> tv_10;
   hosq::Optional<"u", t::Int64> u_11;
-  hosq::Optional<"v",
-                 Elem<scan::array | decode::to<Schema_v_12_1> | store::assign,
-                      encode::value>>
+  hosq::Optional<"v", Elem<scan::array | decode::to<Schema_v_12_1> | store::assign, encode::value>>
       v_12;
 };
 

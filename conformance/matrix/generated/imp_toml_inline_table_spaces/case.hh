@@ -20,21 +20,17 @@ struct Schema_clap_2_1_2_nest_2_3 {
 struct Schema_clap_2_1_2 {
   hosq::Optional<"version", t::String> version_0;
   hosq::Optional<"features", t::Array<t::String>> features_1;
-  hosq::Optional<
-      "nest",
-      Elem<scan::object | decode::to<Schema_clap_2_1_2_nest_2_3> | store::assign,
-           encode::value>>
+  hosq::Optional<"nest", Elem<scan::object | decode::to<Schema_clap_2_1_2_nest_2_3> | store::assign,
+                              encode::value>>
       nest_2;
 };
 
 struct Schema {
-  hosq::Optional<"clap-1", Elem<scan::object | decode::to<Schema_clap_1_0_1> |
-                                    store::assign,
-                                encode::value>>
+  hosq::Optional<"clap-1",
+                 Elem<scan::object | decode::to<Schema_clap_1_0_1> | store::assign, encode::value>>
       clap_1_0;
-  hosq::Optional<"clap-2", Elem<scan::object | decode::to<Schema_clap_2_1_2> |
-                                    store::assign,
-                                encode::value>>
+  hosq::Optional<"clap-2",
+                 Elem<scan::object | decode::to<Schema_clap_2_1_2> | store::assign, encode::value>>
       clap_2_1;
 };
 

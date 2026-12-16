@@ -10,19 +10,15 @@
 #include <string_view>
 #include <vector>
 
-#include "compact_input.hh"
-#include "hosq/document.hh"
-#include "hosq/format/json/reader.hh"
-#include "hosq/hosq.hh"
+#include "projection.hh"
+#include "projection_input.hh"
 
-static_assert(YYJSON_VERSION_MAJOR == 0 && YYJSON_VERSION_MINOR == 12 &&
-              YYJSON_VERSION_PATCH == 0);
-static_assert(glz::version.major == 8 && glz::version.minor == 3 &&
-              glz::version.patch == 0);
+static_assert(YYJSON_VERSION_MAJOR == 0 && YYJSON_VERSION_MINOR == 12 && YYJSON_VERSION_PATCH == 0);
+static_assert(glz::version.major == 9 && glz::version.minor == 1 && glz::version.patch == 0);
 
 namespace id_only {
 
-std::string input = comparison::make_compact_input(2048);
+std::string input = comparison::projection_input();
 
 struct GlazeRecord {
   std::uint64_t id{};
@@ -38,24 +34,9 @@ struct glz::meta<id_only::GlazeRecord> {
 
 namespace id_only {
 
-using HosqId = hosq::types::Uint64;
-
-struct HosqRecord {
-  hosq::Entry<hosq::Key<"id">, HosqId> id;
-  hosq::Entry<
-      hosq::Key<"payload">,
-      hosq::Elem<hosq::scan::object | hosq::decode::skip, hosq::noop_encoder>>
-      payload;
-};
-
-using HosqRoot = hosq::types::Array<hosq::Elem<
-    hosq::scan::object | hosq::decode::to<HosqRecord> | hosq::store::assign,
-    hosq::noop_encoder>>;
-
 auto run_glaze() -> std::uint64_t {
   std::vector<GlazeRecord> rows;
-  constexpr auto options =
-      glz::opts{.error_on_unknown_keys = false, .partial_read = false};
+  constexpr auto options = glz::opts{.error_on_unknown_keys = false, .partial_read = false};
   const auto error = glz::read<options>(rows, input);
   if (error || error.count != input.size()) std::abort();
 
@@ -64,16 +45,7 @@ auto run_glaze() -> std::uint64_t {
   return checksum;
 }
 
-auto run_hosq() -> std::uint64_t {
-  hosq::Document<HosqRoot> root;
-  root.assign(input);
-  const auto result = hosq::parse<hosq::json::Reader<>>(root);
-  if (!result.is_ok()) std::abort();
-
-  std::uint64_t checksum{};
-  for (const auto& row : root->value()) checksum += *row.id;
-  return checksum;
-}
+auto run_hosq() { return project(input); }
 
 auto run_yyjson() -> std::uint64_t {
   yyjson_doc* document = yyjson_read(input.data(), input.size(), 0);

@@ -15,8 +15,7 @@ struct Schema_ints_and_floats_0_1 {
 struct Schema {
   hosq::Optional<
       "ints-and-floats",
-      Elem<scan::array | decode::to<Schema_ints_and_floats_0_1> | store::assign,
-           encode::value>>
+      Elem<scan::array | decode::to<Schema_ints_and_floats_0_1> | store::assign, encode::value>>
       ints_and_floats_0;
 };
 

@@ -15,8 +15,7 @@ struct Schema_users_0_Elem_1 {
 
 struct Schema {
   hosq::Optional<"users",
-                 t::Array<Elem<scan::object | decode::to<Schema_users_0_Elem_1> |
-                                   store::assign,
+                 t::Array<Elem<scan::object | decode::to<Schema_users_0_Elem_1> | store::assign,
                                encode::value>>>
       users_0;
   hosq::Optional<"matrix", t::Array<t::Array<t::Int64>>> matrix_1;

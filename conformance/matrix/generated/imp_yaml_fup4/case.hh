@@ -12,7 +12,6 @@ struct Value_1 {
   t::Array<t::String> e_1;
 };
 
-using Schema =
-    Elem<scan::array | decode::to<Value_1> | store::assign, encode::value>;
+using Schema = Elem<scan::array | decode::to<Value_1> | store::assign, encode::value>;
 
 }  // namespace matrix_cases::imp_yaml_fup4

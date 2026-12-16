@@ -18,8 +18,7 @@ struct Schema_ccc_1_1 {
 struct Schema {
   hosq::Optional<"aaa", t::Float64> aaa_0;
   hosq::Optional<"ccc",
-                 Elem<scan::array | decode::to<Schema_ccc_1_1> | store::assign,
-                      encode::value>>
+                 Elem<scan::array | decode::to<Schema_ccc_1_1> | store::assign, encode::value>>
       ccc_1;
   hosq::Optional<"zzz", t::Int64> zzz_2;
 };

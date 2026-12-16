@@ -24,14 +24,11 @@ struct Schema {
   hosq::Optional<"with-dash", t::String> with_dash_5;
   hosq::Optional<"under_score", t::String> under_score_6;
   hosq::Optional<"34-11", t::Int64> f_34_11_7;
-  hosq::Optional<
-      "2018_10",
-      Elem<scan::object | decode::to<Schema_f_2018_10_8_1> | store::assign,
-           encode::value>>
+  hosq::Optional<"2018_10", Elem<scan::object | decode::to<Schema_f_2018_10_8_1> | store::assign,
+                                 encode::value>>
       f_2018_10_8;
-  hosq::Optional<
-      "a-a-a", Elem<scan::object | decode::to<Schema_a_a_a_9_2> | store::assign,
-                    encode::value>>
+  hosq::Optional<"a-a-a",
+                 Elem<scan::object | decode::to<Schema_a_a_a_9_2> | store::assign, encode::value>>
       a_a_a_9;
 };
 

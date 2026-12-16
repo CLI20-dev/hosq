@@ -11,13 +11,12 @@ enum class MappingKeyDisplay { ordinal, name };
 
 /// Render a single ASCII line from structural locations and the error code.
 /// Dynamic key names can contain private data. Showing them is opt-in.
-[[nodiscard]] inline auto format_encode_error(
-    const Error& error, MappingKeyDisplay keys = MappingKeyDisplay::ordinal)
+[[nodiscard]] inline auto format_encode_error(const Error& error,
+                                              MappingKeyDisplay keys = MappingKeyDisplay::ordinal)
     -> std::string {
   std::string result = "$";
   for (const auto& part : error.path) {
-    if (part.has_name && (part.kind == PathSegmentKind::field ||
-                          keys == MappingKeyDisplay::name)) {
+    if (part.has_name && (part.kind == PathSegmentKind::field || keys == MappingKeyDisplay::name)) {
       result += "[\"";
       for (unsigned char c : part.name) {
         if (c < 0x20 || c >= 0x7f) {

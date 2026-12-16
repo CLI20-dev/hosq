@@ -17,8 +17,7 @@ struct Schema_tbl_multiline_0_1 {
 struct Schema {
   hosq::Optional<
       "tbl_multiline",
-      Elem<scan::object | decode::to<Schema_tbl_multiline_0_1> | store::assign,
-           encode::value>>
+      Elem<scan::object | decode::to<Schema_tbl_multiline_0_1> | store::assign, encode::value>>
       tbl_multiline_0;
 };
 

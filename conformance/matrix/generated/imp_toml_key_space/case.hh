@@ -16,9 +16,8 @@ struct Schema {
   hosq::Optional<" c d ", t::Int64> _c_d__1;
   hosq::Optional<"  much \t\t  whitespace  \t\n  \r\n  ", t::Int64>
       __much_____whitespace___________2;
-  hosq::Optional<
-      " tbl ", Elem<scan::object | decode::to<Schema__tbl__3_1> | store::assign,
-                    encode::value>>
+  hosq::Optional<" tbl ",
+                 Elem<scan::object | decode::to<Schema__tbl__3_1> | store::assign, encode::value>>
       _tbl__3;
 };
 

@@ -41,8 +41,7 @@ void expect_joined_state_eq(const State& actual, const State& expected) {
 }
 
 template <class Reader>
-auto ordinary_member_transition(Reader& reader,
-                                typename Reader::state_type& state,
+auto ordinary_member_transition(Reader& reader, typename Reader::state_type& state,
                                 std::string_view& key) -> bool {
   if (!next_token<Expect::next_member_or_end>(reader, state)) return false;
   DecodeContext<void, Reader> key_context{reader, state};
@@ -52,8 +51,7 @@ auto ordinary_member_transition(Reader& reader,
 }
 
 template <class Reader>
-void advance_past_pre_member(Reader& reader,
-                             typename Reader::state_type& state) {
+void advance_past_pre_member(Reader& reader, typename Reader::state_type& state) {
   std::string_view key;
   ASSERT_TRUE(ordinary_member_transition(reader, state, key));
   EXPECT_EQ(key, "pre");
@@ -62,16 +60,13 @@ void advance_past_pre_member(Reader& reader,
   EXPECT_EQ(value, 0);
 }
 
-template <StringLiteral Key,
-          json::InputPadding Padding = json::InputPadding::none>
-void compare_joined_probe(std::string_view input, bool after_comma,
-                          bool* probe_result = nullptr,
+template <StringLiteral Key, json::InputPadding Padding = json::InputPadding::none>
+void compare_joined_probe(std::string_view input, bool after_comma, bool* probe_result = nullptr,
                           bool* ordinary_result = nullptr,
                           std::string* ordinary_key_result = nullptr) {
   SCOPED_TRACE(::testing::Message()
                << "key='" << Key.view() << "' after_comma=" << after_comma
-               << " padding=" << static_cast<unsigned>(Padding) << " input='"
-               << input << "'");
+               << " padding=" << static_cast<unsigned>(Padding) << " input='" << input << "'");
   using Reader = json::FastReader<128, Padding>;
   Reader reader;
   typename Reader::state_type probe_state;
@@ -87,8 +82,7 @@ void compare_joined_probe(std::string_view input, bool after_comma,
   }
 
   std::string_view ordinary_key;
-  const bool ordinary_ok =
-      ordinary_member_transition(reader, ordinary_state, ordinary_key);
+  const bool ordinary_ok = ordinary_member_transition(reader, ordinary_state, ordinary_key);
   const auto saved = probe_state;
   const bool probe_ok = reader.template try_read_const_member<Key>(probe_state);
 
@@ -108,8 +102,7 @@ void compare_joined_probe(std::string_view input, bool after_comma,
   // ordinary traversal.
   expect_joined_state_eq(probe_state, saved);
   std::string_view fallback_key;
-  const bool fallback_ok =
-      ordinary_member_transition(reader, probe_state, fallback_key);
+  const bool fallback_ok = ordinary_member_transition(reader, probe_state, fallback_key);
   EXPECT_EQ(fallback_ok, ordinary_ok);
   EXPECT_EQ(fallback_key, ordinary_key);
   expect_joined_state_eq(probe_state, ordinary_state);
@@ -120,30 +113,23 @@ TEST(ConstEntryJoinedPrefix, CompactWhitespaceEmptyAndLongKeysMatchOrdinary) {
   compare_joined_probe<"id">(R"({"pre":0,"id":12})", true);
   compare_joined_probe<"">(R"({"":12})", false);
   compare_joined_probe<"">(R"({"pre":0,"":12})", true);
-  compare_joined_probe<
-      "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_long">(
-      R"({"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_long":12})",
-      false);
-  compare_joined_probe<
-      "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_long">(
-      R"({"pre":0,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_long":12})",
-      true);
+  compare_joined_probe<"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_long">(
+      R"({"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_long":12})", false);
+  compare_joined_probe<"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_long">(
+      R"({"pre":0,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_long":12})", true);
 
   for (std::string_view ws : {" ", "\t", "\n", "\r", " \t\n\r"}) {
-    const std::string first = std::string("{") + std::string(ws) + "\"id\"" +
-                              std::string(ws) + ":" + std::string(ws) + "12}";
+    const std::string first = std::string("{") + std::string(ws) + "\"id\"" + std::string(ws) + ":" +
+                              std::string(ws) + "12}";
     compare_joined_probe<"id">(first, false);
 
-    const std::string comma = std::string("{\"pre\":0") + std::string(ws) + "," +
-                              std::string(ws) + "\"id\"" + std::string(ws) +
-                              ":" + std::string(ws) + "12}";
+    const std::string comma = std::string("{\"pre\":0") + std::string(ws) + "," + std::string(ws) +
+                              "\"id\"" + std::string(ws) + ":" + std::string(ws) + "12}";
     compare_joined_probe<"id">(comma, true);
   }
 }
 
-using JoinedNumber =
-    Elem<scan::scalar | decode::detail::number<int> | store::assign,
-         noop_encoder>;
+using JoinedNumber = Elem<scan::scalar | decode::detail::number<int> | store::assign, noop_encoder>;
 
 struct JoinedEscapedKeyRecord {
   Entry<hosq::Key<R"(a\b)">, JoinedNumber> escaped;
@@ -166,16 +152,13 @@ TEST(ConstEntryJoinedPrefix, ShortPrefixesAreImmutableAndEscapedKeysFallback) {
   bool probe_ok = true;
   bool ordinary_ok = false;
   std::string ordinary_key;
-  compare_joined_probe<R"(a\\b)">(R"({"a\\b":12})", false, &probe_ok,
-                                  &ordinary_ok, &ordinary_key);
+  compare_joined_probe<R"(a\\b)">(R"({"a\\b":12})", false, &probe_ok, &ordinary_ok, &ordinary_key);
   EXPECT_FALSE(probe_ok);  // Backslash keys deliberately use the normal path.
   EXPECT_TRUE(ordinary_ok);
   EXPECT_EQ(ordinary_key, R"(a\\b)");
 
   JoinedEscapedKeyRecord matching;
-  EXPECT_TRUE(
-      hosq::detail::decode_into<json::FastReader<>>(matching, R"({"a\\b":12})")
-          .is_ok());
+  EXPECT_TRUE(hosq::detail::decode_into<json::FastReader<>>(matching, R"({"a\\b":12})").is_ok());
   EXPECT_EQ(*matching.escaped, 12);
 
   JoinedEscapedKeyRecord mismatch;
@@ -190,8 +173,7 @@ TEST(ConstEntryJoinedPrefix, ResolvesUnicodeEscapesBeforeDispatch) {
   };
 
   Ordered ordered;
-  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(
-      ordered, R"({"\u0069d":11})"));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(ordered, R"({"\u0069d":11})"));
   EXPECT_EQ(*ordered.id, 11);
 
   struct Aliased {
@@ -199,32 +181,28 @@ TEST(ConstEntryJoinedPrefix, ResolvesUnicodeEscapesBeforeDispatch) {
   };
 
   Aliased aliased;
-  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(
-      aliased, R"({"\uD83D\uDE00":13})"));
+  ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(aliased, R"({"\uD83D\uDE00":13})"));
   EXPECT_EQ(*aliased.count, 13);
 }
 
 #if defined(__unix__) || defined(__APPLE__)
 template <json::InputPadding Padding, StringLiteral Key>
-void compare_guarded_prefixes(std::string_view full_input,
-                              std::size_t first_length, bool after_comma) {
+void compare_guarded_prefixes(std::string_view full_input, std::size_t first_length,
+                              bool after_comma) {
   const auto page = static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
-  auto* memory = static_cast<char*>(mmap(
-      nullptr, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
+  auto* memory = static_cast<char*>(
+      mmap(nullptr, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
   ASSERT_NE(memory, MAP_FAILED);
   ASSERT_EQ(mprotect(memory + page, page, PROT_NONE), 0);
 
   constexpr auto padding = static_cast<std::size_t>(Padding);
   ASSERT_LT(full_input.size() + padding, page);
-  for (std::size_t length = first_length; length <= full_input.size();
-       ++length) {
-    SCOPED_TRACE(::testing::Message()
-                 << "guard padding=" << padding << " prefix=" << length);
+  for (std::size_t length = first_length; length <= full_input.size(); ++length) {
+    SCOPED_TRACE(::testing::Message() << "guard padding=" << padding << " prefix=" << length);
     char* const begin = memory + page - padding - length;
     std::memcpy(begin, full_input.data(), length);
     if constexpr (padding != 0) std::memset(begin + length, 0, padding);
-    compare_joined_probe<Key, Padding>(std::string_view(begin, length),
-                                       after_comma);
+    compare_joined_probe<Key, Padding>(std::string_view(begin, length), after_comma);
   }
   EXPECT_EQ(munmap(memory, 2 * page), 0);
 }
@@ -235,16 +213,11 @@ TEST(ConstEntryJoinedPrefix, GuardPageBoundsCoverAllPaddingContracts) {
   constexpr std::size_t pre_value_end = sizeof(R"({"pre":0)") - 1;
 
   compare_guarded_prefixes<json::InputPadding::none, "id">(first, 1, false);
-  compare_guarded_prefixes<json::InputPadding::zero_padded_4, "id">(first, 1,
-                                                                    false);
-  compare_guarded_prefixes<json::InputPadding::zero_padded_8, "id">(first, 1,
-                                                                    false);
-  compare_guarded_prefixes<json::InputPadding::none, "id">(comma, pre_value_end,
-                                                           true);
-  compare_guarded_prefixes<json::InputPadding::zero_padded_4, "id">(
-      comma, pre_value_end, true);
-  compare_guarded_prefixes<json::InputPadding::zero_padded_8, "id">(
-      comma, pre_value_end, true);
+  compare_guarded_prefixes<json::InputPadding::zero_padded_4, "id">(first, 1, false);
+  compare_guarded_prefixes<json::InputPadding::zero_padded_8, "id">(first, 1, false);
+  compare_guarded_prefixes<json::InputPadding::none, "id">(comma, pre_value_end, true);
+  compare_guarded_prefixes<json::InputPadding::zero_padded_4, "id">(comma, pre_value_end, true);
+  compare_guarded_prefixes<json::InputPadding::zero_padded_8, "id">(comma, pre_value_end, true);
 }
 #endif
 

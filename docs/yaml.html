@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YAML conversions · HOSQ documentation</title>
+  <link rel="stylesheet" href="stylesheets/hosq.css?v=10">
+  <script src="guides.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <div class="mast-inner">
+      <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+      <a class="doc-link" href="index.html">Documentation</a>
+      <a class="repo" href="https://github.com/gen740/hosq">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <div class="shell format-guide">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="document.html">Document guide</a></li>
+          <li><a href="dom.html">DOM guide</a></li>
+          <li><a href="type-mapping.html">Type mapping</a></li>
+          <li><a href="yaml.html" aria-current="page">Formats</a></li>
+          <li><a href="reader.html">Reader options</a></li>
+          <li><a href="zero-allocation.html">Zero allocation</a></li>
+          <li><a href="api.html">Basic API and types</a></li>
+          <li><a href="pipelines.html">Pipeline reference</a></li>
+          <li><a href="benchmarks/index.html">Benchmarks</a></li>
+      </ul>
+    </nav>
+    <main id="content">
+<h1>YAML</h1>
+<nav class="format-links" aria-labelledby="input-format">
+  <span id="input-format">Format guides</span>
+  <a href="json.html">JSON</a>
+  <a href="toml.html">TOML</a>
+  <a href="yaml.html" aria-current="page">YAML</a>
+  <a href="msgpack.html">MessagePack</a>
+  <a href="cbor.html">CBOR</a>
+  <a href="bson.html">BSON</a>
+  <a href="flexbuffers.html">FlexBuffers</a>
+</nav>
+<p>The plain scalar <code>443</code> becomes an integer. Quoting it as <code>"443"</code> keeps it a string. A YAML sequence becomes an array and a mapping becomes an object.</p>
+<p id="matrix"><a href="type-mapping.html">Compare field types across formats →</a></p>
+<h2 id="options">Reader and writer options</h2>
+<p>The reader checks UTF-8 and limits nesting to 64 levels by default. Set <code>check_duplication</code> to reject duplicate DOM keys. See <a href="reader.html#defaults">reader defaults</a>.</p>
+<figure class="listing"><figcaption><span>Configure YAML validation</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp">namespace fmt = hosq::yaml;
+using Reader = fmt::Reader&lt;fmt::ReaderOptions{.check_utf8 = true}&gt;;
+using Writer = fmt::Writer&lt;fmt::WriterOptions{.check_utf8 = true}&gt;;</code></pre></figure>
+<h2 id="example">Read YAML and write JSON</h2>
+<figure class="listing"><figcaption><span>Convert a file with one port setting</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;hosq/hosq.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/yaml/reader.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/json/writer.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;string&gt;</span>
+
+<span class="kw">int</span> main() {
+  hosq::Document&lt;&gt; doc;
+  <span class="kw">if</span> (doc.read(<span class="str">"config.yaml"</span>)) return 1;
+  <span class="kw">if</span> (hosq::parse&lt;hosq::yaml::Reader&lt;&gt;&gt;(doc)) return 2;
+
+  std::string output;
+  <span class="kw">if</span> (hosq::dump&lt;hosq::json::Writer&lt;&gt;&gt;(doc, output)) return 3;
+}</code></pre></figure>
+<p>The input and output both store <code>port</code> as the integer <code>443</code>. Binary rows show hexadecimal bytes. Text rows show line feeds as <code>\n</code>.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Encoded port setting"><table>
+<thead><tr><th>Format</th><th>Encoded document</th></tr></thead><tbody>
+<tr><th scope="row">YAML · Input</th><td><code>port: 443\n</code></td></tr>
+<tr><th scope="row">JSON · Output</th><td><code>{&quot;port&quot;:443}</code></td></tr>
+</tbody></table></div>
+    </main>
+  </div>
+</body>
+</html>

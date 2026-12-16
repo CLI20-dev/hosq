@@ -15,8 +15,7 @@ struct Schema_nested_sequences_0_1 {
 struct Schema {
   hosq::Optional<
       "nested sequences",
-      Elem<scan::array | decode::to<Schema_nested_sequences_0_1> | store::assign,
-           encode::value>>
+      Elem<scan::array | decode::to<Schema_nested_sequences_0_1> | store::assign, encode::value>>
       nested_sequences_0;
   hosq::Optional<"key1", t::Array<t::Int64>> key1_1;
   hosq::Optional<"key2", t::Mapping<t::String, t::Int64>> key2_2;

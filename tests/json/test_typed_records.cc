@@ -21,8 +21,7 @@ struct Record {
   hosq::Field<"ok", t::Bool> ok;
 };
 
-using Item = hosq::Elem<hosq::scan::object | hosq::decode::to<Record> |
-                            hosq::store::assign,
+using Item = hosq::Elem<hosq::scan::object | hosq::decode::to<Record> | hosq::store::assign,
                         hosq::encode::value>;
 
 template <class Reader, class T>
@@ -50,8 +49,7 @@ TEST(JsonTypedRecords, DocumentRetainsCompactRowText) {
       const auto& item = (*doc->items)[i];
       EXPECT_EQ(*item.id, -7);
       EXPECT_EQ(*item.name, text);
-      EXPECT_EQ(std::bit_cast<std::uint64_t>(*item.value),
-                std::bit_cast<std::uint64_t>(-0.0));
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(*item.value), std::bit_cast<std::uint64_t>(-0.0));
       EXPECT_TRUE(*item.ok);
     }
     EXPECT_EQ(*doc->items->back().name, "語\n😀");
@@ -60,23 +58,20 @@ TEST(JsonTypedRecords, DocumentRetainsCompactRowText) {
 
 TEST(JsonTypedRecords, LateMismatchUsesNormalRules) {
   std::string prefix = R"({"items":[)";
-  for (int i = 0; i < 16; ++i)
-    prefix += R"({"id":1,"name":"abc","value":0,"ok":true},)";
+  for (int i = 0; i < 16; ++i) prefix += R"({"id":1,"name":"abc","value":0,"ok":true},)";
   hosq::Document<Records> doc;
-  ASSERT_FALSE(
-      read<R>(doc, prefix + R"({"ok":true,"value":5e-9,"name":"x","id":2}]})"));
+  ASSERT_FALSE(read<R>(doc, prefix + R"({"ok":true,"value":5e-9,"name":"x","id":2}]})"));
   ASSERT_EQ(doc->items->size(), 17u);
   EXPECT_EQ(*doc->items->back().id, 2);
   EXPECT_EQ(*doc->items->back().value, 5e-9);
-  for (std::string tail :
-       {R"({"id":2,"name":"bad\q","value":1,"ok":true}]})",
-        R"({"id":2,"name":"bad\uD800","value":1,"ok":true}]})",
-        R"({"id":2,"name":"x","value":1,"ok":true,"id":3}]})",
-        R"({"id":2,"name":"x","value":1,"ok":true}]},)",
-        R"({"id":2,"name":"x","value":1,"ok":true,})",
-        R"({"id":2,"name":"x","value":1.,"ok":true}]})",
-        R"({"id":2,"name":"x","value":1,"ok":true})",
-        "{\"id\":2,\"name\":\"\xC0\xAF\",\"value\":1,\"ok\":true}]}"}) {
+  for (std::string tail : {R"({"id":2,"name":"bad\q","value":1,"ok":true}]})",
+                           R"({"id":2,"name":"bad\uD800","value":1,"ok":true}]})",
+                           R"({"id":2,"name":"x","value":1,"ok":true,"id":3}]})",
+                           R"({"id":2,"name":"x","value":1,"ok":true}]},)",
+                           R"({"id":2,"name":"x","value":1,"ok":true,})",
+                           R"({"id":2,"name":"x","value":1.,"ok":true}]})",
+                           R"({"id":2,"name":"x","value":1,"ok":true})",
+                           "{\"id\":2,\"name\":\"\xC0\xAF\",\"value\":1,\"ok\":true}]}"}) {
     hosq::Document<Records> invalid;
     EXPECT_TRUE(read<R>(invalid, prefix + tail)) << tail;
   }
@@ -84,9 +79,8 @@ TEST(JsonTypedRecords, LateMismatchUsesNormalRules) {
   EXPECT_TRUE(read<hj::Reader<hj::ParseOption().max_depth(2)>>(
       shallow, prefix + R"({"id":2,"name":"x","value":1,"ok":true}]})"));
   hosq::Document<Records> strict;
-  auto err = read<Strict>(
-      strict,
-      prefix + R"({"id":2,"name":"x","value":1,"ok":true,"\u0069d":3}]})");
+  auto err =
+      read<Strict>(strict, prefix + R"({"id":2,"name":"x","value":1,"ok":true,"\u0069d":3}]})");
   EXPECT_EQ(err.code, hosq::ErrorCode::duplicate_member);
 }
 
@@ -96,9 +90,8 @@ TEST(JsonTypedRecords, NumericDelimitersAndLongFractions) {
   };
 
   for (auto literal :
-       {"0.1234567890123456789", "-0.000000000000000000000001",
-        "123.45678901234567", "-78.50000000000000000e-10",
-        "0.00000000000000000123456789", "-0.000000000000000000"}) {
+       {"0.1234567890123456789", "-0.000000000000000000000001", "123.45678901234567",
+        "-78.50000000000000000e-10", "0.00000000000000000123456789", "-0.000000000000000000"}) {
     auto input = std::string(R"({"samples":[)") + literal + ",\n    3,\r\n\t4]}";
     hosq::Document<Samples> actual, reference;
     ASSERT_FALSE(read<R>(actual, input));
@@ -108,8 +101,8 @@ TEST(JsonTypedRecords, NumericDelimitersAndLongFractions) {
     EXPECT_EQ(std::bit_cast<std::uint64_t>(actual->samples->front()),
               std::bit_cast<std::uint64_t>(reference->samples->front()));
   }
-  for (auto bad : {"0.123456789012345678901", "0.123456789012345678901x]}",
-                   "0.00000000000000e]}", "-01.0000000000000]}", "1,\n    ]}"}) {
+  for (auto bad : {"0.123456789012345678901", "0.123456789012345678901x]}", "0.00000000000000e]}",
+                   "-01.0000000000000]}", "1,\n    ]}"}) {
     hosq::Document<Samples> doc;
     EXPECT_TRUE(read<R>(doc, std::string(R"({"samples":[)") + bad));
   }
@@ -134,8 +127,7 @@ TEST(JsonTypedRecords, IntegerRunsValidateEveryTokenAndSeparator) {
       EXPECT_EQ((*good->data)[23], std::stoi(digits));
       EXPECT_EQ((*good->data)[25], -19);
       EXPECT_EQ(good->data->back(), 2147483647);
-      for (std::string bad :
-           {"00", "1x", "2147483648", "-", "3,\v4", "3 4", "9,"}) {
+      for (std::string bad : {"00", "1x", "2147483648", "-", "3,\v4", "3 4", "9,"}) {
         hosq::Document<Columns> invalid;
         EXPECT_TRUE(read<R>(invalid, head + bad + tail));
       }
@@ -164,11 +156,10 @@ TEST(JsonTypedRecords, PermutationsResumeAfterTheOrderedPrefix) {
     EXPECT_EQ(*(*doc->items)[2].value, 3.);
     EXPECT_FALSE(*(*doc->items)[2].ok);
     EXPECT_EQ(*doc->items->back().value, -0.25);
-    for (auto tail : {R"({"id":9,"ok":true,"id":8,"value":1})",
-                      R"({"id":9,"ok":true,"name":"x","ok":true})",
-                      R"({"ok":true,"name":"x","id":7})",
-                      R"({"ok" true,"name":"x","id":7,"value":1})",
-                      R"({"ok":true,"name":"x","id":7,"value":"bad"})"}) {
+    for (auto tail :
+         {R"({"id":9,"ok":true,"id":8,"value":1})", R"({"id":9,"ok":true,"name":"x","ok":true})",
+          R"({"ok":true,"name":"x","id":7})", R"({"ok" true,"name":"x","id":7,"value":1})",
+          R"({"ok":true,"name":"x","id":7,"value":"bad"})"}) {
       hosq::Document<Records> invalid;
       EXPECT_TRUE(read<R>(invalid, prefix + tail + "]}"));
     }

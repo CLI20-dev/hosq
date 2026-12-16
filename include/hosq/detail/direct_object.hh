@@ -31,8 +31,7 @@ struct DirectObject {
     } else {
       using Tuple = decltype(detail::as_tuple(std::declval<const U&>()));
       return []<std::size_t... I>(std::index_sequence<I...>) -> bool {
-        return (entry<std::remove_cvref_t<std::tuple_element_t<I, Tuple>>>() &&
-                ...);
+        return (entry<std::remove_cvref_t<std::tuple_element_t<I, Tuple>>>() && ...);
       }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
     }
   }
@@ -41,8 +40,7 @@ struct DirectObject {
   template <class E>
   static consteval auto entry() -> bool {
     if constexpr (ConstKeyEntryT<E>) {
-      if constexpr (AcceptKey(E::key_literal.view()))
-        return element<typename E::value_type>();
+      if constexpr (AcceptKey(E::key_literal.view())) return element<typename E::value_type>();
     }
     return false;
   }
@@ -52,8 +50,7 @@ struct DirectObject {
     using U = std::remove_cvref_t<T>;
     if constexpr (std::same_as<U, std::nullptr_t>)
       return AllowNull;
-    else if constexpr (WriterText<U> || std::same_as<U, float> ||
-                       std::same_as<U, double> ||
+    else if constexpr (WriterText<U> || std::same_as<U, float> || std::same_as<U, double> ||
                        (std::integral<U> && sizeof(U) <= 8))
       return true;
     else if constexpr (is_specialization_v<U, std::optional>)
@@ -73,8 +70,7 @@ struct DirectObject {
     using U = std::remove_cvref_t<E>;
     if constexpr (!ElemT<U>)
       return false;
-    else if constexpr (std::same_as<typename U::encoder_type,
-                                    DirectValuePipeline>)
+    else if constexpr (std::same_as<typename U::encoder_type, DirectValuePipeline>)
       return storage<typename U::storage_type>();
     else
       return EncoderStep<typename U::encoder_type>::value;
@@ -85,27 +81,23 @@ struct DirectObject {
 
   template <class E>
   struct Supported<encode::detail::TypedArrayImpl<E>>
-      : std::bool_constant<!std::same_as<typename E::storage_type, bool> &&
-                           element<E>()> {};
+      : std::bool_constant<!std::same_as<typename E::storage_type, bool> && element<E>()> {};
 
   template <class E>
-  struct Supported<encode::detail::TypedOptionalImpl<E>>
-      : std::bool_constant<element<E>()> {};
+  struct Supported<encode::detail::TypedOptionalImpl<E>> : std::bool_constant<element<E>()> {};
 
   template <class K, class V>
   struct Supported<encode::detail::TypedMappingImpl<K, V>>
-      : std::bool_constant<
-            WriterText<typename K::storage_type> &&
-            WriterText<typename V::storage_type> &&
-            std::same_as<typename K::encoder_type, DirectValuePipeline> &&
-            std::same_as<typename V::encoder_type, DirectValuePipeline>> {};
+      : std::bool_constant<WriterText<typename K::storage_type> &&
+                           WriterText<typename V::storage_type> &&
+                           std::same_as<typename K::encoder_type, DirectValuePipeline> &&
+                           std::same_as<typename V::encoder_type, DirectValuePipeline>> {};
 
   template <class Enc>
   struct EncoderStep : std::false_type {};
 
   template <auto Step>
-  struct EncoderStep<Pipeline<Step>>
-      : Supported<std::remove_cvref_t<decltype(Step)>> {};
+  struct EncoderStep<Pipeline<Step>> : Supported<std::remove_cvref_t<decltype(Step)>> {};
 };
 
 }  // namespace hosq::detail

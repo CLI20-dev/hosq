@@ -79,11 +79,9 @@ struct PipelineAnalysisStorage {
 };
 
 using PipelineDecodeAnalysisContext =
-    DecodeContext<PipelineAnalysisStorage, PipelineAnalysisReader,
-                  TryPhase::first>;
+    DecodeContext<PipelineAnalysisStorage, PipelineAnalysisReader, TryPhase::first>;
 
-using PipelineEncodeAnalysisContext =
-    EncodeContext<PipelineAnalysisStorage, PipelineAnalysisWriter>;
+using PipelineEncodeAnalysisContext = EncodeContext<PipelineAnalysisStorage, PipelineAnalysisWriter>;
 
 static_assert(ReaderConcept<PipelineAnalysisReader>);
 static_assert(ReaderStateConcept<PipelineAnalysisReader::state_type>);

@@ -62,8 +62,7 @@ enum class TryPhase {
 
 template <class T, class R, TryPhase Phase = TryPhase::normal>
 struct DecodeContext {
-  static_assert(ReaderConcept<R>,
-                "DecodeContext reader type must satisfy ReaderConcept");
+  static_assert(ReaderConcept<R>, "DecodeContext reader type must satisfy ReaderConcept");
 };
 
 template <class T, ReaderConcept R, TryPhase Phase>
@@ -86,8 +85,7 @@ struct DecodeContext<T, R, Phase> : private detail::DecodeContextBase<R> {
 
   template <TryPhase OtherPhase>
     requires(Phase == OtherPhase)
-  explicit DecodeContext(T& value,
-                         DecodeContext<void, R, OtherPhase>& other) noexcept;
+  explicit DecodeContext(T& value, DecodeContext<void, R, OtherPhase>& other) noexcept;
 
   template <TryPhase OtherPhase>
     requires(Phase == TryPhase::normal && OtherPhase == TryPhase::first)
@@ -124,14 +122,12 @@ struct DecodeContext<void, R, Phase> : private detail::DecodeContextBase<R> {
   explicit DecodeContext(R& reader, reader_state_type& state) noexcept;
 
   template <class T, TryPhase OtherPhase>
-    requires(!std::same_as<T, void> &&
-             (Phase == TryPhase::normal || OtherPhase == TryPhase::first))
+    requires(!std::same_as<T, void> && (Phase == TryPhase::normal || OtherPhase == TryPhase::first))
   explicit(false) DecodeContext(DecodeContext<T, R, OtherPhase>& other) noexcept;
 
   template <TryPhase OtherPhase>
     requires(Phase == TryPhase::normal && OtherPhase == TryPhase::first)
-  explicit(false)
-      DecodeContext(DecodeContext<void, R, OtherPhase>& other) noexcept;
+  explicit(false) DecodeContext(DecodeContext<void, R, OtherPhase>& other) noexcept;
 };
 
 namespace detail {
@@ -156,8 +152,7 @@ struct EncodeContextBase {
 
 template <class T, class W>
 struct EncodeContext {
-  static_assert(WriterConcept<W>,
-                "EncodeContext writer type must satisfy WriterConcept");
+  static_assert(WriterConcept<W>, "EncodeContext writer type must satisfy WriterConcept");
 };
 
 template <class T, WriterConcept W>
@@ -215,9 +210,7 @@ struct MemberBits {
   auto set(std::size_t i) noexcept -> void;
 };
 
-inline auto WriteFlag::test() const noexcept -> bool {
-  return word && (*word & mask);
-}
+inline auto WriteFlag::test() const noexcept -> bool { return word && (*word & mask); }
 
 inline auto WriteFlag::set() const noexcept -> void {
   if (word) *word |= mask;
@@ -239,8 +232,7 @@ inline auto MemberBits<N>::set(std::size_t i) noexcept -> void {
 }
 
 template <ReaderConcept R>
-inline DecodeContextBase<R>::DecodeContextBase(R& reader,
-                                               reader_state_type& state) noexcept
+inline DecodeContextBase<R>::DecodeContextBase(R& reader, reader_state_type& state) noexcept
     : reader_(reader), reader_state_(state) {}
 
 template <ReaderConcept R>
@@ -263,8 +255,7 @@ inline auto DecodeContextBase<R>::reader_state() noexcept -> reader_state_type& 
 
 template <ReaderConcept R>
 
-inline auto DecodeContextBase<R>::reader_state() const noexcept
-    -> const reader_state_type& {
+inline auto DecodeContextBase<R>::reader_state() const noexcept -> const reader_state_type& {
   return reader_state_.get();
 }
 
@@ -279,23 +270,21 @@ inline auto DecodeContextBase<R>::input() const noexcept -> BytesView {
 namespace hosq {
 
 template <class T, ReaderConcept R, TryPhase Phase>
-inline DecodeContext<T, R, Phase>::DecodeContext(T& value, R& reader,
-                                                 reader_state_type& state,
+inline DecodeContext<T, R, Phase>::DecodeContext(T& value, R& reader, reader_state_type& state,
                                                  detail::WriteFlag flag) noexcept
     : base_type(reader, state), elem_(value), flag_(flag) {}
 
 template <class T, ReaderConcept R, TryPhase Phase>
 template <TryPhase OtherPhase>
   requires(Phase == OtherPhase)
-DecodeContext<T, R, Phase>::DecodeContext(
-    T& value, DecodeContext<void, R, OtherPhase>& other) noexcept
+DecodeContext<T, R, Phase>::DecodeContext(T& value,
+                                          DecodeContext<void, R, OtherPhase>& other) noexcept
     : base_type(other.reader(), other.reader_state()), elem_(value) {}
 
 template <class T, ReaderConcept R, TryPhase Phase>
 template <TryPhase OtherPhase>
   requires(Phase == TryPhase::normal && OtherPhase == TryPhase::first)
-DecodeContext<T, R, Phase>::DecodeContext(
-    DecodeContext<T, R, OtherPhase>& other) noexcept
+DecodeContext<T, R, Phase>::DecodeContext(DecodeContext<T, R, OtherPhase>& other) noexcept
     : base_type(other.reader(), other.reader_state()),
       elem_(other.value()),
       flag_(other.write_flag()) {}
@@ -313,31 +302,26 @@ inline auto DecodeContext<T, R, Phase>::value() const noexcept -> T& {
 }
 
 template <class T, ReaderConcept R, TryPhase Phase>
-inline auto DecodeContext<T, R, Phase>::write_flag() const noexcept
-    -> detail::WriteFlag {
+inline auto DecodeContext<T, R, Phase>::write_flag() const noexcept -> detail::WriteFlag {
   // Standalone elements use the inline word. Members borrow their object's
   // bit.
   return flag_.word ? flag_ : detail::WriteFlag{.word = &flag_.mask, .mask = 1};
 }
 
 template <ReaderConcept R, TryPhase Phase>
-inline DecodeContext<void, R, Phase>::DecodeContext(
-    R& reader, reader_state_type& state) noexcept
+inline DecodeContext<void, R, Phase>::DecodeContext(R& reader, reader_state_type& state) noexcept
     : base_type(reader, state) {}
 
 template <ReaderConcept R, TryPhase Phase>
 template <class T, TryPhase OtherPhase>
-  requires(!std::same_as<T, void> &&
-           (Phase == TryPhase::normal || OtherPhase == TryPhase::first))
-DecodeContext<void, R, Phase>::DecodeContext(
-    DecodeContext<T, R, OtherPhase>& other) noexcept
+  requires(!std::same_as<T, void> && (Phase == TryPhase::normal || OtherPhase == TryPhase::first))
+DecodeContext<void, R, Phase>::DecodeContext(DecodeContext<T, R, OtherPhase>& other) noexcept
     : base_type(other.reader(), other.reader_state()) {}
 
 template <ReaderConcept R, TryPhase Phase>
 template <TryPhase OtherPhase>
   requires(Phase == TryPhase::normal && OtherPhase == TryPhase::first)
-DecodeContext<void, R, Phase>::DecodeContext(
-    DecodeContext<void, R, OtherPhase>& other) noexcept
+DecodeContext<void, R, Phase>::DecodeContext(DecodeContext<void, R, OtherPhase>& other) noexcept
     : base_type(other.reader(), other.reader_state()) {}
 
 }  // namespace hosq
@@ -345,8 +329,7 @@ DecodeContext<void, R, Phase>::DecodeContext(
 namespace hosq::detail {
 
 template <WriterConcept W>
-inline EncodeContextBase<W>::EncodeContextBase(W& writer) noexcept
-    : writer_(writer) {}
+inline EncodeContextBase<W>::EncodeContextBase(W& writer) noexcept : writer_(writer) {}
 
 template <WriterConcept W>
 
@@ -381,8 +364,7 @@ inline auto EncodeContext<T, W>::arg() const noexcept -> T& {
 }
 
 template <WriterConcept W>
-inline EncodeContext<void, W>::EncodeContext(W& writer) noexcept
-    : base_type(writer) {}
+inline EncodeContext<void, W>::EncodeContext(W& writer) noexcept : base_type(writer) {}
 
 template <WriterConcept W>
 template <class T>

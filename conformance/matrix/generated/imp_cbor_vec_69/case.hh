@@ -13,11 +13,9 @@ struct Value_1_E1_2 {
 
 struct Value_1 {
   t::String e_0;
-  Elem<scan::object | decode::to<Value_1_E1_2> | store::assign, encode::value>
-      e_1;
+  Elem<scan::object | decode::to<Value_1_E1_2> | store::assign, encode::value> e_1;
 };
 
-using Schema =
-    Elem<scan::array | decode::to<Value_1> | store::assign, encode::value>;
+using Schema = Elem<scan::array | decode::to<Value_1> | store::assign, encode::value>;
 
 }  // namespace matrix_cases::imp_cbor_vec_69

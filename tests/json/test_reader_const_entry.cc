@@ -11,8 +11,7 @@
 namespace {
 
 using namespace hosq;
-using Number = Elem<scan::scalar | decode::detail::number<int> | store::assign,
-                    noop_encoder>;
+using Number = Elem<scan::scalar | decode::detail::number<int> | store::assign, noop_encoder>;
 
 struct Named {
   Entry<hosq::Key<"id">, Number> id;
@@ -26,8 +25,7 @@ TYPED_TEST_SUITE(ConstEntryTest, test::RuntimeReaderTypes);
 
 TYPED_TEST(ConstEntryTest, NamedConstantsAndQuotedNumbers) {
   for (auto input :
-       {R"({"id":12,"count":34})", R"({ "id" : "12", "count" : 34 })",
-        R"({"count":34,"id":12})"}) {
+       {R"({"id":12,"count":34})", R"({ "id" : "12", "count" : 34 })", R"({"count":34,"id":12})"}) {
     Named out;
     ASSERT_TRUE(hosq::detail::decode_into<TypeParam>(out, input).is_ok());
     EXPECT_EQ(*out.id, 12);
@@ -36,27 +34,23 @@ TYPED_TEST(ConstEntryTest, NamedConstantsAndQuotedNumbers) {
 }
 
 TYPED_TEST(ConstEntryTest, RejectsWrongKeysMissingValuesAndTruncation) {
-  for (auto input :
-       {R"({"idx":12,"count":34})", R"({"id":12})", R"({"id":12,"count":})",
-        R"({"id" 12,"count":34})", R"({"id":12 "count":34})"}) {
+  for (auto input : {R"({"idx":12,"count":34})", R"({"id":12})", R"({"id":12,"count":})",
+                     R"({"id" 12,"count":34})", R"({"id":12 "count":34})"}) {
     Named out;
-    EXPECT_FALSE(hosq::detail::decode_into<TypeParam>(out, input).is_ok())
-        << input;
+    EXPECT_FALSE(hosq::detail::decode_into<TypeParam>(out, input).is_ok()) << input;
   }
   const std::string input = R"({"id":12,"count":34})";
   for (std::size_t n = 0; n < input.size(); ++n) {
     Named out;
-    EXPECT_FALSE(hosq::detail::decode_into<TypeParam>(
-                     out, std::string_view(input.data(), n))
-                     .is_ok())
+    EXPECT_FALSE(
+        hosq::detail::decode_into<TypeParam>(out, std::string_view(input.data(), n)).is_ok())
         << n;
   }
 }
 
 TEST(ConstEntryProbe, SuccessMatchesOrdinaryTransitionAndMissDoesNotMutate) {
   using R = json::FastReader<>;
-  for (auto value :
-       {"123", "\"hi\"", "true", "false", "null", "[]", "{}", "", ":"}) {
+  for (auto value : {"123", "\"hi\"", "true", "false", "null", "[]", "{}", "", ":"}) {
     const std::string input = std::string("{ \"id\" : ") + value + "}";
     for (std::size_t n = 1; n <= input.size(); ++n) {
       R r;
@@ -95,8 +89,8 @@ TEST(ConstEntryProbe, SuccessMatchesOrdinaryTransitionAndMissDoesNotMutate) {
 #if defined(__unix__) || defined(__APPLE__)
 TEST(ConstEntryProbe, BoundedInputAtGuardPage) {
   const auto page = static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
-  auto* memory = static_cast<char*>(mmap(
-      nullptr, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
+  auto* memory = static_cast<char*>(
+      mmap(nullptr, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
   ASSERT_NE(memory, MAP_FAILED);
   ASSERT_EQ(mprotect(memory + page, page, PROT_NONE), 0);
   const std::string input = R"({"id":12,"count":34})";
@@ -104,9 +98,7 @@ TEST(ConstEntryProbe, BoundedInputAtGuardPage) {
     char* begin = memory + page - n;
     std::memcpy(begin, input.data(), n);
     Named out;
-    EXPECT_EQ(hosq::detail::decode_into<json::FastReader<>>(
-                  out, std::string_view(begin, n))
-                  .is_ok(),
+    EXPECT_EQ(hosq::detail::decode_into<json::FastReader<>>(out, std::string_view(begin, n)).is_ok(),
               n == input.size());
   }
   EXPECT_EQ(munmap(memory, 2 * page), 0);

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Reading and editing a DOM · HOSQ documentation</title>
-  <link rel="stylesheet" href="stylesheets/hosq.css?v=5">
-  <script src="conversions.js?v=2" defer></script>
+  <link rel="stylesheet" href="stylesheets/hosq.css?v=9">
+  <script src="conversions.js?v=6" defer></script>
   <script src="guides.js" defer></script>
 </head>
 <body>
@@ -14,7 +14,7 @@
     <div class="mast-inner">
       <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
       <a class="doc-link" href="index.html">Documentation</a>
-      <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="repo" href="https://github.com/gen740/hosq">GitHub <span aria-hidden="true">↗</span></a>
     </div>
   </header>
   <div class="shell">
@@ -25,6 +25,8 @@
           <li><a href="getting-started.html">Getting started</a></li>
           <li><a href="document.html">Document guide</a></li>
           <li><a href="dom.html" aria-current="page">DOM guide</a></li>
+          <li><a href="type-mapping.html">Type mapping</a></li>
+          <li><a href="json.html">Formats</a></li>
           <li><a href="reader.html">Reader options</a></li>
           <li><a href="zero-allocation.html">Zero allocation</a></li>
           <li><a href="api.html">Basic API and types</a></li>
@@ -86,6 +88,9 @@
 </tbody></table></div>
 <h2 id="conversions">Format conversions</h2>
 <p>Choose a reader and a writer to see how <code>Document&lt;&gt;</code> converts each field. A single unsupported value makes <code>dump</code> fail.</p>
+<p><a href="type-mapping.html">Compare typed fields across all seven formats</a> or open a format guide.</p>
+<nav class="jump" aria-label="Input formats"><a href="json.html">JSON</a><a href="toml.html">TOML</a><a href="yaml.html">YAML</a><a href="msgpack.html">MessagePack</a><a href="cbor.html">CBOR</a><a href="bson.html">BSON</a><a href="flexbuffers.html">FlexBuffers</a></nav>
+<p><code>namespace t = hosq::types;</code> The generic type is a <a href="api.html#scalars">schema choice</a> for the input. Output columns follow the DOM. Use <code>t::Dom</code> for a field with an unknown shape.</p>
 <div id="format-pair" hidden>
   <div class="pair-controls">
     <label>Read from<select id="pair-from"></select></label>
@@ -95,7 +100,7 @@
   <p class="pair-summary" aria-live="polite"></p>
   <div class="table-scroll" tabindex="0" role="region" aria-label="Selected format conversions">
     <table>
-      <thead><tr><th scope="col"></th><th scope="col">DomKind</th><th scope="col"></th></tr></thead>
+      <thead><tr><th scope="col"></th><th scope="col">Generic type<small>hosq::types</small></th><th scope="col">hosq::DomKind</th><th scope="col"></th></tr></thead>
       <tbody></tbody>
     </table>
   </div>
@@ -119,7 +124,7 @@
 <h3 id="dom-access">Read a node with <code>as&lt;T&gt;()</code></h3>
 <p>The reader can defer unescaping until you request text. <code>as&lt;T&gt;()</code> returns an empty optional for a missing or incompatible value. An explicit null is a node of its own.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="DOM access types"><table>
-<thead><tr><th scope="col">Input value</th><th scope="col">DomKind</th><th scope="col">T in as&lt;T&gt;()</th></tr></thead>
+<thead><tr><th scope="col">Input value</th><th scope="col">hosq::DomKind</th><th scope="col">T in as&lt;T&gt;()</th></tr></thead>
 <tbody>
 <tr><th scope="row">Null</th><td><code>Null</code></td><td><code>std::nullptr_t</code></td></tr>
 <tr><th scope="row">Boolean</th><td><code>Bool</code></td><td><code>bool</code></td></tr>
@@ -135,7 +140,7 @@
 <h3 id="extended-values">Binary data, dates and extensions</h3>
 <p>Only the listed writers support each kind. Other destinations return an error. For example, convert an ObjectId to text yourself before writing JSON. The <a href="api.html#extended">C++ value types</a> below live in <code>hosq</code>.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="Extended DOM values and permitted output formats"><table>
-<thead><tr><th scope="col">Reader input</th><th scope="col">DomKind</th><th scope="col">T in as&lt;T&gt;()</th><th scope="col">Writer output</th></tr></thead>
+<thead><tr><th scope="col">Reader input</th><th scope="col">hosq::DomKind</th><th scope="col">T in as&lt;T&gt;()</th><th scope="col">Writer output</th></tr></thead>
 <tbody>
 <tr><th scope="row">MessagePack bin, CBOR byte string, BSON binary, FlexBuffers blob</th><td><code>Binary</code></td><td><code>BytesValue</code></td><td>Same four encodings. Only BSON preserves nonzero subtypes.</td></tr>
 <tr><th scope="row">MessagePack timestamp or BSON UTC datetime</th><td><code>Instant</code></td><td><code>InstantValue</code></td><td>MessagePack timestamp, BSON UTC milliseconds or TOML UTC offset date-time</td></tr>
@@ -148,7 +153,7 @@
 <tr><th scope="row">BSON logical timestamp</th><td><code>BsonTimestamp</code></td><td><code>BsonTimestampValue</code></td><td>BSON logical timestamp</td></tr>
 <tr><th scope="row">MessagePack extension other than timestamp</th><td><code>Extension</code></td><td><code>ExtensionValue</code></td><td>MessagePack extension with its tag and payload</td></tr>
 </tbody></table></div>
-<p>BSON UTC datetimes require an exact signed 64-bit millisecond count. Writing an <code>Instant</code> to TOML and reading it back yields <code>OffsetDateTime</code>. To recover an instant from a known offset, use a typed <code>t::Instant</code> field. CBOR tags are unwrapped on read, so the DOM retains the enclosed value and cannot reproduce the tags.</p>
+<p>BSON UTC datetimes require an exact signed 64-bit millisecond count. Writing an <code>Instant</code> to TOML and reading it back yields <code>OffsetDateTime</code>. To recover an instant from a known offset, use a typed <code>t::Instant</code> field. CBOR <a href="cbor.html#typed-arrays">typed arrays</a> become ordinary DOM arrays. Other tags are unwrapped.</p>
 <h2 id="build-a-document-and-keep-a-subtree">Build a document and keep a subtree</h2>
 <p>Start with <code>Dom::object()</code>, <code>Dom::array()</code> or <code>Dom::null()</code> for a root of a known kind. A default-constructed <code>Dom</code> is empty. On an object, writing through a missing key path creates its intermediate objects. Use <code>try_set</code> when the caller needs to detect a rejected write, such as an invalid UTF-8 string.</p>
 <figure class="listing">

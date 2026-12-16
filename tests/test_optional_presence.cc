@@ -62,8 +62,7 @@ void check_optional_presence() {
   ASSERT_TRUE(*value.nickname);
   EXPECT_EQ(*value.nickname, "a\nb");
   *value.nil = nullptr;
-  EXPECT_EQ(wire<json::CompactWriter<>>(value),
-            R"({"id":7,"nickname":"a\nb","nil":null})");
+  EXPECT_EQ(wire<json::CompactWriter<>>(value), R"({"id":7,"nickname":"a\nb","nil":null})");
 
   OptionalFields roundtrip;
   auto encoded = wire<W>(value);
@@ -78,8 +77,7 @@ void check_optional_presence() {
   *null_nickname.nickname = nullptr;
   auto null_wire = wire<W>(null_nickname);
   (*value.nickname).reset();
-  EXPECT_EQ(decoder.decode_document(value, null_wire).code,
-            ErrorCode::type_mismatch);
+  EXPECT_EQ(decoder.decode_document(value, null_wire).code, ErrorCode::type_mismatch);
   // A new decode clears the reader failure, and retains unrelated
   // saved fields. Empty text is present, unlike missing optional storage.
   present.nickname->clear();
@@ -89,8 +87,7 @@ void check_optional_presence() {
   ASSERT_TRUE(*value.nickname);
   EXPECT_EQ(*value.nickname, "");
   EXPECT_EQ(*value.id, 7U);
-  EXPECT_EQ(wire<json::CompactWriter<>>(value),
-            R"({"id":7,"nickname":"","nil":null})");
+  EXPECT_EQ(wire<json::CompactWriter<>>(value), R"({"id":7,"nickname":"","nil":null})");
 }
 
 TEST(OptionalPresence, MissingStorageAndExplicitNullRemainDifferent) {
@@ -106,15 +103,13 @@ struct Row {
   hosq::Field<"nil", t::Null> nil;
 };
 
-using RowValue =
-    Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
+using RowValue = Elem<scan::object | decode::to<Row> | store::assign, encode::value>;
 
 struct NestedRows {
   hosq::Optional<"rows", cursor_test::List<RowValue>> rows;
 };
 
-TEST(OptionalPresence,
-     NestedArrayEncodesAfterMissingAndRecoversAfterRangeFailure) {
+TEST(OptionalPresence, NestedArrayEncodesAfterMissingAndRecoversAfterRangeFailure) {
   hosq::detail::Decoder<json::FastReader<>> decoder;
   NestedRows value;
   const auto input =
@@ -127,12 +122,10 @@ TEST(OptionalPresence,
 
   const auto msgpack = wire<msgpack::Writer<>>(value);
   NestedRows from_msgpack;
-  ASSERT_TRUE(hosq::detail::parse_value<msgpack::Reader<>>(from_msgpack, msgpack)
-                  .is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<msgpack::Reader<>>(from_msgpack, msgpack).is_ok());
   const auto bson = wire<bson::Writer<>>(from_msgpack);
   NestedRows from_bson;
-  ASSERT_TRUE(
-      hosq::detail::parse_value<bson::Reader<>>(from_bson, bson).is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<bson::Reader<>>(from_bson, bson).is_ok());
   EXPECT_EQ(wire<json::CompactWriter<>>(from_bson), input);
 
   (*value.rows).reset();

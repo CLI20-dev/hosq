@@ -17,29 +17,25 @@ struct Schema_arr_1_Elem_2_a_0_3_b_0_4 {
 };
 
 struct Schema_arr_1_Elem_2_a_0_3 {
-  hosq::Optional<
-      "b", Elem<scan::object | decode::to<Schema_arr_1_Elem_2_a_0_3_b_0_4> |
-                    store::assign,
-                encode::value>>
+  hosq::Optional<"b",
+                 Elem<scan::object | decode::to<Schema_arr_1_Elem_2_a_0_3_b_0_4> | store::assign,
+                      encode::value>>
       b_0;
 };
 
 struct Schema_arr_1_Elem_2 {
-  hosq::Optional<"a", Elem<scan::object | decode::to<Schema_arr_1_Elem_2_a_0_3> |
-                               store::assign,
-                           encode::value>>
+  hosq::Optional<
+      "a", Elem<scan::object | decode::to<Schema_arr_1_Elem_2_a_0_3> | store::assign, encode::value>>
       a_0;
 };
 
 struct Schema {
   hosq::Optional<"top",
-                 Elem<scan::object | decode::to<Schema_top_0_1> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_top_0_1> | store::assign, encode::value>>
       top_0;
-  hosq::Optional<"arr",
-                 t::Array<Elem<scan::object | decode::to<Schema_arr_1_Elem_2> |
-                                   store::assign,
-                               encode::value>>>
+  hosq::Optional<
+      "arr",
+      t::Array<Elem<scan::object | decode::to<Schema_arr_1_Elem_2> | store::assign, encode::value>>>
       arr_1;
 };
 

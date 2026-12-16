@@ -39,17 +39,14 @@ class SemanticWriter {
  public:
   using output_type = std::string_view;
   using buffer_type = std::span<char>;
-  static constexpr bool unbounded_output =
-      MaxOutput == std::numeric_limits<std::size_t>::max();
+  static constexpr bool unbounded_output = MaxOutput == std::numeric_limits<std::size_t>::max();
 
  private:
   friend Derived;
   template <class, std::size_t, bool>
   friend class BufferedBinaryWriter;
 
-  explicit SemanticWriter(std::string& output) : output_(output) {
-    (void)room(0);
-  }
+  explicit SemanticWriter(std::string& output) : output_(output) { (void)room(0); }
 
  public:
   ~SemanticWriter() = default;
@@ -75,8 +72,7 @@ class SemanticWriter {
       return {};
     if (request.type != TokenType::Scalar) [[likely]] {
       if (request.context || request.length) [[unlikely]] {
-        fail(ErrorCode::invalid_token,
-             "structural tokens require zero length/context");
+        fail(ErrorCode::invalid_token, "structural tokens require zero length/context");
         return {};
       }
       static_cast<Derived&>(*this).write_structure(request.type);
@@ -85,20 +81,16 @@ class SemanticWriter {
     return write_scalar_reservation(request);
   }
 
-  HOSQ_COLD_NOINLINE auto write_scalar_reservation(const WriteRequest& request)
-      -> buffer_type {
+  HOSQ_COLD_NOINLINE auto write_scalar_reservation(const WriteRequest& request) -> buffer_type {
     if (request.context != 1 || request.length == unresolved_length) {
-      fail(ErrorCode::invalid_token,
-           "reserve strings with context 1; use typed scalar methods");
+      fail(ErrorCode::invalid_token, "reserve strings with context 1; use typed scalar methods");
       return {};
     }
     if (request.length > MaxOutput || request.length > scratch_.max_size()) {
-      fail(ErrorCode::output_too_large,
-           "string reservation exceeds output limit");
+      fail(ErrorCode::output_too_large, "string reservation exceeds output limit");
       return {};
     }
-    if (!static_cast<Derived&>(*this).check_string_size(request.length) ||
-        !room(request.length))
+    if (!static_cast<Derived&>(*this).check_string_size(request.length) || !room(request.length))
       return {};
     scratch_.resize(request.length);
     pending_ = true;
@@ -108,8 +100,7 @@ class SemanticWriter {
   auto commit(std::size_t written) -> bool {
     if (error_) return false;
     if (!pending_ || written > scratch_.size())
-      return fail(ErrorCode::invalid_state,
-                  "commit without matching string reservation");
+      return fail(ErrorCode::invalid_state, "commit without matching string reservation");
     scratch_.resize(written);
     pending_ = false;
     return static_cast<Derived&>(*this).write_string(scratch_);
@@ -117,8 +108,7 @@ class SemanticWriter {
 
  protected:
   HOSQ_COLD_NOINLINE auto fail(ErrorCode code, std::string_view why) -> bool {
-    if (!error_)
-      error_ = ErrorInfo{.code = code, .offset = output_.size(), .detail = why};
+    if (!error_) error_ = ErrorInfo{.code = code, .offset = output_.size(), .detail = why};
     return false;
   }
 
@@ -126,26 +116,22 @@ class SemanticWriter {
     if (error_) [[unlikely]]
       return false;
     if (finished_ || pending_) [[unlikely]]
-      return fail(ErrorCode::invalid_state,
-                  "writer has finished or has an uncommitted string");
+      return fail(ErrorCode::invalid_state, "writer has finished or has an uncommitted string");
     return true;
   }
 
   auto room(std::size_t count) -> bool {
-    const auto limit =
-        MaxOutput < output_.max_size() ? MaxOutput : output_.max_size();
+    const auto limit = MaxOutput < output_.max_size() ? MaxOutput : output_.max_size();
     if (output_.size() > limit || count > limit - output_.size())
       return fail(ErrorCode::output_too_large, "writer output limit");
     return true;
   }
 
-  [[nodiscard]] auto aliases_output(std::string_view value) const noexcept
-      -> bool {
+  [[nodiscard]] auto aliases_output(std::string_view value) const noexcept -> bool {
     if (value.empty() || output_.empty()) return false;
     const auto* base = output_.data();
     const std::less<> before;
-    return !before(value.data(), base) &&
-           before(value.data(), base + output_.size());
+    return !before(value.data(), base) && before(value.data(), base + output_.size());
   }
 
   auto append(std::string_view bytes) -> bool {
@@ -179,8 +165,7 @@ class SemanticWriter {
     return append(escaped);
   }
 
-  auto integer_bytes(std::uint64_t value, unsigned n, bool little = false)
-      -> bool {
+  auto integer_bytes(std::uint64_t value, unsigned n, bool little = false) -> bool {
     if (!room(n)) return false;
     if constexpr (std::endian::native == std::endian::little) {
       if (little) {
@@ -198,8 +183,7 @@ class SemanticWriter {
   }
 
   auto valid_string(std::string_view text) -> bool {
-    if (!static_cast<Derived&>(*this).check_string_size(text.size()))
-      return false;
+    if (!static_cast<Derived&>(*this).check_string_size(text.size())) return false;
     if (Derived::options.check_utf8 && !short_ascii(text) &&
         invalid_utf8_offset(text) != text.size())
       return fail(ErrorCode::invalid_utf8, "writer string must be valid UTF-8");
@@ -208,15 +192,13 @@ class SemanticWriter {
 
   template <class T>
   auto binary_double(T value, double& out) -> bool {
-    if (std::isfinite(value) && (value < -std::numeric_limits<double>::max() ||
-                                 value > std::numeric_limits<double>::max()))
-      return fail(ErrorCode::out_of_range,
-                  "floating value exceeds binary64 range");
+    if (std::isfinite(value) &&
+        (value < -std::numeric_limits<double>::max() || value > std::numeric_limits<double>::max()))
+      return fail(ErrorCode::out_of_range, "floating value exceeds binary64 range");
     out = static_cast<double>(value);
     if constexpr (sizeof(T) > sizeof(double)) {
       if (std::isfinite(value) && static_cast<T>(out) != value)
-        return fail(ErrorCode::out_of_range,
-                    "floating value is not representable as binary64");
+        return fail(ErrorCode::out_of_range, "floating value is not representable as binary64");
     }
     return true;
   }
@@ -254,12 +236,10 @@ template <class W>
     semantic_writer_base(writer);
     requires std::is_same_v<
         decltype(&W::error),
-        decltype(&std::remove_cvref_t<decltype(semantic_writer_base(
-                     writer))>::error)>;
+        decltype(&std::remove_cvref_t<decltype(semantic_writer_base(writer))>::error)>;
     requires std::is_same_v<
         decltype(&W::report_error),
-        decltype(&std::remove_cvref_t<decltype(semantic_writer_base(
-                     writer))>::report_error)>;
+        decltype(&std::remove_cvref_t<decltype(semantic_writer_base(writer))>::report_error)>;
   }
 struct WriterErrorAccess<W> {
   static auto get(const W& writer) noexcept -> ErrorState {
@@ -288,8 +268,7 @@ template <class Pipe>
 struct IsValueEncodePipeline : std::false_type {};
 
 template <auto S>
-  requires std::same_as<std::remove_cvref_t<decltype(S)>,
-                        encode::detail::ValueImpl>
+  requires std::same_as<std::remove_cvref_t<decltype(S)>, encode::detail::ValueImpl>
 struct IsValueEncodePipeline<Pipeline<S>> : std::true_type {};
 
 // Reusable native step. Format-specific specializations inherit this overload
@@ -303,41 +282,32 @@ struct SemanticEncodeStep {
                     typename T::value_type;
                     requires is_writer_sequence_v<T>;
                     typename StepT::element_type;
-                    requires std::same_as<StepT,
-                                          encode::detail::TypedArrayImpl<
-                                              typename StepT::element_type>>;
+                    requires std::same_as<
+                        StepT, encode::detail::TypedArrayImpl<typename StepT::element_type>>;
                   }) {
       using Elem = typename StepT::element_type;
       using Item = typename T::value_type;
       using Pipe = typename Elem::encoder_type;
       if constexpr (IsValueEncodePipeline<Pipe>::value && requires {
-                      requires std::same_as<
-                          typename ext::InputView<Item>::identity_view,
-                          ext::InputView<Item>>;
-                      requires std::same_as<typename ext::EncodePipeline<
-                                                W, Pipe>::default_pipeline,
+                      requires std::same_as<typename ext::InputView<Item>::identity_view,
+                                            ext::InputView<Item>>;
+                      requires std::same_as<typename ext::EncodePipeline<W, Pipe>::default_pipeline,
                                             ext::EncodePipeline<W, Pipe>>;
-                      requires std::same_as<
-                          typename ext::EncodeValue<W>::native_adapter,
-                          ext::EncodeValue<W>>;
+                      requires std::same_as<typename ext::EncodeValue<W>::native_adapter,
+                                            ext::EncodeValue<W>>;
                     }) {
-        if constexpr (requires {
-                        writer.try_write_real_array(
-                            std::span<const Item>(input));
-                      }) {
+        if constexpr (requires { writer.try_write_real_array(std::span<const Item>(input)); }) {
           // A speculative bulk writer may decline before touching the stream.
           if (writer.try_write_real_array(std::span<const Item>(input))) return;
         }
         // A bounded bulk write can lose the failing element's path. Only
         // speculate on a span if the writer can decline before committing.
         constexpr bool span = std::same_as<T, std::span<const Item>>;
-        if constexpr (span &&
-                      requires { writer.try_write_signed_array(input); }) {
+        if constexpr (span && requires { writer.try_write_signed_array(input); }) {
           if (writer.try_write_signed_array(input)) return;
         }
-        if constexpr ((!span || W::unbounded_output) && requires {
-                        writer.write_number_array(std::span<const Item>(input));
-                      }) {
+        if constexpr ((!span || W::unbounded_output) &&
+                      requires { writer.write_number_array(std::span<const Item>(input)); }) {
           (void)writer.write_number_array(std::span<const Item>(input));
           return;
         }
@@ -355,10 +325,8 @@ namespace hosq::ext {
 
 template <class W, auto Step>
   requires(requires(W& w) { ::hosq::detail::semantic_writer_base(w); } &&
-           ::hosq::detail::IsReadOnlySemanticEncodeStep<
-               std::remove_cvref_t<decltype(Step)>>::value)
-struct EncodePipeline<W, Pipeline<Step>>
-    : ::hosq::detail::SemanticEncodeStep<W, Step> {
+           ::hosq::detail::IsReadOnlySemanticEncodeStep<std::remove_cvref_t<decltype(Step)>>::value)
+struct EncodePipeline<W, Pipeline<Step>> : ::hosq::detail::SemanticEncodeStep<W, Step> {
   using default_pipeline = EncodePipeline;
 };
 

@@ -14,24 +14,20 @@ namespace {
 
 template <class T>
 void expect_decimal(T value) {
-  constexpr auto width =
-      std::numeric_limits<T>::digits10 + 1 + std::is_signed_v<T>;
+  constexpr auto width = std::numeric_limits<T>::digits10 + 1 + std::is_signed_v<T>;
   std::array<char, width> expected{};
   std::array<char, width + 2> actual{};
   auto* const start = actual.data() + 1;
-  const auto reference =
-      std::to_chars(expected.data(), expected.data() + width, value);
+  const auto reference = std::to_chars(expected.data(), expected.data() + width, value);
   ASSERT_EQ(reference.ec, std::errc{});
   const auto* const end = hosq::detail::decimal_integer::write(start, value);
-  EXPECT_EQ(std::string_view(start, end),
-            std::string_view(expected.data(), reference.ptr));
+  EXPECT_EQ(std::string_view(start, end), std::string_view(expected.data(), reference.ptr));
   EXPECT_EQ(actual.front(), '\0');
   EXPECT_EQ(actual.back(), '\0');
 }
 
 TEST(DecimalInteger, MatchesToCharsAtBoundaries) {
-  for (auto n : std::array<std::int64_t, 4>{INT64_MIN, INT64_MAX, 0, -1})
-    expect_decimal(n);
+  for (auto n : std::array<std::int64_t, 4>{INT64_MIN, INT64_MAX, 0, -1}) expect_decimal(n);
   expect_decimal(UINT64_MAX);
   expect_decimal(INT32_MIN);
   expect_decimal(INT32_MAX);

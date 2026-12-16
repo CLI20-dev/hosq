@@ -7,7 +7,7 @@ D=Path(os.environ['D'])
 f=Path('hosq/format/json/reader.hh')
 s=(Path('include')/f).read_text()
 fixtures={'twitter':(D/'twitter.json').read_bytes()}
-inputs = Path(os.environ.get('HOSQ_BENCH_READ_DIR') or Path(os.environ['ROOT']) / 'build/read')
+inputs = Path(os.environ.get('HOSQ_BENCH_READ_DIR') or Path(os.environ['ROOT']) / 'build/bench/read')
 for name in ['long-ascii','geonames','long-unicode']:
     fixtures[name] = (inputs / 'json' / name / 'input.json').read_bytes()
 for n in [64,8192]:

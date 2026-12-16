@@ -17,27 +17,24 @@ struct Schema_cluster_1_1_primary_1_2 {
   hosq::Optional<"port", t::Uint64> port_1;
   hosq::Optional<
       "limits",
-      Elem<scan::object | decode::to<Schema_cluster_1_1_primary_1_2_limits_2_3> |
-               store::assign,
+      Elem<scan::object | decode::to<Schema_cluster_1_1_primary_1_2_limits_2_3> | store::assign,
            encode::value>>
       limits_2;
 };
 
 struct Schema_cluster_1_1 {
   hosq::Optional<"region", t::String> region_0;
-  hosq::Optional<"primary",
-                 Elem<scan::object | decode::to<Schema_cluster_1_1_primary_1_2> |
-                          store::assign,
-                      encode::value>>
+  hosq::Optional<
+      "primary",
+      Elem<scan::object | decode::to<Schema_cluster_1_1_primary_1_2> | store::assign, encode::value>>
       primary_1;
   hosq::Optional<"tags", t::Array<t::String>> tags_2;
 };
 
 struct Schema {
   hosq::Optional<"service", t::String> service_0;
-  hosq::Optional<"cluster", Elem<scan::object | decode::to<Schema_cluster_1_1> |
-                                     store::assign,
-                                 encode::value>>
+  hosq::Optional<"cluster",
+                 Elem<scan::object | decode::to<Schema_cluster_1_1> | store::assign, encode::value>>
       cluster_1;
 };
 

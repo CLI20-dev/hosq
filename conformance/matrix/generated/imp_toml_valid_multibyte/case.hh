@@ -25,26 +25,22 @@ struct Schema_____0_1_sub_1_2 {
       _______1;
   hosq::Optional<"another_test_string", t::String> another_test_string_2;
   hosq::Optional<"escapes", t::String> escapes_3;
-  hosq::Optional<
-      "\316\262\303\257\306\255#",
-      Elem<scan::object | decode::to<Schema_____0_1_sub_1_2______4_3> |
-               store::assign,
-           encode::value>>
+  hosq::Optional<"\316\262\303\257\306\255#",
+                 Elem<scan::object | decode::to<Schema_____0_1_sub_1_2______4_3> | store::assign,
+                      encode::value>>
       _____4;
 };
 
 struct Schema_____0_1 {
   hosq::Optional<"string", t::String> string_0;
-  hosq::Optional<"sub", Elem<scan::object | decode::to<Schema_____0_1_sub_1_2> |
-                                 store::assign,
-                             encode::value>>
+  hosq::Optional<
+      "sub", Elem<scan::object | decode::to<Schema_____0_1_sub_1_2> | store::assign, encode::value>>
       sub_1;
 };
 
 struct Schema {
   hosq::Optional<"\360\235\220\255\360\235\220\233\360\235\220\245",
-                 Elem<scan::object | decode::to<Schema_____0_1> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_____0_1> | store::assign, encode::value>>
       ____0;
 };
 

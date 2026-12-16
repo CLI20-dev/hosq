@@ -3,7 +3,7 @@
 1. [Higher-order schema queries in C++20](schema.pdf) · [Typst](schema.typ) · [Worked example](example.cc) · [Context overloads](context.cc)
 2. [JSON DOM construction on bounded input](dom.pdf) · [Typst](dom.typ) · [Block measurements](current.csv)
 
-Report 01 uses the single-owner Document API. The array example deliberately exercises the internal `decode::detail::collect` step for candidate matching. Report 02 describes the local December 13, 2026 working tree based on `ff596b3dcbe21d1cb81d7108618b54c9535f3049`, including uncommitted header and benchmark changes. The commit alone does not identify the measured sources. Use `inputs.sha256` to check them. The first report revisits the example in [the earlier draft](https://github.com/CLI20-dev/hosq/blob/5a6d901/docs/whitepaper.typ) using the current variant API.
+Report 01 uses the single-owner Document API. The array example deliberately exercises the internal `decode::detail::collect` step for candidate matching. Report 02 describes the local December 13, 2026 working tree based on `ff596b3dcbe21d1cb81d7108618b54c9535f3049`, including uncommitted header and benchmark changes. The commit alone does not identify the measured sources. Use `inputs.sha256` to check them. The first report revisits the example in [the earlier draft](https://github.com/gen740/hosq/blob/5a6d901/docs/whitepaper.typ) using the current variant API.
 
 ## Read or build
 
@@ -35,7 +35,7 @@ The example checks storage at compile time, empty input arrays, ordered alternat
 
 The commands below use the report 02 source snapshot and its original input paths.
 With the current checkout, [generate the benchmark inputs](../../bench/README.md#benchmark-inputs)
-before running the experiment. It reads `$ROOT/build/read` by default.
+before running the experiment. It reads `$ROOT/build/bench/read` by default.
 For another directory, set `HOSQ_BENCH_READ_DIR` to its absolute path.
 
 Use a supported ARM64 Mac, Clang 23.1.5, Python 3.10 or newer and an executable temporary directory. The compiler selected `apple-m3`. The indexed route requires NEON and standard-library support for `resize_and_overwrite`. The benchmark uses C++23. The library example above uses C++20.

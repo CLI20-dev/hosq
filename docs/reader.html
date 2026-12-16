@@ -13,7 +13,7 @@
     <div class="mast-inner">
       <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
       <a class="doc-link" href="index.html">Documentation</a>
-      <a class="repo" href="https://github.com/CLI20-dev/hosq">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="repo" href="https://github.com/gen740/hosq">GitHub <span aria-hidden="true">↗</span></a>
     </div>
   </header>
   <div class="shell">
@@ -24,6 +24,8 @@
           <li><a href="getting-started.html">Getting started</a></li>
           <li><a href="document.html">Document guide</a></li>
           <li><a href="dom.html">DOM guide</a></li>
+          <li><a href="type-mapping.html">Type mapping</a></li>
+          <li><a href="json.html">Formats</a></li>
           <li><a href="reader.html" aria-current="page">Reader options</a></li>
           <li><a href="zero-allocation.html">Zero allocation</a></li>
           <li><a href="api.html">Basic API and types</a></li>
@@ -52,6 +54,7 @@
 <span class="kw">using</span> <span class="type">Strict</span> = json::<span class="type">Reader</span>&lt;base.check_duplication(<span class="kw">true</span>)&gt;;
 </code></pre>
 </figure>
+<p>Each format declares its own <code>ReaderOptions</code> and <code>ParseOption</code> in <code>reader.hh</code>. Configure output with the same format’s <code>WriterOptions</code> in <code>writer.hh</code>.</p>
 <p>When migrating from the flag API, replace the entire option expression with one configuration. The <code>|</code> operator still composes field pipelines. For output, use <code>json::Writer&lt;json::WriterOptions{.jit = false}&gt;</code>.</p>
 <h2 id="defaults">Defaults by format</h2>
 <p>See <a href="dom.html#conversions">format conversions</a> for the DOM kind of each input and the formats that can write it.</p>
@@ -110,7 +113,7 @@
 <p><strong>Object layouts.</strong> <code>DomObjectJit</code> learns runs of scalar fields within objects. It can use up to two plans. On x86-64 the second plan uses a separate code page. On AArch64 it requires space for a second plan in the same mapping. The reader also handles repeated rows and recurring keys. The AArch64 compact writer can specialize arrays of short immutable strings.</p>
 <p><strong>Resource limits.</strong> A DOM parse allows up to 64 code publication attempts, including cache hits, and eight attempts to allocate executable mappings. A thread may retain an idle mapping per kernel type for identical instructions. Cached code retains layout information, without document pointers, key text or literal values.</p>
 </details>
-<p><a href="benchmarks/index.html">Read and write benchmarks</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/include/hosq/dom.hh">Public DOM API</a> · <a href="https://github.com/CLI20-dev/hosq/blob/dev/tests/test_generic_dom.cc">DOM examples in the test suite</a></p>
+<p><a href="benchmarks/index.html">Read and write benchmarks</a> · <a href="https://github.com/gen740/hosq/blob/dev/include/hosq/dom.hh">Public DOM API</a> · <a href="https://github.com/gen740/hosq/blob/dev/tests/test_generic_dom.cc">DOM examples in the test suite</a></p>
     </main>
     <aside class="outline"><nav aria-label="On this page">
       <p class="nav-label">On this page</p>

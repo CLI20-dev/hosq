@@ -15,8 +15,7 @@ struct Schema_mixed_0_1 {
 
 struct Schema {
   hosq::Optional<"mixed",
-                 Elem<scan::array | decode::to<Schema_mixed_0_1> | store::assign,
-                      encode::value>>
+                 Elem<scan::array | decode::to<Schema_mixed_0_1> | store::assign, encode::value>>
       mixed_0;
 };
 

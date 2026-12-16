@@ -15,16 +15,13 @@ struct Schema_nest_0_Elem_1_E1_2 {
 
 struct Schema_nest_0_Elem_1 {
   t::Array<t::String> e_0;
-  Elem<scan::array | decode::to<Schema_nest_0_Elem_1_E1_2> | store::assign,
-       encode::value>
-      e_1;
+  Elem<scan::array | decode::to<Schema_nest_0_Elem_1_E1_2> | store::assign, encode::value> e_1;
 };
 
 struct Schema {
-  hosq::Optional<"nest",
-                 t::Array<Elem<scan::array | decode::to<Schema_nest_0_Elem_1> |
-                                   store::assign,
-                               encode::value>>>
+  hosq::Optional<
+      "nest",
+      t::Array<Elem<scan::array | decode::to<Schema_nest_0_Elem_1> | store::assign, encode::value>>>
       nest_0;
 };
 

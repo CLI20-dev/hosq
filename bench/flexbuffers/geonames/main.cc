@@ -1,89 +1,32 @@
-#include <benchmark/benchmark.h>
-
-#include "../adapters.hh"
-#include "workloads/geonames.hh"
+#include "bench_flatbuffers.hh"
+#include "bench_hosq.hh"
+#include "case.hh"
+#include "workloads/load_document.hh"
 
 namespace hosq_bench::flexbuffers_cases::geonames {
 
-using R = hosq::flexbuffers::Reader<>;
-using W = hosq::flexbuffers::Writer<>;
-using Fields = GeonamesFields;
-using Plain = Geonames;
-
-template <class Codec>
-void read(benchmark::State& state, const DocumentInput& input) {
-  {
-    const auto sample = Codec::read(input.wire);
-    if (Codec::semantic(sample) != input.expected) {
-      state.SkipWithError("read result differs from canonical JSON");
-      return;
-    }
-  }
-  for (auto _ : state) {
-    auto result = Codec::read(input.wire);
-    benchmark::DoNotOptimize(result);
-  }
-  state.SetBytesProcessed(state.iterations() *
-                          static_cast<std::int64_t>(input.wire.size()));
-}
-
-template <class Codec>
-void write(benchmark::State& state, const DocumentInput& input) {
-  const auto model = [&] {
-    if constexpr (requires { Codec::prepare(input); })
-      return Codec::prepare(input);
-    else
-      return Codec::read(input.wire);
-  }();
-  std::int64_t size;
-  {
-    auto sample = Codec::make_buffer();
-    Codec::write(model, sample);
-    const auto bytes = Codec::bytes(sample);
-    if (NativeFlex::semantic(NativeFlex::read(bytes)) != input.expected) {
-      state.SkipWithError("serialized document differs from expected values");
-      return;
-    }
-    size = static_cast<std::int64_t>(bytes.size());
-  }
-  for (auto _ : state) {
-    auto out = Codec::make_buffer();
-    Codec::write(model, out);
-    benchmark::DoNotOptimize(Codec::bytes(out).data());
-    benchmark::ClobberMemory();
-  }
-  state.SetBytesProcessed(state.iterations() * size);
-}
-
-void register_case(Seed seed) {
+void register_case(InputOrder order) {
   const std::string name = "geonames";
-  const auto input = load<W, NativeFlex>(name, "flexbuffers", seed);
-  const auto add = [&](const char* label, auto operation) {
-    benchmark::RegisterBenchmark((name + label).c_str(),
-                                 [input, operation](benchmark::State& state) {
-                                   operation(state, *input);
-                                 })
-        ->Unit(benchmark::kMicrosecond);
-  };
-  add("/write-fresh/hosq-write-trusted",
-      write<HosqModel<R, TrustedWriter, Fields>>);
-  add("/read-fresh/hosq", read<HosqModel<R, W, Fields>>);
-  add("/write-fresh/hosq", write<HosqModel<R, W, Fields>>);
-  add("/read-fresh/hosq-dom-trusted",
-      read<HosqModel<TrustedReader, W, hosq::Dom>>);
-  add("/write-fresh/hosq-dom-write-trusted",
-      write<HosqModel<R, TrustedWriter, hosq::Dom>>);
-  add("/read-fresh/hosq-dom", read<HosqModel<R, W, hosq::Dom>>);
-  add("/write-fresh/hosq-dom", write<HosqModel<R, W, hosq::Dom>>);
-  add("/read-fresh/flatbuffers", read<NativeFlex>);
-  add("/write-fresh/flatbuffers", write<NativeFlex>);
+  const auto input =
+      workloads::load_document<HosqTyped::Writer, NativeFlex>(name, "flexbuffers", order);
+  Case<NativeFlex> suite{name, input};
+
+  suite.read<HosqTyped>("hosq");
+  suite.read<TypedReadWithoutUtf8Check>("hosq-trusted");
+  suite.read<HosqDom>("hosq-dom");
+  suite.read<DomReadWithoutUtf8Check>("hosq-dom-trusted");
+  suite.write<TypedWriteWithoutUtf8Check>("hosq-write-trusted");
+  suite.write<HosqTyped>("hosq");
+  suite.write<DomWriteWithoutUtf8Check>("hosq-dom-write-trusted");
+  suite.write<HosqDom>("hosq-dom");
+  suite.read<NativeFlex>("flatbuffers");
+  suite.write<NativeFlex>("flatbuffers");
 }
 
 }  // namespace hosq_bench::flexbuffers_cases::geonames
 
 #ifndef HOSQ_BENCH_COMBINED
 int main(int argc, char** argv) {
-  return hosq_bench::run_suite(
-      argc, argv, {hosq_bench::flexbuffers_cases::geonames::register_case});
+  return hosq_bench::run_suite(argc, argv, {hosq_bench::flexbuffers_cases::geonames::register_case});
 }
 #endif

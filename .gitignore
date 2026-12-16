@@ -9,6 +9,7 @@ Launch*
 
 build-conformance/
 /bench/*/*/main
+/bench/dom/main
 /bench/json/*/*.json
 /bench/bson/*/*.bson
 /bench/cbor/*/*.cbor
@@ -18,3 +19,6 @@ build-conformance/
 /bench/yaml/*/*.yaml
 
 __pycache__/
+
+/bench/.deps/
+/bench/run

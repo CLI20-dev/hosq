@@ -13,8 +13,7 @@
 
 namespace {
 
-using StrictReader =
-    hosq::json::Reader<hosq::json::ParseOption().check_duplication(true)>;
+using StrictReader = hosq::json::Reader<hosq::json::ParseOption().check_duplication(true)>;
 
 template <class Element>
 auto encode_array(std::string_view input) -> std::optional<std::string> {

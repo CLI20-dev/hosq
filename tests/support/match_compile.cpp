@@ -40,21 +40,18 @@ struct ReaderSpecificMatcher {
   }
 };
 
-using ReaderSpecificValue = Elem<scan::scalar | decode::integer<int> |
-                                     step<ReaderSpecificMatcher> | store::assign,
-                                 encode::value>;
-inline constexpr auto integer_match =
-    scan::scalar | decode::integer<int> | match::literal<1>;
-inline constexpr auto text_match =
-    scan::scalar | decode::string_source | construct<std::string> |
-    decode::detail::json_unescape | decode::detail::toml_unescape |
-    validate::utf8 |
-    match::predicate<[](const std::string& s) { return s == "n"; }>;
+using ReaderSpecificValue =
+    Elem<scan::scalar | decode::integer<int> | step<ReaderSpecificMatcher> | store::assign,
+         encode::value>;
+inline constexpr auto integer_match = scan::scalar | decode::integer<int> | match::literal<1>;
+inline constexpr auto text_match = scan::scalar | decode::string_source | construct<std::string> |
+                                   decode::detail::json_unescape | decode::detail::toml_unescape |
+                                   validate::utf8 |
+                                   match::predicate<[](const std::string& s) { return s == "n"; }>;
 using Candidate = Elem<integer_match | store::assign, encode::value>;
 using KeyCandidate = Elem<text_match | store::assign, encode::value>;
 using EachCandidate =
-    Elem<scan::array | decode::detail::each<integer_match | store::assign>,
-         noop_encoder>;
+    Elem<scan::array | decode::detail::each<integer_match | store::assign>, noop_encoder>;
 
 struct ConstBoolTerminal {
   template <class>
@@ -147,22 +144,17 @@ int main() {
   Elem<decode::optional<Candidate> | store::assign, encode::value> value;
   (void)hosq::detail::decode_into<Reader>(value, "1");
 #elif HOSQ_MATCH_CASE == 14
-  using E =
-      Elem<scan::array | decode::detail::collect<integer_match> | store::assign,
-           noop_encoder>;
+  using E = Elem<scan::array | decode::detail::collect<integer_match> | store::assign, noop_encoder>;
   E value;
   (void)hosq::detail::decode_into<Reader>(value, "[1]");
 #elif HOSQ_MATCH_CASE == 15
-  using E = Elem<scan::array | decode::detail::collect<integer_match, 1> |
-                     store::assign,
-                 noop_encoder>;
+  using E =
+      Elem<scan::array | decode::detail::collect<integer_match, 1> | store::assign, noop_encoder>;
   E value;
   (void)hosq::detail::decode_into<Reader>(value, "[1]");
 #elif HOSQ_MATCH_CASE == 16
   using E =
-      Elem<scan::object |
-               decode::detail::collect<text_match,
-                                       scan::scalar | decode::integer<int>> |
+      Elem<scan::object | decode::detail::collect<text_match, scan::scalar | decode::integer<int>> |
                store::assign,
            noop_encoder>;
   E value;
@@ -170,32 +162,28 @@ int main() {
 #elif HOSQ_MATCH_CASE == 17
   using E =
       Elem<scan::object |
-               decode::detail::collect<
-                   scan::scalar | decode::string_source |
-                       construct<std::string> | decode::detail::json_unescape |
-                       decode::detail::toml_unescape | validate::utf8,
-                   integer_match> |
+               decode::detail::collect<scan::scalar | decode::string_source |
+                                           construct<std::string> | decode::detail::json_unescape |
+                                           decode::detail::toml_unescape | validate::utf8,
+                                       integer_match> |
                store::assign,
            noop_encoder>;
   E value;
   (void)hosq::detail::decode_into<Reader>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 18
-  using E =
-      Elem<scan::object |
-               decode::detail::collect<text_match,
-                                       scan::scalar | decode::integer<int>, 1> |
-               store::assign,
-           noop_encoder>;
+  using E = Elem<scan::object |
+                     decode::detail::collect<text_match, scan::scalar | decode::integer<int>, 1> |
+                     store::assign,
+                 noop_encoder>;
   E value;
   (void)hosq::detail::decode_into<Reader>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 19
   using E =
       Elem<scan::object |
-               decode::detail::collect<
-                   scan::scalar | decode::string_source |
-                       construct<std::string> | decode::detail::json_unescape |
-                       decode::detail::toml_unescape | validate::utf8,
-                   integer_match, 1> |
+               decode::detail::collect<scan::scalar | decode::string_source |
+                                           construct<std::string> | decode::detail::json_unescape |
+                                           decode::detail::toml_unescape | validate::utf8,
+                                       integer_match, 1> |
                store::assign,
            noop_encoder>;
   E value;
@@ -224,22 +212,18 @@ int main() {
   EachCandidate value;
   (void)hosq::detail::decode_into<Reader>(value, "[1]");
 #elif HOSQ_MATCH_CASE == 26
-  using E =
-      Elem<scan::array | decode::detail::each<integer_match | store::assign, 1>,
-           noop_encoder>;
+  using E = Elem<scan::array | decode::detail::each<integer_match | store::assign, 1>, noop_encoder>;
   E value;
   (void)hosq::detail::parse_value<Reader>(value, "[1]");
 #elif HOSQ_MATCH_CASE == 28
-  using BadPredicate =
-      Elem<scan::scalar | decode::integer<int> |
-               match::predicate<[](int n) { return n; }> | store::assign,
-           noop_encoder>;
+  using BadPredicate = Elem<scan::scalar | decode::integer<int> |
+                                match::predicate<[](int n) { return n; }> | store::assign,
+                            noop_encoder>;
   BadPredicate value;
   (void)value;
 #elif HOSQ_MATCH_CASE == 29
   using BoolDataAfterMatch = decltype(integer_match | step<FalsePayload>);
-  using E = Elem<scan::array | decode::detail::collect<BoolDataAfterMatch{}> |
-                     store::assign,
+  using E = Elem<scan::array | decode::detail::collect<BoolDataAfterMatch{}> | store::assign,
                  noop_encoder>;
   E value;
   (void)hosq::detail::decode_into<Reader>(value, "[1]");
@@ -250,22 +234,20 @@ int main() {
 
   (void)hosq::detail::parse_value<Reader>(value, "[[1]]");
 #elif HOSQ_MATCH_CASE == 31
-  using E = Elem<scan::object |
-                     decode::detail::each<text_match | store::assign,
-                                          scan::scalar | decode::integer<int> |
-                                              store::assign>,
-                 noop_encoder>;
+  using E =
+      Elem<scan::object | decode::detail::each<text_match | store::assign,
+                                               scan::scalar | decode::integer<int> | store::assign>,
+           noop_encoder>;
   E value;
   (void)hosq::detail::decode_into<Reader>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 32
-  using E = Elem<
-      scan::object |
-          decode::detail::each<
-              scan::scalar | decode::string_source | construct<std::string> |
-                  decode::detail::json_unescape | decode::detail::toml_unescape |
-                  validate::utf8 | store::assign,
-              integer_match | store::assign>,
-      noop_encoder>;
+  using E =
+      Elem<scan::object | decode::detail::each<
+                              scan::scalar | decode::string_source | construct<std::string> |
+                                  decode::detail::json_unescape | decode::detail::toml_unescape |
+                                  validate::utf8 | store::assign,
+                              integer_match | store::assign>,
+           noop_encoder>;
   E value;
   (void)hosq::detail::decode_into<Reader>(value, R"({"n":1})");
 #elif HOSQ_MATCH_CASE == 33
@@ -281,12 +263,11 @@ int main() {
   t::Array<ReaderSpecificValue> value;
   (void)hosq::detail::decode_into<json::FastReader<>>(value, "[1]");
 #elif HOSQ_MATCH_CASE == 36
-  using E =
-      Elem<scan::array |
-               decode::detail::collect<scan::scalar | decode::integer<int> |
-                                       step<ReaderSpecificMatcher>> |
-               store::assign,
-           noop_encoder>;
+  using E = Elem<scan::array |
+                     decode::detail::collect<scan::scalar | decode::integer<int> |
+                                             step<ReaderSpecificMatcher>> |
+                     store::assign,
+                 noop_encoder>;
   E value;
   (void)hosq::detail::decode_into<json::FastReader<>>(value, "[1]");
 #elif HOSQ_MATCH_CASE == 37
@@ -313,15 +294,13 @@ int main() {
 
   (void)hosq::detail::decode_into<Reader>(value, R"({"n":1,"m":2})");
 #elif HOSQ_MATCH_CASE == 41
-  using RawBool = Elem<scan::scalar | decode::integer<int> | store::assign |
-                           step<RawBoolSource>,
-                       noop_encoder>;
+  using RawBool =
+      Elem<scan::scalar | decode::integer<int> | store::assign | step<RawBoolSource>, noop_encoder>;
   RawBool value;
   (void)value;
 #elif HOSQ_MATCH_CASE == 42
   using OptionalReaderSpecific =
-      Elem<scan::scalar | decode::integer<int> | step<ReaderSpecificMatcher> |
-               store::once,
+      Elem<scan::scalar | decode::integer<int> | step<ReaderSpecificMatcher> | store::once,
            encode::value>;
 
   struct Schema {
@@ -368,8 +347,7 @@ int main() {
     Entry<Key<"nested">, Nested> nested;
   } value;
 
-  (void)hosq::detail::decode_into<json::FastReader<>>(value,
-                                                      R"({"nested":{"n":1}})");
+  (void)hosq::detail::decode_into<json::FastReader<>>(value, R"({"nested":{"n":1}})");
 #elif HOSQ_MATCH_CASE == 47
   struct Nested {
     Entry<Key<"n">, Candidate> n;
@@ -409,55 +387,41 @@ int main() {
   Document<t::Array<t::Variant<Candidate, t::Int64>>> doc;
   doc.assign("[1,2]");
   const auto error = hosq::parse<Reader>(doc);
-  return !error.is_ok() || std::get<0>(doc->value()[0]) != 1 ||
-         std::get<1>(doc->value()[1]) != 2;
+  return !error.is_ok() || std::get<0>(doc->value()[0]) != 1 || std::get<1>(doc->value()[1]) != 2;
 #elif HOSQ_MATCH_CASE == 101
-  using Validated = Elem<scan::scalar | decode::integer<int> | validate::min<1> |
-                             store::assign,
-                         encode::value>;
+  using Validated =
+      Elem<scan::scalar | decode::integer<int> | validate::min<1> | store::assign, encode::value>;
   Validated value;
-  if (!hosq::detail::parse_value<Reader>(value, "2").is_ok() ||
-      value.value() != 2)
-    return 1;
+  if (!hosq::detail::parse_value<Reader>(value, "2").is_ok() || value.value() != 2) return 1;
   return hosq::detail::parse_value<Reader>(value, "0").is_ok();
 #elif HOSQ_MATCH_CASE == 102
-  using Bools =
-      Elem<scan::array |
-               decode::detail::collect<scan::scalar | decode::typed_boolean> |
-               store::assign,
-           encode::value>;
+  using Bools = Elem<scan::array | decode::detail::collect<scan::scalar | decode::typed_boolean> |
+                         store::assign,
+                     encode::value>;
   Bools value;
-  const auto error =
-      hosq::detail::parse_value<Reader>(value, "[false,true,false]");
-  return !error.is_ok() ||
-         value.value() != std::vector<bool>{false, true, false};
+  const auto error = hosq::detail::parse_value<Reader>(value, "[false,true,false]");
+  return !error.is_ok() || value.value() != std::vector<bool>{false, true, false};
 #elif HOSQ_MATCH_CASE == 103
   Document<t::Array<t::Variant<EachCandidate>>> doc;
   doc.assign("[[1,1]]");
   const auto error = hosq::parse<Reader>(doc);
-  return !error.is_ok() ||
-         std::get<0>(doc->value()[0]) != std::vector<int>{1, 1};
+  return !error.is_ok() || std::get<0>(doc->value()[0]) != std::vector<int>{1, 1};
 #elif HOSQ_MATCH_CASE == 104
   ReaderSpecificValue ordinary;
-  if (!hosq::detail::parse_value<Reader>(ordinary, "1").is_ok() ||
-      ordinary.value() != 1)
-    return 1;
+  if (!hosq::detail::parse_value<Reader>(ordinary, "1").is_ok() || ordinary.value() != 1) return 1;
 
   struct Fixed {
     Entry<Key<"n">, t::Int64> value;
   } fast;
 
-  const auto error =
-      hosq::detail::parse_value<json::FastReader<>>(fast, R"({"n":2})");
+  const auto error = hosq::detail::parse_value<json::FastReader<>>(fast, R"({"n":2})");
   return !error.is_ok() || *fast.value != 2;
 #elif HOSQ_MATCH_CASE == 105
   struct Context {
   } ctx;
 
-  const auto result =
-      decltype(match::literal<1> | step<FalsePayload>)::invoke(1, ctx);
-  static_assert(
-      std::same_as<std::remove_cvref_t<decltype(result)>, MatchResult<bool>>);
+  const auto result = decltype(match::literal<1> | step<FalsePayload>)::invoke(1, ctx);
+  static_assert(std::same_as<std::remove_cvref_t<decltype(result)>, MatchResult<bool>>);
   return !result.matched() || result.value();
 #elif HOSQ_MATCH_CASE == 106
   using BoolValue = Elem<step<RawBoolSource> | store::assign, encode::value>;
@@ -470,8 +434,7 @@ int main() {
   } value;
 
   if (!hosq::detail::parse_value<Reader>(value, "{}").is_ok()) return 1;
-  const auto error =
-      hosq::detail::parse_value<json::FastReader<>>(value, R"({"n":2})");
+  const auto error = hosq::detail::parse_value<json::FastReader<>>(value, R"({"n":2})");
   return !error.is_ok() || *value.value != 2;
 #elif HOSQ_MATCH_CASE == 108
   struct Schema {
@@ -489,8 +452,7 @@ int main() {
     Entry<Key<"nested">, Nested> nested;
   } value;
 
-  const auto error = hosq::detail::parse_value<json::FastReader<>>(
-      value, R"({"nested":{"n":2}})");
+  const auto error = hosq::detail::parse_value<json::FastReader<>>(value, R"({"nested":{"n":2}})");
   return !error.is_ok() || *value.nested->n != 2;
 #elif HOSQ_MATCH_CASE == 110
   struct Nested {
@@ -501,8 +463,7 @@ int main() {
     Entry<Key<"nested">, Nested> nested;
   } value;
 
-  const auto error = hosq::detail::parse_value<json::FastReader<>>(
-      value, R"({"nested":{"n":1}})");
+  const auto error = hosq::detail::parse_value<json::FastReader<>>(value, R"({"nested":{"n":1}})");
   return !error.is_ok() || std::get<0>(*value.nested->n) != 1;
 #elif HOSQ_MATCH_CASE == 111
   struct Nested {
@@ -513,8 +474,7 @@ int main() {
     Entry<Key<"nested">, Nested> nested;
   } value;
 
-  const auto error =
-      hosq::detail::parse_value<Reader>(value, R"({"nested":[2]})");
+  const auto error = hosq::detail::parse_value<Reader>(value, R"({"nested":[2]})");
   return !error.is_ok() || value.nested->n.value() != 2;
 #elif HOSQ_MATCH_CASE == 112
   struct Nested {
@@ -525,34 +485,26 @@ int main() {
     Entry<Key<"nested">, Nested> nested;
   } value;
 
-  const auto error =
-      hosq::detail::parse_value<Reader>(value, R"({"nested":{"n":2}})");
+  const auto error = hosq::detail::parse_value<Reader>(value, R"({"nested":{"n":2}})");
   return !error.is_ok() || *value.nested->n != 2;
 #elif HOSQ_MATCH_CASE == 113
   using Ones =
-      Elem<scan::array | decode::detail::collect<integer_match> | store::assign,
-           noop_encoder>;
-  using Any =
-      Elem<scan::array |
-               decode::detail::collect<scan::scalar | decode::integer<int>> |
-               store::assign,
-           noop_encoder>;
+      Elem<scan::array | decode::detail::collect<integer_match> | store::assign, noop_encoder>;
+  using Any = Elem<scan::array | decode::detail::collect<scan::scalar | decode::integer<int>> |
+                       store::assign,
+                   noop_encoder>;
 
   Document<t::Array<t::Variant<Ones, Any>>> doc;
   doc.assign("[[1,1],[1,2]]");
   const auto error = hosq::parse<Reader>(doc);
-  return !error.is_ok() ||
-         std::get<0>(doc->value()[0]) != std::vector<int>{1, 1} ||
+  return !error.is_ok() || std::get<0>(doc->value()[0]) != std::vector<int>{1, 1} ||
          std::get<1>(doc->value()[1]) != std::vector<int>{1, 2};
 #elif HOSQ_MATCH_CASE == 114
-  using Ones = Elem<scan::array | decode::detail::collect<integer_match, 2> |
-                        store::assign,
-                    noop_encoder>;
-  using Any =
-      Elem<scan::array |
-               decode::detail::collect<scan::scalar | decode::integer<int>, 2> |
-               store::assign,
-           noop_encoder>;
+  using Ones =
+      Elem<scan::array | decode::detail::collect<integer_match, 2> | store::assign, noop_encoder>;
+  using Any = Elem<scan::array | decode::detail::collect<scan::scalar | decode::integer<int>, 2> |
+                       store::assign,
+                   noop_encoder>;
 
   Document<t::Array<t::Variant<Ones, Any>>> doc;
   doc.assign("[[1,1],[1,2]]");
@@ -563,47 +515,36 @@ int main() {
   constexpr auto number = scan::scalar | decode::integer<int>;
   constexpr auto text = scan::scalar | decode::string_view;
   using Matched =
-      Elem<scan::object | decode::detail::collect<text_match, number> |
-               store::assign,
-           noop_encoder>;
+      Elem<scan::object | decode::detail::collect<text_match, number> | store::assign, noop_encoder>;
   using Any =
-      Elem<scan::object | decode::detail::collect<text, number> | store::assign,
-           noop_encoder>;
+      Elem<scan::object | decode::detail::collect<text, number> | store::assign, noop_encoder>;
 
   Document<t::Array<t::Variant<Matched, Any>>> doc;
   doc.assign(R"([{"n":1},{"other":2}])");
   const auto error = hosq::parse<Reader>(doc);
-  return !error.is_ok() ||
-         std::get<0>(doc->value()[0]).entries().front().first != "n" ||
+  return !error.is_ok() || std::get<0>(doc->value()[0]).entries().front().first != "n" ||
          std::get<1>(doc->value()[1]).entries().front().second != 2;
 #elif HOSQ_MATCH_CASE == 116
   constexpr auto number = scan::scalar | decode::integer<int>;
   constexpr auto text = scan::scalar | decode::string_view;
   using Matched =
-      Elem<scan::object | decode::detail::collect<text_match, integer_match, 1> |
-               store::assign,
+      Elem<scan::object | decode::detail::collect<text_match, integer_match, 1> | store::assign,
            noop_encoder>;
-  using Any = Elem<scan::object | decode::detail::collect<text, number, 1> |
-                       store::assign,
-                   noop_encoder>;
+  using Any =
+      Elem<scan::object | decode::detail::collect<text, number, 1> | store::assign, noop_encoder>;
 
   Document<t::Array<t::Variant<Matched, Any>>> doc;
   doc.assign(R"([{"n":1},{"other":2},{"n":2}])");
   const auto error = hosq::parse<json::FastReader<>>(doc);
-  return !error.is_ok() ||
-         std::get<0>(doc->value()[0]).entries()[0].second != 1 ||
+  return !error.is_ok() || std::get<0>(doc->value()[0]).entries()[0].second != 1 ||
          std::get<1>(doc->value()[1]).entries()[0].first != "other" ||
          std::get<1>(doc->value()[2]).entries()[0].first != "n" ||
          std::get<1>(doc->value()[1]).entries()[0].second != 2;
 #elif HOSQ_MATCH_CASE == 117
   constexpr auto inner = scan::array | decode::detail::collect<integer_match>;
-  constexpr auto plain =
-      scan::array | decode::detail::collect<scan::scalar | decode::integer<int>>;
-  using Matched =
-      Elem<scan::array | decode::detail::collect<inner> | store::assign,
-           noop_encoder>;
-  using Any = Elem<scan::array | decode::detail::collect<plain> | store::assign,
-                   noop_encoder>;
+  constexpr auto plain = scan::array | decode::detail::collect<scan::scalar | decode::integer<int>>;
+  using Matched = Elem<scan::array | decode::detail::collect<inner> | store::assign, noop_encoder>;
+  using Any = Elem<scan::array | decode::detail::collect<plain> | store::assign, noop_encoder>;
 
   Document<t::Array<t::Variant<Matched, Any>>> doc;
   doc.assign("[[[1],[1]],[[1],[2]]]");
@@ -612,25 +553,19 @@ int main() {
          std::get<1>(doc->value()[1])[1][0] != 2;
 #elif HOSQ_MATCH_CASE == 118
   using Matched =
-      Elem<scan::array |
-               decode::detail::collect<integer_match | step<FalsePayload>> |
-               store::assign,
+      Elem<scan::array | decode::detail::collect<integer_match | step<FalsePayload>> | store::assign,
            noop_encoder>;
 
   Document<t::Array<t::Variant<Matched>>> doc;
   doc.assign("[[1,1]]");
   const auto error = hosq::parse<Reader>(doc);
-  return !error.is_ok() ||
-         std::get<0>(doc->value()[0]) != std::vector<bool>{false, false};
+  return !error.is_ok() || std::get<0>(doc->value()[0]) != std::vector<bool>{false, false};
 #elif HOSQ_MATCH_CASE == 119
   using Fixed =
-      Elem<scan::array | decode::detail::each<integer_match | store::assign, 2>,
-           noop_encoder>;
-  using Any =
-      Elem<scan::array |
-               decode::detail::collect<scan::scalar | decode::integer<int>> |
-               store::assign,
-           noop_encoder>;
+      Elem<scan::array | decode::detail::each<integer_match | store::assign, 2>, noop_encoder>;
+  using Any = Elem<scan::array | decode::detail::collect<scan::scalar | decode::integer<int>> |
+                       store::assign,
+                   noop_encoder>;
 
   Document<t::Array<t::Variant<Fixed, Any>>> doc;
   doc.assign("[[1,1],[1,2]]");
@@ -644,11 +579,10 @@ int main() {
   Reader::state_type state;
   DecodeContext<E::storage_type, Reader> ctx{value.storage(), reader, state};
   static_assert(std::same_as<decltype(value.decode(ctx)), MatchResult<void>>);
-  return value.decode(ctx).matched() ||
-         value.decode(std::as_const(ctx)).matched();
+  return value.decode(ctx).matched() || value.decode(std::as_const(ctx)).matched();
 #elif HOSQ_MATCH_CASE == 121
-  constexpr auto inner = scan::scalar | decode::detail::number<int> |
-                         store::assign | step<ElementContextTerminal>;
+  constexpr auto inner =
+      scan::scalar | decode::detail::number<int> | store::assign | step<ElementContextTerminal>;
   using E = Elem<scan::array | decode::detail::each<inner, 1>, noop_encoder>;
   E value;
   const auto error = hosq::detail::parse_value<Reader>(value, "[1]");

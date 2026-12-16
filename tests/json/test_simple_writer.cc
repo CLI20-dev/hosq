@@ -36,8 +36,7 @@ TEST(SimpleJson, ReportsInvalidUtf8AndResetsForAnotherDocument) {
   Writer writer(output);
   EXPECT_TRUE(hosq::detail::dump_to_writer(row, writer));
   EXPECT_EQ(writer.error().code, hosq::ErrorCode::invalid_utf8);
-  EXPECT_EQ(writer.error().path,
-            (hosq::ErrorPath{hosq::PathSegment::field("name")}));
+  EXPECT_EQ(writer.error().path, (hosq::ErrorPath{hosq::PathSegment::field("name")}));
 
   output.clear();
   writer.reset();
@@ -50,10 +49,8 @@ TEST(SimpleJson, ReportsInvalidUtf8AndResetsForAnotherDocument) {
 TEST(SimpleJson, EnforcesWriterDepthLimit) {
   std::string output;
   hosq::json::SimpleWriter<1> writer(output);
-  (void)writer.write(
-      {.length = 0, .type = hosq::TokenType::ArrayBegin, .context = 0});
-  (void)writer.write(
-      {.length = 0, .type = hosq::TokenType::ObjectBegin, .context = 0});
+  (void)writer.write({.length = 0, .type = hosq::TokenType::ArrayBegin, .context = 0});
+  (void)writer.write({.length = 0, .type = hosq::TokenType::ObjectBegin, .context = 0});
   EXPECT_EQ(writer.error().code, hosq::ErrorCode::depth_limit_exceeded);
 }
 

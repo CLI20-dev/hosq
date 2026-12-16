@@ -43,10 +43,8 @@ class DocumentStorage {
     using Node = Buffer<T>;
     auto* node = std::construct_at(
         static_cast<Node*>(arena_.allocate(sizeof(Node), alignof(Node))),
-        Node{
-            {last_,
-             [](Cleanup* n) -> auto { std::destroy_at(static_cast<Node*>(n)); }},
-            std::forward<T>(values)});
+        Node{{last_, [](Cleanup* n) -> auto { std::destroy_at(static_cast<Node*>(n)); }},
+             std::forward<T>(values)});
     last_ = node;
     return node->values;
   }
@@ -60,16 +58,13 @@ class DocumentStorage {
   DocumentStorage(Dom& destination, std::span<char> input)
       : destination_(&destination), input_(input) {}
 
-  [[nodiscard]] auto destination() const noexcept -> Dom* {
-    return destination_;
-  }
+  [[nodiscard]] auto destination() const noexcept -> Dom* { return destination_; }
 
   [[nodiscard]] auto input() const noexcept -> std::span<char> { return input_; }
 
   DocumentStorage() = default;
 
-  explicit DocumentStorage(std::span<std::byte> scratch)
-      : arena_(scratch.data(), scratch.size()) {}
+  explicit DocumentStorage(std::span<std::byte> scratch) : arena_(scratch.data(), scratch.size()) {}
 
   DocumentStorage(const DocumentStorage&) = delete;
   DocumentStorage(DocumentStorage&&) = delete;
@@ -129,8 +124,7 @@ class DocumentStorage {
   auto keep(std::vector<T> values) -> std::span<const T> {
     if (values.empty()) return {};
     if constexpr (std::same_as<T, bool>) {
-      auto* p = static_cast<bool*>(
-          arena_.allocate(values.size() * sizeof(bool), alignof(bool)));
+      auto* p = static_cast<bool*>(arena_.allocate(values.size() * sizeof(bool), alignof(bool)));
       std::uninitialized_copy(values.begin(), values.end(), p);
       return std::span(p, values.size());
     } else {

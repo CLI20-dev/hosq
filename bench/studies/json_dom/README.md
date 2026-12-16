@@ -50,23 +50,13 @@ standard 14 keep their original scope.
 
 Run from the repository root with the same compiler, standard library,
 optimization flags, generated inputs and seed count as the format run.
-Set `REPORT` to the output directory from `bench/tools/report.py`, `SIMD` to the
-simdjson 5.0.2 singleheader directory, `YY` to yyjson 0.12.0's src directory,
-`TWITTER` to the pinned file, `BM` to the Google Benchmark 1.9.4 prefix,
-and `NJ` to the nlohmann/json 3.12.0 include directory.
+Set `REPORT` to the output directory from `bench/tools/report.py` and
+`TWITTER` to the pinned file. Use the same local dependencies as the suite.
 
 ```sh
-W=$(mktemp -d)
-export HOSQ_BENCH_READ_DIR=${HOSQ_BENCH_READ_DIR:-"$PWD/build/read"}
-clang -O3 -DNDEBUG -c "$YY/yyjson.c" -o "$W/yy.o"
-clang++ -std=c++23 -O3 -DNDEBUG -c "$SIMD/simdjson.cpp" -o "$W/simd.o"
-clang++ -std=c++23 -O3 -DNDEBUG -DHOSQ_ENABLE_JSON_DOM_JIT=0 \
-  -DHOSQ_BENCH_READ_DIR=\"$HOSQ_BENCH_READ_DIR\" \
-  -Iinclude -Ibench/support -I"$BM/include" -I"$NJ" -I"$SIMD" -I"$YY" \
-  bench/studies/json_dom/fresh.cc "$W/simd.o" "$W/yy.o" "$BM/lib/libbenchmark.a" \
-  -pthread -o "$W/fresh"
-python3 bench/studies/json_dom/fresh.py "$W/fresh" "$TWITTER" "$REPORT/json-fresh.csv"
-python3 bench/studies/json_dom/fresh.py "$W/fresh" "$TWITTER" "$REPORT/json-reuse.csv" --reuse
+./bench/setup.sh json_dom_fresh
+python3 bench/studies/json_dom/fresh.py build/bench/json_dom_fresh "$TWITTER" "$REPORT/json-fresh.csv"
+python3 bench/studies/json_dom/fresh.py build/bench/json_dom_fresh "$TWITTER" "$REPORT/json-reuse.csv" --reuse
 python3 bench/tools/publish_docs.py "$REPORT" --platform "your platform and compiler" --min-time=0.005s
 ```
 

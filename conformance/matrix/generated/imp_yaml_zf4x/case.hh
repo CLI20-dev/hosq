@@ -20,13 +20,10 @@ struct Schema_Sammy_Sosa_1_2 {
 struct Schema {
   hosq::Optional<
       "Mark McGwire",
-      Elem<scan::object | decode::to<Schema_Mark_McGwire_0_1> | store::assign,
-           encode::value>>
+      Elem<scan::object | decode::to<Schema_Mark_McGwire_0_1> | store::assign, encode::value>>
       Mark_McGwire_0;
-  hosq::Optional<
-      "Sammy Sosa",
-      Elem<scan::object | decode::to<Schema_Sammy_Sosa_1_2> | store::assign,
-           encode::value>>
+  hosq::Optional<"Sammy Sosa", Elem<scan::object | decode::to<Schema_Sammy_Sosa_1_2> | store::assign,
+                                    encode::value>>
       Sammy_Sosa_1;
 };
 

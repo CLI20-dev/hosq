@@ -14,9 +14,8 @@ struct Schema_mapping_1_1 {
 
 struct Schema {
   hosq::Optional<"sequence", t::Array<t::String>> sequence_0;
-  hosq::Optional<"mapping", Elem<scan::object | decode::to<Schema_mapping_1_1> |
-                                     store::assign,
-                                 encode::value>>
+  hosq::Optional<"mapping",
+                 Elem<scan::object | decode::to<Schema_mapping_1_1> | store::assign, encode::value>>
       mapping_1;
 };
 

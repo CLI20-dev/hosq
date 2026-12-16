@@ -31,27 +31,25 @@ concept CanCheckKeys = requires(T config) { config.check_duplication(true); };
 template <class T>
 concept CanUseJit = requires(T config) { config.jit(true); };
 
-static_assert(!CanCheckKeys<toml::ParseOption> &&
-              !CanCheckKeys<cli::ParseOption>);
+static_assert(!CanCheckKeys<toml::ParseOption> && !CanCheckKeys<cli::ParseOption>);
 static_assert(!CanUseJit<cbor::ParseOption> && !CanUseJit<yaml::ParseOption>);
+static_assert(std::same_as<yaml::Reader<yaml::ParseOption().check_duplication(true)>,
+                           yaml::Reader<yaml::ReaderOptions{.check_duplication = true}>>);
+static_assert(std::same_as<toml::Reader<toml::ParseOption().check_utf8(false)>::input_type,
+                           toml::Reader<>::input_type>);
+static_assert(!toml::Reader<toml::ParseOption().check_utf8(false)>::options.check_utf8);
+static_assert(!cli::Reader<void, cli::ParseOption().check_utf8(false)>::options.check_utf8);
+static_assert(!std::same_as<cbor::ReaderOptions, msgpack::ReaderOptions>);
+static_assert(!std::same_as<bson::WriterOptions, cbor::WriterOptions>);
+static_assert(!std::same_as<toml::ReaderOptions, toml::WriterOptions>);
+template <class Option>
+constexpr auto fixed = Option{}.frames(FrameStorage::fixed).max_depth(12);
+static_assert(std::same_as<cbor::Reader<fixed<cbor::ParseOption>>, cbor::ZeroAllocReader<12>>);
+static_assert(std::same_as<bson::Reader<fixed<bson::ParseOption>>, bson::ZeroAllocReader<12>>);
 static_assert(
-    std::same_as<yaml::Reader<yaml::ParseOption().check_duplication(true)>,
-                 yaml::Reader<yaml::ReaderOptions{.check_duplication = true}>>);
-static_assert(
-    std::same_as<toml::Reader<toml::ParseOption().check_utf8(false)>::input_type,
-                 toml::Reader<>::input_type>);
-static_assert(
-    !toml::Reader<toml::ParseOption().check_utf8(false)>::options.check_utf8);
-static_assert(!cli::Reader<void, cli::ParseOption().check_utf8(false)>::options
-                   .check_utf8);
-constexpr auto fixed =
-    cbor::ParseOption().frames(FrameStorage::fixed).max_depth(12);
-static_assert(std::same_as<cbor::Reader<fixed>, cbor::ZeroAllocReader<12>>);
-static_assert(std::same_as<bson::Reader<fixed>, bson::ZeroAllocReader<12>>);
-static_assert(
-    std::same_as<msgpack::Reader<fixed>, msgpack::ZeroAllocReader<12>>);
-static_assert(
-    std::same_as<flexbuffers::Reader<fixed>, flexbuffers::ZeroAllocReader<12>>);
+    std::same_as<msgpack::Reader<fixed<msgpack::ParseOption>>, msgpack::ZeroAllocReader<12>>);
+static_assert(std::same_as<flexbuffers::Reader<fixed<flexbuffers::ParseOption>>,
+                           flexbuffers::ZeroAllocReader<12>>);
 
 struct Text {
   Field<"name", cursor_test::Text> name;
@@ -103,34 +101,28 @@ void check_text() {
 }
 
 TEST(ReaderUtf8, Json) {
-  check_text<json::Reader<>, json::Reader<json::ParseOption().check_utf8(false)>,
-             json::Writer<>>();
+  check_text<json::Reader<>, json::Reader<json::ParseOption().check_utf8(false)>, json::Writer<>>();
 }
 
 TEST(ReaderUtf8, Toml) {
-  check_text<toml::Reader<>, toml::Reader<toml::ParseOption().check_utf8(false)>,
-             toml::Writer<>>();
+  check_text<toml::Reader<>, toml::Reader<toml::ParseOption().check_utf8(false)>, toml::Writer<>>();
 }
 
 TEST(ReaderUtf8, Yaml) {
-  check_text<yaml::Reader<>, yaml::Reader<yaml::ParseOption().check_utf8(false)>,
-             yaml::Writer<>>();
+  check_text<yaml::Reader<>, yaml::Reader<yaml::ParseOption().check_utf8(false)>, yaml::Writer<>>();
 }
 
 TEST(ReaderUtf8, MessagePack) {
-  check_text<msgpack::Reader<>,
-             msgpack::Reader<msgpack::ParseOption().check_utf8(false)>,
+  check_text<msgpack::Reader<>, msgpack::Reader<msgpack::ParseOption().check_utf8(false)>,
              msgpack::Writer<>>();
 }
 
 TEST(ReaderUtf8, Cbor) {
-  check_text<cbor::Reader<>, cbor::Reader<cbor::ParseOption().check_utf8(false)>,
-             cbor::Writer<>>();
+  check_text<cbor::Reader<>, cbor::Reader<cbor::ParseOption().check_utf8(false)>, cbor::Writer<>>();
 }
 
 TEST(ReaderUtf8, Bson) {
-  check_text<bson::Reader<>, bson::Reader<bson::ParseOption().check_utf8(false)>,
-             bson::Writer<>>();
+  check_text<bson::Reader<>, bson::Reader<bson::ParseOption().check_utf8(false)>, bson::Writer<>>();
 }
 
 TEST(ReaderUtf8, FlexBuffers) {
@@ -150,11 +142,9 @@ TEST(ReaderUtf8, Cli) {
 TEST(ReaderUtf8, ExplicitValidationStillRuns) {
   using R = msgpack::Reader<msgpack::ParseOption().check_utf8(false)>;
   using Validated =
-      Elem<scan::scalar | decode::string_source | validate::utf8 | store::assign,
-           noop_encoder>;
+      Elem<scan::scalar | decode::string_source | validate::utf8 | store::assign, noop_encoder>;
   Validated field;
-  EXPECT_EQ(hosq::detail::decode_into<R>(field, "\xa1\xff").code,
-            ErrorCode::invalid_utf8);
+  EXPECT_EQ(hosq::detail::decode_into<R>(field, "\xa1\xff").code, ErrorCode::invalid_utf8);
 }
 
 TEST(ReaderUtf8, SyntaxAndDuplicates) {
@@ -168,14 +158,10 @@ TEST(ReaderUtf8, SyntaxAndDuplicates) {
   EXPECT_TRUE(read<R>(d, R"({"name":"\uD800"})"));
   EXPECT_TRUE(read<R>(d, R"({"name":"\q"})"));
   EXPECT_TRUE(read<R>(d, "{\"name\":\"x\n\"}"));
-  EXPECT_TRUE(read<yaml::Reader<yaml::ParseOption().check_utf8(false)>>(
-      d, "name: abc\x01\n"));
-  EXPECT_TRUE(read<toml::Reader<toml::ParseOption().check_utf8(false)>>(
-      d, "name=1\nname=2\n"));
-  EXPECT_TRUE(
-      read<cbor::Reader<cbor::ParseOption().check_utf8(false)>>(d, "\x67hi"));
-  EXPECT_TRUE(read<msgpack::Reader<msgpack::ParseOption().check_utf8(false)>>(
-      d, "\xa7hi"));
+  EXPECT_TRUE(read<yaml::Reader<yaml::ParseOption().check_utf8(false)>>(d, "name: abc\x01\n"));
+  EXPECT_TRUE(read<toml::Reader<toml::ParseOption().check_utf8(false)>>(d, "name=1\nname=2\n"));
+  EXPECT_TRUE(read<cbor::Reader<cbor::ParseOption().check_utf8(false)>>(d, "\x67hi"));
+  EXPECT_TRUE(read<msgpack::Reader<msgpack::ParseOption().check_utf8(false)>>(d, "\xa7hi"));
 }
 
 TEST(ReaderUtf8, JsonBoundaries) {
@@ -197,17 +183,14 @@ TEST(ReaderUtf8, JsonBoundaries) {
   std::string input = "{\"name\":\"\xff\"}";
   input.resize(input.size() + hosq::Document<>::padding_bytes);
   doc.borrow(input, input.size() - hosq::Document<>::padding_bytes);
-  using Fixed = json::Reader<json::ParseOption().check_utf8(false).frames(
-      FrameStorage::fixed)>;
+  using Fixed = json::Reader<json::ParseOption().check_utf8(false).frames(FrameStorage::fixed)>;
   ASSERT_FALSE(parse<Fixed>(doc));
   EXPECT_EQ(doc->view()["name"], "\xff");
 }
 
 TEST(ReaderUtf8, BinaryOptionsStayIndependent) {
   using namespace hosq::cbor;
-  using R =
-      Reader<ParseOption().check_utf8(false).check_duplication(true).max_depth(
-          8)>;
+  using R = Reader<ParseOption().check_utf8(false).check_duplication(true).max_depth(8)>;
   static_assert(R::options.max_depth == 8);
   static_assert(!R::options.check_utf8 && R::options.check_duplication);
   Document<> doc;

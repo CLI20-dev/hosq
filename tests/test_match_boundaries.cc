@@ -15,11 +15,9 @@ namespace {
 using namespace hosq;
 
 using Candidate =
-    Elem<scan::scalar | decode::integer<int> | match::literal<1> | store::assign,
-         encode::value>;
+    Elem<scan::scalar | decode::integer<int> | match::literal<1> | store::assign, encode::value>;
 using Validated =
-    Elem<scan::scalar | decode::integer<int> | validate::min<1> | store::assign,
-         encode::value>;
+    Elem<scan::scalar | decode::integer<int> | validate::min<1> | store::assign, encode::value>;
 
 static_assert(detail::MatchResultT<Candidate::decoder_terminal>);
 static_assert(!detail::RequiredDecoderAcceptableT<Candidate>);
@@ -60,17 +58,13 @@ void check_required_and_candidate_boundaries() {
   Validated value;
   ASSERT_TRUE(hosq::detail::parse_value<Reader>(value, "2").is_ok());
   EXPECT_EQ(value.value(), 2);
-  EXPECT_EQ(hosq::detail::parse_value<Reader>(value, "0").code,
-            ErrorCode::out_of_range);
+  EXPECT_EQ(hosq::detail::parse_value<Reader>(value, "0").code, ErrorCode::out_of_range);
 
-  using Bools =
-      Elem<scan::array |
-               decode::detail::collect<scan::scalar | decode::typed_boolean> |
-               store::assign,
-           encode::value>;
+  using Bools = Elem<scan::array | decode::detail::collect<scan::scalar | decode::typed_boolean> |
+                         store::assign,
+                     encode::value>;
   Bools booleans;
-  ASSERT_TRUE(
-      hosq::detail::parse_value<Reader>(booleans, "[false,true,false]").is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<Reader>(booleans, "[false,true,false]").is_ok());
   EXPECT_EQ(booleans.value(), (std::vector<bool>{false, true, false}));
 }
 
@@ -85,8 +79,7 @@ TEST(MatchBoundaries, FalseBoolPayloadRetainsSuccessfulMatcherStatus) {
 
   constexpr auto pipeline = match::literal<1> | step<FalsePayload>;
   const auto accepted = decltype(pipeline)::invoke(1, ctx);
-  static_assert(
-      std::same_as<std::remove_cvref_t<decltype(accepted)>, MatchResult<bool>>);
+  static_assert(std::same_as<std::remove_cvref_t<decltype(accepted)>, MatchResult<bool>>);
   EXPECT_TRUE(accepted.matched());
   EXPECT_FALSE(accepted.value());
   const auto rejected = decltype(pipeline)::invoke(2, ctx);
@@ -102,8 +95,7 @@ TEST(MatchBoundaries, StoreKeepsMatchingEffectAndSkipsRejectedAssignment) {
 
   constexpr auto pipeline = match::literal<1> | store::assign;
   const auto accepted = decltype(pipeline)::invoke(1, ctx);
-  static_assert(
-      std::same_as<std::remove_cvref_t<decltype(accepted)>, MatchResult<void>>);
+  static_assert(std::same_as<std::remove_cvref_t<decltype(accepted)>, MatchResult<void>>);
   EXPECT_TRUE(accepted.matched());
   EXPECT_EQ(ctx.stored, 1);
   ctx.stored = 99;
@@ -117,11 +109,9 @@ TEST(MatchBoundaries, MultipleMatchersFlattenTheirControlResult) {
   } ctx;
 
   constexpr auto pipeline =
-      match::literal<1> | match::predicate<[](int n) -> auto { return n > 0; }> |
-      step<FalsePayload>;
+      match::literal<1> | match::predicate<[](int n) -> auto { return n > 0; }> | step<FalsePayload>;
   const auto accepted = decltype(pipeline)::invoke(1, ctx);
-  static_assert(
-      std::same_as<std::remove_cvref_t<decltype(accepted)>, MatchResult<bool>>);
+  static_assert(std::same_as<std::remove_cvref_t<decltype(accepted)>, MatchResult<bool>>);
   EXPECT_TRUE(accepted.matched());
   EXPECT_FALSE(accepted.value());
   EXPECT_FALSE(decltype(pipeline)::invoke(2, ctx).matched());
@@ -146,12 +136,9 @@ TEST(MatchBoundaries, MismatchNeedsNoDefaultOrCopyablePayload) {
   } ctx;
 
   constexpr auto pipeline =
-      match::predicate<[](const MoveOnlyPayload& input) -> auto {
-        return input.value > 0;
-      }>;
+      match::predicate<[](const MoveOnlyPayload& input) -> auto { return input.value > 0; }>;
   auto accepted = decltype(pipeline)::invoke(MoveOnlyPayload{7}, ctx);
-  static_assert(std::same_as<std::remove_cvref_t<decltype(accepted)>,
-                             MatchResult<MoveOnlyPayload>>);
+  static_assert(std::same_as<std::remove_cvref_t<decltype(accepted)>, MatchResult<MoveOnlyPayload>>);
   ASSERT_TRUE(accepted.matched());
   auto transferred = std::move(accepted).value();
   EXPECT_EQ(transferred.value, 7);

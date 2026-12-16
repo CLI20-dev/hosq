@@ -22,9 +22,9 @@ from report import (DOM_PEERS, DOM_TRUSTED, JSON_DOCUMENTS, REFERENCES, UNITS,
                     include_column, labels_for, supported)
 
 BENCH = Path(__file__).resolve().parents[1]
-INPUTS = Path(os.environ.get("HOSQ_BENCH_READ_DIR", BENCH.parent / "build/read"))
+INPUTS = Path(os.environ.get("HOSQ_BENCH_READ_DIR", BENCH.parent / "build/bench/read"))
 SITE = BENCH.parent / "docs" / "benchmarks"
-REPO = "https://github.com/CLI20-dev/hosq"
+REPO = "https://github.com/gen740/hosq"
 SCHEMAS = {
     "service-config": "A small service configuration with a listener, retry policy and two origins.",
     "station-window": "Three columns of 2,048 measurements share a station identifier and a sampling interval.",
@@ -48,19 +48,18 @@ GEOGRAPHIC = {
 CASES = {**SCHEMAS, **GEOGRAPHIC, **PROFILES}
 FORMATS = {"json": "JSON", "toml": "TOML", "yaml": "YAML", "msgpack": "MessagePack",
            "cbor": "CBOR", "bson": "BSON", "flexbuffers": "FlexBuffers"}
-NAMES = {"hosq": "HOSQ typed", "hosq-dom": "HOSQ DOM", "glaze": "Glaze typed",
+NAMES = {"simdjson-copy": "simdjson DOM · copy", "hosq": "HOSQ typed", "hosq-dom": "HOSQ DOM", "glaze": "Glaze typed",
          "glaze-generic": "Glaze generic", "reference": "Per-format library", "yyjson": "yyjson",
-         "yyjson-typed": "yyjson + C++", "hosq-trusted": "HOSQ typed · UTF-8 off",
+         "hosq-trusted": "HOSQ typed · UTF-8 off",
          "hosq-dom-trusted": "HOSQ DOM · UTF-8 off",
          "hosq-write-trusted": "HOSQ typed · UTF-8 off",
          "hosq-dom-write-trusted": "HOSQ DOM · UTF-8 off",
          "libbson-utf8": "libbson + UTF-8"}
 CONTROLS = {"hosq-trusted", "hosq-dom-trusted", "libbson-utf8",
             "hosq-write-trusted", "hosq-dom-write-trusted"}
-READ_TYPES = {"hosq": "HosqDocument", "hosq-dom": "hosq::Dom", "glaze": "GlazeDocument",
+MODEL_TYPES = {"hosq": "HosqDoc", "hosq-dom": "hosq::Dom", "glaze": "GlazeDoc",
               "glaze-generic": "glz::generic_u64", "yyjson": "yyjson_doc"}
-WRITE_TYPES = {**READ_TYPES, "hosq": "HosqDoc", "glaze": "PlainDoc", "reference": "PlainDoc"}
-REFERENCE_READ_TYPES = {"json": "nlohmann::json", "toml": "toml::table", "yaml": "ryml::Tree",
+REFERENCE_TYPES = {"json": "nlohmann::json", "toml": "toml::table", "yaml": "ryml::Tree",
                         "msgpack": "msgpack::object_handle", "cbor": "CborDocument",
                         "bson": "BsonView", "flexbuffers": "flexbuffers::Reference"}
 
@@ -290,7 +289,7 @@ def dom_utf8_study(times):
 
 def utf8_study(times):
     """Use the main CPU medians for both settings and the shared Glaze series."""
-    formats = [f for f in FORMATS if supported(f, "hosq-trusted")]
+    formats = [f for f in FORMATS if f not in ("json", "flexbuffers")]
     cases = list(CASES)
     results = {}
     for fmt in formats:
@@ -612,12 +611,11 @@ def result(case, op, rows, conditions, sizes):
               if r["median_cpu_us"] != "N/A"}
     heading = op.title()
     schema = case in SCHEMAS or case in GEOGRAPHIC
-    models = dict(READ_TYPES if op == "read" or schema else WRITE_TYPES)
+    models = dict(MODEL_TYPES)
     if schema:
         plain = "".join(part.title() for part in case.split("-"))
         models.update(hosq=plain + "Fields", glaze=plain)
-        models["yyjson-typed"] = plain
-    source_dir = "workloads" if schema else "cases"
+    source_path = f"json/{case}/bench_hosq.hh" if schema else f"support/cases/{case}.hh"
     case_notes = ""
     if case == "escaped-text":
         case_notes = ("<p>Each of the 512 ASCII manifests has a different escape sequence. "
@@ -633,14 +631,10 @@ def result(case, op, rows, conditions, sizes):
     elif case == "translation-map":
         case_notes = "<p>Each dictionary key is a string. HOSQ stores key/value pairs in <code>hosq::MappingValue</code>, and the Glaze model uses <code>std::map&lt;std::string, std::string&gt;</code>. Read time includes constructing those containers.</p>"
     elif case == "station-window":
-        case_notes = "<p>HOSQ exposes two integer spans and one double span. Glaze stores vectors. For CBOR, the Glaze writer exposes the same vector-backed data through a range that emits ordinary CBOR arrays.</p>"
-    if case in GEOGRAPHIC and op == "read":
-        case_notes = (f'<p><strong>yyjson + C++</strong> includes parsing, copying all fields into the same '
-                      f'owning C++ model as Glaze typed and freeing both results. The yyjson column measures '
-                      f'only the immutable DOM, including its release. <a href="{REPO}/blob/dev/bench/support/workloads/yyjson_typed.hh">Extraction code</a></p>')
+        case_notes = "<p>HOSQ exposes two integer spans and one double span. Glaze stores vectors. Both typed CBOR writers emit RFC 8746 numeric arrays.</p>"
     if case == "natural-earth":
         case_notes += ("<p>Outside JSON, whole-number coordinates, bounds and zoom levels are "
-                       "encoded as floating-point values. The Glaze CBOR writer uses ordinary "
+                       "encoded as floating-point values. Both typed CBOR writers use RFC 8746 "
                        "arrays for coordinates and bounding boxes.</p>")
     models["hosq-dom-trusted"] = models["hosq-dom"]
     models["hosq-trusted"] = models["hosq"]
@@ -648,7 +642,7 @@ def result(case, op, rows, conditions, sizes):
     models["hosq-write-trusted"] = models["hosq"]
     models["libbson-utf8"] = "BsonView"
     headers = []
-    labels = labels_for(case, f"{op}-fresh")
+    labels = labels_for(f"{op}-fresh")
     for label in labels:
         name = NAMES[label]
         model = models.get(label)
@@ -673,8 +667,8 @@ def result(case, op, rows, conditions, sizes):
             if label not in CONTROLS and value == fastest:
                 timing = f'<strong class="fastest">{timing}</strong>'
             library = f'<small>{library_name(lib)}</small>' if label == "reference" else ""
-            if (op == "read" or schema) and label == "reference":
-                library += f'<small><code>{REFERENCE_READ_TYPES[fmt]}</code></small>'
+            if label == "reference":
+                library += f'<small><code>{REFERENCE_TYPES[fmt]}</code></small>'
             elif op == "write" and (not schema or case in ("station-window", "natural-earth")) and label == "glaze":
                 model = models["glaze"]
                 if fmt == "cbor":
@@ -686,10 +680,9 @@ def result(case, op, rows, conditions, sizes):
         table.append(f'<tr><th scope="row">{name}<small>{sizes[fmt, case]:,} B</small></th>{"".join(cells)}</tr>')
     note = ("Reads include creating and destroying the result. libbson and FlatBuffers validate the bytes and return a borrowed view. The other format-specific readers build a document tree."
             if op == "read" else
-            "Writes include allocating a fresh output buffer. HOSQ DOM, Glaze generic and yyjson serialize a prepared document. The other format-specific writers start from prepared C++ records, including any tree or builder construction in the timed operation.")
-    if schema and op == "write":
-        note = ("The typed writers start from populated C++ models. The DOM writers serialize a prepared native document. "
-                "libbson and FlatBuffers traverse a verified view to rebuild a fresh output. Each timing includes output allocation and release.")
+            "Typed writers serialize populated models. DOM writers serialize prepared native documents. "
+            "libbson and FlatBuffers traverse a verified view to rebuild the output. "
+            "Every iteration allocates and releases a fresh output buffer.")
     routes = " ".join(f'<a href="{c}-{op}.html">{c}</a>' for c in CASES if c != case)
     basename = f"{case}-{op}"
     layout_note = ('The <a href="index.html#writer-utf8">Glaze comparisons</a> use HOSQ UTF-8 off. '
@@ -717,7 +710,7 @@ def result(case, op, rows, conditions, sizes):
         headers=''.join(headers),
         table=''.join(table),
         basename=basename,
-        source_dir=source_dir,
+        source_path=source_path,
         note=note,
         case_notes=case_notes,
         chart=chart(values, labels),
@@ -737,9 +730,9 @@ def yyjson_timing(op, case):
     return f'''<h3>What the yyjson read measures</h3>
 <p>Each iteration calls <code>yyjson_read</code> with flags set to zero and frees the resulting <code>yyjson_doc</code>.
 The parser copies the input, decodes strings and numbers, and builds an immutable DOM in a contiguous array of 16-byte values.
-The <strong>yyjson</strong> column ends at the DOM. Where shown, <strong>yyjson + C++</strong> also extracts the fields into owning records. The benchmark verifies the result before timing.
+The benchmark verifies the result before timing.
 HOSQ typed and Glaze typed populate C++ record fields during parsing. HOSQ DOM builds a mutable <code>hosq::Dom</code>.</p>
-<p><a href="{REPO}/blob/dev/bench/json/{case}/main.cc">Read loop</a> · <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.h#L4753-L4781">yyjson value layout</a> · <a href="{REPO}/blob/dev/bench/studies/comparison/dom.cc">Separate DOM lookup benchmarks</a></p>'''
+<p><a href="{REPO}/blob/dev/bench/json/{case}/main.cc">Read loop</a> · <a href="https://github.com/ibireme/yyjson/blob/0.12.0/src/yyjson.h#L4753-L4781">yyjson value layout</a> · <a href="{REPO}/blob/dev/bench/dom/main.cc">Separate DOM lookup benchmarks</a></p>'''
 
 
 def publish_samples(raw, seeds, site):
@@ -841,7 +834,7 @@ def publish(report, platform, min_time, site, *, dual):
         fields = reader.fieldnames
     expected = {(fmt, case, f"{op}-fresh", REFERENCES[fmt] if lib == "reference" else lib)
                 for case in CASES for fmt in FORMATS for op in ("read", "write")
-                for lib in labels_for(case, f"{op}-fresh") if include_column(fmt, lib)}
+                for lib in labels_for(f"{op}-fresh") if include_column(fmt, lib)}
     keys = {(r["format"], r["case"], r["operation"], r["library"]) for r in rows}
     if keys != expected or len(keys) != len(rows) or set(CASES) != {p.parent.name for p in (INPUTS / "json").glob("*/input.json")}:
         raise ValueError("Case or implementation coverage differs from the benchmark suite")

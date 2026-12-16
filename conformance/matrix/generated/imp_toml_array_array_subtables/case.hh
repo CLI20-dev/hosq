@@ -12,18 +12,16 @@ struct Schema_arr_0_Elem_1_subtab_0_2 {
 };
 
 struct Schema_arr_0_Elem_1 {
-  hosq::Optional<"subtab",
-                 Elem<scan::object | decode::to<Schema_arr_0_Elem_1_subtab_0_2> |
-                          store::assign,
-                      encode::value>>
+  hosq::Optional<
+      "subtab",
+      Elem<scan::object | decode::to<Schema_arr_0_Elem_1_subtab_0_2> | store::assign, encode::value>>
       subtab_0;
 };
 
 struct Schema {
-  hosq::Optional<"arr",
-                 t::Array<Elem<scan::object | decode::to<Schema_arr_0_Elem_1> |
-                                   store::assign,
-                               encode::value>>>
+  hosq::Optional<
+      "arr",
+      t::Array<Elem<scan::object | decode::to<Schema_arr_0_Elem_1> | store::assign, encode::value>>>
       arr_0;
 };
 

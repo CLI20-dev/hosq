@@ -14,8 +14,7 @@ struct Schema_x_0_Elem_1 {
 struct Schema {
   hosq::Optional<
       "x",
-      t::Array<Elem<scan::object | decode::to<Schema_x_0_Elem_1> | store::assign,
-                    encode::value>>>
+      t::Array<Elem<scan::object | decode::to<Schema_x_0_Elem_1> | store::assign, encode::value>>>
       x_0;
   hosq::Optional<"id", t::String> id_1;
 };

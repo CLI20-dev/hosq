@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CBOR conversions · HOSQ documentation</title>
+  <link rel="stylesheet" href="stylesheets/hosq.css?v=10">
+  <script src="guides.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <div class="mast-inner">
+      <a class="brand" href="index.html"><span class="mark" aria-hidden="true"></span>HOSQ</a>
+      <a class="doc-link" href="index.html">Documentation</a>
+      <a class="repo" href="https://github.com/gen740/hosq">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <div class="shell format-guide">
+    <nav class="rail" aria-label="Documentation">
+      <p class="nav-label">Documentation</p>
+      <ul>
+          <li><a href="index.html">Overview</a></li>
+          <li><a href="getting-started.html">Getting started</a></li>
+          <li><a href="document.html">Document guide</a></li>
+          <li><a href="dom.html">DOM guide</a></li>
+          <li><a href="type-mapping.html">Type mapping</a></li>
+          <li><a href="cbor.html" aria-current="page">Formats</a></li>
+          <li><a href="reader.html">Reader options</a></li>
+          <li><a href="zero-allocation.html">Zero allocation</a></li>
+          <li><a href="api.html">Basic API and types</a></li>
+          <li><a href="pipelines.html">Pipeline reference</a></li>
+          <li><a href="benchmarks/index.html">Benchmarks</a></li>
+      </ul>
+    </nav>
+    <main id="content">
+<h1>CBOR</h1>
+<nav class="format-links" aria-labelledby="input-format">
+  <span id="input-format">Format guides</span>
+  <a href="json.html">JSON</a>
+  <a href="toml.html">TOML</a>
+  <a href="yaml.html">YAML</a>
+  <a href="msgpack.html">MessagePack</a>
+  <a href="cbor.html" aria-current="page">CBOR</a>
+  <a href="bson.html">BSON</a>
+  <a href="flexbuffers.html">FlexBuffers</a>
+</nav>
+<p>Floating-point inputs widen to <code>Double</code>. A byte string by itself becomes <code>Binary</code>. A supported RFC 8746 tag turns the same bytes into an array of numbers. Other tags are unwrapped.</p>
+<p id="matrix"><a href="type-mapping.html">Compare field types across formats →</a></p>
+<h2 id="options">Reader and writer options</h2>
+<p>The reader checks UTF-8 and limits nesting to 64 levels by default. Set <code>check_duplication</code> to reject duplicate DOM keys. See <a href="reader.html#defaults">reader defaults</a>.</p>
+<figure class="listing"><figcaption><span>Configure CBOR options</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp">namespace fmt = hosq::cbor;
+using Reader = fmt::Reader&lt;fmt::ReaderOptions{.check_utf8 = true}&gt;;
+using Writer = fmt::Writer&lt;fmt::WriterOptions{.shortest_numbers = true}&gt;;</code></pre></figure>
+<p><code>shortest_numbers</code> defaults to <code>false</code>. Enable it for typed or DOM output to use the smallest exact representation. For example, 1.5 fits in Float16, while 0.1 stored as a double needs Float64. The writer tries Float16, then Float32, then Float64. Signed zero keeps its sign and NaNs keep their original width. Explicit <code>cbor::TypedArray</code> elements keep their declared width.</p>
+<h2 id="example">Read CBOR and write JSON</h2>
+<figure class="listing"><figcaption><span>Convert a file with one port setting</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;hosq/hosq.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/cbor/reader.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;hosq/format/json/writer.hh&gt;</span>
+<span class="directive">#include</span> <span class="str">&lt;string&gt;</span>
+
+<span class="kw">int</span> main() {
+  hosq::Document&lt;&gt; doc;
+  <span class="kw">if</span> (doc.read(<span class="str">"config.cbor"</span>)) return 1;
+  <span class="kw">if</span> (hosq::parse&lt;hosq::cbor::Reader&lt;&gt;&gt;(doc)) return 2;
+
+  std::string output;
+  <span class="kw">if</span> (hosq::dump&lt;hosq::json::Writer&lt;&gt;&gt;(doc, output)) return 3;
+}</code></pre></figure>
+<p>The input and output both store <code>port</code> as the integer <code>443</code>. Binary rows show hexadecimal bytes. Text rows show line feeds as <code>\n</code>.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Encoded port setting"><table>
+<thead><tr><th>Format</th><th>Encoded document</th></tr></thead><tbody>
+<tr><th scope="row">CBOR · Input</th><td><code>a1 64 70 6f 72 74 19 01 bb</code></td></tr>
+<tr><th scope="row">JSON · Output</th><td><code>{&quot;port&quot;:443}</code></td></tr>
+</tbody></table></div>
+<h2 id="typed-arrays">Numeric arrays in a schema</h2>
+<p>Both fields accept ordinary arrays and supported <a href="https://www.rfc-editor.org/rfc/rfc8746.html#section-2">RFC 8746</a> arrays. Both expose a document-backed span. The field declaration selects the CBOR output.</p>
+<figure class="listing"><figcaption><span>Choose the encoding per field</span><span class="language">C++</span></figcaption>
+<pre tabindex="0"><code class="language-cpp">namespace t = hosq::types;
+struct Reading {
+  hosq::Field&lt;"values", t::Array&lt;t::Int16&gt;&gt; values;
+  hosq::Field&lt;"samples", hosq::cbor::TypedArray&lt;t::Int16&gt;&gt; samples;
+};</code></pre></figure>
+<p>For <code>[1, -2]</code>, the ordinary field writes <code>82 01 21</code>. The packed field writes <code>d8 4d 44 01 00 fe ff</code> on little-endian systems or <code>d8 49 44 00 01 ff fe</code> on big-endian systems. Other formats write ordinary arrays.</p>
+<p>Use signed or unsigned 8, 16, 32 or 64-bit integer elements, or Float32 and Float64. The reader also accepts float16 and clamped uint8. It rejects float128, reserved tag 76 and indefinite byte strings. A DOM round trip writes an ordinary array and loses the original tag.</p>
+    </main>
+  </div>
+</body>
+</html>

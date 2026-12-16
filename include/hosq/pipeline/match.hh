@@ -37,8 +37,8 @@ namespace hosq::match::detail {
 template <auto V>
 struct LiteralMatchImpl {
   using value_type = std::remove_cvref_t<decltype(V)>;
-  using input_type = std::conditional_t<is_string_literal_v<value_type>,
-                                        std::string_view, value_type>;
+  using input_type =
+      std::conditional_t<is_string_literal_v<value_type>, std::string_view, value_type>;
 
   constexpr auto operator()(const input_type& input) const {
     if constexpr (is_string_literal_v<value_type>)

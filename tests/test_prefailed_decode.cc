@@ -50,8 +50,8 @@ namespace hosq::ext {
 template <>
 struct ReaderDispatch<prefailed_decode_test::DispatchReader> {
   template <class State, class Function>
-  auto operator()(prefailed_decode_test::DispatchReader& reader, State&,
-                  Function&& function) const -> decltype(auto) {
+  auto operator()(prefailed_decode_test::DispatchReader& reader, State&, Function&& function) const
+      -> decltype(auto) {
     ++reader.dispatch_calls;
     return std::forward<Function>(function)(&reader);
   }
@@ -60,8 +60,8 @@ struct ReaderDispatch<prefailed_decode_test::DispatchReader> {
 template <>
 struct ReaderDispatch<prefailed_decode_test::ResetErrorReader> {
   template <class State, class Function>
-  auto operator()(prefailed_decode_test::ResetErrorReader& reader, State&,
-                  Function&& function) const -> decltype(auto) {
+  auto operator()(prefailed_decode_test::ResetErrorReader& reader, State&, Function&& function) const
+      -> decltype(auto) {
     ++reader.dispatch_calls;
     return std::forward<Function>(function)(&reader);
   }
@@ -87,9 +87,8 @@ struct ObserveValue {
   }
 };
 
-using Observed = Elem<scan::scalar | decode::integer<int> | step<ObserveValue> |
-                          store::assign,
-                      noop_encoder>;
+using Observed =
+    Elem<scan::scalar | decode::integer<int> | step<ObserveValue> | store::assign, noop_encoder>;
 
 struct ArrayFields {
   Observed n;
@@ -114,10 +113,8 @@ auto little(std::uint32_t value) -> std::string {
   return output;
 }
 
-auto bson_object(unsigned marker, std::string_view key, std::string payload)
-    -> std::string {
-  const auto body =
-      static_cast<char>(marker) + std::string(key) + '\0' + payload;
+auto bson_object(unsigned marker, std::string_view key, std::string payload) -> std::string {
+  const auto body = static_cast<char>(marker) + std::string(key) + '\0' + payload;
   return little(static_cast<std::uint32_t>(body.size() + 5)) + body + '\0';
 }
 
@@ -126,10 +123,8 @@ auto bson_object(unsigned marker, std::string_view key, std::string payload)
 template <class R>
 auto input(Payload payload) -> std::string {
   if constexpr (ReaderTraits<R>::format == Format::bson) {
-    if (payload == Payload::array)
-      return bson_object(4, "n", bson_object(16, "0", little(7)));
-    if (payload == Payload::string)
-      return bson_object(2, "n", little(2) + std::string("x\0", 2));
+    if (payload == Payload::array) return bson_object(4, "n", bson_object(16, "0", little(7)));
+    if (payload == Payload::string) return bson_object(2, "n", little(2) + std::string("x\0", 2));
     return bson_object(16, "n", little(7));
   } else if constexpr (ReaderTraits<R>::format == Format::msgpack) {
     if (payload == Payload::array) return octets({0x81, 0xa1, 'n', 0x91, 7});
@@ -147,8 +142,7 @@ auto input(Payload payload) -> std::string {
 }
 
 template <class R>
-auto advance_to_value(R& reader, typename R::state_type& state, bool member)
-    -> bool {
+auto advance_to_value(R& reader, typename R::state_type& state, bool member) -> bool {
   if (!reader.next_token(state)) return false;
   return !member || (reader.next_token(state) && reader.next_token(state));
 }
@@ -170,8 +164,7 @@ template <class R, class Value, class Storage>
 void check_prefailed(Value& value, Shape shape, Storage storage) {
   R reader;
   typename R::state_type state;
-  const auto valid_input =
-      input<R>(shape == Shape::array ? Payload::array : Payload::integer);
+  const auto valid_input = input<R>(shape == Shape::array ? Payload::array : Payload::integer);
   const auto scalar_input = input<R>(Payload::integer);
   for (bool wrong_token : {false, true}) {
     SCOPED_TRACE(wrong_token ? "wrong current token" : "matching current token");
@@ -184,15 +177,13 @@ void check_prefailed(Value& value, Shape shape, Storage storage) {
     ObserveValue::calls = 0;
     reader.reset(state, wrong_token ? scalar_input : valid_input);
     ASSERT_TRUE(reader.error(state).is_ok());
-    const bool member =
-        wrong_token ? shape != Shape::scalar : shape != Shape::object;
+    const bool member = wrong_token ? shape != Shape::scalar : shape != Shape::object;
     ASSERT_TRUE(advance_to_value(reader, state, member));
     reader.report_error(state, original_error);
     const auto before_position = state.pos;
     const Token before_token = reader.current_token(state);
 
-    expect_original_error(
-        hosq::detail::Decoder<R>::decode_nested(value, reader, state));
+    expect_original_error(hosq::detail::Decoder<R>::decode_nested(value, reader, state));
     expect_original_error(reader.error(state));
     EXPECT_EQ(storage(value), before_storage);
     EXPECT_EQ(ObserveValue::calls, 0u);
@@ -202,8 +193,7 @@ void check_prefailed(Value& value, Shape shape, Storage storage) {
     reader.reset(state, valid_input);
     ASSERT_TRUE(reader.error(state).is_ok());
     ASSERT_TRUE(advance_to_value(reader, state, shape != Shape::object));
-    const auto result =
-        hosq::detail::Decoder<R>::decode_nested(value, reader, state);
+    const auto result = hosq::detail::Decoder<R>::decode_nested(value, reader, state);
     ASSERT_TRUE(result.is_ok()) << result.detail;
     EXPECT_TRUE(reader.error(state).is_ok());
     EXPECT_EQ(ObserveValue::calls, 1u);
@@ -214,10 +204,10 @@ void check_prefailed(Value& value, Shape shape, Storage storage) {
   }
 }
 
-using Readers = ::testing::Types<
-    json::SimpleReader,
-    json::FastReader<128, json::InputPadding::none, json::WhitespaceMode::Auto>,
-    bson::Reader<>, msgpack::Reader<>, toml::Reader<>>;
+using Readers =
+    ::testing::Types<json::SimpleReader,
+                     json::FastReader<128, json::InputPadding::none, json::WhitespaceMode::Auto>,
+                     bson::Reader<>, msgpack::Reader<>, toml::Reader<>>;
 
 template <class R>
 class PrefailedDecode : public ::testing::Test {};
@@ -226,8 +216,7 @@ TYPED_TEST_SUITE(PrefailedDecode, Readers);
 
 TYPED_TEST(PrefailedDecode, SingleElementPreservesErrorAndStorage) {
   Observed value;
-  check_prefailed<TypeParam>(value, Shape::scalar,
-                             [](auto& item) -> auto& { return item.value(); });
+  check_prefailed<TypeParam>(value, Shape::scalar, [](auto& item) -> auto& { return item.value(); });
 }
 
 TYPED_TEST(PrefailedDecode, OrdinaryArrayAggregatePreservesErrorAndStorage) {
@@ -238,14 +227,12 @@ TYPED_TEST(PrefailedDecode, OrdinaryArrayAggregatePreservesErrorAndStorage) {
 
 TYPED_TEST(PrefailedDecode, EntryAggregatePreservesErrorAndStorage) {
   ObjectFields value;
-  check_prefailed<TypeParam>(value, Shape::object,
-                             [](auto& item) -> auto& { return *item.n; });
+  check_prefailed<TypeParam>(value, Shape::object, [](auto& item) -> auto& { return *item.n; });
 }
 
 TYPED_TEST(PrefailedDecode, TypedArrayPreservesErrorAndStorage) {
   cursor_test::List<Observed> value;
-  check_prefailed<TypeParam>(value, Shape::array,
-                             [](auto& item) -> auto& { return item.value(); });
+  check_prefailed<TypeParam>(value, Shape::array, [](auto& item) -> auto& { return item.value(); });
 }
 
 TYPED_TEST(PrefailedDecode, NewInputResetsErrorForReusableDecoderEntrypoints) {
@@ -256,8 +243,7 @@ TYPED_TEST(PrefailedDecode, NewInputResetsErrorForReusableDecoderEntrypoints) {
   for (bool document : {false, true}) {
     SCOPED_TRACE(document ? "decode_document" : "decode");
     auto decode = [&](std::string_view source) -> auto {
-      return document ? decoder.decode_document(value, source)
-                      : decoder.decode(value, source);
+      return document ? decoder.decode_document(value, source) : decoder.decode(value, source);
     };
     EXPECT_EQ(decode(bad_input).code, ErrorCode::type_mismatch);
     *value.n = 91;
@@ -288,8 +274,7 @@ TEST(PrefailedDecodeDispatch, ReturnsBeforeCallingReaderDispatchHook) {
   reader.report_error(state, original_error);
   const auto before_position = state.pos;
   const Token before_token = reader.current_token(state);
-  expect_original_error(
-      hosq::detail::Decoder<R>::decode_nested(value, reader, state));
+  expect_original_error(hosq::detail::Decoder<R>::decode_nested(value, reader, state));
   expect_original_error(reader.error(state));
   EXPECT_EQ(reader.dispatch_calls, 0u);
   EXPECT_EQ(ObserveValue::calls, 0u);
@@ -300,8 +285,7 @@ TEST(PrefailedDecodeDispatch, ReturnsBeforeCallingReaderDispatchHook) {
   reader.reset(state, "7");
   ASSERT_TRUE(reader.error(state).is_ok());
   ASSERT_TRUE(reader.next_token(state));
-  ASSERT_TRUE(
-      hosq::detail::Decoder<R>::decode_nested(value, reader, state).is_ok());
+  ASSERT_TRUE(hosq::detail::Decoder<R>::decode_nested(value, reader, state).is_ok());
   EXPECT_EQ(reader.dispatch_calls, 1u);
   EXPECT_EQ(ObserveValue::calls, 1u);
   EXPECT_EQ(value.value(), 7);

@@ -13,16 +13,13 @@ struct Schema_top1_0_1_E1_2 {
 
 struct Schema_top1_0_1 {
   t::String e_0;
-  Elem<scan::object | decode::to<Schema_top1_0_1_E1_2> | store::assign,
-       encode::value>
-      e_1;
+  Elem<scan::object | decode::to<Schema_top1_0_1_E1_2> | store::assign, encode::value> e_1;
   t::String e_2;
 };
 
 struct Schema {
   hosq::Optional<"top1",
-                 Elem<scan::array | decode::to<Schema_top1_0_1> | store::assign,
-                      encode::value>>
+                 Elem<scan::array | decode::to<Schema_top1_0_1> | store::assign, encode::value>>
       top1_0;
   hosq::Optional<"top2", t::String> top2_1;
 };

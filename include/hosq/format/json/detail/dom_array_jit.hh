@@ -14,8 +14,7 @@ class DomArrayReaderJit {
   unsigned misses_{};
 
  public:
-  [[gnu::noinline]] void prepare(DomJitBudget& budget, unsigned width,
-                                 unsigned count) noexcept {
+  [[gnu::noinline]] void prepare(DomJitBudget& budget, unsigned width, unsigned count) noexcept {
     if (!width || width > 15 || count < 8 || count > 4096) return;
     // x0 input, x1 destination nodes, x2 header, x3 length/offset,
     // w4 remaining elements. Reject quotes, escapes, controls and non-ASCII.
@@ -72,20 +71,15 @@ class DomArrayReaderJit {
 #if defined(__clang__)
   __attribute__((no_sanitize("function")))
 #endif
-  auto read(char*& wire, const char* end, const char* base, void* dst,
-            unsigned first, unsigned available, unsigned attr) noexcept
-      -> unsigned {
+  auto read(char*& wire, const char* end, const char* base, void* dst, unsigned first,
+            unsigned available, unsigned attr) noexcept -> unsigned {
     if (!count_ || available < count_ ||
-        end - wire < static_cast<std::ptrdiff_t>(count_ * (width_ + 3) + 17) ||
-        *wire != '[')
+        end - wire < static_cast<std::ptrdiff_t>(count_ * (width_ + 3) + 17) || *wire != '[')
       return 0;
     const std::uint64_t header = attr | (std::uint64_t{first + 1} << 32);
-    const std::uint64_t payload =
-        width_ | (static_cast<std::uint64_t>(wire + 2 - base) << 32);
-    using Kernel =
-        char* (*)(char*, void*, std::uint64_t, std::uint64_t, unsigned);
-    auto* next = reinterpret_cast<Kernel>(page_.get())(wire + 1, dst, header,
-                                                       payload, count_);
+    const std::uint64_t payload = width_ | (static_cast<std::uint64_t>(wire + 2 - base) << 32);
+    using Kernel = char* (*)(char*, void*, std::uint64_t, std::uint64_t, unsigned);
+    auto* next = reinterpret_cast<Kernel>(page_.get())(wire + 1, dst, header, payload, count_);
     if (!next) {
       if (++misses_ == 8) count_ = 0;
       return 0;
@@ -108,9 +102,8 @@ class DomArrayWriterJit {
 #if defined(__clang__)
   __attribute__((no_sanitize("function")))
 #endif
-  [[gnu::noinline]] auto write(char* out, const void* nodes, const char* arena,
-                               std::size_t size, std::uint64_t header,
-                               unsigned width, unsigned count) noexcept
+  [[gnu::noinline]] auto write(char* out, const void* nodes, const char* arena, std::size_t size,
+                               std::uint64_t header, unsigned width, unsigned count) noexcept
       -> char* {
     if (!width || width > 8 || size < 8 || !count) return nullptr;
     if (!width_) {
@@ -118,10 +111,8 @@ class DomArrayWriterJit {
       prepare(width);
     }
     if (width_ != width || !page_.get()) return nullptr;
-    using Kernel = char* (*)(char*, const void*, const char*, std::size_t,
-                             std::uint64_t, unsigned);
-    return reinterpret_cast<Kernel>(page_.get())(out, nodes, arena, size - 8,
-                                                 header, count);
+    using Kernel = char* (*)(char*, const void*, const char*, std::size_t, std::uint64_t, unsigned);
+    return reinterpret_cast<Kernel>(page_.get())(out, nodes, arena, size - 8, header, count);
   }
 
  private:

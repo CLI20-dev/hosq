@@ -23,9 +23,8 @@ struct Schema_count_0_1 {
 };
 
 struct Schema {
-  hosq::Optional<
-      "count", Elem<scan::object | decode::to<Schema_count_0_1> | store::assign,
-                    encode::value>>
+  hosq::Optional<"count",
+                 Elem<scan::object | decode::to<Schema_count_0_1> | store::assign, encode::value>>
       count_0;
 };
 

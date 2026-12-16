@@ -15,10 +15,8 @@ struct Schema_endpoints_0_Val_1 {
 struct Schema {
   hosq::Optional<
       "endpoints",
-      t::Mapping<t::String,
-                 Elem<scan::object | decode::to<Schema_endpoints_0_Val_1> |
-                          store::assign,
-                      encode::value>>>
+      t::Mapping<t::String, Elem<scan::object | decode::to<Schema_endpoints_0_Val_1> | store::assign,
+                                 encode::value>>>
       endpoints_0;
 };
 

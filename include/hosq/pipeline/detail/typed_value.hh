@@ -23,17 +23,14 @@ namespace hosq::detail {
 
 // Decode directly into a newly constructed container slot.
 template <ElemT E, ReaderConcept R>
-void decode_storage(typename E::storage_type& slot, R& reader,
-                    typename R::state_type& state) {
-  static_assert(RequiredElemT<E>,
-                "matching pipelines require a variant candidate");
+void decode_storage(typename E::storage_type& slot, R& reader, typename R::state_type& state) {
+  static_assert(RequiredElemT<E>, "matching pipelines require a variant candidate");
   using Context = DecodeContext<typename E::storage_type, R, TryPhase::first>;
   using Decoder = StoredDecoder<typename E::decoder_type>;
   Context ctx{slot, reader, state};
   // A custom step may produce a match only for this concrete reader.
   using ActiveContext =
-      std::conditional_t<E::template decoder_const_invokable<Context>,
-                         const Context, Context>;
+      std::conditional_t<E::template decoder_const_invokable<Context>, const Context, Context>;
   ActiveContext& active = ctx;
   static_assert(std::same_as<decltype(Decoder::invoke(active)), void>,
                 "matching pipelines require a variant candidate");
@@ -41,16 +38,13 @@ void decode_storage(typename E::storage_type& slot, R& reader,
 }
 
 template <ElemT E, ReaderConcept R>
-auto decode_container_into(E& element, R& reader, typename R::state_type& state)
-    -> void {
-  DecodeContext<typename E::storage_type, R, TryPhase::first> ctx{
-      element.storage(), reader, state};
+auto decode_container_into(E& element, R& reader, typename R::state_type& state) -> void {
+  DecodeContext<typename E::storage_type, R, TryPhase::first> ctx{element.storage(), reader, state};
   (void)invoke_required_decode(element, ctx);
 }
 
 template <ElemT E, ReaderConcept R>
-auto decode_container_element(R& reader, typename R::state_type& state) ->
-    typename E::storage_type {
+auto decode_container_element(R& reader, typename R::state_type& state) -> typename E::storage_type {
   E element;
   decode_container_into(element, reader, state);
   return std::move(element.storage());
@@ -60,11 +54,9 @@ template <ElemT E, class Value, WriterConcept W>
 auto encode_container_element(const Value& value, W& writer) -> bool {
   if constexpr (std::same_as<typename E::encoder_type,
                              std::remove_cvref_t<decltype(noop_encoder)>>) {
-    return encode_error(
-        writer, ErrorCode::unsupported_type,
-        "noop_encoder is reader-only; provide an encoder pipeline");
-  } else if constexpr (!std::same_as<std::remove_cvref_t<Value>,
-                                     typename E::storage_type>) {
+    return encode_error(writer, ErrorCode::unsupported_type,
+                        "noop_encoder is reader-only; provide an encoder pipeline");
+  } else if constexpr (!std::same_as<std::remove_cvref_t<Value>, typename E::storage_type>) {
     // vector<bool> exposes proxy references rather than bool references.
     const typename E::storage_type materialized(value);
     return encode_container_element<E>(materialized, writer);
@@ -74,8 +66,7 @@ auto encode_container_element(const Value& value, W& writer) -> bool {
     // guessing.
     auto& storage = const_cast<typename E::storage_type&>(value);  // NOLINT
     EncodeContext<typename E::storage_type, W> ctx{storage, writer};
-    invoke_stored_encoder<typename E::encoder_type, typename E::decoder_type>(
-        value, ctx);
+    invoke_stored_encoder<typename E::encoder_type, typename E::decoder_type>(value, ctx);
     return ::hosq::detail::writer_error(writer).is_ok();
   }
 }
@@ -86,24 +77,21 @@ namespace hosq::decode::detail {
 
 template <hosq::detail::ElemT E>
 struct TypedValueImpl {
-  static_assert(hosq::detail::RequiredElemT<E>,
-                "optional values cannot be matching pipelines");
+  static_assert(hosq::detail::RequiredElemT<E>, "optional values cannot be matching pipelines");
 
   using result_type = typename E::storage_type;
 
   template <class Context>
     requires(!std::is_const_v<Context>)
   auto operator()(Context& ctx) const -> result_type {
-    return hosq::detail::decode_container_element<E>(ctx.reader(),
-                                                     ctx.reader_state());
+    return hosq::detail::decode_container_element<E>(ctx.reader(), ctx.reader_state());
   }
 };
 
 // These steps can run directly against the enclosing field context. Custom
 // steps keep their original Elem storage, scan phase, and write flag.
 template <class Step>
-concept StorageIndependentStep =
-    std::same_as<typename Step::storage_independent_step, Step>;
+concept StorageIndependentStep = std::same_as<typename Step::storage_independent_step, Step>;
 
 template <hosq::detail::RequiredElemT E, auto... Steps>
 consteval auto value_decoder(Pipeline<Steps...>) {
@@ -111,10 +99,8 @@ consteval auto value_decoder(Pipeline<Steps...>) {
     constexpr auto steps = std::tuple{Steps...};
     using StepsTuple = std::remove_cvref_t<decltype(steps)>;
     using Store = std::tuple_element_t<sizeof...(I), StepsTuple>;
-    if constexpr (sizeof...(I) > 0 &&
-                  std::same_as<Store, store::detail::AssignImpl> &&
-                  (StorageIndependentStep<std::tuple_element_t<I, StepsTuple>> &&
-                   ...))
+    if constexpr (sizeof...(I) > 0 && std::same_as<Store, store::detail::AssignImpl> &&
+                  (StorageIndependentStep<std::tuple_element_t<I, StepsTuple>> && ...))
       return Pipeline<std::get<I>(steps)...>{};
     else
       return step<TypedValueImpl<E>>;
@@ -128,12 +114,9 @@ namespace hosq::detail {
 // An object field stores its schema once, as the base of its value Elem.
 // Optional fields still need an independent engaged/disengaged state.
 template <class T, auto Read, auto Store>
-  requires(
-      std::same_as<std::remove_cv_t<decltype(Store)>, store::detail::OnceImpl> &&
-      is_specialization_v<std::remove_cv_t<decltype(Read)>,
-                          decode::detail::TypedValueImpl> &&
-      std::is_class_v<T> && std::is_aggregate_v<T> && !std::is_final_v<T> &&
-      ObjectSchemaT<T>)
+  requires(std::same_as<std::remove_cv_t<decltype(Store)>, store::detail::OnceImpl> &&
+           is_specialization_v<std::remove_cv_t<decltype(Read)>, decode::detail::TypedValueImpl> &&
+           std::is_class_v<T> && std::is_aggregate_v<T> && !std::is_final_v<T> && ObjectSchemaT<T>)
 struct ElemStorage<T, Pipeline<Read, Store>> : T {
  protected:
   auto stored() noexcept -> T& { return *this; }
@@ -149,12 +132,10 @@ template <hosq::detail::ElemT E>
 struct TypedOptionalImpl {
   template <class Context>
     requires(!std::is_const_v<Context>)
-  auto operator()(const std::optional<typename E::storage_type>& value,
-                  Context& ctx) const -> void {
+  auto operator()(const std::optional<typename E::storage_type>& value, Context& ctx) const -> void {
     if (!value) {
-      (void)hosq::detail::encode_error(
-          ctx.writer(), ErrorCode::invalid_object_state,
-          "empty optional is missing and has no value to encode");
+      (void)hosq::detail::encode_error(ctx.writer(), ErrorCode::invalid_object_state,
+                                       "empty optional is missing and has no value to encode");
       return;
     }
     (void)hosq::detail::encode_container_element<E>(*value, ctx.writer());

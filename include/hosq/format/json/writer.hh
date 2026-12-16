@@ -63,8 +63,7 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
   using Base = detail::TokenWriter<MaxDepth>;
 
  public:
-  static constexpr WriterOptions options{
-      .jit = Jit, .max_depth = MaxDepth, .check_utf8 = CheckUtf8};
+  static constexpr WriterOptions options{.jit = Jit, .max_depth = MaxDepth, .check_utf8 = CheckUtf8};
   explicit CompactWriter(std::string& output) noexcept;
 
  private:
@@ -97,23 +96,19 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
   static consteval auto record_field_bound() -> std::size_t;
 
   template <class T>
-  static auto append_record_value(char* cur, std::size_t& extra, const T& value)
-      -> char*;
+  static auto append_record_value(char* cur, std::size_t& extra, const T& value) -> char*;
 
   template <std::integral T>
   static auto write_record_integer(char* cur, T value) -> char*;
 
   template <class T>
-  static auto append_record_numbers(char* cur, std::size_t& extra,
-                                    const T& value) -> char*;
+  static auto append_record_numbers(char* cur, std::size_t& extra, const T& value) -> char*;
 
   template <class Field>
-  static auto append_record_field(char* cur, std::size_t& extra,
-                                  const Field& field) -> char*;
+  static auto append_record_field(char* cur, std::size_t& extra, const Field& field) -> char*;
 
   template <class Row>
-  static auto append_record_row(char* cur, std::size_t extra, const Row& row,
-                                bool comma) -> char*;
+  static auto append_record_row(char* cur, std::size_t extra, const Row& row, bool comma) -> char*;
 
   template <class Row>
   void write_records(std::span<const Row> rows);
@@ -132,8 +127,7 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
 
   auto append_string(std::string_view text, std::size_t plain) -> bool;
 
-  auto try_write_string_mapping(
-      const MappingValue<std::string, std::string>& value) -> bool;
+  auto try_write_string_mapping(const MappingValue<std::string, std::string>& value) -> bool;
 
   template <class T>
   auto try_encode_document(const T& value) -> bool;
@@ -145,10 +139,10 @@ static_assert(WriterConcept<CompactWriter<>>);
 
 // JSON output is compact by default.
 template <auto Config = WriterOptions{}>
-using Writer = CompactWriter<
-    ::hosq::detail::option::resolve_options<WriterOptions, Config>().max_depth,
-    ::hosq::detail::option::resolve_options<WriterOptions, Config>().jit,
-    ::hosq::detail::option::resolve_options<WriterOptions, Config>().check_utf8>;
+using Writer =
+    CompactWriter<::hosq::detail::option::resolve_options<WriterOptions, Config>().max_depth,
+                  ::hosq::detail::option::resolve_options<WriterOptions, Config>().jit,
+                  ::hosq::detail::option::resolve_options<WriterOptions, Config>().check_utf8>;
 
 }  // namespace json
 
@@ -165,20 +159,17 @@ struct WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> {
   using compact_writer = json::CompactWriter<MaxDepth, Jit, CheckUtf8>;
 
   template <class Row>
-  static auto contains_output(
-      const json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer,
-      std::span<const Row> rows) -> bool;
+  static auto contains_output(const json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer,
+                              std::span<const Row> rows) -> bool;
 
   template <class Row>
   static void write_records(compact_writer& writer, std::span<const Row> rows);
 
   template <json::compact_detail::CompactNumber T>
-  static auto write_numbers(
-      json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer,
-      std::span<const T> values) -> void;
+  static auto write_numbers(json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer,
+                            std::span<const T> values) -> void;
 
-  template <StringLiteral Name,
-            std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
+  template <StringLiteral Name, std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
   static auto write_key(W& writer) -> bool;
 
   template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
@@ -188,11 +179,10 @@ struct WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> {
   static auto write_literal(W& writer, std::string_view formatted) -> bool;
 
   template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
-  static auto try_write_string_mapping(
-      W& writer, const MappingValue<std::string, std::string>& value) -> bool;
+  static auto try_write_string_mapping(W& writer,
+                                       const MappingValue<std::string, std::string>& value) -> bool;
 
-  template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W,
-            class T>
+  template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W, class T>
   static auto try_encode_document(W& writer, const T& value) -> bool;
 
   static constexpr Format format = Format::json;
@@ -203,9 +193,7 @@ namespace ext {
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 struct EncodeDom<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> {
-  auto operator()(DomView dom,
-                  json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer) const
-      -> bool;
+  auto operator()(DomView dom, json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer) const -> bool;
 };
 
 }  // namespace ext
@@ -219,14 +207,12 @@ struct EncodeDom<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> {
 namespace hosq::json {
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-inline CompactWriter<MaxDepth, Jit, CheckUtf8>::CompactWriter(
-    std::string& output) noexcept
+inline CompactWriter<MaxDepth, Jit, CheckUtf8>::CompactWriter(std::string& output) noexcept
     : Base(output) {}
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <class Fill>
-void CompactWriter<MaxDepth, Jit, CheckUtf8>::resize_output(std::size_t bound,
-                                                            Fill fill) {
+void CompactWriter<MaxDepth, Jit, CheckUtf8>::resize_output(std::size_t bound, Fill fill) {
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
   output_.resize_and_overwrite(bound, fill);
@@ -238,8 +224,7 @@ void CompactWriter<MaxDepth, Jit, CheckUtf8>::resize_output(std::size_t bound,
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <class T>
-consteval auto CompactWriter<MaxDepth, Jit, CheckUtf8>::record_value_bound()
-    -> std::size_t {
+consteval auto CompactWriter<MaxDepth, Jit, CheckUtf8>::record_value_bound() -> std::size_t {
   if constexpr (::hosq::detail::is_specialization_v<T, std::optional>)
     return record_value_bound<typename T::value_type>();
   else if constexpr (std::same_as<T, std::string>)
@@ -256,42 +241,35 @@ consteval auto CompactWriter<MaxDepth, Jit, CheckUtf8>::record_value_bound()
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <class Field>
-consteval auto CompactWriter<MaxDepth, Jit, CheckUtf8>::record_field_bound()
-    -> std::size_t {
+consteval auto CompactWriter<MaxDepth, Jit, CheckUtf8>::record_field_bound() -> std::size_t {
   using F = std::remove_cvref_t<Field>;
   constexpr auto value =
-      compact_detail::RecordNumbers<
-          CompactWriter, typename F::value_type::encoder_type, true>::value
+      compact_detail::RecordNumbers<CompactWriter, typename F::value_type::encoder_type, true>::value
           ? 2
           : record_value_bound<typename F::value_type::storage_type>();
   constexpr auto name = F::key_literal.view();
   if constexpr (value == 0 ||
-                ::hosq::detail::string_codec::copyable_prefix<false>(name) !=
-                    name.size())
+                ::hosq::detail::string_codec::copyable_prefix<false>(name) != name.size())
     return 0;
   return name.size() + 4 + value;
 }
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <class T>
-auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_value(
-    char* cur, std::size_t& extra, const T& value) -> char* {
+auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_value(char* cur, std::size_t& extra,
+                                                                  const T& value) -> char* {
   if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
     return value ? append_record_value(cur, extra, *value) : nullptr;
   } else if constexpr (std::same_as<T, std::string>) {
     if (value.size() > extra) return nullptr;
     *cur++ = '"';
-    const auto plain =
-        ::hosq::detail::string_codec::copy_record_prefix(cur, value);
+    const auto plain = ::hosq::detail::string_codec::copy_record_prefix(cur, value);
     cur += plain;
     extra -= plain;
     if (plain != value.size()) {
-      const auto tail =
-          std::string_view(value.data() + plain, value.size() - plain);
-      char* next =
-          (CheckUtf8 ? ::hosq::detail::string_codec::copy_record_escaped_tail
-                     : ::hosq::detail::string_codec::copy_trusted_tail)(
-              cur, tail, extra);
+      const auto tail = std::string_view(value.data() + plain, value.size() - plain);
+      char* next = (CheckUtf8 ? ::hosq::detail::string_codec::copy_record_escaped_tail
+                              : ::hosq::detail::string_codec::copy_trusted_tail)(cur, tail, extra);
       if (!next) return nullptr;
       extra -= static_cast<std::size_t>(next - cur);
       cur = next;
@@ -314,9 +292,7 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_value(
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <std::integral T>
-auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(char* cur,
-                                                                   T value)
-    -> char* {
+auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(char* cur, T value) -> char* {
   using Unsigned = std::make_unsigned_t<T>;
   bool negative = false;
   if constexpr (std::signed_integral<T>) negative = value < 0;
@@ -348,8 +324,8 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(char* cur,
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <class T>
-auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_numbers(
-    char* cur, std::size_t& extra, const T& value) -> char* {
+auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_numbers(char* cur, std::size_t& extra,
+                                                                    const T& value) -> char* {
   if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
     return value ? append_record_numbers(cur, extra, *value) : nullptr;
   } else {
@@ -406,8 +382,8 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_numbers(
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <class Field>
-auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_field(
-    char* cur, std::size_t& extra, const Field& field) -> char* {
+auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_field(char* cur, std::size_t& extra,
+                                                                  const Field& field) -> char* {
   using F = std::remove_cvref_t<Field>;
   static constexpr auto name = F::key_literal;
   if constexpr (::hosq::detail::IsOmitAbsentField<F>::value) {
@@ -417,9 +393,8 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_field(
   cur = std::copy_n(name.data(), name.size(), cur);
   *cur++ = '"';
   *cur++ = ':';
-  if constexpr (compact_detail::RecordNumbers<
-                    CompactWriter, typename F::value_type::encoder_type,
-                    true>::value) {
+  if constexpr (compact_detail::RecordNumbers<CompactWriter, typename F::value_type::encoder_type,
+                                              true>::value) {
     cur = append_record_numbers(cur, extra, *field);
   } else {
     cur = append_record_value(cur, extra, *field);
@@ -431,8 +406,9 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_field(
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <class Row>
-auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_row(
-    char* cur, std::size_t extra, const Row& row, bool comma) -> char* {
+auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_row(char* cur, std::size_t extra,
+                                                                const Row& row, bool comma)
+    -> char* {
   if (comma) *cur++ = ',';
   *cur++ = '{';
   const char* const first_key = cur;
@@ -455,32 +431,24 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_row(
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <class Row>
-void CompactWriter<MaxDepth, Jit, CheckUtf8>::write_records(
-    std::span<const Row> rows) {
+void CompactWriter<MaxDepth, Jit, CheckUtf8>::write_records(std::span<const Row> rows) {
   using Fields = decltype(::hosq::detail::as_tuple(rows.front()));
-  constexpr auto fixed =
-      []<class... F>(std::type_identity<std::tuple<F...>>) -> auto {
+  constexpr auto fixed = []<class... F>(std::type_identity<std::tuple<F...>>) -> auto {
     if constexpr ((record_field_bound<std::remove_cvref_t<F>>() && ...))
-      return (std::size_t{2} + ... +
-              record_field_bound<std::remove_cvref_t<F>>());
+      return (std::size_t{2} + ... + record_field_bound<std::remove_cvref_t<F>>());
     else
       return std::size_t{0};
   }(std::type_identity<Fields>{});
-  constexpr auto extra_depth =
-      []<class... F>(std::type_identity<std::tuple<F...>>) -> auto {
-    return std::size_t{
-        (compact_detail::RecordNumbers<
-             CompactWriter,
-             typename std::remove_cvref_t<F>::value_type::encoder_type,
-             true>::value ||
-         ...)};
+  constexpr auto extra_depth = []<class... F>(std::type_identity<std::tuple<F...>>) -> auto {
+    return std::size_t{(
+        compact_detail::RecordNumbers<
+            CompactWriter, typename std::remove_cvref_t<F>::value_type::encoder_type, true>::value ||
+        ...)};
   }(std::type_identity<Fields>{});
-  if (fixed && !rows.empty() && rows.size() <= 4 && depth_ == 0 &&
-      !root_written_ && !finished_ && !pending_.active && !error_.has_error() &&
-      MaxDepth >= 2 + extra_depth) {
+  if (fixed && !rows.empty() && rows.size() <= 4 && depth_ == 0 && !root_written_ && !finished_ &&
+      !pending_.active && !error_.has_error() && MaxDepth >= 2 + extra_depth) {
     const auto start = output_.size();
-    const auto room =
-        std::min(rows.size() * (fixed + 64) + 2, output_.max_size() - start);
+    const auto room = std::min(rows.size() * (fixed + 64) + 2, output_.max_size() - start);
     if (room >= rows.size() * fixed + 2) {
       bool all_done = false;
       resize_output(start + room, [&](char* data, std::size_t) noexcept -> auto {
@@ -507,10 +475,8 @@ void CompactWriter<MaxDepth, Jit, CheckUtf8>::write_records(
   }
   (void)this->write({0, TokenType::ArrayBegin, 0});
   if (error_) return;
-  const bool long_text =
-      fixed && ::hosq::detail::record_encode::starts_with_long_text(rows);
-  if (long_text)
-    ::hosq::detail::record_encode::reserve_record_hint(output_, rows, 4);
+  const bool long_text = fixed && ::hosq::detail::record_encode::starts_with_long_text(rows);
+  if (long_text) ::hosq::detail::record_encode::reserve_record_hint(output_, rows, 4);
   std::size_t index = 0;
   while (fixed && !rows.empty() && MaxDepth - depth_ > extra_depth) {
     const auto start = output_.size();
@@ -528,8 +494,7 @@ void CompactWriter<MaxDepth, Jit, CheckUtf8>::write_records(
       for (const Row& row : rows) {
         const auto available = static_cast<std::size_t>(end - committed);
         if (available < fixed) break;
-        char* cur =
-            append_record_row(committed, available - fixed, row, comma || count);
+        char* cur = append_record_row(committed, available - fixed, row, comma || count);
         if (!cur) break;
         committed = cur;
         ++count;
@@ -545,9 +510,7 @@ void CompactWriter<MaxDepth, Jit, CheckUtf8>::write_records(
       // output. Later rows can still use the schema-specific writer.
       if (!hosq::encode_at(
               *this, [&]() -> auto { return PathSegment::element(index); },
-              [&]() -> auto {
-                return ::hosq::detail::encode_native_value(rows.front(), *this);
-              }))
+              [&]() -> auto { return ::hosq::detail::encode_native_value(rows.front(), *this); }))
         return;
       rows = rows.subspan(1);
       ++index;
@@ -558,9 +521,7 @@ void CompactWriter<MaxDepth, Jit, CheckUtf8>::write_records(
   for (const Row& row : rows) {
     if (!hosq::encode_at(
             *this, [&]() -> auto { return PathSegment::element(index); },
-            [&]() -> auto {
-              return ::hosq::detail::encode_native_value(row, *this);
-            }))
+            [&]() -> auto { return ::hosq::detail::encode_native_value(row, *this); }))
       return;
     ++index;
   }
@@ -569,17 +530,15 @@ void CompactWriter<MaxDepth, Jit, CheckUtf8>::write_records(
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <compact_detail::CompactNumber T>
-auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_numbers(
-    std::span<const T> values) -> void {
+auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_numbers(std::span<const T> values) -> void {
   (void)this->write({0, TokenType::ArrayBegin, 0});
   if (error_) return;
   // A binary64 spelling fits in 24 bytes including sign and exponent.
-  constexpr std::size_t width =
-      std::floating_point<T> ? 32 : std::numeric_limits<T>::digits10 + 3;
+  constexpr std::size_t width = std::floating_point<T> ? 32 : std::numeric_limits<T>::digits10 + 3;
   while (!values.empty()) {
     const auto start = output_.size();
-    const auto count = std::min({values.size(), std::size_t{1024},
-                                 (output_.max_size() - start) / width});
+    const auto count =
+        std::min({values.size(), std::size_t{1024}, (output_.max_size() - start) / width});
     if (count == 0) {
       // The exact spelling may still fit when the worst-case bound does not.
       for (T value : values)
@@ -619,13 +578,10 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_numbers(
 }
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_literal(
-    std::string_view text) -> bool {
+inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_literal(std::string_view text) -> bool {
   if (error_.has_error() || finished_ || pending_.active) [[unlikely]]
-    return fail_bool(ErrorCode::invalid_state,
-                     "writer cannot accept token in current state");
-  const bool key =
-      depth_ && frame().kind == FrameKind::object && frame().expecting_key;
+    return fail_bool(ErrorCode::invalid_state, "writer cannot accept token in current state");
+  const bool key = depth_ && frame().kind == FrameKind::object && frame().expecting_key;
   if (!start_scalar(false, key)) return false;
   output_.append(text);
   after_value();
@@ -635,8 +591,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_literal(
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <StringLiteral Name>
 auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_named_key() -> bool {
-  if constexpr (::hosq::detail::string_codec::copyable_prefix<false>(
-                    Name.view()) == Name.size()) {
+  if constexpr (::hosq::detail::string_codec::copyable_prefix<false>(Name.view()) == Name.size()) {
     // Include the optional comma in the same append as the quoted name.
     static constexpr auto bytes = []() -> auto {
       std::array<char, Name.size() + 4> key{};
@@ -659,16 +614,14 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_named_key() -> bool {
 }
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_semantic_string(
-    std::string_view text) -> bool {
+inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_semantic_string(std::string_view text)
+    -> bool {
   if (error_.has_error()) return false;
-  std::size_t plain =
-      ::hosq::detail::string_codec::copyable_prefix<!CheckUtf8>(text);
+  std::size_t plain = ::hosq::detail::string_codec::copyable_prefix<!CheckUtf8>(text);
   if (CheckUtf8 && plain != text.size()) {
     const auto tail = text.substr(plain);
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
-    if (tail.size() >= 16 &&
-        ::hosq::detail::valid_utf8_blocks<false, true>(tail)) {
+    if (tail.size() >= 16 && ::hosq::detail::valid_utf8_blocks<false, true>(tail)) {
       plain = text.size();
     } else
 #elif HOSQ_X86_AVX2_AVAILABLE
@@ -681,8 +634,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_semantic_string(
       return fail_bool(ErrorCode::invalid_utf8, "string must be valid UTF-8");
   }
   if (finished_ || pending_.active)
-    return fail_bool(ErrorCode::invalid_state,
-                     "writer cannot accept token in current state");
+    return fail_bool(ErrorCode::invalid_state, "writer cannot accept token in current state");
 
   // A caller may encode a view into this writer's own output. Preserve it
   // before the opening quote or comma can reallocate the buffer.
@@ -693,15 +645,13 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_semantic_string(
 }
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_string(
-    std::string_view text, std::size_t plain) -> bool {
-  const bool key =
-      depth_ && frame().kind == FrameKind::object && frame().expecting_key;
+inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_string(std::string_view text,
+                                                                   std::size_t plain) -> bool {
+  const bool key = depth_ && frame().kind == FrameKind::object && frame().expecting_key;
   if (!start_scalar(true, key)) return false;
   output_.append(text.substr(0, plain));
   if (plain != text.size())
-    ::hosq::detail::string_codec::append_escaped_body(output_,
-                                                      text.substr(plain));
+    ::hosq::detail::string_codec::append_escaped_body(output_, text.substr(plain));
   finish_scalar(true, key);
   return true;
 }
@@ -709,8 +659,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_string(
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_write_string_mapping(
     const MappingValue<std::string, std::string>& value) -> bool {
-  if (error_.has_error() || finished_ || pending_.active || depth_ >= MaxDepth)
-      [[unlikely]]
+  if (error_.has_error() || finished_ || pending_.active || depth_ >= MaxDepth) [[unlikely]]
     return false;
   if (depth_ == 0) {
     if (root_written_) [[unlikely]]
@@ -735,11 +684,9 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_write_string_mapping(
     total += k.size() + v.size() + 6;
   }
 
-  const auto copy_plain_utf8 = [](char* dst, const char* src,
-                                  std::size_t len) noexcept -> bool {
+  const auto copy_plain_utf8 = [](char* dst, const char* src, std::size_t len) noexcept -> bool {
     if constexpr (!CheckUtf8) {
-      if (::hosq::detail::string_codec::copyable_prefix<true>({src, len}) != len)
-        return false;
+      if (::hosq::detail::string_codec::copyable_prefix<true>({src, len}) != len) return false;
       std::memcpy(dst, src, len);
       return true;
     }
@@ -752,8 +699,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_write_string_mapping(
       }
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
       if (len - j >= 16) {
-        if (::hosq::detail::valid_utf8_blocks<false, true>(
-                std::string_view(src + j, len - j))) {
+        if (::hosq::detail::valid_utf8_blocks<false, true>(std::string_view(src + j, len - j))) {
           std::memcpy(dst, src, len);
           return true;
         }
@@ -761,8 +707,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_write_string_mapping(
       }
 #elif HOSQ_X86_AVX2_AVAILABLE
       if (len - j >= 64 && ::hosq::detail::cpu_supports_avx2()) {
-        if (::hosq::detail::valid_utf8_plain_x86(
-                std::string_view(src + j, len - j))) {
+        if (::hosq::detail::valid_utf8_plain_x86(std::string_view(src + j, len - j))) {
           std::memcpy(dst, src, len);
           return true;
         }
@@ -782,9 +727,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_write_string_mapping(
         if (((b1 & 0xc0u) | ((b2 & 0xc0u) >> 2)) != 0xa0u) return false;
         j += 3;
       } else if (c >= 0xc2 && c <= 0xdf) {
-        if (j + 1 >= len ||
-            (static_cast<unsigned char>(src[j + 1]) & 0xc0u) != 0x80u)
-          return false;
+        if (j + 1 >= len || (static_cast<unsigned char>(src[j + 1]) & 0xc0u) != 0x80u) return false;
         j += 2;
       } else {
         return false;
@@ -795,37 +738,35 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_write_string_mapping(
   };
 
   const std::size_t start = output_.size();
-  const bool need_comma =
-      depth_ != 0 && frame().kind == FrameKind::array && frame().has_value;
+  const bool need_comma = depth_ != 0 && frame().kind == FrameKind::array && frame().has_value;
   bool ok = true;
-  resize_output(start + total,
-                [&](char* data, std::size_t) noexcept -> std::size_t {
-                  char* cur = data + start;
-                  if (need_comma) *cur++ = ',';
-                  *cur++ = '{';
-                  for (std::size_t i = 0; i < entries.size(); ++i) {
-                    if (i != 0) *cur++ = ',';
-                    const auto& [k, v] = entries[i];
-                    *cur++ = '"';
-                    if (!copy_plain_utf8(cur, k.data(), k.size())) {
-                      ok = false;
-                      return start;
-                    }
-                    cur += k.size();
-                    cur[0] = '"';
-                    cur[1] = ':';
-                    cur[2] = '"';
-                    cur += 3;
-                    if (!copy_plain_utf8(cur, v.data(), v.size())) {
-                      ok = false;
-                      return start;
-                    }
-                    cur += v.size();
-                    *cur++ = '"';
-                  }
-                  *cur++ = '}';
-                  return static_cast<std::size_t>(cur - data);
-                });
+  resize_output(start + total, [&](char* data, std::size_t) noexcept -> std::size_t {
+    char* cur = data + start;
+    if (need_comma) *cur++ = ',';
+    *cur++ = '{';
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+      if (i != 0) *cur++ = ',';
+      const auto& [k, v] = entries[i];
+      *cur++ = '"';
+      if (!copy_plain_utf8(cur, k.data(), k.size())) {
+        ok = false;
+        return start;
+      }
+      cur += k.size();
+      cur[0] = '"';
+      cur[1] = ':';
+      cur[2] = '"';
+      cur += 3;
+      if (!copy_plain_utf8(cur, v.data(), v.size())) {
+        ok = false;
+        return start;
+      }
+      cur += v.size();
+      *cur++ = '"';
+    }
+    *cur++ = '}';
+    return static_cast<std::size_t>(cur - data);
+  });
   if (!ok) return false;
   after_value();
   return true;
@@ -839,16 +780,14 @@ constexpr auto accepts_key(std::string_view key) -> bool {
   return ::hosq::detail::string_codec::copyable_prefix<false>(key) == key.size();
 }
 
-using DirectObject =
-    ::hosq::detail::DirectObject<accepts_key, /*AllowNull=*/true>;
+using DirectObject = ::hosq::detail::DirectObject<accepts_key, /*AllowNull=*/true>;
 
 // Keep the typed and DOM emitters' independent string encoders, but use
 // the same storage and offset rules when a string grows.
 HOSQ_ALWAYS_INLINE void resize_output(std::string& out, std::size_t size) {
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
-  out.resize_and_overwrite(
-      size, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
+  out.resize_and_overwrite(size, [](char*, std::size_t n) noexcept -> std::size_t { return n; });
 #else
   out.resize(size);
 #endif
@@ -870,20 +809,16 @@ struct FastBuf {
   char* cur;
   char* end;
 
-  [[gnu::noinline]] void grow(std::size_t need) {
-    fast_doc_detail::grow_output(*this, need);
-  }
+  [[gnu::noinline]] void grow(std::size_t need) { fast_doc_detail::grow_output(*this, need); }
 
   HOSQ_ALWAYS_INLINE void ensure(std::size_t n) {
     if (std::cmp_less(end - cur, n)) [[unlikely]]
       grow(n);
   }
 
-  [[gnu::noinline]] auto write_escaped_string(std::string_view s,
-                                              std::size_t plain) -> bool {
+  [[gnu::noinline]] auto write_escaped_string(std::string_view s, std::size_t plain) -> bool {
     const auto tail = s.substr(plain);
-    if (CheckUtf8 && !::hosq::detail::string_codec::valid_string_tail(tail))
-      return false;
+    if (CheckUtf8 && !::hosq::detail::string_codec::valid_string_tail(tail)) return false;
     ensure(s.size() * 6 + 16);
     *cur++ = '"';
     if (plain != 0) {
@@ -901,8 +836,7 @@ struct FastBuf {
         p += run;
       }
       if (p == p_end) break;
-      cur += ::hosq::detail::string_codec::write_escape(
-          cur, static_cast<unsigned char>(*p++));
+      cur += ::hosq::detail::string_codec::write_escape(cur, static_cast<unsigned char>(*p++));
     }
     *cur++ = '"';
     return true;
@@ -913,8 +847,8 @@ struct FastBuf {
     const auto room = static_cast<std::size_t>(end - cur) - 2;
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
     const bool narrow = s.size() < 512;
-    auto* next = narrow ? copy_trusted_blocks<false>(cur + 1, s, room)
-                        : copy_trusted_tail(cur + 1, s, room);
+    auto* next =
+        narrow ? copy_trusted_blocks<false>(cur + 1, s, room) : copy_trusted_tail(cur + 1, s, room);
 #else
     auto* next = copy_trusted_tail(cur + 1, s, room);
 #endif
@@ -933,8 +867,7 @@ struct FastBuf {
       for (int i = 0; i < 0x20; ++i) t[static_cast<std::size_t>(i)] = 1;
       t['"'] = 1;
       t['\\'] = 1;
-      for (int i = 0x7f; i < (CheckUtf8 ? 256 : 128); ++i)
-        t[static_cast<std::size_t>(i)] = 1;
+      for (int i = 0x7f; i < (CheckUtf8 ? 256 : 128); ++i) t[static_cast<std::size_t>(i)] = 1;
       return t;
     }();
     const char* const src = s.data();
@@ -960,8 +893,7 @@ struct FastBuf {
 #endif
         return write_trusted_string(s);
       }
-      const auto plain =
-          ::hosq::detail::string_codec::find_plain_prefix_simd(src, len);
+      const auto plain = ::hosq::detail::string_codec::find_plain_prefix_simd(src, len);
       if (plain == len) [[likely]] {
         *cur++ = '"';
         std::memcpy(cur, src, len);
@@ -977,8 +909,7 @@ struct FastBuf {
           std::memcpy(cur, src, plain);
           cur += plain;
         }
-        if (::hosq::detail::valid_utf8_blocks<true, true>(tail, cur))
-            [[likely]] {
+        if (::hosq::detail::valid_utf8_blocks<true, true>(tail, cur)) [[likely]] {
           cur += tail.size();
           *cur++ = '"';
           return true;
@@ -1056,8 +987,8 @@ struct FastBuf {
             cur += 3;
             j += 3;
           } else if (u >= 0xc2 && u <= 0xdf) {
-            if (j + 1 >= len || (static_cast<unsigned char>(src[j + 1]) &
-                                 0xc0u) != 0x80u) [[unlikely]] {
+            if (j + 1 >= len || (static_cast<unsigned char>(src[j + 1]) & 0xc0u) != 0x80u)
+                [[unlikely]] {
               cur = saved;
               return false;
             }
@@ -1093,8 +1024,7 @@ struct FastEmitter {
       return 10;
     } else if constexpr (std::floating_point<U>) {
       return 18;
-    } else if constexpr (std::same_as<U, std::string> ||
-                         std::same_as<U, std::string_view>) {
+    } else if constexpr (std::same_as<U, std::string> || std::same_as<U, std::string_view>) {
       return 20;
     } else if constexpr (::hosq::detail::is_specialization_v<U, std::optional>) {
       return avg_storage_size<typename U::value_type>();
@@ -1112,19 +1042,16 @@ struct FastEmitter {
     using Tuple = decltype(::hosq::detail::as_tuple(std::declval<const T&>()));
     return []<std::size_t... I>(std::index_sequence<I...>) -> std::size_t {
       std::size_t sum = 2;
-      ((sum +=
-        std::remove_cvref_t<std::tuple_element_t<I, Tuple>>::key_literal.size() +
-        4 +
-        avg_storage_size<typename std::remove_cvref_t<
-            std::tuple_element_t<I, Tuple>>::value_type::storage_type>()),
+      ((sum += std::remove_cvref_t<std::tuple_element_t<I, Tuple>>::key_literal.size() + 4 +
+               avg_storage_size<typename std::remove_cvref_t<
+                   std::tuple_element_t<I, Tuple>>::value_type::storage_type>()),
        ...);
       return sum;
     }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
   }
 
   template <class T>
-  static HOSQ_ALWAYS_INLINE auto estimate_storage_size(const T& v) noexcept
-      -> std::size_t {
+  static HOSQ_ALWAYS_INLINE auto estimate_storage_size(const T& v) noexcept -> std::size_t {
     using U = std::remove_cvref_t<T>;
     if constexpr (std::same_as<U, std::nullptr_t> || std::same_as<U, bool>) {
       return 6;
@@ -1132,8 +1059,7 @@ struct FastEmitter {
       return 12;
     } else if constexpr (std::floating_point<U>) {
       return 20;
-    } else if constexpr (std::same_as<U, std::string> ||
-                         std::same_as<U, std::string_view>) {
+    } else if constexpr (std::same_as<U, std::string> || std::same_as<U, std::string_view>) {
       return v.size() + 3;
     } else if constexpr (::hosq::detail::is_specialization_v<U, std::optional>) {
       return v.has_value() ? estimate_storage_size(*v) : 0;
@@ -1141,10 +1067,8 @@ struct FastEmitter {
       using Item = typename U::value_type;
       // An average row underestimates arrays dominated by long strings.
       // Inspect only field sizes and cap the speculative allocation.
-      if constexpr (::hosq::detail::ObjectSchemaT<Item> &&
-                    requires { std::span<const Item>(v); }) {
-        if (::hosq::detail::record_encode::starts_with_long_text(
-                std::span<const Item>(v))) {
+      if constexpr (::hosq::detail::ObjectSchemaT<Item> && requires { std::span<const Item>(v); }) {
+        if (::hosq::detail::record_encode::starts_with_long_text(std::span<const Item>(v))) {
           std::size_t total = 2;
           for (const auto& item : v) {
             const auto n = estimate_object_size(item);
@@ -1165,8 +1089,7 @@ struct FastEmitter {
   }
 
   template <class T>
-  static HOSQ_ALWAYS_INLINE auto estimate_object_size(const T& obj) noexcept
-      -> std::size_t {
+  static HOSQ_ALWAYS_INLINE auto estimate_object_size(const T& obj) noexcept -> std::size_t {
     std::size_t sum = 2;
     std::apply(
         [&](const auto&... entry) -> void {
@@ -1189,8 +1112,7 @@ struct FastEmitter {
   }
 
   template <class Seq>
-  HOSQ_ALWAYS_INLINE auto emit_sequence(const Seq& v, std::size_t depth)
-      -> bool {
+  HOSQ_ALWAYS_INLINE auto emit_sequence(const Seq& v, std::size_t depth) -> bool {
     using T = typename Seq::value_type;
     if (depth >= MaxDepth) [[unlikely]]
       return false;
@@ -1200,8 +1122,7 @@ struct FastEmitter {
       *cur++ = '[';
       for (std::size_t i = 0; i < v.size(); ++i) {
         if (i != 0) *cur++ = ',';
-        cur = CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(
-            cur, v[i]);
+        cur = CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(cur, v[i]);
       }
       *cur++ = ']';
       buf.cur = cur;
@@ -1215,9 +1136,7 @@ struct FastEmitter {
         if (!std::isfinite(val)) [[unlikely]]
           return false;
         if (i != 0) *cur++ = ',';
-        cur =
-            ::hosq::detail::format_real(cur, cur + 32, static_cast<double>(val))
-                .ptr;
+        cur = ::hosq::detail::format_real(cur, cur + 32, static_cast<double>(val)).ptr;
       }
       *cur++ = ']';
       buf.cur = cur;
@@ -1258,19 +1177,15 @@ struct FastEmitter {
       return true;
     } else if constexpr (std::integral<U>) {
       buf.ensure(24);
-      buf.cur = CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(
-          buf.cur, v);
+      buf.cur = CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(buf.cur, v);
       return true;
     } else if constexpr (std::floating_point<U>) {
       if (!std::isfinite(v)) [[unlikely]]
         return false;
       buf.ensure(36);
-      buf.cur = ::hosq::detail::format_real(buf.cur, buf.cur + 32,
-                                            static_cast<double>(v))
-                    .ptr;
+      buf.cur = ::hosq::detail::format_real(buf.cur, buf.cur + 32, static_cast<double>(v)).ptr;
       return true;
-    } else if constexpr (std::same_as<U, std::string> ||
-                         std::same_as<U, std::string_view>) {
+    } else if constexpr (std::same_as<U, std::string> || std::same_as<U, std::string_view>) {
       return buf.write_string(v);
     } else if constexpr (::hosq::detail::is_specialization_v<U, std::optional>) {
       if (!v.has_value()) return false;
@@ -1309,12 +1224,11 @@ struct FastEmitter {
     return []<std::size_t... I>(std::index_sequence<I...>) -> bool {
       return ([]<std::size_t Idx>() -> bool {
         using Entry = std::remove_cvref_t<std::tuple_element_t<Idx, Tuple>>;
-        if constexpr (::hosq::detail::IsOmitAbsentField<Entry>::value)
-          return false;
+        if constexpr (::hosq::detail::IsOmitAbsentField<Entry>::value) return false;
         using S = typename Entry::value_type::storage_type;
-        return std::same_as<S, bool> || std::same_as<S, std::nullptr_t> ||
-               std::integral<S> || std::floating_point<S> ||
-               std::same_as<S, std::string> || std::same_as<S, std::string_view>;
+        return std::same_as<S, bool> || std::same_as<S, std::nullptr_t> || std::integral<S> ||
+               std::floating_point<S> || std::same_as<S, std::string> ||
+               std::same_as<S, std::string_view>;
       }.template operator()<I>() && ...);
     }(std::make_index_sequence<std::tuple_size_v<Tuple>>{});
   }
@@ -1334,8 +1248,7 @@ struct FastEmitter {
            vbound = 24;
          else if constexpr (std::floating_point<S>)
            vbound = 36;
-         else if constexpr (std::same_as<S, std::string> ||
-                            std::same_as<S, std::string_view>)
+         else if constexpr (std::same_as<S, std::string> || std::same_as<S, std::string_view>)
            vbound = 2;
          return Entry::key_literal.size() + 4 + vbound;
        }.template operator()<I>()),
@@ -1355,10 +1268,8 @@ struct FastEmitter {
       std::apply(
           [&](const auto&... entry) -> void {
             (([&]() -> void {
-               using S = typename std::remove_cvref_t<
-                   decltype(entry)>::value_type::storage_type;
-               if constexpr (std::same_as<S, std::string> ||
-                             std::same_as<S, std::string_view>) {
+               using S = typename std::remove_cvref_t<decltype(entry)>::value_type::storage_type;
+               if constexpr (std::same_as<S, std::string> || std::same_as<S, std::string_view>) {
                  str_bytes += (*entry).size() + 68;
                }
              }()),
@@ -1398,15 +1309,12 @@ struct FastEmitter {
             }
             return true;
           } else if constexpr (std::integral<S>) {
-            cur = CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(
-                cur, v);
+            cur = CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(cur, v);
             return true;
           } else if constexpr (std::floating_point<S>) {
             if (!std::isfinite(v)) [[unlikely]]
               return false;
-            cur = ::hosq::detail::format_real(cur, cur + 32,
-                                              static_cast<double>(v))
-                      .ptr;
+            cur = ::hosq::detail::format_real(cur, cur + 32, static_cast<double>(v)).ptr;
             return true;
           } else {
             buf.cur = cur;
@@ -1457,11 +1365,9 @@ struct FastEmitter {
         else
           return false;
       };
-      const bool ok = std::apply(
-          [&](const auto&... entry) -> bool {
-            return (emit_member(entry) && ...);
-          },
-          ::hosq::detail::as_tuple(obj));
+      const bool ok =
+          std::apply([&](const auto&... entry) -> bool { return (emit_member(entry) && ...); },
+                     ::hosq::detail::as_tuple(obj));
       if (!ok) return false;
       buf.ensure(1);
       *buf.cur++ = '}';
@@ -1474,8 +1380,7 @@ struct FastEmitter {
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <class T>
-inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_encode_document(
-    const T& value) -> bool {
+inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_encode_document(const T& value) -> bool {
   // Let single-field flat record-array documents (e.g., HosqDoc) use the
   // specialized write_records fast path.
   constexpr bool is_single_record_array = []() consteval -> bool {
@@ -1488,36 +1393,29 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_encode_document(
       } else {
         using Entry = std::remove_cvref_t<std::tuple_element_t<0, Tuple>>;
         using Storage = typename Entry::value_type::storage_type;
-        if constexpr (::hosq::detail::is_specialization_v<Storage,
-                                                          std::vector>) {
-          return compact_detail::is_record<
-              CompactWriter<MaxDepth, Jit, CheckUtf8>,
-              typename Storage::value_type>();
+        if constexpr (::hosq::detail::is_specialization_v<Storage, std::vector>) {
+          return compact_detail::is_record<CompactWriter<MaxDepth, Jit, CheckUtf8>,
+                                           typename Storage::value_type>();
         }
         return false;
       }
     }
   }();
   if constexpr (is_single_record_array ||
-                !compact_detail::NativeAdapter<
-                    CompactWriter<MaxDepth, Jit, CheckUtf8>> ||
+                !compact_detail::NativeAdapter<CompactWriter<MaxDepth, Jit, CheckUtf8>> ||
                 !fast_doc_detail::DirectObject::accepts<T>()) {
     return false;
   } else {
-    if (!output_.empty() || error_.has_error() || finished_ || pending_.active ||
-        depth_ != 0 || root_written_) [[unlikely]]
+    if (!output_.empty() || error_.has_error() || finished_ || pending_.active || depth_ != 0 ||
+        root_written_) [[unlikely]]
       return false;
 
     const std::size_t est =
-        fast_doc_detail::FastEmitter<MaxDepth, Jit,
-                                     CheckUtf8>::estimate_object_size(value) +
-        64;
+        fast_doc_detail::FastEmitter<MaxDepth, Jit, CheckUtf8>::estimate_object_size(value) + 64;
     const std::size_t initial = std::max<std::size_t>(output_.capacity(), est);
     fast_doc_detail::resize_output(output_, initial);
     fast_doc_detail::FastEmitter<MaxDepth, Jit, CheckUtf8> emitter{
-        .buf = {.out = &output_,
-                .cur = output_.data(),
-                .end = output_.data() + output_.size()}};
+        .buf = {.out = &output_, .cur = output_.data(), .end = output_.data() + output_.size()}};
     if (!emitter.emit_object(value, 0)) [[unlikely]] {
       output_.clear();
       return false;
@@ -1530,10 +1428,8 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_encode_document(
 }
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
-    -> bool {
-  if (dom.empty() || error_.has_error() || finished_ || pending_.active)
-      [[unlikely]] {
+inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom) -> bool {
+  if (dom.empty() || error_.has_error() || finished_ || pending_.active) [[unlikely]] {
     return ::hosq::detail::encode_dom_node(dom, *this);
   }
   if (depth_ == 0) {
@@ -1545,8 +1441,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
 
   const auto nodes = ::hosq::detail::DomInternalAccess::nodes(dom);
   const auto arena = ::hosq::detail::DomInternalAccess::arena(dom);
-  if (!arena.empty() &&
-      !std::less<const char*>{}(arena.data(), output_.data()) &&
+  if (!arena.empty() && !std::less<const char*>{}(arena.data(), output_.data()) &&
       !std::less<const char*>{}(output_.data() + output_.size(), arena.data())) {
     return ::hosq::detail::encode_dom_node(dom, *this);
   }
@@ -1572,9 +1467,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
     char* cur;
     char* end;
 
-    [[gnu::noinline]] void grow(std::size_t need) {
-      fast_doc_detail::grow_output(*this, need);
-    }
+    [[gnu::noinline]] void grow(std::size_t need) { fast_doc_detail::grow_output(*this, need); }
 
     HOSQ_ALWAYS_INLINE void ensure(std::size_t n) {
       if (std::cmp_less(end - cur, n)) [[unlikely]]
@@ -1584,8 +1477,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
 #if defined(__APPLE__) && defined(__aarch64__)
     // Reverse the order of full blocks to reduce sensitivity to the relative
     // placement of long plain strings and the output on Apple Silicon.
-    [[gnu::noinline]] static void copy_long_plain(char* dst, const char* src,
-                                                  std::size_t size) {
+    [[gnu::noinline]] static void copy_long_plain(char* dst, const char* src, std::size_t size) {
       while (size >= 128) {
         size -= 128;
         std::memcpy(dst + size, src + size, 128);
@@ -1598,10 +1490,8 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
       ensure(static_cast<std::size_t>(s_end - p) * 6 + 68);
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
       const auto check16 = [](uint8x16_t v) noexcept -> uint8x16_t {
-        return vorrq_u8(vorrq_u8(vcltq_u8(v, vdupq_n_u8(0x20)),
-                                 vceqq_u8(v, vdupq_n_u8('"'))),
-                        vorrq_u8(vceqq_u8(v, vdupq_n_u8('\\')),
-                                 vceqq_u8(v, vdupq_n_u8(0x7f))));
+        return vorrq_u8(vorrq_u8(vcltq_u8(v, vdupq_n_u8(0x20)), vceqq_u8(v, vdupq_n_u8('"'))),
+                        vorrq_u8(vceqq_u8(v, vdupq_n_u8('\\')), vceqq_u8(v, vdupq_n_u8(0x7f))));
       };
       {
         const auto c = static_cast<unsigned char>(*p++);
@@ -1617,8 +1507,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
       while (s_end - p >= 16) {
         const auto v = vld1q_u8(::hosq::detail::byte_data(p));
         const auto narrow = vshrn_n_u16(vreinterpretq_u16_u8(check16(v)), 4);
-        auto mask = vget_lane_u64(vreinterpret_u64_u8(narrow), 0) &
-                    0x1111111111111111ULL;
+        auto mask = vget_lane_u64(vreinterpret_u64_u8(narrow), 0) & 0x1111111111111111ULL;
         vst1q_u8(::hosq::detail::byte_data(cur), v);
         std::size_t prev = 0;
         while (mask) {
@@ -1641,8 +1530,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
             // full store even when there are no lanes left.
             static constexpr uint8x16_t lanes = {0, 1, 2,  3,  4,  5,  6,  7,
                                                  8, 9, 10, 11, 12, 13, 14, 15};
-            const auto indices =
-                vaddq_u8(lanes, vdupq_n_u8(static_cast<std::uint8_t>(prev)));
+            const auto indices = vaddq_u8(lanes, vdupq_n_u8(static_cast<std::uint8_t>(prev)));
             vst1q_u8(::hosq::detail::byte_data(cur), vqtbl1q_u8(v, indices));
           }
           mask &= mask - 1;
@@ -1690,10 +1578,8 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
       }
 #if defined(__aarch64__) && defined(__ARM_NEON) && defined(__AARCH64EL__)
       const auto check16 = [](uint8x16_t v) noexcept -> uint8x16_t {
-        return vorrq_u8(vorrq_u8(vcltq_u8(v, vdupq_n_u8(0x20)),
-                                 vceqq_u8(v, vdupq_n_u8('"'))),
-                        vorrq_u8(vceqq_u8(v, vdupq_n_u8('\\')),
-                                 vceqq_u8(v, vdupq_n_u8(0x7f))));
+        return vorrq_u8(vorrq_u8(vcltq_u8(v, vdupq_n_u8(0x20)), vceqq_u8(v, vdupq_n_u8('"'))),
+                        vorrq_u8(vceqq_u8(v, vdupq_n_u8('\\')), vceqq_u8(v, vdupq_n_u8(0x7f))));
       };
       while (s_end - p >= 64) {
         const auto* sp = ::hosq::detail::byte_data(p);
@@ -1750,11 +1636,9 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
 #elif defined(__SSE2__)
       while (s_end - p >= 16) {
         std::memcpy(cur, p, 16);
-        const auto flags =
-            ::hosq::detail::string_codec::scan_plain_utf8_block(p);
+        const auto flags = ::hosq::detail::string_codec::scan_plain_utf8_block(p);
         if (flags != 0) [[unlikely]] {
-          const auto pos =
-              ::hosq::detail::string_codec::first_special_byte(flags);
+          const auto pos = ::hosq::detail::string_codec::first_special_byte(flags);
           p += pos;
           cur += pos;
           write_escaped_tail(p, s_end);
@@ -1779,8 +1663,8 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
 
   // The arena already includes the wire punctuation on a fresh parse.
   // Allow for quotes and separators on edited or compacted documents.
-  const std::size_t initial = std::max(
-      start + arena.size() + nodes.size() * 3 + 128, output_.capacity());
+  const std::size_t initial =
+      std::max(start + arena.size() + nodes.size() * 3 + 128, output_.capacity());
   fast_doc_detail::resize_output(output_, initial);
   DomBuf buf{&output_, output_.data() + start, output_.data() + output_.size()};
 
@@ -1791,22 +1675,18 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
 
   const auto* const nodes_ptr = nodes.data();
   const char* const arena_ptr = arena.data();
-  const auto immutable_size =
-      ::hosq::detail::DomInternalAccess::immutable_arena_size(dom);
+  const auto immutable_size = ::hosq::detail::DomInternalAccess::immutable_arena_size(dom);
 
   // Only exact six-place decimal magnitudes below 4294 carry this hint.
-  auto write_fixed = [](char* dst, double value)
-                         HOSQ_ALWAYS_INLINE_ATTR -> char* {
+  auto write_fixed = [](char* dst, double value) HOSQ_ALWAYS_INLINE_ATTR -> char* {
     if (std::signbit(value)) *dst++ = '-';
     const auto magnitude = std::abs(value);
     const auto whole = static_cast<unsigned>(magnitude);
-    const auto part = static_cast<unsigned>(std::round(magnitude * 1000000.0)) -
-                      whole * 1000000u;
+    const auto part = static_cast<unsigned>(std::round(magnitude * 1000000.0)) - whole * 1000000u;
     return ::hosq::detail::real_format::write_decimal_parts(dst, whole, part);
   };
 
-  auto write_array_integer = [](char* dst, std::int64_t value)
-                                 HOSQ_ALWAYS_INLINE_ATTR -> char* {
+  auto write_array_integer = [](char* dst, std::int64_t value) HOSQ_ALWAYS_INLINE_ATTR -> char* {
     namespace decimal = ::hosq::detail::decimal_integer;
     const bool negative = value < 0;
     const auto bits = static_cast<std::uint64_t>(value);
@@ -1961,12 +1841,10 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
             // 10^10 / 2^10 = 5^10.
             const auto digits = fraction * 9765625ULL;
             const auto hi = static_cast<unsigned>(digits / 100000000);
-            std::memcpy(cur,
-                        ::hosq::detail::decimal_digit_pairs.data() +
-                            static_cast<std::size_t>(hi) * 2,
-                        2);
-            cur = decimal::u64_len_8(
-                cur + 2, static_cast<std::uint32_t>(digits % 100000000));
+            std::memcpy(
+                cur, ::hosq::detail::decimal_digit_pairs.data() + static_cast<std::size_t>(hi) * 2,
+                2);
+            cur = decimal::u64_len_8(cur + 2, static_cast<std::uint32_t>(digits % 100000000));
             cur -= std::countr_zero(fraction);
             return true;
           }
@@ -1975,8 +1853,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
         return true;
       }
       case DomKind::Bool:
-        cur =
-            val.aux ? std::copy_n("true", 4, cur) : std::copy_n("false", 5, cur);
+        cur = val.aux ? std::copy_n("true", 4, cur) : std::copy_n("false", 5, cur);
         return true;
       case DomKind::Null:
         cur = std::copy_n("null", 4, cur);
@@ -2009,38 +1886,33 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
         // Reserve once for a homogeneous array before writing its elements.
         if (first && pos != ::hosq::detail::kDomNullIdx) {
           const auto first_kind = nodes_ptr[pos].kind;
-          const bool short_codes =
-              first_kind == DomKind::String && nodes_ptr[pos].count == 4;
+          const bool short_codes = first_kind == DomKind::String && nodes_ptr[pos].count == 4;
           // In a run of adjacent four-byte strings, each output slot is
           // seven bytes including the comma. Leave the final element and
           // any nonmatching suffix to the ordinary loop below.
-          if constexpr (std::endian::native == std::endian::little &&
-                        sizeof(std::size_t) >= 8) {
-            if (short_codes && ctn_count >= 3 &&
-                ctn_count <= nodes.size() - pos && immutable_size >= 4) {
+          if constexpr (std::endian::native == std::endian::little && sizeof(std::size_t) >= 8) {
+            if (short_codes && ctn_count >= 3 && ctn_count <= nodes.size() - pos &&
+                immutable_size >= 4) {
               const auto last = pos + ctn_count - 1;
               ensure_local(static_cast<std::size_t>(ctn_count) * 7);
               // Comparing the first eight bytes checks the kind, the plain
               // string hint, zero high offset bits and the sibling link.
               using Node = ::hosq::detail::DomNode;
-              static_assert(offsetof(Node, kind) == 0 &&
-                            offsetof(Node, aux) == 1 &&
-                            offsetof(Node, extra) == 2 &&
-                            offsetof(Node, next_sibling) == 4);
+              static_assert(offsetof(Node, kind) == 0 && offsetof(Node, aux) == 1 &&
+                            offsetof(Node, extra) == 2 && offsetof(Node, next_sibling) == 4);
               constexpr auto tag = static_cast<unsigned>(DomKind::String) |
                                    (::hosq::detail::kDomPlainJsonString << 8);
               while (pos < last) {
                 const auto& node = nodes_ptr[pos];
                 std::uint64_t header{};
                 std::memcpy(&header, &node, 8);
-                if (header != (tag | (std::uint64_t{pos + 1} << 32)) ||
-                    node.count != 4 || node.index > immutable_size - 4)
+                if (header != (tag | (std::uint64_t{pos + 1} << 32)) || node.count != 4 ||
+                    node.index > immutable_size - 4)
                   break;
                 std::uint32_t word{};
                 std::memcpy(&word, arena_ptr + node.index, 4);
                 // The eighth byte is overwritten by the following element.
-                const auto packed =
-                    (std::uint64_t{word} << 8) | 0x002c220000000022ULL;
+                const auto packed = (std::uint64_t{word} << 8) | 0x002c220000000022ULL;
                 std::memcpy(cur, &packed, 8);
                 cur += 7;
                 ++pos;
@@ -2048,17 +1920,15 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
             }
           }
 #if defined(HOSQ_JSON_DOM_NATIVE_KEYS) && defined(__aarch64__)
-          if (first_kind == DomKind::String && !short_codes && ctn_count >= 16 &&
-              Jit && (ctn_count >= 1024 || nodes.size() >= 8192) &&
-              ctn_count <= nodes.size() - pos &&
+          if (first_kind == DomKind::String && !short_codes && ctn_count >= 16 && Jit &&
+              (ctn_count >= 1024 || nodes.size() >= 8192) && ctn_count <= nodes.size() - pos &&
               nodes_ptr[pos].aux == ::hosq::detail::kDomPlainJsonString &&
               nodes_ptr[pos].count <= 8) {
             using Node = ::hosq::detail::DomNode;
-            static_assert(
-                sizeof(Node) == 16 && offsetof(Node, kind) == 0 &&
-                offsetof(Node, aux) == 1 && offsetof(Node, extra) == 2 &&
-                offsetof(Node, next_sibling) == 4 &&
-                offsetof(Node, count) == 8 && offsetof(Node, index) == 12);
+            static_assert(sizeof(Node) == 16 && offsetof(Node, kind) == 0 &&
+                          offsetof(Node, aux) == 1 && offsetof(Node, extra) == 2 &&
+                          offsetof(Node, next_sibling) == 4 && offsetof(Node, count) == 8 &&
+                          offsetof(Node, index) == 12);
             // Only advance on success. A miss overwrites the speculative
             // prefix through the ordinary loop, including non-adjacent nodes.
             const auto width = nodes_ptr[pos].count;
@@ -2066,9 +1936,8 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
                                 (::hosq::detail::kDomPlainJsonString << 8) |
                                 (std::uint64_t{pos + 1} << 32);
             ensure_local(static_cast<std::size_t>(ctn_count) * (width + 3) + 8);
-            if (auto* next = array_writer.write(cur, nodes_ptr + pos, arena_ptr,
-                                                immutable_size, header, width,
-                                                ctn_count - 1)) {
+            if (auto* next = array_writer.write(cur, nodes_ptr + pos, arena_ptr, immutable_size,
+                                                header, width, ctn_count - 1)) {
               cur = next;
               pos += ctn_count - 1;
             }
@@ -2081,10 +1950,8 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
             if (ctn_count > 8 && ctn_count < ::hosq::detail::kDomNullIdx - pos) {
               const auto* node = nodes_ptr + pos;
               for (std::uint32_t next = pos + 1;
-                   node->kind == DomKind::Int64 && node->next_sibling == next;
-                   ++node, ++next) {
-                cur = write_array_integer(
-                    cur, std::bit_cast<std::int64_t>(node->bits()));
+                   node->kind == DomKind::Int64 && node->next_sibling == next; ++node, ++next) {
+                cur = write_array_integer(cur, std::bit_cast<std::int64_t>(node->bits()));
                 *cur++ = ',';
               }
               pos = static_cast<std::uint32_t>(node - nodes_ptr);
@@ -2095,8 +1962,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
                 // The preceding element has already emitted the comma.
                 break;
               }
-              cur = write_array_integer(cur,
-                                        std::bit_cast<std::int64_t>(n.bits()));
+              cur = write_array_integer(cur, std::bit_cast<std::int64_t>(n.bits()));
               pos = n.next_sibling;
               if (pos == ::hosq::detail::kDomNullIdx) [[unlikely]]
                 break;
@@ -2122,8 +1988,7 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom)
                 if (std::trunc(d) == d) {
                   cur = ::hosq::detail::format_real(cur, cur + 32, d).ptr;
                 } else if (auto* next =
-                               ::hosq::detail::real_format::try_write_fraction(
-                                   cur, cur + 32, d)) {
+                               ::hosq::detail::real_format::try_write_fraction(cur, cur + 32, d)) {
                   cur = next;
                 } else {
                   cur = std::to_chars(cur, cur + 32, d).ptr;
@@ -2236,9 +2101,8 @@ namespace hosq {
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <class Row>
-auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::
-    contains_output(const json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer,
-                    std::span<const Row> rows) -> bool {
+auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::contains_output(
+    const json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer, std::span<const Row> rows) -> bool {
   return detail::record_encode::rows_contain_output(writer.output_, rows);
 }
 
@@ -2252,23 +2116,21 @@ void WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::write_records(
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <json::compact_detail::CompactNumber T>
 auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::write_numbers(
-    json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer,
-    std::span<const T> values) -> void {
+    json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer, std::span<const T> values) -> void {
   writer.write_numbers(values);
 }
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-template <StringLiteral Name,
-          std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
-auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::write_key(
-    W& writer) -> bool {
+template <StringLiteral Name, std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
+auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::write_key(W& writer) -> bool {
   return writer.template write_named_key<Name>();
 }
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
-auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::write_string(
-    W& writer, std::string_view text) -> bool {
+auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::write_string(W& writer,
+                                                                               std::string_view text)
+    -> bool {
   return writer.write_semantic_string(text);
 }
 
@@ -2281,17 +2143,16 @@ auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::write_literal(
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
-auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::
-    try_write_string_mapping(W& writer,
-                             const MappingValue<std::string, std::string>& value)
-        -> bool {
+auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::try_write_string_mapping(
+    W& writer, const MappingValue<std::string, std::string>& value) -> bool {
   return writer.try_write_string_mapping(value);
 }
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W, class T>
-auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::
-    try_encode_document(W& writer, const T& value) -> bool {
+auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::try_encode_document(W& writer,
+                                                                                      const T& value)
+    -> bool {
   return writer.try_encode_document(value);
 }
 
@@ -2299,8 +2160,7 @@ namespace ext {
 
 template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
 auto EncodeDom<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::operator()(
-    DomView dom, json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer) const
-    -> bool {
+    DomView dom, json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer) const -> bool {
   return writer.write_dom(dom);
 }
 
