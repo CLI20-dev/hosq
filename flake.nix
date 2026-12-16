@@ -103,6 +103,52 @@
             ps.pymongo
             ps.pyyaml
           ]);
+          runCheck =
+            name:
+            pkgs.runCommand "hosq-${name}" {
+              nativeBuildInputs = [
+                llvm.libcxxClang
+                conformancePython
+              ];
+              src = ./.;
+            };
+          probe = runCheck "conformance-probe" ''
+            clang++ -std=c++20 -O1 -I"$src/include" "$src/conformance/probe.cpp" -o "$out"
+          '';
+          corpora = {
+            json = ''
+              clang++ -std=c++20 -O2 -I"$src/include" "$src/tests/json_corpus/probe.cpp" -o json_probe
+              python3 "$src/tests/json_corpus/check.py" ./json_probe ${jsonCorpus}/test_parsing
+            '';
+            toml = ''
+              clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/toml_conformance.cpp" -o toml_conformance
+              python3 "$src/tests/support/check_toml_conformance.py" ./toml_conformance ${tomlCorpus}
+            '';
+            msgpack = ''python3 "$src/conformance/check_msgpack.py" ${probe} ${msgpackCorpus}'';
+            bson = ''python3 "$src/conformance/check_bson.py" ./runner ${probe} ${bsonCorpus}'';
+            cbor = ''python3 "$src/conformance/check_cbor.py" ${probe} ${cborCorpus}'';
+            flexbuffers = ''python3 "$src/conformance/check_flexbuffers.py" ${probe} ${pkgs.flatbuffers.src}'';
+            yaml = ''python3 "$src/conformance/check_yaml.py" ${probe} ${yamlCorpus}'';
+          };
+          conformanceChecks =
+            pkgs.lib.mapAttrs' (
+              fmt: corpus:
+              pkgs.lib.nameValuePair "conformance-${fmt}" (
+                runCheck "conformance-${fmt}" ''
+                  clang++ -std=c++20 -O0 -I"$src/include" '-DHOSQ_MATRIX_FORMAT="${fmt}"' "$src/conformance/matrix/matrix_runner.cpp" -o runner
+                  ${corpus}
+                  python3 "$src/conformance/check_matrix.py" ./runner --format ${fmt}
+                  touch "$out"
+                ''
+              )
+            ) corpora
+            // {
+              writer-interop = runCheck "writer-interop" ''
+                clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/writer_interop.cpp" -o writer_interop
+                python3 "$src/tests/support/check_writer_interop.py" ./writer_interop
+                touch "$out"
+              '';
+            };
           formatter = pkgs.writeShellApplication {
             name = "hosq-fmt";
             runtimeInputs = [
@@ -160,39 +206,11 @@
             );
           };
 
-          checks.format-conformance =
-            pkgs.runCommand "hosq-format-conformance"
-              (
-                corpusEnvironment
-                // {
-                  nativeBuildInputs = [
-                    llvm.libcxxClang
-                    clangTools
-                    conformancePython
-                  ];
-                  src = ./.;
-                }
-              )
-              ''
-                clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/toml_conformance.cpp" -o toml_conformance
-                clang++ -std=c++20 -O1 -I"$src/include" "$src/tests/support/writer_interop.cpp" -o writer_interop
-                clang++ -std=c++20 -O1 -I"$src/include" "$src/conformance/probe.cpp" -o hosq_probe
-                mkdir matrix-runners
-                for fmt in json toml msgpack bson cbor flexbuffers yaml; do
-                  clang++ -std=c++20 -O0 -I"$src/include" "-DHOSQ_MATRIX_FORMAT=\"$fmt\"" "$src/conformance/matrix/matrix_runner.cpp" -o "matrix-runners/$fmt"
-                done
-                clang++ -std=c++20 -O2 -I"$src/include" "$src/tests/json_corpus/probe.cpp" -o json_probe
-                python3 "$src/tests/json_corpus/check.py" ./json_probe ${jsonCorpus}/test_parsing
-                python3 "$src/conformance/check_msgpack.py" ./hosq_probe ${msgpackCorpus}
-                python3 "$src/conformance/check_bson.py" matrix-runners/bson ./hosq_probe ${bsonCorpus}
-                python3 "$src/tests/support/check_toml_conformance.py" ./toml_conformance ${tomlCorpus}
-                python3 "$src/tests/support/check_writer_interop.py" ./writer_interop
-                python3 "$src/conformance/check_cbor.py" ./hosq_probe ${cborCorpus}
-                python3 "$src/conformance/check_flexbuffers.py" ./hosq_probe ${pkgs.flatbuffers.src}
-                python3 "$src/conformance/check_yaml.py" ./hosq_probe ${yamlCorpus}
-                python3 "$src/conformance/check_matrix.py" matrix-runners
-                touch "$out"
-              '';
+          checks = conformanceChecks // {
+            format-conformance = pkgs.runCommand "hosq-format-conformance" {
+              checks = builtins.attrValues conformanceChecks;
+            } "touch $out";
+          };
 
           apps.generate-cases = {
             type = "app";
