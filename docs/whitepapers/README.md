@@ -3,7 +3,7 @@
 1. [Higher-order schema queries in C++20](schema.pdf) · [Typst](schema.typ) · [Worked example](example.cc) · [Context overloads](context.cc)
 2. [JSON DOM construction on bounded input](dom.pdf) · [Typst](dom.typ) · [Block measurements](current.csv)
 
-Report 01 uses the single-owner Document API. The array example deliberately exercises the internal `decode::detail::collect` step for candidate matching. Report 02 describes the local December 13, 2026 working tree based on `ff596b3dcbe21d1cb81d7108618b54c9535f3049`, including uncommitted header and benchmark changes. The commit alone does not identify the measured sources. Use `inputs.sha256` to check them. The first report revisits the example in [the earlier draft](https://github.com/CLI20-dev/hosq/blob/5a6d901/docs/whitepaper.typ) using the current variant API.
+Report 01 uses the single-owner Document API. The array example deliberately exercises the internal `decode::detail::collect` step for candidate matching. Report 02 describes the local December 13, 2026 working tree based on `ff596b3dcbe21d1cb81d7108618b54c9535f3049`, including uncommitted header and benchmark changes. The commit alone does not identify the measured sources. Use `inputs.sha256` to check them. The first report revisits the example in [the earlier draft](https://github.com/gen740/hosq/blob/5a6d901/docs/whitepaper.typ) using the current variant API.
 
 ## Read or build
 

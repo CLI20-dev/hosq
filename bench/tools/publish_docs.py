@@ -24,7 +24,7 @@ from report import (DOM_PEERS, DOM_TRUSTED, JSON_DOCUMENTS, REFERENCES, UNITS,
 BENCH = Path(__file__).resolve().parents[1]
 INPUTS = Path(os.environ.get("HOSQ_BENCH_READ_DIR", BENCH.parent / "build/bench/read"))
 SITE = BENCH.parent / "docs" / "benchmarks"
-REPO = "https://github.com/CLI20-dev/hosq"
+REPO = "https://github.com/gen740/hosq"
 SCHEMAS = {
     "service-config": "A small service configuration with a listener, retry policy and two origins.",
     "station-window": "Three columns of 2,048 measurements share a station identifier and a sampling interval.",

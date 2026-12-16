@@ -252,9 +252,9 @@ HOSQ derives storage and invocation requirements from the operations that define
 These dependencies define observable requirements for specialization. Equality of the decoded vectors does not imply equality of alternative indices. Equality of the stored strings does not imply the same sequence of callback invocations. The ordinary pipeline supplies the reference behavior for both comparisons.
 
 == Implementation and reproducibility
-The C++20 examples and build commands accompany this paper in #link("https://github.com/CLI20-dev/hosq")[HOSQ] under `docs/whitepapers/`. The analysis in Section 5 follows `detail/pipeline_analysis.hh`, `context.hh` and `element.hh` under `include/hosq/`. Sections 6 and 7 follow `pipeline/variant.hh` and `supports_scalar_fast_path` in `format/json/reader.hh`. The tests in `tests/test_execution_paths.cc` verify specialization selection.
+The C++20 examples and build commands accompany this paper in #link("https://github.com/gen740/hosq")[HOSQ] under `docs/whitepapers/`. The analysis in Section 5 follows `detail/pipeline_analysis.hh`, `context.hh` and `element.hh` under `include/hosq/`. Sections 6 and 7 follow `pipeline/variant.hh` and `supports_scalar_fast_path` in `format/json/reader.hh`. The tests in `tests/test_execution_paths.cc` verify specialization selection.
 
-#small[This report revisits gen740’s #link("https://github.com/CLI20-dev/hosq/blob/5a6d901/docs/whitepaper.typ")[earlier paper] using the December 14 working tree. The design principles are maintained in `docs/design-principles.md`.]
+#small[This report revisits gen740’s #link("https://github.com/gen740/hosq/blob/5a6d901/docs/whitepaper.typ")[earlier paper] using the December 14 working tree. The design principles are maintained in `docs/design-principles.md`.]
 
 
 ]
