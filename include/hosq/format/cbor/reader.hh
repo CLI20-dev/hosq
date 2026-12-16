@@ -1262,7 +1262,7 @@ EntryInput<cbor::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::try
       if (*p == 0xd8 && end - p >= 3 && p[1] == cbor::detail::array_tag<T>() && (p[2] >> 5) == 2) {
         cur = p + 3;
         if (!cbor::detail::read_arg(cur, end, p[2] & 31u, len) || len % sizeof(T) ||
-            std::cmp_greater(len, end - cur) || len > 1024 * 1024)
+            std::cmp_greater(len, end - cur) || len > 1'048'576u)
           return false;
         const auto count = static_cast<std::size_t>(len / sizeof(T));
         T* out = count ? storage->slots<T>(count) : nullptr;

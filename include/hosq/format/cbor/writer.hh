@@ -15,6 +15,7 @@
 #include "hosq/detail/binary_map_text.hh"
 #include "hosq/detail/binary_record_writer.hh"
 #include "hosq/detail/buffered_binary_writer.hh"
+#include "hosq/detail/byte_data.hh"
 #include "hosq/detail/direct_object.hh"
 #include "hosq/detail/semantic_record_writer.hh"
 #include "hosq/detail/type_traits.hh"
@@ -488,12 +489,12 @@ template <class T>
 auto Writer<Config, MaxOutput>::write_typed_array(std::span<const T> values) -> bool {
   if (!this->ready() || !check_string_size(values.size_bytes()) || !before_value()) return false;
   if (depth_ >= MaxDepth) return fail_flushed(ErrorCode::depth_limit_exceeded, "CBOR writer depth");
-  const auto emit = [&](std::string_view bytes) {
+  const auto emit = [&](std::string_view bytes) -> bool {
     return write_head(6, detail::array_tag<T>()) && write_head(2, bytes.size()) &&
            (bytes.empty() || put_bytes(bytes.data(), bytes.size())) && after_value();
   };
   if (values.empty()) return emit({});
-  const std::string_view bytes(reinterpret_cast<const char*>(values.data()), values.size_bytes());
+  const std::string_view bytes(::hosq::detail::char_data(values.data()), values.size_bytes());
   if (this->aliases_output(bytes)) return emit(std::string(bytes));
   return emit(bytes);
 }
