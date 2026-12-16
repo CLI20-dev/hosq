@@ -24,27 +24,26 @@
         { pkgs, ... }:
         let
           version = builtins.replaceStrings [ "\n" ] [ "" ] (builtins.readFile ./VERSION);
-          clangTools = pkgs.clang-tools.override { enableLibcxx = true; };
-          # Use the released lint tools independently of the compiler used for benchmarks.
-          lintTools =
-            inputs.nixpkgs-tidy.legacyPackages.${pkgs.stdenv.hostPlatform.system}.llvmPackages_23.clang-tools;
+          toolchain = inputs.nixpkgs-tidy.legacyPackages.${pkgs.stdenv.hostPlatform.system};
+          llvm = toolchain.llvmPackages_23;
+          clangTools = llvm.clang-tools.override { enableLibcxx = true; };
           clangTidy = pkgs.linkFarm "hosq-clang-tidy" (
             map
               (name: {
                 name = "bin/${name}";
                 # Read standard-library includes from the compilation database.
                 # The clang-tidy wrapper also injects its own C++ library on Linux.
-                path = "${lintTools}/bin/${name}${pkgs.lib.optionalString (name == "clang-tidy") "-unwrapped"}";
+                path = "${clangTools}/bin/${name}${pkgs.lib.optionalString (name == "clang-tidy") "-unwrapped"}";
               })
               [
                 "clang-tidy"
                 "run-clang-tidy"
               ]
           );
-          gtest = pkgs.gtest.override { stdenv = pkgs.libcxxStdenv; };
+          gtest = toolchain.gtest.override { stdenv = llvm.libcxxStdenv; };
           developmentTools = [
             clangTidy
-            pkgs.llvmPackages.libcxxClang
+            llvm.libcxxClang
             clangTools
             pkgs.cmake
             pkgs.ninja
@@ -142,7 +141,7 @@
             ci = default;
             bench = pkgs.mkShellNoCC {
               packages = [
-                pkgs.llvmPackages.libcxxClang
+                llvm.libcxxClang
                 pkgs.cmake
                 pkgs.ninja
                 pkgs.gnumake
@@ -167,7 +166,7 @@
                 corpusEnvironment
                 // {
                   nativeBuildInputs = [
-                    pkgs.llvmPackages.libcxxClang
+                    llvm.libcxxClang
                     clangTools
                     conformancePython
                   ];
@@ -220,7 +219,7 @@
                 # clangd reads CMake's commands without executing the Nix compiler wrapper.
                 includes = [
                   "${gtest.dev}/include"
-                  "${pkgs.llvmPackages.libcxx.dev}/include/c++/v1"
+                  "${llvm.libcxx.dev}/include/c++/v1"
                 ]
                 ++ pkgs.lib.optional pkgs.stdenv.isDarwin "${pkgs.apple-sdk.sdkroot}/usr/include"
                 ++ [ "${pkgs.lib.getDev pkgs.stdenv.cc.libc}/include" ];
@@ -244,7 +243,7 @@
             src = ./.;
             nativeBuildInputs = [
               clangTidy
-              pkgs.llvmPackages.libcxxClang
+              llvm.libcxxClang
               clangTools
               pkgs.cmake
               pkgs.ninja

@@ -38,6 +38,7 @@ jobs:
         run: |
           nix develop .#ci --command bash -euo pipefail -c '
             cmake -S . -B build/test -G Ninja \
+              -DCMAKE_UNITY_BUILD=ON \
               -DCMAKE_BUILD_TYPE=Debug \
               -DCMAKE_CXX_FLAGS_DEBUG="-O1 -g1" \
               -DCXX_HOSQ_ENABLE_TEST=ON \
