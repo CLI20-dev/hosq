@@ -88,12 +88,22 @@ def render(name, **values):
     return Template(html.removesuffix("\n")).substitute(REPO=REPO, **values)
 
 
-def page(title, body, outline, *, detail=False):
+def page(body, outline, *, linux, case=None, op=None):
+    platform = "x86-64 Linux" if linux else "ARM64 macOS"
+    url = "https://gen740.github.io/hosq/benchmarks/" + ("x86-64/" if linux else "")
+    if case:
+        url += f"{case}-{op}.html"
+        title = f"{case} {op} benchmark on {platform} | HOSQ"
+        description = f"Compare C++ {op} times for {case} on {platform}. {CASES[case]}"
+    else:
+        title = f"C++ serialization benchmarks on {platform} | HOSQ"
+        description = (f"Compare HOSQ read and write times on {platform} across seven formats. "
+                       "Explore typed and DOM results, input data and measurement methods.")
     links = "\n".join(f'<li><a href="#{anchor}">{label}</a></li>' for anchor, label in outline)
     return render("page",
-        title=title,
-        page_class='benchmark-detail' if detail else 'benchmark-index',
-        current='location' if detail else 'page',
+        title=escape(title), description=escape(description), canonical=url,
+        page_class='benchmark-detail' if case else 'benchmark-index',
+        current='location' if case else 'page',
         body=body,
         links=links,
     ) + "\n"
@@ -443,7 +453,7 @@ def json_dom_peers(report, seeds, reps, site):
     return times, table
 
 
-def catalog(conditions, seeds, reps, min_time, rows, input_study, peers, peer_table):
+def catalog(conditions, seeds, reps, min_time, rows, input_study, peers, peer_table, *, linux=False):
     times = {}
     for r in rows:
         if r["median_cpu_us"] != "N/A":
@@ -482,12 +492,12 @@ def catalog(conditions, seeds, reps, min_time, rows, input_study, peers, peer_ta
         min_time=min_time,
         lifecycle=json_lifecycle_study(),
     )
-    return page("Format benchmarks", body, [("formats", "Overview"),
+    return page(body, [("formats", "Overview"),
                 *([("json-peers", "JSON DOM reads")] if peers else []),
                 ("json-inputs", "JSON layouts"), ("summary", "Read and write summary"),
                 ("dom-utf8", "DOM UTF-8"), ("utf8", "Typed UTF-8"), ("writer-utf8", "Writer UTF-8"), ("cases", "Workloads"),
                 ("method", "Method"), ("json-dom", "JSON DOM studies"),
-                ("reproduce", "Reproduce"), ("other", "Other benchmarks")])
+                ("reproduce", "Reproduce"), ("other", "Other benchmarks")], linux=linux)
 
 
 def chart(values, labels):
@@ -606,7 +616,7 @@ def example(case):
 {decoded}<p>Full reference JSON · {reference_links(case)}<br>{source}</p>'''
 
 
-def result(case, op, rows, conditions, sizes):
+def result(case, op, rows, conditions, sizes, *, linux=False):
     values = {(r["format"], r["library"]): float(r["median_cpu_us"]) for r in rows
               if r["median_cpu_us"] != "N/A"}
     heading = op.title()
@@ -718,9 +728,9 @@ def result(case, op, rows, conditions, sizes):
         timing=yyjson_timing(op, case),
         routes=routes,
     )
-    return page(f"{heading} · {case}", body, [("measurements", "Measurements"), ("comparison", "Chart"),
+    return page(body, [("measurements", "Measurements"), ("comparison", "Chart"),
                 ("distribution", "Variation across inputs"), ("example", "Document example"),
-                ("profiles", "More profiles")], detail=True)
+                ("profiles", "More profiles")], linux=linux, case=case, op=op)
 
 
 def yyjson_timing(op, case):
@@ -774,6 +784,7 @@ def main():
 <html lang="en"><head>
 <meta charset="utf-8">
 <title>Linux x86-64 · HOSQ benchmarks</title>
+<link rel="canonical" href="https://gen740.github.io/hosq/benchmarks/x86-64/">
 <script>location.replace("x86-64/index.html" + location.search + (location.hash || "#json-peers"))</script>
 </head><body><a href="x86-64/index.html#json-peers">Linux x86-64 benchmarks</a></body></html>
 ''')
@@ -870,10 +881,10 @@ def publish(report, platform, min_time, site, *, dual):
                 writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n")
                 writer.writeheader()
                 writer.writerows(part)
-            save(f"{name}.html", result(case, op, part, conditions, sizes))
+            save(f"{name}.html", result(case, op, part, conditions, sizes, linux=site != SITE))
     layouts = json_input_study(raw, seeds, reps, site)
     peers, table = json_dom_peers(report, seeds, reps, site)
-    save("index.html", catalog(conditions, seeds, reps, escape(min_time), rows, layouts, peers, table))
+    save("index.html", catalog(conditions, seeds, reps, escape(min_time), rows, layouts, peers, table, linux=site != SITE))
 
 
 if __name__ == "__main__":
