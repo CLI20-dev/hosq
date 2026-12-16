@@ -26,6 +26,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # Keep the standalone build opt-in. The combined tidy TU can hide missing includes.
 add_library(hosq_check_headers OBJECT EXCLUDE_FROM_ALL)
+set_target_properties(hosq_check_headers PROPERTIES UNITY_BUILD OFF)
 target_link_libraries(hosq_check_headers PRIVATE hosq)
 foreach(header IN LISTS HOSQ_PUBLIC_HEADERS)
   file(RELATIVE_PATH path "${PROJECT_SOURCE_DIR}/include" "${header}")
@@ -39,6 +40,22 @@ endforeach()
 file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS "*.cc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# Only group sources that instantiate the same readers. Keep header isolation
+# checks and tests with conflicting local declarations in separate units.
+set_source_files_properties(
+  json/test_dom_dense.cc json/test_dom_key_scan.cc json/test_dom_mixed.cc
+  json/test_dom_prefix.cc json/test_dom_reuse.cc
+  PROPERTIES UNITY_GROUP dom_records)
+set_source_files_properties(
+  json/test_dom_compact.cc json/test_dom_duplication.cc json/test_dom_jit.cc
+  PROPERTIES UNITY_GROUP dom_objects)
+set_source_files_properties(
+  json/test_document.cc json/test_static_dom.cc test_document_owner.cc
+  PROPERTIES UNITY_GROUP dom_storage)
+set_source_files_properties(
+  test_generic_dom.cc test_format_document.cc test_reader_utf8.cc
+  PROPERTIES UNITY_GROUP formats)
+
 function(add_hosq_tests suffix cxx_std)
   set(target_name hosq_tests${suffix})
   add_executable(${target_name} ${TEST_SOURCES})
@@ -46,6 +63,7 @@ function(add_hosq_tests suffix cxx_std)
   target_link_libraries(${target_name} PRIVATE hosq GTest::gtest GTest::gtest_main)
   string(REGEX REPLACE "cxx_std_" "" cxx_std_num ${cxx_std})
   set_target_properties(${target_name} PROPERTIES
+    UNITY_BUILD_MODE GROUP
     CXX_STANDARD ${cxx_std_num}
     CXX_STANDARD_REQUIRED ON
   )
