@@ -2,42 +2,13 @@
 
 HOSQ is a header-only C++20 library for reading and writing **JSON, TOML, YAML, MessagePack, CBOR, BSON and FlexBuffers**.
 
-Use a **mutable DOM** to inspect and edit documents with unknown fields, or decode directly into a **C++ struct** when you know the schema. Both use the same `parse` and `dump` functions. You can read one format and write another.
+Decode directly into a **C++ struct** when you know the schema. Use a **mutable DOM** to inspect and edit documents with unknown fields. Both use the same `parse` and `dump` functions. You can read one format and write another.
 
 [Documentation on GitHub Pages](https://gen740.github.io/hosq/) · [Getting started](https://gen740.github.io/hosq/getting-started.html) · [Type mapping](https://gen740.github.io/hosq/type-mapping.html) · [Benchmarks](https://gen740.github.io/hosq/benchmarks/)
 
-## Edit a document
+## Read JSON into a struct
 
-Change the port number while preserving the other fields. `Document<>` holds the DOM.
-
-```cpp
-#include <iostream>
-#include <string>
-
-#include <hosq/document.hh>
-#include <hosq/format/json/reader.hh>
-#include <hosq/format/json/writer.hh>
-
-int main() {
-  hosq::Document<> doc;
-  doc.assign(R"({"host":"localhost","port":8080})");
-  if (hosq::parse<hosq::json::Reader<>>(doc)) return 1;
-
-  (*doc)["port"] = 9000;
-
-  std::string output;
-  if (hosq::dump<hosq::json::Writer<>>(doc, output)) return 1;
-  std::cout << output << '\n';
-}
-```
-
-```json
-{"host":"localhost","port":9000}
-```
-
-## Read a struct and write MessagePack
-
-The same input can go directly into a `Server`. Fields match by key in any order.
+Read a JSON configuration into a `Server` and write it as MessagePack. Fields match by key in any order.
 Both fields are required, and `Uint16` checks that the port is an integer between 0 and 65535.
 
 ```cpp
@@ -67,6 +38,35 @@ int main() {
 `*doc->host` is a `std::string_view` into storage managed by the document.
 Copy the text if you need it after resetting, reparsing or destroying the document.
 
+## Edit a DOM
+
+Read the same JSON into `hosq::Document<>` without declaring a struct. Change the port and keep the other fields intact.
+
+```cpp
+#include <iostream>
+#include <string>
+
+#include <hosq/document.hh>
+#include <hosq/format/json/reader.hh>
+#include <hosq/format/json/writer.hh>
+
+int main() {
+  hosq::Document<> doc;
+  doc.assign(R"({"host":"localhost","port":8080})");
+  if (hosq::parse<hosq::json::Reader<>>(doc)) return 1;
+
+  (*doc)["port"] = 9000;
+
+  std::string output;
+  if (hosq::dump<hosq::json::Writer<>>(doc, output)) return 1;
+  std::cout << output << '\n';
+}
+```
+
+```json
+{"host":"localhost","port":9000}
+```
+
 You can also mix the two approaches. Declare a field as `hosq::Field<"payload", t::Dom>` to keep that subtree open to inspection while checking the rest of the schema.
 
 ## Build
@@ -90,9 +90,9 @@ target_link_libraries(my_app PRIVATE hosq::hosq)
 
 | Task | Guide |
 | --- | --- |
+| Choose field types, defaults and optional values | [C++ API](https://gen740.github.io/hosq/api.html) |
 | Look up keys, edit values and decode a subtree into a struct | [DOM guide](https://gen740.github.io/hosq/dom.html) |
 | Read files, borrow buffers and reuse storage | [Document lifetime](https://gen740.github.io/hosq/document.html) |
-| Choose field types, defaults and optional values | [C++ API](https://gen740.github.io/hosq/api.html) |
 | Configure UTF-8 and duplicate key checks | [Reader options](https://gen740.github.io/hosq/reader.html) |
 | Parse JSON with fixed storage | [Zero allocation](https://gen740.github.io/hosq/zero-allocation.html) |
 | Customize decoding, validation and encoding | [Pipelines](https://gen740.github.io/hosq/pipelines.html) |
