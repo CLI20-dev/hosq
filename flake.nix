@@ -25,7 +25,6 @@
         let
           version = builtins.replaceStrings [ "\n" ] [ "" ] (builtins.readFile ./VERSION);
           clangTools = pkgs.clang-tools.override { enableLibcxx = true; };
-          # Use the released lint tools independently of the compiler used for benchmarks.
           lintTools =
             inputs.nixpkgs-tidy.legacyPackages.${pkgs.stdenv.hostPlatform.system}.llvmPackages_23.clang-tools;
           clangTidy = pkgs.linkFarm "hosq-clang-tidy" (
@@ -119,14 +118,12 @@
                 git ls-files -z -- \
                   '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx' \
                   ':(exclude)include/hosq/third_party/**' \
-                  ':(exclude)bench/studies/comparison/results/**' \
                   | xargs -0 -r clang-format --dry-run --Werror
               else
                 git ls-files -z -- '*.nix' | xargs -0 -r nixfmt
                 git ls-files -z -- \
                   '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx' \
                   ':(exclude)include/hosq/third_party/**' \
-                  ':(exclude)bench/studies/comparison/results/**' \
                   | xargs -0 -r clang-format -i
               fi
             '';
@@ -140,19 +137,6 @@
               packages = developmentTools;
             };
             ci = default;
-            bench = pkgs.mkShellNoCC {
-              packages = [
-                pkgs.llvmPackages.libcxxClang
-                pkgs.cmake
-                pkgs.ninja
-                pkgs.gnumake
-                pkgs.pkg-config
-                pkgs.curl
-                pkgs.python3
-              ]
-              ++ pkgs.lib.optional pkgs.stdenv.isLinux pkgs.openssl.dev;
-              HOSQ_BENCH_TOOLS = "1";
-            };
             conformance = pkgs.mkShellNoCC (
               corpusEnvironment
               // {
