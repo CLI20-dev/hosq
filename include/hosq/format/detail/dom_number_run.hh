@@ -39,10 +39,8 @@ inline auto short_ascii_key(const unsigned char* p, const unsigned char* end,
 // Once a short key is validated, a fixed-width scalar can commit both
 // nodes together. Leave the cursor and node count unchanged on a miss.
 inline auto append_scalar_pair(DomNodeVector& nodes, const unsigned char*& p,
-                               const unsigned char* end,
-                               const std::array<ScalarTag, 256>& specs,
-                               std::uint64_t offset, unsigned length,
-                               std::uint32_t& last) -> bool {
+                               const unsigned char* end, const std::array<ScalarTag, 256>& specs,
+                               std::uint64_t offset, unsigned length, std::uint32_t& last) -> bool {
   if (end - p < 9 || nodes.capacity() - nodes.size() < 2) return false;
   const auto tag = specs[*p];
   if (!tag.width) return false;
@@ -74,26 +72,22 @@ inline auto append_number_run(DomNodeVector& nodes, const unsigned char*& p,
     std::uint32_t i = 0;
     for (; i < count && *p == Tag; ++i, p += stride) {
       const auto value = wire_integer::load<UInt>(p + 1, false);
-      dst[i] = DomNode::leaf(Kind, 0, static_cast<std::uint32_t>(base + i + 1),
-                             0, value);
+      dst[i] = DomNode::leaf(Kind, 0, static_cast<std::uint32_t>(base + i + 1), 0, value);
     }
     // No initialization pass over unused slots. Only publish written leaves.
     nodes.set_size_unchecked(static_cast<std::uint32_t>(base + i));
     return i;
   };
   if (*p == Float64Tag)
-    return read
-        .template operator()<Float64Tag, std::uint64_t, DomKind::Double>();
-  if (*p == Uint32Tag)
-    return read.template operator()<Uint32Tag, std::uint32_t, DomKind::Int64>();
+    return read.template operator()<Float64Tag, std::uint64_t, DomKind::Double>();
+  if (*p == Uint32Tag) return read.template operator()<Uint32Tag, std::uint32_t, DomKind::Int64>();
   auto* dst = nodes.data() + base;
   std::uint32_t i = 0;
   for (; i < count; ++i, ++p) {
     const auto b = *p;
     std::int64_t v{};
     if (!small_integer(b, v)) break;
-    dst[i] = DomNode::leaf(DomKind::Int64, 0,
-                           static_cast<std::uint32_t>(base + i + 1), 0,
+    dst[i] = DomNode::leaf(DomKind::Int64, 0, static_cast<std::uint32_t>(base + i + 1), 0,
                            static_cast<std::uint64_t>(v));
   }
   nodes.set_size_unchecked(static_cast<std::uint32_t>(base + i));

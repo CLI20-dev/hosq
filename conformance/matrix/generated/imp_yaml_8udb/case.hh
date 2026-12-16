@@ -16,11 +16,9 @@ struct Value_1 {
   t::String e_1;
   t::String e_2;
   t::Array<t::String> e_3;
-  Elem<scan::object | decode::to<Value_1_E4_2> | store::assign, encode::value>
-      e_4;
+  Elem<scan::object | decode::to<Value_1_E4_2> | store::assign, encode::value> e_4;
 };
 
-using Schema =
-    Elem<scan::array | decode::to<Value_1> | store::assign, encode::value>;
+using Schema = Elem<scan::array | decode::to<Value_1> | store::assign, encode::value>;
 
 }  // namespace matrix_cases::imp_yaml_8udb

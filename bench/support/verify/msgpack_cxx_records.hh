@@ -3,23 +3,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <msgpack.hpp>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
+
+// msgpack-cxx 7 expects <type_traits> to be included first.
+#include <msgpack.hpp>
 
 #include "record.hh"
 
 namespace hosq_bench::msgpack_bench {
 
-struct MsgpackCxxReader {
-  static auto read_target(std::string_view wire) -> msgpack::object_handle {
-    std::size_t consumed = 0;
-    auto doc = msgpack::unpack(wire.data(), wire.size(), consumed);
-    if (consumed != wire.size()) std::abort();
-    return doc;
-  }
-
+struct RecordCheck {
   static auto records(const msgpack::object_handle& handle) -> PlainDoc {
     const auto& root = handle.get();
     if (root.type != msgpack::type::MAP) std::abort();
@@ -52,8 +48,7 @@ struct MsgpackCxxReader {
             if (v.type != msgpack::type::ARRAY) std::abort();
             const auto& a = v.via.array;
             r.samples.reserve(a.size);
-            for (std::uint32_t s = 0; s < a.size; ++s)
-              r.samples.push_back(a.ptr[s].as<double>());
+            for (std::uint32_t s = 0; s < a.size; ++s) r.samples.push_back(a.ptr[s].as<double>());
           } else if (k == "scores") {
             if (v.type != msgpack::type::ARRAY) std::abort();
             const auto& sa = v.via.array;

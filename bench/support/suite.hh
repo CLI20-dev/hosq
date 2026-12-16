@@ -19,15 +19,6 @@
 
 namespace hosq_bench {
 
-// Set up the write model once, before the timed loop.
-template <class Codec>
-auto prepare_write(std::string_view wire, const auto& source) {
-  if constexpr (requires { Codec::prepare(source); })
-    return Codec::prepare(source);
-  else
-    return Codec::read_target(wire);
-}
-
 inline auto read_fixture(const std::filesystem::path& path) -> std::string {
   std::ifstream stream(path, std::ios::binary | std::ios::ate);
   if (!stream) throw std::runtime_error("Cannot open " + path.string());
@@ -43,11 +34,9 @@ inline auto fixture_root() -> std::filesystem::path {
   return HOSQ_BENCH_READ_DIR;
 }
 
-inline auto read_case_input(const std::filesystem::path& fixture)
-    -> std::string {
+inline auto read_case_input(const std::filesystem::path& fixture) -> std::string {
 #ifdef HOSQ_CASE_INPUT
-  if (!std::getenv("HOSQ_BENCH_INPUTS") &&
-      std::filesystem::exists(HOSQ_CASE_INPUT))
+  if (!std::getenv("HOSQ_BENCH_INPUTS") && std::filesystem::exists(HOSQ_CASE_INPUT))
     return read_fixture(HOSQ_CASE_INPUT);
 #endif
   return read_fixture(fixture);
@@ -59,10 +48,8 @@ inline void record_wire_context(std::string_view name, std::string_view wire) {
     digest ^= byte;
     digest *= 1099511628211ULL;
   }
-  benchmark::AddCustomContext("bytes-" + std::string(name),
-                              std::to_string(wire.size()));
-  benchmark::AddCustomContext("wire-" + std::string(name),
-                              std::to_string(digest));
+  benchmark::AddCustomContext("bytes-" + std::string(name), std::to_string(wire.size()));
+  benchmark::AddCustomContext("wire-" + std::string(name), std::to_string(digest));
 }
 
 struct InputOrder {
@@ -70,8 +57,7 @@ struct InputOrder {
   std::optional<std::uint32_t> seed;
 };
 
-inline int run_suite(int argc, char** argv,
-                     std::initializer_list<void (*)(InputOrder)> cases) {
+inline int run_suite(int argc, char** argv, std::initializer_list<void (*)(InputOrder)> cases) {
   benchmark::Initialize(&argc, argv);
   if (benchmark::ReportUnrecognizedArguments(argc, argv)) return 1;
   std::optional<std::uint32_t> seed;
@@ -93,9 +79,7 @@ inline int run_suite(int argc, char** argv,
       return 1;
     }
   }
-  benchmark::AddCustomContext("key-order", seed    ? "shuffled"
-                                           : order ? "ordered"
-                                                   : "file");
+  benchmark::AddCustomContext("key-order", seed ? "shuffled" : order ? "ordered" : "file");
   if (seed) benchmark::AddCustomContext("seed", std::to_string(*seed));
   for (auto add : cases) add({order != nullptr || seed.has_value(), seed});
   benchmark::RunSpecifiedBenchmarks();

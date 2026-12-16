@@ -37,8 +37,7 @@ class JsonDomJit : public ::testing::Test {
 
   void SetUp() override {
     constexpr std::size_t size = 4096;
-    void* page = mmap(nullptr, size, PROT_READ | PROT_WRITE,
-                      MAP_PRIVATE | MAP_ANON, -1, 0);
+    void* page = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     ASSERT_NE(page, MAP_FAILED);
     const int result = mprotect(page, size, PROT_READ | PROT_EXEC);
     const int error = result == 0 ? 0 : errno;
@@ -94,24 +93,21 @@ TEST_F(JsonDomJit, ObjectRunRetriesAfterTransientTypeChanges) {
   std::string input = "[" + row + "," + row + "]";
   input.append(65536, ' ');
   Dom sample;
-  ASSERT_FALSE(
-      hosq::detail::parse_value<Plain>(sample, std::string_view(input)));
+  ASSERT_FALSE(hosq::detail::parse_value<Plain>(sample, std::string_view(input)));
   const auto nodes = detail::DomInternalAccess::nodes(sample.view());
   const auto wire = detail::DomInternalAccess::arena(sample.view());
   ASSERT_GE(wire.size(), 65536u);
   json::detail::DomObjectJit plan;
   for (unsigned root : {1u, 34u}) {
     ASSERT_EQ(nodes[root].count, 16u);
-    plan.observe(budget, nodes.data(), root, 16, wire.data(),
-                 wire.data() + wire.size());
+    plan.observe(budget, nodes.data(), root, 16, wire.data(), wire.data() + wire.size());
   }
   ASSERT_EQ(plan.width(), 16u);
   std::array<DomNode, 32> out{};
   auto attempt = [&](std::string r) {
     r.append(256, ' ');
     return plan
-        .consume(r.data() + 1, r.data() + r.size(), r.data(), nullptr,
-                 out.data(), out.size(), 0, 0)
+        .consume(r.data() + 1, r.data() + r.size(), r.data(), nullptr, out.data(), out.size(), 0, 0)
         .matched;
   };
   auto changed = row;
@@ -142,8 +138,7 @@ TEST_F(JsonDomJit, ObjectWideKeyComparisonUsesEveryByte) {
   const auto wire = detail::DomInternalAccess::arena(doc.view());
   json::detail::DomObjectJit plan;
   for (unsigned root : {1u, 34u})
-    plan.observe(budget, nodes.data(), root, 16, wire.data(),
-                 wire.data() + wire.size());
+    plan.observe(budget, nodes.data(), root, 16, wire.data(), wire.data() + wire.size());
   if (!detail::cpu_supports_avx2()) {
     EXPECT_EQ(plan.width(), 0u);
     return;
@@ -153,8 +148,8 @@ TEST_F(JsonDomJit, ObjectWideKeyComparisonUsesEveryByte) {
   row.append(256, ' ');
   auto match = [&]() {
     return plan
-        .consume(row.data() + 1, row.data() + row.size(), row.data(), nullptr,
-                 out.data(), out.size(), 0, 0)
+        .consume(row.data() + 1, row.data() + row.size(), row.data(), nullptr, out.data(),
+                 out.size(), 0, 0)
         .matched;
   };
   const auto first = row.find('p');
@@ -182,8 +177,7 @@ TEST_F(JsonDomJit, ObjectEscapesMaterializeAfterPlainTraining) {
   input += '}';
   for (bool compact : {false, true}) {
     Dom doc;
-    ASSERT_FALSE(
-        hosq::detail::parse_value<json::Reader<>>(doc, std::string_view(input)));
+    ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, std::string_view(input)));
     if (compact) doc.compact();
     const auto text = doc.view()["42"]["label"].as<DomKind::String>();
     ASSERT_TRUE(text);
@@ -207,12 +201,10 @@ TEST_F(JsonDomJit, SecondRunRequiresConsistentPositionAndOwnSamples) {
   };
   const auto wide = row("", 16);
   std::string input = "[" + wide + "," + wide + "," + row("\"a\":[],", 8) + "," +
-                      row("\"a\":[],\"b\":[],", 8) + "," +
-                      row("\"a\":[],\"b\":[],", 8) + "]";
+                      row("\"a\":[],\"b\":[],", 8) + "," + row("\"a\":[],\"b\":[],", 8) + "]";
   input.append(65536, ' ');
   Dom sample;
-  ASSERT_FALSE(
-      hosq::detail::parse_value<Plain>(sample, std::string_view(input)));
+  ASSERT_FALSE(hosq::detail::parse_value<Plain>(sample, std::string_view(input)));
   const auto nodes = detail::DomInternalAccess::nodes(sample.view());
   const auto wire = detail::DomInternalAccess::arena(sample.view());
   json::detail::ObjectPlans plan;
@@ -291,13 +283,11 @@ TEST_F(JsonDomJit, LimitCountsHitsAndMappingAttemptsSeparately) {
 }
 
 TEST_F(JsonDomJit, CachedKeyMatcherUsesCurrentFields) {
-  constexpr std::array<const char*, 2> keys{R"("first":          )",
-                                            R"("other":          )"};
+  constexpr std::array<const char*, 2> keys{R"("first":          )", R"("other":          )"};
   for (unsigned i = 0; i < 4; ++i) {
     DomKeyJit jit;
     const auto* key = keys[i % 2];
-    for (unsigned row = 0; row < DomKeyJit::training_rows; ++row)
-      jit.observe(key, 8);
+    for (unsigned row = 0; row < DomKeyJit::training_rows; ++row) jit.observe(key, 8);
     jit.publish(budget);
     ASSERT_TRUE(jit.ready());
     EXPECT_EQ(jit.match(key), 8u);
@@ -309,8 +299,7 @@ TEST_F(JsonDomJit, CachedKeyMatcherUsesCurrentFields) {
 TEST_F(JsonDomJit, LaterArraysPreserveValuesAndDuplicateDiagnostics) {
   using namespace hosq;
   using Strict = json::Reader<json::ParseOption().check_duplication(true)>;
-  using Plain =
-      json::Reader<json::ParseOption().check_duplication(true).jit(false)>;
+  using Plain = json::Reader<json::ParseOption().check_duplication(true).jit(false)>;
   std::string input = "[";
   for (unsigned i = 0; i < 24; ++i) {
     std::string row = "{";
@@ -329,18 +318,15 @@ TEST_F(JsonDomJit, LaterArraysPreserveValuesAndDuplicateDiagnostics) {
   for (bool borrow : {false, true}) {
     auto copy = input;
     Dom actual;
-    ASSERT_FALSE(
-        borrow
-            ? hosq::detail::parse_value<Strict>(actual, copy.data(), copy.size())
-            : hosq::detail::parse_value<Strict>(actual, std::string_view(copy)));
+    ASSERT_FALSE(borrow ? hosq::detail::parse_value<Strict>(actual, copy.data(), copy.size())
+                        : hosq::detail::parse_value<Strict>(actual, std::string_view(copy)));
     EXPECT_EQ(actual, reference);
     auto bad = input.substr(0, input.size() - 1) + R"(,{"a":1,"\u0061":2}])";
     Dom temp;
     const auto expected = hosq::detail::parse_value<Plain>(temp, bad);
     ASSERT_EQ(expected.code, ErrorCode::duplicate_member);
-    const auto err =
-        borrow ? hosq::detail::parse_value<Strict>(temp, bad.data(), bad.size())
-               : hosq::detail::parse_value<Strict>(temp, std::string_view(bad));
+    const auto err = borrow ? hosq::detail::parse_value<Strict>(temp, bad.data(), bad.size())
+                            : hosq::detail::parse_value<Strict>(temp, std::string_view(bad));
     EXPECT_EQ(err.code, expected.code);
     EXPECT_EQ(err.offset, expected.offset);
     EXPECT_EQ(err.path, expected.path);
@@ -369,13 +355,12 @@ TEST_F(JsonDomJit, PositionPredictionReturnsCanonicalKeyId) {
 }
 
 TEST_F(JsonDomJit, KeyMatcherChecksFullWireSpelling) {
-  constexpr std::array<std::string_view, 4> keys{
-      R"("a":)", R"("record_label":)", R"("record_level":)", R"("rare":)"};
+  constexpr std::array<std::string_view, 4> keys{R"("a":)", R"("record_label":)",
+                                                 R"("record_level":)", R"("rare":)"};
   DomKeyJit jit;
   for (unsigned row = 0; row < DomKeyJit::training_rows; ++row) {
     for (const auto key : keys) {
-      if (key != keys.back() || row == 0)
-        jit.observe(key.data(), static_cast<unsigned>(key.size()));
+      if (key != keys.back() || row == 0) jit.observe(key.data(), static_cast<unsigned>(key.size()));
     }
   }
   jit.publish(budget);
@@ -388,9 +373,9 @@ TEST_F(JsonDomJit, KeyMatcherChecksFullWireSpelling) {
   };
   for (unsigned i = 0; i + 1 < keys.size(); ++i)
     EXPECT_EQ(match(keys[i]), keys[i].size() | (i << 4));
-  for (const auto miss : {keys.back(), std::string_view{R"("record_label" )"},
-                          std::string_view{R"("record_labels":)"},
-                          std::string_view{R"("record_lever":)"}})
+  for (const auto miss :
+       {keys.back(), std::string_view{R"("record_label" )"}, std::string_view{R"("record_labels":)"},
+        std::string_view{R"("record_lever":)"}})
     EXPECT_EQ(match(miss), 0u) << miss;
 }
 
@@ -426,9 +411,9 @@ TEST_F(JsonDomJit, SharedPrefixKeepsExactIdsAcrossLookupStrategies) {
 
 TEST_F(JsonDomJit, IndistinguishableShortPrefixesFallBackToExactMatches) {
   DomKeyJit jit;
-  constexpr std::array<std::string_view, 6> keys{
-      R"("abc":)",        R"("abcdefghi0":)", R"("abcdefghi1":)",
-      R"("abcdefghi2":)", R"("abcdefghi3":)", R"("abcdefghi4":)"};
+  constexpr std::array<std::string_view, 6> keys{R"("abc":)",        R"("abcdefghi0":)",
+                                                 R"("abcdefghi1":)", R"("abcdefghi2":)",
+                                                 R"("abcdefghi3":)", R"("abcdefghi4":)"};
   for (const auto key : keys)
     for (unsigned i = 0; i < DomKeyJit::training_rows; ++i)
       jit.observe(key.data(), static_cast<unsigned>(key.size()));
@@ -483,13 +468,11 @@ TEST_F(JsonDomJit, CachedRowUsesCurrentKeys) {
     const auto end = input.size();
     input.append(DomRowJit::safe_tail_bytes, ' ');
     DomRowJit jit;
-    ASSERT_TRUE(jit.prepare(budget, members.data(), members.size(),
-                            kDomPlainJsonString));
+    ASSERT_TRUE(jit.prepare(budget, members.data(), members.size(), kDomPlainJsonString));
     budget.mappings = 0;
     std::array<DomNode, 8> nodes{};
     const auto run = [&] {
-      return jit.run(input.data(), input.data() + end, nodes.data(), 2,
-                     input.data());
+      return jit.run(input.data(), input.data() + end, nodes.data(), 2, input.data());
     };
     EXPECT_EQ(run(), input.data() + end);
     input[1] = input[1] == 'a' ? 'k' : 'a';
@@ -507,11 +490,8 @@ TEST_F(JsonDomJit, RowMatcherEmitsOrderedAndPermutedLeaves) {
   };
 
   constexpr std::array fields{
-      Field{.key = R"("id":)",
-            .value = "7654321",
-            .kind = DomKind::Int64,
-            .hint = 0,
-            .bits = 7654321},
+      Field{
+          .key = R"("id":)", .value = "7654321", .kind = DomKind::Int64, .hint = 0, .bits = 7654321},
       Field{.key = R"("temperature": )",
             .value = "-12.345678",
             .kind = DomKind::Double,
@@ -529,8 +509,7 @@ TEST_F(JsonDomJit, RowMatcherEmitsOrderedAndPermutedLeaves) {
             .bits = std::bit_cast<std::uint64_t>(-0.0)},
   };
   constexpr unsigned first_value = 18;
-  for (const auto order :
-       {std::array{0u, 1u, 2u, 3u}, std::array{2u, 3u, 0u, 1u}}) {
+  for (const auto order : {std::array{0u, 1u, 2u, 3u}, std::array{2u, 3u, 0u, 1u}}) {
     const bool permuted = order.front() != 0;
     SCOPED_TRACE(permuted);
     std::string wire = "{";
@@ -562,16 +541,12 @@ TEST_F(JsonDomJit, RowMatcherEmitsOrderedAndPermutedLeaves) {
     std::array<FieldSpan, fields.size()> spans{};
     for (unsigned pos = 0; pos < order.size(); ++pos) {
       const auto i = order[pos];
-      spans[i] = {.start = wire.data() + starts[i],
-                  .stop = wire.data() + stops[i],
-                  .position = pos};
+      spans[i] = {.start = wire.data() + starts[i], .stop = wire.data() + stops[i], .position = pos};
     }
     DomRowJit jit;
-    ASSERT_TRUE(jit.prepare(budget, members.data(), members.size(),
-                            kDomPlainJsonString, permuted));
+    ASSERT_TRUE(jit.prepare(budget, members.data(), members.size(), kDomPlainJsonString, permuted));
     std::array<DomNode, 2 * fields.size()> nodes{};
-    const void* input =
-        permuted ? static_cast<const void*>(spans.data()) : wire.data() + 1;
+    const void* input = permuted ? static_cast<const void*>(spans.data()) : wire.data() + 1;
     const auto run = [&](const char* limit) -> char* {
       return jit.run(input, limit, nodes.data(), first_value, wire.data());
     };
@@ -584,19 +559,15 @@ TEST_F(JsonDomJit, RowMatcherEmitsOrderedAndPermutedLeaves) {
       SCOPED_TRACE(field.key);
       const auto next = first_value + 2 * pos;
       const auto node = 2 * static_cast<std::size_t>(pos);
-      expect_node(nodes[node],
-                  DomNode::leaf(DomKind::String, kDomPlainJsonString, next,
-                                members[i].key_len, starts[i] + 1));
+      expect_node(nodes[node], DomNode::leaf(DomKind::String, kDomPlainJsonString, next,
+                                             members[i].key_len, starts[i] + 1));
       const bool is_string = field.kind == DomKind::String;
-      const auto length =
-          is_string ? static_cast<unsigned>(field.value.size() - 2) : 0;
+      const auto length = is_string ? static_cast<unsigned>(field.value.size() - 2) : 0;
       const auto payload = is_string ? values[i] + 1 : field.bits;
-      expect_node(
-          nodes[node + 1],
-          DomNode::leaf(
-              field.kind, field.hint,
-              !permuted && pos + 1 == order.size() ? kDomNullIdx : next + 1,
-              length, payload));
+      expect_node(nodes[node + 1],
+                  DomNode::leaf(field.kind, field.hint,
+                                !permuted && pos + 1 == order.size() ? kDomNullIdx : next + 1,
+                                length, payload));
     }
 
     const auto expect_miss = [&](std::size_t offset, char byte) -> void {
@@ -632,9 +603,8 @@ TEST_F(JsonDomJit, RowMatcherEmitsOrderedAndPermutedLeaves) {
 
 #if defined(__aarch64__)
 TEST_F(JsonDomJit, OrderedBatchCommitsOnlyCompleteRows) {
-  constexpr std::array<std::string_view, 6> keys{R"("name":)",  R"("copy":)",
-                                                 R"("group":)", R"("a":)",
-                                                 R"("b":)",     R"("c":)"};
+  constexpr std::array<std::string_view, 6> keys{R"("name":)", R"("copy":)", R"("group":)",
+                                                 R"("a":)",    R"("b":)",    R"("c":)"};
   constexpr unsigned stride = 1 + 2 * keys.size();
   std::array<RowMember, keys.size()> members{};
   for (unsigned i = 0; i < keys.size(); ++i) {
@@ -655,31 +625,26 @@ TEST_F(JsonDomJit, OrderedBatchCommitsOnlyCompleteRows) {
   }
   hosq::Dom training;
   using Plain = hosq::json::Reader<hosq::json::ParseOption().jit(false)>;
-  ASSERT_FALSE(
-      hosq::detail::parse_value<Plain>(training, std::string_view(wire + "]")));
+  ASSERT_FALSE(hosq::detail::parse_value<Plain>(training, std::string_view(wire + "]")));
   const auto nodes = hosq::detail::DomInternalAccess::nodes(training.view());
   ASSERT_EQ(nodes.size(), 1 + stride * DomRowJit::training_rows);
   DomRowJit jit;
-  ASSERT_TRUE(jit.prepare_ordered(budget, members.data(), members.size(),
-                                  kDomPlainJsonString,
-                                  nodes.data() + nodes.size() - stride,
-                                  wire.data(), wire.data() + wire.size()));
+  ASSERT_TRUE(jit.prepare_ordered(budget, members.data(), members.size(), kDomPlainJsonString,
+                                  nodes.data() + nodes.size() - stride, wire.data(),
+                                  wire.data() + wire.size()));
 
   const auto begin = wire.size() + 2;
-  wire +=
-      R"(,{"name":"猫","copy":"猫","group":"west","a":-0.0,"b":0.02,"c":-1.003})";
+  wire += R"(,{"name":"猫","copy":"猫","group":"west","a":-0.0,"b":0.02,"c":-1.003})";
   const auto first = wire.size();
   wire +=
       R"(,{"name":"12345678901234","copy":"123456789012345","group":"west","a":-2.3,"b":0.04,"c":0.005})";
   const auto second = wire.size();
-  wire +=
-      R"(,{"name":"end","copy":"end","group":"west","a":null,"b":1.0,"c":2.0}])";
+  wire += R"(,{"name":"end","copy":"end","group":"west","a":null,"b":1.0,"c":2.0}])";
   wire.append(DomRowJit::safe_tail_bytes, ' ');
 
   std::array<DomNode, 3 * stride> out{};
   auto run = [&](unsigned limit) {
-    return jit.try_batch(wire.data() + begin,
-                         wire.data() + wire.size() - DomRowJit::safe_tail_bytes,
+    return jit.try_batch(wire.data() + begin, wire.data() + wire.size() - DomRowJit::safe_tail_bytes,
                          out.data() + 1, 2, wire.data(), limit);
   };
   EXPECT_EQ(run(0).next, nullptr);

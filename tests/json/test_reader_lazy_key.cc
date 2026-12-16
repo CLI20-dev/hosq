@@ -22,8 +22,7 @@ TEST(LazyKeyMatch, TerminatorAndCommitBeforeHandler) {
   auto commit = [&](std::size_t n) -> auto { committed = n; };
   EXPECT_TRUE(hosq::meta::match_terminated<'"'>("id\":123", handlers, commit));
   EXPECT_EQ(selected, 1);
-  EXPECT_TRUE(
-      hosq::meta::match_terminated<'"'>("identity\":456", handlers, commit));
+  EXPECT_TRUE(hosq::meta::match_terminated<'"'>("identity\":456", handlers, commit));
   EXPECT_EQ(selected, 2);
   EXPECT_TRUE(hosq::meta::match_terminated<'"'>("\":0", handlers, commit));
   EXPECT_EQ(selected, 3);
@@ -54,8 +53,7 @@ void check_reader_laziness() {
       typename R::state_type state;
       reader.reset(state, {input.data(), size});
       ASSERT_TRUE(reader.next_token(state));
-      ASSERT_TRUE(
-          hosq::next_token<hosq::Expect::next_member_or_end>(reader, state));
+      ASSERT_TRUE(hosq::next_token<hosq::Expect::next_member_or_end>(reader, state));
       const char* before = state.pos;
       int scans = 0;
       bool called = false;
@@ -69,10 +67,8 @@ void check_reader_laziness() {
         ++scans;
         return (hosq::scan::scalar | hosq::decode::string_view).invoke(ctx);
       };
-      bool matched =
-          deferred
-              ? reader.match_const_key(state, handlers, scan, std::true_type{})
-              : reader.match_const_key(state, handlers, scan, std::false_type{});
+      bool matched = deferred ? reader.match_const_key(state, handlers, scan, std::true_type{})
+                              : reader.match_const_key(state, handlers, scan, std::false_type{});
       EXPECT_EQ(matched, known);
       EXPECT_EQ(called, known);
       EXPECT_EQ(scans, !known && !deferred ? 1 : 0);

@@ -11,22 +11,18 @@
 #include <string_view>
 #include <vector>
 
-#include "workloads/run.hh"
-#include "write/cbor/glaze_arrays.hh"
+#include "consume.hh"
 
 namespace hosq_bench::cbor_cases::station_window {
 
-template <template <class...> class Array>
-struct StationColumns {
+struct StationWindow {
   std::string station_code;
   std::int64_t first_epoch_ms;
   std::uint32_t sample_period_ms;
-  Array<double> celsius;
-  Array<std::int32_t> pressure_pa;
-  Array<std::int32_t> quality_flags;
+  std::vector<double> celsius;
+  std::vector<std::int32_t> pressure_pa;
+  std::vector<std::int32_t> quality_flags;
 };
-
-using StationWindow = StationColumns<std::vector>;
 
 template <class Doc>
 struct Glaze {
@@ -40,7 +36,30 @@ struct Glaze {
     return value;
   }();
 
-  static auto read_target(std::string_view wire) -> Doc {
+  static void read_target(auto& state, std::string_view wire) {
+    for (auto _ : state) {
+      Doc doc;
+      if (auto e = glz::read<options>(doc, wire)) {
+        std::cerr << glz::format_error(e, wire) << '\n';
+        std::abort();
+      }
+      consume(state, doc);
+    }
+  }
+
+  static void write_target(auto& state, const Doc& doc) {
+    for (auto _ : state) {
+      std::string out;
+      if (auto e = glz::write<options>(doc, out)) {
+        std::cerr << glz::format_error(e, out) << '\n';
+        std::abort();
+      }
+      consume(state, std::string_view(out));
+    }
+  }
+
+  // Prepare a model outside the timed loops.
+  static auto read_model(std::string_view wire) -> Doc {
     Doc doc;
     if (auto e = glz::read<options>(doc, wire)) {
       std::cerr << glz::format_error(e, wire) << '\n';
@@ -48,38 +67,9 @@ struct Glaze {
     }
     return doc;
   }
-
-  static auto make_buffer() -> std::string { return {}; }
-
-  static auto bytes(const std::string& out) -> std::string_view { return out; }
-
-  static void write_target(const auto& doc, std::string& out) {
-    out.clear();
-    if (auto e = glz::write<options>(doc, out)) {
-      std::cerr << glz::format_error(e, out) << '\n';
-      std::abort();
-    }
-  }
-
-  static auto semantic(const Doc& doc) {
-    std::string bytes;
-    if (auto error = glz::write_json(doc, bytes))
-      throw std::runtime_error(glz::format_error(error, bytes));
-    return nlohmann::json::parse(bytes);
-  }
 };
 
-struct GlazeTyped : Glaze<StationWindow> {
-  static auto prepare(const workloads::DocumentInput& input) {
-    const auto doc = read_target(input.wire);
-    StationColumns<cbor_bench::OrdinaryCborArray> model{
-        doc.station_code, doc.first_epoch_ms, doc.sample_period_ms, {}, {}, {}};
-    model.celsius.assign(doc.celsius);
-    model.pressure_pa.assign(doc.pressure_pa);
-    model.quality_flags.assign(doc.quality_flags);
-    return model;
-  }
-};
+using GlazeTyped = Glaze<StationWindow>;
 
 using GlazeGeneric = Glaze<glz::generic_u64>;
 

@@ -13,10 +13,8 @@
 #include "projection.hh"
 #include "projection_input.hh"
 
-static_assert(YYJSON_VERSION_MAJOR == 0 && YYJSON_VERSION_MINOR == 12 &&
-              YYJSON_VERSION_PATCH == 0);
-static_assert(glz::version.major == 9 && glz::version.minor == 1 &&
-              glz::version.patch == 0);
+static_assert(YYJSON_VERSION_MAJOR == 0 && YYJSON_VERSION_MINOR == 12 && YYJSON_VERSION_PATCH == 0);
+static_assert(glz::version.major == 9 && glz::version.minor == 1 && glz::version.patch == 0);
 
 namespace id_only {
 
@@ -38,8 +36,7 @@ namespace id_only {
 
 auto run_glaze() -> std::uint64_t {
   std::vector<GlazeRecord> rows;
-  constexpr auto options =
-      glz::opts{.error_on_unknown_keys = false, .partial_read = false};
+  constexpr auto options = glz::opts{.error_on_unknown_keys = false, .partial_read = false};
   const auto error = glz::read<options>(rows, input);
   if (error || error.count != input.size()) std::abort();
 

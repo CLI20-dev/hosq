@@ -14,7 +14,6 @@ struct Value_1 {
   t::Mapping<t::String, t::Int64> e_3;
 };
 
-using Schema =
-    Elem<scan::array | decode::to<Value_1> | store::assign, encode::value>;
+using Schema = Elem<scan::array | decode::to<Value_1> | store::assign, encode::value>;
 
 }  // namespace matrix_cases::imp_json_y_array_heterogeneous

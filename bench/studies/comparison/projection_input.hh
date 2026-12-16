@@ -10,8 +10,8 @@
 
 namespace comparison {
 
-inline auto make_records(std::size_t rows, bool shuffle = false,
-                         bool pretty = false) -> std::string {
+inline auto make_records(std::size_t rows, bool shuffle = false, bool pretty = false)
+    -> std::string {
   std::string json{"["};
   json.reserve(rows * 112);
   std::mt19937_64 generator{0x8f3c5a1d7b9246e0ULL};
@@ -32,13 +32,10 @@ inline auto make_records(std::size_t rows, bool shuffle = false,
         R"("ratio":)" + std::to_string(ratio),
         std::string{R"("ok":)"} + (ok ? "true" : "false"),
         R"("none":null)",
-        R"("values":[)" + std::to_string(values[0]) + ',' +
-            std::to_string(values[1]) + ',' + std::to_string(values[2]) + ',' +
-            std::to_string(values[3]) + ']',
+        R"("values":[)" + std::to_string(values[0]) + ',' + std::to_string(values[1]) + ',' +
+            std::to_string(values[2]) + ',' + std::to_string(values[3]) + ']',
     };
-    if (shuffle)
-      std::shuffle(payload_members.begin(), payload_members.end(),
-                   order_generator);
+    if (shuffle) std::shuffle(payload_members.begin(), payload_members.end(), order_generator);
 
     std::string payload{"\"payload\":{"};
     for (std::size_t member = 0; member < payload_members.size(); ++member) {
@@ -47,10 +44,8 @@ inline auto make_records(std::size_t rows, bool shuffle = false,
     }
     payload.push_back('}');
 
-    std::array<std::string, 2> record_members{R"("id":)" + std::to_string(id),
-                                              std::move(payload)};
-    if (shuffle && (order_generator() & 1) != 0)
-      std::swap(record_members[0], record_members[1]);
+    std::array<std::string, 2> record_members{R"("id":)" + std::to_string(id), std::move(payload)};
+    if (shuffle && (order_generator() & 1) != 0) std::swap(record_members[0], record_members[1]);
 
     json.push_back('{');
     json += record_members[0];

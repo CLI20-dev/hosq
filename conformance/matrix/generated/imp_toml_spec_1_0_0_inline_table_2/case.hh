@@ -12,17 +12,14 @@ struct Schema_product_0_1_type_0_2 {
 };
 
 struct Schema_product_0_1 {
-  hosq::Optional<"type",
-                 Elem<scan::object | decode::to<Schema_product_0_1_type_0_2> |
-                          store::assign,
-                      encode::value>>
+  hosq::Optional<"type", Elem<scan::object | decode::to<Schema_product_0_1_type_0_2> | store::assign,
+                              encode::value>>
       type_0;
 };
 
 struct Schema {
-  hosq::Optional<"product", Elem<scan::object | decode::to<Schema_product_0_1> |
-                                     store::assign,
-                                 encode::value>>
+  hosq::Optional<"product",
+                 Elem<scan::object | decode::to<Schema_product_0_1> | store::assign, encode::value>>
       product_0;
 };
 

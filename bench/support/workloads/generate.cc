@@ -17,8 +17,8 @@
 using namespace hosq_bench::workloads;
 
 template <class Writer>
-void generate(const std::filesystem::path& root, std::string_view fmt,
-              std::string_view name, const Json& doc) {
+void generate(const std::filesystem::path& root, std::string_view fmt, std::string_view name,
+              const Json& doc) {
   const auto path = fixture_path(root, fmt, name);
   std::filesystem::create_directories(path.parent_path());
   std::ofstream stream;

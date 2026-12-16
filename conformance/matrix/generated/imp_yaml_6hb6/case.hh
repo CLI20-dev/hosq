@@ -15,8 +15,7 @@ struct Schema_Not_indented_0_1 {
 struct Schema {
   hosq::Optional<
       "Not indented",
-      Elem<scan::object | decode::to<Schema_Not_indented_0_1> | store::assign,
-           encode::value>>
+      Elem<scan::object | decode::to<Schema_Not_indented_0_1> | store::assign, encode::value>>
       Not_indented_0;
 };
 

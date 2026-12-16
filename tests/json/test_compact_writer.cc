@@ -22,21 +22,16 @@ using CW = hosq::json::CompactWriter<>;
 // ── Write helpers ─────────────────────────────────────────────────────────────
 
 static auto wr_scalar(CW& w, std::string_view content, JTC ctx) -> bool {
-  auto buf = w.write({.length = content.size(),
-                      .type = TT::Scalar,
-                      .context = static_cast<uint8_t>(ctx)});
+  auto buf =
+      w.write({.length = content.size(), .type = TT::Scalar, .context = static_cast<uint8_t>(ctx)});
   if (w.error().has_error()) return false;
   std::ranges::copy(content, buf.data());
   return w.commit(content.size());
 }
 
-static auto wr_str(CW& w, std::string_view s) -> bool {
-  return wr_scalar(w, s, JTC::string);
-}
+static auto wr_str(CW& w, std::string_view s) -> bool { return wr_scalar(w, s, JTC::string); }
 
-static auto wr_lit(CW& w, std::string_view s) -> bool {
-  return wr_scalar(w, s, JTC::literal);
-}
+static auto wr_lit(CW& w, std::string_view s) -> bool { return wr_scalar(w, s, JTC::literal); }
 
 static auto wr_ob(CW& w) -> bool {
   (void)w.write({.length = 0, .type = TT::ObjectBegin, .context = 0});
@@ -287,9 +282,8 @@ TEST(CompactWriterValid, CommitLessThanCapacity) {
   // Request 5 bytes but commit only 3 — output is "hel" (truncated)
   std::string out;
   CW w{out};
-  auto buf = w.write({.length = 5,
-                      .type = TT::Scalar,
-                      .context = static_cast<uint8_t>(JTC::string)});
+  auto buf =
+      w.write({.length = 5, .type = TT::Scalar, .context = static_cast<uint8_t>(JTC::string)});
   ASSERT_FALSE(w.error().has_error());
   const std::string_view src = "hello";
   std::ranges::copy(src, buf.data());
@@ -309,10 +303,8 @@ TEST(CompactWriterValid, NoSpacesInOutput) {
   ASSERT_TRUE(wr_ae(w));
   ASSERT_TRUE(wr_oe(w));
   ASSERT_TRUE(wr_end(w));
-  EXPECT_EQ(out.find(' '), std::string::npos)
-      << "output must not contain spaces";
-  EXPECT_EQ(out.find('\n'), std::string::npos)
-      << "output must not contain newlines";
+  EXPECT_EQ(out.find(' '), std::string::npos) << "output must not contain spaces";
+  EXPECT_EQ(out.find('\n'), std::string::npos) << "output must not contain newlines";
 }
 
 // ── Error: document / root state ─────────────────────────────────────────────
@@ -379,9 +371,7 @@ TEST(CompactWriterError, CommitAfterEnd) {
 TEST(CompactWriterError, CommitOverCapacity) {
   std::string out;
   CW w{out};
-  (void)w.write({.length = 3,
-                 .type = TT::Scalar,
-                 .context = static_cast<uint8_t>(JTC::literal)});
+  (void)w.write({.length = 3, .type = TT::Scalar, .context = static_cast<uint8_t>(JTC::literal)});
   ASSERT_FALSE(w.error().has_error());
   ASSERT_FALSE(w.commit(4));  // 4 > 3
   EXPECT_EQ(w.error().code, EC::invalid_token);
@@ -392,9 +382,7 @@ TEST(CompactWriterError, CommitOverCapacity) {
 TEST(CompactWriterError, WriteWhilePending) {
   std::string out;
   CW w{out};
-  (void)w.write({.length = 3,
-                 .type = TT::Scalar,
-                 .context = static_cast<uint8_t>(JTC::literal)});
+  (void)w.write({.length = 3, .type = TT::Scalar, .context = static_cast<uint8_t>(JTC::literal)});
   ASSERT_FALSE(w.error().has_error());
   // second write without commit
   ASSERT_FALSE(wr_lit(w, "42"));
@@ -406,9 +394,7 @@ TEST(CompactWriterError, ArrayEndWhilePending) {
   CW w{out};
   ASSERT_TRUE(wr_ab(w));
   // ScalarBegin but not yet committed
-  (void)w.write({.length = 3,
-                 .type = TT::Scalar,
-                 .context = static_cast<uint8_t>(JTC::literal)});
+  (void)w.write({.length = 3, .type = TT::Scalar, .context = static_cast<uint8_t>(JTC::literal)});
   ASSERT_FALSE(w.error().has_error());
   ASSERT_FALSE(wr_ae(w));
   EXPECT_EQ(w.error().code, EC::invalid_state);
@@ -418,9 +404,7 @@ TEST(CompactWriterError, ObjectEndWhilePending) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ob(w));
-  (void)w.write({.length = 1,
-                 .type = TT::Scalar,
-                 .context = static_cast<uint8_t>(JTC::string)});
+  (void)w.write({.length = 1, .type = TT::Scalar, .context = static_cast<uint8_t>(JTC::string)});
   ASSERT_FALSE(w.error().has_error());
   ASSERT_FALSE(wr_oe(w));  // pending active → error
   EXPECT_EQ(w.error().code, EC::invalid_state);
@@ -514,9 +498,7 @@ TEST(CompactWriterError, ScalarBeginUnresolvedLength) {
 TEST(CompactWriterError, ScalarBeginContextNone) {
   std::string out;
   CW w{out};
-  (void)w.write({.length = 3,
-                 .type = TT::Scalar,
-                 .context = static_cast<uint8_t>(JTC::none)});
+  (void)w.write({.length = 3, .type = TT::Scalar, .context = static_cast<uint8_t>(JTC::none)});
   ASSERT_TRUE(w.error().has_error());
   EXPECT_EQ(w.error().code, EC::invalid_token);
 }
@@ -590,14 +572,12 @@ TEST(CompactWriterValid, RecordStringBlockMatchesScalarAtBoundaries) {
     std::ranges::copy(input, src.data());
     std::string reference;
     CW ordinary(reference);
-    const bool valid = hosq::WriterTraits<CW>::write_string(ordinary, input) &&
-                       wr_end(ordinary);
+    const bool valid = hosq::WriterTraits<CW>::write_string(ordinary, input) && wr_end(ordinary);
     const auto max = input.size() * 6;
-    for (std::size_t room : {std::size_t{0}, std::size_t{47}, std::size_t{48},
-                             input.size(), input.size() + 8, max}) {
+    for (std::size_t room :
+         {std::size_t{0}, std::size_t{47}, std::size_t{48}, input.size(), input.size() + 8, max}) {
       auto dest = std::vector<char>(room);
-      auto* end = copy_record_escaped_tail(dest.data(),
-                                           {src.data(), input.size()}, room);
+      auto* end = copy_record_escaped_tail(dest.data(), {src.data(), input.size()}, room);
       if (!end) {
         if (room >= max) EXPECT_FALSE(valid);
         continue;  // A tight window can return to the ordinary writer.
@@ -609,15 +589,13 @@ TEST(CompactWriterValid, RecordStringBlockMatchesScalarAtBoundaries) {
     }
   };
   const auto bodies = std::to_array<std::string>(
-      {"\"", "\\", "\n", std::string(1, '\0'), std::string(1, '\x7f'), "α", "観",
-       "😀",
+      {"\"", "\\", "\n", std::string(1, '\0'), std::string(1, '\x7f'), "α", "観", "😀",
        // The shortest and longest codepoints allowed after each special lead.
-       "\xc2\x80", "\xdf\xbf", "\xe0\xa0\x80", "\xed\x9f\xbf", "\xee\x80\x80",
-       "\xf0\x90\x80\x80", "\xf4\x8f\xbf\xbf",
+       "\xc2\x80", "\xdf\xbf", "\xe0\xa0\x80", "\xed\x9f\xbf", "\xee\x80\x80", "\xf0\x90\x80\x80",
+       "\xf4\x8f\xbf\xbf",
        // Each disallowed boundary and incomplete continuations.
-       "\xc0\x80", "\xc1\xbf", "\xe0\x9f\xbf", "\xed\xa0\x80",
-       "\xf0\x8f\xbf\xbf", "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xe2",
-       "\xf0\x9f", "\x80"});
+       "\xc0\x80", "\xc1\xbf", "\xe0\x9f\xbf", "\xed\xa0\x80", "\xf0\x8f\xbf\xbf",
+       "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xe2", "\xf0\x9f", "\x80"});
   for (unsigned i = 0; i != 49; ++i) {
     for (const auto& body : bodies) {
       check(std::string(i, 'a') + body + std::string(37, 'b'));

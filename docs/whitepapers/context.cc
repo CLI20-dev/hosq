@@ -94,8 +94,7 @@ struct Finish {
 
 template <bool AllowA>
 using Tagged =
-    Elem<scan::scalar | decode::string_view | step<Tag> | step<Finish<AllowA>>,
-         noop_encoder>;
+    Elem<scan::scalar | decode::string_view | step<Tag> | step<Finish<AllowA>>, noop_encoder>;
 
 static_assert(Tagged<true>::decoder_const_invokable<Context>);
 static_assert(!Tagged<false>::decoder_const_invokable<Context>);

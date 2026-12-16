@@ -7,12 +7,10 @@
 #endif
 #endif
 
-#if defined(HOSQ_ENABLE_JSON_DOM_JIT) && HOSQ_ENABLE_JSON_DOM_JIT && \
-    ((defined(__aarch64__) && defined(__AARCH64EL__) &&              \
-      !defined(__arm64e__)) ||                                       \
-     (defined(__x86_64__) && !defined(__ILP32__))) &&                \
-    !defined(HOSQ_JSON_DOM_CFI_ICALL) &&                             \
-    (defined(__APPLE__) || defined(__linux__)) &&                    \
+#if defined(HOSQ_ENABLE_JSON_DOM_JIT) && HOSQ_ENABLE_JSON_DOM_JIT &&                   \
+    ((defined(__aarch64__) && defined(__AARCH64EL__) && !defined(__arm64e__)) ||       \
+     (defined(__x86_64__) && !defined(__ILP32__))) &&                                  \
+    !defined(HOSQ_JSON_DOM_CFI_ICALL) && (defined(__APPLE__) || defined(__linux__)) && \
     !defined(HOSQ_TEST_ONLY_SLOW_PATH)
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage, *-macro-to-enum)
 #define HOSQ_JSON_DOM_NATIVE_KEYS 1
@@ -59,15 +57,13 @@ class DomCodePage {
   // The second image may occupy the other 4 KiB of this mapping
   // only when explicitly reserved during creation of the first.
   auto has_second() const noexcept -> bool {
-    if constexpr (UseApplePage)
-      return active_.jit && active_.length >= 2 * capacity;
+    if constexpr (UseApplePage) return active_.jit && active_.length >= 2 * capacity;
     return false;
   }
 
   auto second(DomJitBudget& budget, const void* image, std::size_t n) -> void* {
 #if defined(__APPLE__) && defined(__aarch64__)
-    if (!active_.jit || active_.length < 2 * capacity || !budget.attempts ||
-        !n || n > capacity)
+    if (!active_.jit || active_.length < 2 * capacity || !budget.attempts || !n || n > capacity)
       return nullptr;
     --budget.attempts;
     auto* dst = static_cast<char*>(active_.ptr) + capacity;
@@ -88,8 +84,8 @@ class DomCodePage {
 
   auto get() const noexcept -> void* { return active_.ptr; }
 
-  [[gnu::noinline]] auto publish(DomJitBudget& budget, const void* image,
-                                 std::size_t size) noexcept -> bool {
+  [[gnu::noinline]] auto publish(DomJitBudget& budget, const void* image, std::size_t size) noexcept
+      -> bool {
     if (!size || size > capacity || active_.ptr) return false;
     if (!budget.attempts) return false;
     --budget.attempts;
@@ -105,8 +101,7 @@ class DomCodePage {
       if (pthread_jit_write_protect_supported_np()) {
         if (!slot.jit && budget.mappings) {
           --budget.mappings;
-          const std::size_t bytes =
-              getpagesize() >= 8192 ? 2 * capacity : capacity;
+          const std::size_t bytes = getpagesize() >= 8192 ? 2 * capacity : capacity;
           void* mem = mmap(nullptr, bytes, PROT_READ | PROT_WRITE | PROT_EXEC,
                            MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0);
           if (mem != MAP_FAILED) {
@@ -131,8 +126,7 @@ class DomCodePage {
 #endif
     if (!budget.mappings) return false;
     --budget.mappings;
-    void* page = mmap(nullptr, capacity, PROT_READ | PROT_WRITE,
-                      MAP_PRIVATE | MAP_ANON, -1, 0);
+    void* page = mmap(nullptr, capacity, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (page == MAP_FAILED) return false;
     std::memcpy(page, image, size);
     if (mprotect(page, capacity, PROT_READ | PROT_EXEC) != 0) {

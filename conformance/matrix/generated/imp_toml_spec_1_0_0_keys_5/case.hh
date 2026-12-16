@@ -20,13 +20,11 @@ struct Schema_orange_1_2 {
 };
 
 struct Schema {
-  hosq::Optional<
-      "apple", Elem<scan::object | decode::to<Schema_apple_0_1> | store::assign,
-                    encode::value>>
+  hosq::Optional<"apple",
+                 Elem<scan::object | decode::to<Schema_apple_0_1> | store::assign, encode::value>>
       apple_0;
-  hosq::Optional<"orange", Elem<scan::object | decode::to<Schema_orange_1_2> |
-                                    store::assign,
-                                encode::value>>
+  hosq::Optional<"orange",
+                 Elem<scan::object | decode::to<Schema_orange_1_2> | store::assign, encode::value>>
       orange_1;
 };
 

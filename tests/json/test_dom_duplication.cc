@@ -18,8 +18,7 @@ TEST(JsonDomDuplication, DefaultRetainsOrderAndLookupFindsFirst) {
   for (bool borrow : {false, true}) {
     std::string input = R"({"a":1,"b":3,"\u0061":2,"a":4})";
     Dom doc;
-    auto err = borrow ? hosq::detail::parse_value<Reader>(doc, input.data(),
-                                                          input.size())
+    auto err = borrow ? hosq::detail::parse_value<Reader>(doc, input.data(), input.size())
                       : hosq::detail::parse_value<Reader>(doc, input);
     ASSERT_FALSE(err);
     if (!borrow) input.clear();
@@ -33,19 +32,17 @@ TEST(JsonDomDuplication, DefaultRetainsOrderAndLookupFindsFirst) {
 }
 
 TEST(JsonDomDuplication, StrictReplacementPreservesValueAndDiagnostic) {
-  for (std::string wire :
-       {R"({"a":1,"\u0061":2})", R"({"a":1,"a":2})", R"({"a":{"":1,"":2}})",
-        R"({"a":[{"\u0000":1,"\u0000":2}]})", R"({"\uD83D\uDE00":1,"😀":2})"}) {
+  for (std::string wire : {R"({"a":1,"\u0061":2})", R"({"a":1,"a":2})", R"({"a":{"":1,"":2}})",
+                           R"({"a":[{"\u0000":1,"\u0000":2}]})", R"({"\uD83D\uDE00":1,"😀":2})"}) {
     Dom reference;
-    auto expected = hosq::detail::parse_value<
-        json::detail::DuplicateCheckingReader<json::SimpleReader>>(reference,
-                                                                   wire);
+    auto expected =
+        hosq::detail::parse_value<json::detail::DuplicateCheckingReader<json::SimpleReader>>(
+            reference, wire);
     ASSERT_EQ(expected.code, ErrorCode::duplicate_member);
     for (bool borrow : {false, true}) {
       Dom doc{32};
       ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, R"({"keep":42})"));
-      auto err = borrow ? hosq::detail::parse_value<StrictReader>(
-                              doc, wire.data(), wire.size())
+      auto err = borrow ? hosq::detail::parse_value<StrictReader>(doc, wire.data(), wire.size())
                         : hosq::detail::parse_value<StrictReader>(doc, wire);
       EXPECT_EQ(err.code, expected.code);
       EXPECT_EQ(err.offset, expected.offset);
@@ -64,8 +61,7 @@ TEST(JsonDomDuplication, BothPoliciesPropagateIntoDomCapture) {
   EXPECT_EQ(plain.value()[0].size(), 2u);
   EXPECT_EQ(hosq::detail::decode_into<StrictReader>(checked, wire).code,
             ErrorCode::duplicate_member);
-  EXPECT_EQ(hosq::detail::decode_into<
-                json::detail::DuplicateCheckingReader<json::SimpleReader>>(
+  EXPECT_EQ(hosq::detail::decode_into<json::detail::DuplicateCheckingReader<json::SimpleReader>>(
                 checked, wire)
                 .code,
             ErrorCode::duplicate_member);
@@ -89,9 +85,8 @@ TEST(JsonDomDuplication, RepeatedObjectAndRecordPathsRespectPolicy) {
 }
 
 TEST(JsonDomDuplication, IgnoringDuplicatesStillValidatesLaterMembers) {
-  for (std::string bad :
-       {R"({"a":1,"a":"\uD800"})", R"({"a":1,"a":01})", R"({"a":1,"a":"\q"})",
-        "{\"a\":1,\"a\":\"\xc0\xaf\"}"}) {
+  for (std::string bad : {R"({"a":1,"a":"\uD800"})", R"({"a":1,"a":01})", R"({"a":1,"a":"\q"})",
+                          "{\"a\":1,\"a\":\"\xc0\xaf\"}"}) {
     Dom doc;
     EXPECT_TRUE(hosq::detail::parse_value<Reader>(doc, bad));
     EXPECT_TRUE(hosq::detail::parse_value<Reader>(doc, bad.data(), bad.size()));
@@ -108,19 +103,15 @@ TEST(JsonDomDuplication, ExplicitJitPolicyAndLateDuplicates) {
     auto wire = input;
     Dom owned, borrowed;
     ASSERT_FALSE(
-        (hosq::detail::parse_value<json::Reader<json::ParseOption().jit(false)>>(
-            owned, input)));
-    ASSERT_FALSE(
-        (hosq::detail::parse_value<json::Reader<json::ParseOption().jit(false)>>(
-            borrowed, wire.data(), wire.size())));
+        (hosq::detail::parse_value<json::Reader<json::ParseOption().jit(false)>>(owned, input)));
+    ASSERT_FALSE((hosq::detail::parse_value<json::Reader<json::ParseOption().jit(false)>>(
+        borrowed, wire.data(), wire.size())));
     EXPECT_EQ(owned.size(), 3u);
     EXPECT_EQ(owned, borrowed);
     Dom checked;
     EXPECT_EQ((hosq::detail::parse_value<StrictReader>(checked, input)).code,
               ErrorCode::duplicate_member);
-    EXPECT_EQ((hosq::detail::parse_value<StrictReader>(checked, input.data(),
-                                                       input.size()))
-                  .code,
+    EXPECT_EQ((hosq::detail::parse_value<StrictReader>(checked, input.data(), input.size())).code,
               ErrorCode::duplicate_member);
   }
 }
@@ -128,8 +119,7 @@ TEST(JsonDomDuplication, ExplicitJitPolicyAndLateDuplicates) {
 TEST(JsonDomDuplication, EqualityPairsOccurrencesWhenKeysAreReordered) {
   Dom a, b;
   ASSERT_FALSE(hosq::detail::parse_value<Reader>(a, R"({"a":1,"b":2,"a":3})"));
-  ASSERT_FALSE(
-      hosq::detail::parse_value<Reader>(b, R"({"b":2,"a":1,"\u0061":3})"));
+  ASSERT_FALSE(hosq::detail::parse_value<Reader>(b, R"({"b":2,"a":1,"\u0061":3})"));
   EXPECT_EQ(a, b);
   EXPECT_EQ(b, a);
   ASSERT_FALSE(hosq::detail::parse_value<Reader>(b, R"({"b":2,"a":3,"a":1})"));
@@ -142,15 +132,11 @@ TEST(JsonDomDuplication, EqualityPairsOccurrencesWhenKeysAreReordered) {
 
 TEST(JsonDomDuplication, IndependentParentAndChildKeyOrders) {
   // Colliding initials and identical prefixes must still compare in full.
-  const std::string a =
-      R"({"item":1,"items":[{"code":2,"cost":3,"id":"あ"}],"flag":false})";
-  const std::string b =
-      R"({"items":[{"code":4,"cost":5,"id":"x"}],"flag":true,"item":2})";
-  const std::string c =
-      R"({"item":3,"items":[{"cost":6,"id":"y","code":7}],"flag":false})";
+  const std::string a = R"({"item":1,"items":[{"code":2,"cost":3,"id":"あ"}],"flag":false})";
+  const std::string b = R"({"items":[{"code":4,"cost":5,"id":"x"}],"flag":true,"item":2})";
+  const std::string c = R"({"item":3,"items":[{"cost":6,"id":"y","code":7}],"flag":false})";
   const std::string e = R"({"flag":true,"item":4,"items":[]})";
-  const std::string f =
-      R"({"flag":true,"items":[{"id":"z","cost":8,"code":9}],"item":5})";
+  const std::string f = R"({"flag":true,"items":[{"id":"z","cost":8,"code":9}],"item":5})";
   std::string input = "[" + a;
   for (int i = 0; i < 24; ++i) input += "," + b + "," + c + "," + e + "," + f;
   input += R"(,{"item":6,"items":[{"code":true}],"new":null}])";
@@ -174,11 +160,10 @@ TEST(JsonDomDuplication, IndependentParentAndChildKeyOrders) {
 }
 
 TEST(JsonDomDuplication, ReorderedRecordMissesResumeAtTheOriginalRow) {
-  const std::string prefix =
-      R"([{"id":0,"rows":[{"a":1,"b":2}]},{"rows":[{"b":3,"a":4}],"id":1},)";
-  for (const auto* row : {R"({"rows":[{"b":5,"b":6}],"id":2})",
-                          R"({"rows":[{"b":5,"\u0062":6}],"id":2})",
-                          R"({"rows":[],"rows":[{"b":5,"a":6}]})"}) {
+  const std::string prefix = R"([{"id":0,"rows":[{"a":1,"b":2}]},{"rows":[{"b":3,"a":4}],"id":1},)";
+  for (const auto* row :
+       {R"({"rows":[{"b":5,"b":6}],"id":2})", R"({"rows":[{"b":5,"\u0062":6}],"id":2})",
+        R"({"rows":[],"rows":[{"b":5,"a":6}]})"}) {
     auto text = prefix + row + "]";
     Document<> doc;
     doc.assign(text);
@@ -187,9 +172,9 @@ TEST(JsonDomDuplication, ReorderedRecordMissesResumeAtTheOriginalRow) {
     ASSERT_FALSE(parse<Reader>(doc));
     EXPECT_EQ(doc.view().size(), 3u);
   }
-  for (const auto* row : {R"({"rows":[{"b":5,"a":01}],"id":2})",
-                          R"({"rows":[{"b":5,"a":6},],"id":2})",
-                          R"({"rows":[{"b":5,"a":6}],"id":2,})"}) {
+  for (const auto* row :
+       {R"({"rows":[{"b":5,"a":01}],"id":2})", R"({"rows":[{"b":5,"a":6},],"id":2})",
+        R"({"rows":[{"b":5,"a":6}],"id":2,})"}) {
     auto text = prefix + row + "]";
     Document<> doc;
     doc.assign(text);
@@ -205,8 +190,7 @@ TEST(JsonDomDuplication, NestedDelimiterHintsDoNotSplitStringsOrNumbers) {
   const std::string second = R"({"items":[{"n":2,"text":"ok"}]})";
   for (int width : {0, 1, 14, 15, 16, 31, 32, 44, 45, 46, 62, 63, 64, 65, 80}) {
     auto text = std::string(width, 'x') + R"(,}\"界)";
-    auto input = "[" + first + "," + second + R"(,{"items":[{"n":0,"text":")" +
-                 text +
+    auto input = "[" + first + "," + second + R"(,{"items":[{"n":0,"text":")" + text +
                  R"("},{"text":"x","n":99999},{"n":100000,"text":"y"},)"
                  R"({"n":-25,"text":"z"},{"n":123456789012345678,"text":"u"}]})"
                  "," +

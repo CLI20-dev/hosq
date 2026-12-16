@@ -51,8 +51,7 @@ class TokenWriter {
   [[nodiscard]]
   auto write(const WriteRequest& request) -> buffer_type {
     if (error_.has_error() || finished_ || pending_.active) [[unlikely]] {
-      return fail(ErrorCode::invalid_state,
-                  "writer cannot accept token in current state");
+      return fail(ErrorCode::invalid_state, "writer cannot accept token in current state");
     }
     switch (request.type) {
       case TokenType::ObjectBegin:
@@ -76,12 +75,10 @@ class TokenWriter {
   [[nodiscard]]
   auto commit(std::size_t written) -> bool {
     if (error_.has_error() || finished_ || !pending_.active) [[unlikely]] {
-      return fail_bool(ErrorCode::invalid_state,
-                       "writer commit without pending scalar");
+      return fail_bool(ErrorCode::invalid_state, "writer commit without pending scalar");
     }
     if (written > pending_.capacity) [[unlikely]] {
-      return fail_bool(ErrorCode::invalid_token,
-                       "writer commit exceeds reserved capacity");
+      return fail_bool(ErrorCode::invalid_token, "writer commit exceeds reserved capacity");
     }
     output_.resize(pending_.begin + written);
     finish_scalar(pending_.quoted, pending_.role == PendingRole::key);
@@ -142,19 +139,16 @@ class TokenWriter {
     return stack_[depth_ - 1];
   }
 
-  auto fail(ErrorCode code, std::string_view detail = "") noexcept
-      -> buffer_type {
+  auto fail(ErrorCode code, std::string_view detail = "") noexcept -> buffer_type {
     if (!error_.has_error()) {
-      error_ = ::hosq::detail::ErrorInfo{
-          .code = code, .offset = output_.size(), .detail = detail};
+      error_ = ::hosq::detail::ErrorInfo{.code = code, .offset = output_.size(), .detail = detail};
     }
     return {};
   }
 
   auto fail_bool(ErrorCode code, std::string_view detail = "") noexcept -> bool {
     if (!error_.has_error()) {
-      error_ = ::hosq::detail::ErrorInfo{
-          .code = code, .offset = output_.size(), .detail = detail};
+      error_ = ::hosq::detail::ErrorInfo{.code = code, .offset = output_.size(), .detail = detail};
     }
     return false;
   }
@@ -163,8 +157,7 @@ class TokenWriter {
   auto before_value() -> bool {
     if (depth_ == 0) {
       if (root_written_) [[unlikely]] {
-        return fail_bool(ErrorCode::invalid_state,
-                         "writer root value already written");
+        return fail_bool(ErrorCode::invalid_state, "writer root value already written");
       }
       return true;
     }
@@ -176,16 +169,14 @@ class TokenWriter {
       return true;
     }
     if (current.expecting_key) [[unlikely]] {
-      return fail_bool(ErrorCode::invalid_state,
-                       "writer expected object key before value");
+      return fail_bool(ErrorCode::invalid_state, "writer expected object key before value");
     }
     return true;
   }
 
   [[nodiscard]]
   auto before_key() -> bool {
-    if (depth_ == 0 || frame().kind != FrameKind::object ||
-        !frame().expecting_key) [[unlikely]] {
+    if (depth_ == 0 || frame().kind != FrameKind::object || !frame().expecting_key) [[unlikely]] {
       return fail_bool(ErrorCode::invalid_state, "writer expected object key");
     }
     if (frame().has_value) {
@@ -205,15 +196,12 @@ class TokenWriter {
   }
 
   [[nodiscard]]
-  auto begin_container(const WriteRequest& request, FrameKind kind, char open)
-      -> buffer_type {
+  auto begin_container(const WriteRequest& request, FrameKind kind, char open) -> buffer_type {
     if (request.context != 0) [[unlikely]] {
-      return fail(ErrorCode::invalid_token,
-                  "container token must not carry scalar context");
+      return fail(ErrorCode::invalid_token, "container token must not carry scalar context");
     }
     if (depth_ >= MaxDepth) [[unlikely]] {
-      return fail(ErrorCode::depth_limit_exceeded,
-                  "writer container depth limit");
+      return fail(ErrorCode::depth_limit_exceeded, "writer container depth limit");
     }
     if (!before_value()) [[unlikely]] {
       return {};
@@ -228,19 +216,16 @@ class TokenWriter {
   }
 
   [[nodiscard]]
-  auto end_container(const WriteRequest& request, FrameKind kind, char close)
-      -> buffer_type {
+  auto end_container(const WriteRequest& request, FrameKind kind, char close) -> buffer_type {
     if (request.length != 0 || request.context != 0) [[unlikely]] {
       return fail(ErrorCode::invalid_token,
                   "container end token must have zero length and no context");
     }
     if (depth_ == 0 || frame().kind != kind) [[unlikely]] {
-      return fail(ErrorCode::invalid_state,
-                  "writer closing wrong container type");
+      return fail(ErrorCode::invalid_state, "writer closing wrong container type");
     }
     if (kind == FrameKind::object && !frame().expecting_key) [[unlikely]] {
-      return fail(ErrorCode::invalid_state,
-                  "writer cannot close object before member value");
+      return fail(ErrorCode::invalid_state, "writer cannot close object before member value");
     }
     output_.push_back(close);
     --depth_;
@@ -251,8 +236,7 @@ class TokenWriter {
   auto start_scalar(bool is_string, bool is_key) -> bool {
     if (is_key) {
       if (!is_string) [[unlikely]] {
-        return fail_bool(ErrorCode::invalid_token,
-                         "object key scalar must be a string");
+        return fail_bool(ErrorCode::invalid_token, "object key scalar must be a string");
       }
       if (!before_key()) [[unlikely]] {
         return false;
@@ -281,18 +265,14 @@ class TokenWriter {
   [[nodiscard]]
   auto begin_scalar(const WriteRequest& request) -> buffer_type {
     if (request.length == unresolved_length) [[unlikely]] {
-      return fail(ErrorCode::invalid_token,
-                  "scalar token must have a resolved length");
+      return fail(ErrorCode::invalid_token, "scalar token must have a resolved length");
     }
     const auto context = static_cast<JsonTokenContext>(request.context);
-    if (context != JsonTokenContext::string &&
-        context != JsonTokenContext::literal) [[unlikely]] {
-      return fail(ErrorCode::invalid_token,
-                  "scalar token has invalid JSON context");
+    if (context != JsonTokenContext::string && context != JsonTokenContext::literal) [[unlikely]] {
+      return fail(ErrorCode::invalid_token, "scalar token has invalid JSON context");
     }
     const bool is_string = context == JsonTokenContext::string;
-    const bool is_key = depth_ != 0 && frame().kind == FrameKind::object &&
-                        frame().expecting_key;
+    const bool is_key = depth_ != 0 && frame().kind == FrameKind::object && frame().expecting_key;
     if (!start_scalar(is_string, is_key)) return {};
     const std::size_t begin = output_.size();
     output_.resize(begin + request.length);
@@ -309,12 +289,10 @@ class TokenWriter {
   [[nodiscard]]
   auto end_document(const WriteRequest& request) -> buffer_type {
     if (request.length != 0 || request.context != 0) [[unlikely]] {
-      return fail(ErrorCode::invalid_token,
-                  "end token must have zero length and no context");
+      return fail(ErrorCode::invalid_token, "end token must have zero length and no context");
     }
     if (depth_ != 0 || !root_written_) [[unlikely]] {
-      return fail(ErrorCode::invalid_state,
-                  "document ended before writer stack closed");
+      return fail(ErrorCode::invalid_state, "document ended before writer stack closed");
     }
     finished_ = true;
     return {};
@@ -343,13 +321,11 @@ namespace hosq::detail {
 
 template <std::size_t MaxDepth>
 struct WriterErrorAccess<json::detail::TokenWriter<MaxDepth>> {
-  static auto get(const json::detail::TokenWriter<MaxDepth>& writer) noexcept
-      -> ErrorState {
+  static auto get(const json::detail::TokenWriter<MaxDepth>& writer) noexcept -> ErrorState {
     return {writer.error_.code};
   }
 
-  static void report(json::detail::TokenWriter<MaxDepth>& writer,
-                     ErrorInfo error) noexcept {
+  static void report(json::detail::TokenWriter<MaxDepth>& writer, ErrorInfo error) noexcept {
     if (!writer.error_) writer.error_ = error;
   }
 };

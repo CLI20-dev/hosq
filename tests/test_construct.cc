@@ -36,9 +36,7 @@ struct PriorityInput {
 struct PriorityAdjust {
   auto operator()(int input, DispatchContext&) const -> int { return input + 1; }
 
-  auto operator()(int input, const DispatchContext&) const -> int {
-    return input + 2;
-  }
+  auto operator()(int input, const DispatchContext&) const -> int { return input + 2; }
 
   auto operator()(int) const -> int { return -10; }
 };
@@ -58,15 +56,11 @@ auto adaptations() -> unsigned& {
 }
 
 struct OrdinaryConstruct {
-  auto operator()(std::string_view input) const -> std::string {
-    return std::string(input);
-  }
+  auto operator()(std::string_view input) const -> std::string { return std::string(input); }
 };
 
 struct DerivedConstruct : hosq::detail::ConstructFn<std::string> {
-  auto operator()(std::string_view input) const -> std::string {
-    return std::string(input) + "!";
-  }
+  auto operator()(std::string_view input) const -> std::string { return std::string(input) + "!"; }
 };
 
 struct DerivedStore : hosq::store::detail::OnceImpl {
@@ -146,16 +140,16 @@ using Context = DecodeContext<std::string, Reader>;
 constexpr auto owned = construct<std::string> | store::once;
 template <class Input, class Ctx>
 constexpr bool direct = requires(Input& input, Ctx& ctx) {
-  store::detail::OnceImpl::template try_construct<
-      store::detail::OnceImpl, detail::ConstructFn<std::string>{}>(input, ctx);
+  store::detail::OnceImpl::template try_construct<store::detail::OnceImpl,
+                                                  detail::ConstructFn<std::string>{}>(input, ctx);
 };
 static_assert(direct<std::string_view, Context>);
 static_assert(!direct<construct_test::Bytes, Context>);
 static_assert(!direct<std::string, Context>);
 static_assert(!direct<std::string_view, construct_test::CustomContext>);
-static_assert(std::same_as<detail::pipeline_storage_t<
-                               decltype(owned)::info<std::string_view, Context>>,
-                           std::string>);
+static_assert(
+    std::same_as<detail::pipeline_storage_t<decltype(owned)::info<std::string_view, Context>>,
+                 std::string>);
 
 TEST(Construct, OrdinaryStepOwnsItsResultAndComposesWithUnknownSteps) {
   std::string source = "abc";
@@ -195,13 +189,11 @@ TEST(Construct, UnknownAdapterContextAndDerivedStepUseOrdinaryExecution) {
   EXPECT_EQ(construct_test::adaptations(), 1u);
   output.clear();
   const Context next{output, reader, state};
-  (step<construct_test::DerivedConstruct> | store::once)
-      .invoke(std::string_view{"abc"}, next);
+  (step<construct_test::DerivedConstruct> | store::once).invoke(std::string_view{"abc"}, next);
   EXPECT_EQ(output, "abc!");
 
   output.clear();
-  (construct<std::string> | step<construct_test::DerivedStore>)
-      .invoke(std::string_view{"abc"}, ctx);
+  (construct<std::string> | step<construct_test::DerivedStore>).invoke(std::string_view{"abc"}, ctx);
   EXPECT_EQ(output, "abc?");
 
   construct_test::CustomContext custom;
@@ -227,13 +219,11 @@ TEST(Construct, OccupiedOutputKeepsDuplicateErrorAndAliasedInput) {
 TEST(Construct, JsonStringsRetainRawEscapeSemanticsAndOwnedStorage) {
   constexpr auto optimized =
       scan::scalar | decode::string_view | construct<std::string> | store::once;
-  constexpr auto baseline = scan::scalar | decode::string_view |
-                            step<construct_test::OrdinaryConstruct> |
-                            store::once;
-  for (auto text : {std::string("\"short\""),
-                    std::string("\"") + std::string(64, 'a') + "\"",
-                    std::string("\"") + std::string(128, 'f') + "\"",
-                    std::string(R"("a\n\u0061\"\\z")")}) {
+  constexpr auto baseline =
+      scan::scalar | decode::string_view | step<construct_test::OrdinaryConstruct> | store::once;
+  for (auto text :
+       {std::string("\"short\""), std::string("\"") + std::string(64, 'a') + "\"",
+        std::string("\"") + std::string(128, 'f') + "\"", std::string(R"("a\n\u0061\"\\z")")}) {
     auto compare = [&]<class R>() -> auto {
       Elem<optimized, noop_encoder> actual;
       Elem<baseline, noop_encoder> expected;
@@ -265,24 +255,19 @@ TEST(Pipeline, SharedContinuationKeepsContextPriorityAndMismatchShortCircuit) {
   EXPECT_EQ(ctx.calls, 3);
 
   constexpr auto source = match::predicate<construct_test::PrioritySource{}> |
-                          step<decltype([]() -> auto { return 10; })> |
-                          store::assign;
+                          step<decltype([]() -> auto { return 10; })> | store::assign;
   EXPECT_TRUE(source.invoke(std::as_const(ctx)).matched());
   EXPECT_EQ(ctx.output, 10);
   EXPECT_EQ(ctx.calls, 4);
   constexpr auto reset =
-      step<decltype([](const construct_test::DispatchContext& c) -> auto {
-        c.output = -1;
-      })>;
+      step<decltype([](const construct_test::DispatchContext& c) -> auto { c.output = -1; })>;
   EXPECT_TRUE((reset | source).invoke(ctx).matched());
   EXPECT_EQ(ctx.output, 10);
   EXPECT_EQ(ctx.calls, 5);
 
   // No-context MatchResult and plain/void terminals use the same continuation.
-  constexpr auto candidate =
-      match::predicate<[](int value) -> auto { return value > 0; }>;
-  static_assert(
-      std::same_as<decltype(candidate.invoke(0, ctx)), MatchResult<int>>);
+  constexpr auto candidate = match::predicate<[](int value) -> auto { return value > 0; }>;
+  static_assert(std::same_as<decltype(candidate.invoke(0, ctx)), MatchResult<int>>);
   const auto rejected = candidate.invoke(0, ctx);
   EXPECT_FALSE(rejected.matched());
   const auto accepted = candidate.invoke(7, ctx);

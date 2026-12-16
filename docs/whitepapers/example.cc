@@ -12,8 +12,7 @@ namespace t = hosq::types;
 constexpr auto integer = scan::scalar | decode::integer<int>;
 constexpr auto one = integer | match::literal<1>;
 template <auto P>
-using Series = Elem<scan::array | decode::detail::collect<P> | store::assign,
-                    encode::value>;
+using Series = Elem<scan::array | decode::detail::collect<P> | store::assign, encode::value>;
 using Batch = t::Array<t::Variant<Series<one>, Series<integer>>>;
 using Reversed = t::Array<t::Variant<Series<integer>, Series<one>>>;
 static_assert(std::same_as<Series<one>::storage_type, std::vector<int>>);

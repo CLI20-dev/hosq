@@ -1,23 +1,32 @@
 #pragma once
 
 #include <nlohmann/json.hpp>
+#include <string>
+#include <string_view>
 
-#include "workloads/run.hh"
+#include "consume.hh"
 
 namespace hosq_bench::json_cases::service_config {
 
-using namespace hosq_bench::workloads;
+struct NativeJson {
+  static const auto& to_json(const nlohmann::json& doc) { return doc; }
 
-struct NativeJson : StringBuffer {
-  static auto read_target(std::string_view bytes) {
-    return nlohmann::json::parse(bytes);
+  static void read_target(auto& state, std::string_view wire) {
+    for (auto _ : state) {
+      auto result = nlohmann::json::parse(wire);
+      consume(state, result);
+    }
   }
 
-  static const auto& semantic(const nlohmann::json& doc) { return doc; }
-
-  static void write_target(const nlohmann::json& doc, std::string& out) {
-    out = doc.dump();
+  static void write_target(auto& state, const nlohmann::json& doc) {
+    for (auto _ : state) {
+      auto out = doc.dump();
+      consume(state, std::string_view(out));
+    }
   }
+
+  // Prepare a model outside the timed loops.
+  static auto read_model(std::string_view bytes) { return nlohmann::json::parse(bytes); }
 };
 
 }  // namespace hosq_bench::json_cases::service_config

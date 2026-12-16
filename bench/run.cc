@@ -25,16 +25,11 @@ namespace fs = std::filesystem;
 
 struct Options {
   cli::Positional<hosq::Default<"target", t::String>> target{""};
-  cli::Desc<"Show this help", cli::Short<'h', hosq::Default<"help", t::Bool>>>
-      help{false};
-  cli::Desc<"List available targets", hosq::Default<"list", t::Bool>> list{
-      false};
-  cli::Desc<"Compile without running", hosq::Default<"build-only", t::Bool>>
-      build_only{false};
-  cli::Desc<"Key order: ordered or shuffled", hosq::Optional<"order", t::String>>
-      order;
-  cli::Desc<"Shuffle keys with this seed", hosq::Optional<"seed", t::Uint32>>
-      seed;
+  cli::Desc<"Show this help", cli::Short<'h', hosq::Default<"help", t::Bool>>> help{false};
+  cli::Desc<"List available targets", hosq::Default<"list", t::Bool>> list{false};
+  cli::Desc<"Compile without running", hosq::Default<"build-only", t::Bool>> build_only{false};
+  cli::Desc<"Key order: ordered or shuffled", hosq::Optional<"order", t::String>> order;
+  cli::Desc<"Shuffle keys with this seed", hosq::Optional<"seed", t::Uint32>> seed;
 };
 
 int execute(std::vector<std::string> args, bool building = false) {
@@ -111,15 +106,13 @@ int main(int argc, char** argv) {
   auto name = target.substr(slash == std::string::npos ? 0 : slash + 1);
   std::vector<std::string> binaries;
   if (target == "all") {
-    for (const auto& [fmt, names] : cases)
-      binaries.push_back("hosq_bench_" + fmt);
+    for (const auto& [fmt, names] : cases) binaries.push_back("hosq_bench_" + fmt);
   } else if (target == "dom") {
     binaries.push_back("hosq_bench_dom");
   } else if (slash != std::string::npos && cases.contains(format) &&
              (name == "all" || cases.at(format).contains(name))) {
     std::ranges::replace(name, '-', '_');
-    binaries.push_back(name == "all" ? "hosq_bench_" + format
-                                     : format + "_" + name);
+    binaries.push_back(name == "all" ? "hosq_bench_" + format : format + "_" + name);
   } else {
     std::cerr << "Unknown target '" << target << "'. See ./run --list\n";
     return 2;
@@ -135,17 +128,14 @@ int main(int argc, char** argv) {
     }
     unsetenv("HOSQ_BENCH_SEED");
     setenv("HOSQ_BENCH_ORDER", std::string(order).c_str(), 1);
-    if (opts->seed)
-      setenv("HOSQ_BENCH_SEED", std::to_string(**opts->seed).c_str(), 1);
+    if (opts->seed) setenv("HOSQ_BENCH_SEED", std::to_string(**opts->seed).c_str(), 1);
   }
 
-  const auto result = execute({(root / "setup.sh").string(),
-                               target == "all" ? "suite" : binaries.front()},
-                              true);
+  const auto result =
+      execute({(root / "setup.sh").string(), target == "all" ? "suite" : binaries.front()}, true);
   if (result || *opts->build_only) return result;
   for (const auto& binary : binaries) {
-    std::vector<std::string> command{
-        (fs::path(HOSQ_BENCH_BUILD) / binary).string()};
+    std::vector<std::string> command{(fs::path(HOSQ_BENCH_BUILD) / binary).string()};
     if (end < argc) command.insert(command.end(), argv + end + 1, argv + argc);
     if (int rc = execute(std::move(command))) return rc;
   }

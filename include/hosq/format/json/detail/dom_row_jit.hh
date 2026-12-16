@@ -27,8 +27,7 @@ namespace hosq::json::detail {
 class DomRowJit {
   friend class DomObjectJit;
   using U = std::uint32_t;
-  using Kernel = char* (*)(const void*, const char*, void*, U, const char*,
-                           const void*);
+  using Kernel = char* (*)(const void*, const char*, void*, U, const char*, const void*);
   DomCodePage<DomRowJit> page_;
   unsigned misses_{};
   // Only the prefix filled by a successful prepare is read. Each field
@@ -67,8 +66,7 @@ class DomRowJit {
       emit(0xf94000aau | (next++ << 10));  // ldr x10,[x5,#8*index]
     }
 
-    void compare(std::uint64_t value, unsigned length,
-                 unsigned offset) noexcept {
+    void compare(std::uint64_t value, unsigned length, unsigned offset) noexcept {
       emit(0xf8400009u | (offset << 12));  // ldur x9,[x0,#offset]
       literal(value);
       if (length == 8) {
@@ -84,19 +82,16 @@ class DomRowJit {
       guard(0x54000001u);  // b.ne miss
     }
 
-    void key_store(unsigned offset, unsigned key_len, unsigned attr,
-                   unsigned prefix_len, unsigned index, bool permuted) noexcept {
+    void key_store(unsigned offset, unsigned key_len, unsigned attr, unsigned prefix_len,
+                   unsigned index, bool permuted) noexcept {
       const unsigned node = permuted ? 16u : 2u;
       if (!permuted) emit(0x11000066u | ((2 * index) << 10));  // add w6,w3,#2*i
-      emit(0x5280000bu | (attr << 5));     // mov w11,key attrs
-      emit(0x5280000cu | (key_len << 5));  // mov w12,key length
-      emit(0x4b04000du);                   // sub w13,w0,w4
-      emit(0x110001adu |
-           (prefix_len << 10));  // add w13,w13,#key body displacement
-      emit(0x2900180bu | (node << 5) |
-           ((offset / 4) << 15));  // stp w11,w6,[x2,#offset]
-      emit(0x2900340cu | (node << 5) |
-           (((offset + 8) / 4) << 15));  // stp w12,w13,[x2,#offset+8]
+      emit(0x5280000bu | (attr << 5));                         // mov w11,key attrs
+      emit(0x5280000cu | (key_len << 5));                      // mov w12,key length
+      emit(0x4b04000du);                                       // sub w13,w0,w4
+      emit(0x110001adu | (prefix_len << 10));                  // add w13,w13,#key body displacement
+      emit(0x2900180bu | (node << 5) | ((offset / 4) << 15));  // stp w11,w6,[x2,#offset]
+      emit(0x2900340cu | (node << 5) | (((offset + 8) / 4) << 15));  // stp w12,w13,[x2,#offset+8]
     }
 
     void value_store(unsigned offset, bool last, bool permuted) noexcept {
@@ -108,11 +103,9 @@ class DomRowJit {
       if (last)
         emit(0x12800006u);  // mov w6,#-1
       else
-        emit(0x110004c6u);  // add w6,w6,#1
-      emit(0x2900180bu | (node << 5) |
-           ((offset / 4) << 15));  // stp w11,w6,[x2,#offset]
-      emit(0xf900000eu | (node << 5) |
-           (((offset + 8) / 8) << 10));  // str x14,[x2,#offset+8]
+        emit(0x110004c6u);                                           // add w6,w6,#1
+      emit(0x2900180bu | (node << 5) | ((offset / 4) << 15));        // stp w11,w6,[x2,#offset]
+      emit(0xf900000eu | (node << 5) | (((offset + 8) / 8) << 10));  // str x14,[x2,#offset+8]
     }
 
     void save_string(unsigned reg) noexcept {
@@ -414,9 +407,8 @@ class DomRowJit {
   // The reader has committed training_rows consecutive fixed-order scalar
   // objects. Each occupies one container and two nodes per field.
   template <class Member, class Node>
-  auto prepare_ordered(DomJitBudget& budget, const Member* members,
-                       unsigned count, unsigned hint, const Node* last,
-                       const char* base, const char* cursor) noexcept -> bool {
+  auto prepare_ordered(DomJitBudget& budget, const Member* members, unsigned count, unsigned hint,
+                       const Node* last, const char* base, const char* cursor) noexcept -> bool {
 #if defined(__aarch64__)
     if (!budget.attempts || count < 4 || count > 8) return false;
     using Kind = decltype(members->kind);
@@ -431,19 +423,16 @@ class DomRowJit {
       // Key offsets point just past the opening quote. Exclude the comma
       // before the next key or the closing brace after the last value.
       const char* start = base + value[-1].offset() - 1 + member.length;
-      const char* stop =
-          i + 1 == count ? cursor - 1 : base + value[1].offset() - 2;
+      const char* stop = i + 1 == count ? cursor - 1 : base + value[1].offset() - 2;
       const auto len = stop - start;
-      bool stable = len >= 1 && len <= 8 &&
-                    (!text || (value->aux == hint && value->count + 2 == len));
+      bool stable =
+          len >= 1 && len <= 8 && (!text || (value->aux == hint && value->count + 2 == len));
       unsigned negatives = 0;
       for (unsigned r = 0; r < training_rows; ++r) {
         const auto* prev = value - r * stride;
         const char* wire = base + prev[-1].offset() - 1 + member.length;
         // Include the delimiter so a common prefix is not a match.
-        if (stable &&
-            std::memcmp(wire, start, static_cast<unsigned>(len) + 1) != 0)
-          stable = false;
+        if (stable && std::memcmp(wire, start, static_cast<unsigned>(len) + 1) != 0) stable = false;
         if (!text && *wire == '-') ++negatives;
       }
       if (stable) {
@@ -470,8 +459,7 @@ class DomRowJit {
         if (v->count > 14 || v->aux != hint) continue;
         auto same = [&](const Node* x) {
           return x->aux == hint && x->count == v->count &&
-                 std::memcmp(base + x->offset(), base + v->offset(), v->count) ==
-                     0;
+                 std::memcmp(base + x->offset(), base + v->offset(), v->count) == 0;
         };
         if (r + 1 < training_rows && same(v - stride)) ++prev_hits;
         if (i && members[i - 1].kind == Kind::String && same(v - 2)) ++peer_hits;
@@ -496,28 +484,25 @@ class DomRowJit {
   }
 
   template <class Member>
-  auto prepare(DomJitBudget& budget, const Member* members, unsigned count,
-               unsigned string_hint, bool permuted = false) noexcept -> bool {
+  auto prepare(DomJitBudget& budget, const Member* members, unsigned count, unsigned string_hint,
+               bool permuted = false) noexcept -> bool {
     return emit_row(budget, members, count, string_hint, permuted, nullptr);
   }
 
  private:
   template <class Member>
-  auto emit_row(DomJitBudget& budget, const Member* members, unsigned count,
-                unsigned string_hint, bool permuted,
-                [[maybe_unused]] const Constant* constants) noexcept -> bool {
+  auto emit_row(DomJitBudget& budget, const Member* members, unsigned count, unsigned string_hint,
+                bool permuted, [[maybe_unused]] const Constant* constants) noexcept -> bool {
     using Kind = decltype(members->kind);
     static_assert(static_cast<unsigned>(Kind::Int64) == 2);
     static_assert(static_cast<unsigned>(Kind::Double) == 4);
     static_assert(static_cast<unsigned>(Kind::String) == 5);
 #if !defined(__x86_64__)
-    static_assert((8 * 62 + 80 + integer.size() + decimal.size() + init.size() +
-                   string.size()) *
+    static_assert((8 * 62 + 80 + integer.size() + decimal.size() + init.size() + string.size()) *
                       sizeof(U) <=
                   page_bytes);
 #endif
-    const unsigned string_attr =
-        static_cast<unsigned>(Kind::String) | (string_hint << 8);
+    const unsigned string_attr = static_cast<unsigned>(Kind::String) | (string_hint << 8);
     // Only repeated scalar shapes with enough work to amortize publication.
     if (!budget.attempts || count < 4 || count > 8) return false;
     for (unsigned i = 0; i < count; ++i) {
@@ -526,16 +511,15 @@ class DomRowJit {
           kind != Kind::String)
         return false;
       const unsigned prepend = !permuted && i != 0;
-      if (members[i].length < 4 || members[i].length > 16u - prepend)
-        return false;
+      if (members[i].length < 4 || members[i].length > 16u - prepend) return false;
     }
     if (page_.get()) return false;
     std::copy(fixed.begin(), fixed.end(), data_.begin());
     std::array<U, page_bytes / sizeof(U)> image;
     void* page = image.data();
 #if defined(__x86_64__)
-    const auto code_bytes = DomRowJitX86::emit(page, data_.data(), members,
-                                               count, string_attr, permuted);
+    const auto code_bytes =
+        DomRowJitX86::emit(page, data_.data(), members, count, string_attr, permuted);
 #else
     Emitter e{.words = static_cast<U*>(page), .data = data_.data()};
     e.emit(0xd503245fu);  // bti c
@@ -573,9 +557,7 @@ class DomRowJit {
       if (length > 8) {
         // Overlap the second load with the first to cover exactly the key.
         const unsigned offset = length - 8;
-        const auto tail =
-            offset == 8 ? high
-                        : (low >> (8 * offset)) | (high << (8 * (8 - offset)));
+        const auto tail = offset == 8 ? high : (low >> (8 * offset)) | (high << (8 * (8 - offset)));
         e.match(tail, 8, offset);
       }
       if (permuted) {
@@ -583,8 +565,7 @@ class DomRowJit {
         e.emit(0x8b0c1450u);                        // add x16,x2,x12,lsl #5
         e.emit(0x0b0c0466u);                        // add w6,w3,w12,lsl #1
       }
-      e.key_store(permuted ? 0 : 32 * i, m.key_len, string_attr, 1 + prepend, i,
-                  permuted);
+      e.key_store(permuted ? 0 : 32 * i, m.key_len, string_attr, 1 + prepend, i, permuted);
       e.emit(0x91000000u | (length << 10));  // add x0,x0,#length
       // Match the entire validated spelling. The next key or closing
       // brace checks the delimiter. Always use the current string offset.
@@ -655,10 +636,8 @@ class DomRowJit {
       if (done) e.words[done] = 0x14000000u | (e.size - done);  // b store
       if (batch && constants[i].save && constants[i].save != constants[i].read)
         e.save_string(constants[i].save);
-      if (m.kind == Kind::String)
-        e.emit(0x5280000bu | (string_attr << 5));  // mov w11,string attrs
-      e.value_store(permuted ? 16 : 32 * i + 16, !permuted && i + 1 == count,
-                    permuted);
+      if (m.kind == Kind::String) e.emit(0x5280000bu | (string_attr << 5));  // mov w11,string attrs
+      e.value_store(permuted ? 16 : 32 * i + 16, !permuted && i + 1 == count, permuted);
     }
     if (!permuted) {
       e.emit(0x38401409u);  // ldrb w9,[x0],#1
@@ -670,24 +649,24 @@ class DomRowJit {
       // the last committed delimiter if any field in the next row fails.
       static_assert(static_cast<unsigned>(Kind::Object) == 8);
       const auto stride = 1 + 2 * count;
-      e.emit(0x52800109u);                         // mov w9,#Object
-      e.emit(0x72a00009u | ((stride - 2) << 5));   // movk w9,distance,lsl #16
-      e.emit(0x1100006au | ((stride - 2) << 10));  // add w10,w3,#stride-2
-      e.emit(0x5280000bu | (count << 5));          // mov w11,count
-      e.emit(0x5100046cu);                         // sub w12,w3,#1
-      e.emit(0x293e2849u);                         // stp w9,w10,[x2,#-16]
-      e.emit(0x293f304bu);                         // stp w11,w12,[x2,#-8]
-      e.emit(0xaa0003f1u);                         // mov x17,x0
-      e.emit(0x91000042u | (stride << 14));        // add x2,x2,#16*stride
-      e.emit(0x11000063u | (stride << 10));        // add w3,w3,#stride
-      e.emit(0x71000508u);                         // subs w8,w8,#1
-      e.guard(0x54000000u);                        // b.eq exit
-      e.emit(0xeb01001fu);                         // cmp x0,x1
-      e.guard(0x54000008u);                        // b.hi exit
-      e.emit(0x79400009u);                         // ldrh w9,[x0]
-      e.emit(0x528f658au);                         // mov w10,#0x7b2c
-      e.emit(0x6b0a013fu);                         // cmp w9,w10
-      e.emit(0x91000800u);                         // add x0,x0,#2
+      e.emit(0x52800109u);                                        // mov w9,#Object
+      e.emit(0x72a00009u | ((stride - 2) << 5));                  // movk w9,distance,lsl #16
+      e.emit(0x1100006au | ((stride - 2) << 10));                 // add w10,w3,#stride-2
+      e.emit(0x5280000bu | (count << 5));                         // mov w11,count
+      e.emit(0x5100046cu);                                        // sub w12,w3,#1
+      e.emit(0x293e2849u);                                        // stp w9,w10,[x2,#-16]
+      e.emit(0x293f304bu);                                        // stp w11,w12,[x2,#-8]
+      e.emit(0xaa0003f1u);                                        // mov x17,x0
+      e.emit(0x91000042u | (stride << 14));                       // add x2,x2,#16*stride
+      e.emit(0x11000063u | (stride << 10));                       // add w3,w3,#stride
+      e.emit(0x71000508u);                                        // subs w8,w8,#1
+      e.guard(0x54000000u);                                       // b.eq exit
+      e.emit(0xeb01001fu);                                        // cmp x0,x1
+      e.guard(0x54000008u);                                       // b.hi exit
+      e.emit(0x79400009u);                                        // ldrh w9,[x0]
+      e.emit(0x528f658au);                                        // mov w10,#0x7b2c
+      e.emit(0x6b0a013fu);                                        // cmp w9,w10
+      e.emit(0x91000800u);                                        // add x0,x0,#2
       e.emit(0x54000000u | (((loop - e.size) & 0x7ffffu) << 5));  // b.eq loop
     } else {
       e.emit(0xd65f00e0u);  // ret x7
@@ -721,13 +700,12 @@ class DomRowJit {
 #if defined(__clang__)
   __attribute__((no_sanitize("function")))
 #endif
-  auto try_batch(const void* wire, const char* safe, void* nodes, U index,
-                 const char* base, U limit) noexcept -> Progress {
+  auto try_batch(const void* wire, const char* safe, void* nodes, U index, const char* base,
+                 U limit) noexcept -> Progress {
     if (misses_ >= 8 || !limit) return {nullptr, limit};
-    using Batch = Progress (*)(const void*, const char*, void*, U, const char*,
-                               const void*, U);
-    const auto done = reinterpret_cast<Batch>(page_.get())(
-        wire, safe, nodes, index, base, data_.data(), limit);
+    using Batch = Progress (*)(const void*, const char*, void*, U, const char*, const void*, U);
+    const auto done =
+        reinterpret_cast<Batch>(page_.get())(wire, safe, nodes, index, base, data_.data(), limit);
     misses_ = done.next ? 0 : misses_ + 1;
     return done;
   }
@@ -735,8 +713,8 @@ class DomRowJit {
 
   // A stable key sequence can still contain values the kernel cannot
   // decode. Bound repeated speculation on such a run of records.
-  auto try_row(const void* wire, const char* safe, void* nodes, U index,
-               const char* base) noexcept -> char* {
+  auto try_row(const void* wire, const char* safe, void* nodes, U index, const char* base) noexcept
+      -> char* {
     if (misses_ >= 8) return nullptr;
     auto* next = run(wire, safe, nodes, index, base);
     misses_ = next ? 0 : misses_ + 1;
@@ -746,11 +724,10 @@ class DomRowJit {
 #if defined(__clang__)
   __attribute__((no_sanitize("function")))
 #endif
-  auto run(const void* wire, const char* safe, void* nodes, U index,
-           const char* base) const noexcept -> char* {
+  auto run(const void* wire, const char* safe, void* nodes, U index, const char* base) const noexcept
+      -> char* {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    return reinterpret_cast<Kernel>(page_.get())(wire, safe, nodes, index, base,
-                                                 data_.data());
+    return reinterpret_cast<Kernel>(page_.get())(wire, safe, nodes, index, base, data_.data());
   }
 };
 

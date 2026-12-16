@@ -13,7 +13,6 @@ struct Value_1 {
   t::Bool e_2;
 };
 
-using Schema =
-    Elem<scan::array | decode::to<Value_1> | store::assign, encode::value>;
+using Schema = Elem<scan::array | decode::to<Value_1> | store::assign, encode::value>;
 
 }  // namespace matrix_cases::imp_flexbuffers_3b09b814917d

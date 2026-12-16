@@ -19,8 +19,7 @@ template <class P>
 struct IsValuePipeline : std::false_type {};
 
 template <auto Step>
-  requires std::same_as<std::remove_cv_t<decltype(Step)>,
-                        encode::detail::ValueImpl>
+  requires std::same_as<std::remove_cv_t<decltype(Step)>, encode::detail::ValueImpl>
 struct IsValuePipeline<Pipeline<Step>> : std::true_type {};
 
 template <class P>
@@ -30,17 +29,14 @@ using ::hosq::detail::IdentityInput;
 
 template <class W, class P>
 concept DefaultPipeline =
-    std::same_as<typename ext::EncodePipeline<W, P>::default_pipeline,
-                 ext::EncodePipeline<W, P>>;
+    std::same_as<typename ext::EncodePipeline<W, P>::default_pipeline, ext::EncodePipeline<W, P>>;
 
 template <class T>
-concept CompactNumber =
-    (std::integral<T> && !std::same_as<T, bool> && sizeof(T) <= 8) ||
-    std::same_as<T, float> || std::same_as<T, double>;
+concept CompactNumber = (std::integral<T> && !std::same_as<T, bool> && sizeof(T) <= 8) ||
+                        std::same_as<T, float> || std::same_as<T, double>;
 
 template <class T>
-constexpr bool inline_scalar =
-    std::is_arithmetic_v<T> || std::same_as<T, std::string>;
+constexpr bool inline_scalar = std::is_arithmetic_v<T> || std::same_as<T, std::string>;
 template <class T>
 constexpr bool inline_scalar<std::optional<T>> = inline_scalar<T>;
 
@@ -55,10 +51,8 @@ struct RecordNumberStep : std::false_type {};
 template <class W, class E, bool AllowReal>
   requires CompactNumber<typename E::storage_type> &&
            (AllowReal || std::integral<typename E::storage_type>) &&
-           ValuePipelineT<typename E::encoder_type> &&
-           IdentityInput<typename E::storage_type>
-struct RecordNumberStep<W, encode::detail::TypedArrayImpl<E>, AllowReal>
-    : std::true_type {};
+           ValuePipelineT<typename E::encoder_type> && IdentityInput<typename E::storage_type>
+struct RecordNumberStep<W, encode::detail::TypedArrayImpl<E>, AllowReal> : std::true_type {};
 
 template <class W, class E, bool AllowReal>
   requires IdentityInput<typename E::storage_type>
@@ -72,15 +66,12 @@ struct RecordNumbers<W, Pipeline<Step>, AllowReal>
 
 template <class W, class F, bool AllowReal>
 concept RecordMember =
-    hosq::detail::ConstKeyEntryT<F> &&
-    IdentityInput<typename F::value_type::storage_type> &&
+    hosq::detail::ConstKeyEntryT<F> && IdentityInput<typename F::value_type::storage_type> &&
     ((ValuePipelineT<typename F::value_type::encoder_type> &&
       DefaultPipeline<W, typename F::value_type::encoder_type> &&
       (inline_scalar<typename F::value_type::storage_type> ||
-       (std::same_as<typename WriterTraits<W>::native_record_views,
-                     WriterTraits<W>> &&
-        std::same_as<typename F::value_type::storage_type,
-                     std::string_view>))) ||
+       (std::same_as<typename WriterTraits<W>::native_record_views, WriterTraits<W>> &&
+        std::same_as<typename F::value_type::storage_type, std::string_view>))) ||
      RecordNumbers<W, typename F::value_type::encoder_type, AllowReal>::value);
 
 template <class W, class T, bool AllowReal>

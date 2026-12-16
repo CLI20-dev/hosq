@@ -22,13 +22,11 @@ struct Schema_Section_2_2 {
 
 struct Schema {
   hosq::Optional<"sectioN", t::String> sectioN_0;
-  hosq::Optional<"section", Elem<scan::object | decode::to<Schema_section_1_1> |
-                                     store::assign,
-                                 encode::value>>
+  hosq::Optional<"section",
+                 Elem<scan::object | decode::to<Schema_section_1_1> | store::assign, encode::value>>
       section_1;
-  hosq::Optional<"Section", Elem<scan::object | decode::to<Schema_Section_2_2> |
-                                     store::assign,
-                                 encode::value>>
+  hosq::Optional<"Section",
+                 Elem<scan::object | decode::to<Schema_Section_2_2> | store::assign, encode::value>>
       Section_2;
 };
 

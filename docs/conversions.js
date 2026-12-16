@@ -16,25 +16,25 @@
       Double: 'Float', String: 'String', Array: 'Sequence', Object: 'Mapping',
     },
     MessagePack: {
-      Null: 'nil', Bool: 'bool', Int64: ['int / uint', 'Integer'],
-      Uint64: 'uint64', Double: ['float32 / float64', 'float64'],
-      String: 'str', Binary: 'bin', Array: 'array', Object: 'map',
+      Null: 'Nil', Bool: 'Boolean', Int64: ['Integer / unsigned integer', 'Integer'],
+      Uint64: 'Uint64', Double: ['Float32 / Float64', 'Float64'],
+      String: 'String', Binary: 'Binary', Array: 'Array', Object: 'Map',
       Instant: 'Timestamp extension', Extension: 'Other extension',
     },
     CBOR: {
       Null: 'Null', Bool: 'Boolean', Int64: 'Integer', Uint64: 'Unsigned integer',
-      Double: ['float16 / float32 / float64', 'float64'], String: 'Text string',
-      Binary: 'Byte string', Array: 'Array', Object: 'Map',
+      Double: ['Float16 / Float32 / Float64', 'Float64'], String: 'Text string',
+      Binary: 'Byte string', Array: ['Array / typed array', 'Array'], Object: 'Map',
     },
     BSON: {
-      Null: 'Null', Bool: 'Boolean', Int64: ['int32 / int64', 'int64'],
+      Null: 'Null', Bool: 'Boolean', Int64: ['Int32 / Int64', 'Int64'],
       Double: 'Double', String: 'String', Binary: 'Binary', Array: 'Array',
       Object: 'Embedded document', Instant: 'UTC datetime', Decimal128: 'Decimal128',
       ObjectId: 'ObjectId', BsonTimestamp: 'Logical timestamp',
     },
     FlexBuffers: {
-      Null: 'Null', Bool: 'Bool', Int64: ['Int / UInt', 'Int'],
-      Uint64: 'UInt', Double: 'Float', String: 'String',
+      Null: 'Null', Bool: 'Boolean', Int64: ['Integer / unsigned integer', 'Integer'],
+      Uint64: 'Unsigned integer', Double: 'Float', String: 'String',
       Binary: 'Blob', Array: 'Vector', Object: 'Map',
     },
   };
@@ -57,6 +57,49 @@
     return [result];
   }
 
+  function typeLabel(cell, name) {
+    const code = document.createElement('code');
+    code.textContent = name;
+    cell.append(code);
+  }
+
+  function heading(cell, format, suffix = '') {
+    cell.textContent = format + suffix;
+    const ns = format === 'MessagePack' ? 'msgpack' : format.toLowerCase();
+    addNote(cell, 'hosq::' + ns);
+  }
+
+  // A schema choice for the same input, independent of DOM serialization.
+  const genericTypes = {
+    Double: 'Float64', Binary: 'Bytes', Array: 'Array<E>', Object: 'Mapping<K, V>',
+  };
+
+  function inputRow(body, from, kind, wire) {
+    const row = body.insertRow();
+    const label = document.createElement('th');
+    label.scope = 'row';
+    typeLabel(label, Array.isArray(wire) ? wire[0] : wire);
+    if (kind === 'Int64' && formats[from].Uint64)
+      addNote(label, 'INT64_MIN to INT64_MAX');
+    if (kind === 'Uint64')
+      addNote(label, 'Above INT64_MAX through UINT64_MAX');
+    row.append(label);
+    typeLabel(row.insertCell(), 't::' + (genericTypes[kind] ?? kind));
+    typeLabel(row.insertCell(), kind);
+    return row;
+  }
+
+  function writeCell(row, from, to, kind) {
+    const cell = row.insertCell();
+    const [output, note] = convert(from, to, kind);
+    if (output) typeLabel(cell, output);
+    else {
+      cell.textContent = 'Unsupported';
+      cell.className = 'unsupported';
+    }
+    if (note) addNote(cell, note);
+  }
+
   const panel = document.getElementById('format-pair');
   const [source, target] = panel.querySelectorAll('select');
   for (const format of Object.keys(formats)) {
@@ -75,28 +118,13 @@
     const from = source.value;
     const to = target.value;
     const heads = panel.querySelectorAll('thead th');
-    heads[0].textContent = from + ' input';
-    heads[2].textContent = to + ' output';
+    heading(heads[0], from, ' input');
+    heading(heads[3], to, ' output');
     const body = panel.querySelector('tbody');
     body.replaceChildren();
     for (const [kind, wire] of Object.entries(formats[from])) {
-      const row = body.insertRow();
-      const label = document.createElement('th');
-      label.scope = 'row';
-      label.textContent = Array.isArray(wire) ? wire[0] : wire;
-      if (kind === 'Int64' && formats[from].Uint64)
-        addNote(label, 'INT64_MIN to INT64_MAX');
-      if (kind === 'Uint64')
-        addNote(label, 'Above INT64_MAX through UINT64_MAX');
-      row.append(label);
-      const code = document.createElement('code');
-      code.textContent = kind;
-      row.insertCell().append(code);
-      const cell = row.insertCell();
-      const [output, note] = convert(from, to, kind);
-      cell.textContent = output || 'Unsupported';
-      if (!output) cell.className = 'unsupported';
-      if (note) addNote(cell, note);
+      const row = inputRow(body, from, kind, wire);
+      writeCell(row, from, to, kind);
     }
     panel.querySelector('.pair-summary').textContent = from + ' → DOM → ' + to;
     const notes = [];
@@ -104,7 +132,7 @@
     if ([from, to].includes('TOML')) notes.push('TOML requires a root table and unique keys.');
     if (['CBOR', 'MessagePack'].includes(from) && !['CBOR', 'MessagePack'].includes(to))
       notes.push('The destination requires string keys.');
-    if (from === 'CBOR') notes.push('The reader unwraps CBOR tags.');
+    if (from === 'CBOR') notes.push('Typed arrays become ordinary arrays. Other tags are unwrapped.');
     if (!notes.length) notes.push('Containers follow the same rules for each nested value.');
     panel.querySelector('.pair-notes').textContent = notes.join(' ');
   }

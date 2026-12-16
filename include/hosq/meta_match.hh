@@ -52,19 +52,17 @@ struct Handler {
 };
 
 template <StringLiteral Key, class Fn>
-[[nodiscard]] constexpr auto make_handler(Fn&& fn)
-    -> Handler<Key, std::decay_t<Fn>>;
+[[nodiscard]] constexpr auto make_handler(Fn&& fn) -> Handler<Key, std::decay_t<Fn>>;
 
 // These entry points accept only the Handler tuples constructed by the decoder.
 template <StringLiteral... Keys, class... Fns>
-HOSQ_ALWAYS_INLINE auto match(std::string_view input,
-                              std::tuple<Handler<Keys, Fns>...>& handlers)
+HOSQ_ALWAYS_INLINE auto match(std::string_view input, std::tuple<Handler<Keys, Fns>...>& handlers)
     -> bool;
 
 template <char Terminator, class Commit, StringLiteral... Keys, class... Fns>
-HOSQ_ALWAYS_INLINE auto match_terminated(
-    std::string_view input, std::tuple<Handler<Keys, Fns>...>& handlers,
-    Commit commit) -> bool;
+HOSQ_ALWAYS_INLINE auto match_terminated(std::string_view input,
+                                         std::tuple<Handler<Keys, Fns>...>& handlers, Commit commit)
+    -> bool;
 
 }  // namespace hosq::meta
 
@@ -96,8 +94,7 @@ struct TerminatedKey {
 // Neither metadata nor candidate sets depend on callable types.
 template <StringLiteral... Keys>
 struct KeyMetadata {
-  static constexpr std::array<std::string_view, sizeof...(Keys)> keys{
-      Keys.view()...};
+  static constexpr std::array<std::string_view, sizeof...(Keys)> keys{Keys.view()...};
   template <char Terminator>
   static constexpr std::array<std::string_view, sizeof...(Keys)> terminated_keys{
       TerminatedKey<Keys, Terminator>::view()...};
@@ -129,9 +126,7 @@ struct KeyPlan {
   }();
   static constexpr bool unique =
       std::adjacent_find(entries.begin(), entries.end(),
-                         [](Entry a, Entry b) -> auto {
-                           return a.key == b.key;
-                         }) == entries.end();
+                         [](Entry a, Entry b) -> auto { return a.key == b.key; }) == entries.end();
   static_assert(unique, "duplicated meta::match key");
 
   static constexpr auto first_bytes = []() -> auto {
@@ -159,21 +154,17 @@ inline constexpr auto split = []() consteval -> SplitPoint {
   std::size_t difference = first.size() ^ last.size();
   if (Delimited || difference == 0) {
     position = 0;
-    while (position < first.size() && position < last.size() &&
-           first[position] == last[position])
+    while (position < first.size() && position < last.size() && first[position] == last[position])
       ++position;
-    if (position == first.size())
-      return {.position = position, .bit = 0, .middle = Begin + 1};
-    difference = static_cast<unsigned char>(first[position]) ^
-                 static_cast<unsigned char>(last[position]);
+    if (position == first.size()) return {.position = position, .bit = 0, .middle = Begin + 1};
+    difference =
+        static_cast<unsigned char>(first[position]) ^ static_cast<unsigned char>(last[position]);
   }
   const auto bit = std::bit_floor(difference);
   std::size_t middle = Begin + 1;
   while (middle < End) {
     const auto key = Plan::entries[middle].key;
-    const auto value = position == no_index
-                           ? key.size()
-                           : static_cast<unsigned char>(key[position]);
+    const auto value = position == no_index ? key.size() : static_cast<unsigned char>(key[position]);
     if ((value & bit) != 0) break;
     ++middle;
   }
@@ -181,22 +172,18 @@ inline constexpr auto split = []() consteval -> SplitPoint {
 }();
 
 template <int Terminator, class Metadata, std::size_t Begin, std::size_t End>
-HOSQ_ALWAYS_INLINE auto find_index(std::string_view input) noexcept
-    -> std::size_t;
+HOSQ_ALWAYS_INLINE auto find_index(std::string_view input) noexcept -> std::size_t;
 
-template <class Metadata, std::size_t Base = 0, class Commit, class Tuple,
-          std::size_t... I>
-HOSQ_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers,
-                                     Commit& commit, std::index_sequence<I...>)
-    -> bool;
+template <class Metadata, std::size_t Base = 0, class Commit, class Tuple, std::size_t... I>
+HOSQ_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers, Commit& commit,
+                                     std::index_sequence<I...>) -> bool;
 
 }  // namespace hosq::meta::detail
 
 namespace hosq::meta {
 
 template <StringLiteral Key, class Fn>
-HOSQ_ALWAYS_INLINE auto Handler<Key, Fn>::operator()() noexcept(noexcept(fn()))
-    -> void {
+HOSQ_ALWAYS_INLINE auto Handler<Key, Fn>::operator()() noexcept(noexcept(fn())) -> void {
   fn();
 }
 
@@ -209,18 +196,15 @@ constexpr auto make_handler(Fn&& fn) -> Handler<Key, std::decay_t<Fn>> {
 
 namespace hosq::meta::detail {
 
-HOSQ_ALWAYS_INLINE auto NoCommit::operator()(std::size_t) const noexcept
-    -> void {}
+HOSQ_ALWAYS_INLINE auto NoCommit::operator()(std::size_t) const noexcept -> void {}
 
 template <StringLiteral Key, char Terminator>
-constexpr auto TerminatedKey<Key, Terminator>::view() noexcept
-    -> std::string_view {
+constexpr auto TerminatedKey<Key, Terminator>::view() noexcept -> std::string_view {
   return {value.data(), value.size()};
 }
 
 template <int Terminator, class Metadata, std::size_t Begin, std::size_t End>
-HOSQ_ALWAYS_INLINE auto find_index(std::string_view input) noexcept
-    -> std::size_t {
+HOSQ_ALWAYS_INLINE auto find_index(std::string_view input) noexcept -> std::size_t {
   using plan = KeyPlan<Metadata, (Terminator >= 0)>;
   if constexpr (!plan::unique || Begin == End) {
     return no_index;
@@ -229,8 +213,8 @@ HOSQ_ALWAYS_INLINE auto find_index(std::string_view input) noexcept
     if constexpr (Terminator < 0) {
       if (input != leaf.key) return no_index;
     } else {
-      constexpr auto key = Metadata::template terminated_keys<static_cast<char>(
-          Terminator)>[leaf.index];
+      constexpr auto key =
+          Metadata::template terminated_keys<static_cast<char>(Terminator)>[leaf.index];
       if (!input.starts_with(key)) return no_index;
     }
     return leaf.index;
@@ -257,23 +241,19 @@ HOSQ_ALWAYS_INLINE auto find_index(std::string_view input) noexcept
   }
 }
 
-template <class Metadata, std::size_t Base, class Commit, class Tuple,
-          std::size_t... I>
-HOSQ_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers,
-                                     Commit& commit, std::index_sequence<I...>)
-    -> bool {
+template <class Metadata, std::size_t Base, class Commit, class Tuple, std::size_t... I>
+HOSQ_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers, Commit& commit,
+                                     std::index_sequence<I...>) -> bool {
   if constexpr (sizeof...(I) > 256) {
     constexpr auto half = sizeof...(I) / 2;
     if (idx < Base + half) {
-      return invoke_index<Metadata, Base>(idx, handlers, commit,
-                                          std::make_index_sequence<half>{});
+      return invoke_index<Metadata, Base>(idx, handlers, commit, std::make_index_sequence<half>{});
     }
-    return invoke_index<Metadata, Base + half>(
-        idx, handlers, commit, std::make_index_sequence<sizeof...(I) - half>{});
+    return invoke_index<Metadata, Base + half>(idx, handlers, commit,
+                                               std::make_index_sequence<sizeof...(I) - half>{});
   } else {
-    return ((idx == Base + I &&
-             (static_cast<void>(commit(Metadata::keys[Base + I].size())),
-              std::get<Base + I>(handlers)(), true)) ||
+    return ((idx == Base + I && (static_cast<void>(commit(Metadata::keys[Base + I].size())),
+                                 std::get<Base + I>(handlers)(), true)) ||
             ...);
   }
 }
@@ -283,33 +263,29 @@ HOSQ_ALWAYS_INLINE auto invoke_index(std::size_t idx, Tuple& handlers,
 namespace hosq::meta {
 
 template <StringLiteral... Keys, class... Fns>
-HOSQ_ALWAYS_INLINE auto match(std::string_view input,
-                              std::tuple<Handler<Keys, Fns>...>& handlers)
+HOSQ_ALWAYS_INLINE auto match(std::string_view input, std::tuple<Handler<Keys, Fns>...>& handlers)
     -> bool {
   using metadata = detail::KeyMetadata<Keys...>;
   using plan = detail::KeyPlan<metadata, false>;
-  if (!input.empty() &&
-      !plan::first_bytes[static_cast<unsigned char>(input.front())])
-    return false;
+  if (!input.empty() && !plan::first_bytes[static_cast<unsigned char>(input.front())]) return false;
   detail::NoCommit commit;
-  const std::size_t idx =
-      detail::find_index<-1, metadata, 0, sizeof...(Keys)>(input);
+  const std::size_t idx = detail::find_index<-1, metadata, 0, sizeof...(Keys)>(input);
   if (idx == detail::no_index) return false;
-  return detail::invoke_index<metadata>(
-      idx, handlers, commit, std::make_index_sequence<sizeof...(Keys)>{});
+  return detail::invoke_index<metadata>(idx, handlers, commit,
+                                        std::make_index_sequence<sizeof...(Keys)>{});
 }
 
 template <char Terminator, class Commit, StringLiteral... Keys, class... Fns>
-HOSQ_ALWAYS_INLINE auto match_terminated(
-    std::string_view input, std::tuple<Handler<Keys, Fns>...>& handlers,
-    Commit commit) -> bool {
+HOSQ_ALWAYS_INLINE auto match_terminated(std::string_view input,
+                                         std::tuple<Handler<Keys, Fns>...>& handlers, Commit commit)
+    -> bool {
   using metadata = detail::KeyMetadata<Keys...>;
   const std::size_t idx =
-      detail::find_index<static_cast<unsigned char>(Terminator), metadata, 0,
-                         sizeof...(Keys)>(input);
+      detail::find_index<static_cast<unsigned char>(Terminator), metadata, 0, sizeof...(Keys)>(
+          input);
   if (idx == detail::no_index) return false;
-  return detail::invoke_index<metadata>(
-      idx, handlers, commit, std::make_index_sequence<sizeof...(Keys)>{});
+  return detail::invoke_index<metadata>(idx, handlers, commit,
+                                        std::make_index_sequence<sizeof...(Keys)>{});
 }
 
 }  // namespace hosq::meta

@@ -40,8 +40,7 @@ struct DecodeSemanticScalar {
     else if constexpr (std::same_as<T, std::string> &&
                        requires { reader.read_string(state, output); })
       return reader.read_string(state, output);
-    else if constexpr (std::same_as<T, BytesValue> &&
-                       requires { reader.read_bytes(state, output); })
+    else if constexpr (std::same_as<T, BytesValue> && requires { reader.read_bytes(state, output); })
       return reader.read_bytes(state, output);
     else {
       ::hosq::detail::report_reader_error(

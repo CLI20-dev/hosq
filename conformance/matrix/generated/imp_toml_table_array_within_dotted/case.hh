@@ -13,27 +13,22 @@ struct Schema_fruit_0_1_apple_0_2_seeds_1_Elem_3 {
 
 struct Schema_fruit_0_1_apple_0_2 {
   hosq::Optional<"color", t::String> color_0;
-  hosq::Optional<
-      "seeds",
-      t::Array<Elem<scan::object |
-                        decode::to<Schema_fruit_0_1_apple_0_2_seeds_1_Elem_3> |
-                        store::assign,
-                    encode::value>>>
+  hosq::Optional<"seeds",
+                 t::Array<Elem<scan::object | decode::to<Schema_fruit_0_1_apple_0_2_seeds_1_Elem_3> |
+                                   store::assign,
+                               encode::value>>>
       seeds_1;
 };
 
 struct Schema_fruit_0_1 {
-  hosq::Optional<
-      "apple",
-      Elem<scan::object | decode::to<Schema_fruit_0_1_apple_0_2> | store::assign,
-           encode::value>>
+  hosq::Optional<"apple", Elem<scan::object | decode::to<Schema_fruit_0_1_apple_0_2> | store::assign,
+                               encode::value>>
       apple_0;
 };
 
 struct Schema {
-  hosq::Optional<
-      "fruit", Elem<scan::object | decode::to<Schema_fruit_0_1> | store::assign,
-                    encode::value>>
+  hosq::Optional<"fruit",
+                 Elem<scan::object | decode::to<Schema_fruit_0_1> | store::assign, encode::value>>
       fruit_0;
 };
 

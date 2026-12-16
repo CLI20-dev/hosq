@@ -2,10 +2,11 @@
 
 #include <simdjson.h>
 
+#include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string_view>
 
-#include "bench_nlohmann.hh"
+#include "consume.hh"
 
 namespace hosq_bench::json_cases::escaped_text {
 
@@ -20,11 +21,15 @@ struct Simdjson {
     }
   };
 
-  static auto read_target(std::string_view wire) { return Result(wire); }
+  static void read_target(auto& state, std::string_view wire) {
+    for (auto _ : state) {
+      auto result = Result(wire);
+      consume(state, result);
+    }
+  }
 
-  static bool matches(const Result& doc, const PlainDoc& expected) {
-    return Reference::records(
-               Reference::read_target(simdjson::minify(doc.root))) == expected;
+  static auto to_json(const Result& doc) {
+    return nlohmann::json::parse(simdjson::minify(doc.root));
   }
 };
 

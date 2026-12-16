@@ -22,17 +22,15 @@ constexpr auto reverse(UInt value) noexcept -> UInt {
 }
 
 template <std::unsigned_integral UInt>
-HOSQ_ALWAYS_INLINE auto load(const unsigned char* p, bool little) noexcept
-    -> UInt {
+HOSQ_ALWAYS_INLINE auto load(const unsigned char* p, bool little) noexcept -> UInt {
   UInt value;
   std::memcpy(&value, p, sizeof(value));
-  return (std::endian::native == std::endian::little) == little ? value
-                                                                : reverse(value);
+  return (std::endian::native == std::endian::little) == little ? value : reverse(value);
 }
 
 // CBOR and MessagePack use big endian; BSON also needs little endian.
-HOSQ_ALWAYS_INLINE auto load(const unsigned char* p, unsigned n,
-                             bool little) noexcept -> std::uint64_t {
+HOSQ_ALWAYS_INLINE auto load(const unsigned char* p, unsigned n, bool little) noexcept
+    -> std::uint64_t {
   if (n == 1) return *p;
   if constexpr (std::endian::native == std::endian::little ||
                 std::endian::native == std::endian::big) {
@@ -50,15 +48,13 @@ HOSQ_ALWAYS_INLINE auto load(const unsigned char* p, unsigned n,
   return result;
 }
 
-HOSQ_ALWAYS_INLINE auto load_be(const unsigned char* p, unsigned n) noexcept
-    -> std::uint64_t {
+HOSQ_ALWAYS_INLINE auto load_be(const unsigned char* p, unsigned n) noexcept -> std::uint64_t {
   return load(p, n, false);
 }
 
 template <std::unsigned_integral UInt>
 HOSQ_ALWAYS_INLINE void store_be(char* p, UInt value) noexcept {
-  if constexpr (std::endian::native == std::endian::little)
-    value = reverse(value);
+  if constexpr (std::endian::native == std::endian::little) value = reverse(value);
   if constexpr (std::endian::native == std::endian::little ||
                 std::endian::native == std::endian::big) {
     std::memcpy(p, &value, sizeof(value));

@@ -15,7 +15,6 @@ struct Value_1 {
   t::Uint64 e_4;
 };
 
-using Schema =
-    Elem<scan::array | decode::to<Value_1> | store::assign, encode::value>;
+using Schema = Elem<scan::array | decode::to<Value_1> | store::assign, encode::value>;
 
 }  // namespace matrix_cases::imp_flexbuffers_uint_min_max_values

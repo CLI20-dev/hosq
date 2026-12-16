@@ -15,8 +15,7 @@ struct Schema_strings_and_ints_0_1 {
 struct Schema {
   hosq::Optional<
       "strings-and-ints",
-      Elem<scan::array | decode::to<Schema_strings_and_ints_0_1> | store::assign,
-           encode::value>>
+      Elem<scan::array | decode::to<Schema_strings_and_ints_0_1> | store::assign, encode::value>>
       strings_and_ints_0;
 };
 

@@ -17,13 +17,11 @@ struct Schema_mapping_1_2 {
 };
 
 struct Schema {
-  hosq::Optional<"sequence", Elem<scan::array | decode::to<Schema_sequence_0_1> |
-                                      store::assign,
-                                  encode::value>>
+  hosq::Optional<"sequence",
+                 Elem<scan::array | decode::to<Schema_sequence_0_1> | store::assign, encode::value>>
       sequence_0;
-  hosq::Optional<"mapping", Elem<scan::object | decode::to<Schema_mapping_1_2> |
-                                     store::assign,
-                                 encode::value>>
+  hosq::Optional<"mapping",
+                 Elem<scan::object | decode::to<Schema_mapping_1_2> | store::assign, encode::value>>
       mapping_1;
 };
 

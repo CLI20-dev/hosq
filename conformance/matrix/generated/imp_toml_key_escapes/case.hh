@@ -21,14 +21,11 @@ struct Schema {
   hosq::Optional<"\303\200", t::String> __2;
   hosq::Optional<"\"", t::String> __3;
   hosq::Optional<"backsp\010\010", t::Mapping<t::String, t::Int64>> backsp___4;
-  hosq::Optional<
-      "\"quoted\"",
-      Elem<scan::object | decode::to<Schema__quoted__5_1> | store::assign,
-           encode::value>>
+  hosq::Optional<"\"quoted\"",
+                 Elem<scan::object | decode::to<Schema__quoted__5_1> | store::assign, encode::value>>
       _quoted__5;
   hosq::Optional<"a.b",
-                 Elem<scan::object | decode::to<Schema_a_b_6_2> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_a_b_6_2> | store::assign, encode::value>>
       a_b_6;
 };
 

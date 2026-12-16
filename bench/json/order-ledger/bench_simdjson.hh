@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <string_view>
 
+#include "consume.hh"
+
 namespace hosq_bench::json_cases::order_ledger {
 
 struct Simdjson {
@@ -19,9 +21,14 @@ struct Simdjson {
     }
   };
 
-  static auto read_target(std::string_view wire) { return Result(wire); }
+  static void read_target(auto& state, std::string_view wire) {
+    for (auto _ : state) {
+      auto result = Result(wire);
+      consume(state, result);
+    }
+  }
 
-  static auto semantic(const Result& doc) {
+  static auto to_json(const Result& doc) {
     return nlohmann::json::parse(simdjson::minify(doc.root));
   }
 };

@@ -13,9 +13,8 @@ struct Schema_f__0_Elem_1 {
 
 struct Schema {
   hosq::Optional<
-      "", t::Array<
-              Elem<scan::object | decode::to<Schema_f__0_Elem_1> | store::assign,
-                   encode::value>>>
+      "",
+      t::Array<Elem<scan::object | decode::to<Schema_f__0_Elem_1> | store::assign, encode::value>>>
       f__0;
 };
 

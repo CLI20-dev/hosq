@@ -28,26 +28,20 @@ namespace {
 
 using namespace hosq;
 
-static_assert(std::is_same_v<yaml::Reader<8>,
-                             yaml::Reader<yaml::ParseOption().max_depth(8)>>);
+static_assert(std::is_same_v<yaml::Reader<8>, yaml::Reader<yaml::ParseOption().max_depth(8)>>);
 static_assert(
     std::is_same_v<cbor::ZeroAllocReader<8>,
-                   cbor::Reader<cbor::ParseOption().max_depth(8).frames(
-                       FrameStorage::fixed)>>);
-constexpr auto strict_yaml =
-    yaml::ParseOption().check_duplication(true).max_depth(8);
+                   cbor::Reader<cbor::ParseOption().max_depth(8).frames(FrameStorage::fixed)>>);
+constexpr auto strict_yaml = yaml::ParseOption().check_duplication(true).max_depth(8);
 static_assert(yaml::Reader<strict_yaml>::options.check_duplication);
 static_assert(yaml::Reader<strict_yaml>::options.max_depth == 8);
-static_assert(std::is_same_v<yaml::Reader<strict_yaml.check_duplication(false)>,
-                             yaml::Reader<8>>);
+static_assert(std::is_same_v<yaml::Reader<strict_yaml.check_duplication(false)>, yaml::Reader<8>>);
 
 using StrictYaml = yaml::Reader<yaml::ParseOption().check_duplication(true)>;
 using StrictCbor = cbor::Reader<cbor::ParseOption().check_duplication(true)>;
-using StrictMsgPack =
-    msgpack::Reader<msgpack::ParseOption().check_duplication(true)>;
+using StrictMsgPack = msgpack::Reader<msgpack::ParseOption().check_duplication(true)>;
 using StrictBson = bson::Reader<bson::ParseOption().check_duplication(true)>;
-using StrictFlexBuffers =
-    flexbuffers::Reader<flexbuffers::ParseOption().check_duplication(true)>;
+using StrictFlexBuffers = flexbuffers::Reader<flexbuffers::ParseOption().check_duplication(true)>;
 
 template <class R, class W>
 void check_capture() {
@@ -97,8 +91,8 @@ TEST(FormatDocument, CapturePreservesStorageAndErrors) {
 
 TEST(FormatDocument, TextKeysAndEscapedValues) {
   Document<> doc;
-  for (std::string_view in : {R"(key = { bare = "abc", "a" = "雪" })",
-                              R"(key = { bare = "abc", "a" = "\u96EA" })"}) {
+  for (std::string_view in :
+       {R"(key = { bare = "abc", "a" = "雪" })", R"(key = { bare = "abc", "a" = "\u96EA" })"}) {
     doc.assign(in);
     ASSERT_FALSE(parse<toml::Reader<>>(doc));
     EXPECT_EQ(doc->view()["key"]["a"], "雪");
@@ -119,14 +113,13 @@ TEST(FormatDocument, MsgpackNestedKeyLengthHintKeepsFallbackAtTheFirstKey) {
     Field<"name", types::String> name;
   };
 
-  using Rows = types::Array<
-      Elem<scan::object | decode::to<Row> | store::assign, encode::value>>;
+  using Rows = types::Array<Elem<scan::object | decode::to<Row> | store::assign, encode::value>>;
   const std::string id = "\xa2id\x07";
   const std::string flag = "\xa2is\xc3";
   const std::string name = "\xa4name\xa2ok";
   const std::string start = "\x91\x83";
-  for (const auto& fields : {id + flag + name, flag + name + id,
-                             name + id + flag, "\xd9\x02id\x07" + name + flag}) {
+  for (const auto& fields :
+       {id + flag + name, flag + name + id, name + id + flag, "\xd9\x02id\x07" + name + flag}) {
     Document<Rows> rows;
     rows.assign(start + fields);
     const auto error = parse<msgpack::Reader<>>(rows);
@@ -137,9 +130,8 @@ TEST(FormatDocument, MsgpackNestedKeyLengthHintKeepsFallbackAtTheFirstKey) {
     EXPECT_EQ(*rows->value()[0].name, "ok");
   }
   for (const auto& invalid :
-       {start, start + name.substr(0, 3), start + static_cast<char>(0xd9),
-        start + name + id + id, start + flag + flag + name,
-        start + "\xa2ix\x07" + flag + name}) {
+       {start, start + name.substr(0, 3), start + static_cast<char>(0xd9), start + name + id + id,
+        start + flag + flag + name, start + "\xa2ix\x07" + flag + name}) {
     Document<Rows> rows;
     rows.assign(invalid);
     EXPECT_TRUE(parse<msgpack::Reader<>>(rows));
@@ -148,14 +140,11 @@ TEST(FormatDocument, MsgpackNestedKeyLengthHintKeepsFallbackAtTheFirstKey) {
 
 TEST(FormatDocument, TomlIntegerArrayResumesInSiblingOrder) {
   Document<> doc;
-  doc.assign(
-      R"({"a":[-9223372036854775808,0,9223372036854775807,true,[3],-1]})");
+  doc.assign(R"({"a":[-9223372036854775808,0,9223372036854775807,true,[3],-1]})");
   ASSERT_FALSE(parse<json::Reader<>>(doc));
   std::string wire;
   ASSERT_FALSE(dump<toml::Writer<>>(*doc, wire));
-  EXPECT_EQ(
-      wire,
-      "\"a\" = [-9223372036854775808, 0, 9223372036854775807, true, [3], -1]\n");
+  EXPECT_EQ(wire, "\"a\" = [-9223372036854775808, 0, 9223372036854775807, true, [3], -1]\n");
 }
 
 TEST(FormatDocument, YamlWireAndEscapedKeysUseSameDuplicatePolicy) {
@@ -173,8 +162,7 @@ TEST(FormatDocument, YamlWireAndEscapedKeysUseSameDuplicatePolicy) {
 }
 
 TEST(FormatDocument, FlexNumericPrefixResumesAtAnotherTag) {
-  for (auto literal :
-       {"-300", "-70000", "-9000000000", "1.5", "1.234567890123"}) {
+  for (auto literal : {"-300", "-70000", "-9000000000", "1.5", "1.234567890123"}) {
     Document<> src, out;
     std::string text = R"({"a":[)";
     for (int i = 0; i < 33; ++i) text += std::string(literal) + ",";
@@ -241,8 +229,7 @@ TEST(FormatDocument, MessagePackNumberRunResumesAtDifferentTag) {
     Document<> doc;
     doc.assign(wire);
     ASSERT_FALSE(parse<msgpack::Reader<>>(doc));
-    for (int i = 0; i < 32; ++i)
-      EXPECT_EQ(doc->view()[i], i == switch_at ? -1LL : 4294967295LL);
+    for (int i = 0; i < 32; ++i) EXPECT_EQ(doc->view()[i], i == switch_at ? -1LL : 4294967295LL);
     wire.pop_back();
     doc.assign(wire);
     EXPECT_TRUE(parse<msgpack::Reader<>>(doc));
@@ -299,8 +286,7 @@ TEST(FormatDocument, BsonNumericGroupsValidateIndicesAndResume) {
       if (n != 1010) continue;
       for (auto index : {0, 9, 10, 99, 100, 999, 1000, 1009}) {
         const auto key = std::to_string(index) + '\0';
-        const auto marker = static_cast<char>(
-            text.find("1.5") != std::string::npos ? 0x01 : 0x12);
+        const auto marker = static_cast<char>(text.find("1.5") != std::string::npos ? 0x01 : 0x12);
         auto pos = wire.find(marker + key);
         ASSERT_NE(pos, std::string::npos);
         for (auto offset : {pos + 1, pos + key.size()}) {
@@ -321,16 +307,14 @@ TEST(FormatDocument, BsonArrayRequiresCanonicalTerminatedIndices) {
     const std::string text = std::to_string(i) + '\0';
     for (std::size_t n = 0; n <= text.size(); ++n) {
       const char* p = text.data();
-      EXPECT_EQ(bson::detail::match_array_index(p, text.data() + n, i),
-                n == text.size());
+      EXPECT_EQ(bson::detail::match_array_index(p, text.data() + n, i), n == text.size());
       EXPECT_EQ(p, text.data() + (n == text.size() ? n : 0));
     }
     for (std::size_t j = 0; j < text.size(); ++j) {
       auto bad = text;
       bad[j] = bad[j] == '0' ? '1' : '0';
       const char* p = bad.data();
-      EXPECT_FALSE(
-          bson::detail::match_array_index(p, bad.data() + bad.size(), i));
+      EXPECT_FALSE(bson::detail::match_array_index(p, bad.data() + bad.size(), i));
       EXPECT_EQ(p, bad.data());
     }
   }
@@ -390,18 +374,15 @@ TEST(FormatDocument, RepeatedKeysPreserveBothValuesInOrder) {
     EXPECT_EQ(parse<Checked>(d).code, ErrorCode::duplicate_member);
     EXPECT_FALSE(d);
   };
-  check.template operator()<
-      json::Reader<>, json::Reader<json::ParseOption().check_duplication(true)>>(
+  check.template
+  operator()<json::Reader<>, json::Reader<json::ParseOption().check_duplication(true)>>(
       R"({"a":1,"\u0061":2})");
   check.template operator()<yaml::Reader<>, StrictYaml>("a: 1\na: 2\n");
-  check.template operator()<yaml::Reader<>, StrictYaml>(
-      "a: 1\n\"\\u0061\": 2\n");
+  check.template operator()<yaml::Reader<>, StrictYaml>("a: 1\n\"\\u0061\": 2\n");
   check.template operator()<flexbuffers::Reader<>, StrictFlexBuffers>(
       "\x61\x00\x02\x03\x04\x02\x01\x02\x01\x02\x04\x04\x04\x24\x01"sv);
-  check.template operator()<msgpack::Reader<>, StrictMsgPack>(
-      "\x82\xa1\x61\x01\xa1\x61\x02"sv);
-  check.template operator()<cbor::Reader<>, StrictCbor>(
-      "\xa2\x61\x61\x01\x61\x61\x02"sv);
+  check.template operator()<msgpack::Reader<>, StrictMsgPack>("\x82\xa1\x61\x01\xa1\x61\x02"sv);
+  check.template operator()<cbor::Reader<>, StrictCbor>("\xa2\x61\x61\x01\x61\x61\x02"sv);
   check.template operator()<bson::Reader<>, StrictBson>(
       "\x13\0\0\0\x10"
       "a\0\1\0\0\0\x10"
@@ -412,9 +393,8 @@ TEST(FormatDocument, YamlTapeMatchesStandaloneCapture) {
   for (std::string_view input :
        {"rows: [{a: 1, nested: [~, true, -0.5]}, {a: 2, nested: []}]\n",
         "outer: {empty: {}, large: 18446744073709551615, name: 雪}\n",
-        "item: &item [1, 2]\ncopy: *item\n", "multi: |\n  hello\n  world\n",
-        "key: !!str 123\n", "? [a, b]\n: [c, d]\n",
-        "root: [false, {nested: [1, 2]}]\n"}) {
+        "item: &item [1, 2]\ncopy: *item\n", "multi: |\n  hello\n  world\n", "key: !!str 123\n",
+        "? [a, b]\n: [c, d]\n", "root: [false, {nested: [1, 2]}]\n"}) {
     SCOPED_TRACE(input);
     Dom owned;
     ASSERT_FALSE(detail::parse_value<yaml::Reader<>>(owned, input));
@@ -630,8 +610,7 @@ struct NestedItem {
   Field<"ok", types::Bool> ok;
 };
 
-using ItemCodec =
-    Elem<scan::object | decode::to<NestedItem> | store::assign, encode::value>;
+using ItemCodec = Elem<scan::object | decode::to<NestedItem> | store::assign, encode::value>;
 
 struct NestedBatch {
   Field<"rows", types::Array<ItemCodec>> rows;
@@ -664,8 +643,7 @@ void check_nested_batch() {
     doc.assign(bytes);
     EXPECT_EQ(parse<R>(doc).code, ErrorCode::invalid_token);
   }
-  src.assign(
-      R"({"rows":[{"name":"a","id":2,"ok":true},{"ok":false,"id":2}],"after":0})");
+  src.assign(R"({"rows":[{"name":"a","id":2,"ok":true},{"ok":false,"id":2}],"after":0})");
   ASSERT_FALSE(parse<json::Reader<>>(src));
   bytes.clear();
   ASSERT_FALSE(dump<W>(*src, bytes));
@@ -688,8 +666,7 @@ TEST(FormatDocument, YamlRecordFieldsResumeAtAliasAndDuplicate) {
   ASSERT_FALSE(parse<yaml::Reader<>>(doc));
   ASSERT_EQ((*doc->rows).size(), 2u);
   EXPECT_EQ(*(*doc->rows)[1].name, "snow");
-  doc.assign(
-      "after: 3\nrows:\n  - name: a\n    id: 1\n    name: b\n    ok: true\n");
+  doc.assign("after: 3\nrows:\n  - name: a\n    id: 1\n    name: b\n    ok: true\n");
   EXPECT_TRUE(parse<yaml::Reader<>>(doc));
 }
 

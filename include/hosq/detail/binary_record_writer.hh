@@ -54,21 +54,18 @@ struct Cursor {
 
   template <class Row>
   static HOSQ_ALWAYS_INLINE auto has_long_text(const Row& row) noexcept -> bool {
-    return std::apply(
-        [](const auto&... f) -> auto { return (is_long_text(*f) || ...); },
-        ::hosq::detail::as_tuple(row));
+    return std::apply([](const auto&... f) -> auto { return (is_long_text(*f) || ...); },
+                      ::hosq::detail::as_tuple(row));
   }
 
   template <class Row>
-  [[gnu::noinline]] static auto try_append_row_to_output(W& w, const Row& row)
-      -> bool {
+  [[gnu::noinline]] static auto try_append_row_to_output(W& w, const Row& row) -> bool {
     const auto fields = ::hosq::detail::as_tuple(row);
     std::size_t bound = 1;
     std::apply(
         [&](const auto&... f) -> auto {
-          ((bound +=
-            1 + std::remove_cvref_t<decltype(f)>::key_literal.view().size() +
-            std::max(std::size_t{9}, field_bound(*f))),
+          ((bound += 1 + std::remove_cvref_t<decltype(f)>::key_literal.view().size() +
+                     std::max(std::size_t{9}, field_bound(*f))),
            ...);
         },
         fields);
@@ -84,15 +81,15 @@ struct Cursor {
 #if defined(__cpp_exceptions)
     try {
 #endif
-      output.resize_and_overwrite(
-          prior + staged + bound, [&](char* p, std::size_t n) noexcept -> auto {
-            auto* start = p + prior + staged;
-            auto* head = append_record<true>(start, p + n, row);
-            if (head == nullptr) return prior;
-            if (staged != 0) std::memcpy(p + prior, w.buf_.data(), staged);
-            ok = true;
-            return static_cast<std::size_t>(head - p);
-          });
+      output.resize_and_overwrite(prior + staged + bound,
+                                  [&](char* p, std::size_t n) noexcept -> auto {
+                                    auto* start = p + prior + staged;
+                                    auto* head = append_record<true>(start, p + n, row);
+                                    if (head == nullptr) return prior;
+                                    if (staged != 0) std::memcpy(p + prior, w.buf_.data(), staged);
+                                    ok = true;
+                                    return static_cast<std::size_t>(head - p);
+                                  });
 #if defined(__cpp_exceptions)
     } catch (...) {
       // Let the original path preserve validation-before-allocation ordering.
@@ -111,9 +108,7 @@ struct Cursor {
     if (rows.size() < 256) return record_encode::starts_with_long_text(rows);
     for (const auto& row : rows.first(4)) {
       if (std::apply(
-              [](const auto&... field) -> bool {
-                return ((field_bound(*field) >= 128) || ...);
-              },
+              [](const auto&... field) -> bool { return ((field_bound(*field) >= 128) || ...); },
               ::hosq::detail::as_tuple(row)))
         return true;
     }
@@ -121,27 +116,26 @@ struct Cursor {
   }
 
   template <class Row>
-  [[gnu::noinline]] static auto try_append_rows_in_reserved_output(
-      W& w, std::span<const Row> rows) -> bool {
+  [[gnu::noinline]] static auto try_append_rows_in_reserved_output(W& w, std::span<const Row> rows)
+      -> bool {
     auto& out = w.output_;
     const auto start = out.size();
     const auto staged = w.buf_len_;
     const auto capacity = out.capacity();
     if (capacity - start <= staged) return false;
     bool done = false;
-    out.resize_and_overwrite(
-        capacity, [&](char* buffer, std::size_t n) noexcept -> auto {
-          auto* next = buffer + start + staged;
-          const auto* end = buffer + n;
-          for (const auto& row : rows) {
-            if (next == end) return start;
-            next = append_record<true>(next, end, row);
-            if (!next) return start;
-          }
-          if (staged != 0) std::memcpy(buffer + start, w.buf_.data(), staged);
-          done = true;
-          return static_cast<std::size_t>(next - buffer);
-        });
+    out.resize_and_overwrite(capacity, [&](char* buffer, std::size_t n) noexcept -> auto {
+      auto* next = buffer + start + staged;
+      const auto* end = buffer + n;
+      for (const auto& row : rows) {
+        if (next == end) return start;
+        next = append_record<true>(next, end, row);
+        if (!next) return start;
+      }
+      if (staged != 0) std::memcpy(buffer + start, w.buf_.data(), staged);
+      done = true;
+      return static_cast<std::size_t>(next - buffer);
+    });
     if (done) w.buf_len_ = 0;
     return done;
   }
@@ -153,12 +147,10 @@ struct Cursor {
     std::size_t depth;
   };
 
-  static HOSQ_ALWAYS_INLINE auto try_write_definite_array_header(
-      W& w, std::size_t count) -> bool {
+  static HOSQ_ALWAYS_INLINE auto try_write_definite_array_header(W& w, std::size_t count) -> bool {
     if (count <= (is_cbor ? 23u : 15u)) return false;
     if constexpr (!is_cbor) {
-      if (count > 0xffffffffULL ||
-          (w.depth_ > 1 && w.frames_[w.depth_ - 2].count == 0xffffffffULL))
+      if (count > 0xffffffffULL || (w.depth_ > 1 && w.frames_[w.depth_ - 2].count == 0xffffffffULL))
         return false;
     }
     std::array<char, 9> header{};
@@ -167,13 +159,11 @@ struct Cursor {
       size = W::encode_head(header.data(), 4, count);
     } else if (count <= 0xffffu) {
       header[0] = static_cast<char>(0xdc);
-      wire_integer::store_be(header.data() + 1,
-                             static_cast<std::uint16_t>(count));
+      wire_integer::store_be(header.data() + 1, static_cast<std::uint16_t>(count));
       size = 3;
     } else {
       header[0] = static_cast<char>(0xdd);
-      wire_integer::store_be(header.data() + 1,
-                             static_cast<std::uint32_t>(count));
+      wire_integer::store_be(header.data() + 1, static_cast<std::uint32_t>(count));
       size = 5;
     }
     w.buf_[w.buf_len_ - 1] = header[0];
@@ -182,15 +172,14 @@ struct Cursor {
   }
 
   template <class Row>
-  static HOSQ_COLD_NOINLINE void restore_and_replay_array(
-      W& w, std::span<const Row> rows, ArrayCheckpoint start) {
+  static HOSQ_COLD_NOINLINE void restore_and_replay_array(W& w, std::span<const Row> rows,
+                                                          ArrayCheckpoint start) {
     // Only default native record encoding reaches this path, so replay
     // does not invoke user-defined encoder steps or location callbacks.
     // A flush can move the old buffered prefix to output. Put that prefix
     // back in staging so error offsets match the original flush boundaries.
     if (w.output_.size() > start.output_size) {
-      std::memcpy(w.buf_.data(), w.output_.data() + start.output_size,
-                  start.buffered - 1);
+      std::memcpy(w.buf_.data(), w.output_.data() + start.output_size, start.buffered - 1);
       w.output_.resize(start.output_size);
     }
     const auto marker = static_cast<char>(is_cbor ? 0x80 : 0x90);
@@ -223,20 +212,17 @@ struct Cursor {
     bool allow_direct = false;
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     ((defined(__aarch64__) && defined(__ARM_NEON)) || HOSQ_X86_AVX2_AVAILABLE)
-    allow_direct =
-        definite_header && !record_encode::rows_contain_output(w.output_, rows);
+    allow_direct = definite_header && !record_encode::rows_contain_output(w.output_, rows);
     if (!writer_error(w) && allow_direct && prefer_direct_batch(rows)) {
       record_encode::reserve_record_hint<true>(w.output_, rows, 2);
-      if (MaxDepth - w.depth_ >= 2 &&
-          try_append_rows_in_reserved_output(w, rows)) {
+      if (MaxDepth - w.depth_ >= 2 && try_append_rows_in_reserved_output(w, rows)) {
         --w.depth_;
         (void)w.after_value();
         return;
       }
     }
 #endif
-    if (writer_error(w) ||
-        !write_rows_with_fallback<MaxDepth>(w, rows, allow_direct)) {
+    if (writer_error(w) || !write_rows_with_fallback<MaxDepth>(w, rows, allow_direct)) {
       if (definite_header) restore_and_replay_array(w, rows, start);
       return;
     }
@@ -249,9 +235,9 @@ struct Cursor {
   }
 
   template <std::size_t MaxDepth, class Row>
-  static HOSQ_ALWAYS_INLINE auto write_rows_with_fallback(
-      W& w, std::span<const Row> rows,
-      [[maybe_unused]] bool allow_direct = false) -> bool {
+  static HOSQ_ALWAYS_INLINE auto write_rows_with_fallback(W& w, std::span<const Row> rows,
+                                                          [[maybe_unused]] bool allow_direct = false)
+      -> bool {
     for (std::size_t i = 0; i < rows.size(); ++i) {
       auto& parent = w.frames_[w.depth_ - 1];
       auto& count = [&]() -> auto& {
@@ -272,8 +258,7 @@ struct Cursor {
         }
 #endif
         auto* start = w.buf_.data() + w.buf_len_;
-        if (auto* next =
-                append_record(start, w.buf_.data() + w.buf_.size(), rows[i])) {
+        if (auto* next = append_record(start, w.buf_.data() + w.buf_.size(), rows[i])) {
           w.buf_len_ += static_cast<std::size_t>(next - start);
           ++count;
           continue;
@@ -288,8 +273,8 @@ struct Cursor {
   }
 
   template <bool Direct, class T>
-  static HOSQ_ALWAYS_INLINE auto append_record_value(char* out, const char* end,
-                                                     const T& v) -> char* {
+  static HOSQ_ALWAYS_INLINE auto append_record_value(char* out, const char* end, const T& v)
+      -> char* {
     if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
       return v ? append_record_value<Direct>(out, end, *v) : nullptr;
     } else if constexpr (std::same_as<T, bool>) {
@@ -305,8 +290,7 @@ struct Cursor {
       wire_integer::store_be(out, std::bit_cast<std::uint64_t>(v));
       out += 8;
     } else if constexpr (std::same_as<T, std::string>) {
-      if (v.size() > 65535 || v.size() + 3 > static_cast<std::size_t>(end - out))
-        return nullptr;
+      if (v.size() > 65535 || v.size() + 3 > static_cast<std::size_t>(end - out)) return nullptr;
       if constexpr (is_cbor)
         out += W::encode_head(out, 3, v.size());
       else if (v.size() <= 31)
@@ -353,8 +337,7 @@ struct Cursor {
       out += v.size();
     } else if constexpr (requires { typename T::value_type; }) {
       using Item = typename T::value_type;
-      if (v.size() > 65535 ||
-          v.size() > (static_cast<std::size_t>(end - out) - 3) / 9)
+      if (v.size() > 65535 || v.size() > (static_cast<std::size_t>(end - out) - 3) / 9)
         return nullptr;
       if constexpr (is_cbor)
         out += W::encode_head(out, 4, v.size());
@@ -372,16 +355,14 @@ struct Cursor {
   }
 
   template <bool Direct, class Field>
-  static HOSQ_ALWAYS_INLINE auto append_record_field(char*& out, const char* end,
-                                                     unsigned& count,
+  static HOSQ_ALWAYS_INLINE auto append_record_field(char*& out, const char* end, unsigned& count,
                                                      const Field& f) -> bool {
     using F = std::remove_cvref_t<Field>;
     if constexpr (::hosq::detail::IsOmitAbsentField<F>::value)
       if (!(*f).has_value()) return true;
     constexpr auto key = F::key_literal.view();
     if constexpr (key.size() > (is_cbor ? 23 : 31) ||
-                  (W::options.check_utf8 &&
-                   ::hosq::detail::invalid_utf8_offset(key) != key.size()))
+                  (W::options.check_utf8 && ::hosq::detail::invalid_utf8_offset(key) != key.size()))
       return false;
     if (static_cast<std::size_t>(end - out) < 1 + key.size() + 9) return false;
     *out++ = static_cast<char>((is_cbor ? 0x60 : 0xa0) + key.size());
@@ -393,18 +374,15 @@ struct Cursor {
   }
 
   template <bool Direct = false, class Row>
-  static HOSQ_ALWAYS_INLINE auto append_record(char* start, const char* end,
-                                               const Row& row) -> char* {
+  static HOSQ_ALWAYS_INLINE auto append_record(char* start, const char* end, const Row& row)
+      -> char* {
     auto fields = ::hosq::detail::as_tuple(row);
-    if constexpr (std::tuple_size_v<decltype(fields)> > (is_cbor ? 23 : 15))
-      return nullptr;
+    if constexpr (std::tuple_size_v<decltype(fields)> > (is_cbor ? 23 : 15)) return nullptr;
     auto* out = start + 1;
     unsigned count = 0;
-    if (!std::apply(
-            [&](const auto&... f) -> auto {
-              return (append_record_field<Direct>(out, end, count, f) && ...);
-            },
-            fields))
+    if (!std::apply([&](const auto&... f)
+                        -> auto { return (append_record_field<Direct>(out, end, count, f) && ...); },
+                    fields))
       return nullptr;
     *start = static_cast<char>((is_cbor ? 0xa0 : 0x80) + count);
     return out;

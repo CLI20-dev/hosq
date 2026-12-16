@@ -23,17 +23,13 @@
 
 namespace {
 
-constexpr std::array labels{"hosq_owned",           "hosq_borrow",
-                            "hosq_jit_owned",       "simd_fresh_pad",
-                            "simd_reuse_pad",       "simd_fresh_unpad",
-                            "simd_reuse_unpad",     "yyjson",
-                            "hosq_reuse_owned",     "hosq_reuse_borrow",
-                            "hosq_jit_reuse_owned", "simd_fresh_copy",
-                            "simd_reuse_copy"};
+constexpr std::array labels{
+    "hosq_owned",       "hosq_borrow",       "hosq_jit_owned",       "simd_fresh_pad",
+    "simd_reuse_pad",   "simd_fresh_unpad",  "simd_reuse_unpad",     "yyjson",
+    "hosq_reuse_owned", "hosq_reuse_borrow", "hosq_jit_reuse_owned", "simd_fresh_copy",
+    "simd_reuse_copy"};
 
-[[gnu::noinline]] void escape(const void* p) {
-  asm volatile("" : : "g"(p) : "memory");
-}
+[[gnu::noinline]] void escape(const void* p) { asm volatile("" : : "g"(p) : "memory"); }
 
 }  // namespace
 
@@ -52,8 +48,7 @@ int main(int argc, char** argv) {
   auto reuse_buffer = padded_input;
   hosq::Document<> reuse_owned, reuse_borrow, reuse_jit;
 
-  auto read_hosq = [&]<bool J>(hosq::Document<>& doc, std::string* buffer,
-                               bool check, int k) {
+  auto read_hosq = [&]<bool J>(hosq::Document<>& doc, std::string* buffer, bool check, int k) {
     using Reader = hosq::json::Reader<hosq::json::ReaderOptions{.jit = J}>;
     using Writer = hosq::json::Writer<hosq::json::WriterOptions{.jit = J}>;
     if (buffer)
@@ -101,8 +96,7 @@ int main(int argc, char** argv) {
         if (k == 2)
           read_hosq.template operator()<true>(doc, nullptr, check, k);
         else
-          read_hosq.template operator()<false>(doc, k == 1 ? &borrowed : nullptr,
-                                               check, k);
+          read_hosq.template operator()<false>(doc, k == 1 ? &borrowed : nullptr, check, k);
         break;
       }
       case 8:
@@ -111,8 +105,7 @@ int main(int argc, char** argv) {
         break;
       case 9:
         reuse_borrow.reset();
-        read_hosq.template operator()<false>(reuse_borrow, &reuse_buffer, check,
-                                             k);
+        read_hosq.template operator()<false>(reuse_borrow, &reuse_buffer, check, k);
         break;
       case 10:
         reuse_jit.reset();
@@ -163,12 +156,11 @@ int main(int argc, char** argv) {
     for (int k : order) {
       auto t = std::chrono::steady_clock::now();
       for (int j = 0; j < loops; j++) run(k, false);
-      auto us = std::chrono::duration<double, std::micro>(
-                    std::chrono::steady_clock::now() - t)
-                    .count() /
-                loops;
-      std::cout << name << "," << input.size() << "," << b << "," << loops << ","
-                << labels[k] << "," << us << "\n";
+      auto us =
+          std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t).count() /
+          loops;
+      std::cout << name << "," << input.size() << "," << b << "," << loops << "," << labels[k] << ","
+                << us << "\n";
     }
   }
   reuse_borrow.reset();

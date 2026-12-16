@@ -14,18 +14,10 @@
 
 namespace hosq_bench {
 
-struct Input {
-  std::string name;
-  PlainDoc plain;
-  std::string wire;
-};
-
 template <class Writer>
-auto make_wire(const PlainDoc& plain, std::optional<std::uint32_t> seed)
-    -> std::string {
-  using Value =
-      std::variant<bool, std::int64_t, std::uint64_t, double, std::string,
-                   std::vector<std::int64_t>, std::vector<double>>;
+auto make_wire(const PlainDoc& plain, std::optional<std::uint32_t> seed) -> std::string {
+  using Value = std::variant<bool, std::int64_t, std::uint64_t, double, std::string,
+                             std::vector<std::int64_t>, std::vector<double>>;
   using Row = hosq::MappingValue<std::string, Value>;
   hosq::MappingValue<std::string, std::vector<Row>> doc;
   auto& rows = doc.emplace_back("records", std::vector<Row>{}).second;
@@ -44,8 +36,7 @@ auto make_wire(const PlainDoc& plain, std::optional<std::uint32_t> seed)
   std::string out;
   Writer writer(out);
   if (!hosq::ext::EncodeValue<Writer>{}(doc, writer)) std::abort();
-  (void)writer.write(hosq::WriteRequest{
-      .length = 0, .type = hosq::TokenType::End, .context = 0});
+  (void)writer.write(hosq::WriteRequest{.length = 0, .type = hosq::TokenType::End, .context = 0});
   if (writer.error()) std::abort();
   return out;
 }

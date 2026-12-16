@@ -25,10 +25,8 @@ using ValuePipeline = std::remove_cv_t<decltype(encode::value)>;
 
 template <class W>
 concept NativeAdapter =
-    DefaultPipeline<W, ValuePipeline> &&
-    std::same_as<typename WriterTraits<W>::compact_writer, W> &&
-    std::same_as<typename ext::EncodeValue<W>::native_adapter,
-                 ext::EncodeValue<W>>;
+    DefaultPipeline<W, ValuePipeline> && std::same_as<typename WriterTraits<W>::compact_writer, W> &&
+    std::same_as<typename ext::EncodeValue<W>::native_adapter, ext::EncodeValue<W>>;
 
 template <class W, class Row>
 consteval auto is_record() -> bool {
@@ -42,8 +40,7 @@ struct CompactEncodeStep {};
 template <>
 struct CompactEncodeStep<encode::detail::ValueImpl> {
   template <class T, NativeAdapter W>
-    requires(std::same_as<T, std::string> ||
-             std::same_as<T, std::optional<std::string>>)
+    requires(std::same_as<T, std::string> || std::same_as<T, std::optional<std::string>>)
   static auto encode(const T& input, W& writer) -> void {
     (void)hosq::detail::encode_native_value(input, writer);
   }
@@ -71,8 +68,7 @@ template <class E>
 struct CompactEncodeStep<encode::detail::TypedArrayImpl<E>> {
   template <class T, NativeAdapter W>
     requires std::same_as<T, std::vector<typename E::storage_type>> &&
-             (CompactNumber<typename E::storage_type> ||
-              is_record<W, typename E::storage_type>())
+             (CompactNumber<typename E::storage_type> || is_record<W, typename E::storage_type>())
   static auto encode(const T& values, W& writer) -> void {
     CompactEncodeStep<encode::detail::ValueImpl>::encode(values, writer);
   }
@@ -85,16 +81,14 @@ struct CompactEncodeStep<encode::detail::TypedOptionalImpl<E>> {
              DefaultPipeline<W, typename E::encoder_type> &&
              IdentityInput<typename E::storage_type> &&
              requires(const typename E::storage_type& value, W& w) {
-               ext::EncodePipeline<W, typename E::encoder_type>::encode(value,
-                                                                        w);
+               ext::EncodePipeline<W, typename E::encoder_type>::encode(value, w);
              }
   static auto encode(const T& value, W& writer) -> void {
     if (value)
       ext::EncodePipeline<W, typename E::encoder_type>::encode(*value, writer);
     else
-      (void)hosq::detail::encode_error(
-          writer, ErrorCode::invalid_object_state,
-          "empty optional is missing and has no value to encode");
+      (void)hosq::detail::encode_error(writer, ErrorCode::invalid_object_state,
+                                       "empty optional is missing and has no value to encode");
   }
 };
 

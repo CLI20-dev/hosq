@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 
+#include "consume.hh"
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/hosq.hh"
@@ -27,12 +28,35 @@ struct HosqDoc {
   hosq::Field<"records", t::Array<HosqRecord>> records;
 };
 
-template <class Doc, class R = hosq::bson::Reader<>,
-          class W = hosq::bson::Writer<>>
+template <class Doc, class R = hosq::bson::Reader<>, class W = hosq::bson::Writer<>>
 struct Hosq {
   using Writer = W;
 
-  static auto read_target(std::string_view wire) -> hosq::Document<Doc> {
+  static void read_target(auto& state, std::string_view wire) {
+    for (auto _ : state) {
+      hosq::Document<Doc> doc;
+      doc.assign(wire);
+      if (auto e = hosq::parse<R>(doc)) {
+        std::cerr << e.detail << '\n';
+        std::abort();
+      }
+      consume(state, doc);
+    }
+  }
+
+  static void write_target(auto& state, const hosq::Document<Doc>& doc) {
+    for (auto _ : state) {
+      std::string out;
+      if (auto error = hosq::dump<W>(doc, out)) {
+        std::cerr << error.detail << '\n';
+        std::abort();
+      }
+      consume(state, std::string_view(out));
+    }
+  }
+
+  // Prepare a model outside the timed loops.
+  static auto read_model(std::string_view wire) -> hosq::Document<Doc> {
     hosq::Document<Doc> doc;
     doc.assign(wire);
     if (auto e = hosq::parse<R>(doc)) {
@@ -41,35 +65,15 @@ struct Hosq {
     }
     return doc;
   }
-
-  static auto make_buffer() -> std::string { return {}; }
-
-  static auto bytes(const std::string& out) -> std::string_view { return out; }
-
-  static void write_target(const hosq::Document<Doc>& doc, std::string& out) {
-    write_target(*doc, out);
-  }
-
-  static void write_target(const Doc& doc, std::string& out) {
-    out.clear();
-    if (auto error = hosq::dump<W>(doc, out)) {
-      std::cerr << error.detail << '\n';
-      std::abort();
-    }
-  }
 };
 
 using HosqTyped = Hosq<HosqDoc>;
 using HosqDom = Hosq<hosq::Dom>;
-using ReaderWithoutUtf8Check =
-    hosq::bson::Reader<hosq::bson::ParseOption().check_utf8(false)>;
+using ReaderWithoutUtf8Check = hosq::bson::Reader<hosq::bson::ParseOption().check_utf8(false)>;
 using TypedReadWithoutUtf8Check = Hosq<HosqDoc, ReaderWithoutUtf8Check>;
 using DomReadWithoutUtf8Check = Hosq<hosq::Dom, ReaderWithoutUtf8Check>;
-using WriterWithoutUtf8Check =
-    hosq::bson::Writer<hosq::bson::WriterOptions{.check_utf8 = false}>;
-using TypedWriteWithoutUtf8Check =
-    Hosq<HosqDoc, hosq::bson::Reader<>, WriterWithoutUtf8Check>;
-using DomWriteWithoutUtf8Check =
-    Hosq<hosq::Dom, hosq::bson::Reader<>, WriterWithoutUtf8Check>;
+using WriterWithoutUtf8Check = hosq::bson::Writer<hosq::bson::WriterOptions{.check_utf8 = false}>;
+using TypedWriteWithoutUtf8Check = Hosq<HosqDoc, hosq::bson::Reader<>, WriterWithoutUtf8Check>;
+using DomWriteWithoutUtf8Check = Hosq<hosq::Dom, hosq::bson::Reader<>, WriterWithoutUtf8Check>;
 
 }  // namespace hosq_bench::bson_cases::long_escaped

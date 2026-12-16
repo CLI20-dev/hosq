@@ -149,7 +149,8 @@
                 pkgs.pkg-config
                 pkgs.curl
                 pkgs.python3
-              ];
+              ]
+              ++ pkgs.lib.optional pkgs.stdenv.isLinux pkgs.openssl.dev;
               HOSQ_BENCH_TOOLS = "1";
             };
             conformance = pkgs.mkShellNoCC (

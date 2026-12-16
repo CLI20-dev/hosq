@@ -8,10 +8,10 @@
 #include <string>
 #include <string_view>
 
+#include "../../studies/json_dom/study_hosq.hh"
+#include "../../studies/json_dom/study_yyjson.hh"
 #include "hosq/format/json/reader.hh"
 #include "hosq/format/json/writer.hh"
-#include "study_hosq.hh"
-#include "study_yyjson.hh"
 
 namespace {
 
@@ -42,16 +42,15 @@ double measure(Write write) {
 }
 
 void run(const std::string& name) {
-  std::ifstream file(
-      std::string(HOSQ_BENCH_READ_DIR) + "/json/" + name + "/input.json",
-      std::ios::binary);
+  std::ifstream file(std::string(HOSQ_BENCH_READ_DIR) + "/json/" + name + "/input.json",
+                     std::ios::binary);
   std::string wire(std::istreambuf_iterator<char>{file}, {});
   check(!wire.empty());
   auto dom = H::read(wire);
   auto yy = Y::read(wire);
   std::string reference;
   H::write(dom, reference);
-  auto expected = Y::make_buffer();
+  Y::Buffer expected{};
   Y::write(yy, expected);
 
   std::string output;
@@ -63,8 +62,7 @@ void run(const std::string& name) {
   auto pool = [&](int offset) {
     output.resize(output.capacity());
     yyjson_alc allocator{};
-    check(
-        yyjson_alc_pool_init(&allocator, base + offset, output.size() - offset));
+    check(yyjson_alc_pool_init(&allocator, base + offset, output.size() - offset));
     return allocator;
   };
   auto probe = pool(0);
@@ -72,9 +70,7 @@ void run(const std::string& name) {
   check(first != nullptr);
   const auto header = first - base;
   constexpr int alignment = 16384;
-  const int padding =
-      (alignment - reinterpret_cast<std::uintptr_t>(first) % alignment) %
-      alignment;
+  const int padding = (alignment - reinterpret_cast<std::uintptr_t>(first) % alignment) % alignment;
   for (int round = 0; round < 4; ++round) {
     for (int i = 0; i < int(offsets.size()); ++i) {
       const int offset = offsets[round % 2 ? offsets.size() - 1 - i : i];
@@ -87,24 +83,22 @@ void run(const std::string& name) {
             output.resize(dst - base);
             check(!hosq::dump<Writer>(*dom, output));
           });
-          check(output.data() == base &&
-                std::string_view(output).substr(dst - base) == reference);
+          check(output.data() == base && std::string_view(output).substr(dst - base) == reference);
         } else {
           auto allocator = pool(padding + offset);
           std::size_t size = 0;
           auto write = [&] {
-            auto* bytes =
-                yyjson_write_opts(yy.get(), 0, &allocator, &size, nullptr);
+            auto* bytes = yyjson_write_opts(yy.get(), 0, &allocator, &size, nullptr);
             check(bytes == dst);
             return bytes;
           };
           us = measure([&] { allocator.free(allocator.ctx, write()); });
           auto* bytes = write();
-          check(std::string_view(bytes, size) == Y::bytes(expected));
+          check(std::string_view(bytes, size) == std::string_view(expected));
           allocator.free(allocator.ctx, bytes);
         }
-        std::cout << name << ',' << round << ',' << offset << ','
-                  << (use_hosq ? "hosq" : "yyjson") << ',' << us << '\n';
+        std::cout << name << ',' << round << ',' << offset << ',' << (use_hosq ? "hosq" : "yyjson")
+                  << ',' << us << '\n';
       }
     }
   }

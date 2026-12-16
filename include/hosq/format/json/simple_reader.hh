@@ -66,8 +66,7 @@ class SimpleReader : public ReaderBase<SimpleReader> {
   [[nodiscard]]
   auto next_token_impl(state_type& state) -> bool;
 
-  [[nodiscard]] auto current_token(const state_type& state) const
-      -> const Token&;
+  [[nodiscard]] auto current_token(const state_type& state) const -> const Token&;
 
   [[nodiscard]] auto is_ws(char c) const -> bool;
 
@@ -101,11 +100,10 @@ namespace detail {
 
 template <>
 struct ReaderErrorAccess<json::SimpleReader> {
-  static auto get(const json::SimpleReader&,
-                  const json::SimpleReader::state_type& state) -> ErrorState;
+  static auto get(const json::SimpleReader&, const json::SimpleReader::state_type& state)
+      -> ErrorState;
 
-  static void report(const json::SimpleReader&,
-                     const json::SimpleReader::state_type& state,
+  static void report(const json::SimpleReader&, const json::SimpleReader::state_type& state,
                      ErrorInfo error);
 };
 
@@ -118,16 +116,13 @@ static_assert(ReaderConcept<json::SimpleReader>);
 namespace hosq::ext {
 
 template <>
-struct DecodeSemanticScalar<json::SimpleReader>
-    : json::detail::SemanticScalarCodec {};
+struct DecodeSemanticScalar<json::SimpleReader> : json::detail::SemanticScalarCodec {};
 
 template <>
-struct DecodeStringSource<json::SimpleReader> : json::detail::StringSourceCodec {
-};
+struct DecodeStringSource<json::SimpleReader> : json::detail::StringSourceCodec {};
 
 template <>
-struct UnescapeString<json::SimpleReader, Format::json>
-    : json::detail::UnescapeStringCodec {};
+struct UnescapeString<json::SimpleReader, Format::json> : json::detail::UnescapeStringCodec {};
 
 }  // namespace hosq::ext
 
@@ -138,8 +133,7 @@ struct UnescapeString<json::SimpleReader, Format::json>
 namespace hosq::json {
 
 inline auto SimpleReader::state_type::checkpoint() const -> Checkpoint {
-  return Checkpoint{
-      .pos = pos, .end_flag = end_flag, .context = context, .token = token};
+  return Checkpoint{.pos = pos, .end_flag = end_flag, .context = context, .token = token};
 }
 
 inline auto SimpleReader::state_type::rollback(Checkpoint checkpoint) -> void {
@@ -205,10 +199,7 @@ inline auto SimpleReader::next_token_impl(state_type& state) -> bool {
       return false;
     }
     if (state.context.empty()) {
-      state.token = Token{.offset = state.pos,
-                          .length = 0,
-                          .type = TokenType::End,
-                          .context = 0};
+      state.token = Token{.offset = state.pos, .length = 0, .type = TokenType::End, .context = 0};
       return true;
     }
     state.has_error = true;
@@ -223,8 +214,7 @@ inline auto SimpleReader::next_token_impl(state_type& state) -> bool {
   while (state.pos < state.input.size()) {
     switch (state.input[state.pos]) {
       case '{':
-        if (!state.context.empty() && state.context.back() == Context::ObjectKey)
-            [[unlikely]] {
+        if (!state.context.empty() && state.context.back() == Context::ObjectKey) [[unlikely]] {
           state.has_error = true;
           state.error = hosq::detail::ErrorInfo{
               .code = ErrorCode::unexpected_token,
@@ -269,8 +259,7 @@ inline auto SimpleReader::next_token_impl(state_type& state) -> bool {
         };
         return false;
       case '[':
-        if (!state.context.empty() && state.context.back() == Context::ObjectKey)
-            [[unlikely]] {
+        if (!state.context.empty() && state.context.back() == Context::ObjectKey) [[unlikely]] {
           state.has_error = true;
           state.error = hosq::detail::ErrorInfo{
               .code = ErrorCode::unexpected_token,
@@ -323,13 +312,11 @@ inline auto SimpleReader::next_token_impl(state_type& state) -> bool {
     }
     return true;
   }
-  state.token = Token{
-      .offset = state.pos, .length = 0, .type = TokenType::End, .context = 0};
+  state.token = Token{.offset = state.pos, .length = 0, .type = TokenType::End, .context = 0};
   return true;
 }
 
-inline auto SimpleReader::current_token(const state_type& state) const
-    -> const Token& {
+inline auto SimpleReader::current_token(const state_type& state) const -> const Token& {
   return state.token;
 }
 
@@ -379,8 +366,7 @@ inline auto SimpleReader::parse_string(state_type& state) -> bool {
         if (state.context.empty()) {
           do {  // NOLINT
             state.pos++;
-          } while (state.pos < state.input.size() &&
-                   is_ws(state.input[state.pos]));
+          } while (state.pos < state.input.size() && is_ws(state.input[state.pos]));
           return true;
         }
         do {  // NOLINT
@@ -410,13 +396,11 @@ inline auto SimpleReader::parse_string(state_type& state) -> bool {
               return false;
             }
             state.pos++;
-            state.context.back() =
-                static_cast<Context>(static_cast<uint8_t>(state.context.back()) ^
-                                     1);  // ObjectKey -> ObjectValue
+            state.context.back() = static_cast<Context>(static_cast<uint8_t>(state.context.back()) ^
+                                                        1);  // ObjectKey -> ObjectValue
             break;
           case ',':
-            if ((static_cast<uint8_t>(state.context.back()) & 0b0000'0011) == 0)
-                [[unlikely]] {
+            if ((static_cast<uint8_t>(state.context.back()) & 0b0000'0011) == 0) [[unlikely]] {
               state.has_error = true;
               state.error = hosq::detail::ErrorInfo{
                   .code = ErrorCode::unexpected_token,
@@ -426,13 +410,11 @@ inline auto SimpleReader::parse_string(state_type& state) -> bool {
               return false;
             }
             state.pos++;
-            state.context.back() =
-                static_cast<Context>(static_cast<uint8_t>(state.context.back()) ^
-                                     1);  // ObjectKey -> ObjectValue
+            state.context.back() = static_cast<Context>(static_cast<uint8_t>(state.context.back()) ^
+                                                        1);  // ObjectKey -> ObjectValue
             break;
           case ']':
-            if ((static_cast<uint8_t>(state.context.back()) & 0b0000'0010) == 0)
-                [[unlikely]] {
+            if ((static_cast<uint8_t>(state.context.back()) & 0b0000'0010) == 0) [[unlikely]] {
               state.has_error = true;
               state.error = hosq::detail::ErrorInfo{
                   .code = ErrorCode::unexpected_token,
@@ -445,8 +427,7 @@ inline auto SimpleReader::parse_string(state_type& state) -> bool {
             break;
           case '}':
             if (state.context.back() == Context::ObjectKey ||
-                (static_cast<uint8_t>(state.context.back()) & 0b0000'0100) == 0)
-                [[unlikely]] {
+                (static_cast<uint8_t>(state.context.back()) & 0b0000'0100) == 0) [[unlikely]] {
               state.has_error = true;
               state.error = hosq::detail::ErrorInfo{
                   .code = ErrorCode::unexpected_token,
@@ -484,8 +465,7 @@ inline auto SimpleReader::parse_string(state_type& state) -> bool {
   return false;
 }
 
-inline auto SimpleReader::report_error(const state_type& state,
-                                       Error error) const -> void {
+inline auto SimpleReader::report_error(const state_type& state, Error error) const -> void {
   state.has_error = true;
   state.error = std::move(error);
 }
@@ -495,9 +475,7 @@ inline auto SimpleReader::clear_error(const state_type& state) const -> void {
   state.error = Error::ok();
 }
 
-inline auto SimpleReader::error(const state_type& state) const -> Error {
-  return state.error;
-}
+inline auto SimpleReader::error(const state_type& state) const -> Error { return state.error; }
 
 inline auto SimpleReader::input(const state_type& state) const -> BytesView {
   return BytesView::from_string_view(state.input);
@@ -540,12 +518,10 @@ inline auto SimpleReader::after_container_end(state_type& state) -> bool {
         return false;
       }
       state.pos++;
-      state.context.back() =
-          static_cast<Context>(static_cast<uint8_t>(state.context.back()) ^ 1);
+      state.context.back() = static_cast<Context>(static_cast<uint8_t>(state.context.back()) ^ 1);
       return true;
     case ']':
-      if ((static_cast<uint8_t>(state.context.back()) & 0b0000'0010) == 0)
-          [[unlikely]] {
+      if ((static_cast<uint8_t>(state.context.back()) & 0b0000'0010) == 0) [[unlikely]] {
         state.has_error = true;
         state.error = hosq::detail::ErrorInfo{
             .code = ErrorCode::unexpected_token,
@@ -557,8 +533,7 @@ inline auto SimpleReader::after_container_end(state_type& state) -> bool {
       state.end_flag = true;
       return true;
     case '}':
-      if (static_cast<uint8_t>(state.context.back()) & 0b0000'0010)
-          [[unlikely]] {
+      if (static_cast<uint8_t>(state.context.back()) & 0b0000'0010) [[unlikely]] {
         state.has_error = true;
         state.error = hosq::detail::ErrorInfo{
             .code = ErrorCode::unexpected_token,
@@ -590,8 +565,7 @@ inline auto SimpleReader::parse_literal(state_type& state) -> bool {
           state.token.length = state.pos - state.token.offset;
           return true;
         }
-        if ((static_cast<uint8_t>(state.context.back()) & 0b0000'0010) == 0)
-            [[unlikely]] {
+        if ((static_cast<uint8_t>(state.context.back()) & 0b0000'0010) == 0) [[unlikely]] {
           state.has_error = true;
           state.error = hosq::detail::ErrorInfo{
               .code = ErrorCode::unexpected_token,
@@ -608,8 +582,7 @@ inline auto SimpleReader::parse_literal(state_type& state) -> bool {
           state.token.length = state.pos - state.token.offset;
           return true;
         }
-        if (static_cast<uint8_t>(state.context.back()) & 0b0000'0010)
-            [[unlikely]] {
+        if (static_cast<uint8_t>(state.context.back()) & 0b0000'0010) [[unlikely]] {
           state.has_error = true;
           state.error = hosq::detail::ErrorInfo{
               .code = ErrorCode::unexpected_token,
@@ -637,9 +610,9 @@ inline auto SimpleReader::parse_literal(state_type& state) -> bool {
         }
         state.token.length = state.pos - state.token.offset;
         state.pos++;
-        state.context.back() = static_cast<Context>(
-            static_cast<uint8_t>(state.context.back()) ^
-            1);  // ArrayValue -> ArrayValue2, ObjectValue -> ObjectKey
+        state.context.back() =
+            static_cast<Context>(static_cast<uint8_t>(state.context.back()) ^
+                                 1);  // ArrayValue -> ArrayValue2, ObjectValue -> ObjectKey
         return true;
       case ' ':
       case '\n':
@@ -649,8 +622,7 @@ inline auto SimpleReader::parse_literal(state_type& state) -> bool {
         if (state.context.empty()) {
           do {  // NOLINT
             state.pos++;
-          } while (state.pos < state.input.size() &&
-                   is_ws(state.input[state.pos]));
+          } while (state.pos < state.input.size() && is_ws(state.input[state.pos]));
           return true;
         }
         do {  // NOLINT
@@ -667,8 +639,7 @@ inline auto SimpleReader::parse_literal(state_type& state) -> bool {
         } while (is_ws(state.input[state.pos]));
         switch (state.input[state.pos]) {
           case ']':
-            if ((static_cast<uint8_t>(state.context.back()) & 0b0000'0010) == 0)
-                [[unlikely]] {
+            if ((static_cast<uint8_t>(state.context.back()) & 0b0000'0010) == 0) [[unlikely]] {
               state.has_error = true;
               state.error = hosq::detail::ErrorInfo{
                   .code = ErrorCode::unexpected_token,
@@ -681,8 +652,7 @@ inline auto SimpleReader::parse_literal(state_type& state) -> bool {
             state.end_flag = true;
             return true;
           case '}':
-            if (static_cast<uint8_t>(state.context.back()) & 0b0000'0010)
-                [[unlikely]] {
+            if (static_cast<uint8_t>(state.context.back()) & 0b0000'0010) [[unlikely]] {
               state.has_error = true;
               state.error = hosq::detail::ErrorInfo{
                   .code = ErrorCode::unexpected_token,
@@ -704,9 +674,9 @@ inline auto SimpleReader::parse_literal(state_type& state) -> bool {
               return false;
             }
             state.pos++;
-            state.context.back() = static_cast<Context>(
-                static_cast<uint8_t>(state.context.back()) ^
-                1);  // ArrayValue -> ArrayValue2, ObjectValue -> ObjectKey
+            state.context.back() =
+                static_cast<Context>(static_cast<uint8_t>(state.context.back()) ^
+                                     1);  // ArrayValue -> ArrayValue2, ObjectValue -> ObjectKey
             return true;
           default:
             state.has_error = true;
@@ -739,15 +709,14 @@ inline auto SimpleReader::parse_literal(state_type& state) -> bool {
 
 namespace hosq::detail {
 
-inline auto ReaderErrorAccess<json::SimpleReader>::get(
-    const json::SimpleReader&, const json::SimpleReader::state_type& state)
+inline auto ReaderErrorAccess<json::SimpleReader>::get(const json::SimpleReader&,
+                                                       const json::SimpleReader::state_type& state)
     -> ErrorState {
   return {state.error.code};
 }
 
 inline void ReaderErrorAccess<json::SimpleReader>::report(
-    const json::SimpleReader&, const json::SimpleReader::state_type& state,
-    ErrorInfo error) {
+    const json::SimpleReader&, const json::SimpleReader::state_type& state, ErrorInfo error) {
   state.has_error = true;
   state.error = error;
 }

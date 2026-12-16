@@ -11,8 +11,7 @@
 #include <string_view>
 #include <vector>
 
-#include "record.hh"
-#include "write/cbor/glaze_arrays.hh"
+#include "consume.hh"
 
 namespace hosq_bench::cbor_cases::long_ascii {
 
@@ -42,7 +41,30 @@ struct Glaze {
     return value;
   }();
 
-  static auto read_target(std::string_view wire) -> Doc {
+  static void read_target(auto& state, std::string_view wire) {
+    for (auto _ : state) {
+      Doc doc;
+      if (auto e = glz::read<options>(doc, wire)) {
+        std::cerr << glz::format_error(e, wire) << '\n';
+        std::abort();
+      }
+      consume(state, doc);
+    }
+  }
+
+  static void write_target(auto& state, const Doc& doc) {
+    for (auto _ : state) {
+      std::string out;
+      if (auto e = glz::write<options>(doc, out)) {
+        std::cerr << glz::format_error(e, out) << '\n';
+        std::abort();
+      }
+      consume(state, std::string_view(out));
+    }
+  }
+
+  // Prepare a model outside the timed loops.
+  static auto read_model(std::string_view wire) -> Doc {
     Doc doc;
     if (auto e = glz::read<options>(doc, wire)) {
       std::cerr << glz::format_error(e, wire) << '\n';
@@ -50,25 +72,9 @@ struct Glaze {
     }
     return doc;
   }
-
-  static auto make_buffer() -> std::string { return {}; }
-
-  static auto bytes(const std::string& out) -> std::string_view { return out; }
-
-  static void write_target(const auto& doc, std::string& out) {
-    out.clear();
-    if (auto e = glz::write<options>(doc, out)) {
-      std::cerr << glz::format_error(e, out) << '\n';
-      std::abort();
-    }
-  }
 };
 
-struct GlazeTyped : Glaze<GlazeDoc> {
-  static auto prepare(const PlainDoc& p) {
-    return cbor_bench::to_ordinary_cbor_doc(p);
-  }
-};
+using GlazeTyped = Glaze<GlazeDoc>;
 
 using GlazeGeneric = Glaze<glz::generic_u64>;
 

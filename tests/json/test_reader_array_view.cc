@@ -37,8 +37,7 @@ struct InstrumentedReader : json::FastReader<128, Padding> {
 
   template <class T, std::size_t N>
     requires(!std::is_same_v<Tag, OrdinaryTag>)
-  auto try_read_number_array(state_type& state, std::array<T, N>& output) const
-      -> bool {
+  auto try_read_number_array(state_type& state, std::array<T, N>& output) const -> bool {
     ++array_probe_calls;
     return Base::try_read_number_array(state, output);
   }
@@ -72,8 +71,7 @@ struct ResolvingScanScalar {
 
 template <class T, std::size_t N>
 inline constexpr auto fixed_numbers =
-    scan::array |
-    decode::detail::collect<scan::scalar | decode::detail::number<T>, N>;
+    scan::array | decode::detail::collect<scan::scalar | decode::detail::number<T>, N>;
 
 template <class Reader, class T, std::size_t N>
 auto invoke_fixed(Reader& reader, typename Reader::state_type& state)
@@ -87,14 +85,11 @@ auto invoke_fixed(Reader& reader, typename Reader::state_type& state)
 namespace hosq::ext {
 
 template <json::InputPadding Padding>
-struct ScanScalar<
-    array_view_test::InstrumentedReader<array_view_test::OrdinaryTag, Padding>>
-    : array_view_test::ResolvingScanScalar<
-          array_view_test::OrdinaryReader<Padding>> {
+struct ScanScalar<array_view_test::InstrumentedReader<array_view_test::OrdinaryTag, Padding>>
+    : array_view_test::ResolvingScanScalar<array_view_test::OrdinaryReader<Padding>> {
   template <class Storage, TryPhase Phase>
-  auto operator()(
-      const DecodeContext<Storage, array_view_test::OrdinaryReader<Padding>,
-                          Phase>& ctx) const -> ScalarView {
+  auto operator()(const DecodeContext<Storage, array_view_test::OrdinaryReader<Padding>, Phase>& ctx)
+      const -> ScalarView {
     this->resolve(ctx);
     return {};
   }
@@ -104,8 +99,8 @@ template <>
 struct ScanScalar<array_view_test::CustomScanReader>
     : array_view_test::ResolvingScanScalar<array_view_test::CustomScanReader> {
   template <class Storage, TryPhase Phase>
-  auto operator()(const DecodeContext<Storage, array_view_test::CustomScanReader,
-                                      Phase>& ctx) const -> ScalarView {
+  auto operator()(const DecodeContext<Storage, array_view_test::CustomScanReader, Phase>& ctx) const
+      -> ScalarView {
     this->resolve(ctx);
     return {};
   }
@@ -115,9 +110,8 @@ template <>
 struct ScanScalar<array_view_test::CustomDecodeReader>
     : array_view_test::ResolvingScanScalar<array_view_test::CustomDecodeReader> {
   template <class Storage, TryPhase Phase>
-  auto operator()(
-      const DecodeContext<Storage, array_view_test::CustomDecodeReader, Phase>&
-          ctx) const -> ScalarView {
+  auto operator()(const DecodeContext<Storage, array_view_test::CustomDecodeReader, Phase>& ctx)
+      const -> ScalarView {
     this->resolve(ctx);
     return {};
   }
@@ -128,8 +122,7 @@ struct DecodeNumber<array_view_test::CustomDecodeReader> {
   static inline int calls = 0;
 
   template <class T, class Context>
-  auto operator()(const ScalarView&, const Context&) const
-      -> std::remove_cvref_t<T> {
+  auto operator()(const ScalarView&, const Context&) const -> std::remove_cvref_t<T> {
     ++calls;
     return static_cast<std::remove_cvref_t<T>>(77);
   }
@@ -181,23 +174,19 @@ void expect_same_number(T actual, T expected) {
 }
 
 template <class T, std::size_t N>
-void expect_same_array(const std::array<T, N>& actual,
-                       const std::array<T, N>& expected) {
+void expect_same_array(const std::array<T, N>& actual, const std::array<T, N>& expected) {
   for (std::size_t index = 0; index < N; ++index) {
     SCOPED_TRACE(index);
     expect_same_number(actual[index], expected[index]);
   }
 }
 
-template <class T, std::size_t N,
-          json::InputPadding Padding = json::InputPadding::none>
-auto compare_fused_with_ordinary(std::string_view input,
-                                 ErrorCode expected_error,
+template <class T, std::size_t N, json::InputPadding Padding = json::InputPadding::none>
+auto compare_fused_with_ordinary(std::string_view input, ErrorCode expected_error,
                                  bool check_expected_error = true)
     -> std::array<std::remove_cvref_t<T>, N> {
   SCOPED_TRACE(::testing::Message()
-               << "padding=" << static_cast<unsigned>(Padding) << " input='"
-               << input << "'");
+               << "padding=" << static_cast<unsigned>(Padding) << " input='" << input << "'");
   using Fused = FusedReader<Padding>;
   using Ordinary = OrdinaryReader<Padding>;
 
@@ -221,8 +210,7 @@ auto compare_fused_with_ordinary(std::string_view input,
   }
 
   const auto fused = invoke_fixed<Fused, T, N>(fused_reader, fused_state);
-  const auto ordinary =
-      invoke_fixed<Ordinary, T, N>(ordinary_reader, ordinary_state);
+  const auto ordinary = invoke_fixed<Ordinary, T, N>(ordinary_reader, ordinary_state);
 
   EXPECT_EQ(Ordinary::array_probe_calls, 0);
   expect_same_array(fused, ordinary);
@@ -236,21 +224,17 @@ auto compare_fused_with_ordinary(std::string_view input,
 }
 
 TEST(ReaderArrayView, FixedSizesQuotedNumbersWhitespaceAndFinalStateMatch) {
-  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 0>("[ \t\n\r ]",
-                                                          ErrorCode::ok)),
+  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 0>("[ \t\n\r ]", ErrorCode::ok)),
             (std::array<std::int64_t, 0>{}));
-  EXPECT_EQ(
-      (compare_fused_with_ordinary<std::int64_t, 1>(R"(["42"])", ErrorCode::ok)),
-      (std::array<std::int64_t, 1>{42}));
-  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 4>(
-                "[ 1,\n\"2\", -0,\t4 ]", ErrorCode::ok)),
+  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 1>(R"(["42"])", ErrorCode::ok)),
+            (std::array<std::int64_t, 1>{42}));
+  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 4>("[ 1,\n\"2\", -0,\t4 ]", ErrorCode::ok)),
             (std::array<std::int64_t, 4>{1, 2, 0, 4}));
-  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 6>("[-1,2,3,4,5,6]",
-                                                          ErrorCode::ok)),
+  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 6>("[-1,2,3,4,5,6]", ErrorCode::ok)),
             (std::array<std::int64_t, 6>{-1, 2, 3, 4, 5, 6}));
 
-  const auto negative_zero = compare_fused_with_ordinary<double, 4>(
-      R"([-0,-0.0,"-0",1.25])", ErrorCode::ok);
+  const auto negative_zero =
+      compare_fused_with_ordinary<double, 4>(R"([-0,-0.0,"-0",1.25])", ErrorCode::ok);
   EXPECT_TRUE(std::signbit(negative_zero[0]));
   EXPECT_TRUE(std::signbit(negative_zero[1]));
   EXPECT_TRUE(std::signbit(negative_zero[2]));
@@ -259,20 +243,17 @@ TEST(ReaderArrayView, FixedSizesQuotedNumbersWhitespaceAndFinalStateMatch) {
 
 TEST(ReaderArrayView, FailedProbePreservesConcreteStateAndOutput) {
   using Reader = json::FastReader<>;
-  for (std::string_view input :
-       {"[1,2]", "[1,2,3,4,5]", "[1,2x,3,4]", "[1,9223372036854775808,3,4]",
-        "[1,2,3,]", "[1,2,3,4", "[1,2,3,4}", R"([1,"2x",3,4])"}) {
+  for (std::string_view input : {"[1,2]", "[1,2,3,4,5]", "[1,2x,3,4]", "[1,9223372036854775808,3,4]",
+                                 "[1,2,3,]", "[1,2,3,4", "[1,2,3,4}", R"([1,"2x",3,4])"}) {
     SCOPED_TRACE(std::string(input));
     Reader reader;
     Reader::state_type state;
     reader.reset(state, input);
     ASSERT_TRUE(reader.next_token(state));
     ASSERT_EQ(state.current.type, TokenType::ArrayBegin);
-    state.last_error = {.code = ErrorCode::candidate_rejected,
-                        .offset = 91,
-                        .detail = "probe sentinel"};
-    state.error_token = {
-        .offset = 17, .length = 23, .type = TokenType::Error, .context = 29};
+    state.last_error = {
+        .code = ErrorCode::candidate_rejected, .offset = 91, .detail = "probe sentinel"};
+    state.error_token = {.offset = 17, .length = 23, .type = TokenType::Error, .context = 29};
     const auto saved = state;
     std::array<std::int64_t, 4> output{71, 72, 73, 74};
     const auto saved_output = output;
@@ -284,20 +265,16 @@ TEST(ReaderArrayView, FailedProbePreservesConcreteStateAndOutput) {
 }
 
 TEST(ReaderArrayView, FallbackErrorsAndPartialResultsMatchOrdinaryCollect) {
-  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 4>(
-                "[1,9223372036854775808,3,4]", ErrorCode::out_of_range)),
+  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 4>("[1,9223372036854775808,3,4]",
+                                                          ErrorCode::out_of_range)),
             (std::array<std::int64_t, 4>{1, 0, 0, 0}));
-  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 4>(
-                "[1,2x,3,4]", ErrorCode::invalid_number)),
+  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 4>("[1,2x,3,4]", ErrorCode::invalid_number)),
             (std::array<std::int64_t, 4>{1, 0, 0, 0}));
-  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 4>(
-                "[1,2]", ErrorCode::invalid_length)),
+  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 4>("[1,2]", ErrorCode::invalid_length)),
             (std::array<std::int64_t, 4>{1, 2, 0, 0}));
-  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 4>(
-                "[1,2,3,4,5]", ErrorCode::invalid_length)),
+  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 4>("[1,2,3,4,5]", ErrorCode::invalid_length)),
             (std::array<std::int64_t, 4>{1, 2, 3, 4}));
-  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 4>(
-                "[1,2,3,4", ErrorCode::unexpected_eof)),
+  EXPECT_EQ((compare_fused_with_ordinary<std::int64_t, 4>("[1,2,3,4", ErrorCode::unexpected_eof)),
             (std::array<std::int64_t, 4>{1, 2, 3, 4}));
 }
 
@@ -308,8 +285,7 @@ TEST(ReaderArrayView, CustomScalarAndNumberExtensionsOptOut) {
   CustomScanReader::state_type scan_state;
   custom_scan.reset(scan_state, "[1,2,3,4]");
   ASSERT_TRUE(custom_scan.next_token(scan_state));
-  const auto scanned =
-      invoke_fixed<CustomScanReader, std::int64_t, 4>(custom_scan, scan_state);
+  const auto scanned = invoke_fixed<CustomScanReader, std::int64_t, 4>(custom_scan, scan_state);
   EXPECT_EQ(CustomScanReader::array_probe_calls, 0);
   EXPECT_EQ(ext::ScanScalar<CustomScanReader>::calls, 4);
   EXPECT_EQ(scanned, (std::array<std::int64_t, 4>{1, 2, 3, 4}));
@@ -321,8 +297,8 @@ TEST(ReaderArrayView, CustomScalarAndNumberExtensionsOptOut) {
   CustomDecodeReader::state_type decode_state;
   custom_decode.reset(decode_state, "[1,2,3,4]");
   ASSERT_TRUE(custom_decode.next_token(decode_state));
-  const auto decoded = invoke_fixed<CustomDecodeReader, std::int64_t, 4>(
-      custom_decode, decode_state);
+  const auto decoded =
+      invoke_fixed<CustomDecodeReader, std::int64_t, 4>(custom_decode, decode_state);
   EXPECT_EQ(CustomDecodeReader::array_probe_calls, 0);
   EXPECT_EQ(ext::ScanScalar<CustomDecodeReader>::calls, 4);
   EXPECT_EQ(ext::DecodeNumber<CustomDecodeReader>::calls, 4);
@@ -334,21 +310,20 @@ template <json::InputPadding Padding>
 void compare_guarded_prefixes() {
   constexpr std::string_view input = R"([0,"1",-0,9223372036854775807,4,5])";
   const auto page = static_cast<std::size_t>(sysconf(_SC_PAGESIZE));
-  auto* memory = static_cast<char*>(mmap(
-      nullptr, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
+  auto* memory = static_cast<char*>(
+      mmap(nullptr, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
   ASSERT_NE(memory, MAP_FAILED);
   ASSERT_EQ(mprotect(memory + page, page, PROT_NONE), 0);
 
   constexpr auto padding = static_cast<std::size_t>(Padding);
   for (std::size_t length = 1; length <= input.size(); ++length) {
-    SCOPED_TRACE(::testing::Message()
-                 << "guard padding=" << padding << " prefix=" << length);
+    SCOPED_TRACE(::testing::Message() << "guard padding=" << padding << " prefix=" << length);
     char* const begin = memory + page - padding - length;
     std::memcpy(begin, input.data(), length);
     if constexpr (padding != 0) std::memset(begin + length, 0, padding);
     const bool complete = length == input.size();
-    (void)compare_fused_with_ordinary<std::int64_t, 6, Padding>(
-        std::string_view(begin, length), ErrorCode::ok, complete);
+    (void)compare_fused_with_ordinary<std::int64_t, 6, Padding>(std::string_view(begin, length),
+                                                                ErrorCode::ok, complete);
   }
 
   EXPECT_EQ(munmap(memory, 2 * page), 0);

@@ -56,8 +56,7 @@ template <class In, class Out, auto Fn>
 inline constexpr auto action = step<detail::ActionFn<In, Out, Fn>>;
 
 template <class In, class Out, auto Fn>
-inline constexpr auto mutable_action =
-    step<detail::MutableActionFn<In, Out, Fn>>;
+inline constexpr auto mutable_action = step<detail::MutableActionFn<In, Out, Fn>>;
 
 inline constexpr auto noop_decoder = step<detail::NoopDecoder>;
 
@@ -93,8 +92,7 @@ struct Action {
       { std::invoke(Fn, std::move(in), ctx) } -> std::same_as<output_type>;
     }
   [[nodiscard]]
-  constexpr auto operator()(input_type input, Qualify<Context>& ctx) const
-      -> output_type {
+  constexpr auto operator()(input_type input, Qualify<Context>& ctx) const -> output_type {
     return std::invoke(Fn, std::move(input), ctx);
   }
 
@@ -141,15 +139,13 @@ struct MutableActionFn : Action<In, Out, Fn, Writable> {};
 template <class T>
 template <class Input>
   requires std::constructible_from<T, Input&&>
-HOSQ_ALWAYS_INLINE constexpr auto ConstructFn<T>::operator()(Input&& input) const
-    -> T {
+HOSQ_ALWAYS_INLINE constexpr auto ConstructFn<T>::operator()(Input&& input) const -> T {
   return T(std::forward<Input>(input));
 }
 
 template <class In, class Out, auto Fn, template <class> class Qualify>
 
-constexpr auto Action<In, Out, Fn, Qualify>::operator()(input_type input) const
-    -> output_type
+constexpr auto Action<In, Out, Fn, Qualify>::operator()(input_type input) const -> output_type
   requires requires(input_type in) {
     { std::invoke(Fn, std::move(in)) } -> std::same_as<output_type>;
   }

@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <type_traits>
 
+#include "hosq/frame_storage.hh"
+
 namespace hosq::detail::option {
 
 // A structural, immutable builder. Each format supplies its own defaults.
@@ -15,8 +17,7 @@ struct ReaderSettings {
     return set(&Options::check_utf8, on);
   }
 
-  [[nodiscard]] constexpr auto max_depth(std::size_t depth) const
-      -> ReaderSettings {
+  [[nodiscard]] constexpr auto max_depth(std::size_t depth) const -> ReaderSettings {
     return set(&Options::max_depth, depth);
   }
 
@@ -52,8 +53,7 @@ struct ReaderSettings {
 
  private:
   template <class T>
-  [[nodiscard]] constexpr auto set(T Options::* member, T value) const
-      -> ReaderSettings {
+  [[nodiscard]] constexpr auto set(T Options::* member, T value) const -> ReaderSettings {
     auto next = *this;
     next.options.*member = value;
     return next;
@@ -75,6 +75,17 @@ consteval auto resolve_options() -> Options {
   } else {
     static_assert(std::is_same_v<T, Options>, "use the options for this format");
   }
+}
+
+// Keep Reader<Depth, Storage> equivalent to its named configuration.
+template <class Options, auto Config, FrameStorage Storage>
+consteval auto binary_options() -> Options {
+  auto options = resolve_options<Options, Config>();
+  if constexpr (std::is_integral_v<decltype(Config)>)
+    options.frames = Storage;
+  else
+    static_assert(Storage == FrameStorage::dynamic, "use one options object");
+  return options;
 }
 
 }  // namespace hosq::detail::option

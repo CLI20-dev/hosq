@@ -13,9 +13,8 @@ struct Schema_fruit_0_1 {
 };
 
 struct Schema {
-  hosq::Optional<
-      "fruit", Elem<scan::object | decode::to<Schema_fruit_0_1> | store::assign,
-                    encode::value>>
+  hosq::Optional<"fruit",
+                 Elem<scan::object | decode::to<Schema_fruit_0_1> | store::assign, encode::value>>
       fruit_0;
   hosq::Optional<"animal", t::Mapping<t::String, t::Int64>> animal_1;
 };

@@ -10,14 +10,9 @@
 
 namespace hosq_bench::json_bench {
 
-struct NlohmannReader {
-  static auto read_target(std::string_view wire) -> nlohmann::json {
-    return nlohmann::json::parse(wire.begin(), wire.end());
-  }
-
+struct RecordCheck {
   static auto records(const nlohmann::json& doc) -> PlainDoc {
-    const auto& rows =
-        doc.at("records").get_ref<const nlohmann::json::array_t&>();
+    const auto& rows = doc.at("records").get_ref<const nlohmann::json::array_t&>();
     PlainDoc out;
     out.records.reserve(rows.size());
     for (const auto& source : rows) {

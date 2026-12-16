@@ -26,13 +26,11 @@ struct Schema {
   hosq::Optional<"bool", t::Bool> bool_2;
   hosq::Optional<"bools", t::Array<t::Bool>> bools_3;
   hosq::Optional<"foo", t::Float64> foo_4;
-  hosq::Optional<
-      "mymap", Elem<scan::object | decode::to<Schema_mymap_5_1> | store::assign,
-                    encode::value>>
+  hosq::Optional<"mymap",
+                 Elem<scan::object | decode::to<Schema_mymap_5_1> | store::assign, encode::value>>
       mymap_5;
   hosq::Optional<"vec",
-                 Elem<scan::array | decode::to<Schema_vec_6_2> | store::assign,
-                      encode::value>>
+                 Elem<scan::array | decode::to<Schema_vec_6_2> | store::assign, encode::value>>
       vec_6;
 };
 

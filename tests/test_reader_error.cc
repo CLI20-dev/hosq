@@ -42,9 +42,7 @@ TEST(ReaderError, FastReaderClearsRawFailureAfterCheckpointRecovery) {
     EXPECT_TRUE(error.detail.empty());
     EXPECT_EQ(reader.current_token(state).type, TokenType::Scalar);
   };
-  check([](auto& reader, auto& state) -> auto {
-    return reader.next_token(state);
-  });
+  check([](auto& reader, auto& state) -> auto { return reader.next_token(state); });
   check([](auto& reader, auto& state) -> auto {
     return next_token<Expect::next_element_or_end>(reader, state);
   });

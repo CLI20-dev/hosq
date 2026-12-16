@@ -13,10 +13,9 @@ struct Schema_people_0_Elem_1 {
 };
 
 struct Schema {
-  hosq::Optional<
-      "people", t::Array<Elem<scan::object | decode::to<Schema_people_0_Elem_1> |
-                                  store::assign,
-                              encode::value>>>
+  hosq::Optional<"people",
+                 t::Array<Elem<scan::object | decode::to<Schema_people_0_Elem_1> | store::assign,
+                               encode::value>>>
       people_0;
 };
 

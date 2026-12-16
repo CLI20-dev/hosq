@@ -73,37 +73,31 @@ static void expect_seq(std::string_view input, TokenSeq expected) {
   expected.push_back(END);
   auto result = read_all<Reader>(input);
   ASSERT_TRUE(std::holds_alternative<TokenSeq>(result))
-      << "Expected success, got error code "
-      << static_cast<int>(std::get<hosq::Error>(result).code) << " at offset "
-      << std::get<hosq::Error>(result).offset;
+      << "Expected success, got error code " << static_cast<int>(std::get<hosq::Error>(result).code)
+      << " at offset " << std::get<hosq::Error>(result).offset;
   EXPECT_EQ(std::get<TokenSeq>(result), expected);
 }
 
 template <class Reader>
 static void expect_error(std::string_view input, EC code) {
   auto result = read_all<Reader>(input);
-  ASSERT_TRUE(std::holds_alternative<hosq::Error>(result))
-      << "Expected error but parsing succeeded";
+  ASSERT_TRUE(std::holds_alternative<hosq::Error>(result)) << "Expected error but parsing succeeded";
   EXPECT_EQ(std::get<hosq::Error>(result).code, code);
 }
 
 template <class Reader>
-static void expect_error_at(std::string_view input, EC code,
-                            std::size_t offset) {
+static void expect_error_at(std::string_view input, EC code, std::size_t offset) {
   auto result = read_all<Reader>(input);
-  ASSERT_TRUE(std::holds_alternative<hosq::Error>(result))
-      << "Expected error but parsing succeeded";
+  ASSERT_TRUE(std::holds_alternative<hosq::Error>(result)) << "Expected error but parsing succeeded";
   const auto& err = std::get<hosq::Error>(result);
   EXPECT_EQ(err.code, code);
   EXPECT_EQ(err.offset, offset);
 }
 
 template <class Reader>
-static void expect_error_detail(std::string_view input, EC code,
-                                std::string_view detail) {
+static void expect_error_detail(std::string_view input, EC code, std::string_view detail) {
   auto result = read_all<Reader>(input);
-  ASSERT_TRUE(std::holds_alternative<hosq::Error>(result))
-      << "Expected error but parsing succeeded";
+  ASSERT_TRUE(std::holds_alternative<hosq::Error>(result)) << "Expected error but parsing succeeded";
   const auto& err = std::get<hosq::Error>(result);
   EXPECT_EQ(err.code, code);
   EXPECT_EQ(err.detail, detail);
@@ -118,57 +112,33 @@ TYPED_TEST_SUITE(ReaderJsonTest, hosq::test::RuntimeReaderTypes);
 
 // ── Top-level scalars ─────────────────────────────────────────────────────────
 
-TYPED_TEST(ReaderJsonTest, TopLevelString) {
-  expect_seq<TypeParam>(R"("hello")", {SBs});
-}
+TYPED_TEST(ReaderJsonTest, TopLevelString) { expect_seq<TypeParam>(R"("hello")", {SBs}); }
 
-TYPED_TEST(ReaderJsonTest, TopLevelEmptyString) {
-  expect_seq<TypeParam>(R"("")", {SBs});
-}
+TYPED_TEST(ReaderJsonTest, TopLevelEmptyString) { expect_seq<TypeParam>(R"("")", {SBs}); }
 
-TYPED_TEST(ReaderJsonTest, TopLevelNumber) {
-  expect_seq<TypeParam>("42", {SBl});
-}
+TYPED_TEST(ReaderJsonTest, TopLevelNumber) { expect_seq<TypeParam>("42", {SBl}); }
 
-TYPED_TEST(ReaderJsonTest, TopLevelNegativeNumber) {
-  expect_seq<TypeParam>("-7", {SBl});
-}
+TYPED_TEST(ReaderJsonTest, TopLevelNegativeNumber) { expect_seq<TypeParam>("-7", {SBl}); }
 
-TYPED_TEST(ReaderJsonTest, TopLevelFloat) {
-  expect_seq<TypeParam>("3.14", {SBl});
-}
+TYPED_TEST(ReaderJsonTest, TopLevelFloat) { expect_seq<TypeParam>("3.14", {SBl}); }
 
-TYPED_TEST(ReaderJsonTest, TopLevelTrue) {
-  expect_seq<TypeParam>("true", {SBl});
-}
+TYPED_TEST(ReaderJsonTest, TopLevelTrue) { expect_seq<TypeParam>("true", {SBl}); }
 
-TYPED_TEST(ReaderJsonTest, TopLevelFalse) {
-  expect_seq<TypeParam>("false", {SBl});
-}
+TYPED_TEST(ReaderJsonTest, TopLevelFalse) { expect_seq<TypeParam>("false", {SBl}); }
 
-TYPED_TEST(ReaderJsonTest, TopLevelNull) {
-  expect_seq<TypeParam>("null", {SBl});
-}
+TYPED_TEST(ReaderJsonTest, TopLevelNull) { expect_seq<TypeParam>("null", {SBl}); }
 
 // ── Empty containers ──────────────────────────────────────────────────────────
 
 TYPED_TEST(ReaderJsonTest, EmptyArray) { expect_seq<TypeParam>("[]", {AB, AE}); }
 
-TYPED_TEST(ReaderJsonTest, EmptyArraySpaced) {
-  expect_seq<TypeParam>("[   ]", {AB, AE});
-}
+TYPED_TEST(ReaderJsonTest, EmptyArraySpaced) { expect_seq<TypeParam>("[   ]", {AB, AE}); }
 
-TYPED_TEST(ReaderJsonTest, EmptyArrayTabNewline) {
-  expect_seq<TypeParam>("[\t\n]", {AB, AE});
-}
+TYPED_TEST(ReaderJsonTest, EmptyArrayTabNewline) { expect_seq<TypeParam>("[\t\n]", {AB, AE}); }
 
-TYPED_TEST(ReaderJsonTest, EmptyObject) {
-  expect_seq<TypeParam>("{}", {OB, OE});
-}
+TYPED_TEST(ReaderJsonTest, EmptyObject) { expect_seq<TypeParam>("{}", {OB, OE}); }
 
-TYPED_TEST(ReaderJsonTest, EmptyObjectSpaced) {
-  expect_seq<TypeParam>("{  }", {OB, OE});
-}
+TYPED_TEST(ReaderJsonTest, EmptyObjectSpaced) { expect_seq<TypeParam>("{  }", {OB, OE}); }
 
 // ── Simple arrays ─────────────────────────────────────────────────────────────
 
@@ -208,8 +178,7 @@ TYPED_TEST(ReaderJsonTest, ObjectNullValue) {
 
 TYPED_TEST(ReaderJsonTest, ObjectMultipleKeys) {
   // 3 key-value pairs → 6 SBs
-  expect_seq<TypeParam>(R"({"a":"1","b":"2","c":"3"})",
-                        {OB, SBs, SBs, SBs, SBs, SBs, SBs, OE});
+  expect_seq<TypeParam>(R"({"a":"1","b":"2","c":"3"})", {OB, SBs, SBs, SBs, SBs, SBs, SBs, OE});
 }
 
 // ── Empty containers as values ────────────────────────────────────────────────
@@ -226,13 +195,9 @@ TYPED_TEST(ReaderJsonTest, ObjectEmptyObjectValue) {
   expect_seq<TypeParam>(R"({"foo":{}})", {OB, SBs, OB, OE, OE});
 }
 
-TYPED_TEST(ReaderJsonTest, ArrayEmptyObject) {
-  expect_seq<TypeParam>("[{}]", {AB, OB, OE, AE});
-}
+TYPED_TEST(ReaderJsonTest, ArrayEmptyObject) { expect_seq<TypeParam>("[{}]", {AB, OB, OE, AE}); }
 
-TYPED_TEST(ReaderJsonTest, ArrayEmptyArray) {
-  expect_seq<TypeParam>("[[]]", {AB, AB, AE, AE});
-}
+TYPED_TEST(ReaderJsonTest, ArrayEmptyArray) { expect_seq<TypeParam>("[[]]", {AB, AB, AE, AE}); }
 
 TYPED_TEST(ReaderJsonTest, ArraySpacedEmptyArrays) {
   expect_seq<TypeParam>("[  [  ]  ]", {AB, AB, AE, AE});
@@ -240,29 +205,25 @@ TYPED_TEST(ReaderJsonTest, ArraySpacedEmptyArrays) {
 
 TYPED_TEST(ReaderJsonTest, ObjectEmptyArrayAndEmptyObjectValues) {
   // {"a":[],"b":{}}
-  expect_seq<TypeParam>(R"({"a":[],"b":{}})",
-                        {OB, SBs, AB, AE, SBs, OB, OE, OE});
+  expect_seq<TypeParam>(R"({"a":[],"b":{}})", {OB, SBs, AB, AE, SBs, OB, OE, OE});
 }
 
 // ── Nested structures (≤ 5 levels) ────────────────────────────────────────────
 
 TYPED_TEST(ReaderJsonTest, NestedObject5Levels) {
   // {"a":{"b":{"c":{"d":{"e":"val"}}}}}
-  expect_seq<TypeParam>(
-      R"({"a":{"b":{"c":{"d":{"e":"val"}}}}})",
-      {OB, SBs, OB, SBs, OB, SBs, OB, SBs, OB, SBs, SBs, OE, OE, OE, OE, OE});
+  expect_seq<TypeParam>(R"({"a":{"b":{"c":{"d":{"e":"val"}}}}})",
+                        {OB, SBs, OB, SBs, OB, SBs, OB, SBs, OB, SBs, SBs, OE, OE, OE, OE, OE});
 }
 
 TYPED_TEST(ReaderJsonTest, NestedArray5Levels) {
-  expect_seq<TypeParam>("[[[[[\"v\"]]]]]",
-                        {AB, AB, AB, AB, AB, SBs, AE, AE, AE, AE, AE});
+  expect_seq<TypeParam>("[[[[[\"v\"]]]]]", {AB, AB, AB, AB, AB, SBs, AE, AE, AE, AE, AE});
 }
 
 TYPED_TEST(ReaderJsonTest, MixedNesting) {
   // {"a":[{"b":[[],{}]}]}
-  expect_seq<TypeParam>(
-      R"({"a":[{"b":[[],{}]}]})",
-      {OB, SBs, AB, OB, SBs, AB, AB, AE, OB, OE, AE, OE, AE, OE});
+  expect_seq<TypeParam>(R"({"a":[{"b":[[],{}]}]})",
+                        {OB, SBs, AB, OB, SBs, AB, AB, AE, OB, OE, AE, OE, AE, OE});
 }
 
 // ── Large / complex JSON ──────────────────────────────────────────────────────
@@ -288,17 +249,11 @@ TYPED_TEST(ReaderJsonTest, LargeComplexJson) {
 
 // ── Whitespace handling ───────────────────────────────────────────────────────
 
-TYPED_TEST(ReaderJsonTest, LeadingWhitespace) {
-  expect_seq<TypeParam>("   42", {SBl});
-}
+TYPED_TEST(ReaderJsonTest, LeadingWhitespace) { expect_seq<TypeParam>("   42", {SBl}); }
 
-TYPED_TEST(ReaderJsonTest, TrailingWhitespace) {
-  expect_seq<TypeParam>("42   ", {SBl});
-}
+TYPED_TEST(ReaderJsonTest, TrailingWhitespace) { expect_seq<TypeParam>("42   ", {SBl}); }
 
-TYPED_TEST(ReaderJsonTest, WhitespaceAroundObject) {
-  expect_seq<TypeParam>("  { }  ", {OB, OE});
-}
+TYPED_TEST(ReaderJsonTest, WhitespaceAroundObject) { expect_seq<TypeParam>("  { }  ", {OB, OE}); }
 
 // ── Error: empty / whitespace-only input ─────────────────────────────────────
 
@@ -348,8 +303,7 @@ TYPED_TEST(ReaderJsonTest, DoubleOpenBraceSpaced) {
 TYPED_TEST(ReaderJsonTest, TrailingDataAfterObject) {
   // Top-level trailing bytes are reported after the root value completes.
   expect_error_at<TypeParam>("{}a", EC::trailing_data, 2);
-  expect_error_detail<TypeParam>("{}a", EC::trailing_data,
-                                 "non-whitespace data after root value");
+  expect_error_detail<TypeParam>("{}a", EC::trailing_data, "non-whitespace data after root value");
 }
 
 TYPED_TEST(ReaderJsonTest, TrailingDataAfterObjectSpaced) {
@@ -450,9 +404,7 @@ TYPED_TEST(ReaderJsonTest, UnclosedObject) {
   expect_error<TypeParam>(R"({"k":"v")", EC::unexpected_eof);
 }
 
-TYPED_TEST(ReaderJsonTest, UnclosedArray) {
-  expect_error<TypeParam>("[1,2", EC::unexpected_eof);
-}
+TYPED_TEST(ReaderJsonTest, UnclosedArray) { expect_error<TypeParam>("[1,2", EC::unexpected_eof); }
 
 TYPED_TEST(ReaderJsonTest, UnclosedNestedObject) {
   expect_error<TypeParam>(R"({"a":{"b":1})", EC::unexpected_eof);

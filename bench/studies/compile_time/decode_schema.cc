@@ -19,24 +19,20 @@ namespace v = t::value;
 template <hosq::StringLiteral K, class E, auto... Options>
 using Optional =
     t::Field<K,
-             hosq::Elem<hosq::step<hosq::decode::detail::TypedValueImpl<E>> |
-                            hosq::store::once,
+             hosq::Elem<hosq::step<hosq::decode::detail::TypedValueImpl<E>> | hosq::store::once,
                         hosq::step<hosq::encode::detail::TypedOptionalImpl<E>>>,
              t::omit_absent, t::allow_missing, Options...>;
 #endif
 
 template <class S>
 using Object =
-    hosq::Elem<hosq::scan::object | hosq::decode::to<S> | hosq::store::assign,
-               hosq::encode::value>;
+    hosq::Elem<hosq::scan::object | hosq::decode::to<S> | hosq::store::assign, hosq::encode::value>;
 #if __has_include("hosq/detail/dom_parse.hh")
 using Json = t::Dom;
 using Number = t::Float64;
 #else
-using Json =
-    hosq::Elem<hosq::decode::dom | hosq::store::assign, hosq::encode::dom>;
-using Number = hosq::Elem<hosq::scan::scalar | hosq::decode::number<double> |
-                              hosq::store::assign,
+using Json = hosq::Elem<hosq::decode::dom | hosq::store::assign, hosq::encode::dom>;
+using Number = hosq::Elem<hosq::scan::scalar | hosq::decode::number<double> | hosq::store::assign,
                           hosq::encode::value>;
 #endif
 
@@ -136,17 +132,14 @@ auto Decode(std::string_view text, hosq::Document<T>& output) -> hosq::Error {
 
 template auto Decode(std::string_view, hosq::Document<Project>&) -> hosq::Error;
 template auto Decode(std::string_view, hosq::Document<Layout>&) -> hosq::Error;
-template auto Decode(std::string_view, hosq::Document<Definition>&)
-    -> hosq::Error;
+template auto Decode(std::string_view, hosq::Document<Definition>&) -> hosq::Error;
 template auto Decode(std::string_view, hosq::Document<Metadata>&) -> hosq::Error;
 template auto Decode(std::string_view, hosq::Document<Link>&) -> hosq::Error;
 #else
 template <class T>
 auto Decode(std::string_view text, T& output) -> hosq::Error {
   Json dom;
-  if (auto error =
-          hosq::decode_document_into<hosq::json::FastReader<>>(dom, text))
-    return error;
+  if (auto error = hosq::decode_document_into<hosq::json::FastReader<>>(dom, text)) return error;
   return hosq::decode_into<hosq::DomReader>(output, dom.value());
 }
 

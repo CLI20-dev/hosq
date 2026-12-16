@@ -16,10 +16,8 @@ namespace hosq::detail {
 // libc++, and the deployment target decides at compile time. When it is
 // unavailable the cold fallback returns the fast_float result as is.
 template <class T>
-inline auto standard_float_from_chars(const char* first, const char* last,
-                                      T& value,
-                                      std::from_chars_result unavailable)
-    -> std::from_chars_result {
+inline auto standard_float_from_chars(const char* first, const char* last, T& value,
+                                      std::from_chars_result unavailable) -> std::from_chars_result {
 #if defined(_LIBCPP_AVAILABILITY_HAS_FROM_CHARS_FLOATING_POINT) && \
     !_LIBCPP_AVAILABILITY_HAS_FROM_CHARS_FLOATING_POINT
   (void)first;
@@ -43,13 +41,11 @@ inline auto number_from_chars(const char* first, const char* last, T& value)
 #if HOSQ_USE_FAST_FLOAT
   if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
     T parsed{};
-    const auto result =
-        fast_float::from_chars(first, last, parsed,
-                               Json ? fast_float::chars_format::json
-                                    : fast_float::chars_format::general);
+    const auto result = fast_float::from_chars(
+        first, last, parsed,
+        Json ? fast_float::chars_format::json : fast_float::chars_format::general);
     if (result.ec != std::errc{}) [[unlikely]]
-      return standard_float_from_chars(first, last, value,
-                                       {result.ptr, result.ec});
+      return standard_float_from_chars(first, last, value, {result.ptr, result.ec});
     value = parsed;
     return {result.ptr, result.ec};
   } else if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool> &&

@@ -14,10 +14,9 @@ struct Schema_points_0_Elem_1 {
 };
 
 struct Schema {
-  hosq::Optional<
-      "points", t::Array<Elem<scan::object | decode::to<Schema_points_0_Elem_1> |
-                                  store::assign,
-                              encode::value>>>
+  hosq::Optional<"points",
+                 t::Array<Elem<scan::object | decode::to<Schema_points_0_Elem_1> | store::assign,
+                               encode::value>>>
       points_0;
 };
 

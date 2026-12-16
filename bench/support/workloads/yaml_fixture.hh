@@ -10,8 +10,7 @@ namespace hosq_bench::workloads {
 
 // Use block collections and ordinary mapping keys in the shared YAML input.
 template <>
-inline auto encode_fixture<hosq::yaml::Writer<>>(const Json& source)
-    -> std::string {
+inline auto encode_fixture<hosq::yaml::Writer<>>(const Json& source) -> std::string {
   const auto text = source.dump();
   auto tree = ryml::parse_in_arena(ryml::csubstr(text.data(), text.size()));
   for (ryml::id_type i = 0; i < tree.size(); ++i) {

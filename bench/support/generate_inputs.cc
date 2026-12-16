@@ -21,8 +21,7 @@ template <class Writer>
 void generate(const std::filesystem::path& root, std::string_view format,
               std::optional<std::uint32_t> seed) {
   for (const auto& spec : hosq_bench::case_specs) {
-    const auto path =
-        root / format / spec.name / ("input." + std::string(format));
+    const auto path = root / format / spec.name / ("input." + std::string(format));
     std::filesystem::create_directories(path.parent_path());
     const auto wire = hosq_bench::make_wire<Writer>(spec.make(), seed);
     std::ofstream output;

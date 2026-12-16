@@ -12,9 +12,8 @@ struct Schema_table_0_1 {
 };
 
 struct Schema {
-  hosq::Optional<
-      "table", Elem<scan::object | decode::to<Schema_table_0_1> | store::assign,
-                    encode::value>>
+  hosq::Optional<"table",
+                 Elem<scan::object | decode::to<Schema_table_0_1> | store::assign, encode::value>>
       table_0;
 };
 

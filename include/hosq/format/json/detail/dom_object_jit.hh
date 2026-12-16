@@ -41,14 +41,13 @@ class DomObjectJit {
     std::uint64_t fields;
   };
 
-  using Kernel = Match (*)(const void*, const char*, void*, U, const char*,
-                           const void*, const std::uint64_t*, std::uint64_t);
+  using Kernel = Match (*)(const void*, const char*, void*, U, const char*, const void*,
+                           const std::uint64_t*, std::uint64_t);
   static constexpr U tail = 112;
   static constexpr U hint = ::hosq::detail::kDomPlainJsonString;
   static constexpr U text = static_cast<U>(DomKind::String) | (hint << 8);
   static_assert(sizeof(Node) == 16 && static_cast<U>(DomKind::Bool) == 1 &&
-                static_cast<U>(DomKind::Null) == 0 &&
-                static_cast<U>(DomKind::Int64) == 2);
+                static_cast<U>(DomKind::Null) == 0 && static_cast<U>(DomKind::Int64) == 2);
 #if defined(__x86_64__)
   struct Second {};
 
@@ -64,18 +63,14 @@ class DomObjectJit {
   U pause_{};
   std::uint64_t first_{};
   std::uint64_t mask_{};
-  U previous_{}, previous_count_{}, previous_skip_{}, visits_{},
-      repeated_width_{};
+  U previous_{}, previous_count_{}, previous_skip_{}, visits_{}, repeated_width_{};
   // Up to four overlapping 16-byte chunks and one alignment word. The
   // scalar fragments also expect the fixed numeric constants at 0 and 1.
   static constexpr U words_per_key = 1 + 2 * ((max_wire + 15) / 16);
   static_assert(max_wire <= 64 && words_per_key <= 9);
-  alignas(16) std::array<std::uint64_t, DomRowJit::fixed.size() +
-                                            words_per_key * max_fields> data_;
+  alignas(16) std::array<std::uint64_t, DomRowJit::fixed.size() + words_per_key * max_fields> data_;
 
-  static auto space(char c) -> bool {
-    return c == ' ' || c == '\n' || c == '\r' || c == '\t';
-  }
+  static auto space(char c) -> bool { return c == ' ' || c == '\n' || c == '\r' || c == '\t'; }
 
 #if defined(__x86_64__)
   // SysV x86-64 scalar helpers. RDI advances, RDX is the output cursor,
@@ -221,9 +216,8 @@ class DomObjectJit {
   static constexpr U pos_boolean = 326;
   static constexpr U pos_spacing = 398;
 
-  [[gnu::noinline]] void compile(DomJitBudget& budget, const Node* nodes,
-                                 U first, U prior, U count, const char* base,
-                                 const char* end) {
+  [[gnu::noinline]] void compile(DomJitBudget& budget, const Node* nodes, U first, U prior, U count,
+                                 const char* base, const char* end) {
     // Direct use of the internal plan must respect the same feature gate
     // as the indexed reader. Earlier x86-64 CPUs keep their normal parser.
     if (!::hosq::detail::cpu_supports_avx2()) {
@@ -234,10 +228,9 @@ class DomObjectJit {
     std::array<Byte, DomCodePage<DomObjectJit>::capacity> image;
     Emitter e{.bytes = image.data(), .data = data_.data(), .next = 2};
     data_[0] = data_[1] = 0x2020202020202020ULL;
-    e.emit({0xf3, 0x0f, 0x1e, 0xfa});  // endbr64
-    e.emit(
-        {0x53, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56});  // save nonvolatiles
-    e.emit({0x48, 0x8b, 0x5c, 0x24, 0x30});  // rbx = marks, argument 7
+    e.emit({0xf3, 0x0f, 0x1e, 0xfa});                          // endbr64
+    e.emit({0x53, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56});  // save nonvolatiles
+    e.emit({0x48, 0x8b, 0x5c, 0x24, 0x30});                    // rbx = marks, argument 7
     e.rr(0x89, r14, cx);
     e.rr(0x31, r12, r12);
     e.emit({0xe9});
@@ -246,8 +239,7 @@ class DomObjectJit {
     e.rr(0x89, ax, r12, true);
     e.literal(dx, 16);  // ignored if cursor is null
     const auto leave = e.size;
-    e.emit(
-        {0xc5, 0xf8, 0x77});  // vzeroupper on success, partial result and miss
+    e.emit({0xc5, 0xf8, 0x77});  // vzeroupper on success, partial result and miss
     e.emit({0x41, 0x5e, 0x41, 0x5d, 0x41, 0x5c, 0x5d, 0x5b, 0xc3});
     const auto body = e.append(decoder);
     e.patch(start_run, e.size);
@@ -262,38 +254,34 @@ class DomObjectJit {
     for (; built < count && built < max_fields; ++built) {
       const auto& key = nodes[first + 2 * built];
       const auto& val = nodes[first + 2 * built + 1];
-      if (key.kind != DomKind::String || key.aux != hint ||
-          key.count > max_wire - 3 || key.offset() == 0 ||
-          key.offset() >= static_cast<std::size_t>(end - base))
+      if (key.kind != DomKind::String || key.aux != hint || key.count > max_wire - 3 ||
+          key.offset() == 0 || key.offset() >= static_cast<std::size_t>(end - base))
         break;
       const char* begin = base + key.offset() - 1;
-      if (end - begin < key.count + 3 || *begin != '"' ||
-          begin[key.count + 1] != '"' || begin[key.count + 2] != ':')
+      if (end - begin < key.count + 3 || *begin != '"' || begin[key.count + 1] != '"' ||
+          begin[key.count + 2] != ':')
         break;
       const char* value = begin + key.count + 3;
       while (value < end && value - begin < max_wire && space(*value)) ++value;
       if (value == end || space(*value)) break;
       const char* start = begin;
       if (built) {
-        while (start > base && value - start < max_wire && space(start[-1]))
-          --start;
+        while (start > base && value - start < max_wire && space(start[-1])) --start;
         if (start == base || *--start != ',') break;
       }
-      bool split =
-          built && begin - start >= 2 && start[1] == '\n' && begin - start <= 18;
+      bool split = built && begin - start >= 2 && start[1] == '\n' && begin - start <= 18;
       if (split) {
         for (auto p = start + 2; p != begin; ++p) split &= *p == ' ';
         if (split) start = begin;
       }
       const auto width = static_cast<U>(value - start);
       if (width > max_wire) break;
-      if (val.kind != DomKind::Bool && val.kind != DomKind::Null &&
-          val.kind != DomKind::String && val.kind != DomKind::Int64)
+      if (val.kind != DomKind::Bool && val.kind != DomKind::Null && val.kind != DomKind::String &&
+          val.kind != DomKind::Int64)
         break;
       // At most 4 chunks of 16 bytes, plus the key/value stores,
       // cursor checks, optional separator and final return.
-      if (data_.size() - e.next < words_per_key || image.size() - e.size < 224)
-        break;
+      if (data_.size() - e.next < words_per_key || image.size() - e.size < 224) break;
       if (!built) {
         if (end - start < 8) return;
         std::memcpy(&first_, start, 8);
@@ -315,12 +303,10 @@ class DomObjectJit {
           const U pos = std::min(off, width - 32);
           std::memcpy(data_.data() + e.next, start + pos, 32);
           e.emit({0xc5, 0xfe, 0x6f, 0x47, static_cast<Byte>(pos)});  // vmovdqu
-          e.emit(
-              {0xc4, 0xc1, 0x7d, 0x74, 0x81});  // vpcmpeqb ymm0,ymm0,[r9+disp32]
+          e.emit({0xc4, 0xc1, 0x7d, 0x74, 0x81});  // vpcmpeqb ymm0,ymm0,[r9+disp32]
           e.immediate(U{8} * e.next);
           e.next += 4;
-          e.emit({0xc5, 0xfd, 0xd7, 0xc0, 0x83, 0xf8,
-                  0xff});  // vpmovmskb, cmp eax,-1
+          e.emit({0xc5, 0xfd, 0xd7, 0xc0, 0x83, 0xf8, 0xff});  // vpmovmskb, cmp eax,-1
           e.guard(0x85);
         }
       } else if (width >= 16) {
@@ -329,12 +315,10 @@ class DomObjectJit {
           const auto pos = std::min(offset, width - 16);
           std::memcpy(data_.data() + e.next, start + pos, 16);
           e.emit({0xc5, 0xfa, 0x6f, 0x47, static_cast<Byte>(pos)});  // vmovdqu
-          e.emit(
-              {0xc4, 0xc1, 0x79, 0x74, 0x81});  // vpcmpeqb xmm0,xmm0,[r9+disp32]
+          e.emit({0xc4, 0xc1, 0x79, 0x74, 0x81});  // vpcmpeqb xmm0,xmm0,[r9+disp32]
           e.immediate(U{8} * e.next);
           e.next += 2;
-          e.emit({0xc5, 0xf9, 0xd7, 0xc0, 0x66, 0x83, 0xf8,
-                  0xff});  // vpmovmskb, cmp ax,-1
+          e.emit({0xc5, 0xf9, 0xd7, 0xc0, 0x66, 0x83, 0xf8, 0xff});  // vpmovmskb, cmp ax,-1
           e.guard(0x85);
         }
       } else {
@@ -362,8 +346,7 @@ class DomObjectJit {
     e.patch(e.relative(), leave);
     finished_ = true;
     if (owner_) {
-      if (other_page_.publish(budget, image.data(), e.size))
-        entry_ = other_page_.get();
+      if (other_page_.publish(budget, image.data(), e.size)) entry_ = other_page_.get();
     } else if (page_.publish(budget, image.data(), e.size))
       entry_ = page_.get();
     if (entry_) size_ = built;
@@ -577,9 +560,8 @@ class DomObjectJit {
       0xcb110131u,  // sub x17, x9, x17
   };
 
-  [[gnu::noinline]] void compile(DomJitBudget& budget, const Node* nodes,
-                                 U first, U prior, U count, const char* base,
-                                 const char* end) {
+  [[gnu::noinline]] void compile(DomJitBudget& budget, const Node* nodes, U first, U prior, U count,
+                                 const char* base, const char* end) {
     std::array<U, DomCodePage<DomObjectJit, true>::capacity / sizeof(U)> words;
     std::copy(DomRowJit::fixed.begin(), DomRowJit::fixed.end(), data_.begin());
     Emitter e{.words = words.data(), .data = data_.data()};
@@ -608,43 +590,37 @@ class DomObjectJit {
     for (; built < count && built < max_fields; ++built) {
       const auto& key = nodes[first + 2 * built];
       const auto& val = nodes[first + 2 * built + 1];
-      if (key.kind != DomKind::String || key.aux != hint ||
-          key.count > max_wire - 3 || key.offset() == 0 ||
-          key.offset() >= static_cast<std::size_t>(end - base))
+      if (key.kind != DomKind::String || key.aux != hint || key.count > max_wire - 3 ||
+          key.offset() == 0 || key.offset() >= static_cast<std::size_t>(end - base))
         break;
       const char* begin = base + key.offset() - 1;
-      if (end - begin < key.count + 3 || *begin != '"' ||
-          begin[key.count + 1] != '"' || begin[key.count + 2] != ':')
+      if (end - begin < key.count + 3 || *begin != '"' || begin[key.count + 1] != '"' ||
+          begin[key.count + 2] != ':')
         break;
       const char* value = begin + key.count + 3;
       while (value < end && value - begin < max_wire && space(*value)) ++value;
       if (value == end || space(*value)) break;
       const char* start = begin;
       if (built) {
-        while (start > base && value - start < max_wire && space(start[-1]))
-          --start;
+        while (start > base && value - start < max_wire && space(start[-1])) --start;
         if (start == base || *--start != ',') break;
       }
-      bool split =
-          built && begin - start >= 2 && start[1] == '\n' && begin - start <= 18;
+      bool split = built && begin - start >= 2 && start[1] == '\n' && begin - start <= 18;
       if (split) {
         for (auto p = start + 2; p != begin; ++p) split &= *p == ' ';
         if (split) start = begin;
       }
       const auto width = static_cast<U>(value - start);
       if (width > max_wire) break;
-      if (val.kind != DomKind::Bool && val.kind != DomKind::Null &&
-          val.kind != DomKind::String && val.kind != DomKind::Int64)
+      if (val.kind != DomKind::Bool && val.kind != DomKind::Null && val.kind != DomKind::String &&
+          val.kind != DomKind::Int64)
         break;
       // At most 1 checkpoint + 2 bounds + 2 spacing + 18 vector match
       // + 7 key stores + 1 advance + 3 scalar + 3 value + 1 advance.
       // Reserve two more words for the final length and return.
       const bool first_split = split && !spacing;
-      const auto extra =
-          first_split ? separator.size() + indent_init.size() + 1 : 0;
-      if (data_.size() - e.next < words_per_key ||
-          words.size() - e.size < 40 + extra)
-        break;
+      const auto extra = first_split ? separator.size() + indent_init.size() + 1 : 0;
+      if (data_.size() - e.next < words_per_key || words.size() - e.size < 40 + extra) break;
       if (first_split) {
         // Only emit the indentation helper when a field actually needs it.
         e.emit(0x14000000u | (1 + separator.size()));
@@ -694,8 +670,7 @@ class DomObjectJit {
           e.match(bytes, n, pos);
         }
       }
-      e.key_store(0, key.count, text, static_cast<U>(begin - start + 1), built,
-                  false);
+      e.key_store(0, key.count, text, static_cast<U>(begin - start + 1), built, false);
       e.emit(0x91000000u | (width << 10));  // add x0,x0,#width
       const bool same = val.kind == nodes[prior + 2 * built + 1].kind;
       const bool simple_string = same && val.kind == DomKind::String;
@@ -750,8 +725,8 @@ class DomObjectJit {
 #if defined(__clang__) && __has_attribute(preserve_most)
   [[clang::preserve_most]]
 #endif
-  [[gnu::noinline]] void observe(DomJitBudget& budget, const Node* nodes, U root,
-                                 U count, const char* base, const char* end) {
+  [[gnu::noinline]] void observe(DomJitBudget& budget, const Node* nodes, U root, U count,
+                                 const char* base, const char* end) {
     if (count > 128 || !budget.attempts || end - base < 65536) return;
     // A stream of repeated or ineligible objects must not keep discovery
     // alive forever. Count scan work separately from candidate samples.
@@ -805,8 +780,7 @@ class DomObjectJit {
       }
       const auto& x = nodes[a];
       const auto& y = nodes[b];
-      if (x.aux != hint || y.aux != hint || x.count != y.count ||
-          x.count > max_wire - 3 ||
+      if (x.aux != hint || y.aux != hint || x.count != y.count || x.count > max_wire - 3 ||
           std::memcmp(base + x.offset(), base + y.offset(), x.count) != 0)
         break;
     }
@@ -826,9 +800,8 @@ class DomObjectJit {
   [[clang::preserve_most]]
 #endif
   [[gnu::noinline]] auto consume(char* cur, const char* end, const char* base,
-                                 const std::uint64_t* marks, Node* nodes,
-                                 U available, U index, [[maybe_unused]] U count)
-      -> Hit {
+                                 const std::uint64_t* marks, Node* nodes, U available, U index,
+                                 [[maybe_unused]] U count) -> Hit {
     if (available < 2 * size_ || end - cur < tail) return {cur, 0};
     std::uint64_t word;
     std::memcpy(&word, cur, 8);
@@ -839,16 +812,13 @@ class DomObjectJit {
     }
     unsigned indent = 0;
     if (has_split_)
-      while (indent < 16 && cur - base > indent &&
-             cur[-1 - static_cast<int>(indent)] == ' ')
+      while (indent < 16 && cur - base > indent && cur[-1 - static_cast<int>(indent)] == ' ')
         ++indent;
-    const std::uint64_t spaces =
-        indent ? ~std::uint64_t{} >> (64 - 4 * indent) : 0;
-    const auto result = reinterpret_cast<Kernel>(entry_)(
-        cur, end - tail, nodes, index + 1, base, data_.data(), marks, spaces);
+    const std::uint64_t spaces = indent ? ~std::uint64_t{} >> (64 - 4 * indent) : 0;
+    const auto result = reinterpret_cast<Kernel>(entry_)(cur, end - tail, nodes, index + 1, base,
+                                                         data_.data(), marks, spaces);
     auto* after = result.after;
-    if (!after || after >= end ||
-        (*after != ',' && *after != '}' && !space(*after))) {
+    if (!after || after >= end || (*after != ',' && *after != '}' && !space(*after))) {
       if (++misses_ >= 8)
         size_ = 0;
       else if (misses_ >= 2)

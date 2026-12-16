@@ -45,8 +45,7 @@ struct ScanScalar {
 
   template <class Input, class Context>
     requires requires(const Input& input, Context& ctx) {
-      ext::ScanScalar<typename std::remove_cvref_t<Context>::reader_type>{}(
-          input, ctx);
+      ext::ScanScalar<typename std::remove_cvref_t<Context>::reader_type>{}(input, ctx);
     }
   HOSQ_ALWAYS_INLINE auto operator()(const Input& input, Context& ctx) const;
 
@@ -56,8 +55,7 @@ struct ScanScalar {
 
   template <class T, ReaderConcept R, TryPhase Phase>
   auto operator()(const DecodeContext<T, R, Phase>& ctx) const
-    requires CanScanScalarCtx<ext::ScanScalar<R>,
-                              const DecodeContext<T, R, Phase>&>;
+    requires CanScanScalarCtx<ext::ScanScalar<R>, const DecodeContext<T, R, Phase>&>;
 };
 
 struct ScanObject {
@@ -90,58 +88,52 @@ namespace hosq::ext {
 
 template <ReaderConcept R>
 template <class T, TryPhase Phase>
-auto ScanScalar<R>::operator()(const DecodeContext<T, R, Phase>& ctx) const
-    -> ScalarView {
+auto ScanScalar<R>::operator()(const DecodeContext<T, R, Phase>& ctx) const -> ScalarView {
   const R& reader = ctx.reader();
   const auto& state = ctx.reader_state();
   const auto& tok = reader.current_token(state);
   if (tok.type != TokenType::Scalar) [[unlikely]] {
-    ::hosq::detail::report_reader_error(
-        reader, state,
-        ::hosq::detail::ErrorInfo{
-            .code = ErrorCode::type_mismatch,
-            .offset = tok.offset,
-            .detail = "scan::scalar expected scalar",
-        });
+    ::hosq::detail::report_reader_error(reader, state,
+                                        ::hosq::detail::ErrorInfo{
+                                            .code = ErrorCode::type_mismatch,
+                                            .offset = tok.offset,
+                                            .detail = "scan::scalar expected scalar",
+                                        });
   }
   return {};
 }
 
 template <ReaderConcept R>
 template <class T, TryPhase Phase>
-auto ScanObject<R>::operator()(DecodeContext<T, R, Phase>& ctx) const
-    -> ObjectView {
+auto ScanObject<R>::operator()(DecodeContext<T, R, Phase>& ctx) const -> ObjectView {
   auto& reader = ctx.reader();
   auto& state = ctx.reader_state();
   const auto& tok = reader.current_token(state);
   if (tok.type != TokenType::ObjectBegin) [[unlikely]] {
-    ::hosq::detail::report_reader_error(
-        reader, state,
-        ::hosq::detail::ErrorInfo{
-            .code = ErrorCode::type_mismatch,
-            .offset = tok.offset,
-            .detail = "scan::object expected object",
-        });
+    ::hosq::detail::report_reader_error(reader, state,
+                                        ::hosq::detail::ErrorInfo{
+                                            .code = ErrorCode::type_mismatch,
+                                            .offset = tok.offset,
+                                            .detail = "scan::object expected object",
+                                        });
   }
   return {};
 }
 
 template <ReaderConcept R>
 template <class T, TryPhase Phase>
-auto ScanArray<R>::operator()(DecodeContext<T, R, Phase>& ctx) const
-    -> ArrayView {
+auto ScanArray<R>::operator()(DecodeContext<T, R, Phase>& ctx) const -> ArrayView {
   auto& reader = ctx.reader();
   auto& state = ctx.reader_state();
   const auto& tok = reader.current_token(state);
 
   if (tok.type != TokenType::ArrayBegin) [[unlikely]] {
-    ::hosq::detail::report_reader_error(
-        reader, state,
-        ::hosq::detail::ErrorInfo{
-            .code = ErrorCode::type_mismatch,
-            .offset = tok.offset,
-            .detail = "scan::array expected array",
-        });
+    ::hosq::detail::report_reader_error(reader, state,
+                                        ::hosq::detail::ErrorInfo{
+                                            .code = ErrorCode::type_mismatch,
+                                            .offset = tok.offset,
+                                            .detail = "scan::array expected array",
+                                        });
   }
   return {};
 }
@@ -152,13 +144,10 @@ namespace hosq::scan::detail {
 
 template <class Input, class Context>
   requires requires(const Input& input, Context& ctx) {
-    ext::ScanScalar<typename std::remove_cvref_t<Context>::reader_type>{}(input,
-                                                                          ctx);
+    ext::ScanScalar<typename std::remove_cvref_t<Context>::reader_type>{}(input, ctx);
   }
-HOSQ_ALWAYS_INLINE auto ScanScalar::operator()(const Input& input,
-                                               Context& ctx) const {
-  return ext::ScanScalar<typename std::remove_cvref_t<Context>::reader_type>{}(
-      input, ctx);
+HOSQ_ALWAYS_INLINE auto ScanScalar::operator()(const Input& input, Context& ctx) const {
+  return ext::ScanScalar<typename std::remove_cvref_t<Context>::reader_type>{}(input, ctx);
 }
 
 template <class T, ReaderConcept R, TryPhase Phase>
@@ -170,15 +159,13 @@ auto ScanScalar::operator()(DecodeContext<T, R, Phase>& ctx) const
 
 template <class T, ReaderConcept R, TryPhase Phase>
 auto ScanScalar::operator()(const DecodeContext<T, R, Phase>& ctx) const
-  requires CanScanScalarCtx<ext::ScanScalar<R>,
-                            const DecodeContext<T, R, Phase>&>
+  requires CanScanScalarCtx<ext::ScanScalar<R>, const DecodeContext<T, R, Phase>&>
 {
   return ext::ScanScalar<R>{}(ctx);
 }
 
 template <class T, ReaderConcept R, TryPhase Phase>
-auto ScanObject::operator()(DecodeContext<T, R, Phase>& ctx) const
-    -> ObjectView {
+auto ScanObject::operator()(DecodeContext<T, R, Phase>& ctx) const -> ObjectView {
   return ext::ScanObject<R>{}(ctx);
 }
 

@@ -12,24 +12,20 @@ struct Schema_a_0_1_b_0_2_c_0_3 {
 };
 
 struct Schema_a_0_1_b_0_2 {
-  hosq::Optional<"c", Elem<scan::object | decode::to<Schema_a_0_1_b_0_2_c_0_3> |
-                               store::assign,
-                           encode::value>>
+  hosq::Optional<
+      "c", Elem<scan::object | decode::to<Schema_a_0_1_b_0_2_c_0_3> | store::assign, encode::value>>
       c_0;
 };
 
 struct Schema_a_0_1 {
-  hosq::Optional<
-      "b", Elem<scan::object | decode::to<Schema_a_0_1_b_0_2> | store::assign,
-                encode::value>>
+  hosq::Optional<"b",
+                 Elem<scan::object | decode::to<Schema_a_0_1_b_0_2> | store::assign, encode::value>>
       b_0;
   hosq::Optional<"better", t::Int64> better_1;
 };
 
 struct Schema {
-  hosq::Optional<"a",
-                 Elem<scan::object | decode::to<Schema_a_0_1> | store::assign,
-                      encode::value>>
+  hosq::Optional<"a", Elem<scan::object | decode::to<Schema_a_0_1> | store::assign, encode::value>>
       a_0;
 };
 

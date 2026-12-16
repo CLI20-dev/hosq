@@ -76,8 +76,7 @@ struct StringLiteral {
   /**
    * @brief Equality comparison (compares the underlying arrays).
    */
-  consteval auto operator==(const StringLiteral&) const noexcept
-      -> bool = default;
+  consteval auto operator==(const StringLiteral&) const noexcept -> bool = default;
 };
 
 /**

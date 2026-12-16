@@ -12,9 +12,8 @@ struct Schema_a_0_1_b_0_2 {
 };
 
 struct Schema_a_0_1 {
-  hosq::Optional<
-      "b", Elem<scan::object | decode::to<Schema_a_0_1_b_0_2> | store::assign,
-                encode::value>>
+  hosq::Optional<"b",
+                 Elem<scan::object | decode::to<Schema_a_0_1_b_0_2> | store::assign, encode::value>>
       b_0;
 };
 
@@ -23,9 +22,8 @@ struct Schema_d_1_3_e_0_4 {
 };
 
 struct Schema_d_1_3 {
-  hosq::Optional<
-      "e", Elem<scan::object | decode::to<Schema_d_1_3_e_0_4> | store::assign,
-                encode::value>>
+  hosq::Optional<"e",
+                 Elem<scan::object | decode::to<Schema_d_1_3_e_0_4> | store::assign, encode::value>>
       e_0;
 };
 
@@ -34,9 +32,8 @@ struct Schema_g_2_5_h_0_6 {
 };
 
 struct Schema_g_2_5 {
-  hosq::Optional<
-      "h", Elem<scan::object | decode::to<Schema_g_2_5_h_0_6> | store::assign,
-                encode::value>>
+  hosq::Optional<"h",
+                 Elem<scan::object | decode::to<Schema_g_2_5_h_0_6> | store::assign, encode::value>>
       h_0;
 };
 
@@ -45,28 +42,19 @@ struct Schema_j_3_7___0_8 {
 };
 
 struct Schema_j_3_7 {
-  hosq::Optional<"\312\236", Elem<scan::object | decode::to<Schema_j_3_7___0_8> |
-                                      store::assign,
-                                  encode::value>>
+  hosq::Optional<"\312\236",
+                 Elem<scan::object | decode::to<Schema_j_3_7___0_8> | store::assign, encode::value>>
       __0;
 };
 
 struct Schema {
-  hosq::Optional<"a",
-                 Elem<scan::object | decode::to<Schema_a_0_1> | store::assign,
-                      encode::value>>
+  hosq::Optional<"a", Elem<scan::object | decode::to<Schema_a_0_1> | store::assign, encode::value>>
       a_0;
-  hosq::Optional<"d",
-                 Elem<scan::object | decode::to<Schema_d_1_3> | store::assign,
-                      encode::value>>
+  hosq::Optional<"d", Elem<scan::object | decode::to<Schema_d_1_3> | store::assign, encode::value>>
       d_1;
-  hosq::Optional<"g",
-                 Elem<scan::object | decode::to<Schema_g_2_5> | store::assign,
-                      encode::value>>
+  hosq::Optional<"g", Elem<scan::object | decode::to<Schema_g_2_5> | store::assign, encode::value>>
       g_2;
-  hosq::Optional<"j",
-                 Elem<scan::object | decode::to<Schema_j_3_7> | store::assign,
-                      encode::value>>
+  hosq::Optional<"j", Elem<scan::object | decode::to<Schema_j_3_7> | store::assign, encode::value>>
       j_3;
 };
 

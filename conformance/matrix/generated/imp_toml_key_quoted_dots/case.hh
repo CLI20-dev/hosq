@@ -19,10 +19,9 @@ struct Schema_table_3_2_withdot_0_3 {
 };
 
 struct Schema_table_3_2 {
-  hosq::Optional<"withdot",
-                 Elem<scan::object | decode::to<Schema_table_3_2_withdot_0_3> |
-                          store::assign,
-                      encode::value>>
+  hosq::Optional<
+      "withdot",
+      Elem<scan::object | decode::to<Schema_table_3_2_withdot_0_3> | store::assign, encode::value>>
       withdot_0;
 };
 
@@ -31,12 +30,10 @@ struct Schema {
   hosq::Optional<"with.dot", t::Int64> with_dot_1;
   hosq::Optional<
       "plain_table",
-      Elem<scan::object | decode::to<Schema_plain_table_2_1> | store::assign,
-           encode::value>>
+      Elem<scan::object | decode::to<Schema_plain_table_2_1> | store::assign, encode::value>>
       plain_table_2;
-  hosq::Optional<
-      "table", Elem<scan::object | decode::to<Schema_table_3_2> | store::assign,
-                    encode::value>>
+  hosq::Optional<"table",
+                 Elem<scan::object | decode::to<Schema_table_3_2> | store::assign, encode::value>>
       table_3;
 };
 

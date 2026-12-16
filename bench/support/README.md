@@ -4,6 +4,38 @@ For a single case, follow the
 [quick start](../README.md#run-one-case). The full suite uses verified inputs
 even when you have edited the standalone copies.
 
+## Reading a case
+
+- `main.cc` loads the input and registers each library. [load_document.hh](workloads/load_document.hh)
+  handles document schemas and geographic data. [load_profile.hh](workloads/load_profile.hh)
+  handles the seven record profiles.
+- `bench_<library>.hh` contains the timed loops. [consume.hh](consume.hh)
+  receives each result.
+- `verify/*_records.hh` extracts profile fields into a common record for
+  comparison. For example, [nlohmann_records.hh](verify/nlohmann_records.hh)
+  reads the `records` array from a JSON tree.
+
+## Checking results
+
+Before timing, `verify_read` checks a decoded sample. `verify_write` encodes
+a sample and reads it back with the format's reference adapter. Each check
+compares the SHA-256 digest of the decoded value with the expected digest.
+[Case](case.hh) calls the same target twice. A single callback runs its loop
+once for verification. Google Benchmark then controls the timed iterations.
+[consume](consume.hh) selects the callback or the optimizer barrier
+at compile time. The timer never includes hashing or decoding a sample output.
+
+These checks catch missing fields and truncated arrays when they change
+the decoded value. They do not measure when a reader materializes each
+value. Timed reads stop at the returned model, tree or view, including its
+destruction. Traversing a borrowed view or decoding a deferred string during
+verification adds no time to the reported read.
+
+[Value comparison](verify/value.hh) sorts object keys, preserves array order
+and treats integral floating-point values such as 180.0 like 180. It hashes
+the resulting CBOR representation with CommonCrypto on macOS or OpenSSL
+on Linux. The `wire-<case>` fingerprint separately identifies the input bytes.
+
 ## Benchmark inputs
 
 The first build prepares dependencies and verifies the 98 inputs in
@@ -65,6 +97,12 @@ for sorted FlexBuffers keys and TOML tables. The write loop measures the
 library's normal output order. Inspect the `wire-<case>` fingerprint to check
 whether two inputs actually differ.
 
+Before timing, each writer reads the input into its own model and verifies
+a sample output. Typed writers serialize records and DOM writers serialize
+native trees. libbson and FlatBuffers walk verified views to rebuild the output
+inside the loop. Each iteration includes output allocation and release.
+MessagePack and FlexBuffers start with zero buffer capacity.
+
 To save both sets after building a case with Make, run from the repository root
 and choose new output directories.
 
@@ -86,11 +124,10 @@ variants use `ReaderWithoutUtf8Check` and the `-write-trusted` variants use
 `WriterWithoutUtf8Check`. Only UTF-8 checks change. Duplicate-key
 policy stays the same. All readers see the same bytes in one run.
 
-For example, JSON station-window has nine reads and eight writes in the
-combined runner. Both runners include a fresh simdjson parser
-read with the input copy timed. The two geographic cases also time extraction
-from yyjson into C++ types. The combined JSON suite has 240 measurements
-across 14 inputs per run. Repeating with a different seed repeats the suite.
+The JSON suite measures nine reads and eight writes for each of the 14
+inputs (238 measurements per run). The simdjson read includes a fresh
+parser and an input copy. The yyjson read ends with DOM destruction.
+Repeating with a different seed repeats the suite.
 
 ## Document workloads
 
@@ -112,13 +149,10 @@ All seven formats share these two JSON sources. Every adapter receives the same
 values, and all readers in a format receive the same bytes per seed. In the
 six derived formats, whole-number coordinates, bounds and minimum zoom are
 encoded as floating-point values to match the declared fields. The original
-JSON retains its number spelling. As for station-window, the Glaze CBOR
-write model emits ordinary arrays for bounds and coordinates.
+JSON retains its number spelling. Both typed CBOR writers use RFC 8746 for numeric arrays in station-window,
+coordinate lists, bounds and record profiles. Inputs retain ordinary arrays.
 
-An additional JSON read measurement, yyjson-typed ([cities](../json/geonames/bench_yyjson.hh) and [polygons](../json/natural-earth/bench_yyjson.hh)),
-parses a fresh yyjson document, copies all fields into the same owning C++ model
-as Glaze typed and releases both objects. The original yyjson series measures
-the immutable DOM. Both files are derived data. Sizes refer to the
+Both files are derived data. Sizes refer to the
 checked-in compact UTF-8 input before key shuffling.
 
 | Case | Bytes | Data and transformations |

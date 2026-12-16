@@ -28,7 +28,7 @@
 #include "hosq/error.hh"
 #include "hosq/extended_value_types.hh"
 #include "hosq/format/detail/dom_number_run.hh"
-#include "hosq/format/detail/map_reader_option.hh"
+#include "hosq/format/detail/option.hh"
 #include "hosq/frame_storage.hh"
 #include "hosq/meta_match.hh"
 #include "hosq/pipeline/decode.hh"
@@ -49,7 +49,13 @@
 
 namespace hosq::msgpack {
 
-using ReaderOptions = ::hosq::detail::option::BinaryOptions;
+struct ReaderOptions {
+  bool check_duplication = false;
+  std::size_t max_depth = 64;
+  FrameStorage frames = FrameStorage::dynamic;
+  bool check_utf8 = true;
+};
+
 using ParseOption = ::hosq::detail::option::ReaderSettings<ReaderOptions>;
 
 namespace reader_impl {
@@ -57,10 +63,8 @@ namespace reader_impl {
 // All map key types remain traversable for decode::skip. Constant object
 // schemas require string keys. Binary and extension values are opaque scalars.
 /// Not thread-safe. Use a separate reader and state per thread.
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-class Reader
-    : public ReaderBase<Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>> {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+class Reader : public ReaderBase<Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>> {
  public:
   static constexpr ReaderOptions options{.check_duplication = CheckKeys,
                                          .max_depth = MaxDepth,
@@ -69,8 +73,7 @@ class Reader
   static constexpr bool zero_allocation_reader = Storage == FrameStorage::fixed;
 
   using input_type = std::string_view;
-  using Scalar =
-      std::variant<std::monostate, std::int64_t, std::uint64_t, double, bool>;
+  using Scalar = std::variant<std::monostate, std::int64_t, std::uint64_t, double, bool>;
 
   struct PackedCountedFrame {
     static constexpr auto map_bit = std::uint64_t{1} << 63;
@@ -79,8 +82,7 @@ class Reader
 
     std::uint64_t bits;
 
-    static constexpr auto counted(TokenType end, std::uint64_t count)
-        -> PackedCountedFrame {
+    static constexpr auto counted(TokenType end, std::uint64_t count) -> PackedCountedFrame {
       assert(count < count_mask);
       return {(end == TokenType::ObjectEnd ? map_bit : 0) | count};
     }
@@ -89,13 +91,9 @@ class Reader
       return (bits & map_bit) ? TokenType::ObjectEnd : TokenType::ArrayEnd;
     }
 
-    [[nodiscard]] auto count() const noexcept -> std::uint64_t {
-      return bits & count_mask;
-    }
+    [[nodiscard]] auto count() const noexcept -> std::uint64_t { return bits & count_mask; }
 
-    [[nodiscard]] auto remaining() const noexcept -> std::uint64_t {
-      return count();
-    }
+    [[nodiscard]] auto remaining() const noexcept -> std::uint64_t { return count(); }
 
     auto set_remaining(std::uint64_t count) noexcept -> void {
       assert(count < count_mask);
@@ -104,15 +102,12 @@ class Reader
 
     auto consume() noexcept -> void { --bits; }
 
-    [[nodiscard]] auto key() const noexcept -> bool {
-      return (bits & value_bit) == 0;
-    }
+    [[nodiscard]] auto key() const noexcept -> bool { return (bits & value_bit) == 0; }
 
     auto toggle_key() noexcept -> void { bits ^= value_bit; }
   };
 
-  using Frames =
-      ::hosq::detail::FrameStack<PackedCountedFrame, MaxDepth, Storage>;
+  using Frames = ::hosq::detail::FrameStack<PackedCountedFrame, MaxDepth, Storage>;
 
   struct state_type {
     ::hosq::detail::DocumentStorage* document_storage{};
@@ -159,8 +154,7 @@ class Reader
 
   auto read_semantic(const state_type& s, std::nullptr_t&) const -> bool;
 
-  auto read_string_source(const state_type& s, std::string_view& output) const
-      -> bool;
+  auto read_string_source(const state_type& s, std::string_view& output) const -> bool;
 
   auto read_string(const state_type& s, std::string& output) const -> bool;
 
@@ -180,35 +174,31 @@ class Reader
   auto next_token_impl(state_type& s) const -> bool;
 
  private:
-  static void report_error_info(const state_type& s,
-                                ::hosq::detail::ErrorInfo error);
+  static void report_error_info(const state_type& s, ::hosq::detail::ErrorInfo error);
 
   static auto fail(state_type& s, ErrorCode code, std::string_view why) -> bool;
 
   static auto need(state_type& s, std::size_t count, std::size_t limit) -> bool;
 
-  static auto uint_bytes(state_type& s, unsigned n, bool little = false)
-      -> std::uint64_t;
+  static auto uint_bytes(state_type& s, unsigned n, bool little = false) -> std::uint64_t;
 
   static auto signed_bits(std::uint64_t bits, unsigned n) -> std::int64_t;
 
-  static void scalar_token(state_type& s, std::size_t start,
-                           ::hosq::detail::NativeContext context);
+  static void scalar_token(state_type& s, std::size_t start, ::hosq::detail::NativeContext context);
 
   [[nodiscard]] auto extension_token(const state_type& s) const -> bool;
 };
 
 template <ReaderOptions Options = ReaderOptions{}>
-using SelectedReader = Reader<Options.max_depth, Options.frames,
-                              Options.check_duplication, Options.check_utf8>;
+using SelectedReader =
+    Reader<Options.max_depth, Options.frames, Options.check_duplication, Options.check_utf8>;
 
 }  // namespace reader_impl
 
 /// Enable check_duplication to reject repeated keys during DOM capture.
-template <auto Config = ReaderOptions{},
-          FrameStorage Storage = FrameStorage::dynamic>
+template <auto Config = ReaderOptions{}, FrameStorage Storage = FrameStorage::dynamic>
 using Reader = reader_impl::SelectedReader<
-    ::hosq::detail::option::binary_options<Config, Storage>()>;
+    ::hosq::detail::option::binary_options<ReaderOptions, Config, Storage>()>;
 
 template <std::size_t MaxDepth>
 using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
@@ -217,12 +207,9 @@ using ZeroAllocReader = Reader<MaxDepth, FrameStorage::fixed>;
 
 namespace hosq {
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
-struct ReaderTraits<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
-  using direct_collect_reader =
-      msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
+struct ReaderTraits<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+  using direct_collect_reader = msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
   static constexpr bool check_dom_keys = CheckKeys;
   static constexpr Format format = Format::msgpack;
   static constexpr bool is_binary_format = true;
@@ -230,70 +217,52 @@ struct ReaderTraits<
 
 namespace ext {
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
-struct DecodeNumber<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
+struct DecodeNumber<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
   template <class T, class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> T;
 };
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8, class Element>
-struct DecodeArraySizeHint<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>,
-    Element> {
-  auto operator()(const typename msgpack::reader_impl::Reader<
-                  N, StorageMode, CheckKeys, CheckUtf8>::state_type& s) const
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8, class Element>
+struct DecodeArraySizeHint<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>,
+                           Element> {
+  auto operator()(const typename msgpack::reader_impl::Reader<N, StorageMode, CheckKeys,
+                                                              CheckUtf8>::state_type& s) const
       -> std::size_t;
 };
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
-struct DecodeBoolean<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
+struct DecodeBoolean<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
   template <class Context>
   auto operator()(const ScalarView&, const Context& ctx) const -> bool;
 };
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
-struct DecodeStringView<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
+struct DecodeStringView<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
   template <class Context>
-  auto operator()(const ScalarView&, const Context& ctx) const
-      -> std::string_view;
+  auto operator()(const ScalarView&, const Context& ctx) const -> std::string_view;
 };
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
-struct DecodeSkipValue<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
-  using Reader =
-      msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
+struct DecodeSkipValue<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+  using Reader = msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
 
   template <class T, TryPhase Phase>
   auto operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void;
 
   template <class T, TryPhase Phase>
-  auto operator()(const ScalarView&, DecodeContext<T, Reader, Phase>&) const
-      -> void;
+  auto operator()(const ScalarView&, DecodeContext<T, Reader, Phase>&) const -> void;
 
   template <class T, TryPhase Phase>
-  auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const
-      -> void;
+  auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const -> void;
 
   template <class T, TryPhase Phase>
-  auto operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const
-      -> void;
+  auto operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const -> void;
 };
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
-struct DecodeDom<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
-  using Reader =
-      msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
+struct DecodeDom<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+  using Reader = msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
 
   template <class T, TryPhase Phase>
   auto operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
@@ -312,32 +281,25 @@ struct DecodeDom<
                   std::size_t max_depth = 128) const -> Dom;
 
   template <class T, TryPhase Phase>
-  auto operator()(DecodeContext<T, Reader, Phase>& ctx,
-                  std::size_t max_depth = 128) const -> Dom;
+  auto operator()(DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth = 128) const -> Dom;
 
  private:
-  static auto capture(Reader& reader, typename Reader::state_type& s,
-                      std::size_t max_depth) -> Dom;
+  static auto capture(Reader& reader, typename Reader::state_type& s, std::size_t max_depth) -> Dom;
 };
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
-struct EntryInput<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
-  using Reader =
-      msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
+struct EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+  using Reader = msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>;
   using State = typename Reader::state_type;
 
   template <bool Once, class Slot>
-  static HOSQ_ALWAYS_INLINE auto read_owned_string(Slot& slot,
-                                                   const unsigned char*& p,
-                                                   const unsigned char* end)
-      -> bool;
+  static HOSQ_ALWAYS_INLINE auto read_owned_string(Slot& slot, const unsigned char*& p,
+                                                   const unsigned char* end) -> bool;
 
   template <class Value>
-  static HOSQ_ALWAYS_INLINE auto try_decode_local(
-      Value& value, const unsigned char*& p, const unsigned char* end,
-      std::size_t depth, ::hosq::detail::DocumentStorage* storage) -> bool;
+  static HOSQ_ALWAYS_INLINE auto try_decode_local(Value& value, const unsigned char*& p,
+                                                  const unsigned char* end, std::size_t depth,
+                                                  ::hosq::detail::DocumentStorage* storage) -> bool;
 
   // Small schemas with distinct initial bytes need no index table or second
   // dispatch. Full comparison still verifies every byte of the key.
@@ -353,9 +315,9 @@ struct EntryInput<
       ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool;
 
   template <class... Entries, class Fallback>
-  HOSQ_ALWAYS_INLINE auto decode_ordered_entries(
-      std::tuple<Entries&...>& entries, Reader&, State& s, Fallback& fallback,
-      std::size_t* prefix = nullptr) const -> bool;
+  HOSQ_ALWAYS_INLINE auto decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&, State& s,
+                                                 Fallback& fallback,
+                                                 std::size_t* prefix = nullptr) const -> bool;
 };
 
 }  // namespace ext
@@ -370,21 +332,17 @@ static_assert(ReaderConcept<msgpack::Reader<>>);
 
 namespace hosq::detail {
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
-struct ReaderErrorAccess<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
+struct ReaderErrorAccess<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>> {
   template <class State>
-  static auto get(
-      const msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>&,
-      const State& state) -> ErrorState {
+  static auto get(const msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>&,
+                  const State& state) -> ErrorState {
     return {state.failure.code};
   }
 
   template <class State>
-  static void report(
-      const msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>&,
-      const State& state, ErrorInfo error) {
+  static void report(const msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>&,
+                     const State& state, ErrorInfo error) {
     if (state.failure.is_ok()) state.failure = error;
   }
 };
@@ -393,17 +351,13 @@ struct ReaderErrorAccess<
 
 namespace hosq::msgpack::reader_impl {
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::state_type::checkpoint()
-    const -> Checkpoint {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::state_type::checkpoint() const -> Checkpoint {
   return {pos, started, frames, token, scalar, binary_subtype, scalar_marker};
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::state_type::rollback(
-    Checkpoint c) {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::state_type::rollback(Checkpoint c) {
   pos = c.pos;
   started = c.started;
   frames = std::move(c.frames);
@@ -413,63 +367,52 @@ void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::state_type::rollback(
   scalar_marker = c.scalar_marker;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::reset(
-    state_type& s, input_type in) const {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::reset(state_type& s, input_type in) const {
   s = {};
   s.input = in;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::current_token(
-    const state_type& s) const -> const Token& {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::current_token(const state_type& s) const
+    -> const Token& {
   return s.token;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::input(
-    const state_type& s) const -> BytesView {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::input(const state_type& s) const -> BytesView {
   return BytesView::from_string_view(s.input);
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::report_error(
-    const state_type& s, Error e) const {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::report_error(const state_type& s,
+                                                                   Error e) const {
   if (s.failure.is_ok()) s.failure = e;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
 void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::clear_error(
     const state_type& s) const noexcept {
   s.failure = ::hosq::detail::ErrorInfo::ok();
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::error(
-    const state_type& s) const -> Error {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::error(const state_type& s) const -> Error {
   return static_cast<Error>(s.failure);
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
-    const state_type& s, SemanticNumber& output) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(const state_type& s,
+                                                                    SemanticNumber& output) const
+    -> bool {
   if (s.failure) return false;
   bool numeric = false;
   if (s.token.type == TokenType::Scalar &&
-      s.token.context ==
-          static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
+      s.token.context == static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
     std::visit(
         [&](auto value) -> auto {
           using V = decltype(value);
-          if constexpr (std::same_as<V, std::int64_t> ||
-                        std::same_as<V, std::uint64_t> ||
+          if constexpr (std::same_as<V, std::int64_t> || std::same_as<V, std::uint64_t> ||
                         std::same_as<V, double>) {
             output.value = value;
             output.negative_integer = false;
@@ -479,202 +422,161 @@ auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
         s.scalar);
   }
   if (!numeric)
-    report_error_info(s, {ErrorCode::type_mismatch, s.token.offset,
-                          "expected numeric scalar"});
+    report_error_info(s, {ErrorCode::type_mismatch, s.token.offset, "expected numeric scalar"});
   return numeric;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
-    const state_type& s, bool& output) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(const state_type& s,
+                                                                    bool& output) const -> bool {
   if (s.failure) return false;
   if (s.token.type == TokenType::Scalar &&
-      s.token.context ==
-          static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean)) {
+      s.token.context == static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean)) {
     if (const auto* value = std::get_if<bool>(&s.scalar)) {
       output = *value;
       return true;
     }
   }
-  report_error_info(
-      s, {ErrorCode::type_mismatch, s.token.offset, "expected boolean scalar"});
+  report_error_info(s, {ErrorCode::type_mismatch, s.token.offset, "expected boolean scalar"});
   return false;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
-    const state_type& s, std::nullptr_t&) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(const state_type& s,
+                                                                    std::nullptr_t&) const -> bool {
   if (s.failure) return false;
   if (s.token.type == TokenType::Scalar &&
-      s.token.context ==
-          static_cast<std::uint8_t>(::hosq::detail::NativeContext::null))
+      s.token.context == static_cast<std::uint8_t>(::hosq::detail::NativeContext::null))
     return true;
-  report_error_info(s,
-                    {ErrorCode::type_mismatch, s.token.offset, "expected null"});
+  report_error_info(s, {ErrorCode::type_mismatch, s.token.offset, "expected null"});
   return false;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
 auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_string_source(
     const state_type& s, std::string_view& output) const -> bool {
   output = {};
   if (s.failure) return false;
   if (s.token.type != TokenType::Scalar ||
-      s.token.context !=
-          static_cast<std::uint8_t>(::hosq::detail::NativeContext::string)) {
-    report_error_info(
-        s, {ErrorCode::type_mismatch, s.token.offset, "expected string"});
+      s.token.context != static_cast<std::uint8_t>(::hosq::detail::NativeContext::string)) {
+    report_error_info(s, {ErrorCode::type_mismatch, s.token.offset, "expected string"});
     return false;
   }
   output = s.input.substr(s.token.offset, s.token.length);
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_string(
-    const state_type& s, std::string& output) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_string(const state_type& s,
+                                                                  std::string& output) const
+    -> bool {
   output.clear();
   if (s.failure) return false;
   if (s.token.type != TokenType::Scalar ||
-      s.token.context !=
-          static_cast<std::uint8_t>(::hosq::detail::NativeContext::string)) {
-    report_error_info(
-        s, {ErrorCode::type_mismatch, s.token.offset, "expected string"});
+      s.token.context != static_cast<std::uint8_t>(::hosq::detail::NativeContext::string)) {
+    report_error_info(s, {ErrorCode::type_mismatch, s.token.offset, "expected string"});
     return false;
   }
   const auto text = s.input.substr(s.token.offset, s.token.length);
-  const auto invalid =
-      CheckUtf8 ? ::hosq::detail::invalid_utf8_offset(text) : text.size();
+  const auto invalid = CheckUtf8 ? ::hosq::detail::invalid_utf8_offset(text) : text.size();
   if (invalid != text.size()) {
-    report_error_info(s, {ErrorCode::invalid_utf8, s.token.offset + invalid,
-                          "invalid string UTF-8"});
+    report_error_info(s,
+                      {ErrorCode::invalid_utf8, s.token.offset + invalid, "invalid string UTF-8"});
     return false;
   }
   output = text;
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_bytes(
-    const state_type& s, BytesValue& output) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_bytes(const state_type& s,
+                                                                 BytesValue& output) const -> bool {
   output = {};
   if (s.failure) return false;
   if (s.token.type != TokenType::Scalar ||
-      s.token.context !=
-          static_cast<std::uint8_t>(::hosq::detail::NativeContext::binary)) {
-    report_error_info(
-        s, {ErrorCode::type_mismatch, s.token.offset, "expected binary value"});
+      s.token.context != static_cast<std::uint8_t>(::hosq::detail::NativeContext::binary)) {
+    report_error_info(s, {ErrorCode::type_mismatch, s.token.offset, "expected binary value"});
     return false;
   }
   const auto payload = s.input.substr(s.token.offset, s.token.length);
   output.value.reserve(payload.size());
-  for (unsigned char byte : payload)
-    output.value.push_back(static_cast<std::byte>(byte));
+  for (unsigned char byte : payload) output.value.push_back(static_cast<std::byte>(byte));
   output.subtype = s.binary_subtype;
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
 void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::report_error_info(
     const state_type& s, ::hosq::detail::ErrorInfo error) {
   if (s.failure.is_ok()) s.failure = error;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::fail(state_type& s,
-                                                           ErrorCode code,
-                                                           std::string_view why)
-    -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::fail(state_type& s, ErrorCode code,
+                                                           std::string_view why) -> bool {
   if (s.failure.is_ok()) s.failure = ::hosq::detail::ErrorInfo{code, s.pos, why};
   s.token = {s.pos, 0, TokenType::Error, 0};
   return false;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::need(state_type& s,
-                                                           std::size_t count,
-                                                           std::size_t limit)
-    -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::need(state_type& s, std::size_t count,
+                                                           std::size_t limit) -> bool {
   if (s.pos > limit || count > limit - s.pos)
     return fail(s, ErrorCode::unexpected_eof, "truncated value");
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::uint_bytes(state_type& s,
-                                                                 unsigned n,
-                                                                 bool little)
-    -> std::uint64_t {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::uint_bytes(state_type& s, unsigned n,
+                                                                 bool little) -> std::uint64_t {
   const char* p = s.input.data() + s.pos;
   s.pos += n;
-  return ::hosq::detail::wire_integer::load(::hosq::detail::byte_data(p), n,
-                                            little);
+  return ::hosq::detail::wire_integer::load(::hosq::detail::byte_data(p), n, little);
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::signed_bits(
-    std::uint64_t bits, unsigned n) -> std::int64_t {
-  if (n < 8 && (bits & (std::uint64_t{1} << (n * 8 - 1))))
-    bits |= ~std::uint64_t{0} << (n * 8);
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::signed_bits(std::uint64_t bits, unsigned n)
+    -> std::int64_t {
+  if (n < 8 && (bits & (std::uint64_t{1} << (n * 8 - 1)))) bits |= ~std::uint64_t{0} << (n * 8);
   return std::bit_cast<std::int64_t>(bits);
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
 void Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::scalar_token(
     state_type& s, std::size_t start, ::hosq::detail::NativeContext context) {
-  s.token = {start, s.pos - start, TokenType::Scalar,
-             static_cast<std::uint8_t>(context)};
+  s.token = {start, s.pos - start, TokenType::Scalar, static_cast<std::uint8_t>(context)};
 }
 
 }  // namespace hosq::msgpack::reader_impl
 
 namespace hosq::ext {
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class T, class Context>
-auto DecodeNumber<msgpack::reader_impl::Reader<
-    N, StorageMode, CheckKeys, CheckUtf8>>::operator()(const ScalarView&,
-                                                       const Context& ctx) const
-    -> T {
+auto DecodeNumber<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::operator()(
+    const ScalarView&, const Context& ctx) const -> T {
   auto& s = ctx.reader_state();
   T out{};
   bool numeric = false;
   bool fits = false;
-  if (s.token.context ==
-      static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
+  if (s.token.context == static_cast<std::uint8_t>(::hosq::detail::NativeContext::number)) {
     std::visit(
         [&](auto v) -> auto {
           using V = decltype(v);
-          if constexpr (std::same_as<V, std::int64_t> ||
-                        std::same_as<V, std::uint64_t> ||
+          if constexpr (std::same_as<V, std::int64_t> || std::same_as<V, std::uint64_t> ||
                         std::same_as<V, double>) {
             numeric = true;
             if constexpr (std::integral<T> && std::integral<V>) {
               fits = std::in_range<T>(v);
             } else if constexpr (std::integral<T>) {
-              const double upper =
-                  std::ldexp(1.0, std::numeric_limits<T>::digits);
+              const double upper = std::ldexp(1.0, std::numeric_limits<T>::digits);
               const double lower = std::is_signed_v<T> ? -upper : 0.0;
-              fits = std::isfinite(v) && std::trunc(v) == v && v >= lower &&
-                     v < upper;
+              fits = std::isfinite(v) && std::trunc(v) == v && v >= lower && v < upper;
             } else {
-              fits =
-                  !std::isfinite(static_cast<double>(v)) ||
-                  (static_cast<long double>(v) >=
-                       -std::numeric_limits<T>::max() &&
-                   static_cast<long double>(v) <= std::numeric_limits<T>::max());
+              fits = !std::isfinite(static_cast<double>(v)) ||
+                     (static_cast<long double>(v) >= -std::numeric_limits<T>::max() &&
+                      static_cast<long double>(v) <= std::numeric_limits<T>::max());
             }
             if (fits) out = static_cast<T>(v);
           }
@@ -684,42 +586,32 @@ auto DecodeNumber<msgpack::reader_impl::Reader<
   if (!numeric || !fits)
     ::hosq::detail::report_reader_error(
         ctx.reader(), s,
-        {numeric ? ErrorCode::out_of_range : ErrorCode::type_mismatch,
-         s.token.offset, "expected representable number"});
+        {numeric ? ErrorCode::out_of_range : ErrorCode::type_mismatch, s.token.offset,
+         "expected representable number"});
   return out;
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class Context>
-auto DecodeBoolean<msgpack::reader_impl::Reader<
-    N, StorageMode, CheckKeys, CheckUtf8>>::operator()(const ScalarView&,
-                                                       const Context& ctx) const
-    -> bool {
+auto DecodeBoolean<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::operator()(
+    const ScalarView&, const Context& ctx) const -> bool {
   auto& s = ctx.reader_state();
-  if (s.token.context ==
-      static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean))
+  if (s.token.context == static_cast<std::uint8_t>(::hosq::detail::NativeContext::boolean))
     return std::get<bool>(s.scalar);
   ::hosq::detail::report_reader_error(
-      ctx.reader(), s,
-      {ErrorCode::type_mismatch, s.token.offset, "expected boolean"});
+      ctx.reader(), s, {ErrorCode::type_mismatch, s.token.offset, "expected boolean"});
   return false;
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class Context>
-auto DecodeStringView<msgpack::reader_impl::Reader<
-    N, StorageMode, CheckKeys, CheckUtf8>>::operator()(const ScalarView&,
-                                                       const Context& ctx) const
-    -> std::string_view {
+auto DecodeStringView<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+operator()(const ScalarView&, const Context& ctx) const -> std::string_view {
   auto& s = ctx.reader_state();
-  if (s.token.context ==
-      static_cast<std::uint8_t>(::hosq::detail::NativeContext::string))
+  if (s.token.context == static_cast<std::uint8_t>(::hosq::detail::NativeContext::string))
     return s.input.substr(s.token.offset, s.token.length);
-  ::hosq::detail::report_reader_error(
-      ctx.reader(), s,
-      {ErrorCode::type_mismatch, s.token.offset, "expected string"});
+  ::hosq::detail::report_reader_error(ctx.reader(), s,
+                                      {ErrorCode::type_mismatch, s.token.offset, "expected string"});
   return {};
 }
 
@@ -728,22 +620,19 @@ auto DecodeStringView<msgpack::reader_impl::Reader<
 namespace hosq::msgpack::detail {
 
 template <class Ctx, class Value, class Reader>
-inline auto decode_member_value(Value& val, Reader& reader,
-                                typename Reader::state_type& state) -> bool {
+inline auto decode_member_value(Value& val, Reader& reader, typename Reader::state_type& state)
+    -> bool {
   // A matched key leaves its value pending on the parent frame. For
   // short definite arrays consume the header here and run the original
   // pipeline once, with the same state as next_token would produce.
   if constexpr (::hosq::detail::record_array<typename Value::decoder_type>) {
-    if (state.frames.size() < Reader::options.max_depth &&
-        state.pos < state.input.size() &&
+    if (state.frames.size() < Reader::options.max_depth && state.pos < state.input.size() &&
         (static_cast<unsigned char>(state.input[state.pos]) >> 4) == 9) {
-      const auto length =
-          static_cast<unsigned char>(state.input[state.pos]) & 15u;
+      const auto length = static_cast<unsigned char>(state.input[state.pos]) & 15u;
       state.frames.back().consume();
       state.scalar = {};
       state.token = {state.pos++, 1, TokenType::ArrayBegin, 0};
-      state.frames.emplace_back(
-          Reader::PackedCountedFrame::counted(TokenType::ArrayEnd, length));
+      state.frames.emplace_back(Reader::PackedCountedFrame::counted(TokenType::ArrayEnd, length));
     } else if (!reader.next_token(state))
       return false;
   } else if (!reader.next_token(state))
@@ -761,9 +650,8 @@ inline auto decode_member_value(Value& val, Reader& reader,
 using ::hosq::detail::wire_integer::load_be;
 
 template <std::size_t MaxDepth>
-inline auto skip_items(const unsigned char*& p, const unsigned char* end,
-                       std::uint64_t count, std::size_t base_depth,
-                       ErrorCode& err) noexcept -> bool {
+inline auto skip_items(const unsigned char*& p, const unsigned char* end, std::uint64_t count,
+                       std::size_t base_depth, ErrorCode& err) noexcept -> bool {
   if (count == 0) return true;
   std::array<std::uint64_t, MaxDepth + 2> stack{};
   std::size_t sp = 0;
@@ -883,8 +771,7 @@ inline auto skip_items(const unsigned char*& p, const unsigned char* end,
   }
 }
 
-inline auto read_array_length(const unsigned char*& cur,
-                              const unsigned char* end,
+inline auto read_array_length(const unsigned char*& cur, const unsigned char* end,
                               std::uint64_t& len) noexcept -> bool {
   if (cur >= end) return false;
   const unsigned m = *cur;
@@ -906,10 +793,8 @@ inline auto read_array_length(const unsigned char*& cur,
   return true;
 }
 
-HOSQ_ALWAYS_INLINE auto read_string_span(const unsigned char*& p,
-                                         const unsigned char* end,
-                                         std::string_view& out) noexcept
-    -> bool {
+HOSQ_ALWAYS_INLINE auto read_string_span(const unsigned char*& p, const unsigned char* end,
+                                         std::string_view& out) noexcept -> bool {
   if (p >= end) return false;
   const unsigned m = *p;
   if (m >= 0xa0 && m <= 0xbf) {
@@ -936,9 +821,8 @@ HOSQ_ALWAYS_INLINE auto read_string_span(const unsigned char*& p,
 inline constexpr std::size_t kMaxIntegerWireSize = 1 + sizeof(std::uint64_t);
 
 template <class T, bool CheckBounds = true>
-HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
-                                       const unsigned char* end, T& out) noexcept
-    -> bool {
+HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p, const unsigned char* end,
+                                       T& out) noexcept -> bool {
   if constexpr (CheckBounds) {
     if (p >= end) return false;
   }
@@ -962,8 +846,7 @@ HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
     if constexpr (CheckBounds) {
       if (end - p < 1 + static_cast<std::ptrdiff_t>(sizeof(Wire))) return false;
     }
-    const auto bits =
-        static_cast<std::make_unsigned_t<Wire>>(load_be(p + 1, sizeof(Wire)));
+    const auto bits = static_cast<std::make_unsigned_t<Wire>>(load_be(p + 1, sizeof(Wire)));
     const auto v = +std::bit_cast<Wire>(bits);
     if (!std::in_range<T>(v)) return false;
     out = static_cast<T>(v);
@@ -996,8 +879,7 @@ HOSQ_ALWAYS_INLINE auto read_int_local(const unsigned char*& p,
 // still apply, and the caller commits the cursor only after all values pass.
 template <class T>
 inline auto read_integer_vector(const unsigned char* p, const unsigned char* end,
-                                std::vector<T>& dst) noexcept -> const
-    unsigned char* {
+                                std::vector<T>& dst) noexcept -> const unsigned char* {
   if (dst.size() <= static_cast<std::size_t>(end - p) / kMaxIntegerWireSize) {
     for (auto& v : dst)
       if (!read_int_local<T, false>(p, end, v)) return nullptr;
@@ -1009,8 +891,7 @@ inline auto read_integer_vector(const unsigned char* p, const unsigned char* end
 }
 
 template <bool Checked = true>
-HOSQ_ALWAYS_INLINE auto read_double_local(const unsigned char*& p,
-                                          const unsigned char* end,
+HOSQ_ALWAYS_INLINE auto read_double_local(const unsigned char*& p, const unsigned char* end,
                                           double& out) noexcept -> bool {
   if (Checked && p >= end) return false;
   const unsigned m = *p;
@@ -1022,8 +903,7 @@ HOSQ_ALWAYS_INLINE auto read_double_local(const unsigned char*& p,
   }
   if (m == 0xca) {
     if (Checked && end - p < 5) return false;
-    out = static_cast<double>(
-        std::bit_cast<float>(static_cast<std::uint32_t>(load_be(p + 1, 4))));
+    out = static_cast<double>(std::bit_cast<float>(static_cast<std::uint32_t>(load_be(p + 1, 4))));
     p += 5;
     return true;
   }
@@ -1045,8 +925,7 @@ inline auto read_double_vector(const unsigned char*& p, const unsigned char* end
 }
 
 template <bool Floating, bool Checked = true, class T>
-HOSQ_ALWAYS_INLINE auto read_typed_array_element(const unsigned char*& p,
-                                                 const unsigned char* end,
+HOSQ_ALWAYS_INLINE auto read_typed_array_element(const unsigned char*& p, const unsigned char* end,
                                                  T& value) noexcept -> bool {
   if constexpr (!Floating) {
     return read_int_local<T, Checked>(p, end, value);
@@ -1060,12 +939,10 @@ HOSQ_ALWAYS_INLINE auto read_typed_array_element(const unsigned char*& p,
 // Return the first unconsumed byte, or nullptr without publishing a partial
 // cursor. The caller owns the destination and the single bounds proof.
 template <bool Floating, bool Checked, class T>
-inline auto read_fixed_array_items(const unsigned char* p,
-                                   const unsigned char* end, T* dest,
+inline auto read_fixed_array_items(const unsigned char* p, const unsigned char* end, T* dest,
                                    T* last) noexcept -> const unsigned char* {
   for (; dest != last; ++dest) {
-    if (!read_typed_array_element<Floating, Checked>(p, end, *dest))
-      return nullptr;
+    if (!read_typed_array_element<Floating, Checked>(p, end, *dest)) return nullptr;
   }
   return p;
 }
@@ -1074,8 +951,7 @@ inline auto read_fixed_array_items(const unsigned char* p,
 
 namespace hosq::msgpack::reader_impl {
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
 inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
     const state_type& s, InstantValue& output) const -> bool {
   output = {};
@@ -1084,8 +960,7 @@ inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
   if (static_cast<unsigned char>(raw.front()) != 0xff) {
     ::hosq::detail::report_reader_error(
         *this, s,
-        {ErrorCode::type_mismatch, s.token.offset,
-         "expected MessagePack timestamp extension"});
+        {ErrorCode::type_mismatch, s.token.offset, "expected MessagePack timestamp extension"});
     return false;
   }
   const auto payload = raw.substr(1);
@@ -1111,25 +986,22 @@ inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
       result.seconds = std::bit_cast<std::int64_t>(uint_at(4, 8));
       break;
     default:
-      ::hosq::detail::report_reader_error(
-          *this, s,
-          {ErrorCode::invalid_length, s.token.offset,
-           "MessagePack timestamp requires 4, 8, or 12 bytes"});
+      ::hosq::detail::report_reader_error(*this, s,
+                                          {ErrorCode::invalid_length, s.token.offset,
+                                           "MessagePack timestamp requires 4, 8, or 12 bytes"});
       return false;
   }
   if (result.nanoseconds >= 1000000000) {
-    ::hosq::detail::report_reader_error(
-        *this, s,
-        {ErrorCode::out_of_range, s.token.offset,
-         "MessagePack timestamp nanoseconds exceed 999999999"});
+    ::hosq::detail::report_reader_error(*this, s,
+                                        {ErrorCode::out_of_range, s.token.offset,
+                                         "MessagePack timestamp nanoseconds exceed 999999999"});
     return false;
   }
   output = result;
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
 inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
     const state_type& s, ExtensionValue& output) const -> bool {
   output = {};
@@ -1139,43 +1011,36 @@ inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::read_semantic(
     InstantValue timestamp;
     if (!read_semantic(s, timestamp)) return false;
   }
-  output.type =
-      std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(raw.front()));
+  output.type = std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(raw.front()));
   output.payload.reserve(raw.size() - 1);
-  for (unsigned char byte : raw.substr(1))
-    output.payload.push_back(static_cast<std::byte>(byte));
+  for (unsigned char byte : raw.substr(1)) output.payload.push_back(static_cast<std::byte>(byte));
   return true;
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
 template <Expect E>
   requires(E == Expect::next_element_or_end)
-HOSQ_ALWAYS_INLINE auto Reader<MaxDepth, Storage, CheckKeys,
-                               CheckUtf8>::next_token_impl(state_type& s) const
-    -> bool {
-  if (!s.failure && !s.frames.empty() && s.frames.size() < MaxDepth &&
-      s.pos < s.input.size()) {
+HOSQ_ALWAYS_INLINE auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::next_token_impl(
+    state_type& s) const -> bool {
+  if (!s.failure && !s.frames.empty() && s.frames.size() < MaxDepth && s.pos < s.input.size()) {
     const auto ib = static_cast<unsigned char>(s.input[s.pos]);
     auto& frame = s.frames.back();
-    if (ib >= 0x80 && ib <= 0x8f && frame.end() == TokenType::ArrayEnd &&
-        frame.count()) {
+    if (ib >= 0x80 && ib <= 0x8f && frame.end() == TokenType::ArrayEnd && frame.count()) {
       frame.consume();
       s.scalar = {};
       s.started = true;
       s.token = {s.pos++, 1, TokenType::ObjectBegin, 0};
-      s.frames.emplace_back(PackedCountedFrame::counted(
-          TokenType::ObjectEnd, std::size_t{2} * (ib - 0x80u)));
+      s.frames.emplace_back(
+          PackedCountedFrame::counted(TokenType::ObjectEnd, std::size_t{2} * (ib - 0x80u)));
       return true;
     }
   }
   return next_token_impl(s);
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
-inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::next_token_impl(
-    state_type& s) const -> bool {
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
+inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::next_token_impl(state_type& s) const
+    -> bool {
   using C = ::hosq::detail::NativeContext;
   if (s.failure) return false;
   if (!s.frames.empty() && s.frames.back().count() == 0) {
@@ -1203,8 +1068,7 @@ inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::next_token_impl(
   };
   auto payload = [&](std::uint64_t n, C context) -> auto {
     if (n > std::numeric_limits<std::size_t>::max())
-      return fail(s, ErrorCode::invalid_length,
-                  "MessagePack payload exceeds address space");
+      return fail(s, ErrorCode::invalid_length, "MessagePack payload exceeds address space");
     if (!need(s, static_cast<std::size_t>(n), s.input.size())) return false;
     const auto offset = s.pos;
     s.pos += static_cast<std::size_t>(n);
@@ -1213,15 +1077,13 @@ inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::next_token_impl(
   };
   auto container = [&](std::uint64_t n, bool map) -> auto {
     if (s.frames.size() >= MaxDepth)
-      return fail(s, ErrorCode::depth_limit_exceeded,
-                  "MessagePack container depth");
+      return fail(s, ErrorCode::depth_limit_exceeded, "MessagePack container depth");
     if constexpr (Storage == FrameStorage::dynamic) {
       if (s.frames.empty()) s.frames.reserve(MaxDepth < 4 ? MaxDepth : 4);
     }
-    s.frames.push_back(PackedCountedFrame::counted(
-        map ? TokenType::ObjectEnd : TokenType::ArrayEnd, map ? n * 2 : n));
-    s.token = {start, s.pos - start,
-               map ? TokenType::ObjectBegin : TokenType::ArrayBegin, 0};
+    s.frames.push_back(PackedCountedFrame::counted(map ? TokenType::ObjectEnd : TokenType::ArrayEnd,
+                                                   map ? n * 2 : n));
+    s.token = {start, s.pos - start, map ? TokenType::ObjectBegin : TokenType::ArrayBegin, 0};
     return true;
   };
   if (m <= 0x7f) {
@@ -1260,8 +1122,7 @@ inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::next_token_impl(
   }
   if (m == 0xca || m == 0xcb) {
     if (!count(m == 0xca ? 4 : 8, n)) return false;
-    s.scalar = m == 0xca ? static_cast<double>(std::bit_cast<float>(
-                               static_cast<std::uint32_t>(n)))
+    s.scalar = m == 0xca ? static_cast<double>(std::bit_cast<float>(static_cast<std::uint32_t>(n)))
                          : std::bit_cast<double>(n);
     scalar_token(s, start, C::number);
     return true;
@@ -1289,18 +1150,14 @@ inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::next_token_impl(
   return fail(s, ErrorCode::invalid_type_marker, "reserved MessagePack marker");
 }
 
-template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t MaxDepth, FrameStorage Storage, bool CheckKeys, bool CheckUtf8>
 inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::extension_token(
     const state_type& s) const -> bool {
   if (s.failure) return false;
   if (s.token.type != TokenType::Scalar ||
-      s.token.context !=
-          static_cast<std::uint8_t>(::hosq::detail::NativeContext::extension)) {
+      s.token.context != static_cast<std::uint8_t>(::hosq::detail::NativeContext::extension)) {
     ::hosq::detail::report_reader_error(
-        *this, s,
-        {ErrorCode::type_mismatch, s.token.offset,
-         "expected MessagePack extension"});
+        *this, s, {ErrorCode::type_mismatch, s.token.offset, "expected MessagePack extension"});
     return false;
   }
   if (s.token.length == 0 || s.token.offset > s.input.size() ||
@@ -1318,13 +1175,11 @@ inline auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::extension_token(
 
 namespace hosq::ext {
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8, class Element>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8, class Element>
 inline auto DecodeArraySizeHint<
     msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>,
-    Element>::operator()(const typename msgpack::reader_impl::
-                             Reader<N, StorageMode, CheckKeys,
-                                    CheckUtf8>::state_type& s) const
+    Element>::operator()(const typename msgpack::reader_impl::Reader<N, StorageMode, CheckKeys,
+                                                                     CheckUtf8>::state_type& s) const
     -> std::size_t {
   if (s.failure || s.frames.empty() || s.token.type != TokenType::ArrayBegin ||
       s.pos > s.input.size())
@@ -1332,21 +1187,16 @@ inline auto DecodeArraySizeHint<
   const auto& frame = s.frames.back();
   // Each element requires at least a marker byte. Keep eager reservation
   // bounded even if a hostile header advertises a plausible count.
-  if (frame.end() != TokenType::ArrayEnd ||
-      frame.count() > s.input.size() - s.pos)
-    return 0;
+  if (frame.end() != TokenType::ArrayEnd || frame.count() > s.input.size() - s.pos) return 0;
   constexpr std::size_t byte_limit = std::size_t{1024} * 1024;
   constexpr auto max_count = byte_limit / sizeof(Element);
-  return frame.count() <= max_count ? static_cast<std::size_t>(frame.count())
-                                    : max_count;
+  return frame.count() <= max_count ? static_cast<std::size_t>(frame.count()) : max_count;
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeSkipValue<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
+auto DecodeSkipValue<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::operator()(
+    DecodeContext<T, Reader, Phase>& ctx) const -> void {
   auto& reader = ctx.reader();
   auto& s = ctx.reader_state();
   if constexpr (Phase == TryPhase::normal) {
@@ -1363,11 +1213,9 @@ operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
     const auto* p = base + s.pos;
     const auto* end = base + s.input.size();
     ErrorCode err = ErrorCode::ok;
-    if (!msgpack::detail::skip_items<N>(p, end, frame.count(),
-                                        s.frames.size() + 1, err)) {
+    if (!msgpack::detail::skip_items<N>(p, end, frame.count(), s.frames.size() + 1, err)) {
       s.pos = static_cast<std::size_t>(p - base);
-      ::hosq::detail::report_reader_error(
-          reader, s, {err, s.pos, "MessagePack skip failed"});
+      ::hosq::detail::report_reader_error(reader, s, {err, s.pos, "MessagePack skip failed"});
       s.token = {s.pos, 0, TokenType::Error, 0};
       return;
     }
@@ -1381,40 +1229,30 @@ operator()(DecodeContext<T, Reader, Phase>& ctx) const -> void {
        "MessagePack decode::skip expected scalar, array, or object"});
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeSkipValue<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-operator()(const ScalarView&, DecodeContext<T, Reader, Phase>&) const -> void {}
+auto DecodeSkipValue<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::operator()(
+    const ScalarView&, DecodeContext<T, Reader, Phase>&) const -> void {}
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeSkipValue<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const
-    -> void {
+auto DecodeSkipValue<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::operator()(
+    const ObjectView&, DecodeContext<T, Reader, Phase>& ctx) const -> void {
   (*this)(ctx);
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeSkipValue<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const
-    -> void {
+auto DecodeSkipValue<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::operator()(
+    const ArrayView&, DecodeContext<T, Reader, Phase>& ctx) const -> void {
   (*this)(ctx);
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <bool Once, class Slot>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-    read_owned_string(Slot& slot, const unsigned char*& p,
-                      const unsigned char* end) -> bool {
+EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::read_owned_string(
+    Slot& slot, const unsigned char*& p, const unsigned char* end) -> bool {
   std::string_view sv;
   if (!msgpack::detail::read_string_span(p, end, sv)) return false;
   if constexpr (Once) {
@@ -1426,14 +1264,12 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
   }
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class Value>
 HOSQ_ALWAYS_INLINE auto
-EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-    try_decode_local(Value& value, const unsigned char*& p,
-                     const unsigned char* end, std::size_t depth,
-                     ::hosq::detail::DocumentStorage* storage) -> bool {
+EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::try_decode_local(
+    Value& value, const unsigned char*& p, const unsigned char* end, std::size_t depth,
+    ::hosq::detail::DocumentStorage* storage) -> bool {
   using Dec = typename Value::decoder_type;
   using Storage = typename Value::storage_type;
   if constexpr (::hosq::detail::document_text<Dec>) {
@@ -1461,8 +1297,7 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
         if (!msgpack::detail::read_string_span(cur, end, item) ||
             (CheckUtf8 && !::hosq::detail::valid_binary_owned_utf8(item)))
           return false;
-      } else if (!msgpack::detail::read_typed_array_element<Info::floating>(
-                     cur, end, item))
+      } else if (!msgpack::detail::read_typed_array_element<Info::floating>(cur, end, item))
         return false;
       std::construct_at(out + i, item);
     }
@@ -1470,11 +1305,9 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
     p = cur;
     return true;
   } else if constexpr (::hosq::detail::BinaryOwnedStringPipeline<Dec>::value) {
-    return read_owned_string<
-        ::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once>(value.value(),
-                                                                 p, end);
-  } else if constexpr (!CheckKeys &&
-                       ::hosq::detail::binary_string_mapping<Dec>) {
+    return read_owned_string<::hosq::detail::BinaryOwnedStringPipeline<Dec>::is_once>(value.value(),
+                                                                                      p, end);
+  } else if constexpr (!CheckKeys && ::hosq::detail::binary_string_mapping<Dec>) {
     // Keep duplicates in input order. Until every pair is valid, both
     // the field and the reader stay at the original fallback point.
     if (depth >= N || p >= end) return false;
@@ -1490,8 +1323,7 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
     } else
       return false;
     if (std::cmp_greater(count, (end - cur) / 2) ||
-        count > (std::size_t{1024} * 1024) /
-                    sizeof(std::pair<std::string, std::string>))
+        count > (std::size_t{1024} * 1024) / sizeof(std::pair<std::string, std::string>))
       return false;
     Storage entries;
     entries.reserve(static_cast<std::size_t>(count));
@@ -1501,10 +1333,8 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
           !msgpack::detail::read_string_span(cur, end, text))
         return false;
       auto& item = entries.emplace_back();
-      if (!::hosq::detail::read_new_binary_owned_string<CheckUtf8>(item.first,
-                                                                   key) ||
-          !::hosq::detail::read_new_binary_owned_string<CheckUtf8>(item.second,
-                                                                   text))
+      if (!::hosq::detail::read_new_binary_owned_string<CheckUtf8>(item.first, key) ||
+          !::hosq::detail::read_new_binary_owned_string<CheckUtf8>(item.second, text))
         return false;
     }
     p = cur;
@@ -1524,8 +1354,7 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
     for (std::size_t i = 0; i < len; ++i) {
       std::string_view sv;
       if (!msgpack::detail::read_string_span(cur, end, sv) ||
-          !::hosq::detail::read_new_binary_owned_string<CheckUtf8>(
-              strings.emplace_back(), sv))
+          !::hosq::detail::read_new_binary_owned_string<CheckUtf8>(strings.emplace_back(), sv))
         return false;
     }
     p = cur;
@@ -1549,17 +1378,16 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
     // local storage before constructing one exact allocation: vector::resize
     // would zero every slot, only for the parser to overwrite it.
     if constexpr ((is_float && std::same_as<ElemT, double>) ||
-                  (!is_float && std::integral<ElemT> &&
-                   !std::same_as<ElemT, bool>)) {
+                  (!is_float && std::integral<ElemT> && !std::same_as<ElemT, bool>)) {
       if (m >= 0x90 && m <= 0x9f) {
         std::array<ElemT, 15> decoded{};
         const auto n = static_cast<std::size_t>(len);
         if (n <= static_cast<std::size_t>(end - cur) / 9) {
-          cur = msgpack::detail::read_fixed_array_items<is_float, false>(
-              cur, end, decoded.data(), decoded.data() + n);
+          cur = msgpack::detail::read_fixed_array_items<is_float, false>(cur, end, decoded.data(),
+                                                                         decoded.data() + n);
         } else {
-          cur = msgpack::detail::read_fixed_array_items<is_float, true>(
-              cur, end, decoded.data(), decoded.data() + n);
+          cur = msgpack::detail::read_fixed_array_items<is_float, true>(cur, end, decoded.data(),
+                                                                        decoded.data() + n);
         }
         if (!cur)
           return false;
@@ -1570,8 +1398,8 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
       }
     }
     constexpr std::size_t eager_byte_limit = std::size_t{1024} * 1024;
-    if constexpr (!is_float && (std::same_as<ElemT, std::int32_t> ||
-                                std::same_as<ElemT, std::int64_t>)) {
+    if constexpr (!is_float &&
+                  (std::same_as<ElemT, std::int32_t> || std::same_as<ElemT, std::int64_t>)) {
       if (len <= eager_byte_limit / sizeof(ElemT)) {
         const auto count = static_cast<std::size_t>(len);
         auto& vec = value.value();
@@ -1591,8 +1419,8 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
     }
     std::vector<ElemT> vec;
     if (len <= eager_byte_limit / sizeof(ElemT)) {
-      if constexpr (!is_float && (std::same_as<ElemT, std::int32_t> ||
-                                  std::same_as<ElemT, std::int64_t>)) {
+      if constexpr (!is_float &&
+                    (std::same_as<ElemT, std::int32_t> || std::same_as<ElemT, std::int64_t>)) {
         vec.resize(static_cast<std::size_t>(len));
         cur = msgpack::detail::read_integer_vector(cur, end, vec);
         if (cur == nullptr) return false;
@@ -1602,15 +1430,13 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
       } else {
         vec.resize(static_cast<std::size_t>(len));
         for (auto& v : vec)
-          if (!msgpack::detail::read_typed_array_element<is_float>(cur, end, v))
-            return false;
+          if (!msgpack::detail::read_typed_array_element<is_float>(cur, end, v)) return false;
       }
     } else {
       vec.reserve(static_cast<std::size_t>(len));
       for (std::uint64_t i = 0; i < len; ++i) {
         ElemT v{};
-        if (!msgpack::detail::read_typed_array_element<is_float>(cur, end, v))
-          return false;
+        if (!msgpack::detail::read_typed_array_element<is_float>(cur, end, v)) return false;
         vec.push_back(v);
       }
     }
@@ -1619,10 +1445,9 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
     return true;
   }
   if constexpr (decode::detail::Number<Storage>) {
-    if constexpr (std::same_as<Dec,
-                               Pipeline<scan::detail::ScanScalar{},
-                                        decode::detail::NumberImpl<Storage>{},
-                                        store::detail::AssignImpl{}>>) {
+    if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
+                                             decode::detail::NumberImpl<Storage>{},
+                                             store::detail::AssignImpl{}>>) {
       if constexpr (std::integral<Storage> && !std::same_as<Storage, bool>) {
         Storage v{};
         if (!msgpack::detail::read_int_local(p, end, v)) return false;
@@ -1636,54 +1461,47 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
       }
     }
   }
-  if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
-                                           decode::detail::StringViewImpl{},
-                                           store::detail::AssignImpl{}>>) {
+  if constexpr (std::same_as<Dec,
+                             Pipeline<scan::detail::ScanScalar{}, decode::detail::StringViewImpl{},
+                                      store::detail::AssignImpl{}>>) {
     std::string_view sv;
     if (!msgpack::detail::read_string_span(p, end, sv)) return false;
     value.value() = sv;
     return true;
-  } else if constexpr (std::same_as<Dec,
-                                    Pipeline<scan::detail::ScanScalar{},
-                                             decode::detail::BooleanImpl{},
-                                             store::detail::AssignImpl{}>>) {
+  } else if constexpr (std::same_as<
+                           Dec, Pipeline<scan::detail::ScanScalar{}, decode::detail::BooleanImpl{},
+                                         store::detail::AssignImpl{}>>) {
     if (p >= end || (*p != 0xc2 && *p != 0xc3)) return false;
     value.value() = (*p++ == 0xc3);
     return true;
   } else {
     using Inner = Storage;
     if constexpr (std::integral<Inner> && !std::same_as<Inner, bool>) {
-      if constexpr (std::same_as<
-                        Dec,
-                        Pipeline<scan::detail::ScanScalar{},
-                                 decode::detail::TypedNumberImpl<Inner, false>{},
-                                 store::detail::OnceImpl{}>>) {
+      if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
+                                               decode::detail::TypedNumberImpl<Inner, false>{},
+                                               store::detail::OnceImpl{}>>) {
         Inner v{};
         if (!msgpack::detail::read_int_local(p, end, v)) return false;
         value.value() = v;
         return true;
       }
     }
-    if constexpr (std::same_as<
-                      Dec,
-                      Pipeline<scan::detail::ScanScalar{},
-                               decode::detail::TypedNumberImpl<double, true>{},
-                               store::detail::OnceImpl{}>>) {
+    if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
+                                             decode::detail::TypedNumberImpl<double, true>{},
+                                             store::detail::OnceImpl{}>>) {
       double v{};
       if (!msgpack::detail::read_double_local(p, end, v)) return false;
       value.value() = v;
       return true;
-    } else if constexpr (std::same_as<
-                             Dec, Pipeline<scan::detail::ScanScalar{},
-                                           decode::detail::TypedBooleanImpl{},
-                                           store::detail::OnceImpl{}>>) {
+    } else if constexpr (std::same_as<Dec, Pipeline<scan::detail::ScanScalar{},
+                                                    decode::detail::TypedBooleanImpl{},
+                                                    store::detail::OnceImpl{}>>) {
       if (p >= end || (*p != 0xc2 && *p != 0xc3)) return false;
       value.value() = *p++ == 0xc3;
       return true;
     } else if constexpr (std::same_as<Dec,
                                       Pipeline<scan::detail::ScanScalar{},
-                                               decode::detail::ScalarCodecImpl<
-                                                   std::nullptr_t>{},
+                                               decode::detail::ScalarCodecImpl<std::nullptr_t>{},
                                                store::detail::OnceImpl{}>>) {
       if (p >= end || *p != 0xc0) return false;
       ++p;
@@ -1694,11 +1512,11 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
   return false;
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class... Entries>
-consteval auto EntryInput<msgpack::reader_impl::Reader<
-    N, StorageMode, CheckKeys, CheckUtf8>>::distinct_short_keys() -> bool {
+consteval auto
+EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::distinct_short_keys()
+    -> bool {
   if constexpr (sizeof...(Entries) == 0 || sizeof...(Entries) > 12) return false;
   std::array<bool, 256> seen{};
   constexpr std::array<std::string_view, sizeof...(Entries)> keys{
@@ -1712,28 +1530,22 @@ consteval auto EntryInput<msgpack::reader_impl::Reader<
   return true;
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <StringLiteral Key>
-HOSQ_ALWAYS_INLINE auto EntryInput<msgpack::reader_impl::Reader<
-    N, StorageMode, CheckKeys, CheckUtf8>>::short_key_equal(std::string_view key)
-    -> bool {
+HOSQ_ALWAYS_INLINE auto
+EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::short_key_equal(
+    std::string_view key) -> bool {
   constexpr auto target = Key.view();
   return key.front() == target.front() && key.size() == target.size() &&
          std::memcmp(key.data() + 1, target.data() + 1, target.size() - 1) == 0;
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <bool SkipUnknown, class... Entries>
-auto EntryInput<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-    decode_projection_members(
-        std::tuple<Entries&...>& entries, Reader& reader, State& s,
-        ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool {
-  if (s.failure || s.frames.empty() ||
-      s.frames.back().end() != TokenType::ObjectEnd)
-    return false;
+auto EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
+    decode_projection_members(std::tuple<Entries&...>& entries, Reader& reader, State& s,
+                              ::hosq::detail::MemberBits<sizeof...(Entries)>& seen) const -> bool {
+  if (s.failure || s.frames.empty() || s.frames.back().end() != TokenType::ObjectEnd) return false;
   const auto* base = ::hosq::detail::byte_data(s.input.data());
   const auto* p = base + s.pos;
   const auto* end = base + s.input.size();
@@ -1749,8 +1561,7 @@ auto EntryInput<
     auto& item = std::get<I>(entries);
     auto& val = ::hosq::detail::EntryAccess::value_elem(item);
     using Value = std::remove_cvref_t<decltype(val)>;
-    using Ctx =
-        DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
+    using Ctx = DecodeContext<typename Value::storage_type, Reader, TryPhase::first>;
     if constexpr (std::is_void_v<decltype(val.decode(std::declval<Ctx&>()))>) {
       const auto* cur = p;
       if (try_decode_local(val, cur, end, depth, s.document_storage)) {
@@ -1776,20 +1587,15 @@ auto EntryInput<
   auto match_member = [&](std::string_view key) HOSQ_ALWAYS_INLINE_ATTR -> bool {
     if constexpr (distinct_short_keys<Entries...>()) {
       if (key.empty()) return false;
-      return [&]<std::size_t... I>(
-                 std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR -> auto {
-        return (
-            (short_key_equal<std::remove_cvref_t<Entries>::key_literal>(key) &&
-             (member.template operator()<I>(), true)) ||
-            ...);
+      return [&]<std::size_t... I>(std::index_sequence<I...>) HOSQ_ALWAYS_INLINE_ATTR -> auto {
+        return ((short_key_equal<std::remove_cvref_t<Entries>::key_literal>(key) &&
+                 (member.template operator()<I>(), true)) ||
+                ...);
       }(std::index_sequence_for<Entries...>{});
     } else {
       auto handlers = [&]<std::size_t... I>(std::index_sequence<I...>) -> auto {
-        return std::tuple{
-            meta::make_handler<std::remove_cvref_t<Entries>::key_literal>(
-                [&]() HOSQ_ALWAYS_INLINE_ATTR -> auto {
-                  member.template operator()<I>();
-                })...};
+        return std::tuple{meta::make_handler<std::remove_cvref_t<Entries>::key_literal>(
+            [&]() HOSQ_ALWAYS_INLINE_ATTR -> auto { member.template operator()<I>(); })...};
       }(std::index_sequence_for<Entries...>{});
       return meta::match(key, handlers);
     }
@@ -1847,17 +1653,15 @@ auto EntryInput<
   return false;
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class... Entries, class Fallback>
-HOSQ_ALWAYS_INLINE auto
-EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-    decode_ordered_entries(std::tuple<Entries&...>& entries, Reader&, State& s,
-                           Fallback& fallback, std::size_t* prefix) const
+HOSQ_ALWAYS_INLINE auto EntryInput<msgpack::reader_impl::Reader<
+    N, StorageMode, CheckKeys, CheckUtf8>>::decode_ordered_entries(std::tuple<Entries&...>& entries,
+                                                                   Reader&, State& s,
+                                                                   Fallback& fallback,
+                                                                   std::size_t* prefix) const
     -> bool {
-  if (s.failure || s.frames.empty() ||
-      s.frames.back().end() != TokenType::ObjectEnd)
-    return false;
+  if (s.failure || s.frames.empty() || s.frames.back().end() != TokenType::ObjectEnd) return false;
   // A fixstr tag mismatch leaves the entire map for unordered dispatch.
   if constexpr (sizeof...(Entries) > 1) {
     using First = std::tuple_element_t<0, std::tuple<Entries...>>;
@@ -1878,8 +1682,7 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
   std::uint64_t rem = s.frames.back().count();
   const std::size_t depth = s.frames.size();
   std::size_t consumed = 0;
-  auto read_next_declared_member = [&]<class Entry>(Entry& entry)
-                                       HOSQ_ALWAYS_INLINE_ATTR -> bool {
+  auto read_next_declared_member = [&]<class Entry>(Entry& entry) HOSQ_ALWAYS_INLINE_ATTR -> bool {
     using RawEntry = std::remove_cvref_t<Entry>;
     if constexpr (::hosq::detail::ConstKeyEntryT<RawEntry>) {
       constexpr auto key = RawEntry::key_literal.view();
@@ -1921,10 +1724,7 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
   bool complete = false;
   if (rem >= 2 * sizeof...(Entries)) {
     complete = std::apply(
-        [&](auto&... entry) -> auto {
-          return (read_next_declared_member(entry) && ...);
-        },
-        entries);
+        [&](auto&... entry) -> auto { return (read_next_declared_member(entry) && ...); }, entries);
     rem -= 2 * consumed;
   }
   if (prefix) *prefix = consumed;
@@ -1939,9 +1739,7 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
       }
       return fallback(entry) && !s.failure;
     };
-    if (!std::apply(
-            [&](auto&... entry) -> auto { return (resume(entry) && ...); },
-            entries))
+    if (!std::apply([&](auto&... entry) -> auto { return (resume(entry) && ...); }, entries))
       return false;
     rem = s.frames.back().count();
     p = base + s.pos;
@@ -1957,64 +1755,47 @@ EntryInput<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
   return false;
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeDom<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-operator()(const ObjectView&, DecodeContext<T, Reader, Phase>& ctx,
-           std::size_t max_depth) const -> Dom {
+auto DecodeDom<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::operator()(
+    const ObjectView&, DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeDom<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-operator()(const ArrayView&, DecodeContext<T, Reader, Phase>& ctx,
-           std::size_t max_depth) const -> Dom {
+auto DecodeDom<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::operator()(
+    const ArrayView&, DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeDom<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-operator()(const ScalarView&, DecodeContext<T, Reader, Phase>& ctx,
-           std::size_t max_depth) const -> Dom {
+auto DecodeDom<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::operator()(
+    const ScalarView&, DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeDom<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-operator()(const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx,
-           std::size_t max_depth) const -> Dom {
+auto DecodeDom<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::operator()(
+    const ScalarView&, const DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth) const
+    -> Dom {
   auto& reader = const_cast<Reader&>(ctx.reader());
   auto& s = const_cast<typename Reader::state_type&>(ctx.reader_state());
   return capture(reader, s, max_depth);
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
 template <class T, TryPhase Phase>
-auto DecodeDom<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-operator()(DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth) const
-    -> Dom {
+auto DecodeDom<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::operator()(
+    DecodeContext<T, Reader, Phase>& ctx, std::size_t max_depth) const -> Dom {
   return capture(ctx.reader(), ctx.reader_state(), max_depth);
 }
 
-template <std::size_t N, FrameStorage StorageMode, bool CheckKeys,
-          bool CheckUtf8>
-auto DecodeDom<
-    msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::
-    capture(Reader& reader, typename Reader::state_type& s,
-            std::size_t max_depth) -> Dom {
+template <std::size_t N, FrameStorage StorageMode, bool CheckKeys, bool CheckUtf8>
+auto DecodeDom<msgpack::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>::capture(
+    Reader& reader, typename Reader::state_type& s, std::size_t max_depth) -> Dom {
   if (s.failure) return {};
 
   using Keys = ::hosq::detail::CaptureKeys<
@@ -2022,16 +1803,13 @@ auto DecodeDom<
   auto fallback = [&]() -> Dom {
     ::hosq::detail::DomData data;
     std::string scratch;
-    if (!::hosq::detail::append_dom_value<Keys>(data, reader, s, 0, max_depth,
-                                                scratch))
-      return {};
+    if (!::hosq::detail::append_dom_value<Keys>(data, reader, s, 0, max_depth, scratch)) return {};
     return ::hosq::detail::DomInternalAccess::make(std::move(data));
   };
 
   const bool is_obj = s.token.type == TokenType::ObjectBegin;
   const bool is_arr = s.token.type == TokenType::ArrayBegin;
-  if ((!is_obj && !is_arr) || s.frames.empty() || max_depth == 0)
-    return fallback();
+  if ((!is_obj && !is_arr) || s.frames.empty() || max_depth == 0) return fallback();
 
   const std::uint64_t rem = s.frames.back().count();
   if (is_obj && (rem & 1u) != 0) return fallback();
@@ -2039,8 +1817,7 @@ auto DecodeDom<
   if (root_count > std::numeric_limits<std::uint32_t>::max()) return fallback();
 
   const std::size_t eff_max_depth =
-      std::min(max_depth,
-               N >= s.frames.size() ? N - s.frames.size() + 1 : std::size_t{0});
+      std::min(max_depth, N >= s.frames.size() ? N - s.frames.size() + 1 : std::size_t{0});
   if (eff_max_depth == 0) return fallback();
 
   const auto* base = ::hosq::detail::byte_data(s.input.data());
@@ -2058,8 +1835,7 @@ auto DecodeDom<
   auto push_leaf = [&](DomKind kind, std::uint8_t aux, std::uint32_t count,
                        std::uint64_t payload) -> auto {
     const auto next = static_cast<std::uint32_t>(data.nodes.size() + 1);
-    data.nodes.push_back(
-        ::hosq::detail::DomNode::leaf(kind, aux, next, count, payload));
+    data.nodes.push_back(::hosq::detail::DomNode::leaf(kind, aux, next, count, payload));
   };
 
   auto push_str = [&](std::uint32_t len) -> bool {
@@ -2080,13 +1856,11 @@ auto DecodeDom<
     return true;
   };
 
-  auto parse_container = [&](auto&& self, bool obj, std::uint32_t count,
-                             std::size_t depth) -> bool {
+  auto parse_container = [&](auto&& self, bool obj, std::uint32_t count, std::size_t depth) -> bool {
     const auto cidx = static_cast<std::uint32_t>(data.nodes.size());
     data.nodes.push_back({.kind = obj ? DomKind::Object : DomKind::Array});
     if (count == 0) {
-      data.nodes[cidx].set_children(::hosq::detail::kDomNullIdx,
-                                    ::hosq::detail::kDomNullIdx);
+      data.nodes[cidx].set_children(::hosq::detail::kDomNullIdx, ::hosq::detail::kDomNullIdx);
       data.nodes[cidx].next_sibling = cidx + 1;
       return true;
     }
@@ -2129,22 +1903,19 @@ auto DecodeDom<
           return push_bin(*p++);
         case 0xc5u: {
           if (end - p < 2) return false;
-          const auto len =
-              ::hosq::detail::wire_integer::load<std::uint16_t>(p, false);
+          const auto len = ::hosq::detail::wire_integer::load<std::uint16_t>(p, false);
           p += 2;
           return push_bin(len);
         }
         case 0xc6u: {
           if (end - p < 4) return false;
-          const auto len =
-              ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
+          const auto len = ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
           p += 4;
           return push_bin(len);
         }
         case 0xcau: {
           if (end - p < 4) return false;
-          const auto bits =
-              ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
+          const auto bits = ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
           p += 4;
           const auto d = static_cast<double>(std::bit_cast<float>(bits));
           push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
@@ -2152,8 +1923,7 @@ auto DecodeDom<
         }
         case 0xcbu: {
           if (end - p < 8) return false;
-          const auto bits =
-              ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
+          const auto bits = ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
           p += 8;
           push_leaf(DomKind::Double, 0, 0, bits);
           return true;
@@ -2164,27 +1934,23 @@ auto DecodeDom<
           return true;
         case 0xcdu: {
           if (end - p < 2) return false;
-          const auto v =
-              ::hosq::detail::wire_integer::load<std::uint16_t>(p, false);
+          const auto v = ::hosq::detail::wire_integer::load<std::uint16_t>(p, false);
           p += 2;
           push_leaf(DomKind::Int64, 0, 0, v);
           return true;
         }
         case 0xceu: {
           if (end - p < 4) return false;
-          const auto v =
-              ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
+          const auto v = ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
           p += 4;
           push_leaf(DomKind::Int64, 0, 0, v);
           return true;
         }
         case 0xcfu: {
           if (end - p < 8) return false;
-          const auto v =
-              ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
+          const auto v = ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
           p += 8;
-          const auto kind = v <= static_cast<std::uint64_t>(
-                                     std::numeric_limits<std::int64_t>::max())
+          const auto kind = v <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())
                                 ? DomKind::Int64
                                 : DomKind::Uint64;
           push_leaf(kind, 0, 0, v);
@@ -2214,8 +1980,7 @@ auto DecodeDom<
         }
         case 0xd3u: {
           if (end - p < 8) return false;
-          const auto v =
-              ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
+          const auto v = ::hosq::detail::wire_integer::load<std::uint64_t>(p, false);
           p += 8;
           push_leaf(DomKind::Int64, 0, 0, v);
           return true;
@@ -2225,43 +1990,37 @@ auto DecodeDom<
           return push_str(*p++);
         case 0xdau: {
           if (end - p < 2) return false;
-          const auto len =
-              ::hosq::detail::wire_integer::load<std::uint16_t>(p, false);
+          const auto len = ::hosq::detail::wire_integer::load<std::uint16_t>(p, false);
           p += 2;
           return push_str(len);
         }
         case 0xdbu: {
           if (end - p < 4) return false;
-          const auto len =
-              ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
+          const auto len = ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
           p += 4;
           return push_str(len);
         }
         case 0xdcu: {
           if (depth + 1 >= eff_max_depth || end - p < 2) return false;
-          const auto n =
-              ::hosq::detail::wire_integer::load<std::uint16_t>(p, false);
+          const auto n = ::hosq::detail::wire_integer::load<std::uint16_t>(p, false);
           p += 2;
           return self(self, false, n, depth + 1);
         }
         case 0xddu: {
           if (depth + 1 >= eff_max_depth || end - p < 4) return false;
-          const auto n =
-              ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
+          const auto n = ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
           p += 4;
           return self(self, false, n, depth + 1);
         }
         case 0xdeu: {
           if (depth + 1 >= eff_max_depth || end - p < 2) return false;
-          const auto n =
-              ::hosq::detail::wire_integer::load<std::uint16_t>(p, false);
+          const auto n = ::hosq::detail::wire_integer::load<std::uint16_t>(p, false);
           p += 2;
           return self(self, true, n, depth + 1);
         }
         case 0xdfu: {
           if (depth + 1 >= eff_max_depth || end - p < 4) return false;
-          const auto n =
-              ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
+          const auto n = ::hosq::detail::wire_integer::load<std::uint32_t>(p, false);
           p += 4;
           return self(self, true, n, depth + 1);
         }
@@ -2286,8 +2045,7 @@ auto DecodeDom<
         if (!parse_val()) return false;
       }
     } else {
-      static constexpr auto specs =
-          []() -> std::array<::hosq::detail::ScalarTag, 256> {
+      static constexpr auto specs = []() -> std::array<::hosq::detail::ScalarTag, 256> {
         std::array<::hosq::detail::ScalarTag, 256> map{};
         auto integer = [&](unsigned b, int n) -> void {
           map[b] = {.kind = DomKind::Int64,
@@ -2296,22 +2054,14 @@ auto DecodeDom<
                     .immediate = static_cast<std::int8_t>(n)};
         };
         for (unsigned i = 0; i < 128; ++i) integer(i, static_cast<int>(i));
-        for (unsigned i = 224; i < 256; ++i)
-          integer(i, static_cast<int>(i) - 256);
-        map[0xc0] = {
-            .kind = DomKind::Null, .aux = 0, .width = 1, .immediate = 0};
-        map[0xc2] = {
-            .kind = DomKind::Bool, .aux = 0, .width = 1, .immediate = 0};
-        map[0xc3] = {
-            .kind = DomKind::Bool, .aux = 1, .width = 1, .immediate = 0};
-        map[0xcb] = {
-            .kind = DomKind::Double, .aux = 0, .width = 9, .immediate = 0};
-        map[0xcc] = {
-            .kind = DomKind::Int64, .aux = 0, .width = 2, .immediate = 0};
-        map[0xcd] = {
-            .kind = DomKind::Int64, .aux = 0, .width = 3, .immediate = 0};
-        map[0xce] = {
-            .kind = DomKind::Int64, .aux = 0, .width = 5, .immediate = 0};
+        for (unsigned i = 224; i < 256; ++i) integer(i, static_cast<int>(i) - 256);
+        map[0xc0] = {.kind = DomKind::Null, .aux = 0, .width = 1, .immediate = 0};
+        map[0xc2] = {.kind = DomKind::Bool, .aux = 0, .width = 1, .immediate = 0};
+        map[0xc3] = {.kind = DomKind::Bool, .aux = 1, .width = 1, .immediate = 0};
+        map[0xcb] = {.kind = DomKind::Double, .aux = 0, .width = 9, .immediate = 0};
+        map[0xcc] = {.kind = DomKind::Int64, .aux = 0, .width = 2, .immediate = 0};
+        map[0xcd] = {.kind = DomKind::Int64, .aux = 0, .width = 3, .immediate = 0};
+        map[0xce] = {.kind = DomKind::Int64, .aux = 0, .width = 5, .immediate = 0};
         return map;
       }();
       Keys keys;
@@ -2319,13 +2069,11 @@ auto DecodeDom<
         const auto key = static_cast<std::uint32_t>(data.nodes.size());
         if (p >= end) return false;
         const auto len = static_cast<unsigned>(*p) - 0xa0;
-        if (::hosq::detail::short_ascii_key(p, end, len) &&
-            !data.wire.external.empty()) {
+        if (::hosq::detail::short_ascii_key(p, end, len) && !data.wire.external.empty()) {
           const auto off = ::hosq::detail::capture_slice(data, p + 1, len);
           p += len + 1;
           if constexpr (!CheckKeys) {
-            if (::hosq::detail::append_scalar_pair(data.nodes, p, end, specs,
-                                                   off, len, last))
+            if (::hosq::detail::append_scalar_pair(data.nodes, p, end, specs, off, len, last))
               continue;
           }
           push_leaf(DomKind::String, 0, len, off);
@@ -2351,13 +2099,11 @@ auto DecodeDom<
     data.nodes[last].next_sibling = ::hosq::detail::kDomNullIdx;
     data.nodes[cidx].count = count;
     data.nodes[cidx].set_children(cidx + 1, last);
-    data.nodes[cidx].next_sibling =
-        static_cast<std::uint32_t>(data.nodes.size());
+    data.nodes[cidx].next_sibling = static_cast<std::uint32_t>(data.nodes.size());
     return true;
   };
 
-  if (!parse_container(parse_container, is_obj,
-                       static_cast<std::uint32_t>(root_count), 0))
+  if (!parse_container(parse_container, is_obj, static_cast<std::uint32_t>(root_count), 0))
     return fallback();
   data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
 

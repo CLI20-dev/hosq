@@ -23,13 +23,9 @@ struct HosqCodec {
     return doc;
   }
 
-  static auto make_buffer() -> std::string { return {}; }
+  using Buffer = std::string;
 
-  static auto bytes(const std::string& out) -> std::string_view { return out; }
-
-  static void write(const hosq::Document<Doc>& doc, std::string& out) {
-    write(*doc, out);
-  }
+  static void write(const hosq::Document<Doc>& doc, std::string& out) { write(*doc, out); }
 
   static void write(const Doc& doc, std::string& out) {
     out.clear();

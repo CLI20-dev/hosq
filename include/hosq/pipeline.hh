@@ -70,9 +70,8 @@ namespace hosq {
 template <auto... Fns>
   requires(sizeof...(Fns) > 0)
 struct Pipeline {
-  using additional_properties =
-      decltype(std::tuple_cat(std::declval<detail::get_additional_property_t<
-                                  std::remove_cvref_t<decltype(Fns)>>>()...));
+  using additional_properties = decltype(std::tuple_cat(
+      std::declval<detail::get_additional_property_t<std::remove_cvref_t<decltype(Fns)>>>()...));
 
   template <class Context, class Input>
   static consteval auto callable_with_const_context() -> bool;
@@ -81,9 +80,8 @@ struct Pipeline {
   static consteval auto callable_with_mutable_context() -> bool;
 
   template <class Input, class Context>
-  using info =
-      detail::pipeline_analysis_t<detail::PipelineVerificationMode::none,
-                                  Context, Input, Pipeline<Fns...>>;
+  using info = detail::pipeline_analysis_t<detail::PipelineVerificationMode::none, Context, Input,
+                                           Pipeline<Fns...>>;
 
   template <class Input, class Context>
   using final_output_type = detail::pipeline_terminal_t<info<Input, Context>>;
@@ -137,9 +135,8 @@ struct Pipeline {
     constexpr auto first = std::get<0>(std::tuple{Fns...});
     using First = std::remove_cvref_t<decltype(first)>;
     using Input = detail::step_input_t<Arg, First, Context>;
-    constexpr auto run =
-        []<auto FnHead, auto... FnTail>(Input input, Context& ctx)
-            HOSQ_ALWAYS_INLINE_ATTR -> decltype(auto) {
+    constexpr auto run = []<auto FnHead, auto... FnTail>(Input input, Context& ctx)
+                             HOSQ_ALWAYS_INLINE_ATTR -> decltype(auto) {
       constexpr auto Fn = FnHead;
       // A terminal storage step may consume a known constructor directly.
       // A failed attempt falls through without moving or adapting input again.
@@ -153,18 +150,17 @@ struct Pipeline {
           if (Last::template try_construct<Last, FnHead>(input, ctx)) return;
         }
       }
-      return invoke_next<FnTail...>(
-          ctx, [&]() HOSQ_ALWAYS_INLINE_ATTR -> decltype(auto) {
-            if constexpr (requires { Fn(std::move(input), ctx); }) {
-              return Fn(std::move(input), ctx);
-            } else if constexpr (requires { Fn(std::move(input)); }) {
-              return Fn(std::move(input));
-            } else {
-              static_assert(detail::always_false<decltype(FnHead)>,
-                            "Pipeline step must accept Fn(input, ctx) or "
-                            "Fn(input)");
-            }
-          });
+      return invoke_next<FnTail...>(ctx, [&]() HOSQ_ALWAYS_INLINE_ATTR -> decltype(auto) {
+        if constexpr (requires { Fn(std::move(input), ctx); }) {
+          return Fn(std::move(input), ctx);
+        } else if constexpr (requires { Fn(std::move(input)); }) {
+          return Fn(std::move(input));
+        } else {
+          static_assert(detail::always_false<decltype(FnHead)>,
+                        "Pipeline step must accept Fn(input, ctx) or "
+                        "Fn(input)");
+        }
+      });
     };
     return run.template operator()<Fns...>(
         std::move(ext::InputView<Arg>::template get<First>(input, ctx)), ctx);
@@ -210,20 +206,18 @@ struct Pipeline {
   // Steps share the same context as an lvalue, including temporary contexts.
   // NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
   HOSQ_ALWAYS_INLINE static constexpr auto invoke(Context&& ctx) {
-    return []<auto FnHead, auto... FnTail>(
-               Context& ctx) HOSQ_ALWAYS_INLINE_ATTR -> decltype(auto) {
+    return []<auto FnHead, auto... FnTail>(Context& ctx) HOSQ_ALWAYS_INLINE_ATTR -> decltype(auto) {
       constexpr auto Fn = FnHead;
-      return invoke_next<FnTail...>(
-          ctx, [&]() HOSQ_ALWAYS_INLINE_ATTR -> decltype(auto) {
-            if constexpr (requires { Fn(ctx); }) {
-              return Fn(ctx);
-            } else if constexpr (requires { Fn(); }) {
-              return Fn();
-            } else {
-              static_assert(detail::always_false<decltype(FnHead)>,
-                            "Pipeline step must accept Fn(ctx) or Fn()");
-            }
-          });
+      return invoke_next<FnTail...>(ctx, [&]() HOSQ_ALWAYS_INLINE_ATTR -> decltype(auto) {
+        if constexpr (requires { Fn(ctx); }) {
+          return Fn(ctx);
+        } else if constexpr (requires { Fn(); }) {
+          return Fn();
+        } else {
+          static_assert(detail::always_false<decltype(FnHead)>,
+                        "Pipeline step must accept Fn(ctx) or Fn()");
+        }
+      });
     }.template operator()<Fns...>(ctx);
   }
 
@@ -231,8 +225,7 @@ struct Pipeline {
   // Input adaptation and signature selection happen before this common
   // continuation. It carries no additional owned input value.
   template <auto... Tail, class Context, class F>
-  HOSQ_ALWAYS_INLINE static constexpr auto invoke_next(Context& ctx, F&& fn)
-      -> decltype(auto);
+  HOSQ_ALWAYS_INLINE static constexpr auto invoke_next(Context& ctx, F&& fn) -> decltype(auto);
 
   template <class Return, class F>
   HOSQ_ALWAYS_INLINE static constexpr auto invoke_matched_tail(F&& fn) -> Return;
@@ -241,8 +234,7 @@ struct Pipeline {
 /// Convenience variable template that wraps a default-constructed `T` as a
 /// single-step `Pipeline<T{}>`.
 template <class T>
-inline constexpr auto step =
-    []() HOSQ_ALWAYS_INLINE_ATTR -> auto { return Pipeline<T{}>{}; }();
+inline constexpr auto step = []() HOSQ_ALWAYS_INLINE_ATTR -> auto { return Pipeline<T{}>{}; }();
 
 /// Concatenates two pipelines into a single `Pipeline` containing all steps of
 /// `Lhs` followed by `Rhs`.
@@ -276,23 +268,20 @@ template <auto... Fns>
   requires(sizeof...(Fns) > 0)
 template <class Context, class Input>
 consteval auto Pipeline<Fns...>::callable_with_const_context() -> bool {
-  return detail::pipeline_callable_with_const_context_v<Pipeline, Context,
-                                                        Input>;
+  return detail::pipeline_callable_with_const_context_v<Pipeline, Context, Input>;
 }
 
 template <auto... Fns>
   requires(sizeof...(Fns) > 0)
 template <class Context, class Input>
 consteval auto Pipeline<Fns...>::callable_with_mutable_context() -> bool {
-  return detail::pipeline_callable_with_mutable_context_v<Pipeline, Context,
-                                                          Input>;
+  return detail::pipeline_callable_with_mutable_context_v<Pipeline, Context, Input>;
 }
 
 template <auto... Fns>
   requires(sizeof...(Fns) > 0)
 template <auto... Tail, class Context, class F>
-HOSQ_ALWAYS_INLINE constexpr auto Pipeline<Fns...>::invoke_next(Context& ctx,
-                                                                F&& fn)
+HOSQ_ALWAYS_INLINE constexpr auto Pipeline<Fns...>::invoke_next(Context& ctx, F&& fn)
     -> decltype(auto) {
   using Result = std::invoke_result_t<F>;
   if constexpr (sizeof...(Tail) == 0) {
@@ -306,9 +295,7 @@ HOSQ_ALWAYS_INLINE constexpr auto Pipeline<Fns...>::invoke_next(Context& ctx,
         auto result = std::forward<F>(fn)();
         if (!result) return Return{std::nullopt};
         auto input = std::move(result).value();
-        return Return{
-            true,
-            std::move(ext::InputView<Payload>::template get<void>(input, ctx))};
+        return Return{true, std::move(ext::InputView<Payload>::template get<void>(input, ctx))};
       }
     } else {
       return detail::invoke_terminal(ctx, std::forward<F>(fn));
@@ -337,8 +324,7 @@ HOSQ_ALWAYS_INLINE constexpr auto Pipeline<Fns...>::invoke_next(Context& ctx,
 template <auto... Fns>
   requires(sizeof...(Fns) > 0)
 template <class Return, class F>
-HOSQ_ALWAYS_INLINE constexpr auto Pipeline<Fns...>::invoke_matched_tail(F&& fn)
-    -> Return {
+HOSQ_ALWAYS_INLINE constexpr auto Pipeline<Fns...>::invoke_matched_tail(F&& fn) -> Return {
   using After = std::invoke_result_t<F>;
   if constexpr (detail::MatchResultT<After>)
     return std::forward<F>(fn)();

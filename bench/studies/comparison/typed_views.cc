@@ -15,8 +15,7 @@
 #include "hosq/hosq.hh"
 #include "projection_input.hh"
 
-static_assert(YYJSON_VERSION_MAJOR == 0 && YYJSON_VERSION_MINOR == 12 &&
-              YYJSON_VERSION_PATCH == 0);
+static_assert(YYJSON_VERSION_MAJOR == 0 && YYJSON_VERSION_MINOR == 12 && YYJSON_VERSION_PATCH == 0);
 
 namespace typed_views {
 
@@ -32,8 +31,7 @@ struct HighPayload {
 };
 
 using HighPayloadElem =
-    hosq::Elem<hosq::scan::object | hosq::decode::to<HighPayload> |
-                   hosq::store::assign,
+    hosq::Elem<hosq::scan::object | hosq::decode::to<HighPayload> | hosq::store::assign,
                hosq::encode::value>;
 
 struct HighRecord {
@@ -42,8 +40,7 @@ struct HighRecord {
 };
 
 using HighRecordElem =
-    hosq::Elem<hosq::scan::object | hosq::decode::to<HighRecord> |
-                   hosq::store::assign,
+    hosq::Elem<hosq::scan::object | hosq::decode::to<HighRecord> | hosq::store::assign,
                hosq::encode::value>;
 
 using HighRoot = hosq::types::Array<HighRecordElem>;
@@ -89,17 +86,15 @@ auto run_yyjson() -> std::array<std::uint64_t, 4> {
     if (!yyjson_is_obj(row) || yyjson_obj_size(row) != 2) std::abort();
     yyjson_val* id = yyjson_obj_get(row, "id");
     yyjson_val* pl = yyjson_obj_get(row, "payload");
-    if (!yyjson_is_uint(id) || !yyjson_is_obj(pl) || yyjson_obj_size(pl) != 6)
-      std::abort();
+    if (!yyjson_is_uint(id) || !yyjson_is_obj(pl) || yyjson_obj_size(pl) != 6) std::abort();
     yyjson_val* name = yyjson_obj_get(pl, "name");
     yyjson_val* number = yyjson_obj_get(pl, "count");
     yyjson_val* ratio = yyjson_obj_get(pl, "ratio");
     yyjson_val* ok = yyjson_obj_get(pl, "ok");
     yyjson_val* none = yyjson_obj_get(pl, "none");
     yyjson_val* values = yyjson_obj_get(pl, "values");
-    if (!yyjson_is_str(name) || !yyjson_is_uint(number) ||
-        !yyjson_is_real(ratio) || !yyjson_is_bool(ok) || !yyjson_is_null(none) ||
-        !yyjson_is_arr(values))
+    if (!yyjson_is_str(name) || !yyjson_is_uint(number) || !yyjson_is_real(ratio) ||
+        !yyjson_is_bool(ok) || !yyjson_is_null(none) || !yyjson_is_arr(values))
       std::abort();
 
     auto& rec = out.emplace_back();

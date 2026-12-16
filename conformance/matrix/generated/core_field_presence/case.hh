@@ -15,8 +15,7 @@ struct Schema_users_0_Elem_1 {
 
 struct Schema {
   hosq::Field<"users",
-              t::Array<Elem<scan::object | decode::to<Schema_users_0_Elem_1> |
-                                store::assign,
+              t::Array<Elem<scan::object | decode::to<Schema_users_0_Elem_1> | store::assign,
                             encode::value>>>
       users_0;
 };

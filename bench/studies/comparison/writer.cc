@@ -35,21 +35,18 @@ namespace v = t;
 namespace v = t::value;
 #endif
 template <auto Decode>
-using Scalar = hosq::Elem<hosq::scan::scalar | Decode | hosq::store::once,
-                          hosq::encode::value>;
+using Scalar = hosq::Elem<hosq::scan::scalar | Decode | hosq::store::once, hosq::encode::value>;
 
 struct Row {
-  hosq::Entry<hosq::Key<"id">,
-              Scalar<hosq::decode::unsigned_integer<std::uint64_t>>>
-      id;
+  hosq::Entry<hosq::Key<"id">, Scalar<hosq::decode::unsigned_integer<std::uint64_t>>> id;
   hosq::Entry<hosq::Key<"name">, t::String> name;
   hosq::Entry<hosq::Key<"score">, Scalar<hosq::decode::floating<double>>> score;
   hosq::Entry<hosq::Key<"ok">, Scalar<hosq::decode::typed_boolean>> ok;
 };
 
-using Records = hosq::types::Array<
-    hosq::Elem<hosq::scan::object | hosq::decode::to<Row> | hosq::store::assign,
-               hosq::encode::value>>;
+using Records =
+    hosq::types::Array<hosq::Elem<hosq::scan::object | hosq::decode::to<Row> | hosq::store::assign,
+                                  hosq::encode::value>>;
 
 enum class Names { plain, escaped, mixed };
 
@@ -103,8 +100,7 @@ auto encode_document(const Document& records) -> std::string {
 
 // Amortize timer transitions and keep each buffer alive until timing stops.
 template <class Encode>
-auto measure_output(benchmark::State& state, std::size_t size, Encode encode)
-    -> void {
+auto measure_output(benchmark::State& state, std::size_t size, Encode encode) -> void {
   constexpr std::size_t batch_size = 16;
   std::vector<decltype(encode())> buffers;
   buffers.reserve(batch_size);
@@ -124,29 +120,25 @@ auto register_case(std::string_view label, const std::string& input) -> bool {
   auto records = std::make_shared<hosq::Document<Document>>();
   records->assign(input);
   if (hosq::parse<hosq::json::Reader<>>(*records)) return false;
-  std::shared_ptr<yyjson_doc> doc(yyjson_read(input.data(), input.size(), 0),
-                                  yyjson_doc_free);
+  std::shared_ptr<yyjson_doc> doc(yyjson_read(input.data(), input.size(), 0), yyjson_doc_free);
   if (!doc) return false;
   std::size_t size;
-  std::unique_ptr<char, decltype(&std::free)> expected(
-      yyjson_write(doc.get(), 0, &size), std::free);
+  std::unique_ptr<char, decltype(&std::free)> expected(yyjson_write(doc.get(), 0, &size), std::free);
   if (!expected || std::string_view(expected.get(), size) != input ||
       encode_document(**records) != input)
     return false;
   const std::string prefix = "encode/" + std::string(label);
   benchmark::RegisterBenchmark(
-      (prefix + "/CompactWriter").c_str(),
-      [records, size](benchmark::State& state) {
+      (prefix + "/CompactWriter").c_str(), [records, size](benchmark::State& state) {
         measure_output(state, size, [&] { return encode_document(**records); });
       });
-  benchmark::RegisterBenchmark(
-      (prefix + "/yyjson").c_str(), [doc, size](benchmark::State& state) {
-        measure_output(state, size, [&] {
-          auto* output = yyjson_write(doc.get(), 0, nullptr);
-          if (!output) std::abort();
-          return std::unique_ptr<char, decltype(&std::free)>(output, std::free);
-        });
-      });
+  benchmark::RegisterBenchmark((prefix + "/yyjson").c_str(), [doc, size](benchmark::State& state) {
+    measure_output(state, size, [&] {
+      auto* output = yyjson_write(doc.get(), 0, nullptr);
+      if (!output) std::abort();
+      return std::unique_ptr<char, decltype(&std::free)>(output, std::free);
+    });
+  });
   return true;
 }
 
@@ -157,14 +149,13 @@ auto main(int argc, char** argv) -> int {
   using RealArray = v::Array<v::Float64>;
   if (!register_case<Records>("single", make_input(1, Names::plain)) ||
       !register_case<Records>("records", make_input(2048, Names::plain)) ||
-      !register_case<Records>("escaped_records",
-                              make_input(2048, Names::escaped)) ||
+      !register_case<Records>("escaped_records", make_input(2048, Names::escaped)) ||
       !register_case<Records>("mixed_records", make_input(2048, Names::mixed)) ||
       !register_case<UIntArray>("uint_array", make_uint_array()) ||
       !register_case<RealArray>("whole_reals", make_real_array(true)) ||
       !register_case<RealArray>("decimal_reals", make_real_array(false)) ||
-      !register_case<v::String>(
-          "long_text", R"("head\n)" + std::string(16384, 'x') + R"(日本語")")) {
+      !register_case<v::String>("long_text",
+                                R"("head\n)" + std::string(16384, 'x') + R"(日本語")")) {
     std::cerr << "JSON writer outputs differ from fixture\n";
     return 1;
   }

@@ -34,35 +34,26 @@ struct Schema_table_array_4_5_E1_7 {
 };
 
 struct Schema_table_array_4_5 {
-  Elem<scan::object | decode::to<Schema_table_array_4_5_E0_6> | store::assign,
-       encode::value>
-      e_0;
-  Elem<scan::object | decode::to<Schema_table_array_4_5_E1_7> | store::assign,
-       encode::value>
-      e_1;
+  Elem<scan::object | decode::to<Schema_table_array_4_5_E0_6> | store::assign, encode::value> e_0;
+  Elem<scan::object | decode::to<Schema_table_array_4_5_E1_7> | store::assign, encode::value> e_1;
 };
 
 struct Schema {
   hosq::Optional<"name",
-                 Elem<scan::object | decode::to<Schema_name_0_1> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_name_0_1> | store::assign, encode::value>>
       name_0;
-  hosq::Optional<
-      "point", Elem<scan::object | decode::to<Schema_point_1_2> | store::assign,
-                    encode::value>>
+  hosq::Optional<"point",
+                 Elem<scan::object | decode::to<Schema_point_1_2> | store::assign, encode::value>>
       point_1;
-  hosq::Optional<"simple", Elem<scan::object | decode::to<Schema_simple_2_3> |
-                                    store::assign,
-                                encode::value>>
+  hosq::Optional<"simple",
+                 Elem<scan::object | decode::to<Schema_simple_2_3> | store::assign, encode::value>>
       simple_2;
-  hosq::Optional<"str-key", Elem<scan::object | decode::to<Schema_str_key_3_4> |
-                                     store::assign,
-                                 encode::value>>
+  hosq::Optional<"str-key",
+                 Elem<scan::object | decode::to<Schema_str_key_3_4> | store::assign, encode::value>>
       str_key_3;
   hosq::Optional<
       "table-array",
-      Elem<scan::array | decode::to<Schema_table_array_4_5> | store::assign,
-           encode::value>>
+      Elem<scan::array | decode::to<Schema_table_array_4_5> | store::assign, encode::value>>
       table_array_4;
 };
 

@@ -1,5 +1,3 @@
-#include "hosq/dom.hh"
-
 #include <benchmark/benchmark.h>
 #include <yyjson.h>
 
@@ -15,11 +13,12 @@
 #include <string_view>
 #include <vector>
 
+#include "../studies/comparison/projection_input.hh"
 #include "hosq/document.hh"
+#include "hosq/dom.hh"
 #include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
 #include "hosq/types.hh"
-#include "../studies/comparison/projection_input.hh"
 
 static_assert(YYJSON_VERSION_HEX == 0x000C00);
 
@@ -56,9 +55,7 @@ struct HosqDom {
     return (*dom)[row]["payload"]["count"];
   }
 
-  auto contains(std::string_view path) const -> bool {
-    return static_cast<bool>(lookup(path));
-  }
+  auto contains(std::string_view path) const -> bool { return static_cast<bool>(lookup(path)); }
 
   auto read_count(std::string_view path) const -> std::uint64_t {
     const auto v = lookup(path).as<std::uint64_t>();
@@ -81,13 +78,10 @@ struct YyDom {
   }
 
   auto lookup(std::string_view path) const -> yyjson_val* {
-    return yyjson_ptr_getn(yyjson_doc_get_root(doc.get()), path.data(),
-                           path.size());
+    return yyjson_ptr_getn(yyjson_doc_get_root(doc.get()), path.data(), path.size());
   }
 
-  auto contains(std::string_view path) const -> bool {
-    return lookup(path) != nullptr;
-  }
+  auto contains(std::string_view path) const -> bool { return lookup(path) != nullptr; }
 
   auto read_count(std::string_view path) const -> std::uint64_t {
     return checked_uint(lookup(path));
@@ -111,8 +105,7 @@ struct YyIndexedRows : YyDom {
     const char* end = path.data() + path.size();
     std::size_t row;
     const auto [suffix, ec] = std::from_chars(path.data() + 1, end, row);
-    if (ec != std::errc{} || suffix == end || *suffix != '/' ||
-        row >= row_nodes.size())
+    if (ec != std::errc{} || suffix == end || *suffix != '/' || row >= row_nodes.size())
       std::abort();
     return checked_uint(yyjson_ptr_getn(row_nodes[row], suffix, end - suffix));
   }
@@ -140,51 +133,45 @@ auto verify() -> bool {
       return false;
   }
   const auto expected_sum = sum_counts(yy);
-  if (sum_counts(unified) != expected_sum ||
-      sum_counts(indexed_yy) != expected_sum)
-    return false;
+  if (sum_counts(unified) != expected_sum || sum_counts(indexed_yy) != expected_sum) return false;
   auto missing = count_pointer(rows);
   return !unified.contains(missing) && !yy.contains(missing);
 }
 
 template <class Dom>
 auto register_processing(const std::string& name) -> void {
-  benchmark::RegisterBenchmark(("process/sum_32/" + name).c_str(),
-                               [](benchmark::State& state) {
-                                 Dom dom;
-                                 for (auto _ : state) {
-                                   auto sum = sum_counts(dom);
-                                   benchmark::DoNotOptimize(sum);
-                                 }
-                               });
-  benchmark::RegisterBenchmark(("input_to_sum_32/" + name).c_str(),
-                               [](benchmark::State& state) {
-                                 for (auto _ : state) {
-                                   {
-                                     Dom dom;
-                                     auto sum = sum_counts(dom);
-                                     benchmark::DoNotOptimize(sum);
-                                     state.PauseTiming();
-                                   }
-                                   state.ResumeTiming();
-                                 }
-                               });
+  benchmark::RegisterBenchmark(("process/sum_32/" + name).c_str(), [](benchmark::State& state) {
+    Dom dom;
+    for (auto _ : state) {
+      auto sum = sum_counts(dom);
+      benchmark::DoNotOptimize(sum);
+    }
+  });
+  benchmark::RegisterBenchmark(("input_to_sum_32/" + name).c_str(), [](benchmark::State& state) {
+    for (auto _ : state) {
+      {
+        Dom dom;
+        auto sum = sum_counts(dom);
+        benchmark::DoNotOptimize(sum);
+        state.PauseTiming();
+      }
+      state.ResumeTiming();
+    }
+  });
 }
 
 template <class Dom>
 auto register_cases(const std::string& name) -> void {
   register_processing<Dom>(name);
-  benchmark::RegisterBenchmark(
-      ("build/" + name).c_str(), [](benchmark::State& state) {
-        for (auto _ : state) {
-          Dom dom;
-          benchmark::DoNotOptimize(dom);
-        }
-        state.SetBytesProcessed(state.iterations() * input.size());
-      });
+  benchmark::RegisterBenchmark(("build/" + name).c_str(), [](benchmark::State& state) {
+    for (auto _ : state) {
+      Dom dom;
+      benchmark::DoNotOptimize(dom);
+    }
+    state.SetBytesProcessed(state.iterations() * input.size());
+  });
   for (const auto row : {std::size_t{0}, rows - 1}) {
-    const auto label =
-        std::string(row == 0 ? "lookup/first/" : "lookup/last/") + name;
+    const auto label = std::string(row == 0 ? "lookup/first/" : "lookup/last/") + name;
     benchmark::RegisterBenchmark(label.c_str(), [row](benchmark::State& state) {
       Dom dom;
       const auto path = count_pointer(row);
@@ -194,27 +181,25 @@ auto register_cases(const std::string& name) -> void {
       }
     });
   }
-  benchmark::RegisterBenchmark(
-      ("lookup/dispersed_32/" + name).c_str(), [](benchmark::State& state) {
-        Dom dom;
-        for (auto _ : state) {
-          for (const auto& path : queries) {
-            auto found = dom.contains(path);
-            benchmark::DoNotOptimize(found);
-          }
-        }
-        state.SetItemsProcessed(state.iterations() * queries.size());
-      });
-  benchmark::RegisterBenchmark(("build_and_lookup_32/" + name).c_str(),
-                               [](benchmark::State& state) {
-                                 for (auto _ : state) {
-                                   Dom dom;
-                                   for (const auto& path : queries) {
-                                     auto found = dom.contains(path);
-                                     benchmark::DoNotOptimize(found);
-                                   }
-                                 }
-                               });
+  benchmark::RegisterBenchmark(("lookup/dispersed_32/" + name).c_str(), [](benchmark::State& state) {
+    Dom dom;
+    for (auto _ : state) {
+      for (const auto& path : queries) {
+        auto found = dom.contains(path);
+        benchmark::DoNotOptimize(found);
+      }
+    }
+    state.SetItemsProcessed(state.iterations() * queries.size());
+  });
+  benchmark::RegisterBenchmark(("build_and_lookup_32/" + name).c_str(), [](benchmark::State& state) {
+    for (auto _ : state) {
+      Dom dom;
+      for (const auto& path : queries) {
+        auto found = dom.contains(path);
+        benchmark::DoNotOptimize(found);
+      }
+    }
+  });
 }
 
 }  // namespace

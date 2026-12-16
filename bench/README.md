@@ -1,11 +1,18 @@
 # Read and write benchmarks
 
-In [JSON / station-window](json/station-window/), the `for (auto _ : state)`
-loops in [main.cc](json/station-window/main.cc) show what is timed.
-Follow `read_target` and `write_target` into [bench_hosq.hh](json/station-window/bench_hosq.hh)
-or [bench_glaze.hh](json/station-window/bench_glaze.hh). Each iteration creates
-and destroys a fresh result or output buffer. Model preparation and correctness
-checks run before timing.
+Start with [JSON / station-window](json/station-window/). Each library's
+`read_target` and `write_target` contain the timed loops. Compare
+[bench_hosq.hh](json/station-window/bench_hosq.hh) and
+[bench_glaze.hh](json/station-window/bench_glaze.hh) side by side.
+
+- Read creates and destroys a fresh result in each iteration.
+- Write starts with a prepared model and creates a fresh output buffer in each iteration.
+
+[main.cc](json/station-window/main.cc) registers the benchmarks with
+[Case](support/case.hh), which runs [sample checks](support/README.md#checking-results)
+before timing. In `Case<NativeJson>`, nlohmann/json reads back a sample of
+each writer’s output. The types in `suite.read<T>` and `suite.write<T>`
+select the implementation being timed.
 
 [JSON](json/) · [BSON](bson/) · [CBOR](cbor/) · [MessagePack](msgpack/) · [FlexBuffers](flexbuffers/) · [TOML](toml/) · [YAML](yaml/)
 

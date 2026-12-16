@@ -86,6 +86,10 @@ if(NOT HOSQ_BENCH_READ_DIR OR HOSQ_BENCH_READ_DIR STREQUAL "${CMAKE_CURRENT_SOUR
   add_custom_target(bench_inputs DEPENDS "${stamp}" ${fixtures})
 endif()
 
+if(NOT APPLE)
+  find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+endif()
+
 add_custom_target(suite)
 function(add_hosq_format_bench format)
   set(target "hosq_bench_${format}")
@@ -98,6 +102,10 @@ function(add_hosq_format_bench format)
   target_compile_options(${target}_dependencies INTERFACE -O3 -DNDEBUG)
   target_compile_definitions(${target}_dependencies INTERFACE HOSQ_BENCH_READ_DIR="${HOSQ_BENCH_READ_DIR}")
   target_link_libraries(${target}_dependencies INTERFACE benchmark::benchmark bench_glaze bench_nlohmann ${ARGN})
+
+  if(NOT APPLE)
+    target_link_libraries(${target}_dependencies INTERFACE OpenSSL::Crypto)
+  endif()
 
   set(mains "")
   set(declarations "")

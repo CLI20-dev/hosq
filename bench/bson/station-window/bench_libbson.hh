@@ -1,23 +1,78 @@
 #pragma once
 
-#include "verify/libbson.hh"
-#include "workloads/run.hh"
-#include "write/bson/libbson.hh"
+#include <bson/bson.h>
+
+#include <cstdint>
+#include <cstdlib>
+#include <nlohmann/json.hpp>
+#include <string_view>
+#include <utility>
+
+#include "consume.hh"
 
 namespace hosq_bench::bson_cases::station_window {
 
-using namespace hosq_bench::workloads;
+// libbson 1.30.3 checks keys in bson_validate(), but accepts malformed
+// UTF-8 in nested string values. Visit the benchmark's string values too.
+inline auto valid_values(bson_iter_t& it) -> bool {
+  while (bson_iter_next(&it)) {
+    if (BSON_ITER_HOLDS_UTF8(&it)) {
+      std::uint32_t size{};
+      const char* text = bson_iter_utf8(&it, &size);
+      if (!bson_utf8_validate(text, size, true)) return false;
+    } else if (BSON_ITER_HOLDS_DOCUMENT(&it) || BSON_ITER_HOLDS_ARRAY(&it)) {
+      bson_iter_t child;
+      if (!bson_iter_recurse(&it, &child) || !valid_values(child)) return false;
+    }
+  }
+  return true;
+}
 
-struct NativeBson : bson_bench::LibbsonReader {
-  using Writer = bson_bench::LibbsonWriter;
+// libbson keeps pointers into both the input and this handle.
+struct BsonView {
+  bson_t document;
 
-  static auto make_buffer() { return Writer::make_buffer(); }
-
-  static auto bytes(const bson_bench::LibbsonBuffer& out) {
-    return Writer::bytes(out);
+  explicit BsonView(std::string_view wire, bool check_values = false) {
+    if (!bson_init_static(&document, reinterpret_cast<const std::uint8_t*>(wire.data()),
+                          wire.size()) ||
+        !bson_validate(&document, BSON_VALIDATE_NONE, nullptr))
+      std::abort();
+    if (check_values) {
+      bson_iter_t it;
+      if (!bson_iter_init(&it, &document) || !valid_values(it)) std::abort();
+    }
   }
 
-  static auto semantic(const bson_bench::BsonView& doc) {
+  BsonView(const BsonView&) = delete;
+  auto operator=(const BsonView&) -> BsonView& = delete;
+
+  ~BsonView() { bson_destroy(&document); }
+};
+
+struct NativeBson {
+  static void read_target(auto& state, std::string_view wire) {
+    for (auto _ : state) {
+      auto result = BsonView(wire);
+      consume(state, result);
+    }
+  }
+
+  struct Buffer {
+    bson_t document;
+
+    Buffer() { bson_init(&document); }
+
+    Buffer(const Buffer&) = delete;
+    auto operator=(const Buffer&) -> Buffer& = delete;
+
+    ~Buffer() { bson_destroy(&document); }
+
+    operator std::string_view() const {
+      return {reinterpret_cast<const char*>(bson_get_data(&document)), document.len};
+    }
+  };
+
+  static auto to_json(const BsonView& doc) {
     const auto* data = bson_get_data(&doc.document);
     return nlohmann::json::from_bson(data, data + doc.document.len);
   }
@@ -35,27 +90,35 @@ struct NativeBson : bson_bench::LibbsonReader {
                     : bson_append_document_begin(&out, key, len, &child)))
           std::abort();
         append(nested, child);
-        if (!(array ? bson_append_array_end(&out, &child)
-                    : bson_append_document_end(&out, &child)))
+        if (!(array ? bson_append_array_end(&out, &child) : bson_append_document_end(&out, &child)))
           std::abort();
       } else if (!bson_append_iter(&out, key, len, &iter))
         std::abort();
     }
   }
 
-  static void write_target(const bson_bench::BsonView& doc,
-                           bson_bench::LibbsonBuffer& out) {
-    bson_iter_t iter;
-    if (!bson_iter_init(&iter, &doc.document)) std::abort();
-    append(iter, out.doc());
+  static void write_target(auto& state, const BsonView& doc) {
+    for (auto _ : state) {
+      Buffer out{};
+      bson_iter_t iter;
+      if (!bson_iter_init(&iter, &doc.document)) std::abort();
+      append(iter, out.document);
+      consume(state, std::string_view(out));
+    }
   }
+
+  // Prepare a model outside the timed loops.
+  static auto read_model(std::string_view wire) -> BsonView { return BsonView(wire); }
 };
 
 // BSON_VALIDATE_NONE still checks keys. Include string values for the DOM
 // comparison, while allowing embedded NULs in length-prefixed UTF-8 values.
 struct Utf8Bson : NativeBson {
-  static auto read_target(std::string_view wire) -> bson_bench::BsonView {
-    return bson_bench::BsonView(wire, true);
+  static void read_target(auto& state, std::string_view wire) {
+    for (auto _ : state) {
+      auto result = BsonView(wire, true);
+      consume(state, result);
+    }
   }
 };
 

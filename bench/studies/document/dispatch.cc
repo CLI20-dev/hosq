@@ -22,8 +22,7 @@
 namespace {
 
 using hosq::Document;
-constexpr std::array values = {"42",   "-92",  "1024",      "1.25",
-                               "true", "null", "\"alpha\"", "\"beta\""};
+constexpr std::array values = {"42", "-92", "1024", "1.25", "true", "null", "\"alpha\"", "\"beta\""};
 constexpr int rows = 1024;
 constexpr int iterations = 32;
 using Order = std::array<std::size_t, values.size()>;
@@ -59,9 +58,7 @@ void measure(std::string_view format, const std::array<Document<>, 4>& source) {
   std::array<Document<>, 4> docs;
   std::array<unsigned, 4> order = {0, 1, 2, 3};
   for (auto i : order) {
-    if (hosq::dump<W>(*source[i], wire[i]) ||
-        wire[i].size() != wire.front().size())
-      std::abort();
+    if (hosq::dump<W>(*source[i], wire[i]) || wire[i].size() != wire.front().size()) std::abort();
     docs[i].assign(wire[i]);
     if (hosq::parse<R>(docs[i])) std::abort();
     std::string output;
@@ -80,12 +77,12 @@ void measure(std::string_view format, const std::array<Document<>, 4>& source) {
         const auto* volatile keep = &*doc;
         (void)keep;
       }
-      const double us = std::chrono::duration<double, std::micro>(
-                            std::chrono::steady_clock::now() - start)
-                            .count() /
-                        iterations;
-      std::cout << format << ',' << round << ',' << (i & 1U) << ',' << (i >> 1)
-                << ',' << wire[i].size() << ',' << us << '\n';
+      const double us =
+          std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start)
+              .count() /
+          iterations;
+      std::cout << format << ',' << round << ',' << (i & 1U) << ',' << (i >> 1) << ','
+                << wire[i].size() << ',' << us << '\n';
     }
   }
 }

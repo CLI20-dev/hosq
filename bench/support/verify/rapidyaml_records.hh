@@ -10,11 +10,7 @@
 
 namespace hosq_bench::yaml_bench {
 
-struct RapidYamlReader {
-  static auto read_target(std::string_view wire) -> ryml::Tree {
-    return ryml::parse_in_arena(ryml::csubstr(wire.data(), wire.size()));
-  }
-
+struct RecordCheck {
   static auto records(const ryml::Tree& tree) -> PlainDoc {
     const auto arr = tree.crootref()["records"];
     PlainDoc doc;

@@ -15,8 +15,7 @@ struct Schema_parent_table_0_1 {
 struct Schema {
   hosq::Optional<
       "parent-table",
-      Elem<scan::object | decode::to<Schema_parent_table_0_1> | store::assign,
-           encode::value>>
+      Elem<scan::object | decode::to<Schema_parent_table_0_1> | store::assign, encode::value>>
       parent_table_0;
 };
 

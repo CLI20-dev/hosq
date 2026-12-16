@@ -15,10 +15,8 @@
 #include "projection.hh"
 #include "projection_input.hh"
 
-static_assert(YYJSON_VERSION_MAJOR == 0 && YYJSON_VERSION_MINOR == 12 &&
-              YYJSON_VERSION_PATCH == 0);
-static_assert(glz::version.major == 9 && glz::version.minor == 1 &&
-              glz::version.patch == 0);
+static_assert(YYJSON_VERSION_MAJOR == 0 && YYJSON_VERSION_MINOR == 12 && YYJSON_VERSION_PATCH == 0);
+static_assert(glz::version.major == 9 && glz::version.minor == 1 && glz::version.patch == 0);
 
 namespace all_fields {
 
@@ -43,9 +41,8 @@ struct GlazeRecord {
 template <>
 struct glz::meta<all_fields::GlazePayload> {
   using T = all_fields::GlazePayload;
-  static constexpr auto value =
-      object("name", &T::name, "count", &T::count, "ratio", &T::ratio, "ok",
-             &T::ok, "none", &T::none, "values", &T::values);
+  static constexpr auto value = object("name", &T::name, "count", &T::count, "ratio", &T::ratio,
+                                       "ok", &T::ok, "none", &T::none, "values", &T::values);
 };
 
 template <>
@@ -58,8 +55,7 @@ namespace all_fields {
 
 auto run_glaze() -> std::array<std::uint64_t, 4> {
   std::vector<GlazeRecord> rows;
-  constexpr auto options =
-      glz::opts{.error_on_unknown_keys = true, .partial_read = false};
+  constexpr auto options = glz::opts{.error_on_unknown_keys = true, .partial_read = false};
   const auto error = glz::read<options>(rows, input);
   if (error || error.count != input.size()) std::abort();
 
@@ -95,9 +91,8 @@ auto run_yyjson() -> std::array<std::uint64_t, 4> {
     yyjson_val* ok = yyjson_obj_get(payload, "ok");
     yyjson_val* none = yyjson_obj_get(payload, "none");
     yyjson_val* values = yyjson_obj_get(payload, "values");
-    if (!yyjson_is_uint(id) || !yyjson_is_obj(payload) ||
-        yyjson_obj_size(payload) != 6 || !yyjson_is_str(name) ||
-        !yyjson_is_uint(number) || !yyjson_is_real(ratio) ||
+    if (!yyjson_is_uint(id) || !yyjson_is_obj(payload) || yyjson_obj_size(payload) != 6 ||
+        !yyjson_is_str(name) || !yyjson_is_uint(number) || !yyjson_is_real(ratio) ||
         !yyjson_is_bool(ok) || !yyjson_is_null(none) || !yyjson_is_arr(values) ||
         yyjson_arr_size(values) != 4)
       std::abort();

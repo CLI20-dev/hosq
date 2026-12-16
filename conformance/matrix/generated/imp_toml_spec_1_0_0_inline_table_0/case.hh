@@ -22,25 +22,20 @@ struct Schema_animal_2_3_type_0_4 {
 };
 
 struct Schema_animal_2_3 {
-  hosq::Optional<
-      "type",
-      Elem<scan::object | decode::to<Schema_animal_2_3_type_0_4> | store::assign,
-           encode::value>>
+  hosq::Optional<"type", Elem<scan::object | decode::to<Schema_animal_2_3_type_0_4> | store::assign,
+                              encode::value>>
       type_0;
 };
 
 struct Schema {
   hosq::Optional<"name",
-                 Elem<scan::object | decode::to<Schema_name_0_1> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_name_0_1> | store::assign, encode::value>>
       name_0;
-  hosq::Optional<
-      "point", Elem<scan::object | decode::to<Schema_point_1_2> | store::assign,
-                    encode::value>>
+  hosq::Optional<"point",
+                 Elem<scan::object | decode::to<Schema_point_1_2> | store::assign, encode::value>>
       point_1;
-  hosq::Optional<"animal", Elem<scan::object | decode::to<Schema_animal_2_3> |
-                                    store::assign,
-                                encode::value>>
+  hosq::Optional<"animal",
+                 Elem<scan::object | decode::to<Schema_animal_2_3> | store::assign, encode::value>>
       animal_2;
 };
 

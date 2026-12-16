@@ -17,8 +17,7 @@ struct Schema {
   hosq::Optional<"raw", t::Bytes> raw_1;
   hosq::Optional<"deleted_at", t::Null> deleted_at_2;
   hosq::Optional<"meta",
-                 Elem<scan::object | decode::to<Schema_meta_3_1> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_meta_3_1> | store::assign, encode::value>>
       meta_3;
 };
 

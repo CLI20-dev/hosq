@@ -53,10 +53,9 @@ def compare_json_inputs(args):
                 raise ValueError(f"{path}: unexpected JSON input control sample counts")
 
 
-def labels_for(case, mode):
+def labels_for(mode):
     if mode == "read-fresh":
-        typed = ("yyjson-typed",) if case in ("natural-earth", "geonames") else ()
-        return (*LABELS, "simdjson-copy", *typed, "hosq-trusted", "hosq-dom-trusted", "libbson-utf8")
+        return (*LABELS, "simdjson-copy", "hosq-trusted", "hosq-dom-trusted", "libbson-utf8")
     return (*LABELS, "hosq-write-trusted", "hosq-dom-write-trusted")
 
 
@@ -65,9 +64,7 @@ def supported(fmt, label):
         return True
     if label == "libbson-utf8":
         return fmt == "bson"
-    if label == "simdjson-copy":
-        return fmt == "json"
-    if label in ("yyjson", "yyjson-typed"):
+    if label in ("simdjson-copy", "yyjson"):
         return fmt == "json"
     if fmt == "flexbuffers":
         return label not in ("glaze", "glaze-generic")
@@ -109,7 +106,7 @@ def collect(args, cases):
                 counts[case, mode, label] += 1
             expected = {(case, mode, label): args.repetitions for case in cases[fmt]
                         for mode in ("read-fresh", "write-fresh")
-                        for label in labels_for(case, mode) if supported(fmt, label)}
+                        for label in labels_for(mode) if supported(fmt, label)}
             if counts != expected:
                 raise ValueError(f"{fmt}, seed={seed}: unexpected benchmark sample counts")
     return samples
@@ -123,7 +120,7 @@ def summarize(args, cases, samples):
     rows = []
     for case in sorted(set().union(*cases.values())):
         for mode in ("read-fresh", "write-fresh"):
-            labels = labels_for(case, mode)
+            labels = labels_for(mode)
             formats = [(fmt, ref) for fmt, ref in REFERENCES.items() if case in cases[fmt]]
             fig, grid = plt.subplots(len(formats), 1, figsize=(9, 3 if len(formats) == 1 else 10),
                                      layout="constrained", squeeze=False)

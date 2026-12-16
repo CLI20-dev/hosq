@@ -1,30 +1,59 @@
 #pragma once
 
-#include <type_traits>  // msgpack-cxx 7 uses std::remove_volatile in its public headers.
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
 
-#include "verify/msgpack_cxx.hh"
-#include "workloads/run.hh"
+// msgpack-cxx 7 expects <type_traits> to be included first.
+#include <msgpack.hpp>
+
+#include "consume.hh"
 
 namespace hosq_bench::msgpack_cases::station_window {
 
-using namespace hosq_bench::workloads;
-
-struct NativeMsgpack : msgpack_bench::MsgpackCxxReader {
-  static auto make_buffer() -> msgpack::sbuffer { return msgpack::sbuffer(0); }
-
-  static auto bytes(const msgpack::sbuffer& out) -> std::string_view {
-    return {out.data(), out.size()};
+struct NativeMsgpack {
+  static void read_target(auto& state, std::string_view wire) {
+    for (auto _ : state) {
+      std::size_t consumed = 0;
+      auto doc = msgpack::unpack(wire.data(), wire.size(), consumed);
+      if (consumed != wire.size()) std::abort();
+      consume(state, doc);
+    }
   }
 
-  static void write_target(const msgpack::object_handle& doc,
-                           msgpack::sbuffer& out) {
-    msgpack::pack(out, doc.get());
+  struct Buffer {
+    msgpack::sbuffer storage{0};
+
+    operator std::string_view() const { return {storage.data(), storage.size()}; }
+  };
+
+  static void write_target(auto& state, const msgpack::object_handle& doc) {
+    for (auto _ : state) {
+      Buffer out{};
+      msgpack::pack(out.storage, doc.get());
+      consume(state, std::string_view(out));
+    }
   }
 
-  static auto semantic(const msgpack::object_handle& doc) {
-    auto out = make_buffer();
-    write_target(doc, out);
-    return nlohmann::json::from_msgpack(bytes(out));
+  static auto to_json(const msgpack::object_handle& doc) {
+    nlohmann::json result;
+    std::array once{[&](std::string_view output) { result = nlohmann::json::from_msgpack(output); }};
+    write_target(once, doc);
+    return result;
+  }
+
+  // Prepare a model outside the timed loops.
+  static auto read_model(std::string_view wire) -> msgpack::object_handle {
+    std::size_t consumed = 0;
+    auto doc = msgpack::unpack(wire.data(), wire.size(), consumed);
+    if (consumed != wire.size()) std::abort();
+    return doc;
   }
 };
 

@@ -18,14 +18,11 @@ struct Schema_site_2_2 {
 
 struct Schema {
   hosq::Optional<"name", t::String> name_0;
-  hosq::Optional<
-      "physical",
-      Elem<scan::object | decode::to<Schema_physical_1_1> | store::assign,
-           encode::value>>
+  hosq::Optional<"physical",
+                 Elem<scan::object | decode::to<Schema_physical_1_1> | store::assign, encode::value>>
       physical_1;
   hosq::Optional<"site",
-                 Elem<scan::object | decode::to<Schema_site_2_2> | store::assign,
-                      encode::value>>
+                 Elem<scan::object | decode::to<Schema_site_2_2> | store::assign, encode::value>>
       site_2;
 };
 

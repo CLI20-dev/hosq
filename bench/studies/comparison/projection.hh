@@ -20,15 +20,13 @@ using HosqId = hosq::types::Uint64;
 
 struct HosqRecord {
   hosq::Entry<hosq::Key<"id">, HosqId> id;
-  hosq::Entry<
-      hosq::Key<"payload">,
-      hosq::Elem<hosq::scan::object | hosq::decode::skip, hosq::noop_encoder>>
+  hosq::Entry<hosq::Key<"payload">,
+              hosq::Elem<hosq::scan::object | hosq::decode::skip, hosq::noop_encoder>>
       payload;
 };
 
 using HosqRoot = hosq::types::Array<hosq::Elem<
-    hosq::scan::object | hosq::decode::to<HosqRecord> | hosq::store::assign,
-    hosq::noop_encoder>>;
+    hosq::scan::object | hosq::decode::to<HosqRecord> | hosq::store::assign, hosq::noop_encoder>>;
 
 inline auto project(std::string_view input) -> std::uint64_t {
   hosq::Document<HosqRoot> root;
@@ -53,19 +51,16 @@ struct HosqPayload {
   hosq::Entry<hosq::Key<"count">, hosq::types::Uint64> count;
   hosq::Entry<hosq::Key<"ratio">, hosq::types::Float64> ratio;
   hosq::Entry<hosq::Key<"ok">, HosqBool> ok;
-  hosq::Entry<
-      hosq::Key<"none">,
-      hosq::Elem<hosq::scan::scalar | hosq::decode::skip, hosq::noop_encoder>>
+  hosq::Entry<hosq::Key<"none">,
+              hosq::Elem<hosq::scan::scalar | hosq::decode::skip, hosq::noop_encoder>>
       none;
-  hosq::Entry<
-      hosq::Key<"values">,
-      hosq::Elem<hosq::scan::array | hosq::decode::skip, hosq::noop_encoder>>
+  hosq::Entry<hosq::Key<"values">,
+              hosq::Elem<hosq::scan::array | hosq::decode::skip, hosq::noop_encoder>>
       values;
 };
 
 using HosqPayloadValue =
-    hosq::Elem<hosq::scan::object | hosq::decode::to<HosqPayload> |
-                   hosq::store::assign,
+    hosq::Elem<hosq::scan::object | hosq::decode::to<HosqPayload> | hosq::store::assign,
                hosq::noop_encoder>;
 
 struct HosqRecord {
@@ -74,8 +69,7 @@ struct HosqRecord {
 };
 
 using HosqRoot = hosq::types::Array<hosq::Elem<
-    hosq::scan::object | hosq::decode::to<HosqRecord> | hosq::store::assign,
-    hosq::noop_encoder>>;
+    hosq::scan::object | hosq::decode::to<HosqRecord> | hosq::store::assign, hosq::noop_encoder>>;
 
 inline auto project(std::string_view input) -> std::array<std::uint64_t, 4> {
   hosq::Document<HosqRoot> root;
@@ -113,8 +107,7 @@ struct HosqPayload {
 };
 
 using HosqPayloadValue =
-    hosq::Elem<hosq::scan::object | hosq::decode::to<HosqPayload> |
-                   hosq::store::assign,
+    hosq::Elem<hosq::scan::object | hosq::decode::to<HosqPayload> | hosq::store::assign,
                hosq::noop_encoder>;
 
 struct HosqRecord {
@@ -123,8 +116,7 @@ struct HosqRecord {
 };
 
 using HosqRoot = hosq::types::Array<hosq::Elem<
-    hosq::scan::object | hosq::decode::to<HosqRecord> | hosq::store::assign,
-    hosq::noop_encoder>>;
+    hosq::scan::object | hosq::decode::to<HosqRecord> | hosq::store::assign, hosq::noop_encoder>>;
 
 inline auto project(std::string_view input) -> std::array<std::uint64_t, 4> {
   hosq::Document<HosqRoot> root;

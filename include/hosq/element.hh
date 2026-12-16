@@ -25,9 +25,9 @@ namespace hosq {
 namespace detail {
 
 template <auto Decoder>
-using elem_storage_t = pipeline_storage_t<pipeline_analysis_t<
-    PipelineVerificationMode::at_most_one_storage, PipelineDecodeAnalysisContext,
-    void, std::remove_cvref_t<decltype(Decoder)>>>;
+using elem_storage_t = pipeline_storage_t<
+    pipeline_analysis_t<PipelineVerificationMode::at_most_one_storage, PipelineDecodeAnalysisContext,
+                        void, std::remove_cvref_t<decltype(Decoder)>>>;
 
 template <class T, class Pipeline>
 struct ElemStorage {
@@ -52,10 +52,8 @@ HOSQ_ALWAYS_INLINE auto invoke_stored_encoder(const T& input, Context& ctx);
 
 template <auto Decoder, auto Encoder>
 struct Elem {
-  static_assert(detail::PipelineObject<decltype(Decoder)>,
-                "Decoder must be a hosq::Pipeline");
-  static_assert(detail::PipelineObject<decltype(Encoder)>,
-                "Encoder must be a hosq::Pipeline");
+  static_assert(detail::PipelineObject<decltype(Decoder)>, "Decoder must be a hosq::Pipeline");
+  static_assert(detail::PipelineObject<decltype(Encoder)>, "Encoder must be a hosq::Pipeline");
 };
 
 /**
@@ -70,40 +68,34 @@ struct Elem {
  *   can run with a `const Context&`.
  */
 template <auto Decoder, auto Encoder>
-  requires detail::PipelineObject<decltype(Decoder)> &&
-           detail::PipelineObject<decltype(Encoder)>
+  requires detail::PipelineObject<decltype(Decoder)> && detail::PipelineObject<decltype(Encoder)>
 struct Elem<Decoder, Encoder>
-    : detail::ElemStorage<detail::elem_storage_t<Decoder>,
-                          std::remove_cvref_t<decltype(Decoder)>> {
+    : detail::ElemStorage<detail::elem_storage_t<Decoder>, std::remove_cvref_t<decltype(Decoder)>> {
   using decoder_type = std::remove_cvref_t<decltype(Decoder)>;
   using encoder_type = std::remove_cvref_t<decltype(Encoder)>;
 
-  using decoder_info = detail::pipeline_analysis_t<
-      detail::PipelineVerificationMode::at_most_one_storage,
-      detail::PipelineDecodeAnalysisContext, void, decoder_type>;
+  using decoder_info =
+      detail::pipeline_analysis_t<detail::PipelineVerificationMode::at_most_one_storage,
+                                  detail::PipelineDecodeAnalysisContext, void, decoder_type>;
 
   using storage_type = detail::elem_storage_t<Decoder>;
   using decoder_terminal = detail::pipeline_terminal_t<decoder_info>;
 
-  static_assert(
-      !(std::same_as<decoder_terminal, void> &&
-        std::same_as<storage_type, detail::NoStorage>),
-      "Decoder pipeline with void terminal must declare a storage_type<Input>; "
-      "a no-storage decoder pipeline must have MatchResult terminal");
+  static_assert(!(std::same_as<decoder_terminal, void> &&
+                  std::same_as<storage_type, detail::NoStorage>),
+                "Decoder pipeline with void terminal must declare a storage_type<Input>; "
+                "a no-storage decoder pipeline must have MatchResult terminal");
 
   using encoder_info =
       detail::pipeline_analysis_t<detail::PipelineVerificationMode::no_storage,
-                                  detail::PipelineEncodeAnalysisContext,
-                                  storage_type, encoder_type>;
+                                  detail::PipelineEncodeAnalysisContext, storage_type, encoder_type>;
   using encoder_terminal = detail::pipeline_terminal_t<encoder_info>;
 
   static_assert(std::same_as<encoder_terminal, void>,
                 "Encoder pipeline must have a void terminal type");
 
-  static_assert(
-      std::same_as<decoder_terminal, void> ||
-          detail::MatchResultT<decoder_terminal>,
-      "Decoder pipeline must have a terminal type of void or MatchResult");
+  static_assert(std::same_as<decoder_terminal, void> || detail::MatchResultT<decoder_terminal>,
+                "Decoder pipeline must have a terminal type of void or MatchResult");
 
   /// True when the decoder pipeline can be invoked with `const Context&`.
   template <class Context>
@@ -113,8 +105,7 @@ struct Elem<Decoder, Encoder>
   /// True when the encoder pipeline can be invoked with `const Context&`.
   template <class Context>
   static constexpr bool encoder_const_invokable =
-      encoder_type::template callable_with_const_context<Context,
-                                                         storage_type>();
+      encoder_type::template callable_with_const_context<Context, storage_type>();
 
   Elem() = default;
 
@@ -140,17 +131,14 @@ struct Elem<Decoder, Encoder>
   HOSQ_ALWAYS_INLINE auto decode(DecodeContext<storage_type, R, Phase>& ctx) {
     using context_type = DecodeContext<storage_type, R, Phase>;
     static constexpr bool use_const = decoder_const_invokable<context_type>;
-    using active_context =
-        std::conditional_t<use_const, const context_type, context_type>;
-    using actual_decoder_info = detail::pipeline_analysis_t<
-        detail::PipelineVerificationMode::at_most_one_storage, active_context,
-        void, decoder_type>;
+    using active_context = std::conditional_t<use_const, const context_type, context_type>;
+    using actual_decoder_info =
+        detail::pipeline_analysis_t<detail::PipelineVerificationMode::at_most_one_storage,
+                                    active_context, void, decoder_type>;
 
-    using actual_decoder_terminal =
-        detail::pipeline_terminal_t<actual_decoder_info>;
+    using actual_decoder_terminal = detail::pipeline_terminal_t<actual_decoder_info>;
     static_assert(
-        std::same_as<actual_decoder_terminal, void> ||
-            detail::MatchResultT<actual_decoder_terminal>,
+        std::same_as<actual_decoder_terminal, void> || detail::MatchResultT<actual_decoder_terminal>,
         "Decoder pipeline must have a terminal type of void or MatchResult "
         "for this Reader/Context");
     if constexpr (use_const) {
@@ -163,8 +151,7 @@ struct Elem<Decoder, Encoder>
 
   template <ReaderConcept R, TryPhase Phase>
     requires(decoder_const_invokable<DecodeContext<storage_type, R, Phase>>)
-  HOSQ_ALWAYS_INLINE auto decode(
-      const DecodeContext<storage_type, R, Phase>& ctx) {
+  HOSQ_ALWAYS_INLINE auto decode(const DecodeContext<storage_type, R, Phase>& ctx) {
     using Terminal = typename decoder_type::template final_output_type<
         void, const DecodeContext<storage_type, R, Phase>>;
     static_assert(std::same_as<Terminal, void> || detail::MatchResultT<Terminal>,
@@ -175,16 +162,13 @@ struct Elem<Decoder, Encoder>
   template <WriterConcept W>
     requires(!encoder_const_invokable<EncodeContext<storage_type, W>>)
   HOSQ_ALWAYS_INLINE auto encode(EncodeContext<storage_type, W>& ctx) const {
-    return detail::invoke_stored_encoder<encoder_type, decoder_type>(storage(),
-                                                                     ctx);
+    return detail::invoke_stored_encoder<encoder_type, decoder_type>(storage(), ctx);
   }
 
   template <WriterConcept W>
     requires(encoder_const_invokable<EncodeContext<storage_type, W>>)
-  HOSQ_ALWAYS_INLINE auto encode(
-      const EncodeContext<storage_type, W>& ctx) const {
-    return detail::invoke_stored_encoder<encoder_type, decoder_type>(storage(),
-                                                                     ctx);
+  HOSQ_ALWAYS_INLINE auto encode(const EncodeContext<storage_type, W>& ctx) const {
+    return detail::invoke_stored_encoder<encoder_type, decoder_type>(storage(), ctx);
   }
 };
 
@@ -213,16 +197,14 @@ constexpr auto as_tuple(const T&) = delete;
 namespace hosq::detail {
 
 template <class Replacement>
-concept BuiltinEncoder =
-    std::same_as<typename Replacement::default_pipeline, Replacement>;
+concept BuiltinEncoder = std::same_as<typename Replacement::default_pipeline, Replacement>;
 
 template <class Pipe>
 inline constexpr bool standard_encoder = false;
 
 template <auto Step>
 inline constexpr bool standard_encoder<Pipeline<Step>> =
-    IsReadOnlySemanticEncodeStep<std::remove_cv_t<decltype(Step)>>::value ||
-    requires {
+    IsReadOnlySemanticEncodeStep<std::remove_cv_t<decltype(Step)>>::value || requires {
       requires std::same_as<typename decltype(Step)::variant_encoder,
                             std::remove_cv_t<decltype(Step)>>;
     };
@@ -253,8 +235,7 @@ template <class Pipeline, class Decoder, class T, class Context>
 HOSQ_ALWAYS_INLINE auto invoke_stored_encoder(const T& input, Context& ctx) {
   using W = std::remove_cvref_t<decltype(ctx.writer())>;
   using Replacement = ext::EncodePipeline<W, Pipeline>;
-  if constexpr (IdentityInput<T> &&
-                (use_fast_paths || !BuiltinEncoder<Replacement>) &&
+  if constexpr (IdentityInput<T> && (use_fast_paths || !BuiltinEncoder<Replacement>) &&
                 requires { Replacement::encode(input, ctx.writer()); })
     return Replacement::encode(input, ctx.writer());
   else if constexpr (IdentityInput<T> && standard_decoder<Decoder>)
@@ -280,8 +261,7 @@ auto invoke_required_decode(Element& element, Context& ctx) -> ErrorState {
 namespace hosq {
 
 template <auto Decoder, auto Encoder>
-  requires detail::PipelineObject<decltype(Decoder)> &&
-           detail::PipelineObject<decltype(Encoder)>
+  requires detail::PipelineObject<decltype(Decoder)> && detail::PipelineObject<decltype(Encoder)>
 inline auto Elem<Decoder, Encoder>::value() const -> const storage_type& {
   static_assert(!std::same_as<storage_type, detail::NoStorage>,
                 "Elem without storage cannot be dereferenced");
@@ -289,8 +269,7 @@ inline auto Elem<Decoder, Encoder>::value() const -> const storage_type& {
 }
 
 template <auto Decoder, auto Encoder>
-  requires detail::PipelineObject<decltype(Decoder)> &&
-           detail::PipelineObject<decltype(Encoder)>
+  requires detail::PipelineObject<decltype(Decoder)> && detail::PipelineObject<decltype(Encoder)>
 inline auto Elem<Decoder, Encoder>::value() -> storage_type& {
   static_assert(!std::same_as<storage_type, detail::NoStorage>,
                 "Elem without storage cannot be dereferenced");
@@ -298,8 +277,7 @@ inline auto Elem<Decoder, Encoder>::value() -> storage_type& {
 }
 
 template <auto Decoder, auto Encoder>
-  requires detail::PipelineObject<decltype(Decoder)> &&
-           detail::PipelineObject<decltype(Encoder)>
+  requires detail::PipelineObject<decltype(Decoder)> && detail::PipelineObject<decltype(Encoder)>
 inline auto Elem<Decoder, Encoder>::operator*() -> storage_type& {
   static_assert(!std::same_as<storage_type, detail::NoStorage>,
                 "Elem without storage cannot be dereferenced");
@@ -307,8 +285,7 @@ inline auto Elem<Decoder, Encoder>::operator*() -> storage_type& {
 }
 
 template <auto Decoder, auto Encoder>
-  requires detail::PipelineObject<decltype(Decoder)> &&
-           detail::PipelineObject<decltype(Encoder)>
+  requires detail::PipelineObject<decltype(Decoder)> && detail::PipelineObject<decltype(Encoder)>
 inline auto Elem<Decoder, Encoder>::operator*() const -> const storage_type& {
   static_assert(!std::same_as<storage_type, detail::NoStorage>,
                 "Elem without storage cannot be dereferenced");
@@ -327,25 +304,21 @@ template <auto Decoder, auto Encoder>
 template <auto Decoder, auto Encoder>
   requires detail::PipelineObject<decltype(Decoder)> &&
            detail::PipelineObject<decltype(Encoder)>
-           inline auto Elem<Decoder, Encoder>::operator->() const
-           -> const storage_type* {
+           inline auto Elem<Decoder, Encoder>::operator->() const -> const storage_type* {
   static_assert(!std::same_as<storage_type, detail::NoStorage>,
                 "Elem without storage cannot be dereferenced");
   return &storage();
 }
 
 template <auto Decoder, auto Encoder>
-  requires detail::PipelineObject<decltype(Decoder)> &&
-           detail::PipelineObject<decltype(Encoder)>
+  requires detail::PipelineObject<decltype(Decoder)> && detail::PipelineObject<decltype(Encoder)>
 inline auto Elem<Decoder, Encoder>::storage() noexcept -> storage_type& {
   return this->stored();
 }
 
 template <auto Decoder, auto Encoder>
-  requires detail::PipelineObject<decltype(Decoder)> &&
-           detail::PipelineObject<decltype(Encoder)>
-inline auto Elem<Decoder, Encoder>::storage() const noexcept
-    -> const storage_type& {
+  requires detail::PipelineObject<decltype(Decoder)> && detail::PipelineObject<decltype(Encoder)>
+inline auto Elem<Decoder, Encoder>::storage() const noexcept -> const storage_type& {
   return this->stored();
 }
 

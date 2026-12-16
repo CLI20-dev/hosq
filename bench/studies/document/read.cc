@@ -26,8 +26,8 @@ using namespace hosq;
 template <class R>
 void run(std::string fmt, const std::string& name, int round) {
   const char* root = std::getenv("HOSQ_BENCH_READ_DIR");
-  auto file = std::string(root ? root : "build/bench/read") + "/" + fmt + "/" +
-              name + "/input." + fmt;
+  auto file =
+      std::string(root ? root : "build/bench/read") + "/" + fmt + "/" + name + "/input." + fmt;
   std::ifstream f(file, std::ios::binary);
   if (!f) {
     std::cerr << file << " missing. See bench/README.md for input generation.\n";
@@ -59,12 +59,11 @@ void run(std::string fmt, const std::string& name, int round) {
       if (parse<R>(doc)) std::abort();
       asm volatile("" ::"r"(&*doc) : "memory");
     }
-    auto t = std::chrono::duration<double, std::micro>(
-                 std::chrono::steady_clock::now() - start)
-                 .count() /
-             n;
-    std::cout << round << "," << fmt << "," << name << "," << reuse << ","
-              << data.size() << "," << hash << "," << n << "," << t << "\n";
+    auto t =
+        std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() /
+        n;
+    std::cout << round << "," << fmt << "," << name << "," << reuse << "," << data.size() << ","
+              << hash << "," << n << "," << t << "\n";
   }
 }
 
@@ -74,10 +73,10 @@ int main(int argc, char** argv) {
   if (argc != 2) return 2;
   int r = std::stoi(argv[1]);
   std::mt19937 gen(r);
-  std::vector<std::string> names = {
-      "mixed-types",    "service-config", "translation-map", "long-unicode",
-      "station-window", "order-ledger",   "route-network",   "escaped-text",
-      "sparse-short",   "long-ascii",     "long-mixed64",    "long-escaped"};
+  std::vector<std::string> names = {"mixed-types",   "service-config", "translation-map",
+                                    "long-unicode",  "station-window", "order-ledger",
+                                    "route-network", "escaped-text",   "sparse-short",
+                                    "long-ascii",    "long-mixed64",   "long-escaped"};
   std::shuffle(names.begin(), names.end(), gen);
   for (auto& name : names) {
     run<hosq::cbor::Reader<>>("cbor", name, r);

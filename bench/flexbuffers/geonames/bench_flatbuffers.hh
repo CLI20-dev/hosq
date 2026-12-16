@@ -1,34 +1,54 @@
 #pragma once
 
-#include "verify/flatbuffers.hh"
-#include "workloads/run.hh"
-#include "write/flexbuffers/flatbuffers.hh"
+#include <flatbuffers/flexbuffers.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <nlohmann/json.hpp>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+#include "consume.hh"
 
 namespace hosq_bench::flexbuffers_cases::geonames {
 
-using namespace hosq_bench::workloads;
-
-struct NativeFlex : flexbuffers_bench::FlatBuffersReader {
-  using Writer = flexbuffers_bench::FlatBuffersWriter;
-
-  static auto make_buffer() { return Writer::make_buffer(); }
-
-  static auto bytes(const flexbuffers::Builder& out) {
-    return Writer::bytes(out);
+struct NativeFlex {
+  static void read_target(auto& state, std::string_view wire) {
+    for (auto _ : state) {
+      const auto* data = reinterpret_cast<const std::uint8_t*>(wire.data());
+      if (!flexbuffers::VerifyBuffer(data, wire.size())) {
+        std::cerr << "FlatBuffers FlexBuffers verification failed\n";
+        std::abort();
+      }
+      auto result = flexbuffers::GetRoot(data, wire.size());
+      consume(state, result);
+    }
   }
 
-  static auto semantic(flexbuffers::Reference value) -> nlohmann::json {
+  struct Buffer {
+    flexbuffers::Builder builder{0};
+
+    operator std::string_view() const {
+      const auto& buffer = builder.GetBuffer();
+      return {reinterpret_cast<const char*>(buffer.data()), buffer.size()};
+    }
+  };
+
+  static auto to_json(flexbuffers::Reference value) -> nlohmann::json {
     if (value.IsMap()) {
       auto result = nlohmann::json::object();
       auto map = value.AsMap();
       for (size_t i = 0; i < map.size(); ++i)
-        result[map.Keys()[i].AsKey()] = semantic(map.Values()[i]);
+        result[map.Keys()[i].AsKey()] = to_json(map.Values()[i]);
       return result;
     }
     if (value.IsVector()) {
       auto result = nlohmann::json::array();
       auto vec = value.AsVector();
-      for (size_t i = 0; i < vec.size(); ++i) result.push_back(semantic(vec[i]));
+      for (size_t i = 0; i < vec.size(); ++i) result.push_back(to_json(vec[i]));
       return result;
     }
     if (value.IsString()) return value.AsString().str();
@@ -67,10 +87,23 @@ struct NativeFlex : flexbuffers_bench::FlatBuffersReader {
       throw std::runtime_error("unexpected FlexBuffers value");
   }
 
-  static void write_target(flexbuffers::Reference root,
-                           flexbuffers::Builder& out) {
-    append(root, out);
-    out.Finish();
+  static void write_target(auto& state, flexbuffers::Reference root) {
+    for (auto _ : state) {
+      Buffer out{};
+      append(root, out.builder);
+      out.builder.Finish();
+      consume(state, std::string_view(out));
+    }
+  }
+
+  // Prepare a model outside the timed loops.
+  static auto read_model(std::string_view wire) -> flexbuffers::Reference {
+    const auto* data = reinterpret_cast<const std::uint8_t*>(wire.data());
+    if (!flexbuffers::VerifyBuffer(data, wire.size())) {
+      std::cerr << "FlatBuffers FlexBuffers verification failed\n";
+      std::abort();
+    }
+    return flexbuffers::GetRoot(data, wire.size());
   }
 };
 

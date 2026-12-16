@@ -14,9 +14,8 @@ struct Schema_black_0_1 {
 };
 
 struct Schema {
-  hosq::Optional<
-      "black", Elem<scan::object | decode::to<Schema_black_0_1> | store::assign,
-                    encode::value>>
+  hosq::Optional<"black",
+                 Elem<scan::object | decode::to<Schema_black_0_1> | store::assign, encode::value>>
       black_0;
 };
 

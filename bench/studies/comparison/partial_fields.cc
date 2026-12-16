@@ -15,10 +15,8 @@
 #include "projection.hh"
 #include "projection_input.hh"
 
-static_assert(YYJSON_VERSION_MAJOR == 0 && YYJSON_VERSION_MINOR == 12 &&
-              YYJSON_VERSION_PATCH == 0);
-static_assert(glz::version.major == 9 && glz::version.minor == 1 &&
-              glz::version.patch == 0);
+static_assert(YYJSON_VERSION_MAJOR == 0 && YYJSON_VERSION_MINOR == 12 && YYJSON_VERSION_PATCH == 0);
+static_assert(glz::version.major == 9 && glz::version.minor == 1 && glz::version.patch == 0);
 
 namespace partial_fields {
 
@@ -41,8 +39,8 @@ struct GlazeRecord {
 template <>
 struct glz::meta<partial_fields::GlazePayload> {
   using T = partial_fields::GlazePayload;
-  static constexpr auto value = object("name", &T::name, "count", &T::count,
-                                       "ratio", &T::ratio, "ok", &T::ok);
+  static constexpr auto value =
+      object("name", &T::name, "count", &T::count, "ratio", &T::ratio, "ok", &T::ok);
 };
 
 template <>
@@ -55,8 +53,7 @@ namespace partial_fields {
 
 auto run_glaze() -> std::array<std::uint64_t, 4> {
   std::vector<GlazeRecord> rows;
-  constexpr auto options =
-      glz::opts{.error_on_unknown_keys = false, .partial_read = false};
+  constexpr auto options = glz::opts{.error_on_unknown_keys = false, .partial_read = false};
   const auto error = glz::read<options>(rows, input);
   if (error || error.count != input.size()) std::abort();
 

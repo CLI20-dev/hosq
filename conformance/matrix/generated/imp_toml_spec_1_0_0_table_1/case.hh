@@ -18,13 +18,11 @@ struct Schema_table_2_1_2 {
 };
 
 struct Schema {
-  hosq::Optional<"table-1", Elem<scan::object | decode::to<Schema_table_1_0_1> |
-                                     store::assign,
-                                 encode::value>>
+  hosq::Optional<"table-1",
+                 Elem<scan::object | decode::to<Schema_table_1_0_1> | store::assign, encode::value>>
       table_1_0;
-  hosq::Optional<"table-2", Elem<scan::object | decode::to<Schema_table_2_1_2> |
-                                     store::assign,
-                                 encode::value>>
+  hosq::Optional<"table-2",
+                 Elem<scan::object | decode::to<Schema_table_2_1_2> | store::assign, encode::value>>
       table_2_1;
 };
 

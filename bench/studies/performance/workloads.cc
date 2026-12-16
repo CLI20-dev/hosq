@@ -29,8 +29,7 @@ std::uint64_t input_hash(std::string_view s) {
 
 template <class Project>
 void add_case(const char* name, const std::string& input, Project project) {
-  std::cout << name << " bytes=" << input.size()
-            << " fnv1a64=" << input_hash(input) << " checksum=";
+  std::cout << name << " bytes=" << input.size() << " fnv1a64=" << input_hash(input) << " checksum=";
   print_checksum(project(input));
   std::cout << "\n";
   benchmark::RegisterBenchmark(name, [&input, project](benchmark::State& state) {

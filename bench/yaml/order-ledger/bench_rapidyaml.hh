@@ -1,26 +1,38 @@
 #pragma once
 
+#include <nlohmann/json.hpp>
 #include <ryml.hpp>
 #include <ryml_std.hpp>
+#include <string>
+#include <string_view>
 
-#include "workloads/run.hh"
-#include "workloads/yaml_fixture.hh"
+#include "consume.hh"
 
 namespace hosq_bench::yaml_cases::order_ledger {
 
-using namespace hosq_bench::workloads;
-
-struct NativeYaml : StringBuffer {
-  static auto read_target(std::string_view bytes) {
-    return ryml::parse_in_arena(ryml::csubstr(bytes.data(), bytes.size()));
+struct NativeYaml {
+  static void read_target(auto& state, std::string_view wire) {
+    for (auto _ : state) {
+      auto result = ryml::parse_in_arena(ryml::csubstr(wire.data(), wire.size()));
+      consume(state, result);
+    }
   }
 
-  static auto semantic(const ryml::Tree& doc) {
+  static auto to_json(const ryml::Tree& doc) {
     return nlohmann::json::parse(ryml::emitrs_json<std::string>(doc));
   }
 
-  static void write_target(const ryml::Tree& doc, std::string& out) {
-    ryml::emitrs_yaml(doc, &out);
+  static void write_target(auto& state, const ryml::Tree& doc) {
+    for (auto _ : state) {
+      std::string out;
+      ryml::emitrs_yaml(doc, &out);
+      consume(state, std::string_view(out));
+    }
+  }
+
+  // Prepare a model outside the timed loops.
+  static auto read_model(std::string_view bytes) {
+    return ryml::parse_in_arena(ryml::csubstr(bytes.data(), bytes.size()));
   }
 };
 

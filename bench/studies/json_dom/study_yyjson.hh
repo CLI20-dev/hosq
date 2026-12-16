@@ -15,6 +15,8 @@ struct YyjsonCodec {
   struct Buffer {
     std::unique_ptr<char, decltype(&std::free)> data{nullptr, &std::free};
     std::size_t size = 0;
+
+    operator std::string_view() const { return {data.get(), size}; }
   };
 
   static auto read(std::string_view wire) -> Document {
@@ -23,15 +25,9 @@ struct YyjsonCodec {
     return doc;
   }
 
-  static auto make_buffer() -> Buffer { return {}; }
-
   static void write(const Document& doc, Buffer& out) {
     out.data.reset(yyjson_write(doc.get(), 0, &out.size));
     if (!out.data) std::abort();
-  }
-
-  static auto bytes(const Buffer& out) -> std::string_view {
-    return {out.data.get(), out.size};
   }
 };
 

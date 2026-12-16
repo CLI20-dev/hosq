@@ -2,11 +2,14 @@
 
 #include <yyjson.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdlib>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <string_view>
+
+#include "consume.hh"
 
 namespace hosq_bench::json_cases::route_network {
 
@@ -16,29 +19,39 @@ struct YyjsonCodec {
   struct Buffer {
     std::unique_ptr<char, decltype(&std::free)> data{nullptr, &std::free};
     std::size_t size = 0;
+
+    operator std::string_view() const { return {data.get(), size}; }
   };
 
-  static auto read_target(std::string_view wire) -> Document {
+  static void read_target(auto& state, std::string_view wire) {
+    for (auto _ : state) {
+      Document doc(yyjson_read(wire.data(), wire.size(), 0), &yyjson_doc_free);
+      if (!doc) std::abort();
+      consume(state, doc);
+    }
+  }
+
+  static void write_target(auto& state, const Document& doc) {
+    for (auto _ : state) {
+      Buffer out{};
+      out.data.reset(yyjson_write(doc.get(), 0, &out.size));
+      if (!out.data) std::abort();
+      consume(state, std::string_view(out));
+    }
+  }
+
+  static auto to_json(const Document& doc) {
+    nlohmann::json result;
+    std::array once{[&](std::string_view output) { result = nlohmann::json::parse(output); }};
+    write_target(once, doc);
+    return result;
+  }
+
+  // Prepare a model outside the timed loops.
+  static auto read_model(std::string_view wire) -> Document {
     Document doc(yyjson_read(wire.data(), wire.size(), 0), &yyjson_doc_free);
     if (!doc) std::abort();
     return doc;
-  }
-
-  static auto make_buffer() -> Buffer { return {}; }
-
-  static void write_target(const Document& doc, Buffer& out) {
-    out.data.reset(yyjson_write(doc.get(), 0, &out.size));
-    if (!out.data) std::abort();
-  }
-
-  static auto bytes(const Buffer& out) -> std::string_view {
-    return {out.data.get(), out.size};
-  }
-
-  static auto semantic(const Document& doc) {
-    auto out = make_buffer();
-    write_target(doc, out);
-    return nlohmann::json::parse(bytes(out));
   }
 };
 
