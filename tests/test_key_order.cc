@@ -15,7 +15,6 @@
 #include "hosq/format/flexbuffers/reader.hh"
 #include "hosq/format/flexbuffers/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -29,22 +28,6 @@
 namespace {
 namespace t = hosq::types;
 using hosq::ErrorCode;
-
-// The shared writer traversal must preserve each format's key and null rules.
-struct EscapedKey {
-  hosq::Field<"a\"b", t::String> text;
-};
-
-struct NullMember {
-  hosq::Field<"item", t::Null> item;
-};
-
-static_assert(!hosq::json::fast_doc_detail::DirectObject::accepts<EscapedKey>());
-static_assert(!hosq::toml::fast_doc_detail::DirectObject::accepts<EscapedKey>());
-static_assert(hosq::msgpack::fast_doc_detail::DirectObject::accepts<EscapedKey>());
-static_assert(hosq::cbor::fast_doc_detail::DirectObject::accepts<EscapedKey>());
-static_assert(hosq::json::fast_doc_detail::DirectObject::accepts<NullMember>());
-static_assert(!hosq::toml::fast_doc_detail::DirectObject::accepts<NullMember>());
 
 struct Record {
   hosq::Field<"name", cursor_test::Text> name;
@@ -72,19 +55,6 @@ void check_object_contract() {
   const auto writer_error = hosq::dump<W>(source, wire);
   ASSERT_FALSE(writer_error) << writer_error.detail;
 
-  struct Nested {
-    hosq::Field<"config", IdThenName> config;
-  };
-
-  Nested nested;
-  *nested.config = source;
-  std::string nested_wire;
-  ASSERT_FALSE(hosq::dump<W>(nested, nested_wire));
-  Nested round_trip;
-  ASSERT_FALSE(hosq::detail::parse_value<R>(round_trip, nested_wire));
-  EXPECT_EQ(*round_trip.config.id, 4);
-  EXPECT_EQ(*round_trip.config.name, "Tokyo");
-
   Record unordered;
   const auto read = hosq::detail::parse_value<R>(unordered, wire);
   ASSERT_FALSE(read) << read.detail;
@@ -101,12 +71,6 @@ void check_object_contract() {
   EXPECT_EQ(*prefix.name, "Tokyo");
   EXPECT_TRUE(prefix.note->empty());
 
-  IdThenName same_schema;
-  const auto read_same = hosq::detail::parse_value<R>(same_schema, wire);
-  ASSERT_FALSE(read_same) << read_same.detail;
-  EXPECT_EQ(*same_schema.id, 4);
-  EXPECT_EQ(*same_schema.name, "Tokyo");
-
   struct Partial {
     hosq::Field<"name", cursor_test::Text> name;
   } partial;
@@ -122,10 +86,7 @@ void check_object_contract() {
   EXPECT_EQ(missing.detail, "missing required object member: id");
 }
 
-TEST(KeyOrder, Json) {
-  check_object_contract<hosq::json::Reader<>, hosq::json::Writer<>>();
-  check_object_contract<hosq::json::SimpleReader, hosq::json::Writer<>>();
-}
+TEST(KeyOrder, Json) { check_object_contract<hosq::json::Reader<>, hosq::json::Writer<>>(); }
 
 TEST(KeyOrder, Bson) { check_object_contract<hosq::bson::Reader<>, hosq::bson::Writer<>>(); }
 

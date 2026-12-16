@@ -192,7 +192,7 @@ TEST(CborWriter, BatchedIntegralEncodingMatchesScalarAcrossBufferFlushes) {
                                                    4294967296,
                                                    std::numeric_limits<std::int64_t>::max()};
   std::vector<std::int64_t> values;
-  for (int i = 0; i < 1000; ++i) {
+  for (int i = 0; i < 128; ++i) {
     for (auto value : widths) values.push_back(value);
   }
 
@@ -206,6 +206,7 @@ TEST(CborWriter, BatchedIntegralEncodingMatchesScalarAcrossBufferFlushes) {
   for (auto value : values) ASSERT_TRUE(scalar_writer.write_number(value));
   ASSERT_TRUE(scalar_writer.write({0, TokenType::ArrayEnd, 0}).empty());
   ASSERT_TRUE(scalar_writer.write({0, TokenType::End, 0}).empty());
+  ASSERT_GT(batch.size(), 2 * 4096u);
   EXPECT_EQ(batch, scalar);
 }
 

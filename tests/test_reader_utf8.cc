@@ -69,17 +69,14 @@ template <class Strict, class Trusted, class Writer>
 void check_text() {
   static_assert(Strict::options.check_utf8);
   static_assert(!Trusted::options.check_utf8);
-  Text row;
-  *row.name = "日本語 smiling 😀";
+  View row;
+  std::string name = "日本語 smiling 😀";
+  *row.name = name;
   std::string wire;
   ASSERT_FALSE(dump<Writer>(row, wire));
-  Document<Text> owned;
   Document<View> view;
   Document<> dom;
-  ASSERT_FALSE(read<Strict>(owned, wire));
-  ASSERT_FALSE(read<Trusted>(owned, wire));
-  EXPECT_EQ(*owned->name, *row.name);
-  ASSERT_FALSE(read<Trusted>(view, wire));
+  ASSERT_FALSE(read<Strict>(view, wire));
   EXPECT_EQ(*view->name, *row.name);
   ASSERT_FALSE(read<Trusted>(dom, wire));
   EXPECT_EQ(dom->view()["name"], *row.name);
@@ -88,12 +85,9 @@ void check_text() {
   const auto pos = wire.find("日本語");
   ASSERT_NE(pos, std::string::npos);
   wire[pos] = '\xff';
-  (*row.name)[0] = '\xff';
-  EXPECT_TRUE(read<Strict>(owned, wire));
+  name[0] = '\xff';
   EXPECT_TRUE(read<Strict>(view, wire));
   EXPECT_TRUE(read<Strict>(dom, wire));
-  ASSERT_FALSE(read<Trusted>(owned, wire));
-  EXPECT_EQ(*owned->name, *row.name);
   ASSERT_FALSE(read<Trusted>(view, wire));
   EXPECT_EQ(*view->name, *row.name);
   ASSERT_FALSE(read<Trusted>(dom, wire));

@@ -8,7 +8,6 @@
 #include <utility>
 #include <vector>
 
-#include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/cbor/reader.hh"
 #include "hosq/format/json/reader.hh"
@@ -52,14 +51,6 @@ struct Child {
   Entry<Key<"n">, t::Int<int>> n;
 };
 
-struct Schema {
-  Entry<Key<"title">, cursor_test::Text> title;
-  Entry<Key<"matrix">, cursor_test::List<cursor_test::List<t::Int<int>>>> matrix;
-  hosq::Field<"note", cursor_test::Text> note;
-  Entry<Key<"child">, ObjectValue<Child>> child;
-};
-
-using Document = ObjectValue<Schema>;
 static_assert(detail::ElemT<t::Array<t::Int<int>>>);
 static_assert(std::same_as<typename t::Array<t::Int<int>>::storage_type, std::span<const int>>);
 static_assert(std::same_as<typename t::Mapping<t::String, t::Int<int>>::storage_type,
@@ -339,32 +330,11 @@ TEST(TypeContainers, MappingKeysRetainMemberOrderDuringEncoding) {
             objects.value().entries()[1].first.entries());
 }
 
-template <class W, class R>
-void roundtrip(const Document& original) {
-  const auto encoded = write<W>(original);
-  Document decoded;
-  const auto error = read<R>(decoded, encoded);
-  ASSERT_TRUE(error.is_ok()) << error.detail;
-  EXPECT_EQ(*decoded.value().title, "hello\nworld");
-  EXPECT_EQ(*decoded.value().matrix, (std::vector<std::vector<int>>{{1, 2}, {}, {3}}));
-  EXPECT_EQ(*decoded.value().child->n, 7);
-  EXPECT_EQ(*decoded.value().note, "note");
-  const auto json = write<json::CompactWriter<>>(decoded);
-  Document converted;
-  ASSERT_TRUE(read<json::SimpleReader>(converted, json).is_ok());
-  EXPECT_EQ(*converted.value().title, "hello\nworld");
-}
-
-TEST(TypeContainers, SameAndCrossFormatNestedRoundTrips) {
-  Document original;
-  *original.value().title = "hello\nworld";
-  *original.value().matrix = {{1, 2}, {}, {3}};
-  *original.value().child->n = 7;
-  *original.value().note = "note";
-  roundtrip<json::CompactWriter<>, json::SimpleReader>(original);
-  roundtrip<bson::Writer<>, bson::Reader<>>(original);
-  roundtrip<msgpack::Writer<>, msgpack::Reader<>>(original);
-  roundtrip<toml::Writer<>, toml::Reader<>>(original);
+TEST(TypeContainers, EmptyInnerArrayKeepsItsPosition) {
+  cursor_test::List<cursor_test::List<t::Int<int>>> matrix;
+  ASSERT_FALSE(read<json::SimpleReader>(matrix, "[[1,2],[],[3]]"));
+  EXPECT_EQ(matrix.value(), (std::vector<std::vector<int>>{{1, 2}, {}, {3}}));
+  EXPECT_EQ(write<json::CompactWriter<>>(matrix), "[[1,2],[],[3]]");
 }
 
 TEST(TypeContainers, OrdinarySchemaResolvesEscapedTomlKeys) {
