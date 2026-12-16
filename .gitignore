@@ -1,24 +1,10 @@
 .direnv/
 build/
 
-
 .DS_Store
 json_examples
 Launch*
-/bench/studies/comparison/results/
 
 build-conformance/
-/bench/*/*/main
-/bench/dom/main
-/bench/json/*/*.json
-/bench/bson/*/*.bson
-/bench/cbor/*/*.cbor
-/bench/msgpack/*/*.msgpack
-/bench/flexbuffers/*/*.flexbuffers
-/bench/toml/*/*.toml
-/bench/yaml/*/*.yaml
 
 __pycache__/
-
-/bench/.deps/
-/bench/run

@@ -4,7 +4,7 @@ HOSQ is a header-only C++20 library for reading and writing **JSON, TOML, YAML, 
 
 Decode directly into a **C++ struct** when you know the schema. Use a **mutable DOM** to inspect and edit documents with unknown fields. Both use the same `parse` and `dump` functions. You can read one format and write another.
 
-[Documentation on GitHub Pages](https://gen740.github.io/hosq/) · [Getting started](https://gen740.github.io/hosq/getting-started.html) · [Type mapping](https://gen740.github.io/hosq/type-mapping.html) · [Benchmarks](https://gen740.github.io/hosq/benchmarks/)
+[Documentation on GitHub Pages](https://gen740.github.io/hosq/) · [Getting started](https://gen740.github.io/hosq/getting-started.html) · [Type mapping](https://gen740.github.io/hosq/type-mapping.html) · [Benchmarks](https://gen740.github.io/hosq-bench/)
 
 ## Read JSON into a struct
 
@@ -103,6 +103,6 @@ Formats differ in the values they can represent. Check the [type mapping table](
 
 - [C++ reference and examples](docs/reference.md) · [Design principles](docs/design-principles.md)
 - [Tests](tests/) · [Conformance and interoperability](conformance/README.md)
-- [Run the benchmarks](bench/README.md) · [Published results](https://gen740.github.io/hosq/benchmarks/)
+- [Run the benchmarks](https://github.com/gen740/hosq-bench) · [Published results](https://gen740.github.io/hosq-bench/)
 
 [MIT license](LICENSE)

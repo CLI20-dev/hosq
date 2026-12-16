@@ -33,9 +33,11 @@ The example checks storage at compile time, empty input arrays, ordered alternat
 
 ## Repeat the measurements
 
-The commands below use the report 02 source snapshot and its original input paths.
-With the current checkout, [generate the benchmark inputs](../../bench/README.md#benchmark-inputs)
-before running the experiment. It reads `$ROOT/build/bench/read` by default.
+To reproduce report 02 exactly, use the original source snapshot and verify it with
+`shasum -a 256 -c docs/whitepapers/inputs.sha256` from its root. The manifest
+records the original paths. Current inputs and headers can yield different timings.
+With the current checkout, [generate the benchmark inputs](https://github.com/gen740/hosq-bench#benchmark-inputs)
+before running the experiment. It reads `$ROOT/../hosq-bench/build/bench/read` by default.
 For another directory, set `HOSQ_BENCH_READ_DIR` to its absolute path.
 
 Use a supported ARM64 Mac, Clang 23.1.5, Python 3.10 or newer and an executable temporary directory. The compiler selected `apple-m3`. The indexed route requires NEON and standard-library support for `resize_and_overwrite`. The benchmark uses C++23. The library example above uses C++20.
@@ -45,22 +47,28 @@ Set `D` to a directory containing the [simdjson 5.0.2 amalgamation](https://gith
 ```sh
 set -e
 export ROOT="$PWD" D NEW
-if [ -f "$ROOT/bench/read/json/long-ascii/input.json" ]; then
-  export HOSQ_BENCH_READ_DIR="${HOSQ_BENCH_READ_DIR:-$ROOT/bench/read}"
-fi
 P="$ROOT/docs/whitepapers"
-shasum -a 256 -c "$P/inputs.sha256"
+if [ -d bench/json_dom ]; then
+  shasum -a 256 -c "$P/inputs.sha256"
+  HARNESS="$ROOT/bench/json_dom"
+  export HOSQ_BENCH_READ_DIR="$ROOT/bench/read"
+else
+  BENCH="${BENCH:-$ROOT/../hosq-bench}"
+  HARNESS="$BENCH/studies/json_dom"
+  export HOSQ_BENCH_READ_DIR="${HOSQ_BENCH_READ_DIR:-$BENCH/build/bench/read}"
+  python3 "$BENCH/support/workloads/fixtures.py" "$HOSQ_BENCH_READ_DIR"
+fi
 (cd "$D" && shasum -a 256 -c "$P/dependencies.sha256")
 (cd "$NEW" && shasum -a 256 -c "$P/yyjson-0.12.sha256")
 W=$(mktemp -d)
-cp -R include bench/json_dom "$W/"
+cp -R include "$HARNESS" "$W/"
 cd "$W"
 clang++ -std=c++23 -O3 -DNDEBUG -mcpu=native -c "$D/simdjson.cpp" -o simdjson.o
 build_comparison() {
   clang -O3 -DNDEBUG -mcpu=native -c "$1/yyjson.c" -o "$2.o"
   clang++ -std=c++23 -O3 -DNDEBUG -mcpu=native -DHOSQ_ENABLE_JSON_DOM_JIT=1 \
     -Iinclude -iquote "$1" -iquote "$D" json_dom/compare.cc simdjson.o "$2.o" -o "$3"
-  python3 -B "$ROOT/bench/json_dom/run.py" "$W/$3" "$D/twitter.json" > "$4"
+  python3 -B "$HARNESS/run.py" "$W/$3" "$D/twitter.json" > "$4"
 }
 build_comparison "$NEW" latest compare-new current.csv
 build_comparison "$D" yyjson compare fresh.csv
@@ -69,4 +77,4 @@ python3 -B "$P/trace.py" >trace.txt
 python3 "$P/summary.py"
 ```
 
-Implementation references use paths relative to `include/hosq/`. Reader symbols in report 02 live in `format/json/reader.hh` unless otherwise indicated. See [the DOM parser guide](../json-dom-parse.md) and [the benchmark harness](../../bench/json_dom/compare.cc).
+Implementation references use paths relative to `include/hosq/`. Reader symbols in report 02 live in `format/json/reader.hh` unless otherwise indicated. See [the DOM parser guide](../json-dom-parse.md) and [the benchmark harness](https://github.com/gen740/hosq-bench/blob/main/studies/json_dom/compare.cc).
