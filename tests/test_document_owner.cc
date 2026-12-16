@@ -33,8 +33,8 @@ concept DirectParse = requires(T& t) { hosq::parse<R>(t, "{}"); };
 static_assert(!DirectParse<User> && !DirectParse<hosq::Dom>);
 
 template <class T>
-concept AcceptsWriterInstance = requires(
-    const T& value, hosq::json::Writer<>& writer) { hosq::dump(value, writer); };
+concept AcceptsWriterInstance =
+    requires(const T& value, hosq::json::Writer<>& writer) { hosq::dump(value, writer); };
 
 static_assert(!AcceptsWriterInstance<User>);
 static_assert(!AcceptsWriterInstance<hosq::Dom>);
@@ -227,8 +227,7 @@ TEST(DocumentOwner, BorrowRequiresWritableSuffix) {
     constexpr auto padding = Doc::padding_bytes;
     std::array<char, 3 + padding + 1> bytes{'[', '1', ']'};
     auto storage = std::span<char>(bytes);
-    for (auto size : {std::size_t{5}, bytes.size() + 1,
-                      std::numeric_limits<std::size_t>::max()}) {
+    for (auto size : {std::size_t{5}, bytes.size() + 1, std::numeric_limits<std::size_t>::max()}) {
       doc.assign("false");
       doc.borrow(storage, size);
       EXPECT_EQ(hosq::parse<Reader>(doc).code, hosq::ErrorCode::invalid_state);

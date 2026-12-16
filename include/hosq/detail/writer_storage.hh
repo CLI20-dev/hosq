@@ -18,7 +18,6 @@ template <class T>
 inline constexpr bool is_writer_sequence_v<std::span<const T>> = true;
 
 template <class T>
-concept WriterText =
-    std::same_as<T, std::string> || std::same_as<T, std::string_view>;
+concept WriterText = std::same_as<T, std::string> || std::same_as<T, std::string_view>;
 
 }  // namespace hosq::detail

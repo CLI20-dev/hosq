@@ -23,33 +23,24 @@ class MappingValue {
   using key_type = K;
   using mapped_type = V;
   using entry_type = std::pair<K, V>;
-  using storage_type =
-      std::conditional_t<Extent == std::dynamic_extent, std::vector<entry_type>,
-                         std::array<entry_type, Extent>>;
+  using storage_type = std::conditional_t<Extent == std::dynamic_extent, std::vector<entry_type>,
+                                          std::array<entry_type, Extent>>;
   using iterator = typename storage_type::iterator;
   using const_iterator = typename storage_type::const_iterator;
 
   auto entries() noexcept -> storage_type& { return entries_; }
 
-  [[nodiscard]] auto entries() const noexcept -> const storage_type& {
-    return entries_;
-  }
+  [[nodiscard]] auto entries() const noexcept -> const storage_type& { return entries_; }
 
   auto begin() noexcept -> iterator { return entries_.begin(); }
 
-  [[nodiscard]] auto begin() const noexcept -> const_iterator {
-    return entries_.begin();
-  }
+  [[nodiscard]] auto begin() const noexcept -> const_iterator { return entries_.begin(); }
 
   auto end() noexcept -> iterator { return entries_.end(); }
 
-  [[nodiscard]] auto end() const noexcept -> const_iterator {
-    return entries_.end();
-  }
+  [[nodiscard]] auto end() const noexcept -> const_iterator { return entries_.end(); }
 
-  [[nodiscard]] auto size() const noexcept -> std::size_t {
-    return entries_.size();
-  }
+  [[nodiscard]] auto size() const noexcept -> std::size_t { return entries_.size(); }
 
   [[nodiscard]] auto empty() const noexcept -> bool { return entries_.empty(); }
 

@@ -34,8 +34,7 @@ void tree(State& state, std::size_t id) {
     std::cout << '{';
     bool first = true;
     for (auto child = state.container(id).first_child;
-         child != std::numeric_limits<std::size_t>::max();
-         child = state.nodes[child].next_sibling) {
+         child != std::numeric_limits<std::size_t>::max(); child = state.nodes[child].next_sibling) {
       if (!first) std::cout << ',';
       first = false;
       write_json_string(state.member_data(child).key);
@@ -47,8 +46,7 @@ void tree(State& state, std::size_t id) {
     std::cout << '[';
     bool first = true;
     for (auto child = state.container(id).first_child;
-         child != std::numeric_limits<std::size_t>::max();
-         child = state.nodes[child].next_sibling) {
+         child != std::numeric_limits<std::size_t>::max(); child = state.nodes[child].next_sibling) {
       if (!first) std::cout << ',';
       first = false;
       tree(state, child);
@@ -99,8 +97,7 @@ void tree(State& state, std::size_t id) {
       std::visit(
           [&](auto scalar) {
             using V = decltype(scalar);
-            if constexpr (std::same_as<V, std::int64_t> ||
-                          std::same_as<V, std::uint64_t>) {
+            if constexpr (std::same_as<V, std::int64_t> || std::same_as<V, std::uint64_t>) {
               type = "integer";
               value = std::to_string(scalar);
             } else if constexpr (std::same_as<V, double>) {
@@ -143,8 +140,7 @@ int main(int argc, char** argv) {
       std::cout << ",\"tree\":";
       tree(state, 0);
     } else {
-      std::cout << ",\"code\":" << static_cast<int>(error.code)
-                << ",\"offset\":" << error.offset;
+      std::cout << ",\"code\":" << static_cast<int>(error.code) << ",\"offset\":" << error.offset;
     }
     std::cout << "}\n";
   }

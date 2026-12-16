@@ -441,7 +441,7 @@ auto error = hosq::parse<Strict>(doc);
 `Reader<ReaderOptions{.jit = false, .check_duplication = true, .max_depth = 64}>`.
 Specify only the fields you need in declaration order, or chain setters in any order.
 Each call returns a new configuration. See [Reader options](docs/reader.html).
-The JSON reader header includes [reader_option.hh](include/hosq/format/json/reader_option.hh).
+Each format declares its own `ReaderOptions` in `reader.hh` and `WriterOptions` in `writer.hh`.
 
 | Reader setting | Default | Effect |
 | --- | --- | --- |

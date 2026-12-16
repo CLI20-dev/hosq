@@ -38,8 +38,7 @@ enum class JsonTokenContext : std::uint8_t {
   literal,  // number / true / false / null
 };
 
-inline constexpr std::size_t unresolved_length =
-    std::numeric_limits<std::size_t>::max();
+inline constexpr std::size_t unresolved_length = std::numeric_limits<std::size_t>::max();
 
 struct Token {
   std::size_t offset;

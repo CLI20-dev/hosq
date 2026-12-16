@@ -68,8 +68,7 @@ enum class ErrorKind {
 
 [[nodiscard]] constexpr auto kind_of(ErrorCode code) noexcept -> ErrorKind;
 
-[[nodiscard]] constexpr auto to_string(ErrorCode code) noexcept
-    -> std::string_view;
+[[nodiscard]] constexpr auto to_string(ErrorCode code) noexcept -> std::string_view;
 
 /// A location component, ordered from the document root to the failure.
 /// `name` owns field/key text; scalar values are never stored here. Non-text
@@ -86,8 +85,7 @@ struct PathSegment {
 
   [[nodiscard]] static auto element(std::size_t index) -> PathSegment;
 
-  [[nodiscard]] static auto key(std::string_view name, std::size_t ordinal = 0)
-      -> PathSegment;
+  [[nodiscard]] static auto key(std::string_view name, std::size_t ordinal = 0) -> PathSegment;
 
   [[nodiscard]] static auto key_at(std::size_t ordinal) -> PathSegment;
 
@@ -277,96 +275,65 @@ constexpr auto to_string(ErrorCode code) noexcept -> std::string_view {
 }
 
 inline auto PathSegment::field(std::string_view name) -> PathSegment {
-  return {.kind = PathSegmentKind::field,
-          .name = std::string(name),
-          .index = 0,
-          .has_name = true};
+  return {.kind = PathSegmentKind::field, .name = std::string(name), .index = 0, .has_name = true};
 }
 
 inline auto PathSegment::element(std::size_t index) -> PathSegment {
-  return {.kind = PathSegmentKind::index,
-          .name = {},
-          .index = index,
-          .has_name = false};
+  return {.kind = PathSegmentKind::index, .name = {}, .index = index, .has_name = false};
 }
 
-inline auto PathSegment::key(std::string_view name, std::size_t ordinal)
-    -> PathSegment {
-  return {.kind = PathSegmentKind::key,
-          .name = std::string(name),
-          .index = ordinal,
-          .has_name = true};
+inline auto PathSegment::key(std::string_view name, std::size_t ordinal) -> PathSegment {
+  return {
+      .kind = PathSegmentKind::key, .name = std::string(name), .index = ordinal, .has_name = true};
 }
 
 inline auto PathSegment::key_at(std::size_t ordinal) -> PathSegment {
-  return {.kind = PathSegmentKind::key,
-          .name = {},
-          .index = ordinal,
-          .has_name = false};
+  return {.kind = PathSegmentKind::key, .name = {}, .index = ordinal, .has_name = false};
 }
 
 constexpr auto Error::ok() noexcept -> Error {
   return Error{.code = ErrorCode::ok, .offset = 0, .detail = ""};
 }
 
-constexpr auto Error::is_ok() const noexcept -> bool {
-  return code == ErrorCode::ok;
-}
+constexpr auto Error::is_ok() const noexcept -> bool { return code == ErrorCode::ok; }
 
-constexpr auto Error::has_error() const noexcept -> bool {
-  return code != ErrorCode::ok;
-}
+constexpr auto Error::has_error() const noexcept -> bool { return code != ErrorCode::ok; }
 
 constexpr Error::operator bool() const noexcept { return has_error(); }
 
-constexpr auto Error::kind() const noexcept -> ErrorKind {
-  return kind_of(code);
-}
+constexpr auto Error::kind() const noexcept -> ErrorKind { return kind_of(code); }
 
 }  // namespace hosq
 
 namespace hosq::detail {
 
-constexpr auto ErrorState::ok() noexcept -> ErrorState {
-  return {ErrorCode::ok};
-}
+constexpr auto ErrorState::ok() noexcept -> ErrorState { return {ErrorCode::ok}; }
 
-constexpr auto ErrorState::is_ok() const noexcept -> bool {
-  return code == ErrorCode::ok;
-}
+constexpr auto ErrorState::is_ok() const noexcept -> bool { return code == ErrorCode::ok; }
 
-constexpr auto ErrorState::has_error() const noexcept -> bool {
-  return !is_ok();
-}
+constexpr auto ErrorState::has_error() const noexcept -> bool { return !is_ok(); }
 
 constexpr ErrorState::operator bool() const noexcept { return has_error(); }
 
-constexpr auto ErrorState::kind() const noexcept -> ErrorKind {
-  return kind_of(code);
-}
+constexpr auto ErrorState::kind() const noexcept -> ErrorKind { return kind_of(code); }
 
 constexpr auto ErrorInfo::ok() noexcept -> ErrorInfo {
   return {.code = ErrorCode::ok, .offset = 0, .detail = ""};
 }
 
-constexpr auto ErrorInfo::is_ok() const noexcept -> bool {
-  return code == ErrorCode::ok;
-}
+constexpr auto ErrorInfo::is_ok() const noexcept -> bool { return code == ErrorCode::ok; }
 
 constexpr auto ErrorInfo::has_error() const noexcept -> bool { return !is_ok(); }
 
 constexpr ErrorInfo::operator bool() const noexcept { return has_error(); }
 
-constexpr auto ErrorInfo::kind() const noexcept -> ErrorKind {
-  return kind_of(code);
-}
+constexpr auto ErrorInfo::kind() const noexcept -> ErrorKind { return kind_of(code); }
 
 inline ErrorInfo::operator hosq::Error() const {
   return {.code = code, .offset = offset, .detail = detail};
 }
 
-inline auto ErrorInfo::operator=(const hosq::Error& error) noexcept
-    -> ErrorInfo& {
+inline auto ErrorInfo::operator=(const hosq::Error& error) noexcept -> ErrorInfo& {
   code = error.code;
   offset = error.offset;
   detail = error.detail;

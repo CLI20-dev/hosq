@@ -41,8 +41,7 @@ struct NullMember {
 
 static_assert(!hosq::json::fast_doc_detail::DirectObject::accepts<EscapedKey>());
 static_assert(!hosq::toml::fast_doc_detail::DirectObject::accepts<EscapedKey>());
-static_assert(
-    hosq::msgpack::fast_doc_detail::DirectObject::accepts<EscapedKey>());
+static_assert(hosq::msgpack::fast_doc_detail::DirectObject::accepts<EscapedKey>());
 static_assert(hosq::cbor::fast_doc_detail::DirectObject::accepts<EscapedKey>());
 static_assert(hosq::json::fast_doc_detail::DirectObject::accepts<NullMember>());
 static_assert(!hosq::toml::fast_doc_detail::DirectObject::accepts<NullMember>());
@@ -128,39 +127,29 @@ TEST(KeyOrder, Json) {
   check_object_contract<hosq::json::SimpleReader, hosq::json::Writer<>>();
 }
 
-TEST(KeyOrder, Bson) {
-  check_object_contract<hosq::bson::Reader<>, hosq::bson::Writer<>>();
-}
+TEST(KeyOrder, Bson) { check_object_contract<hosq::bson::Reader<>, hosq::bson::Writer<>>(); }
 
-TEST(KeyOrder, Cbor) {
-  check_object_contract<hosq::cbor::Reader<>, hosq::cbor::Writer<>>();
-}
+TEST(KeyOrder, Cbor) { check_object_contract<hosq::cbor::Reader<>, hosq::cbor::Writer<>>(); }
 
 TEST(KeyOrder, MessagePack) {
   check_object_contract<hosq::msgpack::Reader<>, hosq::msgpack::Writer<>>();
 }
 
 TEST(KeyOrder, FlexBuffers) {
-  check_object_contract<hosq::flexbuffers::Reader<>,
-                        hosq::flexbuffers::Writer<>>();
+  check_object_contract<hosq::flexbuffers::Reader<>, hosq::flexbuffers::Writer<>>();
 }
 
-TEST(KeyOrder, Toml) {
-  check_object_contract<hosq::toml::Reader<>, hosq::toml::Writer<>>();
-}
+TEST(KeyOrder, Toml) { check_object_contract<hosq::toml::Reader<>, hosq::toml::Writer<>>(); }
 
-TEST(KeyOrder, Yaml) {
-  check_object_contract<hosq::yaml::Reader<>, hosq::yaml::Writer<>>();
-}
+TEST(KeyOrder, Yaml) { check_object_contract<hosq::yaml::Reader<>, hosq::yaml::Writer<>>(); }
 
 TEST(KeyOrder, OptionalAndEscapedAliases) {
   using Reader = hosq::json::Reader<>;
   OptionalMiddle absent;
-  ASSERT_FALSE(
-      hosq::detail::parse_value<Reader>(absent, R"({"id":5,"name":"N"})"));
+  ASSERT_FALSE(hosq::detail::parse_value<Reader>(absent, R"({"id":5,"name":"N"})"));
   EXPECT_TRUE(absent.note->empty());
-  for (const auto wire : {R"({"id":5,"note":"detail","name":"N"})",
-                          R"({"id":5,"name":"N","note":"detail"})"}) {
+  for (const auto wire :
+       {R"({"id":5,"note":"detail","name":"N"})", R"({"id":5,"name":"N","note":"detail"})"}) {
     OptionalMiddle present;
     ASSERT_FALSE(hosq::detail::parse_value<Reader>(present, wire));
     EXPECT_EQ(*present.id, 5);
@@ -174,17 +163,13 @@ TEST(KeyOrder, OptionalAndEscapedAliases) {
     hosq::Optional<"quiet", t::Bool> quiet;
   } aliased;
 
-  EXPECT_FALSE(
-      hosq::detail::parse_value<Reader>(aliased, R"({"name":"N","\u0069":5})"));
+  EXPECT_FALSE(hosq::detail::parse_value<Reader>(aliased, R"({"name":"N","\u0069":5})"));
   EXPECT_EQ(*aliased.id, 5);
   Record fallback;
-  EXPECT_FALSE(hosq::detail::parse_value<Reader>(fallback,
-                                                 R"({"name":"N","\u0069d":5})"));
+  EXPECT_FALSE(hosq::detail::parse_value<Reader>(fallback, R"({"name":"N","\u0069d":5})"));
   EXPECT_EQ(*fallback.id, 5);
   Record unknown;
-  EXPECT_EQ(hosq::detail::parse_value<Reader>(unknown,
-                                              R"({"name":"N","id":5,"extra":0})")
-                .code,
+  EXPECT_EQ(hosq::detail::parse_value<Reader>(unknown, R"({"name":"N","id":5,"extra":0})").code,
             ErrorCode::unknown_member);
 }
 
@@ -198,9 +183,8 @@ TEST(KeyOrder, TomlInlineRowPrefixKeepsEscapesAndRequiredKeys) {
   struct Table {
     hosq::Field<
         "records",
-        cursor_test::List<hosq::Elem<hosq::scan::object | hosq::decode::to<Row> |
-                                         hosq::store::assign,
-                                     hosq::encode::value>>>
+        cursor_test::List<hosq::Elem<
+            hosq::scan::object | hosq::decode::to<Row> | hosq::store::assign, hosq::encode::value>>>
         records;
   };
 
@@ -218,10 +202,9 @@ TEST(KeyOrder, TomlInlineRowPrefixKeepsEscapesAndRequiredKeys) {
   EXPECT_EQ(*rows[1].name, "大阪");
 
   Table missing;
-  EXPECT_EQ(hosq::detail::parse_value<Reader>(
-                missing, R"(records = [{id = 5, active = true}])")
-                .code,
-            ErrorCode::missing_required);
+  EXPECT_EQ(
+      hosq::detail::parse_value<Reader>(missing, R"(records = [{id = 5, active = true}])").code,
+      ErrorCode::missing_required);
 }
 
 // Same full-match interface as rexc::regex, without a test dependency.
@@ -240,9 +223,8 @@ struct PatternUser {
 
 template <class R>
 void check_pattern_keys() {
-  for (auto wire :
-       {R"({"name_id":7,"name_en":"Ada"})", R"({"name_en":"Ada","label":7})",
-        R"({"n\u0061me_en":"Ada","name_id":7})"}) {
+  for (auto wire : {R"({"name_id":7,"name_en":"Ada"})", R"({"name_en":"Ada","label":7})",
+                    R"({"n\u0061me_en":"Ada","name_id":7})"}) {
     hosq::Document<PatternUser> doc;
     doc.assign(wire);
     ASSERT_FALSE(hosq::parse<R>(doc)) << wire;
@@ -270,8 +252,7 @@ void check_pattern_keys() {
 
 TEST(KeyOrder, PatternsFollowLiteralKeysAndAliases) {
   check_pattern_keys<hosq::json::Reader<>>();
-  check_pattern_keys<
-      hosq::json::Reader<hosq::json::ParseOption().check_duplication(true)>>();
+  check_pattern_keys<hosq::json::Reader<hosq::json::ParseOption().check_duplication(true)>>();
 }
 
 TEST(KeyOrder, PatternInPositionalEntryTuple) {
@@ -285,8 +266,7 @@ TEST(KeyOrder, PatternInPositionalEntryTuple) {
   ASSERT_FALSE(hosq::parse<hosq::json::Reader<>>(doc));
   EXPECT_EQ(hosq::key(doc->name), "name_fr");
   doc.assign(R"({"other":1,"invalid":"Ada"})");
-  EXPECT_EQ(hosq::parse<hosq::json::Reader<>>(doc).code,
-            ErrorCode::unknown_member);
+  EXPECT_EQ(hosq::parse<hosq::json::Reader<>>(doc).code, ErrorCode::unknown_member);
 }
 
 TEST(KeyOrder, PatternKeysSurviveLaterEscapesAndDocumentMove) {
@@ -345,18 +325,15 @@ TEST(KeyOrder, CollectSiblingKeysAndWriteFlat) {
   std::string out;
   ASSERT_FALSE(hosq::dump<hosq::json::Writer<>>(*doc, out));
   EXPECT_EQ(out, R"({"name_fr":"A","name_ja":"B","name_fr":"C","name_id":7})");
-  using Strict =
-      hosq::json::Reader<hosq::json::ParseOption().check_duplication(true)>;
+  using Strict = hosq::json::Reader<hosq::json::ParseOption().check_duplication(true)>;
   doc.assign(R"({"name_fr":"A","name_id":7,"name_en":"B"})");
   EXPECT_FALSE(hosq::parse<Strict>(doc));
   doc.assign(R"({"name_fr":"A","name_id":7,"name_\u0066r":"B"})");
   EXPECT_EQ(hosq::parse<Strict>(doc).code, ErrorCode::duplicate_member);
   doc.assign(R"({"name_id":7})");
-  EXPECT_EQ(hosq::parse<hosq::json::Reader<>>(doc).code,
-            ErrorCode::missing_required);
+  EXPECT_EQ(hosq::parse<hosq::json::Reader<>>(doc).code, ErrorCode::missing_required);
   doc.assign(R"({"name_id":7,"name_en":"B","name_fr":42})");
-  EXPECT_EQ(hosq::parse<hosq::json::Reader<>>(doc).code,
-            ErrorCode::type_mismatch);
+  EXPECT_EQ(hosq::parse<hosq::json::Reader<>>(doc).code, ErrorCode::type_mismatch);
 }
 
 TEST(KeyOrder, OptionalPatternMappingAndLiteralMapping) {
@@ -366,8 +343,7 @@ TEST(KeyOrder, OptionalPatternMappingAndLiteralMapping) {
   };
 
   hosq::Document<Localized> doc;
-  for (auto wire : {R"({"name_ja":3,"name_fr":4,"nested":{"x":1}})",
-                    R"({"nested":{"x":1}})"}) {
+  for (auto wire : {R"({"name_ja":3,"name_fr":4,"nested":{"x":1}})", R"({"nested":{"x":1}})"}) {
     doc.assign(wire);
     ASSERT_FALSE(hosq::parse<hosq::json::Reader<>>(doc));
     EXPECT_EQ(doc->scores.has_value(),
@@ -383,8 +359,7 @@ TEST(KeyOrder, CollectObjectValuesInsideAnArrayOfRecords) {
     hosq::Field<"text", t::String> text;
   };
 
-  using Value = hosq::Elem<hosq::scan::object | hosq::decode::to<Translation> |
-                               hosq::store::assign,
+  using Value = hosq::Elem<hosq::scan::object | hosq::decode::to<Translation> | hosq::store::assign,
                            hosq::encode::value>;
 
   struct Row {
@@ -392,14 +367,12 @@ TEST(KeyOrder, CollectObjectValuesInsideAnArrayOfRecords) {
     hosq::Field<names, t::Mapping<t::String, Translation>> translations;
   };
 
-  using Item = hosq::Elem<hosq::scan::object | hosq::decode::to<Row> |
-                              hosq::store::assign,
+  using Item = hosq::Elem<hosq::scan::object | hosq::decode::to<Row> | hosq::store::assign,
                           hosq::encode::value>;
 
   static_assert(std::same_as<hosq::Field<"row", Row>, hosq::Field<"row", Item>>);
   static_assert(std::same_as<t::Array<Row>, t::Array<Item>>);
-  static_assert(std::same_as<t::Mapping<t::String, Translation>,
-                             t::Mapping<t::String, Value>>);
+  static_assert(std::same_as<t::Mapping<t::String, Translation>, t::Mapping<t::String, Value>>);
 
   struct Response {
     hosq::Field<"items", t::Array<Row>> items;
@@ -494,8 +467,7 @@ TEST(KeyOrder, NestedFieldSchema) {
   (*doc->backup).reset();
   EXPECT_FALSE(backup);
   doc.assign(R"({"config":{}})");
-  EXPECT_EQ(hosq::parse<hosq::json::Reader<>>(doc).code,
-            ErrorCode::missing_required);
+  EXPECT_EQ(hosq::parse<hosq::json::Reader<>>(doc).code, ErrorCode::missing_required);
 }
 
 TEST(KeyOrder, DirectFieldAccessSharesExistingStorage) {

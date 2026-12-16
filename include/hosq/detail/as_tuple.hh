@@ -10,9 +10,8 @@ namespace hosq::detail {
 template <class T>
 concept AggregateTupleCandidate = std::is_aggregate_v<std::remove_cvref_t<T>>;
 
-#if defined(__cpp_structured_bindings) &&                           \
-    __cpp_structured_bindings >= 202411L && defined(__cplusplus) && \
-    __cplusplus >= 202400L
+#if defined(__cpp_structured_bindings) && __cpp_structured_bindings >= 202411L && \
+    defined(__cplusplus) && __cplusplus >= 202400L
 
 /**
  * @brief Converts an aggregate value to a `std::tuple` of references to its

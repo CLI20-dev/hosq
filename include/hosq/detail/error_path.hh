@@ -16,13 +16,11 @@ namespace hosq::detail {
 // Diagnostic traversal uses only the Reader protocol and scalar codecs. It is
 // deliberately independent of schema decoding and never touches its state.
 template <ReaderConcept R>
-auto locate_error_path(typename R::input_type input, std::size_t offset)
-    -> ErrorPath {
+auto locate_error_path(typename R::input_type input, std::size_t offset) -> ErrorPath {
   using Replay = diagnostic_replay_reader_t<R>;
   if constexpr (!std::default_initializable<Replay> ||
                 !std::default_initializable<typename Replay::state_type> ||
-                !std::constructible_from<typename Replay::input_type,
-                                         typename R::input_type>) {
+                !std::constructible_from<typename Replay::input_type, typename R::input_type>) {
     return {};
   } else {
     Replay reader;
@@ -46,8 +44,7 @@ auto locate_error_path(typename R::input_type input, std::size_t offset)
       auto result = path;
       if (!frames.empty()) {
         const auto& frame = frames.back();
-        result.push_back(frame.object ? frame.member
-                                      : PathSegment::element(frame.ordinal));
+        result.push_back(frame.object ? frame.member : PathSegment::element(frame.ordinal));
       }
       return result;
     };
@@ -69,8 +66,7 @@ auto locate_error_path(typename R::input_type input, std::size_t offset)
     while (!root_complete) {
       const bool ok = DiagnosticReplayReader<R>::next_token(reader, state);
       const auto token = reader.current_token(state);
-      const bool closing = token.type == TokenType::ObjectEnd ||
-                           token.type == TokenType::ArrayEnd;
+      const bool closing = token.type == TokenType::ObjectEnd || token.type == TokenType::ArrayEnd;
       auto here = closing ? path : position();
 
       if (!frames.empty() && frames.back().object && frames.back().key &&
@@ -97,8 +93,7 @@ auto locate_error_path(typename R::input_type input, std::size_t offset)
           }
           state.rollback(std::move(saved));
           reader.clear_error(state);
-        } else if constexpr (std::copy_constructible<
-                                 typename Replay::state_type>) {
+        } else if constexpr (std::copy_constructible<typename Replay::state_type>) {
           auto probe = state;
           DecodeContext<void, Replay> ctx{reader, probe};
           std::string name;
@@ -113,9 +108,9 @@ auto locate_error_path(typename R::input_type input, std::size_t offset)
         }
       }
 
-      const bool scalar_span =
-          token.type == TokenType::Scalar && token.length != unresolved_length &&
-          offset >= token.offset && offset - token.offset < token.length;
+      const bool scalar_span = token.type == TokenType::Scalar &&
+                               token.length != unresolved_length && offset >= token.offset &&
+                               offset - token.offset < token.length;
       if (token.type != TokenType::End && token.type != TokenType::Error &&
           (offset == token.offset || scalar_span))
         return here;
@@ -131,18 +126,16 @@ auto locate_error_path(typename R::input_type input, std::size_t offset)
         }
         return here;
       }
-      if (token.type == TokenType::End || token.type == TokenType::Error)
-        return {};
+      if (token.type == TokenType::End || token.type == TokenType::Error) return {};
       if (closing) {
         if (frames.empty()) return {};
         frames.pop_back();
         path.resize(frames.empty() ? 0 : frames.back().path_size);
         complete();
-      } else if (token.type == TokenType::ObjectBegin ||
-                 token.type == TokenType::ArrayBegin) {
+      } else if (token.type == TokenType::ObjectBegin || token.type == TokenType::ArrayBegin) {
         path = std::move(here);
-        frames.push_back(Frame{token.type == TokenType::ObjectBegin, 0, true,
-                               PathSegment::key_at(0), path.size()});
+        frames.push_back(Frame{token.type == TokenType::ObjectBegin, 0, true, PathSegment::key_at(0),
+                               path.size()});
       } else {
         complete();
       }

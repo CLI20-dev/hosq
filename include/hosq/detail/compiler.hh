@@ -1,8 +1,7 @@
 #pragma once
 
 #if defined(HOSQ_TEST_ONLY_FAST_PATH) && defined(HOSQ_TEST_ONLY_SLOW_PATH)
-#error \
-    "HOSQ_TEST_ONLY_FAST_PATH and HOSQ_TEST_ONLY_SLOW_PATH are mutually exclusive"
+#error "HOSQ_TEST_ONLY_FAST_PATH and HOSQ_TEST_ONLY_SLOW_PATH are mutually exclusive"
 #endif
 
 namespace hosq::detail {

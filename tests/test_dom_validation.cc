@@ -14,17 +14,14 @@ auto valid(std::string_view text) -> bool {
   typename R::state_type state;
   reader.reset(state, text);
   if (!reader.next_token(state)) return false;
-  return json::detail::validate_value<false>(reader, state,
-                                             [](const auto&, auto) -> auto {}) &&
-         reader.next_token(state) &&
-         reader.current_token(state).type == TokenType::End;
+  return json::detail::validate_value<false>(reader, state, [](const auto&, auto) -> auto {}) &&
+         reader.next_token(state) && reader.current_token(state).type == TokenType::End;
 }
 
 template <class R>
 void grammar() {
   for (auto text : {"null", "true", "false", "-0", "1.25e+2", "[]", "{}",
-                    R"({"a":[true,null,{"b":"\uD834\uDD1E"}]})",
-                    R"({"":0,"a":1})", "\"雪\""})
+                    R"({"a":[true,null,{"b":"\uD834\uDD1E"}]})", R"({"":0,"a":1})", "\"雪\""})
     EXPECT_TRUE(valid<R>(text)) << text;
   for (auto text : {"",
                     "nonsense",
@@ -70,12 +67,10 @@ void embedded() {
   ASSERT_TRUE(reader.next_token(state));
   std::vector<std::pair<ErrorPath, json::detail::ValueRange>> seen;
   ASSERT_TRUE(json::detail::validate_value<true>(
-      reader, state, [&](const ErrorPath& path, auto range) -> auto {
-        seen.emplace_back(path, range);
-      }));
+      reader, state,
+      [&](const ErrorPath& path, auto range) -> auto { seen.emplace_back(path, range); }));
   ASSERT_EQ(seen.size(), 4u);
-  EXPECT_EQ(text.substr(seen.back().second.offset, seen.back().second.length),
-            "{\"a\":[\"x\",-0]}");
+  EXPECT_EQ(text.substr(seen.back().second.offset, seen.back().second.length), "{\"a\":[\"x\",-0]}");
   EXPECT_TRUE(seen.back().first.empty());
   ASSERT_EQ(seen[0].first.size(), 2u);
   EXPECT_EQ(seen[0].first[0], PathSegment::field("a"));
@@ -84,8 +79,7 @@ void embedded() {
   EXPECT_EQ(reader.current_token(state).type, TokenType::ObjectEnd);
   ASSERT_TRUE(reader.next_token(state));
   ASSERT_TRUE(json::detail::validate_value<false>(
-      reader, state,
-      [](const auto& path, auto) -> auto { EXPECT_TRUE(path.empty()); }));
+      reader, state, [](const auto& path, auto) -> auto { EXPECT_TRUE(path.empty()); }));
   EXPECT_EQ(reader.current_token(state).type, TokenType::Scalar);
   ASSERT_TRUE(reader.next_token(state));
   EXPECT_EQ(reader.current_token(state).type, TokenType::ArrayEnd);
@@ -103,10 +97,9 @@ void limits_and_errors() {
   reader.reset(state, "[[0]]");
   ASSERT_TRUE(reader.next_token(state));
   EXPECT_FALSE(json::detail::validate_value<false>(reader, state, visit, 1));
-  EXPECT_EQ(::hosq::detail::reader_error(reader, state).code,
-            ErrorCode::depth_limit_exceeded);
-  for (auto [text, code] : {std::pair{"tru", ErrorCode::invalid_token},
-                            std::pair{"01", ErrorCode::invalid_number}}) {
+  EXPECT_EQ(::hosq::detail::reader_error(reader, state).code, ErrorCode::depth_limit_exceeded);
+  for (auto [text, code] :
+       {std::pair{"tru", ErrorCode::invalid_token}, std::pair{"01", ErrorCode::invalid_number}}) {
     reader.reset(state, text);
     ASSERT_TRUE(reader.next_token(state));
     EXPECT_FALSE(json::detail::validate_value<false>(reader, state, visit));
@@ -114,22 +107,17 @@ void limits_and_errors() {
   }
   reader.reset(state, "null");
   ASSERT_TRUE(reader.next_token(state));
-  ::hosq::detail::report_reader_error(
-      reader, state, {ErrorCode::validation_failed, 0, "prior failure"});
+  ::hosq::detail::report_reader_error(reader, state,
+                                      {ErrorCode::validation_failed, 0, "prior failure"});
   bool visited = false;
   EXPECT_FALSE(json::detail::validate_value<true>(
       reader, state, [&](const auto&, auto) -> auto { visited = true; }));
   EXPECT_FALSE(visited);
-  EXPECT_EQ(::hosq::detail::reader_error(reader, state).code,
-            ErrorCode::validation_failed);
+  EXPECT_EQ(::hosq::detail::reader_error(reader, state).code, ErrorCode::validation_failed);
 }
 
-TEST(DomValidation, FastLimitsAndErrors) {
-  limits_and_errors<json::FastReader<>>();
-}
+TEST(DomValidation, FastLimitsAndErrors) { limits_and_errors<json::FastReader<>>(); }
 
-TEST(DomValidation, SimpleLimitsAndErrors) {
-  limits_and_errors<json::SimpleReader>();
-}
+TEST(DomValidation, SimpleLimitsAndErrors) { limits_and_errors<json::SimpleReader>(); }
 
 }  // namespace

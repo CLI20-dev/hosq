@@ -40,18 +40,16 @@ namespace ext {
 template <class R>
 struct ReaderDispatch {
   template <class State, class Function>
-  HOSQ_ALWAYS_INLINE auto operator()(R& reader, State&,
-                                     Function&& function) const
-      -> decltype(auto);
+  HOSQ_ALWAYS_INLINE auto operator()(R& reader, State&, Function&& function) const -> decltype(auto);
 };
 
 }  // namespace ext
 
 template <class State>
-concept ReaderStateConcept = requires(
-    State& state, const std::decay_t<decltype(state.checkpoint())>& saved) {
-  { state.rollback(saved) } -> std::same_as<void>;
-};
+concept ReaderStateConcept =
+    requires(State& state, const std::decay_t<decltype(state.checkpoint())>& saved) {
+      { state.rollback(saved) } -> std::same_as<void>;
+    };
 
 /// Built-in readers are not thread-safe. Synchronize shared access.
 template <class T>
@@ -90,17 +88,14 @@ struct ReaderErrorAccess {
 };
 
 template <class R, class State>
-HOSQ_ALWAYS_INLINE auto reader_error(const R& reader, const State& state)
-    -> ErrorState;
+HOSQ_ALWAYS_INLINE auto reader_error(const R& reader, const State& state) -> ErrorState;
 
 // Report diagnostics only on the failure path, outside hot decoding code.
 template <class R, class State>
-HOSQ_COLD_NOINLINE void report_reader_error(const R& reader, const State& state,
-                                            ErrorInfo error);
+HOSQ_COLD_NOINLINE void report_reader_error(const R& reader, const State& state, ErrorInfo error);
 
 template <class R, class State>
-auto fail_reader(const R& reader, const State& state, ErrorInfo error)
-    -> ErrorState;
+auto fail_reader(const R& reader, const State& state, ErrorInfo error) -> ErrorState;
 
 }  // namespace detail
 
@@ -128,23 +123,17 @@ template <auto... Hints, class R, class State>
            requires(R& r, State& s) {
              { r.next_token_impl(s) } -> std::same_as<bool>;
            })
-HOSQ_ALWAYS_INLINE constexpr auto reader_next_impl(
-    R& reader, State& state) noexcept([]() -> auto {
+HOSQ_ALWAYS_INLINE constexpr auto reader_next_impl(R& reader, State& state) noexcept([]() -> auto {
   if constexpr (sizeof...(Hints) != 0 && requires(R & r, State & s) {
-                  {
-                    r.template next_token_impl<Hints...>(s)
-                  } -> std::same_as<bool>;
+                  { r.template next_token_impl<Hints...>(s) } -> std::same_as<bool>;
                 }) {
-    return noexcept(std::declval<R&>().template next_token_impl<Hints...>(
-        std::declval<State&>()));
+    return noexcept(std::declval<R&>().template next_token_impl<Hints...>(std::declval<State&>()));
   } else {
     return noexcept(std::declval<R&>().next_token_impl(std::declval<State&>()));
   }
 }()) -> bool {
   if constexpr (sizeof...(Hints) != 0 && requires {
-                  {
-                    reader.template next_token_impl<Hints...>(state)
-                  } -> std::same_as<bool>;
+                  { reader.template next_token_impl<Hints...>(state) } -> std::same_as<bool>;
                 }) {
     return reader.template next_token_impl<Hints...>(state);
   } else {
@@ -168,46 +157,34 @@ struct ReaderBase {
       { r.template read_number_impl<T>(s, value) } -> std::same_as<bool>;
     }
   HOSQ_ALWAYS_INLINE constexpr auto read_number(State& state, T& value) const
-      noexcept(noexcept(std::declval<const Derived&>()
-                            .template read_number_impl<T>(state, value)))
+      noexcept(noexcept(std::declval<const Derived&>().template read_number_impl<T>(state, value)))
           -> bool;
 
   template <auto... Hints, class State>
-    requires requires(Derived& r, State& s) {
-      detail::reader_next_impl<Hints...>(r, s);
-    }
-  HOSQ_ALWAYS_INLINE constexpr auto next_token(State& state) noexcept(noexcept(
-      detail::reader_next_impl<Hints...>(std::declval<Derived&>(), state)))
-      -> bool;
+    requires requires(Derived& r, State& s) { detail::reader_next_impl<Hints...>(r, s); }
+  HOSQ_ALWAYS_INLINE constexpr auto next_token(State& state) noexcept(
+      noexcept(detail::reader_next_impl<Hints...>(std::declval<Derived&>(), state))) -> bool;
 
   template <auto... Hints, class State>
-    requires requires(const Derived& r, State& s) {
-      detail::reader_next_impl<Hints...>(r, s);
-    }
+    requires requires(const Derived& r, State& s) { detail::reader_next_impl<Hints...>(r, s); }
   HOSQ_ALWAYS_INLINE constexpr auto next_token(State& state) const
-      noexcept(noexcept(detail::reader_next_impl<Hints...>(
-          std::declval<const Derived&>(), state))) -> bool;
+      noexcept(noexcept(detail::reader_next_impl<Hints...>(std::declval<const Derived&>(), state)))
+          -> bool;
 };
 
 // Keep readers implementing the original protocol usable without inheritance.
 template <auto... Hints, class R, class State>
-HOSQ_ALWAYS_INLINE constexpr auto next_token(R& reader, State& state) noexcept(
-    []() -> auto {
-      if constexpr (requires(R& r, State& s) {
-                      {
-                        r.template next_token<Hints...>(s)
-                      } -> std::same_as<bool>;
-                    }) {
-        return noexcept(std::declval<R&>().template next_token<Hints...>(
-            std::declval<State&>()));
-      } else {
-        return noexcept(std::declval<R&>().next_token(std::declval<State&>()));
-      }
-    }()) -> bool {
+HOSQ_ALWAYS_INLINE constexpr auto next_token(R& reader, State& state) noexcept([]() -> auto {
+  if constexpr (requires(R& r, State& s) {
+                  { r.template next_token<Hints...>(s) } -> std::same_as<bool>;
+                }) {
+    return noexcept(std::declval<R&>().template next_token<Hints...>(std::declval<State&>()));
+  } else {
+    return noexcept(std::declval<R&>().next_token(std::declval<State&>()));
+  }
+}()) -> bool {
   if constexpr (requires {
-                  {
-                    reader.template next_token<Hints...>(state)
-                  } -> std::same_as<bool>;
+                  { reader.template next_token<Hints...>(state) } -> std::same_as<bool>;
                 }) {
     return reader.template next_token<Hints...>(state);
   } else {
@@ -234,8 +211,7 @@ struct DiagnosticReplayReader {
 };
 
 template <class R>
-using diagnostic_replay_reader_t =
-    typename DiagnosticReplayReader<std::remove_cvref_t<R>>::type;
+using diagnostic_replay_reader_t = typename DiagnosticReplayReader<std::remove_cvref_t<R>>::type;
 
 }  // namespace detail
 
@@ -249,8 +225,7 @@ namespace hosq::ext {
 
 template <class R>
 template <class State, class Function>
-HOSQ_ALWAYS_INLINE auto ReaderDispatch<R>::operator()(R& reader, State&,
-                                                      Function&& function) const
+HOSQ_ALWAYS_INLINE auto ReaderDispatch<R>::operator()(R& reader, State&, Function&& function) const
     -> decltype(auto) {
   return std::forward<Function>(function)(&reader);
 }
@@ -261,33 +236,28 @@ namespace hosq::detail {
 
 template <class R>
 template <class State>
-auto ReaderErrorAccess<R>::get(const R& reader, const State& state)
-    -> ErrorState {
+auto ReaderErrorAccess<R>::get(const R& reader, const State& state) -> ErrorState {
   return {reader.error(state).code};
 }
 
 template <class R>
 template <class State>
-void ReaderErrorAccess<R>::report(const R& reader, const State& state,
-                                  ErrorInfo error) {
+void ReaderErrorAccess<R>::report(const R& reader, const State& state, ErrorInfo error) {
   reader.report_error(state, static_cast<hosq::Error>(error));
 }
 
 template <class R, class State>
-HOSQ_ALWAYS_INLINE auto reader_error(const R& reader, const State& state)
-    -> ErrorState {
+HOSQ_ALWAYS_INLINE auto reader_error(const R& reader, const State& state) -> ErrorState {
   return ReaderErrorAccess<std::remove_cvref_t<R>>::get(reader, state);
 }
 
 template <class R, class State>
-HOSQ_COLD_NOINLINE void report_reader_error(const R& reader, const State& state,
-                                            ErrorInfo error) {
+HOSQ_COLD_NOINLINE void report_reader_error(const R& reader, const State& state, ErrorInfo error) {
   ReaderErrorAccess<std::remove_cvref_t<R>>::report(reader, state, error);
 }
 
 template <class R, class State>
-auto fail_reader(const R& reader, const State& state, ErrorInfo error)
-    -> ErrorState {
+auto fail_reader(const R& reader, const State& state, ErrorInfo error) -> ErrorState {
   report_reader_error(reader, state, error);
   return reader_error(reader, state);
 }
@@ -301,36 +271,27 @@ template <class T, class State>
   requires requires(const Derived& r, State& s, T& value) {
     { r.template read_number_impl<T>(s, value) } -> std::same_as<bool>;
   }
-HOSQ_ALWAYS_INLINE constexpr auto ReaderBase<Derived>::read_number(
-    State& state, T& value) const
-    noexcept(noexcept(std::declval<const Derived&>()
-                          .template read_number_impl<T>(state, value))) -> bool {
-  return static_cast<const Derived&>(*this).template read_number_impl<T>(state,
-                                                                         value);
+HOSQ_ALWAYS_INLINE constexpr auto ReaderBase<Derived>::read_number(State& state, T& value) const
+    noexcept(noexcept(std::declval<const Derived&>().template read_number_impl<T>(state, value)))
+        -> bool {
+  return static_cast<const Derived&>(*this).template read_number_impl<T>(state, value);
 }
 
 template <class Derived>
 template <auto... Hints, class State>
-  requires requires(Derived& r, State& s) {
-    detail::reader_next_impl<Hints...>(r, s);
-  }
-HOSQ_ALWAYS_INLINE constexpr auto
-ReaderBase<Derived>::next_token(State& state) noexcept(noexcept(
-    detail::reader_next_impl<Hints...>(std::declval<Derived&>(), state)))
-    -> bool {
+  requires requires(Derived& r, State& s) { detail::reader_next_impl<Hints...>(r, s); }
+HOSQ_ALWAYS_INLINE constexpr auto ReaderBase<Derived>::next_token(State& state) noexcept(
+    noexcept(detail::reader_next_impl<Hints...>(std::declval<Derived&>(), state))) -> bool {
   return detail::reader_next_impl<Hints...>(static_cast<Derived&>(*this), state);
 }
 
 template <class Derived>
 template <auto... Hints, class State>
-  requires requires(const Derived& r, State& s) {
-    detail::reader_next_impl<Hints...>(r, s);
-  }
-HOSQ_ALWAYS_INLINE constexpr auto ReaderBase<Derived>::next_token(State& state)
-    const noexcept(noexcept(detail::reader_next_impl<Hints...>(
-        std::declval<const Derived&>(), state))) -> bool {
-  return detail::reader_next_impl<Hints...>(static_cast<const Derived&>(*this),
-                                            state);
+  requires requires(const Derived& r, State& s) { detail::reader_next_impl<Hints...>(r, s); }
+HOSQ_ALWAYS_INLINE constexpr auto ReaderBase<Derived>::next_token(State& state) const
+    noexcept(noexcept(detail::reader_next_impl<Hints...>(std::declval<const Derived&>(), state)))
+        -> bool {
+  return detail::reader_next_impl<Hints...>(static_cast<const Derived&>(*this), state);
 }
 
 }  // namespace hosq
@@ -338,9 +299,7 @@ HOSQ_ALWAYS_INLINE constexpr auto ReaderBase<Derived>::next_token(State& state)
 namespace hosq::detail {
 
 template <class R>
-inline auto DiagnosticReplayReader<R>::next_token(R& reader,
-                                                  typename R::state_type& state)
-    -> bool {
+inline auto DiagnosticReplayReader<R>::next_token(R& reader, typename R::state_type& state) -> bool {
   return reader.next_token(state);
 }
 

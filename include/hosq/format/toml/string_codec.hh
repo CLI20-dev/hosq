@@ -36,14 +36,13 @@ constexpr auto short_escape(char c) -> char;
 // When output is null, validates and advances the cursor without copying.
 // Other TOML escapes, multiline forms and exact diagnostics stay in parse.
 // A document reader can accept a slice instead of copying a plain string.
-inline auto try_basic_string(Cursor& cursor, std::string* output,
-                             std::string_view* slice = nullptr) -> bool;
+inline auto try_basic_string(Cursor& cursor, std::string* output, std::string_view* slice = nullptr)
+    -> bool;
 
 inline auto try_basic_string(Cursor& cursor, std::string& output) -> bool;
 
 // TOML string syntax shared by tokenization and owned string decoding.
-inline auto parse(Cursor& cursor, std::string* decoded = nullptr,
-                  bool is_key = false) -> bool;
+inline auto parse(Cursor& cursor, std::string* decoded = nullptr, bool is_key = false) -> bool;
 
 }  // namespace hosq::toml::string_codec
 
@@ -92,16 +91,14 @@ constexpr auto short_escape(char c) -> char {
   }
 }
 
-inline auto try_basic_string(Cursor& cursor, std::string* output,
-                             std::string_view* slice) -> bool {
+inline auto try_basic_string(Cursor& cursor, std::string* output, std::string_view* slice) -> bool {
   const auto start = cursor.pos;
   const auto input = cursor.input;
-  if (start >= input.size() || input[start] != '"' ||
-      input.substr(start, 3) == R"(""")")
+  if (start >= input.size() || input[start] != '"' || input.substr(start, 3) == R"(""")")
     return false;
   auto p = start + 1;
-  const auto plain = ::hosq::detail::string_codec::find_plain_utf8_prefix_simd(
-      input.data() + p, input.size() - p);
+  const auto plain =
+      ::hosq::detail::string_codec::find_plain_utf8_prefix_simd(input.data() + p, input.size() - p);
   p += plain;
   if (p == input.size()) return false;
   if (input[p] == '"') {
@@ -109,10 +106,7 @@ inline auto try_basic_string(Cursor& cursor, std::string* output,
       *slice = input.substr(start + 1, plain);
     else if (output)
       output->append(input.data() + start + 1, plain);
-    cursor.token = {.offset = start + 1,
-                    .length = plain,
-                    .type = TokenType::Scalar,
-                    .context = 0};
+    cursor.token = {.offset = start + 1, .length = plain, .type = TokenType::Scalar, .context = 0};
     cursor.pos = p + 1;
     cursor.verbatim = true;
     return true;
@@ -122,10 +116,8 @@ inline auto try_basic_string(Cursor& cursor, std::string* output,
     while (p < input.size()) {
       const auto c = static_cast<unsigned char>(input[p++]);
       if (c == '"') {
-        cursor.token = {.offset = start + 1,
-                        .length = p - start - 2,
-                        .type = TokenType::Scalar,
-                        .context = 0};
+        cursor.token = {
+            .offset = start + 1, .length = p - start - 2, .type = TokenType::Scalar, .context = 0};
         cursor.pos = p;
         cursor.verbatim = !escaped;
         return true;
@@ -135,8 +127,8 @@ inline auto try_basic_string(Cursor& cursor, std::string* output,
         if (!short_escape(input[p])) return false;
         ++p;
         escaped = true;
-        p += ::hosq::detail::string_codec::find_plain_utf8_prefix_simd(
-            input.data() + p, input.size() - p);
+        p += ::hosq::detail::string_codec::find_plain_utf8_prefix_simd(input.data() + p,
+                                                                       input.size() - p);
       } else if (!((c >= 0x20 && c != 0x7f) || c == '\t')) {
         return false;
       }
@@ -163,10 +155,8 @@ inline auto try_basic_string(Cursor& cursor, std::string* output,
     const auto c = static_cast<unsigned char>(input[p++]);
     if (c == '"') {
       flush();
-      cursor.token = {.offset = start + 1,
-                      .length = p - start - 2,
-                      .type = TokenType::Scalar,
-                      .context = 0};
+      cursor.token = {
+          .offset = start + 1, .length = p - start - 2, .type = TokenType::Scalar, .context = 0};
       cursor.pos = p;
       cursor.verbatim = !escaped;
       return true;
@@ -187,8 +177,7 @@ inline auto try_basic_string(Cursor& cursor, std::string* output,
       const auto avail = std::min(room, input.size() - p);
       if (avail != 0) {
         const auto run =
-            ::hosq::detail::string_codec::find_plain_utf8_prefix_simd(
-                input.data() + p, avail);
+            ::hosq::detail::string_codec::find_plain_utf8_prefix_simd(input.data() + p, avail);
         std::memcpy(dst, input.data() + p, run);
         dst += run;
         p += run;
@@ -212,28 +201,24 @@ inline auto parse(Cursor& cursor, std::string* decoded, bool is_key) -> bool {
   };
   auto fail = [&](ErrorCode code, std::string_view why) -> auto {
     if (cursor.failure.is_ok())
-      cursor.failure =
-          detail::ErrorInfo{.code = code, .offset = cursor.pos, .detail = why};
+      cursor.failure = detail::ErrorInfo{.code = code, .offset = cursor.pos, .detail = why};
     return false;
   };
   auto need = [&](std::size_t count) -> auto {
     return count <= cursor.input.size() - cursor.pos ||
            fail(ErrorCode::unexpected_eof, "truncated value");
   };
-  if (!at('"') && !at('\''))
-    return fail(ErrorCode::type_mismatch, "expected TOML string");
+  if (!at('"') && !at('\'')) return fail(ErrorCode::type_mismatch, "expected TOML string");
   cursor.verbatim = true;
   const char quote = cursor.input[cursor.pos++];
-  const bool multiline =
-      cursor.input.substr(cursor.pos, 2) == std::string(2, quote);
+  const bool multiline = cursor.input.substr(cursor.pos, 2) == std::string(2, quote);
   if (multiline && is_key)
     return fail(ErrorCode::invalid_token, "multiline TOML keys are forbidden");
   if (multiline) {
     cursor.pos += 2;
     if (at('\r')) {
       ++cursor.pos;
-      if (!at('\n'))
-        return fail(ErrorCode::invalid_token, "bare TOML carriage return");
+      if (!at('\n')) return fail(ErrorCode::invalid_token, "bare TOML carriage return");
       ++cursor.pos;
     } else if (at('\n'))
       ++cursor.pos;
@@ -246,15 +231,12 @@ inline auto parse(Cursor& cursor, std::string* decoded, bool is_key) -> bool {
       const auto n = cursor.pos - quotes;
       if (!multiline) {
         cursor.pos = quotes + 1;
-        cursor.token = {.offset = start,
-                        .length = quotes - start,
-                        .type = TokenType::Scalar,
-                        .context = 0};
+        cursor.token = {
+            .offset = start, .length = quotes - start, .type = TokenType::Scalar, .context = 0};
         return true;
       }
       if (n >= 3) {
-        if (n > 5)
-          return fail(ErrorCode::invalid_token, "too many closing TOML quotes");
+        if (n > 5) return fail(ErrorCode::invalid_token, "too many closing TOML quotes");
         if (decoded) decoded->append(n - 3, quote);
         cursor.token = {.offset = start,
                         .length = quotes - start + n - 3,
@@ -266,13 +248,11 @@ inline auto parse(Cursor& cursor, std::string* decoded, bool is_key) -> bool {
       continue;
     }
     const unsigned c = static_cast<unsigned char>(cursor.input[cursor.pos++]);
-    if ((c < 0x20 && c != '\t' && !(multiline && (c == '\n' || c == '\r'))) ||
-        c == 0x7f)
+    if ((c < 0x20 && c != '\t' && !(multiline && (c == '\n' || c == '\r'))) || c == 0x7f)
       return fail(ErrorCode::invalid_token, "control byte in TOML string");
     if (c == '\r') {
       cursor.verbatim = false;
-      if (!at('\n'))
-        return fail(ErrorCode::invalid_token, "bare TOML carriage return");
+      if (!at('\n')) return fail(ErrorCode::invalid_token, "bare TOML carriage return");
       ++cursor.pos;
       if (decoded) *decoded += '\n';
       continue;
@@ -286,9 +266,7 @@ inline auto parse(Cursor& cursor, std::string* decoded, bool is_key) -> bool {
         if (at('\r') || at('\n')) {
           if (at('\r')) {
             ++cursor.pos;
-            if (!at('\n'))
-              return fail(ErrorCode::invalid_escape,
-                          "invalid TOML line continuation");
+            if (!at('\n')) return fail(ErrorCode::invalid_escape, "invalid TOML line continuation");
           }
           ++cursor.pos;
           // Trim whitespace, but comments are string content here.
@@ -298,8 +276,7 @@ inline auto parse(Cursor& cursor, std::string* decoded, bool is_key) -> bool {
             else if (at('\r')) {
               ++cursor.pos;
               if (!at('\n'))
-                return fail(ErrorCode::invalid_escape,
-                            "invalid TOML line continuation");
+                return fail(ErrorCode::invalid_escape, "invalid TOML line continuation");
               ++cursor.pos;
             } else
               break;
@@ -323,8 +300,7 @@ inline auto parse(Cursor& cursor, std::string* decoded, bool is_key) -> bool {
           else if (h >= 'A' && h <= 'F')
             v = h - 'A' + 10;
           else
-            return fail(ErrorCode::invalid_escape,
-                        "invalid TOML Unicode escape");
+            return fail(ErrorCode::invalid_escape, "invalid TOML Unicode escape");
           code = (code << 4) | v;
         }
         if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
@@ -332,8 +308,7 @@ inline auto parse(Cursor& cursor, std::string* decoded, bool is_key) -> bool {
         if (decoded) append_utf8(*decoded, code);
       } else {
         const auto value = short_escape(escape);
-        if (!value)
-          return fail(ErrorCode::invalid_escape, "invalid TOML escape");
+        if (!value) return fail(ErrorCode::invalid_escape, "invalid TOML escape");
         if (decoded) *decoded += value;
       }
     } else if (decoded)

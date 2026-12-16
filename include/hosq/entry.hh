@@ -23,13 +23,9 @@ template <class V>
 struct EntryValue {
   [[nodiscard]] auto operator*() -> typename V::storage_type& { return *value_; }
 
-  [[nodiscard]] auto operator*() const -> const typename V::storage_type& {
-    return *value_;
-  }
+  [[nodiscard]] auto operator*() const -> const typename V::storage_type& { return *value_; }
 
-  [[nodiscard]] auto operator->() -> typename V::storage_type* {
-    return value_.operator->();
-  }
+  [[nodiscard]] auto operator->() -> typename V::storage_type* { return value_.operator->(); }
 
   [[nodiscard]] auto operator->() const -> const typename V::storage_type* {
     return value_.operator->();
@@ -69,13 +65,11 @@ struct EntryBase : EntryValue<V> {
 
   template <class R, TryPhase Phase>
   static constexpr bool value_decoder_const_invokable =
-      V::template decoder_const_invokable<
-          DecodeContext<typename V::storage_type, R, Phase>>;
+      V::template decoder_const_invokable<DecodeContext<typename V::storage_type, R, Phase>>;
 
   template <class W>
   static constexpr bool value_encoder_const_invokable =
-      V::template encoder_const_invokable<
-          EncodeContext<typename V::storage_type, W>>;
+      V::template encoder_const_invokable<EncodeContext<typename V::storage_type, W>>;
 };
 
 }  // namespace hosq::detail
@@ -103,14 +97,12 @@ struct Entry<Key, Value> : detail::EntryBase<detail::schema_codec_t<Value>> {
   static constexpr bool is_const_key = false;
 
   template <class R, TryPhase Phase>
-  static constexpr bool key_decoder_const_invokable =
-      key_type::template decoder_const_invokable<
-          DecodeContext<typename key_type::storage_type, R, Phase>>;
+  static constexpr bool key_decoder_const_invokable = key_type::template decoder_const_invokable<
+      DecodeContext<typename key_type::storage_type, R, Phase>>;
 
   template <class W>
   static constexpr bool key_encoder_const_invokable =
-      key_type::template encoder_const_invokable<
-          EncodeContext<typename key_type::storage_type, W>>;
+      key_type::template encoder_const_invokable<EncodeContext<typename key_type::storage_type, W>>;
 
   Entry() = default;
 

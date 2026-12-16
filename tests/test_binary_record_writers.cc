@@ -22,10 +22,8 @@ void check_record_writer() {
   };
 
   using Pipe = std::remove_cv_t<decltype(encode::value)>;
-  static_assert(
-      detail::record_encode::is_record<Writer<64, unlimited>, Row, true>());
-  const auto run = []<class W>(auto& rows, std::string& out,
-                               bool native) -> auto {
+  static_assert(detail::record_encode::is_record<Writer<64, unlimited>, Row, true>());
+  const auto run = []<class W>(auto& rows, std::string& out, bool native) -> auto {
     W w(out);
     if (native)
       ext::EncodePipeline<W, Pipe>::encode(rows, w);
@@ -34,16 +32,14 @@ void check_record_writer() {
     if (!w.error()) (void)w.write({0, TokenType::End, 0});
     return w.error();
   };
-  for (std::size_t n : {0u, 1u, 15u, 16u, 31u, 32u, 255u, 256u, 4070u, 4095u,
-                        4096u, 4097u, 65536u}) {
+  for (std::size_t n :
+       {0u, 1u, 15u, 16u, 31u, 32u, 255u, 256u, 4070u, 4095u, 4096u, 4097u, 65536u}) {
     std::vector<Row> rows(4);
     *rows[1].text = std::string(n, 'x');
     *rows[1].flag = false;
     (*rows[2].numbers).emplace();
-    *rows[2].samples =
-        std::vector<double>{-0.0, std::numeric_limits<double>::infinity()};
-    *rows[3].numbers =
-        std::vector<std::int64_t>{-129, -33, 128, INT64_MIN, INT64_MAX};
+    *rows[2].samples = std::vector<double>{-0.0, std::numeric_limits<double>::infinity()};
+    *rows[3].numbers = std::vector<std::int64_t>{-129, -33, 128, INT64_MIN, INT64_MAX};
     *rows[3].text = "end";
     auto check = [&]<class W>() -> auto {
       std::string fast, ref;
@@ -66,10 +62,8 @@ void check_record_writer() {
   *rows[1].text = "other";
   auto original = rows;
   std::string snapshot = *rows[0].text;
-  auto ref =
-      run.template operator()<Writer<64, unlimited>>(original, snapshot, false);
-  auto result =
-      run.template operator()<Writer<64, unlimited>>(rows, *rows[0].text, true);
+  auto ref = run.template operator()<Writer<64, unlimited>>(original, snapshot, false);
+  auto result = run.template operator()<Writer<64, unlimited>>(rows, *rows[0].text, true);
   EXPECT_EQ(result.code, ref.code);
   EXPECT_EQ(*rows[0].text, snapshot);
 }
@@ -83,8 +77,7 @@ TEST(BinaryRecordWriter, SmallTextValidatesEveryByteBeforePublishingTheRow) {
     *rows[0].text = input;
     std::string batch, normal;
     W a(batch), b(normal);
-    ext::EncodePipeline<W, std::remove_cv_t<decltype(encode::value)>>::encode(
-        rows, a);
+    ext::EncodePipeline<W, std::remove_cv_t<decltype(encode::value)>>::encode(rows, a);
     (void)detail::encode_native_value(rows, b);
     if (!a.error()) (void)a.write({0, TokenType::End, 0});
     if (!b.error()) (void)b.write({0, TokenType::End, 0});
@@ -96,8 +89,7 @@ TEST(BinaryRecordWriter, SmallTextValidatesEveryByteBeforePublishingTheRow) {
   for (std::size_t n = 0; n <= 33; ++n) {
     std::string input(n, 'a');
     for (std::size_t i = 0; i <= n; ++i) {
-      for (auto insertion : {std::string{}, std::string("\xcc\x81"),
-                             std::string("\xf0\x90\x80\x80"),
+      for (auto insertion : {std::string{}, std::string("\xcc\x81"), std::string("\xf0\x90\x80\x80"),
                              std::string("\xff"), std::string("\xe2\x80")}) {
         auto text = input;
         text.insert(i, insertion);
@@ -112,9 +104,7 @@ TEST(BinaryRecordWriter, MessagePackStagingAndDiagnostics) {
   check_record_writer<msgpack::Writer>();
 }
 
-TEST(BinaryRecordWriter, CborStagingAndDiagnostics) {
-  check_record_writer<cbor::Writer>();
-}
+TEST(BinaryRecordWriter, CborStagingAndDiagnostics) { check_record_writer<cbor::Writer>(); }
 
 TEST(BinaryRecordWriter, KnownArrayHeaderReplaysFailuresAtTheOriginalOffset) {
   struct Row {
@@ -123,8 +113,7 @@ TEST(BinaryRecordWriter, KnownArrayHeaderReplaysFailuresAtTheOriginalOffset) {
 
   using Pipe = std::remove_cv_t<decltype(encode::value)>;
   const auto check = []<class Writer>() -> auto {
-    const auto encode = [](auto& rows, std::size_t prefix,
-                           bool specialized) -> auto {
+    const auto encode = [](auto& rows, std::size_t prefix, bool specialized) -> auto {
       std::string out = "existing output";
       Writer writer(out);
       if (prefix) {
@@ -135,8 +124,7 @@ TEST(BinaryRecordWriter, KnownArrayHeaderReplaysFailuresAtTheOriginalOffset) {
         ext::EncodePipeline<Writer, Pipe>::encode(rows, writer);
       else
         (void)detail::encode_native_value(rows, writer);
-      if (!writer.error() && prefix)
-        (void)writer.write({0, TokenType::ArrayEnd, 0});
+      if (!writer.error() && prefix) (void)writer.write({0, TokenType::ArrayEnd, 0});
       if (!writer.error()) (void)writer.write({0, TokenType::End, 0});
       return std::pair(out, writer.error());
     };
@@ -145,8 +133,7 @@ TEST(BinaryRecordWriter, KnownArrayHeaderReplaysFailuresAtTheOriginalOffset) {
       for (auto& row : rows) *row.text = std::string(4096, 'x');
       for (const auto prefix : {0u, 17u, 4092u, 4096u}) {
         for (const auto index : {0u, count / 2, count - 1, count}) {
-          if (index < count)
-            (*rows[index].text).back() = static_cast<char>(0xff);
+          if (index < count) (*rows[index].text).back() = static_cast<char>(0xff);
           const auto [fast, failure] = encode(rows, prefix, true);
           const auto [reference, expected] = encode(rows, prefix, false);
           EXPECT_EQ(fast, reference);
@@ -184,8 +171,7 @@ TEST(BinaryRecordWriter, LongTextWithTrailingFieldsMatchesScalarAndReplays) {
       if (!writer.error()) (void)writer.write({0, TokenType::End, 0});
       return std::pair{out, writer.error()};
     };
-    for (const auto n :
-         {32u, 192u, 3071u, 3072u, 3968u, 4095u, 4096u, 8192u, 8193u}) {
+    for (const auto n : {32u, 192u, 3071u, 3072u, 3968u, 4095u, 4096u, 8192u, 8193u}) {
       std::vector<Row> rows(n < 256 ? 256 : 32);
       for (auto& row : rows) {
         std::string text(n, 'x');
@@ -193,8 +179,7 @@ TEST(BinaryRecordWriter, LongTextWithTrailingFieldsMatchesScalarAndReplays) {
         *row.text = std::move(text);
         *row.numbers = std::vector<std::int64_t>(n == 192 ? 1 : 26, INT64_MAX);
       }
-      for (const auto bad :
-           {rows.size(), std::size_t{0}, rows.size() / 2, rows.size() - 1}) {
+      for (const auto bad : {rows.size(), std::size_t{0}, rows.size() / 2, rows.size() - 1}) {
         SCOPED_TRACE(n);
         SCOPED_TRACE(bad);
         if (bad < rows.size()) (*rows[bad].text)[16] = static_cast<char>(0xff);
@@ -205,8 +190,7 @@ TEST(BinaryRecordWriter, LongTextWithTrailingFieldsMatchesScalarAndReplays) {
         EXPECT_EQ(err.offset, ref.offset);
         EXPECT_EQ(err.detail, ref.detail);
         EXPECT_EQ(err.path, ref.path);
-        EXPECT_EQ(err.code,
-                  bad < rows.size() ? ErrorCode::invalid_utf8 : ErrorCode::ok);
+        EXPECT_EQ(err.code, bad < rows.size() ? ErrorCode::invalid_utf8 : ErrorCode::ok);
         if (bad < rows.size()) (*rows[bad].text)[16] = static_cast<char>(0x90);
       }
     }
@@ -246,8 +230,7 @@ TEST(BinaryRecordWriter, ColdReplayDoesNotReenterTheEnclosingOperation) {
     EXPECT_EQ(locations, 1u);
     const auto error = writer.error();
     EXPECT_EQ(error.code, ErrorCode::invalid_utf8);
-    const ErrorPath expected{PathSegment::field("records"),
-                             PathSegment::element(1),
+    const ErrorPath expected{PathSegment::field("records"), PathSegment::element(1),
                              PathSegment::field("text")};
     EXPECT_EQ(error.path, expected);
   };

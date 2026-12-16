@@ -48,8 +48,7 @@ template <StringLiteral K, class Tuple>
 constexpr auto field_index() -> std::size_t {
   return []<std::size_t... I>(std::index_sequence<I...>) -> auto {
     constexpr std::string_view want{K.data(), K.size()};
-    constexpr std::array match = {
-        key_is<std::tuple_element_t<I, Tuple>>(want)..., false};
+    constexpr std::array match = {key_is<std::tuple_element_t<I, Tuple>>(want)..., false};
     std::size_t found = sizeof...(I);
     std::size_t hits = 0;
     for (std::size_t i = 0; i < sizeof...(I); ++i) {

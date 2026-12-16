@@ -20,10 +20,9 @@ namespace {
 template <class T, bool Json = false>
 void compare(const std::string& text) {
   T expected = T(42), actual = T(42);
-  const auto a =
-      std::from_chars(text.data(), text.data() + text.size(), expected);
-  const auto b = hosq::detail::number_from_chars<T, Json>(
-      text.data(), text.data() + text.size(), actual);
+  const auto a = std::from_chars(text.data(), text.data() + text.size(), expected);
+  const auto b =
+      hosq::detail::number_from_chars<T, Json>(text.data(), text.data() + text.size(), actual);
   ASSERT_EQ(a.ec, b.ec) << text;
   ASSERT_EQ(a.ptr - text.data(), b.ptr - text.data()) << text;
   if (std::isnan(expected))
@@ -72,9 +71,8 @@ TEST(NumberBackend, FromCharsContract) {
   // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937_64 rng(20260906);
   for (int i = 0; i < 10000; ++i) {
-    auto text = std::string(i % 2 ? "-" : "") + std::to_string(rng()) + "." +
-                std::to_string(rng()) + "e" +
-                std::to_string(static_cast<int>(rng() % 800) - 400);
+    auto text = std::string(i % 2 ? "-" : "") + std::to_string(rng()) + "." + std::to_string(rng()) +
+                "e" + std::to_string(static_cast<int>(rng() % 800) - 400);
     compare<float>(text);
     compare<double>(text);
     compare<float, true>(text);
@@ -85,12 +83,11 @@ TEST(NumberBackend, FromCharsContract) {
 #endif  // HOSQ_TEST_NO_STD_FLOAT_FROM_CHARS
 
 TEST(NumberBackend, JsonPrefixLeavesTheFollowingInput) {
-  for (const std::string suffix :
-       {",\"next\":123}", "]", "}", "\r\n ", "\"", ""}) {
+  for (const std::string suffix : {",\"next\":123}", "]", "}", "\r\n ", "\"", ""}) {
     const std::string text = "-2.5e-12" + suffix;
     double value = 42;
-    const auto result = hosq::detail::number_from_chars<double, true>(
-        text.data(), text.data() + text.size(), value);
+    const auto result =
+        hosq::detail::number_from_chars<double, true>(text.data(), text.data() + text.size(), value);
     ASSERT_EQ(result.ec, std::errc{});
     EXPECT_EQ(result.ptr, text.data() + 8);
     EXPECT_EQ(value, -2.5e-12);
@@ -100,17 +97,15 @@ TEST(NumberBackend, JsonPrefixLeavesTheFollowingInput) {
 template <class T>
 void compare_integer(std::string_view text) {
   T expected = 42, actual = 42;
-  const auto a =
-      std::from_chars(text.data(), text.data() + text.size(), expected);
-  const auto b = hosq::detail::number_from_chars(
-      text.data(), text.data() + text.size(), actual);
+  const auto a = std::from_chars(text.data(), text.data() + text.size(), expected);
+  const auto b = hosq::detail::number_from_chars(text.data(), text.data() + text.size(), actual);
   ASSERT_EQ(a.ec, b.ec) << text;
   ASSERT_EQ(a.ptr, b.ptr) << text;
   EXPECT_EQ(expected, actual) << text;
 
   T parsed = 42;
-  const auto result = hosq::json::FastReader<>::parse_number(
-      text.data(), text.data() + text.size(), parsed);
+  const auto result =
+      hosq::json::FastReader<>::parse_number(text.data(), text.data() + text.size(), parsed);
   ASSERT_EQ(a.ec, result.ec) << text;
   ASSERT_EQ(a.ptr, result.ptr) << text;
   EXPECT_EQ(expected, parsed) << text;
@@ -174,8 +169,7 @@ TEST(NumberBackend, IntegerPrefixAndOverflowContract) {
                                  "99999999999999999999",
                                  "42.0,1]",
                                  "42e3,1]"}) {
-    for (std::size_t n = 0; n <= text.size(); ++n)
-      check(std::string_view(text).substr(0, n));
+    for (std::size_t n = 0; n <= text.size(); ++n) check(std::string_view(text).substr(0, n));
   }
   // Fixed seed keeps this regression corpus reproducible.
   // NOLINTNEXTLINE(bugprone-random-generator-seed)

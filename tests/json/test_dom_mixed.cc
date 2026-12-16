@@ -10,8 +10,7 @@
 namespace {
 
 using StrictReader =
-    hosq::json::Reader<hosq::json::ParseOption().check_duplication(true).jit(
-        false)>;
+    hosq::json::Reader<hosq::json::ParseOption().check_duplication(true).jit(false)>;
 using NoJitReader = hosq::json::Reader<hosq::json::ParseOption().jit(false)>;
 
 TEST(JsonDomMixedString, EscapeAndUtf8AcrossBlocks) {
@@ -24,33 +23,28 @@ TEST(JsonDomMixedString, EscapeAndUtf8AcrossBlocks) {
       auto check = [&](std::string wire, std::string expected) -> void {
         auto input = R"(["\r\n)" + prefix + wire + tail + "\"]";
         Dom doc;
-        const auto err = borrow ? hosq::detail::parse_value<NoJitReader>(
-                                      doc, input.data(), input.size())
-                                : hosq::detail::parse_value<NoJitReader>(
-                                      doc, std::string_view(input));
+        const auto err =
+            borrow ? hosq::detail::parse_value<NoJitReader>(doc, input.data(), input.size())
+                   : hosq::detail::parse_value<NoJitReader>(doc, std::string_view(input));
         ASSERT_FALSE(err);
         if (!borrow) input.assign(input.size(), '#');
-        EXPECT_EQ(doc[0].as<DomKind::String>(),
-                  "\r\n" + prefix + expected + tail);
+        EXPECT_EQ(doc[0].as<DomKind::String>(), "\r\n" + prefix + expected + tail);
       };
       check("é日🎶", "é日🎶");
       check(R"(\t\b\f\r\n\/\")", "\t\b\f\r\n/\"");
       check(R"(\\\uD83C\uDFB6)", "\\🎶");
       check(R"(\u0000)", std::string(1, '\0'));
     }
-    for (const auto* bad : {"\\q", "\\uD800", "\x01", "\xc0\x80", "\xed\xa0\x80",
-                            "\xf4\x90\x80\x80", "\xe3\x80"}) {
+    for (const auto* bad :
+         {"\\q", "\\uD800", "\x01", "\xc0\x80", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xe3\x80"}) {
       const auto input = R"(["\r\n)" + prefix + bad + tail + "\"]";
       Dom doc;
-      EXPECT_TRUE(
-          hosq::detail::parse_value<NoJitReader>(doc, std::string_view(input)));
+      EXPECT_TRUE(hosq::detail::parse_value<NoJitReader>(doc, std::string_view(input)));
     }
     const auto key = "\\r\\n" + prefix;
-    const auto obj = "{\"" + key + "\\t" + tail + "\":0,\"" + key + "\\u0009" +
-                     tail + "\":1}";
+    const auto obj = "{\"" + key + "\\t" + tail + "\":0,\"" + key + "\\u0009" + tail + "\":1}";
     Dom doc;
-    const auto err =
-        hosq::detail::parse_value<StrictReader>(doc, std::string_view(obj));
+    const auto err = hosq::detail::parse_value<StrictReader>(doc, std::string_view(obj));
     EXPECT_EQ(err.code, ErrorCode::duplicate_member);
   }
 }
@@ -63,21 +57,16 @@ TEST(JsonDomMixedString, SimpleEscapeRunsAndWriterTails) {
       SCOPED_TRACE(n);
       const std::string lead(i, 'x');
       const auto slashes = std::string(n, '\\');
-      const auto tail =
-          std::string(79 - i, 'a') + R"(\t)" + std::string(64 + i, 'z');
-      const auto body =
-          R"(\t\r\n)" + lead + slashes + slashes + R"(\"\b\f\t\r\n)" + tail;
-      const auto expected = "\t\r\n" + lead + slashes + "\"\b\f\t\r\n" +
-                            std::string(79 - i, 'a') + '\t' +
-                            std::string(64 + i, 'z');
+      const auto tail = std::string(79 - i, 'a') + R"(\t)" + std::string(64 + i, 'z');
+      const auto body = R"(\t\r\n)" + lead + slashes + slashes + R"(\"\b\f\t\r\n)" + tail;
+      const auto expected = "\t\r\n" + lead + slashes + "\"\b\f\t\r\n" + std::string(79 - i, 'a') +
+                            '\t' + std::string(64 + i, 'z');
       const auto wire = "[\"" + body + "\"]";
       for (bool borrow : {true, false}) {
         Dom doc;
         auto input = wire;
-        ASSERT_FALSE(borrow ? detail::parse_value<NoJitReader>(doc, input.data(),
-                                                               input.size())
-                            : detail::parse_value<NoJitReader>(
-                                  doc, std::string_view(input)));
+        ASSERT_FALSE(borrow ? detail::parse_value<NoJitReader>(doc, input.data(), input.size())
+                            : detail::parse_value<NoJitReader>(doc, std::string_view(input)));
         EXPECT_EQ(doc[0].as<DomKind::String>(), expected);
         std::string output;
         ASSERT_FALSE(dump<json::Writer<>>(doc, output));
@@ -100,11 +89,9 @@ TEST(JsonDomMixedString, AsciiUnicodeEscapeLength) {
     for (int i = 0; i < 256; ++i) {
       const char low = static_cast<char>(i);
       const auto pos = hex.find(low);
-      const auto input = std::string(R"(["\t\r\n\u00)") + high + low +
-                         std::string(64, 'x') + "\"]";
+      const auto input = std::string(R"(["\t\r\n\u00)") + high + low + std::string(64, 'x') + "\"]";
       Dom doc;
-      const auto err =
-          detail::parse_value<NoJitReader>(doc, std::string_view(input));
+      const auto err = detail::parse_value<NoJitReader>(doc, std::string_view(input));
       if (pos == std::string_view::npos) {
         EXPECT_TRUE(err);
         continue;

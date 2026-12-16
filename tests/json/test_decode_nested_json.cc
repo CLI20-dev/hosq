@@ -10,12 +10,10 @@ using namespace hosq;
 
 namespace {
 
-using StringValue =
-    Elem<scan::scalar | decode::string_view | store::assign, noop_encoder>;
+using StringValue = Elem<scan::scalar | decode::string_view | store::assign, noop_encoder>;
 
 template <class T>
-using NumberValue =
-    Elem<scan::scalar | decode::detail::number<T> | store::assign, noop_encoder>;
+using NumberValue = Elem<scan::scalar | decode::detail::number<T> | store::assign, noop_encoder>;
 
 struct Address {
   Entry<Key<"city">, StringValue> city;
@@ -26,11 +24,9 @@ struct Profile {
   Entry<Key<"display_name">, StringValue> display_name;
 };
 
-using AddressValue =
-    Elem<scan::object | decode::to<Address> | store::assign, noop_encoder>;
+using AddressValue = Elem<scan::object | decode::to<Address> | store::assign, noop_encoder>;
 
-using ProfileValue =
-    Elem<scan::object | decode::to<Profile> | store::assign, noop_encoder>;
+using ProfileValue = Elem<scan::object | decode::to<Profile> | store::assign, noop_encoder>;
 
 struct User {
   Entry<Key<"id">, NumberValue<int>> id;
@@ -39,8 +35,7 @@ struct User {
   Entry<Key<"profile">, ProfileValue> profile;
 };
 
-using UserValue =
-    Elem<scan::object | decode::to<User> | store::assign, noop_encoder>;
+using UserValue = Elem<scan::object | decode::to<User> | store::assign, noop_encoder>;
 
 struct Company {
   Entry<Key<"name">, StringValue> name;
@@ -126,8 +121,7 @@ TYPED_TEST(DecodeNestedJsonTest, NestedObjectTypeMismatch) {
   auto user = User{};
 
   const auto result = hosq::detail::decode_into<TypeParam>(
-      user,
-      R"({"id":7,"name":"Alice","address":true,"profile":{"display_name":"alice"}})"sv);
+      user, R"({"id":7,"name":"Alice","address":true,"profile":{"display_name":"alice"}})"sv);
 
   ASSERT_FALSE(result.is_ok());
   EXPECT_EQ(result.code, ErrorCode::type_mismatch);

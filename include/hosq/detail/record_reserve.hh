@@ -18,8 +18,8 @@ namespace hosq::detail::record_encode {
 // In-place patterns can use a string object that is itself a row field as
 // the destination. Check the row objects, not their strings' character data.
 template <class Row>
-inline auto rows_contain_output(const std::string& output,
-                                std::span<const Row> rows) noexcept -> bool {
+inline auto rows_contain_output(const std::string& output, std::span<const Row> rows) noexcept
+    -> bool {
   if (rows.empty()) return false;
   const auto less = std::less<const void*>{};
   return !less(&output, rows.data()) && less(&output, rows.data() + rows.size());
@@ -27,8 +27,8 @@ inline auto rows_contain_output(const std::string& output,
 
 // Reuse already-reserved slack, with room to try at least a typical batch
 // when the destination can grow. Only a writer's committed prefix is kept.
-inline auto record_batch_room(const std::string& output,
-                              std::size_t target_bytes) noexcept -> std::size_t {
+inline auto record_batch_room(const std::string& output, std::size_t target_bytes) noexcept
+    -> std::size_t {
   const auto spare = output.capacity() - output.size();
   const auto remaining = output.max_size() - output.size();
   return std::min(std::max(spare, target_bytes), remaining);
@@ -38,8 +38,7 @@ template <class T>
 auto has_long_text(const T& v) noexcept -> bool {
   if constexpr (::hosq::detail::is_specialization_v<T, std::optional>)
     return v && has_long_text(*v);
-  else if constexpr (std::same_as<T, std::string> ||
-                     std::same_as<T, std::string_view>)
+  else if constexpr (std::same_as<T, std::string> || std::same_as<T, std::string_view>)
     return v.size() >= 1024;
   else
     return false;
@@ -47,11 +46,9 @@ auto has_long_text(const T& v) noexcept -> bool {
 
 template <class Row>
 auto starts_with_long_text(std::span<const Row> rows) noexcept -> bool {
-  return rows.size() >= 32 && std::apply(
-                                  [](const auto&... field) -> auto {
-                                    return (has_long_text(*field) || ...);
-                                  },
-                                  ::hosq::detail::as_tuple(rows.front()));
+  return rows.size() >= 32 &&
+         std::apply([](const auto&... field) -> auto { return (has_long_text(*field) || ...); },
+                    ::hosq::detail::as_tuple(rows.front()));
 }
 
 // This is a hint, not a validation limit or a second encoding pass. A
@@ -71,8 +68,7 @@ struct RecordReserveHint {
   auto value(const T& v, std::size_t separation) noexcept -> bool {
     if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
       return !v || value(*v, separation);
-    } else if constexpr (std::same_as<T, std::string> ||
-                         std::same_as<T, std::string_view>) {
+    } else if constexpr (std::same_as<T, std::string> || std::same_as<T, std::string_view>) {
       // Reserve modest space for occasional escapes. Dense escapes can
       // exceed this estimate and use the writer's ordinary growth policy.
       return add(v.size()) && (Binary || add(v.size() / 16)) && add(3);
@@ -80,9 +76,7 @@ struct RecordReserveHint {
                            typename T::value_type;
                            v.size();
                          }) {
-      constexpr auto width = Binary                                        ? 9
-                             : std::floating_point<typename T::value_type> ? 26
-                                                                           : 21;
+      constexpr auto width = Binary ? 9 : std::floating_point<typename T::value_type> ? 26 : 21;
       return add(v.size(), width + separation) && add(2);
     } else {
       return add(Binary ? 9 : std::is_floating_point_v<T> ? 26 : 21);
@@ -94,22 +88,18 @@ struct RecordReserveHint {
     using Field = std::remove_cvref_t<F>;
     if constexpr (IsOmitAbsentField<Field>::value)
       if (!(*f).has_value()) return true;
-    return add(Field::key_literal.view().size(), 2) && add(separation) &&
-           value(*f, separation);
+    return add(Field::key_literal.view().size(), 2) && add(separation) && value(*f, separation);
   }
 };
 
 template <bool Binary = false, class Row>
-[[gnu::noinline]] void reserve_record_hint(std::string& output,
-                                           std::span<const Row> rows,
+[[gnu::noinline]] void reserve_record_hint(std::string& output, std::span<const Row> rows,
                                            std::size_t separation) {
   RecordReserveHint<Binary> hint;
   for (const auto& row : rows) {
-    if (!hint.add(8) || !std::apply(
-                            [&](const auto&... f) -> auto {
-                              return (hint.field(f, separation) && ...);
-                            },
-                            ::hosq::detail::as_tuple(row)))
+    if (!hint.add(8) ||
+        !std::apply([&](const auto&... f) -> auto { return (hint.field(f, separation) && ...); },
+                    ::hosq::detail::as_tuple(row)))
       return;
   }
   if (hint.bytes <= output.capacity() - output.size() ||

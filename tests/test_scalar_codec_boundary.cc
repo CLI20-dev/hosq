@@ -43,9 +43,7 @@ class OpaqueReader {
       bool emitted;
     };
 
-    auto checkpoint() const -> Checkpoint {
-      return {.cursor = cursor_, .emitted = emitted_};
-    }
+    auto checkpoint() const -> Checkpoint { return {.cursor = cursor_, .emitted = emitted_}; }
 
     void rollback(Checkpoint value) {
       cursor_ = value.cursor;
@@ -67,8 +65,7 @@ class OpaqueReader {
     return true;
   }
 
-  [[nodiscard]] auto current_token(const state_type& state) const
-      -> const Token& {
+  [[nodiscard]] auto current_token(const state_type& state) const -> const Token& {
     return state.cursor_;
   }
 
@@ -76,16 +73,13 @@ class OpaqueReader {
     return BytesView::from_string_view(state.payload_);
   }
 
-  [[nodiscard]] auto error(const state_type& state) const -> Error {
-    return state.failure_;
-  }
+  [[nodiscard]] auto error(const state_type& state) const -> Error { return state.failure_; }
 
   void report_error(const state_type& state, Error error) const {
     if (state.failure_.is_ok()) state.failure_ = error;
   }
 
-  auto read_semantic(const state_type& state, SemanticNumber& value) const
-      -> bool {
+  auto read_semantic(const state_type& state, SemanticNumber& value) const -> bool {
     if (state.payload_ == "wide")
       value.value = std::numeric_limits<std::uint64_t>::max();
     else if (state.payload_ == "fraction")
@@ -102,14 +96,10 @@ class OpaqueReader {
     return true;
   }
 
-  auto read_semantic(const state_type&, std::nullptr_t&) const -> bool {
-    return true;
-  }
+  auto read_semantic(const state_type&, std::nullptr_t&) const -> bool { return true; }
 
-  auto read_string_source(const state_type& state, std::string_view& value) const
-      -> bool {
-    if (state.cursor_.type != TokenType::Scalar ||
-        state.cursor_.context != 217) {
+  auto read_string_source(const state_type& state, std::string_view& value) const -> bool {
+    if (state.cursor_.type != TokenType::Scalar || state.cursor_.context != 217) {
       report_error(state, {.code = ErrorCode::type_mismatch,
                            .offset = state.cursor_.offset,
                            .detail = "opaque reader expected a string source"});
@@ -129,8 +119,7 @@ static_assert(ReaderConcept<OpaqueReader>);
 
 TEST(ScalarCodecBoundary, PrivateReaderStateProvidesAllCommonScalars) {
   types::Int64 integer;
-  ASSERT_TRUE(
-      hosq::detail::decode_into<OpaqueReader>(integer, "answer").is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<OpaqueReader>(integer, "answer").is_ok());
   EXPECT_EQ(integer.value(), 42);
   types::Bool boolean;
   ASSERT_TRUE(hosq::detail::decode_into<OpaqueReader>(boolean, "yes").is_ok());
@@ -143,27 +132,23 @@ TEST(ScalarCodecBoundary, PrivateReaderStateProvidesAllCommonScalars) {
   EXPECT_EQ(text.value(), source);
   types::Bytes bytes;
   ASSERT_TRUE(hosq::detail::decode_into<OpaqueReader>(bytes, "bytes").is_ok());
-  EXPECT_EQ(bytes.value().value,
-            (std::vector<std::byte>{std::byte{0}, std::byte{255}}));
+  EXPECT_EQ(bytes.value().value, (std::vector<std::byte>{std::byte{0}, std::byte{255}}));
 }
 
 TEST(ScalarCodecBoundary, CommonChecksEnforceCategoryRangeAndPrecision) {
   types::Int64 integer;
   EXPECT_EQ(hosq::detail::decode_into<OpaqueReader>(integer, "fraction").code,
             ErrorCode::type_mismatch);
-  EXPECT_EQ(hosq::detail::decode_into<OpaqueReader>(integer, "wide").code,
-            ErrorCode::out_of_range);
+  EXPECT_EQ(hosq::detail::decode_into<OpaqueReader>(integer, "wide").code, ErrorCode::out_of_range);
   types::Uint64 unsigned_integer;
-  ASSERT_TRUE(
-      hosq::detail::decode_into<OpaqueReader>(unsigned_integer, "wide").is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<OpaqueReader>(unsigned_integer, "wide").is_ok());
   EXPECT_EQ(unsigned_integer.value(), std::numeric_limits<std::uint64_t>::max());
   types::Float<float> floating;
   EXPECT_EQ(hosq::detail::decode_into<OpaqueReader>(floating, "answer").code,
             ErrorCode::type_mismatch);
   EXPECT_EQ(hosq::detail::decode_into<OpaqueReader>(floating, "fraction").code,
             ErrorCode::out_of_range);
-  ASSERT_TRUE(
-      hosq::detail::decode_into<OpaqueReader>(floating, "minus zero").is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<OpaqueReader>(floating, "minus zero").is_ok());
   EXPECT_TRUE(std::signbit(floating.value()));
 }
 
@@ -180,10 +165,8 @@ TEST(ScalarCodecBoundary, MissingCodecReportsUnsupportedWithoutGuessingSyntax) {
 
 TEST(ScalarCodecBoundary, LegacyNumberStillAcceptsNativeIntegralFloats) {
   const std::string input("\xcb\x40\x45\x00\x00\x00\x00\x00\x00", 9);
-  Elem<scan::scalar | decode::detail::number<int> | store::assign, noop_encoder>
-      legacy;
-  ASSERT_TRUE(
-      hosq::detail::decode_into<msgpack::Reader<>>(legacy, input).is_ok());
+  Elem<scan::scalar | decode::detail::number<int> | store::assign, noop_encoder> legacy;
+  ASSERT_TRUE(hosq::detail::decode_into<msgpack::Reader<>>(legacy, input).is_ok());
   EXPECT_EQ(legacy.value(), 42);
   types::Int64 strict;
   EXPECT_EQ(hosq::detail::decode_into<msgpack::Reader<>>(strict, input).code,
@@ -236,16 +219,13 @@ TEST(ScalarCodecBoundary, StrictUnsignedJsonRetainsNegativeIntegerZero) {
 
 TEST(ScalarCodecBoundary, FastIntegerShortcutPreservesJsonGrammarAndRange) {
   for (std::string_view input :
-       {"0", "01", "-01", "-", "-0", "1e", "1.0", "18446744073709551615",
-        "18446744073709551616", "-9223372036854775808", "-9223372036854775809",
-        "\"123\""}) {
+       {"0", "01", "-01", "-", "-0", "1e", "1.0", "18446744073709551615", "18446744073709551616",
+        "-9223372036854775808", "-9223372036854775809", "\"123\""}) {
     SCOPED_TRACE(input);
     auto compare = [&]<class T>() -> auto {
       T expected, actual;
-      const auto reference =
-          hosq::detail::parse_value<json::SimpleReader>(expected, input);
-      const auto fast =
-          hosq::detail::parse_value<json::FastReader<>>(actual, input);
+      const auto reference = hosq::detail::parse_value<json::SimpleReader>(expected, input);
+      const auto fast = hosq::detail::parse_value<json::FastReader<>>(actual, input);
       EXPECT_EQ(reference.code, fast.code);
       EXPECT_EQ(reference.offset, fast.offset);
       EXPECT_EQ(reference.detail, fast.detail);

@@ -23,12 +23,11 @@ class FixedFrameStack {
 
   ~FixedFrameStack() = default;
 
-  FixedFrameStack(FixedFrameStack&& other) noexcept(
-      std::is_nothrow_copy_assignable_v<Frame>)
+  FixedFrameStack(FixedFrameStack&& other) noexcept(std::is_nothrow_copy_assignable_v<Frame>)
       : FixedFrameStack(static_cast<const FixedFrameStack&>(other)) {}
 
-  auto operator=(FixedFrameStack&& other) noexcept(
-      std::is_nothrow_copy_assignable_v<Frame>) -> FixedFrameStack& {
+  auto operator=(FixedFrameStack&& other) noexcept(std::is_nothrow_copy_assignable_v<Frame>)
+      -> FixedFrameStack& {
     return *this = static_cast<const FixedFrameStack&>(other);
   }
 
@@ -150,8 +149,7 @@ class GrowableFrames {
 };
 
 template <class Frame, std::size_t Depth, FrameStorage Storage>
-using FrameStack =
-    std::conditional_t<Storage == FrameStorage::fixed,
-                       FixedFrameStack<Frame, Depth>, std::vector<Frame>>;
+using FrameStack = std::conditional_t<Storage == FrameStorage::fixed, FixedFrameStack<Frame, Depth>,
+                                      std::vector<Frame>>;
 
 }  // namespace hosq::detail
