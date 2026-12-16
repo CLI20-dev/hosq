@@ -3,7 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Overview · HOSQ documentation</title>
+  <title>HOSQ | Header-only C++20 serialization library</title>
+  <meta name="description" content="Read and write JSON, TOML, YAML, MessagePack, CBOR, BSON and FlexBuffers in C++20. Decode into typed structs or edit a mutable DOM.">
+  <link rel="canonical" href="https://gen740.github.io/hosq/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="HOSQ">
+  <meta property="og:title" content="HOSQ | Header-only C++20 serialization library">
+  <meta property="og:description" content="Read and write JSON, TOML, YAML, MessagePack, CBOR, BSON and FlexBuffers in C++20. Decode into typed structs or edit a mutable DOM.">
+  <meta property="og:url" content="https://gen740.github.io/hosq/">
+  <meta name="google-site-verification" content="gokLQ1gFNOdSL_VTedSKqCT6KneaD6DKcSeOSIEtGJk">
   <link rel="stylesheet" href="stylesheets/hosq.css?v=2">
   <script src="guides.js" defer></script>
 </head>
@@ -36,11 +44,11 @@
     <main id="content">
 <div class="intro" id="pattern-keys">
 <section>
-  <h1>Structured data <br>in C++</h1>
+  <h1>C++ serialization <br>with HOSQ</h1>
   <ul class="highlights" aria-label="Library features">
     <li>C++20</li><li>Header-only</li><li>7 formats</li>
   </ul>
-  <p class="lead">Find offline ports in a network monitoring API response and archive the full snapshot as MessagePack.</p>
+  <p class="lead">Read and write structured data using C++ structs or a mutable DOM. This example finds offline ports in a JSON response and saves the snapshot as MessagePack.</p>
   <figure class="listing">
     <figcaption><span>Saved response · snapshot.json</span><span class="language">JSON</span></figcaption>
     <pre tabindex="0"><code class="language-json">{
@@ -122,7 +130,7 @@
 </figure>
 </div>
 <h2 id="guides">Explore the guides</h2>
-<p>Use a schema for known fields or a DOM to explore data at runtime.</p>
+<p>Compare <a href="type-mapping.html">field types and conversions</a> across <a href="json.html">JSON</a>, <a href="toml.html">TOML</a>, <a href="yaml.html">YAML</a>, <a href="msgpack.html">MessagePack</a>, <a href="cbor.html">CBOR</a>, <a href="bson.html">BSON</a> and <a href="flexbuffers.html">FlexBuffers</a>.</p>
 <div class="routes">
   <a href="getting-started.html"><strong>Getting started</strong><span>Read a JSON document into a struct and write MessagePack.</span></a>
   <a href="dom.html"><strong>Reading and editing a DOM</strong><span>Edit a tree and decode a subtree into a struct.</span></a>
