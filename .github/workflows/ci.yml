@@ -61,19 +61,23 @@ jobs:
       - name: Require all checks to pass
         run: test "${{ join(needs.*.result, ',') }}" = "success,success,success,success"
 
-  test:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [json-dom, json, codecs, documents, schema, core]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
-      - name: Build and test with ASan and UBSan
+      - name: Build with ASan and UBSan
         env:
-          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          TEST_GROUP: ${{ matrix.group }}
         run: |
-          nix develop .#ci --command bash -euo pipefail -c '
+          nix develop .#ci --command bash -euo pipefail <<'BUILD'
             cmake -S . -B build/test -G Ninja \
+              -DHOSQ_TEST_GROUP="$TEST_GROUP" \
               -DCMAKE_UNITY_BUILD=ON \
               -DCMAKE_BUILD_TYPE=Debug \
               -DCMAKE_CXX_FLAGS_DEBUG="-O1 -g1" \
@@ -81,6 +85,21 @@ jobs:
               -DCXX_HOSQ_ENABLE_JSON_DOM_JIT=ON \
               -DCXX_HOSQ_ENABLE_SANITIZERS=ON
             cmake --build build/test --target hosq_tests_cxx20 --parallel 2
-            ./build/test/tests/hosq_tests_cxx20
-            ctest --test-dir build/test -R "^cxx20/match-boundaries$" --output-on-failure
-          '
+          BUILD
+      - name: Run unit tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ./build/test/tests/hosq_tests_cxx20
+      - name: Check matcher compile boundaries
+        if: matrix.group == 'core'
+        run: nix develop .#ci --command ctest --test-dir build/test -R '^cxx20/match-boundaries$' --no-tests=error --output-on-failure
+
+  # Keep the existing required status for branch protection.
+  test:
+    needs: unit
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all unit test groups to pass
+        run: test "${{ needs.unit.result }}" = success

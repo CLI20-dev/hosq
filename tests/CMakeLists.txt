@@ -40,6 +40,36 @@ endforeach()
 file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS "*.cc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# Split compilation across CI runners. Local builds include every test by default.
+# Keep each unity group together and route unmatched sources to core.
+set(HOSQ_TEST_GROUP "all" CACHE STRING "Test group to build")
+if(NOT HOSQ_TEST_GROUP STREQUAL "all")
+  set(selected_sources)
+  foreach(source IN LISTS TEST_SOURCES)
+    file(RELATIVE_PATH path "${CMAKE_CURRENT_SOURCE_DIR}" "${source}")
+    if(path MATCHES "^(json/test_(dom_|document|static_dom)|test_document_owner)")
+      set(group json-dom)
+    elseif(path MATCHES "^json/")
+      set(group json)
+    elseif(path MATCHES "^test_(binary|bson|cbor|flexbuffers|msgpack|toml|yaml|semantic_formats|writers)")
+      set(group codecs)
+    elseif(path MATCHES "^test_(document|format|generic_dom|reader_utf8|typed_document)")
+      set(group documents)
+    elseif(path MATCHES "^test_(key|type_|types|variant|optional|collect|mapping|entry_schema)")
+      set(group schema)
+    else()
+      set(group core)
+    endif()
+    if(group STREQUAL HOSQ_TEST_GROUP)
+      list(APPEND selected_sources "${source}")
+    endif()
+  endforeach()
+  if(NOT selected_sources)
+    message(FATAL_ERROR "Empty or unknown test group: ${HOSQ_TEST_GROUP}")
+  endif()
+  set(TEST_SOURCES ${selected_sources})
+endif()
+
 # Only group sources that instantiate the same readers. Keep header isolation
 # checks and tests with conflicting local declarations in separate units.
 set_source_files_properties(
