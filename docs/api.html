@@ -37,7 +37,7 @@
           <li><a href="zero-allocation.html">Zero allocation</a></li>
           <li><a href="api.html" aria-current="page">Basic API and types</a></li>
           <li><a href="pipelines.html">Pipeline reference</a></li>
-          <li><a href="benchmarks/index.html">Benchmarks</a></li>
+          <li><a href="https://gen740.github.io/hosq-bench/">Benchmarks</a></li>
       </ul>
     </nav>
     <main id="content">
@@ -119,7 +119,7 @@
 <p>Use <code>hc::Reader&lt;&gt;</code> to validate the same input. The reader option applies to <code>Document&lt;Dom&gt;</code> and typed fields such as <code>String</code>. Binary payloads stay opaque.</p>
 <p>Use the namespace of any of the <a href="#formats">seven formats</a> above. For CLI, put the schema first, as in <code>hosq::cli::Reader&lt;App, hosq::cli::ParseOption().check_utf8(false)&gt;</code>.</p>
 <p>See <a href="reader.html#duplicates">Reader options</a> to configure duplicate checks independently.</p>
-<p><a href="benchmarks/index.html#utf8">Compare typed reads with validation on and off →</a></p>
+<p><a href="https://gen740.github.io/hosq-bench/#utf8">Compare typed reads with validation on and off →</a></p>
 <h3 id="writer-utf8">Writing trusted text</h3>
 <p>Writers check external text by default. All seven formats accept <code>WriterOptions{.check_utf8 = false}</code>. Only disable checks when every key and string value is already valid, including text supplied by transformations.</p>
 <pre><code>namespace hc = hosq::cbor;
@@ -127,7 +127,7 @@ using TrustedWriter = hc::Writer&lt;hc::WriterOptions{.check_utf8 = false}&gt;;
 std::string bytes;
 auto error = hosq::dump&lt;TrustedWriter&gt;(value, bytes);</code></pre>
 <p>Choosing a reader does not change the writer. Escaping, framing, length limits, forbidden key characters and explicit validation steps still apply. Binary payloads remain opaque. A DOM can reuse text validated at construction. Writing a DOM is not a substitute for validating untrusted input.</p>
-<p><a href="benchmarks/index.html#writer-utf8">Compare writer settings →</a></p>
+<p><a href="https://gen740.github.io/hosq-bench/#writer-utf8">Compare writer settings →</a></p>
 <h2 id="fields">Fields and key lookup</h2>
 <figure class="listing"><figcaption><span>An account schema</span><span class="language">C++</span></figcaption>
 <pre tabindex="0"><code class="language-cpp"><span class="kw">namespace</span> t = hosq::types;

@@ -118,11 +118,11 @@ lengths, including embedded zeroes.
 
 ## Compare costs
 
-The [format benchmarks](benchmarks/index.html#summary) time a fresh document,
+The [format benchmarks](https://gen740.github.io/hosq-bench/#summary) time a fresh document,
 including input copy, padding, parsing and destruction. HOSQ typed benchmarks
 use document-backed strings and spans.
 
-For [JSON DOM reads](benchmarks/index.html#lifecycle), choose the measurement
+For [JSON DOM reads](https://gen740.github.io/hosq-bench/#lifecycle), choose the measurement
 that matches where your bytes come from.
 
 | Use case | Timed operations |
@@ -135,4 +135,4 @@ The last measurement still uses an owned, padded buffer. A borrowed writable
 buffer has a different lifetime contract. None of these measurements includes
 walking the tree or decoding deferred values on access.
 
-The [reuse benchmarks](../bench/studies/document/README.md) cover all seven formats.
+The [reuse benchmarks](https://github.com/gen740/hosq-bench/tree/main/studies/document) cover all seven formats.

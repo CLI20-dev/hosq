@@ -22,5 +22,5 @@ int main(){
 }''')
 subprocess.run('clang++ -std=c++23 -O3 -DNDEBUG -mcpu=native -DHOSQ_ENABLE_JSON_DOM_JIT=1 -Itrace -Iinclude hits.cc -o hits'.split(),check=True)
 for n in [64,8192,'twitter','geonames']:
-    data=(json.dumps([dict(sensor=i,reading=i+7,minute=i%60,hour=i%24,source=i+100,epoch=i+1000) for i in range(n)],separators=(',',':')).encode() if isinstance(n,int) else (Path(os.environ['D'])/'twitter.json' if n=='twitter' else Path(os.environ['ROOT'])/'bench/read/json/geonames/input.json').read_bytes())
+    data=(json.dumps([dict(sensor=i,reading=i+7,minute=i%60,hour=i%24,source=i+100,epoch=i+1000) for i in range(n)],separators=(',',':')).encode() if isinstance(n,int) else (Path(os.environ['D'])/'twitter.json' if n=='twitter' else Path(os.environ['HOSQ_BENCH_READ_DIR'])/'json/geonames/input.json').read_bytes())
     print(n,subprocess.check_output(['./hits'],input=data).decode().strip())

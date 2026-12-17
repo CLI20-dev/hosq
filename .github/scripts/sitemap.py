@@ -27,7 +27,7 @@ def sitemap():
     root = ET.Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
     for file in sorted(DOCS.rglob("*.html")):
         path = file.relative_to(DOCS).as_posix()
-        if path == "benchmarks/linux-x86-64.html":  # Legacy redirect
+        if path.startswith("benchmarks/"):  # Redirects to the independent results site
             continue
         url = BASE + (path.removesuffix("index.html") if file.name == "index.html" else path)
         head = Head()
