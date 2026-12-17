@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "hosq/format/json/writer.hh"
 
@@ -62,44 +63,23 @@ static auto wr_end(CW& w) -> bool {
 
 // ── Valid outputs ─────────────────────────────────────────────────────────────
 
-TEST(CompactWriterValid, SingleString) {
-  std::string out;
-  CW w{out};
-  ASSERT_TRUE(wr_str(w, "hello"));
-  ASSERT_TRUE(wr_end(w));
-  EXPECT_EQ(out, R"("hello")");
-}
-
-TEST(CompactWriterValid, EmptyString) {
-  std::string out;
-  CW w{out};
-  ASSERT_TRUE(wr_str(w, ""));
-  ASSERT_TRUE(wr_end(w));
-  EXPECT_EQ(out, R"("")");
-}
-
-TEST(CompactWriterValid, SingleLiteral) {
-  std::string out;
-  CW w{out};
-  ASSERT_TRUE(wr_lit(w, "42"));
-  ASSERT_TRUE(wr_end(w));
-  EXPECT_EQ(out, "42");
-}
-
-TEST(CompactWriterValid, LiteralTrue) {
-  std::string out;
-  CW w{out};
-  ASSERT_TRUE(wr_lit(w, "true"));
-  ASSERT_TRUE(wr_end(w));
-  EXPECT_EQ(out, "true");
-}
-
-TEST(CompactWriterValid, LiteralNull) {
-  std::string out;
-  CW w{out};
-  ASSERT_TRUE(wr_lit(w, "null"));
-  ASSERT_TRUE(wr_end(w));
-  EXPECT_EQ(out, "null");
+TEST(CompactWriterValid, ScalarValues) {
+  for (auto input : {"hello"sv, ""sv}) {
+    SCOPED_TRACE(std::string(input));
+    std::string out;
+    CW w{out};
+    ASSERT_TRUE(wr_str(w, input));
+    ASSERT_TRUE(wr_end(w));
+    EXPECT_EQ(out, "\"" + std::string(input) + "\"");
+  }
+  for (auto input : {"42"sv, "true"sv, "null"sv}) {
+    SCOPED_TRACE(std::string(input));
+    std::string out;
+    CW w{out};
+    ASSERT_TRUE(wr_lit(w, input));
+    ASSERT_TRUE(wr_end(w));
+    EXPECT_EQ(out, input);
+  }
 }
 
 TEST(CompactWriterValid, EmptyArray) {
@@ -485,66 +465,37 @@ TEST(CompactWriterError, ObjectEndAfterKeyNoValue) {
 
 // ── Error: bad WriteRequest parameters ───────────────────────────────────────
 
-TEST(CompactWriterError, ScalarBeginUnresolvedLength) {
-  std::string out;
-  CW w{out};
-  (void)w.write({.length = hosq::unresolved_length,
-                 .type = TT::Scalar,
-                 .context = static_cast<uint8_t>(JTC::string)});
-  ASSERT_TRUE(w.error().has_error());
-  EXPECT_EQ(w.error().code, EC::invalid_token);
-}
-
-TEST(CompactWriterError, ScalarBeginContextNone) {
-  std::string out;
-  CW w{out};
-  (void)w.write({.length = 3, .type = TT::Scalar, .context = static_cast<uint8_t>(JTC::none)});
-  ASSERT_TRUE(w.error().has_error());
-  EXPECT_EQ(w.error().code, EC::invalid_token);
-}
-
-TEST(CompactWriterError, ObjectBeginNonZeroContext) {
-  std::string out;
-  CW w{out};
-  (void)w.write({.length = 0, .type = TT::ObjectBegin, .context = 1});
-  ASSERT_TRUE(w.error().has_error());
-  EXPECT_EQ(w.error().code, EC::invalid_token);
-}
-
-TEST(CompactWriterError, ObjectEndNonZeroLength) {
-  std::string out;
-  CW w{out};
-  ASSERT_TRUE(wr_ob(w));
-  (void)w.write({.length = 1, .type = TT::ObjectEnd, .context = 0});
-  ASSERT_TRUE(w.error().has_error());
-  EXPECT_EQ(w.error().code, EC::invalid_token);
-}
-
-TEST(CompactWriterError, ArrayEndNonZeroContext) {
-  std::string out;
-  CW w{out};
-  ASSERT_TRUE(wr_ab(w));
-  (void)w.write({.length = 0, .type = TT::ArrayEnd, .context = 1});
-  ASSERT_TRUE(w.error().has_error());
-  EXPECT_EQ(w.error().code, EC::invalid_token);
-}
-
-TEST(CompactWriterError, EndNonZeroLength) {
-  std::string out;
-  CW w{out};
-  ASSERT_TRUE(wr_lit(w, "1"));
-  (void)w.write({.length = 1, .type = TT::End, .context = 0});
-  ASSERT_TRUE(w.error().has_error());
-  EXPECT_EQ(w.error().code, EC::invalid_token);
-}
-
-TEST(CompactWriterError, EndNonZeroContext) {
-  std::string out;
-  CW w{out};
-  ASSERT_TRUE(wr_lit(w, "1"));
-  (void)w.write({.length = 0, .type = TT::End, .context = 1});
-  ASSERT_TRUE(w.error().has_error());
-  EXPECT_EQ(w.error().code, EC::invalid_token);
+TEST(CompactWriterError, InvalidTokenMetadata) {
+  constexpr auto invalid = std::to_array<hosq::WriteRequest>({
+      {.length = hosq::unresolved_length,
+       .type = TT::Scalar,
+       .context = static_cast<uint8_t>(JTC::string)},
+      {.length = 3, .type = TT::Scalar, .context = static_cast<uint8_t>(JTC::none)},
+      {.length = 0, .type = TT::ObjectBegin, .context = 1},
+      {.length = 1, .type = TT::ObjectEnd, .context = 0},
+      {.length = 0, .type = TT::ArrayEnd, .context = 1},
+      {.length = 1, .type = TT::End, .context = 0},
+      {.length = 0, .type = TT::End, .context = 1},
+  });
+  for (auto request : invalid) {
+    SCOPED_TRACE(::testing::Message()
+                 << "type=" << static_cast<int>(request.type) << " length=" << request.length
+                 << " context=" << static_cast<int>(request.context));
+    std::string out;
+    CW w{out};
+    if (request.type == TT::ObjectEnd) {
+      ASSERT_TRUE(wr_ob(w));
+    }
+    if (request.type == TT::ArrayEnd) {
+      ASSERT_TRUE(wr_ab(w));
+    }
+    if (request.type == TT::End) {
+      ASSERT_TRUE(wr_lit(w, "1"));
+    }
+    (void)w.write(request);
+    ASSERT_TRUE(w.error().has_error());
+    EXPECT_EQ(w.error().code, EC::invalid_token);
+  }
 }
 
 // ── Error: depth limit ────────────────────────────────────────────────────────
