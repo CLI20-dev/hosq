@@ -560,9 +560,14 @@ implements `WriterConcept`. For BSON, MessagePack, and TOML,
 `Writer<MaxDepth, MaxOutputBytes>` bounds depth and output size. Their default
 depth is 64; BSON's default output limit is INT32_MAX, while MessagePack/TOML
 default to the string's addressable size. Output limits include any bytes
-already in the supplied string. JSON's `CompactWriter<MaxDepth>` has a default
+already in the supplied string. JSON's `Writer<MaxDepth>` has a default
 depth of 1024 and no separate output-size template argument.
-Use `json::Reader<>` and `json::Writer<>` for JSON.
+Use `json::Writer<>` for compact output or
+`json::Writer<json::WriterOptions{.pretty = true}>` for two-space indentation.
+Set `indent_width` to a positive number of characters. For one tab per level,
+use `json::WriterOptions{.pretty = true, .indent_width = 1, .indent_char = '\t'}`.
+YAML accepts `yaml::WriterOptions{.indent_width = 4}` and always uses spaces.
+The default width is two. These options work with typed documents and DOMs.
 
 Like `parse`, `dump` returns a `hosq::Error` that tests true on failure.
 It constructs the writer on the supplied buffer. Start with an empty string for a standalone document.
@@ -637,10 +642,13 @@ generic binary are supported. `Instant`, `ObjectId`, `BsonTimestamp`, and
 automatic C++ schema conversion or writer operation. Unsupported types are
 not silently converted to strings or numbers.
 
-TOML targets 1.0.0 and requires a root table. Each root member is one assignment,
-keys are quoted and escaped, nested tables use inline tables, and arrays of
-tables use arrays of inline tables. These forms preserve the same data values
-as `[table]`/`[[table]]` declarations; source layout/comments are not preserved.
+TOML targets 1.0.0 and requires a root table. By default, keys are quoted and
+nested tables appear inline. With `toml::WriterOptions{.pretty = true}`, the
+writer buffers the document to emit assignments before child tables.
+It uses `[table]` for nested tables and `[[table]]` for each element of a
+nonempty array of tables. Mixed arrays remain inline. Keys that need quoting
+stay quoted, including names containing dots. Comments and source layout are
+not preserved.
 Floats retain a float spelling (e.g. `1.0`, `-0.0`, `inf`, `nan`); integers must
 fit int64. Native calendar values and explicit `Instant` conversion follow
 the format support table; null and binary are unsupported. Duplicate output
@@ -777,7 +785,7 @@ before it can be encoded.
 
 For a constant field name, the encoder uses `ext::EncodeValue<W>::key<Name>(writer)`
 when the adapter provides it, otherwise it encodes the name as a string through
-the same adapter. JSON's `CompactWriter` writes plain ASCII names and their
+the same adapter. In compact mode, JSON's `Writer` writes plain ASCII names and their
 punctuation in a single append. Dynamic names still use the key element's
 encoder pipeline.
 

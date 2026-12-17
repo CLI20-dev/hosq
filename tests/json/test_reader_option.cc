@@ -26,9 +26,8 @@ static_assert(
 static_assert(
     std::same_as<Strict, json::Reader<ReaderOptions{.jit = false, .check_duplication = true}>>);
 static_assert(std::same_as<json::Reader<12>, FastReader<12>>);
-static_assert(std::same_as<CompactWriter<12, false>,
-                           json::Writer<WriterOptions{.jit = false, .max_depth = 12}>>);
-static_assert(std::same_as<json::Writer<12>, CompactWriter<12>>);
+static_assert(json::Writer<12>::options.max_depth == 12);
+static_assert(!json::Writer<WriterOptions{.jit = false, .max_depth = 12}>::options.jit);
 static_assert(!Strict::options.jit && json::Writer<>::options.jit);
 
 struct Row {

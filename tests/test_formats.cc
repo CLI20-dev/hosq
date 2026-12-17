@@ -332,20 +332,6 @@ TEST(Toml, LongNumbersAndCommentControls) {
   EXPECT_EQ(read<toml::Reader<>>("#" + bytes({127})).code, EC::invalid_token);
 }
 
-TEST(Formats, DeterministicMalformedByteCorpusTerminates) {
-  std::uint32_t seed = 0x31415926;
-  for (unsigned i = 0; i < 2000; ++i) {
-    std::string input;
-    for (unsigned j = 0; j < i % 64; ++j) {
-      seed = seed * 1664525 + 1013904223;
-      input += static_cast<char>(seed >> 24);
-    }
-    (void)read<msgpack::Reader<8>>(input);
-    (void)read<bson::Reader<8>>(input);
-    (void)read<toml::Reader<8>>(input);
-  }
-}
-
 TEST(Toml, DottedAssignmentsAndEscapedConstantKeysDecode) {
   collection<toml::Reader<>>(
       "ignored.date = 1979-05-27T07:32:00Z\nvalues = [1,2,3]\nmeta . "

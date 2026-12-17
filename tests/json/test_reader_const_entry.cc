@@ -5,8 +5,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
+#include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
-#include "reader_test_types.hh"
 
 namespace {
 
@@ -18,32 +18,28 @@ struct Named {
   Entry<hosq::Key<"count">, Number> count;
 };
 
-template <class R>
-class ConstEntryTest : public test::RuntimeReaderTest<R> {};
-
-TYPED_TEST_SUITE(ConstEntryTest, test::RuntimeReaderTypes);
-
-TYPED_TEST(ConstEntryTest, NamedConstantsAndQuotedNumbers) {
+TEST(ConstEntryTest, NamedConstantsAndQuotedNumbers) {
   for (auto input :
        {R"({"id":12,"count":34})", R"({ "id" : "12", "count" : 34 })", R"({"count":34,"id":12})"}) {
     Named out;
-    ASSERT_TRUE(hosq::detail::decode_into<TypeParam>(out, input).is_ok());
+    ASSERT_TRUE(hosq::detail::decode_into<hosq::json::Reader<>>(out, input).is_ok());
     EXPECT_EQ(*out.id, 12);
     EXPECT_EQ(*out.count, 34);
   }
 }
 
-TYPED_TEST(ConstEntryTest, RejectsWrongKeysMissingValuesAndTruncation) {
+TEST(ConstEntryTest, RejectsWrongKeysMissingValuesAndTruncation) {
   for (auto input : {R"({"idx":12,"count":34})", R"({"id":12})", R"({"id":12,"count":})",
                      R"({"id" 12,"count":34})", R"({"id":12 "count":34})"}) {
     Named out;
-    EXPECT_FALSE(hosq::detail::decode_into<TypeParam>(out, input).is_ok()) << input;
+    EXPECT_FALSE(hosq::detail::decode_into<hosq::json::Reader<>>(out, input).is_ok()) << input;
   }
   const std::string input = R"({"id":12,"count":34})";
   for (std::size_t n = 0; n < input.size(); ++n) {
     Named out;
     EXPECT_FALSE(
-        hosq::detail::decode_into<TypeParam>(out, std::string_view(input.data(), n)).is_ok())
+        hosq::detail::decode_into<hosq::json::Reader<>>(out, std::string_view(input.data(), n))
+            .is_ok())
         << n;
   }
 }

@@ -56,10 +56,14 @@
 <p id="matrix"><a href="type-mapping.html">Compare field types across formats →</a></p>
 <h2 id="options">Reader and writer options</h2>
 <p>The reader checks UTF-8 and limits nesting to 64 levels by default. Set <code>check_duplication</code> to reject duplicate DOM keys. See <a href="reader.html#defaults">reader defaults</a>.</p>
-<figure class="listing"><figcaption><span>Configure YAML validation</span><span class="language">C++</span></figcaption>
+<p>YAML uses two spaces per level by default. Set <code>indent_width</code> to a positive number of spaces. YAML indentation cannot contain tabs.</p>
+<figure class="listing"><figcaption><span>Indent YAML with four spaces</span><span class="language">C++</span></figcaption>
 <pre tabindex="0"><code class="language-cpp">namespace fmt = hosq::yaml;
 using Reader = fmt::Reader&lt;fmt::ReaderOptions{.check_utf8 = true}&gt;;
-using Writer = fmt::Writer&lt;fmt::WriterOptions{.check_utf8 = true}&gt;;</code></pre></figure>
+using Writer = fmt::Writer&lt;fmt::WriterOptions{.indent_width = 4}&gt;;</code></pre></figure>
+<figure class="listing"><figcaption><span>Example output</span><span class="language">YAML</span></figcaption>
+<pre tabindex="0"><code class="language-yaml">network:
+    port: 443</code></pre></figure>
 <h2 id="example">Read YAML and write JSON</h2>
 <figure class="listing"><figcaption><span>Convert a file with one port setting</span><span class="language">C++</span></figcaption>
 <pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;hosq/hosq.hh&gt;</span>

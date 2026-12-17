@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
 
 namespace {
@@ -69,7 +68,6 @@ void check_required_and_candidate_boundaries() {
 }
 
 TEST(MatchBoundaries, RequiredDecodeVariantAndBoolDataRemainDistinct) {
-  check_required_and_candidate_boundaries<json::SimpleReader>();
   check_required_and_candidate_boundaries<json::FastReader<>>();
 }
 

@@ -7,7 +7,6 @@
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/toml/reader.hh"
 #include "hosq/hosq.hh"
@@ -58,7 +57,6 @@ void check_json_source_and_conversion() {
 }
 
 TEST(StringPipeline, JsonSourceOwnershipAndConversionAreSeparate) {
-  check_json_source_and_conversion<json::SimpleReader>();
   check_json_source_and_conversion<json::FastReader<>>();
 }
 
@@ -147,7 +145,7 @@ TEST(StringPipeline, FormatConversionsAreIndependent) {
   EXPECT_EQ(*toml_value.value, R"('\q')");
 
   TomlConvertedString json_value;
-  ASSERT_TRUE(hosq::detail::decode_into<json::SimpleReader>(json_value, R"("\n")").is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<json::Reader<>>(json_value, R"("\n")").is_ok());
   EXPECT_EQ(json_value.value(), R"(\n)");
 }
 
@@ -177,7 +175,7 @@ TEST(StringPipeline, ConversionsConsumeTheirPipelineInput) {
            decode::detail::json_unescape | store::assign,
        noop_encoder>
       json_value;
-  ASSERT_TRUE(hosq::detail::decode_into<json::SimpleReader>(json_value, R"("original")").is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<json::Reader<>>(json_value, R"("original")").is_ok());
   EXPECT_EQ(json_value.value(), "b");
 
   using ReplacedToml =
@@ -195,8 +193,6 @@ TEST(StringPipeline, ConversionFailuresAreReportedAsReaderErrors) {
            decode::detail::json_unescape | store::assign,
        noop_encoder>
       value;
-  EXPECT_EQ(hosq::detail::decode_into<json::SimpleReader>(value, R"("valid")").code,
-            ErrorCode::invalid_escape);
   EXPECT_EQ(hosq::detail::decode_into<json::FastReader<>>(value, R"("valid")").code,
             ErrorCode::invalid_escape);
 }

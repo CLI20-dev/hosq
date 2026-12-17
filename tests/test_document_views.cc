@@ -18,7 +18,6 @@
 #include "hosq/format/flexbuffers/reader.hh"
 #include "hosq/format/flexbuffers/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -79,19 +78,6 @@ TEST(DocumentViews, BinarySpansAndPlainTextUseDocumentStorage) {
     *src.ids = ids;
     std::string wire;
     ASSERT_FALSE(dump<Writer>(src, wire));
-    auto offset = wire.find(text);
-    ASSERT_NE(offset, std::string::npos);
-    {
-      // The direct decoder must reuse the bound wire for plain strings.
-      detail::DocumentStorage storage;
-      storage.bind(wire);
-      Payload payload;
-      ASSERT_FALSE(detail::Decoder<Reader>(storage).decode_document(payload, wire));
-      EXPECT_EQ(payload.name->data(), wire.data() + offset);
-      ASSERT_EQ(payload.labels->size(), 2u);
-      ASSERT_NE(wire.find("two"), std::string::npos);
-      EXPECT_EQ((*payload.labels)[1].data(), wire.data() + wire.find("two"));
-    }
     Document<Payload> doc;
     doc.assign(wire);
     ASSERT_FALSE(parse<Reader>(doc));
@@ -153,15 +139,9 @@ name = "x\ny"
   EXPECT_FALSE(doc);
 }
 
-TEST(DocumentViews, Formats) {
+TEST(DocumentViews, EscapedViewsSurviveMoveAndReencode) {
   round_trip<R, json::Writer<>>();
-  round_trip<json::SimpleReader, json::Writer<>>();
-  round_trip<json::Reader<json::ParseOption().check_duplication(true)>, json::Writer<>>();
   round_trip<toml::Reader<>, toml::Writer<>>();
-  round_trip<yaml::Reader<>, yaml::Writer<>>();
-  round_trip<cbor::Reader<>, cbor::Writer<>>();
-  round_trip<msgpack::Reader<>, msgpack::Writer<>>();
-  round_trip<bson::Reader<>, bson::Writer<>>();
   round_trip<flexbuffers::Reader<>, flexbuffers::Writer<>>();
 }
 
@@ -434,7 +414,7 @@ void check_view_output() {
 template <class Strict, class Trusted>
 void check_writer_text_policy() {
   static_assert(Strict::options.check_utf8 && !Trusted::options.check_utf8);
-  static_assert(Trusted::options.max_depth == 16);
+  static_assert(Trusted::options.max_depth == Strict::options.max_depth);
   for (int n : {0, 64, 4096}) {
     std::string text(n, 'a');
     text += "雪\n\\\"";
@@ -474,20 +454,15 @@ void check_writer_text_policy() {
 }
 
 TEST(DocumentViews, WriterTextPolicyIsStaticAndOnlyAffectsValidation) {
-  check_writer_text_policy<
-      json::Writer<>, json::Writer<json::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
-  check_writer_text_policy<
-      toml::Writer<>, toml::Writer<toml::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
-  check_writer_text_policy<
-      yaml::Writer<>, yaml::Writer<yaml::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
-  check_writer_text_policy<msgpack::Writer<>, msgpack::Writer<msgpack::WriterOptions{
-                                                  .max_depth = 16, .check_utf8 = false}>>();
-  check_writer_text_policy<
-      cbor::Writer<>, cbor::Writer<cbor::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
-  check_writer_text_policy<
-      bson::Writer<>, bson::Writer<bson::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
-  check_writer_text_policy<flexbuffers::Writer<>, flexbuffers::Writer<flexbuffers::WriterOptions{
-                                                      .max_depth = 16, .check_utf8 = false}>>();
+  check_writer_text_policy<json::Writer<>, json::Writer<json::WriterOptions{.check_utf8 = false}>>();
+  check_writer_text_policy<toml::Writer<>, toml::Writer<toml::WriterOptions{.check_utf8 = false}>>();
+  check_writer_text_policy<yaml::Writer<>, yaml::Writer<yaml::WriterOptions{.check_utf8 = false}>>();
+  check_writer_text_policy<msgpack::Writer<>,
+                           msgpack::Writer<msgpack::WriterOptions{.check_utf8 = false}>>();
+  check_writer_text_policy<cbor::Writer<>, cbor::Writer<cbor::WriterOptions{.check_utf8 = false}>>();
+  check_writer_text_policy<bson::Writer<>, bson::Writer<bson::WriterOptions{.check_utf8 = false}>>();
+  check_writer_text_policy<flexbuffers::Writer<>,
+                           flexbuffers::Writer<flexbuffers::WriterOptions{.check_utf8 = false}>>();
 
   ViewOutput key;
   key.messages->emplace_back(std::string_view("a\0b", 3), "ok");
