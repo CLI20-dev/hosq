@@ -128,9 +128,21 @@ if(CXX_HOSQ_ENABLE_TEST OR CXX_HOSQ_ENABLE_CLANG_TIDY)
   if(CXX_HOSQ_ENABLE_CLANG_TIDY)
     set(tidy_default ALL)
   endif()
+  set(tidy_command run-clang-tidy -p "${PROJECT_BINARY_DIR}"
+    "-config-file=${PROJECT_SOURCE_DIR}/.clang-tidy")
+  set(tidy_headers "/hosq_tidy_headers[.]cc$")
+  set(tidy_tests "${PROJECT_SOURCE_DIR}/tests/")
   add_custom_target(clang-tidy ${tidy_default}
-    COMMAND run-clang-tidy -p "${PROJECT_BINARY_DIR}"
-      "-config-file=${PROJECT_SOURCE_DIR}/.clang-tidy"
-      "/hosq_tidy_headers[.]cc$" "${PROJECT_SOURCE_DIR}/tests/"
+    COMMAND ${tidy_command} "${tidy_headers}" "${tidy_tests}"
+    VERBATIM USES_TERMINAL)
+
+  # Split the same compilation database by analysis time. New tests outside
+  # the document group automatically run in the complementary core job.
+  set(tidy_documents "json/|test_(document|dom|generic_dom|format|reader|typed_document)")
+  add_custom_target(clang-tidy-documents
+    COMMAND ${tidy_command} "${tidy_headers}" "${tidy_tests}(?:${tidy_documents})"
+    VERBATIM USES_TERMINAL)
+  add_custom_target(clang-tidy-core
+    COMMAND ${tidy_command} "${tidy_tests}(?!${tidy_documents})"
     VERBATIM USES_TERMINAL)
 endif()
