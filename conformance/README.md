@@ -33,9 +33,10 @@ every marked invalid input.
 
 ## Running the checks
 
-CI runs one job per format. Each job checks its upstream corpus and the typed,
-DOM and invalid-input cases for that format. The cross-format writer checks
-run in a separate job.
+Each format job runs its sanitizer-enabled unit tests, upstream corpus and
+typed, DOM and invalid-input checks. The `cross-format` job runs shared
+format tests and writer interoperability checks. The `core` job covers
+common types, pipelines and matcher compile boundaries.
 
 From the repository root, choose a single format, the writer checks or the full suite.
 Replace `x86_64-linux` with your Nix system on other platforms.
