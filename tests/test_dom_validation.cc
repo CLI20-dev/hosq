@@ -2,7 +2,6 @@
 
 #include "hosq/format/json/detail/validated_value.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 
 namespace {
 
@@ -55,8 +54,6 @@ void grammar() {
 
 TEST(DomValidation, FastGrammar) { grammar<json::FastReader<>>(); }
 
-TEST(DomValidation, SimpleGrammar) { grammar<json::SimpleReader>(); }
-
 template <class R>
 void embedded() {
   constexpr std::string_view text = R"([ {"a":["x",-0]}, 42 ])";
@@ -87,8 +84,6 @@ void embedded() {
 
 TEST(DomValidation, FastEmbedded) { embedded<json::FastReader<>>(); }
 
-TEST(DomValidation, SimpleEmbedded) { embedded<json::SimpleReader>(); }
-
 template <class R>
 void limits_and_errors() {
   R reader;
@@ -117,7 +112,5 @@ void limits_and_errors() {
 }
 
 TEST(DomValidation, FastLimitsAndErrors) { limits_and_errors<json::FastReader<>>(); }
-
-TEST(DomValidation, SimpleLimitsAndErrors) { limits_and_errors<json::SimpleReader>(); }
 
 }  // namespace

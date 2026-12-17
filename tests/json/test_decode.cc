@@ -2,8 +2,8 @@
 
 #include <string_view>
 
+#include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
-#include "reader_test_types.hh"
 
 using namespace std::string_view_literals;
 using namespace hosq;
@@ -64,35 +64,33 @@ struct FirstWinsId {
 
 }  // namespace
 
-template <class Reader>
-class DecodeJsonTest : public test::RuntimeReaderTest<Reader> {};
-
-TYPED_TEST_SUITE(DecodeJsonTest, test::RuntimeReaderTypes);
-
-TYPED_TEST(DecodeJsonTest, StringAndIntFields) {
+TEST(DecodeJsonTest, StringAndIntFields) {
   auto json = Person{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(json, R"({"name":"John","id":123})"sv);
+  const auto result =
+      hosq::detail::decode_into<hosq::json::Reader<>>(json, R"({"name":"John","id":123})"sv);
 
   ASSERT_TRUE(result.is_ok());
   EXPECT_EQ(*json.name, "John"sv);
   EXPECT_EQ(*json.id, 123);
 }
 
-TYPED_TEST(DecodeJsonTest, FieldsInReverseOrder) {
+TEST(DecodeJsonTest, FieldsInReverseOrder) {
   auto json = PersonWithAge{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(json, R"({"age":30,"name":"Alice"})"sv);
+  const auto result =
+      hosq::detail::decode_into<hosq::json::Reader<>>(json, R"({"age":30,"name":"Alice"})"sv);
 
   ASSERT_TRUE(result.is_ok());
   EXPECT_EQ(*json.name, "Alice"sv);
   EXPECT_EQ(*json.age, 30);
 }
 
-TYPED_TEST(DecodeJsonTest, RejectsUnknownFields) {
+TEST(DecodeJsonTest, RejectsUnknownFields) {
   auto json = OnlyId{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(json, R"({"name":"ignored","id":42})"sv);
+  const auto result =
+      hosq::detail::decode_into<hosq::json::Reader<>>(json, R"({"name":"ignored","id":42})"sv);
 
   ASSERT_FALSE(result.is_ok());
   EXPECT_EQ(result.code, ErrorCode::unknown_member);
@@ -100,38 +98,39 @@ TYPED_TEST(DecodeJsonTest, RejectsUnknownFields) {
   EXPECT_EQ(result.detail, "no declared key matches object member"sv);
 }
 
-TYPED_TEST(DecodeJsonTest, WrongTopLevelTypeErrors) {
+TEST(DecodeJsonTest, WrongTopLevelTypeErrors) {
   auto json = OnlyV{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(json, "[1,2,3]"sv);
+  const auto result = hosq::detail::decode_into<hosq::json::Reader<>>(json, "[1,2,3]"sv);
 
   ASSERT_FALSE(result.is_ok());
   EXPECT_EQ(result.code, ErrorCode::type_mismatch);
   EXPECT_EQ(result.detail, "expected object for named fields"sv);
 }
 
-TYPED_TEST(DecodeJsonTest, SingleStringField) {
+TEST(DecodeJsonTest, SingleStringField) {
   auto json = OnlyMsg{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(json, R"({"msg":"hello world"})"sv);
+  const auto result =
+      hosq::detail::decode_into<hosq::json::Reader<>>(json, R"({"msg":"hello world"})"sv);
 
   ASSERT_TRUE(result.is_ok());
   EXPECT_EQ(*json.msg, "hello world"sv);
 }
 
-TYPED_TEST(DecodeJsonTest, FloatField) {
+TEST(DecodeJsonTest, FloatField) {
   auto json = OnlyRatio{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(json, R"({"ratio":3.14})"sv);
+  const auto result = hosq::detail::decode_into<hosq::json::Reader<>>(json, R"({"ratio":3.14})"sv);
 
   ASSERT_TRUE(result.is_ok());
   EXPECT_DOUBLE_EQ(*json.ratio, 3.14);
 }
 
-TYPED_TEST(DecodeJsonTest, OnceRejectsDuplicateMembers) {
+TEST(DecodeJsonTest, OnceRejectsDuplicateMembers) {
   auto json = OnceId{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(json, R"({"id":1,"id":2})"sv);
+  const auto result = hosq::detail::decode_into<hosq::json::Reader<>>(json, R"({"id":1,"id":2})"sv);
 
   ASSERT_FALSE(result.is_ok());
   EXPECT_EQ(result.code, ErrorCode::duplicate_member);
@@ -140,10 +139,10 @@ TYPED_TEST(DecodeJsonTest, OnceRejectsDuplicateMembers) {
   EXPECT_EQ(*json.id, 1);
 }
 
-TYPED_TEST(DecodeJsonTest, FirstWinsKeepsFirstDuplicateMember) {
+TEST(DecodeJsonTest, FirstWinsKeepsFirstDuplicateMember) {
   auto json = FirstWinsId{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(json, R"({"id":1,"id":2})"sv);
+  const auto result = hosq::detail::decode_into<hosq::json::Reader<>>(json, R"({"id":1,"id":2})"sv);
 
   ASSERT_TRUE(result.is_ok());
   ASSERT_TRUE(json.id->has_value());

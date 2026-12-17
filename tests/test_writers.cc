@@ -16,7 +16,7 @@
 
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
-#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -191,7 +191,7 @@ TEST(EncodeFormats, SameSchemaRoundTripsAllNewWriters) {
 TEST(EncodeFormats, JsonSchemaRoundTrip) {
   auto original = sample();
   *original.text = "日本語";
-  roundtrip<json::CompactWriter<>, json::SimpleReader>(original);
+  roundtrip<json::CompactWriter<>, json::Reader<>>(original);
 }
 
 template <class W, class T>
@@ -1283,7 +1283,7 @@ void fixture_roundtrip(std::string_view name, std::string_view invalid) {
 }
 
 TEST(FileSmoke, JsonDecodeEncodeDecode) {
-  fixture_roundtrip<json::SimpleReader, json::CompactWriter<>>("record.json", "invalid.json");
+  fixture_roundtrip<json::Reader<>, json::CompactWriter<>>("record.json", "invalid.json");
 }
 
 TEST(FileSmoke, MessagePackDecodeEncodeDecode) {

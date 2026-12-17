@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
 #include "support/cursor_values.hh"
 
@@ -71,7 +70,6 @@ void check_fixed_each() {
 }
 
 TEST(MatchCoreAudit, EachMatchingReachesVariantWithoutBoolTerminals) {
-  check_fixed_each<json::SimpleReader>();
   check_fixed_each<json::FastReader<>>();
 }
 
@@ -90,7 +88,7 @@ TEST(MatchCoreAudit, FixedEachAnalyzesTheElementContextItInvokes) {
       scan::scalar | decode::detail::number<int> | store::assign | step<ElementContextTerminal>;
   using E = Elem<scan::array | decode::detail::each<inner, 1>, noop_encoder>;
   E value;
-  ASSERT_TRUE(hosq::detail::parse_value<json::SimpleReader>(value, "[7]").is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<json::Reader<>>(value, "[7]").is_ok());
   EXPECT_EQ(value.value()[0], 7);
   ASSERT_TRUE(hosq::detail::parse_value<json::FastReader<>>(value, "[8]").is_ok());
   EXPECT_EQ(value.value()[0], 8);
@@ -113,15 +111,15 @@ struct ConstMatchingTerminal {
 TEST(MatchCoreAudit, SelectedConstOverloadPreservesItsMatchingTerminal) {
   using E = Elem<step<ConstMatchingTerminal>, noop_encoder>;
   E value;
-  json::SimpleReader reader;
-  json::SimpleReader::state_type state;
-  DecodeContext<E::storage_type, json::SimpleReader> ctx{value.storage(), reader, state};
+  json::Reader<> reader;
+  json::Reader<>::state_type state;
+  DecodeContext<E::storage_type, json::Reader<>> ctx{value.storage(), reader, state};
   static_assert(std::same_as<decltype(value.decode(ctx)), MatchResult<void>>);
   EXPECT_FALSE(value.decode(ctx).matched());
   EXPECT_FALSE(value.decode(std::as_const(ctx)).matched());
 
   Choices<E, types::Int64> choices;
-  ASSERT_TRUE(hosq::detail::parse_value<json::SimpleReader>(choices, "[7]").is_ok());
+  ASSERT_TRUE(hosq::detail::parse_value<json::Reader<>>(choices, "[7]").is_ok());
   EXPECT_EQ(std::get<1>(choices->at(0)), 7);
 }
 
