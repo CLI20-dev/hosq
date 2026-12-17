@@ -157,7 +157,7 @@ TEST(CliReader, UnifiedFieldAliasWorksAcrossJsonTomlYamlAndCli) {
   EXPECT_EQ(*from_json.name, "alice");
 
   std::string encoded;
-  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(from_json, encoded));
+  ASSERT_FALSE(hosq::dump<json::Writer<>>(from_json, encoded));
   EXPECT_EQ(encoded, R"({"id":42,"name":"alice"})");
 
   // TOML accepts aliases too.

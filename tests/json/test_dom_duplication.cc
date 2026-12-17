@@ -4,7 +4,6 @@
 #include <string_view>
 
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/hosq.hh"
 
@@ -26,28 +25,33 @@ TEST(JsonDomDuplication, DefaultRetainsOrderAndLookupFindsFirst) {
     EXPECT_EQ(doc.view()["a"], 1);
     doc.compact();
     std::string out;
-    ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
+    ASSERT_FALSE(dump<json::Writer<>>(doc, out));
     EXPECT_EQ(out, R"({"a":1,"b":3,"a":2,"a":4})");
   }
 }
 
 TEST(JsonDomDuplication, StrictReplacementPreservesValueAndDiagnostic) {
-  for (std::string wire : {R"({"a":1,"\u0061":2})", R"({"a":1,"a":2})", R"({"a":{"":1,"":2}})",
-                           R"({"a":[{"\u0000":1,"\u0000":2}]})", R"({"\uD83D\uDE00":1,"😀":2})"}) {
-    Dom reference;
-    auto expected =
-        hosq::detail::parse_value<json::detail::DuplicateCheckingReader<json::SimpleReader>>(
-            reference, wire);
-    ASSERT_EQ(expected.code, ErrorCode::duplicate_member);
+  struct Duplicate {
+    std::string wire;
+    std::size_t offset;
+    std::size_t depth;
+  };
+
+  for (auto [wire, offset, depth] :
+       {Duplicate{.wire = R"({"a":1,"\u0061":2})", .offset = 8, .depth = 1},
+        Duplicate{.wire = R"({"a":1,"a":2})", .offset = 8, .depth = 1},
+        Duplicate{.wire = R"({"a":{"":1,"":2}})", .offset = 12, .depth = 2},
+        Duplicate{.wire = R"({"a":[{"\u0000":1,"\u0000":2}]})", .offset = 19, .depth = 3},
+        Duplicate{.wire = R"({"\uD83D\uDE00":1,"😀":2})", .offset = 19, .depth = 1}}) {
     for (bool borrow : {false, true}) {
       Dom doc{32};
       ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, R"({"keep":42})"));
       auto err = borrow ? hosq::detail::parse_value<StrictReader>(doc, wire.data(), wire.size())
                         : hosq::detail::parse_value<StrictReader>(doc, wire);
-      EXPECT_EQ(err.code, expected.code);
-      EXPECT_EQ(err.offset, expected.offset);
-      EXPECT_EQ(err.path, expected.path);
-      EXPECT_EQ(err.detail, expected.detail);
+      EXPECT_EQ(err.code, ErrorCode::duplicate_member);
+      EXPECT_EQ(err.offset, offset);
+      EXPECT_EQ(err.path.size(), depth);
+      EXPECT_EQ(err.detail, "duplicate DOM map key");
       EXPECT_EQ(doc.view()["keep"], 42);
     }
   }
@@ -61,10 +65,6 @@ TEST(JsonDomDuplication, BothPoliciesPropagateIntoDomCapture) {
   EXPECT_EQ(plain.value()[0].size(), 2u);
   EXPECT_EQ(hosq::detail::decode_into<StrictReader>(checked, wire).code,
             ErrorCode::duplicate_member);
-  EXPECT_EQ(hosq::detail::decode_into<json::detail::DuplicateCheckingReader<json::SimpleReader>>(
-                checked, wire)
-                .code,
-            ErrorCode::duplicate_member);
 }
 
 TEST(JsonDomDuplication, RepeatedObjectAndRecordPathsRespectPolicy) {
@@ -76,7 +76,7 @@ TEST(JsonDomDuplication, RepeatedObjectAndRecordPathsRespectPolicy) {
     ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, input));
     EXPECT_EQ(doc[1500].size(), 2u);
     std::string out;
-    ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
+    ASSERT_FALSE(dump<json::Writer<>>(doc, out));
     EXPECT_EQ(out, input);
     auto err = hosq::detail::parse_value<StrictReader>(doc, input);
     EXPECT_EQ(err.code, ErrorCode::duplicate_member);
@@ -150,11 +150,11 @@ TEST(JsonDomDuplication, IndependentParentAndChildKeyOrders) {
       doc.assign(wire);
     ASSERT_FALSE(parse<StrictReader>(doc));
     std::string out;
-    ASSERT_FALSE(dump<json::CompactWriter<>>(*doc, out));
+    ASSERT_FALSE(dump<json::Writer<>>(*doc, out));
     EXPECT_EQ(out, input);
     doc->compact();
     out.clear();
-    ASSERT_FALSE(dump<json::CompactWriter<>>(*doc, out));
+    ASSERT_FALSE(dump<json::Writer<>>(*doc, out));
     EXPECT_EQ(out, input);
   }
 }
@@ -205,7 +205,7 @@ TEST(JsonDomDuplication, NestedDelimiterHintsDoNotSplitStringsOrNumbers) {
         doc.assign(wire);
       ASSERT_FALSE(parse<StrictReader>(doc)) << width;
       std::string out;
-      ASSERT_FALSE(dump<json::CompactWriter<>>(*doc, out));
+      ASSERT_FALSE(dump<json::Writer<>>(*doc, out));
       EXPECT_EQ(out, input);
     }
   }

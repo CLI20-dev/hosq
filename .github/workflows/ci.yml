@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  format:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -20,30 +20,74 @@ jobs:
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
       - name: Check formatting
         run: nix fmt -- --ci
-      - name: Run clang-tidy
-        run: nix run .#build -- --target clang-tidy
-      - name: Run pinned format corpora and interoperability checks
-        run: nix build --no-link -L .#checks.x86_64-linux.format-conformance
 
-  test:
+  clang-tidy:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [documents, core]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
-      - name: Build and test with ASan and UBSan
+      - name: Run clang-tidy
+        run: nix run .#build -- --target clang-tidy-${{ matrix.group }}
+
+  # Preserve the required status even when a dependency fails or is skipped.
+  check:
+    needs: [format, clang-tidy]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all checks to pass
+        run: test "${{ join(needs.*.result, ',') }}" = "success,success"
+
+  suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [json, toml, yaml, msgpack, cbor, bson, flexbuffers, core, cross-format]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - name: Build with ASan and UBSan
         env:
-          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          TEST_GROUP: ${{ matrix.group }}
         run: |
-          nix develop .#ci --command bash -euo pipefail -c '
+          nix develop .#ci --command bash -euo pipefail <<'BUILD'
             cmake -S . -B build/test -G Ninja \
+              -DHOSQ_TEST_GROUP="$TEST_GROUP" \
+              -DCMAKE_UNITY_BUILD=ON \
               -DCMAKE_BUILD_TYPE=Debug \
               -DCMAKE_CXX_FLAGS_DEBUG="-O1 -g1" \
               -DCXX_HOSQ_ENABLE_TEST=ON \
               -DCXX_HOSQ_ENABLE_JSON_DOM_JIT=ON \
               -DCXX_HOSQ_ENABLE_SANITIZERS=ON
             cmake --build build/test --target hosq_tests_cxx20 --parallel 2
-            ./build/test/tests/hosq_tests_cxx20
-            ctest --test-dir build/test -R "^cxx20/match-boundaries$" --output-on-failure
-          '
+          BUILD
+      - name: Run unit tests
+        env:
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ./build/test/tests/hosq_tests_cxx20
+      - name: Check matcher compile boundaries
+        if: matrix.group == 'core'
+        run: nix develop .#ci --command ctest --test-dir build/test -R '^cxx20/match-boundaries$' --no-tests=error --output-on-failure
+      - name: Check cross-format writer interoperability
+        if: matrix.group == 'cross-format'
+        run: nix build --no-link -L .#checks.x86_64-linux.writer-interop
+      - name: Run pinned corpus and schema and DOM checks
+        if: matrix.group != 'core' && matrix.group != 'cross-format'
+        run: nix build --no-link -L ".#checks.x86_64-linux.conformance-${{ matrix.group }}"
+
+  # Keep the existing required status for branch protection.
+  test:
+    needs: suite
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all suites to pass
+        run: test "${{ needs.suite.result }}" = success

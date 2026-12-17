@@ -22,7 +22,7 @@
 #include "hosq/format/cbor/writer.hh"
 #include "hosq/format/flexbuffers/reader.hh"
 #include "hosq/format/flexbuffers/writer.hh"
-#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/reader.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/yaml/reader.hh"
 #include "hosq/format/yaml/writer.hh"
@@ -347,7 +347,12 @@ auto run_yaml_stream(std::string_view input) -> int {
 
 // Simple JSON-to-Writer encoder for JSON emitted by Python interop tests.
 template <class Writer>
-auto encode_json_node(json::SimpleReader& r, json::SimpleReader::state_type& s, Writer& w) -> bool {
+auto encode_json_node(json::Reader<>& r, json::Reader<>::state_type& s, Writer& w) -> bool {
+  auto read_string = [&](std::string& value) -> bool {
+    DecodeContext<void, json::Reader<>> ctx{r, s};
+    const auto scalar = ext::ScanScalar<json::Reader<>>::resolved(ctx);
+    return !r.error(s) && ext::DecodeSemanticScalar<json::Reader<>>{}(scalar, ctx, value);
+  };
   const auto& tok = r.current_token(s);
   if (tok.type == TokenType::ObjectBegin) {
     if (!w.write({0, TokenType::ObjectBegin, 0}).empty() || w.error()) return false;
@@ -355,12 +360,7 @@ auto encode_json_node(json::SimpleReader& r, json::SimpleReader::state_type& s, 
       if (!r.next_token(s)) return false;
       if (r.current_token(s).type == TokenType::ObjectEnd) break;
       std::string key;
-      DecodeContext<void, json::SimpleReader> ctx{r, s};
-
-      struct ScalarTag {};
-
-      if (!ext::DecodeSemanticScalar<json::SimpleReader>{}(ScalarTag{}, ctx, key)) return false;
-      if (!w.write_string(key)) return false;
+      if (!read_string(key) || !w.write_string(key)) return false;
       if (!r.next_token(s)) return false;
       if (!encode_json_node(r, s, w)) return false;
     }
@@ -379,15 +379,13 @@ auto encode_json_node(json::SimpleReader& r, json::SimpleReader::state_type& s, 
     return !w.error();
   }
   if (tok.type == TokenType::Scalar) {
-    DecodeContext<void, json::SimpleReader> ctx{r, s};
     if (tok.context == static_cast<std::uint8_t>(JsonTokenContext::string)) {
       std::string str;
 
-      struct ScalarTag {};
-
-      if (!ext::DecodeSemanticScalar<json::SimpleReader>{}(ScalarTag{}, ctx, str)) return false;
-      return w.write_string(str);
+      return read_string(str) && w.write_string(str);
     }
+    (void)ext::ScanScalar<json::Reader<>>::resolved(r, s);
+    if (r.error(s)) return false;
     const auto sv = r.input(s).as_string_view().substr(tok.offset, tok.length);
     if (sv == "null") return w.write_null();
     if (sv == "true") return w.write_boolean(true);
@@ -412,8 +410,8 @@ auto encode_json_node(json::SimpleReader& r, json::SimpleReader::state_type& s, 
 
 template <class Writer>
 auto run_encode(std::string_view json_in) -> int {
-  json::SimpleReader r;
-  json::SimpleReader::state_type s{};
+  json::Reader<> r;
+  json::Reader<>::state_type s{};
   r.reset(s, json_in);
   if (!r.next_token(s)) return 1;
   std::string out;

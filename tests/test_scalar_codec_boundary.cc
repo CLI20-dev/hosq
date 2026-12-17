@@ -11,7 +11,6 @@
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -19,6 +18,7 @@
 #include "hosq/format/toml/writer.hh"
 #include "hosq/hosq.hh"
 #include "support/cursor_values.hh"
+#include "support/json_tokens.hh"
 
 namespace {
 
@@ -195,15 +195,14 @@ void check_text_round_trips() {
     ASSERT_TRUE(hosq::detail::decode_into<Reader>(decoded, output).is_ok());
     EXPECT_EQ(*decoded.value, *original.value);
   };
-  destination.template operator()<json::SimpleReader, json::CompactWriter<>>();
+  destination.template operator()<json::Reader<>, json::Writer<>>();
   destination.template operator()<toml::Reader<>, toml::Writer<>>();
   destination.template operator()<bson::Reader<>, bson::Writer<>>();
   destination.template operator()<msgpack::Reader<>, msgpack::Writer<>>();
 }
 
 TEST(ScalarCodecBoundary, TextResolvesSameAndCrossFormats) {
-  check_text_round_trips<json::SimpleReader, json::CompactWriter<>>();
-  check_text_round_trips<json::FastReader<>, json::CompactWriter<>>();
+  check_text_round_trips<json::FastReader<>, json::Writer<>>();
   check_text_round_trips<toml::Reader<>, toml::Writer<>>();
   check_text_round_trips<bson::Reader<>, bson::Writer<>>();
   check_text_round_trips<msgpack::Reader<>, msgpack::Writer<>>();
@@ -211,8 +210,6 @@ TEST(ScalarCodecBoundary, TextResolvesSameAndCrossFormats) {
 
 TEST(ScalarCodecBoundary, StrictUnsignedJsonRetainsNegativeIntegerZero) {
   types::Uint64 value;
-  EXPECT_EQ(hosq::detail::decode_into<json::SimpleReader>(value, "-0").code,
-            ErrorCode::out_of_range);
   EXPECT_EQ(hosq::detail::decode_into<json::FastReader<>>(value, "-0").code,
             ErrorCode::out_of_range);
 }
@@ -224,7 +221,7 @@ TEST(ScalarCodecBoundary, FastIntegerShortcutPreservesJsonGrammarAndRange) {
     SCOPED_TRACE(input);
     auto compare = [&]<class T>() -> auto {
       T expected, actual;
-      const auto reference = hosq::detail::parse_value<json::SimpleReader>(expected, input);
+      const auto reference = hosq::detail::parse_value<hosq::test::JsonTokens>(expected, input);
       const auto fast = hosq::detail::parse_value<json::FastReader<>>(actual, input);
       EXPECT_EQ(reference.code, fast.code);
       EXPECT_EQ(reference.offset, fast.offset);

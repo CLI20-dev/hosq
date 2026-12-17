@@ -17,6 +17,70 @@ namespace {
 
 using namespace hosq;
 
+TEST(TomlWriter, PrettyTablesKeepParentAssignmentsInScope) {
+  struct Port {
+    Field<"port", types::Int64> port;
+  };
+
+  struct Device {
+    Field<"net.work", Port> network;
+    Field<"id", types::Int64> id;
+  };
+
+  struct Config {
+    Field<"devices", types::Array<Device>> devices;
+    Field<"enabled", types::Bool> enabled;
+  };
+
+  using Pretty = toml::Writer<toml::WriterOptions{.pretty = true}>;
+  auto check = []<class T>(Document<T>& doc) -> void {
+    doc.assign(R"(devices = [{ "net.work" = {port=80}, id=1 }, { "net.work" = {port=443}, id=2 }]
+enabled = true
+)");
+    ASSERT_FALSE(parse<toml::Reader<>>(doc));
+    std::string out;
+    ASSERT_FALSE(dump<Pretty>(doc, out));
+    EXPECT_EQ(out, R"(enabled = true
+
+[[devices]]
+id = 1
+
+[devices."net.work"]
+port = 80
+
+[[devices]]
+id = 2
+
+[devices."net.work"]
+port = 443
+)");
+    Document<Config> copy;
+    copy.assign(out);
+    ASSERT_FALSE(parse<toml::Reader<>>(copy));
+    ASSERT_EQ(copy->devices->size(), 2u);
+    EXPECT_EQ(*(*copy->devices)[1].network.port, 443);
+  };
+  Document<Config> typed;
+  Document<> dom;
+  check(typed);
+  check(dom);
+}
+
+TEST(TomlWriter, PrettyPreservesMixedArraysEmptyTablesAndOutputLimit) {
+  constexpr auto pretty = toml::WriterOptions{.pretty = true};
+  Document<> doc;
+  doc.assign("m = [1, { x = 2 }]\na = []\nb = {}\n");
+  ASSERT_FALSE(parse<toml::Reader<>>(doc));
+  constexpr std::string_view expected = "m = [1, {x = 2}]\na = []\n\n[b]\n";
+  std::string out;
+  ASSERT_FALSE((dump<toml::Writer<pretty, expected.size()>>(doc, out)));
+  EXPECT_EQ(out, expected);
+  out.clear();
+  EXPECT_EQ((dump<toml::Writer<pretty, expected.size() - 1>>(doc, out)).code,
+            ErrorCode::output_too_large);
+  EXPECT_LT(out.size(), expected.size());
+}
+
 template <class Value>
 struct TemporalDocument {
   Entry<Key<"value">, Value> value;

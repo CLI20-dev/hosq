@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import math
 import pathlib
 import subprocess
@@ -87,24 +88,26 @@ def check_rejection(runner: str, fmt: str, target: str, payload: bytes, *, code:
 
 
 def main() -> int:
-    if len(sys.argv) not in (2, 3):
-        print("usage: check_matrix.py <matrix_runner_binary_or_directory> [generated_dir]", file=sys.stderr)
-        return 1
-
-    runner_path = pathlib.Path(sys.argv[1]).resolve()
-    runners = {fmt: str(runner_path / fmt if runner_path.is_dir() else runner_path) for fmt in FORMATS}
-    path = pathlib.Path(sys.argv[2]) if len(sys.argv) >= 3 else MATRIX_DIR / "generated"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("runner", type=pathlib.Path)
+    parser.add_argument("generated_dir", type=pathlib.Path, nargs="?", default=MATRIX_DIR / "generated")
+    parser.add_argument("--format", choices=FORMATS)
+    args = parser.parse_args()
+    formats = [args.format] if args.format else FORMATS
+    runner_path = args.runner.resolve()
+    runners = {fmt: str(runner_path / fmt if runner_path.is_dir() else runner_path) for fmt in formats}
+    path = args.generated_dir
     doc = load_generated(path)
     cases = doc["valid"]
 
     # stats[suite][fmt] = [passed, skipped, failed]
     stats: dict[str, dict[str, list[int]]] = defaultdict(
-        lambda: {fmt: [0, 0, 0] for fmt in FORMATS}
+        lambda: {fmt: [0, 0, 0] for fmt in formats}
     )
-    totals: dict[str, list[int]] = {fmt: [0, 0, 0] for fmt in FORMATS}
+    totals: dict[str, list[int]] = {fmt: [0, 0, 0] for fmt in formats}
     failures: list[str] = []
 
-    dom_stats = {fmt: [0, 0] for fmt in FORMATS}
+    dom_stats = {fmt: [0, 0] for fmt in formats}
 
     def check_dom(fmt: str, cid: str, payload: bytes, expected: Any, *, reject: bool = False) -> None:
         if reject:
@@ -124,7 +127,7 @@ def main() -> int:
         input_value = materialize_py(schema, raw_data)
         expected = materialize_py(schema, case.get("typed_expected", raw_data))
 
-        for fmt in FORMATS:
+        for fmt in formats:
             missing = req - CODEC_PROFILES[fmt].capabilities()
             if missing:
                 stats[suite][fmt][1] += 1
@@ -153,11 +156,11 @@ def main() -> int:
             totals[fmt][0] += 1
 
     # Layer 2: Schema-level invalid cases (must be rejected by generated struct across all 7 formats)
-    schema_inv_pass = {fmt: 0 for fmt in FORMATS}
-    schema_inv_fail = {fmt: 0 for fmt in FORMATS}
+    schema_inv_pass = {fmt: 0 for fmt in formats}
+    schema_inv_fail = {fmt: 0 for fmt in formats}
     for inv in doc["schema-invalid"]:
         iid = inv["id"]
-        for fmt in FORMATS:
+        for fmt in formats:
             encoded_in = (path / iid / f"input.{fmt}").read_bytes()
             # A malformed wire input could otherwise pass a schema rejection test.
             diff = semantic_equal(inv["data"], ref_decode(fmt, encoded_in))
@@ -174,11 +177,13 @@ def main() -> int:
                 schema_inv_pass[fmt] += 1
 
     # Layer 3: Wire/syntax-level invalid cases (must be rejected by DOM-free __validate__)
-    wire_inv_pass = {fmt: 0 for fmt in FORMATS}
-    wire_inv_fail = {fmt: 0 for fmt in FORMATS}
+    wire_inv_pass = {fmt: 0 for fmt in formats}
+    wire_inv_fail = {fmt: 0 for fmt in formats}
     for inv in doc["wire-invalid"]:
         iid = inv["id"]
         fmt = inv["format"]
+        if fmt not in formats:
+            continue
         raw = (path / iid / f"input.{fmt}").read_bytes()
         check_dom(fmt, iid, raw, None, reject=True)
         error = check_rejection(runners[fmt], fmt, iid, raw)
@@ -190,13 +195,13 @@ def main() -> int:
 
     # Print Markdown matrix summary
     suites_ordered = list(dict.fromkeys(c["suite"] for c in cases))
-    header = "| Suite | " + " | ".join(FORMATS) + " |"
-    sep = "| --- | " + " | ".join("---" for _ in FORMATS) + " |"
+    header = "| Suite | " + " | ".join(formats) + " |"
+    sep = "| --- | " + " | ".join("---" for _ in formats) + " |"
     print(header)
     print(sep)
     for suite in suites_ordered:
         cells = []
-        for fmt in FORMATS:
+        for fmt in formats:
             p, s, f = stats[suite][fmt]
             cell = f"{p}/{p + f}"
             if s:
@@ -206,7 +211,7 @@ def main() -> int:
             cells.append(cell)
         print(f"| {suite} | " + " | ".join(cells) + " |")
     total_cells = []
-    for fmt in FORMATS:
+    for fmt in formats:
         p, s, f = totals[fmt]
         cell = f"**{p}/{p + f}**"
         if s:
@@ -218,13 +223,13 @@ def main() -> int:
     sinv_cells = [
         f"{schema_inv_pass[fmt]}/{schema_inv_pass[fmt] + schema_inv_fail[fmt]}"
         + (f" **{schema_inv_fail[fmt]} FAIL**" if schema_inv_fail[fmt] else "")
-        for fmt in FORMATS
+        for fmt in formats
     ]
     print("| **Schema Invalid** | " + " | ".join(sinv_cells) + " |")
     winv_cells = [
         f"{wire_inv_pass[fmt]}/{wire_inv_pass[fmt] + wire_inv_fail[fmt]}"
         + (f" **{wire_inv_fail[fmt]} FAIL**" if wire_inv_fail[fmt] else "")
-        for fmt in FORMATS
+        for fmt in formats
     ]
     print("| **Wire Invalid** | " + " | ".join(winv_cells) + " |")
 
@@ -238,8 +243,8 @@ def main() -> int:
             print("  -", line, file=sys.stderr)
         return 1
 
-    total_passed = sum(totals[fmt][0] for fmt in FORMATS)
-    total_skipped = sum(totals[fmt][1] for fmt in FORMATS)
+    total_passed = sum(totals[fmt][0] for fmt in formats)
+    total_skipped = sum(totals[fmt][1] for fmt in formats)
     total_sinv = sum(schema_inv_pass.values())
     total_winv = sum(wire_inv_pass.values())
     print(
