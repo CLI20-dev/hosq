@@ -68,7 +68,7 @@ void check_nested_roundtrip(const Root& source) {
   Root decoded;
   ASSERT_TRUE(read<R>(decoded, wire<W>(source)).is_ok());
   EXPECT_EQ(*decoded.group->user->id, 42);
-  const auto json = wire<json::CompactWriter<>>(decoded);
+  const auto json = wire<json::Writer<>>(decoded);
   EXPECT_EQ(json, R"({"group":{"user":{"id":42}}})");
   Root converted;
   ASSERT_TRUE(read<json::Reader<>>(converted, json).is_ok());
@@ -78,7 +78,7 @@ void check_nested_roundtrip(const Root& source) {
 TEST(EntrySchema, ObjectStorageAndConstSameAndCrossFormatEncoding) {
   Root source;
   *source.group->user->id = 42;
-  check_nested_roundtrip<json::CompactWriter<>, json::Reader<>>(source);
+  check_nested_roundtrip<json::Writer<>, json::Reader<>>(source);
   check_nested_roundtrip<bson::Writer<>, bson::Reader<>>(source);
   check_nested_roundtrip<msgpack::Writer<>, msgpack::Reader<>>(source);
   check_nested_roundtrip<toml::Writer<>, toml::Reader<>>(source);
@@ -98,7 +98,7 @@ TEST(EntrySchema, ObjectStorageAndConstSameAndCrossFormatEncoding) {
     Entry<Key<"user">, Object<User>> user;
   } b{explicit_pipeline};
 
-  EXPECT_EQ(wire<json::CompactWriter<>>(a), wire<json::CompactWriter<>>(b));
+  EXPECT_EQ(wire<json::Writer<>>(a), wire<json::Writer<>>(b));
 }
 
 TEST(EntrySchema, TupleShapedAggregateUsesArrayAdapter) {
@@ -112,7 +112,7 @@ TEST(EntrySchema, TupleShapedAggregateUsesArrayAdapter) {
   const auto encoded = wire<msgpack::Writer<>>(std::as_const(document));
   decltype(document) round;
   ASSERT_TRUE(read<msgpack::Reader<>>(round, encoded).is_ok());
-  EXPECT_EQ(wire<json::CompactWriter<>>(round), R"({"xy":[3,4]})");
+  EXPECT_EQ(wire<json::Writer<>>(round), R"({"xy":[3,4]})");
   EXPECT_EQ(read<json::Reader<>>(document, R"({"xy":{}})").code, ErrorCode::type_mismatch);
 }
 
@@ -142,7 +142,7 @@ TEST(EntrySchema, MessagePackAggregateKeysAndValues) {
     EXPECT_TRUE(writer_error);
     EXPECT_FALSE(writer_error.is_ok());
   };
-  rejects_object_key.template operator()<json::CompactWriter<>>();
+  rejects_object_key.template operator()<json::Writer<>>();
   rejects_object_key.template operator()<bson::Writer<>>();
   rejects_object_key.template operator()<toml::Writer<>>();
 }

@@ -200,13 +200,13 @@ TEST(TypeContainers, OptionalDistinguishesEmptyStringNullAndMissingStorage) {
   ASSERT_TRUE(read<json::Reader<>>(value, R"("")").is_ok());
   ASSERT_TRUE(value.value().has_value());
   EXPECT_TRUE(value.value()->empty());
-  EXPECT_EQ(write<json::CompactWriter<>>(value), R"("")");
+  EXPECT_EQ(write<json::Writer<>>(value), R"("")");
   EXPECT_EQ(read<json::Reader<>>(value, "null").code, EC::type_mismatch);
 
   Elem<decode::optional<t::Null> | store::assign, encode::value> null;
   ASSERT_TRUE(read<json::Reader<>>(null, "null").is_ok());
   EXPECT_TRUE(null.value().has_value());
-  EXPECT_EQ(write<json::CompactWriter<>>(null), "null");
+  EXPECT_EQ(write<json::Writer<>>(null), "null");
 }
 
 TEST(TypeContainers, JsonStringMappingKeepsInputPairsUnlessReaderChecksKeys) {
@@ -275,14 +275,14 @@ TEST(TypeContainers, MappingDuplicatesAndPairedMutations) {
   t::Mapping<cursor_test::Text, t::Int<int>> value;
   ASSERT_FALSE(read<json::Reader<>>(value, R"({"x":1,"\u0078":2})"));
   EXPECT_EQ(value.value().entries(), (std::vector<std::pair<std::string, int>>{{"x", 1}, {"x", 2}}));
-  EXPECT_EQ(write<json::CompactWriter<>>(value), R"({"x":1,"x":2})");
+  EXPECT_EQ(write<json::Writer<>>(value), R"({"x":1,"x":2})");
   decltype(value) repeated;
   ASSERT_FALSE(read<msgpack::Reader<>>(repeated, write<msgpack::Writer<>>(value)));
   EXPECT_EQ(repeated.value().entries(), value.value().entries());
   value.value().entries().erase(value.value().begin());
   value.value().emplace_back("y", 3);
   std::swap(value.value().entries()[0], value.value().entries()[1]);
-  EXPECT_EQ(write<json::CompactWriter<>>(value), R"({"y":3,"x":2})");
+  EXPECT_EQ(write<json::Writer<>>(value), R"({"y":3,"x":2})");
   decltype(value) decoded;
   ASSERT_TRUE(read<msgpack::Reader<>>(decoded, write<msgpack::Writer<>>(value)).is_ok());
   EXPECT_EQ(decoded.value().entries(), value.value().entries());
@@ -333,7 +333,7 @@ TEST(TypeContainers, EmptyInnerArrayKeepsItsPosition) {
   cursor_test::List<cursor_test::List<t::Int<int>>> matrix;
   ASSERT_FALSE(read<json::Reader<>>(matrix, "[[1,2],[],[3]]"));
   EXPECT_EQ(matrix.value(), (std::vector<std::vector<int>>{{1, 2}, {}, {3}}));
-  EXPECT_EQ(write<json::CompactWriter<>>(matrix), "[[1,2],[],[3]]");
+  EXPECT_EQ(write<json::Writer<>>(matrix), "[[1,2],[],[3]]");
 }
 
 TEST(TypeContainers, OrdinarySchemaResolvesEscapedTomlKeys) {
@@ -344,7 +344,7 @@ TEST(TypeContainers, OrdinarySchemaResolvesEscapedTomlKeys) {
   ObjectValue<S> value;
   ASSERT_TRUE(read<toml::Reader<>>(value, "\"\\u0078\"=42").is_ok());
   EXPECT_EQ(*value.value().x, 42);
-  EXPECT_EQ(write<json::CompactWriter<>>(value), R"({"x":42})");
+  EXPECT_EQ(write<json::Writer<>>(value), R"({"x":42})");
 }
 
 TEST(TypeContainers, CodecRootAndKeyRestrictionsApply) {
@@ -357,7 +357,7 @@ TEST(TypeContainers, CodecRootAndKeyRestrictionsApply) {
   EXPECT_FALSE(error.is_ok());
   t::Mapping<t::Int<int>, cursor_test::Text> map;
   map.value().entries() = {{1, "x"}};
-  (void)write<json::CompactWriter<>>(map, &error);
+  (void)write<json::Writer<>>(map, &error);
   EXPECT_FALSE(error.is_ok());
   (void)write<bson::Writer<>>(map, &error);
   EXPECT_FALSE(error.is_ok());
@@ -372,7 +372,7 @@ TEST(TypeContainers, CodecRootAndKeyRestrictionsApply) {
 TEST(TypeContainers, BoolVectorProxiesEncodeAndCompare) {
   cursor_test::List<t::Bool> array;
   array.value() = {true, false, true};
-  EXPECT_EQ(write<json::CompactWriter<>>(array), "[true,false,true]");
+  EXPECT_EQ(write<json::Writer<>>(array), "[true,false,true]");
   const auto encoded = write<msgpack::Writer<>>(array);
   decltype(array) decoded;
   ASSERT_TRUE(read<msgpack::Reader<>>(decoded, encoded).is_ok());
@@ -438,7 +438,7 @@ TEST(TypeContainers, MappingStorageSupportsValueEncoderAcrossFormats) {
   ASSERT_TRUE(read<json::Reader<>>(root, R"({"x":42,"y":43})").is_ok());
   Custom round;
   ASSERT_TRUE(read<msgpack::Reader<>>(round, write<msgpack::Writer<>>(root)).is_ok());
-  EXPECT_EQ(write<json::CompactWriter<>>(round), R"({"x":42,"y":43})");
+  EXPECT_EQ(write<json::Writer<>>(round), R"({"x":42,"y":43})");
 }
 
 }  // namespace

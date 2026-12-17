@@ -196,7 +196,7 @@ TEST(ScalarTypes, Float32JsonRoundTripRetainsItsExactValue) {
     types::Float32 source;
     source.value() = expected;
     std::string encoded;
-    ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(source, encoded));
+    ASSERT_FALSE(hosq::dump<json::Writer<>>(source, encoded));
     auto check = [&]<class Reader>() -> auto {
       types::Float32 result;
       ASSERT_TRUE(hosq::detail::decode_into<Reader>(result, encoded).is_ok()) << encoded;
@@ -245,7 +245,7 @@ TEST(ScalarTypes, TextUnescapesUnicodeSurrogatesAndEmbeddedNul) {
     ASSERT_FALSE(parse<Reader>(value));
     EXPECT_EQ(value->value(), expected);
     std::string output;
-    ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(*value, output));
+    ASSERT_FALSE(hosq::dump<json::Writer<>>(*value, output));
     Document<types::String> again;
     again.assign(output);
     ASSERT_FALSE(parse<Reader>(again));
@@ -260,7 +260,7 @@ TEST(ScalarTypes, TextDoesNotUnescapeTwice) {
     value.assign(source);
     ASSERT_FALSE(parse<json::Reader<>>(value));
     std::string output;
-    ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(*value, output));
+    ASSERT_FALSE(hosq::dump<json::Writer<>>(*value, output));
     EXPECT_EQ(output, source);
   }
 }
@@ -335,7 +335,7 @@ TEST(ScalarTypes, SameSchemaRoundTripsAllFourFormats) {
   *value.real = 1.5;
   *value.text = std::string_view("日本語\n\\\"\0z", 14);
   *value.flag = true;
-  typed_scalar_roundtrip<json::CompactWriter<>, json::Reader<>>(value);
+  typed_scalar_roundtrip<json::Writer<>, json::Reader<>>(value);
   typed_scalar_roundtrip<msgpack::Writer<>, msgpack::Reader<>>(value);
   typed_scalar_roundtrip<bson::Writer<>, bson::Reader<>>(value);
   typed_scalar_roundtrip<toml::Writer<>, toml::Reader<>>(value);

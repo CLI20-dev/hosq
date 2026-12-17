@@ -31,7 +31,6 @@
 #include "hosq/format/detail/option.hh"
 #include "hosq/format/json/detail/compact_encode.hh"
 #include "hosq/format/json/detail/dom_array_jit.hh"
-#include "hosq/format/json/detail/token_writer.hh"
 #include "hosq/reader_base.hh"
 #include "hosq/string_literal.hh"
 #include "hosq/writer_base.hh"
@@ -48,41 +47,145 @@ struct WriterOptions {
   bool jit = true;
   std::size_t max_depth = 1024;
   bool check_utf8 = true;
+  bool pretty = false;
+  std::size_t indent_width = 2;
+  char indent_char = ' ';
 };
 
 namespace fast_doc_detail {
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 struct FastEmitter;
 
 }
 
 /// Not thread-safe. Use a separate writer and output buffer per thread.
-template <std::size_t MaxDepth = 1024, bool Jit = true, bool CheckUtf8 = true>
-class CompactWriter : public detail::TokenWriter<MaxDepth> {
-  using Base = detail::TokenWriter<MaxDepth>;
-
+template <auto Config = WriterOptions{}>
+class Writer {
  public:
-  static constexpr WriterOptions options{.jit = Jit, .max_depth = MaxDepth, .check_utf8 = CheckUtf8};
-  explicit CompactWriter(std::string& output) noexcept;
+  static constexpr auto options = ::hosq::detail::option::resolve_options<WriterOptions, Config>();
+  static_assert(options.indent_char == ' ' || options.indent_char == '\t',
+                "JSON indentation must use spaces or tabs");
+  static_assert(options.indent_width > 0 &&
+                    (!options.max_depth ||
+                     options.indent_width <=
+                         std::numeric_limits<std::size_t>::max() / options.max_depth),
+                "JSON indent_width must be positive and fit at maximum depth");
+  using output_type = std::string_view;
+  using buffer_type = std::span<char>;
+
+  explicit Writer(std::string& output) noexcept;
+
+  Writer(const Writer&) = delete;
+  auto operator=(const Writer&) -> Writer& = delete;
+
+  Writer(Writer&&) = delete;
+  auto operator=(Writer&&) -> Writer& = delete;
+
+  ~Writer() = default;
+
+  /// Reset writer state for encoding another document into the same buffer.
+  /// Does not clear the underlying output string.
+  auto reset() noexcept -> void;
+
+  [[nodiscard]]
+  auto write(const WriteRequest& request) -> buffer_type;
+
+  [[nodiscard]]
+  auto commit(std::size_t written) -> bool;
+
+  [[nodiscard]]
+  auto error() const -> Error;
+
+  auto append_error_parent(PathSegment segment) -> void;
+
+  [[nodiscard]]
+  auto output() const noexcept -> std::string_view;
 
  private:
-  friend struct ::hosq::WriterTraits<CompactWriter>;
-  friend struct ::hosq::ext::EncodeDom<CompactWriter>;
-  friend struct fast_doc_detail::FastEmitter<MaxDepth, Jit, CheckUtf8>;
+  static constexpr auto MaxDepth = options.max_depth;
+  static constexpr auto Jit = options.jit;
+  static constexpr auto CheckUtf8 = options.check_utf8;
+  friend struct ::hosq::WriterTraits<Writer>;
+  friend struct ::hosq::ext::EncodeDom<Writer>;
+  friend struct fast_doc_detail::FastEmitter<Config>;
 
-  using Base::after_value;
-  using Base::depth_;
-  using Base::error_;
-  using Base::fail_bool;
-  using Base::finish_scalar;
-  using Base::finished_;
-  using Base::frame;
-  using Base::output_;
-  using Base::pending_;
-  using Base::root_written_;
-  using Base::start_scalar;
-  using typename Base::FrameKind;
+  template <class>
+  friend struct ::hosq::detail::WriterErrorAccess;
+
+  enum class FrameKind : std::uint8_t {
+    object,
+    array,
+  };
+
+  struct Frame {
+    FrameKind kind;
+    bool has_value;
+    bool expecting_key;
+  };
+
+  enum class PendingRole : std::uint8_t {
+    none,
+    key,
+    value,
+  };
+
+  struct Pending {
+    bool active = false;
+    bool quoted = false;
+    PendingRole role = PendingRole::none;
+    std::size_t begin = 0;
+    std::size_t capacity = 0;
+  };
+
+  [[nodiscard]]
+  auto frame() noexcept -> Frame&;
+
+  [[nodiscard]]
+  auto frame() const noexcept -> const Frame&;
+
+  auto fail(ErrorCode code, std::string_view detail = "") noexcept -> buffer_type;
+
+  auto fail_bool(ErrorCode code, std::string_view detail = "") noexcept -> bool;
+
+  void indent(std::size_t depth);
+
+  [[nodiscard]]
+  auto before_value() -> bool;
+
+  [[nodiscard]]
+  auto before_key() -> bool;
+
+  auto after_value() noexcept -> void;
+
+  [[nodiscard]]
+  auto begin_container(const WriteRequest& request, FrameKind kind, char open) -> buffer_type;
+
+  [[nodiscard]]
+  auto end_container(const WriteRequest& request, FrameKind kind, char close) -> buffer_type;
+
+  auto start_scalar(bool is_string, bool is_key) -> bool;
+
+  auto finish_scalar(bool quoted, bool key) -> void;
+
+  [[nodiscard]]
+  auto begin_scalar(const WriteRequest& request) -> buffer_type;
+
+  [[nodiscard]]
+  auto end_document(const WriteRequest& request) -> buffer_type;
+
+  std::string& output_;
+
+  // Each active frame is initialized by begin_container.
+  std::array<Frame, MaxDepth> stack_;
+  std::size_t depth_{0};
+
+  bool root_written_{false};
+  bool finished_{false};
+
+  Pending pending_{};
+  ::hosq::detail::WriterErrorPath path_;
+  ::hosq::detail::ErrorInfo error_{::hosq::detail::ErrorInfo::ok()};
 
   template <class Fill>
   void resize_output(std::size_t bound, Fill fill);
@@ -135,54 +238,52 @@ class CompactWriter : public detail::TokenWriter<MaxDepth> {
   auto write_dom(DomView dom) -> bool;
 };
 
-static_assert(WriterConcept<CompactWriter<>>);
-
-// JSON output is compact by default.
-template <auto Config = WriterOptions{}>
-using Writer =
-    CompactWriter<::hosq::detail::option::resolve_options<WriterOptions, Config>().max_depth,
-                  ::hosq::detail::option::resolve_options<WriterOptions, Config>().jit,
-                  ::hosq::detail::option::resolve_options<WriterOptions, Config>().check_utf8>;
+static_assert(WriterConcept<Writer<>>);
 
 }  // namespace json
 
 namespace detail {
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-struct WriterErrorAccess<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>
-    : WriterErrorAccess<json::detail::TokenWriter<MaxDepth>> {};
+template <auto Config>
+struct WriterErrorAccess<json::Writer<Config>> {
+  static auto get(const json::Writer<Config>& writer) noexcept -> ErrorState {
+    return {writer.error_.code};
+  }
+
+  static void report(json::Writer<Config>& writer, ErrorInfo error) noexcept {
+    if (!writer.error_) writer.error_ = error;
+  }
+};
 
 }  // namespace detail
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-struct WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> {
-  using compact_writer = json::CompactWriter<MaxDepth, Jit, CheckUtf8>;
+template <auto Config>
+struct WriterTraits<json::Writer<Config>> {
+  using compact_writer = json::Writer<Config>;
 
   template <class Row>
-  static auto contains_output(const json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer,
-                              std::span<const Row> rows) -> bool;
+  static auto contains_output(const json::Writer<Config>& writer, std::span<const Row> rows) -> bool;
 
   template <class Row>
   static void write_records(compact_writer& writer, std::span<const Row> rows);
 
   template <json::compact_detail::CompactNumber T>
-  static auto write_numbers(json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer,
-                            std::span<const T> values) -> void;
+  static auto write_numbers(json::Writer<Config>& writer, std::span<const T> values) -> void;
 
-  template <StringLiteral Name, std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
+  template <StringLiteral Name, std::same_as<json::Writer<Config>> W>
   static auto write_key(W& writer) -> bool;
 
-  template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
+  template <std::same_as<json::Writer<Config>> W>
   static auto write_string(W& writer, std::string_view text) -> bool;
 
-  template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
+  template <std::same_as<json::Writer<Config>> W>
   static auto write_literal(W& writer, std::string_view formatted) -> bool;
 
-  template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
+  template <std::same_as<json::Writer<Config>> W>
   static auto try_write_string_mapping(W& writer,
                                        const MappingValue<std::string, std::string>& value) -> bool;
 
-  template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W, class T>
+  template <std::same_as<json::Writer<Config>> W, class T>
   static auto try_encode_document(W& writer, const T& value) -> bool;
 
   static constexpr Format format = Format::json;
@@ -191,9 +292,9 @@ struct WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> {
 
 namespace ext {
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-struct EncodeDom<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> {
-  auto operator()(DomView dom, json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer) const -> bool;
+template <auto Config>
+struct EncodeDom<json::Writer<Config>> {
+  auto operator()(DomView dom, json::Writer<Config>& writer) const -> bool;
 };
 
 }  // namespace ext
@@ -206,13 +307,263 @@ struct EncodeDom<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> {
 
 namespace hosq::json {
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-inline CompactWriter<MaxDepth, Jit, CheckUtf8>::CompactWriter(std::string& output) noexcept
-    : Base(output) {}
+template <auto Config>
+inline Writer<Config>::Writer(std::string& output) noexcept : output_(output) {}
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
+inline auto Writer<Config>::reset() noexcept -> void {
+  depth_ = 0;
+  root_written_ = false;
+  finished_ = false;
+  pending_ = {};
+  path_.reversed.clear();
+  error_ = ::hosq::detail::ErrorInfo::ok();
+}
+
+template <auto Config>
+inline auto Writer<Config>::write(const WriteRequest& request) -> buffer_type {
+  if (error_.has_error() || finished_ || pending_.active) [[unlikely]] {
+    return fail(ErrorCode::invalid_state, "writer cannot accept token in current state");
+  }
+  switch (request.type) {
+    case TokenType::ObjectBegin:
+      return begin_container(request, FrameKind::object, '{');
+    case TokenType::ObjectEnd:
+      return end_container(request, FrameKind::object, '}');
+    case TokenType::ArrayBegin:
+      return begin_container(request, FrameKind::array, '[');
+    case TokenType::ArrayEnd:
+      return end_container(request, FrameKind::array, ']');
+    case TokenType::Scalar:
+      return begin_scalar(request);
+    case TokenType::End:
+      return end_document(request);
+    default:
+      break;
+  }
+  return fail(ErrorCode::invalid_token);
+}
+
+template <auto Config>
+inline auto Writer<Config>::commit(std::size_t written) -> bool {
+  if (error_.has_error() || finished_ || !pending_.active) [[unlikely]] {
+    return fail_bool(ErrorCode::invalid_state, "writer commit without pending scalar");
+  }
+  if (written > pending_.capacity) [[unlikely]] {
+    return fail_bool(ErrorCode::invalid_token, "writer commit exceeds reserved capacity");
+  }
+  output_.resize(pending_.begin + written);
+  finish_scalar(pending_.quoted, pending_.role == PendingRole::key);
+  pending_ = {};
+  return true;
+}
+
+template <auto Config>
+inline auto Writer<Config>::error() const -> Error {
+  return path_.diagnostic(error_);
+}
+
+template <auto Config>
+inline auto Writer<Config>::append_error_parent(PathSegment segment) -> void {
+  path_.reversed.push_back(std::move(segment));
+}
+
+template <auto Config>
+inline auto Writer<Config>::output() const noexcept -> std::string_view {
+  return output_;
+}
+
+template <auto Config>
+inline auto Writer<Config>::frame() noexcept -> Frame& {
+  return stack_[depth_ - 1];
+}
+
+template <auto Config>
+inline auto Writer<Config>::frame() const noexcept -> const Frame& {
+  return stack_[depth_ - 1];
+}
+
+template <auto Config>
+inline auto Writer<Config>::fail(ErrorCode code, std::string_view detail) noexcept -> buffer_type {
+  if (!error_.has_error()) {
+    error_ = ::hosq::detail::ErrorInfo{.code = code, .offset = output_.size(), .detail = detail};
+  }
+  return {};
+}
+
+template <auto Config>
+inline auto Writer<Config>::fail_bool(ErrorCode code, std::string_view detail) noexcept -> bool {
+  if (!error_.has_error()) {
+    error_ = ::hosq::detail::ErrorInfo{.code = code, .offset = output_.size(), .detail = detail};
+  }
+  return false;
+}
+
+template <auto Config>
+inline void Writer<Config>::indent(std::size_t depth) {
+  output_.push_back('\n');
+  output_.append(depth * options.indent_width, options.indent_char);
+}
+
+template <auto Config>
+inline auto Writer<Config>::before_value() -> bool {
+  if (depth_ == 0) {
+    if (root_written_) [[unlikely]] {
+      return fail_bool(ErrorCode::invalid_state, "writer root value already written");
+    }
+    return true;
+  }
+  auto& current = frame();
+  if (current.kind == FrameKind::array) {
+    if (current.has_value) {
+      output_.push_back(',');
+    }
+    if constexpr (options.pretty) indent(depth_);
+    return true;
+  }
+  if (current.expecting_key) [[unlikely]] {
+    return fail_bool(ErrorCode::invalid_state, "writer expected object key before value");
+  }
+  return true;
+}
+
+template <auto Config>
+inline auto Writer<Config>::before_key() -> bool {
+  if (depth_ == 0 || frame().kind != FrameKind::object || !frame().expecting_key) [[unlikely]] {
+    return fail_bool(ErrorCode::invalid_state, "writer expected object key");
+  }
+  if (frame().has_value) {
+    output_.push_back(',');
+  }
+  if constexpr (options.pretty) indent(depth_);
+  return true;
+}
+
+template <auto Config>
+inline auto Writer<Config>::after_value() noexcept -> void {
+  if (depth_ == 0) {
+    root_written_ = true;
+    return;
+  }
+  auto& current = frame();
+  current.has_value = true;
+  current.expecting_key = current.kind == FrameKind::object;
+}
+
+template <auto Config>
+inline auto Writer<Config>::begin_container(const WriteRequest& request, FrameKind kind, char open)
+    -> buffer_type {
+  if (request.context != 0) [[unlikely]] {
+    return fail(ErrorCode::invalid_token, "container token must not carry scalar context");
+  }
+  if (depth_ >= MaxDepth) [[unlikely]] {
+    return fail(ErrorCode::depth_limit_exceeded, "writer container depth limit");
+  }
+  if (!before_value()) [[unlikely]] {
+    return {};
+  }
+  output_.push_back(open);
+  stack_[depth_++] = Frame{
+      .kind = kind,
+      .has_value = false,
+      .expecting_key = kind == FrameKind::object,
+  };
+  return {};
+}
+
+template <auto Config>
+inline auto Writer<Config>::end_container(const WriteRequest& request, FrameKind kind, char close)
+    -> buffer_type {
+  if (request.length != 0 || request.context != 0) [[unlikely]] {
+    return fail(ErrorCode::invalid_token,
+                "container end token must have zero length and no context");
+  }
+  if (depth_ == 0 || frame().kind != kind) [[unlikely]] {
+    return fail(ErrorCode::invalid_state, "writer closing wrong container type");
+  }
+  if (kind == FrameKind::object && !frame().expecting_key) [[unlikely]] {
+    return fail(ErrorCode::invalid_state, "writer cannot close object before member value");
+  }
+  if constexpr (options.pretty) {
+    if (frame().has_value) indent(depth_ - 1);
+  }
+  output_.push_back(close);
+  --depth_;
+  after_value();
+  return {};
+}
+
+template <auto Config>
+inline auto Writer<Config>::start_scalar(bool is_string, bool is_key) -> bool {
+  if (is_key) {
+    if (!is_string) [[unlikely]] {
+      return fail_bool(ErrorCode::invalid_token, "object key scalar must be a string");
+    }
+    if (!before_key()) [[unlikely]] {
+      return false;
+    }
+  } else {
+    if (!before_value()) [[unlikely]] {
+      return false;
+    }
+  }
+  if (is_string) {
+    output_.push_back('"');
+  }
+  return true;
+}
+
+template <auto Config>
+inline auto Writer<Config>::finish_scalar(bool quoted, bool key) -> void {
+  if (quoted) output_.push_back('"');
+  if (key) {
+    output_.push_back(':');
+    if constexpr (options.pretty) output_.push_back(' ');
+    frame().expecting_key = false;
+  } else {
+    after_value();
+  }
+}
+
+template <auto Config>
+inline auto Writer<Config>::begin_scalar(const WriteRequest& request) -> buffer_type {
+  if (request.length == unresolved_length) [[unlikely]] {
+    return fail(ErrorCode::invalid_token, "scalar token must have a resolved length");
+  }
+  const auto context = static_cast<JsonTokenContext>(request.context);
+  if (context != JsonTokenContext::string && context != JsonTokenContext::literal) [[unlikely]] {
+    return fail(ErrorCode::invalid_token, "scalar token has invalid JSON context");
+  }
+  const bool is_string = context == JsonTokenContext::string;
+  const bool is_key = depth_ != 0 && frame().kind == FrameKind::object && frame().expecting_key;
+  if (!start_scalar(is_string, is_key)) return {};
+  const std::size_t begin = output_.size();
+  output_.resize(begin + request.length);
+  pending_ = Pending{
+      .active = true,
+      .quoted = is_string,
+      .role = is_key ? PendingRole::key : PendingRole::value,
+      .begin = begin,
+      .capacity = request.length,
+  };
+  return buffer_type{output_.data() + begin, request.length};
+}
+
+template <auto Config>
+inline auto Writer<Config>::end_document(const WriteRequest& request) -> buffer_type {
+  if (request.length != 0 || request.context != 0) [[unlikely]] {
+    return fail(ErrorCode::invalid_token, "end token must have zero length and no context");
+  }
+  if (depth_ != 0 || !root_written_) [[unlikely]] {
+    return fail(ErrorCode::invalid_state, "document ended before writer stack closed");
+  }
+  finished_ = true;
+  return {};
+}
+
+template <auto Config>
 template <class Fill>
-void CompactWriter<MaxDepth, Jit, CheckUtf8>::resize_output(std::size_t bound, Fill fill) {
+void Writer<Config>::resize_output(std::size_t bound, Fill fill) {
 #if defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
   output_.resize_and_overwrite(bound, fill);
@@ -222,9 +573,9 @@ void CompactWriter<MaxDepth, Jit, CheckUtf8>::resize_output(std::size_t bound, F
 #endif
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <class T>
-consteval auto CompactWriter<MaxDepth, Jit, CheckUtf8>::record_value_bound() -> std::size_t {
+consteval auto Writer<Config>::record_value_bound() -> std::size_t {
   if constexpr (::hosq::detail::is_specialization_v<T, std::optional>)
     return record_value_bound<typename T::value_type>();
   else if constexpr (std::same_as<T, std::string>)
@@ -239,12 +590,12 @@ consteval auto CompactWriter<MaxDepth, Jit, CheckUtf8>::record_value_bound() -> 
     return 0;
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <class Field>
-consteval auto CompactWriter<MaxDepth, Jit, CheckUtf8>::record_field_bound() -> std::size_t {
+consteval auto Writer<Config>::record_field_bound() -> std::size_t {
   using F = std::remove_cvref_t<Field>;
   constexpr auto value =
-      compact_detail::RecordNumbers<CompactWriter, typename F::value_type::encoder_type, true>::value
+      compact_detail::RecordNumbers<Writer, typename F::value_type::encoder_type, true>::value
           ? 2
           : record_value_bound<typename F::value_type::storage_type>();
   constexpr auto name = F::key_literal.view();
@@ -254,10 +605,9 @@ consteval auto CompactWriter<MaxDepth, Jit, CheckUtf8>::record_field_bound() -> 
   return name.size() + 4 + value;
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <class T>
-auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_value(char* cur, std::size_t& extra,
-                                                                  const T& value) -> char* {
+auto Writer<Config>::append_record_value(char* cur, std::size_t& extra, const T& value) -> char* {
   if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
     return value ? append_record_value(cur, extra, *value) : nullptr;
   } else if constexpr (std::same_as<T, std::string>) {
@@ -290,9 +640,9 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_value(char* cur, std
   return cur;
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <std::integral T>
-auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(char* cur, T value) -> char* {
+auto Writer<Config>::write_record_integer(char* cur, T value) -> char* {
   using Unsigned = std::make_unsigned_t<T>;
   bool negative = false;
   if constexpr (std::signed_integral<T>) negative = value < 0;
@@ -322,10 +672,9 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(char* cur, T 
   return std::to_chars(cur, cur + record_value_bound<T>(), value).ptr;
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <class T>
-auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_numbers(char* cur, std::size_t& extra,
-                                                                    const T& value) -> char* {
+auto Writer<Config>::append_record_numbers(char* cur, std::size_t& extra, const T& value) -> char* {
   if constexpr (::hosq::detail::is_specialization_v<T, std::optional>) {
     return value ? append_record_numbers(cur, extra, *value) : nullptr;
   } else {
@@ -380,10 +729,10 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_numbers(char* cur, s
   }
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <class Field>
-auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_field(char* cur, std::size_t& extra,
-                                                                  const Field& field) -> char* {
+auto Writer<Config>::append_record_field(char* cur, std::size_t& extra, const Field& field)
+    -> char* {
   using F = std::remove_cvref_t<Field>;
   static constexpr auto name = F::key_literal;
   if constexpr (::hosq::detail::IsOmitAbsentField<F>::value) {
@@ -393,7 +742,7 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_field(char* cur, std
   cur = std::copy_n(name.data(), name.size(), cur);
   *cur++ = '"';
   *cur++ = ':';
-  if constexpr (compact_detail::RecordNumbers<CompactWriter, typename F::value_type::encoder_type,
+  if constexpr (compact_detail::RecordNumbers<Writer, typename F::value_type::encoder_type,
                                               true>::value) {
     cur = append_record_numbers(cur, extra, *field);
   } else {
@@ -404,10 +753,9 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_field(char* cur, std
   return cur;
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <class Row>
-auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_row(char* cur, std::size_t extra,
-                                                                const Row& row, bool comma)
+auto Writer<Config>::append_record_row(char* cur, std::size_t extra, const Row& row, bool comma)
     -> char* {
   if (comma) *cur++ = ',';
   *cur++ = '{';
@@ -429,9 +777,9 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_record_row(char* cur, std::
   return cur;
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <class Row>
-void CompactWriter<MaxDepth, Jit, CheckUtf8>::write_records(std::span<const Row> rows) {
+void Writer<Config>::write_records(std::span<const Row> rows) {
   using Fields = decltype(::hosq::detail::as_tuple(rows.front()));
   constexpr auto fixed = []<class... F>(std::type_identity<std::tuple<F...>>) -> auto {
     if constexpr ((record_field_bound<std::remove_cvref_t<F>>() && ...))
@@ -440,10 +788,10 @@ void CompactWriter<MaxDepth, Jit, CheckUtf8>::write_records(std::span<const Row>
       return std::size_t{0};
   }(std::type_identity<Fields>{});
   constexpr auto extra_depth = []<class... F>(std::type_identity<std::tuple<F...>>) -> auto {
-    return std::size_t{(
-        compact_detail::RecordNumbers<
-            CompactWriter, typename std::remove_cvref_t<F>::value_type::encoder_type, true>::value ||
-        ...)};
+    return std::size_t{
+        (compact_detail::RecordNumbers<
+             Writer, typename std::remove_cvref_t<F>::value_type::encoder_type, true>::value ||
+         ...)};
   }(std::type_identity<Fields>{});
   if (fixed && !rows.empty() && rows.size() <= 4 && depth_ == 0 && !root_written_ && !finished_ &&
       !pending_.active && !error_.has_error() && MaxDepth >= 2 + extra_depth) {
@@ -528,9 +876,9 @@ void CompactWriter<MaxDepth, Jit, CheckUtf8>::write_records(std::span<const Row>
   (void)this->write({0, TokenType::ArrayEnd, 0});
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <compact_detail::CompactNumber T>
-auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_numbers(std::span<const T> values) -> void {
+auto Writer<Config>::write_numbers(std::span<const T> values) -> void {
   (void)this->write({0, TokenType::ArrayBegin, 0});
   if (error_) return;
   // A binary64 spelling fits in 24 bytes including sign and exponent.
@@ -577,8 +925,8 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_numbers(std::span<const T> v
   (void)this->write({0, TokenType::ArrayEnd, 0});
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_literal(std::string_view text) -> bool {
+template <auto Config>
+inline auto Writer<Config>::append_literal(std::string_view text) -> bool {
   if (error_.has_error() || finished_ || pending_.active) [[unlikely]]
     return fail_bool(ErrorCode::invalid_state, "writer cannot accept token in current state");
   const bool key = depth_ && frame().kind == FrameKind::object && frame().expecting_key;
@@ -588,10 +936,11 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_literal(std::string_
   return true;
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <StringLiteral Name>
-auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_named_key() -> bool {
-  if constexpr (::hosq::detail::string_codec::copyable_prefix<false>(Name.view()) == Name.size()) {
+auto Writer<Config>::write_named_key() -> bool {
+  if constexpr (!options.pretty &&
+                ::hosq::detail::string_codec::copyable_prefix<false>(Name.view()) == Name.size()) {
     // Include the optional comma in the same append as the quoted name.
     static constexpr auto bytes = []() -> auto {
       std::array<char, Name.size() + 4> key{};
@@ -613,9 +962,8 @@ auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_named_key() -> bool {
   return write_semantic_string(Name.view());
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_semantic_string(std::string_view text)
-    -> bool {
+template <auto Config>
+inline auto Writer<Config>::write_semantic_string(std::string_view text) -> bool {
   if (error_.has_error()) return false;
   std::size_t plain = ::hosq::detail::string_codec::copyable_prefix<!CheckUtf8>(text);
   if (CheckUtf8 && plain != text.size()) {
@@ -644,9 +992,8 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_semantic_string(std::
   return append_string(text, plain);
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_string(std::string_view text,
-                                                                   std::size_t plain) -> bool {
+template <auto Config>
+inline auto Writer<Config>::append_string(std::string_view text, std::size_t plain) -> bool {
   const bool key = depth_ && frame().kind == FrameKind::object && frame().expecting_key;
   if (!start_scalar(true, key)) return false;
   output_.append(text.substr(0, plain));
@@ -656,8 +1003,8 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::append_string(std::string_v
   return true;
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_write_string_mapping(
+template <auto Config>
+inline auto Writer<Config>::try_write_string_mapping(
     const MappingValue<std::string, std::string>& value) -> bool {
   if (error_.has_error() || finished_ || pending_.active || depth_ >= MaxDepth) [[unlikely]]
     return false;
@@ -1011,8 +1358,10 @@ struct FastBuf {
   }
 };
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 struct FastEmitter {
+  static constexpr auto MaxDepth = Writer<Config>::options.max_depth;
+  static constexpr auto CheckUtf8 = Writer<Config>::options.check_utf8;
   FastBuf<CheckUtf8> buf;
 
   template <class T>
@@ -1122,7 +1471,7 @@ struct FastEmitter {
       *cur++ = '[';
       for (std::size_t i = 0; i < v.size(); ++i) {
         if (i != 0) *cur++ = ',';
-        cur = CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(cur, v[i]);
+        cur = Writer<Config>::write_record_integer(cur, v[i]);
       }
       *cur++ = ']';
       buf.cur = cur;
@@ -1177,7 +1526,7 @@ struct FastEmitter {
       return true;
     } else if constexpr (std::integral<U>) {
       buf.ensure(24);
-      buf.cur = CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(buf.cur, v);
+      buf.cur = Writer<Config>::write_record_integer(buf.cur, v);
       return true;
     } else if constexpr (std::floating_point<U>) {
       if (!std::isfinite(v)) [[unlikely]]
@@ -1309,7 +1658,7 @@ struct FastEmitter {
             }
             return true;
           } else if constexpr (std::integral<S>) {
-            cur = CompactWriter<MaxDepth, Jit, CheckUtf8>::write_record_integer(cur, v);
+            cur = Writer<Config>::write_record_integer(cur, v);
             return true;
           } else if constexpr (std::floating_point<S>) {
             if (!std::isfinite(v)) [[unlikely]]
@@ -1378,9 +1727,9 @@ struct FastEmitter {
 
 }  // namespace fast_doc_detail
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <class T>
-inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_encode_document(const T& value) -> bool {
+inline auto Writer<Config>::try_encode_document(const T& value) -> bool {
   // Let single-field flat record-array documents (e.g., HosqDoc) use the
   // specialized write_records fast path.
   constexpr bool is_single_record_array = []() consteval -> bool {
@@ -1394,15 +1743,13 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_encode_document(const T
         using Entry = std::remove_cvref_t<std::tuple_element_t<0, Tuple>>;
         using Storage = typename Entry::value_type::storage_type;
         if constexpr (::hosq::detail::is_specialization_v<Storage, std::vector>) {
-          return compact_detail::is_record<CompactWriter<MaxDepth, Jit, CheckUtf8>,
-                                           typename Storage::value_type>();
+          return compact_detail::is_record<Writer<Config>, typename Storage::value_type>();
         }
         return false;
       }
     }
   }();
-  if constexpr (is_single_record_array ||
-                !compact_detail::NativeAdapter<CompactWriter<MaxDepth, Jit, CheckUtf8>> ||
+  if constexpr (is_single_record_array || !compact_detail::NativeAdapter<Writer<Config>> ||
                 !fast_doc_detail::DirectObject::accepts<T>()) {
     return false;
   } else {
@@ -1410,11 +1757,10 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_encode_document(const T
         root_written_) [[unlikely]]
       return false;
 
-    const std::size_t est =
-        fast_doc_detail::FastEmitter<MaxDepth, Jit, CheckUtf8>::estimate_object_size(value) + 64;
+    const std::size_t est = fast_doc_detail::FastEmitter<Config>::estimate_object_size(value) + 64;
     const std::size_t initial = std::max<std::size_t>(output_.capacity(), est);
     fast_doc_detail::resize_output(output_, initial);
-    fast_doc_detail::FastEmitter<MaxDepth, Jit, CheckUtf8> emitter{
+    fast_doc_detail::FastEmitter<Config> emitter{
         .buf = {.out = &output_, .cur = output_.data(), .end = output_.data() + output_.size()}};
     if (!emitter.emit_object(value, 0)) [[unlikely]] {
       output_.clear();
@@ -1427,8 +1773,8 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::try_encode_document(const T
   }
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom) -> bool {
+template <auto Config>
+inline auto Writer<Config>::write_dom(DomView dom) -> bool {
   if (dom.empty() || error_.has_error() || finished_ || pending_.active) [[unlikely]] {
     return ::hosq::detail::encode_dom_node(dom, *this);
   }
@@ -2099,69 +2445,74 @@ inline auto CompactWriter<MaxDepth, Jit, CheckUtf8>::write_dom(DomView dom) -> b
 
 namespace hosq {
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <class Row>
-auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::contains_output(
-    const json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer, std::span<const Row> rows) -> bool {
+auto WriterTraits<json::Writer<Config>>::contains_output(const json::Writer<Config>& writer,
+                                                         std::span<const Row> rows) -> bool {
   return detail::record_encode::rows_contain_output(writer.output_, rows);
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <class Row>
-void WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::write_records(
-    compact_writer& writer, std::span<const Row> rows) {
+void WriterTraits<json::Writer<Config>>::write_records(compact_writer& writer,
+                                                       std::span<const Row> rows) {
   writer.write_records(rows);
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
+template <auto Config>
 template <json::compact_detail::CompactNumber T>
-auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::write_numbers(
-    json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer, std::span<const T> values) -> void {
+auto WriterTraits<json::Writer<Config>>::write_numbers(json::Writer<Config>& writer,
+                                                       std::span<const T> values) -> void {
   writer.write_numbers(values);
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-template <StringLiteral Name, std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
-auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::write_key(W& writer) -> bool {
+template <auto Config>
+template <StringLiteral Name, std::same_as<json::Writer<Config>> W>
+auto WriterTraits<json::Writer<Config>>::write_key(W& writer) -> bool {
   return writer.template write_named_key<Name>();
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
-auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::write_string(W& writer,
-                                                                               std::string_view text)
-    -> bool {
+template <auto Config>
+template <std::same_as<json::Writer<Config>> W>
+auto WriterTraits<json::Writer<Config>>::write_string(W& writer, std::string_view text) -> bool {
   return writer.write_semantic_string(text);
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
-auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::write_literal(
-    W& writer, std::string_view formatted) -> bool {
+template <auto Config>
+template <std::same_as<json::Writer<Config>> W>
+auto WriterTraits<json::Writer<Config>>::write_literal(W& writer, std::string_view formatted)
+    -> bool {
   return writer.append_literal(formatted);
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W>
-auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::try_write_string_mapping(
+template <auto Config>
+template <std::same_as<json::Writer<Config>> W>
+auto WriterTraits<json::Writer<Config>>::try_write_string_mapping(
     W& writer, const MappingValue<std::string, std::string>& value) -> bool {
-  return writer.try_write_string_mapping(value);
+  if constexpr (W::options.pretty)
+    return false;
+  else
+    return writer.try_write_string_mapping(value);
 }
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-template <std::same_as<json::CompactWriter<MaxDepth, Jit, CheckUtf8>> W, class T>
-auto WriterTraits<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::try_encode_document(W& writer,
-                                                                                      const T& value)
-    -> bool {
-  return writer.try_encode_document(value);
+template <auto Config>
+template <std::same_as<json::Writer<Config>> W, class T>
+auto WriterTraits<json::Writer<Config>>::try_encode_document(W& writer, const T& value) -> bool {
+  if constexpr (W::options.pretty)
+    return false;
+  else
+    return writer.try_encode_document(value);
 }
 
 namespace ext {
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-auto EncodeDom<json::CompactWriter<MaxDepth, Jit, CheckUtf8>>::operator()(
-    DomView dom, json::CompactWriter<MaxDepth, Jit, CheckUtf8>& writer) const -> bool {
-  return writer.write_dom(dom);
+template <auto Config>
+auto EncodeDom<json::Writer<Config>>::operator()(DomView dom, json::Writer<Config>& writer) const
+    -> bool {
+  if constexpr (json::Writer<Config>::options.pretty)
+    return EncodeDomDefault<json::Writer<Config>>{}(dom, writer);
+  else
+    return writer.write_dom(dom);
 }
 
 }  // namespace ext

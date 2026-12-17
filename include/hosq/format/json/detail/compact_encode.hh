@@ -12,8 +12,8 @@
 
 namespace hosq::json {
 
-template <std::size_t MaxDepth, bool Jit, bool CheckUtf8>
-class CompactWriter;
+template <auto Config>
+class Writer;
 
 namespace compact_detail {
 
@@ -97,8 +97,9 @@ struct CompactEncodeStep<encode::detail::TypedOptionalImpl<E>> {
 
 namespace hosq::ext {
 
-template <std::size_t Depth, bool Jit, bool CheckUtf8, auto Step>
-struct EncodePipeline<json::CompactWriter<Depth, Jit, CheckUtf8>, Pipeline<Step>>
+template <auto Config, auto Step>
+  requires(!json::Writer<Config>::options.pretty)
+struct EncodePipeline<json::Writer<Config>, Pipeline<Step>>
     : json::compact_detail::CompactEncodeStep<std::remove_cv_t<decltype(Step)>> {
   using default_pipeline = EncodePipeline;
 };

@@ -18,7 +18,7 @@ namespace {
 using TT = hosq::TokenType;
 using JTC = hosq::JsonTokenContext;
 using EC = hosq::ErrorCode;
-using CW = hosq::json::CompactWriter<>;
+using CW = hosq::json::Writer<>;
 
 // ── Write helpers ─────────────────────────────────────────────────────────────
 
@@ -63,7 +63,7 @@ static auto wr_end(CW& w) -> bool {
 
 // ── Valid outputs ─────────────────────────────────────────────────────────────
 
-TEST(CompactWriterValid, ScalarValues) {
+TEST(WriterValid, ScalarValues) {
   for (auto input : {"hello"sv, ""sv}) {
     SCOPED_TRACE(std::string(input));
     std::string out;
@@ -82,7 +82,7 @@ TEST(CompactWriterValid, ScalarValues) {
   }
 }
 
-TEST(CompactWriterValid, EmptyArray) {
+TEST(WriterValid, EmptyArray) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ab(w));
@@ -91,7 +91,7 @@ TEST(CompactWriterValid, EmptyArray) {
   EXPECT_EQ(out, "[]");
 }
 
-TEST(CompactWriterValid, EmptyObject) {
+TEST(WriterValid, EmptyObject) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ob(w));
@@ -100,7 +100,7 @@ TEST(CompactWriterValid, EmptyObject) {
   EXPECT_EQ(out, "{}");
 }
 
-TEST(CompactWriterValid, ResetReusesWriterAndOutputBuffer) {
+TEST(WriterValid, ResetReusesWriterAndOutputBuffer) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_lit(w, "1"));
@@ -116,7 +116,7 @@ TEST(CompactWriterValid, ResetReusesWriterAndOutputBuffer) {
   EXPECT_EQ(out, R"({"k":2})");
 }
 
-TEST(CompactWriterValid, ArrayOfStrings) {
+TEST(WriterValid, ArrayOfStrings) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ab(w));
@@ -128,7 +128,7 @@ TEST(CompactWriterValid, ArrayOfStrings) {
   EXPECT_EQ(out, R"(["a","b","c"])");
 }
 
-TEST(CompactWriterValid, ArrayOfLiterals) {
+TEST(WriterValid, ArrayOfLiterals) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ab(w));
@@ -140,7 +140,7 @@ TEST(CompactWriterValid, ArrayOfLiterals) {
   EXPECT_EQ(out, "[1,2,3]");
 }
 
-TEST(CompactWriterValid, SimpleObject) {
+TEST(WriterValid, SimpleObject) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ob(w));
@@ -151,7 +151,7 @@ TEST(CompactWriterValid, SimpleObject) {
   EXPECT_EQ(out, R"({"key":"val"})");
 }
 
-TEST(CompactWriterValid, ObjectLiteralValue) {
+TEST(WriterValid, ObjectLiteralValue) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ob(w));
@@ -162,7 +162,7 @@ TEST(CompactWriterValid, ObjectLiteralValue) {
   EXPECT_EQ(out, R"({"n":42})");
 }
 
-TEST(CompactWriterValid, ObjectMultipleKeys) {
+TEST(WriterValid, ObjectMultipleKeys) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ob(w));
@@ -175,7 +175,7 @@ TEST(CompactWriterValid, ObjectMultipleKeys) {
   EXPECT_EQ(out, R"({"a":"1","b":"2"})");
 }
 
-TEST(CompactWriterValid, ObjectWithEmptyArrayValue) {
+TEST(WriterValid, ObjectWithEmptyArrayValue) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ob(w));
@@ -187,7 +187,7 @@ TEST(CompactWriterValid, ObjectWithEmptyArrayValue) {
   EXPECT_EQ(out, R"({"foobar":[]})");
 }
 
-TEST(CompactWriterValid, ObjectWithEmptyObjectValue) {
+TEST(WriterValid, ObjectWithEmptyObjectValue) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ob(w));
@@ -199,7 +199,7 @@ TEST(CompactWriterValid, ObjectWithEmptyObjectValue) {
   EXPECT_EQ(out, R"({"foo":{}})");
 }
 
-TEST(CompactWriterValid, NestedObject5Levels) {
+TEST(WriterValid, NestedObject5Levels) {
   // {"a":{"b":{"c":{"d":{"e":"val"}}}}}
   std::string out;
   CW w{out};
@@ -223,7 +223,7 @@ TEST(CompactWriterValid, NestedObject5Levels) {
   EXPECT_EQ(out, R"({"a":{"b":{"c":{"d":{"e":"val"}}}}})");
 }
 
-TEST(CompactWriterValid, LargeComplexJson) {
+TEST(WriterValid, LargeComplexJson) {
   // {"name":"Alice","scores":[1,2,3],"meta":{"active":true,"tags":[],"info":{"x":42,"y":null}}}
   std::string out;
   CW w{out};
@@ -258,7 +258,7 @@ TEST(CompactWriterValid, LargeComplexJson) {
       R"({"name":"Alice","scores":[1,2,3],"meta":{"active":true,"tags":[],"info":{"x":42,"y":null}}})");
 }
 
-TEST(CompactWriterValid, CommitLessThanCapacity) {
+TEST(WriterValid, CommitLessThanCapacity) {
   // Request 5 bytes but commit only 3 — output is "hel" (truncated)
   std::string out;
   CW w{out};
@@ -272,7 +272,7 @@ TEST(CompactWriterValid, CommitLessThanCapacity) {
   EXPECT_EQ(out, R"("hel")");
 }
 
-TEST(CompactWriterValid, NoSpacesInOutput) {
+TEST(WriterValid, NoSpacesInOutput) {
   // Verify compact format produces no whitespace
   std::string out;
   CW w{out};
@@ -289,7 +289,7 @@ TEST(CompactWriterValid, NoSpacesInOutput) {
 
 // ── Error: document / root state ─────────────────────────────────────────────
 
-TEST(CompactWriterError, EndWithNoRootWritten) {
+TEST(WriterError, EndWithNoRootWritten) {
   std::string out;
   CW w{out};
   ASSERT_FALSE(wr_end(w));
@@ -297,7 +297,7 @@ TEST(CompactWriterError, EndWithNoRootWritten) {
   EXPECT_EQ(w.error().kind(), hosq::ErrorKind::state);
 }
 
-TEST(CompactWriterError, WriteAfterEnd) {
+TEST(WriterError, WriteAfterEnd) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_lit(w, "1"));
@@ -306,7 +306,7 @@ TEST(CompactWriterError, WriteAfterEnd) {
   EXPECT_EQ(w.error().code, EC::invalid_state);
 }
 
-TEST(CompactWriterError, TwoRootValues) {
+TEST(WriterError, TwoRootValues) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_lit(w, "1"));
@@ -314,7 +314,7 @@ TEST(CompactWriterError, TwoRootValues) {
   EXPECT_EQ(w.error().code, EC::invalid_state);
 }
 
-TEST(CompactWriterError, EndWithOpenObject) {
+TEST(WriterError, EndWithOpenObject) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ob(w));
@@ -322,7 +322,7 @@ TEST(CompactWriterError, EndWithOpenObject) {
   EXPECT_EQ(w.error().code, EC::invalid_state);
 }
 
-TEST(CompactWriterError, EndWithOpenArray) {
+TEST(WriterError, EndWithOpenArray) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ab(w));
@@ -332,14 +332,14 @@ TEST(CompactWriterError, EndWithOpenArray) {
 
 // ── Error: commit ─────────────────────────────────────────────────────────────
 
-TEST(CompactWriterError, CommitWithoutPending) {
+TEST(WriterError, CommitWithoutPending) {
   std::string out;
   CW w{out};
   ASSERT_FALSE(w.commit(0));
   EXPECT_EQ(w.error().code, EC::invalid_state);
 }
 
-TEST(CompactWriterError, CommitAfterEnd) {
+TEST(WriterError, CommitAfterEnd) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_lit(w, "1"));
@@ -348,7 +348,7 @@ TEST(CompactWriterError, CommitAfterEnd) {
   EXPECT_EQ(w.error().code, EC::invalid_state);
 }
 
-TEST(CompactWriterError, CommitOverCapacity) {
+TEST(WriterError, CommitOverCapacity) {
   std::string out;
   CW w{out};
   (void)w.write({.length = 3, .type = TT::Scalar, .context = static_cast<uint8_t>(JTC::literal)});
@@ -359,7 +359,7 @@ TEST(CompactWriterError, CommitOverCapacity) {
 
 // ── Error: write while pending ────────────────────────────────────────────────
 
-TEST(CompactWriterError, WriteWhilePending) {
+TEST(WriterError, WriteWhilePending) {
   std::string out;
   CW w{out};
   (void)w.write({.length = 3, .type = TT::Scalar, .context = static_cast<uint8_t>(JTC::literal)});
@@ -369,7 +369,7 @@ TEST(CompactWriterError, WriteWhilePending) {
   EXPECT_EQ(w.error().code, EC::invalid_state);
 }
 
-TEST(CompactWriterError, ArrayEndWhilePending) {
+TEST(WriterError, ArrayEndWhilePending) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ab(w));
@@ -380,7 +380,7 @@ TEST(CompactWriterError, ArrayEndWhilePending) {
   EXPECT_EQ(w.error().code, EC::invalid_state);
 }
 
-TEST(CompactWriterError, ObjectEndWhilePending) {
+TEST(WriterError, ObjectEndWhilePending) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ob(w));
@@ -392,21 +392,21 @@ TEST(CompactWriterError, ObjectEndWhilePending) {
 
 // ── Error: mismatched container close ─────────────────────────────────────────
 
-TEST(CompactWriterError, ObjectEndWithoutOpen) {
+TEST(WriterError, ObjectEndWithoutOpen) {
   std::string out;
   CW w{out};
   ASSERT_FALSE(wr_oe(w));
   EXPECT_EQ(w.error().code, EC::invalid_state);
 }
 
-TEST(CompactWriterError, ArrayEndWithoutOpen) {
+TEST(WriterError, ArrayEndWithoutOpen) {
   std::string out;
   CW w{out};
   ASSERT_FALSE(wr_ae(w));
   EXPECT_EQ(w.error().code, EC::invalid_state);
 }
 
-TEST(CompactWriterError, ObjectEndInArray) {
+TEST(WriterError, ObjectEndInArray) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ab(w));
@@ -414,7 +414,7 @@ TEST(CompactWriterError, ObjectEndInArray) {
   EXPECT_EQ(w.error().code, EC::invalid_state);
 }
 
-TEST(CompactWriterError, ArrayEndInObject) {
+TEST(WriterError, ArrayEndInObject) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ob(w));
@@ -427,7 +427,7 @@ TEST(CompactWriterError, ArrayEndInObject) {
 
 // ── Error: key/value ordering in objects ─────────────────────────────────────
 
-TEST(CompactWriterError, LiteralAsObjectKey) {
+TEST(WriterError, LiteralAsObjectKey) {
   // Literals cannot be object keys — only strings
   std::string out;
   CW w{out};
@@ -436,7 +436,7 @@ TEST(CompactWriterError, LiteralAsObjectKey) {
   EXPECT_EQ(w.error().code, EC::invalid_token);
 }
 
-TEST(CompactWriterError, ArrayBeginWhenKeyExpected) {
+TEST(WriterError, ArrayBeginWhenKeyExpected) {
   // ObjectBegin/ArrayBegin as value where a key is expected
   std::string out;
   CW w{out};
@@ -445,7 +445,7 @@ TEST(CompactWriterError, ArrayBeginWhenKeyExpected) {
   EXPECT_EQ(w.error().code, EC::invalid_state);
 }
 
-TEST(CompactWriterError, ObjectBeginWhenKeyExpected) {
+TEST(WriterError, ObjectBeginWhenKeyExpected) {
   std::string out;
   CW w{out};
   ASSERT_TRUE(wr_ob(w));
@@ -453,7 +453,7 @@ TEST(CompactWriterError, ObjectBeginWhenKeyExpected) {
   EXPECT_EQ(w.error().code, EC::invalid_state);
 }
 
-TEST(CompactWriterError, ObjectEndAfterKeyNoValue) {
+TEST(WriterError, ObjectEndAfterKeyNoValue) {
   // Key committed, no value yet → expecting_key=false → ObjectEnd rejected
   std::string out;
   CW w{out};
@@ -465,7 +465,7 @@ TEST(CompactWriterError, ObjectEndAfterKeyNoValue) {
 
 // ── Error: bad WriteRequest parameters ───────────────────────────────────────
 
-TEST(CompactWriterError, InvalidTokenMetadata) {
+TEST(WriterError, InvalidTokenMetadata) {
   constexpr auto invalid = std::to_array<hosq::WriteRequest>({
       {.length = hosq::unresolved_length,
        .type = TT::Scalar,
@@ -500,9 +500,9 @@ TEST(CompactWriterError, InvalidTokenMetadata) {
 
 // ── Error: depth limit ────────────────────────────────────────────────────────
 
-TEST(CompactWriterError, DepthLimitExceeded) {
+TEST(WriterError, DepthLimitExceeded) {
   std::string out;
-  hosq::json::CompactWriter<2> w{out};
+  hosq::json::Writer<2> w{out};
 
   (void)w.write({.length = 0, .type = TT::ArrayBegin, .context = 0});
   ASSERT_FALSE(w.error().has_error());
@@ -514,7 +514,7 @@ TEST(CompactWriterError, DepthLimitExceeded) {
   EXPECT_EQ(w.error().kind(), hosq::ErrorKind::limit);
 }
 
-TEST(CompactWriterValid, RecordStringBlockMatchesScalarAtBoundaries) {
+TEST(WriterValid, RecordStringBlockMatchesScalarAtBoundaries) {
   using hosq::detail::string_codec::copy_record_escaped_tail;
   auto check = [&](const std::string& input) -> auto {
     // The source and destination are distinct, just as for the writer's

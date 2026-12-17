@@ -25,7 +25,7 @@ TEST(JsonDomDuplication, DefaultRetainsOrderAndLookupFindsFirst) {
     EXPECT_EQ(doc.view()["a"], 1);
     doc.compact();
     std::string out;
-    ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
+    ASSERT_FALSE(dump<json::Writer<>>(doc, out));
     EXPECT_EQ(out, R"({"a":1,"b":3,"a":2,"a":4})");
   }
 }
@@ -76,7 +76,7 @@ TEST(JsonDomDuplication, RepeatedObjectAndRecordPathsRespectPolicy) {
     ASSERT_FALSE(hosq::detail::parse_value<Reader>(doc, input));
     EXPECT_EQ(doc[1500].size(), 2u);
     std::string out;
-    ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
+    ASSERT_FALSE(dump<json::Writer<>>(doc, out));
     EXPECT_EQ(out, input);
     auto err = hosq::detail::parse_value<StrictReader>(doc, input);
     EXPECT_EQ(err.code, ErrorCode::duplicate_member);
@@ -150,11 +150,11 @@ TEST(JsonDomDuplication, IndependentParentAndChildKeyOrders) {
       doc.assign(wire);
     ASSERT_FALSE(parse<StrictReader>(doc));
     std::string out;
-    ASSERT_FALSE(dump<json::CompactWriter<>>(*doc, out));
+    ASSERT_FALSE(dump<json::Writer<>>(*doc, out));
     EXPECT_EQ(out, input);
     doc->compact();
     out.clear();
-    ASSERT_FALSE(dump<json::CompactWriter<>>(*doc, out));
+    ASSERT_FALSE(dump<json::Writer<>>(*doc, out));
     EXPECT_EQ(out, input);
   }
 }
@@ -205,7 +205,7 @@ TEST(JsonDomDuplication, NestedDelimiterHintsDoNotSplitStringsOrNumbers) {
         doc.assign(wire);
       ASSERT_FALSE(parse<StrictReader>(doc)) << width;
       std::string out;
-      ASSERT_FALSE(dump<json::CompactWriter<>>(*doc, out));
+      ASSERT_FALSE(dump<json::Writer<>>(*doc, out));
       EXPECT_EQ(out, input);
     }
   }

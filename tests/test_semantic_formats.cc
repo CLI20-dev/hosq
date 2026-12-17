@@ -37,7 +37,7 @@ void json_rejects_semantic_type() {
             ErrorCode::unsupported_type);
   EXPECT_EQ(hosq::detail::parse_value<json::Reader<>>(value, "\"1970-01-01\"").code,
             ErrorCode::unsupported_type);
-  unsupported_encoding<Field, json::CompactWriter<>>();
+  unsupported_encoding<Field, json::Writer<>>();
 }
 
 TEST(SemanticFormats, JsonDoesNotInventStringsOrExtendedJson) {

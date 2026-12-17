@@ -857,6 +857,34 @@ TEST(YamlWriter, IntegralSequencesCrossBatchBoundaries) {
   EXPECT_EQ(empty, "[]\n");
 }
 
+TEST(YamlWriter, CustomIndentationForRecordsAndDom) {
+  struct Row {
+    Field<"id", types::Int64> id;
+  };
+
+  struct Config {
+    Field<"rows", types::Array<Row>> rows;
+  };
+
+  using Wide = yaml::Writer<yaml::WriterOptions{.indent_width = 4}>;
+  auto check = []<class T>(Document<T>& doc) -> void {
+    doc.assign("rows:\n  - id: 7\n  - id: 8\n");
+    ASSERT_FALSE(parse<yaml::Reader<>>(doc));
+    std::string out;
+    ASSERT_FALSE(dump<Wide>(doc, out));
+    EXPECT_EQ(out, "rows:\n    -\n        id: 7\n    -\n        id: 8\n");
+    Document<Config> copy;
+    copy.assign(out);
+    ASSERT_FALSE(parse<yaml::Reader<>>(copy));
+    ASSERT_EQ(copy->rows->size(), 2u);
+    EXPECT_EQ(*(*copy->rows)[1].id, 8);
+  };
+  Document<Config> typed;
+  Document<> dom;
+  check(typed);
+  check(dom);
+}
+
 TEST(YamlWriter, BatchedIntegerSequencesKeepDeeperIndentation) {
   for (const std::size_t depth : {8, 10, 17}) {
     std::string actual, expected;

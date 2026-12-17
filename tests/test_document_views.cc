@@ -414,7 +414,7 @@ void check_view_output() {
 template <class Strict, class Trusted>
 void check_writer_text_policy() {
   static_assert(Strict::options.check_utf8 && !Trusted::options.check_utf8);
-  static_assert(Trusted::options.max_depth == 16);
+  static_assert(Trusted::options.max_depth == Strict::options.max_depth);
   for (int n : {0, 64, 4096}) {
     std::string text(n, 'a');
     text += "雪\n\\\"";
@@ -454,20 +454,15 @@ void check_writer_text_policy() {
 }
 
 TEST(DocumentViews, WriterTextPolicyIsStaticAndOnlyAffectsValidation) {
-  check_writer_text_policy<
-      json::Writer<>, json::Writer<json::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
-  check_writer_text_policy<
-      toml::Writer<>, toml::Writer<toml::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
-  check_writer_text_policy<
-      yaml::Writer<>, yaml::Writer<yaml::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
-  check_writer_text_policy<msgpack::Writer<>, msgpack::Writer<msgpack::WriterOptions{
-                                                  .max_depth = 16, .check_utf8 = false}>>();
-  check_writer_text_policy<
-      cbor::Writer<>, cbor::Writer<cbor::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
-  check_writer_text_policy<
-      bson::Writer<>, bson::Writer<bson::WriterOptions{.max_depth = 16, .check_utf8 = false}>>();
-  check_writer_text_policy<flexbuffers::Writer<>, flexbuffers::Writer<flexbuffers::WriterOptions{
-                                                      .max_depth = 16, .check_utf8 = false}>>();
+  check_writer_text_policy<json::Writer<>, json::Writer<json::WriterOptions{.check_utf8 = false}>>();
+  check_writer_text_policy<toml::Writer<>, toml::Writer<toml::WriterOptions{.check_utf8 = false}>>();
+  check_writer_text_policy<yaml::Writer<>, yaml::Writer<yaml::WriterOptions{.check_utf8 = false}>>();
+  check_writer_text_policy<msgpack::Writer<>,
+                           msgpack::Writer<msgpack::WriterOptions{.check_utf8 = false}>>();
+  check_writer_text_policy<cbor::Writer<>, cbor::Writer<cbor::WriterOptions{.check_utf8 = false}>>();
+  check_writer_text_policy<bson::Writer<>, bson::Writer<bson::WriterOptions{.check_utf8 = false}>>();
+  check_writer_text_policy<flexbuffers::Writer<>,
+                           flexbuffers::Writer<flexbuffers::WriterOptions{.check_utf8 = false}>>();
 
   ViewOutput key;
   key.messages->emplace_back(std::string_view("a\0b", 3), "ok");

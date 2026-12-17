@@ -56,10 +56,22 @@
 <p id="matrix"><a href="type-mapping.html">Compare field types across formats →</a></p>
 <h2 id="options">Reader and writer options</h2>
 <p>The reader checks UTF-8 and limits nesting to 64 levels by default. TOML rejects redefinitions. See <a href="reader.html#defaults">reader defaults</a>.</p>
-<figure class="listing"><figcaption><span>Configure TOML validation</span><span class="language">C++</span></figcaption>
+<p>By default, nested tables and arrays of tables appear inline. With <code>.pretty = true</code>, the writer emits assignments before child tables so each key stays in its original scope. Nonempty arrays of tables use one <code>[[header]]</code> per element. Empty and mixed arrays stay inline.</p>
+<figure class="listing"><figcaption><span>Write TOML table headers</span><span class="language">C++</span></figcaption>
 <pre tabindex="0"><code class="language-cpp">namespace fmt = hosq::toml;
 using Reader = fmt::Reader&lt;fmt::ReaderOptions{.check_utf8 = true}&gt;;
-using Writer = fmt::Writer&lt;fmt::WriterOptions{.check_utf8 = true}&gt;;</code></pre></figure>
+using Writer = fmt::Writer&lt;fmt::WriterOptions{.pretty = true}&gt;;</code></pre></figure>
+<figure class="listing"><figcaption><span>Example output</span><span class="language">TOML</span></figcaption>
+<pre tabindex="0"><code class="language-toml">enabled = true
+
+[network]
+port = 443
+
+[[devices]]
+id = 1
+
+[[devices]]
+id = 2</code></pre></figure>
 <h2 id="example">Read TOML and write JSON</h2>
 <figure class="listing"><figcaption><span>Convert a file with one port setting</span><span class="language">C++</span></figcaption>
 <pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;hosq/hosq.hh&gt;</span>
