@@ -94,7 +94,7 @@ auto make_real_array(bool whole) -> std::string {
 template <class Document>
 auto encode_document(const Document& records) -> std::string {
   std::string output;
-  if (hosq::dump<hosq::json::CompactWriter<>>(records, output)) std::abort();
+  if (hosq::dump<hosq::json::Writer<>>(records, output)) std::abort();
   return output;
 }
 
@@ -129,7 +129,7 @@ auto register_case(std::string_view label, const std::string& input) -> bool {
     return false;
   const std::string prefix = "encode/" + std::string(label);
   benchmark::RegisterBenchmark(
-      (prefix + "/CompactWriter").c_str(), [records, size](benchmark::State& state) {
+      (prefix + "/Writer").c_str(), [records, size](benchmark::State& state) {
         measure_output(state, size, [&] { return encode_document(**records); });
       });
   benchmark::RegisterBenchmark((prefix + "/yyjson").c_str(), [doc, size](benchmark::State& state) {

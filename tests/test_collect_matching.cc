@@ -11,7 +11,6 @@
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -111,7 +110,6 @@ void payload_cases() {
 }
 
 TEST(CollectMatching, MoveOnlyPayloadsAndMixedBoolObjectOperands) {
-  payload_cases<json::SimpleReader>();
   payload_cases<json::FastReader<>>();
 }
 
@@ -130,7 +128,6 @@ void arrays() {
 
 template <class R>
 void json_cases() {
-  SCOPED_TRACE((std::same_as<R, json::SimpleReader> ? "SimpleReader" : "FastReader"));
   arrays<R, Dynamic>();
   arrays<R, Fixed>();
   Choices<Nested, Value<scan::array |
@@ -176,10 +173,7 @@ void json_cases() {
   EXPECT_EQ(booleans.value(), (std::vector<bool>{false, true}));
 }
 
-TEST(CollectMatching, JsonArraysAndNestedEffects) {
-  json_cases<json::SimpleReader>();
-  json_cases<json::FastReader<>>();
-}
+TEST(CollectMatching, JsonArraysAndNestedEffects) { json_cases<json::FastReader<>>(); }
 
 template <class R, class Candidate>
 void objects(std::string_view input, bool match) {
@@ -198,7 +192,6 @@ void objects(std::string_view input, bool match) {
 
 template <class R>
 void object_cases() {
-  SCOPED_TRACE((std::same_as<R, json::SimpleReader> ? "SimpleReader" : "FastReader"));
   objects<R, Object>(R"([{"a":1,"b":1}])", true);
   objects<R, Object>(R"([{"a":1,"b":2}])", false);
   objects<R, FixedObject>(R"([{"a":1,"a":1}])", true);
@@ -217,10 +210,7 @@ void object_cases() {
   EXPECT_EQ(empty->at(0).index(), 1U);
 }
 
-TEST(CollectMatching, JsonObjectsMatchKeysValuesAndBoth) {
-  object_cases<json::SimpleReader>();
-  object_cases<json::FastReader<>>();
-}
+TEST(CollectMatching, JsonObjectsMatchKeysValuesAndBoth) { object_cases<json::FastReader<>>(); }
 
 TEST(CollectMatching, ObjectCollectWritesOrderedDuplicateEntries) {
   constexpr std::string_view input = R"({"b":1,"a":2,"b":3})";
@@ -228,7 +218,7 @@ TEST(CollectMatching, ObjectCollectWritesOrderedDuplicateEntries) {
     E object;
     ASSERT_TRUE(hosq::detail::parse_value<json::FastReader<>>(object, input).is_ok());
     std::string output;
-    ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(object, output));
+    ASSERT_FALSE(hosq::dump<json::Writer<>>(object, output));
     EXPECT_EQ(output, input);
   };
   check.template operator()<PlainObject>();
@@ -247,8 +237,8 @@ TEST(FixedObjectCollect, DirectAndStagedAssignmentAgreeOnErrorsAndStorage) {
     Staged staged;
     direct->entries() = {{{"old-a", 5}, {"old-b", 6}}};
     staged->entries() = direct->entries();
-    const auto a = hosq::detail::parse_value<json::SimpleReader>(direct, input);
-    const auto b = hosq::detail::parse_value<json::SimpleReader>(staged, input);
+    const auto a = hosq::detail::parse_value<json::Reader<>>(direct, input);
+    const auto b = hosq::detail::parse_value<json::Reader<>>(staged, input);
     EXPECT_EQ(a.code, b.code);
     EXPECT_EQ(a.offset, b.offset);
     EXPECT_EQ(a.detail, b.detail);
@@ -278,7 +268,7 @@ TEST(FixedObjectCollect, DestinationCanOwnTheInputDuringCollection) {
   auto& source = doc->entries().front().first;
   source = R"({"first member":12345,"second member":67890})";
   // Use a cursor decode: the input lifetime ends at the final assignment.
-  ASSERT_TRUE(hosq::detail::decode_into<json::SimpleReader>(doc, std::string_view(source)).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<json::Reader<>>(doc, std::string_view(source)).is_ok());
   EXPECT_EQ(doc->entries().front(), (std::pair<std::string, int>{"first member", 12345}));
   EXPECT_EQ(doc->entries().back(), (std::pair<std::string, int>{"second member", 67890}));
 }
@@ -307,8 +297,7 @@ void roundtrip() {
 }
 
 TEST(CollectMatching, ObjectRootRoundtripsAcrossFormats) {
-  roundtrip<json::SimpleReader, json::CompactWriter<>>();
-  roundtrip<json::FastReader<>, json::CompactWriter<>>();
+  roundtrip<json::FastReader<>, json::Writer<>>();
   roundtrip<msgpack::Reader<>, msgpack::Writer<>>();
   roundtrip<bson::Reader<>, bson::Writer<>>();
   roundtrip<toml::Reader<>, toml::Writer<>>();

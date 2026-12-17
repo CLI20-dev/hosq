@@ -93,7 +93,7 @@ def writer_results(out, options):
     samples = {}
     for index, side in enumerate(('base', 'head', 'yyjson', 'yyjson', 'head', 'base')):
         build = 'base' if side == 'base' else 'head'
-        impl = 'yyjson' if side == 'yyjson' else 'CompactWriter'
+        impl = 'yyjson' if side == 'yyjson' else 'Writer'
         binary = out / f'build-{build}' / 'hosq_performance_writer'
         document = measure(binary, f'/{impl}$', out / f'writer-{index}-{side}', options)
         rows = [r for r in document['benchmarks'] if r.get('run_type', 'iteration') == 'iteration']

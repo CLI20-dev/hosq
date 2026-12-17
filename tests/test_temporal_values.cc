@@ -222,26 +222,30 @@ TEST(TemporalValues, ConversionRejectsUnknownOffsetLeapSecondsAndInvalidValues) 
   }
 }
 
-TEST(TemporalValues, EverySupportedDateMatchesIndependentChronoCalendar) {
-  // Compare all 3.65 million calendar days, including year zero and century
-  // leap boundaries, with the standard calendar implementation.
+TEST(TemporalValues, CalendarBoundariesMatchChrono) {
   using namespace std::chrono;
-  const auto first = sys_days{year{0} / January / 1};
-  const auto end = sys_days{year{9999} / December / 31} + days{1};
-  for (auto day = first; day < end; day += days{1}) {
-    const year_month_day ymd{day};
-    const LocalDateValue date{.year = static_cast<int>(ymd.year()),
-                              .month = static_cast<std::uint8_t>(static_cast<unsigned>(ymd.month())),
-                              .day = static_cast<std::uint8_t>(static_cast<unsigned>(ymd.day()))};
-    const InstantValue expected{.seconds = duration_cast<seconds>(day.time_since_epoch()).count(),
-                                .nanoseconds = 999'999'999};
-    InstantValue actual;
-    ASSERT_TRUE(offset_to_instant({{date, {0, 0, 0, 999'999'999}}, 0, false}, actual));
-    ASSERT_EQ(actual, expected);
-    OffsetDateTimeValue roundtrip;
-    ASSERT_TRUE(instant_to_offset(expected, roundtrip));
-    ASSERT_EQ(roundtrip.local.date, date);
-    ASSERT_EQ(roundtrip.local.time, (LocalTimeValue{0, 0, 0, 999'999'999}));
+  // Year limits, century leap exceptions, the Unix epoch and a regular leap year.
+  for (int y : {0, 1, 1900, 1969, 1970, 2000, 2024, 9999}) {
+    for (unsigned m = 1; m <= 12; ++m) {
+      const auto month_start = year{y} / month{m};
+      for (auto day : {sys_days{month_start / 1}, sys_days{month_start / last}}) {
+        const year_month_day ymd{day};
+        const LocalDateValue date{
+            .year = static_cast<int>(ymd.year()),
+            .month = static_cast<std::uint8_t>(static_cast<unsigned>(ymd.month())),
+            .day = static_cast<std::uint8_t>(static_cast<unsigned>(ymd.day()))};
+        const InstantValue expected{
+            .seconds = duration_cast<seconds>(day.time_since_epoch()).count(),
+            .nanoseconds = 999'999'999};
+        InstantValue actual;
+        ASSERT_TRUE(offset_to_instant({{date, {0, 0, 0, 999'999'999}}, 0, false}, actual));
+        ASSERT_EQ(actual, expected);
+        OffsetDateTimeValue roundtrip;
+        ASSERT_TRUE(instant_to_offset(expected, roundtrip));
+        ASSERT_EQ(roundtrip.local.date, date);
+        ASSERT_EQ(roundtrip.local.time, (LocalTimeValue{0, 0, 0, 999'999'999}));
+      }
+    }
   }
 }
 

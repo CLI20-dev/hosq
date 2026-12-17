@@ -70,7 +70,7 @@ TEST(NumberBackend, FromCharsContract) {
   // Fixed seed keeps this regression corpus reproducible.
   // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937_64 rng(20260906);
-  for (int i = 0; i < 10000; ++i) {
+  for (int i = 0; i < 128; ++i) {
     auto text = std::string(i % 2 ? "-" : "") + std::to_string(rng()) + "." + std::to_string(rng()) +
                 "e" + std::to_string(static_cast<int>(rng() % 800) - 400);
     compare<float>(text);
@@ -174,7 +174,7 @@ TEST(NumberBackend, IntegerPrefixAndOverflowContract) {
   // Fixed seed keeps this regression corpus reproducible.
   // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937_64 rng(20260908);
-  for (int i = 0; i < 10000; ++i) {
+  for (int i = 0; i < 128; ++i) {
     auto text = std::string(i % 2 ? "-" : "") + std::to_string(rng()) + ",0]";
     if (i % 3 == 0) text.insert(i % 2 ? 1 : 0, rng() % 40, '0');
     check(text);

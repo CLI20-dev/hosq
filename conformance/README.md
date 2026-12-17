@@ -31,6 +31,22 @@ The single-document API must also match every available JSON value and reject
 streams containing zero or multiple documents. Both entry points must reject
 every marked invalid input.
 
+## Running the checks
+
+Each format job runs its sanitizer-enabled unit tests, upstream corpus and
+typed, DOM and invalid-input checks. The `cross-format` job runs shared
+format tests and writer interoperability checks. The `core` job covers
+common types, pipelines and matcher compile boundaries.
+
+From the repository root, choose a single format, the writer checks or the full suite.
+Replace `x86_64-linux` with your Nix system on other platforms.
+
+```sh
+nix build --no-link -L .#checks.x86_64-linux.conformance-json
+nix build --no-link -L .#checks.x86_64-linux.writer-interop
+nix build --no-link -L .#checks.x86_64-linux.format-conformance
+```
+
 ## Editing matrix cases
 
 Add one source file per case, using its ID as the filename stem:

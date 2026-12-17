@@ -5,7 +5,6 @@
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -62,7 +61,7 @@ void check_optional_presence() {
   ASSERT_TRUE(*value.nickname);
   EXPECT_EQ(*value.nickname, "a\nb");
   *value.nil = nullptr;
-  EXPECT_EQ(wire<json::CompactWriter<>>(value), R"({"id":7,"nickname":"a\nb","nil":null})");
+  EXPECT_EQ(wire<json::Writer<>>(value), R"({"id":7,"nickname":"a\nb","nil":null})");
 
   OptionalFields roundtrip;
   auto encoded = wire<W>(value);
@@ -87,12 +86,11 @@ void check_optional_presence() {
   ASSERT_TRUE(*value.nickname);
   EXPECT_EQ(*value.nickname, "");
   EXPECT_EQ(*value.id, 7U);
-  EXPECT_EQ(wire<json::CompactWriter<>>(value), R"({"id":7,"nickname":"","nil":null})");
+  EXPECT_EQ(wire<json::Writer<>>(value), R"({"id":7,"nickname":"","nil":null})");
 }
 
 TEST(OptionalPresence, MissingStorageAndExplicitNullRemainDifferent) {
-  check_optional_presence<json::SimpleReader, json::CompactWriter<>>();
-  check_optional_presence<json::FastReader<>, json::CompactWriter<>>();
+  check_optional_presence<json::FastReader<>, json::Writer<>>();
   check_optional_presence<msgpack::Reader<>, msgpack::Writer<>>();
   check_optional_presence<bson::Reader<>, bson::Writer<>>();
 }
@@ -126,7 +124,7 @@ TEST(OptionalPresence, NestedArrayEncodesAfterMissingAndRecoversAfterRangeFailur
   const auto bson = wire<bson::Writer<>>(from_msgpack);
   NestedRows from_bson;
   ASSERT_TRUE(hosq::detail::parse_value<bson::Reader<>>(from_bson, bson).is_ok());
-  EXPECT_EQ(wire<json::CompactWriter<>>(from_bson), input);
+  EXPECT_EQ(wire<json::Writer<>>(from_bson), input);
 
   (*value.rows).reset();
   EXPECT_EQ(
@@ -142,7 +140,7 @@ TEST(OptionalPresence, NestedArrayEncodesAfterMissingAndRecoversAfterRangeFailur
   ASSERT_TRUE(decoder.decode_document(value, R"({"rows":[]})").is_ok());
   if (!rows) FAIL() << "expected decoded rows";
   EXPECT_TRUE(rows->empty());
-  EXPECT_EQ(wire<json::CompactWriter<>>(value), R"({"rows":[]})");
+  EXPECT_EQ(wire<json::Writer<>>(value), R"({"rows":[]})");
 }
 
 }  // namespace

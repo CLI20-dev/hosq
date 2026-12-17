@@ -5,7 +5,6 @@
 #include <string_view>
 
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
 
 namespace construct_test {
@@ -236,7 +235,6 @@ TEST(Construct, JsonStringsRetainRawEscapeSemanticsAndOwnedStorage) {
       EXPECT_EQ(actual.value(), text.substr(1, text.size() - 2));
     };
     compare.template operator()<json::FastReader<>>();
-    compare.template operator()<json::SimpleReader>();
   }
 }
 

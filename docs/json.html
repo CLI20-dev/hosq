@@ -56,10 +56,17 @@
 <p id="matrix"><a href="type-mapping.html">Compare field types across formats →</a></p>
 <h2 id="options">Reader and writer options</h2>
 <p>The reader checks UTF-8 and limits nesting to 128 levels by default. Set <code>check_duplication</code> to reject duplicate DOM keys. Set <code>jit</code> to <code>false</code> to disable JIT compilation. See <a href="reader.html#defaults">reader defaults</a>.</p>
-<figure class="listing"><figcaption><span>Configure JSON validation</span><span class="language">C++</span></figcaption>
+<p><code>Writer&lt;&gt;</code> writes compact JSON. With <code>.pretty = true</code>, the default is two spaces per level. For one tab per level, set <code>.indent_width = 1, .indent_char = '\t'</code>. Only spaces and tabs are allowed. Empty containers stay on one line. Neither mode adds a final newline.</p>
+<figure class="listing"><figcaption><span>Indent JSON with four spaces</span><span class="language">C++</span></figcaption>
 <pre tabindex="0"><code class="language-cpp">namespace fmt = hosq::json;
 using Reader = fmt::Reader&lt;fmt::ReaderOptions{.check_utf8 = true}&gt;;
-using Writer = fmt::Writer&lt;fmt::WriterOptions{.check_utf8 = true}&gt;;</code></pre></figure>
+using Writer = fmt::Writer&lt;fmt::WriterOptions{.pretty = true, .indent_width = 4}&gt;;</code></pre></figure>
+<figure class="listing"><figcaption><span>Example output</span><span class="language">JSON</span></figcaption>
+<pre tabindex="0"><code class="language-json">{
+    "network": {
+        "port": 443
+    }
+}</code></pre></figure>
 <h2 id="example">Read JSON and write YAML</h2>
 <figure class="listing"><figcaption><span>Convert a file with one port setting</span><span class="language">C++</span></figcaption>
 <pre tabindex="0"><code class="language-cpp"><span class="directive">#include</span> <span class="str">&lt;hosq/hosq.hh&gt;</span>
