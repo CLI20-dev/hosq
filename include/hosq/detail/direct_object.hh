@@ -20,8 +20,8 @@ using DirectValuePipeline = std::remove_cvref_t<decltype(encode::value)>;
 
 // Shared eligibility check for writers that emit typed objects directly.
 // Each writer supplies its literal-key rule and whether it can emit null.
-// A custom pipeline anywhere in the tree must keep the ordinary encoder.
-template <auto AcceptKey, bool AllowNull>
+// Only writers that emit a format-specific step may opt into it.
+template <auto AcceptKey, bool AllowNull, template <class> class... ExtraSteps>
 struct DirectObject {
   template <class T>
   static consteval auto accepts() -> bool {
@@ -77,7 +77,7 @@ struct DirectObject {
   }
 
   template <class Step>
-  struct Supported : std::false_type {};
+  struct Supported : std::bool_constant<(is_specialization_v<Step, ExtraSteps> || ...)> {};
 
   template <class E>
   struct Supported<encode::detail::TypedArrayImpl<E>>

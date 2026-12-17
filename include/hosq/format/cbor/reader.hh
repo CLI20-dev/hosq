@@ -18,6 +18,7 @@
 
 #include "hosq/bytes_view.hh"
 #include "hosq/context.hh"
+#include "hosq/detail/binary_map_text.hh"
 #include "hosq/detail/byte_data.hh"
 #include "hosq/detail/compiler.hh"
 #include "hosq/detail/conversion/utf8.hh"
@@ -935,19 +936,33 @@ template <Expect E>
   requires(E == Expect::next_element_or_end)
 HOSQ_ALWAYS_INLINE auto Reader<MaxDepth, Storage, CheckKeys, CheckUtf8>::next_token_impl(
     state_type& s) const -> bool {
-  if (!s.array_tag && !s.failure && !s.frames.empty() && s.frames.size() < MaxDepth &&
-      s.pos < s.input.size()) {
-    const auto ib = static_cast<unsigned char>(s.input[s.pos]);
+  if (!s.array_tag && !s.failure && !s.frames.empty()) {
     auto& frame = s.frames.back();
-    if (ib >= 0xa0 && ib <= 0xb7 && frame.end() == TokenType::ArrayEnd && frame.remaining() &&
-        frame.remaining() != indefinite_remaining) {
-      frame.consume();
-      s.scalar = {};
-      s.started = true;
-      s.token = {s.pos++, 1, TokenType::ObjectBegin, 0};
-      s.frames.emplace_back(
-          PackedCountedFrame::counted(TokenType::ObjectEnd, std::size_t{2} * (ib - 0xa0u)));
-      return true;
+    if (frame.end() == TokenType::ArrayEnd && frame.remaining() != indefinite_remaining) {
+      if (frame.remaining() == 0) {
+        s.frames.pop_back();
+        s.token = {s.pos, 0, TokenType::ArrayEnd, 0};
+        return true;
+      }
+      if (s.pos >= s.input.size()) return next_token_impl(s);
+      const auto ib = static_cast<unsigned char>(s.input[s.pos]);
+      if (ib == 0xfb && s.input.size() - s.pos >= 9) {
+        const auto start = s.pos++;
+        frame.consume();
+        s.scalar = std::bit_cast<double>(uint_bytes(s, 8));
+        scalar_token(s, start, ::hosq::detail::NativeContext::number);
+        return true;
+      }
+      // Major types 4 and 5 with an inline count need no argument bytes.
+      if ((ib >> 6) == 2 && (ib & 31u) < 24 && s.frames.size() < MaxDepth) {
+        const bool map = (ib & 32u) != 0;
+        frame.consume();
+        s.scalar = {};
+        s.token = {s.pos++, 1, map ? TokenType::ObjectBegin : TokenType::ArrayBegin, 0};
+        s.frames.emplace_back(PackedCountedFrame::counted(
+            map ? TokenType::ObjectEnd : TokenType::ArrayEnd, (ib & 31u) << map));
+        return true;
+      }
     }
   }
   return next_token_impl(s);
@@ -1810,7 +1825,13 @@ auto DecodeDom<cbor::reader_impl::Reader<N, StorageMode, CheckKeys, CheckUtf8>>:
     if (len > static_cast<std::uint64_t>(end - p) || len > std::numeric_limits<std::uint32_t>::max())
       return false;
     const std::string_view sv(::hosq::detail::char_data(p), static_cast<std::size_t>(len));
-    if (CheckUtf8 && !::hosq::detail::valid_binary_owned_utf8(sv)) return false;
+    if constexpr (CheckUtf8) {
+      if (len && *p >= 0xe0) {
+        if (!::hosq::detail::valid_map_text(sv)) return false;
+      } else if (!::hosq::detail::valid_binary_owned_utf8(sv)) {
+        return false;
+      }
+    }
     const auto off = ::hosq::detail::capture_slice(data, sv.data(), sv.size());
     p += len;
     push_leaf(DomKind::String, 0, static_cast<std::uint32_t>(len), off);

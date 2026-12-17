@@ -78,14 +78,14 @@ class Writer : public ::hosq::detail::BufferedBinaryWriter<Writer<Config, MaxOut
   auto write_typed_array(std::span<const T> values) -> bool;
 
   struct Frame {
-    bool map = false;
+    bool map;
     // Keys and values both count as one wire item. Only a map's closing
     // header needs to convert wire items into key/value pairs.
-    std::uint64_t items = 0;
+    std::uint64_t items;
 
     [[nodiscard]] auto count() const noexcept -> std::uint64_t;
 
-    std::size_t header = 0;
+    std::size_t header;
   };
 
  public:
@@ -222,6 +222,8 @@ inline auto Writer<Config, MaxOutput>::Frame::count() const noexcept -> std::uin
 }
 
 template <auto Config, std::size_t MaxOutput>
+// write_structure initializes each complete frame on push.
+// NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
 inline Writer<Config, MaxOutput>::Writer(std::string& output) : Base(output) {}
 
 template <auto Config, std::size_t MaxOutput>
@@ -705,7 +707,7 @@ inline auto Writer<Config, MaxOutput>::write_dom(DomView dom) -> bool {
   if (this->aliases_output(arena)) [[unlikely]]
     return ::hosq::detail::encode_dom_node(dom, *this);
 
-  flush();
+  if (buf_len_) flush();
   const std::size_t start = output_.size();
 
   struct DomBuf {
@@ -909,7 +911,8 @@ constexpr auto accepts_key(std::string_view key) -> bool {
   return ::hosq::detail::invalid_utf8_offset(key) == key.size();
 }
 
-using DirectObject = ::hosq::detail::DirectObject<accepts_key, /*AllowNull=*/true>;
+using DirectObject =
+    ::hosq::detail::DirectObject<accepts_key, /*AllowNull=*/true, detail::EncodeTypedArray>;
 
 struct FastBuf {
   std::string* out;
@@ -1095,11 +1098,44 @@ struct FastEmitter {
     }
   }
 
-  template <class E>
-  HOSQ_ALWAYS_INLINE auto emit_elem_value(const typename E::storage_type& v, std::size_t depth)
-      -> bool {
-    using Val = typename E::storage_type;
-    if constexpr (::hosq::detail::IsMappingValue<Val>::value) {
+  // Ordinary arrays and RFC 8746 arrays share span storage. Keep the encoder
+  // step through outer containers so only the declared leaves receive tags.
+  template <bool InSequence = false, class Val, auto Step>
+  HOSQ_ALWAYS_INLINE auto emit_elem_value(const Val& v, std::size_t depth, Pipeline<Step>) -> bool {
+    using S = std::remove_cvref_t<decltype(Step)>;
+    if constexpr (::hosq::detail::is_specialization_v<S, detail::EncodeTypedArray>) {
+      if (depth >= MaxDepth) return false;
+      const auto bytes = v.size_bytes();
+      buf.ensure(11 + bytes);
+      *buf.cur++ = static_cast<char>(0xd8);
+      *buf.cur++ = static_cast<char>(detail::array_tag<typename Val::value_type>());
+      buf.cur += W::encode_head(buf.cur, 2, bytes);
+      // Inline short payloads without reading past either end of the span.
+      if (InSequence && bytes >= 16 && bytes <= 32) {
+        const auto* src = ::hosq::detail::char_data(v.data());
+        std::memcpy(buf.cur, src, 16);
+        std::memcpy(buf.cur + bytes - 16, src + bytes - 16, 16);
+      } else if (bytes) {
+        std::memcpy(buf.cur, v.data(), bytes);
+      }
+      buf.cur += bytes;
+      return true;
+    } else if constexpr (::hosq::detail::is_specialization_v<S, encode::detail::TypedArrayImpl>) {
+      using Child = typename S::element_type;
+      if constexpr (std::is_arithmetic_v<typename Child::storage_type>) {
+        return emit_sequence(v, depth);
+      } else {
+        if (depth >= MaxDepth) return false;
+        buf.ensure(9);
+        buf.cur += W::encode_head(buf.cur, 4, v.size());
+        for (const auto& item : v) {
+          if (!emit_elem_value<true>(item, depth + 1, typename Child::encoder_type{})) return false;
+        }
+        return true;
+      }
+    } else if constexpr (::hosq::detail::is_specialization_v<S, encode::detail::TypedOptionalImpl>) {
+      return v && emit_elem_value<InSequence>(*v, depth, typename S::element_type::encoder_type{});
+    } else if constexpr (::hosq::detail::IsMappingValue<Val>::value) {
       if (depth >= MaxDepth) [[unlikely]]
         return false;
       buf.ensure(9);
@@ -1169,7 +1205,7 @@ struct FastEmitter {
         std::memcpy(buf.cur, key.data(), key.size());
         buf.cur += key.size();
       }
-      return emit_elem_value<typename Raw::value_type>(*entry, depth + 1);
+      return emit_elem_value(*entry, depth + 1, typename Raw::value_type::encoder_type{});
     };
     return std::apply([&](const auto&... entry) -> bool { return (emit_member(entry) && ...); },
                       ::hosq::detail::as_tuple(obj));
