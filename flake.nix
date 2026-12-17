@@ -130,14 +130,35 @@
             flexbuffers = ''python3 "$src/conformance/check_flexbuffers.py" ${probe} ${pkgs.flatbuffers.src}'';
             yaml = ''python3 "$src/conformance/check_yaml.py" ${probe} ${yamlCorpus}'';
           };
+          matrix =
+            pkgs.runCommand "hosq-matrix"
+              (
+                corpusEnvironment
+                // {
+                  nativeBuildInputs = [
+                    conformancePython
+                    clangTools
+                  ];
+                  src = pkgs.lib.fileset.toSource {
+                    root = ./.;
+                    fileset = pkgs.lib.fileset.unions [
+                      ./.clang-format
+                      ./conformance
+                    ];
+                  };
+                }
+              )
+              ''
+                python3 "$src/conformance/gen_matrix.py" --output-dir "$out/generated"
+              '';
           conformanceChecks =
             pkgs.lib.mapAttrs' (
               fmt: corpus:
               pkgs.lib.nameValuePair "conformance-${fmt}" (
                 runCheck "conformance-${fmt}" ''
-                  clang++ -std=c++20 -O0 -I"$src/include" '-DHOSQ_MATRIX_FORMAT="${fmt}"' "$src/conformance/matrix/matrix_runner.cpp" -o runner
+                  clang++ -std=c++20 -O0 -I"$src/include" -I${matrix} '-DHOSQ_MATRIX_FORMAT="${fmt}"' "$src/conformance/matrix/matrix_runner.cpp" -o runner
                   ${corpus}
-                  python3 "$src/conformance/check_matrix.py" ./runner --format ${fmt}
+                  python3 "$src/conformance/check_matrix.py" ./runner ${matrix}/generated --format ${fmt}
                   touch "$out"
                 ''
               )

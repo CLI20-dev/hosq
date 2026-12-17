@@ -8,3 +8,4 @@ Launch*
 build-conformance/
 
 __pycache__/
+/conformance/matrix/generated/

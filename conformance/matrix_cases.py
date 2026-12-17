@@ -1,4 +1,4 @@
-"""Read editable source cases and checked-in matrix fixtures."""
+"""Read editable source cases and generated matrix fixtures."""
 
 import json
 from pathlib import Path
