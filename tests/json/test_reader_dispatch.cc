@@ -3,8 +3,8 @@
 #include <string>
 #include <type_traits>
 
+#include "../support/json_tokens.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
 
 namespace {
@@ -52,7 +52,6 @@ static_assert(!noexcept(hosq::next_token<Expect::value>(std::declval<LegacyReade
                                                         std::declval<int&>())));
 
 static_assert(std::is_empty_v<hosq::json::FastReader<>>);
-static_assert(std::is_empty_v<hosq::json::SimpleReader>);
 static_assert(std::is_empty_v<FallbackReader>);
 static_assert(std::is_empty_v<SpecializedReader>);
 static_assert(
@@ -60,7 +59,6 @@ static_assert(
 static_assert(noexcept(
     std::declval<const SpecializedReader&>().next_token<CustomHint::string, CustomHint::number>(
         std::declval<int&>())));
-static_assert(hosq::ReaderConcept<hosq::json::SimpleReader>);
 static_assert(hosq::ReaderConcept<hosq::json::FastReader<>>);
 
 TEST(ReaderDispatch, OptionalSpecializationAndCustomVocabulary) {
@@ -80,10 +78,6 @@ TEST(ReaderDispatch, OptionalSpecializationAndCustomVocabulary) {
   EXPECT_EQ(state, 2);
 }
 
-struct LegacySimpleReader : hosq::json::SimpleReader {
-  auto next_token(state_type& state) -> bool { return next_token_impl(state); }
-};
-
 TEST(ReaderDispatch, DecoderAcceptsLegacyReaderWithoutTemplateAPI) {
   using namespace hosq;
   using Values =
@@ -91,7 +85,7 @@ TEST(ReaderDispatch, DecoderAcceptsLegacyReaderWithoutTemplateAPI) {
                decode::detail::each<scan::scalar | decode::detail::number<int> | store::assign>,
            noop_encoder>;
   Values values;
-  auto error = hosq::detail::decode_into<LegacySimpleReader>(values, "[1,2,3]");
+  auto error = hosq::detail::decode_into<hosq::test::JsonTokens>(values, "[1,2,3]");
   ASSERT_TRUE(error.is_ok());
   EXPECT_EQ(values.storage(), (std::vector<int>{1, 2, 3}));
 }

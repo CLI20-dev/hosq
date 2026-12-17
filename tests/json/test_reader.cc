@@ -6,7 +6,7 @@
 #include <variant>
 #include <vector>
 
-#include "reader_test_types.hh"
+#include "hosq/format/json/reader.hh"
 
 using namespace std::string_view_literals;
 
@@ -63,22 +63,20 @@ static auto read_all(std::string_view input) -> ReadResult {
   }
 }
 
-template <class Reader>
 static void expect_seq(std::string_view input, TokenSeq expected) {
   SCOPED_TRACE(std::string(input));
   expected.push_back(END);
-  auto result = read_all<Reader>(input);
+  auto result = read_all<hosq::json::Reader<>>(input);
   ASSERT_TRUE(std::holds_alternative<TokenSeq>(result))
       << "Expected success, got error code " << static_cast<int>(std::get<hosq::Error>(result).code)
       << " at offset " << std::get<hosq::Error>(result).offset;
   EXPECT_EQ(std::get<TokenSeq>(result), expected);
 }
 
-template <class Reader>
 static void expect_error(std::string_view input, EC code,
                          std::size_t offset = std::string_view::npos, std::string_view detail = {}) {
   SCOPED_TRACE(std::string(input));
-  auto result = read_all<Reader>(input);
+  auto result = read_all<hosq::json::Reader<>>(input);
   ASSERT_TRUE(std::holds_alternative<hosq::Error>(result));
   const auto& err = std::get<hosq::Error>(result);
   EXPECT_EQ(err.code, code);
@@ -88,65 +86,59 @@ static void expect_error(std::string_view input, EC code,
 
 }  // namespace
 
-template <class Reader>
-class ReaderJsonTest : public hosq::test::RuntimeReaderTest<Reader> {};
-
-TYPED_TEST_SUITE(ReaderJsonTest, hosq::test::RuntimeReaderTypes);
-
-TYPED_TEST(ReaderJsonTest, TopLevelScalars) {
-  expect_seq<TypeParam>(R"("hello")", {SBs});
-  expect_seq<TypeParam>(R"("")", {SBs});
-  expect_seq<TypeParam>("42", {SBl});
-  expect_seq<TypeParam>("-7", {SBl});
-  expect_seq<TypeParam>("3.14", {SBl});
-  expect_seq<TypeParam>("true", {SBl});
-  expect_seq<TypeParam>("false", {SBl});
-  expect_seq<TypeParam>("null", {SBl});
+TEST(ReaderJsonTest, TopLevelScalars) {
+  expect_seq(R"("hello")", {SBs});
+  expect_seq(R"("")", {SBs});
+  expect_seq("42", {SBl});
+  expect_seq("-7", {SBl});
+  expect_seq("3.14", {SBl});
+  expect_seq("true", {SBl});
+  expect_seq("false", {SBl});
+  expect_seq("null", {SBl});
 }
 
-TYPED_TEST(ReaderJsonTest, EmptyContainers) {
-  expect_seq<TypeParam>("[]", {AB, AE});
-  expect_seq<TypeParam>("[   ]", {AB, AE});
-  expect_seq<TypeParam>("[\t\n]", {AB, AE});
-  expect_seq<TypeParam>("{}", {OB, OE});
-  expect_seq<TypeParam>("{  }", {OB, OE});
+TEST(ReaderJsonTest, EmptyContainers) {
+  expect_seq("[]", {AB, AE});
+  expect_seq("[   ]", {AB, AE});
+  expect_seq("[\t\n]", {AB, AE});
+  expect_seq("{}", {OB, OE});
+  expect_seq("{  }", {OB, OE});
 }
 
-TYPED_TEST(ReaderJsonTest, Arrays) {
-  expect_seq<TypeParam>(R"(["hello"])", {AB, SBs, AE});
-  expect_seq<TypeParam>(R"(["a","b","c"])", {AB, SBs, SBs, SBs, AE});
-  expect_seq<TypeParam>("[1,2,3]", {AB, SBl, SBl, SBl, AE});
-  expect_seq<TypeParam>(R"(["x",1,true,null])", {AB, SBs, SBl, SBl, SBl, AE});
+TEST(ReaderJsonTest, Arrays) {
+  expect_seq(R"(["hello"])", {AB, SBs, AE});
+  expect_seq(R"(["a","b","c"])", {AB, SBs, SBs, SBs, AE});
+  expect_seq("[1,2,3]", {AB, SBl, SBl, SBl, AE});
+  expect_seq(R"(["x",1,true,null])", {AB, SBs, SBl, SBl, SBl, AE});
 }
 
-TYPED_TEST(ReaderJsonTest, Objects) {
-  expect_seq<TypeParam>(R"({"k":"v"})", {OB, SBs, SBs, OE});
-  expect_seq<TypeParam>(R"({"n":42})", {OB, SBs, SBl, OE});
-  expect_seq<TypeParam>(R"({"ok":true})", {OB, SBs, SBl, OE});
-  expect_seq<TypeParam>(R"({"x":null})", {OB, SBs, SBl, OE});
-  expect_seq<TypeParam>(R"({"a":"1","b":"2","c":"3"})", {OB, SBs, SBs, SBs, SBs, SBs, SBs, OE});
+TEST(ReaderJsonTest, Objects) {
+  expect_seq(R"({"k":"v"})", {OB, SBs, SBs, OE});
+  expect_seq(R"({"n":42})", {OB, SBs, SBl, OE});
+  expect_seq(R"({"ok":true})", {OB, SBs, SBl, OE});
+  expect_seq(R"({"x":null})", {OB, SBs, SBl, OE});
+  expect_seq(R"({"a":"1","b":"2","c":"3"})", {OB, SBs, SBs, SBs, SBs, SBs, SBs, OE});
 }
 
-TYPED_TEST(ReaderJsonTest, EmptyChildren) {
-  expect_seq<TypeParam>(R"({"foobar":[]})", {OB, SBs, AB, AE, OE});
-  expect_seq<TypeParam>(R"({"foobar":[  ]})", {OB, SBs, AB, AE, OE});
-  expect_seq<TypeParam>(R"({"foo":{}})", {OB, SBs, OB, OE, OE});
-  expect_seq<TypeParam>("[{}]", {AB, OB, OE, AE});
-  expect_seq<TypeParam>("[[]]", {AB, AB, AE, AE});
-  expect_seq<TypeParam>("[  [  ]  ]", {AB, AB, AE, AE});
-  expect_seq<TypeParam>(R"({"a":[],"b":{}})", {OB, SBs, AB, AE, SBs, OB, OE, OE});
+TEST(ReaderJsonTest, EmptyChildren) {
+  expect_seq(R"({"foobar":[]})", {OB, SBs, AB, AE, OE});
+  expect_seq(R"({"foobar":[  ]})", {OB, SBs, AB, AE, OE});
+  expect_seq(R"({"foo":{}})", {OB, SBs, OB, OE, OE});
+  expect_seq("[{}]", {AB, OB, OE, AE});
+  expect_seq("[[]]", {AB, AB, AE, AE});
+  expect_seq("[  [  ]  ]", {AB, AB, AE, AE});
+  expect_seq(R"({"a":[],"b":{}})", {OB, SBs, AB, AE, SBs, OB, OE, OE});
 }
 
-TYPED_TEST(ReaderJsonTest, NestedContainers) {
-  expect_seq<TypeParam>(R"({"a":{"b":{"c":{"d":{"e":"val"}}}}})",
-                        {OB, SBs, OB, SBs, OB, SBs, OB, SBs, OB, SBs, SBs, OE, OE, OE, OE, OE});
-  expect_seq<TypeParam>("[[[[[\"v\"]]]]]", {AB, AB, AB, AB, AB, SBs, AE, AE, AE, AE, AE});
-  expect_seq<TypeParam>(R"({"a":[{"b":[[],{}]}]})",
-                        {OB, SBs, AB, OB, SBs, AB, AB, AE, OB, OE, AE, OE, AE, OE});
+TEST(ReaderJsonTest, NestedContainers) {
+  expect_seq(R"({"a":{"b":{"c":{"d":{"e":"val"}}}}})",
+             {OB, SBs, OB, SBs, OB, SBs, OB, SBs, OB, SBs, SBs, OE, OE, OE, OE, OE});
+  expect_seq("[[[[[\"v\"]]]]]", {AB, AB, AB, AB, AB, SBs, AE, AE, AE, AE, AE});
+  expect_seq(R"({"a":[{"b":[[],{}]}]})", {OB, SBs, AB, OB, SBs, AB, AB, AE, OB, OE, AE, OE, AE, OE});
 }
 
-TYPED_TEST(ReaderJsonTest, LargeComplexJson) {
-  expect_seq<TypeParam>(
+TEST(ReaderJsonTest, LargeComplexJson) {
+  expect_seq(
       R"({"name":"Alice","scores":[1,2,3],"meta":{"active":true,"tags":[],"info":{"x":42,"y":null}}})",
       {
           OB,  SBs, SBs,                // "name":"Alice"
@@ -163,56 +155,56 @@ TYPED_TEST(ReaderJsonTest, LargeComplexJson) {
       });
 }
 
-TYPED_TEST(ReaderJsonTest, Whitespace) {
-  expect_seq<TypeParam>("   42", {SBl});
-  expect_seq<TypeParam>("42   ", {SBl});
-  expect_seq<TypeParam>("  { }  ", {OB, OE});
+TEST(ReaderJsonTest, Whitespace) {
+  expect_seq("   42", {SBl});
+  expect_seq("42   ", {SBl});
+  expect_seq("  { }  ", {OB, OE});
 }
 
-TYPED_TEST(ReaderJsonTest, EmptyInput) {
-  expect_error<TypeParam>("", EC::unexpected_eof, 0, "expected JSON value");
-  expect_error<TypeParam>("   ", EC::unexpected_eof, 3);
+TEST(ReaderJsonTest, EmptyInput) {
+  expect_error("", EC::unexpected_eof, 0, "expected JSON value");
+  expect_error("   ", EC::unexpected_eof, 3);
 }
 
-TYPED_TEST(ReaderJsonTest, UnexpectedDelimiters) {
-  expect_error<TypeParam>(",,", EC::unexpected_token, 0);
-  expect_error<TypeParam>("::", EC::unexpected_token, 0);
-  expect_error<TypeParam>("{{", EC::unexpected_token, 1);
-  expect_error<TypeParam>(",", EC::unexpected_token, 0);
-  expect_error<TypeParam>(": :", EC::unexpected_token, 0);
-  expect_error<TypeParam>("{  {", EC::unexpected_token, 3);
+TEST(ReaderJsonTest, UnexpectedDelimiters) {
+  expect_error(",,", EC::unexpected_token, 0);
+  expect_error("::", EC::unexpected_token, 0);
+  expect_error("{{", EC::unexpected_token, 1);
+  expect_error(",", EC::unexpected_token, 0);
+  expect_error(": :", EC::unexpected_token, 0);
+  expect_error("{  {", EC::unexpected_token, 3);
 }
 
-TYPED_TEST(ReaderJsonTest, TrailingData) {
-  expect_error<TypeParam>("{}a", EC::trailing_data, 2, "non-whitespace data after root value");
-  expect_error<TypeParam>("{   }a", EC::trailing_data, 5);
-  expect_error<TypeParam>("{},", EC::trailing_data, 2);
+TEST(ReaderJsonTest, TrailingData) {
+  expect_error("{}a", EC::trailing_data, 2, "non-whitespace data after root value");
+  expect_error("{   }a", EC::trailing_data, 5);
+  expect_error("{},", EC::trailing_data, 2);
 }
 
-TYPED_TEST(ReaderJsonTest, MismatchedBrackets) {
-  expect_error<TypeParam>(R"({"a":[})", EC::unexpected_token, 6);
-  expect_error<TypeParam>(R"({"a":{])", EC::unexpected_token, 6);
-  expect_error<TypeParam>("}", EC::unexpected_token, 0);
-  expect_error<TypeParam>("]", EC::unexpected_token, 0);
-  expect_error<TypeParam>("[}", EC::unexpected_token, 1);
-  expect_error<TypeParam>("{]", EC::unexpected_token, 1);
+TEST(ReaderJsonTest, MismatchedBrackets) {
+  expect_error(R"({"a":[})", EC::unexpected_token, 6);
+  expect_error(R"({"a":{])", EC::unexpected_token, 6);
+  expect_error("}", EC::unexpected_token, 0);
+  expect_error("]", EC::unexpected_token, 0);
+  expect_error("[}", EC::unexpected_token, 1);
+  expect_error("{]", EC::unexpected_token, 1);
 }
 
-TYPED_TEST(ReaderJsonTest, InvalidSeparators) {
-  expect_error<TypeParam>(R"(["a":"b"])", EC::unexpected_token, 4);
-  expect_error<TypeParam>(R"({"k","v"})", EC::unexpected_token, 4);
-  expect_error<TypeParam>(R"({"k" "v"})", EC::unexpected_token, 5);
-  expect_error<TypeParam>(R"({"value":638 472})", EC::unexpected_token, 13);
-  expect_error<TypeParam>(R"({"k"::"v"})", EC::unexpected_token, 5);
-  expect_error<TypeParam>(R"({"v"})", EC::unexpected_token, 4);
-  expect_error<TypeParam>("[,]", EC::unexpected_token, 1);
-  expect_error<TypeParam>("[:]", EC::unexpected_token, 1);
+TEST(ReaderJsonTest, InvalidSeparators) {
+  expect_error(R"(["a":"b"])", EC::unexpected_token, 4);
+  expect_error(R"({"k","v"})", EC::unexpected_token, 4);
+  expect_error(R"({"k" "v"})", EC::unexpected_token, 5);
+  expect_error(R"({"value":638 472})", EC::unexpected_token, 13);
+  expect_error(R"({"k"::"v"})", EC::unexpected_token, 5);
+  expect_error(R"({"v"})", EC::unexpected_token, 4);
+  expect_error("[,]", EC::unexpected_token, 1);
+  expect_error("[:]", EC::unexpected_token, 1);
 }
 
-TYPED_TEST(ReaderJsonTest, TruncatedContainers) {
-  expect_error<TypeParam>(R"({"k":"v")", EC::unexpected_eof);
-  expect_error<TypeParam>("[1,2", EC::unexpected_eof);
-  expect_error<TypeParam>(R"({"a":{"b":1})", EC::unexpected_eof);
+TEST(ReaderJsonTest, TruncatedContainers) {
+  expect_error(R"({"k":"v")", EC::unexpected_eof);
+  expect_error("[1,2", EC::unexpected_eof);
+  expect_error(R"({"a":{"b":1})", EC::unexpected_eof);
 }
 
 TEST(FastReaderError, DepthLimitExceededObject) {

@@ -7,7 +7,6 @@
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -72,14 +71,14 @@ void check_nested_roundtrip(const Root& source) {
   const auto json = wire<json::CompactWriter<>>(decoded);
   EXPECT_EQ(json, R"({"group":{"user":{"id":42}}})");
   Root converted;
-  ASSERT_TRUE(read<json::SimpleReader>(converted, json).is_ok());
+  ASSERT_TRUE(read<json::Reader<>>(converted, json).is_ok());
   EXPECT_EQ(wire<W>(converted), wire<W>(source));
 }
 
 TEST(EntrySchema, ObjectStorageAndConstSameAndCrossFormatEncoding) {
   Root source;
   *source.group->user->id = 42;
-  check_nested_roundtrip<json::CompactWriter<>, json::SimpleReader>(source);
+  check_nested_roundtrip<json::CompactWriter<>, json::Reader<>>(source);
   check_nested_roundtrip<bson::Writer<>, bson::Reader<>>(source);
   check_nested_roundtrip<msgpack::Writer<>, msgpack::Reader<>>(source);
   check_nested_roundtrip<toml::Writer<>, toml::Reader<>>(source);
@@ -107,14 +106,14 @@ TEST(EntrySchema, TupleShapedAggregateUsesArrayAdapter) {
     Entry<Key<"xy">, Coordinates> xy;
   } document;
 
-  ASSERT_TRUE(read<json::SimpleReader>(document, R"({"xy":[3,4]})").is_ok());
+  ASSERT_TRUE(read<json::Reader<>>(document, R"({"xy":[3,4]})").is_ok());
   EXPECT_EQ(document.xy->x.value(), 3);
   EXPECT_EQ(document.xy->y.value(), 4);
   const auto encoded = wire<msgpack::Writer<>>(std::as_const(document));
   decltype(document) round;
   ASSERT_TRUE(read<msgpack::Reader<>>(round, encoded).is_ok());
   EXPECT_EQ(wire<json::CompactWriter<>>(round), R"({"xy":[3,4]})");
-  EXPECT_EQ(read<json::SimpleReader>(document, R"({"xy":{}})").code, ErrorCode::type_mismatch);
+  EXPECT_EQ(read<json::Reader<>>(document, R"({"xy":{}})").code, ErrorCode::type_mismatch);
 }
 
 TEST(EntrySchema, MessagePackAggregateKeysAndValues) {
@@ -163,8 +162,8 @@ TEST(EntrySchema, PreservesExplicitPipelineObjectPolicies) {
     Explicit explicit_pipeline;
     *direct.user->id = 91;
     *explicit_pipeline.user->id = 91;
-    const auto actual = read<json::SimpleReader>(direct, input);
-    const auto expected = read<json::SimpleReader>(explicit_pipeline, input);
+    const auto actual = read<json::Reader<>>(direct, input);
+    const auto expected = read<json::Reader<>>(explicit_pipeline, input);
     EXPECT_EQ(actual.code, expected.code) << input;
     EXPECT_EQ(actual.offset, expected.offset) << input;
     EXPECT_EQ(actual.detail, expected.detail) << input;
@@ -178,7 +177,7 @@ TEST(EntrySchema, NestedShapeAndValidationFailuresPropagate) {
   } document;
 
   for (auto input : {R"({"user":[]})", R"({"user":1})", R"({"user":{"id":"x"}})"})
-    EXPECT_EQ(read<json::SimpleReader>(document, input).code, ErrorCode::type_mismatch);
+    EXPECT_EQ(read<json::Reader<>>(document, input).code, ErrorCode::type_mismatch);
   using One =
       Elem<scan::scalar | decode::integer<int> | validate::match<1> | store::assign, encode::value>;
 
@@ -190,9 +189,8 @@ TEST(EntrySchema, NestedShapeAndValidationFailuresPropagate) {
     Entry<Key<"checked">, Checked> checked;
   } checked;
 
-  EXPECT_EQ(read<json::SimpleReader>(checked, R"({"checked":{"n":2}})").code,
-            ErrorCode::invalid_choice);
-  ASSERT_TRUE(read<json::SimpleReader>(checked, R"({"checked":{"n":1}})").is_ok());
+  EXPECT_EQ(read<json::Reader<>>(checked, R"({"checked":{"n":2}})").code, ErrorCode::invalid_choice);
+  ASSERT_TRUE(read<json::Reader<>>(checked, R"({"checked":{"n":1}})").is_ok());
 }
 
 template <class R>
@@ -222,7 +220,6 @@ void check_prefailed() {
 }
 
 TEST(EntrySchema, PrefailedNestedDecodePreservesStorageAndReader) {
-  check_prefailed<json::SimpleReader>();
   check_prefailed<json::FastReader<>>();
 }
 

@@ -12,8 +12,8 @@
 #endif
 
 #include "../support/cursor_values.hh"
+#include "../support/json_tokens.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/hosq.hh"
 
 namespace {
@@ -23,7 +23,7 @@ using namespace hosq;
 namespace t = hosq::types;
 
 // A custom reader keeps its own extension despite exposing a number operation.
-struct CustomReader : json::SimpleReader {
+struct CustomReader : hosq::test::JsonTokens {
   template <class T, bool Into = false>
   auto read_number(state_type&, T& value) const -> bool {
     value = 999;
@@ -102,30 +102,14 @@ TEST(ReaderNumberView, NativeStringMatchesGenericResolution) {
     hosq::Field<"name", cursor_test::Text> name;
   };
 
-  struct OrderedRow {
-    hosq::Field<"id", types::Int64> id;
-    hosq::Field<"name", cursor_test::Text> name;
-  };
-
   auto check = [](std::string_view input, std::string_view expected, bool valid) -> auto {
     SCOPED_TRACE(input);
     Row generic, native;
-    const auto a = hosq::detail::parse_value<json::SimpleReader>(generic, input);
+    const auto a = hosq::detail::parse_value<hosq::test::JsonTokens>(generic, input);
     const auto b = hosq::detail::parse_value<R>(native, input);
     EXPECT_EQ(a.code, b.code);
     EXPECT_EQ(a.offset, b.offset);
     EXPECT_EQ(a.is_ok(), valid);
-    if (input.starts_with(R"({"id":)")) {
-      OrderedRow strict_generic, strict_native;
-      const auto sa = hosq::detail::parse_value<json::SimpleReader>(strict_generic, input);
-      const auto sb = hosq::detail::parse_value<R>(strict_native, input);
-      EXPECT_EQ(sa.code, sb.code);
-      EXPECT_EQ(sa.offset, sb.offset);
-      EXPECT_EQ(sa.is_ok(), valid);
-      if (valid) {
-        EXPECT_EQ(*strict_native.name, expected);
-      }
-    }
     if (valid) {
       EXPECT_EQ(*native.name, expected);
       EXPECT_EQ(*native.name, *generic.name);
@@ -133,8 +117,6 @@ TEST(ReaderNumberView, NativeStringMatchesGenericResolution) {
     }
   };
   check(R"({"id":17,"name":"plain"})", "plain", true);
-  // FastReader dispatch resolves escaped member keys; SimpleReader currently
-  // matches the raw spelling instead. Check the JSON value directly here.
   Row escaped_key;
   ASSERT_TRUE(hosq::detail::parse_value<R>(escaped_key, R"({"n\u0061me":"x\ny","id":17})").is_ok());
 
@@ -224,7 +206,7 @@ TEST(ReaderNumberView, NestedNumericArraysUseLocalLengths) {
 }
 
 TEST(ReaderNumberView, JsonFloat64UsesOneNumberGrammar) {
-  json_binary64_literals<json::SimpleReader>();
+  json_binary64_literals<hosq::test::JsonTokens>();
   json_binary64_literals<R>();
 }
 

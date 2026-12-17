@@ -9,19 +9,19 @@
 
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/toml/reader.hh"
 #include "hosq/hosq.hh"
 #include "support/cursor_values.hh"
+#include "support/json_tokens.hh"
 
 namespace prefailed_decode_test {
 
-struct DispatchReader : hosq::json::SimpleReader {
+struct DispatchReader : hosq::test::JsonTokens {
   unsigned dispatch_calls = 0;
 };
 
-struct ResetErrorReader : hosq::json::SimpleReader {
+struct ResetErrorReader : hosq::test::JsonTokens {
   inline static unsigned reset_calls = 0;
   inline static unsigned next_calls = 0;
   inline static unsigned dispatch_calls = 0;
@@ -30,7 +30,7 @@ struct ResetErrorReader : hosq::json::SimpleReader {
   // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
   void reset(state_type& state, input_type input) {
     ++reset_calls;
-    hosq::json::SimpleReader::reset(state, input);
+    hosq::test::JsonTokens::reset(state, input);
     report_error(state, {.code = hosq::ErrorCode::invalid_utf8,
                          .offset = 27,
                          .detail = "error reported by reader.reset"});
@@ -39,7 +39,7 @@ struct ResetErrorReader : hosq::json::SimpleReader {
   template <auto... Hints>
   auto next_token(state_type& state) -> bool {
     ++next_calls;
-    return hosq::json::SimpleReader::next_token(state);
+    return hosq::test::JsonTokens::next_token(state);
   }
 };
 
@@ -205,8 +205,7 @@ void check_prefailed(Value& value, Shape shape, Storage storage) {
 }
 
 using Readers =
-    ::testing::Types<json::SimpleReader,
-                     json::FastReader<128, json::InputPadding::none, json::WhitespaceMode::Auto>,
+    ::testing::Types<json::FastReader<128, json::InputPadding::none, json::WhitespaceMode::Auto>,
                      bson::Reader<>, msgpack::Reader<>, toml::Reader<>>;
 
 template <class R>

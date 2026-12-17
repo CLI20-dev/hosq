@@ -9,7 +9,7 @@
 
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
-#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -161,7 +161,7 @@ TEST(TypeCodec, TomlTextResolvesStringsAcrossFormats) {
     const auto writer_error = hosq::dump<json::CompactWriter<>>(semantic, output);
     ASSERT_FALSE(writer_error) << writer_error.detail;
     Document<cursor_test::Text> decoded;
-    ASSERT_TRUE(hosq::detail::decode_into<json::SimpleReader>(decoded, output).is_ok());
+    ASSERT_TRUE(hosq::detail::decode_into<json::Reader<>>(decoded, output).is_ok());
     EXPECT_EQ(*decoded.b, expected);
   }
 }
@@ -169,7 +169,7 @@ TEST(TypeCodec, TomlTextResolvesStringsAcrossFormats) {
 TEST(TypeCodec, JsonTextDoesNotDoubleEscapeInBinaryFormats) {
   const std::string input = R"("a\n\u65e5\\b")";
   cursor_test::Text original;
-  ASSERT_TRUE(hosq::detail::decode_into<json::SimpleReader>(original, input).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<json::Reader<>>(original, input).is_ok());
   EXPECT_EQ(original.value(), "a\n日\\b");
   std::string output;
   const auto writer_error = hosq::dump<msgpack::Writer<>>(original, output);
@@ -217,7 +217,7 @@ TEST(TypeCodec, JsonFloat32RoundTripPreservesBinaryValue) {
     std::string output;
     ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(original, output));
     types::Float32 decoded;
-    ASSERT_TRUE(hosq::detail::decode_into<json::SimpleReader>(decoded, output).is_ok()) << output;
+    ASSERT_TRUE(hosq::detail::decode_into<json::Reader<>>(decoded, output).is_ok()) << output;
     EXPECT_EQ(decoded.value(), value);
     EXPECT_EQ(std::signbit(decoded.value()), std::signbit(value));
   }
@@ -231,7 +231,7 @@ TEST(TypeCodec, ExplicitLongDoublePipelineChecksBinary64Conversion) {
   const auto writer_error = hosq::dump<json::CompactWriter<>>(exact, output);
   ASSERT_FALSE(writer_error);
   Value decoded;
-  ASSERT_TRUE(hosq::detail::decode_into<json::SimpleReader>(decoded, output).is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<json::Reader<>>(decoded, output).is_ok());
   EXPECT_EQ(decoded.value(), exact.value());
   if constexpr (std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits) {
     Value wider;

@@ -8,13 +8,13 @@
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
 #include "hosq/format/toml/reader.hh"
 #include "hosq/hosq.hh"
 #include "hosq/types.hh"
 #include "support/cursor_values.hh"
+#include "support/json_tokens.hh"
 
 namespace {
 
@@ -35,7 +35,6 @@ constexpr bool reader_error_types =
     std::is_same_v<decltype(std::declval<const R&>().error(
                        std::declval<const typename R::state_type&>())),
                    Error>;
-static_assert(reader_error_types<json::SimpleReader>);
 static_assert(reader_error_types<json::FastReader<>>);
 static_assert(reader_error_types<msgpack::Reader<>>);
 static_assert(reader_error_types<bson::Reader<>>);
@@ -83,10 +82,7 @@ void check_nested() {
   EXPECT_TRUE(decoder.decode(value, R"({"items":[]})").path.empty());
 }
 
-TEST(ErrorPath, NestedTypedSimpleAndFastReaders) {
-  check_nested<json::SimpleReader>();
-  check_nested<json::FastReader<>>();
-}
+TEST(ErrorPath, NestedTypedJson) { check_nested<json::FastReader<>>(); }
 
 // A reader implementing only the original ReaderConcept protocol. No path
 // hooks, ReaderBase inheritance, or access to its private error are required.
@@ -95,7 +91,7 @@ class CustomReader {
   static inline int resets = 0;
   static inline int advances = 0;
   using input_type = std::string_view;
-  using state_type = json::SimpleReader::state_type;
+  using state_type = json::Reader<>::state_type;
 
   void reset(state_type& state, input_type input) {
     ++resets;
@@ -122,7 +118,7 @@ class CustomReader {
   }
 
  private:
-  json::SimpleReader reader_;
+  hosq::test::JsonTokens reader_;
 };
 
 static_assert(ReaderConcept<CustomReader>);
@@ -241,7 +237,6 @@ void check_mapping_duplicate() {
 }
 
 TEST(ErrorPath, DuplicateEscapedMappingKeys) {
-  check_mapping_duplicate<json::detail::DuplicateCheckingReader<json::SimpleReader>>();
   check_mapping_duplicate<json::Reader<json::ParseOption().check_duplication(true)>>();
 }
 
@@ -358,7 +353,6 @@ void check_legacy() {
 }
 
 TEST(ErrorPath, LegacyTuplesAndDecodeToPreserveNestedLocations) {
-  check_legacy<json::SimpleReader>();
   check_legacy<json::FastReader<>>();
 }
 
@@ -428,7 +422,6 @@ void check_pipelines() {
 }
 
 TEST(ErrorPath, ExistingEachAndCollectPipelinesKeepLocations) {
-  check_pipelines<json::SimpleReader>();
   check_pipelines<json::FastReader<>>();
 }
 
@@ -474,7 +467,6 @@ void check_unmatched() {
 }
 
 TEST(ErrorPath, UnknownAndDynamicMembersUseAccurateOrdinals) {
-  check_unmatched<json::SimpleReader>();
   check_unmatched<json::FastReader<>>();
 }
 
@@ -523,7 +515,6 @@ void check_array_boundaries() {
 }
 
 TEST(ErrorPath, MalformedNextArraySlotKeepsIndexAndOriginalReaderFailure) {
-  check_array_boundaries<json::SimpleReader>();
   check_array_boundaries<json::FastReader<>>();
 }
 
@@ -589,7 +580,6 @@ void check_matching_containers() {
 }
 
 TEST(ErrorPath, MatchingEachAndCollectKeepHardFailuresAndDiscardSoftPaths) {
-  check_matching_containers<json::SimpleReader>();
   check_matching_containers<json::FastReader<>>();
 }
 
@@ -617,7 +607,6 @@ void check_prefailed_reader() {
 }
 
 TEST(ErrorPath, PrefailedReaderPreservesMetadataAndPosition) {
-  check_prefailed_reader<json::SimpleReader>();
   check_prefailed_reader<json::FastReader<>>();
 }
 
@@ -706,7 +695,6 @@ void check_callback_and_cursor() {
 }
 
 TEST(ErrorPath, SourceCallbacksRunOnceAndReaderCursorIsUnchanged) {
-  check_callback_and_cursor<json::SimpleReader>();
   check_callback_and_cursor<json::FastReader<>>();
 }
 
@@ -730,7 +718,6 @@ void check_opt_out() {
 }
 
 TEST(ErrorPath, OptOutPreservesFailureAcrossPublicEntryPoints) {
-  check_opt_out<json::SimpleReader>();
   check_opt_out<json::FastReader<>>();
 }
 
@@ -775,7 +762,6 @@ void check_source_keys() {
 }
 
 TEST(ErrorPath, InputKeysDoNotDependOnSchemaOrKeyTransformations) {
-  check_source_keys<json::SimpleReader>();
   check_source_keys<json::FastReader<>>();
 }
 
@@ -786,7 +772,7 @@ TEST(ErrorPath, TupleFailureStopsBeforeLaterSibling) {
   } value;
 
   Observe::calls = 0;
-  const auto error = hosq::detail::decode_into<json::SimpleReader>(value, "[128,7]");
+  const auto error = hosq::detail::decode_into<json::Reader<>>(value, "[128,7]");
   EXPECT_EQ(error.code, EC::out_of_range);
   EXPECT_EQ(error.path, (ErrorPath{P::element(0)}));
   EXPECT_EQ(Observe::calls, 0);
@@ -825,7 +811,7 @@ TEST(ErrorPath, RootErrorsAndOldInitializersHaveEmptyPaths) {
   EXPECT_TRUE(positional.path.empty());
   EXPECT_TRUE(designated.path.empty());
   Value value;
-  EXPECT_TRUE(hosq::detail::decode_into<json::SimpleReader>(value, "[]").path.empty());
+  EXPECT_TRUE(hosq::detail::decode_into<json::Reader<>>(value, "[]").path.empty());
   EXPECT_TRUE(
       hosq::detail::parse_value<json::FastReader<>>(value, R"({"items":[]} false)").path.empty());
 }

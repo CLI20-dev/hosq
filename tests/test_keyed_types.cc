@@ -10,7 +10,6 @@
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -117,7 +116,7 @@ TEST(FieldPresence, RequiredDefaultedAndOptionalFields) {
     EXPECT_EQ(hosq::detail::parse_value<Reader>(duplicate, R"({"number":1,"n":2})").code,
               hosq::ErrorCode::duplicate_member);
   };
-  check.template operator()<hosq::json::SimpleReader>();
+  check.template operator()<hosq::json::Reader<>>();
   check.template operator()<hosq::json::Reader<>>();
 }
 
@@ -166,7 +165,7 @@ TEST(KeyedTypes, ArrayRowsTrackCanonicalAndAliasWritesIndependently) {
             .code,
         hosq::ErrorCode::duplicate_member);
   };
-  check.template operator()<hosq::json::SimpleReader>();
+  check.template operator()<hosq::json::Reader<>>();
   check.template operator()<hosq::json::Reader<>>();
 }
 
@@ -227,7 +226,6 @@ auto check_named_field_defaults() -> void {
 }
 
 TEST(KeyedTypes, NamedDefaultsStoreOnceAndOmitAbsent) {
-  check_named_field_defaults<hosq::json::SimpleReader>();
   check_named_field_defaults<hosq::json::FastReader<>>();
 }
 

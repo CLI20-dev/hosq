@@ -5,7 +5,7 @@
 
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
-#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -33,9 +33,9 @@ void unsupported_encoding() {
 template <class Field>
 void json_rejects_semantic_type() {
   Field value;
-  EXPECT_EQ(hosq::detail::parse_value<json::SimpleReader>(value, "null").code,
+  EXPECT_EQ(hosq::detail::parse_value<json::Reader<>>(value, "null").code,
             ErrorCode::unsupported_type);
-  EXPECT_EQ(hosq::detail::parse_value<json::SimpleReader>(value, "\"1970-01-01\"").code,
+  EXPECT_EQ(hosq::detail::parse_value<json::Reader<>>(value, "\"1970-01-01\"").code,
             ErrorCode::unsupported_type);
   unsupported_encoding<Field, json::CompactWriter<>>();
 }

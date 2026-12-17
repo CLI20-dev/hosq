@@ -5,7 +5,6 @@
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -91,7 +90,6 @@ void check_optional_presence() {
 }
 
 TEST(OptionalPresence, MissingStorageAndExplicitNullRemainDifferent) {
-  check_optional_presence<json::SimpleReader, json::CompactWriter<>>();
   check_optional_presence<json::FastReader<>, json::CompactWriter<>>();
   check_optional_presence<msgpack::Reader<>, msgpack::Writer<>>();
   check_optional_presence<bson::Reader<>, bson::Writer<>>();

@@ -11,7 +11,6 @@
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/cbor/reader.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -106,7 +105,7 @@ TEST(TypeContainers, NumericRecordRowsCommitOnlyCompleteArrays) {
     }
   };
   check.template operator()<json::Reader<>>();
-  check.template operator()<json::SimpleReader>();
+  check.template operator()<json::Reader<>>();
   hosq::Document<Rows> rows;
   rows.assign(text + "]");
   EXPECT_EQ(parse<json::FastReader<2>>(rows).code, EC::depth_limit_exceeded);
@@ -182,14 +181,14 @@ TEST(TypeContainers, DefiniteArrayHintsAreBoundedAndDoNotValidateElements) {
 
 TEST(TypeContainers, NestedArrayStrictShapeAndReset) {
   cursor_test::List<cursor_test::List<t::Int<int>>> value;
-  ASSERT_TRUE(read<json::SimpleReader>(value, "[[1,2],[],[3]]").is_ok());
+  ASSERT_TRUE(read<json::Reader<>>(value, "[[1,2],[],[3]]").is_ok());
   EXPECT_EQ(value.value(), (std::vector<std::vector<int>>{{1, 2}, {}, {3}}));
-  ASSERT_TRUE(read<json::SimpleReader>(value, "[]").is_ok());
+  ASSERT_TRUE(read<json::Reader<>>(value, "[]").is_ok());
   EXPECT_TRUE(value.value().empty());
   for (auto input : {"{}", "null", "1", "\"text\"", "[1]"})
-    EXPECT_EQ(read<json::SimpleReader>(value, input).code, EC::type_mismatch);
+    EXPECT_EQ(read<json::Reader<>>(value, input).code, EC::type_mismatch);
   t::Mapping<cursor_test::Text, t::Int<int>> map;
-  EXPECT_EQ(read<json::SimpleReader>(map, "[]").code, EC::type_mismatch);
+  EXPECT_EQ(read<json::Reader<>>(map, "[]").code, EC::type_mismatch);
 }
 
 TEST(TypeContainers, OptionalDistinguishesEmptyStringNullAndMissingStorage) {
@@ -198,14 +197,14 @@ TEST(TypeContainers, OptionalDistinguishesEmptyStringNullAndMissingStorage) {
   Error error;
   (void)write<msgpack::Writer<>>(value, &error);
   EXPECT_EQ(error.code, EC::invalid_object_state);
-  ASSERT_TRUE(read<json::SimpleReader>(value, R"("")").is_ok());
+  ASSERT_TRUE(read<json::Reader<>>(value, R"("")").is_ok());
   ASSERT_TRUE(value.value().has_value());
   EXPECT_TRUE(value.value()->empty());
   EXPECT_EQ(write<json::CompactWriter<>>(value), R"("")");
-  EXPECT_EQ(read<json::SimpleReader>(value, "null").code, EC::type_mismatch);
+  EXPECT_EQ(read<json::Reader<>>(value, "null").code, EC::type_mismatch);
 
   Elem<decode::optional<t::Null> | store::assign, encode::value> null;
-  ASSERT_TRUE(read<json::SimpleReader>(null, "null").is_ok());
+  ASSERT_TRUE(read<json::Reader<>>(null, "null").is_ok());
   EXPECT_TRUE(null.value().has_value());
   EXPECT_EQ(write<json::CompactWriter<>>(null), "null");
 }
@@ -274,7 +273,7 @@ TEST(TypeContainers, TomlInlineTablesKeepFormatLevelUniqueness) {
 
 TEST(TypeContainers, MappingDuplicatesAndPairedMutations) {
   t::Mapping<cursor_test::Text, t::Int<int>> value;
-  ASSERT_FALSE(read<json::SimpleReader>(value, R"({"x":1,"\u0078":2})"));
+  ASSERT_FALSE(read<json::Reader<>>(value, R"({"x":1,"\u0078":2})"));
   EXPECT_EQ(value.value().entries(), (std::vector<std::pair<std::string, int>>{{"x", 1}, {"x", 2}}));
   EXPECT_EQ(write<json::CompactWriter<>>(value), R"({"x":1,"x":2})");
   decltype(value) repeated;
@@ -332,7 +331,7 @@ TEST(TypeContainers, MappingKeysRetainMemberOrderDuringEncoding) {
 
 TEST(TypeContainers, EmptyInnerArrayKeepsItsPosition) {
   cursor_test::List<cursor_test::List<t::Int<int>>> matrix;
-  ASSERT_FALSE(read<json::SimpleReader>(matrix, "[[1,2],[],[3]]"));
+  ASSERT_FALSE(read<json::Reader<>>(matrix, "[[1,2],[],[3]]"));
   EXPECT_EQ(matrix.value(), (std::vector<std::vector<int>>{{1, 2}, {}, {3}}));
   EXPECT_EQ(write<json::CompactWriter<>>(matrix), "[[1,2],[],[3]]");
 }
@@ -418,25 +417,25 @@ TEST(TypeContainers, ValidationFailuresCannotBecomeDefaultValues) {
   using One =
       Elem<scan::scalar | decode::integer<int> | validate::match<1> | store::assign, encode::value>;
   cursor_test::List<One> array;
-  EXPECT_TRUE(read<json::SimpleReader>(array, "[1,1]").is_ok());
+  EXPECT_TRUE(read<json::Reader<>>(array, "[1,1]").is_ok());
   EXPECT_EQ(array.value(), (std::vector<int>{1, 1}));
-  EXPECT_EQ(read<json::SimpleReader>(array, "[1,2]").code, EC::invalid_choice);
+  EXPECT_EQ(read<json::Reader<>>(array, "[1,2]").code, EC::invalid_choice);
   t::Mapping<cursor_test::Text, One> map;
-  EXPECT_EQ(read<json::SimpleReader>(map, R"({"x":2})").code, EC::invalid_choice);
+  EXPECT_EQ(read<json::Reader<>>(map, R"({"x":2})").code, EC::invalid_choice);
 
   struct S {
     hosq::Optional<"x", One> x;
   };
 
   ObjectValue<S> object;
-  EXPECT_TRUE(read<json::SimpleReader>(object, "{}").is_ok());
-  EXPECT_EQ(read<json::SimpleReader>(object, R"({"x":2})").code, EC::invalid_choice);
+  EXPECT_TRUE(read<json::Reader<>>(object, "{}").is_ok());
+  EXPECT_EQ(read<json::Reader<>>(object, R"({"x":2})").code, EC::invalid_choice);
 }
 
 TEST(TypeContainers, MappingStorageSupportsValueEncoderAcrossFormats) {
   using Custom = Elem<decode::mapping<cursor_test::Text, t::Int64> | store::assign, encode::value>;
   Custom root;
-  ASSERT_TRUE(read<json::SimpleReader>(root, R"({"x":42,"y":43})").is_ok());
+  ASSERT_TRUE(read<json::Reader<>>(root, R"({"x":42,"y":43})").is_ok());
   Custom round;
   ASSERT_TRUE(read<msgpack::Reader<>>(round, write<msgpack::Writer<>>(root)).is_ok());
   EXPECT_EQ(write<json::CompactWriter<>>(round), R"({"x":42,"y":43})");

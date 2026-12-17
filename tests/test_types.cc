@@ -12,7 +12,6 @@
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -45,7 +44,6 @@ auto scalar_error(std::string_view source) -> Error {
 
 template <class Scalar>
 void check_json_category(std::string_view source, EC expected) {
-  EXPECT_EQ((scalar_error<Scalar, json::SimpleReader>(source)).code, expected) << source;
   EXPECT_EQ((scalar_error<Scalar, json::FastReader<>>(source)).code, expected) << source;
 }
 
@@ -103,11 +101,9 @@ TEST(ScalarTypes, LegacyNumberStillAcceptsIntegralNativeFloat) {
 
 TEST(ScalarTypes, StrictNumbersRejectMalformedJsonGrammar) {
   for (auto source : {"01", "-01", "+1", "00", "-"}) {
-    EXPECT_FALSE((scalar_error<types::Int<>, json::SimpleReader>(source)).is_ok());
     EXPECT_FALSE((scalar_error<types::Int<>, json::FastReader<>>(source)).is_ok());
   }
   for (auto source : {"01.5", "1.e2", "-.5", "1.", ".5", "1e", "1e+"}) {
-    EXPECT_FALSE((scalar_error<types::Float<>, json::SimpleReader>(source)).is_ok());
     EXPECT_FALSE((scalar_error<types::Float<>, json::FastReader<>>(source)).is_ok());
   }
 }
@@ -151,7 +147,7 @@ TEST(ScalarTypes, FloatNarrowingRequiresExactRepresentation) {
   check_json_category<types::Float<float>>("1e100", EC::out_of_range);
   check_json_category<types::Float<float>>("1e-100", EC::out_of_range);
   types::Float<float> negative_zero;
-  ASSERT_TRUE(hosq::detail::decode_into<json::SimpleReader>(negative_zero, "-0.0").is_ok());
+  ASSERT_TRUE(hosq::detail::decode_into<json::Reader<>>(negative_zero, "-0.0").is_ok());
   EXPECT_TRUE(std::signbit(negative_zero.value()));
   auto double_point_one = scalar_octets({0xcb, 0x3f, 0xb9, 0x99, 0x99, 0x99, 0x99, 0x99, 0x9a});
   EXPECT_EQ((scalar_error<types::Float<float>, msgpack::Reader<>>(double_point_one)).code,
@@ -207,7 +203,6 @@ TEST(ScalarTypes, Float32JsonRoundTripRetainsItsExactValue) {
       EXPECT_EQ(result.value(), expected);
       EXPECT_EQ(std::signbit(result.value()), std::signbit(expected));
     };
-    check.template operator()<json::SimpleReader>();
     check.template operator()<json::FastReader<>>();
   }
 }
@@ -256,7 +251,6 @@ TEST(ScalarTypes, TextUnescapesUnicodeSurrogatesAndEmbeddedNul) {
     ASSERT_FALSE(parse<Reader>(again));
     EXPECT_EQ(again->value(), expected);
   };
-  check.template operator()<json::SimpleReader>();
   check.template operator()<json::FastReader<>>();
 }
 
@@ -264,7 +258,7 @@ TEST(ScalarTypes, TextDoesNotUnescapeTwice) {
   for (auto source : {R"("\\n")", R"("\\u0061")", R"("\\\"")"}) {
     Document<types::String> value;
     value.assign(source);
-    ASSERT_FALSE(parse<json::SimpleReader>(value));
+    ASSERT_FALSE(parse<json::Reader<>>(value));
     std::string output;
     ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(*value, output));
     EXPECT_EQ(output, source);
@@ -273,11 +267,9 @@ TEST(ScalarTypes, TextDoesNotUnescapeTwice) {
 
 TEST(ScalarTypes, TextRejectsBrokenSurrogatesAndInvalidUtf8) {
   for (auto source : {R"("\uD800")", R"("\uDC00")", R"("\uD800\u0041")", R"("\uD800\uD800")"}) {
-    EXPECT_FALSE((scalar_error<types::String, json::SimpleReader>(source)).is_ok());
     EXPECT_FALSE((scalar_error<types::String, json::FastReader<>>(source)).is_ok());
   }
   auto invalid = std::string("\"") + scalar_octets({0xc0, 0xaf}) + '"';
-  EXPECT_FALSE((scalar_error<types::String, json::SimpleReader>(invalid)).is_ok());
   EXPECT_FALSE((scalar_error<types::String, json::FastReader<>>(invalid)).is_ok());
 }
 
@@ -286,7 +278,7 @@ TEST(ScalarTypes, DocumentKeepsTextAfterInputHasGoneAway) {
   {
     std::string source = R"("owned\ntext")";
     value.assign(source);
-    ASSERT_FALSE(parse<json::SimpleReader>(value));
+    ASSERT_FALSE(parse<json::Reader<>>(value));
     source.assign(source.size(), 'x');
   }
   EXPECT_EQ(value->value(), "owned\ntext");
@@ -343,7 +335,7 @@ TEST(ScalarTypes, SameSchemaRoundTripsAllFourFormats) {
   *value.real = 1.5;
   *value.text = std::string_view("日本語\n\\\"\0z", 14);
   *value.flag = true;
-  typed_scalar_roundtrip<json::CompactWriter<>, json::SimpleReader>(value);
+  typed_scalar_roundtrip<json::CompactWriter<>, json::Reader<>>(value);
   typed_scalar_roundtrip<msgpack::Writer<>, msgpack::Reader<>>(value);
   typed_scalar_roundtrip<bson::Writer<>, bson::Reader<>>(value);
   typed_scalar_roundtrip<toml::Writer<>, toml::Reader<>>(value);
@@ -354,7 +346,7 @@ TEST(ScalarTypes, JsonTextCanTravelThroughEveryOtherFormat) {
       R"({"integer":42,"real":2.5,"text":"a\n\uD83D\uDE00\\u0061","flag":false})";
   Document<TypedScalarRecord> doc;
   doc.assign(json_input);
-  ASSERT_FALSE(parse<json::SimpleReader>(doc));
+  ASSERT_FALSE(parse<json::Reader<>>(doc));
   const auto& value = *doc;
   EXPECT_EQ(*value.text, "a\n😀\\u0061");
   typed_scalar_roundtrip<msgpack::Writer<>, msgpack::Reader<>>(value);

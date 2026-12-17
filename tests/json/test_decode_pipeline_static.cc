@@ -4,7 +4,6 @@
 
 #include "hosq/detail/pipeline_analysis.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 
 namespace {
 
@@ -78,7 +77,6 @@ struct StaticChecks {
   static_assert(!StepCallable<ObjectCollectStep, ArrayView, ProbeContext<Reader, void>&>);
 };
 
-[[maybe_unused]] inline constexpr StaticChecks<json::SimpleReader> simple_reader_checks{};
 [[maybe_unused]] inline constexpr StaticChecks<json::FastReader<>> fast_reader_checks{};
 
 }  // namespace
