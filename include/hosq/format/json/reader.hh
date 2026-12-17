@@ -3892,9 +3892,11 @@ struct RecordCursor {
   std::uint32_t last;
 };
 
-template <class Reader, bool Bounded = false, bool CheckDuplication = false, bool Fixed = false>
-struct DirectJsonDomParser {
-  static constexpr bool CheckUtf8 = ::hosq::detail::checks_utf8<Reader>;
+// Depth is a runtime limit here. Padding and frame storage have already
+// been resolved into Bounded and Fixed. Whitespace selection belongs to
+// the entry points, so Auto shares both loops with Compact and Pretty.
+template <bool Jit, bool CheckUtf8, bool Bounded, bool CheckDuplication, bool Fixed>
+struct DirectJsonDomParserImpl {
 #if defined(__SSE2__) && defined(__x86_64__)
   static auto load_unaligned_16(const char* p) noexcept -> __m128i {
     __m128i value{};
@@ -4490,7 +4492,7 @@ struct DirectJsonDomParser {
     const auto slow_real = [&]() -> bool {
       double d{};
       const char* parsed_end = nullptr;
-      if (Reader::try_read_binary64(wire, end, d, parsed_end)) {
+      if (json::FastReader<>::try_read_binary64(wire, end, d, parsed_end)) {
         value = Node{.kind = DomKind::Double, .next_sibling = next};
         value.set_bits(std::bit_cast<std::uint64_t>(d));
         wire = base + (parsed_end - base);
@@ -5006,7 +5008,7 @@ struct DirectJsonDomParser {
       }
       if (seen != (1U << size) - 1) return rows;
 #if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
-      if (Reader::options.jit && native_row.worthwhile(rows, native_start, cursor, end)) {
+      if (Jit && native_row.worthwhile(rows, native_start, cursor, end)) {
         native_ready = native_row.prepare(jit_budget, members, size, RecordMember::hint, true);
       }
       if (native_ready && end - cursor >= native_tail &&
@@ -5236,7 +5238,7 @@ struct DirectJsonDomParser {
 
     std::memcpy(tail.saved.data(), tail.ptr, tail.saved.size());
     std::memset(tail.ptr, 0, tail.saved.size());
-    DirectJsonDomParser<Reader, false, CheckDuplication> prefix{
+    DirectJsonDomParserImpl<Jit, CheckUtf8, false, CheckDuplication, false> prefix{
         .data = data, .base = base, .end = tail.ptr, .max_depth = max_depth};
 #if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
     prefix.jit_budget = jit_budget;
@@ -5255,7 +5257,7 @@ struct DirectJsonDomParser {
                       : width <= kOrderedMembers ? read_ordered_records(rc)
                                                  : 0u;
 #if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
-    if (Reader::options.jit && end - rc.cur >= 2 && rc.cur[0] == ',' && rc.cur[1] == '{' &&
+    if (Jit && end - rc.cur >= 2 && rc.cur[0] == ',' && rc.cur[1] == '{' &&
         ::hosq::json::detail::DomKeyJit::worthwhile(rc.cur, static_cast<std::size_t>(end - rc.cur)))
       return rows + read_changing_records(rc);
 #endif
@@ -5331,7 +5333,7 @@ struct DirectJsonDomParser {
       for (unsigned i = 0; i < size; ++i) {
         const std::uint32_t v_idx = nodes[k_idx].next_sibling;
 #if defined(HOSQ_JSON_DOM_NATIVE_KEYS) && defined(__aarch64__)
-        if (Reader::options.jit && !array_selected && members[i].kind == DomKind::Array &&
+        if (Jit && !array_selected && members[i].kind == DomKind::Array &&
             members[i].elem_kind == DomKind::String && nodes[v_idx].count >= 8 &&
             end - cursor >= 65536 && jit_budget.attempts && cursor[0] == ',' && cursor[1] == '{') {
           array_kernel.prepare(jit_budget, nodes[v_idx + 1].count, nodes[v_idx].count);
@@ -5368,8 +5370,7 @@ struct DirectJsonDomParser {
             capacity = slab.capacity;
           }
 #if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
-          if (Reader::options.jit && native_row.worthwhile(rows, native_start, cursor, end))
-              [[unlikely]] {
+          if (Jit && native_row.worthwhile(rows, native_start, cursor, end)) [[unlikely]] {
             native_ready = native_row.prepare_ordered(
                 jit_budget, members.data(), size, RecordMember::hint, nodes + last, base, cursor);
           }
@@ -6031,6 +6032,7 @@ struct DirectJsonDomParser {
 #endif
   // The opening delimiter is already consumed. Both storage modes parse
   // the writable bytes in place. The bounded loop needs no padding.
+  template <json::WhitespaceMode Mode>
   auto parse_in_place(bool object) -> bool {
     if constexpr (Bounded) {
       // Keep the root closer as a readable last byte, including on
@@ -6042,7 +6044,7 @@ struct DirectJsonDomParser {
 #if defined(__ARM_NEON) && defined(__AARCH64EL__) &&  \
     defined(__cpp_lib_string_resize_and_overwrite) && \
     __cpp_lib_string_resize_and_overwrite >= 202110L
-    if constexpr (Reader::whitespace_mode == ::hosq::json::WhitespaceMode::Auto) {
+    if constexpr (Mode == ::hosq::json::WhitespaceMode::Auto) {
       // Already resident input needs no copy pass or heap bitmap. Padded
       // documents above the full-index cutoff use the direct string scanner.
       const auto n = static_cast<std::size_t>(end - base);
@@ -6080,7 +6082,7 @@ struct DirectJsonDomParser {
     }
 #endif
     char* cur = base;
-    const bool ok = run(cur, object, string_index);
+    const bool ok = run<Mode>(cur, object, string_index);
     return finish_parse(ok, cur);
   }
 
@@ -6095,6 +6097,7 @@ struct DirectJsonDomParser {
     return true;
   }
 
+  template <json::WhitespaceMode Mode = json::WhitespaceMode::Auto>
   auto run(char*& cur_io, bool root_is_object, const std::uint64_t* string_index = nullptr) -> bool {
 #if (defined(__ARM_NEON) && defined(__AARCH64EL__)) || (defined(__SSE2__) && defined(__x86_64__))
     // Avoid a 64-byte sample for small objects where the probe costs more
@@ -6114,18 +6117,18 @@ struct DirectJsonDomParser {
     using ::hosq::json::WhitespaceMode;
 #if defined(__aarch64__) && defined(__AARCH64EL__)
     // Keep the indexed small-object path independent of the unindexed loop.
-    if constexpr (!Bounded && Reader::whitespace_mode != WhitespaceMode::Pretty) {
-      if (string_index && (Reader::whitespace_mode != WhitespaceMode::Auto ||
-                           !::hosq::json::detail::looks_pretty(cur_io, end)))
+    if constexpr (!Bounded && Mode != WhitespaceMode::Pretty) {
+      if (string_index &&
+          (Mode != WhitespaceMode::Auto || !::hosq::json::detail::looks_pretty(cur_io, end)))
         return run_impl<false, true>(cur_io, root_is_object, string_index);
     }
 #endif
-    if constexpr (Reader::whitespace_mode == WhitespaceMode::Auto) {
+    if constexpr (Mode == WhitespaceMode::Auto) {
       if (::hosq::json::detail::looks_pretty(cur_io, end))
         return run_impl<true>(cur_io, root_is_object, string_index);
       return run_impl<false>(cur_io, root_is_object, string_index);
     } else {
-      constexpr bool pretty = Reader::whitespace_mode == WhitespaceMode::Pretty;
+      constexpr bool pretty = Mode == WhitespaceMode::Pretty;
       return run_impl<pretty>(cur_io, root_is_object, string_index);
     }
   }
@@ -6163,8 +6166,7 @@ struct DirectJsonDomParser {
     // Keep the page lifetime and cleanup out of the inner parse loop.
 #if defined(HOSQ_JSON_DOM_NATIVE_KEYS) && \
     (defined(__aarch64__) || (defined(__x86_64__) && HOSQ_X86_AVX2_AVAILABLE))
-    constexpr bool enabled =
-        Scan == StringScan::ValidatedIndex && Reader::options.jit && !CheckDuplication;
+    constexpr bool enabled = Scan == StringScan::ValidatedIndex && Jit && !CheckDuplication;
 
     struct Empty {};
 
@@ -6509,7 +6511,7 @@ struct DirectJsonDomParser {
     auto parse_real_slow = [&](const char* start) HOSQ_ALWAYS_INLINE_ATTR -> bool {
       double d{};
       const char* parsed_end = nullptr;
-      if (Reader::try_read_binary64(start, arena_end, d, parsed_end)) [[likely]] {
+      if (json::FastReader<>::try_read_binary64(start, arena_end, d, parsed_end)) [[likely]] {
         cur = arena_base + (parsed_end - arena_base);
         push_leaf(DomKind::Double, 0, 0, std::bit_cast<std::uint64_t>(d));
         return true;
@@ -7125,6 +7127,19 @@ struct DirectJsonDomParser {
   }
 };
 
+template <class Reader>
+inline constexpr bool use_dom_jit =
+#if defined(HOSQ_JSON_DOM_NATIVE_KEYS)
+    Reader::options.jit;
+#else
+    false;
+#endif
+
+template <class Reader, bool Bounded = false, bool CheckDuplication = false, bool Fixed = false>
+using DirectJsonDomParser =
+    DirectJsonDomParserImpl<use_dom_jit<Reader>, ::hosq::detail::checks_utf8<Reader>, Bounded,
+                            CheckDuplication, Fixed>;
+
 }  // namespace json_dom_detail
 
 template <std::size_t MaxDepth, hosq::json::InputPadding Padding, hosq::json::WhitespaceMode Mode,
@@ -7185,7 +7200,7 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
                       .base = base,
                       .end = base + wire.size(),
                       .max_depth = std::min<std::size_t>(128, MaxDepth)};
-        return parser.parse_in_place(root.front() == '{');
+        return parser.template parse_in_place<Mode>(root.front() == '{');
       };
       if constexpr (Prepared) {
         if (parse_wire.template operator()<false>(wire.data())) return true;
@@ -7310,7 +7325,7 @@ auto DecodeDom<hosq::json::FastReader<MaxDepth, Padding, Mode, StorageMode, Jit,
   char* p = base;
   json_dom_detail::DirectJsonDomParser<Reader, false, CheckDuplication> parser{
       .data = &data, .base = base, .end = base + remaining, .max_depth = eff_max_depth};
-  if (!parser.run(p, tok.type == TokenType::ObjectBegin)) return fallback();
+  if (!parser.template run<Mode>(p, tok.type == TokenType::ObjectBegin)) return fallback();
   data.all_reachable = true;
   data.nodes.set_size_unchecked(parser.node_count);
   data.nodes[0].next_sibling = ::hosq::detail::kDomNullIdx;
@@ -10132,7 +10147,7 @@ auto EntryInput<json::FastReader<Depth, Padding, Mode, StorageMode, Jit, CheckUt
       .base = base,
       .end = base + remaining,
       .max_depth = std::min<std::size_t>(128, Depth)};
-  if (parser.parse_in_place(root_is_obj)) return true;
+  if (parser.template parse_in_place<Mode>(root_is_obj)) return true;
   data = {};
   return false;
 }

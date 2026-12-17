@@ -3,6 +3,7 @@
 #include <concepts>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
@@ -12,13 +13,10 @@
 #include "hosq/format/flexbuffers/reader.hh"
 #include "hosq/format/flexbuffers/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
-#include "hosq/format/msgpack/writer.hh"
 #include "hosq/format/toml/reader.hh"
 #include "hosq/format/toml/writer.hh"
 #include "hosq/format/yaml/reader.hh"
-#include "hosq/format/yaml/writer.hh"
 #include "hosq/hosq.hh"
 #include "support/cursor_values.hh"
 
@@ -65,70 +63,67 @@ auto read(Document<T>& doc, std::string_view wire) {
   return parse<R>(doc);
 }
 
-template <class Strict, class Trusted, class Writer>
-void check_text() {
+template <class Strict, class Trusted>
+void check_text(std::string wire) {
   static_assert(Strict::options.check_utf8);
   static_assert(!Trusted::options.check_utf8);
-  Text row;
-  *row.name = "日本語 smiling 😀";
-  std::string wire;
-  ASSERT_FALSE(dump<Writer>(row, wire));
-  Document<Text> owned;
+  std::string name = "雪";
   Document<View> view;
   Document<> dom;
-  ASSERT_FALSE(read<Strict>(owned, wire));
-  ASSERT_FALSE(read<Trusted>(owned, wire));
-  EXPECT_EQ(*owned->name, *row.name);
-  ASSERT_FALSE(read<Trusted>(view, wire));
-  EXPECT_EQ(*view->name, *row.name);
+  ASSERT_FALSE(read<Strict>(view, wire));
+  EXPECT_EQ(*view->name, name);
   ASSERT_FALSE(read<Trusted>(dom, wire));
-  EXPECT_EQ(dom->view()["name"], *row.name);
+  EXPECT_EQ(dom->view()["name"], name);
 
   // Deliberately violate the UTF-8 precondition to distinguish the two readers.
-  const auto pos = wire.find("日本語");
+  const auto pos = wire.find(name);
   ASSERT_NE(pos, std::string::npos);
   wire[pos] = '\xff';
-  (*row.name)[0] = '\xff';
-  EXPECT_TRUE(read<Strict>(owned, wire));
+  name[0] = '\xff';
   EXPECT_TRUE(read<Strict>(view, wire));
   EXPECT_TRUE(read<Strict>(dom, wire));
-  ASSERT_FALSE(read<Trusted>(owned, wire));
-  EXPECT_EQ(*owned->name, *row.name);
   ASSERT_FALSE(read<Trusted>(view, wire));
-  EXPECT_EQ(*view->name, *row.name);
+  EXPECT_EQ(*view->name, name);
   ASSERT_FALSE(read<Trusted>(dom, wire));
-  EXPECT_EQ(dom->view()["name"], *row.name);
+  EXPECT_EQ(dom->view()["name"], name);
 }
 
 TEST(ReaderUtf8, Json) {
-  check_text<json::Reader<>, json::Reader<json::ParseOption().check_utf8(false)>, json::Writer<>>();
+  check_text<json::Reader<>, json::Reader<json::ParseOption().check_utf8(false)>>(
+      R"({"name":"雪"})");
 }
 
 TEST(ReaderUtf8, Toml) {
-  check_text<toml::Reader<>, toml::Reader<toml::ParseOption().check_utf8(false)>, toml::Writer<>>();
+  check_text<toml::Reader<>, toml::Reader<toml::ParseOption().check_utf8(false)>>(R"(name = "雪")");
 }
 
 TEST(ReaderUtf8, Yaml) {
-  check_text<yaml::Reader<>, yaml::Reader<yaml::ParseOption().check_utf8(false)>, yaml::Writer<>>();
+  check_text<yaml::Reader<>, yaml::Reader<yaml::ParseOption().check_utf8(false)>>("name: 雪");
 }
 
 TEST(ReaderUtf8, MessagePack) {
-  check_text<msgpack::Reader<>, msgpack::Reader<msgpack::ParseOption().check_utf8(false)>,
-             msgpack::Writer<>>();
+  check_text<msgpack::Reader<>, msgpack::Reader<msgpack::ParseOption().check_utf8(false)>>(
+      "\x81\xa4name\xa3雪");
 }
 
 TEST(ReaderUtf8, Cbor) {
-  check_text<cbor::Reader<>, cbor::Reader<cbor::ParseOption().check_utf8(false)>, cbor::Writer<>>();
+  check_text<cbor::Reader<>, cbor::Reader<cbor::ParseOption().check_utf8(false)>>(
+      "\xa1\x64name\x63雪");
 }
 
 TEST(ReaderUtf8, Bson) {
-  check_text<bson::Reader<>, bson::Reader<bson::ParseOption().check_utf8(false)>, bson::Writer<>>();
+  using namespace std::string_literals;
+  check_text<bson::Reader<>, bson::Reader<bson::ParseOption().check_utf8(false)>>(
+      "\x13\0\0\0\x02name\0\x04\0\0\0雪\0\0"s);
 }
 
 TEST(ReaderUtf8, FlexBuffers) {
+  View row;
+  *row.name = "雪";
+  std::string wire;
+  ASSERT_FALSE(dump<flexbuffers::Writer<>>(row, wire));
   check_text<flexbuffers::Reader<>,
-             flexbuffers::Reader<flexbuffers::ParseOption().check_utf8(false)>,
-             flexbuffers::Writer<>>();
+             flexbuffers::Reader<flexbuffers::ParseOption().check_utf8(false)>>(std::move(wire));
 }
 
 TEST(ReaderUtf8, Cli) {

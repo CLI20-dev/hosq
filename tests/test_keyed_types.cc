@@ -10,7 +10,6 @@
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -90,7 +89,7 @@ auto encode(const E& value) -> std::string {
 }
 
 TEST(FieldPresence, RequiredDefaultedAndOptionalFields) {
-  using Writer = hosq::json::CompactWriter<>;
+  using Writer = hosq::json::Writer<>;
   auto check = []<class Reader>() -> auto {
     struct Defaults {
       DefaultName name{"guest"};
@@ -117,7 +116,7 @@ TEST(FieldPresence, RequiredDefaultedAndOptionalFields) {
     EXPECT_EQ(hosq::detail::parse_value<Reader>(duplicate, R"({"number":1,"n":2})").code,
               hosq::ErrorCode::duplicate_member);
   };
-  check.template operator()<hosq::json::SimpleReader>();
+  check.template operator()<hosq::json::Reader<>>();
   check.template operator()<hosq::json::Reader<>>();
 }
 
@@ -133,7 +132,7 @@ TEST(KeyedTypes, NestedSchemaCrossesJsonMessagePackAndBson) {
   const auto bson = encode<hosq::bson::Writer<>>(from_msgpack);
   ObjectValue<User> from_bson;
   ASSERT_TRUE(hosq::detail::parse_value<hosq::bson::Reader<>>(from_bson, bson).is_ok());
-  EXPECT_EQ(encode<hosq::json::CompactWriter<>>(from_bson),
+  EXPECT_EQ(encode<hosq::json::Writer<>>(from_bson),
             R"({"id":42,"ids":[1,2],"address":{"city":"a\nb"},"scores":{"n":-7}})");
 }
 
@@ -145,7 +144,7 @@ TEST(KeyedTypes, EmptyKeyIsNamedAndRootArrayUsesValueTypes) {
   cursor_test::List<ObjectValue<Schema>> root;
   ASSERT_TRUE(
       hosq::detail::parse_value<hosq::json::FastReader<>>(root, R"([{"":7},{"":9}])").is_ok());
-  EXPECT_EQ(encode<hosq::json::CompactWriter<>>(root), R"([{"":7},{"":9}])");
+  EXPECT_EQ(encode<hosq::json::Writer<>>(root), R"([{"":7},{"":9}])");
   t::Uint64 scalar;
   ASSERT_TRUE(hosq::detail::parse_value<hosq::json::FastReader<>>(scalar, "42").is_ok());
   EXPECT_EQ(scalar.value(), 42U);
@@ -166,13 +165,13 @@ TEST(KeyedTypes, ArrayRowsTrackCanonicalAndAliasWritesIndependently) {
             .code,
         hosq::ErrorCode::duplicate_member);
   };
-  check.template operator()<hosq::json::SimpleReader>();
+  check.template operator()<hosq::json::Reader<>>();
   check.template operator()<hosq::json::Reader<>>();
 }
 
 TEST(KeyedTypes, StringSchemaAtRootAndInArray) {
   using R = hosq::json::Reader<>;
-  using W = hosq::json::CompactWriter<>;
+  using W = hosq::json::Writer<>;
   cursor_test::Text root;
   ASSERT_FALSE(hosq::detail::parse_value<R>(root, R"("a\nb")"));
   EXPECT_EQ(*root, "a\nb");
@@ -184,7 +183,7 @@ TEST(KeyedTypes, StringSchemaAtRootAndInArray) {
 
 TEST(KeyedTypes, FieldPreservesTheArrayValueCodec) {
   using R = hosq::json::Reader<>;
-  using W = hosq::json::CompactWriter<>;
+  using W = hosq::json::Writer<>;
 
   struct Row {
     hosq::Field<"items", cursor_test::List<cursor_test::Text>> items;
@@ -207,7 +206,7 @@ auto check_named_field_defaults() -> void {
     Nickname nickname;
   } patch;
 
-  using W = hosq::json::CompactWriter<>;
+  using W = hosq::json::Writer<>;
   hosq::detail::Decoder<Reader> decoder;
   EXPECT_EQ(encode<W>(patch), R"({"id":0,"ok":false,"clear":null})");
   ASSERT_TRUE(
@@ -227,7 +226,6 @@ auto check_named_field_defaults() -> void {
 }
 
 TEST(KeyedTypes, NamedDefaultsStoreOnceAndOmitAbsent) {
-  check_named_field_defaults<hosq::json::SimpleReader>();
   check_named_field_defaults<hosq::json::FastReader<>>();
 }
 
@@ -258,7 +256,7 @@ TEST(KeyedTypes, NamedContainersAndOptionalKeepValueEncoders) {
     hosq::Optional<"n", NumberText> number;
   } patch;
 
-  using W = hosq::json::CompactWriter<>;
+  using W = hosq::json::Writer<>;
   EXPECT_EQ(encode<W>(patch), R"({"ids":[],"scores":{}})");
   ASSERT_TRUE(hosq::detail::parse_value<hosq::json::FastReader<>>(
                   patch, R"({"ids":[1],"scores":{"a":2},"n":3})")
@@ -289,7 +287,7 @@ TEST(KeyedTypes, EntryKeepsCustomPipeline) {
                   schema, std::string("\x81\xa1n\xcb\x40\x45\0\0\0\0\0\0", 12))
                   .is_ok());
   EXPECT_EQ(*schema.n, 42);
-  EXPECT_EQ(encode<hosq::json::CompactWriter<>>(schema), R"({"n":42})");
+  EXPECT_EQ(encode<hosq::json::Writer<>>(schema), R"({"n":42})");
   EXPECT_EQ(hosq::detail::parse_value<hosq::json::FastReader<>>(schema, R"({"n":1,"n":2})").code,
             hosq::ErrorCode::duplicate_member);
 }
@@ -305,7 +303,7 @@ TEST(FieldPresence, OptionalPolicyLeavesNullAcceptanceToValueCodec) {
   ASSERT_TRUE(hosq::detail::parse_value<hosq::json::FastReader<>>(value, "{}").is_ok());
   EXPECT_FALSE(value.nil.has_value());
   ASSERT_TRUE(hosq::detail::parse_value<hosq::json::FastReader<>>(value, R"({"nil":null})").is_ok());
-  EXPECT_EQ(encode<hosq::json::CompactWriter<>>(value), R"({"nil":null})");
+  EXPECT_EQ(encode<hosq::json::Writer<>>(value), R"({"nil":null})");
 }
 
 TEST(FieldPresence, OmissionComposesWithCustomValueEncoder) {
@@ -318,7 +316,7 @@ TEST(FieldPresence, OmissionComposesWithCustomValueEncoder) {
     hosq::Optional<"note", cursor_test::Text> note;
   } patch;
 
-  using W = hosq::json::CompactWriter<>;
+  using W = hosq::json::Writer<>;
   ASSERT_TRUE(
       hosq::detail::parse_value<hosq::json::FastReader<>>(patch, R"({"note":"","id":7})").is_ok());
   EXPECT_EQ(encode<W>(patch), R"({"id":7,"note":""})");
@@ -352,7 +350,7 @@ TEST(FieldPresence, EntryDoesNotOmitNonOptionalCustomStorage) {
   };
 
   Schema value;
-  EXPECT_EQ(encode<hosq::json::CompactWriter<>>(value), R"({"custom":42})");
+  EXPECT_EQ(encode<hosq::json::Writer<>>(value), R"({"custom":42})");
 }
 
 }  // namespace

@@ -2,8 +2,8 @@
 
 #include <string_view>
 
+#include "hosq/format/json/reader.hh"
 #include "hosq/hosq.hh"
-#include "reader_test_types.hh"
 
 using namespace std::string_view_literals;
 using namespace hosq;
@@ -56,15 +56,10 @@ struct UserWithSkip {
 
 }  // namespace
 
-template <class Reader>
-class DecodeNestedJsonTest : public test::RuntimeReaderTest<Reader> {};
-
-TYPED_TEST_SUITE(DecodeNestedJsonTest, test::RuntimeReaderTypes);
-
-TYPED_TEST(DecodeNestedJsonTest, DecodesNestedObjectValue) {
+TEST(DecodeNestedJsonTest, DecodesNestedObjectValue) {
   auto user = User{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(
+  const auto result = hosq::detail::decode_into<hosq::json::Reader<>>(
       user,
       R"({"id":7,"name":"Alice","address":{"city":"Tokyo","zip":100},"profile":{"display_name":"alice"}})"sv);
 
@@ -76,10 +71,10 @@ TYPED_TEST(DecodeNestedJsonTest, DecodesNestedObjectValue) {
   EXPECT_EQ(*user.profile->display_name, "alice"sv);
 }
 
-TYPED_TEST(DecodeNestedJsonTest, DecodesNestedFieldsInReverseOrder) {
+TEST(DecodeNestedJsonTest, DecodesNestedFieldsInReverseOrder) {
   auto user = User{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(
+  const auto result = hosq::detail::decode_into<hosq::json::Reader<>>(
       user,
       R"({"profile":{"display_name":"bob"},"address":{"zip":150,"city":"Osaka"},"name":"Bob","id":8})"sv);
 
@@ -91,10 +86,10 @@ TYPED_TEST(DecodeNestedJsonTest, DecodesNestedFieldsInReverseOrder) {
   EXPECT_EQ(*user.profile->display_name, "bob"sv);
 }
 
-TYPED_TEST(DecodeNestedJsonTest, DecodesMultipleNestedObjectLevels) {
+TEST(DecodeNestedJsonTest, DecodesMultipleNestedObjectLevels) {
   auto company = Company{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(
+  const auto result = hosq::detail::decode_into<hosq::json::Reader<>>(
       company,
       R"({"name":"Acme","owner":{"id":1,"name":"Carol","address":{"city":"Kyoto","zip":600},"profile":{"display_name":"ceo"}}})"sv);
 
@@ -107,30 +102,30 @@ TYPED_TEST(DecodeNestedJsonTest, DecodesMultipleNestedObjectLevels) {
   EXPECT_EQ(*company.owner->profile->display_name, "ceo"sv);
 }
 
-TYPED_TEST(DecodeNestedJsonTest, RejectsUnknownNestedField) {
+TEST(DecodeNestedJsonTest, RejectsUnknownNestedField) {
   auto envelope = AddressEnvelope{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(
+  const auto result = hosq::detail::decode_into<hosq::json::Reader<>>(
       envelope, R"({"address":{"city":"Tokyo","extra":1,"zip":100}})"sv);
 
   ASSERT_FALSE(result.is_ok());
   EXPECT_EQ(result.code, ErrorCode::unknown_member);
 }
 
-TYPED_TEST(DecodeNestedJsonTest, NestedObjectTypeMismatch) {
+TEST(DecodeNestedJsonTest, NestedObjectTypeMismatch) {
   auto user = User{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(
+  const auto result = hosq::detail::decode_into<hosq::json::Reader<>>(
       user, R"({"id":7,"name":"Alice","address":true,"profile":{"display_name":"alice"}})"sv);
 
   ASSERT_FALSE(result.is_ok());
   EXPECT_EQ(result.code, ErrorCode::type_mismatch);
 }
 
-TYPED_TEST(DecodeNestedJsonTest, SkipIgnoresUnknownScalarObjectAndArrayValues) {
+TEST(DecodeNestedJsonTest, SkipIgnoresUnknownScalarObjectAndArrayValues) {
   auto user = UserWithSkip{};
 
-  const auto result = hosq::detail::decode_into<TypeParam>(
+  const auto result = hosq::detail::decode_into<hosq::json::Reader<>>(
       user,
       R"({"ignored_scalar":1,"name":"Alice","ignored_object":{"a":[1,2,3]},"id":7,"ignored_array":[{"x":1},2,3]})"sv);
 

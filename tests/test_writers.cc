@@ -16,7 +16,7 @@
 
 #include "hosq/format/bson/reader.hh"
 #include "hosq/format/bson/writer.hh"
-#include "hosq/format/json/simple_reader.hh"
+#include "hosq/format/json/reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -27,32 +27,32 @@
 
 namespace {
 
-struct CountingJsonWriter : hosq::json::CompactWriter<> {
-  using CompactWriter::CompactWriter;
+struct CountingJsonWriter : hosq::json::Writer<> {
+  using Writer::Writer;
   std::size_t scalar_writes = 0;
 
   // This test exercises dispatch to a deliberately hidden base method.
   // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
   auto write(const hosq::WriteRequest& request) -> buffer_type {
     if (request.type == hosq::TokenType::Scalar) ++scalar_writes;
-    return CompactWriter::write(request);
+    return Writer::write(request);
   }
 };
 
 }  // namespace
 
 template <>
-struct hosq::WriterTraits<CountingJsonWriter> : hosq::WriterTraits<hosq::json::CompactWriter<>> {};
+struct hosq::WriterTraits<CountingJsonWriter> : hosq::WriterTraits<hosq::json::Writer<>> {};
 
 namespace hosq::ext {
 
 template <>
-struct EncodePipeline<json::CompactWriter<73>, std::remove_cv_t<decltype(encode::value)>>
-    : EncodePipeline<json::CompactWriter<72>, std::remove_cv_t<decltype(encode::value)>> {
-  using EncodePipeline<json::CompactWriter<72>, std::remove_cv_t<decltype(encode::value)>>::encode;
+struct EncodePipeline<json::Writer<73>, std::remove_cv_t<decltype(encode::value)>>
+    : EncodePipeline<json::Writer<72>, std::remove_cv_t<decltype(encode::value)>> {
+  using EncodePipeline<json::Writer<72>, std::remove_cv_t<decltype(encode::value)>>::encode;
 
-  static auto encode(const double& value, json::CompactWriter<73>& writer) -> void {
-    (void)EncodeValue<json::CompactWriter<73>>{}(value + 1.0, writer);
+  static auto encode(const double& value, json::Writer<73>& writer) -> void {
+    (void)EncodeValue<json::Writer<73>>{}(value + 1.0, writer);
   }
 };
 
@@ -119,21 +119,6 @@ using Leaf = Elem<step<Slot<T>>, encode::value>;
 template <class T>
 using Number = Elem<scan::scalar | decode::detail::number<T> | store::assign, encode::value>;
 
-struct ReadOwned {
-  template <class Context>
-  auto operator()(const ScalarView& view, const Context& ctx) const -> std::string {
-    std::string text;
-    if constexpr (requires { ctx.reader().read_string(ctx.reader_state(), text); })
-      (void)ctx.reader().read_string(ctx.reader_state(), text);
-    else {
-      using R = std::remove_cvref_t<decltype(ctx.reader())>;
-      text = ext::DecodeStringView<R>{}(view, ctx);
-    }
-    return text;
-  }
-};
-
-using Text = Elem<scan::scalar | step<ReadOwned> | store::assign, encode::value>;
 using Boolean = Elem<scan::scalar | decode::detail::boolean | store::assign, encode::value>;
 
 struct Child {
@@ -147,52 +132,11 @@ using Children =
 
 struct Record {
   Entry<Key<"n">, Number<int>> n;
-  Entry<Key<"text">, Text> text;
+  Entry<Key<"text">, cursor_test::Text> text;
   Entry<Key<"ok">, Boolean> ok;
   Entry<Key<"items">, Children> items;
   Entry<Key<"meta">, ChildValue> meta;
 };
-
-auto sample() -> Record {
-  Record r;
-  *r.n = 42;
-  using namespace std::string_literals;
-  *r.text = "a\n\"\\😀\0z\0"s;
-  *r.ok = true;
-  r.items->resize(2);
-  *(*r.items)[0].n = 1;
-  *(*r.items)[1].n = 2;
-  *r.meta->n = -7;
-  return r;
-}
-
-template <class W, class R>
-void roundtrip(const Record& original = sample()) {
-  std::string output;
-  const auto writer_error = hosq::dump<W>(original, output);
-  ASSERT_FALSE(writer_error) << writer_error.detail;
-  Record decoded;
-  ASSERT_TRUE(hosq::detail::decode_into<R>(decoded, output).is_ok());
-  EXPECT_EQ(*decoded.n, 42);
-  EXPECT_EQ(*decoded.text, *original.text);
-  EXPECT_TRUE(*decoded.ok);
-  ASSERT_EQ(decoded.items->size(), 2u);
-  EXPECT_EQ(*(*decoded.items)[0].n, 1);
-  EXPECT_EQ(*(*decoded.items)[1].n, 2);
-  EXPECT_EQ(*decoded.meta->n, -7);
-}
-
-TEST(EncodeFormats, SameSchemaRoundTripsAllNewWriters) {
-  roundtrip<msgpack::Writer<>, msgpack::Reader<>>();
-  roundtrip<bson::Writer<>, bson::Reader<>>();
-  roundtrip<toml::Writer<>, toml::Reader<>>();
-}
-
-TEST(EncodeFormats, JsonSchemaRoundTrip) {
-  auto original = sample();
-  *original.text = "日本語";
-  roundtrip<json::CompactWriter<>, json::SimpleReader>(original);
-}
 
 template <class W, class T>
 auto expect_wire(const T& value, const std::string& expected) -> void {
@@ -215,11 +159,11 @@ TEST(EncodeFormats, DerivedJsonWriterReceivesConstantKeyAndStringValue) {
   EXPECT_EQ(output, R"({"name":"value"})");
 }
 
-TEST(EncodeFormats, CompactWriterBorrowsOwnedStringEvenWhenItIsTheOutput) {
+TEST(EncodeFormats, WriterBorrowsOwnedStringEvenWhenItIsTheOutput) {
   cursor_test::Text field;
   field.value() = std::string(120, 'a') + "\n";
   const auto original = field.value();
-  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(field, field.value()));
+  ASSERT_FALSE(hosq::dump<json::Writer<>>(field, field.value()));
   EXPECT_EQ(field.value(), original + '"' + std::string(120, 'a') + R"(\n")");
 }
 
@@ -273,7 +217,7 @@ TEST(EncodeFormats, JsonRealPreservesShortestNotationAndTheRealTag) {
     if (expected.find_first_of(".eE") == expected.npos) expected += ".0";
     types::Float64 field;
     field.value() = value;
-    expect_wire<json::CompactWriter<>>(field, expected);
+    expect_wire<json::Writer<>>(field, expected);
   }
 }
 
@@ -281,17 +225,17 @@ TEST(EncodeFormats, NumericArraysWriteDecimalNumbersAndArraySeparators) {
   using namespace types;
   cursor_test::List<Int64> signed_values;
   signed_values.value() = {INT64_MIN, 0, INT64_MAX};
-  expect_wire<json::CompactWriter<>>(signed_values, "[-9223372036854775808,0,9223372036854775807]");
+  expect_wire<json::Writer<>>(signed_values, "[-9223372036854775808,0,9223372036854775807]");
   cursor_test::List<cursor_test::List<Uint64>> nested;
   nested.value() = {{}, {UINT64_MAX}, {}};
-  expect_wire<json::CompactWriter<>>(nested, "[[],[18446744073709551615],[]]");
+  expect_wire<json::Writer<>>(nested, "[[],[18446744073709551615],[]]");
   cursor_test::List<Null> nulls;
   nulls.value() = {nullptr, nullptr};
-  expect_wire<json::CompactWriter<>>(nulls, "[null,null]");
+  expect_wire<json::Writer<>>(nulls, "[null,null]");
 
   cursor_test::List<Float32> floats;
   floats.value() = {-0.0F, 0.1F};
-  expect_wire<json::CompactWriter<>>(floats, "[-0.0,0.10000000149011612]");
+  expect_wire<json::Writer<>>(floats, "[-0.0,0.10000000149011612]");
   cursor_test::List<Float64> doubles;
   doubles.value() = {0.0,
                      -0.0,
@@ -303,12 +247,12 @@ TEST(EncodeFormats, NumericArraysWriteDecimalNumbersAndArraySeparators) {
                      -12345.67891,
                      std::numeric_limits<double>::denorm_min(),
                      std::numeric_limits<double>::max()};
-  expect_wire<json::CompactWriter<>>(doubles,
-                                     "[0.0,-0.0,0.125,-1.23456,12.34567,-123.45678,1234.56789,"
-                                     "-12345.67891,5e-324,1.7976931348623157e+308]");
+  expect_wire<json::Writer<>>(doubles,
+                              "[0.0,-0.0,0.125,-1.23456,12.34567,-123.45678,1234.56789,"
+                              "-12345.67891,5e-324,1.7976931348623157e+308]");
 
   std::string output;
-  const auto limited_error = hosq::dump<json::CompactWriter<1>>(nested, output);
+  const auto limited_error = hosq::dump<json::Writer<1>>(nested, output);
   EXPECT_TRUE(limited_error);
   EXPECT_EQ(output, "[");
   EXPECT_EQ(limited_error.code, EC::depth_limit_exceeded);
@@ -339,12 +283,12 @@ TEST(EncodeFormats, FractionArraysPreserveShortestBytesAtRoundingBoundaries) {
   append_neighborhood(0x1.974p-10);
   append_neighborhood(0x1.bdcp-10);
   expected += ']';
-  expect_wire<json::CompactWriter<>>(numbers, expected);
+  expect_wire<json::Writer<>>(numbers, expected);
 }
 
 TEST(EncodeFormats, NonfiniteArrayElementsPreserveTheWrittenPrefix) {
   // RFC 8259 section 6 excludes these values. The error offset and preserved
-  // bytes are part of the CompactWriter contract.
+  // bytes are part of the Writer contract.
   for (double bad :
        {std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
         std::numeric_limits<double>::quiet_NaN()}) {
@@ -359,7 +303,7 @@ TEST(EncodeFormats, NonfiniteArrayElementsPreserveTheWrittenPrefix) {
         expected += "0.5";
       }
       std::string output = "prefix";
-      const auto writer_error = hosq::dump<json::CompactWriter<>>(values, output);
+      const auto writer_error = hosq::dump<json::Writer<>>(values, output);
       EXPECT_TRUE(writer_error);
       EXPECT_EQ(writer_error.code, EC::unsupported_type);
       EXPECT_EQ(writer_error.offset, expected.size());
@@ -373,7 +317,7 @@ TEST(EncodeFormats, NumericArraysHonorElementPipelinesAndDerivedWriters) {
       Elem<step<Slot<int>>, Pipeline<[](int n) -> auto { return n + 10; }>{} | encode::value>;
   cursor_test::List<Adjusted> adjusted;
   adjusted.value() = {-4, 2};
-  expect_wire<json::CompactWriter<>>(adjusted, "[6,12]");
+  expect_wire<json::Writer<>>(adjusted, "[6,12]");
   cursor_test::List<types::Uint32> plain;
   plain.value() = {4, 2};
   std::string output;
@@ -384,7 +328,7 @@ TEST(EncodeFormats, NumericArraysHonorElementPipelinesAndDerivedWriters) {
 
   cursor_test::List<types::Float64> reals;
   reals.value() = {-1.0, 2.5};
-  expect_wire<json::CompactWriter<73>>(reals, "[0.0,3.5]");
+  expect_wire<json::Writer<73>>(reals, "[0.0,3.5]");
 }
 
 TEST(EncodeFormats, MixedRealRecordArraysPreserveBytesAndErrors) {
@@ -393,7 +337,7 @@ TEST(EncodeFormats, MixedRealRecordArraysPreserveBytesAndErrors) {
     hosq::Optional<"small", cursor_test::List<types::Float32>> small;
   };
 
-  static_assert(json::compact_detail::is_record<json::CompactWriter<>, Row>());
+  static_assert(json::compact_detail::is_record<json::Writer<>, Row>());
   static_assert(!json::compact_detail::is_record<toml::Writer<>, Row>());
   Leaf<std::vector<Row>> rows;
   rows.value().resize(128);
@@ -403,7 +347,7 @@ TEST(EncodeFormats, MixedRealRecordArraysPreserveBytesAndErrors) {
   }
   auto compare = [&](EC expected) -> auto {
     std::string ordinary = "prefix", batch = ordinary;
-    json::CompactWriter ref(ordinary);
+    json::Writer ref(ordinary);
     ASSERT_TRUE(token(ref, TT::ArrayBegin));
     for (const auto& row : rows.value())
       if (!ext::EncodeValue<decltype(ref)>{}(row, ref)) break;
@@ -411,7 +355,7 @@ TEST(EncodeFormats, MixedRealRecordArraysPreserveBytesAndErrors) {
       ASSERT_TRUE(token(ref, TT::ArrayEnd));
       ASSERT_TRUE(token(ref, TT::End));
     }
-    const auto result = hosq::dump<json::CompactWriter<>>(rows, batch);
+    const auto result = hosq::dump<json::Writer<>>(rows, batch);
     EXPECT_EQ(result.code, expected);
     EXPECT_EQ(ref.error().code, expected);
     EXPECT_EQ(result.offset, ref.error().offset);
@@ -429,7 +373,7 @@ TEST(EncodeFormats, MixedRealRecordArraysPreserveBytesAndErrors) {
   rows.value().resize(1);
   *rows.value()[0].samples = {-1.0, 2.5};
   (*rows.value()[0].small).reset();
-  expect_wire<json::CompactWriter<73>>(rows, R"([{"samples":[0.0,3.5]}])");
+  expect_wire<json::Writer<73>>(rows, R"([{"samples":[0.0,3.5]}])");
 }
 
 TEST(EncodeFormats, RecordArrayCanAppendToAStringInALaterRow) {
@@ -442,7 +386,7 @@ TEST(EncodeFormats, RecordArrayCanAppendToAStringInALaterRow) {
   *rows.value()[0].name = std::string(150, 'x');
   *rows.value()[1].name = "tail";
   auto& output = *rows.value()[1].name;
-  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(rows, output));
+  ASSERT_FALSE(hosq::dump<json::Writer<>>(rows, output));
   EXPECT_EQ(output, R"(tail[{"name":")" + std::string(150, 'x') + R"("},{"name":"tail"}])");
 }
 
@@ -465,7 +409,7 @@ TEST(EncodeFormats, PlainRecordArraysMatchTokenWritesAcrossFallbacks) {
   }
   auto compare = [&](EC expected) -> auto {
     std::string tokens = "prefix", output = "prefix";
-    json::CompactWriter reference(tokens);
+    json::Writer reference(tokens);
     ASSERT_TRUE(token(reference, TT::ArrayBegin));
     for (const Row& row : rows.value())
       if (!ext::EncodeValue<decltype(reference)>{}(row, reference)) break;
@@ -473,7 +417,7 @@ TEST(EncodeFormats, PlainRecordArraysMatchTokenWritesAcrossFallbacks) {
       ASSERT_TRUE(token(reference, TT::ArrayEnd));
       ASSERT_TRUE(token(reference, TT::End));
     }
-    const auto result = hosq::dump<json::CompactWriter<>>(rows, output);
+    const auto result = hosq::dump<json::Writer<>>(rows, output);
     ASSERT_EQ(result.code, expected);
     EXPECT_EQ(result.code, reference.error().code);
     EXPECT_EQ(result.offset, reference.error().offset);
@@ -494,7 +438,7 @@ TEST(EncodeFormats, PlainRecordArraysMatchTokenWritesAcrossFallbacks) {
   compare(EC::unsupported_type);
 
   std::string output = "prefix";
-  const auto limited_error = hosq::dump<json::CompactWriter<1>>(rows, output);
+  const auto limited_error = hosq::dump<json::Writer<1>>(rows, output);
   EXPECT_TRUE(limited_error);
   EXPECT_EQ(output, "prefix[");
   EXPECT_EQ(limited_error.code, EC::depth_limit_exceeded);
@@ -519,16 +463,16 @@ TEST(EncodeFormats, RecordArraySnapshotsRowsWithMutableCustomFieldPipelines) {
   Leaf<std::vector<Row>> rows;
   rows.value().resize(1);
   *rows.value()[0].n = 41;
-  expect_wire<json::CompactWriter<>>(rows, R"([{"n":42}])");
+  expect_wire<json::Writer<>>(rows, R"([{"n":42}])");
   EXPECT_EQ(*rows.value()[0].n, 41);
 }
 
-TEST(EncodeFormats, CompactWriterEscapesAtBlockBoundaries) {
+TEST(EncodeFormats, WriterEscapesAtBlockBoundaries) {
   for (std::size_t i = 0; i < 40; ++i) {
     const std::string prefix(i, 'a');
     cursor_test::Text field;
     field.value() = prefix + "日\n" + prefix + "\x7f" + prefix + "\"" + prefix;
-    expect_wire<json::CompactWriter<>>(
+    expect_wire<json::Writer<>>(
         field, '"' + prefix + R"(日\n)" + prefix + R"(\u007f)" + prefix + R"(\")" + prefix + '"');
   }
 }
@@ -577,7 +521,7 @@ TEST(EncodeFormats, RecordStringsKeepEveryByteAcrossBlockBoundaries) {
   add(long_string, "", expanded, "");
   add("after", "last", "after", "last");
   expected += ']';
-  expect_wire<json::CompactWriter<>>(rows, expected);
+  expect_wire<json::Writer<>>(rows, expected);
 }
 
 TEST(EncodeFormats, InvalidUtf8InEitherRecordStringPreservesTheTokenPrefix) {
@@ -599,11 +543,11 @@ TEST(EncodeFormats, InvalidUtf8InEitherRecordStringPreservesTheTokenPrefix) {
       auto saved = field;
       field = invalid;
       std::string tokens = "prefix", output = tokens;
-      json::CompactWriter reference(tokens);
+      json::Writer reference(tokens);
       ASSERT_TRUE(token(reference, TT::ArrayBegin));
       ASSERT_TRUE(ext::EncodeValue<decltype(reference)>{}(rows.value()[0], reference));
       ASSERT_FALSE(ext::EncodeValue<decltype(reference)>{}(rows.value()[1], reference));
-      const auto result = hosq::dump<json::CompactWriter<>>(rows, output);
+      const auto result = hosq::dump<json::Writer<>>(rows, output);
       EXPECT_TRUE(result);
       const std::string expected = R"(prefix[{"a":"日\n","b":"ok"},{)" +
                                    std::string(first_field ? R"("a":)" : R"("a":"日\n","b":)");
@@ -618,7 +562,7 @@ TEST(EncodeFormats, InvalidUtf8InEitherRecordStringPreservesTheTokenPrefix) {
   }
 }
 
-TEST(EncodeFormats, CompactWriterPreservesEscapesInConstantKeysAndValues) {
+TEST(EncodeFormats, WriterPreservesEscapesInConstantKeysAndValues) {
   struct Fields {
     hosq::Field<"", cursor_test::Text> empty;
     hosq::Field<"a\0b", cursor_test::Text> nul;
@@ -628,11 +572,11 @@ TEST(EncodeFormats, CompactWriterPreservesEscapesInConstantKeysAndValues) {
   *fields.empty = "";
   *fields.nul = std::string("\x01\b\t\n\f\r\0", 7);
   *fields.escaped = "日本語/\x7f";
-  expect_wire<json::CompactWriter<>>(
+  expect_wire<json::Writer<>>(
       fields, R"({"":"","a\u0000b":"\u0001\b\t\n\f\r\u0000","\u007f日本語\n\"\\":"日本語/\u007f"})");
 }
 
-TEST(EncodeFormats, CompactWriterCanReadStringFromItsGrowingOutput) {
+TEST(EncodeFormats, WriterCanReadStringFromItsGrowingOutput) {
   std::string out(256, 'a');
   out.resize(out.capacity(), 'a');
   out.back() = '\n';
@@ -640,13 +584,13 @@ TEST(EncodeFormats, CompactWriterCanReadStringFromItsGrowingOutput) {
 
   Leaf<std::string_view> value;
   value.value() = out;
-  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(value, out));
+  ASSERT_FALSE(hosq::dump<json::Writer<>>(value, out));
   EXPECT_EQ(out, original + '"' + original.substr(0, original.size() - 1) + R"(\n")");
 }
 
 TEST(EncodeFormats, InvalidUtf8AfterEscapeWritesNoKeyOrValuePrefix) {
   std::string out;
-  json::CompactWriter writer(out);
+  json::Writer writer(out);
   ASSERT_TRUE(token(writer, TT::ObjectBegin));
   const std::string bad("ascii\n\xc0\xaf");
   EXPECT_FALSE(ext::EncodeValue<decltype(writer)>{}(bad, writer));
@@ -662,13 +606,13 @@ TEST(EncodeFormats, OmitAbsentDistinguishesMissingNullAndFalse) {
     hosq::Optional<"x", Nullable> x;
   } patch;
 
-  expect_wire<json::CompactWriter<>>(patch, "{}");
+  expect_wire<json::Writer<>>(patch, "{}");
   expect_wire<bson::Writer<>>(patch, document(""));
   expect_wire<msgpack::Writer<>>(patch, octets({0x80}));
   expect_wire<toml::Writer<>>(patch, "");
 
   (*patch.x).emplace(nullptr);
-  expect_wire<json::CompactWriter<>>(patch, R"({"x":null})");
+  expect_wire<json::Writer<>>(patch, R"({"x":null})");
   expect_wire<bson::Writer<>>(patch, document(member(0x0a, "x", "")));
   expect_wire<msgpack::Writer<>>(patch, octets({0x81, 0xa1, 'x', 0xc0}));
   std::string output;
@@ -677,7 +621,7 @@ TEST(EncodeFormats, OmitAbsentDistinguishesMissingNullAndFalse) {
   EXPECT_EQ(writer_error.code, EC::unsupported_type);
 
   (*patch.x).emplace(false);
-  expect_wire<json::CompactWriter<>>(patch, R"({"x":false})");
+  expect_wire<json::Writer<>>(patch, R"({"x":false})");
   expect_wire<bson::Writer<>>(patch, document(member(0x08, "x", octets({0}))));
   expect_wire<msgpack::Writer<>>(patch, octets({0x81, 0xa1, 'x', 0xc2}));
   expect_wire<toml::Writer<>>(patch, "\"x\" = false\n");
@@ -687,12 +631,12 @@ TEST(EncodeFormats, SemanticPipelineWorksWithExistingJsonWriter) {
   Child c;
   *c.n = 42;
   std::string out;
-  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(c, out));
+  ASSERT_FALSE(hosq::dump<json::Writer<>>(c, out));
   EXPECT_EQ(out, "{\"n\":42}");
   Leaf<std::string> text;
   text.value() = "a\n\"\\";
   std::string strings;
-  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(text, strings));
+  ASSERT_FALSE(hosq::dump<json::Writer<>>(text, strings));
   EXPECT_EQ(strings, "\"a\\n\\\"\\\\\"");
 }
 
@@ -944,9 +888,11 @@ TEST(TomlWriter, QuotesKeysStringsAndPreservesFloatType) {
 }
 
 TEST(TomlWriter, InlineTablesAndArraysOfTablesAreEquivalentValues) {
-  Record data = sample();
+  Record data;
+  *data.n = 42;
   *data.text = "plain";
-  data.items->clear();
+  *data.ok = true;
+  *data.meta->n = -7;
   std::string out;
   ASSERT_FALSE(hosq::dump<toml::Writer<>>(data, out));
   EXPECT_EQ(out,
@@ -1245,19 +1191,15 @@ TEST(EncodeFormats, FailedWriterExtensionCannotReportEncodeSuccess) {
   EXPECT_TRUE(output.empty());
 }
 
-}  // namespace
-
-namespace {
-
 auto fixture(std::string_view name) -> std::string {
   std::ifstream input(std::string(HOSQ_FIXTURE_DIR) + "/" + std::string(name), std::ios::binary);
   if (!input) throw std::runtime_error("cannot open fixture: " + std::string(name));
   return {std::istreambuf_iterator<char>(input), {}};
 }
 
-void expect_fixture(const Record& value) {
+void expect_fixture(const Record& value, std::string_view text) {
   EXPECT_EQ(*value.n, 42);
-  EXPECT_EQ(*value.text, "日本語");
+  EXPECT_EQ(*value.text, text);
   EXPECT_TRUE(*value.ok);
   ASSERT_EQ(value.items->size(), 2u);
   EXPECT_EQ(*(*value.items)[0].n, 1);
@@ -1270,20 +1212,23 @@ void fixture_roundtrip(std::string_view name, std::string_view invalid) {
   const auto input = fixture(name);
   Record first;
   ASSERT_TRUE(hosq::detail::decode_into<R>(first, input).is_ok());
-  expect_fixture(first);
+  expect_fixture(first, "日本語");
+  // Include escapes and embedded NULs in the round trip.
+  using namespace std::string_literals;
+  *first.text = "a\n\"\\😀\0z\0"s;
   std::string output;
   const auto writer_error = hosq::dump<W>(first, output);
   ASSERT_FALSE(writer_error) << writer_error.detail;
   Record second;
   ASSERT_TRUE(hosq::detail::decode_into<R>(second, output).is_ok());
-  expect_fixture(second);
+  expect_fixture(second, *first.text);
   Record rejected;
   const auto bad = fixture(invalid);
   EXPECT_FALSE(hosq::detail::decode_into<R>(rejected, bad).is_ok());
 }
 
 TEST(FileSmoke, JsonDecodeEncodeDecode) {
-  fixture_roundtrip<json::SimpleReader, json::CompactWriter<>>("record.json", "invalid.json");
+  fixture_roundtrip<json::Reader<>, json::Writer<>>("record.json", "invalid.json");
 }
 
 TEST(FileSmoke, MessagePackDecodeEncodeDecode) {

@@ -26,6 +26,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # Keep the standalone build opt-in. The combined tidy TU can hide missing includes.
 add_library(hosq_check_headers OBJECT EXCLUDE_FROM_ALL)
+set_target_properties(hosq_check_headers PROPERTIES UNITY_BUILD OFF)
 target_link_libraries(hosq_check_headers PRIVATE hosq)
 foreach(header IN LISTS HOSQ_PUBLIC_HEADERS)
   file(RELATIVE_PATH path "${PROJECT_SOURCE_DIR}/include" "${header}")
@@ -39,6 +40,49 @@ endforeach()
 file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS "*.cc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# Split compilation across CI runners. Local builds include every test by default.
+# Keep each unity group together and route unmatched sources to core.
+set(HOSQ_TEST_GROUP "all" CACHE STRING "Test group to build")
+if(NOT HOSQ_TEST_GROUP STREQUAL "all")
+  set(selected_sources)
+  foreach(source IN LISTS TEST_SOURCES)
+    file(RELATIVE_PATH path "${CMAKE_CURRENT_SOURCE_DIR}" "${source}")
+    if(path MATCHES "^(json/|test_document_owner[.]cc$)")
+      # test_document_owner shares the dom_storage unity group with JSON.
+      set(group json)
+    elseif(path MATCHES "^(test_)?(toml|yaml|msgpack|bson|cbor|flexbuffers)(_|/|[.])")
+      set(group "${CMAKE_MATCH_2}")
+    elseif(path MATCHES "^test_(binary|document_views|format|generic_dom|reader_utf8|semantic_formats|typed_document|writers|key_order|encode_error_path)")
+      set(group cross-format)
+    else()
+      set(group core)
+    endif()
+    if(group STREQUAL HOSQ_TEST_GROUP)
+      list(APPEND selected_sources "${source}")
+    endif()
+  endforeach()
+  if(NOT selected_sources)
+    message(FATAL_ERROR "Empty or unknown test group: ${HOSQ_TEST_GROUP}")
+  endif()
+  set(TEST_SOURCES ${selected_sources})
+endif()
+
+# Only group sources that instantiate the same readers. Keep header isolation
+# checks and tests with conflicting local declarations in separate units.
+set_source_files_properties(
+  json/test_dom_dense.cc json/test_dom_key_scan.cc json/test_dom_mixed.cc
+  json/test_dom_prefix.cc json/test_dom_reuse.cc
+  PROPERTIES UNITY_GROUP dom_records)
+set_source_files_properties(
+  json/test_dom_compact.cc json/test_dom_duplication.cc json/test_dom_jit.cc
+  PROPERTIES UNITY_GROUP dom_objects)
+set_source_files_properties(
+  json/test_document.cc json/test_static_dom.cc test_document_owner.cc
+  PROPERTIES UNITY_GROUP dom_storage)
+set_source_files_properties(
+  test_generic_dom.cc test_format_document.cc test_reader_utf8.cc
+  PROPERTIES UNITY_GROUP formats)
+
 function(add_hosq_tests suffix cxx_std)
   set(target_name hosq_tests${suffix})
   add_executable(${target_name} ${TEST_SOURCES})
@@ -46,6 +90,7 @@ function(add_hosq_tests suffix cxx_std)
   target_link_libraries(${target_name} PRIVATE hosq GTest::gtest GTest::gtest_main)
   string(REGEX REPLACE "cxx_std_" "" cxx_std_num ${cxx_std})
   set_target_properties(${target_name} PROPERTIES
+    UNITY_BUILD_MODE GROUP
     CXX_STANDARD ${cxx_std_num}
     CXX_STANDARD_REQUIRED ON
   )
@@ -68,7 +113,7 @@ function(add_hosq_tests suffix cxx_std)
       --source ${CMAKE_CURRENT_SOURCE_DIR}/support/match_compile.cpp
       --include ${PROJECT_SOURCE_DIR}/include
       --fast-float $<BOOL:${CXX_HOSQ_USE_FAST_FLOAT}>)
-  # Each control and misuse case compiles a separate translation unit.
+  # Syntax-only checks for public schemas with and without Variant.
   set_tests_properties("${test_prefix}/match-boundaries" PROPERTIES TIMEOUT 600)
 endfunction()
 

@@ -84,8 +84,7 @@ auto dispatch_format(std::string_view fmt, std::string_view input) -> int {
 #ifdef HOSQ_MATRIX_FORMAT
   if constexpr (std::string_view(HOSQ_MATRIX_FORMAT) == "json")
 #endif
-    if (fmt == "json")
-      return run_roundtrip<json::FastReader<>, json::CompactWriter<>, Schema>(input);
+    if (fmt == "json") return run_roundtrip<json::FastReader<>, json::Writer<>, Schema>(input);
 #ifdef HOSQ_MATRIX_FORMAT
   if constexpr (std::string_view(HOSQ_MATRIX_FORMAT) == "toml")
 #endif

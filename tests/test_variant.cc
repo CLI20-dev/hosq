@@ -13,7 +13,6 @@
 #include "hosq/format/flexbuffers/reader.hh"
 #include "hosq/format/flexbuffers/writer.hh"
 #include "hosq/format/json/reader.hh"
-#include "hosq/format/json/simple_reader.hh"
 #include "hosq/format/json/writer.hh"
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
@@ -90,7 +89,6 @@ TEST(Variant, SelectsStructByTagValue) {
     EXPECT_EQ(hosq::detail::parse_value<Reader>(unknown, R"({"type":"other","value":9})").code,
               ErrorCode::candidate_rejected);
   };
-  check.template operator()<json::SimpleReader>();
   check.template operator()<json::FastReader<>>();
 }
 
@@ -105,14 +103,8 @@ TEST(Variant, ScalarVariantWorksWithoutManualPredicates) {
   EXPECT_EQ(std::get<0>(ids->at(2)), "008");
   EXPECT_EQ(std::get<1>(ids->at(3)), -42LL);
 
-  // Also verify with SimpleReader.
-  cursor_test::List<Id> ids_simple;
-  ASSERT_FALSE(hosq::detail::parse_value<json::SimpleReader>(
-      ids_simple, R"(["007", 9007199254740993, "008", -42])"));
-  EXPECT_EQ(ids_simple.value(), ids.value());
-
   std::string encoded;
-  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(ids, encoded));
+  ASSERT_FALSE(hosq::dump<json::Writer<>>(ids, encoded));
   EXPECT_EQ(encoded, R"(["007",9007199254740993,"008",-42])");
 }
 
@@ -135,7 +127,7 @@ TEST(Variant, NamedFieldAudienceArrayOrStringAcrossAllFormats) {
     EXPECT_EQ(std::get<1>((*dst_str.audience)), "single-service");
   };
 
-  check_codec.template operator()<json::FastReader<>, json::CompactWriter<>>();
+  check_codec.template operator()<json::FastReader<>, json::Writer<>>();
   check_codec.template operator()<toml::Reader<>, toml::Writer<>>();
   check_codec.template operator()<yaml::Reader<>, yaml::Writer<>>();
   check_codec.template operator()<cbor::Reader<>, cbor::Writer<>>();
@@ -167,7 +159,7 @@ TEST(Variant, AggregateStructCandidatesAcrossAllFormats) {
     EXPECT_EQ(*std::get<1>((*dst_n.payload)).num, 12345);
   };
 
-  check_codec.template operator()<json::FastReader<>, json::CompactWriter<>>();
+  check_codec.template operator()<json::FastReader<>, json::Writer<>>();
   check_codec.template operator()<toml::Reader<>, toml::Writer<>>();
   check_codec.template operator()<yaml::Reader<>, yaml::Writer<>>();
   check_codec.template operator()<cbor::Reader<>, cbor::Writer<>>();
@@ -221,15 +213,10 @@ TEST(Variant, ReportsCandidateRejectedAndEncodeErrorPath) {
   EXPECT_EQ(fast_syn.code, ErrorCode::unexpected_token);
   EXPECT_EQ(fast_syn.offset, 5U);
 
-  ArrVariant simple_arr;
-  const auto simple_syn = hosq::detail::parse_value<json::SimpleReader>(simple_arr, "[1,2,]");
-  EXPECT_EQ(simple_syn.code, ErrorCode::unexpected_token);
-  EXPECT_EQ(simple_syn.offset, 5U);
-
   Request bad;
   *bad.audience = std::vector<std::string>{"ok", "bad\xff"};
   std::string out;
-  const auto writer_error = hosq::dump<json::CompactWriter<>>(bad, out);
+  const auto writer_error = hosq::dump<json::Writer<>>(bad, out);
   ASSERT_TRUE(writer_error);
   EXPECT_EQ(writer_error.code, ErrorCode::invalid_utf8);
   EXPECT_EQ(format_encode_error(writer_error), R"($["audience"][1]: invalid UTF-8)");
