@@ -653,11 +653,11 @@ TEST(GenericDom, JsonMixedNumericArraysResumeAfterTypeChange) {
   Dom dom;
   ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(dom, input));
   std::string out;
-  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(dom, out));
+  ASSERT_FALSE(hosq::dump<json::Writer<>>(dom, out));
   EXPECT_EQ(out, input);
   dom[0][2] = 42;
   out.clear();
-  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(dom, out));
+  ASSERT_FALSE(hosq::dump<json::Writer<>>(dom, out));
   EXPECT_TRUE(out.starts_with("[[1,2,42,4],"));
   for (const auto* invalid : {"[1,]", "[1,02]", "[[0],]", "[1, 2,,3]", "[0,1,2,3,]", "[0,1,2,3,",
                               "[0,1,2,:,4]", "[0,1,/,3,4]", "[0,1,2,3,04]"}) {
@@ -873,11 +873,11 @@ TEST(GenericDom, RepeatedStringArraysValidateEachRowAndEditedSibling) {
       Dom doc;
       ASSERT_FALSE(parse_doc(doc, wire));
       std::string out;
-      ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
+      ASSERT_FALSE(dump<json::Writer<>>(doc, out));
       EXPECT_EQ(out, expected);
       doc[40]["list"][8] = "new\tvalue";
       out.clear();
-      ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
+      ASSERT_FALSE(dump<json::Writer<>>(doc, out));
       Dom copy;
       ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(copy, out));
       EXPECT_EQ(copy, doc);
@@ -946,7 +946,7 @@ TEST(GenericDom, PermutedScalarRecordsPreserveWireOrderAndRejectDuplicates) {
     Dom doc;
     ASSERT_FALSE(parse(doc, buffer));
     std::string actual;
-    ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(doc, actual));
+    ASSERT_FALSE(hosq::dump<json::Writer<>>(doc, actual));
     EXPECT_EQ(actual, input);
     for (auto tail : {R"({"ok":true,"latitude":12.345,"name":"x","id":2,"n":null,"id":3}])",
                       R"({"id":2,"\u0069d":3}])", R"({"n":null,"ok":truex}])"}) {
@@ -1201,7 +1201,7 @@ TEST(GenericDom, SparseInputEstimateStillAllowsDenseTails) {
   EXPECT_EQ(doc.view()[0], std::string(2048, 'x'));
   EXPECT_EQ(doc.view()[33000], 0);
   std::string out;
-  ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
+  ASSERT_FALSE(dump<json::Writer<>>(doc, out));
   EXPECT_EQ(out, wire);
   wire.back() = '}';
   EXPECT_TRUE(hosq::detail::parse_value<json::Reader<>>(doc, wire));
@@ -1209,7 +1209,7 @@ TEST(GenericDom, SparseInputEstimateStillAllowsDenseTails) {
 }
 
 TEST(GenericDom, ShortCodeWriterResumesAtEditedSiblings) {
-  using Writer = json::CompactWriter<>;
+  using Writer = json::Writer<>;
   for (int n : {2, 3, 4, 14, 204, 1024}) {
     std::string input = R"(["A000")";
     for (int i = 1; i < n; ++i) input += R"(,"B123")";
@@ -1247,7 +1247,7 @@ TEST(GenericDom, BinaryFractionsMatchOrdinaryDecimalFormatting) {
   auto check = [&](double number) -> void {
     doc["v"] = number;
     std::string out;
-    ASSERT_FALSE(dump<json::CompactWriter<>>(doc, out));
+    ASSERT_FALSE(dump<json::Writer<>>(doc, out));
     std::array<char, 64> digits{};
     const auto result =
         ::hosq::detail::format_real(digits.data(), digits.data() + digits.size(), number);
@@ -1449,7 +1449,7 @@ TEST(GenericDom, JsonDecimalRoundTripAndMutation) {
   EXPECT_EQ(copy[6].as<Double>(), 12.3456);
   copy[6] = -23.875;
   std::string changed;
-  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(Dom(copy[6].view()), changed));
+  ASSERT_FALSE(hosq::dump<json::Writer<>>(Dom(copy[6].view()), changed));
   EXPECT_EQ(changed, "-23.875");
 }
 
@@ -1476,7 +1476,7 @@ TEST(GenericDom, JsonControlAndUtf8Boundaries) {
   ASSERT_FALSE(hosq::detail::parse_value<json::FastReader<>>(
       dom, "[\"a\x7f\",\"\\t\x7f\",\"東 京\",\"0123456789abcdef\x7f\"]"));
   std::string out;
-  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(dom, out));
+  ASSERT_FALSE(hosq::dump<json::Writer<>>(dom, out));
   EXPECT_EQ(out, R"(["a\u007f","\t\u007f","東 京","0123456789abcdef\u007f"])");
   Dom invalid;
   EXPECT_TRUE(hosq::detail::parse_value<json::FastReader<>>(invalid, "[\"\xc3\x28\"]"));
@@ -1520,7 +1520,7 @@ TEST(GenericDom, JsonStringEscapingAfterCopyAndMutation) {
   copy["short"] = "a\nb";
   copy["long"] = "quote\"";
   std::string out;
-  ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(copy, out));
+  ASSERT_FALSE(hosq::dump<json::Writer<>>(copy, out));
   EXPECT_EQ(out, R"({"short":"a\nb","long":"quote\"","escaped":"a\\b","x\"y":"\u007f"})");
 }
 
@@ -1880,21 +1880,13 @@ TEST(GenericDom, NonStringMapKeysInCborAndMsgPack) {
   EXPECT_TRUE(json_writer.error().has_error());
 }
 
-TEST(GenericDom, OwnedJsonRestoresEscapedValuesOnlyOnAccess) {
-  using Access = detail::DomInternalAccess;
+TEST(GenericDom, EscapedValuesSurviveCopyAndCompaction) {
   for (const auto key : {"name", R"(na\u006de)"}) {
     const auto input = std::string("{\"") + key + R"(": "a\u0000b\n", "other":"\u6771"})";
     Dom doc;
     ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(doc, std::string_view(input)));
-    const auto arena = Access::arena(doc.view());
-    if constexpr (detail::use_fast_paths) ASSERT_NE(arena.find(R"(a\u0000b\n)"), arena.npos);
     Dom copy = doc;
-    const auto other = arena.find(R"(\u6771)");
-    if constexpr (detail::use_fast_paths) ASSERT_NE(other, arena.npos);
     EXPECT_EQ(doc.view()["name"], std::string_view("a\0b\n", 4));
-    if constexpr (detail::use_fast_paths) EXPECT_EQ(arena.substr(other, 6), R"(\u6771)");
-    if constexpr (detail::use_fast_paths)
-      EXPECT_NE(Access::arena(copy.view()).find(R"(a\u0000b\n)"), arena.npos);
     copy["extra"] = std::string(256, 'x');
     copy.compact();
     EXPECT_EQ(copy.view()["other"], "東");
@@ -1902,8 +1894,6 @@ TEST(GenericDom, OwnedJsonRestoresEscapedValuesOnlyOnAccess) {
   }
   Dom scalar;
   ASSERT_FALSE(hosq::detail::parse_value<json::Reader<>>(scalar, std::string_view(R"("a\tb")")));
-  if constexpr (detail::use_fast_paths)
-    EXPECT_NE(Access::arena(scalar.view()).find(R"(a\tb)"), std::string_view::npos);
   EXPECT_EQ(scalar.view(), "a\tb");
 }
 

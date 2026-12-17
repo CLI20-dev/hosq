@@ -38,9 +38,10 @@ namespace hosq::yaml {
 struct WriterOptions {
   std::size_t max_depth = 64;
   bool check_utf8 = true;
+  std::size_t indent_width = 2;
 };
 
-// YAML 1.2 block writer. Emits clean block mappings/sequences with 2-space
+// YAML 1.2 block writer. Emits clean block mappings/sequences with space
 // indentation and flow {} / [] for empty containers.
 /// Not thread-safe. Use a separate writer and output buffer per thread.
 template <auto Config = 64, std::size_t MaxOutput = std::numeric_limits<std::size_t>::max()>
@@ -50,6 +51,10 @@ class Writer : public ::hosq::detail::SemanticWriter<Writer<Config, MaxOutput>, 
 
  private:
   static constexpr std::size_t MaxDepth = options.max_depth;
+  static_assert(options.indent_width > 0 &&
+                    (!MaxDepth ||
+                     options.indent_width <= std::numeric_limits<std::size_t>::max() / MaxDepth),
+                "YAML indent_width must be positive and fit at maximum depth");
   using Base = ::hosq::detail::SemanticWriter<Writer, MaxOutput>;
 
   struct Frame {
@@ -236,7 +241,8 @@ auto Writer<Config, MaxOutput>::try_stage_document(const T& value) -> bool {
   // A miss publishes no bytes. Replay through the ordinary encoder for
   // error offsets, field paths, and the exact partial output.
   constexpr auto levels = std::min<std::size_t>(4, MaxDepth);
-  if constexpr (!::hosq::detail::semantic_record::can_stage_object<Writer, T, levels>()) {
+  if constexpr (options.indent_width != 2 ||
+                !::hosq::detail::semantic_record::can_stage_object<Writer, T, levels>()) {
     return false;
   } else {
     if (depth_ || root_ || !this->output_.empty() || !this->ready()) return false;
@@ -304,7 +310,8 @@ void Writer<Config, MaxOutput>::write_records(std::span<const Row> rows) {
     return (supports_native_record_field<F>() && ...);
   }(std::type_identity<Fields>{});
   if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
-  if constexpr (valid && MaxOutput == std::numeric_limits<std::size_t>::max()) {
+  if constexpr (options.indent_width == 2 && valid &&
+                MaxOutput == std::numeric_limits<std::size_t>::max()) {
     if (::hosq::detail::record_encode::starts_with_long_text(rows))
       ::hosq::detail::record_encode::reserve_record_hint(this->output_, rows,
                                                          6 + frames_[depth_ - 1].indent);
@@ -312,7 +319,8 @@ void Writer<Config, MaxOutput>::write_records(std::span<const Row> rows) {
   constexpr auto field_indices = std::make_index_sequence<std::tuple_size_v<Fields>>{};
   std::size_t index = 0;
   while (!rows.empty()) {
-    if constexpr (valid && MaxOutput == std::numeric_limits<std::size_t>::max()) {
+    if constexpr (options.indent_width == 2 && valid &&
+                  MaxOutput == std::numeric_limits<std::size_t>::max()) {
       if (MaxDepth - depth_ >= 2 && frames_[depth_ - 1].indent <= 24) {
         const auto count = append_record_batch(rows, field_indices);
         if (count != 0) {
@@ -353,6 +361,7 @@ inline auto Writer<Config, MaxOutput>::check_string_size(std::size_t n) -> bool 
 template <auto Config, std::size_t MaxOutput>
 [[gnu::noinline]] auto Writer<Config, MaxOutput>::try_write_string_mapping(
     const MappingValue<std::string_view, std::string_view>& value) -> bool {
+  if constexpr (options.indent_width != 2) return false;
   // Stage a small block mapping. Unsupported keys, invalid text and tight
   // limits replay through the normal writer with the original path.
   if (!depth_ || depth_ >= MaxDepth || value.empty() || !this->ready()) return false;
@@ -963,13 +972,13 @@ inline void Writer<Config, MaxOutput>::write_structure(TokenType type) {
           this->fail(ErrorCode::type_mismatch, "YAML mapping key must be a string");
           return;
         }
-        indent = parent.indent + 2;
+        indent = parent.indent + options.indent_width;
       } else {
         if (parent.count > 0 || depth_ > 1) {
           if (!this->byte('\n') || !append_indent(parent.indent)) return;
         }
         if (!this->byte('-')) return;
-        indent = parent.indent + 2;
+        indent = parent.indent + options.indent_width;
       }
     }
     frames_[depth_++] = Frame{array, true, 0, indent};
@@ -1005,7 +1014,7 @@ inline void Writer<Config, MaxOutput>::write_structure(TokenType type) {
 
 template <auto Config, std::size_t MaxOutput>
 inline auto Writer<Config, MaxOutput>::write_dom(DomView dom) -> bool {
-  if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max()) {
+  if constexpr (options.indent_width != 2 || MaxOutput != std::numeric_limits<std::size_t>::max()) {
     return ::hosq::detail::encode_dom_node(dom, *this);
   }
   if (dom.empty() || !this->ready() || depth_ != 0 || root_) [[unlikely]]

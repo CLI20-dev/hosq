@@ -11,7 +11,7 @@ the outcomes for the 35 implementation-defined `i_` inputs.
 
 For all 24 positive homogeneous numeric arrays (including empty arrays),
 the test decodes typed values with the same checked reader and writes them with
-`CompactWriter`. Python's JSON parser independently checks the output grammar,
+`Writer`. Python's JSON parser independently checks the output grammar,
 integer and real token categories, and values, including binary64 signed zero.
 This test exercises the strict JSON profile. JSON5 and JSONC have separate
 input grammars.

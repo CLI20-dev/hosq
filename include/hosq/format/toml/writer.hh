@@ -40,6 +40,7 @@
 #include "hosq/dom.hh"
 #include "hosq/format/detail/option.hh"
 #include "hosq/format/toml/detail/inline_keys.hh"
+#include "hosq/format/toml/detail/table_layout.hh"
 #include "hosq/string_literal.hh"
 
 /*******************************************************************************
@@ -51,6 +52,7 @@ namespace hosq::toml {
 struct WriterOptions {
   std::size_t max_depth = 64;
   bool check_utf8 = true;
+  bool pretty = false;
 };
 
 namespace fast_doc_detail {
@@ -60,8 +62,7 @@ struct FastEmitter;
 
 }
 
-// Canonical TOML 1.0: one assignment per root member; nested tables and arrays
-// of tables use their equivalent inline forms. Keys are always quoted.
+// TOML 1.0. Nested tables are inline by default. Pretty mode emits table headers.
 /// Not thread-safe. Use a separate writer and output buffer per thread.
 template <auto Config = 64, std::size_t MaxOutput = std::numeric_limits<std::size_t>::max()>
 class Writer : public detail::SemanticWriter<Writer<Config, MaxOutput>, MaxOutput> {
@@ -226,10 +227,11 @@ class Writer : public detail::SemanticWriter<Writer<Config, MaxOutput>, MaxOutpu
 
   HOSQ_ALWAYS_INLINE void write_structure(TokenType type);
 
-  HOSQ_ALWAYS_INLINE auto before_value() -> bool;
+  HOSQ_ALWAYS_INLINE auto before_value(TokenType type = TokenType::Scalar) -> bool;
 
   HOSQ_ALWAYS_INLINE auto after_value() -> bool;
 
+  [[no_unique_address]] std::conditional_t<options.pretty, layout::Tables, layout::Inline> layout_;
   std::vector<Frame> frames_;
   std::size_t depth_ = 0;
   bool root_ = false;
@@ -364,14 +366,16 @@ void Writer<Config, MaxOutput>::write_records(std::span<const Row> rows) {
       return std::size_t{0};
   }(std::type_identity<Fields>{});
   if (!::hosq::detail::encode_token(*this, TokenType::ArrayBegin)) return;
-  if constexpr (fixed != 0 && MaxOutput == std::numeric_limits<std::size_t>::max()) {
+  if constexpr (!options.pretty && fixed != 0 &&
+                MaxOutput == std::numeric_limits<std::size_t>::max()) {
     if (::hosq::detail::record_encode::starts_with_long_text(rows))
       ::hosq::detail::record_encode::reserve_record_hint(this->output_, rows, 6);
   }
   constexpr auto field_indices = std::make_index_sequence<std::tuple_size_v<Fields>>{};
   std::size_t index = 0;
   while (!rows.empty()) {
-    if constexpr (fixed != 0 && MaxOutput == std::numeric_limits<std::size_t>::max()) {
+    if constexpr (!options.pretty && fixed != 0 &&
+                  MaxOutput == std::numeric_limits<std::size_t>::max()) {
       if (MaxDepth - depth_ >= 2) {
         const auto count = append_record_batch<fixed>(rows, field_indices);
         if (count != 0) {
@@ -412,7 +416,7 @@ inline auto Writer<Config, MaxOutput>::check_string_size(std::size_t n) -> bool 
 template <auto Config, std::size_t MaxOutput>
 inline auto Writer<Config, MaxOutput>::write_string(std::string_view value) -> bool {
   if (!this->ready()) return false;
-  if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+  if constexpr (!options.pretty && MaxOutput == std::numeric_limits<std::size_t>::max()) {
     if (value.size() <= kShortPlainBytes && depth_ != 0 &&
         (frames_[depth_ - 1].array || !frames_[depth_ - 1].key) && short_plain_ascii(value))
         [[likely]] {
@@ -468,6 +472,7 @@ template <auto Config, std::size_t MaxOutput>
 template <StringLiteral Name>
 HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_const_key() -> bool {
   constexpr auto view = Name.view();
+  if constexpr (options.pretty) return write_string(view);
   if (!this->ready() || !check_string_size(view.size())) [[unlikely]]
     return false;
   if constexpr ((options.check_utf8 && ::hosq::detail::invalid_utf8_offset(view) != view.size())) {
@@ -526,7 +531,7 @@ HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::write_number(T value) -> bool
         static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
       return this->fail(ErrorCode::out_of_range, "TOML integers must fit int64");
   }
-  if constexpr (MaxOutput == std::numeric_limits<std::size_t>::max()) {
+  if constexpr (!options.pretty && MaxOutput == std::numeric_limits<std::size_t>::max()) {
     if (depth_ != 0 && frames_[depth_ - 1].array &&
         this->output_.max_size() - this->output_.size() >= 32) {
       auto& f = frames_[depth_ - 1];
@@ -1099,8 +1104,16 @@ inline auto Writer<Config, MaxOutput>::write_string_unaliased(std::string_view v
     auto& f = frames_[depth_ - 1];
     if (!f.insert_key(value))
       return this->fail(ErrorCode::duplicate_member, "duplicate TOML output key");
-    if (!f.root && f.count && !this->append(", ")) return false;
-    if (!this->append_toml_quoted(value) || !this->append(" = ")) return false;
+    if constexpr (options.pretty) {
+      const bool bare = !value.empty() &&
+                        value.find_first_not_of(
+                            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") ==
+                            std::string_view::npos;
+      if (!(bare ? this->append(value) : this->append_toml_quoted(value))) return false;
+    } else {
+      if (!f.root && f.count && !this->append(", ")) return false;
+      if (!this->append_toml_quoted(value) || !this->append(" = ")) return false;
+    }
     f.key = false;
     return true;
   }
@@ -1131,7 +1144,8 @@ HOSQ_ALWAYS_INLINE void Writer<Config, MaxOutput>::write_structure(TokenType typ
         this->fail(ErrorCode::unsupported_type, "TOML root must be one table");
         return;
       }
-    } else if (!before_value() || !this->byte(array ? '[' : '{'))
+      if constexpr (options.pretty) layout_.begin(type, this->output_.size());
+    } else if (!before_value(type) || (!options.pretty && !this->byte(array ? '[' : '{')))
       return;
     if (depth_ == frames_.size()) frames_.emplace_back();
     frames_[depth_++].reset(array, root);
@@ -1145,7 +1159,7 @@ HOSQ_ALWAYS_INLINE void Writer<Config, MaxOutput>::write_structure(TokenType typ
       return;
     }
     const bool root = frames_[depth_ - 1].root;
-    if (!root && !this->byte(array ? ']' : '}')) return;
+    if (!options.pretty && !root && !this->byte(array ? ']' : '}')) return;
     --depth_;
     (void)after_value();
     return;
@@ -1162,32 +1176,41 @@ HOSQ_ALWAYS_INLINE void Writer<Config, MaxOutput>::write_structure(TokenType typ
 }
 
 template <auto Config, std::size_t MaxOutput>
-HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::before_value() -> bool {
+HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::before_value(TokenType type) -> bool {
   if (depth_ == 0) [[unlikely]]
     return this->fail(ErrorCode::unsupported_type, "TOML root must be a table");
   const auto& f = frames_[depth_ - 1];
   if (!f.array && f.key) [[unlikely]]
     return this->fail(ErrorCode::type_mismatch, "TOML object key must be a string");
-  if (f.array && f.count) return this->append(", ");
+  if constexpr (options.pretty)
+    layout_.begin(type, this->output_.size());
+  else if (f.array && f.count)
+    return this->append(", ");
   return true;
 }
 
 template <auto Config, std::size_t MaxOutput>
 HOSQ_ALWAYS_INLINE auto Writer<Config, MaxOutput>::after_value() -> bool {
+  if constexpr (options.pretty) layout_.end(this->output_.size());
   if (depth_ == 0) {
+    if constexpr (options.pretty) {
+      if (!layout_.render(this->output_,
+                          [this](std::string_view part) -> bool { return this->append(part); }))
+        return false;
+    }
     root_ = true;
     return true;
   }
   auto& f = frames_[depth_ - 1];
   f.key = true;
   ++f.count;
-  if (f.root) return this->byte('\n');
+  if (!options.pretty && f.root) return this->byte('\n');
   return true;
 }
 
 template <auto Config, std::size_t MaxOutput>
 inline auto Writer<Config, MaxOutput>::write_dom(DomView dom) -> bool {
-  if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max()) {
+  if constexpr (options.pretty || MaxOutput != std::numeric_limits<std::size_t>::max()) {
     return ::hosq::detail::encode_dom_node(dom, *this);
   }
   if (dom.empty() || !this->ready()) [[unlikely]]
@@ -2065,8 +2088,8 @@ inline auto Writer<Config, MaxOutput>::try_encode_document(const T& value) -> bo
       }
     }
   }();
-  if constexpr (MaxOutput != std::numeric_limits<std::size_t>::max() || is_single_record_array ||
-                !fast_doc_detail::DirectObject::accepts<T>()) {
+  if constexpr (options.pretty || MaxOutput != std::numeric_limits<std::size_t>::max() ||
+                is_single_record_array || !fast_doc_detail::DirectObject::accepts<T>()) {
     return false;
   } else {
     if (!this->output_.empty() || !this->ready() || depth_ != 0 || root_) [[unlikely]]

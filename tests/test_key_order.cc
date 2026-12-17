@@ -19,9 +19,7 @@
 #include "hosq/format/msgpack/reader.hh"
 #include "hosq/format/msgpack/writer.hh"
 #include "hosq/format/toml/reader.hh"
-#include "hosq/format/toml/writer.hh"
 #include "hosq/format/yaml/reader.hh"
-#include "hosq/format/yaml/writer.hh"
 #include "hosq/hosq.hh"
 #include "support/cursor_values.hh"
 
@@ -46,15 +44,8 @@ struct OptionalMiddle {
   hosq::Field<"name", cursor_test::Text> name;
 };
 
-template <class R, class W>
-void check_object_contract() {
-  IdThenName source;
-  *source.id = 4;
-  *source.name = "Tokyo";
-  std::string wire;
-  const auto writer_error = hosq::dump<W>(source, wire);
-  ASSERT_FALSE(writer_error) << writer_error.detail;
-
+template <class R>
+void check_object_contract(std::string_view wire, std::string_view partial_wire) {
   Record unordered;
   const auto read = hosq::detail::parse_value<R>(unordered, wire);
   ASSERT_FALSE(read) << read.detail;
@@ -71,13 +62,6 @@ void check_object_contract() {
   EXPECT_EQ(*prefix.name, "Tokyo");
   EXPECT_TRUE(prefix.note->empty());
 
-  struct Partial {
-    hosq::Field<"name", cursor_test::Text> name;
-  } partial;
-
-  *partial.name = "Kyoto";
-  std::string partial_wire;
-  ASSERT_FALSE(hosq::dump<W>(partial, partial_wire));
   // Old destination values are not evidence that a required key was present.
   Record reused;
   *reused.id = 99;
@@ -86,23 +70,48 @@ void check_object_contract() {
   EXPECT_EQ(missing.detail, "missing required object member: id");
 }
 
-TEST(KeyOrder, Json) { check_object_contract<hosq::json::Reader<>, hosq::json::Writer<>>(); }
+template <class R, class W>
+void check_binary_object() {
+  IdThenName source;
+  *source.id = 4;
+  *source.name = "Tokyo";
+  std::string wire;
+  const auto writer_error = hosq::dump<W>(source, wire);
+  ASSERT_FALSE(writer_error) << writer_error.detail;
 
-TEST(KeyOrder, Bson) { check_object_contract<hosq::bson::Reader<>, hosq::bson::Writer<>>(); }
+  struct Partial {
+    hosq::Field<"name", cursor_test::Text> name;
+  } partial;
 
-TEST(KeyOrder, Cbor) { check_object_contract<hosq::cbor::Reader<>, hosq::cbor::Writer<>>(); }
+  *partial.name = "Kyoto";
+  std::string partial_wire;
+  ASSERT_FALSE(hosq::dump<W>(partial, partial_wire));
+  check_object_contract<R>(wire, partial_wire);
+}
+
+TEST(KeyOrder, Json) {
+  check_object_contract<hosq::json::Reader<>>(R"({"id":4,"name":"Tokyo"})", R"({"name":"Kyoto"})");
+}
+
+TEST(KeyOrder, Toml) {
+  check_object_contract<hosq::toml::Reader<>>("id = 4\nname = 'Tokyo'", "name = 'Kyoto'");
+}
+
+TEST(KeyOrder, Yaml) {
+  check_object_contract<hosq::yaml::Reader<>>("id: 4\nname: Tokyo", "name: Kyoto");
+}
+
+TEST(KeyOrder, Bson) { check_binary_object<hosq::bson::Reader<>, hosq::bson::Writer<>>(); }
+
+TEST(KeyOrder, Cbor) { check_binary_object<hosq::cbor::Reader<>, hosq::cbor::Writer<>>(); }
 
 TEST(KeyOrder, MessagePack) {
-  check_object_contract<hosq::msgpack::Reader<>, hosq::msgpack::Writer<>>();
+  check_binary_object<hosq::msgpack::Reader<>, hosq::msgpack::Writer<>>();
 }
 
 TEST(KeyOrder, FlexBuffers) {
-  check_object_contract<hosq::flexbuffers::Reader<>, hosq::flexbuffers::Writer<>>();
+  check_binary_object<hosq::flexbuffers::Reader<>, hosq::flexbuffers::Writer<>>();
 }
-
-TEST(KeyOrder, Toml) { check_object_contract<hosq::toml::Reader<>, hosq::toml::Writer<>>(); }
-
-TEST(KeyOrder, Yaml) { check_object_contract<hosq::yaml::Reader<>, hosq::yaml::Writer<>>(); }
 
 TEST(KeyOrder, OptionalAndEscapedAliases) {
   using Reader = hosq::json::Reader<>;

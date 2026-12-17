@@ -218,7 +218,7 @@ TEST(CollectMatching, ObjectCollectWritesOrderedDuplicateEntries) {
     E object;
     ASSERT_TRUE(hosq::detail::parse_value<json::FastReader<>>(object, input).is_ok());
     std::string output;
-    ASSERT_FALSE(hosq::dump<json::CompactWriter<>>(object, output));
+    ASSERT_FALSE(hosq::dump<json::Writer<>>(object, output));
     EXPECT_EQ(output, input);
   };
   check.template operator()<PlainObject>();
@@ -297,7 +297,7 @@ void roundtrip() {
 }
 
 TEST(CollectMatching, ObjectRootRoundtripsAcrossFormats) {
-  roundtrip<json::FastReader<>, json::CompactWriter<>>();
+  roundtrip<json::FastReader<>, json::Writer<>>();
   roundtrip<msgpack::Reader<>, msgpack::Writer<>>();
   roundtrip<bson::Reader<>, bson::Writer<>>();
   roundtrip<toml::Reader<>, toml::Writer<>>();

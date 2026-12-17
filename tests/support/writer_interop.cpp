@@ -148,7 +148,7 @@ int main() {
   nested<msgpack::Writer<>>("msgpack");
   nested<bson::Writer<>>("bson");
   nested<toml::Writer<>>("toml");
-  nested<json::CompactWriter<>>("json");
+  nested<json::Writer<>>("json");
   strings<msgpack::Writer<>>("msgpack");
   strings<bson::Writer<>>("bson");
   strings<toml::Writer<>>("toml");

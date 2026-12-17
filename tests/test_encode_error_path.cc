@@ -31,9 +31,8 @@ auto failure(const S& schema) -> Error {
 template <class W>
 class EncodePath : public testing::Test {};
 
-using Writers =
-    testing::Types<json::CompactWriter<>, bson::Writer<>, msgpack::Writer<>, toml::Writer<>,
-                   cbor::Writer<>, flexbuffers::Writer<>, yaml::Writer<>>;
+using Writers = testing::Types<json::Writer<>, bson::Writer<>, msgpack::Writer<>, toml::Writer<>,
+                               cbor::Writer<>, flexbuffers::Writer<>, yaml::Writer<>>;
 TYPED_TEST_SUITE(EncodePath, Writers);
 
 TYPED_TEST(EncodePath, DumpWritesTheSameDocumentFromSchemaDomAndView) {
@@ -181,7 +180,7 @@ TEST(EncodeErrorPath, DomReplayComposesWithSchemaTraversal) {
       hosq::detail::decode_into<json::FastReader<>>(captured, R"({"a":[0,{"secret":"unused"}]})")
           .is_ok());
   *wrapper.payload = std::move(captured.value());
-  auto error = failure<json::CompactWriter<3>>(wrapper);
+  auto error = failure<json::Writer<3>>(wrapper);
   EXPECT_EQ(error.code, ErrorCode::depth_limit_exceeded);
   EXPECT_EQ(error.path, (ErrorPath{P::field("payload"), P::key("a"), P::element(1)}));
 }
@@ -197,7 +196,7 @@ TEST(EncodeErrorPath, FormattingOmitsFreeFormDetailAndEscapesArbitraryBytes) {
 
 TEST(EncodeErrorPath, RootErrorsHaveNoSegmentsAndSuccessSkipsLocationFactory) {
   Elem<decode::optional<t::Int64> | store::assign, encode::value> empty;
-  EXPECT_TRUE(failure<json::CompactWriter<>>(empty).path.empty());
+  EXPECT_TRUE(failure<json::Writer<>>(empty).path.empty());
   std::string output;
   msgpack::Writer writer(output);
   int calls = 0;

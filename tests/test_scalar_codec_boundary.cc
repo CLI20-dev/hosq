@@ -195,14 +195,14 @@ void check_text_round_trips() {
     ASSERT_TRUE(hosq::detail::decode_into<Reader>(decoded, output).is_ok());
     EXPECT_EQ(*decoded.value, *original.value);
   };
-  destination.template operator()<json::Reader<>, json::CompactWriter<>>();
+  destination.template operator()<json::Reader<>, json::Writer<>>();
   destination.template operator()<toml::Reader<>, toml::Writer<>>();
   destination.template operator()<bson::Reader<>, bson::Writer<>>();
   destination.template operator()<msgpack::Reader<>, msgpack::Writer<>>();
 }
 
 TEST(ScalarCodecBoundary, TextResolvesSameAndCrossFormats) {
-  check_text_round_trips<json::FastReader<>, json::CompactWriter<>>();
+  check_text_round_trips<json::FastReader<>, json::Writer<>>();
   check_text_round_trips<toml::Reader<>, toml::Writer<>>();
   check_text_round_trips<bson::Reader<>, bson::Writer<>>();
   check_text_round_trips<msgpack::Reader<>, msgpack::Writer<>>();
